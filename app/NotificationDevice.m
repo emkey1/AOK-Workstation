@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <ctype.h>
 #include <math.h>
 #include <string.h>
@@ -24,6 +25,19 @@
 // more than this on a write, and the decoded image has its own 10 MB limit.
 #define NOTIFICATION_MAX_LEN (16 * 1024 * 1024)
 #define NOTIFICATION_MAX_IMAGE_BYTES (10 * 1024 * 1024)
+
+// Distinct button sets the writer can create. Each is a category plus its
+// action-URL table, kept in memory so a later identical write reuses it. The
+// system already stores the categories a pending notification needs, so
+// evicting an old in-memory copy only costs a re-registration later.
+#define NOTIFICATION_REGISTRY_LIMIT 128
+
+// One write is normally a complete JSON document, but a large one (a 10 MB
+// imageBase64 is about 13.4 MB of JSON) arrives split across several write()
+// calls when it comes from cat reading a file or pumping a pipe. An
+// unterminated document is held per open descriptor until the rest arrives.
+// This bounds the total held across descriptors.
+#define NOTIFICATION_BUFFER_TOTAL_LIMIT (64 * 1024 * 1024)
 
 // How long a write waits for iOS to answer whether the notification posted.
 // addNotificationRequest is asynchronous and answers on the main thread; the
@@ -59,9 +73,18 @@ static ssize_t notification_read(struct fd *UNUSED(fd), void *UNUSED(buf), size_
 // replacing it. The action-URL table is how a tapped button finds the URL it
 // was created with (UNNotificationAction has no userInfo of its own).
 static NSLock *g_registry_lock = nil;
+static dispatch_queue_t g_registry_queue = nil;
 static NSMutableDictionary<NSString *, UNNotificationCategory *> *g_categories = nil;
 static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *g_action_urls = nil;
 static NSMutableSet<NSString *> *g_registered_categories = nil;
+
+// Category registration is get -> merge -> set, and the system has no
+// synchronous getter. These queue the whole triple so one registration
+// finishes before the next starts; otherwise two writers merge into the same
+// snapshot and the later set drops the other's category.
+typedef void (^AOKCategoryJob)(void (^done)(void));
+static NSMutableArray<AOKCategoryJob> *g_category_jobs = nil;
+static BOOL g_category_job_active = NO;
 
 // Custom buttons are delivered after the app may have been killed, so their
 // URLs are kept in NSUserDefaults as well as in memory. The system keeps the
@@ -72,10 +95,58 @@ static void notification_registry_init(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         g_registry_lock = [NSLock new];
+        g_registry_queue = dispatch_queue_create("app.ish.iSH-AOK.notification-categories",
+                                                 DISPATCH_QUEUE_SERIAL);
         g_categories = [NSMutableDictionary dictionary];
         g_action_urls = [NSMutableDictionary dictionary];
         g_registered_categories = [NSMutableSet set];
+        g_category_jobs = [NSMutableArray array];
     });
+}
+
+// Runs on g_registry_queue.
+static void notification_category_pump(void) {
+    if (g_category_job_active || g_category_jobs.count == 0)
+        return;
+    g_category_job_active = YES;
+    AOKCategoryJob job = g_category_jobs.firstObject;
+    [g_category_jobs removeObjectAtIndex:0];
+    job(^{
+        dispatch_async(g_registry_queue, ^{
+            g_category_job_active = NO;
+            notification_category_pump();
+        });
+    });
+}
+
+// Caller holds g_registry_lock. Bound every table a writer can grow.
+static void notification_registry_trim(NSString *keep) {
+    while (g_categories.count > NOTIFICATION_REGISTRY_LIMIT) {
+        NSString *victim = nil;
+        for (NSString *key in g_categories) {
+            if (![key isEqualToString:keep]) {
+                victim = key;
+                break;
+            }
+        }
+        if (victim == nil)
+            break;
+        [g_categories removeObjectForKey:victim];
+        [g_action_urls removeObjectForKey:victim];
+        [g_registered_categories removeObject:victim];
+    }
+    while (g_registered_categories.count > NOTIFICATION_REGISTRY_LIMIT) {
+        NSString *victim = nil;
+        for (NSString *key in g_registered_categories) {
+            if (![key isEqualToString:keep]) {
+                victim = key;
+                break;
+            }
+        }
+        if (victim == nil)
+            break;
+        [g_registered_categories removeObject:victim];
+    }
 }
 
 // The UNUserNotificationCenter delegate. The app does not set a delegate
@@ -173,11 +244,19 @@ static int notification_bool_value(id value, BOOL *out) {
     return 0;
 }
 
+// JSON true/false arrive as NSNumber too. Fields that mean a number must not
+// quietly turn `true` into 1.
+static BOOL notification_is_boolean(id value) {
+    return [value isKindOfClass:[NSNumber class]] &&
+           CFGetTypeID((__bridge CFTypeRef) value) == CFBooleanGetTypeID();
+}
+
 static int notification_uint_value(id value, unsigned long long *out) {
-    if (![value isKindOfClass:[NSNumber class]])
+    if (![value isKindOfClass:[NSNumber class]] || notification_is_boolean(value))
         return _EINVAL;
     double number = [value doubleValue];
-    if (number < 0 || number != floor(number))
+    if (!isfinite(number) || number < 0 || number != floor(number) ||
+            number >= (double) NSIntegerMax)
         return _EINVAL;
     *out = (unsigned long long) number;
     return 0;
@@ -302,6 +381,7 @@ static int notification_parse_actions(id raw, AOKNotificationSpec *spec) {
     [g_registry_lock lock];
     g_categories[categoryIdentifier] = category;
     g_action_urls[categoryIdentifier] = urls;
+    notification_registry_trim(categoryIdentifier);
     [g_registry_lock unlock];
 
     if (urls.count > 0) {
@@ -309,7 +389,7 @@ static int notification_parse_actions(id raw, AOKNotificationSpec *spec) {
         NSDictionary *stored = [defaults dictionaryForKey:kNotificationActionURLsDefaultsKey];
         NSMutableDictionary *all = stored != nil ? [stored mutableCopy] : [NSMutableDictionary dictionary];
         all[categoryIdentifier] = urls;
-        if (all.count > 64) {
+        while (all.count > NOTIFICATION_REGISTRY_LIMIT) {
             // Drop some category other than the one just stored; a category no
             // pending notification refers to any more is harmless to lose.
             for (NSString *key in all.allKeys) {
@@ -360,7 +440,7 @@ static NSDate *notification_parse_date(NSString *string) {
 // Recognized fields (title/body are required unless this is a present-only
 // write):
 //   title, subtitle, body        -- text; "message" and "text" alias "body"
-//   sound                        -- true/false, or a string naming a sound file
+//   sound                        -- true to play the default sound
 //   badge                        -- integer; 0 clears
 //   level                        -- passive/active/timeSensitive
 //   relevance                    -- 0 to 1
@@ -436,6 +516,16 @@ static int notification_parse(NSDictionary *obj,
     if (title == nil && body == nil) {
         if (!*out_present_is_set)
             return _EINVAL;
+        // Nothing is posted, so a field describing a notification here would be
+        // silently discarded. Reject it instead of pretending it did something.
+        for (NSString *key in @[@"subtitle", @"sound", @"badge", @"level",
+                                @"relevance", @"thread", @"summary", @"summaryCount",
+                                @"target", @"actions", @"data", @"image",
+                                @"imageBase64", @"delay", @"repeat", @"at", @"id",
+                                @"url"]) {
+            if (obj[key] != nil)
+                return _EINVAL;
+        }
         *out_spec = [AOKNotificationSpec new];
         return 0;
     }
@@ -490,10 +580,10 @@ static int notification_parse(NSDictionary *obj,
 
     id relevance = obj[@"relevance"];
     if (relevance != nil) {
-        if (![relevance isKindOfClass:[NSNumber class]])
+        if (![relevance isKindOfClass:[NSNumber class]] || notification_is_boolean(relevance))
             return _EINVAL;
         double value = [relevance doubleValue];
-        if (value < 0 || value > 1)
+        if (!isfinite(value) || value < 0 || value > 1)
             return _EINVAL;
         content.relevanceScore = value;
     }
@@ -619,8 +709,16 @@ static int notification_parse(NSDictionary *obj,
             date = notification_parse_date(at);
         else
             return _EINVAL;
-        if (date == nil || [date timeIntervalSinceNow] <= 0)
+        if (date == nil)
             return _EINVAL;
+        NSTimeInterval delta = [date timeIntervalSinceNow];
+        if (delta <= 0)
+            return _EINVAL;
+        // A calendar trigger matches at whole seconds. A time less than a
+        // second ahead truncates into the past and never fires, so move it to
+        // the next whole second instead.
+        if (delta < 1)
+            date = [NSDate dateWithTimeIntervalSinceNow:1];
         spec.at = date;
     }
 
@@ -758,36 +856,45 @@ static BOOL g_auth_requested = NO;
 // would silently drop its notification.
 // Register the category a request needs, merging with what the system already
 // knows so categories for pending notifications from an earlier launch are not
-// dropped. setNotificationCategories replaces the set, hence the merge; the
-// system has no synchronous getter, so registration is a chained callback.
+// dropped. setNotificationCategories replaces the set, hence the merge. Jobs
+// are pumped one at a time so no two merges start from the same snapshot.
 static void notification_register_category(NSString *categoryIdentifier, void (^completion)(void)) {
     if (categoryIdentifier.length == 0) {
         completion();
         return;
     }
     notification_registry_init();
-    [g_registry_lock lock];
-    UNNotificationCategory *category = g_categories[categoryIdentifier];
-    BOOL registered = [g_registered_categories containsObject:categoryIdentifier];
-    [g_registry_lock unlock];
-    if (category == nil || registered) {
-        completion();
-        return;
-    }
-    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    [center getNotificationCategoriesWithCompletionHandler:^(NSSet<UNNotificationCategory *> *categories) {
-        NSMutableSet *all = [NSMutableSet set];
-        for (UNNotificationCategory *existing in categories) {
-            if (![existing.identifier isEqualToString:categoryIdentifier])
-                [all addObject:existing];
-        }
-        [all addObject:category];
-        [center setNotificationCategories:all];
+    AOKCategoryJob job = ^(void (^done)(void)) {
         [g_registry_lock lock];
-        [g_registered_categories addObject:categoryIdentifier];
+        UNNotificationCategory *category = g_categories[categoryIdentifier];
+        BOOL registered = [g_registered_categories containsObject:categoryIdentifier];
         [g_registry_lock unlock];
-        dispatch_async(dispatch_get_main_queue(), completion);
-    }];
+        if (category == nil || registered) {
+            dispatch_async(dispatch_get_main_queue(), completion);
+            done();
+            return;
+        }
+        UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+        [center getNotificationCategoriesWithCompletionHandler:^(NSSet<UNNotificationCategory *> *categories) {
+            NSMutableSet *all = [NSMutableSet set];
+            for (UNNotificationCategory *existing in categories) {
+                if (![existing.identifier isEqualToString:categoryIdentifier])
+                    [all addObject:existing];
+            }
+            [all addObject:category];
+            [center setNotificationCategories:all];
+            [g_registry_lock lock];
+            [g_registered_categories addObject:categoryIdentifier];
+            notification_registry_trim(categoryIdentifier);
+            [g_registry_lock unlock];
+            dispatch_async(dispatch_get_main_queue(), completion);
+            done();
+        }];
+    };
+    dispatch_async(g_registry_queue, ^{
+        [g_category_jobs addObject:[job copy]];
+        notification_category_pump();
+    });
 }
 
 static void notification_deliver(UNNotificationRequest *request, AOKNotificationRecord *record,
@@ -868,43 +975,169 @@ static NSString *notification_image_extension(NSData *data) {
     return nil;
 }
 
-// Fetch an https image with a bounded wait. The write itself already blocks
-// for up to NOTIFICATION_POST_TIMEOUT_SEC waiting for iOS, so the fetch shares
-// that budget: a slow image fails the write instead of blocking it longer.
-static NSData *notification_fetch_image(NSURL *url, int *out_err) {
+// A bounded, streaming fetch. NSURLSession's convenience method buffers a
+// whole response before returning, so a hostile or merely large body would be
+// downloaded in full before the size check; the delegate caps it as it
+// arrives. Redirects are re-checked hop by hop, so an https URL cannot bounce
+// the fetch to http or file.
+@interface AOKNotificationImageFetcher : NSObject <NSURLSessionDataDelegate>
+@property (nonatomic) NSMutableData *data;
+@property (nonatomic) dispatch_semaphore_t done;
+@property (nonatomic) NSURLSessionTask *task;
+@property (nonatomic) BOOL finished;
+@property (nonatomic) BOOL tooLarge;
+@property (nonatomic) BOOL insecureRedirect;
+@property (nonatomic) BOOL badStatus;
+@property (nonatomic) NSInteger statusCode;
+@end
+
+@implementation AOKNotificationImageFetcher
+- (instancetype)init {
+    self = [super init];
+    if (self != nil) {
+        _data = [NSMutableData data];
+        _statusCode = 200;
+    }
+    return self;
+}
+
+- (void)finish {
+    if (self.finished)
+        return;
+    self.finished = YES;
+    dispatch_semaphore_signal(self.done);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask
+ didReceiveResponse:(NSURLResponse *)response
+ completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+        self.statusCode = ((NSHTTPURLResponse *) response).statusCode;
+        if (self.statusCode < 200 || self.statusCode >= 300) {
+            self.badStatus = YES;
+            completionHandler(NSURLSessionResponseCancel);
+            return;
+        }
+        if (response.expectedContentLength > NOTIFICATION_MAX_IMAGE_BYTES) {
+            self.tooLarge = YES;
+            completionHandler(NSURLSessionResponseCancel);
+            return;
+        }
+    }
+    completionHandler(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask
+ didReceiveData:(NSData *)data {
+    [self.data appendData:data];
+    if (self.data.length > NOTIFICATION_MAX_IMAGE_BYTES) {
+        self.tooLarge = YES;
+        [dataTask cancel];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+ willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+         newRequest:(NSURLRequest *)request
+  completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    if (![request.URL.scheme.lowercaseString isEqualToString:@"https"]) {
+        self.insecureRedirect = YES;
+        completionHandler(nil);
+        return;
+    }
+    completionHandler(request);
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+ didCompleteWithError:(NSError *)error {
+    [self finish];
+}
+@end
+
+// Fetch an https image with the write's shared deadline. The redirect and size
+// limits live in the delegate; the error contract is EINVAL for an image that
+// breaks a rule, EIO for a fetch that fails, ETIMEDOUT for the deadline.
+static NSData *notification_fetch_image(NSURL *url, NSDate *deadline, int *out_err) {
     *out_err = 0;
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    __block NSData *result = nil;
-    NSURLSessionDataTask *task =
-        [NSURLSession.sharedSession dataTaskWithURL:url
-                                 completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
-                ? ((NSHTTPURLResponse *) response).statusCode : 200;
-            if (error == nil && data.length > 0 &&
-                data.length <= NOTIFICATION_MAX_IMAGE_BYTES &&
-                status >= 200 && status < 300)
-                result = data;
-            dispatch_semaphore_signal(done);
-        }];
-    [task resume];
-    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW,
-        (int64_t) NOTIFICATION_POST_TIMEOUT_SEC * NSEC_PER_SEC);
-    if (dispatch_semaphore_wait(done, deadline) != 0) {
-        [task cancel];
+    if (![url.scheme.lowercaseString isEqualToString:@"https"]) {
+        *out_err = _EINVAL;
+        return nil;
+    }
+    NSTimeInterval remaining = [deadline timeIntervalSinceNow];
+    if (remaining <= 0) {
         *out_err = _ETIMEDOUT;
         return nil;
     }
-    if (result == nil) {
+
+    AOKNotificationImageFetcher *fetcher = [AOKNotificationImageFetcher new];
+    fetcher.done = dispatch_semaphore_create(0);
+    NSURLSessionConfiguration *configuration =
+        [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    configuration.URLCache = nil;
+    configuration.timeoutIntervalForRequest = MAX(remaining, 0.25);
+    configuration.timeoutIntervalForResource = MAX(remaining, 0.25);
+    NSOperationQueue *queue = [[NSOperationQueue alloc] init];
+    queue.maxConcurrentOperationCount = 1;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
+                                                         delegate:fetcher
+                                                    delegateQueue:queue];
+    fetcher.task = [session dataTaskWithURL:url];
+    [fetcher.task resume];
+
+    dispatch_time_t wait = dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t) (remaining * NSEC_PER_SEC));
+    long timedOut = dispatch_semaphore_wait(fetcher.done, wait);
+    [session invalidateAndCancel];
+    if (timedOut != 0) {
+        *out_err = _ETIMEDOUT;
+        return nil;
+    }
+    if (fetcher.tooLarge || fetcher.insecureRedirect) {
+        *out_err = _EINVAL;
+        return nil;
+    }
+    if (fetcher.badStatus || fetcher.data.length == 0) {
         *out_err = _EIO;
         return nil;
     }
-    return result;
+    return fetcher.data;
+}
+
+// Remove the oldest temporary attachments once enough have accumulated. The
+// system copies an attachment when the request is added, but a notification
+// scheduled for later must keep working, so these are pruned, not deleted the
+// moment the write returns.
+static void notification_prune_attachments(void) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *directory = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+    NSArray<NSURL *> *entries =
+        [manager contentsOfDirectoryAtURL:directory
+               includingPropertiesForKeys:@[NSURLContentModificationDateKey]
+                                  options:NSDirectoryEnumerationSkipsHiddenFiles
+                                    error:NULL];
+    NSMutableArray<NSURL *> *ours = [NSMutableArray array];
+    for (NSURL *url in entries) {
+        if ([url.lastPathComponent hasPrefix:@"aok-notification-"])
+            [ours addObject:url];
+    }
+    if (ours.count <= 64)
+        return;
+    [ours sortUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
+        NSDate *dateA = nil;
+        NSDate *dateB = nil;
+        [a getResourceValue:&dateA forKey:NSURLContentModificationDateKey error:NULL];
+        [b getResourceValue:&dateB forKey:NSURLContentModificationDateKey error:NULL];
+        return [dateA compare:dateB];
+    }];
+    for (NSUInteger index = 0; index + 64 < ours.count; index++)
+        [manager removeItemAtURL:ours[index] error:NULL];
 }
 
 // The system copies an attachment when the request is added, so a temporary
-// file is enough and can stay in NSTemporaryDirectory().
+// file is enough and stays in NSTemporaryDirectory().
 static NSURL *notification_attachment_url(NSData *data, int *out_err) {
     *out_err = 0;
+    notification_prune_attachments();
     NSString *extension = notification_image_extension(data);
     if (extension == nil) {
         *out_err = _EINVAL;
@@ -922,40 +1155,35 @@ static NSURL *notification_attachment_url(NSData *data, int *out_err) {
     return url;
 }
 
-static ssize_t notification_write(struct fd *UNUSED(fd), const void *buf, size_t size) {
-    if (size == 0)
-        return 0;
-    if (size > NOTIFICATION_MAX_LEN)
-        return _EINVAL;
+// Partial-document state, one entry per open /dev/notification descriptor. It
+// is keyed by the struct fd pointer, which is stable for the descriptor's life,
+// and dropped by notification_close.
+static NSLock *g_buffer_lock = nil;
+static NSMutableDictionary<NSValue *, NSMutableData *> *g_buffers = nil;
+static NSUInteger g_buffer_bytes = 0;
 
-    // Trim trailing whitespace so `echo '{"title":...}' > /dev/notification`
-    // works without the caller remembering -n; a bare newline is a no-op.
-    const char *bytes = buf;
-    size_t len = size;
-    while (len > 0 && isspace((unsigned char) bytes[len - 1]))
-        len--;
-    if (len == 0)
-        return (ssize_t) size;  // a bare newline is a no-op, not an error
+static void notification_buffer_init(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        g_buffer_lock = [NSLock new];
+        g_buffers = [NSMutableDictionary dictionary];
+    });
+}
 
-    NSString *string = [[NSString alloc] initWithBytes:bytes
-                                               length:len
-                                             encoding:NSUTF8StringEncoding];
-    if (string == nil)
-        return _EINVAL;
+// NSJSONSerialization reports a document that merely ends early with this
+// error and description. Anything else is malformed, not partial.
+static BOOL notification_json_incomplete(NSError *error) {
+    if (error == nil || ![error.domain isEqualToString:NSCocoaErrorDomain] || error.code != 3840)
+        return NO;
+    NSString *description = error.userInfo[NSDebugDescriptionErrorKey];
+    return [description containsString:@"Unexpected end of file"];
+}
 
-    NSError *jsonError = nil;
-    id parsed = [NSJSONSerialization JSONObjectWithData:[string dataUsingEncoding:NSUTF8StringEncoding]
-                                                options:0
-                                                  error:&jsonError];
-    if (parsed == nil)
-        return _EINVAL;  // invalid JSON
-    if (![parsed isKindOfClass:[NSDictionary class]])
-        return _EINVAL;  // must be a single JSON object
-
+static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *deadline) {
     AOKNotificationSpec *spec = nil;
     UNNotificationPresentationOptions present = NOTIFICATION_DEFAULT_PRESENT;
     BOOL present_is_set = NO;
-    int err = notification_parse(parsed, &spec, &present, &present_is_set);
+    int err = notification_parse(object, &spec, &present, &present_is_set);
     if (err != 0)
         return err;
 
@@ -978,13 +1206,29 @@ static ssize_t notification_write(struct fd *UNUSED(fd), const void *buf, size_t
     if (spec.content == nil)
         return (ssize_t) size;
 
+    // Recorded for the Notifications applet whatever happens next. The record is
+    // made before the image is resolved so a muted write does no network I/O.
+    NSTimeInterval historyDelay = spec.delay;
+    if (spec.at != nil)
+        historyDelay = [spec.at timeIntervalSinceNow];
+    AOKNotificationHistory *history = AOKNotificationHistory.shared;
+    AOKNotificationRecord *record = [history addRecordWithTitle:spec.content.title ?: @""
+                                                          body:spec.content.body ?: @""
+                                                         delay:historyDelay fromGuest:YES];
+    if (history.muted) {
+        // Mute promises not to fail a write, so it must come before anything
+        // that can fail -- an image fetch in particular.
+        [history setOutcome:AOKNotificationOutcomeMuted forRecord:record];
+        return (ssize_t) size;
+    }
+
     // An attached image has to be a local file before the request is created.
-    // URL images are fetched within the same timeout budget as the post; a
-    // malformed or unsupported image is EINVAL, a fetch failure EIO.
+    // URL images are fetched within the same deadline as the post; a malformed,
+    // oversized or insecure image is EINVAL, a fetch failure EIO.
     if (spec.imageURL != nil || spec.imageData != nil) {
         NSData *image = spec.imageData;
         if (image == nil)
-            image = notification_fetch_image(spec.imageURL, &err);
+            image = notification_fetch_image(spec.imageURL, deadline, &err);
         if (image == nil)
             return err;
         NSURL *fileURL = notification_attachment_url(image, &err);
@@ -1008,7 +1252,6 @@ static ssize_t notification_write(struct fd *UNUSED(fd), const void *buf, size_t
         requestId = [[NSUUID UUID] UUIDString];
 
     UNNotificationRequest *request;
-    NSTimeInterval historyDelay = spec.delay;
     if (spec.at != nil) {
         // A calendar trigger keeps the promised wall-clock time if the device
         // clock changes; a delay is an interval by definition.
@@ -1022,7 +1265,6 @@ static ssize_t notification_write(struct fd *UNUSED(fd), const void *buf, size_t
         request = [UNNotificationRequest requestWithIdentifier:requestId
                                                        content:spec.content
                                                        trigger:trigger];
-        historyDelay = [spec.at timeIntervalSinceNow];
     } else if (spec.delay > 0) {
         UNTimeIntervalNotificationTrigger *trigger =
             [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:spec.delay
@@ -1036,17 +1278,6 @@ static ssize_t notification_write(struct fd *UNUSED(fd), const void *buf, size_t
                                                        trigger:nil];
     }
 
-    // Recorded for the Notifications applet whatever happens next. Muted, the
-    // write succeeds and nothing is shown.
-    AOKNotificationHistory *history = AOKNotificationHistory.shared;
-    AOKNotificationRecord *record = [history addRecordWithTitle:spec.content.title ?: @""
-                                                          body:spec.content.body ?: @""
-                                                         delay:historyDelay fromGuest:YES];
-    if (history.muted) {
-        [history setOutcome:AOKNotificationOutcomeMuted forRecord:record];
-        return (ssize_t) size;
-    }
-
     // The result is shared with the async completion handler. It is an object,
     // not a stack BOOL, so that after a timeout (this function returns, the
     // handler still runs later) it mutates live storage rather than a dangling
@@ -1058,12 +1289,114 @@ static ssize_t notification_write(struct fd *UNUSED(fd), const void *buf, size_t
         dispatch_semaphore_signal(done);
     });
 
-    dispatch_time_t deadline =
-        dispatch_time(DISPATCH_TIME_NOW, (int64_t) NOTIFICATION_POST_TIMEOUT_SEC * NSEC_PER_SEC);
-    if (dispatch_semaphore_wait(done, deadline) != 0)
+    // The image fetch above spent part of the same budget, so the post gets
+    // only what is left. One deadline, five seconds end to end.
+    NSTimeInterval remaining = [deadline timeIntervalSinceNow];
+    if (remaining <= 0)
+        return _ETIMEDOUT;
+    dispatch_time_t wait = dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t) (remaining * NSEC_PER_SEC));
+    if (dispatch_semaphore_wait(done, wait) != 0)
         return _ETIMEDOUT;
 
     return [result[@"posted"] boolValue] ? (ssize_t) size : _EPERM;
+}
+
+static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
+    if (size == 0)
+        return 0;
+    if (size > NOTIFICATION_MAX_LEN)
+        return _EINVAL;
+
+    // Trim trailing whitespace so `echo '{"title":...}' > /dev/notification`
+    // works without the caller remembering -n; a bare newline is a no-op.
+    const char *bytes = buf;
+    size_t len = size;
+    while (len > 0 && isspace((unsigned char) bytes[len - 1]))
+        len--;
+    if (len == 0)
+        return (ssize_t) size;  // a bare newline is a no-op, not an error
+
+    notification_buffer_init();
+    NSValue *key = [NSValue valueWithPointer:fd];
+    [g_buffer_lock lock];
+    NSMutableData *buffer = g_buffers[key];
+    if (buffer == nil) {
+        buffer = [NSMutableData data];
+        g_buffers[key] = buffer;
+    }
+    [g_buffer_lock unlock];
+
+    // Serialize writers on one descriptor: a second write while the first is
+    // still posting would otherwise append to the same document.
+    @synchronized (buffer) {
+        [g_buffer_lock lock];
+        if (g_buffers[key] != buffer) {
+            // Closed while this write was waiting; there is nowhere to put it.
+            [g_buffer_lock unlock];
+            return (ssize_t) size;
+        }
+        if (buffer.length + len > NOTIFICATION_MAX_LEN ||
+                g_buffer_bytes + len > NOTIFICATION_BUFFER_TOTAL_LIMIT) {
+            g_buffer_bytes -= buffer.length;
+            [g_buffers removeObjectForKey:key];
+            [g_buffer_lock unlock];
+            return _EINVAL;
+        }
+        [buffer appendBytes:bytes length:len];
+        g_buffer_bytes += len;
+        NSData *document = [buffer copy];
+        [g_buffer_lock unlock];
+
+        NSError *jsonError = nil;
+        id parsed = [NSJSONSerialization JSONObjectWithData:document options:0 error:&jsonError];
+        if (parsed == nil) {
+            // A large imageBase64 arrives in several write() calls (cat reads
+            // in chunks); hold an unterminated document until the rest comes.
+            if (notification_json_incomplete(jsonError))
+                return (ssize_t) size;
+            [g_buffer_lock lock];
+            if (g_buffers[key] == buffer)
+                g_buffer_bytes -= buffer.length;
+            [buffer setLength:0];
+            [g_buffer_lock unlock];
+            return _EINVAL;
+        }
+
+        // Consumed: the next write starts a new document.
+        [g_buffer_lock lock];
+        if (g_buffers[key] == buffer)
+            g_buffer_bytes -= buffer.length;
+        [buffer setLength:0];
+        [g_buffer_lock unlock];
+
+        if (![parsed isKindOfClass:[NSDictionary class]])
+            return _EINVAL;  // must be a single JSON object
+
+        // One deadline covers the image fetch and the post, so a write never
+        // takes longer than the documented five seconds.
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:NOTIFICATION_POST_TIMEOUT_SEC];
+        return notification_process(parsed, size, deadline);
+    }
+}
+
+static int notification_close(struct fd *fd) {
+    notification_buffer_init();
+    NSValue *key = [NSValue valueWithPointer:fd];
+    [g_buffer_lock lock];
+    NSMutableData *buffer = g_buffers[key];
+    [g_buffer_lock unlock];
+    if (buffer == nil)
+        return 0;
+    @synchronized (buffer) {
+        [g_buffer_lock lock];
+        if (g_buffers[key] == buffer) {
+            g_buffer_bytes -= buffer.length;
+            [g_buffers removeObjectForKey:key];
+        }
+        [g_buffer_lock unlock];
+    }
+    return 0;
 }
 
 static int notification_poll(struct fd *UNUSED(fd)) {
@@ -1116,5 +1449,6 @@ struct dev_ops notification_dev = {
     .open = notification_open,
     .fd.read = notification_read,
     .fd.write = notification_write,
+    .fd.close = notification_close,
     .fd.poll = notification_poll,
 };
