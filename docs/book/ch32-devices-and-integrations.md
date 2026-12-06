@@ -41,6 +41,13 @@ status, host information via `/proc/ish/host_info` — and they share the honest
 limitation: these exist only in the app, because "the command-line build has no
 iOS to ask".
 
+`/dev/notification` carries more than a title and a body. One JSON object can
+schedule the notification (`delay`, `repeat`, `at`), set a badge and an
+interruption level, group it with a thread, attach an image from an `https` URL
+or from base64 data, open a URL when it is tapped, and define up to ten buttons.
+The schema and its error contract are in
+[`/AOK/docs/notifications.md`](../../opt/AOK/docs/notifications.md).
+
 ## 32.2 Audio
 
 Audio is the exception that proves the rule, because it needs more than a byte

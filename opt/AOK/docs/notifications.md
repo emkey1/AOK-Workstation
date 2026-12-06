@@ -22,12 +22,34 @@ jq -nc --arg t "$host" --arg b "$msg" '{title:$t, body:$b}' > /dev/notification
 
 | field | type | what it does |
 | --- | --- | --- |
-| `title` | string, required | the notification's title |
-| `body` | string, required | the text under it |
-| `sound` | `true` | plays the default notification sound with it |
-| `delay` | number of seconds | shows it that long from now instead of at once |
+| `title` | string | the notification's title; one of `title` or `body` is required |
+| `subtitle` | string | a second, smaller line under the title |
+| `body` | string | the text under it |
+| `message`, `text` | string | aliases for `body` |
+| `sound` | `true` or `false` | `true` plays the default notification sound, `false` (or leaving it out) is silent |
+| `badge` | integer | the app icon's badge number; `0` clears it |
+| `level` | `"passive"`, `"active"`, `"timeSensitive"` | how urgently iOS may interrupt |
+| `relevance` | number, 0 to 1 | orders the notification in a summary |
+| `thread` | string | groups notifications together |
+| `summary` | string | text used in a grouped summary (iOS 15 and later ignore it) |
+| `summaryCount` | integer | the count used in that summary |
+| `target` | string | a target content identifier, for app deep links |
 | `id` | string | a later write with the same `id` replaces it, so a progress message updates in place instead of piling up |
+| `delay` | number of seconds | shows it that long from now instead of at once |
+| `repeat` | `true` | repeats every `delay` seconds; `delay` must be at least 60 |
+| `at` | ISO 8601 string or unix timestamp | delivers at a time instead of after a delay; do not use with `delay` |
+| `url` | string | opened when the notification is tapped |
+| `image` | https URL | a PNG, JPEG or GIF to attach |
+| `imageBase64` | base64 string | the same image as data (at most 10 MB) |
+| `actions` | array | up to 10 buttons, described below |
+| `data` | object | any JSON object, stored in the notification's `userInfo` |
 | `present` | array | how notifications show while AOK-Workstation is on screen: any of `"banner"`, `"sound"`, `"badge"`, `"list"` |
+
+A write with neither `title` nor `body` is a **present-only** write: it sets the
+foreground presentation (and posts nothing). It may contain only `present`;
+anything that describes a notification (a `sound`, `actions`, `data`, …) is
+rejected rather than silently dropped. Every other write needs at least one
+non-empty title or body, so a title-only or body-only notification is fine.
 
 `present` is remembered: it applies to every notification after it, until the
 app quits. Without one, a notification shows as a banner and in Notification
@@ -38,17 +60,97 @@ A write that has only `present` sets it and posts nothing:
 echo '{"present":["list"]}' > /dev/notification   # foreground: Notification Center only, no banner
 ```
 
+## Scheduling
+
+`delay` is seconds from now. `repeat` needs a `delay` of at least 60 seconds,
+which is the shortest repeating interval iOS accepts. `at` takes an ISO 8601
+time with an offset, or a unix timestamp in seconds; it cannot be combined with
+`delay` or `repeat`. A time less than a second ahead is moved to the next
+second, because a calendar trigger fires on whole seconds.
+
+```sh
+echo '{"title":"Stand up","body":"move","delay":3600,"repeat":true}' > /dev/notification
+echo '{"title":"Release","body":"1.4.0","at":"2026-11-21T18:30:00+03:00"}' > /dev/notification
+echo '{"title":"Release","body":"1.4.0","at":1763751000}' > /dev/notification
+```
+
+A repeating notification keeps the same `id` by default only if you give it
+one; otherwise every write creates a separate repeating request.
+
+## Buttons
+
+`actions` is an array of up to 10 objects. `id` and `title` are required; the
+rest are optional:
+
+| key | type | meaning |
+| --- | --- | --- |
+| `id` | string | the action's identifier; unique within the list |
+| `title` | string | the button's label |
+| `url` | string | opened when the button is tapped; the button brings the app forward |
+| `destructive` | boolean | shows the button in red |
+| `foreground` | boolean | opens the app when tapped |
+| `auth` | boolean | requires the device to be unlocked first |
+
+```sh
+echo '{"title":"Deploy?","body":"main is green","actions":[
+  {"id":"yes","title":"Deploy","url":"https://example.com/deploy"},
+  {"id":"no","title":"Not now","destructive":true}
+]}' > /dev/notification
+```
+
+Tapping the notification itself opens its `url`, if it has one. A button with a
+`url` also opens it; a button without one just opens the app (or does nothing,
+if `foreground` is false). A button's URL is remembered across app launches, so
+a notification that was scheduled before a restart still opens the right link.
+
+## Images and links
+
+`image` must be an `https` URL; the image is downloaded while the write waits,
+and a PNG, JPEG or GIF is accepted. Redirects have to stay on `https`, and the
+download is abandoned once it passes 10 MB. `imageBase64` supplies the bytes
+directly (with or without a `data:image/...;base64,` prefix) and is limited to
+10 MB. Use one or the other, not both.
+
+A JSON object that does not fit in one `write()` (a large `imageBase64`, or
+anything piped in) is buffered as it arrives, so `cat` and pipelines work. The
+buffer belongs to the open descriptor: a second `>` redirect starts a new
+document. A document that is never completed is discarded when the descriptor
+closes.
+
+```sh
+echo '{"title":"Chart","body":"last 24 hours","image":"https://example.com/chart.png"}' > /dev/notification
+```
+
+`url` is stored in the notification's `userInfo` under `"url"`, and opens when
+the notification is tapped. It works with any URL scheme iOS can open, so it
+can return to a Shortcut or another app as well as a web page.
+
+## Extra data
+
+`data` is copied into `userInfo` unchanged, so a notification can carry
+whatever a Shortcut or the app needs. If `data` also has a `"url"` key, the
+top-level `url` wins.
+
+```sh
+echo '{"title":"Build","body":"done","data":{"job":"nightly","number":42}}' > /dev/notification
+```
+
 ## Permission
 
 The first write that posts something asks iOS for permission. That write waits
 up to five seconds for your answer and then fails with "connection timed out"
 — but if you then allow notifications, its notification still appears. Every
-write after that works at once.
+write after that works at once. A badge needs the badge permission, which is
+part of the same request.
 
 On a Mac the request is a banner that disappears after a few seconds. If you
 miss it, answer it from Notification Center, or turn on **Allow
 notifications** in System Settings > Notifications > Workstation. On an iPhone
 or iPad the setting is in Settings > Notifications > Workstation.
+
+`level: "timeSensitive"` asks iOS to break through Focus. iOS only honours it
+when the app has the Time Sensitive Notifications capability; without it the
+notification still posts, but it is treated as a normal one.
 
 ## The Notifications applet
 
@@ -82,14 +184,22 @@ told about a command you have already started.
 
 - **A failed write says why.** The shell prints the error and `$?` is
   non-zero:
-  - "invalid argument" (`EINVAL`): not one JSON object, a missing or empty
-    `title` or `body`, a field of the wrong type, an unknown `present` value,
-    a negative `delay`, or more than 8192 bytes;
+  - "invalid argument" (`EINVAL`): not one JSON object; neither a title nor a
+    body (or both empty); a present-only write carrying anything else; a field
+    of the wrong type; an unknown `present` or `level` value; a negative
+    `delay`; `repeat` without a `delay` of at least 60; `at` in the past or
+    combined with `delay`; both `image` and `imageBase64`; an image that is not
+    `https`, not PNG/JPEG/GIF, or over 10 MB; more than 10 buttons, a button
+    without an `id` or `title`, or duplicate button ids; or a write over 16 MiB;
   - "operation not permitted" (`EPERM`): notifications are not allowed;
   - "connection timed out" (`ETIMEDOUT`): iOS did not answer within five
-    seconds — normally the first write, while the permission request is up.
+    seconds — normally the first write, while the permission request is up — or
+    an `image` URL did not finish downloading. The five seconds cover the image
+    download and the post together, not each;
+  - "input/output error" (`EIO`): an `image` URL could not be fetched.
 - **Mute does not fail a write.** A muted write returns success, so a script
-  cannot tell; the Notifications applet lists it as Muted.
+  cannot tell; the Notifications applet lists it as Muted. A muted write does
+  not resolve an `image`, so it neither downloads nor fails on one.
 - **A trailing newline is fine**, so `echo` works without `-n`. A write that is
   only a newline does nothing.
 - **Reading it returns nothing** — end of file at once.
