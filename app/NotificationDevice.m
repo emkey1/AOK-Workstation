@@ -1494,7 +1494,14 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
         if (parsed == nil) {
             // A large imageBase64 arrives in several write() calls (cat reads
             // in chunks); hold an unterminated document until the rest comes.
-            if (notification_json_incomplete(jsonError))
+            //
+            // A chunked write ends mid-token, so the buffering is reserved for
+            // that. A write that ended in whitespace ended where the writer
+            // meant to end -- echo and printf always do -- so an object still
+            // incomplete at that point is truncated, not continued, and saying
+            // EINVAL is what turns a typo into an error instead of a harness
+            // that silently does nothing.
+            if (notification_json_incomplete(jsonError) && len == size)
                 return (ssize_t) size;
             [g_buffer_lock lock];
             if (g_buffers[key] == buffer)

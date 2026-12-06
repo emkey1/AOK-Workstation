@@ -135,8 +135,11 @@ directly (with or without a `data:image/...;base64,` prefix) and is limited to
 A JSON object that does not fit in one `write()` (a large `imageBase64`, or
 anything piped in) is buffered as it arrives, so `cat` and pipelines work. The
 buffer belongs to the open descriptor: a second `>` redirect starts a new
-document. A document that is never completed is discarded when the descriptor
-closes.
+document, and a document that is never completed is discarded when the
+descriptor closes. A write that ends in whitespace — which `echo` and `printf`
+always add — must be a whole object; if it is still incomplete, it is rejected
+with `EINVAL` instead of waiting, because that is where the writer meant to
+stop.
 
 ```sh
 echo '{"title":"Chart","body":"last 24 hours","image":"https://example.com/chart.png"}' > /dev/notification
@@ -205,7 +208,8 @@ told about a command you have already started.
 
 - **A failed write says why.** The shell prints the error and `$?` is
   non-zero:
-  - "invalid argument" (`EINVAL`): not one JSON object; neither a title nor a
+  - "invalid argument" (`EINVAL`): not one JSON object; a truncated JSON
+    object that ended in whitespace; neither a title nor a
     body (or both empty); a present-only write carrying anything else; a field
     of the wrong type; an unknown `present` or `level` value; a negative
     `delay`; `repeat` without a `delay` of at least 60; `at` in the past or
