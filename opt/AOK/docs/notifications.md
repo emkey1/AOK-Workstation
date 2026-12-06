@@ -42,7 +42,7 @@ jq -nc --arg t "$host" --arg b "$msg" '{title:$t, body:$b}' > /dev/notification
 | `image` | https URL | a PNG, JPEG or GIF to attach |
 | `imageBase64` | base64 string | the same image as data (at most 10 MB) |
 | `actions` | array | up to 10 buttons, described below |
-| `data` | object | any JSON object, stored in the notification's `userInfo` |
+| `data` | object | any JSON object, stored in the notification's `userInfo`; no `null` values |
 | `present` | array | how notifications show while AOK-Workstation is on screen: any of `"banner"`, `"sound"`, `"badge"`, `"list"` |
 
 A write with neither `title` nor `body` is a **present-only** write: it sets the
@@ -152,8 +152,9 @@ can return to a Shortcut or another app as well as a web page.
 ## Extra data
 
 `data` is copied into `userInfo` unchanged, so a notification can carry
-whatever a Shortcut or the app needs. If `data` also has a `"url"` key, the
-top-level `url` wins.
+whatever a Shortcut or the app needs. Its values have to be property-list
+types, so `null` is refused — a `userInfo` containing one is not a valid
+notification. If `data` also has a `"url"` key, the top-level `url` wins.
 
 ```sh
 echo '{"title":"Build","body":"done","data":{"job":"nightly","number":42}}' > /dev/notification
@@ -211,12 +212,13 @@ told about a command you have already started.
   - "invalid argument" (`EINVAL`): not one JSON object; a truncated JSON
     object that ended in whitespace; neither a title nor a
     body (or both empty); a present-only write carrying anything else; a field
-    of the wrong type; an unknown `present` or `level` value; a negative
-    `delay`; `repeat` without a `delay` of at least 60; `at` in the past or
-    combined with `delay`; both `image` and `imageBase64`; an image that is not
-    `https`, not PNG/JPEG/GIF, or over 10 MB; a `sound` path whose file is not
-    CAF, AIFF or WAV, or is over 8 MB; more than 10 buttons, a button without
-    an `id` or `title`, or duplicate button ids; or a write over 16 MiB;
+    of the wrong type; a `data` object containing `null`; an unknown `present`
+    or `level` value; a negative `delay`; `repeat` without a `delay` of at
+    least 60; `at` in the past or combined with `delay`; both `image` and
+    `imageBase64`; an image that is not `https`, not PNG/JPEG/GIF, or over
+    10 MB; a `sound` path whose file is not CAF, AIFF or WAV, or is over 8 MB;
+    more than 10 buttons, a button without an `id` or `title`, or duplicate
+    button ids; or a write over 16 MiB;
   - "operation not permitted" (`EPERM`): notifications are not allowed;
   - "connection timed out" (`ETIMEDOUT`): iOS did not answer within five
     seconds — normally the first write, while the permission request is up — or

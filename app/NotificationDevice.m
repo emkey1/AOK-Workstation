@@ -271,6 +271,30 @@ static int notification_uint_value(id value, unsigned long long *out) {
     return 0;
 }
 
+// userInfo must be a property list: strings, numbers, dates, data, and arrays
+// or dictionaries of those. JSON's null is not one, and iOS rejects a request
+// carrying it rather than dropping the value, so it is refused up front.
+static BOOL notification_plist_safe(id value) {
+    if ([value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]] ||
+            [value isKindOfClass:[NSDate class]] || [value isKindOfClass:[NSData class]])
+        return YES;
+    if ([value isKindOfClass:[NSArray class]]) {
+        for (id entry in value) {
+            if (!notification_plist_safe(entry))
+                return NO;
+        }
+        return YES;
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        for (id key in value) {
+            if (![key isKindOfClass:[NSString class]] || !notification_plist_safe(value[key]))
+                return NO;
+        }
+        return YES;
+    }
+    return NO;  // NSNull in particular
+}
+
 static void notification_hash_string(uint64_t *hash, NSString *string) {
     const char *byte = string.UTF8String;
     while (byte != NULL && *byte != '\0') {
@@ -644,7 +668,7 @@ static int notification_parse(NSDictionary *obj,
     NSMutableDictionary *userInfo = nil;
     id data = obj[@"data"];
     if (data != nil) {
-        if (![data isKindOfClass:[NSDictionary class]])
+        if (![data isKindOfClass:[NSDictionary class]] || !notification_plist_safe(data))
             return _EINVAL;
         userInfo = [data mutableCopy];
     }
@@ -692,7 +716,7 @@ static int notification_parse(NSDictionary *obj,
 
     id delay = obj[@"delay"];
     if (delay != nil) {
-        if (![delay isKindOfClass:[NSNumber class]])
+        if (![delay isKindOfClass:[NSNumber class]] || notification_is_boolean(delay))
             return _EINVAL;
         NSTimeInterval value = [delay doubleValue];
         if (value < 0)
@@ -889,13 +913,31 @@ static void notification_register_category(NSString *categoryIdentifier, void (^
         }
         UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
         [center getNotificationCategoriesWithCompletionHandler:^(NSSet<UNNotificationCategory *> *categories) {
-            NSMutableSet *all = [NSMutableSet set];
+            // Bound the system's copy as the in-memory tables are bounded: a
+            // guest that writes a new button set every time must not grow the
+            // app's persisted category store without limit. Categories this run
+            // has registered are kept first and the rest fill what is left;
+            // dropping one only costs the buttons of a notification the system
+            // still has pending, which is rarer than the growth.
+            [g_registry_lock lock];
+            NSSet<NSString *> *known = [g_registered_categories copy];
+            [g_registry_lock unlock];
+            NSUInteger room = NOTIFICATION_REGISTRY_LIMIT - 1;  // one slot for this category
+            NSMutableArray<UNNotificationCategory *> *all = [NSMutableArray array];
             for (UNNotificationCategory *existing in categories) {
-                if (![existing.identifier isEqualToString:categoryIdentifier])
+                if ([existing.identifier isEqualToString:categoryIdentifier])
+                    continue;
+                if (all.count < room && [known containsObject:existing.identifier])
+                    [all addObject:existing];
+            }
+            for (UNNotificationCategory *existing in categories) {
+                if ([existing.identifier isEqualToString:categoryIdentifier])
+                    continue;
+                if (all.count < room && ![known containsObject:existing.identifier])
                     [all addObject:existing];
             }
             [all addObject:category];
-            [center setNotificationCategories:all];
+            [center setNotificationCategories:[NSSet setWithArray:all]];
             [g_registry_lock lock];
             [g_registered_categories addObject:categoryIdentifier];
             notification_registry_trim(categoryIdentifier);
