@@ -16,6 +16,7 @@
 #include "fs/fd.h"
 #include "fs/poll.h"
 #include "kernel/errno.h"
+#include "kernel/fs.h"
 #include "kernel/task.h"
 #import "NotificationDevice.h"
 
@@ -25,6 +26,11 @@
 // more than this on a write, and the decoded image has its own 10 MB limit.
 #define NOTIFICATION_MAX_LEN (16 * 1024 * 1024)
 #define NOTIFICATION_MAX_IMAGE_BYTES (10 * 1024 * 1024)
+
+// Fetched images and sounds share the same idea: the guest names a resource,
+// the device resolves it and hands iOS bytes. A sound is small, so its limit
+// is far below the image one.
+#define NOTIFICATION_MAX_SOUND_BYTES (8 * 1024 * 1024)
 
 // Distinct button sets the writer can create. Each is a category plus its
 // action-URL table, kept in memory so a later identical write reuses it. The
@@ -221,6 +227,9 @@ static void notification_registry_trim(NSString *keep) {
 @property (nonatomic) NSString *identifier;
 @property (nonatomic) NSURL *imageURL;
 @property (nonatomic) NSData *imageData;
+// A guest path, resolved through the VFS when the write is processed. Kept as
+// a path rather than bytes so a muted write does no filesystem I/O.
+@property (nonatomic) NSString *soundPath;
 @end
 
 @implementation AOKNotificationSpec
@@ -440,7 +449,9 @@ static NSDate *notification_parse_date(NSString *string) {
 // Recognized fields (title/body are required unless this is a present-only
 // write):
 //   title, subtitle, body        -- text; "message" and "text" alias "body"
-//   sound                        -- true to play the default sound
+//   sound                        -- true for the default sound, or a path to a
+//                                   CAF/AIFF/WAV file in the guest filesystem
+//                                   (relative to the writer's directory)
 //   badge                        -- integer; 0 clears
 //   level                        -- passive/active/timeSensitive
 //   relevance                    -- 0 to 1
@@ -547,10 +558,12 @@ static int notification_parse(NSDictionary *obj,
             if ([sound boolValue])
                 content.sound = [UNNotificationSound defaultSound];
         } else if ([sound isKindOfClass:[NSString class]]) {
-            NSString *soundName = sound;
-            if (soundName.length == 0)
+            // A path in the guest's own filesystem. It is read and installed
+            // when the write is processed, not here: parsing stays pure, and a
+            // muted write must not touch the filesystem.
+            if ([sound length] == 0)
                 return _EINVAL;
-            content.sound = [UNNotificationSound soundNamed:soundName];
+            spec.soundPath = sound;
         } else {
             return _EINVAL;
         }
@@ -1103,13 +1116,13 @@ static NSData *notification_fetch_image(NSURL *url, NSDate *deadline, int *out_e
     return fetcher.data;
 }
 
-// Remove the oldest temporary attachments once enough have accumulated. The
-// system copies an attachment when the request is added, but a notification
-// scheduled for later must keep working, so these are pruned, not deleted the
-// moment the write returns.
-static void notification_prune_attachments(void) {
+// Remove the oldest files with a given prefix once enough have accumulated.
+// The system copies an attachment when the request is added, and a custom
+// sound is played by name when the notification fires, so neither may be
+// deleted the moment the write returns: a notification scheduled for later
+// still needs them. Old ones are pruned instead.
+static void notification_prune_files(NSURL *directory, NSString *prefix, NSUInteger keep) {
     NSFileManager *manager = NSFileManager.defaultManager;
-    NSURL *directory = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
     NSArray<NSURL *> *entries =
         [manager contentsOfDirectoryAtURL:directory
                includingPropertiesForKeys:@[NSURLContentModificationDateKey]
@@ -1117,10 +1130,10 @@ static void notification_prune_attachments(void) {
                                     error:NULL];
     NSMutableArray<NSURL *> *ours = [NSMutableArray array];
     for (NSURL *url in entries) {
-        if ([url.lastPathComponent hasPrefix:@"aok-notification-"])
+        if ([url.lastPathComponent hasPrefix:prefix])
             [ours addObject:url];
     }
-    if (ours.count <= 64)
+    if (ours.count <= keep)
         return;
     [ours sortUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
         NSDate *dateA = nil;
@@ -1129,7 +1142,7 @@ static void notification_prune_attachments(void) {
         [b getResourceValue:&dateB forKey:NSURLContentModificationDateKey error:NULL];
         return [dateA compare:dateB];
     }];
-    for (NSUInteger index = 0; index + 64 < ours.count; index++)
+    for (NSUInteger index = 0; index + keep < ours.count; index++)
         [manager removeItemAtURL:ours[index] error:NULL];
 }
 
@@ -1137,7 +1150,8 @@ static void notification_prune_attachments(void) {
 // file is enough and stays in NSTemporaryDirectory().
 static NSURL *notification_attachment_url(NSData *data, int *out_err) {
     *out_err = 0;
-    notification_prune_attachments();
+    notification_prune_files([NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES],
+                             @"aok-notification-", 64);
     NSString *extension = notification_image_extension(data);
     if (extension == nil) {
         *out_err = _EINVAL;
@@ -1153,6 +1167,118 @@ static NSURL *notification_attachment_url(NSData *data, int *out_err) {
         return nil;
     }
     return url;
+}
+
+// iOS plays a custom notification sound only from the app bundle or from the
+// Library/Sounds directory of the app's container, so a guest file cannot be
+// named where it is: it is copied there and played by its new name. The name
+// is unique, so editing the guest file later does not change what an already
+// pending notification will play.
+static NSURL *notification_sounds_directory(void) {
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *library = [manager URLForDirectory:NSLibraryDirectory
+                                     inDomain:NSUserDomainMask
+                            appropriateForURL:nil
+                                       create:YES
+                                        error:NULL];
+    if (library == nil)
+        return nil;
+    NSURL *directory = [library URLByAppendingPathComponent:@"Sounds" isDirectory:YES];
+    if (![manager createDirectoryAtURL:directory
+           withIntermediateDirectories:YES
+                            attributes:nil
+                                 error:NULL])
+        return nil;
+    return directory;
+}
+
+// The container format decides the extension iOS needs, and rejects a file
+// that only claims to be a sound. Within these containers the system decodes
+// linear PCM, MA4, uLaw and aLaw; any other encoding, and anything longer than
+// 30 seconds, is played as the default sound.
+static NSString *notification_sound_extension(NSData *data) {
+    const unsigned char *bytes = data.bytes;
+    NSUInteger length = data.length;
+    if (length >= 4 && memcmp(bytes, "caff", 4) == 0)
+        return @"caf";
+    if (length >= 12 && memcmp(bytes, "FORM", 4) == 0 &&
+            (memcmp(bytes + 8, "AIFF", 4) == 0 || memcmp(bytes + 8, "AIFC", 4) == 0))
+        return @"aiff";
+    if (length >= 12 && memcmp(bytes, "RIFF", 4) == 0 &&
+            memcmp(bytes + 8, "WAVE", 4) == 0)
+        return @"wav";
+    return nil;
+}
+
+// Read a guest path through iSH's own filesystem. A host open() would look in
+// the app's sandbox, not where the guest means; generic_open resolves the path
+// exactly as the writing process would, relative paths included. This runs on
+// the guest task that wrote, so that task's filesystem context is current.
+static NSData *notification_read_guest_file(NSString *path, int *out_err) {
+    *out_err = 0;
+    if (current == NULL) {
+        *out_err = _EIO;
+        return nil;
+    }
+    struct fd *fd = generic_open(path.fileSystemRepresentation, O_RDONLY_, 0);
+    if (IS_ERR(fd)) {
+        *out_err = _EIO;
+        return nil;
+    }
+    if (!S_ISREG(fd->type)) {
+        // A directory, fifo or device would block, or never end.
+        fd_close(fd);
+        *out_err = _EINVAL;
+        return nil;
+    }
+    NSMutableData *data = [NSMutableData data];
+    char buffer[65536];
+    for (;;) {
+        ssize_t got = generic_read(fd, buffer, sizeof(buffer));
+        if (got < 0) {
+            fd_close(fd);
+            *out_err = _EIO;
+            return nil;
+        }
+        if (got == 0)
+            break;
+        if (data.length + (NSUInteger) got > NOTIFICATION_MAX_SOUND_BYTES) {
+            fd_close(fd);
+            *out_err = _EINVAL;
+            return nil;
+        }
+        [data appendBytes:buffer length:(NSUInteger) got];
+    }
+    fd_close(fd);
+    if (data.length == 0) {
+        *out_err = _EINVAL;
+        return nil;
+    }
+    return data;
+}
+
+static NSString *notification_install_sound(NSData *data, int *out_err) {
+    *out_err = 0;
+    NSString *extension = notification_sound_extension(data);
+    if (extension == nil) {
+        *out_err = _EINVAL;
+        return nil;
+    }
+    NSURL *directory = notification_sounds_directory();
+    if (directory == nil) {
+        *out_err = _EIO;
+        return nil;
+    }
+    NSString *name = [NSString stringWithFormat:@"aok-sound-%@.%@",
+                      [[NSUUID UUID] UUIDString], extension];
+    if (![data writeToURL:[directory URLByAppendingPathComponent:name]
+                  options:NSDataWritingAtomic
+                    error:NULL]) {
+        *out_err = _EIO;
+        return nil;
+    }
+    notification_prune_files(directory, @"aok-sound-", 32);
+    return name;
 }
 
 // Partial-document state, one entry per open /dev/notification descriptor. It
@@ -1217,9 +1343,24 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
                                                          delay:historyDelay fromGuest:YES];
     if (history.muted) {
         // Mute promises not to fail a write, so it must come before anything
-        // that can fail -- an image fetch in particular.
+        // that can fail -- an image fetch or a sound file read in particular.
         [history setOutcome:AOKNotificationOutcomeMuted forRecord:record];
         return (ssize_t) size;
+    }
+
+    // A string sound names a file in the guest filesystem. It is read and
+    // installed before the request is built, so a missing, oversized or
+    // undecodable file fails the write instead of posting silently.
+    if (spec.soundPath != nil) {
+        NSData *soundData = notification_read_guest_file(spec.soundPath, &err);
+        if (soundData == nil)
+            return err;
+        if ([deadline timeIntervalSinceNow] <= 0)
+            return _ETIMEDOUT;
+        NSString *soundName = notification_install_sound(soundData, &err);
+        if (soundName == nil)
+            return err;
+        spec.content.sound = [UNNotificationSound soundNamed:soundName];
     }
 
     // An attached image has to be a local file before the request is created.

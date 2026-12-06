@@ -26,7 +26,7 @@ jq -nc --arg t "$host" --arg b "$msg" '{title:$t, body:$b}' > /dev/notification
 | `subtitle` | string | a second, smaller line under the title |
 | `body` | string | the text under it |
 | `message`, `text` | string | aliases for `body` |
-| `sound` | `true` or `false` | `true` plays the default notification sound, `false` (or leaving it out) is silent |
+| `sound` | `true`, `false`, or a path | `true` plays the default sound, `false` (or leaving it out) is silent; a path names a CAF, AIFF or WAV file in the guest filesystem to play instead |
 | `badge` | integer | the app icon's badge number; `0` clears it |
 | `level` | `"passive"`, `"active"`, `"timeSensitive"` | how urgently iOS may interrupt |
 | `relevance` | number, 0 to 1 | orders the notification in a summary |
@@ -102,6 +102,27 @@ Tapping the notification itself opens its `url`, if it has one. A button with a
 `url` also opens it; a button without one just opens the app (or does nothing,
 if `foreground` is false). A button's URL is remembered across app launches, so
 a notification that was scheduled before a restart still opens the right link.
+
+## Your own sound
+
+`sound` also takes a path to a sound file in the guest's own filesystem, which
+is read when you write and played instead of the default:
+
+```sh
+echo '{"title":"Build","body":"failed","sound":"/root/alert.caf"}' > /dev/notification
+echo '{"title":"Build","body":"failed","sound":"./alert.wav"}' > /dev/notification
+```
+
+A relative path is resolved from the writer's current directory, exactly as for
+any other file the process opens; there is no shell expansion, so `~` is not
+special. The file's contents decide the format — CAF, AIFF/AIFC and WAV are
+accepted, and the name and extension do not matter — and it must be at most
+8 MB. iOS decodes linear PCM, MA4, µLaw and aLaw inside those containers; any
+other encoding, or a sound longer than 30 seconds, plays as the default sound.
+
+The file is copied into the app's own `Library/Sounds` under a unique name, so
+editing or deleting the guest file afterwards does not change a notification
+that is already scheduled. Copies are pruned to the newest 32.
 
 ## Images and links
 
@@ -189,17 +210,20 @@ told about a command you have already started.
     of the wrong type; an unknown `present` or `level` value; a negative
     `delay`; `repeat` without a `delay` of at least 60; `at` in the past or
     combined with `delay`; both `image` and `imageBase64`; an image that is not
-    `https`, not PNG/JPEG/GIF, or over 10 MB; more than 10 buttons, a button
-    without an `id` or `title`, or duplicate button ids; or a write over 16 MiB;
+    `https`, not PNG/JPEG/GIF, or over 10 MB; a `sound` path whose file is not
+    CAF, AIFF or WAV, or is over 8 MB; more than 10 buttons, a button without
+    an `id` or `title`, or duplicate button ids; or a write over 16 MiB;
   - "operation not permitted" (`EPERM`): notifications are not allowed;
   - "connection timed out" (`ETIMEDOUT`): iOS did not answer within five
     seconds — normally the first write, while the permission request is up — or
     an `image` URL did not finish downloading. The five seconds cover the image
     download and the post together, not each;
-  - "input/output error" (`EIO`): an `image` URL could not be fetched.
+  - "input/output error" (`EIO`): an `image` URL could not be fetched, or a
+    `sound` path could not be opened or read.
 - **Mute does not fail a write.** A muted write returns success, so a script
   cannot tell; the Notifications applet lists it as Muted. A muted write does
-  not resolve an `image`, so it neither downloads nor fails on one.
+  not resolve an `image` or read a `sound` file, so it neither downloads nor
+  fails on one.
 - **A trailing newline is fine**, so `echo` works without `-n`. A write that is
   only a newline does nothing.
 - **Reading it returns nothing** — end of file at once.
