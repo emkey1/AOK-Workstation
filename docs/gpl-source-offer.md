@@ -161,8 +161,8 @@ Items 1 and 2 remain. They are decisions, below.
    it:
 
    ```
-   tools/fetch-root-source.py devuan-minirootfs-6.0-aarch64.tar.xz --dry-run
-   tools/fetch-root-source.py devuan-minirootfs-6.0-aarch64.tar.xz -o source/
+   tools/fetch-root-source.py deps/rootfs-manifest/archives/devuan-minirootfs-6.0-aarch64.tar.xz --dry-run
+   tools/fetch-root-source.py deps/rootfs-manifest/archives/devuan-minirootfs-6.0-aarch64.tar.xz -o source/
    ```
 
    For the Devuan image that is **66 source packages, 212 files, 340 MB** --

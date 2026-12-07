@@ -486,7 +486,9 @@ needs the matching native program to be present.
 Bundled in the app: Alpine 3.24.2 and Devuan 6 (excalibur), `aarch64` only. The
 Xcode "Download Root" phase installs those two archives and deletes the i386 and
 x86_64 ones from Resources, so they are the only roots present before any
-download. The same two distros for `i386`, `x86_64` and `riscv64` (Alpine as
+download. The Devuan archive is read from `deps/rootfs-manifest/archives`: this
+repository tracks no Devuan image of its own, so a build needs that submodule.
+The same two distros for `i386`, `x86_64` and `riscv64` (Alpine as
 both 3.24.2 and 3.23.3), plus Arch and PSCAL + SmallCLUE, are downloadable from
 within the app; the catalogue is [deps/rootfs-manifest](deps/rootfs-manifest).
 `ISH_BOOT_ROOT=<name>` in the launch environment boots a named root for one

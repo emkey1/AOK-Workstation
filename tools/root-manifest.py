@@ -7,7 +7,7 @@ from. Nothing else in this repository records that, and it is unrecoverable
 once the image is rebuilt -- so run this for every image we ship and keep the
 output with the release.
 
-    tools/root-manifest.py devuan-minirootfs-6.0-aarch64.tar.xz
+    tools/root-manifest.py deps/rootfs-manifest/archives/devuan-minirootfs-6.0-aarch64.tar.xz
     tools/root-manifest.py *.tar.xz -o docs/root-manifests
 
 Reads the package database out of the image without extracting it:

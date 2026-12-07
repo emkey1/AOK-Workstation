@@ -4,7 +4,10 @@
 # Build *minimal* Devuan 6 "Excalibur" rootfs tarballs for AOK-Workstation, the Devuan
 # analog of the bundled `alpine-minirootfs-3.23.3-x86{,_64}.tar.gz` images.
 #
-# Produces (in OUT_DIR, default = repo root):
+# Produces (in OUT_DIR, default = repo root, where .gitignore keeps them out
+# of git: this repository tracks no Devuan image. To publish one, copy it to
+# deps/rootfs-manifest/archives and commit it there; the app bundles the
+# aarch64 image from that directory, and the others are downloads):
 #   devuan-minirootfs-6.0-x86.tar.gz      i386  (i686)
 #   devuan-minirootfs-6.0-x86_64.tar.gz   amd64 (x86_64)
 #   devuan-minirootfs-6.0-aarch64.tar.gz  arm64 (aarch64) -- matches the

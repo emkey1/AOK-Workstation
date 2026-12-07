@@ -6,8 +6,8 @@ source for the binaries in a given build. This is how that promise is kept:
 point it at the same image tools/root-manifest.py described, and it resolves
 every binary package back to its source package and downloads it.
 
-    tools/fetch-root-source.py devuan-minirootfs-6.0-aarch64.tar.xz --dry-run
-    tools/fetch-root-source.py devuan-minirootfs-6.0-aarch64.tar.xz -o source/
+    tools/fetch-root-source.py deps/rootfs-manifest/archives/devuan-minirootfs-6.0-aarch64.tar.xz --dry-run
+    tools/fetch-root-source.py deps/rootfs-manifest/archives/devuan-minirootfs-6.0-aarch64.tar.xz -o source/
 
 Resolution is exact rather than guessed. The archive's own Sources index gives
 the source package's version, its pool directory and a SHA-256 for every file,
