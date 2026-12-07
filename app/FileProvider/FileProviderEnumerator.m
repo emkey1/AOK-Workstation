@@ -148,7 +148,7 @@ static NSNumber *ISHFileProviderEnumeratorDurationMilliseconds(NSTimeInterval st
         // direct children unresolvable (every lookup missed -> empty listing).
         NSString *childPath = [NSString stringWithFormat:@"%@/%@", path, name];
         db_begin_read(&_item.mount->db);
-        inode_t inode = path_get_inode(&_item.mount->db, childPath.fileSystemRepresentation);
+        inode_t inode = path_get_inode(&_item.mount->db, ISHFileProviderCPath(childPath));
         db_commit(&_item.mount->db);
         NSString *childIdent;
         if (inode == 0) {

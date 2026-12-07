@@ -33,8 +33,22 @@ os_log_t ISHFileProviderLog(void) {
     return log;
 }
 
+// -fileSystemRepresentation raises NSInvalidArgumentException on an empty
+// string, and here an empty path is an ordinary value: it is a root's own "/",
+// as the db and -[FileProviderItem path] spell it. An uncaught exception ends
+// the extension, and Files asks again the moment it is back, so one such path
+// in a folder was a crash on every visit. Build 570: 31 of its 33 TestFlight
+// crashes were one iPhone listing a folder that held a symlink to the root
+// (-[FileProviderItem resolveFakeLink]). Every guest or host-relative path
+// handed to the db or to an *at() call goes through here.
+const char *ISHFileProviderCPath(NSString *path) {
+    if (path.length == 0)
+        return "";
+    return path.fileSystemRepresentation;
+}
+
 NSString *ISHHostPathForGuestPath(NSString *path) {
-    const char *guest = path.fileSystemRepresentation;
+    const char *guest = ISHFileProviderCPath(path);
     size_t size = strlen(guest) * 3 + 2;
     char *buf = malloc(size);
     if (buf == NULL)
@@ -46,7 +60,7 @@ NSString *ISHHostPathForGuestPath(NSString *path) {
 }
 
 NSString *ISHGuestPathForHostPath(NSString *path) {
-    char *buf = strdup(path.fileSystemRepresentation);
+    char *buf = strdup(ISHFileProviderCPath(path));
     if (buf == NULL)
         return path;
     fake_path_from_host(buf);
@@ -801,7 +815,7 @@ static void ISHFileProviderRetireOnMac(void) {
     db_begin_write(&mount->db);
     struct ish_stat stat;
     NSString *parentPath = [path substringToIndex:[path rangeOfString:@"/" options:NSBackwardsSearch].location];
-    if (!path_read_stat(&mount->db, parentPath.fileSystemRepresentation, &stat, NULL)) {
+    if (!path_read_stat(&mount->db, ISHFileProviderCPath(parentPath), &stat, NULL)) {
         db_rollback(&mount->db);
         [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         if (error != nil)
@@ -809,9 +823,9 @@ static void ISHFileProviderRetireOnMac(void) {
         return NO;
     }
     stat.mode = (stat.mode & ~S_IFMT) | S_IFDIR;
-    path_create(&mount->db, path.fileSystemRepresentation, &stat);
+    path_create(&mount->db, ISHFileProviderCPath(path), &stat);
     if (inode != NULL)
-        *inode = path_get_inode(&mount->db, path.fileSystemRepresentation);
+        *inode = path_get_inode(&mount->db, ISHFileProviderCPath(path));
     db_commit(&mount->db);
     return YES;
 }
@@ -826,7 +840,7 @@ static void ISHFileProviderRetireOnMac(void) {
     db_begin_write(&mount->db);
     struct ish_stat stat;
     NSString *parentPath = [path substringToIndex:[path rangeOfString:@"/" options:NSBackwardsSearch].location];
-    if (!path_read_stat(&mount->db, parentPath.fileSystemRepresentation, &stat, NULL)) {
+    if (!path_read_stat(&mount->db, ISHFileProviderCPath(parentPath), &stat, NULL)) {
         db_rollback(&mount->db);
         [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         if (error != nil)
@@ -834,9 +848,9 @@ static void ISHFileProviderRetireOnMac(void) {
         return NO;
     }
     stat.mode = (stat.mode & ~S_IFMT & ~0111) | S_IFREG;
-    path_create(&mount->db, path.fileSystemRepresentation, &stat);
+    path_create(&mount->db, ISHFileProviderCPath(path), &stat);
     if (inode != NULL)
-        *inode = path_get_inode(&mount->db, path.fileSystemRepresentation);
+        *inode = path_get_inode(&mount->db, ISHFileProviderCPath(path));
     db_commit(&mount->db);
     return YES;
 }
@@ -1000,8 +1014,8 @@ static BOOL ISHFileProviderItemIsChangeable(FileProviderItem *item, NSFileProvid
             return NO;
     }
     db_begin_write(&mount->db);
-    path_unlink(&mount->db, path.fileSystemRepresentation);
-    const char *hostPath = ISHHostPathForGuestPath(path).fileSystemRepresentation;
+    path_unlink(&mount->db, ISHFileProviderCPath(path));
+    const char *hostPath = ISHFileProviderCPath(ISHHostPathForGuestPath(path));
     int err = unlinkat(mount->root_fd, fix_path(hostPath), 0);
     if (err < 0)
         err = unlinkat(mount->root_fd, fix_path(hostPath), AT_REMOVEDIR);
@@ -1051,9 +1065,9 @@ static BOOL ISHFileProviderItemIsChangeable(FileProviderItem *item, NSFileProvid
 
 - (BOOL)doRename:(NSString *)src to:(NSString *)dst mount:(struct fakefs_mount *)mount itemIdentifier:(NSFileProviderItemIdentifier)identifier error:(NSError **)error {
     db_begin_write(&mount->db);
-    path_rename(&mount->db, src.fileSystemRepresentation, dst.fileSystemRepresentation);
-    int err = renameat(mount->root_fd, fix_path(ISHHostPathForGuestPath(src).fileSystemRepresentation),
-                       mount->root_fd, fix_path(ISHHostPathForGuestPath(dst).fileSystemRepresentation));
+    path_rename(&mount->db, ISHFileProviderCPath(src), ISHFileProviderCPath(dst));
+    int err = renameat(mount->root_fd, fix_path(ISHFileProviderCPath(ISHHostPathForGuestPath(src))),
+                       mount->root_fd, fix_path(ISHFileProviderCPath(ISHHostPathForGuestPath(dst))));
     if (err < 0) {
         db_rollback(&mount->db);
         if (error != nil)

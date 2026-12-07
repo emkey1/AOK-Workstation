@@ -55,4 +55,9 @@ FOUNDATION_EXPORT void ISHFileProviderRecordBreadcrumb(NSString *event, NSDictio
 FOUNDATION_EXPORT NSString *ISHHostPathForGuestPath(NSString *path);
 FOUNDATION_EXPORT NSString *ISHGuestPathForHostPath(NSString *path);
 
+// A guest or host-relative path as a C string, for the db and the *at() calls.
+// Use this, never -fileSystemRepresentation: that raises on an empty string,
+// and a root's own "/" is the empty path here.
+FOUNDATION_EXPORT const char *ISHFileProviderCPath(NSString * _Nullable path);
+
 NS_ASSUME_NONNULL_END

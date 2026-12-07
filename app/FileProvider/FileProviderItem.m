@@ -164,7 +164,7 @@ NSFileProviderItemIdentifier ISHFileProviderInnerIdentifier(NSFileProviderItemId
         // A resolved symlink: open what it points at, by path. The inode in
         // our identifier is the link's, and opening by it would give back the
         // marker file the link is stored as.
-        const char *host = fix_path(ISHHostPathForGuestPath(self.resolvedLinkPath).fileSystemRepresentation);
+        const char *host = fix_path(ISHFileProviderCPath(ISHHostPathForGuestPath(self.resolvedLinkPath)));
         fd = openat(self.mount->root_fd, host, O_RDWR);
         if (fd == -1)
             fd = openat(self.mount->root_fd, host, O_RDONLY | O_NONBLOCK);
@@ -173,7 +173,7 @@ NSFileProviderItemIdentifier ISHFileProviderInnerIdentifier(NSFileProviderItemId
     } else if (self.isVirtualItem) {
         NSString *path = self.virtualPath;
         if (path != nil) {
-            const char *host = fix_path(ISHHostPathForGuestPath(path).fileSystemRepresentation);
+            const char *host = fix_path(ISHFileProviderCPath(ISHHostPathForGuestPath(path)));
             // O_NONBLOCK: everything the guest writes into /AOK/persist arrives
             // here as a virtual item, and realfs_mknod makes REAL host FIFOs
             // (fs/real.c). open(fifo, O_RDONLY) blocks until a writer appears,
@@ -257,7 +257,7 @@ static NSString *ISHFileProviderNormalizedGuestPath(NSString *path) {
 // app (Xcode will not carry a broken one), as a regular file holding the
 // target; fakefs_readlink tries both in this order, so this does too.
 - (NSString *)fakeLinkTargetAtGuestPath:(NSString *)guestPath {
-    const char *host = fix_path(ISHHostPathForGuestPath(guestPath).fileSystemRepresentation);
+    const char *host = fix_path(ISHFileProviderCPath(ISHHostPathForGuestPath(guestPath)));
     char buf[PATH_MAX + 1];
     ssize_t n = readlinkat(self.mount->root_fd, host, buf, sizeof(buf) - 1);
     if (n < 0 && errno == EINVAL) {
@@ -295,7 +295,9 @@ static NSString *ISHFileProviderNormalizedGuestPath(NSString *path) {
         NSString *resolved = ISHFileProviderNormalizedGuestPath(joined);
         struct ish_stat stat = {};
         db_begin_read(&self.mount->db);
-        inode_t inode = path_get_inode(&self.mount->db, resolved.fileSystemRepresentation);
+        // resolved is "" when the link points at the root itself ("/", or
+        // enough ".." to reach it), which is a directory like any other.
+        inode_t inode = path_get_inode(&self.mount->db, ISHFileProviderCPath(resolved));
         if (inode != 0)
             inode_read_stat(&self.mount->db, inode, &stat);
         db_commit(&self.mount->db);
@@ -610,7 +612,7 @@ static const unsigned ISHFileProviderChildItemCountCap = 2000;
     int dst = -1;
     struct stat itemStat, dstStat;
     if (fstat(_fd, &itemStat) == 0 &&
-        fake_path_to_host(self.path.fileSystemRepresentation, host_path, sizeof(host_path)) != NULL)
+        fake_path_to_host(ISHFileProviderCPath(self.path), host_path, sizeof(host_path)) != NULL)
         dst = openat(self.mount->root_fd, fix_path(host_path), O_WRONLY | O_NOFOLLOW);
     NSString *failure = nil;
     if (dst < 0 || fstat(dst, &dstStat) < 0)
