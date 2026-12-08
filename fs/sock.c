@@ -5036,6 +5036,7 @@ struct inet_bind_info {
     sa_family_t family;
     uint16_t port;
     bool wildcard;
+    bool v6only;        // IPV6_V6ONLY; filled by inet_bind_info_for_sock
     uint32_t scope_id;
     union {
         struct in_addr v4;
@@ -5067,19 +5068,145 @@ static bool inet_bind_info_from_sockaddr(const struct sockaddr *sa, struct inet_
     return false;
 }
 
-static bool inet_bind_addr_overlaps(const struct inet_bind_info *a, const struct inet_bind_info *b) {
-    if (a->family != b->family || a->port != b->port)
+// How Linux classes an address for the comparison below: an IPv4 socket's
+// address counts as a v4-mapped one.
+enum inet_bind_kind { INET_BIND_ANY6, INET_BIND_MAPPED, INET_BIND_OTHER6 };
+
+static enum inet_bind_kind inet_bind_kind(const struct inet_bind_info *info) {
+    if (info->family == AF_INET)
+        return INET_BIND_MAPPED;
+    if (info->wildcard)
+        return INET_BIND_ANY6;
+    return IN6_IS_ADDR_V4MAPPED(&info->addr.v6) ? INET_BIND_MAPPED : INET_BIND_OTHER6;
+}
+
+// The IPv4 address a socket receives on (sk_rcv_saddr), network order: 0 is
+// the wildcard. An IPv6 socket on a real IPv6 address has none; Linux gives
+// it a placeholder no IPv4 bind can equal, and so does this.
+static uint32_t inet_bind_rcv_saddr4(const struct inet_bind_info *info, bool *none) {
+    *none = false;
+    if (info->family == AF_INET)
+        return info->addr.v4.s_addr;
+    if (info->wildcard)
+        return 0;
+    if (IN6_IS_ADDR_V4MAPPED(&info->addr.v6)) {
+        uint32_t v4;
+        memcpy(&v4, &info->addr.v6.s6_addr[12], sizeof(v4));
+        return v4;
+    }
+    *none = true;
+    return 0;
+}
+
+// Would `sk` (the socket binding) and `sk2` (one already bound) receive on an
+// overlapping address? Linux's inet_rcv_saddr_equal with wildcards matched, as
+// its bind-conflict check calls it: ipv4_rcv_saddr_equal for an IPv4 `sk`,
+// ipv6_rcv_saddr_equal for an IPv6 one. The two families meet here, which the
+// version before this did not allow for at all: it compared only sockets of
+// one family, so a dual-stack [::] listener and an IPv4 bind on the same port
+// never conflicted, and whichever of the two the host preferred for an IPv4
+// connection got it -- 127.0.0.1:P bound by one user over another user's
+// [::]:P listener took every loopback connection. The rule is not symmetric
+// in Linux and is not here: checked row by row against 6.12
+// (tests/manual/inet_bind_conflict.c).
+static bool inet_bind_addr_overlaps(const struct inet_bind_info *sk, const struct inet_bind_info *sk2) {
+    if (sk->port != sk2->port)
         return false;
-    if (a->wildcard || b->wildcard)
+    bool none1, none2;
+    uint32_t a1 = inet_bind_rcv_saddr4(sk, &none1);
+    uint32_t a2 = inet_bind_rcv_saddr4(sk2, &none2);
+    bool sk2_v6only = sk2->family == AF_INET6 && sk2->v6only;
+    if (sk->family == AF_INET) {
+        // An IPv6 socket on a real IPv6 address ([::1]) never collides with
+        // an IPv4 bind, not even 0.0.0.0 and not even without IPV6_V6ONLY.
+        // (Read literally, ipv4_rcv_saddr_equal says the wildcard does; 6.12
+        // says otherwise, and 6.12 is what this follows.)
+        if (sk2_v6only || none2)
+            return false;
+        return a1 == a2 || a1 == 0 || a2 == 0;
+    }
+    enum inet_bind_kind k1 = inet_bind_kind(sk), k2 = inet_bind_kind(sk2);
+    if (k1 == INET_BIND_MAPPED && k2 == INET_BIND_MAPPED) {
+        if (sk2_v6only)
+            return false;
+        return a1 == a2 || a1 == 0 || a2 == 0;
+    }
+    if (k1 == INET_BIND_ANY6 && k2 == INET_BIND_ANY6)
         return true;
-    if (a->family == AF_INET)
-        return a->addr.v4.s_addr == b->addr.v4.s_addr;
-    if (a->family == AF_INET6)
-        return memcmp(&a->addr.v6, &b->addr.v6, sizeof(a->addr.v6)) == 0 &&
-            a->scope_id == b->scope_id;
+    if (k2 == INET_BIND_ANY6 && !(sk2_v6only && k1 == INET_BIND_MAPPED))
+        return true;
+    if (k1 == INET_BIND_ANY6 && !(sk->v6only && k2 == INET_BIND_MAPPED))
+        return true;
+    if (sk2->family == AF_INET6)
+        return memcmp(&sk->addr.v6, &sk2->addr.v6, sizeof(sk->addr.v6)) == 0 &&
+            sk->scope_id == sk2->scope_id;
     return false;
 }
 
+static bool sock_host_v6only(struct fd *sock) {
+#ifdef IPV6_V6ONLY
+    int on = 0;
+    socklen_t on_len = sizeof(on);
+    if (sock->socket.domain == AF_INET6_ && sock->real_fd >= 0 &&
+            getsockopt(sock->real_fd, IPPROTO_IPV6, IPV6_V6ONLY, &on, &on_len) == 0)
+        return on != 0;
+#endif
+    return false;
+}
+
+// The address `other` holds as the guest sees it, if it holds one that a
+// bind can collide with.
+static bool sock_bound_inet_info(struct fd *other, struct inet_bind_info *info) {
+    struct sockaddr_storage addr = {};
+    socklen_t addr_len = sizeof(addr);
+    if (other->socket.bind_deferred) {
+        // A DEFERRED bind counts, and has to: it holds the slot from the
+        // guest's point of view while deliberately not holding it on the
+        // host, so the host can no longer be the thing that reports the
+        // conflict. Its address comes from what bind() was told, because the
+        // host does not have one for it yet.
+        addr_len = other->socket.deferred_addr_len;
+        if (addr_len > sizeof(addr))
+            addr_len = sizeof(addr);
+        memcpy(&addr, other->socket.deferred_addr, addr_len);
+    } else if (other->socket.inet_nat_bound) {
+        // On the host this one sits on 127.0.0.1:<ephemeral>; the endpoint
+        // the guest bound is the one a second bind collides with.
+        struct sockaddr_in *sin = (struct sockaddr_in *) &addr;
+        sin->sin_family = AF_INET;
+        sin->sin_addr.s_addr = other->socket.inet_nat_bound_addr;
+        sin->sin_port = other->socket.inet_nat_bound_port;
+    } else if (other->socket.type == SOCK_STREAM_ && !other->socket.listening) {
+        // Of the TCP sockets the host holds, only a listener occupies the
+        // slot. An established/accepted connection's local address happens to
+        // match its listener's (getsockname() on an accepted socket returns
+        // the same local port), so counting those would have any live
+        // connection -- e.g. the very ssh session used to restart sshd --
+        // block a fresh bind() on that port.
+        return false;
+    } else if (getsockname(other->real_fd, (struct sockaddr *) &addr, &addr_len) < 0) {
+        return false;
+    }
+    if (!inet_bind_info_from_sockaddr((const struct sockaddr *) &addr, info))
+        return false;
+    info->v6only = sock_host_v6only(other);
+    return true;
+}
+
+// Linux's bind conflict rule (inet_bind_conflict for TCP, udp_lib_lport_inuse
+// for UDP), over every socket of the caller's network namespace. `candidate`
+// is the address `sock` is binding, or is bound to and about to listen on.
+//
+// Two sockets on overlapping addresses of one port conflict unless
+//   - both have SO_REUSEADDR and the one already there is not listening, or
+//   - both have SO_REUSEPORT and were bound by the same effective uid.
+//
+// The host cannot be left to answer this. Every guest user is the same host
+// user, so Darwin's own "a different user may not take this port" does
+// nothing here, and its rules are BSD's besides: SO_REUSEADDR on the new
+// socket alone lets a specific address bind over a wildcard one, TCP or UDP,
+// and the more specific socket then receives. Between two guest users that is
+// one taking the other's connections.
 static bool sock_bound_inet_conflicts(struct fd *sock, const struct inet_bind_info *candidate) {
     struct task_snapshot snapshot = {};
     bool conflict = false;
@@ -5103,45 +5230,22 @@ static bool sock_bound_inet_conflicts(struct fd *sock, const struct inet_bind_in
             // from anyone outside it.
             if (other->socket.net_ns != sock->socket.net_ns)
                 continue;
-            if (other->socket.domain != sock->socket.domain ||
+            if ((other->socket.domain != AF_INET_ && other->socket.domain != AF_INET6_) ||
                     other->socket.type != sock->socket.type ||
                     other->real_fd < 0) {
                 continue;
             }
-            // Only an actual listener occupies the bind slot for a given
-            // address:port. An established/accepted connection's local
-            // address happens to match its listener's (getsockname() on an
-            // accepted socket returns the same local port), so without this
-            // check any live connection -- e.g. the very ssh session used to
-            // restart sshd -- would falsely block a fresh bind() on that port.
-            //
-            // A DEFERRED bind counts too, and has to: it holds the slot from
-            // the guest's point of view while deliberately not holding it on
-            // the host, so the host can no longer be the thing that reports
-            // the conflict. Its address comes from what bind() was told,
-            // because the host does not have one for it yet.
-            struct sockaddr_storage other_addr = {};
-            socklen_t other_addr_len = sizeof(other_addr);
-            if (other->socket.bind_deferred) {
-                other_addr_len = other->socket.deferred_addr_len;
-                if (other_addr_len > sizeof(other_addr))
-                    other_addr_len = sizeof(other_addr);
-                memcpy(&other_addr, other->socket.deferred_addr, other_addr_len);
-            } else if (!other->socket.listening) {
-                continue;
-            } else if (getsockname(other->real_fd, (struct sockaddr *) &other_addr,
-                        &other_addr_len) < 0) {
-                continue;
-            }
             struct inet_bind_info other_info = {};
-            if (!inet_bind_info_from_sockaddr((const struct sockaddr *) &other_addr, &other_info))
+            if (!sock_bound_inet_info(other, &other_info))
                 continue;
             if (!inet_bind_addr_overlaps(candidate, &other_info))
                 continue;
+            if (sock->socket.reuseaddr && other->socket.reuseaddr &&
+                    !(other->socket.type == SOCK_STREAM_ && other->socket.listening))
+                continue;
             // Linux has required identical socket euid across an
             // SO_REUSEPORT group since v3.9, precisely so an unprivileged user
-            // cannot join a root daemon's port and take its connections. We
-            // checked only that both had the flag set.
+            // cannot join a root daemon's port and take its connections.
             if (sock->socket.reuseport && other->socket.reuseport &&
                     sock->socket.bind_euid == other->socket.bind_euid)
                 continue;
@@ -7420,6 +7524,24 @@ static int sock_bind_materialize(struct fd *sock) {
     return 0;
 }
 
+// Two UDP sockets that both have SO_REUSEADDR may bind one address and port
+// on Linux (what an mDNS or SSDP listener relies on: several processes on
+// 0.0.0.0:5353). Darwin wants SO_REUSEPORT on both for that and answers
+// EADDRINUSE to SO_REUSEADDR alone. So a UDP socket bound with SO_REUSEADDR
+// gets the host's SO_REUSEPORT too. Who may actually share is decided by
+// sock_bound_inet_conflicts before the host is asked, by Linux's rule;
+// getsockopt(SO_REUSEPORT) goes on reporting what the guest set.
+static void sock_udp_reuseaddr_share(struct fd *sock) {
+#ifdef SO_REUSEPORT
+    if (sock->socket.type != SOCK_DGRAM_ || sock->real_fd < 0 || !sock->socket.reuseaddr)
+        return;
+    if (sock->socket.domain != AF_INET_ && sock->socket.domain != AF_INET6_)
+        return;
+    int on = 1;
+    (void) setsockopt(sock->real_fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));
+#endif
+}
+
 static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t sockaddr_len) {
     STRACE("bind(%d, 0x%llx, %d)", sock_fd, (unsigned long long) sockaddr_addr, sockaddr_len);
     int_t sock_err;
@@ -7476,14 +7598,17 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
 
 #if defined(__APPLE__)
     if ((sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
-            sock->socket.type == SOCK_STREAM_) {
+            (sock->socket.type == SOCK_STREAM_ || sock->socket.type == SOCK_DGRAM_)) {
         struct inet_bind_info candidate = {};
-        if (inet_bind_info_from_sockaddr((const struct sockaddr *) &sockaddr, &candidate) &&
-                sock_bound_inet_conflicts(sock, &candidate)) {
-            return _EADDRINUSE;
+        if (inet_bind_info_from_sockaddr((const struct sockaddr *) &sockaddr, &candidate)) {
+            candidate.v6only = sock_host_v6only(sock);
+            if (sock_bound_inet_conflicts(sock, &candidate))
+                return _EADDRINUSE;
         }
     }
 #endif
+
+    sock_udp_reuseaddr_share(sock);
 
     if (sock_bind_should_defer(sock, &sockaddr) &&
             sock_bind_probe_ok(sock, &sockaddr, sockaddr_len)) {
@@ -8411,6 +8536,21 @@ int_t sys_listen(fd_t sock_fd, int_t backlog) {
         sock->socket.listening = true;
         return 0;
     }
+#if defined(__APPLE__)
+    // Linux asks the conflict question again at listen(). Two SO_REUSEADDR
+    // sockets may both be BOUND to one address, but only one may listen: the
+    // second listen() is EADDRINUSE. Without the question here that fell to
+    // the host, which lets 127.0.0.1:P listen beside a 0.0.0.0:P listener
+    // when both have SO_REUSEADDR and then hands it the loopback connections
+    // -- so binding first and listening second got round the check in bind().
+    if (!sock->socket.listening && sock->socket.type == SOCK_STREAM_ &&
+            (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
+            (sock->socket.bind_deferred || sock->socket.inet_nat_bound)) {
+        struct inet_bind_info own = {};
+        if (sock_bound_inet_info(sock, &own) && sock_bound_inet_conflicts(sock, &own))
+            return _EADDRINUSE;
+    }
+#endif
     // The bind was deferred so the port would not sit on the host in a state
     // where Darwin swallows connections; this is the moment it must be real.
     int bind_err = sock_bind_materialize(sock);
@@ -10635,6 +10775,13 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         // the read has to answer everywhere too.
         passcred = sock->socket.unix_passcred;
         sockopt_store_value(value, user_value_len, &value_len, &passcred, sizeof(passcred));
+    } else if (level == SOL_SOCKET_ && option == SO_REUSEPORT_ &&
+            sock->socket.type == SOCK_DGRAM_ && sock->real_fd >= 0 &&
+            (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)) {
+        // What the guest set, not what the host has: bind() turns the host's
+        // on for a UDP socket with SO_REUSEADDR (sock_udp_reuseaddr_share).
+        dword_t reuseport = sock->socket.reuseport ? 1 : 0;
+        sockopt_store_value(value, user_value_len, &value_len, &reuseport, sizeof(reuseport));
     } else if (level == SOL_SOCKET_ && option == SO_ACCEPTCONN_) {
         // Report our own tracked listen() state. Darwin's getsockopt does not
         // support querying SO_ACCEPTCONN (it returns ENOPROTOOPT), so passing

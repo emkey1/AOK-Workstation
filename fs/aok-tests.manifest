@@ -281,6 +281,7 @@ ptrace_stop_restart.c
 ptrace_seize_trap_stop.c
 ptrace_spinning_thread.c
 inet_nat_bind.c
+inet_bind_conflict.c
 signal_process_target.c
 exec_de_thread.c
 tty_hangup_signal.c
