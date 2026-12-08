@@ -1072,11 +1072,55 @@ static bool signal_traced_not_ignored(struct task *task, int sig) {
     return task->ptrace.traced && sig != SIGKILL_;
 }
 
+// RLIMIT_SIGPENDING of the process `task` is in. Read without group->lock,
+// which is not taken under sighand->lock: one word, and a limit that changes
+// as a signal is sent may be either.
+static rlim_t_ signal_queue_limit(struct task *task) {
+    return task->group->limits[RLIMIT_SIGPENDING_].cur;
+}
+
+// Whether `task` has as many signals queued as `limit` allows, its own and
+// its process's together; the walk stops there. Caller holds sighand->lock.
+static bool signal_queue_full_locked(struct task *task, struct sighand *sighand, rlim_t_ limit) {
+    if (limit == RLIM_INFINITY_)
+        return false;
+    rlim_t_ count = 0;
+    struct sigqueue *sigqueue;
+    list_for_each_entry(&sighand->queue, sigqueue, queue) {
+        if (++count >= limit)
+            return true;
+    }
+    list_for_each_entry(&task->queue, sigqueue, queue) {
+        if (++count >= limit)
+            return true;
+    }
+    return limit == 0;
+}
+
 // Put one signal on a queue, a POSIX timer's own or not (struct sigqueue).
 // Caller holds sighand->lock.
+//
+// Realtime signals queue an entry a send, and `limit`, the receiver's
+// RLIMIT_SIGPENDING, is what bounds that: a process that blocked one and went
+// on sending it grew the queue until the app's memory was gone. Linux counts
+// what is queued for a user and past the limit makes the signal pending
+// without an entry (send_signal_locked, TRACE_SIGNAL_LOSE_INFO). Here the
+// count is the receiving thread's queue and its process's -- `task` and
+// `sighand` -- and a signal past it is dropped when one of its
+// number is queued already -- it stays pending, which is all Linux keeps of
+// it -- and queued when none is, so that it is pending at all: at most one
+// entry a signal number over the limit. The senders Linux refuses with EAGAIN
+// are refused before they get here (signal_send_refused_full). A timer's own
+// entry stands for the one Linux allocated with the timer, and standard
+// signals never have more than one entry each.
 static void signal_enqueue_locked(struct list *queue, sigset_t_ *pending, int sig,
-        struct siginfo_ info, bool from_timer) {
+        struct siginfo_ info, bool from_timer, struct task *task, struct sighand *sighand) {
+    if (signal_is_realtime(sig) && !from_timer && sigset_has(*pending, sig) &&
+            signal_queue_full_locked(task, sighand, signal_queue_limit(task)))
+        return;
     struct sigqueue *sigqueue = malloc(sizeof(struct sigqueue));
+    if (sigqueue == NULL)
+        return;
     sigqueue->info = info;
     sigqueue->info.sig = sig;
     sigqueue->from_timer = from_timer;
@@ -1112,7 +1156,8 @@ static void deliver_signal_unlocked_locked(struct task *task, struct sighand *si
     // queued stops it, and that is an overrun (signal_timer_count_overrun).
     bool already_pending = !signal_is_realtime(sig) && sigset_has(task->pending, sig);
     if (!already_pending || from_timer)
-        signal_enqueue_locked(&task->queue, &task->pending, sig, info, from_timer);
+        signal_enqueue_locked(&task->queue, &task->pending, sig, info, from_timer,
+                task, sighand);
     // signalfd_wakeup_task is a best-effort, idempotent poke (see its own
     // comment: a signalfd's readiness is re-checked on the next scan/timeout
     // regardless), so -- like signal_wake_task below -- it must run even when
@@ -1316,7 +1361,8 @@ static void deliver_signal_to_group_locked(struct sighand *sighand, struct task 
     // deliver_signal_unlocked_locked.
     bool already_pending = !signal_is_realtime(sig) && sigset_has(sighand->pending, sig);
     if (!already_pending || from_timer)
-        signal_enqueue_locked(&sighand->queue, &sighand->pending, sig, info, from_timer);
+        signal_enqueue_locked(&sighand->queue, &sighand->pending, sig, info, from_timer,
+                target, sighand);
 
     // Every signalfd watching for it, in whichever thread: Linux's
     // signalfd_notify wakes them all, whether or not a thread takes it.
@@ -5017,6 +5063,30 @@ bool may_signal_task(struct task *task, dword_t sig) {
 // send_signal does for SIGCONT and the stop signals. It has both now:
 // signal_prepare_stop_cont, on every queue of the process, and
 // signal_resume_group.
+// A realtime signal that is not kill()'s own -- sigqueue's, tkill's and
+// tgkill's, anything whose si_code is not SI_USER -- is refused with EAGAIN
+// when the receiver's queue is at its RLIMIT_SIGPENDING: Linux's
+// send_signal_locked, TRACE_SIGNAL_OVERFLOW_FAIL. Measured on 6.12 with a
+// limit of 8 and the queue full: sigqueue, tkill and tgkill of a realtime
+// signal EAGAIN and it is not pending; kill of one, and tgkill or sigqueue of
+// a standard one, 0 and pending; sigqueue of an ignored one 0. Asked before
+// the send rather than as part of it, so a send racing another can find room
+// gone; the queue is bounded all the same (signal_enqueue_locked).
+static bool signal_send_refused_full(struct task *task, int sig, const struct siginfo_ *info) {
+    if (sig <= 0 || sig >= NUM_SIGS || !signal_is_realtime(sig) || info->code == SI_USER_)
+        return false;
+    struct sighand *sighand = task->sighand;
+    if (sighand == NULL || task->zombie || task->exiting)
+        return false;
+    lock(&sighand->lock, 0);
+    bool ignored = signal_action(sighand, sig) == SIGNAL_IGNORE &&
+        !signal_traced_not_ignored(task, sig) &&
+        !sigset_has(task->blocked | task->waiting, sig);
+    bool full = !ignored && signal_queue_full_locked(task, sighand, signal_queue_limit(task));
+    unlock(&sighand->lock);
+    return full;
+}
+
 static int signal_send_checked(struct task *task, dword_t sig, struct siginfo_ info,
         bool process) {
     // FIXME: Need to check references to kernel here to be sure they are zero
@@ -5049,6 +5119,8 @@ static int signal_send_checked(struct task *task, dword_t sig, struct siginfo_ i
     if (info.kill.pid == current->tgid)
         info.kill.pid = task->pid_ns == NULL || pid_ns_in(current->pid_ns, task->pid_ns) ?
             current_pid_shown(current->tgid) : 0;
+    if (signal_send_refused_full(task, (int) sig, &info))
+        return _EAGAIN;
     if (process) {
         send_signal_to_process(task, (int) sig, info);
     } else {
