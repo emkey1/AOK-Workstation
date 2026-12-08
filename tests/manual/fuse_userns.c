@@ -33,6 +33,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <dirent.h>
 #include <grp.h>
 #include <unistd.h>
 
@@ -42,6 +43,9 @@
 #define FUSE_FORGET 2
 #define FUSE_GETATTR 3
 #define FUSE_INIT 26
+#define FUSE_OPENDIR 27
+#define FUSE_READDIR 28
+#define FUSE_RELEASEDIR 29
 #define FUSE_INTERRUPT 36
 #define FUSE_DESTROY 38
 #define FUSE_BATCH_FORGET 42
@@ -60,6 +64,9 @@ struct fuse_entry_out {
 };
 struct fuse_attr_out { uint64_t attr_valid; uint32_t attr_valid_nsec, dummy; struct fuse_wire_attr attr; };
 struct fuse_init_in { uint32_t major, minor, max_readahead, flags; };
+struct fuse_open_out { uint64_t fh; uint32_t open_flags, padding; };
+struct fuse_read_in { uint64_t fh, offset; uint32_t size, read_flags; uint64_t lock_owner; uint32_t flags, padding; };
+struct fuse_dirent { uint64_t ino, off; uint32_t namelen, type; };
 struct fuse_init_out {
     uint32_t major, minor, max_readahead, flags;
     uint16_t max_background, congestion_threshold;
@@ -141,6 +148,32 @@ static void daemon_loop(void) {
             struct fuse_attr_out out = {0};
             fill(&out.attr, in->nodeid);
             reply(in->unique, 0, &out, sizeof(out));
+        } else if (in->opcode == FUSE_OPENDIR) {
+            struct fuse_open_out out = {0};
+            reply(in->unique, 0, &out, sizeof(out));
+        } else if (in->opcode == FUSE_RELEASEDIR) {
+            reply(in->unique, 0, NULL, 0);
+        } else if (in->opcode == FUSE_READDIR) {
+            // The root's listing, the entries after the offset asked for: ".",
+            // "..", "f", and then a name no directory can hold, with a good
+            // one after it.
+            static const char *const names[] = {".", "..", "f", "up/f", "g"};
+            struct fuse_read_in *rd = (void *) arg;
+            char stream[256];
+            size_t pos = 0;
+            for (uint64_t i = rd->offset; i < sizeof(names) / sizeof(names[0]); i++) {
+                struct fuse_dirent de = {.ino = i + 1, .off = i + 1,
+                        .namelen = (uint32_t) strlen(names[i]), .type = i < 2 ? 4 : 8};
+                memcpy(stream + pos, &de, sizeof(de));
+                memcpy(stream + pos + sizeof(de), names[i], de.namelen);
+                size_t rec = sizeof(de) + de.namelen;
+                memset(stream + pos + rec, 0, (8 - rec % 8) % 8);
+                pos += (rec + 7) & ~(size_t) 7;
+                // "f" ends a reply, so the bad name begins the next
+                if (i == 2)
+                    break;
+            }
+            reply(in->unique, 0, stream, pos);
         } else if (in->opcode == FUSE_FORGET || in->opcode == FUSE_BATCH_FORGET ||
                    in->opcode == FUSE_DESTROY || in->opcode == FUSE_INTERRUPT) {
             // (No reply.)
@@ -242,6 +275,34 @@ int main(void) {
             }
             if (fd >= 0)
                 close(fd);
+        }
+        // A directory entry is one name. The daemon's listing has "up/f" in
+        // it: the read fails with EIO there (Linux's parse_dirfile), and the
+        // name is never handed to whatever is listing the directory.
+        {
+            DIR *listing = opendir(dir);
+            int good = 0, slashed = 0, end_errno = 0;
+            if (listing == NULL) {
+                printf(NAME ": opendir of the mount: %s\n", strerror(errno));
+                bad++;
+            } else {
+                struct dirent *de;
+                errno = 0;
+                while ((de = readdir(listing)) != NULL) {
+                    if (strchr(de->d_name, '/') != NULL)
+                        slashed++;
+                    else
+                        good++;
+                    errno = 0;
+                }
+                end_errno = errno;
+                closedir(listing);
+                if (slashed != 0 || good != 3 || end_errno != EIO) {
+                    printf(NAME ": listing a directory whose daemon names an entry \"up/f\": %d good names, "
+                           "%d with a slash, ended with errno %d; wanted 3, 0 and EIO\n", good, slashed, end_errno);
+                    bad++;
+                }
+            }
         }
         umount2(dir, MNT_DETACH);
         kill(d, SIGKILL);

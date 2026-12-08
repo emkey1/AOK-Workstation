@@ -163,8 +163,15 @@ int_t sys_getdents_common(fd_t f, guest_addr_t dirents, dword_t count,
         fd->stat.atime = (dword_t)boot_time;
         struct dir_entry entry = {.type = DT_UNKNOWN};
         err = fd->ops->readdir(fd, &entry);
-        if (err < 0)
+        if (err < 0) {
+            // Entries already stored are returned, and the error waits for
+            // the next call, which meets it first (Linux's getdents: the
+            // count wins once anything is in the buffer). Failing here threw
+            // away entries the position had already moved past.
+            if (count != orig_count)
+                break;
             goto out;
+        }
         if (err == 0)
             break;
 

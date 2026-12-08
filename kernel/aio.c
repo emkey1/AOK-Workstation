@@ -22,6 +22,7 @@
 
 #include "kernel/calls.h"
 #include "kernel/aio.h"
+#include "kernel/anonfd_ckpt.h"
 #include "kernel/fs.h"
 #include "kernel/task.h"
 #include "fs/fd.h"
@@ -285,11 +286,12 @@ static void aio_push_event(struct aio_ctx *ctx, uint64_t data, uint64_t obj,
 // what MariaDB's thread pool actually waits on, so it is not decoration.
 static void aio_notify_resfd(fd_t resfd) {
     struct fd *fd = f_get(resfd);
-    if (fd == NULL)
+    // Asked again here: the number was an eventfd when the request was
+    // checked, and another thread may have put something else on it since.
+    if (!eventfd_fd_is(fd))
         return;
     uint64_t one = 1;
-    if (fd->ops != NULL && fd->ops->write != NULL)
-        fd->ops->write(fd, &one, sizeof(one));
+    fd->ops->write(fd, &one, sizeof(one));
 }
 
 // Run one iocb to completion. Returns the value for the event's res field:
@@ -382,8 +384,16 @@ static int_t aio_validate(const struct iocb_ *cb) {
         if (writing && mode == O_RDONLY_)
             return _EBADF;
     }
-    if ((cb->aio_flags & IOCB_FLAG_RESFD_) && f_get(cb->aio_resfd) == NULL)
-        return _EINVAL;
+    // An eventfd and nothing else (Linux's eventfd_ctx_fdget: EBADF for no
+    // descriptor, EINVAL for one of another kind). Any descriptor with a
+    // write was accepted, and had eight bytes written to it at completion.
+    if (cb->aio_flags & IOCB_FLAG_RESFD_) {
+        struct fd *resfd = f_get(cb->aio_resfd);
+        if (resfd == NULL)
+            return _EBADF;
+        if (!eventfd_fd_is(resfd))
+            return _EINVAL;
+    }
     return 0;
 }
 

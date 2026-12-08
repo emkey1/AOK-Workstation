@@ -3528,6 +3528,11 @@ dword_t sys_truncate(addr_t path_addr, dword_t size) {
 }
 
 dword_t sys_ftruncate(fd_t f, dword_t size) {
+    // A signed long, as truncate's is, and a negative one is EINVAL before
+    // the descriptor is looked at. Read as unsigned, ftruncate(fd, -1) made
+    // the file four gigabytes long.
+    if ((sdword_t) size < 0)
+        return _EINVAL;
     struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;

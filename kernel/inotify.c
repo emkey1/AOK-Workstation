@@ -24,6 +24,10 @@
 #define IN_Q_OVERFLOW_ 0x00004000
 #define IN_ONESHOT_ 0x80000000
 #define IN_MASK_ADD_ 0x20000000
+#define IN_ONLYDIR_ 0x01000000
+#define IN_DONT_FOLLOW_ 0x02000000
+#define IN_EXCL_UNLINK_ 0x04000000
+#define IN_MASK_CREATE_ 0x10000000
 // fs.inotify.max_queued_events. An unread inotify fd used to grow the heap
 // without any limit at all -- a watched directory under churn and a reader
 // that stalls is enough, and nothing ever told the reader it had missed
@@ -462,8 +466,28 @@ int_t sys_inotify_add_watch_guest(fd_t fd_no, guest_addr_t pathname_addr, uint_t
         return path_err;
     STRACE("inotify_add_watch(%d, \"%s\", %#x)", fd_no, path_raw, mask);
 
+    // Linux's order: a mask that names no event or flag it knows, then the
+    // descriptor, then the two flags that contradict each other, and only
+    // then the path.
+    if (!(mask & (0x00000fff | 0x00002000 | IN_Q_OVERFLOW_ | IN_IGNORED_ | IN_ONLYDIR_ |
+                  IN_DONT_FOLLOW_ | IN_EXCL_UNLINK_ | IN_MASK_CREATE_ | IN_MASK_ADD_ |
+                  IN_ISDIR_ | IN_ONESHOT_)))
+        return _EINVAL;
+    {
+        struct fd *probe;
+        int fd_err = inotify_lookup_fd(fd_no, &probe);
+        if (fd_err == _EBADF)
+            return fd_err;
+        if ((mask & IN_MASK_ADD_) && (mask & IN_MASK_CREATE_))
+            return _EINVAL;
+        if (fd_err < 0)
+            return fd_err;
+    }
+
+    // IN_DONT_FOLLOW watches a symlink itself.
     char path[MAX_PATH];
-    int err = path_normalize(AT_PWD, path_raw, path, N_SYMLINK_FOLLOW);
+    int err = path_normalize(AT_PWD, path_raw, path,
+            (mask & IN_DONT_FOLLOW_) ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW);
     if (err < 0)
         return err;
 
@@ -497,6 +521,10 @@ int_t sys_inotify_add_watch_guest(fd_t fd_no, guest_addr_t pathname_addr, uint_t
     err = access_check(&stat, AC_R);
     if (err < 0)
         return err;
+    // IN_ONLYDIR: a directory or nothing, which is how a program watches a
+    // path without racing whatever replaces it.
+    if ((mask & IN_ONLYDIR_) && !S_ISDIR(stat.mode))
+        return _ENOTDIR;
 
     struct fd *fd;
     err = inotify_lookup_fd(fd_no, &fd);
@@ -514,6 +542,12 @@ int_t sys_inotify_add_watch_guest(fd_t fd_no, guest_addr_t pathname_addr, uint_t
     // names is told each event once.
     struct inotify_watch *watch = inotify_find_watch(state, mnt, path);
     if (watch != NULL) {
+        // IN_MASK_CREATE: a new watch or none, so that two parts of a program
+        // do not overwrite each other's.
+        if (mask & IN_MASK_CREATE_) {
+            unlock(&fd->lock);
+            return _EEXIST;
+        }
         // IN_MASK_ADD ORs into the existing mask rather than replacing it,
         // which is the whole reason the flag exists -- it was ignored, so the
         // second add silently discarded whatever the first one was watching
@@ -628,6 +662,11 @@ static ssize_t inotify_read(struct fd *fd, void *buf, size_t bufsize) {
     if (list_empty(&state->events))
         state->overflowed = false;
     unlock(&fd->lock);
+    // Room for a header and not for the first event, which has a name: EINVAL,
+    // and the event waits. An empty read said end of file to a reader that
+    // had only sized its buffer too small.
+    if (written == 0)
+        return _EINVAL;
     return written;
 }
 

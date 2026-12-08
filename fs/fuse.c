@@ -1849,6 +1849,16 @@ static int fusefs_fd_readdir(struct fd *fd, struct dir_entry *entry) {
                 goto out;
             }
             const char *name = file->dirbuf + file->dirbuf_pos + sizeof(de);
+            // A name is one component. Linux's parse_dirfile fails the read
+            // with EIO for a '/' in one; handed on, "../../x" from a daemon
+            // was a directory entry whatever listed the directory went on to
+            // open. Before the position moves, so the listing stays stopped
+            // there, as it does on Linux, which asks the daemon again from
+            // the last good entry.
+            if (de.namelen <= NAME_MAX && memchr(name, '/', de.namelen) != NULL) {
+                res = _EIO;
+                goto out;
+            }
             file->dirbuf_pos += FUSE_DIRENT_ALIGN(rec);
             file->dir_off = de.off;
             if (de.namelen > NAME_MAX)
