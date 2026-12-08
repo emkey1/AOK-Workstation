@@ -101,8 +101,15 @@ static struct fd *at_fd(fd_t f) {
 // fully working fd, and since generic_openat deliberately skips the access
 // check for O_PATH (correctly -- Linux skips it too), that made O_PATH the way
 // to read and write a file whose permissions had just refused a normal open.
-// The read/write/seek/getdents entry points resolve through this; fstat, dup,
-// fchdir and the *at() dirfd uses keep plain f_get, because Linux allows those.
+// Everything that uses the FILE resolves through this -- read, write, seek
+// and getdents at first, and since 2026-12 the rest of what Linux refuses
+// (its fdget, as against fdget_raw): mmap, sendfile, splice, tee,
+// copy_file_range, ioctl, ftruncate, fallocate, fsync, syncfs, fchmod,
+// fchown, flock, futimens, aio, epoll_ctl and poll. Until then those read,
+// mapped, truncated and re-moded a file through a descriptor whose open had
+// asked no permission. fstat, fstatfs, dup, fchdir and the *at() dirfd uses
+// keep plain f_get, because Linux allows those. tests/manual/opath_fd_calls.c
+// holds the list, measured on Linux 6.12.
 struct fd *f_get_io(fd_t f) {
     struct fd *fd = f_get(f);
     if (fd != NULL && (fd->flags & O_PATH_))
@@ -2246,7 +2253,7 @@ static int ppc64_termios_ioctl(struct fd *fd, dword_t cmd, guest_addr_t arg, boo
 
 static dword_t sys_ioctl_common(fd_t f, dword_t cmd, guest_addr_t arg) {
     STRACE("ioctl(%d, 0x%x, %#llx)", f, cmd, (unsigned long long) arg);
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     if (current->abi == GUEST_ABI_PPC64) {
@@ -2756,6 +2763,11 @@ dword_t sys_flock(fd_t f, dword_t operation) {
     struct fd *fd = f_get_retain(f);
     if (fd == NULL)
         return _EBADF;
+    // (An O_PATH descriptor is no open file to lock: see f_get_io.)
+    if (fd->flags & O_PATH_) {
+        fd_close(fd);
+        return _EBADF;
+    }
     dword_t err;
     if (fd->inode != NULL) {
         err = flock_lock(fd, operation);
@@ -2817,6 +2829,11 @@ static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timesp
             atime.tv_sec, atime.tv_nsec, mtime.tv_sec, mtime.tv_nsec, flags);
     struct fd *at = at_fd_for_path(at_f, path);
     if (at == NULL)
+        return _EBADF;
+    // No path at all is futimens: the descriptor is the file, and an O_PATH
+    // one is not one (f_get_io). utimensat(fd, "", AT_EMPTY_PATH) is the
+    // way to say it by handle.
+    if (path_addr == 0 && at != AT_PWD && (at->flags & O_PATH_))
         return _EBADF;
 
     // Fill an omitted timestamp in from the file's current one. The mount ops
@@ -3132,7 +3149,7 @@ static int generic_fsetattr(struct fd *fd, struct attr attr) {
 
 dword_t sys_fchmod(fd_t f, dword_t mode) {
     STRACE("fchmod(%d, %o)", f, mode);
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     mode &= ~S_IFMT;
@@ -3271,7 +3288,7 @@ static dword_t sys_fchown_common(fd_t f, uid_t_ owner, uid_t_ group) {
     STRACE("fchown(%d, %d, %d)", f, owner, group);
     if (!chown_ids_to_kernel(&owner, &group))
         return _EINVAL;
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     // Before anything is set; see chown_privs_to_drop(). A file we cannot stat
@@ -3475,7 +3492,7 @@ dword_t sys_truncate64(addr_t path_addr, dword_t size_low, dword_t size_high) {
 
 dword_t sys_ftruncate64(fd_t f, dword_t size_low, dword_t size_high) {
     off_t_ size = ((qword_t) size_high << 32) | size_low;
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     // Truncation changes the contents too, so it drops the privilege bits the
@@ -3494,7 +3511,7 @@ dword_t sys_truncate(addr_t path_addr, dword_t size) {
 }
 
 dword_t sys_ftruncate(fd_t f, dword_t size) {
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     // As ftruncate64 does: a truncation is a write, and drops what one drops.
@@ -3592,7 +3609,7 @@ dword_t sys_fallocate(fd_t f, dword_t mode, dword_t offset_low, dword_t offset_h
             return _EOPNOTSUPP;
     }
 
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     // An fd opened for reading cannot be fallocated however valid the range.
@@ -3704,7 +3721,7 @@ dword_t sys_rmdir(addr_t path_addr) {
 }
 
 dword_t sys_fsync(fd_t f) {
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     int err = 0;
@@ -3716,7 +3733,7 @@ dword_t sys_fsync(fd_t f) {
 }
 
 dword_t sys_syncfs(fd_t f) {
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     return 0;
@@ -3798,8 +3815,8 @@ static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off
 // position). Returns bytes copied -- routinely short, see may_drain below --
 // or -errno if none.
 static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *out_off, uint64_t count) {
-    struct fd *in_fd = f_get(in_no);
-    struct fd *out_fd = f_get(out_no);
+    struct fd *in_fd = f_get_io(in_no);
+    struct fd *out_fd = f_get_io(out_no);
     if (in_fd == NULL || out_fd == NULL)
         return _EBADF;
     if (S_ISDIR(in_fd->type) || S_ISDIR(out_fd->type))
@@ -3907,7 +3924,7 @@ static dword_t do_sendfile(fd_t out_fd, fd_t in_fd, guest_addr_t offset_addr, ui
     // somebody wrote enough bytes to the pipe, which for a caller expecting an
     // immediate error is never. (The output end is unrestricted -- targeting a
     // socket is sendfile's whole purpose.)
-    struct fd *in_f = f_get(in_fd);
+    struct fd *in_f = f_get_io(in_fd);
     if (in_f == NULL)
         return _EBADF;
     if (!S_ISREG(in_f->type) && !S_ISCHR(in_f->type))
@@ -3975,8 +3992,8 @@ static dword_t do_splice(fd_t in_no, guest_addr_t in_off_addr, fd_t out_no,
     if (flags & ~(SPLICE_F_MOVE_ | SPLICE_F_NONBLOCK_ | SPLICE_F_MORE_ | SPLICE_F_GIFT_))
         return _EINVAL;
 
-    struct fd *in_fd = f_get(in_no);
-    struct fd *out_fd = f_get(out_no);
+    struct fd *in_fd = f_get_io(in_no);
+    struct fd *out_fd = f_get_io(out_no);
     if (in_fd == NULL || out_fd == NULL)
         return _EBADF;
 
@@ -4051,7 +4068,7 @@ static dword_t do_vmsplice(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dw
         enum guest_abi abi) {
     if (flags & ~(SPLICE_F_MOVE_ | SPLICE_F_NONBLOCK_ | SPLICE_F_MORE_ | SPLICE_F_GIFT_))
         return _EINVAL;
-    struct fd *fd = f_get(f);
+    struct fd *fd = f_get_io(f);
     if (fd == NULL)
         return _EBADF;
     // Not a pipe is EBADF here, not EINVAL: Linux decides this by looking at
@@ -4173,8 +4190,8 @@ static dword_t do_copy_file_range(fd_t in_fd, guest_addr_t in_off_addr, fd_t out
     // expecting exactly this EINVAL; getting past this check instead hung
     // that thread forever (nothing else ever writes to the socket) in a
     // read() no signal could interrupt, wedging the whole stress-ng run.
-    struct fd *in_f = f_get(in_fd);
-    struct fd *out_f = f_get(out_fd);
+    struct fd *in_f = f_get_io(in_fd);
+    struct fd *out_f = f_get_io(out_fd);
     if (in_f == NULL || out_f == NULL)
         return _EBADF;
     // Linux's order, which matters because each errno tells the caller a

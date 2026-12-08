@@ -577,8 +577,8 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
                 return err;
         }
     } else {
-        // fd must be valid
-        struct fd *fd = f_get(fd_no);
+        // fd must be valid, and an open file (not O_PATH: f_get_io)
+        struct fd *fd = f_get_io(fd_no);
         if (fd == NULL)
             return _EBADF;
         if (fd->ops->mmap == NULL)
@@ -791,7 +791,8 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
         struct fd *pfd = f_get_retain(fd_no);
         if (pfd != NULL) {
             int perr = 0;
-            if (pfd->ops->mmap_prepare != NULL)
+            // (not for an O_PATH descriptor, which do_mmap refuses)
+            if (pfd->ops->mmap_prepare != NULL && !(pfd->flags & O_PATH_))
                 perr = pfd->ops->mmap_prepare(pfd, (off_t) offset, (size_t) len);
             fd_close(pfd);
             if (perr < 0)

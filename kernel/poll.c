@@ -296,6 +296,11 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
                     bit_test(i, writefds) ? "w" : "",
                     bit_test(i, exceptfds) ? "x" : "");
             struct fd *fd = f_get_retain(i);
+            // (O_PATH: not an open file, so EBADF like a closed one)
+            if (fd != NULL && (fd->flags & O_PATH_)) {
+                fd_close(fd);
+                fd = NULL;
+            }
             if (fd == NULL) {
                 poll_destroy(poll);
                 for (fd_t j = 0; j < i; j++) {
@@ -543,6 +548,11 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
     int nval_count = 0;
     for (unsigned i = 0; i < nfds; i++) {
         files[i] = f_get_retain(polls[i].fd);
+        // An O_PATH descriptor is POLLNVAL, as a closed one is.
+        if (files[i] != NULL && (files[i]->flags & O_PATH_)) {
+            fd_close(files[i]);
+            files[i] = NULL;
+        }
         // clear revents, which is reused to mark whether a pollfd has been added or not
         polls[i].revents = 0;
     }
@@ -583,7 +593,7 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
         // POLLNVAL, and that fd counts toward the return value.
         if (polls[i].fd < 0)
             continue;
-        if (f_get(polls[i].fd) == NULL) {
+        if (f_get_io(polls[i].fd) == NULL) {
             polls[i].revents = POLL_NVAL;
             nval_count++;
         }

@@ -122,6 +122,11 @@ int_t sys_epoll_ctl_guest(fd_t epoll_f, int_t op, fd_t f, guest_addr_t event_add
         return _EINVAL;
     }
     struct fd *fd = f_get_retain(f);
+    // (An O_PATH descriptor is not an open file: EBADF, as f_get_io has it.)
+    if (fd != NULL && (fd->flags & O_PATH_)) {
+        fd_close(fd);
+        fd = NULL;
+    }
     if (fd == NULL) {
         fd_close(epoll);
         return _EBADF;

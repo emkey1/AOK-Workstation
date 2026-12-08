@@ -365,7 +365,7 @@ static int_t aio_validate(const struct iocb_ *cb) {
             return _EINVAL;
     }
     if (cb->aio_lio_opcode != IOCB_CMD_NOOP_) {
-        struct fd *fd = f_get(cb->aio_fildes);
+        struct fd *fd = f_get_io(cb->aio_fildes);
         if (fd == NULL)
             return _EBADF;
         // aio_read/aio_write check FMODE_READ/FMODE_WRITE and return EBADF,
