@@ -143,6 +143,8 @@ int_t sys_prctl_guest(dword_t option, qword_t arg2, qword_t arg3, qword_t arg4, 
         case PRCTL_SET_KEEPCAPS_:
             if (arg2 > 1)
                 return _EINVAL;
+            if (current->securebits & SECBIT_KEEP_CAPS_LOCKED_)
+                return _EPERM;
             current->keepcaps = arg2 != 0;
             return 0;
         case PRCTL_GET_NAME_: {
@@ -209,13 +211,30 @@ int_t sys_prctl_guest(dword_t option, qword_t arg2, qword_t arg3, qword_t arg4, 
         // accepting the call while dropping the bit meant the uid change
         // wiped the permitted set and the follow-up capset ("Failed to keep
         // CAP_SYS_ADMIN") EPERM'd, killing systemd-resolved at step USER.
-        // Other securebits describe policy we don't model (no privilege
-        // boundary here); accept and ignore them.
+        //
+        // The other bits were accepted and dropped, from anyone. They are
+        // what a sandbox sets to take uid 0's special treatment away --
+        // NOROOT so that exec gives root no capabilities, NO_SETUID_FIXUP,
+        // NO_CAP_AMBIENT_RAISE, and the locks that make each permanent -- and
+        // a call that succeeds has to mean it. Now Linux's cap_task_prctl:
+        // EPERM for a bit that is not one, for changing a locked bit or
+        // clearing a lock, and without CAP_SETPCAP; the bits are kept, read
+        // back, and acted on (exec_setid_plan, cap_emulate_setxuid, the
+        // ambient raise below). Measured on 6.12 (tests/manual/
+        // securebits_rules.c).
         case PRCTL_GET_SECUREBITS_:
-            return current->keepcaps ? (1 << 4) : 0;
-        case PRCTL_SET_SECUREBITS_:
-            current->keepcaps = (arg2 & (1 << 4)) != 0;
+            return current->securebits | (current->keepcaps ? SECBIT_KEEP_CAPS_ : 0);
+        case PRCTL_SET_SECUREBITS_: {
+            dword_t old = current->securebits | (current->keepcaps ? SECBIT_KEEP_CAPS_ : 0);
+            if ((((old & SECBITS_LOCKS_) >> 1) & (old ^ arg2)) != 0 ||
+                    (old & SECBITS_LOCKS_ & ~arg2) != 0 ||
+                    (arg2 & ~(dword_t) SECBITS_ALL_) != 0 ||
+                    !ns_capable(current_user_ns(), CAP_SETPCAP_))
+                return _EPERM;
+            current->keepcaps = (arg2 & SECBIT_KEEP_CAPS_) != 0;
+            current->securebits = (unsigned char) (arg2 & ~(dword_t) SECBIT_KEEP_CAPS_);
             return 0;
+        }
         case PRCTL_SET_TIMERSLACK_:
             return 0;
         case PRCTL_GET_TIMERSLACK_:
@@ -329,7 +348,8 @@ int_t sys_prctl_guest(dword_t option, qword_t arg2, qword_t arg3, qword_t arg4, 
                     // Linux requires the cap in both permitted and
                     // inheritable to raise it into the ambient set.
                     if (!prctl_cap_test(current->cap_permitted, (uint_t) arg3) ||
-                            !prctl_cap_test(current->cap_inheritable, (uint_t) arg3))
+                            !prctl_cap_test(current->cap_inheritable, (uint_t) arg3) ||
+                            (current->securebits & SECBIT_NO_CAP_AMBIENT_RAISE_))
                         return _EPERM;
                     current->cap_ambient[arg3 / 32] |= 1u << (arg3 % 32);
                     return 0;

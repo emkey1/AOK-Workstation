@@ -299,6 +299,13 @@ struct task {
     // via the struct copy, like the other sets.
     dword_t cap_ambient[2];
     bool keepcaps;
+    // prctl(PR_SET_SECUREBITS), all but SECBIT_KEEP_CAPS, which is `keepcaps`
+    // above: NOROOT (0x01, exec gives uid 0 nothing of its own),
+    // NO_SETUID_FIXUP (0x04, a change of uid leaves the capability sets
+    // alone), NO_CAP_AMBIENT_RAISE (0x40), and a lock for each of the four
+    // (the bit above it). Inherited by fork and kept by exec; a new user
+    // namespace starts with none. See kernel/misc.c.
+    unsigned char securebits;
 // Linux's NGROUPS_MAX. The array is heap-allocated because an inline one of
 // this size would be 256KB in every task struct; it is NULL when ngroups is 0.
 // OWNED, and `*task = *parent` in task_create_ is a shallow copy, so it is
@@ -1367,6 +1374,14 @@ extern void (*halt_hook)(int status);
 #define CAP_SETGID_      6
 #define CAP_SETUID_      7
 #define CAP_SETPCAP_     8
+// prctl(PR_SET_SECUREBITS): each bit and, one above it, its lock.
+#define SECBIT_NOROOT_ 0x01
+#define SECBIT_NO_SETUID_FIXUP_ 0x04
+#define SECBIT_KEEP_CAPS_ 0x10
+#define SECBIT_KEEP_CAPS_LOCKED_ 0x20
+#define SECBIT_NO_CAP_AMBIENT_RAISE_ 0x40
+#define SECBITS_LOCKS_ 0xaa
+#define SECBITS_ALL_ 0xff
 #define CAP_NET_RAW_     13
 #define CAP_IPC_LOCK_    14
 #define CAP_SYS_CHROOT_  18

@@ -2620,7 +2620,13 @@ static void exec_setid_plan(struct exec_setid *plan, bool setuid, uid_t_ owner,
     // Root's capabilities, whatever the file says -- except for a setuid-root
     // file with capabilities of its own, run by someone else, which gets only
     // those (Linux's handle_privileged_root).
-    if (!(caps != NULL && current->uid != root && plan->euid == root)) {
+    //
+    // And except under SECBIT_NOROOT, which is the request that uid 0 be given
+    // nothing for being uid 0 (Linux's root_privileged): then only the file's
+    // own capabilities and the ambient set count. Measured on 6.12: root of a
+    // user namespace, NOROOT set, plain exec -- effective and permitted 0.
+    if (!(current->securebits & SECBIT_NOROOT_) &&
+            !(caps != NULL && current->uid != root && plan->euid == root)) {
         if (plan->euid == root || current->uid == root) {
             prm[0] = current->cap_bounding[0] | current->cap_inheritable[0];
             prm[1] = current->cap_bounding[1] | current->cap_inheritable[1];

@@ -2909,7 +2909,9 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         .cap_inheritable = {task->cap_inheritable[0], task->cap_inheritable[1]},
         .cap_ambient = {task->cap_ambient[0], task->cap_ambient[1]},
         .cap_bounding = {task->cap_bounding[0], task->cap_bounding[1]},
-        .keepcaps = task->keepcaps ? 1 : 0,
+        // Bit 0 is keep-caps, as it always was; the other securebits ride
+        // above it (task->securebits).
+        .keepcaps = (task->keepcaps ? 1u : 0u) | ((uint32_t) task->securebits << 8),
         .no_new_privs = task->no_new_privs ? 1 : 0,
         .seccomp_mode = (uint32_t) __atomic_load_n(&task->seccomp_mode, __ATOMIC_ACQUIRE),
         .seccomp_nprogs = seccomp_filter_count(task->seccomp_filter),
@@ -5800,7 +5802,8 @@ identity:
     memcpy(current->cap_inheritable, rec->cap_inheritable, sizeof(current->cap_inheritable));
     memcpy(current->cap_ambient, rec->cap_ambient, sizeof(current->cap_ambient));
     memcpy(current->cap_bounding, rec->cap_bounding, sizeof(current->cap_bounding));
-    current->keepcaps = rec->keepcaps != 0;
+    current->keepcaps = (rec->keepcaps & 1) != 0;
+    current->securebits = (unsigned char) (rec->keepcaps >> 8);
     current->no_new_privs = rec->no_new_privs != 0;
     // The descriptors this task's restore opened were stamped with the root
     // credentials they were reopened under. To the open-creds model they are

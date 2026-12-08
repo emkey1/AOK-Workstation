@@ -247,6 +247,7 @@ void user_ns_enter(struct task *task, struct user_namespace *ns) {
     task->cap_inheritable[0] = task->cap_inheritable[1] = 0;
     task->cap_ambient[0] = task->cap_ambient[1] = 0;
     task->keepcaps = false;
+    task->securebits = 0; // (create_user_ns: SECUREBITS_DEFAULT)
     // Linux gives the task a new cred object, and whatever compared the old
     // one (a descriptor's opener, fs/fd.c) no longer matches.
     task->exec_gen++;
@@ -527,6 +528,10 @@ static bool arg_kgid(uid_t_ *gid) {
 }
 
 static void cap_emulate_setxuid(uid_t_ old_ruid, uid_t_ old_euid, uid_t_ old_suid) {
+    // SECBIT_NO_SETUID_FIXUP: the capability sets are the process's to manage
+    // and a change of uid leaves them alone (Linux's cap_task_fix_setuid).
+    if (current->securebits & SECBIT_NO_SETUID_FIXUP_)
+        return;
     // "Root" is the id that is 0 in the task's own namespace.
     const uid_t_ root = task_root_kuid(current);
     bool old_any_root = old_ruid == root || old_euid == root || old_suid == root;
