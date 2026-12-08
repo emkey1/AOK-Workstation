@@ -7,6 +7,7 @@
 #include "kernel/mm.h"
 #include "kernel/ptrace.h"
 #include "kernel/rseq.h"
+#include "kernel/seccomp.h"
 #include "kernel/ipc_ns.h"
 #include "kernel/uts.h"
 #include "kernel/mnt_ns.h"
@@ -364,6 +365,24 @@ static int copy_task(struct task *task, dword_t flags, guest_addr_t stack, guest
         task->group->leader = task;
         task->tgid = task->pid;
     }
+    // Linux's copy_seccomp, and where Linux has it: in the hold that makes
+    // the child visible to a sibling's SECCOMP_FILTER_FLAG_TSYNC, which walks
+    // the thread list under pids_lock. The child was copied from its creator
+    // a good while ago (task_create_), and a TSYNC that ran in between gave
+    // every thread it could see the new filter and never saw this one: it
+    // went on to run with the old chain, a thread of a process whose TSYNC
+    // had returned success (tests/manual/seccomp_tsync_clone.c, 2 rounds in
+    // 60). What the creator has now is what the child starts with.
+    if (task->seccomp_filter != current->seccomp_filter) {
+        struct seccomp_filter *stale = task->seccomp_filter;
+        seccomp_filter_retain(current->seccomp_filter);
+        __atomic_store_n(&task->seccomp_filter, current->seccomp_filter, __ATOMIC_RELEASE);
+        seccomp_filter_release(stale);
+    }
+    __atomic_store_n(&task->seccomp_mode,
+            __atomic_load_n(&current->seccomp_mode, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    if (current->no_new_privs)
+        task->no_new_privs = true;
     list_add(&task->group->threads, &task->group_links);
     unlock(&old_group->lock);
     unlock(&pids_lock);
