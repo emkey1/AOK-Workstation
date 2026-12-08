@@ -7862,20 +7862,41 @@ static bool unix_listener_cred_for(const char *path, struct ucred_ *cred) {
 // id of -1 names nobody. GLib's D-Bus client sends getpid() from its worker
 // thread; comparing with that thread's own id refused every such connection
 // ("Error sending credentials" from waybar).
-static int scm_check_creds(const struct ucred_ *cred) {
+//
+// What passes is what the reader is told (`sent`, in the machine's numbers,
+// as fill_cred's are): a pid other than the sender's own is how
+// `systemd-notify --pid=` speaks for another process. It was checked and
+// then dropped, and the reader got the sender's own. The capability that
+// lifts the pid rule is over the sender's pid namespace, and the pid must
+// name a process (ESRCH, after the checks, as scm_send's find_get_pid).
+static int scm_check_creds(const struct ucred_ *cred, struct ucred_ *sent) {
     // The ids are the sender's user namespace's (kernel/user_ns.h): one it
     // does not map is no id at all.
     uid_t_ uid = current_make_kuid(cred->uid), gid = current_make_kgid(cred->gid);
     if (uid == USER_NS_INVALID_ID || gid == USER_NS_INVALID_ID)
         return _EINVAL;
-    if (current_pid_global(cred->pid) != current->tgid && !current_capable(CAP_SYS_ADMIN_))
-        return _EPERM;
+    pid_t_ pid = current_pid_global(cred->pid);
+    if (pid != current->tgid) {
+        struct pid_namespace *pid_ns = current_pid_ns();
+        if (!ns_capable(pid_ns != NULL ? pid_ns->user_ns : NULL, CAP_SYS_ADMIN_))
+            return _EPERM;
+    }
     if (uid != current->uid && uid != current->euid && uid != current->suid &&
             !ns_capable(current_user_ns(), CAP_SETUID_))
         return _EPERM;
     if (gid != current->gid && gid != current->egid && gid != current->sgid &&
             !ns_capable(current_user_ns(), CAP_SETGID_))
         return _EPERM;
+    if (pid != current->tgid) {
+        complex_lockt(&pids_lock, 0);
+        bool exists = pid > 0 && pid != PID_NS_NO_PID && pid_get_task_zombie_global(pid) != NULL;
+        unlock(&pids_lock);
+        if (!exists)
+            return _ESRCH;
+    }
+    sent->pid = pid;
+    sent->uid = uid;
+    sent->gid = gid;
     return 0;
 }
 
@@ -8018,7 +8039,7 @@ static size_t unix_seqpacket_max_msg(struct fd *sock) {
 // for any other send. `scm_cookie` rides in the header. Returns the payload
 // length, or -1 with errno set.
 static ssize_t unix_seqpacket_sendmsg(struct fd *sock, const struct msghdr *msg, int flags,
-                                      uint64_t scm_cookie) {
+                                      uint64_t scm_cookie, const struct ucred_ *sent_cred) {
     size_t len = sock_iov_requested(msg->msg_iov, msg->msg_iovlen);
     if (len > unix_seqpacket_max_msg(sock)) {
         errno = EMSGSIZE;
@@ -8029,7 +8050,10 @@ static ssize_t unix_seqpacket_sendmsg(struct fd *sock, const struct msghdr *msg,
         .len = (uint32_t) len,
         .scm_cookie = scm_cookie,
     };
-    fill_cred(&hdr.cred);
+    if (sent_cred != NULL)
+        hdr.cred = *sent_cred;
+    else
+        fill_cred(&hdr.cred);
     struct iovec stack_iov[9];
     struct iovec *iov = stack_iov;
     size_t iovlen = (size_t) msg->msg_iovlen + 1;
@@ -9644,7 +9668,7 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
             } else if (unix_seqpacket) {
                 struct iovec whole = {.iov_base = buffer, .iov_len = len};
                 struct msghdr one = {.msg_iov = &whole, .msg_iovlen = 1};
-                res = unix_seqpacket_sendmsg(sock, &one, real_flags, 0);
+                res = unix_seqpacket_sendmsg(sock, &one, real_flags, 0, NULL);
             } else if (sockaddr_addr == 0) {
                 res = send(sock->real_fd, buffer + sent, len - sent, real_flags);
             } else {
@@ -11971,6 +11995,11 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
 
     struct scm *scm = NULL;
     uint64_t dgram_scm_cookie = 0; // nonzero once a dgram parcel is registered
+    // SCM_CREDENTIALS the sender chose, once checked: what a datagram's or a
+    // SEQPACKET message's reader is told. (A stream's reader is told the
+    // connection's, whatever is sent.)
+    struct ucred_ sent_cred = {0};
+    bool have_sent_cred = false;
     char real_msg_control[CMSG_SPACE(sizeof(int))]; // only used if actually sending an fd
     if (sock->socket.domain == AF_LOCAL_ && msg_control != NULL &&
             msg_fake.msg_controllen >= guest_cmsg_hdr_size(abi)) {
@@ -11999,9 +12028,10 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                     goto out_inval;
                 struct ucred_ cred;
                 memcpy(&cred, cmsg_data, sizeof(cred));
-                err = scm_check_creds(&cred);
+                err = scm_check_creds(&cred, &sent_cred);
                 if (err < 0)
                     goto out_free_iov;
+                have_sent_cred = true;
             } else {
                 goto out_inval;
             }
@@ -12142,6 +12172,8 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct msghdr host_send_msg = msg;
     if (unix_dgram_send) {
         unix_dgram_cred_hdr_fill(&dgram_hdr);
+        if (have_sent_cred)
+            dgram_hdr.cred = sent_cred;
         dgram_hdr.scm_cookie = dgram_scm_cookie;
         dgram_iov = malloc((msg.msg_iovlen + 1) * sizeof(struct iovec));
         if (dgram_iov == NULL) {
@@ -12172,7 +12204,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             if (resume_iov != NULL)
                 host_msg = &resume_msg;
             if (unix_seqpacket_send)
-                send_res = unix_seqpacket_sendmsg(sock, &msg, real_flags, dgram_scm_cookie);
+                send_res = unix_seqpacket_sendmsg(sock, &msg, real_flags, dgram_scm_cookie, have_sent_cred ? &sent_cred : NULL);
             else
                 send_res = sendmsg(sock->real_fd, host_msg, real_flags);
             if (send_res >= 0) {
@@ -13722,7 +13754,7 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
             } else if (unix_seqpacket) {
                 struct iovec whole = {.iov_base = (void *) buf, .iov_len = size};
                 struct msghdr one = {.msg_iov = &whole, .msg_iovlen = 1};
-                res = unix_seqpacket_sendmsg(fd, &one, 0, 0);
+                res = unix_seqpacket_sendmsg(fd, &one, 0, 0, NULL);
             } else if (emul_to) {
                 res = sendto(fd->real_fd, buf, size, 0, (void *) &emul_dest, emul_dest_len);
             } else {
