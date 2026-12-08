@@ -433,8 +433,15 @@ static int copy_task(struct task *task, dword_t flags, guest_addr_t stack, guest
             err = pidfd_num;
             goto fail_unlink_group;
         }
-        if (user_put(ptid_addr, pidfd_num))
+        // Nowhere to put it: EFAULT, and the descriptor goes back. It holds
+        // a reference to the new task, and with it still installed the wait
+        // below for the task's references to drain never ended -- the caller
+        // spun in here for good, unkillable.
+        if (user_put(ptid_addr, pidfd_num)) {
+            f_close(pidfd_num);
+            err = _EFAULT;
             goto fail_unlink_group;
+        }
     }
     if (flags & CLONE_CHILD_CLEARTID_)
         task->clear_tid = ctid_addr;

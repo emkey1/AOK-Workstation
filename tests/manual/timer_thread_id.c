@@ -30,19 +30,21 @@ static void bad(const char *fmt, ...) {
     failures_total++;
 }
 
-// timer_create for a tid, by the call itself; the timer is deleted again
+// timer_create for a tid; the timer is deleted again. (The C library's
+// calls: it passes SIGEV_THREAD_ID through, and a 32-bit guest has no one
+// timer_settime system call to name.)
 static int create_for(pid_t tid, int *err) {
     struct sigevent sev;
     memset(&sev, 0, sizeof(sev));
     sev.sigev_notify = SIGEV_THREAD_ID;
     sev.sigev_signo = SIGUSR1;
     sev.sigev_notify_thread_id = tid;
-    int id = -1;
+    timer_t id;
     errno = 0;
-    int r = (int) syscall(SYS_timer_create, CLOCK_MONOTONIC, &sev, &id);
+    int r = timer_create(CLOCK_MONOTONIC, &sev, &id);
     *err = errno;
     if (r == 0)
-        syscall(SYS_timer_delete, id);
+        timer_delete(id);
     return r;
 }
 
@@ -88,17 +90,17 @@ int main(int argc, char **argv) {
         sev.sigev_notify = SIGEV_THREAD_ID;
         sev.sigev_signo = SIGUSR1;
         sev.sigev_notify_thread_id = sibling_tid;
-        int id = -1;
-        if (syscall(SYS_timer_create, CLOCK_MONOTONIC, &sev, &id) != 0) {
+        timer_t id;
+        if (timer_create(CLOCK_MONOTONIC, &sev, &id) != 0) {
             bad("timer for the sibling: errno %d", errno);
         } else {
             struct itimerspec its = {.it_value = {.tv_nsec = 20 * 1000 * 1000}};
-            syscall(SYS_timer_settime, id, 0, &its, NULL);
+            timer_settime(id, 0, &its, NULL);
             for (int i = 0; i < 3000 && sibling_hits == 0; i++)
                 usleep(1000);
             if (sibling_hits != 1 || hit_tid != sibling_tid)
                 bad("sibling timer: %d signals, taken by tid %d, sibling is %d", sibling_hits, hit_tid, sibling_tid);
-            syscall(SYS_timer_delete, id);
+            timer_delete(id);
         }
     }
     sibling_go = 1;
