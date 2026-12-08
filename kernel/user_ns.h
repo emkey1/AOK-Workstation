@@ -122,6 +122,10 @@ uid_t_ task_root_kuid(struct task *task);
 // task holds every capability over a namespace its euid made in its own, and
 // what its effective set says over its own namespace.
 bool ns_capable(struct user_namespace *target, unsigned cap);
+// The same, asked of whoever opened `fd`, as they were then (Linux's
+// file_ns_capable). False for no descriptor or one with no opener recorded.
+struct fd;
+bool fd_ns_capable(struct fd *fd, struct user_namespace *target, unsigned cap);
 // ...over a file with this owner and group: its namespace must map both.
 bool capable_wrt_inode(const struct statbuf *stat, unsigned cap);
 bool capable_wrt_ids(uid_t_ kuid, uid_t_ kgid, unsigned cap);
@@ -132,8 +136,10 @@ bool user_ns_may_setgroups(struct user_namespace *ns);
 // /proc/<pid>/uid_map, gid_map and setgroups, for the namespace of the task
 // the file belongs to. Writes are the calling task's.
 void user_ns_show_map(struct user_namespace *ns, bool gid, struct proc_data *buf);
-int user_ns_write_map(struct user_namespace *ns, bool gid, const char *text, size_t size);
+int user_ns_write_map(struct user_namespace *ns, bool gid, const char *text, size_t size,
+        struct fd *opened);
 void user_ns_show_setgroups(struct user_namespace *ns, struct proc_data *buf);
-int user_ns_write_setgroups(struct user_namespace *ns, const char *text, size_t size);
+int user_ns_write_setgroups(struct user_namespace *ns, const char *text, size_t size,
+        struct fd *opened);
 
 #endif

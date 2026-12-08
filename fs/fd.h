@@ -47,6 +47,15 @@ struct fd {
         pid_t_ tgid;
         unsigned exec_gen;
         uid_t_ uid, gid, euid, egid, suid, sgid, fsuid, fsgid;
+        // What the opener could do, for the files whose writes Linux judges
+        // by f_cred (file_ns_capable): its effective capabilities, and the
+        // user namespace it held them in -- that namespace's identity
+        // (user_namespace.inode, 0 for the initial one) and depth, not a
+        // pointer, so nothing is kept alive or compared after it is freed.
+        // See fd_ns_capable in kernel/getset.c.
+        dword_t cap_effective[2];
+        unsigned long user_ns;
+        unsigned user_ns_level;
     } open_creds;
 
     // fd data

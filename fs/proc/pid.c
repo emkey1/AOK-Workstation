@@ -496,7 +496,8 @@ static int proc_pid_oom_score_adj_show(struct proc_entry *entry, struct proc_dat
 // /proc/<pid>/uid_map, gid_map and setgroups: the maps of the user namespace
 // the process is in, and whether setgroups() works there (kernel/user_ns.h).
 // The rules for writing them -- once, by the namespace's creator or someone
-// with the capability over its parent -- are the namespace's own.
+// with the capability over its parent, and through a file that one of those
+// opened -- are the namespace's own.
 //
 // *held is the task's namespace with a reference, NULL for the initial one;
 // false when there is no such task any more.
@@ -541,7 +542,7 @@ static int proc_pid_uid_map_update(struct proc_entry *entry, struct proc_data *d
     struct user_namespace *ns;
     if (!proc_pid_user_ns(entry, &ns))
         return _ESRCH;
-    int err = user_ns_write_map(ns, false, data->data, data->size);
+    int err = user_ns_write_map(ns, false, data->data, data->size, data->fd);
     user_ns_release(ns);
     return err;
 }
@@ -549,7 +550,7 @@ static int proc_pid_gid_map_update(struct proc_entry *entry, struct proc_data *d
     struct user_namespace *ns;
     if (!proc_pid_user_ns(entry, &ns))
         return _ESRCH;
-    int err = user_ns_write_map(ns, true, data->data, data->size);
+    int err = user_ns_write_map(ns, true, data->data, data->size, data->fd);
     user_ns_release(ns);
     return err;
 }
@@ -557,7 +558,7 @@ static int proc_pid_setgroups_update(struct proc_entry *entry, struct proc_data 
     struct user_namespace *ns;
     if (!proc_pid_user_ns(entry, &ns))
         return _ESRCH;
-    int err = user_ns_write_setgroups(ns, data->data, data->size);
+    int err = user_ns_write_setgroups(ns, data->data, data->size, data->fd);
     user_ns_release(ns);
     return err;
 }

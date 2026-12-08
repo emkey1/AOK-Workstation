@@ -290,6 +290,7 @@ write_strips_setid.c
 memfd_seal_maps.c
 clone_pidfd_efault.c
 sigqueue_limit.c
+userns_map_opener.c
 signal_process_target.c
 exec_de_thread.c
 tty_hangup_signal.c

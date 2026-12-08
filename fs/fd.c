@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "kernel/pid_ns.h"
+#include "kernel/user_ns.h"
 #include "debug.h"
 #include "kernel/calls.h"
 #include "kernel/resource.h"
@@ -38,6 +39,10 @@ void fd_open_creds_stamp(struct fd *fd) {
     fd->open_creds.sgid = current->sgid;
     fd->open_creds.fsuid = current->fsuid;
     fd->open_creds.fsgid = current->fsgid;
+    fd->open_creds.cap_effective[0] = current->cap_effective[0];
+    fd->open_creds.cap_effective[1] = current->cap_effective[1];
+    fd->open_creds.user_ns = current->user_ns != NULL ? current->user_ns->inode : 0;
+    fd->open_creds.user_ns_level = current->user_ns != NULL ? current->user_ns->level : 0;
 }
 
 bool fd_pwrite_appends(const struct fd *fd) {

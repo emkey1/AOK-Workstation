@@ -23,6 +23,9 @@ struct proc_data {
     char *data;
     size_t size;
     size_t capacity;
+    // For an update: the open file the write came through, for the files
+    // that ask who opened them (uid_map, gid_map, setgroups). NULL otherwise.
+    struct fd *fd;
 };
 
 struct proc_dir_entry {

@@ -386,7 +386,7 @@ static ssize_t proc_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t
     if (bufsize == 0)
         return 0;
 
-    struct proc_data data = {(char *)buf, bufsize, bufsize};
+    struct proc_data data = {(char *)buf, bufsize, bufsize, fd};
     int err = fd->proc.entry.meta->update(&fd->proc.entry, &data);
     if (err < 0)
         return err;

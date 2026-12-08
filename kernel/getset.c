@@ -162,6 +162,27 @@ bool ns_capable(struct user_namespace *target, unsigned cap) {
     }
 }
 
+// Linux's file_ns_capable: ns_capable() asked of whoever opened `fd`, as they
+// were when they opened it (struct fd's open_creds). A descriptor is handed
+// on, inherited across the exec of a program with more privilege, or kept
+// while its opener's own changes, and a file whose write is a privileged act
+// must not let the writer lend the opener what the opener lacked.
+bool fd_ns_capable(struct fd *fd, struct user_namespace *target, unsigned cap) {
+    if (fd == NULL || !fd->open_creds.known || cap >= 64)
+        return false;
+    bool has_cap = (fd->open_creds.cap_effective[cap / 32] & (1u << (cap % 32))) != 0;
+    unsigned long mine = fd->open_creds.user_ns;
+    unsigned my_level = fd->open_creds.user_ns_level;
+    for (struct user_namespace *ns = target;; ns = ns->parent) {
+        if ((ns != NULL ? ns->inode : 0) == mine)
+            return mine == 0 ? (fd->open_creds.euid == 0 || has_cap) : has_cap;
+        if (ns == NULL || ns->level <= my_level)
+            return false;
+        if ((ns->parent != NULL ? ns->parent->inode : 0) == mine && ns->owner == fd->open_creds.euid)
+            return true;
+    }
+}
+
 bool capable_wrt_ids(uid_t_ kuid, uid_t_ kgid, unsigned cap) {
     struct user_namespace *ns = current_user_ns();
     if (ns == NULL)
@@ -260,18 +281,28 @@ void user_ns_show_map(struct user_namespace *ns, bool gid, struct proc_data *buf
     }
 }
 
-int user_ns_write_map(struct user_namespace *ns, bool gid, const char *text, size_t size) {
+// Who may write a map is asked of the file's opener throughout, and of the
+// writer as well where a capability over the parent is needed: Linux's
+// map_write and new_idmap_permitted, which read file->f_cred. This asked the
+// writer alone, so a descriptor an unprivileged task had opened was good for
+// whatever the task it reached could do. Measured on 6.12, in a namespace of
+// the caller's own: opened with the effective set empty and written with it
+// full, EPERM; opened with it full and written with it empty, written.
+int user_ns_write_map(struct user_namespace *ns, bool gid, const char *text, size_t size,
+        struct fd *opened) {
     // The initial namespace's map is not for writing.
     if (ns == NULL)
         return _EPERM;
-    struct user_namespace *writer = current_user_ns();
-    // By a task in the namespace, or in its parent.
-    if (writer != ns && writer != ns->parent)
+    if (opened == NULL || !opened->open_creds.known)
+        return _EPERM;
+    // Opened by a task in the namespace, or in its parent.
+    unsigned long opener_ns = opened->open_creds.user_ns;
+    if (opener_ns != ns->inode && opener_ns != (ns->parent != NULL ? ns->parent->inode : 0))
         return _EPERM;
     if (size >= 4096)
         return _EINVAL;
     unsigned cap = gid ? CAP_SETGID_ : CAP_SETUID_;
-    if (!ns_capable(ns, CAP_SYS_ADMIN_))
+    if (!fd_ns_capable(opened, ns, CAP_SYS_ADMIN_))
         return _EPERM;
 
     // "first lower count", a line each.
@@ -318,17 +349,19 @@ int user_ns_write_map(struct user_namespace *ns, bool gid, const char *text, siz
         unlock(&ns->lock);
         return _EPERM;
     }
-    // What needs no privilege: one id, the writer's own, by the namespace's
+    // What needs no privilege: one id, the opener's own, by the namespace's
     // creator -- and for a group, only once setgroups is denied, or dropping
     // a group would be a way out of a file's group-deny bits. Anything else
-    // takes the capability over the PARENT namespace, whose ids these are.
+    // takes the capability over the PARENT namespace, whose ids these are,
+    // and takes it of the writer and the opener both.
     bool own_id = false;
-    if (parsed.count == 1 && parsed.extent[0].count == 1 && ns->owner == current->euid) {
+    if (parsed.count == 1 && parsed.extent[0].count == 1 && ns->owner == opened->open_creds.euid) {
         uid_t_ lower = gid ? user_ns_make_kgid(ns->parent, parsed.extent[0].lower)
                            : user_ns_make_kuid(ns->parent, parsed.extent[0].lower);
-        own_id = gid ? (ns->setgroups_denied && lower == current->egid) : lower == current->euid;
+        own_id = gid ? (ns->setgroups_denied && lower == opened->open_creds.egid)
+                     : lower == opened->open_creds.euid;
     }
-    if (!own_id && !ns_capable(ns->parent, cap)) {
+    if (!own_id && !(ns_capable(ns->parent, cap) && fd_ns_capable(opened, ns->parent, cap))) {
         unlock(&ns->lock);
         return _EPERM;
     }
@@ -362,7 +395,11 @@ void user_ns_show_setgroups(struct user_namespace *ns, struct proc_data *buf) {
     proc_printf(buf, "%s\n", denied ? "deny" : "allow");
 }
 
-int user_ns_write_setgroups(struct user_namespace *ns, const char *text, size_t size) {
+// Linux asks for CAP_SYS_ADMIN over the namespace when the file is opened for
+// writing (proc_setgroups_open, EACCES) and nothing of the writer; here the
+// same question is put to the opener when the write arrives.
+int user_ns_write_setgroups(struct user_namespace *ns, const char *text, size_t size,
+        struct fd *opened) {
     while (size > 0 && (text[size - 1] == '\n' || text[size - 1] == ' '))
         size--;
     bool allow;
@@ -372,7 +409,7 @@ int user_ns_write_setgroups(struct user_namespace *ns, const char *text, size_t 
         allow = false;
     else
         return _EINVAL;
-    if (!ns_capable(ns, CAP_SYS_ADMIN_))
+    if (!fd_ns_capable(opened, ns, CAP_SYS_ADMIN_))
         return _EPERM;
     if (ns == NULL)
         return allow ? 0 : _EPERM; // (its gid map has always been written)
