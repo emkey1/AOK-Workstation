@@ -1661,9 +1661,15 @@ dword_t sys_setns(fd_t fd_no, dword_t flags) {
         if (!ns_capable(mnt != NULL ? mnt->user_ns : NULL, CAP_SYS_ADMIN_) || !admin ||
                 !ns_capable(cred_ns, CAP_SYS_CHROOT_))
             err = _EPERM;
-        // Only for a mount namespace alone: given other kinds as well, Linux
-        // works on a private copy of the fs_struct, which nobody shares.
-        else if (flags == CLONE_NEWNS_ && current->fs->refcount != 1)
+        // Whatever else is asked for with it. This refused a shared fs_struct
+        // only when the mount namespace was asked for alone, as Linux did:
+        // given other kinds as well, Linux validates a private copy of the
+        // fs_struct -- which nobody shares, so the test passes -- and then
+        // writes the new root and working directory into the real, shared
+        // one (commit_nsset), leaving the process it is shared with in its
+        // old mount namespace with a root in this one. CVE-2026-99844; the
+        // 6.12.107 measured here still does it. Refused outright instead.
+        else if (current->fs->refcount != 1)
             err = _EINVAL;
     }
     if (err == 0 && (flags & CLONE_NEWUTS_) &&
