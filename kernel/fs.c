@@ -626,6 +626,7 @@ dword_t sys_faccessat(fd_t at_f, addr_t path_addr, mode_t_ mode, dword_t flags) 
 
 static fd_t sys_openat_norm(fd_t at_f, guest_addr_t path_addr, dword_t flags, mode_t_ mode, int extra_norm);
 static void file_remove_privs(struct fd *fd);
+static void file_remove_privs_now(struct fd *fd);
 static void path_remove_privs(struct fd *at, const char *path);
 
 fd_t sys_openat_guest(fd_t at_f, guest_addr_t path_addr, dword_t flags, mode_t_ mode) {
@@ -667,7 +668,7 @@ static fd_t sys_openat_norm(fd_t at_f, guest_addr_t path_addr, dword_t flags, mo
     // on 6.12, a 4755 file opened O_TRUNC by uid 1000 is 0755 before anything
     // is written. Harmless on a file this open just created.
     if ((flags & O_TRUNC_) && S_ISREG(fd->type))
-        file_remove_privs(fd);
+        file_remove_privs_now(fd);
     fd_t installed = f_install(fd, flags);
     amd64_as_source_trace_open(installed, path, flags);
     http_resolver_trace_path_result("openat", at_f, path, installed, flags);
@@ -1269,7 +1270,21 @@ static int generic_fsetattr(struct fd *fd, struct attr attr);
 // is ALREADY setuid, so the first write through the fd is where it must land.
 // A file that gains the bits after this fd's first write keeps them, which
 // needs chmod on the file -- and anyone holding that does not need the write.
+//
+// Every call that changes contents comes through here -- write, pwrite,
+// pwritev, sendfile, copy_file_range, splice, ftruncate, fallocate -- and
+// only for a descriptor that could change them: it ran ahead of the access
+// check, so a write or ftruncate that FAILED on a descriptor open for
+// reading still took the bits (and the file capabilities) off a file the
+// caller could not write, /bin/su for one. tests/manual/write_strips_setid.c.
+static void file_remove_privs_now(struct fd *fd);
 static void file_remove_privs(struct fd *fd) {
+    if ((fd_getflags(fd) & O_ACCMODE_) == O_RDONLY_ || (fd->flags & O_PATH_))
+        return;
+    file_remove_privs_now(fd);
+}
+// ...and open(O_TRUNC), which truncates whatever the access mode.
+static void file_remove_privs_now(struct fd *fd) {
     if (fd->privs_checked)
         return;
     fd->privs_checked = true;
@@ -1733,6 +1748,7 @@ static dword_t sys_pwritev_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t i
         res = _EBADF;
         goto out;
     }
+    file_remove_privs(fd);
     task_may_block_start();
     lock(&fd->lock, 0);
     fd->pwrite_append = append;
@@ -2022,6 +2038,7 @@ dword_t sys_pwrite_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off
         return _EFAULT;
     }
     
+    file_remove_privs(fd);
     lock(&fd->lock, 0);
     ssize_t res;
     uint64_t delay_start = io_delay_start(fd);
@@ -3628,6 +3645,8 @@ dword_t sys_fallocate(fd_t f, dword_t mode, dword_t offset_low, dword_t offset_h
     // silent wrong answer of treating them as a plain allocation.
     if (mode & (FALLOC_FL_COLLAPSE_RANGE_ | FALLOC_FL_INSERT_RANGE_))
         return _EOPNOTSUPP;
+    // An allocation is a modification (Linux's file_modified).
+    file_remove_privs(fd);
 
     struct statbuf statbuf;
     int err = fd->mount->fs->fstat(fd, &statbuf);
@@ -3779,6 +3798,7 @@ static ssize_t copy_read_chunk(struct fd *fd, void *buf, size_t size, off_t_ *of
 // Symmetric write side for the copy engine.
 static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off_t_ *off) {
     ssize_t res;
+    file_remove_privs(fd);
     uint64_t delay_start = io_delay_start(fd);
     lock(&fd->lock, 0);
     if (off == NULL) {
@@ -4119,6 +4139,7 @@ static dword_t do_vmsplice(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dw
             off += n;
         }
         ssize_t wrote;
+        file_remove_privs(fd);
         TASK_MAY_BLOCK {
             wrote = fd->ops->write(fd, buf, total_size);
         }
