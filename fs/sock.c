@@ -1711,10 +1711,21 @@ static int net_ns_named(const void *attrs, size_t len, bool *named, struct net_n
     return 0;
 }
 
+// Linux's netlink_ns_capable: a capability a netlink request needs is asked
+// of the task that sent it and of whoever opened the socket, as they were
+// when they opened it. A socket is handed on, or inherited by a program with
+// more privilege whose output it then is, and the one that writes must not
+// lend the opener what the opener lacked. Outside a request (the ioctls) only
+// the caller is asked, as Linux asks.
+static bool netlink_opener_capable(struct user_namespace *user_ns, unsigned cap);
+static bool netlink_ns_capable(struct user_namespace *user_ns, unsigned cap) {
+    return ns_capable(user_ns, cap) && netlink_opener_capable(user_ns, cap);
+}
+
 // May the caller administer `ns`'s network? The initial one is the host's,
 // and nothing here makes links in it.
 static bool net_ns_admin(struct net_namespace *ns) {
-    return ns != NULL && ns_capable(ns->user_ns, CAP_NET_ADMIN_);
+    return ns != NULL && netlink_ns_capable(ns->user_ns, CAP_NET_ADMIN_);
 }
 
 // The link a request names: by ifi_index, or by IFLA_IFNAME when that is 0.
@@ -1920,7 +1931,7 @@ static int net_ns_link_request(struct net_namespace *ns, const struct nlmsghdr_ 
     const struct ifinfomsg_ *req = payload;
     const void *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(*req));
     size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req)) ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
-    if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+    if (!netlink_ns_capable(ns->user_ns, CAP_NET_ADMIN_))
         return _EPERM;
     struct net_vif_info vif;
     int which = net_ns_request_link(ns, req, attrs, attrs_len, &vif);
@@ -1979,7 +1990,7 @@ static int net_ns_addr_request(struct net_namespace *ns, const struct nlmsghdr_ 
     if (payload_len < sizeof(struct ifaddrmsg_))
         return _EINVAL;
     const struct ifaddrmsg_ *req = payload;
-    if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+    if (!netlink_ns_capable(ns->user_ns, CAP_NET_ADMIN_))
         return _EPERM;
     bool add = hdr->nlmsg_type == RTM_NEWADDR_;
     if (req->ifa_index == NET_NS_LO_INDEX) {
@@ -2019,7 +2030,7 @@ static int net_ns_route_change(struct net_namespace *ns, const struct nlmsghdr_ 
     if (payload_len < sizeof(struct rtmsg_))
         return _EINVAL;
     const struct rtmsg_ *req = payload;
-    if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+    if (!netlink_ns_capable(ns->user_ns, CAP_NET_ADMIN_))
         return _EPERM;
     if (req->rtm_family != AF_INET_ && req->rtm_family != AF_INET6_)
         return _EAFNOSUPPORT;
@@ -4813,6 +4824,10 @@ static size_t netlink_reply_charge_locked(struct fd *sock) {
 static __thread struct fd *netlink_answering;
 static __thread int netlink_answer_admit;
 
+static bool netlink_opener_capable(struct user_namespace *user_ns, unsigned cap) {
+    return netlink_answering == NULL || fd_ns_capable(netlink_answering, user_ns, cap);
+}
+
 // Whether a message for this socket is queued. A receive queue holds what
 // SO_RCVBUF allows: past that the message is dropped and the reader told so,
 // which is Linux's netlink_attachskb and netlink_overrun for a sender that
@@ -5872,7 +5887,7 @@ static int netlink_handle_generic_request(struct fd *sock, const struct nlmsghdr
         // The kernel registers taskstats ops with GENL_ADMIN_PERM
         // (CAP_NET_ADMIN) since CVE-2011-2494; genl_rcv_msg fails them with
         // EPERM for unprivileged callers.
-        if (!superuser())
+        if (!superuser() || !netlink_opener_capable(NULL, CAP_NET_ADMIN_))
             return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EPERM);
         if (genl->cmd != TASKSTATS_CMD_GET_)
             return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EOPNOTSUPP);
@@ -5983,8 +5998,9 @@ static int netlink_handle_audit_request(struct fd *sock, const struct nlmsghdr_ 
             break;
     }
     // Control needs CAP_AUDIT_CONTROL, user messages CAP_AUDIT_WRITE;
-    // approximate both as euid==0 (same policy as the taskstats handler).
-    if (!superuser())
+    // approximate both as euid==0 (same policy as the taskstats handler),
+    // of the sender and of the socket's opener.
+    if (!superuser() || !netlink_opener_capable(NULL, user_msg ? 29 /* CAP_AUDIT_WRITE */ : 30 /* CAP_AUDIT_CONTROL */))
         return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EPERM);
 
     int err = 0;
