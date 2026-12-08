@@ -36,6 +36,7 @@ IMG=$WORK/img
 # with status 1 -- the script "fails" after printing PASS, and the rm never runs.
 trap 'kill -9 $(cat "$WORK/pid" 2>/dev/null) 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
+[ -d "$ROOT" ] || { echo "checkpoint_tmux_jobs: SKIP (no root at $ROOT; tools/test-root.sh $(basename "$ROOT") fetches it)"; exit 0; }
 have=0
 for p in "$ROOT/data/usr/bin/tmux" "$ROOT/data/usr/sbin/tmux" "$ROOT/usr/bin/tmux"; do
     [ -e "$p" ] && have=1

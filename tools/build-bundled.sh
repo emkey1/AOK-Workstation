@@ -45,6 +45,7 @@ top=$(cd "$(dirname "$0")/.." && pwd)
 ISH=${ISH:-$top/build/ish}
 DEVUAN_ARM64_ROOT=${DEVUAN_ARM64_ROOT:-$top/build/devuan-arm64-desk}
 DEVUAN_X86_64_ROOT=${DEVUAN_X86_64_ROOT:-$top/build/devuan-amd64-test}
+# Not kept in build/: tools/test-root.sh devuan-riscv64-desk fetches it.
 DEVUAN_RISCV64_ROOT=${DEVUAN_RISCV64_ROOT:-$top/build/devuan-riscv64-desk}
 ALPINE_ARM64_ROOT=${ALPINE_ARM64_ROOT:-$top/build/alpine-arm64-324}
 ALPINE_X86_64_ROOT=${ALPINE_X86_64_ROOT:-$top/build/alpine-amd64-test}

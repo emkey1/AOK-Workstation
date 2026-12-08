@@ -17,7 +17,7 @@ OUT=$STITCH/prof
 LOG=$STITCH/log
 mkdir -p "$OUT" "$LOG"
 A=${A:-build/alpine-arm64-test}
-D=${D:-build/devuan-arm64-db}
+D=${D:-build/devuan-arm64-db}     # not kept in build/: tools/test-root.sh devuan-arm64-db
 P=${P:-build/alpine-arm64-324}
 PYBENCH=${PYBENCH:-tests/bench-ab/pybench.py}
 SRCS="native_coreutils fuse_basic socket_kill fakefs_inode_alias sock_timeo_eintr mount_lazy_detached fs_chown_kills_privs proc_net_socket_ids"

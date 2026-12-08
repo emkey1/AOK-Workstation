@@ -37,6 +37,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/aok-tmux-attached.XXXXXX")
 IMG=$WORK/img
 trap 'kill -9 $(cat "$WORK/pid" 2>/dev/null) 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
+[ -d "$ROOT" ] || { echo "checkpoint_tmux_attached: SKIP (no root at $ROOT; tools/test-root.sh $(basename "$ROOT") fetches it)"; exit 0; }
 have=0
 for p in "$ROOT/data/usr/bin/tmux" "$ROOT/data/usr/sbin/tmux" "$ROOT/usr/bin/tmux"; do
     [ -e "$p" ] && have=1
