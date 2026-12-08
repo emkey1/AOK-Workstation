@@ -8244,6 +8244,25 @@ static void unix_seqpacket_discard_queue(struct fd *sock) {
     }
 }
 
+// The same for a datagram socket. Its parcels do expire (see
+// unix_dgram_scm_register), but a minute is a long time for descriptors
+// nobody can receive any more to stay open and stay counted against their
+// sender (unix_inflight_charge). Bounded, so a peer still sending cannot keep
+// the close going.
+static void unix_dgram_discard_queue(struct fd *sock) {
+    for (int i = 0; i < 4096; i++) {
+        struct unix_dgram_cred_hdr hdr;
+        ssize_t n = recv(sock->real_fd, &hdr, sizeof(hdr), MSG_DONTWAIT);
+        if (n < 0)
+            break;
+        if (n < (ssize_t) sizeof(hdr) || hdr.magic != UNIX_DGRAM_CRED_MAGIC || hdr.scm_cookie == 0)
+            continue;
+        struct scm *dropped = unix_dgram_scm_take(hdr.scm_cookie);
+        if (dropped != NULL)
+            scm_free(dropped);
+    }
+}
+
 // /dev/log and /run|/dev/initctl have a built-in fallback sink so guests can
 // log (or send initctl messages) even when no daemon is running. But if a real
 // daemon (e.g. syslog-ng) has bound the socket, we must connect to it for real
@@ -11291,7 +11310,84 @@ int_t sys_getsockopt_amd64_guest(fd_t sock_fd, dword_t level, dword_t option, gu
     return sys_getsockopt_guest_abi(sock_fd, level, option, value_addr, len_addr, GUEST_ABI_AMD64);
 }
 
+// ---- descriptors in flight ----
+//
+// A descriptor sent with SCM_RIGHTS and not yet received is an open file in
+// no descriptor table, so RLIMIT_NOFILE does not see it: a program could open
+// a file, send it to itself, close its own copy and go round again, and every
+// open file is one of the host process's descriptors, which all guests share.
+// Linux counts what each user has in flight (user_struct.unix_inflight) and
+// refuses a further SCM_RIGHTS message with ETOOMANYREFS while that is more
+// than the sender's RLIMIT_NOFILE, CAP_SYS_RESOURCE and CAP_SYS_ADMIN
+// excepted (too_many_unix_fds). The count is taken before the new message is
+// added, so it can pass the limit by one message's worth.
+//
+// A parcel is charged when it is complete and released in scm_free, which is
+// where every parcel ends: received, dropped with its socket, or expired.
+struct unix_inflight_user {
+    uid_t_ uid;
+    unsigned long count;
+    struct unix_inflight_user *next;
+};
+#define UNIX_INFLIGHT_BUCKETS 32
+static struct unix_inflight_user *unix_inflight_users[UNIX_INFLIGHT_BUCKETS];
+static lock_t unix_inflight_lock = LOCK_INITIALIZER;
+
+// Charge the parcel to the caller; false, with nothing charged, when the
+// caller already has more in flight than it may.
+static bool unix_inflight_charge(struct scm *scm) {
+    uid_t_ uid = current->uid;
+    rlim_t_ limit = rlimit(RLIMIT_NOFILE_);
+    bool exempt = current_capable(CAP_SYS_RESOURCE_) || current_capable(CAP_SYS_ADMIN_);
+    struct unix_inflight_user **bucket = &unix_inflight_users[uid % UNIX_INFLIGHT_BUCKETS];
+    lock(&unix_inflight_lock, 0);
+    struct unix_inflight_user *user = *bucket;
+    while (user != NULL && user->uid != uid)
+        user = user->next;
+    if (user != NULL && user->count > limit && !exempt) {
+        unlock(&unix_inflight_lock);
+        return false;
+    }
+    if (user == NULL) {
+        user = calloc(1, sizeof(*user));
+        if (user == NULL) {
+            // uncounted rather than refused: nothing is released for it either
+            unlock(&unix_inflight_lock);
+            return true;
+        }
+        user->uid = uid;
+        user->next = *bucket;
+        *bucket = user;
+    }
+    user->count += scm->num_fds;
+    scm->inflight = scm->num_fds;
+    scm->inflight_uid = uid;
+    unlock(&unix_inflight_lock);
+    return true;
+}
+
+static void unix_inflight_release(struct scm *scm) {
+    if (scm->inflight == 0)
+        return;
+    struct unix_inflight_user **link = &unix_inflight_users[scm->inflight_uid % UNIX_INFLIGHT_BUCKETS];
+    lock(&unix_inflight_lock, 0);
+    for (; *link != NULL; link = &(*link)->next) {
+        struct unix_inflight_user *user = *link;
+        if (user->uid != scm->inflight_uid)
+            continue;
+        user->count = user->count > scm->inflight ? user->count - scm->inflight : 0;
+        if (user->count == 0) {
+            *link = user->next;
+            free(user);
+        }
+        break;
+    }
+    unlock(&unix_inflight_lock);
+    scm->inflight = 0;
+}
+
 static void scm_free(struct scm *scm) {
+    unix_inflight_release(scm);
     for (unsigned i = 0; i < scm->num_fds; i++)
         fd_close(scm->fds[i]);
     free(scm);
@@ -11913,6 +12009,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             scm = malloc(sizeof(struct scm) + num_fds * sizeof(struct fd *));
             list_init(&scm->queue);
             scm->num_fds = num_fds;
+            scm->inflight = 0;
             unsigned fd_i = 0;
             cmsg_off = 0;
             while (cmsg_off < msg_fake.msg_controllen) {
@@ -11941,6 +12038,12 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                     }
                     scm->fds[fd_i++] = passed;
                 }
+            }
+            // After the descriptors are known good (EBADF comes first on
+            // Linux, from scm_fp_copy) and before anything is queued.
+            if (!unix_inflight_charge(scm)) {
+                err = _ETOOMANYREFS;
+                goto out_free_scm;
             }
             if (sock_is_unix_dgram(sock) || sock_is_unix_seqpacket(sock)) {
                 // Datagram transport: park the parcel in the registry and
@@ -14020,6 +14123,8 @@ static int sock_close(struct fd *fd) {
         return 0;
     if (sock_is_unix_seqpacket(fd))
         unix_seqpacket_discard_queue(fd);
+    else if (sock_is_unix_dgram(fd))
+        unix_dgram_discard_queue(fd);
     return realfs_close(fd);
 }
 

@@ -220,6 +220,11 @@ static_assert(sizeof(struct amd64_mmsghdr_) == 64, "amd64_mmsghdr size");
 struct scm {
     struct list queue;
     unsigned num_fds;
+    // The descriptors this parcel has charged to its sender's count of
+    // descriptors in flight, and whose count that is: see unix_inflight_charge
+    // in fs/sock.c. Zero until the parcel is complete.
+    unsigned inflight;
+    uid_t_ inflight_uid;
     struct fd *fds[];
 };
 
