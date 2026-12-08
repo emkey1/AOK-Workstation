@@ -397,6 +397,7 @@ static struct fd *fdtable_detach(struct fdtable *table, fd_t f) {
 static int fdtable_finish_close(struct fd *fd, struct fdtable *owner) {
     if (fd->inode != NULL) // temporary hack for files like sockets that right now don't have inodes but will eventually
         file_lock_remove_owned_by(fd, owner);
+    mq_fd_flush(fd);
     return fd_close(fd);
 }
 

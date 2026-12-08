@@ -81,8 +81,11 @@ struct mqueue {
 
     // mq_notify: the process registered (its tgid; 0 for none), how, and the
     // exec generation it registered in -- a process that has since exec'd is
-    // not told.
+    // not told. notify_start is when that process began (its leader's
+    // start_time_ticks): the number alone would name whichever process was
+    // given it next, and Linux holds the struct pid.
     pid_t_ notify_tgid;
+    uint64_t notify_start;
     int notify_method;
     int notify_signo;
     union sigval_ notify_value;
@@ -111,6 +114,7 @@ struct mq_note {
     int signo;
     union sigval_ value;
     unsigned exec_gen;
+    uint64_t start;
     struct fd *sock;            // retained; closed once delivered
     char cookie[NOTIFY_COOKIE_LEN_];
 };
@@ -358,6 +362,26 @@ static struct mqueue *mq_fd_queue(struct fd *fd) {
     return ((struct mq_file *) fd->fs_data)->q;
 }
 
+// A descriptor for a queue is leaving a process's table -- close, dup2 over
+// it, exec, or the process's exit: the registration goes if that process made
+// it, whether or not the open file itself lives on in another process or
+// under another number. Linux's mqueue_flush_file, run at every close. This
+// was done only when the last reference went (mq_close), so a child that
+// registered on an inherited descriptor and exited left the queue's one slot
+// taken by a process that was no longer there, and a later message was
+// signalled to whatever process had its number by then.
+void mq_fd_flush(struct fd *fd) {
+    struct mqueue *q = mq_fd_queue(fd);
+    if (q == NULL || current == NULL)
+        return;
+    struct mq_note note = {0};
+    lock(&q->lock, 0);
+    if (q->notify_tgid != 0 && q->notify_tgid == current->tgid)
+        note = mq_notify_take_locked(q, NOTIFY_REMOVED_);
+    unlock(&q->lock);
+    mq_note_remove(&note);
+}
+
 static int mq_close(struct fd *fd) {
     struct mq_file *file = fd->fs_data;
     if (file == NULL)
@@ -458,6 +482,7 @@ static struct mq_note mq_notify_take_locked(struct mqueue *q, char why) {
     note.signo = q->notify_signo;
     note.value = q->notify_value;
     note.exec_gen = q->notify_exec_gen;
+    note.start = q->notify_start;
     note.sock = q->notify_sock;
     memcpy(note.cookie, q->notify_cookie, sizeof(note.cookie));
     note.cookie[NOTIFY_COOKIE_LEN_ - 1] = why;
@@ -480,7 +505,8 @@ static void mq_note_fire(struct mq_note *note) {
         };
         complex_lockt(&pids_lock, 0);
         struct task *owner = pid_get_task_global(note->tgid);
-        if (owner != NULL && owner->exec_gen == note->exec_gen)
+        if (owner != NULL && owner->exec_gen == note->exec_gen &&
+                owner->start_time_ticks == note->start)
             task_ref_cnt_mod(owner, 1);
         else
             owner = NULL;
@@ -955,6 +981,7 @@ dword_t sys_mq_notify_guest(fd_t mqd, guest_addr_t sev_addr) {
         q->notify_signo = method == SIGEV_SIGNAL_ ? signo : 0;
         q->notify_value = value;
         q->notify_exec_gen = current->exec_gen;
+        q->notify_start = current->group->leader->start_time_ticks;
         if (method == SIGEV_THREAD_) {
             q->notify_sock = sock;
             memcpy(q->notify_cookie, cookie, sizeof(cookie));

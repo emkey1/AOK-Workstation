@@ -741,6 +741,9 @@ struct fdtable {
     lock_t lock;
 };
 
+// A descriptor is leaving a table: drop the caller's mq_notify registration
+// if `fd` is a message queue. kernel/mqueue.c.
+void mq_fd_flush(struct fd *fd);
 // Re-record fd->open_creds from `current`. See fs/fd.c.
 void fd_open_creds_stamp(struct fd *fd);
 
