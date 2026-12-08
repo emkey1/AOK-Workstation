@@ -413,6 +413,30 @@ int_t sys_semctl_guest(int_t semid, int_t semnum, int_t cmd, guest_addr_t arg) {
         return _EINVAL;
     }
 
+    // What each command asks of the set's mode, as Linux's semctl does:
+    // reading a value or the status needs read permission, setting values
+    // needs write (EACCES), and IPC_SET, like IPC_RMID, is the owner's or
+    // creator's (EPERM). SEM_STAT_ANY asks nothing. Only IPC_RMID was
+    // checked: any user could read, set and take over another user's set.
+    int want = 0;
+    switch (cmd_base) {
+    case GETVAL_: case GETPID_: case GETNCNT_: case GETZCNT_: case GETALL_:
+    case IPC_STAT_: case SEM_STAT_:
+        want = 4;
+        break;
+    case SETVAL_: case SETALL_:
+        want = 2;
+        break;
+    }
+    if (want != 0 && !ipc_access_ok(set->uid, set->gid, set->cuid, set->cgid, set->mode, want)) {
+        unlock(&ns->sem_lock);
+        return _EACCES;
+    }
+    if (cmd_base == IPC_SET_ && !ipc_owner_ok(set->uid, set->cuid)) {
+        unlock(&ns->sem_lock);
+        return _EPERM;
+    }
+
     switch (cmd_base) {
     case IPC_RMID_:
         // Owner or creator only, like Linux.

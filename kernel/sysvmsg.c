@@ -448,6 +448,12 @@ int_t sys_msgctl_guest(int_t msqid, int_t cmd, guest_addr_t buf) {
     }
 
     if (cmd_base == IPC_STAT_ || cmd_base == MSG_STAT_ || cmd_base == MSG_STAT_ANY_) {
+        // Read permission, except for MSG_STAT_ANY (Linux's msgctl_stat).
+        if (cmd_base != MSG_STAT_ANY_ &&
+                !ipc_access_ok(queue->uid, queue->gid, queue->cuid, queue->cgid, queue->mode, 4)) {
+            unlock(&ns->msg_lock);
+            return _EACCES;
+        }
         int err = 0;
         if (task_is_64bit(current)) {
             struct msqid64_ds_64_ info = {

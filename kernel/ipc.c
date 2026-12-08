@@ -552,6 +552,12 @@ static int shmctl_internal_i386(int id, int cmd, addr_t ptr) {
     }
 
     if (cmd_base == IPC_STAT_) {
+        // Read permission (Linux's shmctl_stat).
+        if (!ipc_access_ok(segment->uid, segment->gid, segment->cuid, segment->cgid,
+                           segment->mode, 4)) {
+            unlock(&ns->shm_lock);
+            return _EACCES;
+        }
         struct kernel_shmid64_ds_i386_ info = {
             .shm_segsz = segment->size,
             .shm_atime = segment->atime,
@@ -620,6 +626,12 @@ static int shmctl_internal_amd64(int id, int cmd, guest_addr_t ptr) {
     }
 
     if (cmd_base == IPC_STAT_) {
+        // Read permission (Linux's shmctl_stat).
+        if (!ipc_access_ok(segment->uid, segment->gid, segment->cuid, segment->cgid,
+                           segment->mode, 4)) {
+            unlock(&ns->shm_lock);
+            return _EACCES;
+        }
         struct shmid_ds_amd64_ info = {
             .shm_segsz = segment->size,
             .shm_atime = segment->atime,

@@ -285,6 +285,7 @@ inet_bind_conflict.c
 sock_io_lengths.c
 opath_fd_calls.c
 timer_thread_id.c
+sysv_ipc_perms.c
 signal_process_target.c
 exec_de_thread.c
 tty_hangup_signal.c
