@@ -191,6 +191,10 @@ struct fd {
             // daemon's port and take its connections. Only meaningful once
             // the socket is bound.
             uid_t_ bind_euid;
+            // bind() gave this inet socket its address on the host: it holds
+            // the port from then on, listening or not (an accepted
+            // connection, which shares its listener's port, never does).
+            bool inet_bound;
             bool listening; // listen() called: SO_ACCEPTCONN (Darwin can't report it)
             // The host description is kept nonblocking whenever a guest call
             // that may block has run on it, so no guest task can ever wedge

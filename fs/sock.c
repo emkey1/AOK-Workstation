@@ -3723,7 +3723,7 @@ static int sock_net_private_bind(struct fd *sock, void *addr, size_t addr_len) {
 struct net_emul_bind {
     const struct net_namespace *ns; // compared, never followed
     bool dgram;
-    bool v6;                        // an AF_INET6 socket's
+    bool v6;                        // an IPv6 address, or an AF_INET6 socket's wildcard
     bool dual;                      // ...that takes IPv4's traffic too
     bool wildcard;                  // bound to any address, or else to `addr`
     uint8_t addr[16];               // (an IPv4 one in the first four bytes)
@@ -3854,7 +3854,11 @@ static int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard) {
         free(entry);
         return _EADDRINUSE;
     }
-    *entry = (struct net_emul_bind) {.ns = sock->socket.net_ns, .dgram = dgram, .v6 = v6, .dual = dual,
+    // The family is the address's: an AF_INET6 socket on an IPv4-mapped
+    // address takes IPv4's traffic and none of IPv6's, and holds the port
+    // against an IPv4 bind of that address. Recorded as the socket's, it
+    // collided with nothing, itself included.
+    *entry = (struct net_emul_bind) {.ns = sock->socket.net_ns, .dgram = dgram, .v6 = addr_v6, .dual = dual,
                                      .wildcard = wildcard, .port = port, .id = unix_socket_next_id()};
     memcpy(entry->addr, addr, sizeof(addr));
     list_add(&net_emul_binds, &entry->links);
@@ -5287,9 +5291,14 @@ static bool sock_bound_inet_info(struct fd *other, struct inet_bind_info *info) 
         sin->sin_family = AF_INET;
         sin->sin_addr.s_addr = other->socket.inet_nat_bound_addr;
         sin->sin_port = other->socket.inet_nat_bound_port;
-    } else if (other->socket.type == SOCK_STREAM_ && !other->socket.listening) {
-        // Of the TCP sockets the host holds, only a listener occupies the
-        // slot. An established/accepted connection's local address happens to
+    } else if (other->socket.type == SOCK_STREAM_ && !other->socket.listening &&
+            !other->socket.inet_bound) {
+        // Of the TCP sockets the host holds, only a listener and one that
+        // bind() named occupy the slot. (The second was left to the host,
+        // whose rule is BSD's: SO_REUSEADDR on the newcomer alone let it bind
+        // a different address of a port somebody had bound and not yet
+        // listened on, and whichever of the two listened first kept it.)
+        // An established/accepted connection's local address happens to
         // match its listener's (getsockname() on an accepted socket returns
         // the same local port), so counting those would have any live
         // connection -- e.g. the very ssh session used to restart sshd --
@@ -7767,6 +7776,8 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
         unix_bind_failed(sock);
         return mapped_err;
     }
+    if (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)
+        sock->socket.inet_bound = true;
     sockrestart_note_bound(sock);
     return 0;
 }
