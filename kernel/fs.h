@@ -310,6 +310,20 @@ struct mount {
     bool locked;
     int locked_flags;
 
+    // Whose filesystem this is: the user namespace of the task that mounted
+    // it, by identity (user_namespace.inode; 0 for the machine's, which is
+    // also every mount the app makes itself). Linux's sb->s_user_ns. A mount
+    // tree copied into a namespace is made of binds, and what is asked about
+    // is the filesystem underneath (mount_sb). Two rules read it:
+    //   - only an administrator of that namespace may reconfigure the
+    //     filesystem -- mount(MS_REMOUNT) without MS_BIND, fsconfig's
+    //     reconfigure -- since that changes it for everyone who has it
+    //     mounted (mount_sb_admin);
+    //   - a filesystem that is not the machine's has no device nodes, however
+    //     it was mounted and whatever flags its mounts carry: Linux's
+    //     SB_I_NODEV (generic_open).
+    unsigned long sb_user_ns;
+
     // Propagation (fs/mount.c, "Propagation"). shared_id is the peer group
     // the mount is in, 0 for none: a mount or unmount under one member is
     // repeated under every other. master_id is the peer group it receives
@@ -357,6 +371,9 @@ static inline size_t mount_staging_point_len(const char *path, size_t len) {
 
 // The mounts a listing shows, in the order it shows them; see fs/mount.c.
 // Caller holds mounts_lock and frees the array.
+// A filesystem mounted from inside a user namespace has no device nodes
+// (struct mount's sb_user_ns).
+bool mount_sb_nodev(const struct mount *mount);
 struct mount **mounts_listed_locked(size_t *count_out);
 struct mount **mounts_listed_locked_covered(size_t *count_out, bool covered);
 // Where a listed mount is in its tree: its point, or for a covered one the

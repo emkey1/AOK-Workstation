@@ -13,6 +13,10 @@
 //   replies      the ids a daemon gives are its namespace's: 0 is the
 //                sandbox's root (uid 1000 outside), and one the namespace does
 //                not map is the overflow id, 65534 (make_kuid)
+//   devices      a device node the daemon serves is not a device: the
+//                filesystem is the sandbox's own (SB_I_NODEV), so opening it
+//                is EACCES with nodev on the mount and with it taken off
+//                again; AOK went by the mount's flag alone
 //
 // Speaks the raw protocol, as fuse_basic does: the daemon is a child reading
 // /dev/fuse. Every expectation is Linux 6.12's, run as uid 1000. As root it
@@ -97,6 +101,11 @@ static void fill(struct fuse_wire_attr *attr, uint64_t node) {
     attr->nlink = node == 1 ? 2 : 1;
     attr->mode = node == 1 ? (S_IFDIR | 0755) : (S_IFREG | 0644);
     attr->uid = attr->gid = node == 3 ? 4242 : 0;
+    if (node == 4) {
+        // "c": what /dev/null is, character device 1:3
+        attr->mode = S_IFCHR | 0666;
+        attr->rdev = (1 << 8) | 3;
+    }
 }
 
 static void daemon_loop(void) {
@@ -116,7 +125,8 @@ static void daemon_loop(void) {
                                         .max_readahead = init->max_readahead, .max_write = 128 * 1024};
             reply(in->unique, 0, &out, sizeof(out));
         } else if (in->opcode == FUSE_LOOKUP) {
-            uint64_t node = strcmp(arg, "f") == 0 ? 2 : strcmp(arg, "g") == 0 ? 3 : 0;
+            uint64_t node = strcmp(arg, "f") == 0 ? 2 : strcmp(arg, "g") == 0 ? 3 :
+                    strcmp(arg, "c") == 0 ? 4 : 0;
             char line[96];
             snprintf(line, sizeof(line), "%.15s %u %u %u\n", arg, in->uid, in->gid, in->pid);
             if (write(logfd, line, strlen(line)) < 0) {}
@@ -211,6 +221,28 @@ int main(void) {
         char c = 'x';
         if (write(go[1], &c, 1) != 1 || read(done[0], &c, 1) != 1)
             bad++;
+        // (Last, as it changes the mount.) The daemon's device node, with
+        // nodev on the mount and then without.
+        snprintf(path, sizeof(path), "%s/c", dir);
+        if (stat(path, &st) != 0 || !S_ISCHR(st.st_mode)) {
+            printf(NAME ": inside, %s is %s mode %o; wanted a character device\n", path, strerror(errno), (unsigned) st.st_mode);
+            bad++;
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass == 1 && mount(NULL, dir, NULL, MS_REMOUNT | MS_BIND | MS_NOSUID, NULL) != 0) {
+                printf(NAME ": taking nodev off the sandbox's own mount: %s\n", strerror(errno));
+                bad++;
+            }
+            errno = 0;
+            int fd = open(path, O_RDONLY);
+            if (fd >= 0 || errno != EACCES) {
+                printf(NAME ": opening the daemon's device node %s nodev on the mount: %d errno %d, wanted -1 EACCES\n",
+                       pass == 0 ? "with" : "without", fd, errno);
+                bad++;
+            }
+            if (fd >= 0)
+                close(fd);
+        }
         umount2(dir, MNT_DETACH);
         kill(d, SIGKILL);
         waitpid(d, NULL, 0);

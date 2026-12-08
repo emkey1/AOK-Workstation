@@ -980,7 +980,13 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         // devices exactly as if the flag had never been passed. O_PATH is
         // exempt because it opens no device: it makes a path handle, and
         // Linux skips may_open for it entirely.
-        if ((mflags & MS_NODEV_) && !(flags & O_PATH_) &&
+        //
+        // And on a filesystem that is not the machine's -- mounted by the
+        // root of a user namespace, which FUSE lets fill it with whatever
+        // nodes its daemon likes -- whether or not any mount of it says
+        // nodev: mount(2) added the flag for such a FUSE mount, fsopen and
+        // fsmount did not, and a flag is something a remount takes off.
+        if (((mflags & MS_NODEV_) || mount_sb_nodev(mount)) && !(flags & O_PATH_) &&
                 (S_ISCHR(stat.mode) || S_ISBLK(stat.mode))) {
             if (!fs_blocks)
                 unlock(&inodes_lock);

@@ -458,6 +458,10 @@ int do_mount(const struct fs_ops *fs, const char *source, const char *point, con
     new_mount->refcount = 0;
     new_mount->bind_origin = NULL;
     new_mount->bind_prefix = NULL;
+    // (See struct mount. A bind made here is given its origin afterwards and
+    // answers for that.)
+    new_mount->sb_user_ns = current != NULL && current->user_ns != NULL ?
+        current->user_ns->inode : 0;
     // Unique anonymous device per mount (Linux 0:xx); minors below
     // FAKE_DEV_MINOR_DYNAMIC are reserved for the static pseudo-mounts
     // (adhoc pipes/sockets, memfd).
@@ -1703,6 +1707,34 @@ static bool current_may_mount(void) {
     return ns_capable(mnt_ns_current()->user_ns, CAP_SYS_ADMIN_);
 }
 
+// The mount whose filesystem `mount` shows: itself, or what it is a bind of.
+static const struct mount *mount_sb(const struct mount *mount) {
+    while (mount->bind_origin != NULL)
+        mount = mount->bind_origin;
+    return mount;
+}
+
+// Linux's SB_I_NODEV: see struct mount's sb_user_ns. Not devpts, whose nodes
+// are the terminals it exists to hand out and nothing a mounter chose
+// (devpts_fill_super clears the flag for the same reason).
+bool mount_sb_nodev(const struct mount *mount) {
+    const struct mount *sb = mount_sb(mount);
+    return sb->sb_user_ns != 0 && strcmp(sb->fs->name, "devpts") != 0;
+}
+
+// May the caller reconfigure the filesystem under `mount`? Linux asks
+// ns_capable(sb->s_user_ns, CAP_SYS_ADMIN). Here: the machine's
+// administrator, or CAP_SYS_ADMIN in the very namespace the filesystem was
+// mounted in -- an ancestor namespace's holder that is not the machine's is
+// refused, where Linux would let it.
+static bool mount_sb_admin(const struct mount *mount) {
+    if (current_capable(CAP_SYS_ADMIN_))
+        return true;
+    struct user_namespace *ns = current_user_ns();
+    return ns != NULL && mount_sb(mount)->sb_user_ns == ns->inode &&
+        ns_capable(ns, CAP_SYS_ADMIN_);
+}
+
 // The filesystems a caller without the machine's CAP_SYS_ADMIN may mount
 // afresh (Linux's FS_USERNS_MOUNT): ones that are made of nothing but memory
 // and the kernel's own state, and FUSE, whose files are whatever a daemon of
@@ -2855,6 +2887,22 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
                 // A bind has no filesystem of its own to reconfigure: its
                 // origin's is the one (and every mount of a copied mount
                 // namespace is a bind, so `mount -o remount /` gets here).
+                //
+                // Which is why it is asked whose that filesystem is. Without
+                // MS_BIND this is a reconfiguration, with options or without,
+                // and it was anyone's with CAP_SYS_ADMIN in a namespace of
+                // their own: the root of a sandbox could give the machine's
+                // tmpfs a size of its choosing for everybody. Linux's
+                // do_remount: EPERM unless the caller administers the
+                // namespace the filesystem was mounted in. Measured on 6.12,
+                // as the root of a new user and mount namespace: remount of /
+                // and of /dev/shm EPERM, with their own flags and no options;
+                // the same with MS_BIND 0; a tmpfs mounted there, remounted
+                // with size= and ro, 0.
+                if (!(flags & MS_BIND_) && !mount_sb_admin(mount)) {
+                    unlock(&mounts_lock);
+                    return _EPERM;
+                }
                 if (mount->fs->remount != NULL && !(flags & MS_BIND_)) {
                     struct mount *sb = mount->bind_origin != NULL ? mount->bind_origin : mount;
                     int err = sb->fs->remount(sb, data);
@@ -3330,6 +3378,12 @@ dword_t sys_fsconfig_guest(fd_t f, dword_t cmd, guest_addr_t key_addr, guest_add
             int err = 0;
             list_for_each_entry(&mounts, mount, mounts) {
                 if (mount->id == data->mount_id) {
+                    // (The context may have been handed to someone else.)
+                    if (!mount_sb_admin(mount)) {
+                        err = _EPERM;
+                        found = true;
+                        break;
+                    }
                     if (mount->fs->remount != NULL && data->options[0] != '\0')
                         err = mount->fs->remount(mount, data->options);
                     if (err == 0)
