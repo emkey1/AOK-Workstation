@@ -399,6 +399,14 @@ struct fd {
             bool netlink_taskstats_listener;
             bool netlink_cap_ack;
             bool netlink_ext_ack;
+            // The receive queue was full and something meant for it was
+            // dropped: the next receive says ENOBUFS, once (Linux's sk_err
+            // from netlink_overrun), and nothing more is queued until the
+            // reader has emptied it (NETLINK_S_CONGESTED). NETLINK_NO_ENOBUFS
+            // asks for neither. Under netlink_reply_lock.
+            bool netlink_overrun;
+            bool netlink_congested;
+            bool netlink_no_enobufs;
             bool netlink_get_strict_chk;
             // SO_RCVBUF/SO_SNDBUF on a fake (real_fd < 0) netlink socket: no
             // real fd to ask the host kernel, so track what setsockopt was

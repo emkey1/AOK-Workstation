@@ -4681,6 +4681,8 @@ static void netlink_reply_reset_locked(struct fd *sock) {
     sock->socket.netlink_reply_bounds = NULL;
     sock->socket.netlink_reply_nbounds = 0;
     sock->socket.netlink_reply_bounds_cap = 0;
+    // an empty queue takes messages again (Linux's netlink_rcv_wake)
+    sock->socket.netlink_congested = false;
 }
 
 // Closes the datagram being built, if it has any bytes in it.
@@ -4767,6 +4769,85 @@ static int netlink_reply_append_locked(struct fd *sock, const void *data, size_t
     return 0;
 }
 
+// What the unread queue is charged against SO_RCVBUF: its bytes, and for each
+// datagram roughly what Linux's skb costs beyond its data (an sk_buff and its
+// shared info, which is what makes Linux's count of small replies so short).
+#define NETLINK_DATAGRAM_OVERHEAD 576
+#define NETLINK_RCVBUF_DEFAULT 212992
+
+static size_t netlink_reply_charge_locked(struct fd *sock) {
+    size_t off = sock->socket.netlink_reply_off;
+    size_t len = sock->socket.netlink_reply_len;
+    if (off >= len)
+        return 0;
+    size_t datagrams = 0, sealed = 0;
+    size_t n = sock->socket.netlink_reply_nbounds;
+    if (n != 0)
+        sealed = sock->socket.netlink_reply_bounds[n - 1] & ~NETLINK_BOUND_RAW;
+    if (len > sealed)
+        datagrams++;    // the one still being built
+    for (; n > 0; n--) {
+        if ((sock->socket.netlink_reply_bounds[n - 1] & ~NETLINK_BOUND_RAW) <= off)
+            break;
+        datagrams++;
+    }
+    return (len - off) + datagrams * NETLINK_DATAGRAM_OVERHEAD;
+}
+
+// The request this thread is answering, and what was decided for its reply:
+// 0 not yet, 1 kept, -1 dropped. A reply is kept or dropped whole. Linux
+// builds a dump a datagram at a time as the reader makes room, so a dump of
+// any length gets through a small buffer; AOK builds the whole reply inside
+// the sendmsg, and cutting one off where the buffer filled would hand the
+// reader a dump with no end. So the question is asked once, of the queue as
+// the request found it.
+static __thread struct fd *netlink_answering;
+static __thread int netlink_answer_admit;
+
+// Whether a message for this socket is queued. A receive queue holds what
+// SO_RCVBUF allows: past that the message is dropped and the reader told so,
+// which is Linux's netlink_attachskb and netlink_overrun for a sender that
+// cannot wait, as the kernel answering a request or announcing a change
+// cannot. Without it a program that sent requests and never read the
+// replies grew this buffer for as long as it cared to.
+static bool netlink_reply_admit_locked(struct fd *sock) {
+    bool answering = netlink_answering == sock;
+    if (answering && netlink_answer_admit != 0)
+        return netlink_answer_admit > 0;
+    size_t rcvbuf = sock->socket.netlink_rcvbuf != 0 ? sock->socket.netlink_rcvbuf
+            : NETLINK_RCVBUF_DEFAULT;
+    bool full = sock->socket.netlink_congested || netlink_reply_charge_locked(sock) > rcvbuf;
+    if (full && !sock->socket.netlink_no_enobufs) {
+        sock->socket.netlink_overrun = true;
+        sock->socket.netlink_congested = true;
+    }
+    if (answering)
+        netlink_answer_admit = full ? -1 : 1;
+    return !full;
+}
+
+// What has been read is dropped from the front of the buffer once it is the
+// larger part of it. The buffer is otherwise only emptied when the reader
+// catches up, and a reader that is always one message behind never does.
+static void netlink_reply_compact_locked(struct fd *sock) {
+    size_t off = sock->socket.netlink_reply_off;
+    size_t len = sock->socket.netlink_reply_len;
+    if (off < 65536 || off < len / 2 || off >= len)
+        return;
+    memmove(sock->socket.netlink_reply, sock->socket.netlink_reply + off, len - off);
+    sock->socket.netlink_reply_len = len - off;
+    sock->socket.netlink_reply_off = 0;
+    size_t kept = 0;
+    for (size_t i = 0; i < sock->socket.netlink_reply_nbounds; i++) {
+        size_t bound = sock->socket.netlink_reply_bounds[i];
+        size_t end = bound & ~NETLINK_BOUND_RAW;
+        if (end <= off)
+            continue;
+        sock->socket.netlink_reply_bounds[kept++] = (end - off) | (bound & NETLINK_BOUND_RAW);
+    }
+    sock->socket.netlink_reply_nbounds = kept;
+}
+
 // Appends one complete nlmsg (header+payload+padding) atomically under the
 // lock, so a background notification can never land its header, get
 // interleaved with a guest thread's own append, and corrupt message framing
@@ -4786,6 +4867,8 @@ static int netlink_append_nlmsg_ex(struct fd *sock, uint16_t type, uint16_t flag
     };
     lock(&sock->socket.netlink_reply_lock, 0);
     int err = 0;
+    if (!netlink_reply_admit_locked(sock))
+        goto out;       // dropped; the reader hears of it
     // Under the same lock hold as the append, so a notification from the watch
     // thread cannot land between closing the previous datagram and opening this
     // one.
@@ -4859,6 +4942,10 @@ int netlink_deliver_datagram(struct fd *sock, const void *data, size_t len) {
     if (netlink_fd_check(sock) < 0)
         return _EINVAL;
     lock(&sock->socket.netlink_reply_lock, 0);
+    if (!netlink_reply_admit_locked(sock)) {
+        unlock(&sock->socket.netlink_reply_lock);
+        return 0;
+    }
     int err = netlink_reply_seal_locked(sock);
     if (err == 0)
         err = netlink_reply_append_locked(sock, data, len);
@@ -5969,6 +6056,11 @@ static int netlink_handle_sendmsg(struct fd *sock, const struct msghdr *msg) {
         }
         const void *payload = req + offset + NLMSG_HDRLEN;
         size_t payload_len = hdr->nlmsg_len - NLMSG_HDRLEN;
+        // One request's reply is kept or dropped as a whole: see
+        // netlink_reply_admit_locked. The request is carried out either way,
+        // as Linux carries it out and loses the answer.
+        netlink_answering = sock;
+        netlink_answer_admit = 0;
         if (sock->socket.protocol == NETLINK_ROUTE_)
             err = netlink_handle_route_request(sock, hdr, payload, payload_len);
         else if (sock->socket.protocol == NETLINK_GENERIC_)
@@ -5977,6 +6069,7 @@ static int netlink_handle_sendmsg(struct fd *sock, const struct msghdr *msg) {
             err = netlink_handle_audit_request(sock, hdr, payload, payload_len);
         else
             err = netlink_handle_diag_request(sock, hdr, payload, payload_len);
+        netlink_answering = NULL;
         if (err < 0)
             break;
         offset += NLMSG_ALIGN(hdr->nlmsg_len);
@@ -6059,6 +6152,14 @@ static int netlink_handle_recvmsg(struct fd *sock, struct msghdr *msg, int fake_
     bool want_trunc_len = (fake_flags & MSG_TRUNC_) != 0;
     size_t capacity = diag_iov_capacity(msg->msg_iov, msg->msg_iovlen);
     int ret;
+    // Something was dropped for want of room: said once, before anything
+    // that was kept is handed over (Linux's sock_error at the head of
+    // skb_recv_datagram).
+    if (sock->socket.netlink_overrun) {
+        sock->socket.netlink_overrun = false;
+        ret = _ENOBUFS;
+        goto out;
+    }
     if (sock->socket.netlink_reply_off >= sock->socket.netlink_reply_len) {
         if (!may_wait) {
             ret = _EAGAIN;
@@ -6162,6 +6263,8 @@ static int netlink_handle_recvmsg(struct fd *sock, struct msghdr *msg, int fake_
         sock->socket.netlink_reply_off = datagram_end;
     if (!peek && sock->socket.netlink_reply_off >= sock->socket.netlink_reply_len)
         netlink_reply_reset_locked(sock);
+    else if (!peek)
+        netlink_reply_compact_locked(sock);
     if ((msg->msg_flags & MSG_TRUNC) && want_trunc_len)
         ret = (int) available;
     else
@@ -10436,6 +10539,19 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
                 sock->socket.netlink_groups &= ~bit;
             return 0;
         }
+        if (option == NETLINK_NO_ENOBUFS_) {
+            // A reader that would rather lose messages quietly than be told:
+            // the queue is bounded all the same.
+            if (value_len < sizeof(dword_t))
+                return _EINVAL;
+            bool enabled = (*(dword_t *) value) != 0;
+            lock(&sock->socket.netlink_reply_lock, 0);
+            sock->socket.netlink_no_enobufs = enabled;
+            if (enabled)
+                sock->socket.netlink_congested = false;
+            unlock(&sock->socket.netlink_reply_lock);
+            return 0;
+        }
         if (option == NETLINK_CAP_ACK_ || option == NETLINK_EXT_ACK_ || option == NETLINK_GET_STRICT_CHK_) {
             if (value_len < sizeof(dword_t))
                 return _EINVAL;
@@ -10479,9 +10595,25 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
                  option == SO_SNDBUF_ || option == SO_SNDBUFFORCE_)) {
             if (value_len < sizeof(dword_t))
                 return _EINVAL;
-            dword_t requested = *(dword_t *) value;
-            dword_t doubled = requested * 2;
-            if (option == SO_RCVBUF_ || option == SO_RCVBUFFORCE_)
+            // The rules every socket's buffers follow (above): the FORCE
+            // forms are the superuser's, the plain ones stop at rmem_max and
+            // wmem_max, and there is a floor. The receive figure is a real
+            // limit here -- netlink_reply_admit_locked -- so a request for
+            // two gigabytes must not be taken at its word.
+            bool force = option == SO_RCVBUFFORCE_ || option == SO_SNDBUFFORCE_;
+            bool rcv = option == SO_RCVBUF_ || option == SO_RCVBUFFORCE_;
+            if (force && !superuser())
+                return _EPERM;
+            uint32_t requested = *(dword_t *) value;
+            if (requested > (uint32_t) INT32_MAX / 2)
+                requested = (uint32_t) INT32_MAX / 2;
+            if (!force && requested > SOCK_MEM_MAX)
+                requested = SOCK_MEM_MAX;
+            uint32_t doubled = requested * 2;
+            uint32_t floor = rcv ? SOCK_MIN_RCVBUF : SOCK_MIN_SNDBUF;
+            if (doubled < floor)
+                doubled = floor;
+            if (rcv)
                 sock->socket.netlink_rcvbuf = doubled;
             else
                 sock->socket.netlink_sndbuf = doubled;
@@ -10837,8 +10969,10 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
              option == SO_RCVTIMEO_ || option == SO_SNDTIMEO_)) {
         netlink_timeo_get(sock, option, abi, value, user_value_len, &value_len);
     } else if (sock->socket.domain == AF_NETLINK_ && sock->real_fd < 0 && level == SOL_NETLINK_) {
-        if (option == NETLINK_CAP_ACK_ || option == NETLINK_EXT_ACK_ || option == NETLINK_GET_STRICT_CHK_) {
+        if (option == NETLINK_CAP_ACK_ || option == NETLINK_EXT_ACK_ || option == NETLINK_GET_STRICT_CHK_ ||
+                option == NETLINK_NO_ENOBUFS_) {
             dword_t enabled =
+                option == NETLINK_NO_ENOBUFS_ ? sock->socket.netlink_no_enobufs :
                 option == NETLINK_CAP_ACK_ ? sock->socket.netlink_cap_ack :
                 option == NETLINK_EXT_ACK_ ? sock->socket.netlink_ext_ack :
                 sock->socket.netlink_get_strict_chk;
@@ -13119,6 +13253,8 @@ static int sock_poll(struct fd *fd) {
             lock(&fd->socket.netlink_reply_lock, 0);
             if (fd->socket.netlink_reply_off < fd->socket.netlink_reply_len)
                 types |= POLL_READ;
+            if (fd->socket.netlink_overrun)
+                types |= POLL_ERR;      // the pending ENOBUFS
             unlock(&fd->socket.netlink_reply_lock);
         }
         return types;

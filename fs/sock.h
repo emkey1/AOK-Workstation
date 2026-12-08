@@ -353,6 +353,7 @@ static inline int sock_flags_from_real(int real) {
 #define NETLINK_ADD_MEMBERSHIP_ 1
 #define NETLINK_DROP_MEMBERSHIP_ 2
 #define NETLINK_PKTINFO_ 3
+#define NETLINK_NO_ENOBUFS_ 5
 #define NETLINK_LIST_MEMBERSHIPS_ 9
 #define NETLINK_CAP_ACK_ 10
 #define NETLINK_EXT_ACK_ 11
