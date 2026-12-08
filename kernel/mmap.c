@@ -1133,6 +1133,13 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
     // underflows to zero silently destroyed the mapping it meant to resize.
     if (new_pages == 0)
         return _EINVAL;
+    // A destination that runs off the address space is EINVAL before anything
+    // is looked at or touched (Linux's mremap_to), the memory checks below
+    // included: its length is not a request for that much memory.
+    if ((flags & MREMAP_FIXED_) &&
+            (PAGE(new_addr) >= current->mem->page_limit ||
+             new_pages > current->mem->page_limit - PAGE(new_addr)))
+        return _EINVAL;
     // Same jetsam-headroom backpressure as mmap_common_guest (grow only), with
     // the same attempt to make room first. Before the barrier below, because
     // reclaim takes it.
@@ -1175,8 +1182,11 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
         page_t dest;
         if (flags & MREMAP_FIXED_) {
             dest = PAGE(new_addr);
-            if (pt_unmap(current->mem, dest, new_pages) < 0) {
-                res = _ENOMEM;
+            // A destination that begins below the source and runs into it
+            // would unmap the pages it is to alias (Linux's mremap_to, with
+            // an old length of 0: EINVAL).
+            if (dest < PAGE(addr) && PAGE(addr) - dest < new_pages) {
+                res = _EINVAL;
                 goto out;
             }
         } else {
@@ -1185,6 +1195,23 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
                 res = _ENOMEM;
                 goto out;
             }
+        }
+        // The alias is new address space, which RLIMIT_AS has to allow like
+        // any other; what it replaces at a fixed destination is counted as
+        // gone. Shared pages are not data, so RLIMIT_DATA has no say.
+        if (!vm_may_expand(current->mem, &lim, new_pages, false,
+                (flags & MREMAP_FIXED_) ? dest : 0,
+                (flags & MREMAP_FIXED_) ? dest + new_pages : 0)) {
+            res = _ENOMEM;
+            goto out;
+        }
+        // Whatever is at a fixed destination goes, and nothing need be there:
+        // pt_unmap, which this used, fails on a range that is not all mapped,
+        // so an alias placed in unmapped space -- the usual place -- was
+        // refused with ENOMEM.
+        if ((flags & MREMAP_FIXED_) && pt_unmap_always(current->mem, dest, new_pages) < 0) {
+            res = _EINVAL;
+            goto out;
         }
         // The alias is a copy of the VMA at addr, its lock included.
         if (mem_page_locked(current->mem, PAGE(addr)) &&
@@ -1284,6 +1311,10 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
         pages_t move_pages = new_pages < old_pages ? new_pages : old_pages;
         err = pt_move(current->mem, src_page, dest_page, move_pages);
         if (err < 0) {
+            // the tail mapped for the growth goes with the failure, as it
+            // does on the path that chooses its own destination
+            if (new_pages > old_pages)
+                pt_unmap_always(current->mem, dest_page + old_pages, new_pages - old_pages);
             res = err;
             goto out;
         }
@@ -2499,21 +2530,29 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk) {
             pages_t claim_size = size;
             if (start + size > reserve_end)
                 claim_size = reserve_end - start;
+            // The part past the reservation is asked about first: a break
+            // that cannot move leaves nothing behind, and claiming the
+            // reserved part before finding the rest taken left those pages
+            // mapped past a break that had not moved.
+            if (claim_size < size &&
+                    !pt_is_hole(&mm->mem, start + claim_size, size - claim_size)) {
+                expand_failed = true;
+                goto out;
+            }
             int err = pt_map_nothing(&mm->mem, start, claim_size, brk_flags);
             if (err < 0) {
                 expand_failed = true;
                 goto out;
             }
+            const page_t reserve_was = mm->mem.brk_reserve_start;
             mm->mem.brk_reserve_start = start + claim_size;
             if (claim_size < size) {
                 page_t rest_start = start + claim_size;
                 pages_t rest_size = size - claim_size;
-                if (!pt_is_hole(&mm->mem, rest_start, rest_size)) {
-                    expand_failed = true;
-                    goto out;
-                }
                 int err2 = pt_map_nothing(&mm->mem, rest_start, rest_size, brk_flags);
                 if (err2 < 0) {
+                    pt_unmap_always(&mm->mem, start, claim_size);
+                    mm->mem.brk_reserve_start = reserve_was;
                     expand_failed = true;
                     goto out;
                 }
@@ -2531,10 +2570,15 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk) {
         if (lock != NULL)
             mem_lock_new_range(&mm->mem, start, size, lock->lock, true);
     } else if (new_brk < old_brk) {
-        // shrink heap: unmap region from new_brk to old_brk
-        // first page to unmap is PAGE(new_brk)
-        // last page to unmap is PAGE(old_brk)
-        pt_unmap_always(&mm->mem, PAGE(new_brk), PAGE(old_brk) - PAGE(new_brk));
+        // shrink heap: the pages wholly above the new break go. The heap's
+        // pages are those below PAGE_ROUND_UP(brk) -- growing maps them that
+        // way, above -- so what goes is from PAGE_ROUND_UP(new_brk), not from
+        // PAGE(new_brk): a break lowered to the middle of a page still owns
+        // the bytes below it. Rounded down, an sbrk(-n) that crossed a page
+        // boundary unmapped the page the break landed in, live heap and all,
+        // and left the old break's own page mapped.
+        pt_unmap_always(&mm->mem, PAGE_ROUND_UP(new_brk),
+                PAGE_ROUND_UP(old_brk) - PAGE_ROUND_UP(new_brk));
         // If this shrink dips below the brk-headroom reservation's already-
         // claimed boundary (brk_reserve_start), roll that boundary back to
         // match: the pages just unmapped return to being "reserved but not
@@ -2547,8 +2591,8 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk) {
         // trims the heap (brk shrink) between two unrelated mmap() calls
         // during dynamic linking, then grows the heap again.
         if (mm->mem.brk_reserve_start < mm->mem.brk_reserve_end &&
-                PAGE(new_brk) < mm->mem.brk_reserve_start)
-            mm->mem.brk_reserve_start = PAGE(new_brk);
+                PAGE_ROUND_UP(new_brk) < mm->mem.brk_reserve_start)
+            mm->mem.brk_reserve_start = PAGE_ROUND_UP(new_brk);
     }
 
     mm->brk = new_brk;

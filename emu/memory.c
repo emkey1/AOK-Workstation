@@ -3305,6 +3305,11 @@ static int pt_unmap_always_unlocked(struct mem *mem, page_t start, pages_t pages
 }
 
 int pt_unmap_always(struct mem *mem, page_t start, pages_t pages) {
+    // A range that runs off the address space unmaps nothing: the check came
+    // after the reservations below had been dropped, so a munmap that failed
+    // with EINVAL had already taken away whatever it covered of one.
+    if (!mem_page_range_valid(mem, start, pages))
+        return -1;
     // Reservations are handled HERE, outside the JIT invalidate lock taken
     // below, because materialising maps and pt_map_nothing takes that same
     // lock. A hole punched through the middle of a reservation splits it; only

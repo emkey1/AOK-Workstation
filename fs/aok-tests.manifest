@@ -301,6 +301,7 @@ mm_huge_ranges.c
 netlink_rcvbuf_bound.c
 unix_inflight_limit.c
 seccomp_tsync_clone.c
+brk_mremap_edges.c
 signal_process_target.c
 exec_de_thread.c
 tty_hangup_signal.c
