@@ -7730,8 +7730,14 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
                 !current_capable(CAP_NET_BIND_SERVICE_))
             return _EACCES;
     }
-    // Remember who bound this socket, for the SO_REUSEPORT same-uid rule.
-    sock->socket.bind_euid = current->euid;
+    // Whose socket this is, for the SO_REUSEPORT same-uid rule: the user
+    // that created it (Linux's sock_i_uid, the filesystem uid at socket()),
+    // not the one calling bind(). A socket made under one id and bound under
+    // another joined the binder's group, so a server that made its socket
+    // as root and bound it after dropping privilege shared its port with
+    // every process of the user it dropped to. Measured on Linux 6.14 as
+    // root (tests/manual/reuseport_socket_owner.c).
+    sock->socket.bind_euid = sock->open_creds.known ? sock->open_creds.fsuid : current->euid;
 
 #if defined(__APPLE__)
     if ((sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
@@ -7796,6 +7802,17 @@ static void fill_cred(struct ucred_ *cred) {
     cred->pid = current->tgid;
     cred->uid = current->euid;
     cred->gid = current->egid;
+}
+
+// The credentials that go with a MESSAGE whose sender named none: its real
+// ids, where a connection's (fill_cred, SO_PEERCRED) are its effective ones.
+// Linux's scm_send takes current_uid() and current_gid(). A set-id program
+// was heard as the user it ran as, not the one who ran it. Measured on Linux
+// 6.14 as root (tests/manual/scm_creds_real_ids.c).
+static void fill_msg_cred(struct ucred_ *cred) {
+    cred->pid = current->tgid;
+    cred->uid = current->uid;
+    cred->gid = current->gid;
 }
 
 // AF_UNIX stream/seqpacket listeners by host address, with the credentials of
@@ -7954,7 +7971,7 @@ static bool sock_is_unix_dgram(struct fd *sock) {
 
 static void unix_dgram_cred_hdr_fill(struct unix_dgram_cred_hdr *hdr) {
     hdr->magic = UNIX_DGRAM_CRED_MAGIC;
-    fill_cred(&hdr->cred);
+    fill_msg_cred(&hdr->cred);
     hdr->scm_cookie = 0;
 }
 
@@ -8064,7 +8081,7 @@ static ssize_t unix_seqpacket_sendmsg(struct fd *sock, const struct msghdr *msg,
     if (sent_cred != NULL)
         hdr.cred = *sent_cred;
     else
-        fill_cred(&hdr.cred);
+        fill_msg_cred(&hdr.cred);
     struct iovec stack_iov[9];
     struct iovec *iov = stack_iov;
     size_t iovlen = (size_t) msg->msg_iovlen + 1;
