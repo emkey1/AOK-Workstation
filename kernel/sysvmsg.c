@@ -43,6 +43,7 @@
 // and anything else reasonable.
 #define MSGMAX_ 8192
 #define MSGMNB_ 16384
+#define MSGMNI_ 32000
 
 struct msg_msg {
     struct list mlist;
@@ -129,6 +130,15 @@ int_t sys_msgget_guest(dword_t key, int_t msgflg) {
         return _ENOENT;
     }
 
+    // Linux's msgmni, 32000 queues a namespace: ENOSPC past it.
+    size_t have = 0;
+    struct msg_queue *each;
+    list_for_each_entry(&ns->msg_queues, each, qlist)
+        have++;
+    if (have >= MSGMNI_) {
+        unlock(&ns->msg_lock);
+        return _ENOSPC;
+    }
     queue = calloc(1, sizeof(*queue));
     if (queue == NULL) {
         unlock(&ns->msg_lock);
@@ -210,7 +220,10 @@ int_t sys_msgsnd_guest(int_t msqid, guest_addr_t msgp, qword_t msgsz, int_t msgf
         free(msg);
         return _EACCES;
     }
-    while (queue->cbytes + msgsz > queue->qbytes) {
+    // msg_qbytes bounds the messages as well as their bytes (Linux's
+    // msg_fits_inqueue): an empty message is a header and no bytes, and with
+    // the byte count alone a queue took as many of them as memory held.
+    while (queue->cbytes + msgsz > queue->qbytes || queue->qnum + 1 > queue->qbytes) {
         if (msgflg & IPC_NOWAIT_) {
             unlock(&ns->msg_lock);
             free(msg);
@@ -436,6 +449,12 @@ int_t sys_msgctl_guest(int_t msqid, int_t cmd, guest_addr_t buf) {
         if (uid == USER_NS_INVALID_ID || gid == USER_NS_INVALID_ID) {
             unlock(&ns->msg_lock);
             return _EINVAL;
+        }
+        // Past the system's default takes CAP_SYS_RESOURCE (msgctl_down);
+        // nothing is changed by a call that is refused.
+        if (qbytes > MSGMNB_ && !current_capable(CAP_SYS_RESOURCE_)) {
+            unlock(&ns->msg_lock);
+            return _EPERM;
         }
         queue->uid = uid;
         queue->gid = gid;

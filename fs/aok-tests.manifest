@@ -296,6 +296,7 @@ mq_notify_owner_exit.c
 securebits_rules.c
 userns_remount_owner.c
 setns_shared_fs.c
+sysv_msg_limits.c
 signal_process_target.c
 exec_de_thread.c
 tty_hangup_signal.c
