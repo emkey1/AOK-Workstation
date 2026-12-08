@@ -3528,8 +3528,11 @@ static void ppc64_mcontext_restore(const struct ppc64_sigcontext_ *mc, guest_add
     // them, and only when the saved MSR says they were saved.
     qword_t msr = mc->gp_regs[PPC64_PT_MSR];
     guest_addr_t vmx = mc_addr + offsetof(struct ppc64_sigcontext_, vmx_reserve);
-    if (mc->v_regs >= vmx && mc->v_regs + 34 * 16 + 32 * 8 <= vmx + sizeof(mc->vmx_reserve)) {
-        const char *v = (const char *) mc->vmx_reserve + (mc->v_regs - vmx);
+    // v_regs is the guest's number: its offset into the reserve is what is
+    // bounded, since v_regs + size wraps for a pointer near the top.
+    qword_t v_off = mc->v_regs - vmx;
+    if (mc->v_regs >= vmx && v_off <= sizeof(mc->vmx_reserve) - (34 * 16 + 32 * 8)) {
+        const char *v = (const char *) mc->vmx_reserve + v_off;
         if (msr & PPC64_MSR_VEC) {
             memcpy(&cpu->ppc64_vsr[32], v, 32 * 16);
             memcpy(&cpu->ppc64_vscr, v + 32 * 16, 4);
