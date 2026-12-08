@@ -1868,16 +1868,25 @@ static int net_ns_new_vif(struct net_namespace *ns, const struct nlmsghdr_ *hdr,
     if (err == 0)
         err = net_vif_create(where, kind, name[0] != '\0' ? name : NULL,
                 peer_name[0] != '\0' ? peer_name : NULL, peer_where);
+    // Then the flags and attributes each end was given, as
+    // rtnl_configure_link applies them.
+    struct net_vif_info made = {0};
+    bool have_made = false;
     if (err == 0) {
-        // Then the flags and attributes each end was given, as
-        // rtnl_configure_link applies them.
-        struct net_vif_info made;
-        if (name[0] == '\0' || net_vif_get(where, 0, name, &made) != 0) {
-            // (An unnamed link: the newest of the kind.)
+        have_made = name[0] != '\0' && net_vif_get(where, 0, name, &made) == 0;
+        if (!have_made) {
+            // (An unnamed link: the newest of the kind.) None at all, if
+            // another thread has deleted it since: there is then nothing to
+            // configure, and all[n - 1] was the stack below the array.
             struct net_vif_info all[NET_NS_MAX_VIFS];
             int n = net_vif_list(where, all, NET_NS_MAX_VIFS);
-            made = all[n > NET_NS_MAX_VIFS ? NET_NS_MAX_VIFS - 1 : n - 1];
+            if (n > 0) {
+                made = all[n > NET_NS_MAX_VIFS ? NET_NS_MAX_VIFS - 1 : n - 1];
+                have_made = true;
+            }
         }
+    }
+    if (have_made) {
         // MTU and MAC from the request's own attributes, but not its namespace
         // (it is already there) or its name (it has it).
         struct net_vif_change change = {.up = net_ns_request_up(req)};
