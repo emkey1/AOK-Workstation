@@ -17,6 +17,18 @@ struct proc_entry {
     // Set for a .readlink that readlink(2) itself asked for, clear for one the
     // path walk follows: see proc_readlink_shown.
     bool shown;
+    // Which task `pid` meant when the path was looked up, for an entry under
+    // /proc/<pid>: the number alone is looked up again by every handler, and
+    // by then may name the next process to be given it, or the same process
+    // running another program. Linux holds the struct pid, and for the files
+    // about memory the mm (proc_mem_open); these are the same two bindings,
+    // kept by value. `task_start` is the task's start time, which a recycled
+    // number does not share; `mm_gen` is the task's count of address spaces
+    // (struct task). Not `bound`: looked up some way that did not go through
+    // a task's directory, and nothing is compared.
+    bool bound;
+    uint64_t task_start;
+    unsigned mm_gen;
 };
 
 struct proc_data {

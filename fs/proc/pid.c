@@ -61,7 +61,14 @@ static struct task *proc_get_task(struct proc_entry *entry) {
     // whole directory, so a zombie was invisible to every tool. The handlers
     // below were already written for one (proc_task_state_char_from_snapshot
     // takes a `zombie` flag and returns 'Z'); they simply never received it.
-    return pid_get_task_zombie_global_ref(entry->pid);
+    struct task *task = pid_get_task_zombie_global_ref(entry->pid);
+    // The number has gone to another task since this entry was looked up:
+    // Linux's struct pid would be a dead one, and every handler says ESRCH.
+    if (task != NULL && entry->bound && task->start_time_ticks != entry->task_start) {
+        task_ref_cnt_mod(task, -1);
+        return NULL;
+    }
+    return task;
 }
 static void proc_put_task(struct task *task) {
     if (task != NULL)
@@ -78,6 +85,28 @@ static struct mm *proc_task_mm_retain(struct task *task) {
     if (!task_lock_unless_exiting(task))
         return NULL;
     if (task->mm != NULL) {
+        mm = task->mm;
+        mm_retain(mm);
+    }
+    unlock(&task->general_lock);
+    return mm;
+}
+
+// The same, for the files that are about the image they were opened on (maps,
+// smaps, environ, auxv, mem): NULL, and *stale set, once the task has exec'd
+// since. Linux pins the mm at the open and reads nothing from one that has
+// been torn down -- measured on 6.12, maps, smaps and environ opened before
+// an exec read 0 bytes after it -- which is also what keeps a descriptor
+// opened on a program from showing the set-id program that replaced it.
+// Compared under general_lock, where exec swaps the mm and counts it.
+static struct mm *proc_entry_mm_retain(struct proc_entry *entry, struct task *task, bool *stale) {
+    struct mm *mm = NULL;
+    *stale = false;
+    if (!task_lock_unless_exiting(task))
+        return NULL;
+    if (entry != NULL && entry->bound && task->mm_gen != entry->mm_gen) {
+        *stale = true;
+    } else if (task->mm != NULL) {
         mm = task->mm;
         mm_retain(mm);
     }
@@ -639,8 +668,8 @@ static int proc_pid_auxv_show(struct proc_entry *entry, struct proc_data *buf) {
         proc_put_task(task);
         return 0;
     }
-    if (task->mm == NULL)
-        goto out_free_task;
+    if (task->mm == NULL || (entry->bound && task->mm_gen != entry->mm_gen))
+        goto out_free_task; // (no image, or not the one this was opened on)
 
     start = task->mm->auxv_start;
     size = task->mm->auxv_end - start;
@@ -788,8 +817,8 @@ static int proc_pid_environ_show(struct proc_entry *entry, struct proc_data *buf
         proc_put_task(task);
         return 0;
     }
-    if (task->mm == NULL)
-        goto out_free_task;
+    if (task->mm == NULL || (entry->bound && task->mm_gen != entry->mm_gen))
+        goto out_free_task; // (no image, or not the one this was opened on)
 
     env_start = task->mm->env_start;
     env_end = task->mm->env_end;
@@ -1193,8 +1222,15 @@ static void maps_mark_deleted(struct fd *fd, char *path, bool unreachable, struc
         strcat(path, " (deleted)");
 }
 
+static void proc_maps_dump_entry(struct proc_entry *entry, struct task *task, struct proc_data *buf);
+
 void proc_maps_dump(struct task *task, struct proc_data *buf) {
-    struct mm *mm = proc_task_mm_retain(task);
+    proc_maps_dump_entry(NULL, task, buf);
+}
+
+static void proc_maps_dump_entry(struct proc_entry *entry, struct task *task, struct proc_data *buf) {
+    bool stale;
+    struct mm *mm = proc_entry_mm_retain(entry, task, &stale);
     struct mem *mem = mm ? &mm->mem : NULL;
     if (mem == NULL)
         return;
@@ -1286,7 +1322,7 @@ static int proc_pid_maps_show(struct proc_entry *entry, struct proc_data *buf) {
         proc_put_task(task);
         return _ESRCH;
     }
-    proc_maps_dump(task, buf);
+    proc_maps_dump_entry(entry, task, buf);
     proc_put_task(task);
     return 0;
 }
@@ -1499,8 +1535,9 @@ static void proc_smaps_reservation(struct proc_data *buf, const struct mem_lazy_
             l->flags & MEM_LAZY_LOCKONFAULT ? " lf" : "");
 }
 
-static void proc_smaps_walk(struct task *task, struct proc_data *buf, bool rollup) {
-    struct mm *mm = proc_task_mm_retain(task);
+static void proc_smaps_walk(struct proc_entry *entry, struct task *task, struct proc_data *buf, bool rollup) {
+    bool stale;
+    struct mm *mm = proc_entry_mm_retain(entry, task, &stale);
     struct mem *mem = mm ? &mm->mem : NULL;
     if (mem == NULL)
         return;
@@ -1651,7 +1688,7 @@ static int proc_pid_smaps_show(struct proc_entry *entry, struct proc_data *buf) 
         proc_put_task(task);
         return _ESRCH;
     }
-    proc_smaps_walk(task, buf, false);
+    proc_smaps_walk(entry, task, buf, false);
     proc_put_task(task);
     return 0;
 }
@@ -1662,7 +1699,7 @@ static int proc_pid_smaps_rollup_show(struct proc_entry *entry, struct proc_data
         proc_put_task(task);
         return _ESRCH;
     }
-    proc_smaps_walk(task, buf, true);
+    proc_smaps_walk(entry, task, buf, true);
     proc_put_task(task);
     return 0;
 }
@@ -1678,10 +1715,11 @@ static ssize_t proc_pid_mem_pread(struct proc_entry *entry, struct proc_data *bu
         proc_put_task(task);
         return _EACCES;
     }
-    struct mm *mm = proc_task_mm_retain(task);
+    bool stale;
+    struct mm *mm = proc_entry_mm_retain(entry, task, &stale);
     if (mm == NULL) {
         proc_put_task(task);
-        return _ESRCH;
+        return stale ? 0 : _ESRCH;
     }
     int result = user_read_task_ptrace_mem(task, &mm->mem, (guest_addr_t)offset, buf->data, buf->size);
     mm_release(mm);
@@ -1706,10 +1744,11 @@ static ssize_t proc_pid_mem_pwrite(struct proc_entry *entry, struct proc_data *b
         proc_put_task(task);
         return _EACCES;
     }
-    struct mm *mm = proc_task_mm_retain(task);
+    bool stale;
+    struct mm *mm = proc_entry_mm_retain(entry, task, &stale);
     if (mm == NULL) {
         proc_put_task(task);
-        return _ESRCH;
+        return stale ? 0 : _ESRCH;
     }
     int result = user_write_task_ptrace_mem(task, &mm->mem, (guest_addr_t)offset, buf->data, buf->size);
     mm_release(mm);

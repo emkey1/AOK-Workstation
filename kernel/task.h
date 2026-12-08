@@ -108,6 +108,13 @@ struct task {
     bool force_single_step;
     bool force_no_jit_cache;
     struct mm *mm; // locked by general_lock
+    // Counts the address spaces this task has had: bumped, under general_lock,
+    // each time exec replaces `mm`. A /proc/<pid> file that describes memory
+    // -- maps, smaps, environ, auxv, mem -- is about the image it was opened
+    // on, as on Linux, where proc_mem_open pins that mm; the open records
+    // this number and a read that finds another shows nothing
+    // (struct proc_entry's mm_gen).
+    unsigned mm_gen;
     struct mem *mem; // pointer to mm.mem, for convenience
     pthread_t thread;
     uint64_t threadid;
@@ -837,6 +844,10 @@ void riscv64_v_ctrl_exec(struct task *task);
 extern __thread struct task *current;
 
 static inline void task_set_mm(struct task *task, struct mm *mm) {
+    // A program image replaced (exec), not a first one given: what was opened
+    // on the old one is not about this one. See mm_gen.
+    if (task->mm != NULL && task->mm != mm)
+        task->mm_gen++;
     task->mm = mm;
     task->mem = &task->mm->mem;
     task->cpu.mmu = &task->mem->mmu;

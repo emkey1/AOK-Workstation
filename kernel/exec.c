@@ -986,6 +986,7 @@ static void exec_de_thread(void) {
 // which the loader that takes the file raises before anything is committed.
 struct exec_setid;
 static _Thread_local struct exec_setid *exec_plan_current;
+static void exec_gain_hide(const struct exec_setid *plan);
 static _Thread_local int exec_plan_error;
 static void exec_setid_plan_file(struct exec_setid *plan, struct fd *fd,
         const struct statbuf *stat);
@@ -1143,6 +1144,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
     // released.
     // The rseq registration belongs to the image being replaced.
     rseq_exec(save);
+    exec_gain_hide(exec_plan_current);
     lock(&save->general_lock, 0);
     mm_release(save->mm);
     save->abi = header.abi;
@@ -2721,6 +2723,28 @@ static void exec_reset_saved_ids(void) {
     current->sgid = current->fsgid = current->egid;
 }
 
+// Does the plan leave the process with ids or capabilities it does not have
+// now -- what makes commit_creds turn dumpable off.
+static bool exec_plan_gains(const struct exec_setid *plan) {
+    return plan->euid != current->euid || plan->egid != current->egid ||
+        (plan->prm[0] & ~current->cap_permitted[0]) != 0 ||
+        (plan->prm[1] & ~current->cap_permitted[1]) != 0;
+}
+
+// The new image goes in before the credentials it was planned for
+// (task_set_mm, then exec_setid_apply once nothing can fail), and in between
+// the process is its old user's to inspect by every rule that reads ids: the
+// memory map of a set-id program, stack and loader addresses included, was
+// there for /proc/<pid>/maps to show. Linux holds exec_update_lock across
+// the two and makes every such reader wait. Here the process stops being
+// inspectable first: undumpable from just before the swap, which is what it
+// is about to be for good (cred_change_commit). Called at the point of no
+// return, with the plan for the file being loaded; NULL plans nothing.
+static void exec_gain_hide(const struct exec_setid *plan) {
+    if (plan != NULL && exec_plan_gains(plan))
+        atomic_store(&current->group->undumpable, true);
+}
+
 // The credential change exec_setid_plan decided on, made once the exec is
 // committed.
 static void exec_setid_apply(const struct exec_setid *plan) {
@@ -2760,9 +2784,14 @@ static void exec_forget_pdeath(const struct cred_change *before, bool secure) {
 // of memory). Asked of the credentials before the exec changes them, as Linux
 // asks, and followed by cred_change_commit, which makes it undumpable as well
 // when the exec changes the effective or filesystem ids -- a setuid program.
-static void exec_set_dumpable(bool unreadable) {
+//
+// `plan`: an exec that gains ids or capabilities stays undumpable through
+// here, as exec_gain_hide left it, rather than becoming readable for the
+// instant before its credentials change.
+static void exec_set_dumpable(bool unreadable, const struct exec_setid *plan) {
     bool undumpable = unreadable ||
-            current->euid != current->uid || current->egid != current->gid;
+            current->euid != current->uid || current->egid != current->gid ||
+            exec_plan_gains(plan);
     atomic_store(&current->group->undumpable, undumpable);
 }
 
@@ -2833,6 +2862,9 @@ static int native_dispatch_exec(struct fd *fd, struct exec_args argv, struct exe
     }
     // Only once the record is safely taken: everything below commits the exec,
     // and there is no undoing a closed descriptor.
+    struct exec_setid setid;
+    exec_setid_plan(&setid, prog->setuid_root, 0, false, 0, NULL, 0);
+    exec_gain_hide(&setid);
     exec_apply_native_process_state(native_mm);
 
     // The setuid transition, on the far side of the commit -- which is the
@@ -2853,9 +2885,7 @@ static int native_dispatch_exec(struct fd *fd, struct exec_args argv, struct exe
     // way. The grant itself is the ELF path's for setuid-root, and for the
     // same reason: a sudo that means to drop to a target uid needs CAP_SETGID
     // and CAP_SETUID still in hand to do it.
-    struct exec_setid setid;
-    exec_setid_plan(&setid, prog->setuid_root, 0, false, 0, NULL, 0);
-    exec_set_dumpable(false);
+    exec_set_dumpable(false, &setid);
     struct cred_change creds;
     cred_change_begin(&creds);
     exec_setid_apply(&setid);
@@ -3060,7 +3090,7 @@ static int __do_execve_body(const struct exec_file *exe, struct exec_args argv, 
     // prctl(PR_SET_KEEPCAPS) plus setresuid is for, does not hand them to
     // whatever it runs next. Measured on 6.12: root exec'ing a set-user-ID
     // binary of uid 1000, traced or not, ran with CapEff 0 and a full CapPrm.
-    exec_set_dumpable(unreadable);
+    exec_set_dumpable(unreadable, &setid);
     struct cred_change creds;
     cred_change_begin(&creds);
     exec_setid_apply(&setid);

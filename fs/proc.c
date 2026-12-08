@@ -22,6 +22,27 @@ static int proc_mount(struct mount *UNUSED(mount)) {
 static void proc_prepare_child_entry(struct proc_entry *parent, unsigned long index, struct proc_entry *child) {
     child->index = index;
     child->parent = parent->meta;
+    // Still the same task's: what the walk found at /proc/<pid> holds for
+    // everything under it (struct proc_entry's `bound`). task/<tid> names
+    // another task, and is bound when it is opened (proc_open).
+    if (parent->bound && !child->bound && child->pid == parent->pid) {
+        child->bound = true;
+        child->task_start = parent->task_start;
+        child->mm_gen = parent->mm_gen;
+    }
+}
+
+// Bind an entry to the task its pid names now, if it is not bound yet.
+static void proc_entry_bind(struct proc_entry *entry) {
+    if (entry->bound || entry->pid <= 0)
+        return;
+    struct task *task = pid_get_task_zombie_global_ref(entry->pid);
+    if (task == NULL)
+        return;
+    entry->bound = true;
+    entry->task_start = task->start_time_ticks;
+    entry->mm_gen = task->mm_gen;
+    task_ref_cnt_mod(task, -1);
 }
 
 // /proc/<n> for any live task, thread or process, as Linux's proc_pid_lookup
@@ -45,10 +66,13 @@ static bool proc_lookup_task_dir(const char *component, struct proc_entry *next_
     complex_lockt(&pids_lock, 0);
     struct task *named = pid_get_task_zombie((dword_t) id);
     pid_t_ machine_pid = named != NULL ? named->pid : 0;
+    uint64_t task_start = named != NULL ? named->start_time_ticks : 0;
+    unsigned mm_gen = named != NULL ? named->mm_gen : 0;
     unlock(&pids_lock);
     if (named == NULL)
         return false;
-    *next_entry = (struct proc_entry) {&proc_pid, .pid = machine_pid};
+    *next_entry = (struct proc_entry) {&proc_pid, .pid = machine_pid,
+        .bound = true, .task_start = task_start, .mm_gen = mm_gen};
     return true;
 }
 
@@ -56,6 +80,11 @@ bool proc_entry_may_read(struct proc_entry *entry) {
     struct task *task = pid_get_task_global_ref(entry->pid);
     if (task == NULL)
         return true;
+    // Another task with the number now: gone, as far as this entry goes.
+    if (entry->bound && task->start_time_ticks != entry->task_start) {
+        task_ref_cnt_mod(task, -1);
+        return true;
+    }
     bool ok = task_ptrace_may_access(task, PTRACE_MODE_READ_ | PTRACE_MODE_FSCREDS_);
     task_ref_cnt_mod(task, -1);
     return ok;
@@ -122,6 +151,7 @@ static struct fd *proc_open(struct mount *UNUSED(mount), const char *path, int U
     int err = proc_lookup(path, &entry);
     if (err < 0)
         return ERR_PTR(err);
+    proc_entry_bind(&entry);
     if (entry.meta->ptrace_read && !proc_entry_may_read(&entry)) {
         proc_entry_cleanup(&entry);
         return ERR_PTR(_EACCES);
@@ -222,6 +252,14 @@ static int proc_refresh_data(struct fd *fd) {
     }
     fd->proc.data.size = 0;
     fd->proc.data_valid = false;
+    // Asked again of whoever reads, each time the file is rendered: the open
+    // was some time ago, and the process may have become one this reader
+    // could not have opened -- a set-id program -- or the descriptor may have
+    // been handed to someone who could not. Linux asks at the read for io and
+    // pins the old image for the files about memory; the entry's handlers do
+    // the second (proc_entry_mm_retain), and this covers everything gated.
+    if (entry->meta->ptrace_read && !proc_entry_may_read(entry))
+        return _EACCES;
     err = entry->meta->show(entry, &fd->proc.data);
     if (err < 0)
         return err;
@@ -297,7 +335,7 @@ static off_t_ proc_seek(struct fd *fd, off_t_ off, int whence) {
 
 static ssize_t proc_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) {
     if (fd->proc.entry.meta->pread) {
-        struct proc_data data = {buf, bufsize, bufsize};
+        struct proc_data data = {buf, bufsize, bufsize, NULL};
         return fd->proc.entry.meta->pread(&fd->proc.entry, &data, off, fd->flags);
     }
 
@@ -371,7 +409,7 @@ static ssize_t proc_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t
     assert(S_ISREG(mode));
     
     if (fd->proc.entry.meta->pwrite) {
-        struct proc_data data = {(char *) buf, bufsize, bufsize};
+        struct proc_data data = {(char *) buf, bufsize, bufsize, fd};
         return fd->proc.entry.meta->pwrite(&fd->proc.entry, &data, off);
     }
     
