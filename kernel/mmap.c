@@ -1430,12 +1430,16 @@ static bool shared_mapping_may_write(const struct pt_entry *e) {
 }
 
 static pages_t mprotect_writable_prefix(struct mem *mem, page_t start, pages_t pages) {
-    for (pages_t i = 0; i < pages; i++) {
-        struct pt_entry *e = mem_pt(mem, start + i);
+    // Only pages with an entry can be a shared file's: a reservation has none
+    // and is stepped over whole.
+    page_t end = start + pages;
+    for (page_t page = mem_next_mapped(mem, start, end); page < end;
+            page = mem_next_mapped(mem, page + 1, end)) {
+        struct pt_entry *e = mem_pt(mem, page);
         if (e == NULL || !(e->flags & P_SHARED) || e->data == NULL)
             continue;
         if (!shared_mapping_may_write(e))
-            return i;
+            return page - start;
     }
     return pages;
 }
@@ -1674,9 +1678,11 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
             if (lazy == NULL) {
                 // A gap anywhere in the range makes the whole call ENOMEM on
                 // Linux, after the advice is still applied to the mapped
-                // portion.
+                // portion. The gap is stepped over whole: it can be most of
+                // the address space, and this runs with every thread of the
+                // process stopped.
                 saw_hole = true;
-                page++;
+                page = mem_next_mapped_or_reserved(mem, page + 1, end);
                 continue;
             }
             // Nothing to do for the reservation itself: its pages have never
@@ -1830,14 +1836,25 @@ static int process_madvise_range(struct mem *mem, guest_addr_t start, size_t len
     page_t first = PAGE(start);
     if (first + pages < first)
         return _EINVAL;
-    for (page_t pg = first; pg < first + pages; pg++) {
+    const bool refused = madvise_refused_when_locked(advice);
+    const page_t end = first + pages;
+    for (page_t pg = first; pg < end; ) {
         if (pg >= mem->page_limit)
             return _ENOMEM;
-        if (mem_pt(mem, pg) == NULL && mem_lazy_find(mem, pg) == NULL)
-            return _ENOMEM;
+        if (mem_pt(mem, pg) == NULL) {
+            // A reservation is taken in one step, whatever it spans.
+            struct mem_lazy_map *lazy = mem_lazy_find(mem, pg);
+            if (lazy == NULL)
+                return _ENOMEM;
+            if (refused && (lazy->flags & MEM_LAZY_LOCKED))
+                return _EINVAL;
+            pg = mem_next_mapped(mem, pg + 1, lazy->end < end ? lazy->end : end);
+            continue;
+        }
         // COLD and PAGEOUT are refused on a locked mapping here as in madvise.
-        if (madvise_refused_when_locked(advice) && mem_page_locked(mem, pg))
+        if (refused && mem_page_locked(mem, pg))
             return _EINVAL;
+        pg++;
     }
     return 0;
 }
@@ -1893,19 +1910,24 @@ dword_t sys_process_madvise_guest(fd_t pidfd, guest_addr_t vec, qword_t vlen, dw
     else if (remote && !current_capable(CAP_SYS_NICE_))
         err = _EPERM;
     if (err == 0) {
-        size_t done = 0;
+        // One call advises at most as much as one read reads (Linux's
+        // MAX_RW_COUNT, where its import of the vector stops): what lies past
+        // that is neither advised nor looked at.
+        size_t done = 0, room = 0x7ffff000;
         mem_read_lock_quiesce_aware(&mm->mem);
-        for (qword_t i = 0; i < vlen; i++) {
-            if (iov[i].len == 0)
+        for (qword_t i = 0; i < vlen && room != 0; i++) {
+            size_t len = iov[i].len < room ? iov[i].len : room;
+            if (len == 0)
                 continue;
-            err = process_madvise_range(&mm->mem, iov[i].base, iov[i].len, advice);
+            err = process_madvise_range(&mm->mem, iov[i].base, len, advice);
             if (err < 0)
                 break;
-            done += iov[i].len;
+            done += len;
+            room -= len;
         }
         mem_read_unlock_quiesce_aware(&mm->mem);
         if (done != 0)
-            err = (int) (done > INT32_MAX ? INT32_MAX : done);
+            err = (int) done;
     }
     mm_release(mm);
 out:
@@ -1917,6 +1939,10 @@ out:
 dword_t sys_process_madvise(fd_t pidfd, addr_t vec, dword_t vlen, dword_t advice, dword_t flags) {
     return sys_process_madvise_guest(pidfd, vec, vlen, advice, flags);
 }
+
+// Pages answered a pass: Linux's figure, a page of answer.
+#define MINCORE_PIECE 4096
+static int mincore_piece(struct mem *mem, page_t first, pages_t n, byte_t *vec);
 
 dword_t sys_mincore_guest(guest_addr_t addr, qword_t len, guest_addr_t vec_addr) {
     STRACE("mincore(%#llx, %#llx, %#llx)",
@@ -1930,30 +1956,55 @@ dword_t sys_mincore_guest(guest_addr_t addr, qword_t len, guest_addr_t vec_addr)
         return 0;       // Linux: mincore of a zero-length range is a no-op success
     page_t start = PAGE(addr);
 
-    // Collect the result before touching guest memory: user_write re-enters
-    // mem_read_lock_quiesce_aware, and taking a nested read lock here
-    // deadlocks against a pending writer's quiesce request (the inner lock
-    // waits for quiesce_requested to drop while the writer waits for the
-    // outer read lock to release).
-    byte_t *vec = malloc(pages);
+    // The answer is worked out and handed over a piece at a time, as Linux
+    // does it (a page of answer a pass), so the call costs a fixed buffer
+    // whatever the range: one byte a page for the whole of it at once was
+    // 256 MB of host memory, written, to say that a terabyte reserved a
+    // moment ago is not resident. A piece is collected before guest memory
+    // is touched: user_write re-enters mem_read_lock_quiesce_aware, and a
+    // nested read lock deadlocks against a pending writer's quiesce request
+    // (the inner lock waits for quiesce_requested to drop while the writer
+    // waits for the outer read lock to release).
+    struct mem *mem = current->mem;
+    const pages_t room = pages < MINCORE_PIECE ? pages : MINCORE_PIECE;
+    byte_t *vec = malloc(room);
     if (vec == NULL)
         return _ENOMEM;
-    mem_read_lock_quiesce_aware(current->mem);
-    for (pages_t i = 0; i < pages; i++) {
-        page_t pg = start + i;
-        struct pt_entry *entry = mem_pt(current->mem, pg);
+    int err = 0;
+    for (pages_t done = 0; done < pages && err == 0; ) {
+        const pages_t n = pages - done < room ? pages - done : room;
+        err = mincore_piece(mem, start + done, n, vec);
+        if (err == 0 && user_write(vec_addr + done, vec, n))
+            err = _EFAULT;
+        done += n;
+    }
+    free(vec);
+    return err;
+}
+
+// Fill vec for the n pages from `first`; ENOMEM if any is not mapped.
+static int mincore_piece(struct mem *mem, page_t first, pages_t n, byte_t *vec) {
+    mem_read_lock_quiesce_aware(mem);
+    for (pages_t i = 0; i < n; ) {
+        page_t pg = first + i;
+        struct pt_entry *entry = mem_pt(mem, pg);
         if (entry == NULL) {
             // A lazy anonymous reservation IS mapped as far as the guest is
             // concerned -- it just has no page table entry yet, which is
             // exactly what "not resident" means. Only a genuine hole is
-            // ENOMEM. (emu/memory.h, struct mem_lazy_map.)
-            if (mem_lazy_find(current->mem, pg) != NULL) {
-                vec[i] = 0;
-                continue;
+            // ENOMEM. (emu/memory.h, struct mem_lazy_map.) The reservation is
+            // answered in one step up to its end or its next page that does
+            // have an entry.
+            struct mem_lazy_map *lazy = mem_lazy_find(mem, pg);
+            if (lazy == NULL) {
+                mem_read_unlock_quiesce_aware(mem);
+                return _ENOMEM;
             }
-            mem_read_unlock_quiesce_aware(current->mem);
-            free(vec);
-            return _ENOMEM;
+            page_t stop = mem_next_mapped(mem, pg + 1,
+                    lazy->end < first + n ? lazy->end : first + n);
+            memset(vec + i, 0, stop - pg);
+            i += stop - pg;
+            continue;
         }
         // Every mapped page reported 1, so mincore said the whole address
         // space was resident. Programs that use it to decide what to touch --
@@ -1973,11 +2024,10 @@ dword_t sys_mincore_guest(guest_addr_t addr, qword_t len, guest_addr_t vec_addr)
             else
                 vec[i] = 1;   // host cannot say; it is mapped, assume resident
         }
+        i++;
     }
-    mem_read_unlock_quiesce_aware(current->mem);
-    int err = user_write(vec_addr, vec, pages) ? _EFAULT : 0;
-    free(vec);
-    return err;
+    mem_read_unlock_quiesce_aware(mem);
+    return 0;
 }
 
 dword_t sys_mincore(addr_t addr, dword_t len, addr_t vec_addr) {
@@ -2249,7 +2299,12 @@ static void msync_writeback(struct mem *mem, page_t start, page_t end, int_t fla
     page_t page = start;
     while (page < end) {
         struct pt_entry *e = mem_pt(mem, page);
-        if (e == NULL || e->data == NULL || e->data->data == NULL ||
+        if (e == NULL) {
+            // a reservation, which has nothing to write and may be vast
+            page = mem_next_mapped(mem, page + 1, end);
+            continue;
+        }
+        if (e->data == NULL || e->data->data == NULL ||
                 !(e->flags & P_SHARED) || e->data->fd == NULL) {
             page++;
             continue;

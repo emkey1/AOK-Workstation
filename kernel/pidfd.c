@@ -269,6 +269,9 @@ struct task *pidfd_task_ref(fd_t pidfd, int *err) {
     }
     task_ref_cnt_mod(task, 1);
     unlock(&pids_lock);
+    // Set on success too: process_madvise went on to test it, and answered
+    // with whatever the stack held.
+    *err = 0;
     return task;
 }
 

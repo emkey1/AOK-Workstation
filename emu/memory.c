@@ -1574,12 +1574,19 @@ bool mem_page_locked(struct mem *mem, page_t page) {
     return l != NULL && (l->flags & MEM_LAZY_LOCKED);
 }
 
+// The first page of [page, end) with an entry, or `end`: steps over holes and
+// reservations alike without visiting them page by page.
+page_t mem_next_mapped(struct mem *mem, page_t page, page_t end) {
+    if (page >= end)
+        return end;
+    page_t next = mem_next_mapped_page(mem, page);
+    return next == BAD_PAGE || next > end ? end : next;
+}
+
 // The first page of [page, end) with an entry or in a reservation, or `end`:
 // steps over a hole without visiting it page by page.
-static page_t mem_next_mapped_or_reserved(struct mem *mem, page_t page, page_t end) {
-    page_t next = mem_next_mapped_page(mem, page);
-    if (next == BAD_PAGE || next > end)
-        next = end;
+page_t mem_next_mapped_or_reserved(struct mem *mem, page_t page, page_t end) {
+    page_t next = mem_next_mapped(mem, page, end);
     for (unsigned i = 0; i < mem->lazy_count; i++) {
         struct mem_lazy_map *l = &mem->lazy[i];
         if (l->start >= l->end)

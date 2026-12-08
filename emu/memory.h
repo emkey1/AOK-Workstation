@@ -407,6 +407,13 @@ bool mem_lazy_drop(struct mem *mem, page_t start, page_t end);
 // there is none. Intended to be used as the increment in a for loop to traverse
 // mappings; a reserved page has no entry and is skipped like a hole.
 void mem_next_page(struct mem *mem, page_t *page);
+// The first page of [page, end) with a page-table entry, or `end`; and the
+// first with an entry or inside a reservation. What a walk of a range the
+// guest chose steps by: a reservation or a hole can span the address space,
+// and visiting it page by page takes time in proportion to nothing the guest
+// had to pay for. Caller holds the memory lock, read or write.
+page_t mem_next_mapped(struct mem *mem, page_t page, page_t end);
+page_t mem_next_mapped_or_reserved(struct mem *mem, page_t page, page_t end);
 // Pages of this address space with a live page-table entry. NOT a residency
 // measure -- see the definition, and mem_resident_page_count below.
 // Visitor for mem_walk_resident_pages: `page` is a host pointer to PAGE_SIZE
