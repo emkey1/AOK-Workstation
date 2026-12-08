@@ -449,6 +449,9 @@ static void check_unprivileged(const char *fs) {
     struct caps_v3 caps = {.magic_etc = VFS_CAP_REVISION_2 | VFS_CAP_FLAGS_EFFECTIVE};
     caps.data[0].permitted = CAP_NET_BIND_SERVICE_BIT;
     ck(L("malformed capability"), rv(setxattr(f, "security.capability", &caps, 5, 0)), -EINVAL);
+    // An empty one is malformed too. (Linux before the fix for
+    // CVE-2026-139129 accepted it from anyone, 6.12.107 included.)
+    ck(L("empty capability"), rv(setxattr(f, "security.capability", "", 0, 0)), -EINVAL);
     ck(L("well-formed capability"), rv(setxattr(f, "security.capability", &caps, 20, 0)), -EPERM);
     ck(L("get absent capability"), rv(getxattr(f, "security.capability", buf, sizeof buf)), -ENODATA);
 #undef L

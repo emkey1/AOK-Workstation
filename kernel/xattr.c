@@ -310,21 +310,22 @@ static int do_setxattr(struct xattr_target *t, const char *name, void *value, si
         return err;
     if (has_prefix(name, "security.")) {
         if (strcmp(name, XATTR_NAME_CAPS_) == 0) {
-            // An empty value is not converted -- and so not checked at all,
-            // which lets anyone put an empty security.capability on a file
-            // they may write. It then reads back EINVAL and makes the file
-            // unexecutable (EINVAL); measured on 6.12, as uid 1000.
+            // Every value is converted, an empty one too: it has no valid
+            // header, so it is EINVAL. Linux skipped the conversion for size
+            // 0 until CVE-2026-139129 (and 6.12 was measured doing it), which
+            // let anyone put an empty security.capability on any file they
+            // could name -- security.* asks no write permission -- and a
+            // file carrying one cannot be executed.
             unsigned char converted[XATTR_CAPS_SZ_3_];
-            if (size != 0) {
-                // (A v2 may leave as a v3, which is longer.)
-                if (size <= sizeof(converted)) {
+            // (A v2 may leave as a v3, which is longer.)
+            if (size <= sizeof(converted)) {
+                if (size != 0)
                     memcpy(converted, value, size);
-                    value = converted;
-                }
-                err = caps_convert(t, value, &size);
-                if (err < 0)
-                    return err;
+                value = converted;
             }
+            err = caps_convert(t, value, &size);
+            if (err < 0)
+                return err;
             // Stored inside this block, where the converted value lives.
             const struct xattr_ops *caps_ops = xattr_ops_for_mount(target_mount(t));
             if (caps_ops == NULL)
