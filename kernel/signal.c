@@ -4410,7 +4410,13 @@ static void restore_amd64_mcontext(struct amd64_mcontext_ *mcontext, struct cpu_
     cpu->trapno = (dword_t) mcontext->gregs[AMD64_GREG_TRAPNO];
     cpu->segfault_addr = mcontext->gregs[AMD64_GREG_CR2];
 
-    cpu->eflags = (dword_t) mcontext->gregs[AMD64_GREG_EFL];
+    // The flags a program could have set itself, and no others, as the i386
+    // restore above has it (Linux's FIX_EFLAGS): the whole word was taken
+    // from the frame, so a handler could hand its interrupted code an I/O
+    // privilege level of 3 or the nested-task flag, which pushf then showed.
+    collapse_flags(cpu);
+    cpu->eflags = ((dword_t) mcontext->gregs[AMD64_GREG_EFL] & USE_FLAGS) |
+            (cpu->eflags & ~USE_FLAGS);
     expand_flags(cpu);
     cpu->df_offset = cpu->df ? -1 : 1;
 
