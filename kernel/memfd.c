@@ -232,6 +232,11 @@ static int memfd_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t page
     // come off when the mapping does, and that happens in emu/memory.c.
     if (flags & MMAP_SHARED) {
         struct pt_entry *entry = mem_pt(mem, start);
+        // Sealed when it was mapped: never writable, whatever is asked of
+        // the mapping later (struct data's shared_no_write).
+        if (entry != NULL && entry->data != NULL &&
+                (seals & (F_SEAL_WRITE_ | F_SEAL_FUTURE_WRITE_)))
+            entry->data->shared_no_write = true;
         if (entry != NULL && entry->data != NULL && !entry->data->memfd_shared_mapped) {
             entry->data->memfd_shared_mapped = true;
             lock(&state->lock, 0);
@@ -299,6 +304,12 @@ static int memfd_fsetattr(struct fd *fd, struct attr attr) {
             state->stat.gid = attr.gid;
             break;
         case attr_mode:
+            // F_SEAL_EXEC fixes the execute bits, set or clear (Linux's
+            // shmem_setattr).
+            if ((state->seals & F_SEAL_EXEC_) && ((state->stat.mode ^ attr.mode) & 0111)) {
+                err = _EPERM;
+                break;
+            }
             state->stat.mode = (state->stat.mode & S_IFMT) | (attr.mode & ~S_IFMT);
             break;
         case attr_size:

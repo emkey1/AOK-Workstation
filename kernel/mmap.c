@@ -1417,14 +1417,24 @@ int_t sys_mremap(addr_t addr, dword_t old_len, dword_t new_len, dword_t flags, a
 // Returns how many pages from `start` may be made writable: the change stops
 // at the first that may not, as Linux's stops at that mapping. Caller holds the
 // memory write lock.
+// Linux's VM_MAYWRITE for a shared mapping: its file was open for writing
+// and, for a memfd, not sealed against writing when it was mapped. Shared
+// ANONYMOUS memory has no file behind it and may always be written.
+static bool shared_mapping_may_write(const struct pt_entry *e) {
+    if (e->data == NULL)
+        return true;
+    if (e->data->shared_no_write)
+        return false;
+    struct fd *fd = e->data->fd;
+    return fd == NULL || (fd->flags & O_ACCMODE_) != O_RDONLY_;
+}
+
 static pages_t mprotect_writable_prefix(struct mem *mem, page_t start, pages_t pages) {
     for (pages_t i = 0; i < pages; i++) {
         struct pt_entry *e = mem_pt(mem, start + i);
         if (e == NULL || !(e->flags & P_SHARED) || e->data == NULL)
             continue;
-        // Shared ANONYMOUS memory has no file behind it and is always writable.
-        struct fd *fd = e->data->fd;
-        if (fd != NULL && (fd->flags & O_ACCMODE_) == O_RDONLY_)
+        if (!shared_mapping_may_write(e))
             return i;
     }
     return pages;
@@ -1712,8 +1722,17 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
         // where there is something shared to punch -- a private mapping has
         // no backing to remove from and is EINVAL.
         if (advice == MADV_REMOVE_) {
+            // ...and only through a mapping that may write to it (Linux's
+            // vma_is_shared_maywrite, EACCES): not a private mapping of a
+            // file, not a shared one of a file open for reading or of a
+            // write-sealed memfd. This zeroed all three -- another user's
+            // file, a sealed buffer -- through a read-only mapping.
             if (!(pt->flags & P_SHARED)) {
-                err = _EINVAL;
+                err = pt->data != NULL && pt->data->fd != NULL ? _EACCES : _EINVAL;
+                break;
+            }
+            if (!shared_mapping_may_write(pt)) {
+                err = _EACCES;
                 break;
             }
             // Zero it in place rather than remapping: these pages are shared,

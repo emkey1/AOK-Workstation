@@ -616,6 +616,11 @@ struct data {
     // because the count has to come off when the mapping does, and that
     // happens here and nowhere else.
     bool memfd_shared_mapped;
+    // A shared mapping that may never be written: it was made of a memfd
+    // already sealed against writing (Linux clears VM_MAYWRITE on it). So
+    // mprotect cannot add PROT_WRITE and MADV_REMOVE cannot punch through
+    // it, while a mapping made before the seal keeps what it had.
+    bool shared_no_write;
 
     // for display in /proc/pid/maps
     struct fd *fd;
