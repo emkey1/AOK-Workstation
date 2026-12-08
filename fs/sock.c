@@ -8574,6 +8574,10 @@ int_t sys_accept_guest(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_addr_t so
     return sys_accept4_guest(sock_fd, sockaddr_addr, sockaddr_len_addr, 0);
 }
 
+// The most one send or receive call moves: kernel/fs.c's MAX_RW_COUNT, which
+// is what read and write on the same descriptor are held to.
+#define SOCK_MAX_IO ((size_t) 16 * 1024 * 1024)
+
 static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_addr_t sockaddr_len_addr, int_t flags) {
     STRACE("accept4(%d, 0x%llx, 0x%llx, %#x)", sock_fd,
             (unsigned long long) sockaddr_addr,
@@ -8593,9 +8597,20 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
     if (sockaddr_addr != 0) {
         if (user_get(sockaddr_len_addr, sockaddr_len))
             return _EFAULT;
+        // A length is an int, and a negative one is EINVAL (Linux's
+        // move_addr_to_user).
+        if ((int_t) sockaddr_len < 0)
+            return _EINVAL;
     }
 
-    char sockaddr[sockaddr_len];
+    // The host's answer goes into room of the host's largest address,
+    // whatever length the guest gave: its length bounds only what is copied
+    // back, and the length reported is the address's own, as Linux reports
+    // it (Darwin reports 0 when given no room). This was an array of the
+    // guest's length, on the host stack.
+    dword_t guest_sockaddr_len = sockaddr_len;
+    char sockaddr[sizeof(struct sockaddr_storage)];
+    sockaddr_len = sizeof(sockaddr);
     int client =0;
     // Hoisted out of the wait block below: the SA_RESTART decision on the
     // error path needs it (a timed accept is never restarted).
@@ -8857,10 +8872,10 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
     if (sockaddr_addr != 0) {
         int err;
         if (sock->socket.net_emul) {
-            err = sockaddr_write(sockaddr_addr, emul_peer, sizeof(sockaddr), &emul_peer_len);
+            err = sockaddr_write(sockaddr_addr, emul_peer, guest_sockaddr_len, &emul_peer_len);
             sockaddr_len = emul_peer_len;
         } else {
-            err = sockaddr_write(sockaddr_addr, sockaddr, sizeof(sockaddr), &sockaddr_len);
+            err = sockaddr_write(sockaddr_addr, sockaddr, guest_sockaddr_len, &sockaddr_len);
         }
         if (err < 0)
             return client;
@@ -9351,9 +9366,22 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         if (peer_err < 0)
             return peer_err;
     }
-    char *buffer = malloc(len + 1);
-    if (user_read(buffer_addr, buffer, len))
+    // One call moves at most SOCK_MAX_IO, as read and write do (kernel/fs.c):
+    // a stream takes that much and says so, and a message that long is one no
+    // socket carries. The length is 32 bits here, so len + 1 was 0 for
+    // 0xffffffff and the copy below had no room at all.
+    if (len > SOCK_MAX_IO) {
+        if (sock->socket.type != SOCK_STREAM_)
+            return _EMSGSIZE;
+        len = SOCK_MAX_IO;
+    }
+    char *buffer = malloc((size_t) len + 1);
+    if (buffer == NULL)
+        return _ENOMEM;
+    if (user_read(buffer_addr, buffer, len)) {
+        free(buffer);
         return _EFAULT;
+    }
     buffer[len] = '\0';
     STRACE("sendto(%d, \"%.100s\", %d, %d, 0x%x, %d)", sock_fd, buffer, len, flags, sockaddr_addr, sockaddr_len);
     int real_flags = sock_flags_to_real(flags);
@@ -9594,6 +9622,9 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     struct unix_seqpacket_hdr seq_hdr = {};
     bool dgram_trunc = (flags & MSG_TRUNC_) && !unix_seqpacket &&
         sock->socket.type != SOCK_STREAM_ && sock->socket.domain != AF_NETLINK_;
+    // (At most SOCK_MAX_IO in one call, as sys_sendto_common says.)
+    if (len > SOCK_MAX_IO)
+        len = SOCK_MAX_IO;
     size_t recv_cap = len;
     if (dgram_trunc && recv_cap < 65536)
         recv_cap = 65536;
@@ -9606,6 +9637,9 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     if (sockaddr_len_addr != 0)
         if (user_get(sockaddr_len_addr, sockaddr_len))
             return _EFAULT;
+    // Asked for with a negative length: EINVAL, as accept4 above.
+    if (sockaddr_addr != 0 && (int_t) sockaddr_len < 0)
+        return _EINVAL;
     if (sock_is_initctl_sink(sock)) {
         uint_t zero = 0;
         if (sockaddr_len_addr != 0)
@@ -9614,14 +9648,18 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
         return 0;
     }
 
-    char *buffer = malloc(recv_cap);
+    char *buffer = malloc(recv_cap != 0 ? recv_cap : 1);
+    if (buffer == NULL)
+        return _ENOMEM;
     // What the guest's buffer holds, which is all that is written back. A
     // socket of a private network namespace is told the sender by the HOST
     // as a path (see "Loopback in a private network namespace"), which
-    // needs more room than the sockaddr_in the guest made space for.
+    // needs more room than the sockaddr_in the guest made space for. The
+    // room is the host's largest address and never the guest's length, which
+    // is the guest's to choose (see sys_accept4_common).
     uint_t guest_sockaddr_len = sockaddr_len;
-    char sockaddr[sock->socket.net_emul && sockaddr_len < 128 ? 128 : sockaddr_len];
-    if (sock->socket.net_emul && sockaddr_addr != 0)
+    char sockaddr[sizeof(struct sockaddr_storage)];
+    if (sockaddr_len > sizeof(sockaddr) || (sockaddr_addr != 0 && sock->socket.domain != AF_NETLINK_))
         sockaddr_len = sizeof(sockaddr);
     if (sock->socket.domain == AF_NETLINK_) {
         struct iovec iov = {
@@ -11590,11 +11628,28 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     }
     msg.msg_iov = msg_iov;
     msg.msg_iovlen = msg_fake.msg_iovlen;
+    // SOCK_MAX_IO for the whole call, as sys_sendto_common: a stream is cut
+    // there (the lengths that follow are then 0) and a message is refused.
+    // Each length is a guest size_t; one malloc could not meet was read into
+    // anyway.
+    size_t iov_total = 0;
     for (size_t i = 0; i < (size_t) msg.msg_iovlen; i++) {
-        msg_iov[i].iov_len = msg_iov_fake[i].len;
-        msg_iov[i].iov_base = malloc(msg_iov_fake[i].len);
+        size_t want = SOCK_MAX_IO - iov_total;
+        if (msg_iov_fake[i].len <= want) {
+            want = msg_iov_fake[i].len;
+        } else if (sock->socket.type != SOCK_STREAM_) {
+            err = _EMSGSIZE;
+            goto out_free_iov;
+        }
+        iov_total += want;
+        msg_iov_fake[i].len = want;
+        msg_iov[i].iov_len = want;
+        msg_iov[i].iov_base = malloc(want != 0 ? want : 1);
+        err = _ENOMEM;
+        if (msg_iov[i].iov_base == NULL)
+            goto out_free_iov;
         err = _EFAULT;
-        if (user_read(msg_iov_fake[i].base, msg_iov[i].iov_base, msg_iov_fake[i].len))
+        if (user_read(msg_iov_fake[i].base, msg_iov[i].iov_base, want))
             goto out_free_iov;
     }
 
@@ -12247,9 +12302,26 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     }
     msg.msg_iov = msg_iov;
     msg.msg_iovlen = msg_fake.msg_iovlen;
+    // (SOCK_MAX_IO for the whole call, as sys_sendmsg_guest_abi.)
+    size_t iov_total = 0;
+    bool iov_nomem = false;
     for (size_t i = 0; i < (size_t) msg.msg_iovlen; i++) {
-        msg_iov[i].iov_len = msg_iov_fake[i].len;
-        msg_iov[i].iov_base = malloc(msg_iov_fake[i].len);
+        size_t want = SOCK_MAX_IO - iov_total;
+        if (msg_iov_fake[i].len < want)
+            want = msg_iov_fake[i].len;
+        iov_total += want;
+        msg_iov[i].iov_len = want;
+        msg_iov[i].iov_base = malloc(want != 0 ? want : 1);
+        if (msg_iov[i].iov_base == NULL)
+            iov_nomem = true;
+    }
+    if (iov_nomem) {
+        free_msghdr_iov(msg_iov, msg.msg_iovlen);
+        free(msg_iov_fake);
+        free(real_msg_control);
+        if (msg_name != msg_name_stack)
+            free(msg_name);
+        return _ENOMEM;
     }
 
     if (sock_is_initctl_sink(sock)) {
