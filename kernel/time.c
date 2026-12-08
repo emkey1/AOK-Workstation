@@ -1941,6 +1941,12 @@ static void posix_timer_callback(void *data, uint64_t expirations) {
     struct task *thread = NULL;
     if (timer->thread_pid != 0) {
         thread = pid_get_task_global_ref(timer->thread_pid);
+        // The thread has gone and its number is another process's now: the
+        // timer has nobody to tell.
+        if (thread != NULL && thread->group != timer->tgroup) {
+            task_ref_cnt_mod(thread, -1);
+            thread = NULL;
+        }
     } else if (timer->tgroup->leader != NULL) {
         // SIGEV_SIGNAL targets the process, so fall back to the thread-group leader.
         thread = timer->tgroup->leader;
@@ -2069,11 +2075,18 @@ static int_t sys_timer_create_guest_abi(dword_t clock, guest_addr_t sigevent_add
         return _EINVAL;
 
     if (sigev.method == SIGEV_THREAD_ID_) {
+        // A thread of the caller's own process, and no other: Linux's
+        // good_sigevent (same_thread_group, else EINVAL). Any tid on the
+        // machine was taken, and the expiry signalled it with no check at
+        // all -- a signal to another user's process, or to init.
         struct task *target = pid_get_task_ref(sigev.tid);
         if (target == NULL) {
             return _EINVAL;
         }
+        bool same_group = target->group == current->group;
         task_ref_cnt_mod(target, -1);
+        if (!same_group)
+            return _EINVAL;
     }
 
     struct tgroup *group = current->group;
