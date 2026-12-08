@@ -66,15 +66,19 @@ int main(int argc, char **argv) {
         close(pidfd);
     }
 
-    void *ro = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (ro == MAP_FAILED) {
+    // A read-only page, and beside it a page that is certainly not mapped:
+    // the second of two, unmapped again. (This was "16 pages past the
+    // mapping", which on an M4 iPad's Devuan root was somebody's writable
+    // memory: the clone succeeded, as it should have, and the test failed.)
+    char *ro = mmap(NULL, 2 * 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (ro == MAP_FAILED || munmap(ro + 4096, 4096) < 0) {
         bad("mmap: %s", strerror(errno));
         return finish_suite("clone_pidfd_efault");
     }
     int before = open_fds();
     for (int i = 0; i < 3; i++) {
         errno = 0;
-        pid = clone_pidfd(i == 0 ? ro : i == 1 ? (void *) 8 : (char *) ro + 4096 * 16);
+        pid = clone_pidfd(i == 0 ? (void *) ro : i == 1 ? (void *) 8 : (void *) (ro + 4096));
         if (pid != -1 || errno != EFAULT) {
             bad("clone(CLONE_PIDFD) with an unwritable pointer (%d): returned %ld errno %d, want EFAULT", i, pid, errno);
             if (pid > 0)
