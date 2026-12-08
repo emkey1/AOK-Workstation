@@ -3426,6 +3426,8 @@ static void restore_riscv64_mcontext(struct rt_sigframe_riscv64 *frame, struct c
             cpu->riscv64_vtype = frame->v.vtype;
             cpu->riscv64_vxrm = (frame->v.vcsr >> 1) & 3;
             cpu->riscv64_vxsat = frame->v.vcsr & 1;
+            // The frame is the guest's to rewrite: see emu/cpu.h.
+            riscv64_vstate_sanitize(cpu);
         }
     }
 }

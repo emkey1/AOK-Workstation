@@ -259,6 +259,7 @@ if [ "$is_riscv64_guest" -eq 1 ]; then
     need_file riscv64/riscv64_rvv.c
     need_file riscv64/riscv64_rvv_signal.c
     need_file riscv64/riscv64_rvv_ptrace.c
+    need_file riscv64/riscv64_rvv_restore.c
     need_file riscv64/riscv64_rvv_gadgets.c
     need_file riscv64/riscv64_rvv_ctrl.c
     need_file riscv64/riscv64_fp_rules.c
@@ -1169,7 +1170,7 @@ if [ "$is_arm64_guest" -eq 1 ]; then
     all_tests="$all_tests atomics64 arm64_lse_gadgets arm64_vldst_gadgets arm64_sha512_crc32 arm64_regress vector_smoke simd_elem_moves simd_three_same alu_ospec ldst_lspec vldst_lspec smc_stale_block ret_retcache stlr_ldar_publish ptrace_singlestep singlestep_fused ands_bcond_fusion cbz_tbz pair_fusion stitch_run adc_mul_ospec alu_shift_ospec hle_loop dc_zva fcvt_half cpu_identity arm64_fp_env"
 fi
 if [ "$is_riscv64_guest" -eq 1 ]; then
-    all_tests="$all_tests ptrace_regset jalr_retcache alu_pair branch_pair riscv64_pair_fusion rcache_run riscv64_singlestep singlestep_fused riscv64_fp_env riscv64_rva23_scalar riscv64_rva23_fp riscv64_rvv riscv64_rvv_signal riscv64_rvv_ptrace riscv64_rvv_gadgets riscv64_rvv_ctrl riscv64_fp_rules riscv64_amo_align"
+    all_tests="$all_tests ptrace_regset jalr_retcache alu_pair branch_pair riscv64_pair_fusion rcache_run riscv64_singlestep singlestep_fused riscv64_fp_env riscv64_rva23_scalar riscv64_rva23_fp riscv64_rvv riscv64_rvv_signal riscv64_rvv_ptrace riscv64_rvv_restore riscv64_rvv_gadgets riscv64_rvv_ctrl riscv64_fp_rules riscv64_amo_align"
 fi
 
 test_selected() {

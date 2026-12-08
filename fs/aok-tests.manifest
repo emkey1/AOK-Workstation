@@ -584,6 +584,7 @@ riscv64/riscv64_rva23_fp.c
 riscv64/riscv64_rvv.c
 riscv64/riscv64_rvv_signal.c
 riscv64/riscv64_rvv_ptrace.c
+riscv64/riscv64_rvv_restore.c
 riscv64/riscv64_rvv_gadgets.c
 riscv64/riscv64_rvv_ctrl.c
 riscv64/riscv64_fp_rules.c

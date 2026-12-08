@@ -1380,6 +1380,8 @@ static int ptrace_setregset(struct task *tracer, struct task *child, guest_addr_
             child->cpu.riscv64_vtype = v.vtype;
             child->cpu.riscv64_vxrm = (v.vcsr >> 1) & 3;
             child->cpu.riscv64_vxsat = v.vcsr & 1;
+            // What the tracer wrote is data too: see emu/cpu.h.
+            riscv64_vstate_sanitize(&child->cpu);
             memcpy(child->cpu.riscv64_v, v.vreg, sizeof(v.vreg));
             return 0;
         }

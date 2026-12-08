@@ -7421,15 +7421,7 @@ static bool gen_riscv64_try_rcache_run(struct gen_state *state, struct tlb *tlb,
 // another is in force. What decodes to nothing here is not a vector
 // instruction: vop, an illegal instruction.
 
-// VLMAX of a vtype at VLEN 128, or 0 if it is not legal (reserved bits,
-// LMUL 4, SEW over 64, or SEW over ELEN * a fractional LMUL)
-uint64_t riscv64_vtype_vlmax(uint64_t vtype) {
-    unsigned vsew = (vtype >> 3) & 7, vlmul = vtype & 7;
-    if ((vtype >> 8) != 0 || vlmul == 4 || vsew > 3 || (vlmul > 4 && vsew + (8 - vlmul) > 3))
-        return 0;
-    unsigned per = 16 >> vsew;
-    return vlmul < 4 ? per << vlmul : per >> (8 - vlmul);
-}
+// (riscv64_vtype_vlmax, the VLMAX of a vtype, is in emu/cpu.h.)
 // the vector CSRs: vstart vxsat vxrm vcsr, and vl vtype vlenb
 bool riscv64_vector_csr(unsigned csr) {
     return csr == 0x008 || csr == 0x009 || csr == 0x00a || csr == 0x00f ||

@@ -572,6 +572,37 @@ static_assert(sizeof(struct cpu_state) < 0xffff, "cpu struct is too big for vect
 #define PF (cpu->pf_res ? !__builtin_parity(cpu->res & 0xff) : cpu->pf)
 #define AF (cpu->af_ops ? ((cpu->op1 ^ cpu->op2 ^ cpu->res) >> 4) & 1 : cpu->af)
 
+// VLMAX of a vtype at VLEN 128, or 0 if it is not legal (reserved bits,
+// LMUL 4, SEW over 64, or SEW over ELEN * a fractional LMUL)
+static inline uint64_t riscv64_vtype_vlmax(uint64_t vtype) {
+    unsigned vsew = (vtype >> 3) & 7, vlmul = vtype & 7;
+    if ((vtype >> 8) != 0 || vlmul == 4 || vsew > 3 || (vlmul > 4 && vsew + (8 - vlmul) > 3))
+        return 0;
+    unsigned per = 16 >> vsew;
+    return vlmul < 4 ? per << vlmul : per >> (8 - vlmul);
+}
+
+// Vector state that came from the guest as data -- a signal frame at
+// sigreturn, a tracer's PTRACE_SETREGSET -- made into state a vsetvl could
+// have left. On hardware the kernel puts vl and vtype back WITH vsetvl and
+// vstart with a CSR write, so the processor does this; here nothing did, and
+// the vector gadgets trust the result: they loop vl elements over a
+// 512-byte register file that sits inside struct task, so a frame saying
+// vl = 4096 had the next vadd.vv read and write far past it, in host memory.
+//
+// vsetvl's rule: an illegal vtype is vill with vl 0; vl is at most VLMAX. A
+// vstart write keeps seven bits.
+static inline void riscv64_vstate_sanitize(struct cpu_state *cpu) {
+    uint64_t vlmax = riscv64_vtype_vlmax(cpu->riscv64_vtype);
+    if (vlmax == 0) {
+        cpu->riscv64_vtype = 1ull << 63;
+        cpu->riscv64_vl = 0;
+    } else if (cpu->riscv64_vl > vlmax) {
+        cpu->riscv64_vl = vlmax;
+    }
+    cpu->riscv64_vstart &= 127;
+}
+
 static inline void collapse_flags(struct cpu_state *cpu) {
     cpu->zf = ZF;
     cpu->sf = SF;
