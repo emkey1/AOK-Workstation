@@ -502,6 +502,12 @@ private mapping does not, because writes to it never reach the file. That is the
 opposite of what the names suggest, which is why the conformance test checks the
 whole matrix instead of the cases somebody expected to matter.
 
+The seal also has to hold afterwards. Linux takes the right to become writable
+away from a shared mapping of a write-sealed memfd, so `mprotect` cannot add
+`PROT_WRITE` to it later, and `MADV_REMOVE` cannot zero its pages. Until 572
+AOK refused `PROT_WRITE` only at `mmap` time; each mapping now records that it
+may never write, and `mprotect` and `madvise` both ask it.
+
 ## 13.13 Closed this cycle: `PROT_EXEC` is now enforced
 
 Through build 555 this was the largest known hole in AOK's memory model, and the

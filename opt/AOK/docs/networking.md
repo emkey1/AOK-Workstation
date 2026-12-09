@@ -84,8 +84,10 @@ root still gets the loopback substitution described above; an unprivileged one
 runs as, an `ssh` login as a normal user — gets a real `EACCES` from `bind(2)`
 on any port below 1024, loopback included, before the host is consulted at
 all. `SO_REUSEPORT` carries the matching Linux rule: every socket in a
-reuseport group must have been bound by the same euid, so an unprivileged
+reuseport group must have been created by the same user, so an unprivileged
 process can no longer join a root daemon's group and take its connections.
+As on Linux, it is the user who called `socket()` that counts, not the one
+who later calls `bind()`.
 
 So a service you only talk to from inside the guest can use port 80 or 22
 quite happily, as long as it runs as root. The port ≥ 1024 rule only matters
