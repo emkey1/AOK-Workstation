@@ -18,6 +18,7 @@
 #include "kernel/errno.h"
 #include "kernel/fs.h"
 #include "kernel/task.h"
+#include "kernel/net_ns.h"
 #import "NotificationDevice.h"
 
 // The longest JSON object we will look at. The old 8 KB cap was enough for
@@ -44,6 +45,11 @@
 // unterminated document is held per open descriptor until the rest arrives.
 // This bounds the total held across descriptors.
 #define NOTIFICATION_BUFFER_TOTAL_LIMIT (64 * 1024 * 1024)
+
+// A partial document that is not completed within this many seconds is
+// discarded, so a descriptor left with an incomplete object does not swallow
+// all later writes. The age is checked on each new write.
+#define NOTIFICATION_BUFFER_MAX_AGE_SEC 10
 
 // How long a write waits for iOS to answer whether the notification posted.
 // addNotificationRequest is asynchronous and answers on the main thread; the
@@ -415,8 +421,10 @@ static int notification_parse_actions(id raw, AOKNotificationSpec *spec) {
     g_categories[categoryIdentifier] = category;
     g_action_urls[categoryIdentifier] = urls;
     notification_registry_trim(categoryIdentifier);
-    [g_registry_lock unlock];
 
+    // Store action URLs in NSUserDefaults while holding the lock, so a muted
+    // write or a validation failure later doesn't persist them, and two writers
+    // can't lose each other's entry.
     if (urls.count > 0) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSDictionary *stored = [defaults dictionaryForKey:kNotificationActionURLsDefaultsKey];
@@ -434,6 +442,8 @@ static int notification_parse_actions(id raw, AOKNotificationSpec *spec) {
         }
         [defaults setObject:all forKey:kNotificationActionURLsDefaultsKey];
     }
+
+    [g_registry_lock unlock];
 
     spec.content.categoryIdentifier = categoryIdentifier;
     return 0;
@@ -1112,8 +1122,13 @@ static NSString *notification_image_extension(NSData *data) {
 // Fetch an https image with the write's shared deadline. The redirect and size
 // limits live in the delegate; the error contract is EINVAL for an image that
 // breaks a rule, EIO for a fetch that fails, ETIMEDOUT for the deadline.
+// A task in a private network namespace cannot reach the host network.
 static NSData *notification_fetch_image(NSURL *url, NSDate *deadline, int *out_err) {
     *out_err = 0;
+    if (!current_net_is_host()) {
+        *out_err = _ENETUNREACH;
+        return nil;
+    }
     if (![url.scheme.lowercaseString isEqualToString:@"https"]) {
         *out_err = _EINVAL;
         return nil;
@@ -1262,9 +1277,15 @@ static NSData *notification_read_guest_file(NSString *path, int *out_err) {
         *out_err = _EIO;
         return nil;
     }
-    struct fd *fd = generic_open(path.fileSystemRepresentation, O_RDONLY_, 0);
+    // Use O_NONBLOCK to avoid blocking on a FIFO; the S_ISREG check after
+    // open will still catch it and return EINVAL, but without hanging.
+    struct fd *fd = generic_open(path.fileSystemRepresentation, O_RDONLY_ | O_NONBLOCK_, 0);
     if (IS_ERR(fd)) {
-        *out_err = _EIO;
+        int err = PTR_ERR(fd);
+        if (err == _ENOENT || err == _EACCES || err == _EPERM)
+            *out_err = err;
+        else
+            *out_err = _EIO;
         return nil;
     }
     if (!S_ISREG(fd->type)) {
@@ -1325,9 +1346,18 @@ static NSString *notification_install_sound(NSData *data, int *out_err) {
 
 // Partial-document state, one entry per open /dev/notification descriptor. It
 // is keyed by the struct fd pointer, which is stable for the descriptor's life,
-// and dropped by notification_close.
+// and dropped by notification_close. The entry holds the buffered data and the
+// time it was started, so a stuck partial can be aged out.
+@interface AOKNotificationBuffer : NSObject
+@property (nonatomic) NSMutableData *data;
+@property (nonatomic) NSDate *started;
+@end
+
+@implementation AOKNotificationBuffer
+@end
+
 static NSLock *g_buffer_lock = nil;
-static NSMutableDictionary<NSValue *, NSMutableData *> *g_buffers = nil;
+static NSMutableDictionary<NSValue *, AOKNotificationBuffer *> *g_buffers = nil;
 static NSUInteger g_buffer_bytes = 0;
 
 static void notification_buffer_init(void) {
@@ -1336,6 +1366,20 @@ static void notification_buffer_init(void) {
         g_buffer_lock = [NSLock new];
         g_buffers = [NSMutableDictionary dictionary];
     });
+}
+
+// Remove any buffer that is older than NOTIFICATION_BUFFER_MAX_AGE_SEC.
+// Caller must hold g_buffer_lock.
+static void notification_buffer_purge_old(void) {
+    NSDate *now = [NSDate date];
+    for (NSValue *key in g_buffers) {
+        AOKNotificationBuffer *buffer = g_buffers[key];
+        NSTimeInterval age = [now timeIntervalSinceDate:buffer.started];
+        if (age >= NOTIFICATION_BUFFER_MAX_AGE_SEC) {
+            g_buffer_bytes -= buffer.data.length;
+            [g_buffers removeObjectForKey:key];
+        }
+    }
 }
 
 // NSJSONSerialization reports a document that merely ends early with this
@@ -1395,13 +1439,19 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
     // undecodable file fails the write instead of posting silently.
     if (spec.soundPath != nil) {
         NSData *soundData = notification_read_guest_file(spec.soundPath, &err);
-        if (soundData == nil)
+        if (soundData == nil) {
+            [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
             return err;
-        if ([deadline timeIntervalSinceNow] <= 0)
+        }
+        if ([deadline timeIntervalSinceNow] <= 0) {
+            [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
             return _ETIMEDOUT;
+        }
         NSString *soundName = notification_install_sound(soundData, &err);
-        if (soundName == nil)
+        if (soundName == nil) {
+            [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
             return err;
+        }
         spec.content.sound = [UNNotificationSound soundNamed:soundName];
     }
 
@@ -1412,19 +1462,25 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
         NSData *image = spec.imageData;
         if (image == nil)
             image = notification_fetch_image(spec.imageURL, deadline, &err);
-        if (image == nil)
+        if (image == nil) {
+            [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
             return err;
+        }
         NSURL *fileURL = notification_attachment_url(image, &err);
-        if (fileURL == nil)
+        if (fileURL == nil) {
+            [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
             return err;
+        }
         NSError *attachmentError = nil;
         UNNotificationAttachment *attachment =
             [UNNotificationAttachment attachmentWithIdentifier:@"image"
                                                             URL:fileURL
                                                         options:nil
                                                           error:&attachmentError];
-        if (attachment == nil)
+        if (attachment == nil) {
+            [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
             return _EINVAL;
+        }
         spec.content.attachments = @[attachment];
     }
 
@@ -1475,12 +1531,16 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
     // The image fetch above spent part of the same budget, so the post gets
     // only what is left. One deadline, five seconds end to end.
     NSTimeInterval remaining = [deadline timeIntervalSinceNow];
-    if (remaining <= 0)
+    if (remaining <= 0) {
+        [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
         return _ETIMEDOUT;
+    }
     dispatch_time_t wait = dispatch_time(DISPATCH_TIME_NOW,
         (int64_t) (remaining * NSEC_PER_SEC));
-    if (dispatch_semaphore_wait(done, wait) != 0)
+    if (dispatch_semaphore_wait(done, wait) != 0) {
+        [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
         return _ETIMEDOUT;
+    }
 
     return [result[@"posted"] boolValue] ? (ssize_t) size : _EPERM;
 }
@@ -1503,9 +1563,11 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
     notification_buffer_init();
     NSValue *key = [NSValue valueWithPointer:fd];
     [g_buffer_lock lock];
-    NSMutableData *buffer = g_buffers[key];
+    AOKNotificationBuffer *buffer = g_buffers[key];
     if (buffer == nil) {
-        buffer = [NSMutableData data];
+        buffer = [AOKNotificationBuffer new];
+        buffer.data = [NSMutableData data];
+        buffer.started = [NSDate date];
         g_buffers[key] = buffer;
     }
     [g_buffer_lock unlock];
@@ -1514,21 +1576,22 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
     // still posting would otherwise append to the same document.
     @synchronized (buffer) {
         [g_buffer_lock lock];
+        notification_buffer_purge_old();
         if (g_buffers[key] != buffer) {
             // Closed while this write was waiting; there is nowhere to put it.
             [g_buffer_lock unlock];
             return (ssize_t) size;
         }
-        if (buffer.length + len > NOTIFICATION_MAX_LEN ||
+        if (buffer.data.length + len > NOTIFICATION_MAX_LEN ||
                 g_buffer_bytes + len > NOTIFICATION_BUFFER_TOTAL_LIMIT) {
-            g_buffer_bytes -= buffer.length;
+            g_buffer_bytes -= buffer.data.length;
             [g_buffers removeObjectForKey:key];
             [g_buffer_lock unlock];
             return _EINVAL;
         }
-        [buffer appendBytes:bytes length:len];
+        [buffer.data appendBytes:bytes length:len];
         g_buffer_bytes += len;
-        NSData *document = [buffer copy];
+        NSData *document = [buffer.data copy];
         [g_buffer_lock unlock];
 
         NSError *jsonError = nil;
@@ -1547,8 +1610,8 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
                 return (ssize_t) size;
             [g_buffer_lock lock];
             if (g_buffers[key] == buffer)
-                g_buffer_bytes -= buffer.length;
-            [buffer setLength:0];
+                g_buffer_bytes -= buffer.data.length;
+            [buffer.data setLength:0];
             [g_buffer_lock unlock];
             return _EINVAL;
         }
@@ -1556,8 +1619,8 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
         // Consumed: the next write starts a new document.
         [g_buffer_lock lock];
         if (g_buffers[key] == buffer)
-            g_buffer_bytes -= buffer.length;
-        [buffer setLength:0];
+            g_buffer_bytes -= buffer.data.length;
+        [buffer.data setLength:0];
         [g_buffer_lock unlock];
 
         if (![parsed isKindOfClass:[NSDictionary class]])
@@ -1574,14 +1637,14 @@ static int notification_close(struct fd *fd) {
     notification_buffer_init();
     NSValue *key = [NSValue valueWithPointer:fd];
     [g_buffer_lock lock];
-    NSMutableData *buffer = g_buffers[key];
+    AOKNotificationBuffer *buffer = g_buffers[key];
     [g_buffer_lock unlock];
     if (buffer == nil)
         return 0;
     @synchronized (buffer) {
         [g_buffer_lock lock];
         if (g_buffers[key] == buffer) {
-            g_buffer_bytes -= buffer.length;
+            g_buffer_bytes -= buffer.data.length;
             [g_buffers removeObjectForKey:key];
         }
         [g_buffer_lock unlock];
