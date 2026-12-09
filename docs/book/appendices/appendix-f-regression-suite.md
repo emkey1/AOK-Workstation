@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-630 C programs in `tests/manual/`, of which **580 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+659 C programs in `tests/manual/`, of which **609 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -58,7 +58,9 @@ does not say what it is for.
 | `aslr_layout.c` | yes | exec randomizes the address space layout (ASLR). |
 | `at_absolute_path.c` | yes | "If the pathname given in pathname is absolute, then dirfd is ignored." -- openat(2), and POSIX says the same for the whole *at() family. The... |
 | `at_empty_path.c` | yes | AT_EMPTY_PATH support for the *at metadata syscalls (fchownat/fchmodat). |
+| `bind_conflict_families.c` | yes | bind_conflict_families.c -- two sockets asking for one TCP port on one address: which of them Linux refuses with EADDRINUSE, across the address... |
 | `blocked_wait_state.c` | yes | blocked_wait_state -- a task blocked in epoll_wait, msgrcv, msgsnd, semop, semtimedop, io_getevents or a FUSE request is asleep, as Linux says it is. |
+| `brk_mremap_edges.c` | yes | brk_mremap_edges.c -- the edges of brk, munmap and mremap: what stays mapped when the break comes down to the middle of a page, and what a call... |
 | `cat.c` | — | A minimal cat: a file named on the command line, or stdin, copied to stdout through stdio. |
 | `cgroup2_live.c` | yes | cgroup2's cgroup.procs, cgroup.threads and cgroup.events describe the live process table, and cgroup.events raises IN_MODIFY when it changes. |
 | `cgroup2_rmdir.c` | yes | An empty cgroup must be removable with rmdir(2). |
@@ -83,6 +85,7 @@ does not say what it is for.
 | `chroot_mountinfo.c` | yes | /proc/{self,<pid>}/mountinfo and /proc/mounts are relative to the task's root (Linux semantics). |
 | `clock_boot_origin.c` | yes | clock_boot_origin -- the guest's boot-relative clocks measure time since the GUEST booted, and absolute deadlines on them still mean what they say. |
 | `clone_error_cleanup.c` | yes | clone_error_cleanup.c — regression for the clone() error-path session/pgroup corruption (issue #423 Tier 2). |
+| `clone_pidfd_efault.c` | yes | clone_pidfd_efault.c -- clone(CLONE_PIDFD) with nowhere to put the descriptor. Linux fails the call with EFAULT and leaves nothing behind: no... |
 | `concurrent_dir_futex.c` | yes | Two read-modify-writes that were not atomic against other threads. |
 | `concurrent_exec_tlb.c` | yes | concurrent_exec_tlb.c — regression for the stale-TLB use-after-free on execve (issue #469: arm64 cargo/rustc SIGILL at pc 0, host SIGSEGV). |
 | `connect_refused_adjacent.c` | yes | A TCP connect to a loopback port nobody listens on is ECONNREFUSED, the first time as every time. |
@@ -133,6 +136,7 @@ does not say what it is for.
 | `fcntl_lock_validation.c` | yes | POSIX byte-range locks: what the range means, who holds it, and what happens when two holders want each other's. |
 | `fcntl_ofd.c` | yes | Open file description lock (F_OFD_GETLK / F_OFD_SETLK / F_OFD_SETLKW) test. |
 | `fcntl_setown.c` | yes | fcntl(F_SETOWN)/fcntl(F_GETOWN) were entirely unimplemented -- every call fell through sys_fcntl_common's default case to EINVAL. stress-ng's... |
+| `fd_call_edges.c` | yes | fd_call_edges.c -- arguments a few descriptor calls must refuse, and what refusing leaves behind. Each answer was measured on Linux 6.12. |
 | `fd_conventions.c` | yes | Four interfaces that reported the wrong shape or the wrong reason. |
 | `fibbonaci.c` | — | Recursive Fibonacci of the number given: a small CPU-bound workload for timing the JIT. |
 | `fifo_open_creat_deadlock.c` | yes | Regression test: open(O_WRONLY\|O_CREAT) of an EXISTING FIFO racing the reader's open(O_RDONLY) must not deadlock the whole filesystem. |
@@ -182,6 +186,7 @@ does not say what it is for.
 | `host_fd_limit.c` | yes | A guest may open as many files as its own limit allows, whatever soft limit the host started the emulator with. |
 | `host_port_leak.c` | yes | host_port_leak.c -- a guest thread that exits leaves no Mach port behind. |
 | `inaddr_any_iface.c` | yes | inaddr_any_iface: a listener bound to the wildcard address (0.0.0.0) must be reachable at EVERY IPv4 address the host currently has, and must stay... |
+| `inet_bind_conflict.c` | yes | Which binds collide on one port: the whole table, against Linux. |
 | `inet_nat_bind.c` | yes | Duplicate binds on a NAT'd loopback alias. |
 | `inotify_bind_alias.c` | yes | An inotify watch is on a file, not on the name it was placed through, so a change made through one name of a directory reaches a watch placed... |
 | `inotify_close_race.c` | yes | Regression test for a use-after-free in kernel/inotify.c's global instance registry. |
@@ -208,8 +213,10 @@ does not say what it is for.
 | `mem_vsz_rss_peaks.c` | yes | VmSize counts the whole address space, VmRSS what is actually in memory, and VmPeak and VmHWM are high-water marks of each. |
 | `memchurn.c` | — | memchurn — models musl mallocng's mmap/munmap churn in a multithreaded process, the workload that makes AOK's mem-quiesce barrier "horrific". |
 | `memfd_mmap.c` | yes | memfd_create + mmap: anonymous memory-backed files. |
+| `memfd_seal_maps.c` | yes | memfd_seal_maps.c -- a memfd's seals hold against mappings, and a mapping that may not write may not punch either. Linux: once F_SEAL_WRITE or... |
 | `meminfo_scaling.c` | yes | Reading /proc/meminfo must not cost more because something big is mapped, and its Shmem, AnonPages and Mapped lines must come back to where they... |
 | `mlock_accounting.c` | yes | mlock(2) as the process can see it: VmLck in /proc/self/status, Locked and "lo" in smaps, and the region boundaries in maps -- and the lock... |
+| `mm_huge_ranges.c` | yes | mm_huge_ranges.c -- mincore, madvise, process_madvise and msync over ranges far larger than anything resident. Reserving address space costs... |
 | `mmap_conventions.c` | yes | Memory-mapping calls that answered without looking. |
 | `mmap_hole_scaling.c` | yes | Placing a mapping must not cost more because something big is, or was, mapped. |
 | `mmap_lazy_sparse.c` | yes | A sparse use of a huge reservation must cost what it uses, not what it reserves. |
@@ -234,6 +241,7 @@ does not say what it is for.
 | `mountinfo_epollet.c` | yes | /proc/self/mountinfo must generate an epoll EPOLLIN\|EPOLLET edge on every mount-table change -- the exact contract libmount's kernel mount monitor... |
 | `mountinfo_tree.c` | yes | /proc/self/mountinfo's mount IDs and parent IDs must form a tree. |
 | `mounts_list_race.c` | yes | Reading the mount table while the mount table changes. |
+| `mq_notify_owner_exit.c` | yes | mq_notify_owner_exit.c -- a message queue takes one notification registration, and it belongs to the process that made it: Linux drops it when... |
 | `mqueue_ops.c` | yes | mqueue_ops.c -- POSIX message queues: mq_open, mq_unlink, mq_timedsend, mq_timedreceive, mq_notify and mq_getsetattr, and the mqueue filesystem. |
 | `name_to_handle_at.c` | yes | name_to_handle_at / open_by_handle_at must return a clean errno on amd64. |
 | `namespace_errno.c` | yes | What clone() and unshare() answer, as root, for each namespace flag. |
@@ -255,6 +263,8 @@ does not say what it is for.
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
 | `netlink_audit.c` | yes | netlink_audit.c — regression lock for minimal NETLINK_AUDIT support. |
 | `netlink_blocking_recv.c` | yes | netlink_blocking_recv.c -- a BLOCKING receive on an AF_NETLINK socket with nothing queued must wait, the way Linux's skb_recv_datagram does,... |
+| `netlink_opener_caps.c` | yes | netlink_opener_caps.c -- a request to change the network's configuration arrives on a netlink socket, and a socket is easily handed on or kept... |
+| `netlink_rcvbuf_bound.c` | yes | netlink_rcvbuf_bound.c -- a netlink socket's receive queue holds what SO_RCVBUF allows and no more. A program that sends requests and does not... |
 | `netlink_route.c` | yes | netlink_route.c — self-checking regression lock for AF_NETLINK rtnetlink dumps issued through the bare read()/write() (and readv()/writev()) path. |
 | `netns_basic.c` | yes | Network namespaces: a network of a process's own -- which, for a sandbox, means none. |
 | `netns_veth.c` | yes | A second interface in a network namespace: veth pairs and dummy links. |
@@ -263,6 +273,7 @@ does not say what it is for.
 | `null_page_fault.c` | yes | A dereference of an unmapped low address must fault, and must NOT be quietly turned into a fresh zero page by the stack's MAP_GROWSDOWN region. |
 | `nx_enforce.c` | yes | Memory mapped without PROT_EXEC does not execute (NX). |
 | `oom_score_adj.c` | yes | /proc/<pid>/oom_score_adj was entirely unimplemented (missing from proc_pid_children) -- every systemd-executor-spawned service opened... |
+| `opath_fd_calls.c` | yes | opath_fd_calls.c -- what an O_PATH descriptor is good for. It names a place and is not an open file: Linux lets it be closed, duplicated, stat'd,... |
 | `opath_open_flags.c` | yes | What an O_PATH open keeps of the flags it is given, and what fcntl answers on the descriptor it makes. |
 | `opath_proc_nameless.c` | yes | opath_proc_nameless.c -- O_PATH through /proc/self/fd/N on what has no name to reopen by: a pipe, a socket, an eventfd, a directory removed while... |
 | `opath_symlink_pidfd_wait.c` | yes | O_PATH symlink fds + waitid(P_PIDFD): the systemd >= 260 boot layer after statx_mnt_id_timerfd. |
@@ -291,6 +302,7 @@ does not say what it is for.
 | `privs_syscall_misc.c` | yes | Four unrelated findings that share one shape: answering with something the caller cannot act on. |
 | `proc_cmdline_environ.c` | yes | /proc/<pid>/cmdline and /proc/<pid>/environ: each string followed by exactly one NUL, and nothing after the last one. |
 | `proc_conformance.c` | yes | /proc facts that ordinary tools read. |
+| `proc_fd_across_exec.c` | yes | proc_fd_across_exec.c -- a /proc/<pid> file that describes a process's memory belongs to the program image it was opened on. Linux ties maps,... |
 | `proc_field_layout.c` | yes | proc_field_layout -- procfs files whose COLUMN POSITIONS carry the meaning. |
 | `proc_files.c` | yes | procfs files that tools read, and two fields inside /proc/<pid>/status. |
 | `proc_ish_arch.c` | yes | /proc/ish/arch: which architecture every process runs, readable by anyone. |
@@ -338,6 +350,7 @@ does not say what it is for.
 | `reparent_zombie_disposition.c` | yes | reparent_zombie_disposition.c -- a zombie handed to a new parent is announced to it as its own exit would have been: a new parent whose SIGCHLD is... |
 | `reparent_zombie_notify.c` | yes | A zombie handed to a new parent has to be announced to that new parent. |
 | `resource_limits_sched.c` | yes | Resource limits, scheduling policy, nice, and the half of getrusage that is not CPU time. |
+| `reuseport_socket_owner.c` | yes | reuseport_socket_owner.c -- whose port a SO_REUSEPORT group is. Sockets that all set SO_REUSEPORT may share an address and port only when they... |
 | `riscv64/alu_pair.c` | yes | riscv64 JIT ALU-pair fusions (gen_riscv64_try_after_slli/_after_add, the "alu" bit of /proc/ish/riscv64_jit_fuse): each fused pair must leave... |
 | `riscv64/branch_pair.c` | yes | riscv64 JIT conditional branches: the constant-compare fusions (gen_riscv64_try_li_branch / _andi_branch, the "br" bit of... |
 | `riscv64/jalr_retcache.c` | yes | jalr_retcache.c -- the riscv64 JIT's jalr target/return cache. |
@@ -353,6 +366,7 @@ does not say what it is for.
 | `riscv64/riscv64_rvv_ctrl.c` | yes | riscv64_rvv_ctrl.c -- PR_RISCV_V_SET_CONTROL / PR_RISCV_V_GET_CONTROL as Linux has them (arch/riscv/kernel/vector.c): V reads as on; a running... |
 | `riscv64/riscv64_rvv_gadgets.c` | yes | GENERATED by tools/gen-rvv-gadget-test.py -- edit the generator, not this. riscv64_rvv_gadgets.c -- every instruction AOK's typed vector gadgets... |
 | `riscv64/riscv64_rvv_ptrace.c` | yes | riscv64_rvv_ptrace.c -- the NT_RISCV_VECTOR regset: a stopped child's vector state (vl, vlenb, vcsr, a register) reads back as it set it, and a... |
+| `riscv64/riscv64_rvv_restore.c` | yes | riscv64_rvv_restore.c -- vector control state that comes back from memory is state a vsetvl could have left. Linux puts vl and vtype back with a... |
 | `riscv64/riscv64_rvv_signal.c` | yes | riscv64_rvv_signal.c -- V state across a signal: the signal arrives while vector state is live (kill is issued inside the asm block, so the... |
 | `riscv64/riscv64_singlestep.c` | yes | riscv64_singlestep: PTRACE_SINGLESTEP must execute exactly one guest instruction and stop, not run the tracee to completion. |
 | `riscv64_ldst_pair.c` | yes | Back-to-back 64-bit loads or stores off one base run as ONE gadget on the riscv64 JIT (gen_riscv64_try_pair): the ldp/stp RV64 lacks. What must... |
@@ -360,13 +374,18 @@ does not say what it is for.
 | `rseq_register.c` | yes | rseq_register.c -- restartable sequences (rseq(2)). |
 | `rusage_monotonic.c` | yes | rusage_monotonic -- a process's own CPU total must never go backward. |
 | `scm_credentials_rules.c` | yes | scm_credentials_rules.c -- who may send SCM_CREDENTIALS on a unix socket, and which pid a unix socket credential reports. |
+| `scm_creds_real_ids.c` | yes | scm_creds_real_ids.c -- which of a process's ids a reader is told. A process has three user ids and three group ids, and the two ways a unix... |
+| `scm_creds_sent_values.c` | yes | scm_creds_sent_values.c -- a sender may say who a message is from: an SCM_CREDENTIALS control message carries a pid, uid and gid of its choosing,... |
 | `scm_rights_bad_fd.c` | yes | A descriptor number that names nothing, passed in SCM_RIGHTS, is EBADF. |
 | `scm_rights_pidfd.c` | yes | scm_rights_pidfd.c — regression lock for passing host-backed-less fds (pidfd, and adhoc fds generally) over unix sockets via SCM_RIGHTS, on... |
 | `scm_rights_stress.c` | yes | AF_UNIX SCM_RIGHTS fd-passing must never desync AOK's two-channel bookkeeping (a host "sentinel" fd carrying the message + an internal struct-scm... |
 | `seccomp_filter.c` | yes | seccomp: strict mode and BPF filters actually confine. |
+| `seccomp_tsync_clone.c` | yes | seccomp_tsync_clone.c -- SECCOMP_FILTER_FLAG_TSYNC reaches every thread of the process, including one that was being created while it ran. Once... |
+| `securebits_rules.c` | yes | securebits_rules.c -- prctl(PR_SET_SECUREBITS). The bits switch off the special treatment of uid 0 -- capabilities for root at exec (NOROOT), the... |
 | `sendfile_vhangup.c` | yes | amd64 sendfile real copy (+ no SIGSYS on 64-bit count), and vhangup wired. |
 | `setns_join.c` | yes | setns_join.c -- setns(2) joins the namespace a /proc/<pid>/ns/* fd names, or those of a pidfd's process, with Linux's errors. |
 | `setns_sandbox.c` | yes | setns into a sandbox: joining the user, pid, network and UTS namespaces of a process that is in namespaces of its own, which is what nsenter does. |
+| `setns_shared_fs.c` | yes | setns_shared_fs.c -- joining a mount namespace moves the caller's root and working directory into it, and those are one record that... |
 | `setsid_thread_group.c` | yes | A group signal must reach a process whose session was created by a NON-LEADER THREAD. |
 | `sgid_inherit.c` | yes | A setgid directory hands its group to everything created inside it. |
 | `shm_rmid_attach.c` | yes | SysV shm: a segment marked IPC_RMID stays attachable for as long as it exists. |
@@ -394,6 +413,8 @@ does not say what it is for.
 | `signal_stop_restart.c` | yes | A job-control stop is not an interruption. |
 | `signalfd_epoll_deadlock.c` | yes | signalfd_epoll_deadlock: an exiting child delivering SIGCHLD to its parent (send_signal_with_sighand -> deliver_signal_unlocked_locked ->... |
 | `signalfd_thread_group.c` | yes | signalfd_thread_group: a SIGCHLD generated by one thread's fork()+_exit() must be observable via a signalfd read on a DIFFERENT thread of the same... |
+| `sigqueue_limit.c` | yes | sigqueue_limit.c -- RLIMIT_SIGPENDING bounds what one process can leave queued. Realtime signals queue, one entry per send, and the limit is what... |
+| `sigreturn_system_flags.c` | yes | sigreturn_system_flags.c -- a signal handler may change the flags its interrupted code resumes with, but only the ones that code could have set... |
 | `sigwait_kill.c` | yes | kill() is PROCESS-directed: it must be deliverable to any thread in the group that is not blocking the signal -- including one parked in sigwait()... |
 | `singlestep_fused.c` | yes | singlestep_fused: PTRACE_SINGLESTEP over instruction pairs the JIT fuses into one gadget must still stop after EACH instruction. |
 | `siocoutq.c` | yes | Linux SIOCOUTQ (== TIOCOUTQ, 0x5411) on a socket reports the number of bytes still queued in the send buffer. AOK's sock_ioctl had no handler for... |
@@ -403,6 +424,7 @@ does not say what it is for.
 | `sock_conn_error.c` | yes | sock_conn_error -- a dead connection reports itself ONCE, then stops. |
 | `sock_getfd_errno.c` | yes | fs/sock.c's sock_getfd() collapsed two distinct failure modes into one: a socket fd that doesn't exist, and an fd that exists and is open but... |
 | `sock_ifconf_sizing.c` | yes | SIOCGIFCONF sizing, the way OpenJDK calls it (#572). |
+| `sock_io_lengths.c` | yes | sock_io_lengths.c -- the lengths a program hands the socket calls are only lengths: an address length bounds what is copied back and nothing else,... |
 | `sock_nosignal.c` | yes | MSG_NOSIGNAL: send()/sendmsg() on a broken connection must return -1/EPIPE WITHOUT raising SIGPIPE in the caller, while the same call without the... |
 | `sock_options.c` | yes | Socket option values as Linux reports them. |
 | `sock_optlen.c` | yes | getsockopt's length contract, and the errno for an option that does not exist. |
@@ -427,6 +449,8 @@ does not say what it is for.
 | `syslog_read_blocks.c` | yes | syslog(2) SYSLOG_ACTION_READ waits for something unread instead of answering 0. |
 | `syslog_read_clear.c` | yes | syslog(2) SYSLOG_ACTION_READ_CLEAR returns the byte count, not 0. |
 | `sysv_ipc.c` | yes | SysV message queues + semaphores (fakeroot's IPC substrate). |
+| `sysv_ipc_perms.c` | yes | sysv_ipc_perms.c -- the mode of a SysV semaphore set, message queue or shared memory segment is asked by the *ctl calls as well as by semop,... |
+| `sysv_msg_limits.c` | yes | sysv_msg_limits.c -- what bounds a System V message queue. msg_qbytes bounds the bytes queued, and the same number bounds the messages: an empty... |
 | `taskstats_genl.c` | yes | taskstats_genl.c — self-checking regression lock for generic netlink (NETLINK_GENERIC) and the TASKSTATS family, iotop's only per-pid data source... |
 | `tcp_suspend_reset.c` | — | Guest half of tcp_suspend_reset.sh: what a connected TCP socket tells its owner after an iOS suspension has taken the connection away. |
 | `thread.c` | — | One detached thread created and left to print: the smallest pthread_create. |
@@ -439,6 +463,7 @@ does not say what it is for.
 | `timer_missed_periods.c` | yes | timer_missed_periods.c -- a periodic timer that falls behind counts every period it missed, and stays on its grid. |
 | `timer_rearm_wake.c` | yes | timer_rearm_wake.c -- a timer re-armed from a long deadline to a short one must fire at the short one, however soon after the first arming the... |
 | `timer_thread_cpu_early.c` | yes | timer_thread_cpu_early.c -- a CLOCK_THREAD_CPUTIME_ID timer must not fire before its thread has used the CPU time it was armed for. |
+| `timer_thread_id.c` | yes | timer_thread_id.c -- timer_create(SIGEV_THREAD_ID) names a thread of the caller's own process. Linux takes the calling thread or a sibling and... |
 | `timerfd_settime_readiness.c` | yes | timerfd_settime must reset the expiration counter -- and therefore poll/ epoll readiness -- on EVERY call, including a disarm (it_value = {0,0}).... |
 | `tlb_collide.c` | yes | tlb_collide.c -- pages that share an entry of the emulator's software TLB read and write correctly when used in turn, and a page that has been... |
 | `tmpfs_accmode.c` | yes | A tmpfs file reads and writes only as its descriptor was opened to: write, pwrite and writev through an O_RDONLY descriptor are EBADF, and so are... |
@@ -461,6 +486,7 @@ does not say what it is for.
 | `unix_abstract_release.c` | yes | An abstract AF_UNIX name belongs to the socket bound to it, and is free again the moment that socket is closed. |
 | `unix_bind_dir_perms.c` | yes | bind() of a filesystem AF_UNIX socket creates a name, and must be allowed to. |
 | `unix_dgram_cred.c` | yes | Per-datagram SCM_CREDENTIALS on AF_UNIX SOCK_DGRAM sockets. Linux attaches the SENDER's credentials to every unix datagram; a receiver with... |
+| `unix_inflight_limit.c` | yes | unix_inflight_limit.c -- descriptors sent over an AF_UNIX socket and not yet received still count against the sender. A descriptor in a socket's... |
 | `unix_listen_nonblock.c` | yes | Two ways the X display broke the Wayland desktop, both where a guest AF_UNIX socket is a host one and Darwin answers differently from Linux. |
 | `unix_path_name_release.c` | yes | A unix socket bound to a PATH holds its filesystem node while it is bound, and lets go of it when it closes. |
 | `unix_peercred_before_accept.c` | yes | A connecting AF_UNIX client's SO_PEERCRED is the listener's credentials, available as soon as connect() returns -- before the server accepts. |
@@ -470,7 +496,9 @@ does not say what it is for.
 | `unix_sock_host_isolation.c` | yes | Guest unix sockets, as the host backs them. |
 | `unix_unconnected_poll.c` | — | unix_unconnected_poll.c -- poll() on a unix stream socket with no live peer never blocks. Linux reports POLLIN\|POLLHUP once a connected peer is... |
 | `userns_basic.c` | yes | User namespaces: a process that is root in a world of its own, and nobody new in the real one. |
+| `userns_map_opener.c` | yes | userns_map_opener.c -- a user namespace's id maps are written through /proc/<pid>/uid_map and gid_map, and whether a write is allowed is asked of... |
 | `userns_nproc.c` | yes | RLIMIT_NPROC across a user namespace: what a namespace's processes may number is bounded by its creator's limit outside, as it was when the... |
+| `userns_remount_owner.c` | yes | userns_remount_owner.c -- a filesystem belongs to the user namespace it was mounted in, and only an administrator of that namespace may... |
 | `utimensat_fd.c` | yes | utimensat(fd, NULL, ...) -- the futimens() form -- must operate on the open fd directly with NO path resolution, like Linux's do_utimes_fd(). |
 | `utimensat_omit.c` | yes | utimensat's two tv_nsec sentinels, and the validation around them. |
 | `uts_namespace.c` | yes | uts_namespace.c — regression for UTS namespace support (issue #527). |
@@ -484,6 +512,7 @@ does not say what it is for.
 | `wake_mask_isolation.c` | yes | wake_mask_isolation.c -- one thread's interrupted wait must not change what any OTHER thread can be woken by. |
 | `wake_poke_lost.c` | yes | A blocking wait must end even when every wake poke to this task is lost. |
 | `wayland_scm_shm.c` | yes | Wayland substrate: SCM_RIGHTS fd-passing shape + memfd seals, the two emulator bugs found bringing up a real Wayland compositor (wlroots/cage) +... |
+| `write_strips_setid.c` | yes | write_strips_setid.c -- which calls take the set-user-ID bit off a file. Linux drops it when an unprivileged process changes the file's contents,... |
 | `x86/alu_flags.c` | yes | Arithmetic flags of the i386/amd64 ALU ops against a reference model written with plain integer arithmetic (it never reads a flag, so it does not... |
 | `x86/amd64_0f_rm.c` | yes | Generated by tools/gen-amd64-0f-rm-test.py -- do not edit. |
 | `x86/amd64_0fae.c` | yes | 0F AE on amd64, the forms the JIT used to send to C (amd64_jit_0f_rm): LOCK and 0x66 on the fences, FXSAVE, LDMXCSR and STMXCSR are #UD; a segment... |
