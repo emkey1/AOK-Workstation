@@ -98,6 +98,14 @@ static bool video_node_exists(CameraCapturePosition position) {
 // from a blocking read.
 #define V4L2_CID_CAMERA_DROPPED (0x00980900 | 0x40)
 #define V4L2_CTRL_TYPE_INTEGER 1u
+#define V4L2_CTRL_FLAG_DISABLED 0x0002
+#define V4L2_CTRL_CLASS_CAMERA 0x00980000
+
+// Standard V4L2 camera controls we don't support but should advertise as
+// disabled so v4l2-ctl --all doesn't crash. The camera class is 0x00980000.
+static inline BOOL video_is_camera_control(uint32_t id) {
+    return (id & 0xFFFF0000) == V4L2_CTRL_CLASS_CAMERA;
+}
 
 #define V4L2_PIX_FMT_NV12 0x3231564eu   /* 'NV12' */
 #define V4L2_PIX_FMT_YUYV 0x56595559u   /* 'YUYV' */
@@ -139,6 +147,11 @@ static bool video_node_exists(CameraCapturePosition position) {
 #define V4L2_NR_UNSUBSCRIBE_EVENT 91
 #define V4L2_NR_CREATE_BUFS 92
 #define V4L2_NR_PREPARE_BUF 93
+// Extended controls (added in Linux 2.6.32)
+#define V4L2_NR_QUERY_EXT_CTRL 75
+#define V4L2_NR_G_EXT_CTRLS 76
+#define V4L2_NR_S_EXT_CTRLS 77
+#define V4L2_NR_TRY_EXT_CTRLS 78
 
 #define V4L2_IOC_NR(cmd) ((unsigned) (cmd) & 0xffu)
 #define V4L2_IOC_TYPE(cmd) (((unsigned) (cmd) >> 8) & 0xffu)
@@ -197,6 +210,14 @@ static void video_wr32(void *p, uint32_t value) {
 
 static void video_wr64(void *p, uint64_t value) {
     memcpy(p, &value, sizeof(value));
+}
+
+static void video_write_disabled_control(uint8_t *p, uint32_t id, const char *name) {
+    memset(p, 0, 44);
+    snprintf((char *) p + 4, 32, "%s", name);
+    video_wr32(p + 0, id);
+    video_wr32(p + 36, V4L2_CTRL_TYPE_INTEGER);
+    video_wr32(p + 40, V4L2_CTRL_FLAG_DISABLED);   // disabled, not supported
 }
 
 static size_t video_buffer_guest_size(BOOL is32) {
@@ -1884,25 +1905,74 @@ static int video_ioctl_locked(struct fd *fd, int cmd, void *arg, CameraDeviceFil
             return 0;
         }
 
-        case V4L2_NR_ENUM_FRAMEINTERVALS: {
-            if (size < 52)
+        // ioctl 75 is shared by ENUM_FRAMEINTERVALS (struct v4l2_frmivalenum, 52 bytes)
+        // and QUERY_EXT_CTRL (struct v4l2_query_ext_ctrl, 48 bytes). Dispatch by size.
+        case 75: {
+            if (size >= 52) {
+                // ENUM_FRAMEINTERVALS
+                uint8_t *p = arg;
+                if (video_rd32(p + 0) != 0)
+                    return _EINVAL;
+                double max = CameraCapture.sharedCapture.maxFrameRate;
+                if (max <= 0)
+                    max = VIDEO_DEFAULT_FPS;
+                memset(p + 16, 0, 36);
+                video_wr32(p + 16, V4L2_FRMIVAL_TYPE_DISCRETE);
+                video_wr32(p + 20, 1);
+                video_wr32(p + 24, (uint32_t) lround(max));
+                return 0;
+            } else if (size >= 48) {
+                // QUERY_EXT_CTRL
+                uint8_t *p = arg;
+                uint32_t id = video_rd32(p + 0);
+                if (id == V4L2_CID_CAMERA_DROPPED) {
+                    memset(p, 0, 48);
+                    snprintf((char *) p + 4, 32, "Frames Dropped");
+                    video_wr32(p + 36, V4L2_CTRL_TYPE_INTEGER);
+                    video_wr32(p + 40, 0x0004);
+                    return 0;
+                }
+                if (video_is_camera_control(id)) {
+                    const char *name = "Unknown";
+                    switch (id & 0xFFFF) {
+                        case 0x0901: name = "Exposure Auto"; break;
+                        case 0x0902: name = "Exposure Absolute"; break;
+                        case 0x0903: name = "Exposure Auto Priority"; break;
+                        case 0x090A: name = "Focus Absolute"; break;
+                        case 0x090B: name = "Focus Relative"; break;
+                        case 0x090C: name = "Focus Auto"; break;
+                        case 0x090D: name = "Zoom Absolute"; break;
+                        case 0x090E: name = "Zoom Relative"; break;
+                        case 0x090F: name = "Zoom Continuous"; break;
+                        case 0x0910: name = "Privacy"; break;
+                        case 0x0911: name = "Iris Absolute"; break;
+                        case 0x0912: name = "Iris Relative"; break;
+                        case 0x0913: name = "Auto Exposure Bias"; break;
+                        case 0x0914: name = "White Balance Auto Preset"; break;
+                        case 0x0915: name = "Wide Dynamic Range"; break;
+                        case 0x0916: name = "Image Stabilization"; break;
+                        case 0x0917: name = "ISO Sensitivity"; break;
+                        case 0x0918: name = "ISO Sensitivity Auto"; break;
+                        case 0x0919: name = "Exposure Metering"; break;
+                        case 0x091A: name = "Scene Mode"; break;
+                        case 0x091B: name = "3A Lock"; break;
+                        case 0x091C: name = "Auto Focus Start"; break;
+                        case 0x091D: name = "Auto Focus Stop"; break;
+                        case 0x091E: name = "Auto Focus Status"; break;
+                        case 0x091F: name = "Auto Focus Range"; break;
+                        case 0x0920: name = "Pan Speed"; break;
+                        case 0x0921: name = "Tilt Speed"; break;
+                    }
+                    memset(p, 0, 48);
+                    snprintf((char *) p + 4, 32, "%s", name);
+                    video_wr32(p + 0, id);
+                    video_wr32(p + 36, V4L2_CTRL_TYPE_INTEGER);
+                    video_wr32(p + 40, V4L2_CTRL_FLAG_DISABLED);
+                    return 0;
+                }
                 return _EINVAL;
-            uint8_t *p = arg;
-            // The second index ends the enumeration; without it v4l2-ctl asks
-            // forever.
-            if (video_rd32(p + 0) != 0)
-                return _EINVAL;
-            // The requested size is ignored deliberately: this device has one
-            // frame rate per format rather than a discrete list per size, so
-            // every size reports the active format's rate.
-            double max = CameraCapture.sharedCapture.maxFrameRate;
-            if (max <= 0)
-                max = VIDEO_DEFAULT_FPS;
-            memset(p + 16, 0, 36);
-            video_wr32(p + 16, V4L2_FRMIVAL_TYPE_DISCRETE);
-            video_wr32(p + 20, 1);
-            video_wr32(p + 24, (uint32_t) lround(max));
-            return 0;
+            }
+            return _EINVAL;
         }
 
         case V4L2_NR_G_PRIORITY:
@@ -1917,27 +1987,84 @@ static int video_ioctl_locked(struct fd *fd, int cmd, void *arg, CameraDeviceFil
         }
 
         // One read-only control, for diagnosis: the drop count.
+        // Standard camera controls are advertised as disabled so v4l2-ctl --all
+        // doesn't crash when enumerating the camera class.
         case V4L2_NR_G_CTRL: {
             if (size < 8)
                 return _EINVAL;
             uint8_t *p = arg;
-            if (video_rd32(p + 0) != V4L2_CID_CAMERA_DROPPED)
-                return _EINVAL;
-            video_wr32(p + 0, V4L2_CID_CAMERA_DROPPED);
-            video_wr32(p + 4, (uint32_t) [file droppedFrames]);
-            return 0;
+            uint32_t id = video_rd32(p + 0);
+            if (id == V4L2_CID_CAMERA_DROPPED) {
+                video_wr32(p + 0, V4L2_CID_CAMERA_DROPPED);
+                video_wr32(p + 4, (uint32_t) [file droppedFrames]);
+                return 0;
+            }
+            // Standard camera controls: return 0 (disabled/unsupported)
+            if (video_is_camera_control(id)) {
+                video_wr32(p + 4, 0);
+                return 0;
+            }
+            return _EINVAL;
         }
         case V4L2_NR_QUERYCTRL: {
             if (size < 44)
                 return _EINVAL;
             uint8_t *p = arg;
-            if (video_rd32(p + 0) != V4L2_CID_CAMERA_DROPPED)
-                return _EINVAL;
-            memset(p, 0, 44);
-            snprintf((char *) p + 4, 32, "Frames Dropped");   // name[32]
-            video_wr32(p + 36, V4L2_CTRL_TYPE_INTEGER);
-            video_wr32(p + 40, 0x0004);   // V4L2_CTRL_FLAG_READ_ONLY
-            return 0;
+            uint32_t id = video_rd32(p + 0);
+            if (id == V4L2_CID_CAMERA_DROPPED) {
+                memset(p, 0, 44);
+                snprintf((char *) p + 4, 32, "Frames Dropped");
+                video_wr32(p + 36, V4L2_CTRL_TYPE_INTEGER);
+                video_wr32(p + 40, 0x0004);   // V4L2_CTRL_FLAG_READ_ONLY
+                return 0;
+            }
+            // Standard camera controls: advertise as disabled so v4l2-ctl --all
+            // can enumerate them without crashing.
+            if (video_is_camera_control(id)) {
+                // Common camera controls with their standard names.
+                const char *name = "Unknown";
+                switch (id & 0xFFFF) {
+                    case 0x0901: name = "Exposure Auto"; break;
+                    case 0x0902: name = "Exposure Absolute"; break;
+                    case 0x0903: name = "Exposure Auto Priority"; break;
+                    case 0x090A: name = "Focus Absolute"; break;
+                    case 0x090B: name = "Focus Relative"; break;
+                    case 0x090C: name = "Focus Auto"; break;
+                    case 0x090D: name = "Zoom Absolute"; break;
+                    case 0x090E: name = "Zoom Relative"; break;
+                    case 0x090F: name = "Zoom Continuous"; break;
+                    case 0x0910: name = "Privacy"; break;
+                    case 0x0911: name = "Iris Absolute"; break;
+                    case 0x0912: name = "Iris Relative"; break;
+                    case 0x0913: name = "Auto Exposure Bias"; break;
+                    case 0x0914: name = "White Balance Auto Preset"; break;
+                    case 0x0915: name = "Wide Dynamic Range"; break;
+                    case 0x0916: name = "Image Stabilization"; break;
+                    case 0x0917: name = "ISO Sensitivity"; break;
+                    case 0x0918: name = "ISO Sensitivity Auto"; break;
+                    case 0x0919: name = "Exposure Metering"; break;
+                    case 0x091A: name = "Scene Mode"; break;
+                    case 0x091B: name = "3A Lock"; break;
+                    case 0x091C: name = "Auto Focus Start"; break;
+                    case 0x091D: name = "Auto Focus Stop"; break;
+                    case 0x091E: name = "Auto Focus Status"; break;
+                    case 0x091F: name = "Auto Focus Range"; break;
+                    case 0x0920: name = "Pan Speed"; break;
+                    case 0x0921: name = "Tilt Speed"; break;
+                }
+                video_write_disabled_control(p, id, name);
+                return 0;
+            }
+            return _EINVAL;
+        }
+
+        // Extended controls: G_EXT_CTRLS (76), S_EXT_CTRLS (77), TRY_EXT_CTRLS (78).
+        // We don't support getting/setting via the extended API, but return EINVAL
+        // (not ENOTTY) so v4l2-ctl doesn't crash.
+        case V4L2_NR_G_EXT_CTRLS:
+        case V4L2_NR_S_EXT_CTRLS:
+        case V4L2_NR_TRY_EXT_CTRLS: {
+            return _EINVAL;
         }
 
         // No tuner, no analog standard, no dmabuf export, no events: the
