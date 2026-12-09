@@ -5697,20 +5697,39 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
     // model). Ported from OpenMinis' 0x38200000 branch; unlike theirs
     // (multi-gadget with separate barriers) this is one C-helper gadget.
     // The ...AL/...L "st" store-only aliases share this encoding with
-    // Rt==31 (result discarded) and decode identically.
+    // Rt==31 (result discarded) and decode identically. LDAPR lives in
+    // this encoding space too; see the o3 arm below.
     if ((insn & 0x3f200c00) == 0x38200000) {
         extern void gadget_arm64_lse_rmw(void);
         unsigned size = (insn >> 30) & 3;
         unsigned rs = (insn >> 16) & 0x1f;
         unsigned opc = (insn >> 12) & 7;
-        unsigned ar = (insn >> 22) & 3; // bit23=A, bit22=R (accepted, ignored)
+        unsigned ar = (insn >> 22) & 3; // bit23=A, bit22=R (ignored by the RMW forms)
         unsigned o3 = (insn >> 15) & 1; // 0 = LD<op>/ST<op>, 1 = SWP when opc=0
         unsigned rn = (insn >> 5) & 0x1f;
         unsigned rt = insn & 0x1f;
-        (void) ar;
         // SWP is opc=0 with bit15(o3)=1; the eight LD<op> forms have o3=0.
         unsigned op;
         if (o3) {
+            // LDAPRB/LDAPRH/LDAPR (FEAT_LRCPC, Armv8.3): o3=1, opc=100,
+            // A=1, R=0, Rs=11111; any other Rs or A/R here is unallocated.
+            // A load-acquire that, unlike LDAR, need not stay behind an
+            // earlier STLR, so the LDAR lowering below covers it: the plain
+            // load, then a host barrier that keeps every later access after
+            // it. Compilers emit it for acquire loads whenever the target
+            // has RCpc, without asking AT_HWCAP: the arm64 Antigravity CLI
+            // (agy) carries 32 and died of SIGILL at the first one, during
+            // startup. AT_HWCAP's LRCPC and ID_AA64ISAR1_EL1.LRCPC=1 say
+            // it is here; LDAPUR (FEAT_LRCPC2) is not.
+            if (opc == 4 && ar == 2 && rs == 31) {
+                extern void gadget_arm64_barrier(void);
+                gen(state, (unsigned long) gen_arm64_ldst_single_gadget(size, 1));
+                gen(state, rt | ((uint64_t) rn << 8) | (0ULL << 16));
+                gen(state, 0);
+                gen(state, state->arm64_orig_ip); // fault-restart address
+                gen(state, (unsigned long) gadget_arm64_barrier);
+                return 1;
+            }
             if (opc != 0)
                 return gen_arm64_undefined(state);
             op = 8; // SWP
@@ -6516,7 +6535,7 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
     // for EL0, so real binaries do read them — musl/glibc feature probes).
     // Values advertise exactly what this JIT implements: base FP+AdvSIMD
     // (PFR0), AES+PMULL / SHA1 / SHA2+SHA512 / SHA3 / CRC32 / LSE atomics
-    // (ISAR0), MOPS (ISAR2). SHA512/SHA3/CRC32 hold on every host: gadgets fall back to
+    // (ISAR0), LRCPC (ISAR1), MOPS (ISAR2). SHA512/SHA3/CRC32 hold on every host: gadgets fall back to
     // soft implementations where the host instruction is missing. The
     // rest read as zero. Ported from OpenMinis' d5300000 sysreg fallback,
     // with the values matched to OUR feature set rather than theirs.
@@ -6535,7 +6554,9 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
             // CRC32=1 Atomics=2(LSE) SHA3=1
             value = 0x212120 | (1ULL << 32);
         else if (op1 == 0 && crn == 0 && crm == 6 && op2 == 1)
-            value = 0;    // ID_AA64ISAR1_EL1
+            // ID_AA64ISAR1_EL1: LRCPC=1, LDAPR (the LSE arm above); 2 would
+            // also claim LDAPUR, which nothing implements
+            value = 1ULL << 20;
         else if (op1 == 0 && crn == 0 && crm == 6 && op2 == 2)
             // ID_AA64ISAR2_EL1: MOPS=1 (jit/arm64_mops.c)
             value = arm64_mops_advertised() ? 1ULL << 16 : 0;

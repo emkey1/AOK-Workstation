@@ -68,7 +68,7 @@ Things worth knowing:
 ## arm64
 
 The arm64 guest reports what an ARMv8 core with the crypto extensions has —
-`fp asimd cpuid aes pmull sha1 sha2 crc32 atomics sha3 sha512` — plus **MOPS**,
+`fp asimd cpuid aes pmull sha1 sha2 crc32 atomics lrcpc sha3 sha512` — plus **MOPS**,
 ARMv8.8's memory-copy and memory-set instructions, which no Apple chip has.
 glibc 2.41 turns `memcpy`, `memmove` and `memset` into a single MOPS
 instruction when it sees the bit, and to a gadget JIT that is one dispatch
@@ -81,6 +81,13 @@ echo 1 > /proc/ish/arm64_mops   # and show it again
 
 `ISH_MOPS=0` does the same from the start in the CLI. A process that already
 chose MOPS keeps working either way; the instructions always execute.
+
+`lrcpc` is ARMv8.3's `LDAPR`, the load-acquire a compiler uses for every
+acquire load once the CPU it targets has one. Such a program never asks
+whether it is there: Google's Antigravity CLI (`agy`) is built that way, and
+died with "Illegal instruction" at startup until the guest had it. `LDAPUR`,
+its ARMv8.4 form with an offset (`ilrcpc`), is not implemented, and not
+reported either.
 
 The guest is not the Apple chip it runs on, and from build 559 it no longer
 says it is. `/proc/cpuinfo`'s `CPU implementer` is `0x00`, the code Arm

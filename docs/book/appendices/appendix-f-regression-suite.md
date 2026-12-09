@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-629 C programs in `tests/manual/`, of which **579 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+630 C programs in `tests/manual/`, of which **580 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -32,6 +32,7 @@ does not say what it is for.
 | `arm64/alu_shift_ospec.c` | yes | Rotates, shifted and inverted logic, shifted and extended add/subtract, MVN, and add-with-carry of XZR on the arm64 JIT. These have slot-fed... |
 | `arm64/ands_bcond_fusion.c` | yes | Regression coverage for jit/guest-arm64/control.S's ANDS+B.cond gadget fusion (fused_andsi/fused_andsr, wired in gen.c's opc==3 peek-ahead in... |
 | `arm64/arm64_fp_env.c` | yes | arm64_fp_env.c -- FPCR and FPSR at the instruction level. |
+| `arm64/arm64_lrcpc.c` | yes | arm64_lrcpc.c -- LDAPR (FEAT_LRCPC, Armv8.3) runs, and the guest says so. |
 | `arm64/arm64_lse_gadgets.c` | yes | arm64_lse_gadgets.c -- the arm64 guest's atomics, gadgets throughout (jit/guest-arm64/atomics.S): every LSE read-modify-write (LDADD LDCLR LDEOR... |
 | `arm64/arm64_regress.c` | yes | arm64 guest regressions: one check per real bug class found while bringing up the AArch64 JIT (the counterpart of x86/amd64_regress.c). |
 | `arm64/arm64_sha512_crc32.c` | yes | SHA512H/H2/SU0/SU1 and CRC32{B,H,W,X}/CRC32C{B,H,W,X} on random operands, including Vd aliasing Vn or Vm and WZR/XZR operands, against a model of... |
