@@ -183,9 +183,9 @@ the next version.
 
 ## What's New in 1.3.1 (4000 characters)
 
-Redrafted 2026-12-07 for 571, which replaces 570 as 1.3.1's build, so it
-covers 568 to 571: everything since 1.3 (567). The 2026-11-29 draft covered 568
-only. **Not sent**; show it to the user first. It goes on the 1.3.1 version in
+Redrafted 2026-12-09 for 572, which replaces 571 as 1.3.1's build, so it
+covers 568 to 572: everything since 1.3 (567). The 2026-11-29 draft covered 568
+only, the 2026-12-07 one 568 to 571. **Not sent**; show it to the user first. It goes on the 1.3.1 version in
 App Store Connect, beside the three tips that version submits. Plain text, as
 the field shows no Markdown.
 
@@ -210,12 +210,15 @@ Thank you for using AOK-Workstation. New in this update:
 - A swipe scrolls less, man and programs that use the mouse, instead of the terminal's history.
 - LLM Chat: Choose Model lists every model a server offers, with a search, and a Free filter where the server marks free models. A reply is saved while it arrives.
 - Leave a Tip, in Settings, if you would like to support development. A tip unlocks nothing; every feature stays free.
+- arm64 programs built for newer CPUs, such as Google's Antigravity CLI, no longer stop with Illegal instruction.
+- Many system calls now follow the Linux kernel's own rules for permissions, limits and namespaces more closely.
 
 Fixed:
 - Tapping the terminal no longer puts the keyboard away.
 - iPhone: the Create Your Account question at first launch shows its Create button.
 - iPad: Suspend and Exit no longer crashes the app after the session is saved.
 - A crash when the keyboard moved, on iPads with a hardware keyboard, should be gone.
+- The Workstation location in Files no longer crashes on a folder holding a link to a root, and New Folder works at the top of a root.
 - A long reply in LLM Chat no longer uses up memory.
 - git add no longer hangs in a folder mounted with mount -t ios.
 - /dev/clipboard returns all of a text with accents, CJK characters or emoji, not just its beginning.
@@ -223,6 +226,22 @@ Fixed:
 - Dragging a Workspace shortcut below the last row puts it at the end.
 
 Sessions suspended by 1.3 won't restore; the app starts fresh.
+```
+
+## TestFlight What to Test, 572 (4000 characters)
+
+Written 2026-12-09 for build 572. Plain ASCII, for the same reason.
+
+```
+Build 572. New since 571:
+
+- arm64 programs built for newer CPUs, such as Google's Antigravity CLI (agy), no longer stop with Illegal instruction. /proc/cpuinfo now lists lrcpc.
+- About thirty system calls now follow the Linux kernel's own rules more closely: file permissions, memory, signals, namespaces, SysV IPC and sockets. Please tell us if a program that worked in 571 now gets an error it did not.
+
+Fixed:
+- The Workstation location in Files no longer crashes on a folder holding a link to a root, and New Folder works at the top of a root.
+
+Sessions saved by 571 won't restore; the app starts fresh.
 ```
 
 ## TestFlight What to Test, 571 (4000 characters)
