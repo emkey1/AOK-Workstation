@@ -1405,11 +1405,30 @@ static NSString *notification_install_sound(NSData *data, int *out_err) {
 
 // Partial-document state, one entry per open /dev/notification descriptor. It
 // is keyed by the struct fd pointer, which is stable for the descriptor's life,
-// and dropped by notification_close. The entry holds the buffered data and the
-// time it was started, so a stuck partial can be aged out.
+// and dropped by notification_close. The entry holds the buffered data, the
+// time it was started so a stuck partial can be aged out, and the structural
+// scan position. The scan is advanced over each write as it arrives rather than
+// re-read from the start: a document arriving in many small writes would
+// otherwise cost time quadratic in its size, which for the largest allowed
+// image is long enough to trip the ten-second purge and reject a good document.
+typedef NS_ENUM(NSInteger, AOKNotificationScan) {
+    AOKNotificationScanOpen,     // inside a string or a container, may continue
+    AOKNotificationScanClosed,   // the outer object is balanced
+    AOKNotificationScanInvalid,  // cannot become one object any more
+};
+
 @interface AOKNotificationBuffer : NSObject
 @property (nonatomic) NSMutableData *data;
 @property (nonatomic) NSDate *started;
+// Structural scan position: whether the first non-whitespace byte has been
+// seen (and was '{'), whether a string is open, whether the last byte escapes
+// the next one, the container nesting depth, and whether the outer object has
+// already closed.
+@property (nonatomic) BOOL scanStarted;
+@property (nonatomic) BOOL scanInString;
+@property (nonatomic) BOOL scanEscaped;
+@property (nonatomic) NSInteger scanDepth;
+@property (nonatomic) BOOL scanClosed;
 @end
 
 @implementation AOKNotificationBuffer
@@ -1445,64 +1464,71 @@ static BOOL notification_buffer_purge_if_old(NSValue *key) {
     return NO;
 }
 
-// Decide whether a failed parse means "the document is only partially here"
-// (buffer it and wait for the rest of the write) or "the document is
-// malformed" (reject it). NSJSONSerialization reports both under error 3840 and
-// its wording depends on the OS and on where the cut fell ("Unexpected end of
-// file", "Unterminated string", ...), so the bytes decide instead: a write()
+// Advance the structural scan over one write's bytes and say what the document
+// looks like now. This decides whether a failed parse means "only part of the
+// document is here" (hold it for the rest) or "this can never be one object"
+// (reject it), without asking NSJSONSerialization: it reports both under error
+// 3840 with wording that depends on the OS and on where the cut fell. A write()
 // boundary can fall inside a string, a number or a keyword, and all of those
-// are still completable. Track string/escape state and nesting depth; the
-// document is a prefix only while a string or a container is still open. A
-// balanced object followed by anything non-whitespace is trailing garbage,
-// which is malformed, not a prefix.
-static BOOL notification_json_incomplete(NSError *error, const char *bytes, size_t len) {
-    if (error == nil || ![error.domain isEqualToString:NSCocoaErrorDomain] || error.code != 3840)
-        return NO;
-
-    // The only document this device accepts is a top-level JSON object.
-    size_t start = 0;
-    while (start < len && isspace((unsigned char) bytes[start]))
-        start++;
-    if (start >= len || bytes[start] != '{')
-        return NO;
-
-    BOOL in_string = NO;
-    BOOL escaped = NO;
-    BOOL closed = NO;
-    long depth = 0;
-    for (size_t i = start; i < len; i++) {
-        unsigned char c = (unsigned char) bytes[i];
-        if (in_string) {
-            if (escaped)
-                escaped = NO;
+// are still completable, so the bytes decide: the document is a prefix only
+// while a string or a container is still open. A balanced object followed by
+// anything non-whitespace is trailing garbage, which is malformed, not a
+// prefix. The state lives in the buffer, so each write is scanned once.
+static AOKNotificationScan notification_scan_advance(AOKNotificationBuffer *buffer,
+                                                     const unsigned char *bytes, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = bytes[i];
+        if (buffer.scanInString) {
+            if (buffer.scanEscaped)
+                buffer.scanEscaped = NO;
             else if (c == '\\')
-                escaped = YES;
+                buffer.scanEscaped = YES;
             else if (c == '"')
-                in_string = NO;
-            continue;
-        }
-        if (c == '"') {
-            in_string = YES;
+                buffer.scanInString = NO;
             continue;
         }
         if (isspace(c))
             continue;
-        if (closed)
-            return NO;  // non-whitespace after the outer object closed
-        if (c == '{' || c == '[') {
-            depth++;
+        if (!buffer.scanStarted) {
+            // The only document this device accepts is a top-level object.
+            if (c != '{')
+                return AOKNotificationScanInvalid;
+            buffer.scanStarted = YES;
+            buffer.scanDepth = 1;
+            continue;
+        }
+        if (buffer.scanClosed)
+            return AOKNotificationScanInvalid;  // non-whitespace after the object
+        if (c == '"') {
+            buffer.scanInString = YES;
+        } else if (c == '{' || c == '[') {
+            buffer.scanDepth++;
         } else if (c == '}' || c == ']') {
-            depth--;
-            if (depth < 0)
-                return NO;  // more closers than openers
-            if (depth == 0)
-                closed = YES;
+            buffer.scanDepth--;
+            if (buffer.scanDepth < 0)
+                return AOKNotificationScanInvalid;  // more closers than openers
+            if (buffer.scanDepth == 0)
+                buffer.scanClosed = YES;
         }
         // Any other byte is part of a value (number, true/false/null) and
         // cannot by itself prove the document malformed at a cut.
     }
-    // A string or a container still open can be completed by more input.
-    return in_string || depth > 0;
+    if (!buffer.scanStarted || buffer.scanInString || buffer.scanDepth > 0)
+        return AOKNotificationScanOpen;
+    return AOKNotificationScanClosed;
+}
+
+// Drop the bytes and the scan position together; keeping one without the other
+// would make the next write continue a document that is no longer buffered.
+// Caller holds @synchronized(buffer) and g_buffer_lock, and has already taken
+// the dropped bytes out of g_buffer_bytes.
+static void notification_buffer_reset(AOKNotificationBuffer *buffer) {
+    [buffer.data setLength:0];
+    buffer.scanStarted = NO;
+    buffer.scanInString = NO;
+    buffer.scanEscaped = NO;
+    buffer.scanDepth = 0;
+    buffer.scanClosed = NO;
 }
 
 // Wipe every notification this app owns: the scheduled ones (delay, at and
@@ -1743,17 +1769,29 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
     if (size > NOTIFICATION_MAX_LEN)
         return _EINVAL;
 
-    // Trim trailing whitespace so `echo '{"title":...}' > /dev/notification`
-    // works without the caller remembering -n; a bare newline is a no-op.
+    // A write of nothing but whitespace. On a descriptor with no document in
+    // progress that is `echo ""` and must stay a no-op. Inside a document it is
+    // part of it -- a JSON string can contain spaces -- so it has to be
+    // appended like any other chunk, or a chunk boundary that isolates a run of
+    // spaces would silently shorten the text.
     const char *bytes = buf;
-    size_t len = size;
-    while (len > 0 && isspace((unsigned char) bytes[len - 1]))
-        len--;
-    if (len == 0)
-        return (ssize_t) size;  // a bare newline is a no-op, not an error
-
+    size_t visible = size;
+    while (visible > 0 && isspace((unsigned char) bytes[visible - 1]))
+        visible--;
     notification_buffer_init();
     NSValue *key = [NSValue valueWithPointer:fd];
+    if (visible == 0) {
+        [g_buffer_lock lock];
+        AOKNotificationBuffer *inProgress = g_buffers[key];
+        BOOL idle = (inProgress == nil || inProgress.data.length == 0);
+        [g_buffer_lock unlock];
+        if (idle)
+            return (ssize_t) size;
+    }
+    // Where a writer stopped and where a stream chunk happened to cut look the
+    // same; only the trailing whitespace itself is visible from here.
+    BOOL endedInWhitespace = (visible < size);
+
     [g_buffer_lock lock];
     AOKNotificationBuffer *buffer = g_buffers[key];
     if (buffer == nil) {
@@ -1787,46 +1825,62 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
             [g_buffer_lock unlock];
             return (ssize_t) size;
         }
-        if (buffer.data.length + len > NOTIFICATION_MAX_LEN ||
-                g_buffer_bytes + len > NOTIFICATION_BUFFER_TOTAL_LIMIT) {
+        if (buffer.data.length + size > NOTIFICATION_MAX_LEN ||
+                g_buffer_bytes + size > NOTIFICATION_BUFFER_TOTAL_LIMIT) {
             g_buffer_bytes -= buffer.data.length;
             [g_buffers removeObjectForKey:key];
             [g_buffer_lock unlock];
             return _EINVAL;
         }
-        [buffer.data appendBytes:bytes length:len];
-        g_buffer_bytes += len;
-        NSData *document = [buffer.data copy];
+        BOOL firstWrite = (buffer.data.length == 0);
+        // Scan only this write's bytes: the position carried in the buffer is
+        // where the previous write left off, so a document arriving in many
+        // small writes costs one pass over its bytes in total, not one pass per
+        // write.
+        AOKNotificationScan scan = notification_scan_advance(buffer, (const unsigned char *) bytes, size);
+        [buffer.data appendBytes:bytes length:size];
+        g_buffer_bytes += size;
+        NSData *document = (scan == AOKNotificationScanClosed) ? [buffer.data copy] : nil;
         [g_buffer_lock unlock];
 
-        NSError *jsonError = nil;
-        id parsed = [NSJSONSerialization JSONObjectWithData:document options:0 error:&jsonError];
-        if (parsed == nil) {
-            // A large imageBase64 arrives in several write() calls (cat reads
-            // in chunks); hold an unterminated document until the rest comes.
+        if (scan != AOKNotificationScanClosed) {
+            // Not a whole object yet. Hold it unless this is a single small
+            // write that ended in whitespace: echo and printf always add the
+            // newline, so an object still incomplete at that point is truncated
+            // rather than continued, and saying EINVAL turns a typo into an
+            // error instead of a harness that silently does nothing. Three
+            // things together identify it -- this write is the whole document so
+            // far, it ended in whitespace, and it is under 512 bytes, the
+            // smallest PIPE_BUF POSIX guarantees, so anything larger can be a
+            // chunk.
             //
-            // A chunked write ends mid-token, so the buffering is reserved for
-            // that. A small write that ended in whitespace ended where the
-            // writer meant to end -- echo and printf always do -- so an object
-            // still incomplete at that point is truncated, not continued, and
-            // saying EINVAL is what turns a typo into an error instead of a
-            // harness that silently does nothing. A larger write that ends in
-            // whitespace is a stream chunk: cat, dd and jq cut at arbitrary
-            // offsets, indentation included, so it is held instead.
-            //
-            // The scan must see the whole accumulated document, not just this
-            // chunk: after the first chunk the buffer starts in the middle of a
-            // base64 string, and only the document as a whole shows an open
-            // string.
-            BOOL endedInWhitespace = (len < size);
-            BOOL smallEnoughToBeOneWrite = (size < NOTIFICATION_SINGLE_WRITE_MAX);
-            if (notification_json_incomplete(jsonError, document.bytes, document.length) &&
-                    (!endedInWhitespace || !smallEnoughToBeOneWrite))
+            // Testing that this write is the whole document, not just that it is
+            // small, is what lets a piped document survive a chunk boundary that
+            // lands after a space or newline: by then the writer has already
+            // shown it is streaming, and a short chunk mid-document is a chunk,
+            // not a typo.
+            BOOL truncatedOneShot = firstWrite && endedInWhitespace &&
+                                    (size < NOTIFICATION_SINGLE_WRITE_MAX);
+            if (scan == AOKNotificationScanOpen && !truncatedOneShot)
                 return (ssize_t) size;
             [g_buffer_lock lock];
             if (g_buffers[key] == buffer)
                 g_buffer_bytes -= buffer.data.length;
-            [buffer.data setLength:0];
+            notification_buffer_reset(buffer);
+            [g_buffer_lock unlock];
+            return _EINVAL;
+        }
+
+        // The structure is balanced, so this is the one parse of the document.
+        // A failure here is malformed JSON, not a document that is still
+        // arriving: no further bytes could make a balanced object valid.
+        NSError *jsonError = nil;
+        id parsed = [NSJSONSerialization JSONObjectWithData:document options:0 error:&jsonError];
+        if (parsed == nil) {
+            [g_buffer_lock lock];
+            if (g_buffers[key] == buffer)
+                g_buffer_bytes -= buffer.data.length;
+            notification_buffer_reset(buffer);
             [g_buffer_lock unlock];
             return _EINVAL;
         }
@@ -1835,7 +1889,7 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
         [g_buffer_lock lock];
         if (g_buffers[key] == buffer)
             g_buffer_bytes -= buffer.data.length;
-        [buffer.data setLength:0];
+        notification_buffer_reset(buffer);
         [g_buffer_lock unlock];
 
         if (![parsed isKindOfClass:[NSDictionary class]])

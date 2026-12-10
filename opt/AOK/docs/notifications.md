@@ -74,6 +74,11 @@ variable without a branch. Clearing is not affected by Mute — removing
 notifications is not something to mute — and it does not need notification
 permission.
 
+It is also the way to reset a slow device: Notification Center keeps what it was
+given, and once it is holding many multi-megabyte notifications, posting the
+next one takes seconds instead of milliseconds, which shows up as
+`ETIMEDOUT`. Clearing drops them and the write is quick again.
+
 `present` is remembered: it applies to every notification after it, until the
 app quits. Without one, a notification shows as a banner and in Notification
 Center, with its sound if it has one, even while you are looking at the app.
@@ -170,13 +175,27 @@ document, and a document that is never completed is discarded when the
 descriptor closes. A partial document that is not completed within 10 seconds
 is dropped so a stale buffer does not swallow later writes.
 
-A small write — under 512 bytes — that ends in whitespace is the writer
-stopping, which is what `echo` and `printf` always do; if the object is still
-incomplete it is rejected with `EINVAL` instead of waiting, so a typo is an
-error rather than a write that silently does nothing. A larger write that ends
-in whitespace is a chunk of a longer document: `cat`, `dd` and `jq` cut at
-arbitrary offsets, indentation included, so it is held for the rest. That is
-what lets a pretty-printed file be piped in — no compacting step is needed.
+A **single** small write — under 512 bytes — that ends in whitespace is the
+writer stopping, which is what `echo` and `printf` always do; if the object is
+still incomplete it is rejected with `EINVAL` instead of waiting, so a typo is
+an error rather than a write that silently does nothing. Everything else that
+is incomplete is held for the rest: a chunk of a longer document is a chunk
+whatever its size, so `cat`, `dd` and `jq` work at any block size, indentation
+included, and a chunk boundary that falls inside a string keeps the space or
+newline it landed on. That is what lets a pretty-printed file be piped in — no
+compacting step is needed.
+
+The one thing that cannot be seen is a stream whose *first* chunk is under 512
+bytes and ends in whitespace: those bytes are identical to a truncated `echo`,
+so it is rejected. A writer that emits a document a short line at a time into
+one descriptor should send at least 512 bytes first, or write it in one go.
+
+The opposite cost is in the same place: a single write of 512 bytes or more
+that is cut short also looks like a chunk, so it is held and then discarded
+when the descriptor closes or after 10 seconds — the write succeeds and nothing
+is posted. Below 512 bytes a typo is an error; at 512 bytes and above it is
+silent, so a large one-shot write that must not be missed is better checked by
+the notification arriving than by the exit status.
 
 `url` is stored in the notification's `userInfo` under `"url"`, and opens when
 the notification is tapped. It works with any URL scheme iOS can open, so it
@@ -244,11 +263,11 @@ told about a command you have already started.
 - **A failed write says why.** The shell prints the error and `$?` is
   non-zero:
   - "invalid argument" (`EINVAL`): not one JSON object; a truncated JSON
-    object that ended in whitespace in a write under 512 bytes; neither a title
-    nor a body (or both empty); a present-only write carrying anything else; a
-    `clear` that is not `true`/`false`, or any other field beside `clear`; a
-    field of the wrong type; a `data` object containing `null`; an unknown
-    `present`
+    object sent as one write under 512 bytes that ended in whitespace; neither
+    a title nor a body (or both empty); a present-only write carrying anything
+    else; a `clear` that is not `true`/`false`, or any other field beside
+    `clear`; a field of the wrong type; a `data` object containing `null`; an
+    unknown `present`
     or `level` value; a negative `delay`; `repeat` without a `delay` of at
     least 60; `at` in the past or combined with `delay`; both `image` and
     `imageBase64`; an image that is not `https`, not PNG/JPEG/GIF, or over
@@ -260,7 +279,11 @@ told about a command you have already started.
   - "connection timed out" (`ETIMEDOUT`): iOS did not answer within five
     seconds — normally the first write, while the permission request is up — or
     an `image` URL did not finish downloading. The five seconds cover the image
-    download and the post together, not each;
+    download and the post together, not each. A notification carrying
+    multi-megabyte text, `data` or an image can need more than that to hand
+    over, and it needs longer still when Notification Center is already holding
+    many large notifications; [`{"clear":true}`](#clearing-everything) empties
+    those and makes the next write fast again.
   - "input/output error" (`EIO`): an `image` URL could not be fetched, a
     `sound` file could not be read or opened (other than the two cases below),
     or iOS refused the notification request itself;
