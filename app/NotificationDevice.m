@@ -1346,15 +1346,17 @@ static void notification_buffer_init(void) {
     });
 }
 
-// Remove a single buffer that is older than NOTIFICATION_BUFFER_MAX_AGE_SEC.
-// Caller must hold g_buffer_lock. Returns YES if the buffer was purged.
+// Remove a buffer older than NOTIFICATION_BUFFER_MAX_AGE_SEC entirely.
+// Caller must hold g_buffer_lock. Returns YES if a buffer was purged.
+// By removing the buffer entirely, the next write creates a fresh buffer,
+// preventing an old partial from being completed by a later write.
 static BOOL notification_buffer_purge_if_old(NSValue *key) {
     AOKNotificationBuffer *buffer = g_buffers[key];
     if (buffer == nil)
         return NO;
     NSDate *now = [NSDate date];
     NSTimeInterval age = [now timeIntervalSinceDate:buffer.started];
-    if (age >= NOTIFICATION_BUFFER_MAX_AGE_SEC) {
+    if (age >= NOTIFICATION_BUFFER_MAX_AGE_SEC && buffer.data.length > 0) {
         g_buffer_bytes -= buffer.data.length;
         [g_buffers removeObjectForKey:key];
         return YES;
@@ -1362,13 +1364,42 @@ static BOOL notification_buffer_purge_if_old(NSValue *key) {
     return NO;
 }
 
-// NSJSONSerialization reports a document that merely ends early with this
-// error and description. Anything else is malformed, not partial.
-static BOOL notification_json_incomplete(NSError *error) {
+// Check if a JSON parsing error is "incomplete" (unexpected EOF) vs "malformed".
+// Error code 3840 covers both; we distinguish by checking if the input ends
+// with a character that suggests the JSON structure is open and could continue.
+static BOOL notification_json_incomplete(NSError *error, const char *bytes, size_t len) {
     if (error == nil || ![error.domain isEqualToString:NSCocoaErrorDomain] || error.code != 3840)
         return NO;
-    NSString *description = error.userInfo[NSDebugDescriptionErrorKey];
-    return [description containsString:@"Unexpected end of file"];
+    
+    // Trim trailing whitespace to find the last meaningful character
+    while (len > 0 && isspace((unsigned char) bytes[len - 1]))
+        len--;
+    if (len == 0)
+        return NO;  // empty or whitespace-only is not incomplete
+    
+    // Check if the last character suggests an open JSON structure
+    // that could be completed by adding more data.
+    unsigned char last = bytes[len - 1];
+    
+    // Inside a string (unescaped quote) - would continue the string
+    // We approximate by counting unescaped quotes from the end
+    // For simplicity, if it ends with a quote, it could be an open string
+    if (last == '"')
+        return YES;
+    
+    // Inside an object or array - could add more elements
+    if (last == '{' || last == '[')
+        return YES;
+    
+    // After a comma or colon - expecting a value
+    if (last == ',' || last == ':')
+        return YES;
+    
+    // Any other character (}, ], true, false, null, number, etc.) 
+    // suggests the structure is closed and can't continue.
+    // This includes malformed starts like ',' or '}' or ']' which can't
+    // be completed into valid JSON.
+    return NO;
 }
 
 static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *deadline) {
@@ -1418,27 +1449,33 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
     // write and parsing succeeded. If validation fails later, the category is
     // already registered (the system keeps it for pending notifications), and
     // the URL table is bounded by NOTIFICATION_REGISTRY_LIMIT.
+    // Copy URLs under the lock, then persist outside to avoid holding the lock
+    // during disk I/O.
+    NSDictionary *urlsToPersist = nil;
     if (spec.content.categoryIdentifier.length > 0) {
         [g_registry_lock lock];
-        NSDictionary *urls = g_action_urls[spec.content.categoryIdentifier];
-        if (urls != nil && urls.count > 0) {
-            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-            NSDictionary *stored = [defaults dictionaryForKey:kNotificationActionURLsDefaultsKey];
-            NSMutableDictionary *all = stored != nil ? [stored mutableCopy] : [NSMutableDictionary dictionary];
-            all[spec.content.categoryIdentifier] = urls;
-            while (all.count > NOTIFICATION_REGISTRY_LIMIT) {
-                // Drop some category other than the one just stored; a category no
-                // pending notification refers to any more is harmless to lose.
-                for (NSString *key in all.allKeys) {
-                    if (![key isEqualToString:spec.content.categoryIdentifier]) {
-                        [all removeObjectForKey:key];
-                        break;
-                    }
+        urlsToPersist = g_action_urls[spec.content.categoryIdentifier];
+        if (urlsToPersist != nil)
+            urlsToPersist = [urlsToPersist copy];
+        [g_registry_lock unlock];
+    }
+    if (urlsToPersist != nil && urlsToPersist.count > 0) {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSDictionary *stored = [defaults dictionaryForKey:kNotificationActionURLsDefaultsKey];
+        NSMutableDictionary *all = stored != nil ? [stored mutableCopy] : [NSMutableDictionary dictionary];
+        all[spec.content.categoryIdentifier] = urlsToPersist;
+        while (all.count > NOTIFICATION_REGISTRY_LIMIT) {
+            // Drop some category other than the one just stored; a category no
+            // pending notification refers to any more is harmless to lose.
+            for (NSString *key in all.allKeys) {
+                if (![key isEqualToString:spec.content.categoryIdentifier]) {
+                    [all removeObjectForKey:key];
+                    break;
                 }
             }
-            [defaults setObject:all forKey:kNotificationActionURLsDefaultsKey];
         }
-        [g_registry_lock unlock];
+        [defaults setObject:all forKey:kNotificationActionURLsDefaultsKey];
+        [defaults synchronize];
     }
 
     // A string sound names a file in the guest filesystem. It is read and
@@ -1574,11 +1611,12 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
         buffer.data = [NSMutableData data];
         g_buffers[key] = buffer;
     }
-    // If the buffer has existing data and is older than the limit, drop it and
-    // start fresh with this write. If it's empty, just reset the started time.
+    // If the buffer has existing data and is older than the limit, purge it.
+    // The purge removes the buffer from the dictionary, so we re-fetch.
     if (buffer.data.length > 0) {
         if (notification_buffer_purge_if_old(key)) {
-            // Old partial document purged; create a fresh buffer for this write.
+            // Old partial document purged; buffer removed from dictionary.
+            // Create a fresh buffer for this write.
             buffer = [AOKNotificationBuffer new];
             buffer.data = [NSMutableData data];
             g_buffers[key] = buffer;
@@ -1623,7 +1661,9 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
             // incomplete at that point is truncated, not continued, and saying
             // EINVAL is what turns a typo into an error instead of a harness
             // that silently does nothing.
-            if (notification_json_incomplete(jsonError) && len == size)
+            // Pass the original bytes and len (before whitespace trim) so we
+            // can distinguish truly incomplete JSON from malformed JSON.
+            if (notification_json_incomplete(jsonError, bytes, size) && len == size)
                 return (ssize_t) size;
             [g_buffer_lock lock];
             if (g_buffers[key] == buffer)
