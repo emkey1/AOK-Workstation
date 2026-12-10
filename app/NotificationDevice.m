@@ -1156,11 +1156,14 @@ static NSData *notification_fetch_image(NSURL *url, NSDate *deadline, int *out_e
 // still needs them. Old ones are pruned instead.
 static void notification_prune_files(NSURL *directory, NSString *prefix, NSUInteger keep) {
     NSFileManager *manager = NSFileManager.defaultManager;
+    NSError *enumError = nil;
     NSArray<NSURL *> *entries =
         [manager contentsOfDirectoryAtURL:directory
                includingPropertiesForKeys:@[NSURLContentModificationDateKey]
                                   options:NSDirectoryEnumerationSkipsHiddenFiles
-                                    error:NULL];
+                                    error:&enumError];
+    if (enumError != nil)
+        return;
     NSMutableArray<NSURL *> *ours = [NSMutableArray array];
     for (NSURL *url in entries) {
         if ([url.lastPathComponent hasPrefix:prefix])
