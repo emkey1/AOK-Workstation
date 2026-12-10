@@ -155,23 +155,28 @@ download is abandoned once it passes 10 MB. `imageBase64` supplies the bytes
 directly (with or without a `data:image/...;base64,` prefix) and is limited to
 10 MB. Use one or the other, not both.
 
+```sh
+echo '{"title":"Chart","body":"last 24 hours","image":"https://example.com/chart.png"}' > /dev/notification
+```
+
 If the guest process is in a private network namespace (CLONE_NEWNET), the
 image fetch fails with `ENETUNREACH` — only the initial namespace can reach the
 host network.
 
-A JSON object that does not fit in one `write()` (a large `imageBase64`, or
-anything piped in) is buffered as it arrives, so `cat` and pipelines work. The
+A JSON object that does not fit in one `write()` (a large `imageBase64`, or a
+file piped in) is buffered as it arrives, so `cat` and pipelines work. The
 buffer belongs to the open descriptor: a second `>` redirect starts a new
 document, and a document that is never completed is discarded when the
 descriptor closes. A partial document that is not completed within 10 seconds
-is dropped so a stale buffer does not swallow later writes. A write that ends
-in whitespace — which `echo` and `printf` always add — must be a whole object;
-if it is still incomplete, it is rejected with `EINVAL` instead of waiting,
-because that is where the writer meant to stop.
+is dropped so a stale buffer does not swallow later writes.
 
-```sh
-echo '{"title":"Chart","body":"last 24 hours","image":"https://example.com/chart.png"}' > /dev/notification
-```
+A small write — under 512 bytes — that ends in whitespace is the writer
+stopping, which is what `echo` and `printf` always do; if the object is still
+incomplete it is rejected with `EINVAL` instead of waiting, so a typo is an
+error rather than a write that silently does nothing. A larger write that ends
+in whitespace is a chunk of a longer document: `cat`, `dd` and `jq` cut at
+arbitrary offsets, indentation included, so it is held for the rest. That is
+what lets a pretty-printed file be piped in — no compacting step is needed.
 
 `url` is stored in the notification's `userInfo` under `"url"`, and opens when
 the notification is tapped. It works with any URL scheme iOS can open, so it
@@ -239,8 +244,8 @@ told about a command you have already started.
 - **A failed write says why.** The shell prints the error and `$?` is
   non-zero:
   - "invalid argument" (`EINVAL`): not one JSON object; a truncated JSON
-    object that ended in whitespace; neither a title nor a
-    body (or both empty); a present-only write carrying anything else; a
+    object that ended in whitespace in a write under 512 bytes; neither a title
+    nor a body (or both empty); a present-only write carrying anything else; a
     `clear` that is not `true`/`false`, or any other field beside `clear`; a
     field of the wrong type; a `data` object containing `null`; an unknown
     `present`
@@ -256,8 +261,9 @@ told about a command you have already started.
     seconds — normally the first write, while the permission request is up — or
     an `image` URL did not finish downloading. The five seconds cover the image
     download and the post together, not each;
-  - "input/output error" (`EIO`): an `image` URL could not be fetched, or a
-    `sound` file could not be read or opened (other than the two cases below);
+  - "input/output error" (`EIO`): an `image` URL could not be fetched, a
+    `sound` file could not be read or opened (other than the two cases below),
+    or iOS refused the notification request itself;
   - "network unreachable" (`ENETUNREACH`): an `image` fetch was attempted from
     a private network namespace (only the initial namespace can reach the
     host network);

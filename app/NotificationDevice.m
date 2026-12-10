@@ -28,6 +28,18 @@
 #define NOTIFICATION_MAX_LEN (16 * 1024 * 1024)
 #define NOTIFICATION_MAX_IMAGE_BYTES (10 * 1024 * 1024)
 
+// Whether an incomplete document that ended in whitespace is a truncated
+// document or a chunk of a longer one. The bytes cannot tell: `echo
+// '{"title":"abc"'` and a `cat` block that happens to end after indentation are
+// the same shape. Size can: a write below 512 bytes is one deliberate write
+// (an echo or printf of a truncated object is far smaller), while 512 is the
+// smallest PIPE_BUF POSIX guarantees, so a write at least that large can be --
+// and from cat, dd or jq usually is -- a chunk of a stream. Below this, an
+// incomplete write that ends in whitespace is rejected; at or above it, the
+// write is held for the rest of the document, which is what lets a
+// pretty-printed file be piped in.
+#define NOTIFICATION_SINGLE_WRITE_MAX 512
+
 // Fetched images and sounds share the same idea: the guest names a resource,
 // the device resolves it and hands iOS bytes. A sound is small, so its limit
 // is far below the image one.
@@ -967,7 +979,7 @@ static void notification_register_category(NSString *categoryIdentifier, void (^
 }
 
 static void notification_deliver(UNNotificationRequest *request, AOKNotificationRecord *record,
-                                 void (^completion)(BOOL posted)) {
+                                 void (^completion)(int error)) {
     notification_install_delegate();
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
     AOKNotificationHistory *history = AOKNotificationHistory.shared;
@@ -980,14 +992,16 @@ static void notification_deliver(UNNotificationRequest *request, AOKNotification
     void (^postIfAuthorized)(BOOL) = ^(BOOL granted) {
         if (!granted) {
             [history setOutcome:AOKNotificationOutcomeNotAllowed forRecord:record];
-            completion(NO);
+            completion(_EPERM);
             return;
         }
         [center addNotificationRequest:request
                  withCompletionHandler:^(NSError *requestError) {
             [history setOutcome:requestError == nil ? AOKNotificationOutcomeDelivered : AOKNotificationOutcomeFailed
                       forRecord:record];
-            completion(requestError == nil);
+            // _EPERM is reserved for "notifications are not allowed"; a request
+            // iOS refused for any other reason is a plain I/O failure.
+            completion(requestError == nil ? 0 : _EIO);
         }];
     };
 
@@ -1037,7 +1051,7 @@ void notification_post_from_app(NSString *title, NSString *body) {
                                                                           content:content
                                                                           trigger:nil];
     AOKNotificationRecord *record = [AOKNotificationHistory.shared addRecordWithTitle:title body:body delay:0 fromGuest:NO];
-    notification_deliver(request, record, ^(__unused BOOL posted) {});
+    notification_deliver(request, record, ^(__unused int error) {});
 }
 
 #pragma mark - The device
@@ -1221,8 +1235,22 @@ static void notification_prune_files(NSURL *directory, NSString *prefix, NSUInte
         [b getResourceValue:&dateB forKey:NSURLContentModificationDateKey error:NULL];
         return [dateA compare:dateB];
     }];
-    for (NSUInteger index = 0; index + keep < ours.count; index++)
+    // A write that timed out may still have its request in flight, and iOS
+    // copies the attachment when the request is added; deleting the file under
+    // it would lose the image. Anything written in the last minute is left
+    // alone -- twelve times the five-second write deadline -- so only files no
+    // in-flight request can still need are removed. The cost is that a burst
+    // of image writes inside one minute is not pruned until later, so the
+    // directory can briefly hold more than `keep` files; the next write after
+    // the minute is past brings it back down.
+    NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-60];
+    for (NSUInteger index = 0; index + keep < ours.count; index++) {
+        NSDate *date = nil;
+        [ours[index] getResourceValue:&date forKey:NSURLContentModificationDateKey error:NULL];
+        if (date == nil || [date compare:cutoff] == NSOrderedDescending)
+            continue;  // too new to be safe to delete
         [manager removeItemAtURL:ours[index] error:NULL];
+    }
 }
 
 // The system copies an attachment when the request is added, so a temporary
@@ -1485,15 +1513,19 @@ static BOOL notification_json_incomplete(NSError *error, const char *bytes, size
 // is not something to be muted.
 static void notification_clear_all(void) {
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    // Removing requests is safe from any thread, so do it here and now: a busy
+    // main queue must not delay the part that makes a scheduled or repeating
+    // notification stop.
+    [center removeAllPendingNotificationRequests];
+    [center removeAllDeliveredNotifications];
+
+    // The badge is the part iOS leaves alone, and the pre-iOS-16 fallback is
+    // UIApplication state and main-thread only, so the badge update runs there.
+    // The write waits briefly so the dot is already gone when the script's
+    // write() returns; a starved main queue must not turn a clear into a long
+    // wait, hence the short cap.
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    // The removal calls are safe from any thread, but the pre-iOS-16 badge
-    // fallback is UIApplication state and main-thread only, so the whole
-    // sequence runs there. The write waits briefly so the dot is already gone
-    // when the script's write() returns; a stuck completion must not turn a
-    // clear into a long wait, hence the short cap.
     dispatch_async(dispatch_get_main_queue(), ^{
-        [center removeAllPendingNotificationRequests];
-        [center removeAllDeliveredNotifications];
         if (@available(iOS 16.0, *)) {
             [center setBadgeCount:0 withCompletionHandler:^(NSError *error) {
                 dispatch_semaphore_signal(done);
@@ -1683,8 +1715,8 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
     // variable.
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    notification_deliver(request, record, ^(BOOL posted) {
-        result[@"posted"] = @(posted);
+    notification_deliver(request, record, ^(int error) {
+        result[@"error"] = @(error);
         dispatch_semaphore_signal(done);
     });
 
@@ -1699,8 +1731,10 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
         return _ETIMEDOUT;
 
     // notification_deliver's completion handler already set the outcome to
-    // Delivered or Failed; don't overwrite it here.
-    return [result[@"posted"] boolValue] ? (ssize_t) size : _EPERM;
+    // Delivered or Failed; don't overwrite it here. Its error says why the
+    // post failed: EPERM for no permission, EIO for a request iOS refused.
+    int deliveryError = [result[@"error"] intValue];
+    return deliveryError == 0 ? (ssize_t) size : deliveryError;
 }
 
 static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
@@ -1772,20 +1806,22 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
             // in chunks); hold an unterminated document until the rest comes.
             //
             // A chunked write ends mid-token, so the buffering is reserved for
-            // that. A write that ended in whitespace ended where the writer
-            // meant to end -- echo and printf always do -- so an object still
-            // incomplete at that point is truncated, not continued, and saying
-            // EINVAL is what turns a typo into an error instead of a harness
-            // that silently does nothing.
-            // Pass the original bytes and len (before whitespace trim) so we
-            // can distinguish truly incomplete JSON from malformed JSON.
+            // that. A small write that ended in whitespace ended where the
+            // writer meant to end -- echo and printf always do -- so an object
+            // still incomplete at that point is truncated, not continued, and
+            // saying EINVAL is what turns a typo into an error instead of a
+            // harness that silently does nothing. A larger write that ends in
+            // whitespace is a stream chunk: cat, dd and jq cut at arbitrary
+            // offsets, indentation included, so it is held instead.
+            //
             // The scan must see the whole accumulated document, not just this
             // chunk: after the first chunk the buffer starts in the middle of a
             // base64 string, and only the document as a whole shows an open
-            // string. The whitespace gate stays on this write, so an `echo`'d
-            // partial still fails instead of waiting.
-            if (len == size &&
-                    notification_json_incomplete(jsonError, document.bytes, document.length))
+            // string.
+            BOOL endedInWhitespace = (len < size);
+            BOOL smallEnoughToBeOneWrite = (size < NOTIFICATION_SINGLE_WRITE_MAX);
+            if (notification_json_incomplete(jsonError, document.bytes, document.length) &&
+                    (!endedInWhitespace || !smallEnoughToBeOneWrite))
                 return (ssize_t) size;
             [g_buffer_lock lock];
             if (g_buffers[key] == buffer)
