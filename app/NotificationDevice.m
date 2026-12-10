@@ -1211,21 +1211,26 @@ static NSURL *notification_attachment_url(NSData *data, int *out_err) {
 // is unique, so editing the guest file later does not change what an already
 // pending notification will play.
 static NSURL *notification_sounds_directory(void) {
-    NSFileManager *manager = NSFileManager.defaultManager;
-    NSURL *library = [manager URLForDirectory:NSLibraryDirectory
-                                     inDomain:NSUserDomainMask
-                            appropriateForURL:nil
-                                       create:YES
-                                        error:NULL];
-    if (library == nil)
-        return nil;
-    NSURL *directory = [library URLByAppendingPathComponent:@"Sounds" isDirectory:YES];
-    if (![manager createDirectoryAtURL:directory
-           withIntermediateDirectories:YES
-                            attributes:nil
-                                 error:NULL])
-        return nil;
-    return directory;
+    static NSURL *cachedDirectory = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSURL *library = [manager URLForDirectory:NSLibraryDirectory
+                                          inDomain:NSUserDomainMask
+                                 appropriateForURL:nil
+                                        create:YES
+                                         error:NULL];
+        if (library == nil)
+            return;
+        NSURL *directory = [library URLByAppendingPathComponent:@"Sounds" isDirectory:YES];
+        if (![manager createDirectoryAtURL:directory
+               withIntermediateDirectories:YES
+                             attributes:nil
+                                  error:NULL])
+            return;
+        cachedDirectory = directory;
+    });
+    return cachedDirectory;
 }
 
 // The container format decides the extension iOS needs, and rejects a file
