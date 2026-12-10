@@ -421,28 +421,6 @@ static int notification_parse_actions(id raw, AOKNotificationSpec *spec) {
     g_categories[categoryIdentifier] = category;
     g_action_urls[categoryIdentifier] = urls;
     notification_registry_trim(categoryIdentifier);
-
-    // Store action URLs in NSUserDefaults while holding the lock, so a muted
-    // write or a validation failure later doesn't persist them, and two writers
-    // can't lose each other's entry.
-    if (urls.count > 0) {
-        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        NSDictionary *stored = [defaults dictionaryForKey:kNotificationActionURLsDefaultsKey];
-        NSMutableDictionary *all = stored != nil ? [stored mutableCopy] : [NSMutableDictionary dictionary];
-        all[categoryIdentifier] = urls;
-        while (all.count > NOTIFICATION_REGISTRY_LIMIT) {
-            // Drop some category other than the one just stored; a category no
-            // pending notification refers to any more is harmless to lose.
-            for (NSString *key in all.allKeys) {
-                if (![key isEqualToString:categoryIdentifier]) {
-                    [all removeObjectForKey:key];
-                    break;
-                }
-            }
-        }
-        [defaults setObject:all forKey:kNotificationActionURLsDefaultsKey];
-    }
-
     [g_registry_lock unlock];
 
     spec.content.categoryIdentifier = categoryIdentifier;
@@ -1281,7 +1259,7 @@ static NSData *notification_read_guest_file(NSString *path, int *out_err) {
     // open will still catch it and return EINVAL, but without hanging.
     struct fd *fd = generic_open(path.fileSystemRepresentation, O_RDONLY_ | O_NONBLOCK_, 0);
     if (IS_ERR(fd)) {
-        int err = PTR_ERR(fd);
+        int err = (int) PTR_ERR(fd);
         if (err == _ENOENT || err == _EACCES || err == _EPERM)
             *out_err = err;
         else
@@ -1368,18 +1346,20 @@ static void notification_buffer_init(void) {
     });
 }
 
-// Remove any buffer that is older than NOTIFICATION_BUFFER_MAX_AGE_SEC.
-// Caller must hold g_buffer_lock.
-static void notification_buffer_purge_old(void) {
+// Remove a single buffer that is older than NOTIFICATION_BUFFER_MAX_AGE_SEC.
+// Caller must hold g_buffer_lock. Returns YES if the buffer was purged.
+static BOOL notification_buffer_purge_if_old(NSValue *key) {
+    AOKNotificationBuffer *buffer = g_buffers[key];
+    if (buffer == nil)
+        return NO;
     NSDate *now = [NSDate date];
-    for (NSValue *key in g_buffers) {
-        AOKNotificationBuffer *buffer = g_buffers[key];
-        NSTimeInterval age = [now timeIntervalSinceDate:buffer.started];
-        if (age >= NOTIFICATION_BUFFER_MAX_AGE_SEC) {
-            g_buffer_bytes -= buffer.data.length;
-            [g_buffers removeObjectForKey:key];
-        }
+    NSTimeInterval age = [now timeIntervalSinceDate:buffer.started];
+    if (age >= NOTIFICATION_BUFFER_MAX_AGE_SEC) {
+        g_buffer_bytes -= buffer.data.length;
+        [g_buffers removeObjectForKey:key];
+        return YES;
     }
+    return NO;
 }
 
 // NSJSONSerialization reports a document that merely ends early with this
@@ -1432,6 +1412,33 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
         // that can fail -- an image fetch or a sound file read in particular.
         [history setOutcome:AOKNotificationOutcomeMuted forRecord:record];
         return (ssize_t) size;
+    }
+
+    // Store action URLs in NSUserDefaults now that we know this is not a muted
+    // write and parsing succeeded. If validation fails later, the category is
+    // already registered (the system keeps it for pending notifications), and
+    // the URL table is bounded by NOTIFICATION_REGISTRY_LIMIT.
+    if (spec.content.categoryIdentifier.length > 0) {
+        [g_registry_lock lock];
+        NSDictionary *urls = g_action_urls[spec.content.categoryIdentifier];
+        if (urls != nil && urls.count > 0) {
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            NSDictionary *stored = [defaults dictionaryForKey:kNotificationActionURLsDefaultsKey];
+            NSMutableDictionary *all = stored != nil ? [stored mutableCopy] : [NSMutableDictionary dictionary];
+            all[spec.content.categoryIdentifier] = urls;
+            while (all.count > NOTIFICATION_REGISTRY_LIMIT) {
+                // Drop some category other than the one just stored; a category no
+                // pending notification refers to any more is harmless to lose.
+                for (NSString *key in all.allKeys) {
+                    if (![key isEqualToString:spec.content.categoryIdentifier]) {
+                        [all removeObjectForKey:key];
+                        break;
+                    }
+                }
+            }
+            [defaults setObject:all forKey:kNotificationActionURLsDefaultsKey];
+        }
+        [g_registry_lock unlock];
     }
 
     // A string sound names a file in the guest filesystem. It is read and
@@ -1531,17 +1538,15 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
     // The image fetch above spent part of the same budget, so the post gets
     // only what is left. One deadline, five seconds end to end.
     NSTimeInterval remaining = [deadline timeIntervalSinceNow];
-    if (remaining <= 0) {
-        [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
+    if (remaining <= 0)
         return _ETIMEDOUT;
-    }
     dispatch_time_t wait = dispatch_time(DISPATCH_TIME_NOW,
         (int64_t) (remaining * NSEC_PER_SEC));
-    if (dispatch_semaphore_wait(done, wait) != 0) {
-        [history setOutcome:AOKNotificationOutcomeFailed forRecord:record];
+    if (dispatch_semaphore_wait(done, wait) != 0)
         return _ETIMEDOUT;
-    }
 
+    // notification_deliver's completion handler already set the outcome to
+    // Delivered or Failed; don't overwrite it here.
     return [result[@"posted"] boolValue] ? (ssize_t) size : _EPERM;
 }
 
@@ -1567,16 +1572,28 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
     if (buffer == nil) {
         buffer = [AOKNotificationBuffer new];
         buffer.data = [NSMutableData data];
-        buffer.started = [NSDate date];
         g_buffers[key] = buffer;
     }
+    // If the buffer has existing data and is older than the limit, drop it and
+    // start fresh with this write. If it's empty, just reset the started time.
+    if (buffer.data.length > 0) {
+        if (notification_buffer_purge_if_old(key)) {
+            // Old partial document purged; create a fresh buffer for this write.
+            buffer = [AOKNotificationBuffer new];
+            buffer.data = [NSMutableData data];
+            g_buffers[key] = buffer;
+        }
+    }
+    // Set or reset the started timestamp when the first bytes of a document
+    // go in. This way a long-lived descriptor doesn't purge its own buffer.
+    if (buffer.data.length == 0)
+        buffer.started = [NSDate date];
     [g_buffer_lock unlock];
 
     // Serialize writers on one descriptor: a second write while the first is
     // still posting would otherwise append to the same document.
     @synchronized (buffer) {
         [g_buffer_lock lock];
-        notification_buffer_purge_old();
         if (g_buffers[key] != buffer) {
             // Closed while this write was waiting; there is nowhere to put it.
             [g_buffer_lock unlock];

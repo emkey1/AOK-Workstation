@@ -132,14 +132,19 @@ download is abandoned once it passes 10 MB. `imageBase64` supplies the bytes
 directly (with or without a `data:image/...;base64,` prefix) and is limited to
 10 MB. Use one or the other, not both.
 
+If the guest process is in a private network namespace (CLONE_NEWNET), the
+image fetch fails with `ENETUNREACH` — only the initial namespace can reach the
+host network.
+
 A JSON object that does not fit in one `write()` (a large `imageBase64`, or
 anything piped in) is buffered as it arrives, so `cat` and pipelines work. The
 buffer belongs to the open descriptor: a second `>` redirect starts a new
 document, and a document that is never completed is discarded when the
-descriptor closes. A write that ends in whitespace — which `echo` and `printf`
-always add — must be a whole object; if it is still incomplete, it is rejected
-with `EINVAL` instead of waiting, because that is where the writer meant to
-stop.
+descriptor closes. A partial document that is not completed within 10 seconds
+is dropped so a stale buffer does not swallow later writes. A write that ends
+in whitespace — which `echo` and `printf` always add — must be a whole object;
+if it is still incomplete, it is rejected with `EINVAL` instead of waiting,
+because that is where the writer meant to stop.
 
 ```sh
 echo '{"title":"Chart","body":"last 24 hours","image":"https://example.com/chart.png"}' > /dev/notification
@@ -224,8 +229,12 @@ told about a command you have already started.
     seconds — normally the first write, while the permission request is up — or
     an `image` URL did not finish downloading. The five seconds cover the image
     download and the post together, not each;
-  - "input/output error" (`EIO`): an `image` URL could not be fetched, or a
-    `sound` path could not be opened or read.
+  - "input/output error" (`EIO`): an `image` URL could not be fetched;
+  - "network unreachable" (`ENETUNREACH`): an `image` fetch was attempted from
+    a private network namespace (only the initial namespace can reach the
+    host network);
+  - "no such file" (`ENOENT`), "permission denied" (`EACCES`): a `sound` path
+    could not be opened or read.
 - **Mute does not fail a write.** A muted write returns success, so a script
   cannot tell; the Notifications applet lists it as Muted. A muted write does
   not resolve an `image` or read a `sound` file, so it neither downloads nor
