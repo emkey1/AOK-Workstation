@@ -132,30 +132,29 @@ static void notification_category_pump(void) {
 }
 
 // Caller holds g_registry_lock. Bound every table a writer can grow.
+// Collect victims first to avoid mutating during enumeration.
 static void notification_registry_trim(NSString *keep) {
-    while (g_categories.count > NOTIFICATION_REGISTRY_LIMIT) {
-        NSString *victim = nil;
-        for (NSString *key in g_categories) {
-            if (![key isEqualToString:keep]) {
-                victim = key;
-                break;
-            }
-        }
-        if (victim == nil)
+    NSMutableArray<NSString *> *victims = [NSMutableArray array];
+    
+    for (NSString *key in g_categories) {
+        if (![key isEqualToString:keep])
+            [victims addObject:key];
+    }
+    for (NSString *victim in victims) {
+        if (g_categories.count <= NOTIFICATION_REGISTRY_LIMIT)
             break;
         [g_categories removeObjectForKey:victim];
         [g_action_urls removeObjectForKey:victim];
         [g_registered_categories removeObject:victim];
     }
-    while (g_registered_categories.count > NOTIFICATION_REGISTRY_LIMIT) {
-        NSString *victim = nil;
-        for (NSString *key in g_registered_categories) {
-            if (![key isEqualToString:keep]) {
-                victim = key;
-                break;
-            }
-        }
-        if (victim == nil)
+    victims = [NSMutableArray array];
+    
+    for (NSString *key in g_registered_categories) {
+        if (![key isEqualToString:keep])
+            [victims addObject:key];
+    }
+    for (NSString *victim in victims) {
+        if (g_registered_categories.count <= NOTIFICATION_REGISTRY_LIMIT)
             break;
         [g_registered_categories removeObject:victim];
     }
@@ -890,15 +889,6 @@ static void notification_register_category(NSString *categoryIdentifier, void (^
     }
     notification_registry_init();
     AOKCategoryJob job = ^(void (^done)(void)) {
-        [g_registry_lock lock];
-        UNNotificationCategory *category = g_categories[categoryIdentifier];
-        BOOL registered = [g_registered_categories containsObject:categoryIdentifier];
-        [g_registry_lock unlock];
-        if (category == nil || registered) {
-            dispatch_async(dispatch_get_main_queue(), completion);
-            done();
-            return;
-        }
         UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
         [center getNotificationCategoriesWithCompletionHandler:^(NSSet<UNNotificationCategory *> *categories) {
             // Bound the system's copy as the in-memory tables are bounded: a
@@ -908,6 +898,14 @@ static void notification_register_category(NSString *categoryIdentifier, void (^
             // dropping one only costs the buttons of a notification the system
             // still has pending, which is rarer than the growth.
             [g_registry_lock lock];
+            UNNotificationCategory *category = g_categories[categoryIdentifier];
+            BOOL registered = [g_registered_categories containsObject:categoryIdentifier];
+            if (category == nil || registered) {
+                [g_registry_lock unlock];
+                dispatch_async(dispatch_get_main_queue(), completion);
+                done();
+                return;
+            }
             NSSet<NSString *> *known = [g_registered_categories copy];
             [g_registry_lock unlock];
             NSUInteger room = NOTIFICATION_REGISTRY_LIMIT - 1;  // one slot for this category
