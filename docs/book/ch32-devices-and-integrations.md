@@ -41,6 +41,24 @@ status, host information via `/proc/ish/host_info` — and they share the honest
 limitation: these exist only in the app, because "the command-line build has no
 iOS to ask".
 
+`/dev/notification` carries more than a title and a body. One JSON object can
+schedule the notification (`delay`, `repeat`, `at`), set a badge and an
+interruption level, group it with a thread, attach an image from an `https` URL
+or from base64 data, name a sound file in the guest filesystem to play, open a
+URL when it is tapped, and define up to ten buttons. A write can also remove
+instead of post: `{"clear":true}` deletes every pending, repeating and delivered
+notification and clears the icon badge.
+The schema and its error contract are in
+[`/AOK/docs/notifications.md`](../../opt/AOK/docs/notifications.md).
+
+`sound` is the one field that reaches back into the guest rather than out to
+iOS: a path is opened with `generic_open()` on the writing task's own thread, so
+a relative path means what it means to that process, and the bytes are read
+through the VFS rather than through the app's host-side sandbox. What is
+installed is a copy of the guest file, not a handle into it — iOS only plays
+sounds from the app bundle or `Library/Sounds`, so the device installs a
+uniquely named copy there and the guest file is free to change afterwards.
+
 ## 32.2 Audio
 
 Audio is the exception that proves the rule, because it needs more than a byte
