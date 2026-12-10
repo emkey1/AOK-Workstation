@@ -85,6 +85,11 @@ static ssize_t notification_read(struct fd *UNUSED(fd), void *UNUSED(buf), size_
 // replacing it. The action-URL table is how a tapped button finds the URL it
 // was created with (UNNotificationAction has no userInfo of its own).
 static NSLock *g_registry_lock = nil;
+// Guards the NSUserDefaults read-modify-write of the action-URL table. It is
+// separate from g_registry_lock because that one must not be held during disk
+// I/O, and two concurrent writes with different button sets would otherwise
+// both read the old table and the later setObject would drop the other's URLs.
+static NSLock *g_defaults_lock = nil;
 static dispatch_queue_t g_registry_queue = nil;
 static NSMutableDictionary<NSString *, UNNotificationCategory *> *g_categories = nil;
 static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *g_action_urls = nil;
@@ -107,6 +112,7 @@ static void notification_registry_init(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         g_registry_lock = [NSLock new];
+        g_defaults_lock = [NSLock new];
         g_registry_queue = dispatch_queue_create("app.ish.iSH-AOK.notification-categories",
                                                  DISPATCH_QUEUE_SERIAL);
         g_categories = [NSMutableDictionary dictionary];
@@ -975,9 +981,24 @@ static void notification_deliver(UNNotificationRequest *request, AOKNotification
                     postIfAuthorized(granted);
                 }];
             } else {
-                // Already asked before; read the current status and post if authorized.
+                // Already asked before; read the current status and post if
+                // authorized. NotDetermined here means a concurrent write raised
+                // the prompt and the user has not answered yet (this write saw
+                // g_auth_requested already set), so ask too rather than failing
+                // this one with EPERM; iOS coalesces the prompt. Provisional and
+                // Ephemeral also deliver, so they count as authorized.
                 [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
-                    postIfAuthorized(settings.authorizationStatus == UNAuthorizationStatusAuthorized);
+                    UNAuthorizationStatus status = settings.authorizationStatus;
+                    if (status == UNAuthorizationStatusNotDetermined) {
+                        [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
+                                              completionHandler:^(BOOL granted, NSError *authError) {
+                            postIfAuthorized(granted);
+                        }];
+                    } else {
+                        postIfAuthorized(status == UNAuthorizationStatusAuthorized ||
+                                         status == UNAuthorizationStatusProvisional ||
+                                         status == UNAuthorizationStatusEphemeral);
+                    }
                 }];
             }
         };
@@ -1266,7 +1287,11 @@ static NSData *notification_read_guest_file(NSString *path, int *out_err) {
     struct fd *fd = generic_open(path.fileSystemRepresentation, O_RDONLY_ | O_NONBLOCK_, 0);
     if (IS_ERR(fd)) {
         int err = (int) PTR_ERR(fd);
-        if (err == _ENOENT || err == _EACCES || err == _EPERM)
+        // EPERM is deliberately not passed through: the write path already
+        // returns EPERM for "notifications are not allowed", so surfacing it
+        // for a sound open would be read as the authorization error. Anything
+        // other than a missing file or denied permission is a generic EIO.
+        if (err == _ENOENT || err == _EACCES)
             *out_err = err;
         else
             *out_err = _EIO;
@@ -1370,42 +1395,64 @@ static BOOL notification_buffer_purge_if_old(NSValue *key) {
     return NO;
 }
 
-// Check if a JSON parsing error is "incomplete" (unexpected EOF) vs "malformed".
-// Error code 3840 covers both; we distinguish by checking if the input ends
-// with a character that suggests the JSON structure is open and could continue.
+// Decide whether a failed parse means "the document is only partially here"
+// (buffer it and wait for the rest of the write) or "the document is
+// malformed" (reject it). NSJSONSerialization reports both under error 3840 and
+// its wording depends on the OS and on where the cut fell ("Unexpected end of
+// file", "Unterminated string", ...), so the bytes decide instead: a write()
+// boundary can fall inside a string, a number or a keyword, and all of those
+// are still completable. Track string/escape state and nesting depth; the
+// document is a prefix only while a string or a container is still open. A
+// balanced object followed by anything non-whitespace is trailing garbage,
+// which is malformed, not a prefix.
 static BOOL notification_json_incomplete(NSError *error, const char *bytes, size_t len) {
     if (error == nil || ![error.domain isEqualToString:NSCocoaErrorDomain] || error.code != 3840)
         return NO;
-    
-    // Trim trailing whitespace to find the last meaningful character
-    while (len > 0 && isspace((unsigned char) bytes[len - 1]))
-        len--;
-    if (len == 0)
-        return NO;  // empty or whitespace-only is not incomplete
-    
-    // Check if the last character suggests an open JSON structure
-    // that could be completed by adding more data.
-    unsigned char last = bytes[len - 1];
-    
-    // Inside a string (unescaped quote) - would continue the string
-    // We approximate by counting unescaped quotes from the end
-    // For simplicity, if it ends with a quote, it could be an open string
-    if (last == '"')
-        return YES;
-    
-    // Inside an object or array - could add more elements
-    if (last == '{' || last == '[')
-        return YES;
-    
-    // After a comma or colon - expecting a value
-    if (last == ',' || last == ':')
-        return YES;
-    
-    // Any other character (}, ], true, false, null, number, etc.) 
-    // suggests the structure is closed and can't continue.
-    // This includes malformed starts like ',' or '}' or ']' which can't
-    // be completed into valid JSON.
-    return NO;
+
+    // The only document this device accepts is a top-level JSON object.
+    size_t start = 0;
+    while (start < len && isspace((unsigned char) bytes[start]))
+        start++;
+    if (start >= len || bytes[start] != '{')
+        return NO;
+
+    BOOL in_string = NO;
+    BOOL escaped = NO;
+    BOOL closed = NO;
+    long depth = 0;
+    for (size_t i = start; i < len; i++) {
+        unsigned char c = (unsigned char) bytes[i];
+        if (in_string) {
+            if (escaped)
+                escaped = NO;
+            else if (c == '\\')
+                escaped = YES;
+            else if (c == '"')
+                in_string = NO;
+            continue;
+        }
+        if (c == '"') {
+            in_string = YES;
+            continue;
+        }
+        if (isspace(c))
+            continue;
+        if (closed)
+            return NO;  // non-whitespace after the outer object closed
+        if (c == '{' || c == '[') {
+            depth++;
+        } else if (c == '}' || c == ']') {
+            depth--;
+            if (depth < 0)
+                return NO;  // more closers than openers
+            if (depth == 0)
+                closed = YES;
+        }
+        // Any other byte is part of a value (number, true/false/null) and
+        // cannot by itself prove the document malformed at a cut.
+    }
+    // A string or a container still open can be completed by more input.
+    return in_string || depth > 0;
 }
 
 static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *deadline) {
@@ -1466,7 +1513,9 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
         [g_registry_lock unlock];
     }
     if (urlsToPersist != nil && urlsToPersist.count > 0) {
+        notification_registry_init();
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [g_defaults_lock lock];
         NSDictionary *stored = [defaults dictionaryForKey:kNotificationActionURLsDefaultsKey];
         NSMutableDictionary *all = stored != nil ? [stored mutableCopy] : [NSMutableDictionary dictionary];
         all[spec.content.categoryIdentifier] = urlsToPersist;
@@ -1481,7 +1530,7 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
             }
         }
         [defaults setObject:all forKey:kNotificationActionURLsDefaultsKey];
-        [defaults synchronize];
+        [g_defaults_lock unlock];
     }
 
     // A string sound names a file in the guest filesystem. It is read and
@@ -1669,7 +1718,13 @@ static ssize_t notification_write(struct fd *fd, const void *buf, size_t size) {
             // that silently does nothing.
             // Pass the original bytes and len (before whitespace trim) so we
             // can distinguish truly incomplete JSON from malformed JSON.
-            if (notification_json_incomplete(jsonError, bytes, size) && len == size)
+            // The scan must see the whole accumulated document, not just this
+            // chunk: after the first chunk the buffer starts in the middle of a
+            // base64 string, and only the document as a whole shows an open
+            // string. The whitespace gate stays on this write, so an `echo`'d
+            // partial still fails instead of waiting.
+            if (len == size &&
+                    notification_json_incomplete(jsonError, document.bytes, document.length))
                 return (ssize_t) size;
             [g_buffer_lock lock];
             if (g_buffers[key] == buffer)

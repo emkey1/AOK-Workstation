@@ -221,20 +221,22 @@ told about a command you have already started.
     or `level` value; a negative `delay`; `repeat` without a `delay` of at
     least 60; `at` in the past or combined with `delay`; both `image` and
     `imageBase64`; an image that is not `https`, not PNG/JPEG/GIF, or over
-    10 MB; a `sound` path whose file is not CAF, AIFF or WAV, or is over 8 MB;
-    more than 10 buttons, a button without an `id` or `title`, or duplicate
-    button ids; or a write over 16 MiB;
+    10 MB; a `sound` path that is not a regular file (a directory or a FIFO),
+    whose file is not CAF, AIFF or WAV, or that is over 8 MB; more than 10
+    buttons, a button without an `id` or `title`, or duplicate button ids; or a
+    write over 16 MiB;
   - "operation not permitted" (`EPERM`): notifications are not allowed;
   - "connection timed out" (`ETIMEDOUT`): iOS did not answer within five
     seconds — normally the first write, while the permission request is up — or
     an `image` URL did not finish downloading. The five seconds cover the image
     download and the post together, not each;
-  - "input/output error" (`EIO`): an `image` URL could not be fetched;
+  - "input/output error" (`EIO`): an `image` URL could not be fetched, or a
+    `sound` file could not be read or opened (other than the two cases below);
   - "network unreachable" (`ENETUNREACH`): an `image` fetch was attempted from
     a private network namespace (only the initial namespace can reach the
     host network);
   - "no such file" (`ENOENT`), "permission denied" (`EACCES`): a `sound` path
-    could not be opened or read.
+    could not be opened.
 - **Mute does not fail a write.** A muted write returns success, so a script
   cannot tell; the Notifications applet lists it as Muted. A muted write does
   not resolve an `image` or read a `sound` file, so it neither downloads nor
