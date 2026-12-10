@@ -45,7 +45,9 @@ iOS to ask".
 schedule the notification (`delay`, `repeat`, `at`), set a badge and an
 interruption level, group it with a thread, attach an image from an `https` URL
 or from base64 data, name a sound file in the guest filesystem to play, open a
-URL when it is tapped, and define up to ten buttons.
+URL when it is tapped, and define up to ten buttons. A write can also remove
+instead of post: `{"clear":true}` deletes every pending, repeating and delivered
+notification and clears the icon badge.
 The schema and its error contract are in
 [`/AOK/docs/notifications.md`](../../opt/AOK/docs/notifications.md).
 

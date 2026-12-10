@@ -241,6 +241,9 @@ static void notification_registry_trim(NSString *keep) {
 // A guest path, resolved through the VFS when the write is processed. Kept as
 // a path rather than bytes so a muted write does no filesystem I/O.
 @property (nonatomic) NSString *soundPath;
+// A clear-only write: removes every pending and delivered notification, the
+// icon badge and the app's own history. content is nil for it too.
+@property (nonatomic) BOOL clears;
 @end
 
 @implementation AOKNotificationSpec
@@ -486,6 +489,9 @@ static NSDate *notification_parse_date(NSString *string) {
 //   data                         -- a JSON object stored in the notification's userInfo
 //   present                      -- banner/sound/badge/list; a write with ONLY this
 //                                   sets the foreground presentation and posts nothing
+//   clear                        -- true wipes every pending and delivered
+//                                   notification, the icon badge and the history;
+//                                   it must be the only field
 static int notification_parse(NSDictionary *obj,
         AOKNotificationSpec **out_spec,
         UNNotificationPresentationOptions *out_present,
@@ -493,6 +499,22 @@ static int notification_parse(NSDictionary *obj,
     *out_spec = nil;
     *out_present = NOTIFICATION_DEFAULT_PRESENT;
     *out_present_is_set = NO;
+
+    // A clear-only write removes everything instead of posting. It has to stand
+    // alone: a write that also names a notification would be two jobs with no
+    // sane order ("post this" and "remove everything"). clear:false is a no-op
+    // so a script can pass a variable without a branch.
+    id clear = obj[@"clear"];
+    if (clear != nil) {
+        if (!notification_is_boolean(clear))
+            return _EINVAL;
+        if (obj.count > 1)
+            return _EINVAL;
+        AOKNotificationSpec *spec = [AOKNotificationSpec new];
+        spec.clears = [clear boolValue];
+        *out_spec = spec;
+        return 0;
+    }
 
     id present = obj[@"present"];
     if (present != nil) {
@@ -1455,6 +1477,40 @@ static BOOL notification_json_incomplete(NSError *error, const char *bytes, size
     return in_string || depth > 0;
 }
 
+// Wipe every notification this app owns: the scheduled ones (delay, at and
+// repeating included), the delivered ones in Notification Center, the icon
+// badge, and the app's own history list. The badge is the part iOS does not
+// clear by itself: removing a delivered notification leaves the red dot until
+// the count is set back to zero. Not subject to Mute -- removing notifications
+// is not something to be muted.
+static void notification_clear_all(void) {
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    // The removal calls are safe from any thread, but the pre-iOS-16 badge
+    // fallback is UIApplication state and main-thread only, so the whole
+    // sequence runs there. The write waits briefly so the dot is already gone
+    // when the script's write() returns; a stuck completion must not turn a
+    // clear into a long wait, hence the short cap.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [center removeAllPendingNotificationRequests];
+        [center removeAllDeliveredNotifications];
+        if (@available(iOS 16.0, *)) {
+            [center setBadgeCount:0 withCompletionHandler:^(NSError *error) {
+                dispatch_semaphore_signal(done);
+            }];
+        } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            UIApplication.sharedApplication.applicationIconBadgeNumber = 0;
+#pragma clang diagnostic pop
+            dispatch_semaphore_signal(done);
+        }
+    });
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t) (2 * NSEC_PER_SEC)));
+    [AOKNotificationHistory.shared clear];
+}
+
 static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *deadline) {
     AOKNotificationSpec *spec = nil;
     UNNotificationPresentationOptions present = NOTIFICATION_DEFAULT_PRESENT;
@@ -1462,6 +1518,11 @@ static ssize_t notification_process(NSDictionary *object, size_t size, NSDate *d
     int err = notification_parse(object, &spec, &present, &present_is_set);
     if (err != 0)
         return err;
+
+    if (spec.clears) {
+        notification_clear_all();
+        return (ssize_t) size;
+    }
 
     // Record the presentation options for the foreground delegate when this write
     // carried a "present" field; a write without one leaves the stored value (and

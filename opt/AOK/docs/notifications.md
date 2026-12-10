@@ -44,12 +44,35 @@ jq -nc --arg t "$host" --arg b "$msg" '{title:$t, body:$b}' > /dev/notification
 | `actions` | array | up to 10 buttons, described below |
 | `data` | object | any JSON object, stored in the notification's `userInfo`; no `null` values |
 | `present` | array | how notifications show while AOK-Workstation is on screen: any of `"banner"`, `"sound"`, `"badge"`, `"list"` |
+| `clear` | `true` | removes every notification this app posted or scheduled, clears the icon badge and empties the Notifications applet list; it must be the only field |
 
 A write with neither `title` nor `body` is a **present-only** write: it sets the
 foreground presentation (and posts nothing). It may contain only `present`;
 anything that describes a notification (a `sound`, `actions`, `data`, …) is
 rejected rather than silently dropped. Every other write needs at least one
 non-empty title or body, so a title-only or body-only notification is fine.
+
+## Clearing everything
+
+`{"clear":true}` is a write that removes notifications instead of adding one:
+
+```sh
+echo '{"clear":true}' > /dev/notification
+```
+
+It removes the ones iOS is still holding for later — `delay`, `at` and every
+`repeat` — and the ones already delivered in Notification Center, so nothing
+arrives afterwards and none are left to tap. It also sets the icon badge back
+to `0`, which iOS does not do when a notification is removed: without it the red
+dot stays. The Notifications applet's own list is emptied too, so it agrees with
+what the system now has.
+
+`clear` has to be the only field, because "post this" and "remove everything" in
+one write have no sensible order; `{"clear":true,"title":"x"}` is `EINVAL`.
+`{"clear":false}` is a no-op that returns success, so a script can pass a
+variable without a branch. Clearing is not affected by Mute — removing
+notifications is not something to mute — and it does not need notification
+permission.
 
 `present` is remembered: it applies to every notification after it, until the
 app quits. Without one, a notification shows as a banner and in Notification
@@ -196,7 +219,8 @@ notification still posts, but it is treated as a normal one.
   the title, the text, the program and its process ID, the time, and what
   became of it — Shown, Scheduled for a later time, Muted, Not allowed or
   Failed. **Clear** empties it. The list is kept in memory only and holds the
-  last 200.
+  last 200. A [`{"clear":true}`](#clearing-everything) write empties it too,
+  along with the system's notifications and the badge.
 
 ## Notify When Done
 
@@ -216,8 +240,10 @@ told about a command you have already started.
   non-zero:
   - "invalid argument" (`EINVAL`): not one JSON object; a truncated JSON
     object that ended in whitespace; neither a title nor a
-    body (or both empty); a present-only write carrying anything else; a field
-    of the wrong type; a `data` object containing `null`; an unknown `present`
+    body (or both empty); a present-only write carrying anything else; a
+    `clear` that is not `true`/`false`, or any other field beside `clear`; a
+    field of the wrong type; a `data` object containing `null`; an unknown
+    `present`
     or `level` value; a negative `delay`; `repeat` without a `delay` of at
     least 60; `at` in the past or combined with `delay`; both `image` and
     `imageBase64`; an image that is not `https`, not PNG/JPEG/GIF, or over
