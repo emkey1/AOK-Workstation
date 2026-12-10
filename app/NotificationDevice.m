@@ -11,6 +11,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <ctype.h>
 #include <math.h>
+#include <os/lock.h>
 #include <string.h>
 #include "fs/dev.h"
 #include "fs/fd.h"
@@ -1281,27 +1282,38 @@ static NSURL *notification_attachment_url(NSData *data, int *out_err) {
 // named where it is: it is copied there and played by its new name. The name
 // is unique, so editing the guest file later does not change what an already
 // pending notification will play.
+//
+// Only a directory that exists is cached. A failure (a full disk, say) is
+// tried again on the next sound, rather than turning sounds off until the
+// app restarts. Two writers creating it at once is harmless: creating a
+// directory that already exists succeeds.
 static NSURL *notification_sounds_directory(void) {
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     static NSURL *cachedDirectory = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSFileManager *manager = NSFileManager.defaultManager;
-        NSURL *library = [manager URLForDirectory:NSLibraryDirectory
-                                          inDomain:NSUserDomainMask
-                                 appropriateForURL:nil
-                                        create:YES
-                                         error:NULL];
-        if (library == nil)
-            return;
-        NSURL *directory = [library URLByAppendingPathComponent:@"Sounds" isDirectory:YES];
-        if (![manager createDirectoryAtURL:directory
-               withIntermediateDirectories:YES
-                             attributes:nil
-                                  error:NULL])
-            return;
-        cachedDirectory = directory;
-    });
-    return cachedDirectory;
+    os_unfair_lock_lock(&lock);
+    NSURL *directory = cachedDirectory;
+    os_unfair_lock_unlock(&lock);
+    if (directory != nil)
+        return directory;
+
+    NSFileManager *manager = NSFileManager.defaultManager;
+    NSURL *library = [manager URLForDirectory:NSLibraryDirectory
+                                     inDomain:NSUserDomainMask
+                            appropriateForURL:nil
+                                       create:YES
+                                        error:NULL];
+    if (library == nil)
+        return nil;
+    directory = [library URLByAppendingPathComponent:@"Sounds" isDirectory:YES];
+    if (![manager createDirectoryAtURL:directory
+           withIntermediateDirectories:YES
+                            attributes:nil
+                                 error:NULL])
+        return nil;
+    os_unfair_lock_lock(&lock);
+    cachedDirectory = directory;
+    os_unfair_lock_unlock(&lock);
+    return directory;
 }
 
 // The container format decides the extension iOS needs, and rejects a file
