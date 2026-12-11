@@ -59,9 +59,13 @@ Eight workflows, and the interesting thing is which of them gate anything:
 
 - **`ci.yml`** — a Linux build on `ubuntu-24.04`, with a matrix of **clang and
   gcc**. This is the one that catches things.
-- **`build-dev-ipa.yml`** — the app, on `macos-15`, on push. It updates the
-  `dev-latest` release in place, adding the new IPA before removing the old, so
-  a publish that fails part way still leaves a build to download.
+- **`build-dev-ipa.yml`** — the app, on `macos-15`, started by hand. It ran on
+  every push until 2026-12-11, when two pushes in a row were cancelled because
+  no hosted Mac runner took the job; the dev IPA is now built on our own Mac
+  with `tools/dev-ipa.sh build` and published with `tools/dev-ipa.sh publish`,
+  which do the same steps. Either way the `dev-latest` release is updated in
+  place, adding the new IPA before removing the old, so a publish that fails
+  part way still leaves a build to download.
 - **`build-release-ipa.yml`** — triggered by a `builds/iSH-AOK_*` tag
   (Chapter 37).
 - **`build-ktop.yml`** — cross-compiles `ktop`'s prebuilt binaries and commits
@@ -234,6 +238,7 @@ covers.
 
 *Anchors:* [.github/workflows/ci.yml](../../.github/workflows/ci.yml),
 [.github/workflows/build-dev-ipa.yml](../../.github/workflows/build-dev-ipa.yml),
+[tools/dev-ipa.sh](../../tools/dev-ipa.sh),
 [.github/workflows/build-ktop.yml](../../.github/workflows/build-ktop.yml),
 [.github/workflows/build-release-ipa.yml](../../.github/workflows/build-release-ipa.yml),
 `tests/manual/setup-regressions.sh`, `tests/e2e/e2e.bash`,

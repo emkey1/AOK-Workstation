@@ -11,7 +11,7 @@ VERSIONING_SYSTEM = apple-generic
 
 // Port 62078, lockdown (fs/sock.h): refused to every program in the App Store
 // build. YES for Release, which App Store and TestFlight builds are archived
-// from; .github/workflows/build-release-ipa.yml and build-dev-ipa.yml pass NO,
+// from; build-release-ipa.yml, build-dev-ipa.yml and tools/dev-ipa.sh pass NO,
 // since their IPAs are for sideloading. Pass YES to a Debug build to test it.
 // It is acted on in app/AppDelegate.m, which the libiSH-AOKApp target compiles
 // (AppLib.xcconfig turns it into a define), not the iSH-AOK target.

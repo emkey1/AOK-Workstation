@@ -1,8 +1,11 @@
 name: Build Dev IPA
 
+# Started by hand only. From 2026-12-11 the dev IPA is built and published
+# with tools/dev-ipa.sh, after two pushes in a row were cancelled because no
+# hosted Mac runner picked this job up within 15 minutes. This stays as a way
+# to do the same from the Actions tab. It and tools/dev-ipa.sh do the same
+# steps: change one, change the other.
 on:
-  push:
-    branches: [working]
   workflow_dispatch:
 
 concurrency:
