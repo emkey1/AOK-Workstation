@@ -183,9 +183,9 @@ the next version.
 
 ## What's New in 1.3.1 (4000 characters)
 
-Redrafted 2026-12-09 for 572, which replaces 571 as 1.3.1's build, so it
-covers 568 to 572: everything since 1.3 (567). The 2026-11-29 draft covered 568
-only, the 2026-12-07 one 568 to 571. **Not sent**; show it to the user first. It goes on the 1.3.1 version in
+Redrafted 2026-12-12 for 573, which replaces 572 as 1.3.1's build, so it
+covers 568 to 573: everything since 1.3 (567). The 2026-11-29 draft covered 568
+only, the 2026-12-07 one 568 to 571, the 2026-12-09 one 568 to 572. **Not sent**; show it to the user first. It goes on the 1.3.1 version in
 App Store Connect, beside the three tips that version submits. Plain text, as
 the field shows no Markdown.
 
@@ -203,14 +203,14 @@ decides whether that last one belongs here.
 Thank you for using AOK-Workstation. New in this update:
 
 - Sound: programs can play and record through /dev/snd, and read the microphone from /dev/mic. iOS asks for permission the first time.
-- Notifications: a program can post an iOS notification by writing one line of JSON to /dev/notification. Notify When Done, in a terminal's menu, sends one when its command finishes.
+- Notifications: a program can post an iOS notification by writing JSON to /dev/notification, with buttons, an image, its own sound, a link, a time to deliver it, and a way to clear them all. Notify When Done, in a terminal's menu, sends one when its command finishes.
 - Workspace: new Sound and Notifications applets.
 - Keep Keyboard Hidden, in Settings: in programs that use the mouse, a tap is only a click. A two-finger tap brings the keyboard up.
 - Shift, Option and Control with the arrows, Home, End, Page Up/Down and F1-F12 send what an xterm sends.
 - A swipe scrolls less, man and programs that use the mouse, instead of the terminal's history.
 - LLM Chat: Choose Model lists every model a server offers, with a search, and a Free filter where the server marks free models. A reply is saved while it arrives.
 - Leave a Tip, in Settings, if you would like to support development. A tip unlocks nothing; every feature stays free.
-- arm64 programs built for newer CPUs, such as Google's Antigravity CLI, no longer stop with Illegal instruction.
+- arm64 programs built for newer CPUs, such as Google's Antigravity CLI and programs built with return-address signing, no longer stop with Illegal instruction or a segmentation fault.
 - Many system calls now follow the Linux kernel's own rules for permissions, limits and namespaces more closely.
 
 Fixed:
@@ -226,6 +226,19 @@ Fixed:
 - Dragging a Workspace shortcut below the last row puts it at the end.
 
 Sessions suspended by 1.3 won't restore; the app starts fresh.
+```
+
+## TestFlight What to Test, 573 (4000 characters)
+
+Written 2026-12-12 for build 573. Plain ASCII, for the same reason.
+
+```
+Build 573. New since 572:
+
+- Notifications: /dev/notification takes buttons (up to 10, each can open a link), an image from an https URL or base64, your own sound file (CAF, AIFF or WAV), a link opened on tap, a subtitle, a thread, a time to deliver it (at) and repeating. {"clear":true} removes them all and resets the badge. A pretty-printed JSON file can be piped in with cat. See /AOK/docs/notifications.md.
+- arm64: programs built for Armv8.3 or later with return-address signing (as Debian, Ubuntu and Fedora build) no longer die of a segmentation fault at their first function return. Armv8.4's LDAPUR and STLUR run; /proc/cpuinfo lists ilrcpc.
+
+Sessions saved by 572 won't restore; the app starts fresh.
 ```
 
 ## TestFlight What to Test, 572 (4000 characters)
