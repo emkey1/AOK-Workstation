@@ -1568,9 +1568,11 @@ enum sysfs_node_kind {
     sysfs_camera_back_dev,
     sysfs_camera_back_uevent,
     sysfs_camera_back_device,
+    sysfs_camera_back_subsystem,
     sysfs_camera_front_dev,
     sysfs_camera_front_uevent,
     sysfs_camera_front_device,
+    sysfs_camera_front_subsystem,
     sysfs_class_video4linux,
     sysfs_class_video4linux_back,
     sysfs_class_video4linux_front,
@@ -1837,9 +1839,11 @@ static const struct sysfs_node_desc sysfs_node_descs[] = {
     {sysfs_camera_back_dev, sysfs_camera_back_dir, "dev", SYSFS_REG},
     {sysfs_camera_back_uevent, sysfs_camera_back_dir, "uevent", SYSFS_REG},
     {sysfs_camera_back_device, sysfs_camera_back_dir, "device", SYSFS_LNK},
+    {sysfs_camera_back_subsystem, sysfs_camera_back_dir, "subsystem", SYSFS_LNK},
     {sysfs_camera_front_dev, sysfs_camera_front_dir, "dev", SYSFS_REG},
     {sysfs_camera_front_uevent, sysfs_camera_front_dir, "uevent", SYSFS_REG},
     {sysfs_camera_front_device, sysfs_camera_front_dir, "device", SYSFS_LNK},
+    {sysfs_camera_front_subsystem, sysfs_camera_front_dir, "subsystem", SYSFS_LNK},
     {sysfs_class_video4linux, sysfs_class, "video4linux", SYSFS_DIR},
     {sysfs_class_video4linux_back, sysfs_class_video4linux, "video0", SYSFS_LNK},
     {sysfs_class_video4linux_front, sysfs_class_video4linux, "video1", SYSFS_LNK},
@@ -2586,6 +2590,7 @@ static ssize_t sysfs_readlink(struct mount *UNUSED(mount), const char *path,
     // elsewhere is refused without walking anywhere.
     static const char *const link_prefixes[] = {
         "dev/block/", "dev/char/", "devices/platform/", "class/drm/",
+        "class/video4linux/",
     };
     const char *p = path;
     while (*p == '/')
@@ -2638,6 +2643,12 @@ static ssize_t sysfs_readlink(struct mount *UNUSED(mount), const char *path,
             len = snprintf(target, sizeof(target), "../../devices/platform/aok-camera/video1");
             break;
         case sysfs_camera_subsystem:
+        // A node's own subsystem link climbs to the same place its parent's
+        // does: the camera is a platform device, and the nodes under it are
+        // video4linux-class devices hanging off it. Both are one level deeper
+        // than a platform device's node, which is why they climb three.
+        case sysfs_camera_back_subsystem:
+        case sysfs_camera_front_subsystem:
             len = snprintf(target, sizeof(target), "../../../bus/platform");
             break;
         case sysfs_camera_back_device:
