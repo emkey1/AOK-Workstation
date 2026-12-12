@@ -80,11 +80,9 @@ One program can use a camera at a time; a second open of the same node fails wit
 			<key>FooterText</key>
 			<string>Rotates every captured frame 90 degrees clockwise, so a phone held upright gives upright pictures.
 
-The cameras produce frames the way the sensor is mounted: landscape. Hold the phone in portrait and a page of text comes out sideways, reading bottom-to-top, with what should be the bottom left of the scene at the bottom right of the frame. With this on, that page reads normally. Stills, video and read() are all affected.
+The cameras produce frames the way the sensor is mounted: landscape. Hold the phone in portrait and a page of text comes out sideways, reading bottom-to-top. With this on, that page reads normally. Stills, video and read() are all affected.
 
-Off unless you turn it on, and off is what every other V4L2 device does: no rotation, leaving it to the program (ffmpeg -vf transpose=1). Turn it on if you want upright frames without changing your commands.
-
-Width and height swap with the rotation, because turning a picture upright does: a 1920x1080 request becomes a 1080x1920 portrait frame. Every pixel maps one to one, so nothing is scaled, nothing is cropped, and there are no black bars. Programs that expect the sensor's landscape layout should leave this off.</string>
+Off unless you turn it on, and off is what every other V4L2 device does: no rotation, leaving it to the program (ffmpeg -vf transpose=1). Turn it on if you want upright frames without changing your commands.</string>
 			<key>Title</key>
 			<string>Rotate Camera Frames</string>
 			<key>Type</key>
@@ -100,9 +98,7 @@ Width and height swap with the rotation, because turning a picture upright does:
 			<key>Type</key>
 			<string>PSToggleSwitchSpecifier</string>
 					<key>FooterText</key>
-			<string>Frames come from the sensor sideways: holding the phone upright gives a picture turned 90 degrees. This turns every frame 90 degrees clockwise, before it is converted, so NV12, YUYV, MJPEG and read() all see the same upright picture.
-
-The frame's width and height swap with it, because turning a picture upright does. A 1920x1080 request becomes a 1080x1920 portrait frame, mapped one pixel to one pixel: nothing is scaled, nothing is cropped, and there are no black bars.
+			<string>The width and height swap with the rotation, because turning a picture upright does: a 1920x1080 request becomes a 1080x1920 portrait frame. Every pixel maps one to one, so nothing is scaled, nothing is cropped, and there are no black bars.
 
 Leave this off if your program rotates frames itself (ffmpeg -vf transpose=1); doing both turns the picture a second time.</string>
 </dict>
@@ -110,7 +106,7 @@ Leave this off if your program rotates frames itself (ffmpeg -vf transpose=1); d
 			<key>DefaultValue</key>
 			<string>640x480</string>
 			<key>FooterText</key>
-			<string>The size a program is given when it opens /dev/video0 or /dev/video1 without asking for one. Larger sizes are sharper and slower: every frame is converted and copied in the app, and 4K costs roughly 36 times what VGA does.
+			<string>The size a program is given when it opens /dev/video0 or /dev/video1 without asking for one. Larger sizes are sharper and slower: every frame is converted and copied in the app, so 4K costs about 27 times what VGA does, and the 12 MP size about 40 times.
 
 A program that asks for its own size is not affected by this. ffmpeg picks 640x480 unless you pass -video_size, so pass it as well when you want the larger size for one command:
 
