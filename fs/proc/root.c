@@ -2004,8 +2004,17 @@ static int sysfs_node_multiplicity(enum sysfs_node_kind kind) {
     // build flag (fs/camera.c). The two nodes are answered separately: the
     // app registers each camera it finds, and /sys must not describe one it did
     // not.
-    if (kind == sysfs_dev_char_camera || kind == sysfs_camera_dir ||
-            kind == sysfs_camera_back_dir || kind == sysfs_class_video4linux ||
+    //
+    // The containers are answered on EITHER camera, not on the back one: both
+    // hang off one platform device (aok-camera) and one class directory, and a
+    // node whose parent is absent is unreachable even when its own multiplicity
+    // is 1 -- sysfs_lookup_child refuses the path at the parent. Gating them on
+    // the back camera alone said "there is no camera device at all" on hardware
+    // that has only a front one, and then /dev/video1's /sys/dev/char entry
+    // dangled, which is exactly the case v4l2-ctl refuses.
+    if (kind == sysfs_camera_dir || kind == sysfs_class_video4linux)
+        return (camera_sysfs_available(false) || camera_sysfs_available(true)) ? 1 : 0;
+    if (kind == sysfs_dev_char_camera || kind == sysfs_camera_back_dir ||
             kind == sysfs_class_video4linux_back)
         return camera_sysfs_available(false) ? 1 : 0;
     if (kind == sysfs_dev_char_camera_front || kind == sysfs_camera_front_dir ||
