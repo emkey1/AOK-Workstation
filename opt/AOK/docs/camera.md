@@ -42,7 +42,7 @@ waiting for a frame that will not come, and the camera indicator goes out.
 | `VIDIOC_STREAMON` / `STREAMOFF`, `mmap` | streaming capture (`STREAMON` twice is success, as in Linux) |
 | `read(2)` | `MJPEG` frames, one JPEG per call |
 | `VIDIOC_QUERYCTRL` / `G_CTRL` | one read-only control, `frames_dropped` |
-| `VIDIOC_EXPBUF`, `CREATE_BUFS` | `EINVAL` (not offered) |
+| `VIDIOC_EXPBUF`, `CREATE_BUFS` | `ENOTTY` (not offered) |
 | everything else (`*_STD`, tuner, events, `*_EXT_CTRLS`, crop, selection, `DBG_*`) | `ENOTTY` (not in the device's ioctl table) |
 
 Defaults: **`NV12`** (the camera's native format, so no conversion), 640×480,
@@ -64,8 +64,15 @@ the guest laid them out; `struct v4l2_buffer` is 68 bytes on i386 and 88 on a
 `read` returns exactly one frame, never half of one. A buffer too small for the
 frame that is waiting gets `E2BIG` and the frame stays for the next read with
 room; a `read` with nothing waiting blocks (or gets `EAGAIN` with `O_NONBLOCK`).
-If the program falls behind, it gets the newest frame rather than a queue of
-old ones — a camera is live, not a recording.
+
+A reader that falls behind does **not** get a growing queue. `read()` keeps one
+frame: a frame that arrives while the previous one is still unread is dropped and
+counted in `frames_dropped`, so the next `read` returns that waiting frame and
+then the one after it — one frame of latency, not a backlog. The `mmap` path
+behaves the way V4L2 does: a buffer the camera fills stays queued until `DQBUF`
+takes it, so a reader that stops dequeuing keeps the frames already in its
+buffers (oldest first, since that is the order they were queued) and everything
+after them is dropped until it queues again.
 
 ```sh
 # the honest way — let ffmpeg handle framing (it does the S_FMT for you)
@@ -135,7 +142,7 @@ portrait: the size names the camera mode, and the frame is that mode turned
 upright (see [Orientation](#orientation)).
 
 The cameras here advertise up to 4032×3024 — the 12 MP native still size — and
-the picker offers it. 12 MP costs roughly 36× what VGA does per frame, because
+the picker offers it. 12 MP costs roughly 40× what VGA does per frame, because
 every frame is converted and copied in the app, so the larger sizes trade
 smoothness for sharpness; a 12 MP frame is a still, not a video frame rate.
 
@@ -193,14 +200,17 @@ sees the same delay once, at the start, and nothing after it.
 | error | meaning |
 | --- | --- |
 | `EACCES` | the switch is off, or iOS refused the camera |
-| `EBUSY` | another program already holds that camera (or its stream) |
+| `EBUSY` | a descriptor already holds the camera (either node), or the node is streaming |
 | `EIO` | the capture stopped under the reader: app backgrounded, iOS reclaimed the camera, or the switch was turned off |
-| `EBADF` | the node was opened, then that descriptor was closed |
+| `EBADF` | `write(2)` — these are capture nodes; there is no write path |
 | `E2BIG` | `read` buffer smaller than the waiting frame |
+| `EINVAL` | `read` on a node whose format is not `MJPEG`, or a read on a descriptor whose session was closed under it (`dup`'d descriptor) |
 
-The camera is one session per process, because iOS will not let two sessions
-share one: the second `open()` on the same node fails with `EBUSY` until the
-first one closes.
+The camera is one session for the whole app, not one per process: iOS will not
+let two `AVCaptureSession`s capture at once, so a second `open()` of **either**
+node fails with `EBUSY` until the first descriptor closes. Another process is
+refused the same way — two guest programs cannot share the sensor, and a second
+open of `/dev/video1` while `/dev/video0` is open is refused too.
 
 When the app goes to the background, iOS stops camera capture, and so does
 this: readers get `EIO` rather than a silent stall. Coming back to the

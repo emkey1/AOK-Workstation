@@ -181,9 +181,30 @@ static void check_sysfs(int minor, const char *name) {
     snprintf(want, sizeof(want), "DEVNAME=%s\n", name);
     ck("the node's /sys/dev/char uevent names it", strstr(buf, want) != NULL, 1);
 
-    struct stat st;
+    // stat() follows a symlink but does NOT fail on a broken one, so it cannot
+    // tell "listed" from "listed and dangling" -- and a dangling link is what
+    // /sys/class/video4linux had: fs/proc/root.c's readlink early-out lists the
+    // directories it may answer for, and class/video4linux was not in it, so
+    // every link there answered EINVAL. readlink is the check that catches it.
     snprintf(path, sizeof(path), "/sys/class/video4linux/%s", name);
-    ck("  and /sys/class/video4linux lists it", stat(path, &st) == 0, 1);
+    char target[256] = "";
+    ssize_t len = readlink(path, target, sizeof(target) - 1);
+    if (len < 0)
+        target[0] = '\0';
+    else
+        target[len] = '\0';
+    ck("  and /sys/class/video4linux lists it as a resolvable link", len > 0, 1);
+    ck("  whose target names the node", strstr(target, name) != NULL, 1);
+
+    // The directory the link points at must be walkable: that is what a udev
+    // rule or a camera picker does next.
+    snprintf(path, sizeof(path), "/sys/class/video4linux/%s/uevent", name);
+    f = fopen(path, "r");
+    size_t m = f != NULL ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
+    if (f != NULL)
+        fclose(f);
+    buf[m] = '\0';
+    ck("  and its uevent is readable through the link", strstr(buf, want) != NULL, 1);
 }
 
 static int fmt_pix(int fd, unsigned long req, uint32_t *format, uint32_t *w,
