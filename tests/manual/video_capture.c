@@ -205,6 +205,31 @@ static void check_sysfs(int minor, const char *name) {
         fclose(f);
     buf[m] = '\0';
     ck("  and its uevent is readable through the link", strstr(buf, want) != NULL, 1);
+
+    // The node's back-link to the device it hangs off. This was "../..//
+    // aok-camera" -- copied from the GPU's renderD128, which is one directory
+    // deeper under aok-gpu/drm -- so it resolved to /sys/devices/aok-camera,
+    // which does not exist. A node is one level below its platform device, so
+    // the link is just "..".
+    snprintf(path, sizeof(path), "/sys/class/video4linux/%s/device", name);
+    char devtarget[256] = "";
+    len = readlink(path, devtarget, sizeof(devtarget) - 1);
+    if (len < 0)
+        devtarget[0] = '\0';
+    else
+        devtarget[len] = '\0';
+    // The target is "..", because the node sits directly under aok-camera;
+    // what matters is that walking it lands on the platform device, not the
+    // spelling of the link. So read the device's uevent through it.
+    ck("  and its device link is a resolvable link", len > 0, 1);
+    snprintf(path, sizeof(path), "/sys/class/video4linux/%s/device/uevent", name);
+    f = fopen(path, "r");
+    size_t d = f != NULL ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
+    if (f != NULL)
+        fclose(f);
+    buf[d] = '\0';
+    ck("  and its device link reaches the camera platform device",
+       strstr(buf, "aok_camera") != NULL || strstr(buf, "aok-camera") != NULL, 1);
 }
 
 static int fmt_pix(int fd, unsigned long req, uint32_t *format, uint32_t *w,

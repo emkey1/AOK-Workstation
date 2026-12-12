@@ -2643,17 +2643,24 @@ static ssize_t sysfs_readlink(struct mount *UNUSED(mount), const char *path,
             len = snprintf(target, sizeof(target), "../../devices/platform/aok-camera/video1");
             break;
         case sysfs_camera_subsystem:
-        // A node's own subsystem link climbs to the same place its parent's
-        // does: the camera is a platform device, and the nodes under it are
-        // video4linux-class devices hanging off it. Both are one level deeper
-        // than a platform device's node, which is why they climb three.
+            // /sys/devices/platform/aok-camera: three levels up is /sys.
+            len = snprintf(target, sizeof(target), "../../../bus/platform");
+            break;
+        // A node (video0, video1) is ONE level below its platform device, not
+        // three: /sys/devices/platform/aok-camera/video0. So `device` is just
+        // ".." (the aok-camera directory itself), and `subsystem` needs four
+        // levels to reach /sys/bus, not three. Both were written as if the node
+        // were as deep as the GPU's renderD128, which lives at
+        // aok-gpu/drm/renderD128 -- one directory deeper -- and the links
+        // dangled: realpath resolved them to /sys/devices/aok-camera and
+        // /sys/devices/bus/platform, neither of which exists.
         case sysfs_camera_back_subsystem:
         case sysfs_camera_front_subsystem:
-            len = snprintf(target, sizeof(target), "../../../bus/platform");
+            len = snprintf(target, sizeof(target), "../../../../bus/platform");
             break;
         case sysfs_camera_back_device:
         case sysfs_camera_front_device:
-            len = snprintf(target, sizeof(target), "../../../aok-camera");
+            len = snprintf(target, sizeof(target), "..");
             break;
         default:
             return _EINVAL;
