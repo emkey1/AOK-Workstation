@@ -363,8 +363,8 @@ static inline uint8_t video_clamp8(int value) {
 // The direction is measured, not assumed. Held upright, this phone's sensor
 // frame is the scene turned 90 degrees COUNTER-clockwise: the scene's
 // bottom-left appears at the frame's bottom-right, and the scene's bottom-right
-// at the frame's top-right (reported from an iPhone 16 Pro Max with the
-// setting off). Undoing that is a 90 degree CLOCKWISE turn, so for destination
+// at the frame's top-right (reported from a current iPhone with the setting
+// off). Undoing that is a 90 degree CLOCKWISE turn, so for destination
 // pixel (u across, v down) this samples the frame at
 //
 //     srcRow = (1 - u) * height

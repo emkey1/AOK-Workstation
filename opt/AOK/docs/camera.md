@@ -225,7 +225,7 @@ front camera. V4L2 has no rotation control and this device does not invent one,
 so a portrait video needs rotating after the fact — `ffmpeg -vf transpose=1`,
 or `immich`-style EXIF rotation — not a different ioctl. The left edge of a
 landscape frame is the top of the phone when it is held in portrait. (Measured
-on an iPhone 16 Pro Max held upright: a page of text comes out rotated 90°, the
+on a current iPhone held upright: a page of text comes out rotated 90°, the
 text running bottom-to-top, and the scene's bottom-left corner appears at the
 frame's bottom-right — i.e. the frame is the scene turned 90° counter-clockwise.)
 
