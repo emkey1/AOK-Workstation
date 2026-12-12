@@ -599,6 +599,7 @@ arm64/dc_zva.c
 arm64/fcvt_half.c
 arm64/cpu_identity.c
 arm64/arm64_lrcpc.c
+arm64/arm64_pac_ret.c
 riscv64/ptrace_regset.c
 riscv64/riscv64_singlestep.c
 riscv64/jalr_retcache.c

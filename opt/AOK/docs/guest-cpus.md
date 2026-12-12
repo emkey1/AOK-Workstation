@@ -68,7 +68,7 @@ Things worth knowing:
 ## arm64
 
 The arm64 guest reports what an ARMv8 core with the crypto extensions has —
-`fp asimd cpuid aes pmull sha1 sha2 crc32 atomics lrcpc sha3 sha512` — plus **MOPS**,
+`fp asimd cpuid aes pmull sha1 sha2 crc32 atomics lrcpc sha3 sha512 ilrcpc` — plus **MOPS**,
 ARMv8.8's memory-copy and memory-set instructions, which no Apple chip has.
 glibc 2.41 turns `memcpy`, `memmove` and `memset` into a single MOPS
 instruction when it sees the bit, and to a gadget JIT that is one dispatch
@@ -85,9 +85,18 @@ chose MOPS keeps working either way; the instructions always execute.
 `lrcpc` is ARMv8.3's `LDAPR`, the load-acquire a compiler uses for every
 acquire load once the CPU it targets has one. Such a program never asks
 whether it is there: Google's Antigravity CLI (`agy`) is built that way, and
-died with "Illegal instruction" at startup until the guest had it. `LDAPUR`,
-its ARMv8.4 form with an offset (`ilrcpc`), is not implemented, and not
-reported either.
+died with "Illegal instruction" at startup until the guest had it. `ilrcpc`
+is ARMv8.4's `LDAPUR` and `STLUR`, the same load and store with an offset,
+which compilers use once they target v8.4; from build 573 they run, and the
+guest reports them.
+
+Pointer authentication is not reported (no `paca` or `pacg`), because nothing
+signs a pointer here. What compilers emit for it anyway still runs:
+`PACIASP` and `AUTIASP` are no-ops, and from build 573 `RETAA` and `RETAB`
+return through `x30` like `RET`. Debian, Ubuntu and Fedora build with
+`-mbranch-protection=standard`, and a program built that way for ARMv8.3 or
+later ends every function with `RETAA`; before 573 the guest jumped to
+address 0 there and the program died of a segmentation fault.
 
 The guest is not the Apple chip it runs on, and from build 559 it no longer
 says it is. `/proc/cpuinfo`'s `CPU implementer` is `0x00`, the code Arm

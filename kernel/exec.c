@@ -1472,14 +1472,15 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
         // AT_HWCAP: on aarch64, advertise exactly the ISA features the JIT
         // implements, so libc/OpenSSL take their accelerated paths.
         //   FP(0) ASIMD(1) AES(3) PMULL(4) SHA1(5) SHA2(6) CRC32(7)
-        //   ATOMICS(8) CPUID(11) LRCPC(15) SHA3(17) SHA512(21), matching
+        //   ATOMICS(8) CPUID(11) LRCPC(15) SHA3(17) SHA512(21) ILRCPC(26),
+        // matching
         // the ID registers gen.c serves. These hold on EVERY host device:
         // CRC32 and SHA512 run as soft fallbacks where the host CPU lacks
         // the instruction (pre-A10 / pre-A13 — see gen.c's
         // arm64_probe_host_caps), the SHA3 ops are baseline NEON, the LSE
-        // atomics run through C helpers, and LDAPR is a plain load and a
-        // barrier. Deliberately NOT set: ASIMDDP (nothing implements
-        // SDOT/UDOT yet) and ILRCPC (nor LDAPUR). amd64 keeps 0 (that path
+        // atomics run through C helpers, and LDAPR, LDAPUR and STLUR are a
+        // plain access and a barrier. Deliberately NOT set: ASIMDDP (nothing
+        // implements SDOT/UDOT yet). amd64 keeps 0 (that path
         // predates any x86 HWCAP need). Kept in sync with the ID_AA64ISAR0
         // and ISAR1 values.
         // the V setting the new image gets (PR_RISCV_V_SET_CONTROL's next),
@@ -1493,7 +1494,8 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
             // and MIDR itself was SIGILL.
             hwcap = (1u << 0) | (1u << 1) | (1u << 3) | (1u << 4) |
                     (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8) |
-                    (1u << 11) | (1u << 15) | (1u << 17) | (1u << 21);
+                    (1u << 11) | (1u << 15) | (1u << 17) | (1u << 21) |
+                    (1u << 26);
         // riscv64 COMPAT_HWCAP_ISA_*: one bit per ISA letter (bit = c-'a'):
         // rv64imafdcv. Linux has no bits here for the multi-letter extensions
         // (Zba/Zbb/Zbs/Zicond, Zvbb ...); those are in riscv_hwprobe and

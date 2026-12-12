@@ -5719,8 +5719,9 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
             // it. Compilers emit it for acquire loads whenever the target
             // has RCpc, without asking AT_HWCAP: the arm64 Antigravity CLI
             // (agy) carries 32 and died of SIGILL at the first one, during
-            // startup. AT_HWCAP's LRCPC and ID_AA64ISAR1_EL1.LRCPC=1 say
-            // it is here; LDAPUR (FEAT_LRCPC2) is not.
+            // startup. AT_HWCAP's LRCPC says it is here; LDAPUR/STLUR
+            // (FEAT_LRCPC2, the arm after this one) make the ID register's
+            // LRCPC field 2.
             if (opc == 4 && ar == 2 && rs == 31) {
                 extern void gadget_arm64_barrier(void);
                 gen(state, (unsigned long) gen_arm64_ldst_single_gadget(size, 1));
@@ -5740,6 +5741,35 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, rt | ((uint64_t) rn << 8) | ((uint64_t) rs << 16) |
                    ((uint64_t) size << 24) | ((uint64_t) op << 26));
         gen(state, state->arm64_orig_ip);
+        return 1;
+    }
+
+    // LDAPUR/STLUR (FEAT_LRCPC2, Armv8.4): LDAPR and STLR with a signed 9-bit
+    // unscaled offset and no writeback. size:011001:opc:0:imm9:00:Rn:Rt, and
+    // opc reads as LDUR's does: 0 STLUR, 1 LDAPUR, 2 LDAPURS* to 64 bits,
+    // 3 LDAPURS* to 32, so the plain gadget table serves; its NULLs (LDAPURSW
+    // to 32, size 3 with opc 2 or 3) are the unallocated slots. GCC and LLVM
+    // emit these for acquire loads and release stores at an offset once the
+    // target is v8.4. Ordered the way LDAR/STLR are (the exclusive arm
+    // below): a host barrier before a release store, after an acquire load.
+    if ((insn & 0x3f200c00) == 0x19000000) {
+        extern void gadget_arm64_barrier(void);
+        unsigned size = (insn >> 30) & 3;
+        unsigned opc = (insn >> 22) & 3;
+        int64_t imm9 = arm64_sign_extend((insn >> 12) & 0x1ff, 9);
+        unsigned rn = (insn >> 5) & 0x1f;
+        unsigned rt = insn & 0x1f;
+        void *gadget = gen_arm64_ldst_single_gadget(size, opc);
+        if (gadget == NULL)
+            return gen_arm64_undefined(state);
+        if (opc == 0)
+            gen(state, (unsigned long) gadget_arm64_barrier);
+        gen(state, (unsigned long) gadget);
+        gen(state, rt | ((uint64_t) rn << 8) | (0ULL << 16)); // mode 0: offset, no writeback
+        gen(state, (uint64_t) imm9);
+        gen(state, state->arm64_orig_ip); // fault-restart address
+        if (opc != 0)
+            gen(state, (unsigned long) gadget_arm64_barrier);
         return 1;
     }
 
@@ -6051,10 +6081,33 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         return 0;
     }
 
-    // BR, BLR, RET — mask matches arm64_execute()'s (bits[31:25]=1101011).
+    // BR, BLR, RET, and the pointer-authenticating forms that branch to the
+    // same place here (bits[31:25]=1101011).
     if ((insn & 0xfe000000) == 0xd6000000) {
         unsigned opc = (insn >> 21) & 0xf;
         unsigned rn = (insn >> 5) & 0x1f;
+        // Only allocated encodings branch. This arm used to read opc and Rn
+        // and nothing else, so every other bit pattern ran as a branch, and
+        // RETAA/RETAB (opc=2, Rn=11111) ran as RET through register 31: pc 0,
+        // SIGSEGV, and nothing in dmesg to say why. GCC and Clang end every
+        // function with RETAA once the target is Armv8.3 and
+        // -mbranch-protection=standard is on, as Debian, Ubuntu and Fedora
+        // build. Nothing signs a pointer here (PACIASP/AUTIASP are no-ops in
+        // the hint space), so there is nothing to authenticate:
+        //   RETAA/RETAB          (0xd65f0bff, key B 0xd65f0fff) = RET x30
+        //   BRAAZ/BRABZ Xn       (0xd61f081f | Rn<<5, key B bit 10) = BR Xn
+        //   BLRAAZ/BLRABZ Xn     (0xd63f081f | Rn<<5, key B bit 10) = BLR Xn
+        // BRAA/BLRAA/ERETAA (opc 8 and up, a modifier register) stay SIGILL:
+        // ordinary Linux code does not use them.
+        uint32_t plain = insn & 0xfffffc1f;  // BR/BLR/RET Xn: op2=11111, op3=0, op4=0
+        uint32_t pac = insn & 0xfffffbff;    // key bit cleared
+        if ((pac & 0xfffffc1f) == 0xd61f081f || (pac & 0xfffffc1f) == 0xd63f081f) {
+            // BRAAZ/BRABZ, BLRAAZ/BLRABZ: as BR/BLR, through Rn
+        } else if (pac == 0xd65f0bff) {
+            rn = 30; // RETAA/RETAB
+        } else if (plain != 0xd61f0000 && plain != 0xd63f0000 && plain != 0xd65f0000) {
+            return gen_arm64_undefined(state);
+        }
         // These three are the whole of this engine's remaining exits to C --
         // every compile-time-target edge already chains. The _cached variants
         // add a jit_frame.ret_cache lookup on the computed target and dispatch
@@ -6535,7 +6588,7 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
     // for EL0, so real binaries do read them — musl/glibc feature probes).
     // Values advertise exactly what this JIT implements: base FP+AdvSIMD
     // (PFR0), AES+PMULL / SHA1 / SHA2+SHA512 / SHA3 / CRC32 / LSE atomics
-    // (ISAR0), LRCPC (ISAR1), MOPS (ISAR2). SHA512/SHA3/CRC32 hold on every host: gadgets fall back to
+    // (ISAR0), LRCPC2 (ISAR1), MOPS (ISAR2). SHA512/SHA3/CRC32 hold on every host: gadgets fall back to
     // soft implementations where the host instruction is missing. The
     // rest read as zero. Ported from OpenMinis' d5300000 sysreg fallback,
     // with the values matched to OUR feature set rather than theirs.
@@ -6554,9 +6607,9 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
             // CRC32=1 Atomics=2(LSE) SHA3=1
             value = 0x212120 | (1ULL << 32);
         else if (op1 == 0 && crn == 0 && crm == 6 && op2 == 1)
-            // ID_AA64ISAR1_EL1: LRCPC=1, LDAPR (the LSE arm above); 2 would
-            // also claim LDAPUR, which nothing implements
-            value = 1ULL << 20;
+            // ID_AA64ISAR1_EL1: LRCPC=2, LDAPR (the LSE arm above) and
+            // LDAPUR/STLUR (the arm after it)
+            value = 2ULL << 20;
         else if (op1 == 0 && crn == 0 && crm == 6 && op2 == 2)
             // ID_AA64ISAR2_EL1: MOPS=1 (jit/arm64_mops.c)
             value = arm64_mops_advertised() ? 1ULL << 16 : 0;
