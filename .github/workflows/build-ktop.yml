@@ -2,6 +2,10 @@ name: Build ktop prebuilt binaries
 
 on:
   push:
+    # Branches only. A tag push runs this too otherwise (tools/dev-ipa.sh
+    # moving dev-latest did, 2026-12-11), and a tag checkout is a detached
+    # HEAD with nowhere to push the rebuilt binaries.
+    branches: ['**']
     paths:
       - 'opt/AOK/tools/ktop/ktop.c'
       - 'opt/AOK/tools/ktop/Makefile'
