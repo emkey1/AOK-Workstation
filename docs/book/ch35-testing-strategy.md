@@ -55,7 +55,7 @@ whole-system smoke test that no hand-written case would cover.
 
 ## 35.3 What runs automatically
 
-Eight workflows, and the interesting thing is which of them gate anything:
+Seven workflows, and the interesting thing is which of them gate anything:
 
 - **`ci.yml`** — a Linux build on `ubuntu-24.04`, with a matrix of **clang and
   gcc**. This is the one that catches things.
@@ -70,7 +70,7 @@ Eight workflows, and the interesting thing is which of them gate anything:
   (Chapter 37).
 - **`build-ktop.yml`** — cross-compiles `ktop`'s prebuilt binaries and commits
   them back. Section 35.5 is about what that means.
-- **`deploy-site.yml`**, **`update-alpine-repo.yml`** (scheduled),
+- **`update-alpine-repo.yml`** (scheduled),
   **`autolabel.yml`** — supporting infrastructure.
 - **`upload-build.yml`** — inherited from upstream, gated on
   `github.repository == 'ish-app/ish'` and pinned to a retired `macos-12`
