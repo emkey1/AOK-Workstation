@@ -110,7 +110,6 @@ static bool video_node_exists(CameraCapturePosition position) {
 // so a handler that strips only NEXT_CTRL sees 0x40000000 and thinks the walk
 // is already past every control.
 #define V4L2_CTRL_FLAG_NEXT_COMPOUND 0x40000000u
-#define V4L2_CTRL_CLASS_CAMERA 0x009a0000
 
 #define V4L2_PIX_FMT_NV12 0x3231564eu   /* 'NV12' */
 #define V4L2_PIX_FMT_YUYV 0x56595559u   /* 'YUYV' */
@@ -173,19 +172,12 @@ static int video_geometry_clamp(uint32_t value) {
 #define V4L2_NR_S_FMT 5
 #define V4L2_NR_REQBUFS 8
 #define V4L2_NR_QUERYBUF 9
-#define V4L2_NR_G_FBUF 10
-#define V4L2_NR_S_FBUF 11
-#define V4L2_NR_OVERLAY 14
 #define V4L2_NR_QBUF 15
-#define V4L2_NR_EXPBUF 16
 #define V4L2_NR_DQBUF 17
 #define V4L2_NR_STREAMON 18
 #define V4L2_NR_STREAMOFF 19
 #define V4L2_NR_G_PARM 21
 #define V4L2_NR_S_PARM 22
-#define V4L2_NR_G_STD 23
-#define V4L2_NR_S_STD 24
-#define V4L2_NR_ENUMSTD 25
 #define V4L2_NR_ENUMINPUT 26
 #define V4L2_NR_G_CTRL 27
 #define V4L2_NR_S_CTRL 28
@@ -198,25 +190,25 @@ static int video_geometry_clamp(uint32_t value) {
 #define V4L2_NR_TRY_FMT 64
 #define V4L2_NR_ENUM_FRAMESIZES 74
 #define V4L2_NR_ENUM_FRAMEINTERVALS 75
-#define V4L2_NR_DQEVENT 89
-#define V4L2_NR_SUBSCRIBE_EVENT 90
-#define V4L2_NR_UNSUBSCRIBE_EVENT 91
-#define V4L2_NR_CREATE_BUFS 92
 #define V4L2_NR_PREPARE_BUF 93
-// Extended controls (Linux 2.6.32). The numbers are Linux's, but this device
-// deliberately does not advertise them (they are absent from video_ioctl_size,
-// so they answer ENOTTY): G_EXT_CTRLS carries a guest pointer to the control
-// array, which this ioctl path cannot marshal, and v4l2-ctl falls back to the
-// legacy QUERYCTRL/G_CTRL path when QUERY_EXT_CTRL is unsupported.
-#define V4L2_NR_QUERY_EXT_CTRL 103
-#define V4L2_NR_G_EXT_CTRLS 71
-#define V4L2_NR_S_EXT_CTRLS 72
-#define V4L2_NR_TRY_EXT_CTRLS 73
-#define V4L2_NR_G_CROPCAP 58        // VIDIOC_CROPCAP
-#define V4L2_NR_G_JPEGCOMP 61
-#define V4L2_NR_G_ENC_INDEX 76
 // Query menu for menu-type controls
 #define V4L2_NR_QUERYMENU 37
+// Deliberately NOT implemented, and therefore deliberately not listed here
+// nor in video_ioctl_table: G/S/TRY_EXT_CTRLS (71-73) and QUERY_EXT_CTRL
+// (103), G/S_FBUF (10-11), OVERLAY (14), EXPBUF (16), G/S_STD (23-24),
+// ENUMSTD (25), G_CROPCAP (58), G_JPEGCOMP (61), G_ENC_INDEX (76), DQEVENT
+// (89), SUBSCRIBE/UNSUBSCRIBE_EVENT (90-91) and CREATE_BUFS (92).
+//
+// video_ioctl_size refuses any command number it does not list, so those reach
+// the kernel's own default and answer ENOTTY -- what a driver that does not
+// implement an op returns. Writing a handler that answered EINVAL instead would
+// claim the op exists, which is what v4l2-compliance fails a driver for.
+//
+// The extended-controls numbers are the one place this costs something: a
+// control below V4L2_CID_PRIVATE_BASE can only be discovered through
+// QUERY_EXT_CTRL, so this device's frames_dropped control at PRIVATE_BASE is
+// reachable through the legacy QUERYCTRL/G_CTRL pair only. v4l2-ctl still uses
+// it; the compliance suite's control walk does not, and reports it.
 
 #define V4L2_IOC_NR(cmd) ((unsigned) (cmd) & 0xffu)
 #define V4L2_IOC_TYPE(cmd) (((unsigned) (cmd) >> 8) & 0xffu)
@@ -667,10 +659,14 @@ static NSMutableData *video_frame_to_bgra(CVPixelBufferRef pixelBuffer) {
 
 // ---- the per-fd state -------------------------------------------------------
 
+// No "being written right now" flag: a frame is converted before the lock is
+// taken and then searched for, written into and marked filled entirely inside
+// it, and CameraCapture delivers frames on one serial queue, so two writers
+// can never pick the same buffer. A flag here would be state nothing sets --
+// which is what it was before it was removed.
 typedef struct {
     bool queued;      // QBUF done: the driver may fill it
     bool filled;      // filled and waiting for DQBUF
-    bool filling;     // a frame is being written into it right now
     uint32_t bytesused;
     uint32_t sequence;
     struct timespec timestamp;
@@ -1052,7 +1048,7 @@ typedef struct {
         return _EINVAL;
     }
     video_buffer_state *state = &_buffers[buffer->index];
-    if (state->queued || state->filling) {
+    if (state->queued) {
         unlock(&_lock);
         return _EINVAL;
     }
@@ -1207,7 +1203,7 @@ typedef struct {
     if (_photoMode && !_photoPending && !_error) {
         if (_streaming && _hostFD >= 0) {
             for (uint32_t i = 0; i < self.bufferCount; i++) {
-                if (_buffers[i].queued && !_buffers[i].filled && !_buffers[i].filling) {
+                if (_buffers[i].queued && !_buffers[i].filled) {
                     need = YES;
                     break;
                 }
@@ -1298,7 +1294,7 @@ typedef struct {
         }
         int found = -1;
         for (uint32_t i = 0; i < self.bufferCount; i++) {
-            if (_buffers[i].queued && !_buffers[i].filled && !_buffers[i].filling) {
+            if (_buffers[i].queued && !_buffers[i].filled) {
                 found = (int) i;
                 break;
             }
@@ -1545,7 +1541,7 @@ typedef struct {
         if (streaming && _hostFD >= 0) {
             int found = -1;
             for (uint32_t i = 0; i < self.bufferCount; i++) {
-                if (_buffers[i].queued && !_buffers[i].filled && !_buffers[i].filling) {
+                if (_buffers[i].queued && !_buffers[i].filled) {
                     found = (int) i;
                     break;
                 }
@@ -2255,60 +2251,18 @@ static int video_ioctl_locked(struct fd *fd, int cmd, void *arg, CameraDeviceFil
             return 0;
         }
 
-        // Extended controls: deliberately not advertised. G_EXT_CTRLS carries
-        // a guest pointer to the control array, which this ioctl path cannot
-        // marshal, and none of the extended-control requests are listed in
-        // video_ioctl_size, so they answer ENOTTY. v4l2-ctl then falls back to
-        // the legacy QUERYCTRL/G_CTRL path handled above. The cases stay for
-        // the day the numbers are wired up.
-        case V4L2_NR_G_EXT_CTRLS: {
-            if (size < 16)
-                return _EINVAL;
-            uint8_t *p = arg;
-            uint32_t ctrl_class = video_rd32(p + 0);
-            if (ctrl_class != V4L2_CTRL_CLASS_CAMERA)
-                return _EINVAL;
-            // No controls in this class. Return success with count=0.
-            video_wr32(p + 4, 0);
-            video_wr32(p + 8, 0);   // error_idx = 0
-            return 0;
-        }
-        case V4L2_NR_S_EXT_CTRLS:
-        case V4L2_NR_TRY_EXT_CTRLS: {
-            return _EINVAL;
-        }
-
-        // No tuner, no analog standard, no dmabuf export, no events. EXPBUF
-        // and CREATE_BUFS are absent from the table for the same reason and
-        // answer ENOTTY: the kernel's ioctl dispatch returns -ENOTTY for any
-        // op the driver does not implement, and v4l2-compliance reads an
-        // EINVAL there as "the op exists but is broken" and then fails the
-        // whole buffer test on it.
+        // Every other request -- tuner, analog standard, events, crop,
+        // selection, dmabuf export, CREATE_BUFS, the extended controls -- is
+        // absent from video_ioctl_table, and video_ioctl_size refuses anything
+        // it does not list before this function is reached. That is what makes
+        // them ENOTTY, which is what the kernel returns for an op the driver
+        // does not implement; v4l2-compliance reads an EINVAL there as "the op
+        // exists but is broken" and fails the whole buffer test on it. This
+        // default is therefore the only path those requests take, and there
+        // must be no case for them above claiming otherwise.
         case V4L2_NR_S_CTRL:
-        case V4L2_NR_G_STD:
-        case V4L2_NR_S_STD:
-        case V4L2_NR_ENUMSTD:
-        case V4L2_NR_DQEVENT:
-        case V4L2_NR_SUBSCRIBE_EVENT:
-        case V4L2_NR_UNSUBSCRIBE_EVENT:
-        case V4L2_NR_G_FBUF:
-        case V4L2_NR_S_FBUF:
-        case V4L2_NR_OVERLAY:
-            return _EINVAL;
-        // Crop capabilities, JPEG compression, encoder index - not supported.
-        // Return success with zeroed buffer so v4l2-ctl --all doesn't crash
-        // when it reads the uninitialized output structure.
-        case V4L2_NR_G_CROPCAP:
-        case V4L2_NR_G_JPEGCOMP:
-        case V4L2_NR_G_ENC_INDEX: {
-            if (size > 0) {
-                uint8_t *p = arg;
-                memset(p, 0, size);
-            }
-            return 0;
-        }
-        // QUERYMENU for menu-type controls (used by v4l2-ctl --list-ctrls-menus
-        // which --all may invoke). We have no menu controls, so return EINVAL.
+        // QUERYMENU for menu-type controls (v4l2-ctl --list-ctrls-menus). This
+        // device has no menu controls, so there is no menu to return.
         case V4L2_NR_QUERYMENU:
             return _EINVAL;
     }
