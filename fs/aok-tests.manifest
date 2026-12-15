@@ -319,6 +319,7 @@ fcntl_lock_validation.c
 tty_line_discipline.c
 tty_ctty_ioctls.c
 tty_job_control.c
+tty_open_race.c
 mmap_validation.c
 madvise_lazy_reservation.c
 mmap_lazy_split_commit.c

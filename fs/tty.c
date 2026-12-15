@@ -99,6 +99,11 @@ struct tty *tty_get(struct tty_driver *driver, int type, int num) {
             return ERR_PTR(_ENOMEM);
         }
 
+        // init runs with ttys_lock held and must not let go of it. The slot
+        // is filled only once it returns, so a hook that drops the lock lets
+        // a second open of the same device in to find the slot empty and
+        // make a second tty for it (the app's console driver did; see
+        // ios_tty_init).
         if (driver->ops->init) {
             int err = driver->ops->init(tty);
             if (err < 0) {

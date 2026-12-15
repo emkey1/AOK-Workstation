@@ -1406,20 +1406,29 @@ NSString *ISHPasteSequence(NSString *text, BOOL bracketed, BOOL execute) {
 @end
 
 
+// Called from tty_get with ttys_lock held, on whichever thread is opening the
+// terminal, and it must stay held: tty_get puts the new tty in its slot only
+// when this returns.
+//
+// This used to hop to the main thread, and let go of ttys_lock to do it (the
+// main thread takes that lock too, so waiting for it with the lock held is a
+// deadlock). A second open of the same terminal that arrived meanwhile found
+// the slot empty and made a second tty for one device: each opener held a
+// different terminal, and the first of the two to close cleared the slot and
+// this Terminal's pointer for both. The System Console then showed getty's
+// prompt and took no input -- its Terminal had no tty, and input for a
+// terminal with none is dropped. init, the rc scripts and getty all open the
+// console during boot, so it came and went with timing.
+// tests/manual/tty_open_race.c.
+//
+// Nothing here needs the main thread. The hop dates from when a Terminal made
+// its web view as it was created; the web view is made on first use now, the
+// registry is under @synchronized(Terminal.class), and -setTty: sends its own
+// main-thread work there itself. ios_tty_cleanup has always run this way.
 static int ios_tty_init(struct tty *tty) {
-    // This is called with ttys_lock but that results in deadlock since the main thread can also acquire ttys_lock. So release it.
-    unlock(&ttys_lock);
-    void (^init_block)(void) = ^{
-        Terminal *terminal = [Terminal terminalWithType:tty->type number:tty->num];
-        tty->data = (void *) CFBridgingRetain(terminal);
-        terminal.tty = tty;
-    };
-    if ([NSThread isMainThread])
-        init_block();
-    else
-        dispatch_sync(dispatch_get_main_queue(), init_block);
-
-    lock(&ttys_lock, 0);
+    Terminal *terminal = [Terminal terminalWithType:tty->type number:tty->num];
+    tty->data = (void *) CFBridgingRetain(terminal);
+    terminal.tty = tty;
     return 0;
 }
 
