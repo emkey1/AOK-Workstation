@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-660 C programs in `tests/manual/`, of which **610 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+661 C programs in `tests/manual/`, of which **611 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -480,6 +480,7 @@ does not say what it is for.
 | `tty_hangup_signal.c` | yes | A terminal going away signals its session leader. |
 | `tty_job_control.c` | yes | Job control and XON/XOFF flow control: four things AOK's terminals did not do. |
 | `tty_line_discipline.c` | yes | Line-discipline editing and the non-canonical read timer. |
+| `tty_open_race.c` | yes | Processes that open the same unused terminal at the same moment must all get the SAME terminal. |
 | `udp_connect_port0.c` | yes | udp_connect_port0: a UDP socket may connect() to port 0, as Linux allows. |
 | `udp_suspend_rebuild.c` | — | A bound UDP socket through an iOS suspension (fs/sockrestart.c). iOS defuncts every TCP and UDP socket of a suspended app; a defunct UDP socket... |
 | `uid_drop_regress.c` | — | Dropping uid and gid as root sticks: setuid, seteuid, setgid and setegid cannot get the old ids back, with or without PR_SET_KEEPCAPS. |

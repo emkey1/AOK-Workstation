@@ -228,6 +228,20 @@ Fixed:
 Sessions suspended by 1.3 won't restore; the app starts fresh.
 ```
 
+## TestFlight What to Test, 574 (4000 characters)
+
+Written 2026-12-15 for build 574. Plain ASCII, for the same reason. If 574
+becomes 1.3.1's build, What's New above wants one more line under Fixed: "The
+System Console no longer stops taking typing after some launches."
+
+```
+Build 574. One fix since 573:
+
+- A System Console that showed its login prompt and took no typing, after some launches, until the app was started again. If a terminal ever stops taking typing while the rest of the app works, please send feedback saying which terminal it was.
+
+Sessions saved by 573 won't restore; the app starts fresh.
+```
+
 ## TestFlight What to Test, 573 (4000 characters)
 
 Written 2026-12-12 for build 573. Plain ASCII, for the same reason.
