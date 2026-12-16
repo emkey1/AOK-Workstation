@@ -29,6 +29,7 @@ provision-ultimate-pscal.sh
 mount-root.sh
 manage-roots.sh
 suspend.sh
+notify.sh
 setup-wayland.sh
 setup-wayland-extras.sh
 setup-gpu.sh

@@ -18,6 +18,31 @@ one from shell variables, `jq` does the quoting for you:
 jq -nc --arg t "$host" --arg b "$msg" '{title:$t, body:$b}' > /dev/notification
 ```
 
+## Without JSON: `notify.sh`
+
+`/AOK/tools/notify.sh` writes the JSON for you, with an option for each common
+field, and quotes whatever you give it:
+
+```sh
+/AOK/tools/notify.sh "make finished"                 # a body alone
+/AOK/tools/notify.sh Build "make finished"           # a title and a body
+make && /AOK/tools/notify.sh -t make -b done -S      # with the default sound
+/AOK/tools/notify.sh -t Tea -b Ready -d 180          # in three minutes
+/AOK/tools/notify.sh -t "$host" -b "$msg" -i backup  # replaces the last "backup" one
+tail -1 build.log | /AOK/tools/notify.sh -t Build -b -   # the body from standard input
+/AOK/tools/notify.sh -t Deploy? --button yes:Deploy:https://example.com/deploy
+/AOK/tools/notify.sh --clear                         # remove them all
+```
+
+`--help` lists every option: title, subtitle, body, sound or a sound file,
+delay, repeat, at, url, id, badge, level, thread, image, up to 10 buttons, and
+clear. `-n` prints the JSON instead of posting it, which is a quick way to see
+what to write yourself for the fields it has no option for (`data`, `present`,
+`imageBase64`, a button's `destructive` and the rest). It needs only `sh` and
+`awk`, so it runs in any root, Alpine's busybox included; an error in its
+options exits 2 before anything is written, and the device's own errors (below)
+come through as they are.
+
 ## The fields
 
 | field | type | what it does |

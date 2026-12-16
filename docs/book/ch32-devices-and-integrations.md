@@ -48,6 +48,8 @@ or from base64 data, name a sound file in the guest filesystem to play, open a
 URL when it is tapped, and define up to ten buttons. A write can also remove
 instead of post: `{"clear":true}` deletes every pending, repeating and delivered
 notification and clears the icon badge.
+`/AOK/tools/notify.sh` builds that object from options
+(`notify.sh -t make -b done -S`), for scripts that would rather not quote JSON.
 The schema and its error contract are in
 [`/AOK/docs/notifications.md`](../../opt/AOK/docs/notifications.md).
 
