@@ -1703,20 +1703,8 @@ static syscall_t amd64_syscall_table[470] = {
     [328] = (syscall_t) sys_pwritev2_amd64,
     [332] = (syscall_t) sys_statx_amd64,
     [334] = (syscall_t) sys_rseq,
-    [403] = (syscall_t) sys_clock_gettime64,
-    [404] = (syscall_t) sys_clock_settime64,
-    [406] = (syscall_t) sys_clock_getres_time64,
-    [407] = (syscall_t) sys_clock_nanosleep_time64,
-    [408] = (syscall_t) sys_timer_gettime64,
-    [409] = (syscall_t) sys_timer_settime64,
-    [410] = (syscall_t) sys_timerfd_gettime64,
-    [411] = (syscall_t) sys_timerfd_settime64,
-    [412] = (syscall_t) sys_utimensat64,
-    [413] = (syscall_t) sys_pselect_time64,
-    [414] = (syscall_t) sys_ppoll_time64,
-    [417] = (syscall_t) sys_recvmmsg_time64,
-    [421] = (syscall_t) sys_rt_sigtimedwait_time64,
-    [422] = (syscall_t) sys_futex_time64,
+    // 403-423 are i386's *_time64 calls. x86_64 has no system calls
+    // there (its time_t was always 64-bit) and Linux answers ENOSYS.
     [424] = (syscall_t) sys_pidfd_send_signal,
     [425] = (syscall_t) syscall_stub_silent, // io_uring_setup
     [426] = (syscall_t) syscall_stub_silent, // io_uring_enter
@@ -4298,67 +4286,6 @@ static bool handle_amd64_native_memory_syscall(struct cpu_state *cpu, qword_t sy
         amd64_syscall_result_dword(cpu, sys_waitid_guest(
                 (int_t) raw_args[0], (pid_t_) raw_args[1], raw_args[2], (int_t) raw_args[3]));
         return true;
-    case 422:
-    {
-        dword_t result = sys_futex_time64_guest(
-                raw_args[0], (dword_t) raw_args[1], (dword_t) raw_args[2], raw_args[3],
-                raw_args[4], (dword_t) raw_args[5]);
-        if (syscall_result_should_restart(&result)) {
-            prepare_syscall_restart(cpu, &amd64_syscall_dispatch, syscall_num, raw_args[0]);
-        } else {
-            amd64_syscall_result_dword(cpu, result);
-        }
-        return true;
-    }
-    case 421:
-        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_rt_sigtimedwait_time64_guest(
-                raw_args[0], raw_args[1], raw_args[2], (uint_t) raw_args[3]));
-        return true;
-    case 417:
-        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_recvmmsg_time64_guest(
-                (fd_t) raw_args[0], raw_args[1], (uint_t) raw_args[2], (int_t) raw_args[3],
-                raw_args[4]));
-        return true;
-    case 403:
-        amd64_syscall_result_dword(cpu, sys_clock_gettime64_guest(
-                (dword_t) raw_args[0], raw_args[1]));
-        return true;
-    case 406:
-        amd64_syscall_result_dword(cpu, sys_clock_getres_time64_guest(
-                (dword_t) raw_args[0], raw_args[1]));
-        return true;
-    case 407:
-        amd64_syscall_result_dword(cpu, sys_clock_nanosleep_time64_guest(
-                (dword_t) raw_args[0], (int_t) raw_args[1], raw_args[2], raw_args[3]));
-        return true;
-    case 408:
-        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_timer_gettime64_guest(
-                (dword_t) raw_args[0], raw_args[1]));
-        return true;
-    case 409:
-        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_timer_settime64_guest(
-                (dword_t) raw_args[0], (int_t) raw_args[1], raw_args[2], raw_args[3]));
-        return true;
-    case 410:
-        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_timerfd_gettime64_guest(
-                (fd_t) raw_args[0], raw_args[1]));
-        return true;
-    case 411:
-        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_timerfd_settime64_guest(
-                (fd_t) raw_args[0], (int_t) raw_args[1], raw_args[2], raw_args[3]));
-        return true;
-    case 412: // utimensat64 == utimensat on amd64 (64-bit time_t); use the full-width handler
-        amd64_syscall_result_dword(cpu, sys_utimensat_amd64_guest(
-                (fd_t) raw_args[0], raw_args[1], raw_args[2], (dword_t) raw_args[3]));
-        return true;
-    case 413: // pselect6_time64 == pselect6 on amd64; use the full-width handler
-        amd64_syscall_result_dword(cpu, sys_pselect_amd64_guest(
-                (fd_t) raw_args[0], raw_args[1], raw_args[2], raw_args[3], raw_args[4], raw_args[5]));
-        return true;
-    case 414: // ppoll_time64 == ppoll on amd64; use the full-width handler
-        amd64_syscall_result_dword(cpu, sys_ppoll_amd64_guest(
-                raw_args[0], (dword_t) raw_args[1], raw_args[2], raw_args[3], (dword_t) raw_args[4]));
-        return true;
     case 59:
         amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_execve_guest(
                 raw_args[0], raw_args[1], raw_args[2]));
@@ -4716,11 +4643,6 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 228: // clock_gettime
     case 290: // eventfd2
     case 293: // pipe2
-    case 403: // clock_gettime64
-    case 404: // clock_settime64
-    case 406: // clock_getres_time64
-    case 408: // timer_gettime64
-    case 410: // timerfd_gettime64
     case 435: // clone3
     case 319: // memfd_create
     case 434: // pidfd_open(pid, flags)
@@ -4807,11 +4729,6 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 302: // prlimit64
     case 307: // sendmmsg
     case 223: // timer_settime
-    case 407: // clock_nanosleep_time64
-    case 409: // timer_settime64
-    case 411: // timerfd_settime64
-    case 412: // utimensat64
-    case 421: // rt_sigtimedwait_time64
     case 437: // openat2
     case 439: // faccessat2 wired to faccessat for now
     case 452: // fchmodat2
@@ -4845,8 +4762,6 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 322: // execveat
     case 247: // waitid
     case 312: // kcmp(pid1, pid2, type, idx1, idx2)
-    case 414: // ppoll_time64
-    case 417: // recvmmsg_time64
         return 5;
     // fsopen/fsconfig/move_mount (429-431) are handled natively in
     // handle_amd64_native_memory_syscall (their pointer args need full
@@ -4860,8 +4775,6 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 202: // futex
     case 275: // splice
     case 310: // process_vm_readv
-    case 413: // pselect_time64
-    case 422: // futex_time64
     case 441: // epoll_pwait2
         return 6;
     default:
@@ -5261,7 +5174,6 @@ static bool marshal_syscall_args_legacy(enum guest_abi abi, qword_t syscall_num,
             args[5] = 0;
             return true;
         case 202: // futex
-        case 422: // futex_time64
             args[0] = (dword_t) raw_args[0];
             args[1] = (dword_t) raw_args[1];
             args[2] = (dword_t) raw_args[2];
