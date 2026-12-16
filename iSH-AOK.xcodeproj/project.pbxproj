@@ -151,6 +151,7 @@
 		66F6D8D15BB25D55FC157BDD /* LLMChatViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 8A878C6B5BF3537BE23A280C /* LLMChatViewController.m */; };
 		7D1582A708E54A98CEF01901 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 27540C36CB55E575C077AB88 /* AVFoundation.framework */; };
 		826E8F9723237C5BAA6FDD6A /* WorkspaceMarkdownViewer.m in Sources */ = {isa = PBXBuildFile; fileRef = 3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */; };
+		C1084CFCB7B867CF408A9ADE /* WorkspaceViewController+Layout.m in Sources */ = {isa = PBXBuildFile; fileRef = D05863F9085D36598207FD53 /* WorkspaceViewController+Layout.m */; };
 		BFC7039F53E629C77510A75A /* WorkspaceViewController+Dock.m in Sources */ = {isa = PBXBuildFile; fileRef = A0BB1A2F5B228DB4110DC713 /* WorkspaceViewController+Dock.m */; };
 		5360470F97806C4A4AFA3E36 /* WorkspaceViewController+Scenes.m in Sources */ = {isa = PBXBuildFile; fileRef = F881FA5D1991DA2E400A6ABD /* WorkspaceViewController+Scenes.m */; };
 		DCB7E8C4886182388A1C1E51 /* WorkspaceToolBase.m in Sources */ = {isa = PBXBuildFile; fileRef = 0762E4E96FD5938C375AB9E9 /* WorkspaceToolBase.m */; };
@@ -488,6 +489,7 @@
 		340B757F7B6F0A41BD73AE7D /* AudioPCMDecoder_Vorbis.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = AudioPCMDecoder_Vorbis.m; sourceTree = "<group>"; };
 		37D9BDEB8D8CF285B64CA4C9 /* LLMChatSettings.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LLMChatSettings.m; sourceTree = "<group>"; };
 		3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceMarkdownViewer.m; sourceTree = "<group>"; };
+		D05863F9085D36598207FD53 /* WorkspaceViewController+Layout.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Layout.m"; sourceTree = "<group>"; };
 		A0BB1A2F5B228DB4110DC713 /* WorkspaceViewController+Dock.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Dock.m"; sourceTree = "<group>"; };
 		F881FA5D1991DA2E400A6ABD /* WorkspaceViewController+Scenes.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Scenes.m"; sourceTree = "<group>"; };
 		0762E4E96FD5938C375AB9E9 /* WorkspaceToolBase.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceToolBase.m; sourceTree = "<group>"; };
@@ -1334,6 +1336,7 @@
 				438B54F5AE6878B6B1BF54F1 /* WorkspaceMarkdownViewer.h */,
 				2F6AEA852CB04FE1C0573ABE /* WorkspaceInternal.h */,
 				3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */,
+				D05863F9085D36598207FD53 /* WorkspaceViewController+Layout.m */,
 				A0BB1A2F5B228DB4110DC713 /* WorkspaceViewController+Dock.m */,
 				F881FA5D1991DA2E400A6ABD /* WorkspaceViewController+Scenes.m */,
 				0762E4E96FD5938C375AB9E9 /* WorkspaceToolBase.m */,
@@ -2502,6 +2505,7 @@
 				AC2AD539A8142C5355A695B7 /* ShellFileBrowser.m in Sources */,
 				AC2AD539A8142C5355A695C1 /* Snippets.m in Sources */,
 				826E8F9723237C5BAA6FDD6A /* WorkspaceMarkdownViewer.m in Sources */,
+				C1084CFCB7B867CF408A9ADE /* WorkspaceViewController+Layout.m in Sources */,
 				BFC7039F53E629C77510A75A /* WorkspaceViewController+Dock.m in Sources */,
 				5360470F97806C4A4AFA3E36 /* WorkspaceViewController+Scenes.m in Sources */,
 				DCB7E8C4886182388A1C1E51 /* WorkspaceToolBase.m in Sources */,

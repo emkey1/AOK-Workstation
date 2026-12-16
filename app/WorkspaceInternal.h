@@ -21,6 +21,7 @@
 #pragma clang diagnostic ignored "-Wnullability-completeness"
 
 @class ISHWorkspaceContainedWindowView;
+@class ISHWorkspaceTerminalTabsViewController;
 
 @interface WorkspaceViewController () <UIGestureRecognizerDelegate>
 
@@ -71,8 +72,6 @@
 - (void)workspaceWorkspacesFrameDidChange:(NSNotification *)notification;
 - (NSDictionary<NSString *, NSNumber *> *)absoluteFrameDescriptorForFrame:(CGRect)frame;
 - (void)applyAbsoluteFrameDescriptor:(NSDictionary<NSString *, id> *)descriptor toWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (NSString *)currentWorkspaceLayoutStorageIdentifier;
-- (NSArray<NSDictionary<NSString *, id> *> *)savedWorkspaceLayoutForCurrentScene;
 - (void)openDashboardWindow:(id)sender;
 - (void)openTerminalHerePreferringConsole:(BOOL)preferConsole;
 - (ISHWorkspaceContainedWindowView *)desktopWindowForToolIdentifier:(NSString *)toolIdentifier;
@@ -83,9 +82,6 @@
 // Called by the tools; defined in WorkspaceViewController.m with no declaration
 // before they moved out.
 - (void)resizeDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView toSize:(CGSize)size animated:(BOOL)animated;
-- (BOOL)workspaceDesktopsArrangementIsSaved;
-- (void)saveWorkspaceDesktops;
-- (void)restoreWorkspaceDesktops;
 - (void)runLauncherShortcutWithCommand:(NSString *)command title:(NSString *)title;
 - (void)presentAddLauncherOptionsFromView:(UIView *)sourceView path:(NSArray<NSNumber *> *)path;
 - (void)presentEditLauncherShortcutAtPath:(NSArray<NSNumber *> *)path index:(NSUInteger)index;
@@ -108,6 +104,30 @@
 - (NSString *)currentWorkspaceDisplayName;
 - (nullable ISHWorkspaceContainedWindowView *)openDesktopTerminalHerePreferringConsole:(BOOL)preferConsole reuseExisting:(BOOL)reuseExisting trackPrimaryRole:(BOOL)trackPrimaryRole;
 - (void)presentDesktopRootMenuFromView:(UIView *)sourceView sourceRect:(CGRect)sourceRect;
+- (NSDictionary<NSString *, NSNumber *> *)normalizedFrameDescriptorForFrame:(CGRect)frame;
+- (NSString *)persistentTerminalRoleForWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (ISHWorkspaceContainedWindowView *)desktopWindowDisplayingTerminalUUID:(NSUUID *)terminalUUID;
+- (void)applyDesktopVisibility;
+- (void)assignRestoredWindow:(ISHWorkspaceContainedWindowView *)windowView toDesktopFromDescriptor:(NSDictionary<NSString *, id> *)descriptor;
+- (NSDictionary<NSString *, id> *)desktopsLayoutDescriptor;
+- (nullable ISHWorkspaceTerminalTabsViewController *)terminalTabsForWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (NSArray<TerminalViewController *> *)terminalViewControllersInWindow:(ISHWorkspaceContainedWindowView *)windowView;
+@end
+
+// Defined in WorkspaceViewController+Layout.m.
+@interface WorkspaceViewController (Layout)
+- (NSDictionary<NSString *, id> *)savedLayout:(NSArray<NSDictionary<NSString *, id> *> *)savedLayout toolDescriptorForIdentifier:(NSString *)toolIdentifier;
+- (void)captureTerminalContentsThen:(dispatch_block_t)completion;
+- (NSArray<NSDictionary<NSString *, id> *> *)workspaceSuspendLayoutDescriptors;
+- (void)saveWorkspaceLayout:(id)sender;
+- (void)restoreWorkspaceLayout:(id)sender;
+- (NSArray<NSDictionary<NSString *, id> *> *)savedWorkspaceDesktops;
+- (void)applyResumeWorkspaceLayout:(NSArray<NSDictionary<NSString *, id> *> *)layout;
+- (NSString *)currentWorkspaceLayoutStorageIdentifier;
+- (NSArray<NSDictionary<NSString *, id> *> *)savedWorkspaceLayoutForCurrentScene;
+- (BOOL)workspaceDesktopsArrangementIsSaved;
+- (void)saveWorkspaceDesktops;
+- (void)restoreWorkspaceDesktops;
 @end
 
 // Defined in WorkspaceViewController+Dock.m.
@@ -396,6 +416,8 @@ NSArray<NSString *> *ISHWorkspaceOpenableToolIdentifiers(void);
 NSDictionary<NSString *, UIColor *> *ISHWorkspaceThemeDescriptor(void);
 UIView *ISHWorkspaceFindFirstResponder(UIView *view);
 CGSize ISHWorkspaceWorkspacesContentSize(NSUInteger count);
+NSString *ISHWorkspaceTerminalRoleForTerminal(Terminal *terminal);
+void ISHWorkspaceTrimDesktopNames(NSMutableArray<NSString *> *names);
 #pragma GCC visibility pop
 
 // Every file includes all of these and uses some; the rest are not compiled
@@ -561,6 +583,20 @@ static CGSize ISHWorkspacePreferredToolContentSizeForTextScale(NSString *toolIde
     if ([toolIdentifier isEqualToString:ISHWorkspaceToolMonitorIdentifier])
         return ISHWorkspaceMonitorContentSizeForTextScale(textScale);
     return ISHWorkspacePreferredToolContentSize(toolIdentifier);
+}
+
+// The Desktops themselves -- how many there were and which was showing.
+//
+// Window descriptors carry a desktopIndex, and assignRestoredWindow: grows the
+// count to fit one, so a Desktop with something on it came back by accident of
+// its contents. An EMPTY Desktop had nothing to grow it and was simply lost,
+// and the Desktop you were looking at was never restored at all.
+static NSString *const ISHWorkspaceSavedLayoutKindDesktops = @"desktops";
+
+static CGSize ISHWorkspacePreferredTerminalContentSize(void) {
+    if (ISHWorkspaceUsesPhoneLayout())
+        return CGSizeMake(372, 288);
+    return CGSizeMake(900, 620);
 }
 
 #pragma clang diagnostic pop
