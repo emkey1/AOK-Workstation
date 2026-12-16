@@ -31,6 +31,13 @@ static void ISHAnchorPopoverAtSource(UIPopoverPresentationController *popover, i
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)ish_presentAlertWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"Alert button") style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (BOOL)ish_canPushSubpage {
     UINavigationController *nav = self.navigationController;
     return nav != nil && !nav.navigationBarHidden;

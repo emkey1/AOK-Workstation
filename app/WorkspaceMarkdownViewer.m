@@ -5,6 +5,7 @@
 
 #import "WorkspaceMarkdownViewer.h"
 #import "GuestFileBridge.h"
+#import "UIViewController+Extras.h"
 #import "MarkdownRenderer.h"
 
 static const CGFloat kMarkdownViewerToolbarHeight = 44.0;
@@ -330,17 +331,10 @@ static const NSUInteger kMarkdownViewerMaxBytes = 4 * 1024 * 1024;  // 4 MiB; re
     if (ext.length == 0 || [ext isEqualToString:@"md"] || [ext isEqualToString:@"markdown"]) {
         [self navigateToRelativePath:relativePath];
     } else {
-        [self presentSimpleAlertWithTitle:NSLocalizedString(@"Can’t Open", @"Alert title")
+        [self ish_presentAlertWithTitle:NSLocalizedString(@"Can’t Open", @"Alert title")
                                    message:[NSString stringWithFormat:NSLocalizedString(@"“%@” can’t be opened from here yet.", @"Alert message; %@ is a linked file path"), relativePath]];
     }
     return NO;
-}
-
-- (void)presentSimpleAlertWithTitle:(NSString *)title message:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
-                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"Alert button") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 @end

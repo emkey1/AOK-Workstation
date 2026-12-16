@@ -13,6 +13,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)presentError:(NSError *)error title:(NSString *)title;
 
+// A plain alert with an OK button. Either line may be nil.
+- (void)ish_presentAlertWithTitle:(nullable NSString *)title message:(nullable NSString *)message;
+
 // Anchors an action-sheet UIAlertController's popover so it can be presented on
 // iPad without throwing "you must provide location information for this popover".
 // `source` may be a UIBarButtonItem, a UIView (e.g. the tapped button or cell),

@@ -396,21 +396,15 @@ typedef NS_ENUM(NSInteger, ISHLLMDestinationActionRow) {
     });
 }
 
-- (void)showResult:(NSString *)message title:(NSString *)title {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
 - (void)chooseModel {
     [self inDestination:^{
         if (ISHLLMCurrentBackend() == AOKLLMBackendAppleFoundationModels) {
-            [self showResult:[NSString stringWithFormat:NSLocalizedString(@"The on-device model is the system's own.\n%@", @"alert message; %@ is an availability message"), ISHLLMAppleFoundationModelsUnavailableMessage()] title:@"Apple Foundation Models"];
+            [self ish_presentAlertWithTitle:@"Apple Foundation Models" message:[NSString stringWithFormat:NSLocalizedString(@"The on-device model is the system's own.\n%@", @"alert message; %@ is an availability message"), ISHLLMAppleFoundationModelsUnavailableMessage()]];
             return;
         }
         NSURL *url = [NSURL URLWithString:ISHLLMModelsEndpoint()];
         if (url == nil) {
-            [self showResult:NSLocalizedString(@"Invalid models URL.", @"alert message") title:NSLocalizedString(@"Model Query Failed", @"alert title")];
+            [self ish_presentAlertWithTitle:NSLocalizedString(@"Model Query Failed", @"alert title") message:NSLocalizedString(@"Invalid models URL.", @"alert message")];
             return;
         }
         NSString *apiKey = ISHLLMCurrentAPIKey();
@@ -447,11 +441,11 @@ typedef NS_ENUM(NSInteger, ISHLLMDestinationActionRow) {
 - (void)presentModelPicker:(NSArray<NSDictionary<NSString *, id> *> *)models statusCode:(NSInteger)statusCode error:(NSError *)error
                   endpoint:(NSString *)endpoint {
     if (error != nil) {
-        [self showResult:error.localizedDescription title:NSLocalizedString(@"Model Query Failed", @"alert title")];
+        [self ish_presentAlertWithTitle:NSLocalizedString(@"Model Query Failed", @"alert title") message:error.localizedDescription];
         return;
     }
     if (models.count == 0) {
-        [self showResult:statusCode > 0 ? [NSString stringWithFormat:NSLocalizedString(@"No models found. HTTP %ld", @"alert message"), (long) statusCode] : NSLocalizedString(@"No models found.", @"alert message") title:NSLocalizedString(@"Model Query Failed", @"alert title")];
+        [self ish_presentAlertWithTitle:NSLocalizedString(@"Model Query Failed", @"alert title") message:statusCode > 0 ? [NSString stringWithFormat:NSLocalizedString(@"No models found. HTTP %ld", @"alert message"), (long) statusCode] : NSLocalizedString(@"No models found.", @"alert message")];
         return;
     }
     NSString *current = ISHLLMStringValue(self.destination, kISHLLMDestinationModel);
@@ -472,29 +466,28 @@ typedef NS_ENUM(NSInteger, ISHLLMDestinationActionRow) {
 - (void)testConnection {
     [self inDestination:^{
         if (ISHLLMCurrentBackend() == AOKLLMBackendAppleFoundationModels) {
-            [self showResult:ISHLLMAppleFoundationModelsUnavailableMessage() title:@"Apple Foundation Models"];
+            [self ish_presentAlertWithTitle:@"Apple Foundation Models" message:ISHLLMAppleFoundationModelsUnavailableMessage()];
             return;
         }
         NSString *model = [ISHLLMCurrentModel() stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         NSURL *url = ISHLLMProbeURL();
         if (model.length == 0 || url == nil) {
-            [self showResult:NSLocalizedString(@"Set a valid server URL and model first.", @"alert message") title:NSLocalizedString(@"Test Failed", @"alert title")];
+            [self ish_presentAlertWithTitle:NSLocalizedString(@"Test Failed", @"alert title") message:NSLocalizedString(@"Set a valid server URL and model first.", @"alert message")];
             return;
         }
         NSString *apiKey = ISHLLMCurrentAPIKey();
         if (ISHLLMProviderRequiresAPIKey() && apiKey.length == 0) {
-            [self showResult:ISHLLMMissingAPIKeyMessage() title:NSLocalizedString(@"Test Failed", @"alert title")];
+            [self ish_presentAlertWithTitle:NSLocalizedString(@"Test Failed", @"alert title") message:ISHLLMMissingAPIKeyMessage()];
             return;
         }
         NSData *bodyData = [NSJSONSerialization dataWithJSONObject:ISHLLMProbeBody(model, @"Reply with exactly: ok", 8) options:0 error:nil];
         void (^report)(NSData *, NSInteger, NSError *) = ^(NSData *data, NSInteger statusCode, NSError *error) {
             if (error != nil) {
-                [self showResult:error.localizedDescription title:NSLocalizedString(@"Test Failed", @"alert title")];
+                [self ish_presentAlertWithTitle:NSLocalizedString(@"Test Failed", @"alert title") message:error.localizedDescription];
                 return;
             }
             NSString *raw = data.length > 0 ? ([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"") : @"";
-            [self showResult:[NSString stringWithFormat:@"HTTP %ld\n%@", (long) statusCode, raw.length > 240 ? [raw substringToIndex:240] : raw]
-                       title:statusCode >= 200 && statusCode < 300 ? NSLocalizedString(@"Connection OK", @"alert title") : NSLocalizedString(@"Test Failed", @"alert title")];
+            [self ish_presentAlertWithTitle:statusCode >= 200 && statusCode < 300 ? NSLocalizedString(@"Connection OK", @"alert title") : NSLocalizedString(@"Test Failed", @"alert title") message:[NSString stringWithFormat:@"HTTP %ld\n%@", (long) statusCode, raw.length > 240 ? [raw substringToIndex:240] : raw]];
         };
         if ([url.scheme.lowercaseString isEqualToString:@"http"]) {
             [self inBackgroundDestination:^{
@@ -672,7 +665,7 @@ typedef NS_ENUM(NSInteger, ISHLLMDestinationActionRow) {
         BOOL deleted = ISHLLMDeleteDestinationWithID(destinationID);
         completion(deleted);
         if (!deleted) {
-            [self presentMessage:NSLocalizedString(@"The last destination can't be deleted. Edit it, or add another one first.", @"alert message")];
+            [self ish_presentAlertWithTitle:nil message:NSLocalizedString(@"The last destination can't be deleted. Edit it, or add another one first.", @"alert message")];
             return;
         }
         [self reload];
@@ -692,12 +685,6 @@ typedef NS_ENUM(NSInteger, ISHLLMDestinationActionRow) {
         [self notifyChanged];
     }];
     return [UISwipeActionsConfiguration configurationWithActions:@[deleteAction, duplicateAction]];
-}
-
-- (void)presentMessage:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 @end

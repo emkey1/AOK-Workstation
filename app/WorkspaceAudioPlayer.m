@@ -593,7 +593,7 @@ static UIColor *ISHAudioHexColor(uint32_t hex) {
 }
 
 - (void)applyScannedTracks:(NSArray<ISHAudioTrack *> *)tracks replace:(BOOL)replace emptyMessage:(NSString *)emptyMessage {
-    if (tracks.count == 0) { [self showMessage:emptyMessage]; return; }
+    if (tracks.count == 0) { [self ish_presentAlertWithTitle:nil message:emptyMessage]; return; }
     if (replace || self.engine.queue.count == 0)
         [self.engine setQueue:tracks startIndex:0];
     else
@@ -619,7 +619,7 @@ static UIColor *ISHAudioHexColor(uint32_t hex) {
 }
 
 - (void)promptSavePlaylist {
-    if (self.engine.queue.count == 0) { [self showMessage:NSLocalizedString(@"The queue is empty.", @"Music message")]; return; }
+    if (self.engine.queue.count == 0) { [self ish_presentAlertWithTitle:nil message:NSLocalizedString(@"The queue is empty.", @"Music message")]; return; }
     [self promptForTextWithTitle:NSLocalizedString(@"Save Playlist", @"alert title") message:nil placeholder:NSLocalizedString(@"Playlist name", @"playlist name placeholder") initial:nil
                          handler:^(NSString *name) {
         NSString *trimmed = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -659,13 +659,6 @@ static UIColor *ISHAudioHexColor(uint32_t hex) {
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button") style:UIAlertActionStyleDefault
         handler:^(__unused UIAlertAction *a) { handler(alert.textFields.firstObject.text ?: @""); }]];
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", @"alert button") style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-- (void)showMessage:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil message:message
-                                                           preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 

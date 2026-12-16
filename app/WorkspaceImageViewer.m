@@ -5,6 +5,7 @@
 
 #import "WorkspaceImageViewer.h"
 #import "GuestFileBridge.h"
+#import "UIViewController+Extras.h"
 #import <ImageIO/ImageIO.h>
 
 static const CGFloat kImageViewerToolbarHeight = 44.0;
@@ -555,7 +556,7 @@ static NSSet<NSString *> *ISHImageViewerSupportedExtensions(void) {
         typeof(self) strongSelf = weakSelf;
         if (strongSelf == nil) return;
         if (fileURL == nil) {
-            [strongSelf presentSimpleAlertWithTitle:NSLocalizedString(@"Can’t Share", @"Alert title") message:error.localizedDescription];
+            [strongSelf ish_presentAlertWithTitle:NSLocalizedString(@"Can’t Share", @"Alert title") message:error.localizedDescription];
             return;
         }
         UIActivityViewController *activity = [[UIActivityViewController alloc] initWithActivityItems:@[fileURL] applicationActivities:nil];
@@ -566,13 +567,6 @@ static NSSet<NSString *> *ISHImageViewerSupportedExtensions(void) {
         }
         [strongSelf presentViewController:activity animated:YES completion:nil];
     }];
-}
-
-- (void)presentSimpleAlertWithTitle:(NSString *)title message:(nullable NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
-                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"Alert button") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 @end
