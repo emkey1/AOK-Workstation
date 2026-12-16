@@ -87,19 +87,11 @@
 - (NSString *)currentWorkspaceLayoutStorageIdentifier;
 - (NSArray<NSDictionary<NSString *, id> *> *)savedWorkspaceLayoutForCurrentScene;
 - (void)openDashboardWindow:(id)sender;
-- (void)openNewWorkspaceWindow:(id)sender;
-- (void)closeHiddenWorkspaceWindows:(id)sender;
-- (NSArray<UISceneSession *> *)hiddenWorkspaceSceneSessions API_AVAILABLE(ios(13.0));
 - (void)openTerminalHerePreferringConsole:(BOOL)preferConsole;
-- (void)openExistingTerminalHereWithUUID:(NSUUID *)terminalUUID;
-- (void)focusSceneWithPersistentIdentifier:(NSString *)identifier;
-- (void)closeSceneWithPersistentIdentifier:(NSString *)identifier title:(NSString *)title;
 - (ISHWorkspaceContainedWindowView *)desktopWindowForToolIdentifier:(NSString *)toolIdentifier;
 - (ISHWorkspaceContainedWindowView *)desktopWindowHostingTerminalUUID:(NSUUID *)terminalUUID;
 - (void)focusDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
 
-- (UISceneSession *)sceneSessionHostingTerminalUUID:(NSUUID *)terminalUUID API_AVAILABLE(ios(13.0));
-- (BOOL)focusSceneSession:(UISceneSession *)sceneSession title:(NSString *)title API_AVAILABLE(ios(13.0));
 
 // Called by the tools; defined in WorkspaceViewController.m with no declaration
 // before they moved out.
@@ -115,6 +107,24 @@
 - (void)applyWorkspaceWallpaperImage:(UIImage *)image;
 - (BOOL)isGlobalToolIdentifier:(NSString *)toolIdentifier;
 
+- (nullable UIViewController *)contentViewControllerForDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (TerminalViewController *)createDesktopTerminalViewController;
+- (ISHWorkspaceContainedWindowView *)openDesktopTerminalWindowWithTitle:(NSString *)title terminalViewController:(TerminalViewController *)terminalViewController;
+- (void)refreshDockButtons;
+@end
+
+// Defined in WorkspaceViewController+Scenes.m.
+@interface WorkspaceViewController (Scenes)
+- (void)showWaylandFullScreen;
+- (void)presentSceneActivationError:(NSError *)error;
+- (void)openNewWorkspaceWindow:(id)sender;
+- (void)closeHiddenWorkspaceWindows:(id)sender;
+- (NSArray<UISceneSession *> *)hiddenWorkspaceSceneSessions API_AVAILABLE(ios(13.0));
+- (void)openExistingTerminalHereWithUUID:(NSUUID *)terminalUUID;
+- (void)focusSceneWithPersistentIdentifier:(NSString *)identifier;
+- (void)closeSceneWithPersistentIdentifier:(NSString *)identifier title:(NSString *)title;
+- (UISceneSession *)sceneSessionHostingTerminalUUID:(NSUUID *)terminalUUID API_AVAILABLE(ios(13.0));
+- (BOOL)focusSceneSession:(UISceneSession *)sceneSession title:(NSString *)title API_AVAILABLE(ios(13.0));
 @end
 
 static NSString *const ISHWorkspaceToolClockIdentifier = @"clock";
@@ -476,5 +486,7 @@ static CGFloat ISHWorkspaceSteppedTextScale(CGFloat current, NSInteger step) {
     }
     return 1.0;
 }
+
+static NSString *const ISHWorkspaceForgottenHiddenSessionsDefaultsKey = @"ISHWorkspaceForgottenHiddenSessions";
 
 #pragma clang diagnostic pop
