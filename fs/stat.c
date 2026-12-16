@@ -428,18 +428,28 @@ static bool statat_flags_valid(int flags) {
                       AT_EMPTY_PATH_ | AT_STATX_SYNC_TYPE_)) == 0;
 }
 
-static dword_t sys_stat_path(fd_t at_f, addr_t path_addr, addr_t statbuf_addr, int flags) {
+// What every path stat call does before the stat itself: check the flags,
+// read the name, and find the directory it is relative to. Returns 0 or the
+// error, with `path` and `*at` filled in on success.
+static int stat_path_begin(fd_t at_f, guest_addr_t path_addr, int flags, char path[MAX_PATH], struct fd **at) {
     if (!statat_flags_valid(flags))
         return _EINVAL;
-    int err;
-    char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
+    int path_err = user_read_path(path_addr, path, MAX_PATH);
     if (path_err)
         return path_err;
-    STRACE("stat(at=%d, path=\"%s\", statbuf=0x%x, flags=0x%x)", at_f, path, statbuf_addr, flags);
-    struct fd *at = at_fd_for_path(at_f, path);
-    if (at == NULL)
+    *at = at_fd_for_path(at_f, path);
+    if (*at == NULL)
         return _EBADF;
+    return 0;
+}
+
+static dword_t sys_stat_path(fd_t at_f, addr_t path_addr, addr_t statbuf_addr, int flags) {
+    int err;
+    char path[MAX_PATH];
+    struct fd *at;
+    if ((err = stat_path_begin(at_f, path_addr, flags, path, &at)) != 0)
+        return err;
+    STRACE("stat(at=%d, path=\"%s\", statbuf=0x%x, flags=0x%x)", at_f, path, statbuf_addr, flags);
     struct statbuf stat = {};
     if ((err = generic_statat(at, path, &stat, flags)) < 0) {
         dpkg_stat_trace_result("stat64", at_f, path, err, NULL, false);
@@ -457,17 +467,12 @@ static dword_t sys_stat_path(fd_t at_f, addr_t path_addr, addr_t statbuf_addr, i
 }
 
 static dword_t sys_stat_path_amd64_guest(fd_t at_f, guest_addr_t path_addr, guest_addr_t statbuf_addr, int flags) {
-    if (!statat_flags_valid(flags))
-        return _EINVAL;
     int err;
     char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
-    if (path_err)
-        return path_err;
+    struct fd *at;
+    if ((err = stat_path_begin(at_f, path_addr, flags, path, &at)) != 0)
+        return err;
     STRACE("stat64_amd64(at=%d, path=\"%s\", statbuf=0x%x, flags=0x%x)", at_f, path, statbuf_addr, flags);
-    struct fd *at = at_fd_for_path(at_f, path);
-    if (at == NULL)
-        return _EBADF;
     struct statbuf stat = {};
     if ((err = generic_statat(at, path, &stat, flags)) < 0)
         return err;
@@ -502,18 +507,13 @@ dword_t sys_newfstatat_amd64(fd_t at, addr_t path_addr, addr_t statbuf_addr, dwo
 // above, marshalled through struct arm64_stat_ (fs/stat.h) — the
 // asm-generic layout, which genuinely differs from amd64's.
 dword_t sys_newfstatat_arm64_guest(fd_t at_f, guest_addr_t path_addr, guest_addr_t statbuf_addr, dword_t flags) {
-    if (!statat_flags_valid((int) flags))
-        return _EINVAL;
     int err;
     char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
-    if (path_err)
-        return path_err;
+    struct fd *at;
+    if ((err = stat_path_begin(at_f, path_addr, (int) flags, path, &at)) != 0)
+        return err;
     STRACE("newfstatat_arm64(at=%d, path=\"%s\", statbuf=0x%llx, flags=0x%x)", at_f, path,
            (unsigned long long) statbuf_addr, flags);
-    struct fd *at = at_fd_for_path(at_f, path);
-    if (at == NULL)
-        return _EBADF;
     struct statbuf stat = {};
     if ((err = generic_statat(at, path, &stat, (int) flags)) < 0)
         return err;
@@ -593,17 +593,12 @@ dword_t sys_fstat_amd64(fd_t fd_no, addr_t statbuf_addr) {
 
 // Legacy i386 stat ABI.
 static dword_t sys_stat_path_legacy(fd_t at_f, addr_t path_addr, addr_t statbuf_addr, int flags) {
-    if (!statat_flags_valid(flags))
-        return _EINVAL;
     int err;
     char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
-    if (path_err)
-        return path_err;
+    struct fd *at;
+    if ((err = stat_path_begin(at_f, path_addr, flags, path, &at)) != 0)
+        return err;
     STRACE("stat32(at=%d, path=\"%s\", statbuf=0x%x, flags=0x%x)", at_f, path, statbuf_addr, flags);
-    struct fd *at = at_fd_for_path(at_f, path);
-    if (at == NULL)
-        return _EBADF;
     struct statbuf stat = {};
     if ((err = generic_statat(at, path, &stat, flags)) < 0) {
         dpkg_stat_trace_result("stat32", at_f, path, err, NULL, false);
