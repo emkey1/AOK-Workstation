@@ -599,159 +599,86 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
 
     
     
-    // Register clipboard device driver and create device node for it
-    err = dyn_dev_register(&clipboard_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_CLIPBOARD_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.clipboard.failed",
-                                 NSLocalizedString(@"Boot failed while registering clipboard device", @"Boot failure alert title"),
-                                 NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/clipboard.", @"Boot failure reason"),
-                                 NSLocalizedString(@"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.", @"Boot failure recovery advice"),
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/clipboard"});
-    }
-    EnsureCharacterDevice("/dev/clipboard", S_IFCHR|0666, dev_make(DYN_DEV_MAJOR, DEV_CLIPBOARD_MINOR));
-    
-    err = dyn_dev_register((struct dev_ops *) &location_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_LOCATION_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.location.failed",
-                                 NSLocalizedString(@"Boot failed while registering location device", @"Boot failure alert title"),
-                                 NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/location.", @"Boot failure reason"),
-                                 NSLocalizedString(@"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.", @"Boot failure recovery advice"),
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/location"});
-    }
-    EnsureCharacterDevice("/dev/location", S_IFCHR|0666, dev_make(DYN_DEV_MAJOR, DEV_LOCATION_MINOR));
-
-    // /dev/url: write a URL, iOS opens it. Registered like the others rather
-    // than exposed as a command, so it composes with redirection and needs no
-    // binary in the guest filesystem.
-    err = dyn_dev_register(&url_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_URL_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.url.failed",
-                                 NSLocalizedString(@"Boot failed while registering URL device", @"Boot failure alert title"),
-                                 NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/url.", @"Boot failure reason"),
-                                 NSLocalizedString(@"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.", @"Boot failure recovery advice"),
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/url"});
-    }
-    EnsureCharacterDevice("/dev/url", S_IFCHR|0666, dev_make(DYN_DEV_MAJOR, DEV_URL_MINOR));
-
-    // /dev/notification: write a JSON object, iOS posts a local notification.
-    // Registered like /dev/url rather than exposed as a command, so it composes
-    // with redirection and needs no binary in the guest filesystem.
+    // The app's own devices: each is registered, then given its node. If one
+    // cannot be registered the boot stops with an alert naming it.
     //
-    // Plain literals, like the other device registrations whose failure no user
-    // should ever see: a new NSLocalizedString key needs nine translations or
-    // tools/check-string-catalogue.py, which gates a release tag, fails.
-    err = dyn_dev_register(&notification_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_NOTIFICATION_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.notification.failed",
-                                 @"Boot failed while registering notification device",
-                                 @"The filesystem was mounted, but AOK-Workstation could not register /dev/notification.",
-                                 @"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.",
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/notification"});
-    }
-    EnsureCharacterDevice("/dev/notification", S_IFCHR|0666, dev_make(DYN_DEV_MAJOR, DEV_NOTIFICATION_MINOR));
-
-    err = dyn_dev_register((struct dev_ops *) &audio_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_DSP_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.audio.failed",
-                                 NSLocalizedString(@"Boot failed while registering audio device", @"Boot failure alert title"),
-                                 NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/dsp.", @"Boot failure reason"),
-                                 NSLocalizedString(@"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.", @"Boot failure recovery advice"),
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/dsp"});
-    }
-    EnsureCharacterDevice("/dev/dsp", S_IFCHR|0666, dev_make(DYN_DEV_MAJOR, DEV_DSP_MINOR));
-
-    // /dev/mic: raw capture. Read-only, and the node says so (0444).
-    //
-    // The title and reason are plain literals, unlike every device above: a new
-    // NSLocalizedString key has to arrive with nine translations in
-    // app/Localizable.xcstrings or tools/check-string-catalogue.py -- which
-    // gates a release tag -- fails, and this alert only appears if registering
-    // the device fails outright (a double registration), which no user should
-    // ever see. Localising it properly means adding the three keys and their
-    // translations in app/Localizable.xcstrings, then wrapping these strings.
-    err = dyn_dev_register((struct dev_ops *) &mic_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_MIC_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.mic.failed",
-                                 @"Boot failed while registering microphone device",
-                                 @"The filesystem was mounted, but AOK-Workstation could not register /dev/mic.",
-                                 @"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.",
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/mic"});
-    }
-    EnsureCharacterDevice("/dev/mic", S_IFCHR|0444, dev_make(DYN_DEV_MAJOR, DEV_MIC_MINOR));
-
-    // /dev/snd: the ALSA surface. alsa-lib's `hw` PCM plugin opens a control
-    // node before it opens the PCM one, so all three are registered here.
-    // Playback and capture share the same AudioOutput/AudioCapture cores as
-    // /dev/dsp and /dev/mic.
-    err = dyn_dev_register((struct dev_ops *) &alsa_control_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_SND_CONTROL_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.snd_control.failed",
-                                 @"Boot failed while registering ALSA control device",
-                                 @"The filesystem was mounted, but AOK-Workstation could not register /dev/snd/controlC0.",
-                                 @"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.",
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/snd/controlC0"});
-    }
-    err = dyn_dev_register((struct dev_ops *) &alsa_pcm_playback_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_SND_PCM_PLAYBACK_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.snd_playback.failed",
-                                 @"Boot failed while registering ALSA playback device",
-                                 @"The filesystem was mounted, but AOK-Workstation could not register /dev/snd/pcmC0D0p.",
-                                 @"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.",
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/snd/pcmC0D0p"});
-    }
-    err = dyn_dev_register((struct dev_ops *) &alsa_pcm_capture_dev, DEV_CHAR, DYN_DEV_MAJOR, DEV_SND_PCM_CAPTURE_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.snd_capture.failed",
-                                 @"Boot failed while registering ALSA capture device",
-                                 @"The filesystem was mounted, but AOK-Workstation could not register /dev/snd/pcmC0D0c.",
-                                 @"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.",
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/snd/pcmC0D0c"});
-    }
+    // Some titles and reasons are plain literals: a new NSLocalizedString key
+    // needs nine translations in app/Localizable.xcstrings or
+    // tools/check-string-catalogue.py, which gates a release tag, fails, and
+    // these alerts appear only if a registration fails outright (a double
+    // registration), which no user should ever see. Localising them means
+    // adding the keys and their translations, then wrapping the strings.
+    NSString *deviceRecovery = NSLocalizedString(@"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.", @"Boot failure recovery advice");
+    const struct {
+        struct dev_ops *ops;
+        int major, minor;
+        mode_t_ mode;
+        const char *path;
+        NSString *stage, *title, *reason;
+    } devices[] = {
+        {&clipboard_dev, DYN_DEV_MAJOR, DEV_CLIPBOARD_MINOR, S_IFCHR|0666, "/dev/clipboard",
+         @"boot.device.clipboard.failed",
+         NSLocalizedString(@"Boot failed while registering clipboard device", @"Boot failure alert title"),
+         NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/clipboard.", @"Boot failure reason")},
+        {(struct dev_ops *) &location_dev, DYN_DEV_MAJOR, DEV_LOCATION_MINOR, S_IFCHR|0666, "/dev/location",
+         @"boot.device.location.failed",
+         NSLocalizedString(@"Boot failed while registering location device", @"Boot failure alert title"),
+         NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/location.", @"Boot failure reason")},
+        // /dev/url: write a URL, iOS opens it. A device rather than a command,
+        // so it composes with redirection and needs no binary in the guest
+        // filesystem.
+        {&url_dev, DYN_DEV_MAJOR, DEV_URL_MINOR, S_IFCHR|0666, "/dev/url",
+         @"boot.device.url.failed",
+         NSLocalizedString(@"Boot failed while registering URL device", @"Boot failure alert title"),
+         NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/url.", @"Boot failure reason")},
+        // /dev/notification: write a JSON object, iOS posts a local
+        // notification. A device for the same reason as /dev/url.
+        {&notification_dev, DYN_DEV_MAJOR, DEV_NOTIFICATION_MINOR, S_IFCHR|0666, "/dev/notification",
+         @"boot.device.notification.failed",
+         @"Boot failed while registering notification device",
+         @"The filesystem was mounted, but AOK-Workstation could not register /dev/notification."},
+        {(struct dev_ops *) &audio_dev, DYN_DEV_MAJOR, DEV_DSP_MINOR, S_IFCHR|0666, "/dev/dsp",
+         @"boot.device.audio.failed",
+         NSLocalizedString(@"Boot failed while registering audio device", @"Boot failure alert title"),
+         NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/dsp.", @"Boot failure reason")},
+        // /dev/mic: raw capture. Read-only, and the node says so (0444).
+        {(struct dev_ops *) &mic_dev, DYN_DEV_MAJOR, DEV_MIC_MINOR, S_IFCHR|0444, "/dev/mic",
+         @"boot.device.mic.failed",
+         @"Boot failed while registering microphone device",
+         @"The filesystem was mounted, but AOK-Workstation could not register /dev/mic."},
+        // /dev/snd: the ALSA surface. alsa-lib's `hw` PCM plugin opens a
+        // control node before it opens the PCM one, so all three are here.
+        // Playback and capture share the same AudioOutput/AudioCapture cores
+        // as /dev/dsp and /dev/mic.
+        {(struct dev_ops *) &alsa_control_dev, DYN_DEV_MAJOR, DEV_SND_CONTROL_MINOR, S_IFCHR|0666, "/dev/snd/controlC0",
+         @"boot.device.snd_control.failed",
+         @"Boot failed while registering ALSA control device",
+         @"The filesystem was mounted, but AOK-Workstation could not register /dev/snd/controlC0."},
+        {(struct dev_ops *) &alsa_pcm_playback_dev, DYN_DEV_MAJOR, DEV_SND_PCM_PLAYBACK_MINOR, S_IFCHR|0666, "/dev/snd/pcmC0D0p",
+         @"boot.device.snd_playback.failed",
+         @"Boot failed while registering ALSA playback device",
+         @"The filesystem was mounted, but AOK-Workstation could not register /dev/snd/pcmC0D0p."},
+        {(struct dev_ops *) &alsa_pcm_capture_dev, DYN_DEV_MAJOR, DEV_SND_PCM_CAPTURE_MINOR, S_IFCHR|0666, "/dev/snd/pcmC0D0c",
+         @"boot.device.snd_capture.failed",
+         @"Boot failed while registering ALSA capture device",
+         @"The filesystem was mounted, but AOK-Workstation could not register /dev/snd/pcmC0D0c."},
+        // A real-time clock, read-only.
+        {&rtc_dev, DEV_RTC_MAJOR, DEV_RTC_MINOR, S_IFCHR|0666, "/dev/rtc0",
+         @"boot.device.rtc.failed",
+         NSLocalizedString(@"Boot failed while registering clock device", @"Boot failure alert title"),
+         NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/rtc0.", @"Boot failure reason")},
+    };
     EnsureDirectory("/dev/snd", 0755);
-    EnsureCharacterDevice("/dev/snd/controlC0", S_IFCHR|0666, dev_make(DYN_DEV_MAJOR, DEV_SND_CONTROL_MINOR));
-    EnsureCharacterDevice("/dev/snd/pcmC0D0p", S_IFCHR|0666, dev_make(DYN_DEV_MAJOR, DEV_SND_PCM_PLAYBACK_MINOR));
-    EnsureCharacterDevice("/dev/snd/pcmC0D0c", S_IFCHR|0666, dev_make(DYN_DEV_MAJOR, DEV_SND_PCM_CAPTURE_MINOR));
-
-    // Emulate a RTC, read time only
-    err = dyn_dev_register(&rtc_dev, DEV_CHAR, DEV_RTC_MAJOR, DEV_RTC_MINOR);
-    if (err != 0) {
-        return RecordBootFailure(err,
-                                 @"boot.device.rtc.failed",
-                                 NSLocalizedString(@"Boot failed while registering clock device", @"Boot failure alert title"),
-                                 NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not register /dev/rtc0.", @"Boot failure reason"),
-                                 NSLocalizedString(@"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.", @"Boot failure recovery advice"),
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/rtc0"});
+    for (size_t i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
+        err = dyn_dev_register(devices[i].ops, DEV_CHAR, devices[i].major, devices[i].minor);
+        if (err != 0) {
+            return RecordBootFailure(err, devices[i].stage, devices[i].title, devices[i].reason, deviceRecovery,
+                                     @{@"root": bootRoot,
+                                       @"guestABI": guestABI ?: @"",
+                                       @"path": @(devices[i].path)});
+        }
+        EnsureCharacterDevice(devices[i].path, devices[i].mode, dev_make(devices[i].major, devices[i].minor));
     }
-    EnsureCharacterDevice("/dev/rtc0", S_IFCHR|0666, dev_make(DEV_RTC_MAJOR, DEV_RTC_MINOR));
     EnsureSymlink("/dev/rtc", "/dev/rtc0");
 
     do_mount(&aokfs, NSBundle.mainBundle.resourcePath.UTF8String, "/AOK", "", MS_READONLY_);
