@@ -1,7 +1,7 @@
 # Code cleanup and refactor: the same app, tidier source
 
 Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phases 0,
-1 and 2 done 2026-12-16; Phase 3's splits done, its merges next.** It rests
+1, 2, 3 and 4 done 2026-12-16.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -516,8 +516,7 @@ private headers now carry); the merges removed 573.
   last, each as a kind A change where the compiler inlines the parts back, and
   kind B where it does not.
 
-**Splits done 2026-12-16**, `909a6b66e` to `311bb485e`. The merges and the
-long functions are next.
+**Splits done 2026-12-16**, `909a6b66e` to `311bb485e`.
 
 | File | Before | After |
 |---|---|---|
@@ -554,6 +553,64 @@ No file in `kernel/` or `fs/` is over 3,000 lines now; the largest is
 - **Comments only**: `f7123518a` (references to `fs/sock.c`) and `8b4ba1fc2`
   (`ckpt_save_task`'s comment was 900 lines from it, twice).
 
+**Merges done 2026-12-16**, `1dcba35b0` to `07567b343`.
+
+- **The per-ABI wrappers.** Of the 259 `sys_X`/`sys_X_guest` pairs, 144 already
+  forwarded one to the other and 68 shared a `_common` body. The rest were
+  read one by one; the ones that were whole copies now forward: `execve`,
+  `execveat`, `getresuid`, `getresgid` (`f8c393dda`), `select`, `poll`,
+  `pselect` and `ppoll` (`db7ae9c23`, two `*_timed(abi, ...)` bodies),
+  `clock_settime` (`6ef3e9dd9`). Two `_time64_guest` functions nothing called
+  went (`1dcba35b0`, kind C).
+  Left as they are, with their reasons: the `sendfile`, `splice`, `vmsplice`
+  and `copy_file_range` wrappers differ only in their STRACE (already one
+  body); i386's `sys_pselect` and `sys_pselect_time64` read different timeout
+  formats. The suffixes still do not mean one thing (`_amd64_guest` is "the
+  64-bit layout" for every 64-bit guest); renaming 259 pairs is churn this
+  plan does not buy.
+- **Trace switches**: `ENV_SWITCH(name)` in `debug.h` for 22 of the 25
+  (`81ae51a08`, SAME CODE). The other five are not that switch: two read the
+  variable's value, two use atomics, one reads a level.
+- **The `*at` path preamble**: `stat_path_begin` for the four path stat bodies
+  (`fa82ffeaa`) and `at_path_read` for the calls that read one name
+  (`07567b343`: `faccessat`, `readlinkat`, `unlinkat`, `mkdirat` and
+  `stat_path_begin` itself). The other `*at` calls differ by design: two
+  names, or checks interleaved with the reads.
+- **No struct-conversion table**, by choice. The three places convert
+  different things: `sigaction_from_user`/`_to_user` the three guest layouts
+  of struct sigaction from and to guest memory; `getsockopt` and
+  `netlink_timeo_get`/`_set` a timeval into a kernel buffer, which the guest
+  memory helpers in `kernel/time.c` cannot write; the native libc a host
+  struct into a guest one. Each is 10 to 40 lines on one struct with comments
+  on its fields' widths and signs (compat_timeval's sign extension); a field
+  table would be more code than it replaces and lose those comments.
+
+**Long functions cut 2026-12-16**, `60b3fa946` to `8a444252f`. No function in
+`kernel/` or `fs/` is over 500 lines now.
+
+| Function | Before | After | Kind |
+|---|---|---|---|
+| `handle_amd64_native_memory_syscall` | 1,046 | 6, and three switches by subject of 306 to 380 | B |
+| `ckpt_restore_task_` | 863 | 481, and `ckpt_restore_fd` | B |
+| `sys_ptrace_guest` | 833 | 493, and six `ptrace_req_*` | B |
+| `elf_exec` | 740 | 466 | B |
+| `sys_setsockopt_guest_abi` | 685 | 494, and six cases | B |
+| `sys_recvmsg_guest_abi` | 684 | 490, and three parts | B |
+| `do_exit` | 609 | 490, and `exit_reparent_children` | A |
+| `ckpt_save_task` | 581 | 477, and two parts | B |
+| `sys_sendmsg_guest_abi` | 509 | 425, and three parts | B |
+
+Kind B mostly because a part returns its error where the code jumped to a
+label, or because the compiler inlines the parts back but not to the same
+bytes. `elf_exec`'s 32- and 64-bit stack-table writers became one
+(`exec_put_tables`, `ed3df2898`). `handle_asm_generic_native_syscall`, the
+other dispatcher, was already under 500.
+An independent review of the eight kind B cuts
+before the amd64 one found no change of behaviour on any path, and two
+things their messages leave out: `elf_exec`'s AT_HWCAP comment moved with
+its part too, and `sendmsg`'s scm-send printk now gets its `%zu` length as a
+`size_t` (it was Darwin's 32-bit `socklen_t`), which changes only the log.
+
 ### Phase 4: translator and emulator (L, highest risk)
 
 Speed matters here, and the JIT is still being worked on, so this phase goes
@@ -585,6 +642,86 @@ last, when the method is proven, and each step is benchmarked.
   stay four until the end of the project (decision 4).
 - **Left alone**: the three x86 decoders. Making them one would be a rewrite of
   three working programs, not a cleanup.
+
+**Done 2026-12-16**, `a4e1be701` to `f3cbe3426`.
+
+| File | Before | After |
+|---|---|---|
+| `jit/gen.c` | 23,667 | 2,692, and 15 pieces in `jit/gen/`, largest 2,439 |
+| `jit/gadgets-aarch64/math.S` | 17,574 | 30, and 9 pieces in `math/`, largest 2,616 |
+| `emu/amd64_interp.c` | 13,623 | 2,538, and 7 pieces, largest 2,819 |
+| `emu/memory.c` | 5,756 | 2,592, and 6 pieces, largest 890 |
+| `jit/jit.c` | 4,817 | 2,748, and 4 pieces, largest 610 |
+
+No hand-written C, Objective-C or header file in the tree is over 3,000
+lines now, and no hand-written assembly file over 5,000; what is over is
+generated (`jit/guest-arm64/stitch.inc` and `stitch.h`,
+`jit/guest-riscv64/rcache.S`). `emu/memory.c` was in no phase's list; it
+was the one file over the line in `jit/` and `emu/` once the named splits
+were in.
+
+- **Pieces, all of them**, SAME CODE each: the translator, the interpreter
+  and the gadgets are hot, so every file stays one translation unit (or one
+  assembly) and `gen()`, the gadget macros and the static helpers still
+  inline. `math.S`'s seams are outside every `.macro`, `.irp`, `.rept`, `.if`
+  (`gadgets.h`'s `.ifin` too) and `#if`.
+- **`gen_step64` and `amd64_step_to_interrupt`** are the two decoders'
+  dispatch switches, exempt from the 500-line rule. Their arms are files
+  `#include`d inside the function (five for `gen_step64`, two for
+  `amd64_step_to_interrupt`), which keeps every shared local, the `&insn`
+  updates and the jumps to `amd64_bridge_step` as they were, and the
+  interpreter's step function in the file with its one caller.
+- **`gen_step_arm64`**, 4,448 lines, is eleven functions by family now
+  (`a4e1be701`, kind B): each returns `ARM64_NOT_MINE` for an instruction
+  that is not its own, and `gen_step_arm64` tries them in the old order in
+  77 lines. Its object code halved (26,648 bytes to 12,664). The families
+  of 700-790 lines (`gen_arm64_simd_b`, `_moves_arith`, `_simd_a`) are
+  arms of that dispatch, as are `amd64_jit_0f_vec_rm`, the three VEX maps,
+  `gen_step_riscv64`, `gen_riscv64_vector` and `vec_avx32`, the other
+  functions over 500 in `jit/` and `emu/`.
+- **The single-step merge** (`fa969e3c2`, kind B, not hot):
+  `cpu_single_step_jit64` for arm64, riscv64 and ppc64. The two copies
+  differed in five lines of 88, not 26: the pc field, the compile function
+  and two comments.
+- **The TLB slow path** (`ea9b501fb`): two gas macros in
+  `jit/guest-tlb-helpers.h`, which the three 64-bit guests expand where their
+  copies stood. SAME CODE: two macros, not one, so that arm64's two gadgets
+  between the halves stay there and every branch keeps its length. arm64's
+  store-watchpoint stash is the `watch_ip` argument.
+- **Comments only**: `02527353e` (`gen_try_fuse_addr`'s comment was 840 lines
+  from it).
+- **Speed**, the bar set before the run: arm64's 7-Zip and every pybench
+  column no more than 2% worse, and no other root moving by more than 2%.
+  `d54c33bf2` (before Phase 4) against `f3cbe3426`, both `-O2` command-line
+  builds on MBP5, six rounds interleaved with the order alternating
+  (`tests/bench-ab/cli-baseline.sh ISH 1` each). Medians of 6, before to after:
+
+  | root | 7-Zip | fib | method | dict | str |
+  |---|---|---|---|---|---|
+  | alpine-amd64 | 760 to 769 | 95 to 94 | 400 to 398 | 1034 to 1030 | 499 to 497 |
+  | alpine-arm64 | 1715 to 1722 | 53 to 54 | 227 to 229 | 590 to 582 | 304 to 306 |
+  | alpine-i386 | 708 to 702 | 110 to 110 | 465 to 457 | 1056 to 1036 | 802 to 808 |
+  | alpine-riscv64 | (no 7z) | 72 to 71 | 350 to 345 | 836 to 842 | 403 to 404 |
+
+  Every change is under 2% either way; arm64's worst is +0.9% (`method`).
+  Raw rounds: MBP5 `~/ish-suite/bench-p4/ab.txt`.
+- **The full gate on `f3cbe3426`**, which holds Phase 3's commits too: every
+  leg without a failure (arm64 410, i386 432, amd64 433, riscv64 399,
+  devuan-arm64 410, devuan-amd64 433, six configuration passes, native 115).
+  It still reported 8, none from the code. Seven are tests that never ran:
+  five registered for an architecture they skip on (`arm64_mops`,
+  `riscv64_ldst_pair`, `ptrace_pokeuser`, `time64_nsec_padding`, and
+  `mmap_lazy_sparse` on i386), `realfs_shared_owner` with no shared mount,
+  and `native_net_options` with no ping to 127.0.0.1. The last two and
+  `mmap_lazy_sparse` skip the same way on the pre-cleanup build (`4ea79546e`).
+  They are Phase 5's one list of tests. The eighth was the gate folder, which
+  lacked `tools/gadget-vreg-audit.py`; run by hand on the same build, it
+  reports nothing.
+- **An independent review** of the two kind B commits found no change of
+  behaviour. In `gen_step_arm64`'s cut no arm was edited, none jumps, none
+  can return -1 (they return 0, 1 or the undefined path, which is 0), and the
+  locals the arms share are only read, except through `state`. The merged
+  single step gives each guest the pc and the compile function it had.
 
 ### Phase 5: tests, tools and build (M, low risk)
 
@@ -747,3 +884,9 @@ in its own commit, before the cleanup reaches its file.
   11.73-11.77 s as `cc1` (recording) and 11.73-11.79 s as a copy named `dd1`,
   five interleaved rounds. Left alone; the diagnostics phase can decide
   whether it should stay always-on.
+- Found in Phase 4, 2026-12-16: `emu/memory.c`, `kernel/exec.c`,
+  `kernel/task.c`, `kernel/time.c`, `kernel/resource.c` and
+  `kernel/native_tz.c` `#define _GNU_SOURCE` on top of the build's own
+  `-D_GNU_SOURCE`, and clang warns (`-Wmacro-redefined`) whenever one of them
+  recompiles. The warning is the only effect; it belongs to the Phase 5 build
+  work (an `#ifndef` guard, or the lines dropped).
