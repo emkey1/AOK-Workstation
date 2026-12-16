@@ -108,6 +108,10 @@
 - (void)saveWorkspaceDesktops;
 - (void)restoreWorkspaceDesktops;
 - (void)autosizeWorkspacesWindow;
+- (void)runLauncherShortcutWithCommand:(NSString *)command title:(NSString *)title;
+- (void)presentAddLauncherOptionsFromView:(UIView *)sourceView path:(NSArray<NSNumber *> *)path;
+- (void)presentEditLauncherShortcutAtPath:(NSArray<NSNumber *> *)path index:(NSUInteger)index;
+- (void)autosizeLauncherWindowForItemCount:(NSUInteger)itemCount showsBackRow:(BOOL)showsBackRow;
 
 @end
 
@@ -263,6 +267,9 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 - (UIView *)workspaceGaugeTileWithIcon:(NSString *)symbolName caption:(NSString *)caption subtitleLabel:(UILabel * __strong *)subtitleLabel gauge:(WorkspaceGaugeView * __strong *)gauge;
 @end
 
+// What ISHWorkspaceLauncherMutateAtPath runs on one level of the shortcut tree.
+typedef void (^ISHWorkspaceLauncherMutationBlock)(NSMutableArray<NSDictionary<NSString *, id> *> *level);
+
 // Helpers the tools call, each defined in one of the Workspace's files. Hidden, so
 // a call or an address in another file is reached directly and not
 // through the GOT: the same code as when they were static.
@@ -298,6 +305,14 @@ UIViewController *ISHWorkspaceTopViewController(UIViewController *viewController
 BOOL ISHWorkspaceUsesModernStyle(void);
 BOOL ISHWorkspaceSupportsSceneWindows(void);
 CGFloat ISHWorkspaceToolScaledFontSize(WorkspaceThemedToolViewController *tool, CGFloat size);
+NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceLauncherArrayAtPath(NSArray<NSNumber *> *path);
+CGSize ISHWorkspaceLauncherContentSizeAtTextScale(NSUInteger itemRowCount, BOOL showsBackRow, CGFloat textScale);
+void ISHWorkspaceLauncherMutateAtPath(NSArray<NSNumber *> *path, ISHWorkspaceLauncherMutationBlock block);
+void ISHWorkspaceLauncherMoveShortcut(NSArray<NSNumber *> *sourcePath, NSUInteger sourceIndex,
+                                       NSArray<NSNumber *> *destinationPath, NSUInteger destinationIndex);
+NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceLauncherShortcuts(void);
+NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceShortcutChildren(NSDictionary<NSString *, id> *shortcut);
+BOOL ISHWorkspaceShortcutIsGroup(NSDictionary<NSString *, id> *shortcut);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
@@ -325,6 +340,18 @@ static NSString *const ISHWorkspaceDesktopsDidChangeNotification = @"ISHWorkspac
 // body width plus a thin margin on each side.
 static CGFloat ISHWorkspaceAudioDeviceWidth(void) {
     return ISHWorkspaceUsesPhoneLayout() ? 240.0 : 200.0;
+}
+
+static NSString *const ISHWorkspaceLauncherShortcutsDidChangeNotification = @"ISHWorkspaceLauncherShortcutsDidChangeNotification";
+
+// The Launcher's row heights, which its window size is computed from (see
+// ISHWorkspaceLauncherContentSizeAtTextScale).
+static CGFloat ISHWorkspaceLauncherRowHeight(CGFloat textScale) {
+    return ceil((ISHWorkspaceUsesPhoneLayout() ? 34.0 : 38.0) * textScale);
+}
+
+static CGFloat ISHWorkspaceLauncherBackRowHeight(CGFloat textScale) {
+    return ceil((ISHWorkspaceUsesPhoneLayout() ? 28.0 : 30.0) * textScale);
 }
 
 #pragma clang diagnostic pop
