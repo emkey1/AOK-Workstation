@@ -358,7 +358,11 @@ intptr_t become_new_init_child(void) {
     // Building a child from it dereferenced its NULL uts_ns, so opening a
     // terminal after `reboot` crashed the app (#587). There is no machine left
     // to join.
-    if (init->exiting) {
+    //
+    // Nor once the machine has halted while init lives on: halt_machine stops
+    // the machine before init exits, and without a guest init (the app's
+    // fallback console) pid 1 never exits at all.
+    if (init->exiting || machine_is_halted()) {
         task_ref_cnt_mod(init, -1);
         return _ESRCH;
     }

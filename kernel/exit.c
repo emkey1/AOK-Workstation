@@ -26,7 +26,7 @@ struct halt_target {
     struct task *task;
     struct sighand *sighand;
 };
-static struct halt_target *halt_system_collect_locked(size_t *count);
+static struct halt_target *halt_system_collect_locked(int first_pid, size_t *count);
 static void halt_system_kill(struct halt_target *targets, size_t count);
 static struct halt_target *pid_ns_collect_locked(struct pid_namespace *ns, struct tgroup *dying, size_t *count);
 
@@ -125,12 +125,25 @@ static bool exit_tgroup(struct task *task) {
 // A function pointer that can be assigned to a cleanup function to be called upon task exit.
 void (*exit_hook)(struct task *task, int code) = NULL;
 
-// Optional hook invoked when init (pid 1) exits, before the other tasks are
-// killed (halt_system_collect_locked). Called with pids_lock and init's
-// general_lock held, so it must not take either. The standalone CLI sets this to
-// terminate the host process with init's exit status; it does not return. The
-// app's records that the guest has halted and returns.
+// Optional hook invoked once when the machine halts: when init (pid 1) exits,
+// or from halt_machine when a reboot(2) stops it first, before the other tasks
+// are killed (halt_system_collect_locked). Called with pids_lock held -- and,
+// from init's exit, init's general_lock -- so it must not take either, and may
+// run on any task's thread. The standalone CLI sets this to terminate the host
+// process with init's exit status; it does not return. The app's records that
+// the guest has halted and returns.
 void (*halt_hook)(int status) = NULL;
+
+// The machine has halted: init died, or a reboot(2) asked it to stop
+// (halt_machine). Set once, by whichever comes first, so that halt_hook runs
+// exactly once -- halt_machine's SIGKILL ends init too, and init's exit must
+// not announce a second halt. Never cleared: AOK cannot boot a second machine
+// in the same host process.
+static atomic_bool machine_halted;
+
+bool machine_is_halted(void) {
+    return atomic_load(&machine_halted);
+}
 
 static inline bool exit_wait_needed(struct task *task) {
     // Refs held by pidfds are excluded: they keep the struct task allocated
@@ -1281,9 +1294,9 @@ noreturn void do_exit(struct task *task, int status) {
             // status (and does not return), so the host exit code mirrors the guest
             // — including for multi-threaded init (e.g. the Go runtime), whose
             // lingering sibling threads would otherwise still be running.
-            if (halt_hook != NULL)
+            if (!atomic_exchange(&machine_halted, true) && halt_hook != NULL)
                 halt_hook(status);
-            halt_targets = halt_system_collect_locked(&halt_target_count);
+            halt_targets = halt_system_collect_locked(2, &halt_target_count);
         } else if (task->group->traced_zombies > 0) {
             // A zombie thread is still waiting for its tracer, this one or an
             // earlier one. The process is dead -- /proc shows Z, and nothing
@@ -1523,9 +1536,12 @@ noreturn void do_exit_group(int status) {
 // Filesystems stay mounted. Tearing them down here freed mounts that the tasks
 // just told to die were still unwinding through; the host process outlives the
 // guest and releases them when it exits.
-static struct halt_target *halt_system_collect_locked(size_t *count) {
+//
+// `first_pid` is 2 when init is the one exiting, and 1 from halt_machine, which
+// has to stop init as well.
+static struct halt_target *halt_system_collect_locked(int first_pid, size_t *count) {
     size_t cap = 0;
-    for (int i = 2; i < MAX_PID; i++) {
+    for (int i = first_pid; i < MAX_PID; i++) {
         struct task *task = pid_get_task_global(i);
         if (task != NULL && !task->zombie && task->sighand != NULL)
             cap++;
@@ -1536,7 +1552,7 @@ static struct halt_target *halt_system_collect_locked(size_t *count) {
     struct halt_target *targets = malloc(sizeof(*targets) * cap);
     if (targets == NULL)
         return NULL;
-    for (int i = 2; i < MAX_PID && *count < cap; i++) {
+    for (int i = first_pid; i < MAX_PID && *count < cap; i++) {
         struct task *task = pid_get_task_global(i);
         if (task == NULL || task->zombie || task->sighand == NULL)
             continue;
@@ -1582,6 +1598,67 @@ static void halt_system_kill(struct halt_target *targets, size_t count) {
         task_ref_cnt_mod(targets[i].task, -1);
     }
     free(targets);
+}
+
+// reboot(2)'s halt, power-off and restart, in the initial pid namespace: stop
+// the machine without waiting for init to exit first.
+//
+// The machine used to stop only when pid 1 exited. busybox init does exit once
+// its reboot() call fails, so `halt` worked on Alpine; sysvinit and systemd
+// never do. They call reboot() as the last step of a shutdown and, when it
+// returns, wait for ever -- so on Devuan `halt` and `shutdown -h now` left the
+// guest in runlevel 0 with its root read-only and nothing running. And when the
+// app runs without a guest init (its fallback console), pid 1 has no thread at
+// all and cannot exit.
+//
+// So the halt happens here: halt_hook first (the CLI ends the host process
+// there; the app records the halt and puts up its alert), then a SIGKILL for
+// every task, init included and the caller too, which dies on it as it leaves
+// the syscall -- on Linux the call does not return either. Delivered, not sent,
+// so init's protection from signals sent to it does not apply. Init's own exit
+// then finds the machine already halted and does not call the hook again.
+//
+// The hook runs under pids_lock, as it does from do_exit: both hooks take no
+// locks and wait for nothing (the app's only dispatches to the main queue).
+// Holding it also keeps a second halt, from another task's reboot() or from
+// init's exit, from interleaving with this one.
+void halt_machine(int status) {
+    complex_lockt(&pids_lock, 0);
+    if (atomic_exchange(&machine_halted, true)) {
+        unlock(&pids_lock);
+        return;
+    }
+    if (halt_hook != NULL)
+        halt_hook(status);
+    size_t count = 0;
+    struct halt_target *targets = halt_system_collect_locked(1, &count);
+    unlock(&pids_lock);
+    if (targets != NULL)
+        halt_system_kill(targets, count);
+}
+
+// The same request from inside a child pid namespace stops only that
+// namespace, as Linux's reboot_pid_ns does: its init is killed, which takes
+// everything else in it (do_exit's pid namespace branch), and the caller
+// exits. Linux also makes the namespace's init look, to its parent, killed by
+// SIGHUP (restart) or SIGINT (halt, power-off); here its parent sees the
+// SIGKILL.
+noreturn void reboot_pid_ns(struct pid_namespace *ns) {
+    struct halt_target target = {};
+    complex_lockt(&pids_lock, 0);
+    struct task *init = pid_get_task_global((dword_t) atomic_load(&ns->init_pid));
+    if (init != NULL && !init->zombie && init->sighand != NULL && !atomic_load(&ns->dead)) {
+        task_ref_cnt_mod(init, 1);
+        sighand_retain(init->sighand);
+        target = (struct halt_target) {.task = init, .sighand = init->sighand};
+    }
+    unlock(&pids_lock);
+    if (target.task != NULL) {
+        deliver_signal_with_sighand(target.task, target.sighand, SIGKILL_, SIGINFO_NIL);
+        sighand_release(target.sighand);
+        task_ref_cnt_mod(target.task, -1);
+    }
+    do_exit(current, 0);
 }
 
 // Only the low byte of an exit code survives, as in Linux: exit(0x1ff) leaves a

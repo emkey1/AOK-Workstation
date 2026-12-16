@@ -1,5 +1,6 @@
 #include <string.h>
 #include "kernel/user_ns.h"
+#include "kernel/pid_ns.h"
 #include "kernel/calls.h"
 #include "kernel/seccomp.h"
 #include "jit/jit.h"
@@ -468,6 +469,10 @@ int_t sys_keyctl(dword_t cmd, dword_t arg2, dword_t arg3, dword_t arg4, dword_t 
 
 #define REBOOT_CMD_CAD_OFF 0
 #define REBOOT_CMD_CAD_ON 0x89abcdef
+#define REBOOT_CMD_RESTART 0x01234567
+#define REBOOT_CMD_HALT 0xcdef0123
+#define REBOOT_CMD_POWER_OFF 0x4321fedc
+#define REBOOT_CMD_RESTART2 0xa1b2c3d4
 
 int_t sys_reboot(int_t magic, int_t magic2, int_t cmd) {
     STRACE("reboot(%#x, %d, %d)", magic, magic2, cmd);
@@ -480,10 +485,26 @@ int_t sys_reboot(int_t magic, int_t magic2, int_t cmd) {
              magic2 != REBOOT_MAGIC2C))
         return _EINVAL;
 
-    switch (cmd) {
+    switch ((uint32_t) cmd) {
         case REBOOT_CMD_CAD_ON:
         case REBOOT_CMD_CAD_OFF:
             return 0;
+        // AOK cannot restart a machine, so a restart halts it like the other
+        // two: the CLI exits and the app says the system has halted. These
+        // used to fail with EPERM, and then the machine stopped only if init
+        // gave up and exited, which busybox init does and sysvinit and
+        // systemd never do (see halt_machine). From inside a child pid
+        // namespace they stop that namespace instead, as on Linux.
+        case REBOOT_CMD_RESTART:
+        case REBOOT_CMD_RESTART2:
+        case REBOOT_CMD_HALT:
+        case REBOOT_CMD_POWER_OFF: {
+            struct pid_namespace *ns = current_pid_ns();
+            if (ns != NULL)
+                reboot_pid_ns(ns);
+            halt_machine(0);
+            return 0;
+        }
         default:
             return _EPERM;
     }

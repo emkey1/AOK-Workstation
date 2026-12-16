@@ -244,9 +244,10 @@ static void ISHPresentGuestHaltedAlert(int status, int attempt) {
     [host presentViewController:alert animated:YES completion:nil];
 }
 
-// halt_hook. Runs on init's thread with pids_lock and init's general_lock held
-// (kernel/exit.c), so it takes no locks and waits for nothing: set the flag and
-// hand the rest to the main queue. A suspend the guest asks for does not come
+// halt_hook. Runs once, with pids_lock held (kernel/exit.c): on init's thread,
+// with init's general_lock too, when init exits; on the caller's thread when a
+// reboot(2) halts the machine first (halt_machine). So it takes no locks and
+// waits for nothing: set the flag and hand the rest to the main queue. A suspend the guest asks for does not come
 // here in the app: it goes to ios_handle_guest_suspend. (On the CLI it does,
 // on its way to ending the process.)
 void ios_handle_halt(int status) {

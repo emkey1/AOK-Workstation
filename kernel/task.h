@@ -1343,11 +1343,6 @@ void task_poke_shared_mem(struct task *task, struct mem *mem);
 unsigned task_poke_shared_mem_counting(struct task *task, struct mem *mem, uint64_t splitters_since);
 
 extern void (*exit_hook)(struct task *task, int code);
-// Called when the init process (pid 1) exits, before the brutal halt_system_locked()
-// teardown. If set (the standalone CLI sets it), it is expected not to return — it
-// terminates the host process with a status derived from init's exit code, so the
-// host exit status mirrors the guest's instead of the process dying via the
-// pthread_kill(SIGKILL) sweep. Left NULL by the iOS app, preserving its behavior.
 // Raw return addresses from another task's HOST thread, innermost first: where
 // a task that will not park actually IS. Returns how many were collected, 0 if
 // the thread cannot be read. See kernel/task.c.
@@ -1355,7 +1350,24 @@ unsigned task_host_backtrace(struct task *task, uintptr_t *frames, unsigned max)
 // The same walk for any host thread the caller knows to be alive.
 unsigned host_thread_backtrace(pthread_t thread, uintptr_t *frames, unsigned max);
 
+// Called once when the machine halts -- init (pid 1) exited, or reboot(2) asked
+// for a halt (halt_machine) -- before every remaining task is killed. The
+// standalone CLI's does not return: it ends the host process with a status
+// derived from init's exit code (0 for a reboot(2) halt), so the host exit
+// status mirrors the guest's. The app's records the halt and returns. Called
+// with pids_lock held, so it must take no guest locks.
 extern void (*halt_hook)(int status);
+// Halt the machine now (kernel/exit.c): reboot(2)'s halt, power-off and restart
+// from the initial pid namespace. Calls halt_hook unless the machine has
+// already halted, then SIGKILLs every task, init and the caller included.
+// Caller holds no locks.
+void halt_machine(int status);
+// Has the machine halted? Nothing new may join it once it has.
+bool machine_is_halted(void);
+// The same requests from inside a child pid namespace: kill that namespace's
+// init, then exit the calling thread, as Linux's reboot_pid_ns does.
+struct pid_namespace;
+noreturn void reboot_pid_ns(struct pid_namespace *ns);
 
 // Root over the machine: euid 0 in the initial user namespace. A task in a
 // user namespace of its own is never this, whatever its ids -- there it has
