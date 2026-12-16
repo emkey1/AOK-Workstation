@@ -35,6 +35,17 @@ WHAT IT IGNORES, and why each is safe for a move:
   -[X y]_block_invoke.259 or f.cold.1): they are compared wherever something refers to them, which is the
   only way they matter. Splitting a file duplicates them per object; the linker
   merges them again.
+- Block numbers. A method's blocks may be numbered _block_invoke_2 in one
+  file and _block_invoke.360 in another; blocks are compared by content,
+  wherever the method that makes them refers to them.
+- Copies of a protocol's metadata: every object that uses a protocol emits
+  its own, privately, and the linker keeps one. Compared as a set.
+- Instance variable offsets and a class's instanceStart and instanceSize. They
+  are the compiler's guess from the superclass ivars it can see, and the
+  runtime slides them when the class is realised, so a subclass moved away
+  from its superclass's @implementation runs the same. The ivars themselves
+  are compared in the ivar list, and code that used a constant offset and now
+  loads one is a change in the code, which is reported.
 - An Objective-C method moving between a class and one of its categories.
   Method names lose their "(Category)" part, and the class's methods,
   properties and protocols are compared as one set per class, over the class
@@ -74,7 +85,7 @@ S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL = 0xC, 0x12
 ZEROFILL = {S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL}
 R_UNSIGNED, R_SUBTRACTOR, R_ADDEND, R_POINTER_TO_GOT = 0, 1, 10, 7
 R_GOT = {5, 6, 7}   # GOT_LOAD_PAGE21, GOT_LOAD_PAGEOFF12, POINTER_TO_GOT
-CACHE_VERSION = b'same-code 3\n'
+CACHE_VERSION = b'same-code 5\n'
 DATA_RELOCS = {R_UNSIGNED, R_SUBTRACTOR, R_POINTER_TO_GOT}
 SKIP_SEGMENTS = {'__DWARF', '__LLVM'}
 SKIP_SECTIONS = {('__TEXT', '__eh_frame'), ('__LD', '__compact_unwind'),
@@ -86,8 +97,13 @@ ANON = re.compile(r'^(l|L|ltmp|_OBJC_SELECTOR_REFERENCES_|_OBJC_CLASSLIST_REFERE
                   r'_OBJC_CLASSLIST_SUP_REFS_|_OBJC_PROTOCOL_REFERENCES_|___block_literal_global|'
                   r'__unnamed_|_\.str|_OBJC_LABEL_)')
 # Local symbols the compiler numbers through the whole file (blocks, cold
-# splits, outlined code): one new string elsewhere renumbers them all.
-NUMBERED = re.compile(r'\.\d+$|^_?OUTLINED_FUNCTION_\d+$')
+# splits, outlined code): one new string elsewhere renumbers them all. A
+# method's blocks are numbered _block_invoke, _block_invoke_2, ... in one file
+# and may come out _block_invoke, _block_invoke.360, _block_invoke_2, ... in
+# another: the number is not the block, so blocks are known by their content.
+# GCC_except_table<N> is an exception table numbered by its function's place
+# in the file; the tables are derived from the code, like the unwind tables.
+NUMBERED = re.compile(r'\.\d+$|^_?OUTLINED_FUNCTION_\d+$|_block_invoke(?:_\d+)?$|^GCC_except_table\d+$')
 CATEGORY_IN_NAME = re.compile(r'([-+]\[[A-Za-z_]\w*)\([A-Za-z_]\w*\)')
 BLOCK_LEN = re.compile(r'^(_{2,3})\d+(?=[-+]\[)')
 METHOD_LIST = re.compile(r'^__OBJC_\$_(?:CATEGORY_)?(INSTANCE_METHODS|CLASS_METHODS)_(\w+?)(?:_\$_\w+)?$')
@@ -95,6 +111,17 @@ PROP_LIST = re.compile(r'^__OBJC_\$_(?:CLASS_)?PROP_LIST_(\w+?)(?:_\$_\w+)?$')
 PROTO_LIST = re.compile(r'^__OBJC_(?:CLASS|CATEGORY)_PROTOCOLS_\$_(\w+?)(?:_\$_\w+)?$')
 CATEGORY_STRUCT = re.compile(r'^__OBJC_\$_CATEGORY_\w+_\$_\w+$')
 CLASS_RO = re.compile(r'^__OBJC_(?:METACLASS|CLASS)_RO_\$_')
+# A protocol's metadata is emitted, privately, by every object that uses the
+# protocol, and the linker keeps one: compared as a set, like a weak symbol.
+PROTOCOL_DATA = '__OBJC_$_PROTOCOL_'
+PROTOCOL_DEF = re.compile(r'^__OBJC_PROTOCOL_\$_(\w+)$')
+# An instance variable's offset, and a class's instanceStart and instanceSize,
+# are the compiler's guess from the superclass ivars it can see; the runtime
+# slides them when the class is realised (the non-fragile ABI). A subclass
+# moved away from its superclass's @implementation guesses differently and runs
+# the same. The ivars themselves (names, types, sizes, order) are compared in
+# the class's ivar list.
+IVAR_OFFSET = '_OBJC_IVAR_$_'
 
 
 def norm_name(name):
@@ -175,6 +202,8 @@ def summarize_obj(obj, summary, root):
     # atoms per section: sorted starts with their names
     starts = collections.defaultdict(lambda: collections.defaultdict(list))
     weak = {s['name'] for s in obj.syms if s['desc'] & N_WEAK_DEF}
+    protocols = {m.group(1) for s in obj.syms if (s['type'] & N_TYPE) == N_SECT
+                 for m in [PROTOCOL_DEF.match(s['name'])] if m}
     numbered = {s['name'] for s in obj.syms
                 if not s['type'] & (N_STAB | N_EXT) and NUMBERED.search(s['name'])}
 
@@ -336,6 +365,13 @@ def summarize_obj(obj, summary, root):
                 continue
             for n in nm:
                 nn = norm_name(n)
+                if n.startswith(IVAR_OFFSET):
+                    summary.entities[nn].append(('ivar offset, set by the runtime', b - a, rel, False, []))
+                    continue
+                pm = PROP_LIST.match(n)
+                if n.startswith(PROTOCOL_DATA) or (pm and pm.group(1) in protocols):
+                    summary.entities[nn].append((atom_hash(si, atom), b - a, rel, True, []))
+                    continue
                 m = METHOD_LIST.match(n) or PROP_LIST.match(n) or PROTO_LIST.match(n)
                 if m:
                     body, targets = atom_norm(si, atom)
@@ -363,6 +399,8 @@ def summarize_obj(obj, summary, root):
                     targets = [t for t in targets if not (t[4][0] == 'sym' and (
                         METHOD_LIST.match(t[4][1]) or PROP_LIST.match(t[4][1]) or PROTO_LIST.match(t[4][1])))]
                     # a list that became empty leaves a null where a pointer was
+                    if n.startswith('__OBJC_CLASS_RO_$_'):
+                        body = body[:4] + bytes(8) + body[12:]   # instanceStart, instanceSize
                     h = hashlib.blake2b(repr((sec['seg'], sec['sect'], body, targets)).encode(),
                                         digest_size=12).hexdigest()
                     summary.entities[nn].append((h, b - a, rel, False, []))
@@ -507,6 +545,20 @@ SELF_TEST_HDR = """#import <Foundation/Foundation.h>
 - (void)report;
 @end
 """
+SELF_TEST_SUPER = """#import <Foundation/Foundation.h>
+@protocol Scalable <NSObject>
+@property (nonatomic) double scale;
+@end
+@interface Base : NSOperation
+@end
+@interface Sub : Base <Scalable>
+- (NSArray *)menu;
+@end
+"""
+SELF_TEST_BASE_IMPL = '@implementation Base { NSInteger _a; double _b; id _c; }\n@end\n'
+SELF_TEST_SUB_IMPL = ('@implementation Sub { NSInteger _n; NSString *_title; }\n@synthesize scale = _scale;\n'
+                      '- (NSArray *)menu { return @[^{ NSLog(@"a %ld", (long)self->_n); }, ^{ NSLog(@"b"); },'
+                      ' ^{ dispatch_async(dispatch_get_main_queue(), ^{ NSLog(@"c %@", self->_title); }); }]; }\n@end\n')
 SELF_TEST_TWICE = '- (NSInteger)twice { NSAssert(self.count >= 0, @"neg"); dispatch_async(dispatch_get_main_queue(), ^{ NSLog(@"t %ld", (long)self.count); }); return self.count * 2; }\n'
 SELF_TEST_REPORT = '- (void)report { NSLog(@"%s %ld", __func__, (long)BoxShared); dispatch_async(dispatch_get_main_queue(), ^{ NSLog(@"later %ld", (long)self.count); }); }\n'
 
@@ -544,6 +596,18 @@ def self_test():
           'b.m': objc_cat.replace('(Report)\n', '(Report)\n+ (void)load { BoxShared = 4; }\n')}, False),
         ('ObjC: method in the class and copied into a category', objc_base,
          {'a.m': objc_base['a.m'], 'b.m': objc_cat}, False),
+        ('ObjC: subclass moved away from its superclass', {'a.m': SELF_TEST_SUPER + SELF_TEST_BASE_IMPL + SELF_TEST_SUB_IMPL},
+         {'a.m': SELF_TEST_SUPER + SELF_TEST_BASE_IMPL, 'b.m': SELF_TEST_SUPER + SELF_TEST_SUB_IMPL}, True),
+        ('ObjC: moved subclass loses its constant ivar offsets',
+         {'a.m': SELF_TEST_SUPER.replace(': NSOperation', ': NSObject') + SELF_TEST_BASE_IMPL + SELF_TEST_SUB_IMPL},
+         {'a.m': SELF_TEST_SUPER.replace(': NSOperation', ': NSObject') + SELF_TEST_BASE_IMPL,
+          'b.m': SELF_TEST_SUPER.replace(': NSOperation', ': NSObject') + SELF_TEST_SUB_IMPL}, False),
+        ('ObjC: moved subclass with an ivar type changed', {'a.m': SELF_TEST_SUPER + SELF_TEST_BASE_IMPL + SELF_TEST_SUB_IMPL},
+         {'a.m': SELF_TEST_SUPER + SELF_TEST_BASE_IMPL,
+          'b.m': SELF_TEST_SUPER + SELF_TEST_SUB_IMPL.replace('NSInteger _n;', 'int _n;')}, False),
+        ('ObjC: one block changed in a moved method', {'a.m': SELF_TEST_SUPER + SELF_TEST_BASE_IMPL + SELF_TEST_SUB_IMPL},
+         {'a.m': SELF_TEST_SUPER + SELF_TEST_BASE_IMPL,
+          'b.m': SELF_TEST_SUPER + SELF_TEST_SUB_IMPL.replace('@"b"', '@"B"')}, False),
         ('ObjC: one token changed in a moved method', objc_base,
          {'a.m': objc_class, 'b.m': objc_cat.replace('later %ld', 'later: %ld')}, False),
     ]
