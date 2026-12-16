@@ -342,8 +342,12 @@ def test_suspend(sim, f):
     sim.launch()
     shells, d = build_scenario(sim, "SUS", extra=3)
     want = snapshot(d, shells)
-    sim.command("suspend-exit", wait=False)
-    sim.wait(lambda: not sim.running(), 120, "the suspend to exit the app")
+    # The app does not terminate itself (11f181700): a suspend ends on the
+    # final screen, and the person closes the app. The hook answers once the
+    # suspend has returned; then close it as they would.
+    answer = sim.command("suspend-exit", timeout=120)
+    f.check(answer.get("rc") == 0, "the suspend saved the session (rc %s)" % answer.get("rc"))
+    sim.terminate()
     sim.launch()
     # The launch asks which saved session to resume, then whether to keep the
     # image: the first, then delete it, so the next run starts clean.

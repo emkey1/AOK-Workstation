@@ -694,7 +694,7 @@ static void ISHWorkspaceTestRun(NSString *line) {
         // waits on the main queue for the terminals' contents.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             int err = exits ? ISHSuspendSessionSuspendAndStop(NO) : ISHSuspendSessionSaveNow(NO);
-            // Reached only when the save failed, or for save-session.
+            // A suspend returns too: the app does not terminate itself.
             ISHWorkspaceTestWriteResult(seq, @{@"ok": @(err == 0), @"rc": @(err)});
         });
         return;
