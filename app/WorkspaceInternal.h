@@ -296,6 +296,8 @@ UIColor *ISHWorkspaceThemeOnSurfaceColor(UIColor *fill, CGFloat minimumContrast)
 UIColor *ISHWorkspaceThemeWashOverColor(UIColor *wash, CGFloat alpha, UIColor *base);
 UIViewController *ISHWorkspaceTopViewController(UIViewController *viewController);
 BOOL ISHWorkspaceUsesModernStyle(void);
+BOOL ISHWorkspaceSupportsSceneWindows(void);
+CGFloat ISHWorkspaceToolScaledFontSize(WorkspaceThemedToolViewController *tool, CGFloat size);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
