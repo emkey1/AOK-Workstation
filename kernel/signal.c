@@ -4608,8 +4608,55 @@ dword_t sys_rt_sigaction_guest(dword_t signum, guest_addr_t action_addr, guest_a
     return err;
 }
 
+// i386's original sigaction(2), syscall 67, with Linux's struct old_sigaction:
+// the mask is one 32-bit word, and it comes before the flags. Setting replaces
+// the whole mask with that word, so the real-time signals' half is cleared;
+// reading gives back only the low half. Checked against Linux 6.14's i386
+// compat path. musl and glibc use rt_sigaction, but static binaries from
+// older libcs call this one.
+//
+// The slot used to point at syscall_stub (ENOSYS), and this function, which
+// nothing called, passed a sigset size of 1 to rt_sigaction, which answers
+// anything but 8 with EINVAL.
+struct old_sigaction_ {
+    dword_t handler;
+    dword_t mask;
+    dword_t flags;
+    dword_t restorer;
+};
+
 dword_t sys_sigaction(dword_t signum, addr_t action_addr, addr_t oldaction_addr) {
-    return sys_rt_sigaction(signum, action_addr, oldaction_addr, 1);
+    if (signum == 0)
+        return _EINVAL;
+    struct sigaction_ action = {};
+    struct sigaction_ oldaction = {};
+    if (action_addr != 0) {
+        struct old_sigaction_ user_action;
+        if (user_get(action_addr, user_action))
+            return _EFAULT;
+        action = (struct sigaction_) {
+            .handler = user_action.handler,
+            .flags = user_action.flags,
+            .restorer = user_action.restorer,
+            .mask = user_action.mask,
+        };
+    }
+    int err = do_sigaction(signum,
+            action_addr ? &action : NULL,
+            oldaction_addr ? &oldaction : NULL);
+    if (err < 0)
+        return err;
+    if (oldaction_addr != 0) {
+        struct old_sigaction_ user_old = {
+            .handler = (dword_t) oldaction.handler,
+            .mask = (dword_t) oldaction.mask,
+            .flags = (dword_t) oldaction.flags,
+            .restorer = (dword_t) oldaction.restorer,
+        };
+        if (user_put(oldaction_addr, user_old))
+            return _EFAULT;
+    }
+    return 0;
 }
 
 // Call with sighand->lock held, and signal_group_handoff() once it is dropped

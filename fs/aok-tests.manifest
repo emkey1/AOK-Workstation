@@ -69,6 +69,7 @@ x86/x86_signal_entry_flags.c
 x86/x86_cpuid_xgetbv.c
 x86/x86_ud_siginfo.c
 x86/i386_push16.c
+x86/i386_old_sigaction.c
 x86/i386_flags_pushf_lahf.c
 x86/i386_enter_branch16.c
 signal_core.c

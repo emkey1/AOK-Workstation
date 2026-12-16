@@ -577,7 +577,10 @@ in its own commit, before the cleanup reaches its file.
   switch, answer 417 (`recvmmsg_time64`, i386 only on Linux; x86_64 has no
   syscall 417) with the i386 message layout. Unchecked; queued, not fixed.
 - `kernel/calls.c`: i386 slot 67 (`sigaction`) points at the stub although
-  `sys_sigaction` exists.
+  `sys_sigaction` exists. **Real, fixed 2026-12-16** with
+  `tests/manual/x86/i386_old_sigaction.c`: Linux answers it, with its own
+  struct old_sigaction, and `sys_sigaction` could not have been wired as it
+  was (it asked rt_sigaction for a 1-byte sigset, always EINVAL).
 - `setup-regressions.sh`: `time_conformance` is listed twice; `aio_basic`,
   `aio_threads`, `atomics32`, `checkpoint_lazy_reservation`, `jit_bench` and
   `tty_hangup_reopen` are shipped and never run by the suite; seven tests are
