@@ -61,23 +61,27 @@
 - (void)removeDesktopAtIndex:(NSInteger)index;
 - (NSString *)customNameForDesktopAtIndex:(NSInteger)index;
 - (void)setName:(NSString *)name forDesktopAtIndex:(NSInteger)index;
-- (nullable ISHWorkspaceContainedWindowView *)openTerminalWindowForArrangementDescriptor:(NSDictionary<NSString *, id> *)descriptor;
 - (void)workspaceActivationDidChange:(NSNotification *)notification;
 - (void)workspaceDockFrameDidChange:(NSNotification *)notification;
 - (void)workspaceWorkspacesFrameDidChange:(NSNotification *)notification;
-- (void)openTerminalHerePreferringConsole:(BOOL)preferConsole;
-- (ISHWorkspaceContainedWindowView *)desktopWindowHostingTerminalUUID:(NSUUID *)terminalUUID;
 
 
 // Called by the tools; defined in WorkspaceViewController.m with no declaration
 // before they moved out.
 - (void)applyWorkspaceWallpaperImage:(UIImage *)image;
 
+- (NSString *)currentWorkspaceDisplayName;
+- (NSDictionary<NSString *, id> *)desktopsLayoutDescriptor;
+@end
+
+// Defined in WorkspaceViewController+Terminals.m.
+@interface WorkspaceViewController (Terminals)
+- (nullable ISHWorkspaceContainedWindowView *)openTerminalWindowForArrangementDescriptor:(NSDictionary<NSString *, id> *)descriptor;
+- (void)openTerminalHerePreferringConsole:(BOOL)preferConsole;
+- (ISHWorkspaceContainedWindowView *)desktopWindowHostingTerminalUUID:(NSUUID *)terminalUUID;
 - (TerminalViewController *)createDesktopTerminalViewController;
 - (ISHWorkspaceContainedWindowView *)openDesktopTerminalWindowWithTitle:(NSString *)title terminalViewController:(TerminalViewController *)terminalViewController;
-- (NSString *)currentWorkspaceDisplayName;
 - (nullable ISHWorkspaceContainedWindowView *)openDesktopTerminalHerePreferringConsole:(BOOL)preferConsole reuseExisting:(BOOL)reuseExisting trackPrimaryRole:(BOOL)trackPrimaryRole;
-- (NSDictionary<NSString *, id> *)desktopsLayoutDescriptor;
 - (nullable ISHWorkspaceTerminalTabsViewController *)terminalTabsForWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (NSArray<TerminalViewController *> *)terminalViewControllersInWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (void)openNewTerminalTabInWindow:(ISHWorkspaceContainedWindowView *)windowView;
