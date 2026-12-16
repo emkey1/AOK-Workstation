@@ -32,8 +32,10 @@ static void ISHAnchorPopoverAtSource(UIPopoverPresentationController *popover, i
 }
 
 - (void)ish_presentAlertWithTitle:(NSString *)title message:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
-                                                              preferredStyle:UIAlertControllerStyleAlert];
+    // An empty message is none: UIKit would leave a blank line for it.
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                    message:message.length > 0 ? message : nil
+                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"Alert button") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }

@@ -5,6 +5,7 @@
 
 #import "WorkspaceFileManager.h"
 #import "WorkspaceToolbar.h"
+#import "UIViewController+Extras.h"
 #import "GuestFileBridge.h"
 #import "AudioLibrary.h"
 #import "AudioPlayerEngine.h"
@@ -1153,7 +1154,7 @@ static NSString *ISHShellQuotedPath(NSString *path) {
         typeof(self) strongSelf = weakSelf;
         if (strongSelf == nil) return;
         if (toolIdentifier == nil) {
-            [strongSelf presentSimpleAlertWithTitle:NSLocalizedString(@"Can’t Open", @"Alert title when no viewer handles a file")
+            [strongSelf ish_presentAlertWithTitle:NSLocalizedString(@"Can’t Open", @"Alert title when no viewer handles a file")
                                              message:[NSString stringWithFormat:NSLocalizedString(@"There’s no app to open “%@” yet.", @"Alert message; %@ is the file name"), item.name]];
             return;
         }
@@ -1185,7 +1186,7 @@ static NSString *ISHShellQuotedPath(NSString *path) {
         if (strongSelf == nil) return;
         NSString *name = [weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         if (![strongSelf validateItemName:name]) {
-            [strongSelf presentSimpleAlertWithTitle:NSLocalizedString(@"Invalid Name", @"Alert title") message:NSLocalizedString(@"That name isn’t valid.", @"Alert message for an invalid file name")];
+            [strongSelf ish_presentAlertWithTitle:NSLocalizedString(@"Invalid Name", @"Alert title") message:NSLocalizedString(@"That name isn’t valid.", @"Alert message for an invalid file name")];
             return;
         }
         NSString *path = [strongSelf->_currentPath stringByAppendingPathComponent:name];
@@ -1193,7 +1194,7 @@ static NSString *ISHShellQuotedPath(NSString *path) {
             typeof(self) strongSelf2 = weakSelf;
             if (strongSelf2 == nil) return;
             if (!ok) {
-                [strongSelf2 presentSimpleAlertWithTitle:NSLocalizedString(@"Couldn’t Create Folder", @"Error alert title") message:error.localizedDescription];
+                [strongSelf2 ish_presentAlertWithTitle:NSLocalizedString(@"Couldn’t Create Folder", @"Error alert title") message:error.localizedDescription];
                 return;
             }
             [strongSelf2 reload];
@@ -1224,7 +1225,7 @@ static NSString *ISHShellQuotedPath(NSString *path) {
             typeof(self) strongSelf2 = weakSelf;
             if (strongSelf2 == nil) return;
             if (!ok) {
-                [strongSelf2 presentSimpleAlertWithTitle:NSLocalizedString(@"Couldn’t Rename", @"Error alert title") message:error.localizedDescription];
+                [strongSelf2 ish_presentAlertWithTitle:NSLocalizedString(@"Couldn’t Rename", @"Error alert title") message:error.localizedDescription];
                 return;
             }
             [strongSelf2 reload];
@@ -1250,7 +1251,7 @@ static NSString *ISHShellQuotedPath(NSString *path) {
 
 - (void)duplicateItem:(ISHGuestFileItem *)item {
     if (item.kind != ISHGuestFileKindRegular) {
-        [self presentSimpleAlertWithTitle:NSLocalizedString(@"Can’t Duplicate", @"Alert title") message:NSLocalizedString(@"Duplicating folders isn’t supported yet.", @"Alert message")];
+        [self ish_presentAlertWithTitle:NSLocalizedString(@"Can’t Duplicate", @"Alert title") message:NSLocalizedString(@"Duplicating folders isn’t supported yet.", @"Alert message")];
         return;
     }
     NSString *destinationPath = [_currentPath stringByAppendingPathComponent:[self uniqueDuplicateNameForItem:item]];
@@ -1260,7 +1261,7 @@ static NSString *ISHShellQuotedPath(NSString *path) {
         typeof(self) strongSelf = weakSelf;
         if (strongSelf == nil) return;
         if (!ok) {
-            [strongSelf presentSimpleAlertWithTitle:NSLocalizedString(@"Couldn’t Duplicate", @"Error alert title") message:error.localizedDescription];
+            [strongSelf ish_presentAlertWithTitle:NSLocalizedString(@"Couldn’t Duplicate", @"Error alert title") message:error.localizedDescription];
             return;
         }
         [strongSelf reload];
@@ -1279,12 +1280,12 @@ static NSString *ISHShellQuotedPath(NSString *path) {
             typeof(self) strongSelf = weakSelf;
             if (strongSelf == nil) return;
             if (tracks.count == 0) {
-                [strongSelf presentSimpleAlertWithTitle:NSLocalizedString(@"No Audio Found", @"Alert title")
+                [strongSelf ish_presentAlertWithTitle:NSLocalizedString(@"No Audio Found", @"Alert title")
                                                  message:[NSString stringWithFormat:NSLocalizedString(@"“%@” doesn’t contain any supported audio files.", @"Alert message; %@ is the folder name"), item.name]];
                 return;
             }
             [ISHAudioPlayerEngine.sharedEngine enqueueTracks:tracks];
-            [strongSelf presentSimpleAlertWithTitle:NSLocalizedString(@"Added to Music", @"Alert title after queueing audio files")
+            [strongSelf ish_presentAlertWithTitle:NSLocalizedString(@"Added to Music", @"Alert title after queueing audio files")
                                              message:(tracks.count == 1
                                                       ? NSLocalizedString(@"Added 1 track to the Music queue.", @"Alert message after queueing one audio file")
                                                       : [NSString stringWithFormat:NSLocalizedString(@"Added %lu tracks to the Music queue.", @"Alert message after queueing audio files; %lu is the count"),
@@ -1309,7 +1310,7 @@ static NSString *ISHShellQuotedPath(NSString *path) {
             typeof(self) strongSelf2 = weakSelf;
             if (strongSelf2 == nil) return;
             if (!ok) {
-                [strongSelf2 presentSimpleAlertWithTitle:NSLocalizedString(@"Couldn’t Delete", @"Error alert title") message:error.localizedDescription];
+                [strongSelf2 ish_presentAlertWithTitle:NSLocalizedString(@"Couldn’t Delete", @"Error alert title") message:error.localizedDescription];
                 return;
             }
             [strongSelf2 reload];
@@ -1330,15 +1331,7 @@ static NSString *ISHShellQuotedPath(NSString *path) {
     if (item.isSymlink)
         [message appendFormat:@"%@ → %@\n", (item.isBrokenSymlink ? NSLocalizedString(@"Broken link", @"Get Info label for a symbolic link whose target is missing") : NSLocalizedString(@"Alias", @"Get Info label for a symbolic link")), item.symlinkTarget];
     [message appendFormat:NSLocalizedString(@"Path: %@", @"Get Info line: full path"), item.guestPath];
-    [self presentSimpleAlertWithTitle:item.name message:message];
-}
-
-- (void)presentSimpleAlertWithTitle:(NSString *)title message:(nullable NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-                                                                     message:message.length ? message : nil
-                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"Alert button") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self ish_presentAlertWithTitle:item.name message:message];
 }
 
 #pragma mark More menu (New Folder / Sort / Hidden files / Refresh)
