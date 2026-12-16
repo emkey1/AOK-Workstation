@@ -1,7 +1,7 @@
 # Code cleanup and refactor: the same app, tidier source
 
-Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phases 0
-and 1 done 2026-12-16; Phase 2 next.** It rests
+Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phases 0,
+1 and 2 done 2026-12-16; Phase 3 next.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -409,6 +409,79 @@ of the moving, and `WorkspaceViewController.m` is the largest single win.
 Proof for the moves is the object-code check on the Xcode objects. For the
 merges: the simulator suite, `tests/workspace/restore_test.py`, the LLM unit
 tests, and a hand run of each screen touched.
+
+**Done 2026-12-16**, `3ce3fe6c9` to `ba1b2525a`: 45 moves and 9 merges.
+
+| File | Before | After |
+|---|---|---|
+| `WorkspaceViewController.m` | 17,872 | 1,296 |
+| `AppDelegate.m` | 6,440 | 905 |
+| `TerminalViewController.m` | 3,455 | 1,410 |
+| `AboutViewController.m` | 2,727 | 1,201 |
+| `Roots.m` | 2,617 | 1,937 |
+| `GuestFileBridge.m` | 2,518 | 1,959 |
+
+The largest file in `app/` is now `LLMChatViewController.m` (2,407 lines),
+which Phase 2 did not touch; the goal of no file over about 1,500 lines is
+met for every file it did. `app/` went from 97 to 151 `.m` files. The moves
+added 1,623 lines (each new file's header, imports and the declarations the
+private headers now carry); the merges removed 573.
+
+- **Moves** (kind A): the Workspace into `WorkspaceInternal.h`, sixteen tool
+  files, its window view, terminal tabs, theme engine, text scaling, tool base
+  class and `/proc` bridge, and nine categories of the main class;
+  `AppDelegate.m` into `Diagnostics.m`, `AppDelegate+DNS.m`, `Sessions.m`,
+  `SuspendGuard.m`, `AppDelegate+GuestAccounts.m`, `GuestProvisioning.m`,
+  `BootInit.m` and `AppDelegate+Boot.m`; `TerminalViewController.m` into six
+  categories; About's and LLM Settings' other pages, `/proc/ish/roots`
+  (`RootsControl.m`) and the file bridge's self-test into their own files.
+  Each commit gives its check's result. Most are SAME CODE; the rest differ
+  only in ways the compiler chooses by file, each named in its commit:
+  constants folded into a callee that is in the same file (interprocedural
+  constant propagation), a call no longer inlined because caller and callee
+  are now in different files, block byref helpers emitted once per file (same
+  hash), ARC's release placement, the outliner, and nounwind and dead-store
+  differences. Where a difference could be avoided it was: tiny factories stay
+  in their caller's file, and a global is defined in the file that reads it,
+  so no GOT load appears.
+- **Merges** (kind B): `-boot`'s ten device registrations as a table
+  (`b7eec78aa`); one guest-init helper and one `/AOK/persist` lookup, shared
+  with the File Provider (`80e01fe60`); MotePad saving through
+  `GuestFileBridge`'s write path (`be4e71e41`); one breadcrumb writer for the
+  app and the extension (`6af5a697c`); one plain-alert helper (`17a6500e0`);
+  one save-session flow behind the four Save buttons (`2cc5b3438`); one
+  toolbar row for the file manager and the two viewers (`5fac5cf65`); one
+  raw-socket HTTP exchange for the LLM POST and GET (`a8a3b9ce7`); and the
+  file manager's own alert copy, which the review below found
+  (`ba1b2525a`). Each built in Xcode with no new warning. Proof, on a
+  simulator build of `a8a3b9ce7` on MBP5: the simulator suite on the five
+  roots, 2,289 passed and one test failed on every root (below);
+  `tests/workspace/restore_test.py`, every check, once its suspend half was
+  fixed (`2e104efd2`: it waited for an exit the app stopped making on
+  2026-11-18, so the resume half had not run since); the seven LLM unit
+  tests; and a hand run on the same harness (`hand_test.py`, not kept): the
+  ten `/dev` nodes with their modes and numbers and the `/dev/rtc` link, Save
+  Session from the root menu, the breadcrumb file, and the LLM chat's `/models`
+  GET and fallback POST against a local fake server, request headers checked.
+  MotePad's save has no hook to drive it and was not run; the review read it
+  line for line against the bridge's write path. A review by a second agent
+  of every call site of all eight found no change of behaviour beyond what
+  the commits say, and one wording slip: `b7eec78aa` says `/dev/snd` is made
+  after its device registers, but it is made before the loop.
+- **The one failure**, `tty_hangup_reopen`, was Phase 1's: it put the test in
+  the suite on the CLI's evidence. In the app every root boots under its own
+  init, whose inittab runs a getty on tty5, the tty the test used, so the
+  child could not take it as its controlling terminal. A simulator build of
+  `197e1fcb3` (before Phase 2) failed it the same way. The test now uses a
+  node of its own on tty61 (`d77ba73e1`) and passes in the app (Devuan
+  arm64, Alpine amd64) and on the CLI on all five roots; with the sticky
+  hangup 7ce86e801 fixed put back, it fails as it should (EIO).
+- **Warnings**: the split made two kinds of new warning, both fixed with the
+  check saying SAME CODE: `AppDelegate.h`'s incomplete nullability, which
+  more files now include (190 warnings before, 460 after; `4b0192f8c`), and
+  238 from one annotation copied into `TerminalViewControllerInternal.h`
+  (`1071af032`). The app's other warnings are older than the cleanup and are
+  listed in `docs/TODO.md`.
 
 ### Phase 3: kernel and filesystems (L, low to medium risk)
 
