@@ -373,6 +373,64 @@ static qword_t exec_hwcap2(void) {
     return hwcap2;
 }
 
+// One pointer of the tables below: 4 or 8 bytes, as `word` says.
+static bool exec_put_word(guest_addr_t p, size_t word, qword_t value) {
+    if (word == 8)
+        return user_put(p, value) == 0;
+    dword_t value32 = (dword_t) value;
+    return user_put(p, value32) == 0;
+}
+
+// What starts a new image's stack, written upward from `p` as Linux's
+// create_elf_tables leaves it: argc, the argv pointers and a null, the envp
+// pointers and a null, then the auxiliary vector (`aux_size` bytes at
+// `aux`). The pointer lists walk the strings args_copy put on the stack,
+// from `argv_addr` and `envp_addr`. Pointers are `word` bytes. Records where
+// the auxiliary vector is, for /proc/<pid>/auxv. False on a fault.
+static bool exec_put_tables(struct task *save, guest_addr_t p, size_t word,
+        struct exec_args argv, guest_addr_t argv_addr,
+        struct exec_args envp, guest_addr_t envp_addr,
+        const void *aux, size_t aux_size) {
+    if (!exec_put_word(p, word, argv.count))
+        return false;
+    p += word;
+
+    size_t argc = argv.count;
+    while (argc-- > 0) {
+        if (!exec_put_word(p, word, argv_addr))
+            return false;
+        ssize_t arg_len = user_strlen(argv_addr);
+        if (arg_len < 0)
+            return false;
+        argv_addr += arg_len + 1;
+        p += word;
+    }
+    if (!exec_put_word(p, word, 0))
+        return false;
+    p += word;
+
+    size_t envc = envp.count;
+    while (envc-- > 0) {
+        if (!exec_put_word(p, word, envp_addr))
+            return false;
+        ssize_t env_len = user_strlen(envp_addr);
+        if (env_len < 0)
+            return false;
+        envp_addr += env_len + 1;
+        p += word;
+    }
+    if (!exec_put_word(p, word, 0))
+        return false;
+    p += word;
+
+    save->mm->auxv_start = p;
+    if (user_write(p, aux, aux_size))
+        return false;
+    p += aux_size;
+    save->mm->auxv_end = p;
+    return true;
+}
+
 // Every register of every guest engine as Linux's start_thread leaves it,
 // starting at `entry` with the stack at `sp`.
 static void exec_start_thread(struct task *save, guest_addr_t entry, guest_addr_t sp) {
@@ -841,49 +899,9 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
         sp -= vector_bytes;
         sp -= sizeof(aux);
         sp = align_stack(sp);
-
-        guest_addr_t p = sp;
-        dword_t argc_word = (dword_t) argv.count;
-        dword_t zero = 0;
-        if (user_put(p, argc_word))
+        if (!exec_put_tables(save, sp, guest_word_size, argv, argv_addr, envp, envp_addr,
+                aux, sizeof(aux)))
             goto beyond_hope;
-        p += guest_word_size;
-
-        size_t argc = argv.count;
-        while (argc-- > 0) {
-            dword_t argv_word = (dword_t) argv_addr;
-            if (user_put(p, argv_word))
-                goto beyond_hope;
-            ssize_t arg_len = user_strlen(argv_addr);
-            if (arg_len < 0)
-                goto beyond_hope;
-            argv_addr += arg_len + 1;
-            p += guest_word_size;
-        }
-        if (user_put(p, zero))
-            goto beyond_hope;
-        p += guest_word_size;
-
-        size_t envc = envp.count;
-        while (envc-- > 0) {
-            dword_t envp_word = (dword_t) envp_addr;
-            if (user_put(p, envp_word))
-                goto beyond_hope;
-            ssize_t env_len = user_strlen(envp_addr);
-            if (env_len < 0)
-                goto beyond_hope;
-            envp_addr += env_len + 1;
-            p += guest_word_size;
-        }
-        if (user_put(p, zero))
-            goto beyond_hope;
-        p += guest_word_size;
-
-        save->mm->auxv_start = p;
-        if (user_put(p, aux))
-            goto beyond_hope;
-        p += sizeof(aux);
-        save->mm->auxv_end = p;
     } else {
         // the V setting the new image gets (PR_RISCV_V_SET_CONTROL's next),
         // before AT_HWCAP says whether it has V
@@ -940,49 +958,9 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
         sp -= vector_bytes;
         sp -= aux_size;
         sp = align_stack(sp);
-
-        guest_addr_t p = sp;
-        qword_t argc_word = (qword_t) argv.count;
-        qword_t zero = 0;
-        if (user_put(p, argc_word))
+        if (!exec_put_tables(save, sp, guest_word_size, argv, argv_addr, envp, envp_addr,
+                aux_from, aux_size))
             goto beyond_hope;
-        p += guest_word_size;
-
-        size_t argc = argv.count;
-        while (argc-- > 0) {
-            qword_t argv_word = (qword_t) argv_addr;
-            if (user_put(p, argv_word))
-                goto beyond_hope;
-            ssize_t arg_len = user_strlen(argv_addr);
-            if (arg_len < 0)
-                goto beyond_hope;
-            argv_addr += arg_len + 1;
-            p += guest_word_size;
-        }
-        if (user_put(p, zero))
-            goto beyond_hope;
-        p += guest_word_size;
-
-        size_t envc = envp.count;
-        while (envc-- > 0) {
-            qword_t envp_word = (qword_t) envp_addr;
-            if (user_put(p, envp_word))
-                goto beyond_hope;
-            ssize_t env_len = user_strlen(envp_addr);
-            if (env_len < 0)
-                goto beyond_hope;
-            envp_addr += env_len + 1;
-            p += guest_word_size;
-        }
-        if (user_put(p, zero))
-            goto beyond_hope;
-        p += guest_word_size;
-
-        save->mm->auxv_start = p;
-        if (user_write(p, aux_from, aux_size))
-            goto beyond_hope;
-        p += aux_size;
-        save->mm->auxv_end = p;
     }
 
     save->mm->stack_start = sp;
