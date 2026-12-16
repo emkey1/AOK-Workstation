@@ -13233,10 +13233,44 @@ int_t sys_recvmsg_amd64_guest(fd_t sock_fd, guest_addr_t msghdr_addr, int_t flag
     return sys_recvmsg_guest_abi(sock_fd, msghdr_addr, flags, GUEST_ABI_AMD64);
 }
 
+// recvmmsg(2) as Linux's do_recvmmsg() runs it. `abi` is the layout of the
+// mmsghdr array, `timeout_abi` the layout of the timeout: they differ for
+// i386's recvmmsg_time64, which keeps 32-bit message headers but takes a
+// 64-bit timespec.
+//
+// Linux's rules, all observable and all checked against it:
+//  - a timeout that cannot be read is EFAULT, and one with a negative field or
+//    tv_nsec past a second is EINVAL, before anything is received;
+//  - after the first message the call goes on blocking for the rest of `vlen`
+//    unless the caller set MSG_WAITFORONE (or the socket is non-blocking);
+//  - the timeout is only looked at after each message, so it never cuts short
+//    the wait for the first one, and a wait for a later one ends only when
+//    that message arrives and the time is found to have run out (the BUGS
+//    entry in recvmmsg(2));
+//  - when at least one message came, the time left is written back.
+// Until 2026-12-16 the timeout was ignored and MSG_DONTWAIT was added after the
+// first message whatever the caller asked, so every call returned as if
+// MSG_WAITFORONE had been passed: a server reading three datagrams with flags 0
+// got one.
 static int_t sys_recvmmsg_guest_abi(fd_t sock_fd, guest_addr_t msg_vec, uint_t vec_len, int_t flags,
-        guest_addr_t UNUSED(timeout_addr), enum guest_abi abi) {
+        guest_addr_t timeout_addr, enum guest_abi abi, enum guest_abi timeout_abi) {
+    struct timespec deadline = {0};
+    struct timespec remaining = {0};
+    bool have_timeout = timeout_addr != 0;
+    bool zero_timeout = false;
+    if (have_timeout) {
+        struct timespec timeout;
+        if (read_guest_timespec_abi(timeout_abi, timeout_addr, &timeout) < 0)
+            return _EFAULT;
+        if (timeout.tv_sec < 0 || timeout.tv_nsec < 0 || timeout.tv_nsec >= 1000000000L)
+            return _EINVAL;
+        zero_timeout = timespec_is_zero(timeout);
+        if (!zero_timeout)
+            deadline = timespec_add(timespec_now(CLOCK_MONOTONIC), timeout);
+    }
+
     int num_received = 0;
-    int recv_flags = flags;
+    int recv_flags = flags & ~MSG_WAITFORONE_;
     size_t msg_stride = guest_mmsghdr_size(abi);
     size_t msg_len_offset = guest_mmsghdr_len_offset(abi);
     for (unsigned i = 0; i < vec_len; i++) {
@@ -13253,13 +13287,25 @@ static int_t sys_recvmmsg_guest_abi(fd_t sock_fd, guest_addr_t msg_vec, uint_t v
             return res;
         }
         num_received++;
-        recv_flags |= MSG_DONTWAIT_;
+        if (flags & MSG_WAITFORONE_)
+            recv_flags |= MSG_DONTWAIT_;
+        if (have_timeout) {
+            if (!zero_timeout)
+                remaining = timespec_subtract(deadline, timespec_now(CLOCK_MONOTONIC));
+            if (zero_timeout || !timespec_positive(remaining)) {
+                remaining = (struct timespec) {0};
+                break;
+            }
+        }
     }
+    if (have_timeout && num_received > 0 &&
+            write_guest_timespec_abi(timeout_abi, timeout_addr, &remaining) < 0)
+        return _EFAULT;
     return num_received;
 }
 
 int_t sys_recvmmsg_guest(fd_t sock_fd, guest_addr_t msg_vec, uint_t vec_len, int_t flags, guest_addr_t timeout_addr) {
-    return sys_recvmmsg_guest_abi(sock_fd, msg_vec, vec_len, flags, timeout_addr, GUEST_ABI_I386);
+    return sys_recvmmsg_guest_abi(sock_fd, msg_vec, vec_len, flags, timeout_addr, GUEST_ABI_I386, GUEST_ABI_I386);
 }
 
 int_t sys_recvmmsg(fd_t sock_fd, addr_t msg_vec, uint_t vec_len, int_t flags, addr_t timeout_addr) {
@@ -13267,7 +13313,7 @@ int_t sys_recvmmsg(fd_t sock_fd, addr_t msg_vec, uint_t vec_len, int_t flags, ad
 }
 
 int_t sys_recvmmsg_time64_guest(fd_t sock_fd, guest_addr_t msg_vec, uint_t vec_len, int_t flags, guest_addr_t timeout_addr) {
-    return sys_recvmmsg_guest(sock_fd, msg_vec, vec_len, flags, timeout_addr);
+    return sys_recvmmsg_guest_abi(sock_fd, msg_vec, vec_len, flags, timeout_addr, GUEST_ABI_I386, GUEST_ABI_AMD64);
 }
 
 int_t sys_recvmmsg_time64(fd_t sock_fd, addr_t msg_vec, uint_t vec_len, int_t flags, addr_t timeout_addr) {
@@ -13275,11 +13321,11 @@ int_t sys_recvmmsg_time64(fd_t sock_fd, addr_t msg_vec, uint_t vec_len, int_t fl
 }
 
 int_t sys_recvmmsg_amd64(fd_t sock_fd, addr_t msg_vec, uint_t vec_len, int_t flags, addr_t timeout_addr) {
-    return sys_recvmmsg_guest_abi(sock_fd, msg_vec, vec_len, flags, timeout_addr, GUEST_ABI_AMD64);
+    return sys_recvmmsg_guest_abi(sock_fd, msg_vec, vec_len, flags, timeout_addr, GUEST_ABI_AMD64, GUEST_ABI_AMD64);
 }
 
 int_t sys_recvmmsg_amd64_guest(fd_t sock_fd, guest_addr_t msg_vec, uint_t vec_len, int_t flags, guest_addr_t timeout_addr) {
-    return sys_recvmmsg_guest_abi(sock_fd, msg_vec, vec_len, flags, timeout_addr, GUEST_ABI_AMD64);
+    return sys_recvmmsg_guest_abi(sock_fd, msg_vec, vec_len, flags, timeout_addr, GUEST_ABI_AMD64, GUEST_ABI_AMD64);
 }
 
 static int_t sys_sendmmsg_guest_abi(fd_t sock_fd, guest_addr_t msg_vec, uint_t vec_len, int_t flags,

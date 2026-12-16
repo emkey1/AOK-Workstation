@@ -565,8 +565,17 @@ in its own commit, before the cleanup reaches its file.
 
 - `kernel/poll.c`: `sys_pselect_amd64` reads the signal-mask argument as a
   32-bit address where the `_guest` copies read 64 bits, and the amd64 and
-  arm64 tables dispatch the 32-bit one.
-- `fs/sock.c:13237`: `recvmmsg` ignores its timeout.
+  arm64 tables dispatch the 32-bit one. **Not a defect (checked 2026-12-16):**
+  both guests reach the full-width `sys_pselect_amd64_guest` through the
+  native switches before the tables are consulted (lldb, a mask mapped at
+  0x7f0000000100 passed); the 32-bit copy is never run and goes with the dead
+  code.
+- `fs/sock.c:13237`: `recvmmsg` ignores its timeout. **Real, fixed
+  2026-12-16** with `tests/manual/recvmmsg_timeout.c`: it also always behaved
+  as if MSG_WAITFORONE were set, so flags 0 returned one message where Linux
+  waits for the rest. Found with it: the amd64 table, and the amd64 native
+  switch, answer 417 (`recvmmsg_time64`, i386 only on Linux; x86_64 has no
+  syscall 417) with the i386 message layout. Unchecked; queued, not fixed.
 - `kernel/calls.c`: i386 slot 67 (`sigaction`) points at the stub although
   `sys_sigaction` exists.
 - `setup-regressions.sh`: `time_conformance` is listed twice; `aio_basic`,

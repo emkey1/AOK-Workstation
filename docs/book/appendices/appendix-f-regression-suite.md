@@ -347,6 +347,7 @@ does not say what it is for.
 | `random_seed.c` | yes | random_seed.c — self-checking regression lock for the /dev/{u,}random seeding ioctls and the /proc/sys/kernel/random pool files. |
 | `realfs_long_name.c` | yes | A host directory entry whose name is longer than 255 bytes must be listed whole, exactly once, and be usable by the name it was listed under. |
 | `realfs_shared_owner.c` | yes | The owner a guest user sees on a shared realfs mount (/AOK/persist, /AOK/roots), and what it may do there. |
+| `recvmmsg_timeout.c` | yes | recvmmsg(2)'s timeout, and when it stops waiting for more messages. |
 | `reparent_to_sibling_thread.c` | yes | reparent_to_sibling_thread.c -- a child handed to another thread of the same process has not changed parents, so nobody is told that it did. |
 | `reparent_zombie_disposition.c` | yes | reparent_zombie_disposition.c -- a zombie handed to a new parent is announced to it as its own exit would have been: a new parent whose SIGCHLD is... |
 | `reparent_zombie_notify.c` | yes | A zombie handed to a new parent has to be announced to that new parent. |

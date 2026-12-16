@@ -310,6 +310,9 @@ static inline int sock_type_to_real(int type, int protocol) {
 #define MSG_EOR_    0x80
 #define MSG_WAITALL_ 0x100
 #define MSG_ERRQUEUE_ 0x2000
+// recvmmsg only: stop blocking once one message has come. Never passed to the
+// host; fs/sock.c's recvmmsg turns it into MSG_DONTWAIT after the first.
+#define MSG_WAITFORONE_ 0x10000
 // Suppress SIGPIPE for this send only. Nothing is passed to the host: host
 // SIGPIPE is already SIG_IGN process-wide (kernel/init.c), and Darwin has no
 // MSG_NOSIGNAL anyway. What it controls is whether the GUEST gets the signal,
