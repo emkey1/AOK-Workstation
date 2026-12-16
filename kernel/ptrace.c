@@ -1857,6 +1857,376 @@ void ptrace_listen_cont_stop(void) {
     ptrace_stop_common(SIGTRAP_, &info, false, false, PTRACE_EVENT_STOP_, 0, false);
 }
 
+// ptrace's PTRACE_ATTACH and PTRACE_SEIZE.
+static dword_t ptrace_req_attach(dword_t request, dword_t pid, guest_addr_t addr, guest_addr_t data) {
+    bool seize = request == PTRACE_SEIZE_;
+    STRACE("ptrace(PTRACE_%s, %d, %#llx, %#llx)", seize ? "SEIZE" : "ATTACH", pid,
+            (unsigned long long) addr, (unsigned long long) data);
+    // SEIZE takes its options in `data` and rejects a nonzero `addr`.
+    // ATTACH ignores both, as Linux does.
+    if (seize && addr != 0)
+        return _EIO;
+
+    complex_lockt(&pids_lock, 0);
+    struct task *child = pid_get_task_zombie(pid);
+    if (child == NULL) {
+        unlock(&pids_lock);
+        return _ESRCH;
+    }
+    // Not a thread of our own process, and not a task that has already
+    // exited -- Linux's same_thread_group and exit_state refusals, both
+    // EPERM, measured on 6.12. Attaching a zombie used to succeed, and
+    // now that a traced zombie belongs to its tracer that would have
+    // taken it away from the parent about to reap it. A leader that
+    // left while its threads run on counts as exited, as it does on
+    // Linux, where it is a zombie.
+    if (child->group == current->group || child->zombie ||
+            atomic_load_explicit(&child->exit_finished, memory_order_acquire)) {
+        unlock(&pids_lock);
+        return _EPERM;
+    }
+    // Linux's __ptrace_may_access(PTRACE_MODE_ATTACH_REALCREDS): the
+    // caller's real ids must be all of the target's, the target must
+    // be dumpable, or the caller must hold CAP_SYS_PTRACE. There was
+    // no check at all, so any user could attach to a root process --
+    // sshd, a setuid program mid-run -- and read and write its memory
+    // and registers: root for anyone.
+    if (!task_ptrace_may_access(child, PTRACE_MODE_ATTACH_ | PTRACE_MODE_REALCREDS_)) {
+        unlock(&pids_lock);
+        return _EPERM;
+    }
+
+    lock(&child->ptrace.lock, 0);
+    if (child->ptrace.traced) {
+        unlock(&child->ptrace.lock);
+        unlock(&pids_lock);
+        return _EPERM;
+    }
+
+    child->ptrace.traced = true;
+    child->ptrace.seized = seize;
+    child->ptrace.tracer = current;
+    // The tracer's privilege as it is now, at the attach: dropping it
+    // later does not make the link any less privileged (Linux's
+    // __ptrace_link records current_cred() here).
+    child->ptrace_link_capable = current_capable(CAP_SYS_PTRACE_);
+    child->ptrace.options = seize ? data : 0;
+    child->ptrace.sysgood = seize && !!(data & PTRACE_O_TRACESYSGOOD_);
+    child->ptrace.stop_at_syscall = false;
+    child->ptrace.syscall_stopped = false;
+    child->ptrace.trap_event = 0;
+    child->ptrace.eventmsg = 0;
+    // A seizing tracer is owed the group-stop of a tracee that is
+    // already job-control stopped: Linux's ptrace_attach sets
+    // JOBCTL_TRAP_STOP for a stopped task and waits below until it has
+    // trapped. The flag is what still gets a stop reported if a
+    // SIGCONT lifts the group-stop before the tracee has come round to
+    // report it -- then as 0x80057f, as do_jobctl_trap would.
+    bool attach_stopped = child->group->stopped;
+    if (seize && attach_stopped)
+        __atomic_store_n(&child->ptrace.trap_stop, true, __ATOMIC_RELEASE);
+    // A process we are the parent of is found through our children;
+    // everything else we trace, threads included, only through this
+    // list. A thread's parent here is whichever task created it (or
+    // inherited it), so "its parent is ours" says nothing about a
+    // thread, and testing that alone could leave a traced thread on no
+    // list at all.
+    if (!(task_is_leader(child) && child->parent != NULL &&
+            child->parent->group == current->group))
+        list_add(&current->ptracees, &child->ptrace_siblings);
+    unlock(&child->ptrace.lock);
+    // A tracee that was ALREADY group-stopped when we seized it is
+    // parked in handle_interrupt's job-control wait with nothing left
+    // to wake it, so it would never notice it is now traced and never
+    // report the stop -- our wait4 would hang forever. Wake it; the
+    // loop there re-checks ptrace.traced on every pass. This is the
+    // race ptrace_group_stop() loses when the tracee reaches
+    // raise(SIGSTOP) before the tracer reaches ptrace(). Linux does
+    // the same in ptrace_attach(), which wakes a __TASK_STOPPED tracee
+    // for exactly this reason.
+    //
+    // pids_lock is still held: it keeps `child` alive across the
+    // notify, and pids_lock -> group->lock is the established order
+    // (see handle_interrupt's own comment on taking pids_lock only
+    // after dropping group->lock).
+    lock(&child->group->lock, 0);
+    if (child->group->stopped)
+        notify(&child->group->stopped_cond);
+    unlock(&child->group->lock);
+    // ATTACH, unlike SEIZE, stops the tracee: Linux sends it a SIGSTOP
+    // that the tracer then sees as a signal-delivery-stop. Sent after
+    // ptrace.traced is set, so the tracee reports the stop to us
+    // rather than just entering an ordinary job-control stop.
+    if (!seize)
+        send_signal(child, SIGSTOP_, SIGINFO_NIL);
+    // Linux's JOBCTL_TRAPPING: an attach to a task that is already
+    // stopped returns only once the task has re-entered the stop as a
+    // TRACED one, so the tracer's next wait is that stop's and nothing
+    // it does after the attach can come first. strace depends on it:
+    // it starts its program stopped, seizes it, and then sends the
+    // SIGCONT that lifts the stop itself. AOK returned at once, and in
+    // 26 of 40 runs the SIGCONT got there before the tracee had
+    // reported anything -- its group-stop was never shown to the tracer
+    // at all, where Linux shows it every time (0x80137f).
+    //
+    // ptrace_stop_common publishes the stop and wakes this tracer's
+    // child_exit under pids_lock, which this holds between waits. A
+    // cap, and not an endless wait, because an attach must never hang
+    // on a tracee that cannot get there; a signal for the tracer ends
+    // it too. Either way the stop is still owed and still reported --
+    // this only decides what comes first.
+    if (!attach_stopped) {
+        unlock(&pids_lock);
+        return 0;
+    }
+    // The reference is dropped only once pids_lock is, as everywhere
+    // else in this file.
+    task_ref_cnt_mod(child, 1);
+    struct timespec left = {.tv_sec = 2};
+    while (child->ptrace.traced && child->ptrace.tracer == current &&
+            !child->ptrace.stopped && !child->zombie && !child->exiting) {
+        if (wait_for_capped(&current->group->child_exit, &pids_lock, &left) != 0)
+            break;
+    }
+    unlock(&pids_lock);
+    task_ref_cnt_mod(child, -1);
+    return 0;
+}
+
+// ptrace's PTRACE_PEEKUSER.
+static dword_t ptrace_req_peekuser(dword_t pid, guest_addr_t addr, guest_addr_t data) {
+    STRACE("ptrace(PTRACE_PEEKUSER, %d, %#llx, %#llx)", pid,
+            (unsigned long long) addr, (unsigned long long) data);
+    struct task *child = find_child(pid);
+    if (!child) return _ESRCH;
+
+    // Neither the real arm64 nor riscv64 kernel has PEEKUSER/GETREGS-
+    // family requests (regsets only); don't hand either tracee the
+    // i386 layout.
+    if (child->abi == GUEST_ABI_ARM64 || child->abi == GUEST_ABI_RISCV64) {
+        unlock(&child->ptrace.lock);
+        return _EIO;
+    }
+
+    int err = 0;
+    if (child->abi == GUEST_ABI_AMD64) {
+        qword_t peek = 0;
+        // u_debugreg (DR0-DR7) reads back what a tracer wrote there
+        // (ptrace_set_debugreg): zero until then, which gdb's own
+        // ptrace self-test and its watchpoint-capacity probe read at
+        // every stop -- EIO there showed as "Couldn't read debug
+        // register: I/O error".
+        struct user_regs_struct_amd64_ user_regs_amd64 = {};
+        if (addr & (sizeof(peek) - 1)) {
+            err = _EIO;
+        } else if (addr >= USER_DEBUGREG_AMD64_ && addr < USER_DEBUGREG_AMD64_ + 64) {
+            peek = ptrace_get_debugreg(child, (unsigned) ((addr - USER_DEBUGREG_AMD64_) / 8));
+        } else if (addr < sizeof(user_regs_amd64)) {
+            get_user_regs_amd64(child, &user_regs_amd64);
+            memcpy(&peek, (char *) &user_regs_amd64 + addr, sizeof(peek));
+        } else {
+            err = _EIO;
+        }
+        if (err == 0 && user_put(data, peek))
+            err = _EFAULT;
+    } else {
+        // i386 (measured on Linux's compat path, -m32): any aligned
+        // word up to 284 -- one past struct user's 284 bytes -- reads;
+        // the registers and u_debugreg have values, the rest is 0. The
+        // bound was sizeof(struct user_), 286, and a read at 284 copied
+        // two bytes past it.
+        dword_t peek = 0;
+        if (addr & (sizeof(peek) - 1) || addr > USER_SIZE_I386_) {
+            err = _EIO;
+        } else if (addr >= USER_DEBUGREG_I386_ && addr < USER_DEBUGREG_I386_ + 32) {
+            peek = (dword_t) ptrace_get_debugreg(child, (unsigned) ((addr - USER_DEBUGREG_I386_) / 4));
+        } else if (addr < sizeof(struct user_regs_struct_)) {
+            struct user_regs_struct_ user_regs_ = {};
+            get_user_regs_and_syscall(child, &user_regs_);
+            memcpy(&peek, (char *) &user_regs_ + addr, sizeof(peek));
+        }
+        if (err == 0 && user_put(data, peek))
+            err = _EFAULT;
+    }
+    unlock(&child->ptrace.lock);
+    return err;
+}
+
+// ptrace's PTRACE_POKEUSER.
+static dword_t ptrace_req_pokeuser(dword_t pid, guest_addr_t addr, guest_addr_t data) {
+    STRACE("ptrace(PTRACE_POKEUSER, %d, %#llx, %#llx)", pid,
+            (unsigned long long) addr, (unsigned long long) data);
+    struct task *child = find_child(pid);
+    if (!child) return _ESRCH;
+
+    int err;
+    if (child->abi == GUEST_ABI_ARM64 || child->abi == GUEST_ABI_RISCV64) {
+        err = _EIO;
+    } else if (child->abi == GUEST_ABI_AMD64) {
+        // Linux: EIO for an unaligned word, one past the user area, and
+        // one between the registers and u_debugreg.
+        if (addr & 7 || addr >= USER_SIZE_AMD64_) {
+            err = _EIO;
+        } else if (addr < sizeof(struct user_regs_struct_amd64_)) {
+            err = ptrace_putreg_amd64(child, (size_t) addr, (qword_t) data);
+            sync_i386_shadows_from_amd64_ptrace(&child->cpu);
+        } else if (addr >= USER_DEBUGREG_AMD64_ && addr < USER_DEBUGREG_AMD64_ + 64) {
+            err = ptrace_set_debugreg(child, (unsigned) ((addr - USER_DEBUGREG_AMD64_) / 8),
+                                      (qword_t) data);
+        } else {
+            err = _EIO;
+        }
+    } else {
+        // Linux's compat path: an aligned word up to 284; one elsewhere
+        // in struct user is taken and ignored.
+        if (addr & 3 || addr > USER_SIZE_I386_)
+            err = _EIO;
+        else if (addr < sizeof(struct user_regs_struct_))
+            err = ptrace_putreg_i386(child, (size_t) addr, (dword_t) data);
+        else if (addr >= USER_DEBUGREG_I386_ && addr < USER_DEBUGREG_I386_ + 32)
+            err = ptrace_set_debugreg(child, (unsigned) ((addr - USER_DEBUGREG_I386_) / 4),
+                                      (dword_t) data);
+        else
+            err = 0;
+    }
+    unlock(&child->ptrace.lock);
+    return err;
+}
+
+// ptrace's PTRACE_INTERRUPT.
+static dword_t ptrace_req_interrupt(dword_t pid, guest_addr_t addr, guest_addr_t data) {
+    STRACE("ptrace(PTRACE_INTERRUPT, %d, %#llx, %#llx)", pid,
+            (unsigned long long) addr, (unsigned long long) data);
+    if (addr != 0 || data != 0)
+        return _EIO;
+
+    complex_lockt(&pids_lock, 0);
+    struct task *child = pid_get_task_zombie(pid);
+    if (child != NULL)
+        lock(&child->ptrace.lock, 0);
+    // Not our tracee is ESRCH, as for every other request (find_tracee).
+    // This was EPERM, which strace's detach reports as an error when the
+    // task it is detaching from has just exited.
+    if (child == NULL || !ptrace_traced_by(current, child)) {
+        if (child != NULL)
+            unlock(&child->ptrace.lock);
+        unlock(&pids_lock);
+        return _ESRCH;
+    }
+    // Linux: only a SEIZE'd tracee can be interrupted; an ATTACH'd one
+    // gets EIO. Measured on 6.12.
+    if (!child->ptrace.seized) {
+        unlock(&child->ptrace.lock);
+        unlock(&pids_lock);
+        return _EIO;
+    }
+    // JOBCTL_TRAP_STOP -- a flag, which neither SIGTRAP's disposition
+    // nor the mask can defeat, and set whether or not the tracee is in
+    // a stop now. One that is traps again once resumed (measured on
+    // 6.12); this used to do nothing for it.
+    __atomic_store_n(&child->ptrace.trap_stop, true, __ATOMIC_RELEASE);
+    unlock(&child->ptrace.lock);
+    // References taken under pids_lock, and the wake made without it,
+    // as send_group_signal does: the wake can block on the lock the
+    // tracee is waiting under.
+    struct sighand *sighand = child->sighand;
+    if (sighand != NULL)
+        sighand_retain(sighand);
+    task_ref_cnt_mod(child, 1);
+    unlock(&pids_lock);
+    if (sighand != NULL) {
+        task_wake_for_ptrace_trap(child, sighand);
+        sighand_release(sighand);
+    }
+    task_ref_cnt_mod(child, -1);
+    return 0;
+}
+
+// ptrace's PTRACE_LISTEN.
+static dword_t ptrace_req_listen(dword_t pid, guest_addr_t addr, guest_addr_t data) {
+    STRACE("ptrace(PTRACE_LISTEN, %d, %#llx, %#llx)", pid,
+            (unsigned long long) addr, (unsigned long long) data);
+    if (addr != 0 || data != 0)
+        return _EIO;
+    struct task *child = find_child(pid);
+    if (!child) return _ESRCH;
+    if (!child->ptrace.seized || !child->ptrace.has_siginfo ||
+            ((child->ptrace.info.code >> 8) & 0xff) != PTRACE_EVENT_STOP_) {
+        unlock(&child->ptrace.lock);
+        return _EIO;
+    }
+    // Armed only for a tracee that really is job-control stopped, so
+    // the flag can never outlive a stop and swallow the report of the
+    // NEXT one. group->stopped is _Atomic and read without its lock, as
+    // group_stop_wait reads it -- taking it under ptrace.lock would be a
+    // lock order this code deliberately does not have. A tracee
+    // listening at a PTRACE_INTERRUPT stop instead (which Linux also
+    // allows, and answers 0 for) therefore resumes rather than staying
+    // stopped; strace only ever listens at a group-stop.
+    if (child->group->stopped)
+        __atomic_store_n(&child->ptrace.listening, true, __ATOMIC_RELEASE);
+    // A partial resume: the tracee leaves the ptrace stop, so the
+    // tracer's wait4 stops reporting it, but group->stopped is NOT
+    // lifted. It goes straight back to waiting the job-control stop out
+    // in group_stop_wait's listening branch, which is the point.
+    //
+    // A SIGCONT landing between the group-stop report and this LISTEN
+    // therefore leaves the flag unset and the tracee simply runs, where
+    // Linux would report the lift as a PTRACE_EVENT_STOP. That window
+    // is the price of arming the flag only for a stop that is really in
+    // force; it costs a tracer one missed event-stop and never a hang,
+    // whereas a flag set with no stop to wait out would silence the
+    // report of the NEXT group-stop.
+    child->ptrace.stopped = false;
+    child->ptrace.signal = 0;
+    child->ptrace.trap_event = 0;
+    child->ptrace.eventmsg = 0;
+    child->ptrace_delivery_stop = false;
+    notify(&child->ptrace.cond);
+    unlock(&child->ptrace.lock);
+    return 0;
+}
+
+// ptrace's PTRACE_SETREGS.
+static dword_t ptrace_req_setregs(dword_t pid, guest_addr_t addr, guest_addr_t data) {
+    STRACE("ptrace(PTRACE_SETREGS, %d, %#llx, %#llx)", pid,
+            (unsigned long long) addr, (unsigned long long) data);
+    struct task *child = find_child(pid);
+    if (!child) return _ESRCH;
+
+    if (child->abi == GUEST_ABI_ARM64 || child->abi == GUEST_ABI_RISCV64) {
+        unlock(&child->ptrace.lock);
+        return _EIO;
+    }
+
+    if (child->abi == GUEST_ABI_AMD64) {
+        struct user_regs_struct_amd64_ user_regs_amd64;
+        if (user_get(data, user_regs_amd64)) {
+            unlock(&child->ptrace.lock);
+            return _EFAULT;
+        }
+        int err = set_user_regs_amd64(child, &user_regs_amd64);
+        if (err < 0) {
+            unlock(&child->ptrace.lock);
+            return err;
+        }
+    } else {
+        struct user_regs_struct_ user_regs_;
+        if (user_get(data, user_regs_)) {
+            unlock(&child->ptrace.lock);
+            return _EFAULT;
+        }
+        int err = set_user_regs(child, &user_regs_);
+        if (err < 0) {
+            unlock(&child->ptrace.lock);
+            return err;
+        }
+    }
+    unlock(&child->ptrace.lock);
+
+    return 0;
+}
+
 dword_t sys_ptrace(dword_t request, dword_t pid, addr_t addr, dword_t data) {
     return sys_ptrace_guest(request, pid, addr, data);
 }
@@ -1912,138 +2282,7 @@ dword_t sys_ptrace_guest(dword_t request, dword_t pid, guest_addr_t addr, guest_
         // debugger to a running guest process simply could not be done.
         case PTRACE_ATTACH_:
         case PTRACE_SEIZE_: {
-            bool seize = request == PTRACE_SEIZE_;
-            STRACE("ptrace(PTRACE_%s, %d, %#llx, %#llx)", seize ? "SEIZE" : "ATTACH", pid,
-                    (unsigned long long) addr, (unsigned long long) data);
-            // SEIZE takes its options in `data` and rejects a nonzero `addr`.
-            // ATTACH ignores both, as Linux does.
-            if (seize && addr != 0)
-                return _EIO;
-
-            complex_lockt(&pids_lock, 0);
-            struct task *child = pid_get_task_zombie(pid);
-            if (child == NULL) {
-                unlock(&pids_lock);
-                return _ESRCH;
-            }
-            // Not a thread of our own process, and not a task that has already
-            // exited -- Linux's same_thread_group and exit_state refusals, both
-            // EPERM, measured on 6.12. Attaching a zombie used to succeed, and
-            // now that a traced zombie belongs to its tracer that would have
-            // taken it away from the parent about to reap it. A leader that
-            // left while its threads run on counts as exited, as it does on
-            // Linux, where it is a zombie.
-            if (child->group == current->group || child->zombie ||
-                    atomic_load_explicit(&child->exit_finished, memory_order_acquire)) {
-                unlock(&pids_lock);
-                return _EPERM;
-            }
-            // Linux's __ptrace_may_access(PTRACE_MODE_ATTACH_REALCREDS): the
-            // caller's real ids must be all of the target's, the target must
-            // be dumpable, or the caller must hold CAP_SYS_PTRACE. There was
-            // no check at all, so any user could attach to a root process --
-            // sshd, a setuid program mid-run -- and read and write its memory
-            // and registers: root for anyone.
-            if (!task_ptrace_may_access(child, PTRACE_MODE_ATTACH_ | PTRACE_MODE_REALCREDS_)) {
-                unlock(&pids_lock);
-                return _EPERM;
-            }
-
-            lock(&child->ptrace.lock, 0);
-            if (child->ptrace.traced) {
-                unlock(&child->ptrace.lock);
-                unlock(&pids_lock);
-                return _EPERM;
-            }
-
-            child->ptrace.traced = true;
-            child->ptrace.seized = seize;
-            child->ptrace.tracer = current;
-            // The tracer's privilege as it is now, at the attach: dropping it
-            // later does not make the link any less privileged (Linux's
-            // __ptrace_link records current_cred() here).
-            child->ptrace_link_capable = current_capable(CAP_SYS_PTRACE_);
-            child->ptrace.options = seize ? data : 0;
-            child->ptrace.sysgood = seize && !!(data & PTRACE_O_TRACESYSGOOD_);
-            child->ptrace.stop_at_syscall = false;
-            child->ptrace.syscall_stopped = false;
-            child->ptrace.trap_event = 0;
-            child->ptrace.eventmsg = 0;
-            // A seizing tracer is owed the group-stop of a tracee that is
-            // already job-control stopped: Linux's ptrace_attach sets
-            // JOBCTL_TRAP_STOP for a stopped task and waits below until it has
-            // trapped. The flag is what still gets a stop reported if a
-            // SIGCONT lifts the group-stop before the tracee has come round to
-            // report it -- then as 0x80057f, as do_jobctl_trap would.
-            bool attach_stopped = child->group->stopped;
-            if (seize && attach_stopped)
-                __atomic_store_n(&child->ptrace.trap_stop, true, __ATOMIC_RELEASE);
-            // A process we are the parent of is found through our children;
-            // everything else we trace, threads included, only through this
-            // list. A thread's parent here is whichever task created it (or
-            // inherited it), so "its parent is ours" says nothing about a
-            // thread, and testing that alone could leave a traced thread on no
-            // list at all.
-            if (!(task_is_leader(child) && child->parent != NULL &&
-                    child->parent->group == current->group))
-                list_add(&current->ptracees, &child->ptrace_siblings);
-            unlock(&child->ptrace.lock);
-            // A tracee that was ALREADY group-stopped when we seized it is
-            // parked in handle_interrupt's job-control wait with nothing left
-            // to wake it, so it would never notice it is now traced and never
-            // report the stop -- our wait4 would hang forever. Wake it; the
-            // loop there re-checks ptrace.traced on every pass. This is the
-            // race ptrace_group_stop() loses when the tracee reaches
-            // raise(SIGSTOP) before the tracer reaches ptrace(). Linux does
-            // the same in ptrace_attach(), which wakes a __TASK_STOPPED tracee
-            // for exactly this reason.
-            //
-            // pids_lock is still held: it keeps `child` alive across the
-            // notify, and pids_lock -> group->lock is the established order
-            // (see handle_interrupt's own comment on taking pids_lock only
-            // after dropping group->lock).
-            lock(&child->group->lock, 0);
-            if (child->group->stopped)
-                notify(&child->group->stopped_cond);
-            unlock(&child->group->lock);
-            // ATTACH, unlike SEIZE, stops the tracee: Linux sends it a SIGSTOP
-            // that the tracer then sees as a signal-delivery-stop. Sent after
-            // ptrace.traced is set, so the tracee reports the stop to us
-            // rather than just entering an ordinary job-control stop.
-            if (!seize)
-                send_signal(child, SIGSTOP_, SIGINFO_NIL);
-            // Linux's JOBCTL_TRAPPING: an attach to a task that is already
-            // stopped returns only once the task has re-entered the stop as a
-            // TRACED one, so the tracer's next wait is that stop's and nothing
-            // it does after the attach can come first. strace depends on it:
-            // it starts its program stopped, seizes it, and then sends the
-            // SIGCONT that lifts the stop itself. AOK returned at once, and in
-            // 26 of 40 runs the SIGCONT got there before the tracee had
-            // reported anything -- its group-stop was never shown to the tracer
-            // at all, where Linux shows it every time (0x80137f).
-            //
-            // ptrace_stop_common publishes the stop and wakes this tracer's
-            // child_exit under pids_lock, which this holds between waits. A
-            // cap, and not an endless wait, because an attach must never hang
-            // on a tracee that cannot get there; a signal for the tracer ends
-            // it too. Either way the stop is still owed and still reported --
-            // this only decides what comes first.
-            if (!attach_stopped) {
-                unlock(&pids_lock);
-                return 0;
-            }
-            // The reference is dropped only once pids_lock is, as everywhere
-            // else in this file.
-            task_ref_cnt_mod(child, 1);
-            struct timespec left = {.tv_sec = 2};
-            while (child->ptrace.traced && child->ptrace.tracer == current &&
-                    !child->ptrace.stopped && !child->zombie && !child->exiting) {
-                if (wait_for_capped(&current->group->child_exit, &pids_lock, &left) != 0)
-                    break;
-            }
-            unlock(&pids_lock);
-            task_ref_cnt_mod(child, -1);
-            return 0;
+            return ptrace_req_attach(request, pid, addr, data);
         }
 
         case PTRACE_PEEKTEXT_:
@@ -2077,61 +2316,7 @@ dword_t sys_ptrace_guest(dword_t request, dword_t pid, guest_addr_t addr, guest_
         }
 
         case PTRACE_PEEKUSER_: {
-            STRACE("ptrace(PTRACE_PEEKUSER, %d, %#llx, %#llx)", pid,
-                    (unsigned long long) addr, (unsigned long long) data);
-            struct task *child = find_child(pid);
-            if (!child) return _ESRCH;
-
-            // Neither the real arm64 nor riscv64 kernel has PEEKUSER/GETREGS-
-            // family requests (regsets only); don't hand either tracee the
-            // i386 layout.
-            if (child->abi == GUEST_ABI_ARM64 || child->abi == GUEST_ABI_RISCV64) {
-                unlock(&child->ptrace.lock);
-                return _EIO;
-            }
-
-            int err = 0;
-            if (child->abi == GUEST_ABI_AMD64) {
-                qword_t peek = 0;
-                // u_debugreg (DR0-DR7) reads back what a tracer wrote there
-                // (ptrace_set_debugreg): zero until then, which gdb's own
-                // ptrace self-test and its watchpoint-capacity probe read at
-                // every stop -- EIO there showed as "Couldn't read debug
-                // register: I/O error".
-                struct user_regs_struct_amd64_ user_regs_amd64 = {};
-                if (addr & (sizeof(peek) - 1)) {
-                    err = _EIO;
-                } else if (addr >= USER_DEBUGREG_AMD64_ && addr < USER_DEBUGREG_AMD64_ + 64) {
-                    peek = ptrace_get_debugreg(child, (unsigned) ((addr - USER_DEBUGREG_AMD64_) / 8));
-                } else if (addr < sizeof(user_regs_amd64)) {
-                    get_user_regs_amd64(child, &user_regs_amd64);
-                    memcpy(&peek, (char *) &user_regs_amd64 + addr, sizeof(peek));
-                } else {
-                    err = _EIO;
-                }
-                if (err == 0 && user_put(data, peek))
-                    err = _EFAULT;
-            } else {
-                // i386 (measured on Linux's compat path, -m32): any aligned
-                // word up to 284 -- one past struct user's 284 bytes -- reads;
-                // the registers and u_debugreg have values, the rest is 0. The
-                // bound was sizeof(struct user_), 286, and a read at 284 copied
-                // two bytes past it.
-                dword_t peek = 0;
-                if (addr & (sizeof(peek) - 1) || addr > USER_SIZE_I386_) {
-                    err = _EIO;
-                } else if (addr >= USER_DEBUGREG_I386_ && addr < USER_DEBUGREG_I386_ + 32) {
-                    peek = (dword_t) ptrace_get_debugreg(child, (unsigned) ((addr - USER_DEBUGREG_I386_) / 4));
-                } else if (addr < sizeof(struct user_regs_struct_)) {
-                    struct user_regs_struct_ user_regs_ = {};
-                    get_user_regs_and_syscall(child, &user_regs_);
-                    memcpy(&peek, (char *) &user_regs_ + addr, sizeof(peek));
-                }
-                if (err == 0 && user_put(data, peek))
-                    err = _EFAULT;
-            }
-            unlock(&child->ptrace.lock);
-            return err;
+            return ptrace_req_peekuser(pid, addr, data);
         }
 
         // One word of the user area, through the same putreg SETREGS uses
@@ -2139,43 +2324,7 @@ dword_t sys_ptrace_guest(dword_t request, dword_t pid, guest_addr_t addr, guest_
         // register. There was no POKEUSER at all, on any ABI, and gdb writes
         // its hardware watchpoints through it.
         case PTRACE_POKEUSER_: {
-            STRACE("ptrace(PTRACE_POKEUSER, %d, %#llx, %#llx)", pid,
-                    (unsigned long long) addr, (unsigned long long) data);
-            struct task *child = find_child(pid);
-            if (!child) return _ESRCH;
-
-            int err;
-            if (child->abi == GUEST_ABI_ARM64 || child->abi == GUEST_ABI_RISCV64) {
-                err = _EIO;
-            } else if (child->abi == GUEST_ABI_AMD64) {
-                // Linux: EIO for an unaligned word, one past the user area, and
-                // one between the registers and u_debugreg.
-                if (addr & 7 || addr >= USER_SIZE_AMD64_) {
-                    err = _EIO;
-                } else if (addr < sizeof(struct user_regs_struct_amd64_)) {
-                    err = ptrace_putreg_amd64(child, (size_t) addr, (qword_t) data);
-                    sync_i386_shadows_from_amd64_ptrace(&child->cpu);
-                } else if (addr >= USER_DEBUGREG_AMD64_ && addr < USER_DEBUGREG_AMD64_ + 64) {
-                    err = ptrace_set_debugreg(child, (unsigned) ((addr - USER_DEBUGREG_AMD64_) / 8),
-                                              (qword_t) data);
-                } else {
-                    err = _EIO;
-                }
-            } else {
-                // Linux's compat path: an aligned word up to 284; one elsewhere
-                // in struct user is taken and ignored.
-                if (addr & 3 || addr > USER_SIZE_I386_)
-                    err = _EIO;
-                else if (addr < sizeof(struct user_regs_struct_))
-                    err = ptrace_putreg_i386(child, (size_t) addr, (dword_t) data);
-                else if (addr >= USER_DEBUGREG_I386_ && addr < USER_DEBUGREG_I386_ + 32)
-                    err = ptrace_set_debugreg(child, (unsigned) ((addr - USER_DEBUGREG_I386_) / 4),
-                                              (dword_t) data);
-                else
-                    err = 0;
-            }
-            unlock(&child->ptrace.lock);
-            return err;
+            return ptrace_req_pokeuser(pid, addr, data);
         }
 
         case PTRACE_POKETEXT_:
@@ -2239,51 +2388,7 @@ dword_t sys_ptrace_guest(dword_t request, dword_t pid, guest_addr_t addr, guest_
         }
 
         case PTRACE_INTERRUPT_: {
-            STRACE("ptrace(PTRACE_INTERRUPT, %d, %#llx, %#llx)", pid,
-                    (unsigned long long) addr, (unsigned long long) data);
-            if (addr != 0 || data != 0)
-                return _EIO;
-
-            complex_lockt(&pids_lock, 0);
-            struct task *child = pid_get_task_zombie(pid);
-            if (child != NULL)
-                lock(&child->ptrace.lock, 0);
-            // Not our tracee is ESRCH, as for every other request (find_tracee).
-            // This was EPERM, which strace's detach reports as an error when the
-            // task it is detaching from has just exited.
-            if (child == NULL || !ptrace_traced_by(current, child)) {
-                if (child != NULL)
-                    unlock(&child->ptrace.lock);
-                unlock(&pids_lock);
-                return _ESRCH;
-            }
-            // Linux: only a SEIZE'd tracee can be interrupted; an ATTACH'd one
-            // gets EIO. Measured on 6.12.
-            if (!child->ptrace.seized) {
-                unlock(&child->ptrace.lock);
-                unlock(&pids_lock);
-                return _EIO;
-            }
-            // JOBCTL_TRAP_STOP -- a flag, which neither SIGTRAP's disposition
-            // nor the mask can defeat, and set whether or not the tracee is in
-            // a stop now. One that is traps again once resumed (measured on
-            // 6.12); this used to do nothing for it.
-            __atomic_store_n(&child->ptrace.trap_stop, true, __ATOMIC_RELEASE);
-            unlock(&child->ptrace.lock);
-            // References taken under pids_lock, and the wake made without it,
-            // as send_group_signal does: the wake can block on the lock the
-            // tracee is waiting under.
-            struct sighand *sighand = child->sighand;
-            if (sighand != NULL)
-                sighand_retain(sighand);
-            task_ref_cnt_mod(child, 1);
-            unlock(&pids_lock);
-            if (sighand != NULL) {
-                task_wake_for_ptrace_trap(child, sighand);
-                sighand_release(sighand);
-            }
-            task_ref_cnt_mod(child, -1);
-            return 0;
+            return ptrace_req_interrupt(pid, addr, data);
         }
 
         // PTRACE_LISTEN: the tracer has seen a group-stop and wants the tracee
@@ -2299,47 +2404,7 @@ dword_t sys_ptrace_guest(dword_t request, dword_t pid, guest_addr_t addr, guest_
         // give EIO. Measured on 6.12.101, along with the 0 for an INTERRUPT
         // stop, which is why the test is the si_code and not "is a group-stop".
         case PTRACE_LISTEN_: {
-            STRACE("ptrace(PTRACE_LISTEN, %d, %#llx, %#llx)", pid,
-                    (unsigned long long) addr, (unsigned long long) data);
-            if (addr != 0 || data != 0)
-                return _EIO;
-            struct task *child = find_child(pid);
-            if (!child) return _ESRCH;
-            if (!child->ptrace.seized || !child->ptrace.has_siginfo ||
-                    ((child->ptrace.info.code >> 8) & 0xff) != PTRACE_EVENT_STOP_) {
-                unlock(&child->ptrace.lock);
-                return _EIO;
-            }
-            // Armed only for a tracee that really is job-control stopped, so
-            // the flag can never outlive a stop and swallow the report of the
-            // NEXT one. group->stopped is _Atomic and read without its lock, as
-            // group_stop_wait reads it -- taking it under ptrace.lock would be a
-            // lock order this code deliberately does not have. A tracee
-            // listening at a PTRACE_INTERRUPT stop instead (which Linux also
-            // allows, and answers 0 for) therefore resumes rather than staying
-            // stopped; strace only ever listens at a group-stop.
-            if (child->group->stopped)
-                __atomic_store_n(&child->ptrace.listening, true, __ATOMIC_RELEASE);
-            // A partial resume: the tracee leaves the ptrace stop, so the
-            // tracer's wait4 stops reporting it, but group->stopped is NOT
-            // lifted. It goes straight back to waiting the job-control stop out
-            // in group_stop_wait's listening branch, which is the point.
-            //
-            // A SIGCONT landing between the group-stop report and this LISTEN
-            // therefore leaves the flag unset and the tracee simply runs, where
-            // Linux would report the lift as a PTRACE_EVENT_STOP. That window
-            // is the price of arming the flag only for a stop that is really in
-            // force; it costs a tracer one missed event-stop and never a hang,
-            // whereas a flag set with no stop to wait out would silence the
-            // report of the NEXT group-stop.
-            child->ptrace.stopped = false;
-            child->ptrace.signal = 0;
-            child->ptrace.trap_event = 0;
-            child->ptrace.eventmsg = 0;
-            child->ptrace_delivery_stop = false;
-            notify(&child->ptrace.cond);
-            unlock(&child->ptrace.lock);
-            return 0;
+            return ptrace_req_listen(pid, addr, data);
         }
 
         case PTRACE_GETREGS_: {
@@ -2375,42 +2440,7 @@ dword_t sys_ptrace_guest(dword_t request, dword_t pid, guest_addr_t addr, guest_
         }
 
         case PTRACE_SETREGS_: {
-            STRACE("ptrace(PTRACE_SETREGS, %d, %#llx, %#llx)", pid,
-                    (unsigned long long) addr, (unsigned long long) data);
-            struct task *child = find_child(pid);
-            if (!child) return _ESRCH;
-
-            if (child->abi == GUEST_ABI_ARM64 || child->abi == GUEST_ABI_RISCV64) {
-                unlock(&child->ptrace.lock);
-                return _EIO;
-            }
-
-            if (child->abi == GUEST_ABI_AMD64) {
-                struct user_regs_struct_amd64_ user_regs_amd64;
-                if (user_get(data, user_regs_amd64)) {
-                    unlock(&child->ptrace.lock);
-                    return _EFAULT;
-                }
-                int err = set_user_regs_amd64(child, &user_regs_amd64);
-                if (err < 0) {
-                    unlock(&child->ptrace.lock);
-                    return err;
-                }
-            } else {
-                struct user_regs_struct_ user_regs_;
-                if (user_get(data, user_regs_)) {
-                    unlock(&child->ptrace.lock);
-                    return _EFAULT;
-                }
-                int err = set_user_regs(child, &user_regs_);
-                if (err < 0) {
-                    unlock(&child->ptrace.lock);
-                    return err;
-                }
-            }
-            unlock(&child->ptrace.lock);
-
-            return 0;
+            return ptrace_req_setregs(pid, addr, data);
         }
 
         // GDB needs the fpregs functions to exist if you want to evaluate things
