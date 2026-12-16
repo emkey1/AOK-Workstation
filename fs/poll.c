@@ -155,10 +155,7 @@ static bool poll_trace_comm(const char *comm) {
 }
 
 static bool poll_wait_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_POLL_WAIT") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_POLL_WAIT"))
         return false;
     if (current == NULL)
         return false;
@@ -166,10 +163,7 @@ static bool poll_wait_trace_enabled(void) {
 }
 
 static bool poll_epoll_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_EPOLL") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_EPOLL"))
         return false;
     if (current == NULL)
         return false;

@@ -17,10 +17,7 @@ static bool sock_trace_comm(const char *comm) {
 }
 
 bool sock_debug_comm(const char *comm) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_SOCK_DEBUG") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_SOCK_DEBUG"))
         return false;
     if (comm == NULL)
         return false;

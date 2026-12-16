@@ -43,10 +43,7 @@ static bool poll_trace_comm(const char *comm) {
 }
 
 static bool poll_trace_short_timeout(const struct timespec *timeout_ts_ptr, int timeout_trace) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_POLL_WAIT") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_POLL_WAIT"))
         return false;
     if (timeout_ts_ptr != NULL) {
         if (timeout_ts_ptr->tv_sec < 0 || timeout_ts_ptr->tv_sec > 2)
@@ -79,10 +76,7 @@ static void poll_trace_short_wait_fd(struct fd *fd, int requested, int ready, in
 }
 
 static bool poll_trace_net_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_POLL_NET") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_POLL_NET"))
         return false;
     if (current == NULL)
         return false;

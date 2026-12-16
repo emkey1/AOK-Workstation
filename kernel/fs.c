@@ -139,19 +139,13 @@ struct fd *at_fd_for_path(fd_t f, const char *path) {
 }
 
 static bool http_resolver_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_HTTPFS") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_HTTPFS"))
         return false;
     return current != NULL && strncmp(current->comm, "http", 4) == 0;
 }
 
 static bool ldconfig_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_LDCONFIG_FS") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_LDCONFIG_FS"))
         return false;
     return current != NULL && strcmp(current->comm, "ldconfig") == 0;
 }
@@ -196,10 +190,7 @@ static void ldconfig_trace_path_result(const char *op, fd_t at_f, const char *pa
 }
 
 static struct tty *amd64_tty_stdio_trace_tty(fd_t fd_no) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_AMD64_TTY_STDIO") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_AMD64_TTY_STDIO"))
         return NULL;
     if (current == NULL || current->abi != GUEST_ABI_AMD64 || fd_no > 2)
         return NULL;
@@ -241,10 +232,7 @@ static void amd64_tty_stdio_trace(const char *op, fd_t fd_no, guest_addr_t addr,
 }
 
 static bool amd64_as_source_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_AMD64_AS_SOURCE") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_AMD64_AS_SOURCE"))
         return false;
     return current != NULL &&
         current->abi == GUEST_ABI_AMD64 &&

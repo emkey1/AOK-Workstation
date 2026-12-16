@@ -10,6 +10,17 @@ void ish_printk(const char *msg, ...);
 void ish_vprintk(const char *msg, va_list args);
 #define printk ish_printk
 
+// Whether the environment variable `name` is set, read the first time and
+// remembered: the switch every ISH_TRACE_* probe is turned on by. Its value
+// does not matter, only that it exists. The remembered answer lives in a
+// static of the function that uses it, named `enabled`.
+#define ENV_SWITCH(name) ({ \
+    static int enabled = -1; \
+    if (enabled < 0) \
+        enabled = getenv(name) != NULL ? 1 : 0; \
+    enabled; \
+})
+
 // debug output utilities
 // save me
 

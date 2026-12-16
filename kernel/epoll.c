@@ -9,10 +9,7 @@
 static struct fd_ops epoll_ops;
 
 static bool epoll_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_EPOLL") != NULL ? 1 : 0;
-    return enabled == 1;
+    return ENV_SWITCH("ISH_TRACE_EPOLL") == 1;
 }
 
 static bool epoll_trace_comm(void) {

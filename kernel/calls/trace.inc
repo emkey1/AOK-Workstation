@@ -46,10 +46,7 @@ static void amd64_trace_copy_user_path(qword_t guest_path, char *buf, size_t siz
 }
 
 static bool dpkg_overflow_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_DPKG_SYSCALL") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_DPKG_SYSCALL"))
         return false;
     if (current == NULL)
         return false;
@@ -202,10 +199,7 @@ void amd64_trace_track_exec(pid_t_ pid, pid_t_ tgid, const char *file) {
 }
 
 static bool amd64_tracked_exec_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_AMD64_WRITES") != NULL ? 1 : 0;
-    return enabled != 0;
+    return ENV_SWITCH("ISH_TRACE_AMD64_WRITES") != 0;
 }
 
 static void amd64_decode_wait_status(int status, char *buf, size_t size) {
@@ -333,10 +327,7 @@ static void amd64_trace_track_child(qword_t syscall_num, qword_t result) {
 }
 
 static bool amd64_tty_proc_trace_enabled(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_AMD64_TTY") != NULL ? 1 : 0;
-    return enabled != 0;
+    return ENV_SWITCH("ISH_TRACE_AMD64_TTY") != 0;
 }
 
 static void amd64_tty_process_trace(qword_t syscall_num, const qword_t raw_args[6], qword_t result) {

@@ -32,10 +32,7 @@ static inline bool htop_watch_intersects(guest_addr_t addr, size_t count) {
 // below; see user_transform_two's comment for the full account.
 static inline bool trace_htop_user_write(struct task *task, struct mem *mem,
         guest_addr_t addr, const void *buf, size_t count, bool ptrace) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_HTOP_USER_WRITE") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_HTOP_USER_WRITE"))
         return false;
     if (task == NULL || strcmp(task->comm, "htop") != 0)
         return false;

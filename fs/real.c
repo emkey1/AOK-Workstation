@@ -127,10 +127,7 @@ static bool realfs_guest_signal_pending(void) {
 // ISH_TRACE_REALFS_IO/ISH_TRACE_DPKG_REALFS below) for the next time a
 // blocking realfs read/write needs to be checked for a bogus EINTR.
 static bool realfs_trace_signal_eintr(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_SIGNAL_EINTR") != NULL ? 1 : 0;
-    return enabled == 1;
+    return ENV_SWITCH("ISH_TRACE_SIGNAL_EINTR") == 1;
 }
 
 static void realfs_log_signal_eintr(const char *where) {
@@ -151,10 +148,7 @@ static void realfs_log_signal_eintr(const char *where) {
 }
 
 static bool realfs_trace_comm(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_REALFS_IO") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_REALFS_IO"))
         return false;
     return current != NULL &&
         (strcmp(current->comm, "apt") == 0 ||
@@ -163,10 +157,7 @@ static bool realfs_trace_comm(void) {
 }
 
 static bool realfs_dpkg_trace_task(void) {
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = getenv("ISH_TRACE_DPKG_REALFS") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_TRACE_DPKG_REALFS"))
         return false;
     return current != NULL &&
         (strncmp(current->comm, "dpkg", 4) == 0 ||
@@ -341,11 +332,8 @@ static ssize_t realfs_write_host(int real_fd, const void *buf, size_t size) {
 }
 
 static void realfs_maybe_dump_apt_http_request(struct fd *fd, const void *buf, size_t size) {
-    static int enabled = -1;
     static bool dumped = false;
-    if (enabled < 0)
-        enabled = getenv("ISH_DUMP_APT_HTTP_REQUEST") != NULL ? 1 : 0;
-    if (!enabled)
+    if (!ENV_SWITCH("ISH_DUMP_APT_HTTP_REQUEST"))
         return;
     if (dumped || current == NULL || fd == NULL || buf == NULL)
         return;
