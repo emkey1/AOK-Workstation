@@ -361,7 +361,12 @@ BOOL ISHWorkspaceUsesRingGauges(void);
 NSString *ISHWorkspaceTitleForTerminalRole(NSString *terminalRole, Terminal *terminal);
 NSArray<NSString *> *ISHWorkspaceOpenableToolIdentifiers(void);
 NSDictionary<NSString *, UIColor *> *ISHWorkspaceThemeDescriptor(void);
+UIView *ISHWorkspaceFindFirstResponder(UIView *view);
 #pragma GCC visibility pop
+
+// Every file includes all of these and uses some; the rest are not compiled
+// into it.
+#pragma clang diagnostic ignored "-Wunused-function"
 
 // Constants, classes and small helpers the tools share, moved here whole: a
 // file that uses one compiles it just as WorkspaceViewController.m did.
@@ -437,6 +442,39 @@ static NSString *const ISHWorkspaceTerminalRoleGeneric = @"terminal";
 static CGFloat ISHWorkspaceThemeTextViewFontSize(void) {
     return ISHWorkspaceDensityValue(ISHWorkspaceUsesPhoneLayout() ? 8.5 : 9.5,
                                     ISHWorkspaceUsesPhoneLayout() ? 11.0 : 12.0);
+}
+
+// Safari's zoom levels. Relative steps suit an applet with several text sizes
+// (a Markdown heading and its body grow together) better than the terminal's
+// one point at a time.
+static const CGFloat ISHWorkspaceTextScaleSteps[] = {0.5, 0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0};
+static const size_t ISHWorkspaceTextScaleStepCount = sizeof(ISHWorkspaceTextScaleSteps) / sizeof(ISHWorkspaceTextScaleSteps[0]);
+
+static CGFloat ISHWorkspaceClampedTextScale(CGFloat scale) {
+    if (!(scale > 0))
+        return 1.0;
+    return MAX(ISHWorkspaceTextScaleSteps[0],
+               MIN(ISHWorkspaceTextScaleSteps[ISHWorkspaceTextScaleStepCount - 1], scale));
+}
+
+// The next step above (`step` > 0) or below (`step` < 0) `current`. A current
+// value between two steps -- restored from an older layout, say -- moves to the
+// nearer step in the direction asked.
+static CGFloat ISHWorkspaceSteppedTextScale(CGFloat current, NSInteger step) {
+    current = ISHWorkspaceClampedTextScale(current);
+    if (step > 0) {
+        for (size_t i = 0; i < ISHWorkspaceTextScaleStepCount; i++)
+            if (ISHWorkspaceTextScaleSteps[i] > current + 0.001)
+                return ISHWorkspaceTextScaleSteps[i];
+        return ISHWorkspaceTextScaleSteps[ISHWorkspaceTextScaleStepCount - 1];
+    }
+    if (step < 0) {
+        for (size_t i = ISHWorkspaceTextScaleStepCount; i > 0; i--)
+            if (ISHWorkspaceTextScaleSteps[i - 1] < current - 0.001)
+                return ISHWorkspaceTextScaleSteps[i - 1];
+        return ISHWorkspaceTextScaleSteps[0];
+    }
+    return 1.0;
 }
 
 #pragma clang diagnostic pop
