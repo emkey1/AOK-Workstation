@@ -187,22 +187,6 @@ struct mem_usage get_mem_usage(void) {
     return usage;
 }
 
-CFTimeInterval getSystemUptime(void) {
-    enum { NANOSECONDS_IN_SEC = 1000 * 1000 * 1000 };
-    static double multiply = 0;
-    if (multiply == 0)
-    {
-        mach_timebase_info_data_t s_timebase_info;
-        kern_return_t result = mach_timebase_info(&s_timebase_info);
-        assert(result == 0);
-        // multiply to get value in the nano seconds
-        multiply = (double)s_timebase_info.numer / (double)s_timebase_info.denom;
-        // multiply to get value in the seconds
-        multiply /= NANOSECONDS_IN_SEC;
-    }
-    return mach_continuous_time() * multiply;
-}
-
 struct uptime_info get_uptime(void) {
     // Since the GUEST booted (kernel/init.c sets boot_time where pid 1 is
     // created), on a monotonic clock. NOT the host's kern.boottime, which

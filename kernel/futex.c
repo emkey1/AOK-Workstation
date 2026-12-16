@@ -1770,10 +1770,6 @@ int_t sys_set_robust_list(addr_t robust_list, dword_t len) {
     return sys_set_robust_list_common(robust_list, len, GUEST_ABI_I386);
 }
 
-int_t sys_set_robust_list_guest(guest_addr_t robust_list, dword_t len) {
-    return sys_set_robust_list_common(robust_list, len, GUEST_ABI_I386);
-}
-
 int_t sys_set_robust_list_amd64(addr_t robust_list, dword_t len) {
     return sys_set_robust_list_common(robust_list, len, GUEST_ABI_AMD64);
 }
@@ -1783,10 +1779,6 @@ int_t sys_set_robust_list_amd64_guest(guest_addr_t robust_list, dword_t len) {
 }
 
 int_t sys_get_robust_list(pid_t_ pid, addr_t robust_list_ptr, addr_t len_ptr) {
-    return sys_get_robust_list_common(pid, robust_list_ptr, len_ptr, GUEST_ABI_I386);
-}
-
-int_t sys_get_robust_list_guest(pid_t_ pid, guest_addr_t robust_list_ptr, guest_addr_t len_ptr) {
     return sys_get_robust_list_common(pid, robust_list_ptr, len_ptr, GUEST_ABI_I386);
 }
 

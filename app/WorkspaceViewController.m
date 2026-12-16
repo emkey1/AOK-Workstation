@@ -1386,19 +1386,6 @@ static CGSize ISHWorkspaceMaximumToolContentSize(NSString *toolIdentifier) {
     return CGSizeZero;
 }
 
-static NSDictionary<NSString *, NSNumber *> *ISHWorkspaceSizeDescriptor(CGSize size) {
-    return @{
-        @"width": @(MAX(0, size.width)),
-        @"height": @(MAX(0, size.height)),
-    };
-}
-
-static CGSize ISHWorkspaceSizeFromDescriptor(NSDictionary<NSString *, id> *descriptor) {
-    if (![descriptor isKindOfClass:NSDictionary.class])
-        return CGSizeZero;
-    return CGSizeMake([descriptor[@"width"] doubleValue], [descriptor[@"height"] doubleValue]);
-}
-
 static NSString *ISHWorkspaceToolTitle(NSString *toolIdentifier) {
     if ([toolIdentifier isEqualToString:ISHWorkspaceToolClockIdentifier])
         return NSLocalizedString(@"Clock", @"tool window title");
@@ -1513,16 +1500,6 @@ static NSString *ISHWorkspaceTerminalRoleForTerminal(Terminal *terminal) {
     if (terminal.type == TTY_PSEUDO_SLAVE_MAJOR)
         return ISHWorkspaceTerminalRoleSessionShell;
     return ISHWorkspaceTerminalRoleGeneric;
-}
-
-static NSString *ISHWorkspaceDiagnosticsString(id value) {
-    if (value == nil || value == (id)kCFNull)
-        return nil;
-    if ([value isKindOfClass:NSString.class])
-        return (NSString *)value;
-    if ([value respondsToSelector:@selector(stringValue)])
-        return [value stringValue];
-    return [value description];
 }
 
 static NSString *ISHWorkspaceTitleForTerminalRole(NSString *terminalRole, Terminal *terminal) {
@@ -1786,39 +1763,6 @@ static NSString *ISHWorkspaceNetworkSummaryText(void) {
                                       [lines componentsJoinedByString:@"\n"]];
 }
 
-static NSString *ISHWorkspaceBatterySummaryText(void) {
-    if (UIDevice.currentDevice.batteryState == UIDeviceBatteryStateUnknown || UIDevice.currentDevice.batteryLevel < 0)
-        return NSLocalizedString(@"unavailable", @"battery status unavailable");
-
-    NSString *stateDescription = NSLocalizedString(@"On battery", @"battery state");
-    switch (UIDevice.currentDevice.batteryState) {
-        case UIDeviceBatteryStateCharging:
-            stateDescription = NSLocalizedString(@"Charging", @"battery state");
-            break;
-        case UIDeviceBatteryStateFull:
-            stateDescription = NSLocalizedString(@"Fully charged", @"battery state");
-            break;
-        case UIDeviceBatteryStateUnplugged:
-            stateDescription = NSLocalizedString(@"On battery", @"battery state");
-            break;
-        case UIDeviceBatteryStateUnknown:
-            break;
-    }
-    NSInteger percent = (NSInteger) llround(UIDevice.currentDevice.batteryLevel * 100.0);
-    return [NSString stringWithFormat:@"%@ (%ld%%)", stateDescription, (long) percent];
-}
-
-static NSString *ISHWorkspaceStorageSummaryText(void) {
-    NSDictionary<NSFileAttributeKey, id> *attributes =
-        [NSFileManager.defaultManager attributesOfFileSystemForPath:NSHomeDirectory() error:nil];
-    NSNumber *freeSize = attributes[NSFileSystemFreeSize];
-    if (freeSize == nil)
-        return NSLocalizedString(@"Free storage: unavailable", @"storage summary");
-    NSString *formattedSize = [NSByteCountFormatter stringFromByteCount:freeSize.longLongValue
-                                                              countStyle:NSByteCountFormatterCountStyleFile];
-    return [NSString stringWithFormat:NSLocalizedString(@"Free storage: %@", @"storage summary with formatted size"), formattedSize];
-}
-
 static NSString *ISHWorkspacePrimaryNetworkLine(void) {
     NSArray<NSString *> *lines = [ISHWorkspaceNetworkSummaryText() componentsSeparatedByString:@"\n"];
     if (lines.count >= 2)
@@ -1829,15 +1773,6 @@ static NSString *ISHWorkspacePrimaryNetworkLine(void) {
 static NSString *ISHWorkspaceByteCountString(uint64_t bytes) {
     return [NSByteCountFormatter stringFromByteCount:(long long) bytes
                                           countStyle:NSByteCountFormatterCountStyleFile];
-}
-
-static NSString *ISHWorkspaceUsageBarString(double ratio, NSUInteger width) {
-    double clampedRatio = MAX(0.0, MIN(1.0, ratio));
-    NSUInteger filled = (NSUInteger) llround(clampedRatio * (double) width);
-    filled = MIN(width, filled);
-    return [NSString stringWithFormat:@"[%@%@]",
-                                      [@"" stringByPaddingToLength:filled withString:@"#" startingAtIndex:0],
-                                      [@"" stringByPaddingToLength:(width - filled) withString:@"-" startingAtIndex:0]];
 }
 
 static NSString *ISHWorkspaceDurationString(NSTimeInterval interval) {
@@ -1908,45 +1843,6 @@ static NSUInteger ISHWorkspaceBrowserMaximumTabCount(void) {
     return 2 * (3 + ((marketedGB - 4) / 2));
 }
 
-static NSString *ISHWorkspaceSystemStatusText(void) {
-    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"?";
-    NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"?";
-    [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"App: %@ (%@)", @"status text: app version (build)"), version, build]];
-    [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"Device: %@ / iOS %@", @"status text: device model / iOS version"),
-                      UIDevice.currentDevice.model ?: NSLocalizedString(@"Unknown", @"status text: unknown device model"),
-                      UIDevice.currentDevice.systemVersion ?: @"?"]];
-    // The root at /, which is not the default once the default has been
-    // changed, or when ISH_BOOT_ROOT picked this launch's root.
-    NSString *currentRoot = Roots.instance.bootedRoot ?: Roots.instance.rootToBoot;
-    [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"Current root: %@", @"status text"),
-                      currentRoot.length > 0 ? currentRoot : NSLocalizedString(@"unavailable", @"status text: no current root")]];
-    [lines addObject:ISHWorkspaceStorageSummaryText()];
-    [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"Startup screen: %@", @"status text"), ISHInitialWindowTitle()]];
-    [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"Installed roots: %lu", @"status text"),
-                      (unsigned long) Roots.instance.roots.count]];
-    [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"Active terminals: %lu", @"status text"),
-                      (unsigned long) Terminal.activeTerminals.count]];
-    if (@available(iOS 13.0, *)) {
-        [lines addObject:[NSString stringWithFormat:NSLocalizedString(@"Open scenes: %lu", @"status text"),
-                          (unsigned long) UIApplication.sharedApplication.connectedScenes.count]];
-    }
-    [lines addObject:@""];
-    [lines addObject:ISHWorkspaceNetworkSummaryText()];
-
-    NSArray<NSDictionary<NSString *, id> *> *breadcrumbs = [ISHDiagnosticsStore recentBreadcrumbsWithLimit:5];
-    if (breadcrumbs.count > 0) {
-        [lines addObject:@""];
-        [lines addObject:NSLocalizedString(@"Recent events:", @"status text heading")];
-        for (NSDictionary<NSString *, id> *entry in breadcrumbs) {
-            NSString *event = entry[@"event"] ?: @"event";
-            NSString *timestamp = entry[@"timestamp"] ?: @"";
-            [lines addObject:[NSString stringWithFormat:@"%@  %@", timestamp, event]];
-        }
-    }
-    return [lines componentsJoinedByString:@"\n"];
-}
-
 static NSString *const ISHWorkspaceToolThemePreferenceKey = @"ISHWorkspaceToolTheme";
 static NSString *const ISHWorkspaceCustomThemesDefaultsKey = @"ISHWorkspaceCustomThemes";
 static NSString *const ISHWorkspaceToolDensityPreferenceKey = @"ISHWorkspaceToolDensity";
@@ -1991,26 +1887,6 @@ static UIColor *ISHWorkspaceThemeColorFromDescriptor(NSDictionary<NSString *, NS
                                   [descriptor[@"green"] doubleValue],
                                   [descriptor[@"blue"] doubleValue],
                                   1.0);
-}
-
-static NSDictionary<NSString *, NSNumber *> *ISHWorkspaceThemeColorDescriptorFromUIColor(UIColor *color) {
-    CGFloat red = 0;
-    CGFloat green = 0;
-    CGFloat blue = 0;
-    CGFloat alpha = 0;
-    if (![color getRed:&red green:&green blue:&blue alpha:&alpha]) {
-        CGFloat white = 0;
-        if ([color getWhite:&white alpha:&alpha]) {
-            red = white;
-            green = white;
-            blue = white;
-        }
-    }
-    return @{
-        @"red": @(llround(red * 255.0)),
-        @"green": @(llround(green * 255.0)),
-        @"blue": @(llround(blue * 255.0)),
-    };
 }
 
 static BOOL ISHWorkspaceThemeRGBAComponents(UIColor *color,

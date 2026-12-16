@@ -445,19 +445,6 @@ dword_t sys_select(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t 
     return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
 }
 
-dword_t sys_select_guest(fd_t nfds, guest_addr_t readfds_addr, guest_addr_t writefds_addr,
-        guest_addr_t exceptfds_addr, guest_addr_t timeout_addr) {
-    struct timespec timeout_ts = {};
-    const struct timespec *timeout_ts_ptr = NULL;
-    if (timeout_addr != 0) {
-        int err = read_select_timeout(GUEST_ABI_I386, timeout_addr, &timeout_ts);
-        if (err < 0)
-            return err;
-        timeout_ts_ptr = &timeout_ts;
-    }
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
-}
-
 dword_t sys_select_amd64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr) {
     struct timespec timeout_ts = {};
     const struct timespec *timeout_ts_ptr = NULL;
@@ -736,38 +723,6 @@ dword_t sys_pselect(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t
     return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
 }
 
-dword_t sys_pselect_guest(fd_t nfds, guest_addr_t readfds_addr, guest_addr_t writefds_addr,
-        guest_addr_t exceptfds_addr, guest_addr_t timeout_addr, guest_addr_t sigmask_addr) {
-    struct {
-        guest_addr_t mask_addr;
-        dword_t mask_size;
-    } sigmask = {};
-    if (sigmask_addr != 0) {
-        if (user_get(sigmask_addr, sigmask))
-            return _EFAULT;
-    }
-    sigset_t_ mask;
-    struct timespec timeout_ts = {};
-    const struct timespec *timeout_ts_ptr = NULL;
-
-    if (timeout_addr != 0) {
-        int err = read_pselect_timeout(GUEST_ABI_I386, timeout_addr, &timeout_ts);
-        if (err < 0)
-            return err;
-        timeout_ts_ptr = &timeout_ts;
-    }
-
-    if (sigmask.mask_addr != 0) {
-        if (sigmask.mask_size != sizeof(sigset_t_))
-            return _EINVAL;
-        if (user_get(sigmask.mask_addr, mask))
-            return _EFAULT;
-        sigmask_set_temp(mask);
-    }
-
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
-}
-
 dword_t sys_pselect_amd64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr, addr_t sigmask_addr) {
     struct {
         addr_t mask_addr;
@@ -891,30 +846,6 @@ dword_t sys_ppoll(addr_t fds, dword_t nfds, addr_t timeout_addr, addr_t sigmask_
 
     // Leave restoration to receive_signals() so an interrupting signal is
     // observed against the temporary mask instead of the restored one.
-    return sys_poll_common(fds, nfds, timeout_ptr, timeout_ms);
-}
-
-dword_t sys_ppoll_guest(guest_addr_t fds, dword_t nfds, guest_addr_t timeout_addr,
-        guest_addr_t sigmask_addr, dword_t sigsetsize) {
-    struct timespec timeout_timespec = {};
-    const struct timespec *timeout_ptr = NULL;
-    int timeout_ms = -1;
-    if (timeout_addr != 0) {
-        int err = read_ppoll_timeout(GUEST_ABI_I386, timeout_addr, &timeout_timespec, &timeout_ms);
-        if (err < 0)
-            return err;
-        timeout_ptr = &timeout_timespec;
-    }
-
-    sigset_t_ mask;
-    if (sigmask_addr != 0) {
-        if (sigsetsize != sizeof(sigset_t_))
-            return _EINVAL;
-        if (user_get(sigmask_addr, mask))
-            return _EFAULT;
-        sigmask_set_temp(mask);
-    }
-
     return sys_poll_common(fds, nfds, timeout_ptr, timeout_ms);
 }
 

@@ -1617,10 +1617,6 @@ dword_t sys_writev(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count) {
     return sys_writev_common(fd_no, iovec_addr, iovec_count, GUEST_ABI_I386);
 }
 
-dword_t sys_writev_guest(fd_t fd_no, guest_addr_t iovec_addr, dword_t iovec_count) {
-    return sys_writev_common(fd_no, iovec_addr, iovec_count, GUEST_ABI_I386);
-}
-
 dword_t sys_writev_amd64(fd_t fd_no, addr_t iovec_addr, dword_t iovec_count) {
     return sys_writev_common(fd_no, iovec_addr, iovec_count, GUEST_ABI_AMD64);
 }
@@ -3459,9 +3455,6 @@ dword_t sys_fchownat(fd_t at_f, addr_t path_addr, dword_t owner, dword_t group, 
 dword_t sys_chown32(addr_t path_addr, uid_t_ owner, uid_t_ group) {
     return sys_fchownat_common(AT_FDCWD_, path_addr, owner, group, 0);
 }
-dword_t sys_chown32_guest(guest_addr_t path_addr, uid_t_ owner, uid_t_ group) {
-    return sys_fchownat_common(AT_FDCWD_, path_addr, owner, group, 0);
-}
 
 dword_t sys_chown_amd64(addr_t path_addr, uid_t_ owner, uid_t_ group) {
     return sys_fchownat_common(AT_FDCWD_, path_addr, owner, group, 0);
@@ -3471,9 +3464,6 @@ dword_t sys_chown_amd64_guest(guest_addr_t path_addr, uid_t_ owner, uid_t_ group
 }
 
 dword_t sys_lchown(addr_t path_addr, uid_t_ owner, uid_t_ group) {
-    return sys_fchownat_common(AT_FDCWD_, path_addr, owner, group, AT_SYMLINK_NOFOLLOW_);
-}
-dword_t sys_lchown_guest(guest_addr_t path_addr, uid_t_ owner, uid_t_ group) {
     return sys_fchownat_common(AT_FDCWD_, path_addr, owner, group, AT_SYMLINK_NOFOLLOW_);
 }
 

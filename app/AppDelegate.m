@@ -1454,10 +1454,6 @@ static NSString *MetricKitISO8601StringFromDate(NSDate *date) {
     return [formatter stringFromDate:date];
 }
 
-static double MetricKitNowSeconds(void) {
-    return CFAbsoluteTimeGetCurrent();
-}
-
 static NSString *MetricKitSafeDescription(id value) {
     if (value == nil || value == [NSNull null])
         return nil;

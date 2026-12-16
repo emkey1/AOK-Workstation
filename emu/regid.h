@@ -67,26 +67,4 @@ static __attribute__((unused)) const char *regptr_name(struct regptr regptr) {
     return buf;
 }
 
-#define MAKE_REGPTR(r32, r16, r8, xmm) ((struct regptr) { \
-        .reg32_id = REG_ID(r32), \
-        .reg16_id = REG_ID(r16), \
-        .reg8_id = REG_ID(r8), \
-        .reg128_id = REG_ID(xmm), \
-        })
-
-static inline struct regptr regptr_from_reg(enum reg32 reg) {
-    switch (reg) {
-        case reg_eax: return MAKE_REGPTR(eax,ax,al,xmm[0]);
-        case reg_ecx: return MAKE_REGPTR(ecx,cx,cl,xmm[1]);
-        case reg_edx: return MAKE_REGPTR(edx,dx,dl,xmm[2]);
-        case reg_ebx: return MAKE_REGPTR(ebx,bx,bl,xmm[3]);
-        case reg_esp: return MAKE_REGPTR(esp,sp,ah,xmm[4]);
-        case reg_ebp: return MAKE_REGPTR(ebp,bp,ch,xmm[5]);
-        case reg_esi: return MAKE_REGPTR(esi,si,dh,xmm[6]);
-        case reg_edi: return MAKE_REGPTR(edi,di,bh,xmm[7]);
-        case reg_none: return (struct regptr) {};
-        default: die("invalid register");
-    }
-}
-
 #endif

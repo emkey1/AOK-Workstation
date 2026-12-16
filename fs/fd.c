@@ -995,10 +995,6 @@ dword_t sys_fcntl(fd_t f, dword_t cmd, dword_t arg) {
     return sys_fcntl_common(f, cmd, arg, false);
 }
 
-dword_t sys_fcntl_guest(fd_t f, dword_t cmd, guest_addr_t arg) {
-    return sys_fcntl_common(f, cmd, arg, false);
-}
-
 dword_t sys_fcntl_amd64(fd_t f, dword_t cmd, dword_t arg) {
     return sys_fcntl_common(f, cmd, arg, true);
 }

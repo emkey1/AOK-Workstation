@@ -161,30 +161,6 @@ static inline void arm64_set_flags_sub(struct cpu_state *cpu, uint64_t a, uint64
         (sa != sb) && (sr != sa));
 }
 
-// ---- Register shift application (LSL/LSR/ASR/ROR, shift_type 0-3) -----
-// Shared by Logical(shifted-register) and Add/subtract(shifted-register).
-// val is assumed already masked to `sf`'s width by the caller.
-static uint64_t arm64_apply_shift(uint64_t val, unsigned shift_type, unsigned amount, bool sf) {
-    unsigned width = sf ? 64 : 32;
-    uint64_t wmask = sf ? UINT64_MAX : 0xffffffffu;
-    if (amount == 0)
-        return val;
-    switch (shift_type) {
-    case 0b00: // LSL
-        return (val << amount) & wmask;
-    case 0b01: // LSR
-        return val >> amount;
-    case 0b10: { // ASR
-        int64_t sv = sf ? (int64_t) val : (int64_t) (int32_t) val;
-        return ((uint64_t) (sv >> amount)) & wmask;
-    }
-    case 0b11: // ROR
-        return ((val >> amount) | (val << (width - amount))) & wmask;
-    default:
-        return val;
-    }
-}
-
 // arm64_decode_bitmask_imm() moved to emu/arch/arm64/decode.h so
 // gen_step_arm64 (jit/gen.c) can share the same implementation at JIT-compile
 // time instead of reimplementing it — see that header for the full comment.

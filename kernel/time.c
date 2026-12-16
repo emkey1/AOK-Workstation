@@ -1643,10 +1643,6 @@ long sys_getitimer(int_t which, addr_t old_val_addr) {
     return sys_getitimer_guest_abi(which, old_val_addr, GUEST_ABI_I386);
 }
 
-long sys_getitimer_guest(int_t which, guest_addr_t old_val_addr) {
-    return sys_getitimer_guest_abi(which, old_val_addr, GUEST_ABI_I386);
-}
-
 long sys_getitimer_amd64(int_t which, addr_t old_val_addr) {
     return sys_getitimer_guest_abi(which, old_val_addr, GUEST_ABI_AMD64);
 }
@@ -1834,10 +1830,6 @@ dword_t sys_gettimeofday(addr_t tv, addr_t tz) {
         return _EFAULT;
     }
     return 0;
-}
-
-dword_t sys_gettimeofday_guest(guest_addr_t tv, guest_addr_t tz) {
-    return sys_gettimeofday(tv, tz);
 }
 
 dword_t sys_gettimeofday_amd64_guest(guest_addr_t tv, guest_addr_t tz) {

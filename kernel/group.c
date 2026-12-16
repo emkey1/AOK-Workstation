@@ -94,10 +94,6 @@ out:
     return err;
 }
 
-dword_t sys_setpgrp(void) {
-    return sys_setpgid(0, 0);
-}
-
 pid_t_ sys_getpgid(pid_t_ pid) {
     STRACE("getpgid(%d)", pid);
     struct task *task = current;

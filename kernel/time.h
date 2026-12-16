@@ -137,7 +137,6 @@ long sys_setitimer_guest(int_t which, guest_addr_t new_val, guest_addr_t old_val
 long sys_setitimer_amd64(int_t which, addr_t new_val, addr_t old_val);
 long sys_setitimer_amd64_guest(int_t which, guest_addr_t new_val, guest_addr_t old_val);
 long sys_getitimer(int_t which, addr_t old_val);
-long sys_getitimer_guest(int_t which, guest_addr_t old_val);
 long sys_getitimer_amd64(int_t which, addr_t old_val);
 long sys_getitimer_amd64_guest(int_t which, guest_addr_t old_val);
 long sys_alarm(uint_t seconds);
@@ -172,7 +171,6 @@ dword_t sys_nanosleep_guest(guest_addr_t req, guest_addr_t rem);
 dword_t sys_nanosleep_amd64(addr_t req, addr_t rem);
 dword_t sys_nanosleep_amd64_guest(guest_addr_t req, guest_addr_t rem);
 dword_t sys_gettimeofday(addr_t tv, addr_t tz);
-dword_t sys_gettimeofday_guest(guest_addr_t tv, guest_addr_t tz);
 dword_t sys_gettimeofday_amd64(addr_t tv, addr_t tz);
 dword_t sys_gettimeofday_amd64_guest(guest_addr_t tv, guest_addr_t tz);
 dword_t sys_settimeofday(addr_t tv, addr_t tz);

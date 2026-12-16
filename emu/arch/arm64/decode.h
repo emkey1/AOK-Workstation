@@ -87,44 +87,6 @@ static inline bool arm64_cond_check(struct cpu_state *cpu, enum arm64_cond cond)
     return result;
 }
 
-// Instruction type classification
-enum arm64_insn_type {
-    INSN_UNKNOWN = 0,
-    INSN_DP_IMM,        // Data processing (immediate)
-    INSN_BRANCH,        // Branches
-    INSN_EXCEPTION,     // Exception generation
-    INSN_SYSTEM,        // System instructions
-    INSN_LD_ST,         // Loads and stores
-    INSN_DP_REG,        // Data processing (register)
-    INSN_SIMD_FP,       // SIMD and floating-point
-};
-
-// Classify an instruction by its top-level encoding
-static inline enum arm64_insn_type arm64_classify_insn(uint32_t insn) {
-    uint32_t op0 = ARM64_OP0(insn);
-
-    switch (op0) {
-        case 0b1000: case 0b1001:
-            return INSN_DP_IMM;
-        case 0b1010: case 0b1011:
-            // System instructions: 1101_0101_00 (bits 31-22 = 0x354)
-            if ((insn >> 22) == 0x354)
-                return INSN_SYSTEM;
-            // Exception generation: 1101_0100 (bits 31-24 = 0xd4)
-            if ((insn >> 24) == 0xd4)
-                return INSN_EXCEPTION;
-            // Everything else is a branch
-            return INSN_BRANCH;
-        case 0b0100: case 0b0110: case 0b1100: case 0b1110:
-            return INSN_LD_ST;
-        case 0b0101: case 0b1101:
-            return INSN_DP_REG;
-        case 0b0111: case 0b1111:
-            return INSN_SIMD_FP;
-        default:
-            return INSN_UNKNOWN;
-    }
-}
 
 // Read a 32-bit instruction from memory. guest_addr_t (64-bit), not addr_t
 // (32-bit) — the latter is i386-specific in this codebase (misc.h:121),

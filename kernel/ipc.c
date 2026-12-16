@@ -804,10 +804,6 @@ int_t sys_ipc(uint_t call, int_t first, int_t second, addr_t third, addr_t ptr, 
     return sys_ipc_common(call, first, second, third, ptr, fifth);
 }
 
-int_t sys_ipc_guest(uint_t call, int_t first, int_t second, guest_addr_t third, guest_addr_t ptr, int_t fifth) {
-    return sys_ipc_common(call, first, second, third, ptr, fifth);
-}
-
 int_t sys_shmget(dword_t key, dword_t size, dword_t shmflg) {
     return shmget_internal(key, size, shmflg);
 }
