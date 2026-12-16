@@ -1118,9 +1118,6 @@ dword_t sys_clock_adjtime_amd64_guest(dword_t clock, guest_addr_t tx) {
     return clock_adjtime_read(tx, true);
 }
 
-static bool time_warning_trace_enabled(void) {
-    return false;
-}
 
 // The timer carries the TGROUP, not the arming task. ITIMER_REAL is
 // process-directed on Linux: any eligible thread may take SIGALRM, and the
@@ -1457,17 +1454,8 @@ static long itimer_set(struct tgroup *group, int which, struct timer_spec spec, 
         if (IS_ERR(timer))
             return PTR_ERR(timer);
         group->itimer = timer;
-        if (time_warning_trace_enabled())
-            printk("WARNING: itimer_create pid=%d tgid=%d comm=%s timer=%p which=%d\n",
-                   current->pid, current->tgid, current->comm, (void *) timer, which);
     }
 
-    if (time_warning_trace_enabled())
-        printk("WARNING: itimer_set pid=%d tgid=%d comm=%s which=%d value=%lds.%09ld interval=%lds.%09ld timer=%p\n",
-               current->pid, current->tgid, current->comm, which,
-               (long) spec.value.tv_sec, spec.value.tv_nsec,
-               (long) spec.interval.tv_sec, spec.interval.tv_nsec,
-               (void *) group->itimer);
 
     // Disarming ITIMER_REAL discards the interval with it. Linux's
     // do_setitimer sets it_real_incr only when it_value is nonzero and clears
@@ -1653,9 +1641,6 @@ long sys_getitimer_amd64_guest(int_t which, guest_addr_t old_val_addr) {
 
 long sys_alarm(uint_t seconds) {
     STRACE("alarm(%d)", seconds);
-    if (time_warning_trace_enabled())
-        printk("WARNING: alarm pid=%d tgid=%d comm=%s seconds=%u\n",
-               current->pid, current->tgid, current->comm, seconds);
     struct timer_spec spec = {
         .value.tv_sec = seconds,
     };
@@ -1944,10 +1929,6 @@ static void posix_timer_callback(void *data, uint64_t expirations) {
         thread = timer->tgroup->leader;
         task_ref_cnt_mod(thread, 1);
     }
-    if (time_warning_trace_enabled())
-        printk("WARNING: posix_timer_callback timer_id=%d signal=%d thread_pid=%d target_pid=%d found=%d\n",
-               timer->timer_id, timer->signal, timer->thread_pid,
-               thread != NULL ? thread->pid : 0, thread != NULL);
     // TODO: solve pid reuse. currently we have two ways of referring to a task: pid_t_ and struct task *. pids get reused. task struct pointers get freed on exit or reap. need a third option for cases like this, like a refcount layer.
     if (thread != NULL) {
         // If the last signal from this timer is still queued, these
@@ -1993,9 +1974,6 @@ int_t sys_timer_create(dword_t clock, addr_t sigevent_addr, addr_t timer_addr) {
 static int_t sys_timer_create_guest_abi(dword_t clock, guest_addr_t sigevent_addr, guest_addr_t timer_addr,
         enum guest_abi abi) {
     STRACE("timer_create(%d, %#x, %#x)", clock, sigevent_addr, timer_addr);
-    if (time_warning_trace_enabled())
-        printk("WARNING: timer_create pid=%d tgid=%d comm=%s clock=%u sigevent=%#x timer_addr=%#x\n",
-               current->pid, current->tgid, current->comm, clock, sigevent_addr, timer_addr);
     // The C library does not hand timer_create the plain CLOCK_*_CPUTIME_ID
     // constant -- it hands over the DYNAMIC cpu-clock encoding, the same one
     // clock_getcpuclockid returns. glibc turns CLOCK_PROCESS_CPUTIME_ID into
@@ -2226,9 +2204,6 @@ static int_t sys_timer_settime_common(dword_t timer_id, int_t flags, guest_addr_
         guest_addr_t old_value_addr,
         bool time64) {
     STRACE("timer_settime(%d, %d, %#x, %#x)", timer_id, flags, new_value_addr, old_value_addr);
-    if (time_warning_trace_enabled())
-        printk("WARNING: timer_settime pid=%d tgid=%d comm=%s timer_id=%u flags=%d new=%#x old=%#x time64=%d\n",
-               current->pid, current->tgid, current->comm, timer_id, flags, new_value_addr, old_value_addr, time64);
     if (timer_id >= TIMERS_MAX)
         return _EINVAL;
 
@@ -2357,9 +2332,6 @@ static void timerfd_callback(void *data, uint64_t expirations) {
 
 fd_t sys_timerfd_create(int_t clockid, int_t flags) {
     STRACE("timerfd_create(%d, %#x)", clockid, flags);
-    if (time_warning_trace_enabled())
-        printk("WARNING: timerfd_create pid=%d tgid=%d comm=%s clockid=%d flags=%#x\n",
-               current->pid, current->tgid, current->comm, clockid, flags);
     // Linux timerfd only accepts the wall/uptime clocks; the CPU-time and
     // COARSE clocks (and unknown ids) are rejected with EINVAL even though
     // clockid_to_real would happily map some of them.
@@ -2419,9 +2391,6 @@ static int_t sys_timerfd_settime_common(fd_t f, int_t flags, guest_addr_t new_va
         guest_addr_t old_value_addr,
         bool time64) {
     STRACE("timerfd_settime(%d, %d, %#x, %#x)", f, flags, new_value_addr, old_value_addr);
-    if (time_warning_trace_enabled())
-        printk("WARNING: timerfd_settime pid=%d tgid=%d comm=%s fd=%d flags=%d new=%#x old=%#x time64=%d\n",
-               current->pid, current->tgid, current->comm, f, flags, new_value_addr, old_value_addr, time64);
     if (flags & ~(TIMER_ABSTIME_ | TFD_TIMER_CANCEL_ON_SET_))
         return _EINVAL;
     struct fd *fd;

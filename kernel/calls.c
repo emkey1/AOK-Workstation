@@ -43,10 +43,6 @@ dword_t syscall_eopnotsupp_stub(void) {
     return _EOPNOTSUPP;
 }
 
-static bool amd64_tty2_shell_syscall_trace_enabled(void) {
-    return false;
-}
-
 static struct tty *amd64_session_tty(void) {
     if (current == NULL || current->abi != GUEST_ABI_AMD64 || current->group == NULL)
         return NULL;
@@ -251,28 +247,6 @@ static bool amd64_tracked_exec_trace_enabled(void) {
     if (enabled < 0)
         enabled = getenv("ISH_TRACE_AMD64_WRITES") != NULL ? 1 : 0;
     return enabled != 0;
-}
-
-static void amd64_tty2_shell_syscall_trace_enter(qword_t syscall_num, const qword_t raw_args[6]) {
-    enum { AMD64_TTY2_SHELL_SYSCALL_TRACE_BUDGET = 256 };
-    static unsigned amd64_tty2_shell_syscall_trace_count;
-    if (!amd64_tty2_shell_syscall_trace_enabled())
-        return;
-    if (amd64_tty2_shell_syscall_trace_count >= AMD64_TTY2_SHELL_SYSCALL_TRACE_BUDGET)
-        return;
-    amd64_tty2_shell_syscall_trace_count++;
-    printk("tracked tty2 syscall: pid=%d comm=%s nr=%llu a0=%#llx a1=%#llx a2=%#llx a3=%#llx\n",
-           current->pid, current->comm, (unsigned long long) syscall_num,
-           (unsigned long long) raw_args[0], (unsigned long long) raw_args[1],
-           (unsigned long long) raw_args[2], (unsigned long long) raw_args[3]);
-}
-
-static void amd64_tty2_shell_syscall_trace_exit(qword_t syscall_num, qword_t result) {
-    if (!amd64_tty2_shell_syscall_trace_enabled())
-        return;
-    printk("tracked tty2 syscall ret: pid=%d comm=%s nr=%llu result=%#llx\n",
-           current->pid, current->comm, (unsigned long long) syscall_num,
-           (unsigned long long) result);
 }
 
 static void amd64_decode_wait_status(int status, char *buf, size_t size) {
@@ -5914,7 +5888,6 @@ void handle_syscall_interrupt(struct cpu_state *cpu) {
 
     dispatch->syscall_args(cpu, raw_args);
     checkpoint_trace_syscall((unsigned long) syscall_num);
-    amd64_tty2_shell_syscall_trace_enter(syscall_num, raw_args);
     amd64_tracked_proc_trace_enter(syscall_num, raw_args);
     if (dispatch->numbering == GUEST_ABI_AMD64 && syscall_num == 15) {
         qword_t result = dispatch->abi == GUEST_ABI_PPC64 ? sys_rt_sigreturn_ppc64()
@@ -5932,7 +5905,6 @@ void handle_syscall_interrupt(struct cpu_state *cpu) {
         amd64_tracked_write_trace(syscall_num, raw_args, result);
         amd64_enomem_syscall_trace(syscall_num, raw_args, result);
         amd64_tracked_proc_trace_exit(syscall_num, raw_args, result);
-        amd64_tty2_shell_syscall_trace_exit(syscall_num, result);
         if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
                 current->ptrace.syscall_stopped)
             ptrace_syscall_stop(cpu);
@@ -6014,7 +5986,6 @@ void handle_syscall_interrupt(struct cpu_state *cpu) {
         amd64_tracked_write_trace(syscall_num, raw_args, result);
         amd64_enomem_syscall_trace(syscall_num, raw_args, result);
         amd64_tracked_proc_trace_exit(syscall_num, raw_args, result);
-        amd64_tty2_shell_syscall_trace_exit(syscall_num, result);
         if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
                 current->ptrace.syscall_stopped)
             ptrace_syscall_stop(cpu);
@@ -6055,7 +6026,6 @@ void handle_syscall_interrupt(struct cpu_state *cpu) {
     amd64_tracked_write_trace(syscall_num, raw_args, trace_result);
     amd64_enomem_syscall_trace(syscall_num, raw_args, trace_result);
     amd64_tracked_proc_trace_exit(syscall_num, raw_args, trace_result);
-    amd64_tty2_shell_syscall_trace_exit(syscall_num, trace_result);
     if (syscall_result_should_restart(&result)) {
         if (current->ptrace.traced && current->ptrace.stop_at_syscall) {
             dispatch->syscall_result(cpu, result);
@@ -6092,10 +6062,7 @@ static void dump_amd64_regs(const struct cpu_state *cpu);
 static void dump_amd64_hlt_tls_state(const struct cpu_state *cpu);
 static bool amd64_hlt_is_zero_sentinel_trap(guest_addr_t ip);
 static void dump_amd64_hlt_zero_sentinel_state(const struct cpu_state *cpu);
-static void dump_amd64_loader_state(const struct cpu_state *cpu);
-static void dump_amd64_store_trace(const struct cpu_state *cpu);
 static void dump_fault_pt_state(guest_addr_t addr);
-static bool amd64_verbose_fault_trace_enabled(void);
 static bool handle_i386_read_fault_gpf(struct cpu_state *cpu, bool reported);
 static bool handle_i386_write_fault_gpf(struct cpu_state *cpu, bool reported);
 static bool handle_i386_call_stack_gpf(struct cpu_state *cpu);
@@ -6524,10 +6491,6 @@ void handle_page_fault_interrupt(struct cpu_state *cpu) {
                 dump_fault_pt_state(cpu->segfault_addr);
                 dump_amd64_cc1_trace(cpu);
                 dump_amd64_cc1_jit_trace(cpu);
-                if (amd64_verbose_fault_trace_enabled()) {
-                    dump_amd64_loader_state(cpu);
-                    dump_amd64_store_trace(cpu);
-                }
             }
             record_guest_fault_event("page-fault", cpu, cpu->segfault_addr, cpu->segfault_was_write);
         }
@@ -6630,10 +6593,6 @@ static void handle_general_protection_interrupt(struct cpu_state *cpu, word_t er
                 dump_amd64_hlt_tls_state(cpu);
                 if (amd64_hlt_is_zero_sentinel_trap(ip))
                     dump_amd64_hlt_zero_sentinel_state(cpu);
-            }
-            if (amd64_verbose_fault_trace_enabled()) {
-                dump_amd64_loader_state(cpu);
-                dump_amd64_store_trace(cpu);
             }
         }
         record_guest_fault_event("general-protection-fault", cpu, cpu->segfault_addr, cpu->segfault_was_write);
@@ -7019,9 +6978,6 @@ static int amd64_nop_instruction_len(guest_addr_t ip) {
     return i + disp_len;
 }
 
-static bool amd64_verbose_fault_trace_enabled(void) {
-    return false;
-}
 
 // Name the file/region backing a guest address, for fault diagnosis: tells
 // whether a faulting PC lives in a mapped file (libc/node .text) vs an
@@ -7244,47 +7200,6 @@ static void dump_amd64_hlt_zero_sentinel_state(const struct cpu_state *cpu) {
 
     dump_guest_byte_window("amd64 hlt r8 window", r8);
     dump_guest_byte_window("amd64 hlt rdi window", rdi);
-}
-
-static void dump_amd64_loader_state(const struct cpu_state *cpu) {
-    qword_t dso = cpu->amd64_regs[amd64_rax];
-    qword_t deps = 0, dep_count = 0, dep_index = 0;
-    if (dso == 0)
-        return;
-    if (user_get((addr_t) dso + 0xb0, deps) || user_get((addr_t) dso + 0xc0, dep_count) ||
-            user_get((addr_t) dso + 0xc8, dep_index)) {
-        printk("amd64 loader: dso=%#llx (failed to read b0/c0/c8)\n",
-               (unsigned long long) dso);
-        return;
-    }
-    printk("amd64 loader: dso=%#llx deps=%#llx count=%#llx index=%#llx\n",
-           (unsigned long long) dso,
-           (unsigned long long) deps,
-           (unsigned long long) dep_count,
-           (unsigned long long) dep_index);
-    if (deps != 0) {
-        for (int i = 0; i < 4; i++) {
-            qword_t slot = 0;
-            if (user_get((addr_t) deps + i * sizeof(slot), slot))
-                break;
-            printk("amd64 loader: deps[%d]=%#llx\n", i, (unsigned long long) slot);
-        }
-    }
-}
-
-static void dump_amd64_store_trace(const struct cpu_state *cpu) {
-    unsigned total = cpu->amd64_store_trace_next;
-    unsigned start = total > AMD64_STORE_TRACE_COUNT ? total - AMD64_STORE_TRACE_COUNT : 0;
-    for (unsigned i = start; i < total; i++) {
-        const struct amd64_store_trace *trace = &cpu->amd64_store_trace[i % AMD64_STORE_TRACE_COUNT];
-        if (trace->rip == 0)
-            continue;
-        printk("amd64 store: rip=%#llx opcode=%#x addr=%#llx value=%#llx\n",
-               (unsigned long long) trace->rip,
-               trace->opcode,
-               (unsigned long long) trace->addr,
-               (unsigned long long) trace->value);
-    }
 }
 
 struct amd64_trap_rex_prefix {
@@ -7764,10 +7679,6 @@ void handle_illegal_instruction_interrupt(struct cpu_state *cpu) {
             dump_amd64_regs(cpu);
             dump_amd64_cc1_trace(cpu);
             dump_amd64_cc1_jit_trace(cpu);
-            if (amd64_verbose_fault_trace_enabled()) {
-                dump_amd64_loader_state(cpu);
-                dump_amd64_store_trace(cpu);
-            }
         }
         record_guest_fault_event("illegal-instruction", cpu, current_fault_ip(cpu), false);
         dump_stack(8);

@@ -29,9 +29,6 @@ static const struct fs_ops *filesystems[MAX_FILESYSTEMS] = {
     &mqueuefs,
 };
 
-static bool mount_trace_elogind(void) {
-    return false;
-}
 
 // Filesystem by registered name. fsopen has always done this inline; native
 // programs (kernel/smallclue_shim.c) need the same lookup from outside this
@@ -2679,9 +2676,6 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
     if (type_addr != 0 && user_read_string(type_addr, type, sizeof(type)))
         return _EFAULT;
     STRACE("mount(\"%s\", \"%s\", \"%s\", %#x, \"%s\")", source, point_raw, type, flags, data_addr != 0 ? data : NULL);
-    if (mount_trace_elogind())
-        printk("INFO: elogind mount pid=%d comm=%s source=%s target=%s type=%s flags=%#x data=%s\n",
-               current->pid, current->comm, source, point_raw, type, flags, data_addr != 0 ? data : "");
 
     // The magic number 2.2-era callers put in the top half of the flags, and
     // some still do (bubblewrap passes MS_MGC_VAL with every bind): Linux's
@@ -2974,9 +2968,6 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
     unlock(&mounts_lock);
     if (err >= 0)
         proc_mountinfo_notify_changed();
-    if (mount_trace_elogind())
-        printk("INFO: elogind mount-result pid=%d comm=%s target=%s result=%d\n",
-               current->pid, current->comm, point, err);
     return err;
 }
 

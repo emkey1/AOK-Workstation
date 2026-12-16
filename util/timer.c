@@ -173,9 +173,6 @@ static void timer_wake_wait(int fd, struct timespec nap) {
 }
 #endif
 
-static bool timer_warning_trace_enabled(void) {
-    return false;
-}
 
 // The timer's idea of now: its own clock unless a sampler was installed.
 static struct timespec timer_now(struct timer *timer) {
@@ -214,8 +211,6 @@ struct timer *timer_new(clockid_t clockid, timer_callback_t callback, void *data
     timer->wake_fd = -1;
     lock_init(&timer->lock, "timer_new\0");
     timer->dead = false;
-    if (timer_warning_trace_enabled())
-        printk("WARNING: timer_new timer=%p clockid=%d data=%p\n", (void *) timer, (int) clockid, data);
     return timer;
 }
 
@@ -329,11 +324,6 @@ static void *timer_thread(void *param) {
         // timer adds them to si_overrun. See timer_periods_past.
         uint64_t expirations = 1 + timer_periods_past(end, now, interval);
 
-        if (timer_warning_trace_enabled()) {
-            printk("WARNING: timer_fire timer=%p generation=%llu interval=%lds.%09ld data=%p\n",
-                   (void *) timer, (unsigned long long) generation,
-                   (long) interval.tv_sec, interval.tv_nsec, timer->data);
-        }
         // Callbacks (timerfd_callback, posix_timer_callback, itimer_notify)
         // take their own locks (e.g. the timerfd's fd->lock). Those same
         // locks are taken BEFORE timer->lock on the arming side (see
@@ -425,14 +415,6 @@ int timer_set(struct timer *timer, struct timer_spec spec, struct timer_spec *ol
         timer->end = (struct timespec) {.tv_sec = INT64_MAX, .tv_nsec = 0};
     timer->interval = spec.interval;
     timer->active = !timespec_is_zero(spec.value);
-    if (timer_warning_trace_enabled()) {
-        printk("WARNING: timer_set timer=%p generation=%llu active=%d value=%lds.%09ld interval=%lds.%09ld now=%lds.%09ld end=%lds.%09ld\n",
-               (void *) timer, (unsigned long long) timer->generation, timer->active,
-               (long) spec.value.tv_sec, spec.value.tv_nsec,
-               (long) spec.interval.tv_sec, spec.interval.tv_nsec,
-               (long) now.tv_sec, now.tv_nsec,
-               (long) timer->end.tv_sec, timer->end.tv_nsec);
-    }
     if (timer->thread_running) {
         timer_wake_raise(timer->wake_fd);
     } else if (timer->active) {

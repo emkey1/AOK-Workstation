@@ -138,9 +138,6 @@ struct fd *at_fd_for_path(fd_t f, const char *path) {
     return at_fd(f);
 }
 
-static bool fs_trace_elogind(void) {
-    return false;
-}
 
 static bool http_resolver_trace_enabled(void) {
     static int enabled = -1;
@@ -197,24 +194,6 @@ static void ldconfig_trace_path_result(const char *op, fd_t at_f, const char *pa
             op, current->pid, at_f, path, arg, result,
             extra != NULL ? " " : "",
             extra != NULL ? extra : "");
-}
-
-static bool fs_trace_interesting_path(const char *path) {
-    static const char *prefixes[] = {
-        "/sys/fs/cgroup",
-        "/run/systemd",
-        "/run/elogind",
-        "/run/dbus",
-        "/dev/kmsg",
-        "/dev/log",
-        "/proc/",
-    };
-    for (unsigned i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
-        size_t len = strlen(prefixes[i]);
-        if (strncmp(path, prefixes[i], len) == 0)
-            return true;
-    }
-    return false;
 }
 
 static struct tty *amd64_tty_stdio_trace_tty(fd_t fd_no) {
@@ -1101,10 +1080,6 @@ static dword_t sys_mknodat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ mod
     if (at == NULL)
         return _EBADF;
     int err = generic_mknodat(at, path, mode, dev);
-    if (fs_trace_elogind()) {
-        printk("INFO: elogind mknodat pid=%d comm=%s at=%d path=%s mode=%#o dev=%#x result=%d\n",
-               current->pid, current->comm, at_f, path, mode, dev, err);
-    }
     return err;
 }
 
@@ -1171,24 +1146,17 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size, bool *decides_re
         // unpacking a channel tarball) run at syscall-trace speed while
         // looking like a hang at 100% CPU.
         // IN_ACCESS joins the same gate: an inotify instance that could
-        // receive it is the third consumer that makes the path worth
+        // receive it is the other consumer that makes the path worth
         // computing. procfs is excluded like the write side -- its reads are
         // constant and never interesting to a watcher.
         bool notify_access = res > 0 && inotify_has_instances() &&
             (fd->mount == NULL || fd->mount->fs != &procfs);
-        if (amd64_as_source_trace_enabled() || fs_trace_elogind() || notify_access) {
+        if (amd64_as_source_trace_enabled() || notify_access) {
             char path[MAX_PATH];
             if (generic_getpath(fd, path) == 0) {
                 if (notify_access)
                     inotify_notify_access(path);
                 amd64_as_source_trace_read(fd_no, path, buf, (size_t) res);
-                if (fs_trace_elogind() && fs_trace_interesting_path(path)) {
-                    size_t print_size = res;
-                    if (print_size > 80)
-                        print_size = 80;
-                    printk("INFO: elogind read pid=%d comm=%s fd=%d path=%s size=%zd data=\"%.*s\"\n",
-                           current->pid, current->comm, fd_no, path, res, (int) print_size, (char *) buf);
-                }
             }
         }
         STRACE(" -> %zd bytes", res);
@@ -1395,19 +1363,12 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size, bool *decides_r
         if (fd->mount != NULL && fd->mount->fs == &procfs)
             return res;
         // Only pay for the path (a SQLite lookup on fakefs) when there is a
-        // consumer: an inotify instance that could receive IN_MODIFY, or the
-        // elogind trace. See the matching gate in sys_read_buf.
-        if (inotify_has_instances() || fs_trace_elogind()) {
+        // consumer: an inotify instance that could receive IN_MODIFY. See the
+        // matching gate in sys_read_buf.
+        if (inotify_has_instances()) {
             char path[MAX_PATH];
             if (generic_getpath(fd, path) == 0) {
                 inotify_notify_modify(path);
-                if (fs_trace_elogind() && fs_trace_interesting_path(path)) {
-                    size_t print_size = res;
-                    if (print_size > 80)
-                        print_size = 80;
-                    printk("INFO: elogind write pid=%d comm=%s fd=%d path=%s size=%zd data=\"%.*s\"\n",
-                           current->pid, current->comm, fd_no, path, res, (int) print_size, (char *) buf);
-                }
             }
         }
     }
@@ -1968,14 +1929,6 @@ dword_t sys_pread_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off)
     io_delay_end(delay_start);
     io_account_read(fd, res);
     if (res >= 0) {
-        char path[MAX_PATH];
-        if (fs_trace_elogind() && generic_getpath(fd, path) == 0 && fs_trace_interesting_path(path)) {
-            size_t print_size = res;
-            if (print_size > 80)
-                print_size = 80;
-            printk("INFO: elogind pread pid=%d comm=%s fd=%d path=%s off=%d size=%zd data=\"%.*s\"\n",
-                   current->pid, current->comm, f, path, off, res, (int) print_size, buf);
-        }
         buf[res] = '\0';
         STRACE(" \"%.99s\"", buf);
     }
@@ -3703,9 +3656,6 @@ static dword_t sys_mkdirat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ mod
     // too (verified: mkdir 02755 gives 0755).
     mode &= 0777 | S_ISVTX_;
     int err = generic_mkdirat(at, path, mode);
-    if (fs_trace_elogind())
-        printk("INFO: elogind mkdirat pid=%d comm=%s at=%d path=%s mode=%#o result=%d\n",
-               current->pid, current->comm, at_f, path, mode, err);
     return err;
 }
 

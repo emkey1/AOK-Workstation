@@ -66,43 +66,7 @@ struct fpu_state32 {
 // i386 engine; see emu/fxsave.h. Long mode sees sixteen XMM registers.
 #define AMD64_FXSAVE_XMM_COUNT 16
 
-#define AMD64_BUSYBOX_INIT_SLOT 0x5661a6d8ull
-#define AMD64_BUSYBOX_INIT_SLOT_SIZE 8
-#define AMD64_BUSYBOX_INIT_LOAD_RIP 0x565e39fbull
-#define AMD64_BUSYBOX_INIT_TEST_RIP 0x565e3a02ull
-#define AMD64_BUSYBOX_INIT_JNE_RIP 0x565e3a05ull
-#define AMD64_BUSYBOX_INIT_CMP_RIP 0x565e3a0bull
-#define AMD64_BUSYBOX_INIT_CORRUPT_WRITE_RIP 0xfff929caull
-#define AMD64_HTOP_RBX_LOAD_RIP 0x5656370eull
-#define AMD64_HTOP_R13_CORRUPT_WRITE_RIP 0x5656375full
-#define AMD64_HTOP_TRACE_WINDOW_START 0x56563700ull
-#define AMD64_HTOP_TRACE_WINDOW_END 0x56563780ull
-#define AMD64_HTOP_RBX_FIELD_OFFSET 0x170ull
-#define AMD64_HTOP_RBX_FIELD_SIZE 8
-#define AMD64_HTOP_RBX_FIELD_ABS_ADDR 0xf7f019e0ull
-#define AMD64_HTOP_FIELD_FILL_RIP 0x56569e88ull
-#define AMD64_HTOP_R13_CORRUPT_BLOCK_BASE 0x56587de0ull
-#define AMD64_HTOP_R13_CORRUPT_BLOCK_SIZE 32
-#define AMD64_CARGO_R12_FAULT_RIP 0xf7f92174ull
-#define AMD64_CARGO_ENTRY_RIP 0xf7f920d0ull
-#define AMD64_CARGO_START_CALL_RIP 0xf7fbfd85ull
-#define AMD64_CARGO_PFWIN_WINDOW_START 0xf7f920e0ull
-#define AMD64_CARGO_PFWIN_WINDOW_END 0xf7f92190ull
-#define AMD64_CARGO_R12_TRACE_WINDOW_START 0xf7f92000ull
-#define AMD64_CARGO_R12_TRACE_WINDOW_END 0xf7f92220ull
-#define AMD64_BUSYBOX_INIT_WATCH_COUNT 32
-#define AMD64_BUSYBOX_INIT_WATCH_SPAN 16
 
-static qword_t amd64_busybox_init_watch[AMD64_BUSYBOX_INIT_WATCH_COUNT];
-static unsigned amd64_busybox_init_watch_next;
-static qword_t amd64_htop_watch_field_addr = AMD64_HTOP_RBX_FIELD_ABS_ADDR;
-static const bool amd64_htop_legacy_trace_enabled = false;
-static const bool amd64_cargo_trace_enabled = false;
-static unsigned amd64_cargo_r12_trace_count;
-static unsigned amd64_cargo_rdx_trace_count;
-static unsigned amd64_cargo_rdi_trace_count;
-static unsigned amd64_cargo_xfer_trace_count;
-static unsigned amd64_cargo_start_call_trace_count;
 static unsigned amd64_cc1_slot_probe_count;
 static unsigned amd64_cc1_cmp_probe_count;
 static unsigned amd64_cc1_je_probe_count;
@@ -2107,48 +2071,6 @@ static inline void amd64_set_fp_compare_flags(struct cpu_state *cpu, int cmp_res
     collapse_flags(cpu);
 }
 
-static inline bool amd64_trace_intersects_busybox_slot(qword_t guest_addr, unsigned size) {
-    if (size == 0)
-        return false;
-    qword_t start = guest_addr;
-    qword_t end = guest_addr + size;
-    qword_t slot_start = AMD64_BUSYBOX_INIT_SLOT;
-    qword_t slot_end = slot_start + AMD64_BUSYBOX_INIT_SLOT_SIZE;
-    return start < slot_end && end > slot_start;
-}
-
-static inline void amd64_busybox_watch_addr(qword_t guest_addr) {
-    if (guest_addr == 0)
-        return;
-    for (unsigned i = 0; i < AMD64_BUSYBOX_INIT_WATCH_COUNT; i++) {
-        if (amd64_busybox_init_watch[i] == guest_addr)
-            return;
-    }
-    amd64_busybox_init_watch[amd64_busybox_init_watch_next++ % AMD64_BUSYBOX_INIT_WATCH_COUNT] = guest_addr;
-}
-
-static inline bool amd64_trace_intersects_busybox_watch(qword_t guest_addr, unsigned size,
-        qword_t *base_out, qword_t *offset_out) {
-    if (size == 0)
-        return false;
-    qword_t start = guest_addr;
-    qword_t end = guest_addr + size;
-    for (unsigned i = 0; i < AMD64_BUSYBOX_INIT_WATCH_COUNT; i++) {
-        qword_t base = amd64_busybox_init_watch[i];
-        if (base == 0)
-            continue;
-        qword_t watch_end = base + AMD64_BUSYBOX_INIT_WATCH_SPAN;
-        if (start < watch_end && end > base) {
-            if (base_out != NULL)
-                *base_out = base;
-            if (offset_out != NULL)
-                *offset_out = start - base;
-            return true;
-        }
-    }
-    return false;
-}
-
 static inline bool amd64_guest_addr_ok(qword_t guest_addr, unsigned size, guest_addr_t *addr_out) {
     if (!guest_abi_range_valid(GUEST_ABI_AMD64, guest_addr, size))
         return false;
@@ -2274,760 +2196,6 @@ static inline void amd64_trace_suspicious_rsp_write(struct cpu_state *cpu,
            size);
 }
 
-static inline void amd64_trace_cargo_r12_write(struct cpu_state *cpu,
-        qword_t old_value, qword_t new_value, unsigned size, qword_t value) {
-    guest_addr_t guest_addr;
-    bool current_ip_in_window;
-    uint8_t insn_bytes[16] = {};
-    bool have_bytes = false;
-
-    if (amd64_cargo_r12_trace_count >= 32)
-        return;
-    if (!amd64_cargo_trace_enabled)
-        return;
-    if (current == NULL)
-        return;
-    if (strcmp(current->comm, "cargo") != 0 && strcmp(current->comm, "gcc") != 0)
-        return;
-
-    current_ip_in_window = cpu->amd64_current_insn_rip >= AMD64_CARGO_R12_TRACE_WINDOW_START &&
-                           cpu->amd64_current_insn_rip < AMD64_CARGO_R12_TRACE_WINDOW_END;
-    if (!current_ip_in_window)
-        return;
-
-    if (amd64_guest_addr_ok(cpu->amd64_current_insn_rip, sizeof(insn_bytes), &guest_addr) &&
-            current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, guest_addr, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(insn_bytes, ptr, sizeof(insn_bytes));
-            have_bytes = true;
-        }
-    }
-
-    amd64_cargo_r12_trace_count++;
-    printk("amd64 cargo r12 write: rip=%#llx old=%#llx new=%#llx size=%u value=%#llx rsp=%#llx rax=%#llx rbx=%#llx rcx=%#llx rdx=%#llx rsi=%#llx rdi=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) old_value,
-           (unsigned long long) new_value,
-           size,
-           (unsigned long long) value,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rax],
-           (unsigned long long) cpu->amd64_regs[amd64_rbx],
-           (unsigned long long) cpu->amd64_regs[amd64_rcx],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx],
-           (unsigned long long) cpu->amd64_regs[amd64_rsi],
-           (unsigned long long) cpu->amd64_regs[amd64_rdi]);
-    if (have_bytes) {
-        printk("amd64 cargo r12 bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               insn_bytes[0], insn_bytes[1], insn_bytes[2], insn_bytes[3],
-               insn_bytes[4], insn_bytes[5], insn_bytes[6], insn_bytes[7],
-               insn_bytes[8], insn_bytes[9], insn_bytes[10], insn_bytes[11],
-               insn_bytes[12], insn_bytes[13], insn_bytes[14], insn_bytes[15]);
-    }
-}
-
-static inline void amd64_trace_cargo_rdx_write(struct cpu_state *cpu,
-        qword_t old_value, qword_t new_value, unsigned size, qword_t value) {
-    guest_addr_t guest_addr;
-    bool current_ip_in_window;
-    uint8_t insn_bytes[16] = {};
-    bool have_bytes = false;
-
-    if (amd64_cargo_rdx_trace_count >= 64)
-        return;
-    if (!amd64_cargo_trace_enabled)
-        return;
-    if (current == NULL)
-        return;
-    if (strcmp(current->comm, "cargo") != 0 && strcmp(current->comm, "gcc") != 0)
-        return;
-
-    current_ip_in_window = cpu->amd64_current_insn_rip >= AMD64_CARGO_R12_TRACE_WINDOW_START &&
-                           cpu->amd64_current_insn_rip < AMD64_CARGO_R12_TRACE_WINDOW_END;
-    if (!current_ip_in_window)
-        return;
-
-    if (amd64_guest_addr_ok(cpu->amd64_current_insn_rip, sizeof(insn_bytes), &guest_addr) &&
-            current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, guest_addr, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(insn_bytes, ptr, sizeof(insn_bytes));
-            have_bytes = true;
-        }
-    }
-
-    amd64_cargo_rdx_trace_count++;
-    printk("amd64 cargo rdx write: rip=%#llx old=%#llx new=%#llx size=%u value=%#llx rsp=%#llx rax=%#llx rbx=%#llx rcx=%#llx rsi=%#llx rdi=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) old_value,
-           (unsigned long long) new_value,
-           size,
-           (unsigned long long) value,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rax],
-           (unsigned long long) cpu->amd64_regs[amd64_rbx],
-           (unsigned long long) cpu->amd64_regs[amd64_rcx],
-           (unsigned long long) cpu->amd64_regs[amd64_rsi],
-           (unsigned long long) cpu->amd64_regs[amd64_rdi]);
-    if (have_bytes) {
-        printk("amd64 cargo rdx bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               insn_bytes[0], insn_bytes[1], insn_bytes[2], insn_bytes[3],
-               insn_bytes[4], insn_bytes[5], insn_bytes[6], insn_bytes[7],
-               insn_bytes[8], insn_bytes[9], insn_bytes[10], insn_bytes[11],
-               insn_bytes[12], insn_bytes[13], insn_bytes[14], insn_bytes[15]);
-    }
-
-}
-
-static inline void amd64_trace_cargo_rdi_write(struct cpu_state *cpu,
-        qword_t old_value, qword_t new_value, unsigned size, qword_t value) {
-    guest_addr_t guest_addr;
-    bool current_ip_in_window;
-    uint8_t insn_bytes[16] = {};
-    bool have_bytes = false;
-
-    if (amd64_cargo_rdi_trace_count >= 64)
-        return;
-    if (!amd64_cargo_trace_enabled)
-        return;
-    if (current == NULL)
-        return;
-    if (strcmp(current->comm, "cargo") != 0 && strcmp(current->comm, "gcc") != 0)
-        return;
-
-    current_ip_in_window = cpu->amd64_current_insn_rip >= AMD64_CARGO_R12_TRACE_WINDOW_START &&
-                           cpu->amd64_current_insn_rip < AMD64_CARGO_R12_TRACE_WINDOW_END;
-    if (!current_ip_in_window)
-        return;
-
-    if (amd64_guest_addr_ok(cpu->amd64_current_insn_rip, sizeof(insn_bytes), &guest_addr) &&
-            current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, guest_addr, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(insn_bytes, ptr, sizeof(insn_bytes));
-            have_bytes = true;
-        }
-    }
-
-    amd64_cargo_rdi_trace_count++;
-    printk("amd64 cargo rdi write: rip=%#llx old=%#llx new=%#llx size=%u value=%#llx rsp=%#llx rax=%#llx rbx=%#llx rcx=%#llx rsi=%#llx rdx=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) old_value,
-           (unsigned long long) new_value,
-           size,
-           (unsigned long long) value,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rax],
-           (unsigned long long) cpu->amd64_regs[amd64_rbx],
-           (unsigned long long) cpu->amd64_regs[amd64_rcx],
-           (unsigned long long) cpu->amd64_regs[amd64_rsi],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx]);
-    if (have_bytes) {
-        printk("amd64 cargo rdi bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               insn_bytes[0], insn_bytes[1], insn_bytes[2], insn_bytes[3],
-               insn_bytes[4], insn_bytes[5], insn_bytes[6], insn_bytes[7],
-               insn_bytes[8], insn_bytes[9], insn_bytes[10], insn_bytes[11],
-               insn_bytes[12], insn_bytes[13], insn_bytes[14], insn_bytes[15]);
-    }
-}
-
-static inline void amd64_trace_htop_r13_write(struct cpu_state *cpu,
-        qword_t old_value, qword_t new_value, unsigned size, qword_t value) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return;
-    if (current == NULL || strcmp(current->comm, "htop") != 0)
-        return;
-    if (cpu->amd64_current_insn_rip != AMD64_HTOP_R13_CORRUPT_WRITE_RIP)
-        return;
-
-    uint8_t insn_bytes[8] = {};
-    bool have_bytes = false;
-    if (current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, (addr_t) cpu->amd64_current_insn_rip, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(insn_bytes, ptr, sizeof(insn_bytes));
-            have_bytes = true;
-        }
-    }
-
-    printk("amd64 htop r13 write: rip=%#llx old=%#llx new=%#llx size=%u value=%#llx rsp=%#llx rbp=%#llx rax=%#llx rbx=%#llx rcx=%#llx rdx=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) old_value,
-           (unsigned long long) new_value,
-           size,
-           (unsigned long long) value,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rbp],
-           (unsigned long long) cpu->amd64_regs[amd64_rax],
-           (unsigned long long) cpu->amd64_regs[amd64_rbx],
-           (unsigned long long) cpu->amd64_regs[amd64_rcx],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx]);
-    printk("amd64 htop r13 regs: rsi=%#llx rdi=%#llx r8=%#llx r9=%#llx r10=%#llx r11=%#llx r12=%#llx r14=%#llx r15=%#llx%s%s\n",
-           (unsigned long long) cpu->amd64_regs[amd64_rsi],
-           (unsigned long long) cpu->amd64_regs[amd64_rdi],
-           (unsigned long long) cpu->amd64_regs[amd64_r8],
-           (unsigned long long) cpu->amd64_regs[amd64_r9],
-           (unsigned long long) cpu->amd64_regs[amd64_r10],
-           (unsigned long long) cpu->amd64_regs[amd64_r11],
-           (unsigned long long) cpu->amd64_regs[amd64_r12],
-           (unsigned long long) cpu->amd64_regs[amd64_r14],
-           (unsigned long long) cpu->amd64_regs[amd64_r15],
-           have_bytes ? " bytes=" : "",
-           have_bytes ? "" : "");
-    if (have_bytes) {
-        printk("amd64 htop r13 bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               insn_bytes[0], insn_bytes[1], insn_bytes[2], insn_bytes[3],
-               insn_bytes[4], insn_bytes[5], insn_bytes[6], insn_bytes[7]);
-    }
-}
-
-static inline void amd64_trace_htop_r13_source(struct cpu_state *cpu, qword_t addr, qword_t value) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return;
-    if (current == NULL || strcmp(current->comm, "htop") != 0)
-        return;
-    if (cpu->amd64_current_insn_rip != AMD64_HTOP_R13_CORRUPT_WRITE_RIP)
-        return;
-
-    qword_t base = cpu->amd64_regs[amd64_rbx];
-    uint8_t bytes[32] = {};
-    bool have_bytes = false;
-    if (current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, (addr_t) base, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(bytes, ptr, sizeof(bytes));
-            have_bytes = true;
-        }
-    }
-
-    printk("amd64 htop r13 src: rip=%#llx base=%#llx addr=%#llx value=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) base,
-           (unsigned long long) addr,
-           (unsigned long long) value);
-    if (have_bytes) {
-        printk("amd64 htop r13 mem: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
-        printk("amd64 htop r13 mem2: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[16], bytes[17], bytes[18], bytes[19], bytes[20], bytes[21], bytes[22], bytes[23],
-               bytes[24], bytes[25], bytes[26], bytes[27], bytes[28], bytes[29], bytes[30], bytes[31]);
-    }
-}
-
-static inline bool amd64_trace_in_htop_window(qword_t rip) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return false;
-    return rip >= AMD64_HTOP_TRACE_WINDOW_START && rip < AMD64_HTOP_TRACE_WINDOW_END;
-}
-
-static inline bool amd64_trace_intersects_watch_addr(qword_t guest_addr, unsigned size,
-        qword_t watch_addr, unsigned watch_size) {
-    if (size == 0 || watch_size == 0 || watch_addr == 0)
-        return false;
-    qword_t start = guest_addr;
-    qword_t end = guest_addr + size;
-    qword_t watch_end = watch_addr + watch_size;
-    return start < watch_end && end > watch_addr;
-}
-
-static inline void amd64_trace_htop_window(struct cpu_state *cpu, struct tlb *tlb) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return;
-    if (current == NULL || strcmp(current->comm, "htop") != 0)
-        return;
-    if (!amd64_trace_in_htop_window(cpu->amd64_current_insn_rip))
-        return;
-    if (cpu->amd64_current_insn_rip == AMD64_HTOP_RBX_LOAD_RIP && cpu->amd64_regs[amd64_rdi] != 0)
-        amd64_htop_watch_field_addr = cpu->amd64_regs[amd64_rdi] + AMD64_HTOP_RBX_FIELD_OFFSET;
-
-    uint8_t bytes[16] = {};
-    bool have_bytes = false;
-    guest_addr_t insn_addr;
-    if (amd64_guest_addr_ok(cpu->amd64_current_insn_rip, sizeof(bytes), &insn_addr) &&
-            tlb_read(tlb, insn_addr, bytes, sizeof(bytes))) {
-        have_bytes = true;
-    }
-
-    printk("amd64 htop win: rip=%#llx rsp=%#llx rax=%#llx rbx=%#llx rcx=%#llx rdx=%#llx r12=%#llx r13=%#llx r15=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rax],
-           (unsigned long long) cpu->amd64_regs[amd64_rbx],
-           (unsigned long long) cpu->amd64_regs[amd64_rcx],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx],
-           (unsigned long long) cpu->amd64_regs[amd64_r12],
-           (unsigned long long) cpu->amd64_regs[amd64_r13],
-           (unsigned long long) cpu->amd64_regs[amd64_r15]);
-    if (have_bytes) {
-        printk("amd64 htop win bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
-    }
-}
-
-static inline bool amd64_trace_in_cargo_pf_window(qword_t rip) {
-    return rip >= AMD64_CARGO_PFWIN_WINDOW_START && rip < AMD64_CARGO_PFWIN_WINDOW_END;
-}
-
-static inline void amd64_trace_cargo_pf_window(struct cpu_state *cpu, struct tlb *tlb) {
-    uint8_t bytes[16] = {};
-    bool have_bytes = false;
-    guest_addr_t insn_addr;
-
-    if (current == NULL)
-        return;
-    if (!amd64_cargo_trace_enabled)
-        return;
-    if (strcmp(current->comm, "cargo") != 0 && strcmp(current->comm, "gcc") != 0)
-        return;
-    if (!amd64_trace_in_cargo_pf_window(cpu->amd64_current_insn_rip))
-        return;
-
-    if (amd64_guest_addr_ok(cpu->amd64_current_insn_rip, sizeof(bytes), &insn_addr) &&
-            tlb_read(tlb, insn_addr, bytes, sizeof(bytes))) {
-        have_bytes = true;
-    }
-
-    printk("amd64 cargo pfwin: rip=%#llx rsp=%#llx rax=%#llx rbx=%#llx rcx=%#llx rdx=%#llx r8=%#llx r9=%#llx r12=%#llx r13=%#llx r14=%#llx r15=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rax],
-           (unsigned long long) cpu->amd64_regs[amd64_rbx],
-           (unsigned long long) cpu->amd64_regs[amd64_rcx],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx],
-           (unsigned long long) cpu->amd64_regs[amd64_r8],
-           (unsigned long long) cpu->amd64_regs[amd64_r9],
-           (unsigned long long) cpu->amd64_regs[amd64_r12],
-           (unsigned long long) cpu->amd64_regs[amd64_r13],
-           (unsigned long long) cpu->amd64_regs[amd64_r14],
-           (unsigned long long) cpu->amd64_regs[amd64_r15]);
-    if (have_bytes) {
-        printk("amd64 cargo pfwin bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
-    }
-}
-
-static inline void amd64_trace_cargo_transfer(struct cpu_state *cpu, struct tlb *tlb,
-        qword_t saved_rip, qword_t target, const char *kind) {
-    uint8_t bytes[16] = {};
-    bool have_bytes = false;
-    guest_addr_t insn_addr;
-
-    if (amd64_cargo_xfer_trace_count >= 32)
-        return;
-    if (!amd64_cargo_trace_enabled)
-        return;
-    if (current == NULL)
-        return;
-    if (strcmp(current->comm, "cargo") != 0 && strcmp(current->comm, "gcc") != 0)
-        return;
-    if (target != AMD64_CARGO_ENTRY_RIP)
-        return;
-
-    if (amd64_guest_addr_ok(saved_rip, sizeof(bytes), &insn_addr) &&
-            tlb_read(tlb, insn_addr, bytes, sizeof(bytes))) {
-        have_bytes = true;
-    }
-
-    amd64_cargo_xfer_trace_count++;
-    printk("amd64 cargo xfer: kind=%s from=%#llx to=%#llx rsp=%#llx rdi=%#llx rsi=%#llx rdx=%#llx r15=%#llx\n",
-           kind,
-           (unsigned long long) saved_rip,
-           (unsigned long long) target,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rdi],
-           (unsigned long long) cpu->amd64_regs[amd64_rsi],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx],
-           (unsigned long long) cpu->amd64_regs[amd64_r15]);
-    if (have_bytes) {
-        printk("amd64 cargo xfer bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
-    }
-}
-
-static inline void amd64_trace_cargo_predecessor(struct cpu_state *cpu, struct tlb *tlb,
-        qword_t saved_rip) {
-    uint8_t bytes[16] = {};
-    bool have_bytes = false;
-    guest_addr_t insn_addr;
-
-    if (amd64_cargo_xfer_trace_count >= 1)
-        return;
-    if (!amd64_cargo_trace_enabled)
-        return;
-    if (current == NULL)
-        return;
-    if (strcmp(current->comm, "cargo") != 0 && strcmp(current->comm, "gcc") != 0)
-        return;
-    if (saved_rip == AMD64_CARGO_ENTRY_RIP || cpu->amd64_rip != AMD64_CARGO_ENTRY_RIP)
-        return;
-
-    if (amd64_guest_addr_ok(saved_rip, sizeof(bytes), &insn_addr) &&
-            tlb_read(tlb, insn_addr, bytes, sizeof(bytes))) {
-        have_bytes = true;
-    }
-
-    amd64_cargo_xfer_trace_count++;
-    printk("amd64 cargo prev: from=%#llx to=%#llx rsp=%#llx rdi=%#llx rsi=%#llx rdx=%#llx r15=%#llx\n",
-           (unsigned long long) saved_rip,
-           (unsigned long long) cpu->amd64_rip,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rdi],
-           (unsigned long long) cpu->amd64_regs[amd64_rsi],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx],
-           (unsigned long long) cpu->amd64_regs[amd64_r15]);
-    if (have_bytes) {
-        printk("amd64 cargo prev bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
-    }
-}
-
-static inline void amd64_trace_cargo_start_call(struct cpu_state *cpu) {
-    guest_addr_t stack_addr;
-    guest_addr_t bytes_addr;
-    uint8_t bytes[16] = {};
-    bool have_bytes = false;
-    qword_t popped = 0;
-    qword_t next0 = 0;
-    qword_t next1 = 0;
-
-    if (amd64_cargo_start_call_trace_count >= 1)
-        return;
-    if (!amd64_cargo_trace_enabled)
-        return;
-    if (current == NULL)
-        return;
-    if (strcmp(current->comm, "cargo") != 0 && strcmp(current->comm, "gcc") != 0)
-        return;
-    if (cpu->amd64_current_insn_rip != AMD64_CARGO_START_CALL_RIP)
-        return;
-    if (current->mem == NULL)
-        return;
-
-    if (cpu->amd64_current_insn_rip >= 5 &&
-            amd64_guest_addr_ok(cpu->amd64_current_insn_rip - 5, sizeof(bytes), &bytes_addr)) {
-        void *ptr = mem_ptr(current->mem, bytes_addr, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(bytes, ptr, sizeof(bytes));
-            have_bytes = true;
-        }
-    }
-
-    if (amd64_guest_addr_ok(cpu->amd64_regs[amd64_rsp] - 8, sizeof(popped), &stack_addr)) {
-        void *ptr = mem_ptr(current->mem, stack_addr, MEM_READ);
-        if (ptr != NULL)
-            memcpy(&popped, ptr, sizeof(popped));
-    }
-    if (amd64_guest_addr_ok(cpu->amd64_regs[amd64_rsp], sizeof(next0), &stack_addr)) {
-        void *ptr = mem_ptr(current->mem, stack_addr, MEM_READ);
-        if (ptr != NULL)
-            memcpy(&next0, ptr, sizeof(next0));
-    }
-    if (amd64_guest_addr_ok(cpu->amd64_regs[amd64_rsp] + 8, sizeof(next1), &stack_addr)) {
-        void *ptr = mem_ptr(current->mem, stack_addr, MEM_READ);
-        if (ptr != NULL)
-            memcpy(&next1, ptr, sizeof(next1));
-    }
-
-    amd64_cargo_start_call_trace_count++;
-    printk("amd64 cargo startcall: rip=%#llx r9=%#llx rdi=%#llx rsp=%#llx popped=%#llx next0=%#llx next1=%#llx rsi=%#llx rdx=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) cpu->amd64_regs[amd64_r9],
-           (unsigned long long) cpu->amd64_regs[amd64_rdi],
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) popped,
-           (unsigned long long) next0,
-           (unsigned long long) next1,
-           (unsigned long long) cpu->amd64_regs[amd64_rsi],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx]);
-    if (have_bytes) {
-        printk("amd64 cargo startcall bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[0], bytes[1], bytes[2], bytes[3],
-               bytes[4], bytes[5], bytes[6], bytes[7],
-               bytes[8], bytes[9], bytes[10], bytes[11],
-               bytes[12], bytes[13], bytes[14], bytes[15]);
-    }
-}
-
-static inline void amd64_trace_htop_store_history(struct cpu_state *cpu, qword_t watch_addr) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return;
-    unsigned total = cpu->amd64_store_trace_next;
-    if (total > AMD64_STORE_TRACE_COUNT)
-        total = AMD64_STORE_TRACE_COUNT;
-
-    unsigned reported = 0;
-    for (unsigned i = 0; i < total && reported < 6; i++) {
-        unsigned seq = cpu->amd64_store_trace_next - 1 - i;
-        struct amd64_store_trace entry =
-                cpu->amd64_store_trace[seq % AMD64_STORE_TRACE_COUNT];
-        if (entry.addr != watch_addr)
-            continue;
-        printk("amd64 htop rbx store%u: rip=%#llx opcode=%#x addr=%#llx value=%#llx\n",
-               reported,
-               (unsigned long long) entry.rip,
-               entry.opcode,
-               (unsigned long long) entry.addr,
-               (unsigned long long) entry.value);
-        reported++;
-    }
-}
-
-static inline void amd64_trace_htop_rbx_source(struct cpu_state *cpu, qword_t base, qword_t addr, qword_t value) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return;
-    if (current == NULL || strcmp(current->comm, "htop") != 0)
-        return;
-    if (cpu->amd64_current_insn_rip != AMD64_HTOP_RBX_LOAD_RIP)
-        return;
-
-    uint8_t bytes[64] = {};
-    bool have_bytes = false;
-    qword_t dump_addr = addr >= 0x10 ? addr - 0x10 : addr;
-    uint8_t pointee[128] = {};
-    bool have_pointee = false;
-    qword_t pointee_addr = value >= 0x50 ? value - 0x50 : value;
-    if (current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, (addr_t) dump_addr, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(bytes, ptr, sizeof(bytes));
-            have_bytes = true;
-        }
-        if (value != 0) {
-            ptr = mem_ptr(current->mem, (addr_t) pointee_addr, MEM_READ);
-            if (ptr != NULL) {
-                memcpy(pointee, ptr, sizeof(pointee));
-                have_pointee = true;
-            }
-        }
-    }
-
-    printk("amd64 htop rbx src: rip=%#llx base=%#llx addr=%#llx value=%#llx rsp=%#llx r12=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) base,
-           (unsigned long long) addr,
-           (unsigned long long) value,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_r12]);
-    amd64_trace_htop_store_history(cpu, addr);
-    if (have_bytes) {
-        printk("amd64 htop rbx obj0: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
-        printk("amd64 htop rbx obj1: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[16], bytes[17], bytes[18], bytes[19], bytes[20], bytes[21], bytes[22], bytes[23],
-               bytes[24], bytes[25], bytes[26], bytes[27], bytes[28], bytes[29], bytes[30], bytes[31]);
-        printk("amd64 htop rbx obj2: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[32], bytes[33], bytes[34], bytes[35], bytes[36], bytes[37], bytes[38], bytes[39],
-               bytes[40], bytes[41], bytes[42], bytes[43], bytes[44], bytes[45], bytes[46], bytes[47]);
-        printk("amd64 htop rbx obj3: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[48], bytes[49], bytes[50], bytes[51], bytes[52], bytes[53], bytes[54], bytes[55],
-               bytes[56], bytes[57], bytes[58], bytes[59], bytes[60], bytes[61], bytes[62], bytes[63]);
-    }
-    if (have_pointee) {
-        printk("amd64 htop rbx mem0: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               pointee[0], pointee[1], pointee[2], pointee[3], pointee[4], pointee[5], pointee[6], pointee[7],
-               pointee[8], pointee[9], pointee[10], pointee[11], pointee[12], pointee[13], pointee[14], pointee[15]);
-        printk("amd64 htop rbx mem1: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               pointee[16], pointee[17], pointee[18], pointee[19], pointee[20], pointee[21], pointee[22], pointee[23],
-               pointee[24], pointee[25], pointee[26], pointee[27], pointee[28], pointee[29], pointee[30], pointee[31]);
-        printk("amd64 htop rbx mem2: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               pointee[32], pointee[33], pointee[34], pointee[35], pointee[36], pointee[37], pointee[38], pointee[39],
-               pointee[40], pointee[41], pointee[42], pointee[43], pointee[44], pointee[45], pointee[46], pointee[47]);
-        printk("amd64 htop rbx mem3: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               pointee[48], pointee[49], pointee[50], pointee[51], pointee[52], pointee[53], pointee[54], pointee[55],
-               pointee[56], pointee[57], pointee[58], pointee[59], pointee[60], pointee[61], pointee[62], pointee[63]);
-        printk("amd64 htop rbx mem4: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               pointee[64], pointee[65], pointee[66], pointee[67], pointee[68], pointee[69], pointee[70], pointee[71],
-               pointee[72], pointee[73], pointee[74], pointee[75], pointee[76], pointee[77], pointee[78], pointee[79]);
-        printk("amd64 htop rbx mem5: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               pointee[80], pointee[81], pointee[82], pointee[83], pointee[84], pointee[85], pointee[86], pointee[87],
-               pointee[88], pointee[89], pointee[90], pointee[91], pointee[92], pointee[93], pointee[94], pointee[95]);
-        printk("amd64 htop rbx mem6: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               pointee[96], pointee[97], pointee[98], pointee[99], pointee[100], pointee[101], pointee[102], pointee[103],
-               pointee[104], pointee[105], pointee[106], pointee[107], pointee[108], pointee[109], pointee[110], pointee[111]);
-        printk("amd64 htop rbx mem7: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               pointee[112], pointee[113], pointee[114], pointee[115], pointee[116], pointee[117], pointee[118], pointee[119],
-               pointee[120], pointee[121], pointee[122], pointee[123], pointee[124], pointee[125], pointee[126], pointee[127]);
-    }
-}
-
-static inline void amd64_trace_htop_rbx_base(struct cpu_state *cpu, qword_t old_value,
-        qword_t new_value, unsigned size, qword_t raw_value) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return;
-    if (current == NULL || strcmp(current->comm, "htop") != 0)
-        return;
-    if (new_value != AMD64_HTOP_R13_CORRUPT_BLOCK_BASE)
-        return;
-
-    uint8_t bytes[16] = {};
-    bool have_bytes = false;
-    if (current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, (addr_t) cpu->amd64_current_insn_rip, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(bytes, ptr, sizeof(bytes));
-            have_bytes = true;
-        }
-    }
-
-    printk("amd64 htop rbx base: rip=%#llx old=%#llx new=%#llx size=%u value=%#llx rsp=%#llx rax=%#llx rcx=%#llx rdx=%#llx rsi=%#llx rdi=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) old_value,
-           (unsigned long long) new_value,
-           size,
-           (unsigned long long) raw_value,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rax],
-           (unsigned long long) cpu->amd64_regs[amd64_rcx],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx],
-           (unsigned long long) cpu->amd64_regs[amd64_rsi],
-           (unsigned long long) cpu->amd64_regs[amd64_rdi]);
-    if (have_bytes) {
-        printk("amd64 htop rbx bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
-    }
-}
-
-static inline bool amd64_trace_intersects_htop_r13_block(qword_t guest_addr, unsigned size) {
-    qword_t start = guest_addr;
-    qword_t end = guest_addr + size;
-    qword_t watch_start = AMD64_HTOP_R13_CORRUPT_BLOCK_BASE;
-    qword_t watch_end = watch_start + AMD64_HTOP_R13_CORRUPT_BLOCK_SIZE;
-    return start < watch_end && end > watch_start;
-}
-
-static inline void amd64_trace_htop_field_write(struct cpu_state *cpu, struct tlb *tlb,
-        qword_t guest_addr, const void *value, unsigned size) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return;
-    if (current == NULL || strcmp(current->comm, "htop") != 0)
-        return;
-    if (!amd64_trace_intersects_watch_addr(guest_addr, size, amd64_htop_watch_field_addr, AMD64_HTOP_RBX_FIELD_SIZE))
-        return;
-
-    qword_t observed = 0;
-    uint8_t field[AMD64_HTOP_RBX_FIELD_SIZE] = {};
-    bool have_field = false;
-    memcpy(&observed, value, size < sizeof(observed) ? size : sizeof(observed));
-
-    if (current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, (addr_t) amd64_htop_watch_field_addr, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(field, ptr, sizeof(field));
-            have_field = true;
-        }
-    }
-
-    if (cpu->amd64_current_insn_rip == AMD64_HTOP_FIELD_FILL_RIP) {
-        uint8_t insn[16] = {};
-        bool have_insn = false;
-        guest_addr_t insn_addr;
-        if (amd64_guest_addr_ok(cpu->amd64_current_insn_rip, sizeof(insn), &insn_addr) &&
-                tlb_read(tlb, insn_addr, insn, sizeof(insn))) {
-            have_insn = true;
-        }
-        printk("amd64 htop fill: rip=%#llx next=%#llx addr=%#llx size=%u rsp=%#llx rax=%#llx rbx=%#llx rcx=%#llx rdx=%#llx rsi=%#llx rdi=%#llx r12=%#llx r13=%#llx r14=%#llx r15=%#llx\n",
-               (unsigned long long) cpu->amd64_current_insn_rip,
-               (unsigned long long) cpu->amd64_rip,
-               (unsigned long long) guest_addr,
-               size,
-               (unsigned long long) cpu->amd64_regs[amd64_rsp],
-               (unsigned long long) cpu->amd64_regs[amd64_rax],
-               (unsigned long long) cpu->amd64_regs[amd64_rbx],
-               (unsigned long long) cpu->amd64_regs[amd64_rcx],
-               (unsigned long long) cpu->amd64_regs[amd64_rdx],
-               (unsigned long long) cpu->amd64_regs[amd64_rsi],
-               (unsigned long long) cpu->amd64_regs[amd64_rdi],
-               (unsigned long long) cpu->amd64_regs[amd64_r12],
-               (unsigned long long) cpu->amd64_regs[amd64_r13],
-               (unsigned long long) cpu->amd64_regs[amd64_r14],
-               (unsigned long long) cpu->amd64_regs[amd64_r15]);
-        if (have_insn) {
-            printk("amd64 htop fill bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-                   insn[0], insn[1], insn[2], insn[3], insn[4], insn[5], insn[6], insn[7],
-                   insn[8], insn[9], insn[10], insn[11], insn[12], insn[13], insn[14], insn[15]);
-        }
-    }
-
-    printk("amd64 htop field write: rip=%#llx next=%#llx watch=%#llx addr=%#llx size=%u value=%#llx rsp=%#llx rdi=%#llx\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) cpu->amd64_rip,
-           (unsigned long long) amd64_htop_watch_field_addr,
-           (unsigned long long) guest_addr,
-           size,
-           (unsigned long long) observed,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rdi]);
-    if (have_field) {
-        printk("amd64 htop field bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               field[0], field[1], field[2], field[3], field[4], field[5], field[6], field[7]);
-    }
-}
-
-static inline void amd64_trace_htop_r13_block_write(struct cpu_state *cpu, struct tlb *tlb,
-        qword_t guest_addr, const void *value, unsigned size) {
-    if (!amd64_htop_legacy_trace_enabled)
-        return;
-    if (current == NULL || strcmp(current->comm, "htop") != 0)
-        return;
-    if (!amd64_trace_intersects_htop_r13_block(guest_addr, size))
-        return;
-
-    qword_t observed = 0;
-    uint8_t insn_bytes[8] = {};
-    bool have_insn = false;
-    uint8_t block[AMD64_HTOP_R13_CORRUPT_BLOCK_SIZE] = {};
-    bool have_block = false;
-    memcpy(&observed, value, size < sizeof(observed) ? size : sizeof(observed));
-
-    guest_addr_t insn_addr;
-    if (amd64_guest_addr_ok(cpu->amd64_current_insn_rip, sizeof(insn_bytes), &insn_addr) &&
-            tlb_read(tlb, insn_addr, insn_bytes, sizeof(insn_bytes))) {
-        have_insn = true;
-    }
-    if (current->mem != NULL) {
-        void *ptr = mem_ptr(current->mem, (addr_t) AMD64_HTOP_R13_CORRUPT_BLOCK_BASE, MEM_READ);
-        if (ptr != NULL) {
-            memcpy(block, ptr, sizeof(block));
-            have_block = true;
-        }
-    }
-
-    printk("amd64 htop block write: rip=%#llx next=%#llx addr=%#llx size=%u value=%#llx rsp=%#llx rax=%#llx rbx=%#llx rcx=%#llx rdx=%#llx%s%s\n",
-           (unsigned long long) cpu->amd64_current_insn_rip,
-           (unsigned long long) cpu->amd64_rip,
-           (unsigned long long) guest_addr,
-           size,
-           (unsigned long long) observed,
-           (unsigned long long) cpu->amd64_regs[amd64_rsp],
-           (unsigned long long) cpu->amd64_regs[amd64_rax],
-           (unsigned long long) cpu->amd64_regs[amd64_rbx],
-           (unsigned long long) cpu->amd64_regs[amd64_rcx],
-           (unsigned long long) cpu->amd64_regs[amd64_rdx],
-           have_insn ? " bytes=" : "",
-           have_insn ? "" : "");
-    if (have_insn) {
-        printk("amd64 htop block bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               insn_bytes[0], insn_bytes[1], insn_bytes[2], insn_bytes[3],
-               insn_bytes[4], insn_bytes[5], insn_bytes[6], insn_bytes[7]);
-    }
-    if (have_block) {
-        printk("amd64 htop block mem: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               block[0], block[1], block[2], block[3], block[4], block[5], block[6], block[7],
-               block[8], block[9], block[10], block[11], block[12], block[13], block[14], block[15]);
-        printk("amd64 htop block mem2: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-               block[16], block[17], block[18], block[19], block[20], block[21], block[22], block[23],
-               block[24], block[25], block[26], block[27], block[28], block[29], block[30], block[31]);
-    }
-}
-
 static inline qword_t amd64_reg_get(const struct cpu_state *cpu, unsigned reg, unsigned size) {
     qword_t value = cpu->amd64_regs[reg & 0xf];
     switch (size) {
@@ -3050,18 +2218,10 @@ static inline void amd64_reg_set_encoded8(struct cpu_state *cpu, unsigned reg, b
     reg &= 0xf;
     if (!rex_present && reg >= 4 && reg < 8) {
         unsigned base = reg - 4;
-        qword_t old_value = cpu->amd64_regs[base];
         cpu->amd64_regs[base] = (cpu->amd64_regs[base] & ~0xff00ull) | ((value & 0xff) << 8);
-        if (base == amd64_r13)
-            amd64_trace_htop_r13_write(cpu, old_value, cpu->amd64_regs[base], 8, value & 0xff);
         return;
     }
-    qword_t old_value = cpu->amd64_regs[reg];
     cpu->amd64_regs[reg] = (cpu->amd64_regs[reg] & ~0xffull) | (value & 0xff);
-    if (reg == amd64_r13)
-        amd64_trace_htop_r13_write(cpu, old_value, cpu->amd64_regs[reg], 8, value & 0xff);
-    if (reg == amd64_rbx)
-        amd64_trace_htop_rbx_base(cpu, old_value, cpu->amd64_regs[reg], 8, value & 0xff);
 }
 
 static inline void amd64_reg_set(struct cpu_state *cpu, unsigned reg, unsigned size, qword_t value) {
@@ -3083,18 +2243,8 @@ static inline void amd64_reg_set(struct cpu_state *cpu, unsigned reg, unsigned s
     default:
         break;
     }
-    if (reg == amd64_r13)
-        amd64_trace_htop_r13_write(cpu, old_value, cpu->amd64_regs[reg], size, value);
-    if (reg == amd64_rbx)
-        amd64_trace_htop_rbx_base(cpu, old_value, cpu->amd64_regs[reg], size, value);
     if (reg == amd64_rsp)
         amd64_trace_suspicious_rsp_write(cpu, old_value, cpu->amd64_regs[reg], size);
-    if (reg == amd64_rdx)
-        amd64_trace_cargo_rdx_write(cpu, old_value, cpu->amd64_regs[reg], size, value);
-    if (reg == amd64_rdi)
-        amd64_trace_cargo_rdi_write(cpu, old_value, cpu->amd64_regs[reg], size, value);
-    if (reg == amd64_r12)
-        amd64_trace_cargo_r12_write(cpu, old_value, cpu->amd64_regs[reg], size, value);
 }
 
 static inline void amd64_set_logic_flags(struct cpu_state *cpu, qword_t result, unsigned size) {
@@ -3400,9 +2550,6 @@ static inline bool amd64_fetch_accum_imm(struct cpu_state *cpu, struct tlb *tlb,
     return true;
 }
 
-static inline bool amd64_verbose_boot_trace_enabled(void) {
-    return false;
-}
 
 static inline bool amd64_mem_read(struct cpu_state *cpu, struct tlb *tlb, qword_t guest_addr, void *out, unsigned size) {
     guest_addr_t addr;
@@ -3416,15 +2563,6 @@ static inline bool amd64_mem_read(struct cpu_state *cpu, struct tlb *tlb, qword_
         cpu->segfault_addr = tlb->segfault_addr != 0 ? tlb->segfault_addr : addr;
         cpu->segfault_was_write = false;
         return false;
-    }
-    if (amd64_verbose_boot_trace_enabled() && amd64_trace_intersects_busybox_slot(guest_addr, size)) {
-        qword_t observed = 0;
-        memcpy(&observed, out, size < sizeof(observed) ? size : sizeof(observed));
-        printk("amd64 slot read: rip=%#llx addr=%#llx size=%u value=%#llx\n",
-               (unsigned long long) cpu->amd64_rip,
-               (unsigned long long) guest_addr,
-               size,
-               (unsigned long long) observed);
     }
     return true;
 }
@@ -3452,59 +2590,8 @@ static inline bool amd64_mem_write(struct cpu_state *cpu, struct tlb *tlb, qword
     // amd64 string-op/memset under profiling).
     if (unlikely(amd64_cc1_trace_enabled()))
         amd64_trace_cc1_slot_write_probe(cpu, guest_addr, value, size);
-    if (amd64_htop_legacy_trace_enabled) {
-        amd64_trace_htop_field_write(cpu, tlb, guest_addr, value, size);
-        amd64_trace_htop_r13_block_write(cpu, tlb, guest_addr, value, size);
-    }
     if (unlikely(amd64_as_trace_enabled()))
         amd64_trace_as_state_write(cpu, guest_addr, value, size);
-    if (amd64_verbose_boot_trace_enabled() && amd64_trace_intersects_busybox_slot(guest_addr, size)) {
-        qword_t observed = 0;
-        memcpy(&observed, value, size < sizeof(observed) ? size : sizeof(observed));
-        printk("amd64 slot write: rip=%#llx addr=%#llx size=%u value=%#llx\n",
-               (unsigned long long) cpu->amd64_rip,
-               (unsigned long long) guest_addr,
-               size,
-               (unsigned long long) observed);
-    }
-    qword_t watch_base = 0, watch_offset = 0;
-    if (amd64_verbose_boot_trace_enabled() &&
-            amd64_trace_intersects_busybox_watch(guest_addr, size, &watch_base, &watch_offset)) {
-        qword_t observed = 0;
-        uint8_t insn_bytes[8] = {};
-        bool have_bytes = false;
-        memcpy(&observed, value, size < sizeof(observed) ? size : sizeof(observed));
-        guest_addr_t insn_addr;
-        if (amd64_guest_addr_ok(cpu->amd64_current_insn_rip, sizeof(insn_bytes), &insn_addr) &&
-                tlb_read(tlb, insn_addr, insn_bytes, sizeof(insn_bytes))) {
-            have_bytes = true;
-        }
-        printk("amd64 init write: rip=%#llx next=%#llx base=%#llx addr=%#llx off=%#llx size=%u value=%#llx%s%s\n",
-               (unsigned long long) cpu->amd64_current_insn_rip,
-               (unsigned long long) cpu->amd64_rip,
-               (unsigned long long) watch_base,
-               (unsigned long long) guest_addr,
-               (unsigned long long) watch_offset,
-               size,
-               (unsigned long long) observed,
-               have_bytes ? " bytes=" : "",
-               have_bytes ? "" : "");
-        if (have_bytes) {
-            printk("amd64 init write bytes: %02x %02x %02x %02x %02x %02x %02x %02x\n",
-                   insn_bytes[0], insn_bytes[1], insn_bytes[2], insn_bytes[3],
-                   insn_bytes[4], insn_bytes[5], insn_bytes[6], insn_bytes[7]);
-        }
-        if (cpu->amd64_current_insn_rip == AMD64_BUSYBOX_INIT_CORRUPT_WRITE_RIP) {
-            printk("amd64 init write regs: rax=%#llx rsp=%#llx rbp=%#llx r8=%#llx rcx=%#llx rdx=%#llx rsi=%#llx\n",
-                   (unsigned long long) cpu->amd64_regs[amd64_rax],
-                   (unsigned long long) cpu->amd64_regs[amd64_rsp],
-                   (unsigned long long) cpu->amd64_regs[amd64_rbp],
-                   (unsigned long long) cpu->amd64_regs[amd64_r8],
-                   (unsigned long long) cpu->amd64_regs[amd64_rcx],
-                   (unsigned long long) cpu->amd64_regs[amd64_rdx],
-                   (unsigned long long) cpu->amd64_regs[amd64_rsi]);
-        }
-    }
     return true;
 }
 
@@ -4094,10 +3181,6 @@ static inline bool amd64_read_rm(struct cpu_state *cpu, struct tlb *tlb,
         if (!amd64_mem_read(cpu, tlb, addr, &tmp, sizeof(tmp)))
             return false;
         *value = tmp;
-        if (modrm->reg == amd64_rbx && modrm->has_base)
-            amd64_trace_htop_rbx_source(cpu, cpu->amd64_regs[modrm->base], addr, tmp);
-        if (modrm->reg == amd64_r13)
-            amd64_trace_htop_r13_source(cpu, addr, tmp);
         return true;
     }
     default:
@@ -8907,12 +7990,6 @@ static inline int amd64_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb
     if (amd64_as_trace_enabled())
         amd64_trace_as_step(cpu);
     cpu->amd64_address_size_prefix = false;
-    if (amd64_cargo_trace_enabled)
-        amd64_trace_cargo_start_call(cpu);
-    if (amd64_htop_legacy_trace_enabled)
-        amd64_trace_htop_window(cpu, tlb);
-    if (amd64_cargo_trace_enabled)
-        amd64_trace_cargo_pf_window(cpu, tlb);
     enum amd64_seg seg_prefix = AMD64_SEG_NONE;
     bool operand_size_prefix = false;
     bool lock_prefix = false;
@@ -11375,15 +10452,6 @@ restart_prefix:
             amd64_set_logic_flags(cpu, result, op_size);
             break;
         case 0x39:
-            if (amd64_verbose_boot_trace_enabled() &&
-                    saved_rip == AMD64_BUSYBOX_INIT_CMP_RIP && !modrm.is_reg) {
-                amd64_busybox_watch_addr(amd64_reg_get(cpu, amd64_rax, 64));
-                printk("amd64 init cmp: rip=%#llx rax=%#llx rbx=%#llx addr=%#llx\n",
-                       (unsigned long long) saved_rip,
-                       (unsigned long long) amd64_reg_get(cpu, amd64_rax, 64),
-                       (unsigned long long) amd64_reg_get(cpu, amd64_rbx, 64),
-                       (unsigned long long) amd64_effective_addr(cpu, &modrm, seg_prefix));
-            }
             if (!amd64_read_rm(cpu, tlb, &modrm, seg_prefix, op_size, &lhs))
                 goto amd64_gpf_restore;
             rhs = amd64_reg_get(cpu, modrm.reg, op_size);
@@ -11406,14 +10474,6 @@ restart_prefix:
                 goto amd64_gpf_restore;
             rhs = amd64_reg_get(cpu, modrm.reg, op_size);
             amd64_set_logic_flags(cpu, lhs & rhs, op_size);
-            if (amd64_verbose_boot_trace_enabled() && saved_rip == AMD64_BUSYBOX_INIT_TEST_RIP) {
-                printk("amd64 init test: rip=%#llx lhs=%#llx rhs=%#llx zf=%d rax=%#llx\n",
-                       (unsigned long long) saved_rip,
-                       (unsigned long long) lhs,
-                       (unsigned long long) rhs,
-                       cpu->zf,
-                       (unsigned long long) amd64_reg_get(cpu, amd64_rax, 64));
-            }
             break;
         case 0x86:
         case 0x87: {
@@ -11462,14 +10522,6 @@ restart_prefix:
             if (!modrm.is_reg && op_size == 64)
                 amd64_trace_cc1_slot_probe(cpu, saved_rip, amd64_effective_addr(cpu, &modrm, seg_prefix), rhs);
             amd64_reg_set(cpu, modrm.reg, op_size, rhs);
-            if (amd64_verbose_boot_trace_enabled() && saved_rip == AMD64_BUSYBOX_INIT_LOAD_RIP) {
-                amd64_busybox_watch_addr(rhs);
-                printk("amd64 init load: rip=%#llx dst=%u value=%#llx rax=%#llx\n",
-                       (unsigned long long) saved_rip,
-                       modrm.reg,
-                       (unsigned long long) rhs,
-                       (unsigned long long) amd64_reg_get(cpu, amd64_rax, 64));
-            }
             break;
         case 0x8d:
             if (modrm.is_reg)
@@ -11796,20 +10848,11 @@ restart_prefix:
                     cpu->cf, cpu->zf, cpu->sf, cpu->of, cpu->pf, cpu->af);
         }
         amd64_trace_cc1_va_list_branch_probe(cpu, saved_rip, taken, cpu->amd64_rip + rel8, "jcc");
-        if (amd64_verbose_boot_trace_enabled() && saved_rip == AMD64_BUSYBOX_INIT_JNE_RIP) {
-            printk("amd64 init jne: rip=%#llx zf=%d taken=%d rax=%#llx target=%#llx\n",
-                   (unsigned long long) saved_rip,
-                   cpu->zf,
-                   taken,
-                   (unsigned long long) amd64_reg_get(cpu, amd64_rax, 64),
-                   (unsigned long long) (cpu->amd64_rip + rel8));
-        }
         if (taken) {
             qword_t target = cpu->amd64_rip + rel8;
             int target_interrupt = amd64_validate_transfer_target(cpu, tlb, saved_rip, target, "jcc");
             if (target_interrupt != INT_NONE)
                 return target_interrupt;
-            amd64_trace_cargo_transfer(cpu, tlb, saved_rip, target, "jcc");
             cpu->amd64_rip = target;
         }
         break;
@@ -12244,7 +11287,6 @@ restart_prefix:
         cpu->amd64_regs[amd64_rsp] = old_rsp + imm16;
         amd64_trace_suspicious_rsp_write(cpu, old_rsp, cpu->amd64_regs[amd64_rsp], 64);
         amd64_trace_cc1_xfer_probe(cpu, tlb, saved_rip, target, "ret-imm");
-        amd64_trace_cargo_transfer(cpu, tlb, saved_rip, target, "ret-imm");
         {
             int target_interrupt = amd64_validate_transfer_target(cpu, tlb, saved_rip, target, "ret");
             if (target_interrupt != INT_NONE)
@@ -12258,7 +11300,6 @@ restart_prefix:
         if (!amd64_pop(cpu, tlb, &target))
             goto amd64_gpf_restore;
         amd64_trace_cc1_xfer_probe(cpu, tlb, saved_rip, target, "ret");
-        amd64_trace_cargo_transfer(cpu, tlb, saved_rip, target, "ret");
         {
             int target_interrupt = amd64_validate_transfer_target(cpu, tlb, saved_rip, target, "ret");
             if (target_interrupt != INT_NONE)
@@ -12445,7 +11486,6 @@ restart_prefix:
         }
         if (!amd64_push(cpu, tlb, return_rip))
             goto amd64_gpf_restore;
-        amd64_trace_cargo_transfer(cpu, tlb, saved_rip, target, "call-rel32");
         cpu->amd64_rip = target;
         break;
     }
@@ -12463,7 +11503,6 @@ restart_prefix:
                 return target_interrupt;
         }
         amd64_trace_cc1_va_list_branch_probe(cpu, saved_rip, true, target, "jmp-rel32");
-        amd64_trace_cargo_transfer(cpu, tlb, saved_rip, target, "jmp-rel32");
         cpu->amd64_rip = target;
         break;
     }
@@ -12480,7 +11519,6 @@ restart_prefix:
             if (target_interrupt != INT_NONE)
                 return target_interrupt;
         }
-        amd64_trace_cargo_transfer(cpu, tlb, saved_rip, target, "jmp-rel8");
         cpu->amd64_rip = target;
         break;
     }
@@ -12640,7 +11678,6 @@ restart_prefix:
             if (!amd64_push(cpu, tlb, return_rip))
                 goto amd64_gpf_restore;
             amd64_trace_cc1_xfer_probe(cpu, tlb, saved_rip, value, "call-rm64");
-            amd64_trace_cargo_transfer(cpu, tlb, saved_rip, value, "call-rm64");
             cpu->amd64_rip = value;
             break;
         }
@@ -12653,7 +11690,6 @@ restart_prefix:
                     return target_interrupt;
             }
             amd64_trace_cc1_xfer_probe(cpu, tlb, saved_rip, value, "jmp-rm64");
-            amd64_trace_cargo_transfer(cpu, tlb, saved_rip, value, "jmp-rm64");
             cpu->amd64_rip = value;
             break;
         case 6:
@@ -12672,7 +11708,6 @@ restart_prefix:
         return INT_UNDEFINED;
     }
 
-    amd64_trace_cargo_predecessor(cpu, tlb, saved_rip);
     amd64_sync_legacy_regs(cpu);
     return INT_NONE;
 

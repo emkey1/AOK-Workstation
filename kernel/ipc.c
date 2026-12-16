@@ -158,9 +158,6 @@ struct shm_region {
 // The segments, their lock and the next id are the IPC namespace's
 // (ipc_ns->shm_*): every task sees the segments of its own namespace.
 
-static bool ipc_trace_enabled(void) {
-    return false;
-}
 
 static time_t_ ipc_now(void) {
     return (time_t_) sys_time(0);
@@ -721,11 +718,6 @@ static int_t sys_ipc_common(uint_t call, int_t first, int_t second, guest_addr_t
     uint_t version = call >> 16;
     uint_t op = call & 0xffff;
     use(version);
-    if (ipc_trace_enabled()) {
-        printk("ipc trace: pid=%d comm=%s call=%#x version=%u op=%u first=%d second=%d third=%#llx ptr=%#llx fifth=%d\n",
-               current->pid, current->comm, call, version, op, first, second,
-               (unsigned long long) third, (unsigned long long) ptr, fifth);
-    }
 
     switch (op) {
         case IPCOP_SEMGET_:
@@ -768,11 +760,6 @@ static int_t sys_ipc_common(uint_t call, int_t first, int_t second, guest_addr_t
             return shmget_internal((dword_t) first, (size_t) second, (int_t) third);
         case IPCOP_SHMAT_: {
             guest_addr_t out_addr = shmat_internal(first, ptr, second);
-            if (ipc_trace_enabled()) {
-                printk("ipc trace: pid=%d comm=%s shmat via ipc shmid=%d shmaddr=%#llx shmflg=%#x result=%#llx\n",
-                       current->pid, current->comm, first, (unsigned long long) ptr,
-                       second, (unsigned long long) out_addr);
-            }
             if (IS_ERR((void *) (uintptr_t) out_addr))
                 return (int_t) PTR_ERR((void *) (uintptr_t) out_addr);
             if (current->abi == GUEST_ABI_AMD64) {
@@ -792,10 +779,6 @@ static int_t sys_ipc_common(uint_t call, int_t first, int_t second, guest_addr_t
                 return shmctl_internal_amd64(first, second, ptr);
             return shmctl_internal_i386(first, second, (addr_t) ptr);
         default:
-            if (ipc_trace_enabled()) {
-                printk("ipc trace: pid=%d comm=%s unimplemented ipc op=%u version=%u\n",
-                       current->pid, current->comm, op, version);
-            }
             return _ENOSYS;
     }
 }
@@ -814,11 +797,6 @@ int_t sys_shmget_guest(dword_t key, qword_t size, dword_t shmflg) {
 
 addr_t sys_shmat(int_t shmid, addr_t shmaddr, int_t shmflg) {
     guest_addr_t result = shmat_internal(shmid, shmaddr, shmflg);
-    if (ipc_trace_enabled()) {
-        printk("ipc trace: pid=%d comm=%s shmat direct shmid=%d shmaddr=%#x shmflg=%#x result=%#llx\n",
-               current->pid, current->comm, shmid, shmaddr, shmflg,
-               (unsigned long long) result);
-    }
     return (addr_t) result;
 }
 
