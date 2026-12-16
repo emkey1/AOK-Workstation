@@ -1155,6 +1155,233 @@ static ssize_t recvmsg_ipv6_errqueue(struct fd *sock, struct msghdr *msg, int re
     }
 }
 
+// recvmsg's control data for the guest: the host's messages translated, the
+// descriptors a parcel passed installed as SCM_RIGHTS -- the stream's `scm`
+// in place of the host's sentinel, and a datagram's `dgram_scm` -- and the
+// sender's SCM_CREDENTIALS when the socket asked for them (`dgram_cred` if
+// the datagram carried one, else the connected peer's). Written to the
+// guest's buffer and its length into `msg_fake`; MSG_CTRUNC_ instead when
+// it all does not fit in `guest_controllen_max`. 0, or ENOMEM or EFAULT.
+static int recvmsg_put_control(struct fd *sock, enum guest_abi abi, struct msghdr *msg,
+        struct cmsghdr *cmsg, bool have_rights, struct scm *scm, struct scm *dgram_scm,
+        bool want_passcred, bool have_dgram_cred, const struct ucred_ *dgram_cred,
+        uint_t guest_controllen_max, int scm_install_flags,
+        struct guest_msghdr_marshaled *msg_fake) {
+    size_t guest_msg_control_len = 0;
+    size_t required_msg_control = 0;
+    struct ucred_ cred = {};
+    // Prefer the per-datagram sender cred that traveled with this exact
+    // datagram (many-senders-one-receiver sockets like systemd's notify
+    // socket have no meaningful connected-peer cred); fall back to the
+    // connected peer's for stream/connected sockets.
+    bool have_passcred = false;
+    if (want_passcred) {
+        if (have_dgram_cred) {
+            cred = *dgram_cred;
+            have_passcred = true;
+        } else {
+            have_passcred = unix_socket_get_peer_cred(sock, &cred);
+        }
+    }
+
+    for (struct cmsghdr *iter = cmsg; iter != NULL; iter = host_cmsg_next(msg, iter)) {
+        if (iter->cmsg_len < CMSG_LEN(0))
+            continue;
+        size_t data_len = iter->cmsg_len - CMSG_LEN(0);
+        if (sock->socket.domain == AF_LOCAL_ &&
+                iter->cmsg_level == SOL_SOCKET && iter->cmsg_type == SCM_RIGHTS) {
+            if (have_rights)
+                required_msg_control += guest_cmsg_space(abi, sizeof(fd_t) * scm->num_fds);
+            continue;
+        }
+        const void *fake_data;
+        size_t fake_data_len;
+        int fake_level;
+        int fake_type;
+        uint8_t scratch[sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6_)];
+        if (!sock_cmsg_translate_payload(iter->cmsg_level, iter->cmsg_type,
+                    CMSG_DATA(iter), data_len, &fake_data, &fake_data_len,
+                    &fake_level, &fake_type, scratch, sizeof(scratch)))
+            continue;
+        required_msg_control += guest_cmsg_space(abi, fake_data_len);
+        (void) fake_level;
+    }
+    if (dgram_scm != NULL)
+        required_msg_control += guest_cmsg_space(abi, sizeof(fd_t) * dgram_scm->num_fds);
+    if (have_passcred)
+        required_msg_control += guest_cmsg_space(abi, sizeof(cred));
+
+    if (required_msg_control > guest_controllen_max) {
+        msg_fake->msg_flags |= MSG_CTRUNC_;
+    } else if (required_msg_control != 0) {
+        uint8_t *guest_msg_control = calloc(1, required_msg_control);
+        if (guest_msg_control == NULL)
+            return _ENOMEM;
+        for (struct cmsghdr *iter = cmsg; iter != NULL; iter = host_cmsg_next(msg, iter)) {
+            if (iter->cmsg_len < CMSG_LEN(0))
+                continue;
+            size_t data_len = iter->cmsg_len - CMSG_LEN(0);
+            if (sock->socket.domain == AF_LOCAL_ &&
+                    iter->cmsg_level == SOL_SOCKET && iter->cmsg_type == SCM_RIGHTS) {
+                if (!have_rights)
+                    continue;
+                fd_t fds[scm->num_fds];
+                for (unsigned i = 0; i < scm->num_fds; i++) {
+                    fd_retain(scm->fds[i]); // f_install takes ownership; scm_free releases separately
+                    fds[i] = f_install(scm->fds[i], scm_install_flags);
+                    STRACE(" receiving fd %d", fds[i]);
+                }
+                bool appended = guest_cmsg_append(abi, guest_msg_control, required_msg_control, &guest_msg_control_len,
+                        SOL_SOCKET_, SCM_RIGHTS_, fds, sizeof(fd_t) * scm->num_fds);
+                assert(appended);
+                continue;
+            }
+            int fake_level = sock_cmsg_level_to_fake(iter->cmsg_level);
+            const void *fake_data;
+            size_t fake_data_len;
+            int fake_type;
+            uint8_t scratch[sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6_)];
+            if (!sock_cmsg_translate_payload(iter->cmsg_level, iter->cmsg_type,
+                        CMSG_DATA(iter), data_len, &fake_data, &fake_data_len,
+                        &fake_level, &fake_type, scratch, sizeof(scratch)))
+                continue;
+            bool appended = guest_cmsg_append(abi, guest_msg_control, required_msg_control, &guest_msg_control_len,
+                    fake_level, fake_type, fake_data, fake_data_len);
+            assert(appended);
+        }
+        if (dgram_scm != NULL) {
+            // In-band dgram parcel (no host cmsg carries it; the cookie
+            // in the datagram header did).
+            fd_t fds[dgram_scm->num_fds];
+            for (unsigned i = 0; i < dgram_scm->num_fds; i++) {
+                fd_retain(dgram_scm->fds[i]); // f_install takes ownership; scm_free releases separately
+                fds[i] = f_install(dgram_scm->fds[i], scm_install_flags);
+                STRACE(" receiving dgram fd %d", fds[i]);
+            }
+            bool appended = guest_cmsg_append(abi, guest_msg_control, required_msg_control, &guest_msg_control_len,
+                    SOL_SOCKET_, SCM_RIGHTS_, fds, sizeof(fd_t) * dgram_scm->num_fds);
+            assert(appended);
+        }
+        if (have_passcred) {
+            // As the receiver's namespaces name the sender.
+            cred.pid = current_pid_shown_or_zero(cred.pid);
+            if (cred.uid != (uid_t_) -1)
+                cred.uid = current_uid_shown(cred.uid);
+            if (cred.gid != (uid_t_) -1)
+                cred.gid = current_gid_shown(cred.gid);
+            bool appended = guest_cmsg_append(abi, guest_msg_control, required_msg_control, &guest_msg_control_len,
+                    SOL_SOCKET_, SCM_CREDENTIALS_, &cred, sizeof(cred));
+            assert(appended);
+        }
+        if (user_write(msg_fake->msg_control, guest_msg_control, guest_msg_control_len)) {
+            free(guest_msg_control);
+            return _EFAULT;
+        }
+        free(guest_msg_control);
+        msg_fake->msg_controllen = guest_msg_control_len;
+    }
+    return 0;
+}
+
+// recvmsg on a netlink socket, which is answered by netlink_handle_recvmsg
+// rather than a host socket. Frees what sys_recvmsg_guest_abi allocated and
+// returns its result.
+static int_t recvmsg_netlink(struct fd *sock, int_t flags, guest_addr_t msghdr_addr,
+        enum guest_abi abi, struct msghdr *msg, struct guest_msghdr_marshaled *msg_fake,
+        struct iovec *msg_iov, struct guest_iovec_ *msg_iov_fake, void *real_msg_control,
+        char *msg_name, const char *msg_name_stack) {
+    ssize_t res = 0;
+    TASK_MAY_BLOCK { // see the recvfrom path
+        res = netlink_handle_recvmsg(sock, msg, flags);
+    }
+    if (res >= 0) {
+        size_t n = (size_t) res;
+        for (size_t i = 0; i < (size_t) msg->msg_iovlen; i++) {
+            size_t chunk_size = msg_iov[i].iov_len;
+            if (chunk_size > n)
+                chunk_size = n;
+            if (chunk_size != 0)
+                if (user_write(msg_iov_fake[i].base, msg_iov[i].iov_base, chunk_size)) {
+                    free_msghdr_iov(msg_iov, msg->msg_iovlen);
+                    free(msg_iov_fake);
+                    free(real_msg_control);
+                    if (msg_name != msg_name_stack)
+                        free(msg_name);
+                    return _EFAULT;
+                }
+            n -= chunk_size;
+        }
+    }
+    free_msghdr_iov(msg_iov, msg->msg_iovlen);
+    free(msg_iov_fake);
+    free(real_msg_control);
+    if (res < 0) {
+        if (msg_name != msg_name_stack)
+            free(msg_name);
+        return res;
+    }
+    if (msg->msg_name != NULL) {
+        int err = netlink_sockaddr_write(msg_fake->msg_name, msg->msg_name, &msg->msg_namelen);
+        if (err < 0) {
+            if (msg_name != msg_name_stack)
+                free(msg_name);
+            return err;
+        }
+    }
+    msg_fake->msg_namelen = msg->msg_namelen;
+    msg_fake->msg_controllen = 0;
+    msg_fake->msg_flags = sock_flags_from_real(msg->msg_flags);
+    if (msg_name != msg_name_stack)
+        free(msg_name);
+    int err = write_guest_msghdr(msghdr_addr, abi, msg_fake);
+    if (err < 0)
+        return err;
+    return res;
+}
+
+// After recvmsg's read on an AF_LOCAL datagram socket: the fields the host
+// changed in its own msghdr copied back, the in-band header taken off the
+// front -- the sender's credentials, and a parcel of descriptors on a real
+// read -- and MSG_TRUNC decided by the caller's buffers alone.
+static void recvmsg_unix_dgram_done(struct msghdr *msg, const struct msghdr *host_recv_msg,
+        struct iovec *dgram_iov, const struct unix_dgram_cred_hdr *dgram_hdr, int_t flags,
+        ssize_t *res, bool *have_dgram_cred, struct scm **dgram_scm) {
+    // Copy back the fields the kernel mutates in the msghdr it was given.
+    msg->msg_namelen = host_recv_msg->msg_namelen;
+    msg->msg_controllen = host_recv_msg->msg_controllen;
+    msg->msg_flags = host_recv_msg->msg_flags;
+    free(dgram_iov);
+    if (*res >= (ssize_t) sizeof(*dgram_hdr) && dgram_hdr->magic == UNIX_DGRAM_CRED_MAGIC) {
+        *res -= sizeof(*dgram_hdr);
+        *have_dgram_cred = true;
+        // In-band SCM_RIGHTS parcel (see unix_dgram_cred_hdr). Consume
+        // only on a real read: like the stream transport, a MSG_PEEK
+        // delivers the data without the fds, and the later real read
+        // still finds the parcel registered.
+        if (dgram_hdr->scm_cookie != 0 && !(flags & MSG_PEEK_))
+            *dgram_scm = unix_dgram_scm_take(dgram_hdr->scm_cookie);
+    }
+    // Recompute MSG_TRUNC from the guest's point of view. The 16-byte
+    // in-band cred header consumes one host iov, so the host's own
+    // MSG_TRUNC reflects truncation against (header + caller buffers),
+    // not the caller's buffers alone -- and on macOS it comes back set
+    // even for a datagram that fit (an input MSG_TRUNC the host echoes).
+    // A spurious MSG_TRUNC on the notify socket is FATAL: systemd treats
+    // it as "Received notify message exceeded maximum size" and drops
+    // every sd_notify READY=1, so journald/udevd/etc. never leave
+    // "activating" and boot wedges before basic.target. Set MSG_TRUNC iff
+    // the delivered payload actually exceeded the caller's total buffer.
+    if (*res >= 0) {
+        size_t caller_cap = 0;
+        for (size_t i = 0; i < (size_t) msg->msg_iovlen; i++)
+            caller_cap += msg->msg_iov[i].iov_len;
+        if ((size_t) *res > caller_cap)
+            msg->msg_flags |= MSG_TRUNC;
+        else
+            msg->msg_flags &= ~MSG_TRUNC;
+    }
+}
+
 static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t flags,
         enum guest_abi abi) {
     STRACE("recvmsg(%d, %#llx, %d)", sock_fd, (unsigned long long) msghdr_addr, flags);
@@ -1284,55 +1511,9 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         return 0;
     }
 
-    if (sock->socket.domain == AF_NETLINK_) {
-        ssize_t res = 0;
-        TASK_MAY_BLOCK { // see the recvfrom path
-            res = netlink_handle_recvmsg(sock, &msg, flags);
-        }
-        if (res >= 0) {
-            size_t n = (size_t) res;
-            for (size_t i = 0; i < (size_t) msg.msg_iovlen; i++) {
-                size_t chunk_size = msg_iov[i].iov_len;
-                if (chunk_size > n)
-                    chunk_size = n;
-                if (chunk_size != 0)
-                    if (user_write(msg_iov_fake[i].base, msg_iov[i].iov_base, chunk_size)) {
-                        free_msghdr_iov(msg_iov, msg.msg_iovlen);
-                        free(msg_iov_fake);
-                        free(real_msg_control);
-                        if (msg_name != msg_name_stack)
-                            free(msg_name);
-                        return _EFAULT;
-                    }
-                n -= chunk_size;
-            }
-        }
-        free_msghdr_iov(msg_iov, msg.msg_iovlen);
-        free(msg_iov_fake);
-        free(real_msg_control);
-        if (res < 0) {
-            if (msg_name != msg_name_stack)
-                free(msg_name);
-            return res;
-        }
-        if (msg.msg_name != NULL) {
-            int err = netlink_sockaddr_write(msg_fake.msg_name, msg.msg_name, &msg.msg_namelen);
-            if (err < 0) {
-                if (msg_name != msg_name_stack)
-                    free(msg_name);
-                return err;
-            }
-        }
-        msg_fake.msg_namelen = msg.msg_namelen;
-        msg_fake.msg_controllen = 0;
-        msg_fake.msg_flags = sock_flags_from_real(msg.msg_flags);
-        if (msg_name != msg_name_stack)
-            free(msg_name);
-        err = write_guest_msghdr(msghdr_addr, abi, &msg_fake);
-        if (err < 0)
-            return err;
-        return res;
-    }
+    if (sock->socket.domain == AF_NETLINK_)
+        return recvmsg_netlink(sock, flags, msghdr_addr, abi, &msg, &msg_fake, msg_iov,
+                msg_iov_fake, real_msg_control, msg_name, msg_name_stack);
 
     if (sock->socket.domain == AF_LOCAL_) {
         int peer_err = unix_socket_finish_peer(sock);
@@ -1490,42 +1671,9 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     free(resume_iov);
     bool have_dgram_cred = false;
     struct scm *dgram_scm = NULL;
-    if (unix_dgram) {
-        // Copy back the fields the kernel mutates in the msghdr it was given.
-        msg.msg_namelen = host_recv_msg.msg_namelen;
-        msg.msg_controllen = host_recv_msg.msg_controllen;
-        msg.msg_flags = host_recv_msg.msg_flags;
-        free(dgram_iov);
-        if (res >= (ssize_t) sizeof(dgram_hdr) && dgram_hdr.magic == UNIX_DGRAM_CRED_MAGIC) {
-            res -= sizeof(dgram_hdr);
-            have_dgram_cred = true;
-            // In-band SCM_RIGHTS parcel (see unix_dgram_cred_hdr). Consume
-            // only on a real read: like the stream transport, a MSG_PEEK
-            // delivers the data without the fds, and the later real read
-            // still finds the parcel registered.
-            if (dgram_hdr.scm_cookie != 0 && !(flags & MSG_PEEK_))
-                dgram_scm = unix_dgram_scm_take(dgram_hdr.scm_cookie);
-        }
-        // Recompute MSG_TRUNC from the guest's point of view. The 16-byte
-        // in-band cred header consumes one host iov, so the host's own
-        // MSG_TRUNC reflects truncation against (header + caller buffers),
-        // not the caller's buffers alone -- and on macOS it comes back set
-        // even for a datagram that fit (an input MSG_TRUNC the host echoes).
-        // A spurious MSG_TRUNC on the notify socket is FATAL: systemd treats
-        // it as "Received notify message exceeded maximum size" and drops
-        // every sd_notify READY=1, so journald/udevd/etc. never leave
-        // "activating" and boot wedges before basic.target. Set MSG_TRUNC iff
-        // the delivered payload actually exceeded the caller's total buffer.
-        if (res >= 0) {
-            size_t caller_cap = 0;
-            for (size_t i = 0; i < (size_t) msg.msg_iovlen; i++)
-                caller_cap += msg.msg_iov[i].iov_len;
-            if ((size_t) res > caller_cap)
-                msg.msg_flags |= MSG_TRUNC;
-            else
-                msg.msg_flags &= ~MSG_TRUNC;
-        }
-    }
+    if (unix_dgram)
+        recvmsg_unix_dgram_done(&msg, &host_recv_msg, dgram_iov, &dgram_hdr, flags, &res,
+                &have_dgram_cred, &dgram_scm);
     if (unix_seqpacket && res >= 0 && seq_hdr.magic == UNIX_SEQPACKET_MAGIC) {
         // The frame carried what a datagram's header carries: the sender's
         // credentials, and its descriptors, taken only by a real read (see
@@ -1656,133 +1804,18 @@ out_recvmsg_done:
 
     if (res >= 0 && msg_fake.msg_control != 0 &&
             (cmsg != NULL || want_passcred || dgram_scm != NULL)) {
-        size_t guest_msg_control_len = 0;
-        size_t required_msg_control = 0;
-        struct ucred_ cred = {};
-        // Prefer the per-datagram sender cred that traveled with this exact
-        // datagram (many-senders-one-receiver sockets like systemd's notify
-        // socket have no meaningful connected-peer cred); fall back to the
-        // connected peer's for stream/connected sockets.
-        bool have_passcred = false;
-        if (want_passcred) {
-            if (have_dgram_cred) {
-                cred = dgram_hdr.cred;
-                have_passcred = true;
-            } else {
-                have_passcred = unix_socket_get_peer_cred(sock, &cred);
-            }
-        }
-
-        for (struct cmsghdr *iter = cmsg; iter != NULL; iter = host_cmsg_next(&msg, iter)) {
-            if (iter->cmsg_len < CMSG_LEN(0))
-                continue;
-            size_t data_len = iter->cmsg_len - CMSG_LEN(0);
-            if (sock->socket.domain == AF_LOCAL_ &&
-                    iter->cmsg_level == SOL_SOCKET && iter->cmsg_type == SCM_RIGHTS) {
-                if (have_rights)
-                    required_msg_control += guest_cmsg_space(abi, sizeof(fd_t) * scm->num_fds);
-                continue;
-            }
-            const void *fake_data;
-            size_t fake_data_len;
-            int fake_level;
-            int fake_type;
-            uint8_t scratch[sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6_)];
-            if (!sock_cmsg_translate_payload(iter->cmsg_level, iter->cmsg_type,
-                        CMSG_DATA(iter), data_len, &fake_data, &fake_data_len,
-                        &fake_level, &fake_type, scratch, sizeof(scratch)))
-                continue;
-            required_msg_control += guest_cmsg_space(abi, fake_data_len);
-            (void) fake_level;
-        }
-        if (dgram_scm != NULL)
-            required_msg_control += guest_cmsg_space(abi, sizeof(fd_t) * dgram_scm->num_fds);
-        if (have_passcred)
-            required_msg_control += guest_cmsg_space(abi, sizeof(cred));
-
-        if (required_msg_control > guest_controllen_max) {
-            msg_fake.msg_flags |= MSG_CTRUNC_;
-        } else if (required_msg_control != 0) {
-            uint8_t *guest_msg_control = calloc(1, required_msg_control);
-            if (guest_msg_control == NULL) {
-                if (scm != NULL)
-                    scm_free(scm);
-                if (dgram_scm != NULL)
-                    scm_free(dgram_scm);
-                free(real_msg_control);
-                if (msg_name != msg_name_stack)
-                    free(msg_name);
-                return _ENOMEM;
-            }
-            for (struct cmsghdr *iter = cmsg; iter != NULL; iter = host_cmsg_next(&msg, iter)) {
-                if (iter->cmsg_len < CMSG_LEN(0))
-                    continue;
-                size_t data_len = iter->cmsg_len - CMSG_LEN(0);
-                if (sock->socket.domain == AF_LOCAL_ &&
-                        iter->cmsg_level == SOL_SOCKET && iter->cmsg_type == SCM_RIGHTS) {
-                    if (!have_rights)
-                        continue;
-                    fd_t fds[scm->num_fds];
-                    for (unsigned i = 0; i < scm->num_fds; i++) {
-                        fd_retain(scm->fds[i]); // f_install takes ownership; scm_free releases separately
-                        fds[i] = f_install(scm->fds[i], scm_install_flags);
-                        STRACE(" receiving fd %d", fds[i]);
-                    }
-                    bool appended = guest_cmsg_append(abi, guest_msg_control, required_msg_control, &guest_msg_control_len,
-                            SOL_SOCKET_, SCM_RIGHTS_, fds, sizeof(fd_t) * scm->num_fds);
-                    assert(appended);
-                    continue;
-                }
-                int fake_level = sock_cmsg_level_to_fake(iter->cmsg_level);
-                const void *fake_data;
-                size_t fake_data_len;
-                int fake_type;
-                uint8_t scratch[sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6_)];
-                if (!sock_cmsg_translate_payload(iter->cmsg_level, iter->cmsg_type,
-                            CMSG_DATA(iter), data_len, &fake_data, &fake_data_len,
-                            &fake_level, &fake_type, scratch, sizeof(scratch)))
-                    continue;
-                bool appended = guest_cmsg_append(abi, guest_msg_control, required_msg_control, &guest_msg_control_len,
-                        fake_level, fake_type, fake_data, fake_data_len);
-                assert(appended);
-            }
-            if (dgram_scm != NULL) {
-                // In-band dgram parcel (no host cmsg carries it; the cookie
-                // in the datagram header did).
-                fd_t fds[dgram_scm->num_fds];
-                for (unsigned i = 0; i < dgram_scm->num_fds; i++) {
-                    fd_retain(dgram_scm->fds[i]); // f_install takes ownership; scm_free releases separately
-                    fds[i] = f_install(dgram_scm->fds[i], scm_install_flags);
-                    STRACE(" receiving dgram fd %d", fds[i]);
-                }
-                bool appended = guest_cmsg_append(abi, guest_msg_control, required_msg_control, &guest_msg_control_len,
-                        SOL_SOCKET_, SCM_RIGHTS_, fds, sizeof(fd_t) * dgram_scm->num_fds);
-                assert(appended);
-            }
-            if (have_passcred) {
-                // As the receiver's namespaces name the sender.
-                cred.pid = current_pid_shown_or_zero(cred.pid);
-                if (cred.uid != (uid_t_) -1)
-                    cred.uid = current_uid_shown(cred.uid);
-                if (cred.gid != (uid_t_) -1)
-                    cred.gid = current_gid_shown(cred.gid);
-                bool appended = guest_cmsg_append(abi, guest_msg_control, required_msg_control, &guest_msg_control_len,
-                        SOL_SOCKET_, SCM_CREDENTIALS_, &cred, sizeof(cred));
-                assert(appended);
-            }
-            if (user_write(msg_fake.msg_control, guest_msg_control, guest_msg_control_len)) {
-                if (scm != NULL)
-                    scm_free(scm);
-                if (dgram_scm != NULL)
-                    scm_free(dgram_scm);
-                free(guest_msg_control);
-                free(real_msg_control);
-                if (msg_name != msg_name_stack)
-                    free(msg_name);
-                return _EFAULT;
-            }
-            free(guest_msg_control);
-            msg_fake.msg_controllen = guest_msg_control_len;
+        err = recvmsg_put_control(sock, abi, &msg, cmsg, have_rights, scm, dgram_scm,
+                want_passcred, have_dgram_cred, &dgram_hdr.cred, guest_controllen_max,
+                scm_install_flags, &msg_fake);
+        if (err < 0) {
+            if (scm != NULL)
+                scm_free(scm);
+            if (dgram_scm != NULL)
+                scm_free(dgram_scm);
+            free(real_msg_control);
+            if (msg_name != msg_name_stack)
+                free(msg_name);
+            return err;
         }
     }
     if (scm != NULL)
