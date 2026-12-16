@@ -280,6 +280,7 @@
 		BBD23D5F258DA450003DCB40 /* Screenshots.m in Sources */ = {isa = PBXBuildFile; fileRef = BBD23D5E258DA450003DCB40 /* Screenshots.m */; };
 		BBD23D77258DA4BC003DCB40 /* SnapshotHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBD23D76258DA4BC003DCB40 /* SnapshotHelper.swift */; };
 		BBECF3BC26913F1600DEC937 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = BB792B541F96D90D00FFB7A4 /* AppDelegate.m */; };
+		A62D3A1147443E513F1BB0B7 /* GuestProvisioning.m in Sources */ = {isa = PBXBuildFile; fileRef = 1519BB15B2F935B31D31A62D /* GuestProvisioning.m */; };
 		76BF70E6F8D76F1984922F73 /* AppDelegate+GuestAccounts.m in Sources */ = {isa = PBXBuildFile; fileRef = 332E7282ECC6F1432625343E /* AppDelegate+GuestAccounts.m */; };
 		34E13DE5F48F8E87719896DF /* SuspendGuard.m in Sources */ = {isa = PBXBuildFile; fileRef = E6A4B57185155014944D9F5B /* SuspendGuard.m */; };
 		D9E7EC98E3151AFFDB449C63 /* Sessions.m in Sources */ = {isa = PBXBuildFile; fileRef = 0138E83B9501B464B87AEAEB /* Sessions.m */; };
@@ -826,6 +827,7 @@
 		BB792B531F96D90D00FFB7A4 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
 		865654973B98CA3F5782B3C5 /* AppDelegateInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegateInternal.h; sourceTree = "<group>"; };
 		BB792B541F96D90D00FFB7A4 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
+		1519BB15B2F935B31D31A62D /* GuestProvisioning.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = GuestProvisioning.m; sourceTree = "<group>"; };
 		332E7282ECC6F1432625343E /* AppDelegate+GuestAccounts.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "AppDelegate+GuestAccounts.m"; sourceTree = "<group>"; };
 		E6A4B57185155014944D9F5B /* SuspendGuard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SuspendGuard.m; sourceTree = "<group>"; };
 		0138E83B9501B464B87AEAEB /* Sessions.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Sessions.m; sourceTree = "<group>"; };
@@ -1286,6 +1288,7 @@
 				BB792B531F96D90D00FFB7A4 /* AppDelegate.h */,
 				865654973B98CA3F5782B3C5 /* AppDelegateInternal.h */,
 				BB792B541F96D90D00FFB7A4 /* AppDelegate.m */,
+				1519BB15B2F935B31D31A62D /* GuestProvisioning.m */,
 				332E7282ECC6F1432625343E /* AppDelegate+GuestAccounts.m */,
 				E6A4B57185155014944D9F5B /* SuspendGuard.m */,
 				0138E83B9501B464B87AEAEB /* Sessions.m */,
@@ -2497,6 +2500,7 @@
 				BB28C7A326896B1F00BDC834 /* BarButton.m in Sources */,
 				BB28C7A426896B1F00BDC834 /* AppGroup.m in Sources */,
 				BBECF3BC26913F1600DEC937 /* AppDelegate.m in Sources */,
+				A62D3A1147443E513F1BB0B7 /* GuestProvisioning.m in Sources */,
 				76BF70E6F8D76F1984922F73 /* AppDelegate+GuestAccounts.m in Sources */,
 				34E13DE5F48F8E87719896DF /* SuspendGuard.m in Sources */,
 				D9E7EC98E3151AFFDB449C63 /* Sessions.m in Sources */,
