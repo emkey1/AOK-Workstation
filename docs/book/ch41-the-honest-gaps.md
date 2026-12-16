@@ -452,8 +452,8 @@ the terminal on the big screen. Its fence changed shape rather than coming
 down: the release that carries it says, in its notes and in
 `/AOK/docs/external-display.md`, that nobody had a phone and a monitor to test
 it on, and the hardware test it skipped is written out in
-`docs/build_563_musts.md` for whoever has both. The branch is gone; its one
-commit is in the tree.
+`docs/historical/build_563_musts.md` for whoever has both. The branch is gone;
+its one commit is in the tree.
 
 The first report from hardware, an iPhone 15 on iOS 27.0 over USB-C and AirPlay,
 said 563 gave only the mirror, and the plist was not at fault. iOS 27 no longer
@@ -609,7 +609,7 @@ with the designs that were rejected and why.
 
 The 552 release added a second such file, a per-release list of work that must
 be done or explicitly decided before the next build is tagged:
-`docs/build_556_musts.md` carried what was deferred out of 555, with the
+`docs/historical/build_556_musts.md` carried what was deferred out of 555, with the
 diagnosis already done so nobody has to re-derive it. Each entry says what is
 established, what the next step is, and how to prove it afterwards. During the
 557 cycle the follow-ups gathered instead in one queue at the top of
@@ -648,8 +648,8 @@ first.
 *Anchors:* [docs/TODO.md](../../docs/TODO.md) ("Queued for a future release",
 "Diagnosed, not fixed", "Deferred on purpose", "Native program candidates",
 "Reported issues"), [docs/roadmap.md](../../docs/roadmap.md) ("557 -- reach"),
-[docs/build_556_musts.md](../../docs/build_556_musts.md),
-[docs/build_559_musts.md](../../docs/build_559_musts.md),
+[docs/historical/build_556_musts.md](../../docs/historical/build_556_musts.md),
+[docs/historical/build_559_musts.md](../../docs/historical/build_559_musts.md),
 [docs/external_display_plan.md](../../docs/external_display_plan.md),
 [kernel/fork.c](../../kernel/fork.c) (`sys_unshare`, `sys_setns`),
 [kernel/getset.c](../../kernel/getset.c) (`current_capable`),

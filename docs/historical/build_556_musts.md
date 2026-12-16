@@ -6,7 +6,7 @@ what is **established**, what the **next step** is, and how to **prove** it
 afterwards.
 
 Started 2026-09-24, after `builds/iSH-AOK_555` (tagged 2026-09-18). Supersedes
-[docs/historical/build_555_musts.md](historical/build_555_musts.md). §1 there
+[docs/historical/build_555_musts.md](build_555_musts.md). §1 there
 (the ptrace detach) was fixed during 555. §2–§7 are carried below, renumbered.
 
 **Every entry was re-checked before being carried, not copied forward**,
@@ -15,7 +15,7 @@ one of the six had gone stale in the meantime: 555 §4, POLLHUP without POLLIN,
 no longer diverges (§3 below). It stays only for the regression assertion it
 asked for.
 
-The release's **theme** is in [docs/roadmap.md](roadmap.md). This document is
+The release's **theme** is in [docs/roadmap.md](../roadmap.md). This document is
 the work that has to happen around it.
 
 **Status, 2026-09-24 (end of day):**

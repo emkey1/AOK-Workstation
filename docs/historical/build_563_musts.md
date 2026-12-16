@@ -6,7 +6,7 @@ entry says what is **established**, what the **next step** is, and how to
 
 Started 2026-10-19, after `2b230f849` (build: 562). Supersedes
 [docs/build_559_musts.md](build_559_musts.md); 560, 561 and 562 had none. The
-detail behind each entry is in [docs/TODO.md](TODO.md)'s queue; this file is
+detail behind each entry is in [docs/TODO.md](../TODO.md)'s queue; this file is
 the list and its state.
 
 **DRAFT for the maintainer to edit.** The selection below is a proposal

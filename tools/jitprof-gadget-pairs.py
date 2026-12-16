@@ -14,7 +14,7 @@ import sys, collections, re
 # pairs hand the result over in a register, and the commonest pairs with n
 # or m where the first or second operand was forwarded. A list that fuses
 # more need not forward more, and on a fast host the second is worth as much
-# (docs/build_559_musts.md, the riscv64 list of seven workloads).
+# (docs/historical/build_559_musts.md, the riscv64 list of seven workloads).
 fuse = None; fuse_min = 0.01
 argv = sys.argv[1:]
 if argv and argv[0] == '--fused':

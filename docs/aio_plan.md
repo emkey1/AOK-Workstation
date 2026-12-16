@@ -1,5 +1,9 @@
 # Linux native AIO for AOK-Workstation
 
+Status (2026-12-16): **built** in `1d2282a3d` (2026-08-21), kernel/aio.c, on
+all four guest ABIs. "What implementation changed" below records where the
+build departed from this plan.
+
 Plan, not a change. Prompted by MariaDB 11.8, which crash-loops on install:
 `io_setup` is a stub returning ENOSYS, its thread pool does not check the
 nullptr that comes back, and it dereferences it. docs/TODO.md carries the

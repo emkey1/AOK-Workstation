@@ -1,5 +1,9 @@
 # Workspace File Manager + Viewer Applets: Design Plan
 
+Status (2026-12-16): **built.** The File Manager came in `24af419d6`
+(2026-07-11); the image, markdown and video viewers are beside it in `app/`.
+This plan is the design record.
+
 Goal: a Finder-style file manager applet for Workspace mode, plus three viewer
 applets (markdown reader, image viewer, video player), with the existing Music
 applet wired in as the handler for audio files. Everything is native UIKit,

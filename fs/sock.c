@@ -13562,9 +13562,9 @@ static int sock_poll(struct fd *fd) {
     // reports as RDHUP). Without it there is no RDHUP and no HUP at all, and
     // the POLLHUP came from our OWN shutdown(SHUT_WR): Linux reports that as
     // writable and nothing else (measured, 0x4 where AOK said OUT|HUP|RDHUP
-    // 0x2014, docs/build_556_musts.md §3). It matters because the usual reason
-    // to shut down writing is to wait for the reply, and HUP said none would
-    // come.
+    // 0x2014, docs/historical/build_556_musts.md §3). It matters because the
+    // usual reason to shut down writing is to wait for the reply, and HUP
+    // said none would come.
     //
     // Then the write side, with a zero-length send: a single syscall with
     // nothing to clean up, it transmits no segment, leaves pending inbound

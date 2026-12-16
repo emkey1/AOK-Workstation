@@ -1,5 +1,10 @@
 # Simulated swap for AOK-Workstation: feasibility, recommended design, and plan
 
+Status (2026-12-16): **built.** The backing store is kernel/swap.c from
+`d26478f7e` (2026-09-04), off by default; swap on external storage followed
+(`3239d0dac`, 2026-09-24). The "as built" sections record what landed and
+what was deferred.
+
 Date: 2026-09-02. Tree: `/Users/mke/git/ish-AOK`, branch `working`.
 Line numbers were re-checked at `e12aeae36`; where a cited line moved since the
 study began, the current number is used and the drift is noted.

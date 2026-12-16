@@ -1,5 +1,8 @@
 # Wayland Display: per-orientation output resize (scope)
 
+Status (2026-12-16): **built** in `4131facd8` (2026-09-16): the Wayland
+desktop is sized to the window showing it.
+
 Goal (user spec, 2026-07-24): when the device rotates, do NOT stretch the
 landscape-shaped canvas into the new viewport. Resize the compositor's actual
 output resolution to match the orientation, and let existing windows

@@ -6,7 +6,7 @@ entry says what is **established**, what the **next step** is, and how to
 
 Started 2026-10-11, after `752bbdddb` (build: 558). Supersedes
 [docs/build_558_musts.md](build_558_musts.md). The detail behind each entry is
-in [docs/TODO.md](TODO.md)'s queue; this file is the list and its state.
+in [docs/TODO.md](../TODO.md)'s queue; this file is the list and its state.
 
 **Status, 2026-10-11:**
 
@@ -190,7 +190,7 @@ fork-without-exec share; only a cache keyed by file reaches the rest.
 **Established:** a cached block must still be found, copied and rebased
 (gadget addresses change per launch, guest addresses per ASLR): maybe 50-100 ns
 against 250 ns (M4) to 1 us (A10X) to translate, so the cache recovers roughly
-60-90% of those shares. [jit_code_cache_plan.md](../jit_code_cache_plan.md) (repo root) is the July Phase 0.
+60-90% of those shares. [docs/jit_code_cache_plan.md](../jit_code_cache_plan.md) is the July Phase 0.
 
 **Prototype 2026-10-11** (`ISH_JIT_XCACHE=1`, jit/jit.c "The exec cache";
 arm64 guest only, in memory, for the life of the emulator). A translated block

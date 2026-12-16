@@ -1,5 +1,9 @@
 # AOK-Workstation aarch64 Guest Port Plan
 
+Status (2026-12-16): **built.** The arm64 guest is in the tree from
+`e1bc43200` (2026-07-01) and is one of AOK's guests; this plan is the design
+record, and the code is now the reference.
+
 Date: 2026-07-01
 Branch: `aarch64`
 

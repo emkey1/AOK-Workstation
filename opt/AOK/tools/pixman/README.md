@@ -20,7 +20,8 @@ safe to load, on stock iSH, real Linux, or with the accelerator off.
 redraw-loop benchmark)
 ~23.5% of the interactive redraw window's wall time was inside raw pixman
 calls (labwc + the app combined), consistently across repeated runs -- see
-`pixman_accel_plan.md` at the repo root for the full methodology.
+`docs/pixman_accel_plan.md` in the AOK-Workstation repository for the full
+methodology.
 
 ## Install
     sh build-shim.sh                # builds + installs to /usr/local/lib/ish-pixman
