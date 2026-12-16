@@ -58,12 +58,7 @@
 @property (nonatomic, strong) UIView *windowCard;
 @property (nonatomic, strong) UILabel *layoutManagerWorkspaceLabel;
 
-- (void)switchToDesktopIndex:(NSInteger)index;
-- (void)createNewDesktop;
 - (void)removeDesktopAtIndex:(NSInteger)index;
-- (BOOL)isDesktopLockedAtIndex:(NSInteger)index;
-- (void)toggleDesktopLockAtIndex:(NSInteger)index;
-- (NSString *)nameForDesktopAtIndex:(NSInteger)index;
 - (NSString *)customNameForDesktopAtIndex:(NSInteger)index;
 - (void)setName:(NSString *)name forDesktopAtIndex:(NSInteger)index;
 - (nullable ISHWorkspaceContainedWindowView *)openTerminalWindowForArrangementDescriptor:(NSDictionary<NSString *, id> *)descriptor;
@@ -77,22 +72,37 @@
 // Called by the tools; defined in WorkspaceViewController.m with no declaration
 // before they moved out.
 - (void)applyWorkspaceWallpaperImage:(UIImage *)image;
-- (BOOL)isGlobalToolIdentifier:(NSString *)toolIdentifier;
 
 - (TerminalViewController *)createDesktopTerminalViewController;
 - (ISHWorkspaceContainedWindowView *)openDesktopTerminalWindowWithTitle:(NSString *)title terminalViewController:(TerminalViewController *)terminalViewController;
-- (void)postDesktopsDidChange;
 - (NSString *)currentWorkspaceDisplayName;
 - (nullable ISHWorkspaceContainedWindowView *)openDesktopTerminalHerePreferringConsole:(BOOL)preferConsole reuseExisting:(BOOL)reuseExisting trackPrimaryRole:(BOOL)trackPrimaryRole;
-- (void)applyDesktopVisibility;
-- (void)assignRestoredWindow:(ISHWorkspaceContainedWindowView *)windowView toDesktopFromDescriptor:(NSDictionary<NSString *, id> *)descriptor;
 - (NSDictionary<NSString *, id> *)desktopsLayoutDescriptor;
 - (nullable ISHWorkspaceTerminalTabsViewController *)terminalTabsForWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (NSArray<TerminalViewController *> *)terminalViewControllersInWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)hideDesktopToast;
-- (void)showDesktopToastWithText:(NSString *)text holdFor:(NSTimeInterval)holdFor;
 - (void)openNewTerminalTabInWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (void)claimKeyboardFocusForTextScalableWindow:(ISHWorkspaceContainedWindowView *)windowView;
+@end
+
+// Defined in WorkspaceViewController+Desktops.m.
+@interface WorkspaceViewController (Desktops)
+- (void)handleDesktopSwitchSwipe:(UISwipeGestureRecognizer *)recognizer;
+- (void)hotkeyPreviousDesktop:(UIKeyCommand *)command;
+- (void)hotkeyNextDesktop:(UIKeyCommand *)command;
+- (void)hotkeyCtrlOptPreviousDesktop:(UIKeyCommand *)command;
+- (void)hotkeyCtrlOptNextDesktop:(UIKeyCommand *)command;
+- (void)hotkeyGoToDesktop:(UIKeyCommand *)command;
+- (void)switchToDesktopIndex:(NSInteger)index;
+- (void)createNewDesktop;
+- (BOOL)isDesktopLockedAtIndex:(NSInteger)index;
+- (void)toggleDesktopLockAtIndex:(NSInteger)index;
+- (NSString *)nameForDesktopAtIndex:(NSInteger)index;
+- (BOOL)isGlobalToolIdentifier:(NSString *)toolIdentifier;
+- (void)postDesktopsDidChange;
+- (void)applyDesktopVisibility;
+- (void)assignRestoredWindow:(ISHWorkspaceContainedWindowView *)windowView toDesktopFromDescriptor:(NSDictionary<NSString *, id> *)descriptor;
+- (void)hideDesktopToast;
+- (void)showDesktopToastWithText:(NSString *)text holdFor:(NSTimeInterval)holdFor;
 @end
 
 // Defined in WorkspaceViewController+Windows.m.
