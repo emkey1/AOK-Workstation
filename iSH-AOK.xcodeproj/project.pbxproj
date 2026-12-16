@@ -280,6 +280,7 @@
 		BBD23D5F258DA450003DCB40 /* Screenshots.m in Sources */ = {isa = PBXBuildFile; fileRef = BBD23D5E258DA450003DCB40 /* Screenshots.m */; };
 		BBD23D77258DA4BC003DCB40 /* SnapshotHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBD23D76258DA4BC003DCB40 /* SnapshotHelper.swift */; };
 		BBECF3BC26913F1600DEC937 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = BB792B541F96D90D00FFB7A4 /* AppDelegate.m */; };
+		D9E7EC98E3151AFFDB449C63 /* Sessions.m in Sources */ = {isa = PBXBuildFile; fileRef = 0138E83B9501B464B87AEAEB /* Sessions.m */; };
 		0898F7A89D22EF41E3BAA851 /* AppDelegate+DNS.m in Sources */ = {isa = PBXBuildFile; fileRef = 4F4A7576A348A98ECA4A3E21 /* AppDelegate+DNS.m */; };
 		4AB1A61FB7D31EB7E262914D /* Diagnostics.m in Sources */ = {isa = PBXBuildFile; fileRef = E56BF67142EB9A689EA13AA8 /* Diagnostics.m */; };
 		BBFB2C7E259026C200545EAB /* libish_emu.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BBFB2C5B2590257E00545EAB /* libish_emu.a */; };
@@ -823,6 +824,7 @@
 		BB792B531F96D90D00FFB7A4 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
 		865654973B98CA3F5782B3C5 /* AppDelegateInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegateInternal.h; sourceTree = "<group>"; };
 		BB792B541F96D90D00FFB7A4 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
+		0138E83B9501B464B87AEAEB /* Sessions.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Sessions.m; sourceTree = "<group>"; };
 		4F4A7576A348A98ECA4A3E21 /* AppDelegate+DNS.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "AppDelegate+DNS.m"; sourceTree = "<group>"; };
 		E56BF67142EB9A689EA13AA8 /* Diagnostics.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Diagnostics.m; sourceTree = "<group>"; };
 		BB792B561F96D90D00FFB7A4 /* TerminalViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TerminalViewController.h; sourceTree = "<group>"; };
@@ -1280,6 +1282,7 @@
 				BB792B531F96D90D00FFB7A4 /* AppDelegate.h */,
 				865654973B98CA3F5782B3C5 /* AppDelegateInternal.h */,
 				BB792B541F96D90D00FFB7A4 /* AppDelegate.m */,
+				0138E83B9501B464B87AEAEB /* Sessions.m */,
 				4F4A7576A348A98ECA4A3E21 /* AppDelegate+DNS.m */,
 				E56BF67142EB9A689EA13AA8 /* Diagnostics.m */,
 				BB565EA52734F22D00C93EAE /* CurrentRoot.h */,
@@ -2488,6 +2491,7 @@
 				BB28C7A326896B1F00BDC834 /* BarButton.m in Sources */,
 				BB28C7A426896B1F00BDC834 /* AppGroup.m in Sources */,
 				BBECF3BC26913F1600DEC937 /* AppDelegate.m in Sources */,
+				D9E7EC98E3151AFFDB449C63 /* Sessions.m in Sources */,
 				0898F7A89D22EF41E3BAA851 /* AppDelegate+DNS.m in Sources */,
 				4AB1A61FB7D31EB7E262914D /* Diagnostics.m in Sources */,
 				BB28C7A526896B1F00BDC834 /* UIApplication+OpenURL.m in Sources */,

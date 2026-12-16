@@ -12,6 +12,7 @@
 #endif
 #import "AppDelegate.h"
 #import "Diagnostics.h"
+#include <stdatomic.h>
 #include "kernel/task.h"
 
 @interface AppDelegate ()
@@ -46,6 +47,11 @@
 #pragma GCC visibility push(hidden)
 void ISHRunHoldingBackgroundAssertion(NSString *name, void (^work)(void));
 bool PushInitTaskAsCurrent(struct task **previousCurrent);
+BOOL ISHSessionSlotResumable(NSDictionary *slot);
+extern NSString *ishSessionRestoredImage;
+extern NSString *ishSessionResumeChoice;
+extern BOOL ishSessionResumeDecided;
+extern BOOL ishSessionBootHeldForChoice;
 #pragma GCC visibility pop
 
 // Inlined wherever it is called, so each file compiles its own copy.
