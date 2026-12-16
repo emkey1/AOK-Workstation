@@ -536,7 +536,7 @@ aok_generated_libs = custom_target('aok_generated_libs',
 # had needed them yet.
 native_syscall_nums = custom_target('native_syscall_nums',
     output: 'native_syscall_nums.h',
-    input: files('tools/gen-native-syscalls.py', 'kernel/calls.c'),
+    input: files('tools/gen-native-syscalls.py', 'kernel/calls/table_arm64.inc'),
     command: [python, '@INPUT0@', '@INPUT1@', '@OUTPUT@'])
 
 # The SmallCLUE this build carries, as "<commit> <date>", for a native root's
