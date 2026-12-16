@@ -286,7 +286,7 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 @end
 
 // Methods of WorkspaceThemedToolViewController that the tools use, defined
-// with the rest of the class in WorkspaceViewController.m.
+// with the rest of the class in WorkspaceToolBase.m.
 @interface WorkspaceThemedToolViewController ()
 - (UIStackView *)workspaceTileHeaderRowWithIcon:(NSString *)symbolName caption:(NSString *)caption trailingLabel:(UILabel * __strong *)trailingLabel;
 - (UIView *)workspaceStatTileWithIcon:(NSString *)symbolName caption:(NSString *)caption valueLabel:(UILabel * __strong *)valueLabel;
