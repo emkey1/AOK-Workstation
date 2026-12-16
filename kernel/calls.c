@@ -1168,6 +1168,7 @@ static syscall_t i386_syscall_table[] = {
     [296] = (syscall_t) sys_mkdirat,
     [297] = (syscall_t) sys_mknodat,
     [298] = (syscall_t) sys_fchownat,
+    [299] = (syscall_t) sys_futimesat,
     [300] = (syscall_t) sys_fstatat64,
     [301] = (syscall_t) sys_unlinkat,
     [302] = (syscall_t) sys_renameat,

@@ -590,6 +590,11 @@ in its own commit, before the cleanup reaches its file.
   `checkpoint_lazy_reservation` and `jit_bench` stay out: `checkpoint_restore.sh`
   and the JIT benchmark scripts run them. `aio_basic` passes on Linux but for
   one check that is AOK's own rule, as its comment now says.
+- Found in the sweep, 2026-12-16: `sys_futimesat`, one of the undispatched
+  `sys_` functions, was not dead but unwired: i386 slot 299 was empty, so
+  futimesat answered ENOSYS where Linux implements it. **Real, fixed** with
+  `tests/manual/x86/i386_futimesat.c`. The other fourteen are leftovers whose
+  dispatched twins do the work.
 - `fs/sock.h:572` names a function, `socket_set_recvpktinfo`, that does not
   exist. **Not a defect:** it is systemd's (`socket-util.c`), the caller the
   comment describes; the comment now says "systemd's".
