@@ -44,6 +44,9 @@
 - (void)scheduleDnsRefresh:(NSString *)reason;
 @end
 
+// Defined in AppDelegate.m, with default visibility (it always had it).
+const char *getRenameRunDirString(void);
+
 #pragma GCC visibility push(hidden)
 void ISHRunHoldingBackgroundAssertion(NSString *name, void (^work)(void));
 bool PushInitTaskAsCurrent(struct task **previousCurrent);
@@ -53,6 +56,12 @@ int EnsureDirectory(const char *path, mode_t_ mode);
 int EnsureCharacterDevice(const char *path, mode_t_ mode, dev_t_ device);
 int EnsureSymlink(const char *path, const char *target);
 void ProvisionGuestHostFiles(void);
+void ios_handle_exit(struct task *task, int code);
+void ios_handle_halt(int status);
+void ios_handle_die(const char *msg);
+void ios_handle_guest_suspend(const char *host_path);
+BOOL ISHPublishSwapConfiguration(NSInteger *outSizeMB);
+extern intptr_t bootError;
 extern NSString *bootFailureTitle;
 extern NSString *bootFailureMessage;
 extern NSString *bootFailureOverlayText;

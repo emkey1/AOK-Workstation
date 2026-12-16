@@ -33,7 +33,6 @@ struct task;
 + (NSString * _Nullable)bootFailureMessage;
 + (NSString * _Nullable)bootFailureOverlayText;
 + (BOOL)bootUsesConsoleSessionFallback;
-+ (intptr_t)ensureBooted;
 + (BOOL)pushUsableInitTaskAsCurrent:(struct task * _Nullable * _Nonnull)previousCurrent;
 + (void)popCurrentTask:(struct task * _Nullable)previousCurrent;
 
@@ -41,6 +40,11 @@ struct task;
 
 - (void)refreshDnsConfiguration;
 
+@end
+
+// Booting the guest; AppDelegate+Boot.m.
+@interface AppDelegate (Boot)
++ (intptr_t)ensureBooted;
 @end
 
 // The guest's sshd and its accounts; AppDelegate+GuestAccounts.m.
