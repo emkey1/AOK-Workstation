@@ -127,7 +127,9 @@ configure_arch() {
     local target_triple
     local meson_needs_setup=0
     local meson_needs_wipe=0
+    local crossfile_changed=0
     local desired_c_args_json
+    local desired_c_link_args_json
     local current_c_args_json
     local current_c_link_args_json
 
@@ -137,7 +139,21 @@ configure_arch() {
     sdk_path=$(apple_sdk_path "$sdk_name")
     target_triple=$(apple_target_triple "$sdk_name" "$arch")
     meson_arch=$(meson_cpu_family "$arch")
-    desired_c_args_json=$(json_array -target "$target_triple" -isysroot "$sdk_path")
+    # AOK_FORCE_INCLUDE: a header forced into every compile, and nothing else.
+    # tools/check-same-code.sh sets it to tools/same-code-pins.h, which pins
+    # __LINE__ and friends so that moving code leaves the objects comparable.
+    # Unset, as in every normal build, it changes nothing. C and Objective-C
+    # compiles only: libc++ makes member names from __LINE__, so C++ (vendored
+    # MoltenVK) would not build with it, and the link arguments never carry it,
+    # so compile and link arguments are compared apart.
+    local force_include=""
+    desired_c_link_args_json=$(json_array -target "$target_triple" -isysroot "$sdk_path")
+    if [[ -n "${AOK_FORCE_INCLUDE:-}" ]]; then
+        force_include=", '-include', '$AOK_FORCE_INCLUDE'"
+        desired_c_args_json=$(json_array -target "$target_triple" -isysroot "$sdk_path" -include "$AOK_FORCE_INCLUDE")
+    else
+        desired_c_args_json=$desired_c_link_args_json
+    fi
 
     cat >"$crossfile_tmp" <<-EOF
 	[binaries]
@@ -154,9 +170,9 @@ configure_arch() {
 	endian = 'little'
 
 	[built-in options]
-	c_args = ['-target', '$target_triple', '-isysroot', '$sdk_path']
+	c_args = ['-target', '$target_triple', '-isysroot', '$sdk_path'$force_include]
 	c_link_args = ['-target', '$target_triple', '-isysroot', '$sdk_path']
-	objc_args = ['-target', '$target_triple', '-isysroot', '$sdk_path']
+	objc_args = ['-target', '$target_triple', '-isysroot', '$sdk_path'$force_include]
 	objc_link_args = ['-target', '$target_triple', '-isysroot', '$sdk_path']
 	cpp_args = ['-target', '$target_triple', '-isysroot', '$sdk_path']
 	cpp_link_args = ['-target', '$target_triple', '-isysroot', '$sdk_path']
@@ -225,6 +241,7 @@ EOF
 
     if [[ ! -f "$crossfile" ]] || ! cmp -s "$crossfile_tmp" "$crossfile"; then
         mv "$crossfile_tmp" "$crossfile"
+        crossfile_changed=1
         meson_needs_setup=1
     else
         rm -f "$crossfile_tmp"
@@ -239,7 +256,13 @@ EOF
         config=$(meson introspect --buildoptions "$meson_dir")
         current_c_args_json=$(meson_option_json "$config" c_args)
         current_c_link_args_json=$(meson_option_json "$config" c_link_args)
-        if [[ "$current_c_args_json" != "$desired_c_args_json" ]] || [[ "$current_c_link_args_json" != "$desired_c_args_json" ]]; then
+        if [[ "$current_c_args_json" != "$desired_c_args_json" ]] || [[ "$current_c_link_args_json" != "$desired_c_link_args_json" ]]; then
+            meson_needs_wipe=1
+        fi
+        # meson reads a cross file only at setup, and comparing c_args alone
+        # missed a change to the others: dropping AOK_FORCE_INCLUDE from
+        # cpp_args left a configured directory compiling C++ with it.
+        if (( crossfile_changed )); then
             meson_needs_wipe=1
         fi
         # Options are read at setup time only, so a build directory made

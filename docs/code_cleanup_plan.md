@@ -1,7 +1,7 @@
 # Code cleanup and refactor: the same app, tidier source
 
 Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phase 0
-next.** It rests
+under way: the object-code check is done.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -186,6 +186,12 @@ These are why "just cut the file in two" can change the program.
   loop helpers in `jit/jit.c` are in the hottest path there is. A split must
   either keep such code in one translation unit (the pieces become files that
   one `.c` includes) or move the helper into a header as `static inline`.
+- **A variable used from another file is reached through the GOT**, an
+  extra load, unless its declaration there is marked hidden. A function that
+  moves away from a global it uses (or from a function whose address it takes)
+  compiles to different code until the declaration it now sees carries
+  `__attribute__((visibility("hidden")))`. Found by the check's own controls,
+  2026-12-16; the check names the symbol when it happens.
 - **Assembly calls C by name**, and C takes gadget addresses by name. Names
   must not change in a move.
 - **Some includes depend on order**: `emu/decode.h` is included twice with
@@ -195,12 +201,10 @@ These are why "just cut the file in two" can change the program.
 - **`math.S` is its own library** (`libish_emu_math`, built without debug
   information and linked whole), because Xcode links it by name. Its pieces
   must stay in that library.
-- **`assert` is on in every build**, and it carries a line number. Moving a
-  function that asserts changes that number inside its code. The check below
-  has to allow for exactly that and nothing else.
-- **The tree is shared.** In the last 30 days `AppDelegate.m` had 20 commits,
-  `fs/sock.c` 13, `WorkspaceViewController.m` 9, `jit/gen.c` 7. A file being
-  split cannot also be edited by another session.
+- **`assert` is on in every build**, and it carries a line number and file
+  name, as do `NSAssert` and the lock macros; two files carry `__DATE__` and
+  `__TIME__`. The check builds both sides with those pinned
+  (`tools/same-code-pins.h`), so they are the only thing it does not see.
 - **Open work elsewhere follows these files**: the upstream iSH pull request
   branches, and any branch not yet merged, will need rebasing across a split.
 
@@ -210,7 +214,8 @@ Every commit in this project is one of these, and says which in its message.
 
 **A. A move.** Code goes to another file, or a function's body is cut into
 named pieces with no change to what runs. No token changes except what the move
-needs (an `#include`, `static` becoming a declaration in a private header).
+needs (an `#include`, `static` becoming a hidden declaration in a private
+header).
 
 *Proof:* the object-code check. Build the commit before and the commit after
 with the same flags; for every function, by name, the machine code and its
@@ -260,15 +265,28 @@ of changing behaviour or speed.
 
 Nothing else starts until these exist.
 
-1. **The object-code check**, `tools/check-same-code.sh <before> <after>`. It
-   builds both commits in scratch clones at the same path, disassembles every
-   object with its relocations, and compares function by function. It reports
-   functions added, removed or changed, and passes a change only if it is an
-   assertion's line number. It needs two controls before it is trusted: a
-   comment-only commit must pass, and a one-token change must fail. A first
-   trial was encouraging: compiling a file twice gave identical objects, and
-   adding lines above `fs/stat.c` left its code section byte-identical.
-   It must cover the Xcode build's objects for `app/`, not only meson's.
+1. **The object-code check: done 2026-12-16.**
+   `tools/check-same-code.sh BEFORE AFTER`, run from your checkout, sends
+   both commits to MBP5 (to its own clone under `~/aok-same-code`, never to
+   GitHub), builds each with the App Store app's Xcode Release settings, and
+   compares every named function, gadget, table and Objective-C method list in
+   the app, its File Provider and the meson libraries: 978 objects, about
+   200,000 named things. It ends `SAME CODE` (exit 0) or names what was added,
+   removed or changed. `tools/same-code.py` is the comparator; its header says
+   what is compared and what is not (Rust, Metal, C++, debug information).
+   The build pins `__LINE__`, `__FILE__`, `__DATE__` and `__TIME__` for C and
+   Objective-C (`tools/same-code-pins.h`, through `AOK_FORCE_INCLUDE` in
+   `xcode-meson.sh`, unset in every normal build).
+   *Controls, all as expected on the real build:* comments added to four files
+   that use `assert` (same); one token changed in a C and an Objective-C file
+   (exactly those two functions named); two functions moved into a file
+   included at the same spot (same); a commit against itself (same).
+   `tools/check-same-code.sh --self-test` adds nine small cases: moves within
+   and across files and into an Objective-C category pass; a changed token,
+   lost inlining, a global reached through the GOT, `+load` moved into a
+   category and a duplicated method fail.
+   *Cost:* two incremental builds and a comparison, minutes once MBP5's tree
+   is warm. The first build on a fresh tree is a full one.
 2. **The app's link map**, to finish the unused-code list for code the command
    line does not link.
 3. **A speed baseline** on the optimised command-line build and on one device,
