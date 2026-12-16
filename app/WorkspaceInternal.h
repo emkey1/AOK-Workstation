@@ -360,6 +360,7 @@ NSDictionary<NSString *, id> *ISHWorkspaceThemeRecordForIdentifier(NSString *ide
 BOOL ISHWorkspaceUsesRingGauges(void);
 NSString *ISHWorkspaceTitleForTerminalRole(NSString *terminalRole, Terminal *terminal);
 NSArray<NSString *> *ISHWorkspaceOpenableToolIdentifiers(void);
+NSDictionary<NSString *, UIColor *> *ISHWorkspaceThemeDescriptor(void);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
@@ -430,5 +431,12 @@ static CGRect ISHWorkspaceRectWithRoundedOriginPreservingSize(CGRect frame) {
 }
 
 static NSString *const ISHWorkspaceTerminalRoleGeneric = @"terminal";
+
+// The monospaced detail text views (-workspaceThemeTextView), before any
+// per-window text scale.
+static CGFloat ISHWorkspaceThemeTextViewFontSize(void) {
+    return ISHWorkspaceDensityValue(ISHWorkspaceUsesPhoneLayout() ? 8.5 : 9.5,
+                                    ISHWorkspaceUsesPhoneLayout() ? 11.0 : 12.0);
+}
 
 #pragma clang diagnostic pop
