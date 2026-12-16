@@ -726,29 +726,3 @@ bool signal_thread_wake_sigs_unblocked(void) {
     return !sigismember(&mask, SIGUSR1) && !sigismember(&mask, SIGUSR2);
 }
 
-// This is how you would mitigate the unlock/wait race if the wait
-// is async signal safe. wait_for *should* be safe from this race
-// because of synchronization involving the waiting_cond_lock.
-#if 0
-    sigset_t sigusr1;
-    sigemptyset(&sigusr1);
-    sigaddset(&sigusr1, SIGUSR1);
-
-    if (current) {
-        if (sigsetjmp(unwind_buf, 0)) {   // never 1: see util/sync.h
-            return _EINTR;
-        }
-        should_unwind = true;
-        pthread_sigmask(SIG_BLOCK, &sigusr1, NULL);
-        if (lock != &current->sighand->lock)
-            lock(&current->sighand->lock, 0);
-        bool pending = !!(current->pending & ~task_wake_blocked(current));
-        if (lock != &current->sighand->lock)
-            unlock(&current->sighand->lock);
-        pthread_sigmask(SIG_UNBLOCK, &sigusr1, NULL);
-        if (pending) {
-            should_unwind = false;
-            return _EINTR;
-        }
-    }
-#endif

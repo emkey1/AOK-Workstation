@@ -679,32 +679,6 @@ static void amd64_trace_as_focus(struct cpu_state *cpu) {
         goto record_focus;
     return;
 
-#if 0
-    qword_t image_base = 0;
-    bool have_image_base = current != NULL &&
-        amd64_resolve_task_image_base(current, &image_base);
-    if (have_image_base) {
-        qword_t off = cpu->amd64_current_insn_rip - image_base;
-        if (off == 0x49a9e || off == 0x49aa3)
-            goto record_focus;
-    }
-
-    switch (cpu->amd64_current_insn_rip) {
-    case AMD64_AS_FOCUS_DISPATCH_RIP:
-    case AMD64_AS_FOCUS_CASE0_RIP:
-    case AMD64_AS_FOCUS_SOURCE_BRANCH_RIP:
-    case AMD64_AS_FOCUS_SOURCE_SET_RIP:
-    case AMD64_AS_FOCUS_SOURCE_CHECK_RIP:
-    case AMD64_AS_FOCUS_BUILD_RIP:
-    case AMD64_AS_FOCUS_TEMPLATE_MOFFS_RIP:
-    case AMD64_AS_FOCUS_TEMPLATE_MOFFS_CMP_RIP:
-        break;
-    default:
-        return;
-    }
-
-record_focus:
-#endif
 record_focus:
     if (amd64_as_focus_pid != current->pid) {
         memset(amd64_as_focus, 0, sizeof(amd64_as_focus));
