@@ -249,6 +249,30 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 @interface WorkspaceSettingsNavigationController : AboutNavigationController <WorkspaceTextScalable>
 @end
 
+// A Workspace Terminal window's content: its terminals as tabs. The window's
+// hostedTerminalViewController is always the selected tab, so everything that
+// works on "the window's terminal" (focus, text size, Snippets, the dock) works
+// on the tab showing. The strip of tab buttons shows only with two or more.
+// Tab 0's role is the window's own (workspaceTerminalRole: Session Shell,
+// System Console or a plain Terminal); a tab opened later is a plain Terminal.
+@interface ISHWorkspaceTerminalTabsViewController : UIViewController
+@property (nonatomic, weak) ISHWorkspaceContainedWindowView *windowView;
+// Opens a new tab in this window (a new shell).
+@property (nonatomic, copy) void (^newTabHandler)(void);
+@property (nonatomic, readonly) NSArray<TerminalViewController *> *tabs;
+@property (nonatomic, readonly) NSInteger selectedIndex;
+- (void)addTab:(TerminalViewController *)tab role:(nullable NSString *)role select:(BOOL)select;
+- (void)selectTabAtIndex:(NSInteger)index;
+// Ends that tab's shell and removes it; closing the last closes the window.
+- (void)closeTab:(TerminalViewController *)tab;
+- (void)disposeAllSessions;
+// The role a tab is saved and restored with.
+- (NSString *)roleForTab:(TerminalViewController *)tab;
+// After a restore: the tabs in their saved order, with their roles.
+- (void)arrangeTabs:(NSArray<TerminalViewController *> *)tabs roles:(NSArray<NSString *> *)roles selectedIndex:(NSInteger)selectedIndex;
+- (BOOL)selectTabShowingTerminalUUID:(NSUUID *)terminalUUID orSessionUUID:(BOOL)orSession;
+@end
+
 // A self-contained gauge that draws either a ring (default) or a horizontal bar, switching
 // live when the workspace gauge-style preference changes. Used by the status applets.
 @interface WorkspaceGaugeView : UIView
@@ -331,6 +355,7 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *ISHWorkspaceTh
 BOOL ISHWorkspaceThemeIdentifierIsValid(NSString *identifier);
 NSDictionary<NSString *, id> *ISHWorkspaceThemeRecordForIdentifier(NSString *identifier);
 BOOL ISHWorkspaceUsesRingGauges(void);
+NSString *ISHWorkspaceTitleForTerminalRole(NSString *terminalRole, Terminal *terminal);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
@@ -399,5 +424,7 @@ static CGRect ISHWorkspaceRectWithRoundedOriginPreservingSize(CGRect frame) {
     frame.origin.y = round(frame.origin.y);
     return frame;
 }
+
+static NSString *const ISHWorkspaceTerminalRoleGeneric = @"terminal";
 
 #pragma clang diagnostic pop
