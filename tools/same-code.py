@@ -46,6 +46,9 @@ WHAT IT IGNORES, and why each is safe for a move:
   from its superclass's @implementation runs the same. The ivars themselves
   are compared in the ivar list, and code that used a constant offset and now
   loads one is a change in the code, which is reported.
+- Where a zero-initialised variable is (__bss, __common or a common symbol:
+  making a static one hidden moves it), and its size beyond a multiple of 16
+  bytes, which is padding the next variable decides.
 - An Objective-C method moving between a class and one of its categories.
   Method names lose their "(Category)" part, and the class's methods,
   properties and protocols are compared as one set per class, over the class
@@ -85,7 +88,7 @@ S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL = 0xC, 0x12
 ZEROFILL = {S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL}
 R_UNSIGNED, R_SUBTRACTOR, R_ADDEND, R_POINTER_TO_GOT = 0, 1, 10, 7
 R_GOT = {5, 6, 7}   # GOT_LOAD_PAGE21, GOT_LOAD_PAGEOFF12, POINTER_TO_GOT
-CACHE_VERSION = b'same-code 5\n'
+CACHE_VERSION = b'same-code 6\n'
 DATA_RELOCS = {R_UNSIGNED, R_SUBTRACTOR, R_POINTER_TO_GOT}
 SKIP_SEGMENTS = {'__DWARF', '__LLVM'}
 SKIP_SECTIONS = {('__TEXT', '__eh_frame'), ('__LD', '__compact_unwind'),
@@ -196,6 +199,20 @@ class Summary:
         self.notes = []
 
 
+def zerofill_body(size):
+    # Zeroes: only the size matters, and a variable's size runs to where the
+    # next one starts, so it includes padding its neighbours decide. Rounded up
+    # to 16 bytes.
+    return ('zerofill', -(-size // 16) * 16)
+
+
+def zerofill_hash(size):
+    """A zero-initialised variable's hash, wherever the compiler put it: __bss,
+    __common, or a common symbol (a hidden tentative definition)."""
+    return hashlib.blake2b(repr((('zerofill',), zerofill_body(size), [])).encode('utf-8', 'replace'),
+                           digest_size=12).hexdigest()
+
+
 def summarize_obj(obj, summary, root):
     secs = obj.sections
     rel = os.path.relpath(obj.path, root)
@@ -295,7 +312,7 @@ def summarize_obj(obj, summary, root):
         a, b, names = atom
         data = obj.content(sec)
         if data is None:
-            return ('zerofill', b - a), []
+            return zerofill_body(b - a), []
         body = bytearray(data[a - sec['addr']:b - sec['addr']])
         targets = []
         addend = 0
@@ -348,8 +365,11 @@ def summarize_obj(obj, summary, root):
             return memo[key]
         memo[key] = 'cycle'
         body, targets = atom_norm(si, atom)
-        h = hashlib.blake2b(repr((secs[si]['seg'], secs[si]['sect'], body if isinstance(body, bytes) else body,
-                                  targets)).encode('utf-8', 'replace'), digest_size=12).hexdigest()
+        # __bss and __common are both zeroes; a static zero-initialised
+        # variable made hidden moves from one to the other.
+        where = ('zerofill',) if secs[si]['type'] in ZEROFILL else (secs[si]['seg'], secs[si]['sect'])
+        h = hashlib.blake2b(repr((where, body, targets)).encode('utf-8', 'replace'),
+                            digest_size=12).hexdigest()
         memo[key] = h
         return h
 
@@ -411,7 +431,7 @@ def summarize_obj(obj, summary, root):
     # common symbols
     for s in obj.syms:
         if not s['type'] & N_STAB and (s['type'] & N_TYPE) == N_UNDF and s['type'] & N_EXT and s['value']:
-            summary.entities[norm_name(s['name'])].append(('common:%d' % s['value'], s['value'], rel, True, []))
+            summary.entities[norm_name(s['name'])].append((zerofill_hash(s['value']), s['value'], rel, True, []))
 
 
 def summarize(root, prefixes=(), listed=None):
@@ -563,6 +583,11 @@ SELF_TEST_TWICE = '- (NSInteger)twice { NSAssert(self.count >= 0, @"neg"); dispa
 SELF_TEST_REPORT = '- (void)report { NSLog(@"%s %ld", __func__, (long)BoxShared); dispatch_async(dispatch_get_main_queue(), ^{ NSLog(@"later %ld", (long)self.count); }); }\n'
 
 
+ZF_USE = 'void *zf_get(void) { return zf_live; }\n'
+ZF = ('static void *zf_live;\nstatic char zf_key;\nstatic char zf_key2;\n'
+      'void zf_set(void *p) { zf_live = p; zf_key = 1; zf_key2 = 2; }\n' + ZF_USE)
+
+
 def self_test():
     """The comparator's controls: moves that must pass, changes that must fail."""
     import shutil
@@ -589,6 +614,11 @@ def self_test():
          {'a.c': C.replace(g_line, ''), 'b.c': '#include <stdio.h>\nextern const char *names[];\n' + g_line}, False),
         ('C: static helper moved out (inlining lost)', {'a.c': C},
          {'a.c': C.replace(helper, 'int helper(int x);\n'), 'h.c': helper.replace('static ', '')}, False),
+        ('C: zeroed static made hidden, used from another file', {'a.c': ZF},
+         {'a.c': ZF.replace('static void *zf_live;', hidden + 'void *zf_live;').replace(ZF_USE, ''),
+          'b.c': hidden + 'extern void *zf_live;\n' + ZF_USE}, True),
+        ('C: zeroed static given a value', {'a.c': ZF},
+         {'a.c': ZF.replace('static void *zf_live;', 'static void *zf_live = (void *)1;')}, False),
         ('ObjC: method moved into a category in another file', objc_base,
          {'a.m': objc_class, 'b.m': objc_cat}, True),
         ('ObjC: +load moved into the category', objc_base,
