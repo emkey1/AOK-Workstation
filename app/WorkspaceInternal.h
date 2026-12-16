@@ -14,6 +14,12 @@
 #import "TerminalViewController.h"
 #import "WorkspaceViewController.h"
 
+// These declarations came from WorkspaceViewController.m, where nothing checks
+// that a nullability mark on one pointer is matched on the rest. Marking the
+// others now would change what they mean; this keeps them as they were.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnullability-completeness"
+
 @class ISHWorkspaceContainedWindowView;
 
 @interface WorkspaceViewController () <UIGestureRecognizerDelegate>
@@ -229,3 +235,12 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 // Settings in a Workspace window; see its branch in the factory below.
 @interface WorkspaceSettingsNavigationController : AboutNavigationController <WorkspaceTextScalable>
 @end
+
+// Helpers the tools call, defined in WorkspaceViewController.m. Hidden, so
+// a call or an address in another file is reached directly and not
+// through the GOT: the same code as when they were static.
+#pragma GCC visibility push(hidden)
+BOOL ISHWorkspaceUsesPhoneLayout(void);
+#pragma GCC visibility pop
+
+#pragma clang diagnostic pop
