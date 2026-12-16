@@ -113,6 +113,7 @@
 - (void)presentEditLauncherShortcutAtPath:(NSArray<NSNumber *> *)path index:(NSUInteger)index;
 - (void)autosizeLauncherWindowForItemCount:(NSUInteger)itemCount showsBackRow:(BOOL)showsBackRow;
 - (void)applyWorkspaceWallpaperImage:(UIImage *)image;
+- (BOOL)isGlobalToolIdentifier:(NSString *)toolIdentifier;
 
 @end
 
@@ -300,6 +301,8 @@ typedef void (^ISHWorkspaceLauncherMutationBlock)(NSMutableArray<NSDictionary<NS
 // a call or an address in another file is reached directly and not
 // through the GOT: the same code as when they were static.
 #pragma GCC visibility push(hidden)
+// The live Workspace, or nil; defined in WorkspaceViewController.m.
+extern __weak WorkspaceViewController *ISHWorkspaceActiveController;
 BOOL ISHWorkspaceUsesPhoneLayout(void);
 NSString *ISHWorkspaceNetworkSummaryText(void);
 CGFloat ISHWorkspaceCurrentDensity(void);
@@ -356,6 +359,7 @@ BOOL ISHWorkspaceThemeIdentifierIsValid(NSString *identifier);
 NSDictionary<NSString *, id> *ISHWorkspaceThemeRecordForIdentifier(NSString *identifier);
 BOOL ISHWorkspaceUsesRingGauges(void);
 NSString *ISHWorkspaceTitleForTerminalRole(NSString *terminalRole, Terminal *terminal);
+NSArray<NSString *> *ISHWorkspaceOpenableToolIdentifiers(void);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
