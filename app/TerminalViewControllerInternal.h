@@ -156,7 +156,9 @@
 - (void)presentSessionMenuFromView:(UIView *)sourceView;
 - (void)saveSessionFromKeyCommand:(__unused id)sender;
 - (void)_scheduleSaveProgressHUD;
-- (void)_dismissSaveProgressHUDThen:(nullable void (^)(void))next;
+// `next` may be nil. Not annotated here: one annotation in this header makes
+// clang ask for one on every pointer in it (-Wnullability-completeness).
+- (void)_dismissSaveProgressHUDThen:(void (^)(void))next;
 - (void)saveSessionFromBar:(__unused id)sender;
 - (void)flashSaveSessionConfirmation;
 @end
