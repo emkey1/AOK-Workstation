@@ -69,7 +69,6 @@ typedef NS_ENUM(NSInteger, MotePadEntryType) {
 
 - (nullable NSArray<MotePadDirectoryEntry *> *)listDirectoryAtGuestPath:(NSString *)guestPath;
 - (nullable NSString *)readTextFileAtGuestPath:(NSString *)guestPath error:(NSError **)error;
-- (BOOL)writeText:(NSString *)text toGuestPath:(NSString *)guestPath error:(NSError **)error;
 
 // Whether a path exists, and (optionally) whether it's a directory.
 - (BOOL)fileExistsAtGuestPath:(NSString *)guestPath isDirectory:(nullable BOOL *)isDirectory;

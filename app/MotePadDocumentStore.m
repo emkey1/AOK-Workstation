@@ -6,6 +6,7 @@
 #import "MotePadDocumentStore.h"
 #import "AppDelegate.h"
 #import "AppGroup.h"
+#import "GuestFileBridge.h"
 
 #include <fcntl.h>
 #include <stdlib.h>
@@ -34,9 +35,6 @@
 #ifndef DT_LNK
 #define DT_LNK 10
 #endif
-
-// How many levels of guest symlink to resolve manually before giving up.
-#define MOTEPAD_MAX_SYMLINK_DEPTH 8
 
 
 @implementation MotePadDirectoryEntry
@@ -84,13 +82,13 @@
 - (void)writeText:(NSString *)text
       toGuestPath:(NSString *)guestPath
        completion:(void (^)(BOOL, NSError * _Nullable))completion {
-    NSString *snapshot = [text copy];
-    NSString *path = [guestPath copy];
-    dispatch_async(MotePadDocumentStore.ioQueue, ^{
-        NSError *error = nil;
-        BOOL ok = [self writeText:snapshot toGuestPath:path error:&error];
-        dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(ok, error); });
-    });
+    // The file bridge's write, on its lanes: per-path ordering with the file
+    // manager's own writes, and its checks (a symlink out of /AOK/persist is
+    // refused, never followed with host calls).
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+    [ISHGuestFileBridge.sharedBridge writeData:data
+                                   toGuestPath:[self normalizedGuestPath:guestPath]
+                                    completion:completion];
 }
 
 - (void)defaultDirectoryGuestPathWithCompletion:(void (^)(NSString *))completion {
@@ -330,245 +328,6 @@
     if (text == nil)  // non-UTF-8: degrade gracefully rather than refuse to open
         text = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
     return text ?: @"";
-}
-
-#pragma mark Writing
-
-- (BOOL)writeText:(NSString *)text toGuestPath:(NSString *)guestPath error:(NSError **)error {
-    guestPath = [self normalizedGuestPath:guestPath];
-    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
-
-    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
-    if (hostURL != nil) {
-        // A symlink to a regular file is written through (NSDataWritingAtomic would
-        // otherwise replace the link itself); anything else that exists and is not a
-        // regular file (FIFO, socket, device) is refused rather than clobbered.
-        struct stat lst;
-        if (lstat(hostURL.fileSystemRepresentation, &lst) == 0) {
-            if (S_ISLNK(lst.st_mode)) {
-                char resolved[PATH_MAX];
-                if (realpath(hostURL.fileSystemRepresentation, resolved) == NULL) {
-                    if (error) *error = [self errorWithCode:0 message:NSLocalizedString(@"Cannot save through a broken symbolic link", @"File error shown in MotePad")];
-                    return NO;
-                }
-                struct stat rst;
-                if (stat(resolved, &rst) != 0 || !S_ISREG(rst.st_mode)) {
-                    if (error) *error = [self errorWithCode:0 message:NSLocalizedString(@"That path is not a regular file", @"File error shown in MotePad")];
-                    return NO;
-                }
-                hostURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:resolved] isDirectory:NO];
-            } else if (!S_ISREG(lst.st_mode)) {
-                if (error) *error = [self errorWithCode:0 message:NSLocalizedString(@"That path is not a regular file", @"File error shown in MotePad")];
-                return NO;
-            }
-        }
-        [NSFileManager.defaultManager createDirectoryAtURL:hostURL.URLByDeletingLastPathComponent
-                               withIntermediateDirectories:YES attributes:nil error:NULL];
-        return [data writeToURL:hostURL options:NSDataWritingAtomic error:error];
-    }
-
-    __block BOOL ok = NO;
-    __block NSError *localError = nil;
-    BOOL hadContext = [self withGuestTaskContext:^{
-        ok = [self writeData:data toGuestPathViaVFS:guestPath error:&localError];
-    }];
-    if (!hadContext) {
-        if (error) *error = [self errorWithCode:0 message:NSLocalizedString(@"Guest filesystem not ready", @"File error shown in MotePad")];
-        return NO;
-    }
-    if (!ok && error) *error = localError;
-    return ok;
-}
-
-// Resolves guest symlinks in the final path component so a save through a symlink
-// updates the target instead of the rename below replacing the link with a regular
-// file. Stops at the first non-link (or nonexistent) path. Returns nil if the chain
-// is deeper than MOTEPAD_MAX_SYMLINK_DEPTH (caller falls back to the in-place write,
-// whose generic_open follows arbitrarily deep chains).
-// Caller must already hold a borrowed task context.
-- (NSString *)resolvedGuestWriteTargetForPath:(NSString *)guestPath {
-    NSString *path = guestPath;
-    for (int depth = 0; depth < MOTEPAD_MAX_SYMLINK_DEPTH; depth++) {
-        struct statbuf st;
-        memset(&st, 0, sizeof(st));
-        if (generic_statat(AT_PWD, path.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW_) < 0)
-            return path;  // doesn't exist yet: create right here
-        if (!S_ISLNK(st.mode))
-            return path;
-        char target[MAX_PATH];
-        ssize_t n = generic_readlinkat(AT_PWD, path.fileSystemRepresentation, target, sizeof(target) - 1);
-        if (n <= 0 || (size_t)n >= sizeof(target))
-            return path;
-        target[n] = '\0';
-        NSString *targetString = [NSString stringWithUTF8String:target];
-        if (targetString == nil)
-            return path;
-        if ([targetString hasPrefix:@"/"])
-            path = [self normalizedGuestPath:targetString];
-        else
-            path = [self normalizedGuestPath:
-                    [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:targetString]];
-    }
-    return nil;
-}
-
-// Hand a freshly created guest file to the account "Open Everything as Default
-// User" logs the user into; a no-op when the preference is off or the rootfs
-// has no such account, and best-effort beyond that. A copy of the bridge's
-// ISHApplyDefaultOwnerForCreation, like the writers below, until this store
-// migrates onto the bridge. Caller must already hold a borrowed task context.
-static void MotePadApplyDefaultOwnerForCreation(NSString *path) {
-    NSInteger ownerUid = 0, ownerGid = 0;
-    if (![AppDelegate headlessCommandAccountOwner:&ownerUid gid:&ownerGid])
-        return;
-    generic_setattrat(AT_PWD, path.fileSystemRepresentation, make_attr(uid, (uid_t_)ownerUid), false);
-    generic_setattrat(AT_PWD, path.fileSystemRepresentation, make_attr(gid, (uid_t_)ownerGid), false);
-}
-
-// Atomic guest-VFS write: write everything to a temp file in the same directory,
-// fsync it, then rename over the target. A mid-write failure (ENOSPC, ...) can then
-// never leave the user's file truncated — the original survives untouched and the
-// temp is unlinked. Falls back to an in-place write with stash/restore when the
-// filesystem has no rename (or the symlink chain is too deep to resolve).
-// Caller must already hold a borrowed task context.
-- (BOOL)writeData:(NSData *)data toGuestPathViaVFS:(NSString *)guestPath error:(NSError **)error {
-    NSString *target = [self resolvedGuestWriteTargetForPath:guestPath];
-    if (target == nil)
-        return [self writeDataInPlace:data toGuestPathViaVFS:guestPath mode:0644 error:error];
-
-    // Preserve the existing file's permissions; refuse to clobber a non-regular file.
-    int mode = 0644;
-    BOOL existed = NO;
-    struct statbuf st;
-    memset(&st, 0, sizeof(st));
-    if (generic_statat(AT_PWD, target.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW_) >= 0) {
-        if (!S_ISREG(st.mode)) {
-            if (error) *error = [self errorWithCode:0 message:NSLocalizedString(@"That path is not a regular file", @"File error shown in MotePad")];
-            return NO;
-        }
-        mode = (int)(st.mode & 07777);
-        existed = YES;
-    }
-
-    // Deterministic temp name in the same directory: a leftover from a crashed
-    // earlier save is unlinked and recreated (all writes go through one serial
-    // queue, so two saves can never race on it). Unlink rather than truncate so a
-    // stale temp with restrictive permissions can't make the reopen fail.
-    NSString *tmpPath = [target.stringByDeletingLastPathComponent stringByAppendingPathComponent:
-                         [NSString stringWithFormat:@".%@.motepad-tmp", target.lastPathComponent]];
-    generic_unlinkat(AT_PWD, tmpPath.fileSystemRepresentation);  // ignore result; usually ENOENT
-
-    struct fd *fd = generic_open(tmpPath.fileSystemRepresentation, O_WRONLY_ | O_CREAT_ | O_TRUNC_, mode);
-    if (IS_ERR(fd)) {
-        if (error) *error = [self errorWithCode:(int)PTR_ERR(fd) message:NSLocalizedString(@"Cannot create file", @"File error shown in MotePad")];
-        return NO;
-    }
-    const char *bytes = data.bytes;
-    size_t remaining = data.length;
-    BOOL ok = YES;
-    while (remaining > 0) {
-        ssize_t n = generic_write(fd, bytes, remaining);
-        if (n <= 0) { ok = NO; break; }
-        bytes += n;
-        remaining -= (size_t)n;
-    }
-    if (ok && fd->ops->fsync != NULL)
-        fd->ops->fsync(fd);
-    fd_close(fd);
-    if (!ok) {
-        generic_unlinkat(AT_PWD, tmpPath.fileSystemRepresentation);
-        if (error) *error = [self errorWithCode:0 message:NSLocalizedString(@"Failed writing file", @"File error shown in MotePad")];
-        return NO;
-    }
-
-    // The rename replaces the target's inode with one the borrowed pid-1 task
-    // created, so a save over a user-owned file would silently hand it to root
-    // and the user's own session could no longer write it. Restore the displaced
-    // owner on the temp first (best-effort; on a realfs mount chown maps to a
-    // host fchownat the sandboxed app cannot perform); a brand-new file goes to
-    // the default-user account instead. Same as -[ISHGuestFileBridge
-    // writeDataViaVFS:toGuestPath:error:], until this store migrates onto it.
-    if (existed) {
-        generic_setattrat(AT_PWD, tmpPath.fileSystemRepresentation, make_attr(uid, st.uid), false);
-        generic_setattrat(AT_PWD, tmpPath.fileSystemRepresentation, make_attr(gid, st.gid), false);
-    } else {
-        MotePadApplyDefaultOwnerForCreation(tmpPath);
-    }
-
-    int err = generic_renameat(AT_PWD, tmpPath.fileSystemRepresentation,
-                               AT_PWD, target.fileSystemRepresentation, 0);
-    if (err < 0) {
-        // Filesystem without rename (e.g. proc). Clean up the temp and fall back to
-        // the guarded in-place write so saving still works where it possibly can.
-        generic_unlinkat(AT_PWD, tmpPath.fileSystemRepresentation);
-        return [self writeDataInPlace:data toGuestPathViaVFS:target mode:mode error:error];
-    }
-    return YES;
-}
-
-// Non-atomic fallback for filesystems without rename: stash the old contents first,
-// attempt the truncating write, and restore the stash if the write fails so the
-// user's file is never left truncated silently.
-// Caller must already hold a borrowed task context.
-- (BOOL)writeDataInPlace:(NSData *)data toGuestPathViaVFS:(NSString *)guestPath mode:(int)mode error:(NSError **)error {
-    // Refuse to open-and-truncate anything that isn't a regular file (or absent).
-    BOOL existed = NO;
-    struct statbuf st;
-    memset(&st, 0, sizeof(st));
-    if (generic_statat(AT_PWD, guestPath.fileSystemRepresentation, &st, 0) >= 0) {
-        if (!S_ISREG(st.mode)) {
-            if (error) *error = [self errorWithCode:0 message:NSLocalizedString(@"That path is not a regular file", @"File error shown in MotePad")];
-            return NO;
-        }
-        existed = YES;
-    }
-    NSData *previous = [self readGuestFileViaVFS:guestPath error:NULL];  // nil if the file is new
-
-    struct fd *fd = generic_open(guestPath.fileSystemRepresentation, O_WRONLY_ | O_CREAT_ | O_TRUNC_, mode);
-    if (IS_ERR(fd)) {
-        if (error) *error = [self errorWithCode:(int)PTR_ERR(fd) message:NSLocalizedString(@"Cannot create file", @"File error shown in MotePad")];
-        return NO;
-    }
-    BOOL ok = [self writeAllData:data toOpenFd:fd];
-    fd_close(fd);
-    if (ok) {
-        // In place into an existing file keeps its inode and owner; only a
-        // creation needs handing to the default-user account.
-        if (!existed)
-            MotePadApplyDefaultOwnerForCreation(guestPath);
-        return YES;
-    }
-
-    // The write failed mid-stream; try to put the old contents back.
-    BOOL restored = NO;
-    if (previous != nil) {
-        struct fd *restoreFd = generic_open(guestPath.fileSystemRepresentation,
-                                            O_WRONLY_ | O_CREAT_ | O_TRUNC_, mode);
-        if (!IS_ERR(restoreFd)) {
-            restored = [self writeAllData:previous toOpenFd:restoreFd];
-            fd_close(restoreFd);
-        }
-    }
-    if (error) {
-        NSString *message = restored
-            ? NSLocalizedString(@"Failed writing file (the previous contents were restored)", @"File error shown in MotePad")
-            : NSLocalizedString(@"Failed writing file, and the previous contents could not be restored", @"File error shown in MotePad");
-        *error = [self errorWithCode:0 message:message];
-    }
-    return NO;
-}
-
-- (BOOL)writeAllData:(NSData *)data toOpenFd:(struct fd *)fd {
-    const char *bytes = data.bytes;
-    size_t remaining = data.length;
-    while (remaining > 0) {
-        ssize_t n = generic_write(fd, bytes, remaining);
-        if (n <= 0)
-            return NO;
-        bytes += n;
-        remaining -= (size_t)n;
-    }
-    return YES;
 }
 
 #pragma mark Existence / defaults
