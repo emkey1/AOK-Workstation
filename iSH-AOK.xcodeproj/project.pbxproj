@@ -209,6 +209,12 @@
 		BB28C79326896B1F00BDC834 /* AltIconViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB267FA523A48F1500ED7CAF /* AltIconViewController.m */; };
 		BB28C79426896B1F00BDC834 /* AboutNavigationController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB1D9D92234A8FE100F364E8 /* AboutNavigationController.m */; };
 		BB28C79526896B1F00BDC834 /* TerminalViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB792B571F96D90D00FFB7A4 /* TerminalViewController.m */; };
+		AF72E1768B5BCD58B7475B2C /* TerminalViewController+ToolbarKeys.m in Sources */ = {isa = PBXBuildFile; fileRef = 25F5F403585B1F1F7FA68838 /* TerminalViewController+ToolbarKeys.m */; };
+		B7FBC65D247CE5BCB49004CA /* TerminalViewController+Switcher.m in Sources */ = {isa = PBXBuildFile; fileRef = 5B6899398607E541B8542089 /* TerminalViewController+Switcher.m */; };
+		D05879881E00121F52DDADF2 /* TerminalViewController+Sessions.m in Sources */ = {isa = PBXBuildFile; fileRef = 0B329B28DE2ADF9E16E39BE9 /* TerminalViewController+Sessions.m */; };
+		365627B9082397BE79FF421E /* TerminalViewController+SessionMenu.m in Sources */ = {isa = PBXBuildFile; fileRef = DCD641E61665BE4BE64576F0 /* TerminalViewController+SessionMenu.m */; };
+		B86A20E0B1DFBD214E481548 /* TerminalViewController+Layout.m in Sources */ = {isa = PBXBuildFile; fileRef = 41AA8AC4BF7F13F6DF20DED6 /* TerminalViewController+Layout.m */; };
+		3A44C4B2A992440C0B9143DD /* TerminalViewController+FindBar.m in Sources */ = {isa = PBXBuildFile; fileRef = FE3EB2529F11D373492E6505 /* TerminalViewController+FindBar.m */; };
 		BB28C79626896B1F00BDC834 /* ProgressReportViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BBAEE33B249BDADC0069EBB5 /* ProgressReportViewController.m */; };
 		BB28C79726896B1F00BDC834 /* TerminalView.m in Sources */ = {isa = PBXBuildFile; fileRef = BB78AB2A1FAD22440013E782 /* TerminalView.m */; };
 		BB28C79826896B1F00BDC834 /* ScrollbarView.m in Sources */ = {isa = PBXBuildFile; fileRef = BB23F58C231E1D1400585522 /* ScrollbarView.m */; };
@@ -839,6 +845,12 @@
 		E56BF67142EB9A689EA13AA8 /* Diagnostics.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Diagnostics.m; sourceTree = "<group>"; };
 		BB792B561F96D90D00FFB7A4 /* TerminalViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TerminalViewController.h; sourceTree = "<group>"; };
 		BB792B571F96D90D00FFB7A4 /* TerminalViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TerminalViewController.m; sourceTree = "<group>"; };
+		25F5F403585B1F1F7FA68838 /* TerminalViewController+ToolbarKeys.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "TerminalViewController+ToolbarKeys.m"; sourceTree = "<group>"; };
+		5B6899398607E541B8542089 /* TerminalViewController+Switcher.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "TerminalViewController+Switcher.m"; sourceTree = "<group>"; };
+		0B329B28DE2ADF9E16E39BE9 /* TerminalViewController+Sessions.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "TerminalViewController+Sessions.m"; sourceTree = "<group>"; };
+		DCD641E61665BE4BE64576F0 /* TerminalViewController+SessionMenu.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "TerminalViewController+SessionMenu.m"; sourceTree = "<group>"; };
+		41AA8AC4BF7F13F6DF20DED6 /* TerminalViewController+Layout.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "TerminalViewController+Layout.m"; sourceTree = "<group>"; };
+		FE3EB2529F11D373492E6505 /* TerminalViewController+FindBar.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "TerminalViewController+FindBar.m"; sourceTree = "<group>"; };
 		BB792B5A1F96D90D00FFB7A4 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Terminal.storyboard; sourceTree = "<group>"; };
 		BB792B5C1F96D90D00FFB7A4 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB792B5F1F96D90D00FFB7A4 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -1311,6 +1323,12 @@
 				C0A000032E00000300000003 /* WorkspaceViewController.m */,
 				BB792B561F96D90D00FFB7A4 /* TerminalViewController.h */,
 				BB792B571F96D90D00FFB7A4 /* TerminalViewController.m */,
+				25F5F403585B1F1F7FA68838 /* TerminalViewController+ToolbarKeys.m */,
+				5B6899398607E541B8542089 /* TerminalViewController+Switcher.m */,
+				0B329B28DE2ADF9E16E39BE9 /* TerminalViewController+Sessions.m */,
+				DCD641E61665BE4BE64576F0 /* TerminalViewController+SessionMenu.m */,
+				41AA8AC4BF7F13F6DF20DED6 /* TerminalViewController+Layout.m */,
+				FE3EB2529F11D373492E6505 /* TerminalViewController+FindBar.m */,
 				BB792B591F96D90D00FFB7A4 /* Terminal.storyboard */,
 				BBFB557D21587B2B00DFE6DE /* Bar */,
 				BB78AB291FAD22440013E782 /* TerminalView.h */,
@@ -2486,6 +2504,12 @@
 				496C7AB227CC697E005D7613 /* Theme.m in Sources */,
 				BB28C79426896B1F00BDC834 /* AboutNavigationController.m in Sources */,
 				BB28C79526896B1F00BDC834 /* TerminalViewController.m in Sources */,
+				AF72E1768B5BCD58B7475B2C /* TerminalViewController+ToolbarKeys.m in Sources */,
+				B7FBC65D247CE5BCB49004CA /* TerminalViewController+Switcher.m in Sources */,
+				D05879881E00121F52DDADF2 /* TerminalViewController+Sessions.m in Sources */,
+				365627B9082397BE79FF421E /* TerminalViewController+SessionMenu.m in Sources */,
+				B86A20E0B1DFBD214E481548 /* TerminalViewController+Layout.m in Sources */,
+				3A44C4B2A992440C0B9143DD /* TerminalViewController+FindBar.m in Sources */,
 				BBC3863F276817AD00CC8C2E /* CurrentRoot.m in Sources */,
 				BB28C79626896B1F00BDC834 /* ProgressReportViewController.m in Sources */,
 				BB28C79726896B1F00BDC834 /* TerminalView.m in Sources */,
