@@ -333,36 +333,14 @@
     }
     if (_suspendInProgress)
         return;
-    // The Wayland desktop and GPU programs cannot be saved: ask first.
-    ISHSuspendSessionConfirmGPUThen(self, @"Save", ^(BOOL leaveOutGPU) {
-        _suspendInProgress = YES;
+    ISHSaveSessionThen(self, ^{
+        self->_suspendInProgress = YES;
         [self refreshSuspendCard];
-
-        // OFF the main thread: the save freezes every guest task, writes the image
-        // and thaws before it returns, and on a large session that is long enough
-        // to be a visible stall. The guest is stopped for that time either way --
-        // it is the UI that must not be.
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            int err = ISHSuspendSessionSaveNow(leaveOutGPU);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self->_suspendInProgress = NO;
-                [self refreshSuspendCard];
-                if (err != 0) {
-                    struct checkpoint_status ck;
-                    checkpoint_get_status(&ck);
-                    UIAlertController *alert = [UIAlertController
-                        alertControllerWithTitle:NSLocalizedString(@"Session not saved", @"alert title")
-                                         message:ck.last_refusal[0] != '\0'
-                                                 ? @(ck.last_refusal)
-                                                 : NSLocalizedString(@"AOK-Workstation could not write the session.", @"alert message when saving the session failed")
-                                  preferredStyle:UIAlertControllerStyleAlert];
-                    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button")
-                                                              style:UIAlertActionStyleDefault
-                                                            handler:nil]];
-                    [self presentViewController:alert animated:YES completion:nil];
-                }
-            });
-        });
+    }, ^(int err, const struct checkpoint_status *ck) {
+        self->_suspendInProgress = NO;
+        [self refreshSuspendCard];
+        if (err != 0)
+            ISHPresentSessionNotSavedAlert(self, ck);
     });
 }
 

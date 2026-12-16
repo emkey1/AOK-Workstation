@@ -555,36 +555,19 @@ static NSString *ISHWorkspaceLauncherTerminalRoleForCommand(NSString *command) {
     }
     if (self.rootMenuSaveInProgress)
         return;
-    // The Wayland desktop and GPU programs cannot be saved: ask first.
-    ISHSuspendSessionConfirmGPUThen(self, @"Save", ^(BOOL leaveOutGPU) {
+    ISHSaveSessionThen(self, ^{
         self.rootMenuSaveInProgress = YES;
         [self showDesktopToastWithText:NSLocalizedString(@"  Saving session…  ", @"toast while saving the session") holdFor:-1.0];
-        // Off the main thread; see suspendSessionShortcut for why.
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            int err = ISHSuspendSessionSaveNow(leaveOutGPU);
-            struct checkpoint_status ck;
-            checkpoint_get_status(&ck);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.rootMenuSaveInProgress = NO;
-                if (err == 0) {
-                    [self showDesktopToastWithText:
-                        [NSString stringWithFormat:NSLocalizedString(@"  Session saved — %lu processes  ", @"toast after saving the session"), ck.tasks]
-                                           holdFor:2.5];
-                    return;
-                }
-                [self hideDesktopToast];
-                UIAlertController *alert = [UIAlertController
-                    alertControllerWithTitle:NSLocalizedString(@"Session not saved", @"alert title")
-                                     message:ck.last_refusal[0] != '\0'
-                                             ? @(ck.last_refusal)
-                                             : NSLocalizedString(@"AOK-Workstation could not write the session.", @"alert message when saving the session failed")
-                              preferredStyle:UIAlertControllerStyleAlert];
-                [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button")
-                                                          style:UIAlertActionStyleDefault
-                                                        handler:nil]];
-                [self presentViewController:alert animated:YES completion:nil];
-            });
-        });
+    }, ^(int err, const struct checkpoint_status *ck) {
+        self.rootMenuSaveInProgress = NO;
+        if (err == 0) {
+            [self showDesktopToastWithText:
+                [NSString stringWithFormat:NSLocalizedString(@"  Session saved — %lu processes  ", @"toast after saving the session"), ck->tasks]
+                                   holdFor:2.5];
+            return;
+        }
+        [self hideDesktopToast];
+        ISHPresentSessionNotSavedAlert(self, ck);
     });
 }
 

@@ -342,36 +342,25 @@ static const NSTimeInterval kSaveProgressDelay = 0.4;
 - (void)saveSessionFromBar:(__unused id)sender {
     if (self.saveSessionInProgress)
         return;
-    // The Wayland desktop and GPU programs cannot be saved: ask first.
-    ISHSuspendSessionConfirmGPUThen(self, @"Save", ^(BOOL leaveOutGPU) {
+    // A save is measured at ~260ms for a nine-process session, which is why
+    // the confirmation has to linger: the work is over before a spinner would
+    // have finished appearing.
+    ISHSaveSessionThen(self, ^{
         self.saveSessionInProgress = YES;
         self.saveSessionButton.enabled = NO;
         [self _scheduleSaveProgressHUD];
-
-        // OFF the main thread: the save freezes every guest task, writes the image
-        // and thaws before it returns. The guest is stopped for that time either
-        // way -- it is the UI that must not be. Measured at ~260ms for a nine
-        // process session, which is why the confirmation below has to linger: the
-        // work is over before a spinner would have finished appearing.
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            int err = ISHSuspendSessionSaveNow(leaveOutGPU);
-            struct checkpoint_status ck;
-            checkpoint_get_status(&ck);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.saveSessionInProgress = NO;
-                self.saveSessionButton.enabled = YES;
-                [self _dismissSaveProgressHUDThen:^{
-                    if (err == 0) {
-                        [self flashSaveSessionConfirmation];
-                        return;
-                    }
-                    [self showMessage:NSLocalizedString(@"Session not saved", @"Alert title")
-                             subtitle:ck.last_refusal[0] != '\0'
-                                      ? @(ck.last_refusal)
-                                      : NSLocalizedString(@"AOK-Workstation could not write the session.", @"Session save failure message")];
-                }];
-            });
-        });
+    }, ^(int err, const struct checkpoint_status *ck) {
+        NSString *refusal = ck->last_refusal[0] != '\0' ? @(ck->last_refusal) : nil;
+        self.saveSessionInProgress = NO;
+        self.saveSessionButton.enabled = YES;
+        [self _dismissSaveProgressHUDThen:^{
+            if (err == 0) {
+                [self flashSaveSessionConfirmation];
+                return;
+            }
+            [self showMessage:NSLocalizedString(@"Session not saved", @"Alert title")
+                     subtitle:refusal ?: NSLocalizedString(@"AOK-Workstation could not write the session.", @"Session save failure message")];
+        }];
     });
 }
 

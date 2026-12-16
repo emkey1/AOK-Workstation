@@ -168,6 +168,20 @@ void ISHPresentFinalScreen(NSString *_Nonnull title, NSString *_Nonnull message)
 void ISHSuspendSessionConfirmGPUThen(UIViewController *host, NSString *verb,
                                      void (^proceed)(BOOL leaveOutGPU));
 
+// What every Save button does after its own checks: the GPU question
+// (ISHSuspendSessionConfirmGPUThen), then ISHSuspendSessionSaveNow OFF the
+// main thread -- the save freezes every guest task, writes the image and
+// thaws before it returns, and on a large session that is a visible stall;
+// the guest is stopped for that time either way, the UI must not be.
+// `started` runs once the save is agreed, before it begins; `finished` runs
+// on the main queue with its result (0: saved) and the checkpoint status
+// after it, valid only during the call. Either may be nil. Main thread.
+struct checkpoint_status;
+void ISHSaveSessionThen(UIViewController *_Nonnull host, void (^_Nullable started)(void),
+                        void (^_Nullable finished)(int err, const struct checkpoint_status *_Nonnull ck));
+// "Session not saved", giving the refusal the checkpoint recorded, if any.
+void ISHPresentSessionNotSavedAlert(UIViewController *_Nonnull host, const struct checkpoint_status *_Nonnull ck);
+
 // ---- saved sessions -----------------------------------------------------
 // A session belongs to the root it was saved on. These are the current root's
 // (the booted one, or before the boot the default), plus any image no root can

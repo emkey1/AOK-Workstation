@@ -195,28 +195,10 @@ static NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceSceneDescriptors(UIW
         [sheet addActionWithTitle:NSLocalizedString(@"Save Session Now", @"session sheet action")
                             style:UIAlertActionStyleDefault
                           handler:^(__unused UIAlertAction *a) {
-            // The Wayland desktop and GPU programs cannot be saved: ask first.
-            ISHSuspendSessionConfirmGPUThen(self, @"Save", ^(BOOL leaveOutGPU) {
-                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                    int err = ISHSuspendSessionSaveNow(leaveOutGPU);
-                    struct checkpoint_status after;
-                    checkpoint_get_status(&after);
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (err == 0)
-                            return;   // the confirmation is the absence of a complaint
-                        UIAlertController *alert =
-                            [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Session not saved", @"alert title")
-                                                                message:after.last_refusal[0] != '\0'
-                                                                        ? @(after.last_refusal)
-                                                                        : NSLocalizedString(@"AOK-Workstation could not write the session.", @"alert message when saving the session failed")
-                                                         preferredStyle:UIAlertControllerStyleAlert];
-                        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button")
-                                                                  style:UIAlertActionStyleCancel
-                                                                handler:nil]];
-                        if (presenter.presentedViewController == nil)
-                            [presenter presentViewController:alert animated:YES completion:nil];
-                    });
-                });
+            ISHSaveSessionThen(self, nil, ^(int err, const struct checkpoint_status *ck) {
+                // The confirmation is the absence of a complaint.
+                if (err != 0 && presenter.presentedViewController == nil)
+                    ISHPresentSessionNotSavedAlert(presenter, ck);
             });
         }];
     } else {

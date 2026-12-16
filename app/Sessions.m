@@ -621,6 +621,36 @@ void ISHSessionPresentResumePicker(UIViewController *host,
     [sheet presentFromViewController:host source:nil];
 }
 
+void ISHSaveSessionThen(UIViewController *host, void (^started)(void),
+                        void (^finished)(int err, const struct checkpoint_status *ck)) {
+    ISHSuspendSessionConfirmGPUThen(host, @"Save", ^(BOOL leaveOutGPU) {
+        if (started != nil)
+            started();
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            int err = ISHSuspendSessionSaveNow(leaveOutGPU);
+            struct checkpoint_status ck;
+            checkpoint_get_status(&ck);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (finished != nil)
+                    finished(err, &ck);
+            });
+        });
+    });
+}
+
+void ISHPresentSessionNotSavedAlert(UIViewController *host, const struct checkpoint_status *ck) {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:NSLocalizedString(@"Session not saved", @"alert title")
+                         message:ck->last_refusal[0] != '\0'
+                                 ? @(ck->last_refusal)
+                                 : NSLocalizedString(@"AOK-Workstation could not write the session.", @"alert message when saving the session failed")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button")
+                                              style:UIAlertActionStyleDefault
+                                            handler:nil]];
+    [host presentViewController:alert animated:YES completion:nil];
+}
+
 void ISHSuspendSessionConfirmGPUThen(UIViewController *host, NSString *verb,
                                      void (^proceed)(BOOL leaveOutGPU)) {
     char names[192];
