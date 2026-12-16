@@ -1018,10 +1018,11 @@ smallclue_c_args = [
     # unsupported on a system whose /usr/bin/dmesg works.
     '-DSMALLCLUE_HAVE_KLOGCTL',
     # su, sudo and passwd need to read the guest's /etc/shadow and a crypt(3)
-    # that speaks $6$. Both exist for native code now (kernel/native_libc.c's
-    # getspnam, kernel/sha_crypt.c), so the gates in core.c can stop asking
-    # whether the HOST is Linux -- which it never is on an app build -- and
-    # ask whether the capability is present, which is what they meant.
+    # that speaks $6$. Both exist for native code now (the getspnam in
+    # kernel/native_libc/system.inc, and kernel/sha_crypt.c), so the gates in
+    # core.c can stop asking whether the HOST is Linux -- which it never is on
+    # an app build -- and ask whether the capability is present, which is what
+    # they meant.
     '-DSMALLCLUE_HAVE_SHADOW_AUTH',
     # mount and umount, for the guest kernel, which is Linux whatever the host
     # is (src/mount_app.c; kernel/smallclue_glue.c supplies the two calls).
@@ -1041,7 +1042,7 @@ smallclue_c_args = [
     # broken rather than empty. /AOK/docs is compiled into the app
     # (fs/aok-docs.manifest) and is always there.
     '-DSMALLCLUE_MARKDOWN_DOCS_DIR="/AOK/docs"',
-    # uname() here is the guest kernel's (kernel/native_libc.c's nlibc_uname),
+    # uname() here is the guest kernel's (kernel/native_libc/process.inc's nlibc_uname),
     # so SmallCLUE must not swap in the host's hw.machine -- `uname -m` said
     # "iPad17,3" where scripts expect "aarch64" (#622).
     '-DSMALLCLUE_UNAME_FROM_KERNEL',

@@ -2,16 +2,17 @@
 # Differential test: the shim's getopt against the HOST's own.
 #
 # The shim replaced libSystem's getopt because its state is one copy per
-# process and a native program is one function on a task's thread (see the
-# option-parsing section of kernel/native_libc.c). That fixes the sharing; it
-# says nothing about whether the PARSE still matches. A getopt that differs in
-# some corner is worse than a shared one, because it fails quietly on an
-# unusual flag instead of loudly.
+# process and a native program is one function on a task's thread (see
+# kernel/native_libc/options.inc). That fixes the sharing; it says nothing
+# about whether the PARSE still matches. A getopt that differs in some corner
+# is worse than a shared one, because it fails quietly on an unusual flag
+# instead of loudly.
 #
-# So this pulls the marked region straight out of kernel/native_libc.c -- the
-# shipped bytes, not a copy that can drift -- links it beside the host's getopt
-# in one program, and runs the same argv through both, comparing every step:
-# the return, optarg, optind, optopt, and the final (permuted) argv.
+# So this pulls the marked region straight out of
+# kernel/native_libc/options.inc -- the shipped bytes, not a copy that can
+# drift -- links it beside the host's getopt in one program, and runs the
+# same argv through both, comparing every step: the return, optarg, optind,
+# optopt, and the final (permuted) argv.
 #
 # Usage: tools/difftest-native-getopt.sh [random-case-count]
 
@@ -24,9 +25,9 @@ trap 'rm -rf "$out"' EXIT
 # The region, verbatim. A missing marker is a hard failure rather than an empty
 # test that reports success.
 sed -n '/>>> native getopt: BEGIN/,/<<< native getopt: END/p' \
-    "$root/kernel/native_libc.c" > "$out/region.c"
+    "$root/kernel/native_libc/options.inc" > "$out/region.c"
 if ! grep -q 'nlibc_getopt_long_only' "$out/region.c"; then
-    echo "difftest-native-getopt: markers not found in kernel/native_libc.c" >&2
+    echo "difftest-native-getopt: markers not found in kernel/native_libc/options.inc" >&2
     exit 2
 fi
 
