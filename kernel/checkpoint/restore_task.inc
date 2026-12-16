@@ -2,6 +2,403 @@
 // Not compiled on its own: the parts share the file's static state and
 // helpers, which one translation unit keeps private and inlinable.
 
+// One of ckpt_restore_task_'s descriptor records: read from the image, then
+// found among those already built, or rebuilt, and installed in `files` at
+// its number. `named` and the failed_* notes are the caller's (see there).
+// 0, or the error that refuses the restore.
+static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
+        struct ckpt_restore_state *st, struct fdtable *files, struct ckpt_stdio_set *set,
+        bool named[3], uint32_t *failed_fd, uint32_t *failed_kind,
+        char failed_path[MAX_PATH + 1]) {
+    int err;
+    struct ckpt_fd cf;
+    if ((err = rd(f, &cf, sizeof(cf))) < 0)
+        return err;
+    char path[MAX_PATH + 1] = {0};
+    if (cf.path_len > MAX_PATH) { err = _EINVAL; return err; }
+    if ((err = rd(f, path, cf.path_len)) < 0)
+        return err;
+
+    *failed_fd = cf.fd;
+    *failed_kind = cf.kind;
+    snprintf(failed_path, MAX_PATH + 1, "%s", path);
+    if (cf.fd < 3)
+        named[cf.fd] = true;
+    CKPT_TRACE("  load fd %u %-5s id %u flags %#x off %llu %s\n",
+               cf.fd, ckpt_kind_name(cf.kind), cf.id, cf.flags,
+               (unsigned long long) cf.offset, path);
+
+    // The same object as one already built -- a descriptor this process
+    // shares with another, or with itself at a second number.
+    if (cf.kind == CKPT_FD_REF) {
+        struct fd *shared = cf.id < st->id_count ? st->by_id[cf.id] : NULL;
+        if (shared == NULL && ckpt_tty_pending(st, cf.id)) {
+            // A terminal description that is itself waiting for its
+            // terminal (ckpt_restore_pending_ttys): this one waits with it.
+            if ((err = ckpt_defer_tty(st, cf.id, 0, 0, 0, current, cf.fd,
+                                      cf.cloexec != 0, false)) < 0)
+                return err;
+            return 0;
+        }
+        if (shared == NULL) {
+            err = _EINVAL;
+            return err;
+        }
+        fd_retain(shared);
+        if ((err = fdtable_install_at(files, (fd_t) cf.fd, shared,
+                                      cf.cloexec != 0)) < 0)
+            return err;
+        return 0;
+    }
+
+    if (cf.kind == CKPT_FD_FIFO) {
+        if (cf.offset > (1u << 20)) { err = _EINVAL; return err; }
+        char *payload = NULL;
+        if (cf.offset != 0) {
+            payload = malloc((size_t) cf.offset);
+            if (payload == NULL) { err = _ENOMEM; return err; }
+            if ((err = rd(f, payload, (size_t) cf.offset)) < 0) {
+                free(payload);
+                return err;
+            }
+        }
+        struct fd *ffd = ckpt_reopen_fifo(st, &cf, path, payload);
+        free(payload);
+        if (IS_ERR(ffd)) {
+            err = (int) PTR_ERR(ffd);
+            return err;
+        }
+        if ((err = ckpt_id_put(st, cf.id, ffd)) < 0) {
+            fd_close(ffd);
+            return err;
+        }
+        if ((err = fdtable_install_at(files, (fd_t) cf.fd, ffd,
+                                      cf.cloexec != 0)) < 0)
+            return err;
+        return 0;
+    }
+
+    if (ckpt_kind_is_anon(cf.kind)) {
+        if (cf.offset > CKPT_ANON_MAX) { err = _EINVAL; return err; }
+        char *payload = NULL;
+        if (cf.offset != 0) {
+            payload = malloc((size_t) cf.offset);
+            if (payload == NULL) { err = _ENOMEM; return err; }
+            if ((err = rd(f, payload, (size_t) cf.offset)) < 0) {
+                free(payload);
+                return err;
+            }
+        }
+        struct fd *afd = ckpt_rebuild_anon(st, &cf, payload);
+        free(payload);
+        if (IS_ERR(afd)) {
+            err = (int) PTR_ERR(afd);
+            return err;
+        }
+        afd->flags = (int) cf.flags;
+        if ((err = ckpt_id_put(st, cf.id, afd)) < 0) {
+            fd_close(afd);
+            return err;
+        }
+        if ((err = fdtable_install_at(files, (fd_t) cf.fd, afd,
+                                      cf.cloexec != 0)) < 0)
+            return err;
+        return 0;
+    }
+
+    if (cf.kind == CKPT_FD_PIPE) {
+        // NOT named rd/wr: `rd` is this file's reader function, and a
+        // local of that name turns rd(f, ...) below into a call through a
+        // struct fd pointer.
+        struct fd *pipe_rd = NULL, *pipe_wr = NULL;
+        if ((err = ckpt_pipe_for(st, cf.pipe_inode, &pipe_rd, &pipe_wr)) < 0)
+            return err;
+        struct fd *end = cf.pipe_write_end ? pipe_wr : pipe_rd;
+        // The description's own flags, O_NONBLOCK above all, on the guest
+        // side and the host's alike (realfs_setflags keeps the two in
+        // step: realfs_read trusts the guest flag and reads the host fd
+        // raw). A fresh pipe is blocking, and nothing put them back: a
+        // restored tmux server wedged on the first signal it got, because
+        // libevent drains its signal pipe until EAGAIN and the second read
+        // of a now-blocking pipe never returned. Every pane went deaf and
+        // every tmux command after it hung.
+        if ((err = fd_setflags(end, (int) cf.flags)) < 0)
+            return err;
+        // The bytes that were in flight, put back at the write end so the
+        // reader sees them exactly where it left off. Only the read end's
+        // record carries them, so this runs once per pipe.
+        if (cf.offset != 0) {
+            char *buf = malloc((size_t) cf.offset);
+            if (buf == NULL) { err = _ENOMEM; return err; }
+            if ((err = rd(f, buf, (size_t) cf.offset)) < 0) {
+                free(buf);
+                return err;
+            }
+            ssize_t put = write(pipe_wr->real_fd, buf, (size_t) cf.offset);
+            free(buf);
+            if (put != (ssize_t) cf.offset) {
+                ckpt_refuse("pipe %llu had %llu bytes in it, more than a "
+                            "fresh pipe will hold",
+                            (unsigned long long) cf.pipe_inode,
+                            (unsigned long long) cf.offset);
+                err = _EAGAIN;
+                return err;
+            }
+        }
+        if ((err = ckpt_id_put(st, cf.id, end)) < 0)
+            return err;
+        fd_retain(end);   // the process's own
+        if ((err = fdtable_install_at(files, (fd_t) cf.fd, end,
+                                      cf.cloexec != 0)) < 0)
+            return err;
+        return 0;
+    }
+
+    // A pty pair the image owns. The master re-opens /dev/ptmx, which
+    // allocates a fresh number, and that number is recorded so the slave
+    // -- restored later, because its holder is a child of the master's --
+    // can be pointed at the same pair instead of being handed a window of
+    // its own.
+    if (cf.kind == CKPT_FD_PTY_MASTER || cf.kind == CKPT_FD_PTY_SLAVE) {
+        char pty_path[64];
+        if (cf.kind == CKPT_FD_PTY_MASTER) {
+            snprintf(pty_path, sizeof(pty_path), "/dev/ptmx");
+        } else {
+            int mapped = ckpt_pty_map_get(st, (int) cf.offset);
+            if (mapped < 0) {
+                // The master is not back YET, or not in the image at all,
+                // and only the end of the restore can tell which
+                // (ckpt_restore_pending_ttys). Deciding here gave an
+                // attached tmux client's terminal, held by an inner server
+                // older than the outer one whose pane it is, this task's
+                // /dev/null: the server read EOF from it at once, dropped
+                // the client, and the pane's shell -- sharing the
+                // description -- was left on /dev/null too.
+                if ((err = ckpt_defer_tty(st, cf.id, (int) cf.offset,
+                                          rec->sid, (int) cf.flags, current,
+                                          cf.fd, cf.cloexec != 0, true)) < 0)
+                    return err;
+                struct ckpt_pending_tty *p =
+                        &st->pending_ttys[st->pending_tty_count - 1];
+                p->pty_slave = true;
+                p->set = (uint32_t) (set - st->sets);
+                CKPT_TRACE("  fd %u: the master of pts %llu is not back yet; "
+                           "after every task\n", cf.fd,
+                           (unsigned long long) cf.offset);
+                return 0;
+            }
+            snprintf(pty_path, sizeof(pty_path), "/dev/pts/%d", mapped);
+        }
+        struct fd *pty = generic_open(pty_path, ckpt_reopen_flags(cf.flags), 0);
+        if (IS_ERR(pty)) {
+            err = (int) PTR_ERR(pty);
+            return err;
+        }
+        if (cf.kind == CKPT_FD_PTY_MASTER) {
+            struct tty *made = fd_tty(pty);
+            pty_unlock_slave_of(made);
+            if (cf.pty_owner_known)
+                pty_set_slave_owner_of(made, (uid_t_) cf.pty_uid,
+                                       (uid_t_) cf.pty_gid,
+                                       (mode_t_) cf.pty_perms);
+            if (made != NULL &&
+                    (err = ckpt_pty_map_put(st, (int) cf.offset, made->num)) < 0) {
+                fd_close(pty);
+                return err;
+            }
+            CKPT_TRACE("    pty master %llu came back as %d\n",
+                       (unsigned long long) cf.offset,
+                       made != NULL ? made->num : -1);
+        }
+        if ((err = ckpt_id_put(st, cf.id, pty)) < 0)
+            return err;
+        if ((err = fdtable_install_at(files, (fd_t) cf.fd, pty,
+                                      cf.cloexec != 0)) < 0)
+            return err;
+        return 0;
+    }
+
+    if (cf.kind == CKPT_FD_SOCKET) {
+        // A pair's queued messages come first, then the description.
+        char *queued = NULL;
+        if (cf.offset > (16u << 20)) { err = _EINVAL; return err; }
+        if (cf.offset != 0) {
+            queued = malloc((size_t) cf.offset);
+            if (queued == NULL) { err = _ENOMEM; return err; }
+            if ((err = rd(f, queued, (size_t) cf.offset)) < 0) {
+                free(queued);
+                return err;
+            }
+        }
+        struct sock_ckpt_desc desc;
+        if ((err = rd(f, &desc, sizeof(desc))) < 0) {
+            free(queued);
+            return err;
+        }
+        int sock_err = 0;
+        struct fd *sock = NULL;
+        if (desc.state == SOCK_CKPT_PAIR) {
+            uint32_t end = desc.pair_end & 1;
+            int slot = -1;
+            for (uint32_t k = 0; k < st->sockpair_count; k++)
+                if (st->sockpairs[k].cookie == desc.pair_cookie)
+                    slot = (int) k;
+            if (slot < 0) {
+                if (st->sockpair_count == st->sockpair_cap) {
+                    uint32_t cap = st->sockpair_cap ? st->sockpair_cap * 2 : 8;
+                    void *n = realloc(st->sockpairs, cap * sizeof(*st->sockpairs));
+                    if (n == NULL) { free(queued); err = _ENOMEM; return err; }
+                    st->sockpairs = n;
+                    st->sockpair_cap = cap;
+                }
+                struct fd *e0, *e1;
+                if ((err = sock_ckpt_rebuild_pair(&desc, &e0, &e1)) < 0) {
+                    free(queued);
+                    return err;
+                }
+                slot = (int) st->sockpair_count++;
+                st->sockpairs[slot].cookie = desc.pair_cookie;
+                st->sockpairs[slot].end[0] = e0;
+                st->sockpairs[slot].end[1] = e1;
+                st->sockpairs[slot].claimed[0] = false;
+                st->sockpairs[slot].claimed[1] = false;
+            }
+            if (st->sockpairs[slot].claimed[end]) {
+                free(queued);
+                err = _EINVAL;
+                return err;
+            }
+            // This process has it now; the pointer stays for the other
+            // end's queue, sent from here.
+            st->sockpairs[slot].claimed[end] = true;
+            sock = st->sockpairs[slot].end[end];
+            sock_ckpt_apply_pair_end(sock, &desc);
+            if (queued != NULL) {
+                int qerr = sock_ckpt_requeue(st->sockpairs[slot].end[end ^ 1],
+                                             queued, (size_t) cf.offset);
+                if (qerr < 0)
+                    printk("WARNING: checkpoint: pid %u fd %u: %llu queued bytes "
+                           "could not be put back (%d)\n", rec->pid, cf.fd,
+                           (unsigned long long) cf.offset, -qerr);
+            }
+        } else {
+            sock = sock_ckpt_rebuild(&desc, &sock_err);
+        }
+        free(queued);
+        if (sock == NULL) {
+            err = sock_err != 0 ? sock_err : _EIO;
+            return err;
+        }
+        // A listener that could not be put back comes back hung up, and
+        // the session carries on -- so say so where a person can see it.
+        const char *sock_why = sock_ckpt_rebuild_failure();
+        if (sock_why != NULL)
+            ckpt_note_restore(rec->pid, cf.fd, sock_why);
+        CKPT_TRACE("    socket %s domain %u type %u proto %u backlog %u\n",
+                   sock_ckpt_state_name(desc.state), desc.domain,
+                   desc.type, desc.protocol, desc.backlog);
+        // The guest's own flags, O_NONBLOCK above all. A socket's host
+        // descriptor is non-blocking whatever the guest asked for (fs/
+        // sock.c's socket_force_host_nonblock), so the guest's flag lives
+        // only in fd->flags -- and nothing put it back. Invisible while
+        // every connection came back hung up; once pairs came back live,
+        // dbus-daemon's sockets were blocking, its first recvmsg with
+        // nothing queued never returned, and every login waited on it.
+        sock->flags = (int) cf.flags;
+        sock_ckpt_apply_options(sock, &desc);
+        if ((err = ckpt_id_put(st, cf.id, sock)) < 0)
+            return err;
+        if ((err = fdtable_install_at(files, (fd_t) cf.fd, sock,
+                                      cf.cloexec != 0)) < 0)
+            return err;
+        return 0;
+    }
+
+    // Re-attached, not restored: the terminal or the host pipe this guest
+    // was talking to went with the process that owned it. sockrestart is
+    // the precedent -- record enough to REBUILD, because the original is
+    // destroyed either way.
+    if (cf.kind == CKPT_FD_TTY) {
+        if ((err = ckpt_restore_tty_record(st, set, rec, &cf, path, files)) < 0)
+            return err;
+        return 0;
+    }
+
+    // The host's own standard streams (the CLI with output piped). There
+    // is no description to rebuild: the record says WHICH stream it was,
+    // and it comes back as that stream of this run, at whatever number
+    // the process held it.
+    //
+    // By the stream, not by the number. A record at 0, 1 or 2 used to
+    // keep the set's descriptor of the same NUMBER, so after `exec 1>&2`
+    // a resumed shell's stdout was the host's stdout again; and a process
+    // on a terminal was given its terminal's set, not the stream at all.
+    if (cf.kind == CKPT_FD_STDIO) {
+        struct fd *src = ckpt_host_stdio(st, cf.offset);
+        if (src == NULL) {
+            char why[96];
+            snprintf(why, sizeof(why), "host standard stream %llu could not "
+                     "be attached; left closed", (unsigned long long) cf.offset);
+            ckpt_note_restore(rec->pid, cf.fd, why);
+            printk("WARNING: checkpoint: pid %u fd %u: %s\n", rec->pid, cf.fd, why);
+            return 0;
+        }
+        if ((err = ckpt_id_put(st, cf.id, src)) < 0)
+            return err;
+        fd_retain(src);   // the process's own
+        if ((err = fdtable_install_at(files, (fd_t) cf.fd, src,
+                                      cf.cloexec != 0)) < 0)
+            return err;
+        return 0;
+    }
+
+    struct fd *fd = generic_open(path, ckpt_reopen_flags(cf.flags), 0);
+    if (IS_ERR(fd)) {
+        // A descriptor that cannot be reopened DEGRADES. It does not take
+        // the session with it.
+        //
+        // The file it named may simply not be there any more, and for a
+        // whole class of them it never will be: /run, /tmp and /dev/shm
+        // are tmpfs, so everything a daemon put there is gone on the way
+        // back. A device reported exactly this -- "pid 601 could not
+        // restore fd 0 (file /run/pacct_source): -2", atopacctd's fifo --
+        // and the entire session was discarded over one descriptor
+        // belonging to one background daemon, which is a worse answer than
+        // any guest could have given.
+        //
+        // /dev/null is the inert stand-in: reads give EOF and writes are
+        // swallowed, which is what a process holding a vanished file
+        // should see. Recorded, not silent -- the restore note reaches
+        // /proc/ish/checkpoint and the app's Diagnostics -- so a guest
+        // that comes back missing something says which something.
+        int open_err = (int) PTR_ERR(fd);
+        char why[160];
+        snprintf(why, sizeof(why), "%s could not be reopened (%d); gave it /dev/null",
+                 path[0] != '\0' ? path : "a file", open_err);
+        ckpt_note_restore(rec->pid, cf.fd, why);
+        printk("WARNING: checkpoint: pid %u fd %u: %s\n", rec->pid, cf.fd, why);
+        fd = generic_open("/dev/null", ckpt_reopen_flags(cf.flags), 0);
+        if (IS_ERR(fd)) {
+            // /dev/null itself is missing: the root is not one we can
+            // restore into at all, and that IS worth refusing.
+            err = (int) PTR_ERR(fd);
+            return err;
+        }
+    }
+    if (cf.kind == CKPT_FD_FILE && fd->ops->lseek != NULL)
+        fd->ops->lseek(fd, (off_t_) cf.offset, LSEEK_SET);
+    fd->offset = cf.offset;
+    if ((err = ckpt_id_put(st, cf.id, fd)) < 0)
+        return err;
+    // A fresh task's table holds three descriptors; the image may name
+    // fd 10, because a shell parks its saved stdin up there. Grow to fit
+    // rather than refuse -- the number is part of what is restored.
+    if ((err = fdtable_install_at(files, (fd_t) cf.fd, fd,
+                                  cf.cloexec != 0)) < 0)
+        return err;
+    return 0;
+}
+
 static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
         const struct ckpt_task *rec, struct ckpt_restore_state *st, struct fd **exe_memfd) {
     int err;
@@ -365,390 +762,8 @@ descriptors:
     current->gid = current->egid = current->sgid = current->fsgid = 0;
 
     for (uint32_t i = 0; i < rec->n_fds; i++) {
-        struct ckpt_fd cf;
-        if ((err = rd(f, &cf, sizeof(cf))) < 0)
-            goto fds_done;
-        char path[MAX_PATH + 1] = {0};
-        if (cf.path_len > MAX_PATH) { err = _EINVAL; goto fds_done; }
-        if ((err = rd(f, path, cf.path_len)) < 0)
-            goto fds_done;
-
-        failed_fd = cf.fd;
-        failed_kind = cf.kind;
-        snprintf(failed_path, sizeof(failed_path), "%s", path);
-        if (cf.fd < 3)
-            named[cf.fd] = true;
-        CKPT_TRACE("  load fd %u %-5s id %u flags %#x off %llu %s\n",
-                   cf.fd, ckpt_kind_name(cf.kind), cf.id, cf.flags,
-                   (unsigned long long) cf.offset, path);
-
-        // The same object as one already built -- a descriptor this process
-        // shares with another, or with itself at a second number.
-        if (cf.kind == CKPT_FD_REF) {
-            struct fd *shared = cf.id < st->id_count ? st->by_id[cf.id] : NULL;
-            if (shared == NULL && ckpt_tty_pending(st, cf.id)) {
-                // A terminal description that is itself waiting for its
-                // terminal (ckpt_restore_pending_ttys): this one waits with it.
-                if ((err = ckpt_defer_tty(st, cf.id, 0, 0, 0, current, cf.fd,
-                                          cf.cloexec != 0, false)) < 0)
-                    goto fds_done;
-                continue;
-            }
-            if (shared == NULL) {
-                err = _EINVAL;
-                goto fds_done;
-            }
-            fd_retain(shared);
-            if ((err = fdtable_install_at(files, (fd_t) cf.fd, shared,
-                                          cf.cloexec != 0)) < 0)
-                goto fds_done;
-            continue;
-        }
-
-        if (cf.kind == CKPT_FD_FIFO) {
-            if (cf.offset > (1u << 20)) { err = _EINVAL; goto fds_done; }
-            char *payload = NULL;
-            if (cf.offset != 0) {
-                payload = malloc((size_t) cf.offset);
-                if (payload == NULL) { err = _ENOMEM; goto fds_done; }
-                if ((err = rd(f, payload, (size_t) cf.offset)) < 0) {
-                    free(payload);
-                    goto fds_done;
-                }
-            }
-            struct fd *ffd = ckpt_reopen_fifo(st, &cf, path, payload);
-            free(payload);
-            if (IS_ERR(ffd)) {
-                err = (int) PTR_ERR(ffd);
-                goto fds_done;
-            }
-            if ((err = ckpt_id_put(st, cf.id, ffd)) < 0) {
-                fd_close(ffd);
-                goto fds_done;
-            }
-            if ((err = fdtable_install_at(files, (fd_t) cf.fd, ffd,
-                                          cf.cloexec != 0)) < 0)
-                goto fds_done;
-            continue;
-        }
-
-        if (ckpt_kind_is_anon(cf.kind)) {
-            if (cf.offset > CKPT_ANON_MAX) { err = _EINVAL; goto fds_done; }
-            char *payload = NULL;
-            if (cf.offset != 0) {
-                payload = malloc((size_t) cf.offset);
-                if (payload == NULL) { err = _ENOMEM; goto fds_done; }
-                if ((err = rd(f, payload, (size_t) cf.offset)) < 0) {
-                    free(payload);
-                    goto fds_done;
-                }
-            }
-            struct fd *afd = ckpt_rebuild_anon(st, &cf, payload);
-            free(payload);
-            if (IS_ERR(afd)) {
-                err = (int) PTR_ERR(afd);
-                goto fds_done;
-            }
-            afd->flags = (int) cf.flags;
-            if ((err = ckpt_id_put(st, cf.id, afd)) < 0) {
-                fd_close(afd);
-                goto fds_done;
-            }
-            if ((err = fdtable_install_at(files, (fd_t) cf.fd, afd,
-                                          cf.cloexec != 0)) < 0)
-                goto fds_done;
-            continue;
-        }
-
-        if (cf.kind == CKPT_FD_PIPE) {
-            // NOT named rd/wr: `rd` is this file's reader function, and a
-            // local of that name turns rd(f, ...) below into a call through a
-            // struct fd pointer.
-            struct fd *pipe_rd = NULL, *pipe_wr = NULL;
-            if ((err = ckpt_pipe_for(st, cf.pipe_inode, &pipe_rd, &pipe_wr)) < 0)
-                goto fds_done;
-            struct fd *end = cf.pipe_write_end ? pipe_wr : pipe_rd;
-            // The description's own flags, O_NONBLOCK above all, on the guest
-            // side and the host's alike (realfs_setflags keeps the two in
-            // step: realfs_read trusts the guest flag and reads the host fd
-            // raw). A fresh pipe is blocking, and nothing put them back: a
-            // restored tmux server wedged on the first signal it got, because
-            // libevent drains its signal pipe until EAGAIN and the second read
-            // of a now-blocking pipe never returned. Every pane went deaf and
-            // every tmux command after it hung.
-            if ((err = fd_setflags(end, (int) cf.flags)) < 0)
-                goto fds_done;
-            // The bytes that were in flight, put back at the write end so the
-            // reader sees them exactly where it left off. Only the read end's
-            // record carries them, so this runs once per pipe.
-            if (cf.offset != 0) {
-                char *buf = malloc((size_t) cf.offset);
-                if (buf == NULL) { err = _ENOMEM; goto fds_done; }
-                if ((err = rd(f, buf, (size_t) cf.offset)) < 0) {
-                    free(buf);
-                    goto fds_done;
-                }
-                ssize_t put = write(pipe_wr->real_fd, buf, (size_t) cf.offset);
-                free(buf);
-                if (put != (ssize_t) cf.offset) {
-                    ckpt_refuse("pipe %llu had %llu bytes in it, more than a "
-                                "fresh pipe will hold",
-                                (unsigned long long) cf.pipe_inode,
-                                (unsigned long long) cf.offset);
-                    err = _EAGAIN;
-                    goto fds_done;
-                }
-            }
-            if ((err = ckpt_id_put(st, cf.id, end)) < 0)
-                goto fds_done;
-            fd_retain(end);   // the process's own
-            if ((err = fdtable_install_at(files, (fd_t) cf.fd, end,
-                                          cf.cloexec != 0)) < 0)
-                goto fds_done;
-            continue;
-        }
-
-        // A pty pair the image owns. The master re-opens /dev/ptmx, which
-        // allocates a fresh number, and that number is recorded so the slave
-        // -- restored later, because its holder is a child of the master's --
-        // can be pointed at the same pair instead of being handed a window of
-        // its own.
-        if (cf.kind == CKPT_FD_PTY_MASTER || cf.kind == CKPT_FD_PTY_SLAVE) {
-            char pty_path[64];
-            if (cf.kind == CKPT_FD_PTY_MASTER) {
-                snprintf(pty_path, sizeof(pty_path), "/dev/ptmx");
-            } else {
-                int mapped = ckpt_pty_map_get(st, (int) cf.offset);
-                if (mapped < 0) {
-                    // The master is not back YET, or not in the image at all,
-                    // and only the end of the restore can tell which
-                    // (ckpt_restore_pending_ttys). Deciding here gave an
-                    // attached tmux client's terminal, held by an inner server
-                    // older than the outer one whose pane it is, this task's
-                    // /dev/null: the server read EOF from it at once, dropped
-                    // the client, and the pane's shell -- sharing the
-                    // description -- was left on /dev/null too.
-                    if ((err = ckpt_defer_tty(st, cf.id, (int) cf.offset,
-                                              rec->sid, (int) cf.flags, current,
-                                              cf.fd, cf.cloexec != 0, true)) < 0)
-                        goto fds_done;
-                    struct ckpt_pending_tty *p =
-                            &st->pending_ttys[st->pending_tty_count - 1];
-                    p->pty_slave = true;
-                    p->set = (uint32_t) (set - st->sets);
-                    CKPT_TRACE("  fd %u: the master of pts %llu is not back yet; "
-                               "after every task\n", cf.fd,
-                               (unsigned long long) cf.offset);
-                    continue;
-                }
-                snprintf(pty_path, sizeof(pty_path), "/dev/pts/%d", mapped);
-            }
-            struct fd *pty = generic_open(pty_path, ckpt_reopen_flags(cf.flags), 0);
-            if (IS_ERR(pty)) {
-                err = (int) PTR_ERR(pty);
-                goto fds_done;
-            }
-            if (cf.kind == CKPT_FD_PTY_MASTER) {
-                struct tty *made = fd_tty(pty);
-                pty_unlock_slave_of(made);
-                if (cf.pty_owner_known)
-                    pty_set_slave_owner_of(made, (uid_t_) cf.pty_uid,
-                                           (uid_t_) cf.pty_gid,
-                                           (mode_t_) cf.pty_perms);
-                if (made != NULL &&
-                        (err = ckpt_pty_map_put(st, (int) cf.offset, made->num)) < 0) {
-                    fd_close(pty);
-                    goto fds_done;
-                }
-                CKPT_TRACE("    pty master %llu came back as %d\n",
-                           (unsigned long long) cf.offset,
-                           made != NULL ? made->num : -1);
-            }
-            if ((err = ckpt_id_put(st, cf.id, pty)) < 0)
-                goto fds_done;
-            if ((err = fdtable_install_at(files, (fd_t) cf.fd, pty,
-                                          cf.cloexec != 0)) < 0)
-                goto fds_done;
-            continue;
-        }
-
-        if (cf.kind == CKPT_FD_SOCKET) {
-            // A pair's queued messages come first, then the description.
-            char *queued = NULL;
-            if (cf.offset > (16u << 20)) { err = _EINVAL; goto fds_done; }
-            if (cf.offset != 0) {
-                queued = malloc((size_t) cf.offset);
-                if (queued == NULL) { err = _ENOMEM; goto fds_done; }
-                if ((err = rd(f, queued, (size_t) cf.offset)) < 0) {
-                    free(queued);
-                    goto fds_done;
-                }
-            }
-            struct sock_ckpt_desc desc;
-            if ((err = rd(f, &desc, sizeof(desc))) < 0) {
-                free(queued);
-                goto fds_done;
-            }
-            int sock_err = 0;
-            struct fd *sock = NULL;
-            if (desc.state == SOCK_CKPT_PAIR) {
-                uint32_t end = desc.pair_end & 1;
-                int slot = -1;
-                for (uint32_t k = 0; k < st->sockpair_count; k++)
-                    if (st->sockpairs[k].cookie == desc.pair_cookie)
-                        slot = (int) k;
-                if (slot < 0) {
-                    if (st->sockpair_count == st->sockpair_cap) {
-                        uint32_t cap = st->sockpair_cap ? st->sockpair_cap * 2 : 8;
-                        void *n = realloc(st->sockpairs, cap * sizeof(*st->sockpairs));
-                        if (n == NULL) { free(queued); err = _ENOMEM; goto fds_done; }
-                        st->sockpairs = n;
-                        st->sockpair_cap = cap;
-                    }
-                    struct fd *e0, *e1;
-                    if ((err = sock_ckpt_rebuild_pair(&desc, &e0, &e1)) < 0) {
-                        free(queued);
-                        goto fds_done;
-                    }
-                    slot = (int) st->sockpair_count++;
-                    st->sockpairs[slot].cookie = desc.pair_cookie;
-                    st->sockpairs[slot].end[0] = e0;
-                    st->sockpairs[slot].end[1] = e1;
-                    st->sockpairs[slot].claimed[0] = false;
-                    st->sockpairs[slot].claimed[1] = false;
-                }
-                if (st->sockpairs[slot].claimed[end]) {
-                    free(queued);
-                    err = _EINVAL;
-                    goto fds_done;
-                }
-                // This process has it now; the pointer stays for the other
-                // end's queue, sent from here.
-                st->sockpairs[slot].claimed[end] = true;
-                sock = st->sockpairs[slot].end[end];
-                sock_ckpt_apply_pair_end(sock, &desc);
-                if (queued != NULL) {
-                    int qerr = sock_ckpt_requeue(st->sockpairs[slot].end[end ^ 1],
-                                                 queued, (size_t) cf.offset);
-                    if (qerr < 0)
-                        printk("WARNING: checkpoint: pid %u fd %u: %llu queued bytes "
-                               "could not be put back (%d)\n", rec->pid, cf.fd,
-                               (unsigned long long) cf.offset, -qerr);
-                }
-            } else {
-                sock = sock_ckpt_rebuild(&desc, &sock_err);
-            }
-            free(queued);
-            if (sock == NULL) {
-                err = sock_err != 0 ? sock_err : _EIO;
-                goto fds_done;
-            }
-            // A listener that could not be put back comes back hung up, and
-            // the session carries on -- so say so where a person can see it.
-            const char *sock_why = sock_ckpt_rebuild_failure();
-            if (sock_why != NULL)
-                ckpt_note_restore(rec->pid, cf.fd, sock_why);
-            CKPT_TRACE("    socket %s domain %u type %u proto %u backlog %u\n",
-                       sock_ckpt_state_name(desc.state), desc.domain,
-                       desc.type, desc.protocol, desc.backlog);
-            // The guest's own flags, O_NONBLOCK above all. A socket's host
-            // descriptor is non-blocking whatever the guest asked for (fs/
-            // sock.c's socket_force_host_nonblock), so the guest's flag lives
-            // only in fd->flags -- and nothing put it back. Invisible while
-            // every connection came back hung up; once pairs came back live,
-            // dbus-daemon's sockets were blocking, its first recvmsg with
-            // nothing queued never returned, and every login waited on it.
-            sock->flags = (int) cf.flags;
-            sock_ckpt_apply_options(sock, &desc);
-            if ((err = ckpt_id_put(st, cf.id, sock)) < 0)
-                goto fds_done;
-            if ((err = fdtable_install_at(files, (fd_t) cf.fd, sock,
-                                          cf.cloexec != 0)) < 0)
-                goto fds_done;
-            continue;
-        }
-
-        // Re-attached, not restored: the terminal or the host pipe this guest
-        // was talking to went with the process that owned it. sockrestart is
-        // the precedent -- record enough to REBUILD, because the original is
-        // destroyed either way.
-        if (cf.kind == CKPT_FD_TTY) {
-            if ((err = ckpt_restore_tty_record(st, set, rec, &cf, path, files)) < 0)
-                goto fds_done;
-            continue;
-        }
-
-        // The host's own standard streams (the CLI with output piped). There
-        // is no description to rebuild: the record says WHICH stream it was,
-        // and it comes back as that stream of this run, at whatever number
-        // the process held it.
-        //
-        // By the stream, not by the number. A record at 0, 1 or 2 used to
-        // keep the set's descriptor of the same NUMBER, so after `exec 1>&2`
-        // a resumed shell's stdout was the host's stdout again; and a process
-        // on a terminal was given its terminal's set, not the stream at all.
-        if (cf.kind == CKPT_FD_STDIO) {
-            struct fd *src = ckpt_host_stdio(st, cf.offset);
-            if (src == NULL) {
-                char why[96];
-                snprintf(why, sizeof(why), "host standard stream %llu could not "
-                         "be attached; left closed", (unsigned long long) cf.offset);
-                ckpt_note_restore(rec->pid, cf.fd, why);
-                printk("WARNING: checkpoint: pid %u fd %u: %s\n", rec->pid, cf.fd, why);
-                continue;
-            }
-            if ((err = ckpt_id_put(st, cf.id, src)) < 0)
-                goto fds_done;
-            fd_retain(src);   // the process's own
-            if ((err = fdtable_install_at(files, (fd_t) cf.fd, src,
-                                          cf.cloexec != 0)) < 0)
-                goto fds_done;
-            continue;
-        }
-
-        struct fd *fd = generic_open(path, ckpt_reopen_flags(cf.flags), 0);
-        if (IS_ERR(fd)) {
-            // A descriptor that cannot be reopened DEGRADES. It does not take
-            // the session with it.
-            //
-            // The file it named may simply not be there any more, and for a
-            // whole class of them it never will be: /run, /tmp and /dev/shm
-            // are tmpfs, so everything a daemon put there is gone on the way
-            // back. A device reported exactly this -- "pid 601 could not
-            // restore fd 0 (file /run/pacct_source): -2", atopacctd's fifo --
-            // and the entire session was discarded over one descriptor
-            // belonging to one background daemon, which is a worse answer than
-            // any guest could have given.
-            //
-            // /dev/null is the inert stand-in: reads give EOF and writes are
-            // swallowed, which is what a process holding a vanished file
-            // should see. Recorded, not silent -- the restore note reaches
-            // /proc/ish/checkpoint and the app's Diagnostics -- so a guest
-            // that comes back missing something says which something.
-            int open_err = (int) PTR_ERR(fd);
-            char why[160];
-            snprintf(why, sizeof(why), "%s could not be reopened (%d); gave it /dev/null",
-                     path[0] != '\0' ? path : "a file", open_err);
-            ckpt_note_restore(rec->pid, cf.fd, why);
-            printk("WARNING: checkpoint: pid %u fd %u: %s\n", rec->pid, cf.fd, why);
-            fd = generic_open("/dev/null", ckpt_reopen_flags(cf.flags), 0);
-            if (IS_ERR(fd)) {
-                // /dev/null itself is missing: the root is not one we can
-                // restore into at all, and that IS worth refusing.
-                err = (int) PTR_ERR(fd);
-                goto fds_done;
-            }
-        }
-        if (cf.kind == CKPT_FD_FILE && fd->ops->lseek != NULL)
-            fd->ops->lseek(fd, (off_t_) cf.offset, LSEEK_SET);
-        fd->offset = cf.offset;
-        if ((err = ckpt_id_put(st, cf.id, fd)) < 0)
-            goto fds_done;
-        // A fresh task's table holds three descriptors; the image may name
-        // fd 10, because a shell parks its saved stdin up there. Grow to fit
-        // rather than refuse -- the number is part of what is restored.
-        if ((err = fdtable_install_at(files, (fd_t) cf.fd, fd,
-                                      cf.cloexec != 0)) < 0)
+        if ((err = ckpt_restore_fd(f, rec, st, files, set, named, &failed_fd, &failed_kind,
+                                   failed_path)) < 0)
             goto fds_done;
     }
     err = 0;
