@@ -690,14 +690,7 @@ static dword_t setresuid_kernel(uid_t_ ruid, uid_t_ euid, uid_t_ suid) {
 }
 
 int_t sys_getresuid(addr_t ruid_addr, addr_t euid_addr, addr_t suid_addr) {
-    STRACE("getresuid(%#x, %#x, %#x)", ruid_addr, euid_addr, suid_addr);
-    if (put_id(ruid_addr, current_uid_shown(current->uid)))
-        return _EFAULT;
-    if (put_id(euid_addr, current_uid_shown(current->euid)))
-        return _EFAULT;
-    if (put_id(suid_addr, current_uid_shown(current->suid)))
-        return _EFAULT;
-    return 0;
+    return sys_getresuid_guest(ruid_addr, euid_addr, suid_addr);
 }
 
 int_t sys_getresuid_guest(guest_addr_t ruid_addr, guest_addr_t euid_addr, guest_addr_t suid_addr) {
@@ -822,14 +815,7 @@ static dword_t setresgid_kernel(uid_t_ rgid, uid_t_ egid, uid_t_ sgid) {
 }
 
 int_t sys_getresgid(addr_t rgid_addr, addr_t egid_addr, addr_t sgid_addr) {
-    STRACE("getresgid(%#x, %#x, %#x)", rgid_addr, egid_addr, sgid_addr);
-    if (put_id(rgid_addr, current_gid_shown(current->gid)))
-        return _EFAULT;
-    if (put_id(egid_addr, current_gid_shown(current->egid)))
-        return _EFAULT;
-    if (put_id(sgid_addr, current_gid_shown(current->sgid)))
-        return _EFAULT;
-    return 0;
+    return sys_getresgid_guest(rgid_addr, egid_addr, sgid_addr);
 }
 
 int_t sys_getresgid_guest(guest_addr_t rgid_addr, guest_addr_t egid_addr, guest_addr_t sgid_addr) {

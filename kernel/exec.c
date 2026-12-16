@@ -665,40 +665,7 @@ static ssize_t user_read_exec_ptr(guest_addr_t addr, qword_t *ptr_out) {
 }
 
 ssize_t sys_execve(addr_t filename_addr, addr_t argv_addr, addr_t envp_addr) {
-    char filename[MAX_PATH];
-    int path_err = user_read_path(filename_addr, filename, sizeof(filename));
-    if (path_err)
-        return path_err;
-
-    ssize_t argc;
-    ssize_t envc;
-    char *argv = NULL;
-    char *envp = NULL;
-    ssize_t err = read_execve_user_args(argv_addr, envp_addr, &argc, &argv, &envc, &envp);
-    if (err < 0)
-        return err;
-
-    STRACE("execve(\"%.1000s\", {", filename);
-    const char *args = argv;
-    for (ssize_t i = 0; i < argc; i++, args += strlen(args) + 1)
-        STRACE("\"%.1000s\", ", args);
-    STRACE("}, {");
-    args = envp;
-    for (ssize_t i = 0; i < envc; i++, args += strlen(args) + 1)
-        STRACE("\"%.1000s\", ", args);
-    STRACE("})");
-
-    amd64_trace_exec_attempt(filename, argv);
-    struct exec_file exe = exec_file_named(filename);
-    err = do_execve_args(&exe, (struct exec_args) {.count = (size_t) argc, .args = argv},
-            (struct exec_args) {.count = (size_t) envc, .args = envp});
-
-    free(envp);
-    free(argv);
-    // After the frees: a native program recorded by __do_execve runs here and
-    // does not return (kernel/native.h).
-    native_exec_run_pending();
-    return err;
+    return sys_execve_guest(filename_addr, argv_addr, envp_addr);
 }
 
 ssize_t sys_execve_guest(guest_addr_t filename_addr, guest_addr_t argv_addr, guest_addr_t envp_addr) {
@@ -785,47 +752,7 @@ static void exec_file_release(struct exec_file *exe) {
 }
 
 ssize_t sys_execveat(fd_t dirfd, addr_t filename_addr, addr_t argv_addr, addr_t envp_addr, int_t flags) {
-    if (flags & ~(AT_EMPTY_PATH_ | AT_SYMLINK_NOFOLLOW_)) {
-        if (current != NULL && current->abi == GUEST_ABI_AMD64 && amd64_trace_is_lineage_tgid(current->tgid))
-            printk("amd64 execveat invalid flags: pid=%d tgid=%d comm=%s flags=%#x dirfd=%d guest=0\n",
-                   current->pid, current->tgid, current->comm, flags, dirfd);
-        return _EINVAL;
-    }
-
-    char filename[MAX_PATH] = "";
-    if (filename_addr != 0) {
-        int path_err = user_read_path(filename_addr, filename, sizeof(filename));
-        if (path_err)
-            return path_err;
-    }
-
-    ssize_t argc;
-    ssize_t envc;
-    char *argv = NULL;
-    char *envp = NULL;
-    ssize_t err = read_execve_user_args(argv_addr, envp_addr, &argc, &argv, &envc, &envp);
-    if (err < 0)
-        return err;
-
-    char fdpath[MAX_PATH + 32];
-    struct exec_file exe;
-    err = exec_file_at(&exe, dirfd, filename, flags, fdpath, sizeof(fdpath));
-    if (err < 0)
-        goto out_free_args;
-
-    STRACE("execveat(%d, \"%s\", ..., %#x)", dirfd, filename, flags);
-    amd64_trace_exec_attempt(exe.filename, argv);
-    err = do_execve_args(&exe, (struct exec_args) {.count = (size_t) argc, .args = argv},
-            (struct exec_args) {.count = (size_t) envc, .args = envp});
-    exec_file_release(&exe);
-
-out_free_args:
-    free(envp);
-    free(argv);
-    // After the frees: a native program recorded by __do_execve runs here and
-    // does not return (kernel/native.h).
-    native_exec_run_pending();
-    return err;
+    return sys_execveat_guest(dirfd, filename_addr, argv_addr, envp_addr, flags);
 }
 
 ssize_t sys_execveat_guest(fd_t dirfd, guest_addr_t filename_addr, guest_addr_t argv_addr, guest_addr_t envp_addr, int_t flags) {
