@@ -63,6 +63,9 @@ int main(int argc, char **argv) {
     // READABLE page whose first bytes are not that magic -- readable or libaio
     // segfaults, non-magic or it reaps events out of a ring nothing fills.
     // A zeroed page satisfies both, which is why io_setup maps one.
+    // This is AOK's rule, not Linux's: Linux does fill the ring, so there the
+    // page carries the magic and this one check fails (Linux 6.14, 2026-12-16).
+    // Every other check in this file holds on Linux.
     struct aio_ring_head { unsigned id, nr, head, tail, magic; };
     const volatile struct aio_ring_head *ring =
         (const volatile struct aio_ring_head *) (uintptr_t) ctx;

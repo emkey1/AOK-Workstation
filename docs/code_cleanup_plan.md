@@ -584,7 +584,12 @@ in its own commit, before the cleanup reaches its file.
 - `setup-regressions.sh`: `time_conformance` is listed twice; `aio_basic`,
   `aio_threads`, `atomics32`, `checkpoint_lazy_reservation`, `jit_bench` and
   `tty_hangup_reopen` are shipped and never run by the suite; seven tests are
-  run with no `need_file` line.
+  run with no `need_file` line. **Fixed 2026-12-16:** the duplicate is gone; `aio_basic`, `aio_threads`,
+  `tty_hangup_reopen` and (x86) `atomics32` are now run, and pass on all four
+  test roots; the seven have their `need_file` lines.
+  `checkpoint_lazy_reservation` and `jit_bench` stay out: `checkpoint_restore.sh`
+  and the JIT benchmark scripts run them. `aio_basic` passes on Linux but for
+  one check that is AOK's own rule, as its comment now says.
 - `fs/sock.h:572` names a function, `socket_set_recvpktinfo`, that does not
   exist.
 - `emu/amd64_interp.c`: `amd64_cc1_trace_record_enabled` is consulted on every
