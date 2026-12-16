@@ -1,0 +1,471 @@
+# Code cleanup and refactor: the same app, tidier source
+
+Written 2026-12-16. Status: **a plan; nothing here has been started.** It rests
+on a survey of the tree at `bf1a35634` (build 574).
+
+The goal is the maintainer's: "end up with a functionally identical app that is
+cleaned up on the source code side". The complaint behind it was source files
+tens of thousands of lines long, and a suspicion of redundant code.
+
+## The short version
+
+- **The files and functions are too big, and that is the real problem.** Six
+  hand-written files are over 10,000 lines and hold a quarter of the product's
+  source. One function is about 7,485 lines.
+- **Copied code is a small part of it.** Blocks repeated word for word are 1 to
+  3% of the code, and code that only looks alike takes that to 3 to 6%. There
+  are real duplicates worth removing, and they are listed below, but removing
+  all of them would shrink the tree by a few thousand lines, not by a third.
+- **Unused code is smaller still.** The linker drops 855 of our own functions
+  from the command-line build, 87 KB of code, and the app uses some of those.
+- **So most of the work is moving code, not rewriting it**, and a move can be
+  proven: compile before and after, and every function's machine code must be
+  the same bytes. That check does not exist yet. Building it is the first step,
+  and it is what lets the rest go quickly and safely.
+- **The work that is not a move is small and is done separately**, one kind of
+  change per commit, each with its own proof.
+
+## What the survey measured
+
+`tools/source-survey.py` produced the numbers here; run it again to see them
+move. It reads text, so it ranks well and counts roughly (its header says where
+it is wrong).
+
+### Size
+
+The product's own source is `app`, `kernel`, `fs`, `jit`, `emu`, `util`,
+`platform`, `vdso`, `tools` and `main.c`: 587 files of C, Objective-C, assembly
+and Swift, 445,186 lines. Seven of those files are generated and checked in
+(45,246 lines; the big ones are `jit/guest-arm64/stitch.inc` at 25,747,
+`jit/guest-riscv64/rcache.S` at 10,158 and `jit/guest-arm64/stitch.h` at 7,115).
+They are not targets. That leaves 399,940 hand-written lines.
+
+| Hand-written files of at least | Files | Lines | Share |
+|---|---|---|---|
+| 10,000 lines | 6 | 99,434 | 25% |
+| 5,000 | 11 | 132,122 | 33% |
+| 3,000 | 19 | 164,338 | 41% |
+| 2,000 | 37 | 209,848 | 52% |
+| 1,000 | 90 | 286,557 | 72% |
+
+The twelve largest:
+
+| File | Lines | What makes it big |
+|---|---|---|
+| `jit/gen.c` | 23,679 | The translators for all four gadget guests in one file |
+| `app/WorkspaceViewController.m` | 17,997 | 31 classes |
+| `jit/gadgets-aarch64/math.S` | 17,575 | Every x86 gadget family, in the order they were written |
+| `fs/sock.c` | 15,061 | Sockets, netlink, namespaces, NAT, options, checkpoint |
+| `emu/amd64_interp.c` | 14,619 | The amd64 interpreter, and 3,000 lines of debugging probes |
+| `kernel/native_libc.c` | 10,503 | Every libc call the native programs are given |
+| `kernel/calls.c` | 8,138 | Three system call tables, two native dispatchers, fault handling |
+| `kernel/checkpoint.c` | 6,852 | Saving and restoring, in one file |
+| `app/AppDelegate.m` | 6,445 | Boot, sessions, DNS, diagnostics, suspension |
+| `emu/memory.c` | 5,764 | |
+| `kernel/signal.c` | 5,489 | Signal frames for five guests beside the signal logic |
+| `jit/jit.c` | 4,828 | Four copies of the run loop |
+
+### Functions
+
+About 11,555 functions. 320 are 100 lines or longer, 95 are 200 or longer, and
+these are over 1,000:
+
+| Function | Lines |
+|---|---|
+| `gen_step64` (`jit/gen.c:12566`), the amd64 translator | about 7,485 |
+| `gen_step_arm64` (`jit/gen.c:2222`) | 4,448 |
+| `amd64_step_to_interrupt` (`emu/amd64_interp.c:8900`) | 3,789 |
+| the i386 decoder (`emu/decode.h`, included twice) | 2,251 |
+| `amd64_jit_0f_vec_rm` (`emu/amd64_interp.c:12967`) | 1,461 |
+| `handle_amd64_native_memory_syscall` (`kernel/calls.c:3448`) | 1,106 |
+| `-[AppDelegate boot]` (`app/AppDelegate.m:4122`) | 1,019 |
+
+Next come `gen_step_riscv64` (890), `ckpt_restore_task_` (862), `sys_ptrace_guest`
+(833), `elf_exec` (740), `sys_setsockopt_guest_abi` (684), `sys_recvmsg_guest_abi`
+(683) and `do_exit` (609).
+
+### Repeated code
+
+A window of consecutive code lines that occurs more than once, over 307,157
+code lines (comments and blank lines dropped):
+
+| Window | Word for word | Alike once names and numbers are ignored |
+|---|---|---|
+| 6 lines | 3.6% | 10.2% |
+| 8 lines | 2.3% | 6.1% |
+| 12 lines | 1.1% | 2.9% |
+| 20 lines | 0.3% | 0.8% |
+| 40 lines | 0.1% | under 0.1% |
+
+The right-hand column over-counts at 6 lines: any two short runs of assignments
+look alike. The one file that stands out is `jit/jit.c`, where 19% of the code
+is in repeated 12-line blocks.
+
+What is actually repeated, largest first. Each was read, not only counted:
+
+- **The run loop, four times** (`jit/jit.c` 2835-4603): i386 453 lines, arm64
+  331, riscv64 and ppc64 together 312, amd64 420. They share one skeleton; arm64
+  and the riscv64/ppc64 one differ in about 129 lines, most of them comments.
+  The two single-step functions differ in 26 lines.
+- **Thin per-ABI system call wrappers.** `kernel` and `fs` define 778 `sys_`
+  functions; 440 of them are four lines or shorter (1,379 lines in all), and
+  259 names exist as both `sys_X` and `sys_X_guest`. Some are whole copies:
+  `sys_execve` and `sys_execve_guest` are the same 36 lines; `pselect` has four
+  copies of about 31 lines and `ppoll` four of about 23 (`kernel/poll.c`); the
+  `stat` family repeats a 20-line preamble four times (`fs/stat.c`).
+- **The TLB slow path, once per guest.** `jit/guest-riscv64/memory.S` 44-234
+  and `jit/guest-ppc64/core.S` 126-324 are the same code under different names;
+  arm64's copy differs in three places. About 200 lines each.
+- **Three x86 decoders**: `emu/decode.h` for the i386 translator, `jit/gen.c`
+  9126-9410 for the amd64 translator, `emu/amd64_interp.c` 3334-4170 for the
+  interpreter. They are different programs that decode the same thing, not
+  copies; `emu/avx.c` also mirrors the interpreter's VEX maps.
+- **App helpers written two to four times**: running as the guest's pid 1
+  (`withGuestTaskContext:`, the same 18 lines in `GuestFileBridge.m`,
+  `MotePadDocumentStore.m` and `AudioLibrary.m`); the `/AOK/persist` lookups in
+  the same three files; the guest file write path in `MotePadDocumentStore.m`
+  and `GuestFileBridge.m` (seven methods of 30 to 60 lines); the diagnostics
+  breadcrumb store in `AppDelegate.m` and the File Provider extension; three
+  identical one-button alert methods; `BootExecutableExists` and
+  `ISHGuestExecutableExists` (identical); the save-session flow in
+  `TerminalViewController.m` and `WorkspaceViewController.m`; ten copies of an
+  11-line device registration inside `-boot`.
+- **Trace switches**: `static int enabled = -1; getenv("ISH_TRACE_...")` is
+  written out 25 times in `kernel` and `fs`, and `amd64_jit_debug_enabled`
+  exists three times.
+- **Test helpers**: `tests/manual/test_common.h` has no `check()`, so 208 test
+  programs define their own, in six common shapes.
+
+### Unused code
+
+- **By the linker** (command-line build on a Mac, `-dead_strip` with a link
+  map): 855 of our own functions dropped, 86,543 bytes. The largest are
+  `vec_avx32` (8.4 KB, used only on x86 hosts), parts of the native libc that no
+  native program calls, and Mesa utility code in `util/`. The app's own link
+  will differ, because the app calls into the kernel where the command line
+  does not; that map has not been made.
+- **By name**: 26 functions appear once in the whole tree, 306 lines. Eight are
+  in `WorkspaceViewController.m`. `mem_coredump`, `dump_maps` and
+  `getSystemUptime` have no callers.
+- **Sixteen `sys_` functions are defined and never dispatched**, among them
+  `sys_select_guest`, `sys_pselect_guest`, `sys_fcntl_guest` and
+  `sys_writev_guest`.
+- **Seven trace switches are hard-wired to `false`**, and the code they guard
+  can never run.
+- **Two `#if 0` blocks**, 49 lines. The tree is clean of commented-out code.
+
+Not unused, but worth a decision (see "Decisions"): about 3,000 lines of
+debugging probes at the top of `emu/amd64_interp.c` and 500 in `jit/jit.c`,
+switched on by environment variables, and two test harnesses compiled into the
+app (`WorkspaceTestHooks.m`, 780 lines, and a 510-line self-test in
+`GuestFileBridge.m`).
+
+### Around the product
+
+- **Tests**: 757 C files, 730,000 lines, but 72 of the x86 ones are generated
+  and those hold most of it. The names of the tests are kept in four lists
+  (`need_file` and `all_tests` in `setup-regressions.sh`, `needs_root_tests`,
+  and `fs/aok-tests.manifest`), and they have drifted: seven tests are run
+  without a `need_file`, six are shipped and never run, and 50 test sources are
+  in no list.
+- **Build**: `meson.build` is 2,228 lines in one file. Adding one source file
+  to the app is four hand edits to `project.pbxproj`.
+- **Layout**: two plan documents and an empty file named `test` sit at the
+  repository root; `docs/` has 13 plans, several for finished work.
+- **Tooling**: there is no formatter configuration, no check that compares
+  built output between two commits, and no stored performance baseline.
+
+## What limits a split
+
+These are why "just cut the file in two" can change the program.
+
+- **There is no link-time optimisation.** A `static` helper that moves to
+  another file stops being inlined into its callers. The translator's `gen()`
+  is called 532 times from the arm64 front end alone; `jit_lookup` and the other
+  loop helpers in `jit/jit.c` are in the hottest path there is. A split must
+  either keep such code in one translation unit (the pieces become files that
+  one `.c` includes) or move the helper into a header as `static inline`.
+- **Assembly calls C by name**, and C takes gadget addresses by name. Names
+  must not change in a move.
+- **Some includes depend on order**: `emu/decode.h` is included twice with
+  different macros; the `pairs.h` files are included twice each; `x87.S`
+  includes five files partway through; `math.S` ends by including `vex.inc` and
+  `evex.inc`.
+- **`math.S` is its own library** (`libish_emu_math`, built without debug
+  information and linked whole), because Xcode links it by name. Its pieces
+  must stay in that library.
+- **`assert` is on in every build**, and it carries a line number. Moving a
+  function that asserts changes that number inside its code. The check below
+  has to allow for exactly that and nothing else.
+- **The tree is shared.** In the last 30 days `AppDelegate.m` had 20 commits,
+  `fs/sock.c` 13, `WorkspaceViewController.m` 9, `jit/gen.c` 7. A file being
+  split cannot also be edited by another session.
+- **Open work elsewhere follows these files**: the upstream iSH pull request
+  branches, and any branch not yet merged, will need rebasing across a split.
+
+## Method: three kinds of change, never mixed
+
+Every commit in this project is one of these, and says which in its message.
+
+**A. A move.** Code goes to another file, or a function's body is cut into
+named pieces with no change to what runs. No token changes except what the move
+needs (an `#include`, `static` becoming a declaration in a private header).
+
+*Proof:* the object-code check. Build the commit before and the commit after
+with the same flags; for every function, by name, the machine code and its
+relocations must be identical, apart from assertion line numbers. A move that
+passes needs no test run to show it changed nothing. A move that fails is not a
+move, and is either redone or reclassified as B.
+
+**B. A merge.** Two or more copies become one, or a repeated pattern becomes a
+helper. The code that runs changes, even if only by a call.
+
+*Proof:* the release gate for the area touched (the guest suite on the six
+roots, the end-to-end test, the simulator suite for app changes), plus a read
+of every call site by someone who did not write the merge. Where the code is
+hot (anything in `jit/`, `emu/`, the system call entry), an interleaved
+benchmark of before against after on the optimised build, with the bar set in
+advance.
+
+**C. A deletion.** Code nothing reaches is removed.
+
+*Proof:* the linker's map from both the command-line build and the app says it
+is dropped, a search finds no reference by name, text or selector, and the
+other configurations still build (the Linux CI job, an x86 host, each
+`guest_archs` setting). A function only reachable through an environment
+variable is not dead.
+
+Rules that go with them:
+
+- **A bug found on the way is written down, not fixed in passing.** It goes to
+  `docs/TODO.md` and is fixed in its own commit with its own test, before or
+  after the cleanup of that file, never inside it. The survey already found some
+  (see the last section).
+- **No reformatting.** There is no formatter configuration today, and a
+  whole-tree reformat would bury every line's history for no gain in structure.
+- **No renaming** beyond what a move needs. CLAUDE.md's rule on literal
+  identifiers stands.
+- **Generated files and vendored code are left alone.**
+- **History follows the code**: a moved block keeps its history under
+  `git log -C` and `git blame -C`, provided the move and any edit are separate
+  commits. That is another reason for the first rule.
+
+## Phases
+
+Sizes are relative: S is a session or two, M several, L many. Risk is the risk
+of changing behaviour or speed.
+
+### Phase 0: the safety net (S to M, no risk)
+
+Nothing else starts until these exist.
+
+1. **The object-code check**, `tools/check-same-code.sh <before> <after>`. It
+   builds both commits in scratch clones at the same path, disassembles every
+   object with its relocations, and compares function by function. It reports
+   functions added, removed or changed, and passes a change only if it is an
+   assertion's line number. It needs two controls before it is trusted: a
+   comment-only commit must pass, and a one-token change must fail. A first
+   trial was encouraging: compiling a file twice gave identical objects, and
+   adding lines above `fs/stat.c` left its code section byte-identical.
+   It must cover the Xcode build's objects for `app/`, not only meson's.
+2. **The app's link map**, to finish the unused-code list for code the command
+   line does not link.
+3. **A speed baseline** on the optimised command-line build and on one device,
+   with the interleaved A/B method `tests/bench-ab` already uses, stored so a
+   later run has something to be compared with.
+4. **A script that adds a source file to `project.pbxproj`**, since Phase 2
+   adds dozens.
+5. **The targets** (see "Decisions"), and this document's numbers re-run as the
+   starting line.
+
+### Phase 1: sweep (S, low risk)
+
+Kind C and the trivial B, to clear the ground.
+
+- The functions nothing calls: the 26 named once, the 16 undispatched `sys_`
+  functions, the code behind the seven hard-wired switches, the two `#if 0`
+  blocks. Each checked against both link maps.
+- Exact twins with one obvious home: `BootExecutableExists`, `ISHSuspendLog`,
+  `amd64_jit_debug_enabled`, `ckpt_blob` in `inotify.c` and `memfd.c`,
+  `host_fd_usage` in the two `platform` files, the ignored-segment-prefix twins.
+- Layout: the two root plan documents into `docs/`, the empty `test` file gone,
+  finished plans marked or moved to `docs/historical`, `build_55x_musts.md`
+  beside their older siblings.
+- The test lists: report the drift (it is a finding, and some of it is tests
+  that should be running), then fix it under its own heading, not as cleanup.
+
+### Phase 2: the app (L, low risk)
+
+Objective-C has no inlining to lose, so this is the safest place to do the bulk
+of the moving, and `WorkspaceViewController.m` is the largest single win.
+
+- **`WorkspaceViewController.m` (17,997 lines, 31 classes).** First a private
+  header, `WorkspaceInternal.h`, for what the tools share: the class extension
+  at lines 53-132, the tool identifiers and notification names, and the static
+  helpers the tools call (`ISHWorkspaceThemeFontSize` is used 28 times by them,
+  `ISHWorkspaceToolScaledFontSize` 22). Then one move per unit: the theme engine
+  (1950-2822), the text scaling functions (8562-8945, already exported), the
+  contained window view, the terminal tabs controller, the `/proc` bridge
+  (17710-17996), and each of the sixteen tools into its own file (MotePad is
+  1,156 lines, Browser 867, Themes 833, Desktops 814). The main class, 5,042
+  lines, becomes categories along the lines it already falls into: layout save
+  and restore (about 1,240 lines), dock and utility placement (640), lifecycle
+  (630), launcher menus (470), desktops (340), scenes (320), window geometry
+  (280). Target: no file over about 1,500 lines.
+- **`AppDelegate.m` (6,445).** `ISHDiagnosticsStore` and MetricKit to their own
+  file (about 680 lines, and nine files already use the store through
+  `Diagnostics.h`); the DNS relay with its packet helpers (750); sessions and
+  the resume pickers (860); the suspend guard (400, and its variables are used
+  nowhere else); sshd and native users (500). `-boot` is cut into its twelve
+  phases as functions, which is a kind A change if each phase's code is moved
+  whole. The ten device registrations become a table, which is kind B.
+- **`TerminalViewController.m` (3,496)**: categories for the find bar, the
+  session menu and save, the toolbar keys, the accessory bar and layout,
+  sessions, and the switcher.
+- **Files with several classes**: `AboutViewController.m` (6), `LLMChatSettings.m`
+  (7), `Roots.m`, `GuestFileBridge.m` (its self-test to its own file).
+- **Then the merges (kind B)**: one guest-task-context helper, one
+  `/AOK/persist` lookup, one guest write path shared by `GuestFileBridge` and
+  `MotePadDocumentStore`, one diagnostics breadcrumb file shared by the app and
+  the extension, one alert helper, one save-session flow, the shared toolbar
+  builders of the image and Markdown viewers, the POST and GET halves of
+  `LLMChatSupport.m`.
+
+Proof for the moves is the object-code check on the Xcode objects. For the
+merges: the simulator suite, `tests/workspace/restore_test.py`, the LLM unit
+tests, and a hand run of each screen touched.
+
+### Phase 3: kernel and filesystems (L, low to medium risk)
+
+- **`fs/sock.c` (15,061)** already has dividers that match its sections. It
+  becomes `fs/sock/`: rtnetlink (1-2268), waiting and interface helpers,
+  namespaces and loopback emulation, the netlink core, AF_UNIX, the NAT table,
+  the per-call entry points, socket options, ancillary data and
+  `sendmsg`/`recvmsg`, the file operations, and checkpoint. `peer_lock` is used
+  in 38 places across all of them, and several helpers are called across
+  sections, so a private `sock_internal.h` comes first. None of this is in a
+  path where one lost inline matters, but the check will say.
+- **`kernel/calls.c` (8,138)**: one file per system call table (i386 380
+  entries, amd64 350, arm64 324), the two native dispatchers, the arity tables,
+  the fault and trap handlers, and the tracers.
+- **`kernel/native_libc.c` (10,503)** by the families its dividers already
+  name: files and directories, stdio, process and exec, termios, threads,
+  networking and the resolver, signals, identity, the rest.
+- **`kernel/checkpoint.c` (6,852)**: format and status, the freezer, save,
+  restore, terminals. `kernel/signal.c` (5,489): the per-guest frame code
+  (2964-3654) apart from the logic.
+- **Then the merges.** The per-ABI wrappers are the big one: 259 pairs and 440
+  functions of four lines or fewer. The aim is one body per call and wrappers
+  that are generated or macro-made, with the suffixes meaning one thing (today
+  `_guest` passes the i386 ABI in `sys_readv_guest` and the amd64 ABI in
+  `sys_preadv_guest`). This changes no behaviour if done right, and it is where
+  doing it wrong is easiest, so it goes one family at a time behind the full
+  gate. Smaller: one trace-switch helper for the 25 copies, one path preamble
+  for the `*at` calls, one struct-conversion table where `getsockopt`,
+  `sigaction` and the native libc each roll their own.
+- **The long functions** (`sys_ptrace_guest`, `elf_exec`, `do_exit`,
+  `ckpt_restore_task_`, the two native dispatchers) are cut into named parts
+  last, each as a kind A change where the compiler inlines the parts back, and
+  kind B where it does not.
+
+### Phase 4: translator and emulator (L, highest risk)
+
+Speed matters here, and the JIT is still being worked on, so this phase goes
+last, when the method is proven, and each step is benchmarked.
+
+- **`jit/gen.c` (23,679).** The arm64 front end (1412-6684) and the riscv64 one
+  (6704-9124) need only `gen()`, one macro and the headers from the rest of the
+  file, and nothing calls into them but `gen_step_*` and `gen_start_*`. They
+  can leave as files that `gen.c` includes, which keeps one translation unit
+  and so identical code. `gen_ppc64.c` shows the other way (its own file, a
+  call per emitted word) and what that costs. The fusion and stitching code
+  (20456-21125), the VEX and EVEX tables and planners (10048-12483) and the
+  i386 vocabulary (20164-23660) follow the same way. `gen_step64` and
+  `gen_step_arm64` are sequences of independent arms, each ending in a return:
+  they are cut along the seams already there (for arm64: immediate data
+  processing, register data processing, load and store pairs, loads and
+  stores, SIMD and FP, branches, system).
+- **`jit/gadgets-aarch64/math.S` (17,575)** splits by instruction family along
+  its own banners (about two dozen sections, from register moves through SSE to per-register ALU), each piece keeping the shared
+  macros and the `AMD64_NF` switch, all still built into `libish_emu_math`. The
+  proof is the same bytes for every gadget.
+- **`emu/amd64_interp.c` (14,619)**: the probes (46-3030) to their own file
+  whatever is decided about keeping them; the VEX maps, x87 and string code
+  likewise. `amd64_step_to_interrupt` must stay in the file with its one caller.
+  `vdso_clock_ns` lives here by accident and is called from two guests' gadgets.
+- **The merges**, in rising order of risk: one TLB slow path for the three
+  guests as a shared macro file (the riscv64 and ppc64 copies are already
+  identical); the two single-step functions; then the four run loops as one
+  body with per-guest hooks. That last one is the most valuable merge in the
+  tree and the most dangerous: it is the hottest C there is, the four differ in
+  ways that were each a bug fix, and it should be attempted only with the
+  benchmark baseline, the full gate on six roots and a device run.
+- **Left alone**: the three x86 decoders. Making them one would be a rewrite of
+  three working programs, not a cleanup.
+
+### Phase 5: tests, tools and build (M, low risk)
+
+- **One list of tests.** `setup-regressions.sh` reads its names from
+  `fs/aok-tests.manifest` (with a column for architecture and for "needs
+  root") in place of 600 `need_file` lines and six one-line lists.
+- **`check()` in `test_common.h`**, in the two or three shapes the tests
+  already use, adopted by new tests; the existing 208 are converted only when
+  touched, because a test that has been changed has to be shown to still fail
+  when it should.
+- **`meson.build`** into per-directory files (`kernel`, `fs`, `jit`, `emu`,
+  each vendored shell).
+- **Generators**: a freshness check for every generator whose output is
+  checked in (only the licences one has it today).
+- **`tools/`**: the unreferenced ones (`float80_x87_diff.c`,
+  `gen-rv-rcache-test.py`, the `vk*.c` probes) kept or dropped by decision.
+
+## Working rules while this runs
+
+- **One file, one owner.** A file being split is marked in `docs/TODO.md`
+  (`[in progress: ...]`) before the split starts, and the split of one file is
+  one short stretch of work, begun from a clean tree and pushed the same day.
+- **Small commits on `working`**, each building and each passing its proof. No
+  long-lived refactor branch: it would rot against 278 commits a month.
+- **Feature work comes first.** A file with open work in another session waits.
+- **The numbers are re-run at the end of each phase**, and this document's
+  tables updated, so progress is measured and not asserted.
+
+## Decisions for the maintainer
+
+1. **What "done" means.** Proposed: no hand-written C or Objective-C file over
+   3,000 lines, no assembly file over 5,000, no function over 500 lines except
+   the decoders' dispatch, and every duplicate named in this document gone or
+   listed with the reason it stays.
+2. **The debugging probes.** About 3,500 lines switched on by environment
+   variables, plus the two test harnesses compiled into the app. They are
+   reachable, so "functionally identical" taken strictly keeps them. Moving
+   them out of the hot files is free. Deleting them, or compiling them only
+   into debug builds, is a behaviour change and needs a yes.
+3. **Whether the test tree is in scope** beyond the list and the shared
+   helper, or the product alone.
+4. **The run loops.** Whether the four-into-one merge in `jit/jit.c` is wanted
+   at all, given the risk, or whether that file is only split.
+5. **Order.** This plan puts the app first because it is safest and the
+   largest file is there. Starting with `fs/sock.c` or `jit/gen.c` instead is
+   possible once Phase 0 is done.
+
+## Found on the way: not cleanup, and not verified
+
+The survey read a lot of code and noticed things that may be defects. None has
+been checked against Linux or run. Each needs the usual treatment (an oracle,
+a test, then a fix) outside this project.
+
+- `kernel/poll.c`: `sys_pselect_amd64` reads the signal-mask argument as a
+  32-bit address where the `_guest` copies read 64 bits, and the amd64 and
+  arm64 tables dispatch the 32-bit one.
+- `fs/sock.c:13237`: `recvmmsg` ignores its timeout.
+- `kernel/calls.c`: i386 slot 67 (`sigaction`) points at the stub although
+  `sys_sigaction` exists.
+- `setup-regressions.sh`: `time_conformance` is listed twice; `aio_basic`,
+  `aio_threads`, `atomics32`, `checkpoint_lazy_reservation`, `jit_bench` and
+  `tty_hangup_reopen` are shipped and never run by the suite; seven tests are
+  run with no `need_file` line.
+- `fs/sock.h:572` names a function, `socket_set_recvpktinfo`, that does not
+  exist.
+- `emu/amd64_interp.c`: `amd64_cc1_trace_record_enabled` is consulted on every
+  interpreted instruction.
