@@ -22,6 +22,15 @@ NSURL *ISHRootsExposureDirectoryURL(void);
 // The host directory mounted at /AOK/persist: the container's AOK/persist.
 // nil without a container.
 NSURL *ISHPersistHostURL(void);
+// Where the app and the File Provider extension keep diagnostics: the
+// container's Diagnostics, or this process's Application Support/Diagnostics
+// without a container. nil if neither exists.
+NSURL *ISHDiagnosticsDirectoryURL(void);
+// Appends {timestamp, event, details} to Diagnostics/breadcrumbs.json, the
+// breadcrumb log both processes write, keeping the newest 200. Synchronous:
+// each caller runs it on a serial queue of its own. YES when the file was
+// written.
+BOOL ISHAppendDiagnosticsBreadcrumb(NSString *event, NSDictionary<NSString *, id> *details);
 // The host URL of a guest path under /AOK/persist, so that host code can reach
 // it with NSFileManager from any thread, with no guest VFS. nil when the path
 // is not under /AOK/persist, or has a "." or ".." component, which could walk

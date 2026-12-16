@@ -18,7 +18,6 @@
 
 static NSString *const kMetricKitDiagnosticsDirectory = @"MetricKitDiagnostics";
 NSString *const ISHDiagnosticsStoreDidUpdateNotification = @"ISHDiagnosticsStoreDidUpdateNotification";
-static NSString *const kDiagnosticsDirectory = @"Diagnostics";
 static NSString *const kDiagnosticsBreadcrumbsFile = @"breadcrumbs.json";
 static NSString *const kDiagnosticsLaunchJournalFile = @"launch-journal.json";
 static NSString *const kDiagnosticsGuestFatalFile = @"guest-fatal-event.json";
@@ -54,14 +53,7 @@ static NSURL *MetricKitDiagnosticsDirectoryURL(void) {
 }
 
 static NSURL *DiagnosticsDirectoryURL(void) {
-    NSURL *baseURL = ContainerURL();
-    if (baseURL == nil) {
-        baseURL = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
-                                                      inDomains:NSUserDomainMask].firstObject;
-    }
-    if (baseURL == nil)
-        return nil;
-    return [baseURL URLByAppendingPathComponent:kDiagnosticsDirectory isDirectory:YES];
+    return ISHDiagnosticsDirectoryURL();
 }
 
 static NSURL *DiagnosticsBreadcrumbsURL(void) {
@@ -220,38 +212,7 @@ void ISHScheduleLaunchJournalCompletion(NSDictionary<NSString *, id> *details) {
     if (event.length == 0)
         return;
     dispatch_async(self.queue, ^{
-        NSURL *directoryURL = DiagnosticsDirectoryURL();
-        NSURL *breadcrumbsURL = DiagnosticsBreadcrumbsURL();
-        if (directoryURL == nil || breadcrumbsURL == nil)
-            return;
-        [NSFileManager.defaultManager createDirectoryAtURL:directoryURL
-                               withIntermediateDirectories:YES
-                                                attributes:nil
-                                                     error:nil];
-        NSData *existingData = [NSData dataWithContentsOfURL:breadcrumbsURL];
-        NSMutableArray<NSDictionary<NSString *, id> *> *breadcrumbs = [NSMutableArray array];
-        if (existingData.length > 0) {
-            id existingObject = [NSJSONSerialization JSONObjectWithData:existingData options:NSJSONReadingMutableContainers error:nil];
-            if ([existingObject isKindOfClass:[NSArray class]])
-                [breadcrumbs addObjectsFromArray:existingObject];
-        }
-
-        NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
-        entry[@"timestamp"] = DiagnosticsISO8601StringFromDate([NSDate date]) ?: @"";
-        entry[@"event"] = event;
-        if (details.count != 0)
-            entry[@"details"] = details;
-        [breadcrumbs addObject:entry];
-
-        const NSUInteger maxBreadcrumbs = 200;
-        if (breadcrumbs.count > maxBreadcrumbs) {
-            NSRange overflow = NSMakeRange(0, breadcrumbs.count - maxBreadcrumbs);
-            [breadcrumbs removeObjectsInRange:overflow];
-        }
-
-        NSData *jsonData = [NSJSONSerialization dataWithJSONObject:breadcrumbs options:NSJSONWritingPrettyPrinted error:nil];
-        if (jsonData != nil) {
-            [jsonData writeToURL:breadcrumbsURL options:NSDataWritingAtomic error:nil];
+        if (ISHAppendDiagnosticsBreadcrumb(event, details)) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [NSNotificationCenter.defaultCenter postNotificationName:ISHDiagnosticsStoreDidUpdateNotification object:nil];
             });

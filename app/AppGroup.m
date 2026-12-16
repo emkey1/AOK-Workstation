@@ -229,6 +229,57 @@ NSURL *ISHPersistHostURL(void) {
             URLByAppendingPathComponent:@"persist" isDirectory:YES];
 }
 
+NSURL *ISHDiagnosticsDirectoryURL(void) {
+    NSURL *baseURL = ContainerURL();
+    if (baseURL == nil) {
+        baseURL = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                      inDomains:NSUserDomainMask].firstObject;
+    }
+    if (baseURL == nil)
+        return nil;
+    return [baseURL URLByAppendingPathComponent:@"Diagnostics" isDirectory:YES];
+}
+
+BOOL ISHAppendDiagnosticsBreadcrumb(NSString *event, NSDictionary<NSString *, id> *details) {
+    NSURL *directoryURL = ISHDiagnosticsDirectoryURL();
+    if (directoryURL == nil)
+        return NO;
+    NSURL *breadcrumbsURL = [directoryURL URLByAppendingPathComponent:@"breadcrumbs.json" isDirectory:NO];
+    [NSFileManager.defaultManager createDirectoryAtURL:directoryURL
+                           withIntermediateDirectories:YES
+                                            attributes:nil
+                                                 error:nil];
+    NSData *existingData = [NSData dataWithContentsOfURL:breadcrumbsURL];
+    NSMutableArray<NSDictionary<NSString *, id> *> *breadcrumbs = [NSMutableArray array];
+    if (existingData.length > 0) {
+        id existingObject = [NSJSONSerialization JSONObjectWithData:existingData options:NSJSONReadingMutableContainers error:nil];
+        if ([existingObject isKindOfClass:[NSArray class]])
+            [breadcrumbs addObjectsFromArray:existingObject];
+    }
+
+    static NSISO8601DateFormatter *formatter;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        formatter = [NSISO8601DateFormatter new];
+        formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime;
+    });
+    NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
+    entry[@"timestamp"] = [formatter stringFromDate:[NSDate date]] ?: @"";
+    entry[@"event"] = event;
+    if (details.count != 0)
+        entry[@"details"] = details;
+    [breadcrumbs addObject:entry];
+
+    const NSUInteger maxBreadcrumbs = 200;
+    if (breadcrumbs.count > maxBreadcrumbs) {
+        NSRange overflow = NSMakeRange(0, breadcrumbs.count - maxBreadcrumbs);
+        [breadcrumbs removeObjectsInRange:overflow];
+    }
+
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:breadcrumbs options:NSJSONWritingPrettyPrinted error:nil];
+    return jsonData != nil && [jsonData writeToURL:breadcrumbsURL options:NSDataWritingAtomic error:nil];
+}
+
 NSURL *ISHPersistHostURLForGuestPath(NSString *guestPath) {
     static NSString *const prefix = @"/AOK/persist/";
     BOOL isPersistRoot = [guestPath isEqualToString:@"/AOK/persist"] || [guestPath isEqualToString:prefix];

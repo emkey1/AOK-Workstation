@@ -73,9 +73,6 @@ static NSNumber *ISHFileProviderDurationMilliseconds(NSTimeInterval start) {
     return @((NSInteger) ((NSDate.date.timeIntervalSinceReferenceDate - start) * 1000.0));
 }
 
-static NSString *const kISHFileProviderDiagnosticsDirectory = @"Diagnostics";
-static NSString *const kISHFileProviderDiagnosticsBreadcrumbsFile = @"breadcrumbs.json";
-
 static dispatch_queue_t ISHFileProviderBreadcrumbQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t onceToken;
@@ -85,73 +82,11 @@ static dispatch_queue_t ISHFileProviderBreadcrumbQueue(void) {
     return queue;
 }
 
-static NSURL *ISHFileProviderDiagnosticsDirectoryURL(void) {
-    NSURL *baseURL = ContainerURL();
-    if (baseURL == nil) {
-        baseURL = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
-                                                      inDomains:NSUserDomainMask].firstObject;
-    }
-    if (baseURL == nil)
-        return nil;
-    return [baseURL URLByAppendingPathComponent:kISHFileProviderDiagnosticsDirectory isDirectory:YES];
-}
-
-static NSURL *ISHFileProviderBreadcrumbsURL(void) {
-    NSURL *directoryURL = ISHFileProviderDiagnosticsDirectoryURL();
-    if (directoryURL == nil)
-        return nil;
-    return [directoryURL URLByAppendingPathComponent:kISHFileProviderDiagnosticsBreadcrumbsFile isDirectory:NO];
-}
-
-static NSString *ISHFileProviderISO8601StringFromDate(NSDate *date) {
-    if (date == nil)
-        return nil;
-    static NSISO8601DateFormatter *formatter;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        formatter = [NSISO8601DateFormatter new];
-        formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime;
-    });
-    return [formatter stringFromDate:date];
-}
-
 void ISHFileProviderRecordBreadcrumb(NSString *event, NSDictionary<NSString *, id> *details) {
     if (event.length == 0)
         return;
     dispatch_async(ISHFileProviderBreadcrumbQueue(), ^{
-        NSURL *directoryURL = ISHFileProviderDiagnosticsDirectoryURL();
-        NSURL *breadcrumbsURL = ISHFileProviderBreadcrumbsURL();
-        if (directoryURL == nil || breadcrumbsURL == nil)
-            return;
-
-        [NSFileManager.defaultManager createDirectoryAtURL:directoryURL
-                               withIntermediateDirectories:YES
-                                                attributes:nil
-                                                     error:nil];
-        NSData *existingData = [NSData dataWithContentsOfURL:breadcrumbsURL];
-        NSMutableArray<NSDictionary<NSString *, id> *> *breadcrumbs = [NSMutableArray array];
-        if (existingData.length > 0) {
-            id existingObject = [NSJSONSerialization JSONObjectWithData:existingData options:NSJSONReadingMutableContainers error:nil];
-            if ([existingObject isKindOfClass:[NSArray class]])
-                [breadcrumbs addObjectsFromArray:existingObject];
-        }
-
-        NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
-        entry[@"timestamp"] = ISHFileProviderISO8601StringFromDate([NSDate date]) ?: @"";
-        entry[@"event"] = event;
-        if (details.count != 0)
-            entry[@"details"] = details;
-        [breadcrumbs addObject:entry];
-
-        const NSUInteger maxBreadcrumbs = 200;
-        if (breadcrumbs.count > maxBreadcrumbs) {
-            NSRange overflow = NSMakeRange(0, breadcrumbs.count - maxBreadcrumbs);
-            [breadcrumbs removeObjectsInRange:overflow];
-        }
-
-        NSData *jsonData = [NSJSONSerialization dataWithJSONObject:breadcrumbs options:NSJSONWritingPrettyPrinted error:nil];
-        if (jsonData != nil)
-            [jsonData writeToURL:breadcrumbsURL options:NSDataWritingAtomic error:nil];
+        ISHAppendDiagnosticsBreadcrumb(event, details);
     });
 }
 
