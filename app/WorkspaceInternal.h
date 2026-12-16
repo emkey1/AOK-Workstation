@@ -82,10 +82,6 @@
 // Called by the tools; defined in WorkspaceViewController.m with no declaration
 // before they moved out.
 - (void)resizeDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView toSize:(CGSize)size animated:(BOOL)animated;
-- (void)runLauncherShortcutWithCommand:(NSString *)command title:(NSString *)title;
-- (void)presentAddLauncherOptionsFromView:(UIView *)sourceView path:(NSArray<NSNumber *> *)path;
-- (void)presentEditLauncherShortcutAtPath:(NSArray<NSNumber *> *)path index:(NSUInteger)index;
-- (void)autosizeLauncherWindowForItemCount:(NSUInteger)itemCount showsBackRow:(BOOL)showsBackRow;
 - (void)applyWorkspaceWallpaperImage:(UIImage *)image;
 - (BOOL)isGlobalToolIdentifier:(NSString *)toolIdentifier;
 
@@ -103,7 +99,6 @@
 - (void)postDesktopsDidChange;
 - (NSString *)currentWorkspaceDisplayName;
 - (nullable ISHWorkspaceContainedWindowView *)openDesktopTerminalHerePreferringConsole:(BOOL)preferConsole reuseExisting:(BOOL)reuseExisting trackPrimaryRole:(BOOL)trackPrimaryRole;
-- (void)presentDesktopRootMenuFromView:(UIView *)sourceView sourceRect:(CGRect)sourceRect;
 - (NSDictionary<NSString *, NSNumber *> *)normalizedFrameDescriptorForFrame:(CGRect)frame;
 - (NSString *)persistentTerminalRoleForWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (ISHWorkspaceContainedWindowView *)desktopWindowDisplayingTerminalUUID:(NSUUID *)terminalUUID;
@@ -112,6 +107,19 @@
 - (NSDictionary<NSString *, id> *)desktopsLayoutDescriptor;
 - (nullable ISHWorkspaceTerminalTabsViewController *)terminalTabsForWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (NSArray<TerminalViewController *> *)terminalViewControllersInWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)hideDesktopToast;
+- (void)showDesktopToastWithText:(NSString *)text holdFor:(NSTimeInterval)holdFor;
+- (void)openNewTerminalTabInWindow:(ISHWorkspaceContainedWindowView *)windowView;
+@end
+
+// Defined in WorkspaceViewController+Menus.m.
+@interface WorkspaceViewController (Menus)
+- (UIButton *)makeModernMenuPip;
+- (void)runLauncherShortcutWithCommand:(NSString *)command title:(NSString *)title;
+- (void)presentAddLauncherOptionsFromView:(UIView *)sourceView path:(NSArray<NSNumber *> *)path;
+- (void)presentEditLauncherShortcutAtPath:(NSArray<NSNumber *> *)path index:(NSUInteger)index;
+- (void)autosizeLauncherWindowForItemCount:(NSUInteger)itemCount showsBackRow:(BOOL)showsBackRow;
+- (void)presentDesktopRootMenuFromView:(UIView *)sourceView sourceRect:(CGRect)sourceRect;
 @end
 
 // Defined in WorkspaceViewController+Layout.m.
