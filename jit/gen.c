@@ -13101,23 +13101,6 @@ bool gen_addr(struct gen_state *state, struct modrm *modrm, bool seg_tls) {
 }
 #define g_addr() gen_addr(state, &modrm, seg_tls)
 
-// Fold the address computation into the memory-operand gadget, replacing
-//     [addr_<base>][disp]  [<op>32_mem][orig_ip]
-// with
-//     [fused_<op>32_mem_<base>][disp][orig_ip]
-// one word shorter and, the point of the exercise, one gadget dispatch shorter.
-// The fused gadgets live in jit/gadgets-aarch64/memory.S and branch into the
-// unmodified op body, so semantics come from the same code either way.
-//
-// Declines to the unfused path for anything the simple form cannot express: a
-// scaled index (which needs its own si gadget), a TLS segment (needs seg_gs), a
-// non-32-bit operand, and the no-base form (that is addr_none, whose whole body
-// is the displacement). On a real gcc compile 81.3% of memory operands emitted
-// are the fusable shape, and load/store are 74% of those.
-//
-// The op is identified by pointer-matching the caller's table, the same trick
-// gen_try_fuse_jcc uses. Note gen_op has already been handed the UNADJUSTED
-// table base here, before the size stride is applied.
 // ---- Live fusion mask (see jit/jit.h and /proc/ish/i386_jit_fuse) ----------
 //
 // -1 means "not yet seeded from the environment". Every gate below reads this
@@ -13958,6 +13941,23 @@ unsigned arm64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_ARM6
 unsigned riscv64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_RISCV64); }
 unsigned amd64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_AMD64); }
 
+// Fold the address computation into the memory-operand gadget, replacing
+//     [addr_<base>][disp]  [<op>32_mem][orig_ip]
+// with
+//     [fused_<op>32_mem_<base>][disp][orig_ip]
+// one word shorter and, the point of the exercise, one gadget dispatch shorter.
+// The fused gadgets live in jit/gadgets-aarch64/memory.S and branch into the
+// unmodified op body, so semantics come from the same code either way.
+//
+// Declines to the unfused path for anything the simple form cannot express: a
+// scaled index (which needs its own si gadget), a TLS segment (needs seg_gs), a
+// non-32-bit operand, and the no-base form (that is addr_none, whose whole body
+// is the displacement). On a real gcc compile 81.3% of memory operands emitted
+// are the fusable shape, and load/store are 74% of those.
+//
+// The op is identified by pointer-matching the caller's table, the same trick
+// gen_try_fuse_jcc uses. Note gen_op has already been handed the UNADJUSTED
+// table base here, before the size stride is applied.
 static inline bool gen_try_fuse_addr(struct gen_state *state, gadget_t *table,
         struct modrm *modrm, int size, bool seg_tls) {
 #if defined(__aarch64__)
