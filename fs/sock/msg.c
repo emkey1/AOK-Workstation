@@ -462,6 +462,114 @@ static bool unix_socket_get_peer_cred(struct fd *sock, struct ucred_ *cred) {
     return have_cred;
 }
 
+// sendmsg's first look at an AF_LOCAL message's control data: how many
+// descriptors SCM_RIGHTS passes, and the SCM_CREDENTIALS asked for, checked.
+// 0, or the error that refuses the message: EINVAL for anything malformed or
+// any other kind of message, or more than 253 descriptors.
+static int sendmsg_scm_count(enum guest_abi abi, const uint8_t *msg_control, size_t controllen,
+        unsigned *num_fds_out, struct ucred_ *sent_cred, bool *have_sent_cred) {
+    unsigned num_fds = 0;
+    size_t cmsg_off = 0;
+    while (cmsg_off < controllen) {
+        struct guest_cmsghdr_marshaled cmsg;
+        const uint8_t *cmsg_data;
+        size_t data_len;
+        if (!guest_cmsg_parse(abi, msg_control, controllen, &cmsg_off, &cmsg, &cmsg_data, &data_len))
+            return _EINVAL;
+        if (cmsg.level != SOL_SOCKET_)
+            continue;
+        if (cmsg.type == SCM_RIGHTS_) {
+            if (data_len % sizeof(fd_t) != 0)
+                return _EINVAL;
+            num_fds += data_len / sizeof(fd_t);
+        } else if (cmsg.type == SCM_CREDENTIALS_) {
+            if (data_len != sizeof(struct ucred_))
+                return _EINVAL;
+            struct ucred_ cred;
+            memcpy(&cred, cmsg_data, sizeof(cred));
+            int err = scm_check_creds(&cred, sent_cred);
+            if (err < 0)
+                return err;
+            *have_sent_cred = true;
+        } else {
+            return _EINVAL;
+        }
+    }
+    if (num_fds > 253) // *magic*
+        return _EINVAL;
+    *num_fds_out = num_fds;
+    return 0;
+}
+
+// The descriptors SCM_RIGHTS names, each held, into `scm`, which has room for
+// all of them. A number that names no open descriptor is EBADF, with
+// scm->num_fds cut to the ones held; a malformed message is EINVAL.
+static int sendmsg_scm_collect(enum guest_abi abi, const uint8_t *msg_control, size_t controllen,
+        struct scm *scm) {
+    unsigned fd_i = 0;
+    size_t cmsg_off = 0;
+    while (cmsg_off < controllen) {
+        struct guest_cmsghdr_marshaled cmsg;
+        const uint8_t *cmsg_data;
+        size_t data_len;
+        if (!guest_cmsg_parse(abi, msg_control, controllen, &cmsg_off, &cmsg, &cmsg_data, &data_len))
+            return _EINVAL;
+        if (cmsg.level != SOL_SOCKET_ || cmsg.type != SCM_RIGHTS_)
+            continue;
+        const fd_t *fds = (const fd_t *) cmsg_data;
+        for (unsigned i = 0; i < data_len / sizeof(fd_t); i++) {
+            STRACE(" sending fd %d", fds[i]);
+            // A number that names no open descriptor is EBADF and
+            // nothing is sent, as Linux's scm_fp_copy has it. (It
+            // was a NULL handed to fd_retain: the emulator's own
+            // crash, for any guest that passed a closed descriptor
+            // or the -1 a failed open had just given it.)
+            struct fd *passed = f_get_retain(fds[i]);
+            if (passed == NULL) {
+                scm->num_fds = fd_i; // only these are held
+                return _EBADF;
+            }
+            scm->fds[fd_i++] = passed;
+        }
+    }
+    return 0;
+}
+
+// A stream's parcel of descriptors, queued on the RECEIVING fd -- or, before
+// the server's accept() has made one, with the connect side's cookie, to
+// land on the accepted socket when unix_socket_finish_peer() links the two.
+// Linux allows fd passing from the moment connect() returns, and a client
+// that connects and immediately passes an fd (Wayland, D-Bus) used to get
+// EPIPE here. EPIPE when there is neither. `real_controllen` is only logged.
+static int sendmsg_scm_queue_stream(struct fd *sock, struct scm *scm, unsigned num_fds,
+        size_t real_controllen) {
+    // unix_token_lock nests OUTSIDE peer_lock.
+    lock(&unix_token_lock, 0);
+    lock(&peer_lock, 0);
+    struct fd *peer = sock->socket.unix_peer;
+    if (peer != NULL) {
+        printk("INFO: scm-send pid=%d num_fds=%u sock_real=%d peer_real=%d real_ctrl_len=%zu\n",
+               current ? current->pid : -1, num_fds, sock->real_fd, peer->real_fd,
+               real_controllen);
+        lock(&peer->lock, 0);
+        list_add_tail(&peer->socket.unix_scm, &scm->queue);
+        unlock(&peer->lock);
+    } else if (unix_token_queue_scm_locked(sock, scm)) {
+        printk("INFO: scm-send pid=%d num_fds=%u sock_real=%d peer_real=pending real_ctrl_len=%zu\n",
+               current ? current->pid : -1, num_fds, sock->real_fd,
+               real_controllen);
+    } else {
+        printk("INFO: scm-send pid=%d EPIPE: unix_peer is NULL on sock real_fd=%d\n",
+               current ? current->pid : -1, sock->real_fd);
+        unlock(&peer_lock);
+        unlock(&unix_token_lock);
+        return _EPIPE;
+    }
+    unlock(&peer_lock);
+    unlock(&unix_token_lock);
+    return 0;
+}
+
 static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t flags,
         enum guest_abi abi) {
     int err;
@@ -633,38 +741,11 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         err = unix_socket_finish_peer(sock);
         if (err < 0)
             goto out_free_iov;
-        // figure out how many file descriptors we're sending
-        unsigned num_fds = 0;
-        size_t cmsg_off = 0;
-        while (cmsg_off < msg_fake.msg_controllen) {
-            struct guest_cmsghdr_marshaled cmsg;
-            const uint8_t *cmsg_data;
-            size_t data_len;
-            if (!guest_cmsg_parse(abi, msg_control, msg_fake.msg_controllen, &cmsg_off, &cmsg, &cmsg_data, &data_len)) {
-                err = _EINVAL;
-                goto out_free_iov;
-            }
-            if (cmsg.level != SOL_SOCKET_)
-                continue;
-            if (cmsg.type == SCM_RIGHTS_) {
-                if (data_len % sizeof(fd_t) != 0)
-                    goto out_inval;
-                num_fds += data_len / sizeof(fd_t);
-            } else if (cmsg.type == SCM_CREDENTIALS_) {
-                if (data_len != sizeof(struct ucred_))
-                    goto out_inval;
-                struct ucred_ cred;
-                memcpy(&cred, cmsg_data, sizeof(cred));
-                err = scm_check_creds(&cred, &sent_cred);
-                if (err < 0)
-                    goto out_free_iov;
-                have_sent_cred = true;
-            } else {
-                goto out_inval;
-            }
-        }
-        if (num_fds > 253) // *magic*
-            goto out_inval;
+        unsigned num_fds;
+        err = sendmsg_scm_count(abi, msg_control, msg_fake.msg_controllen, &num_fds,
+                &sent_cred, &have_sent_cred);
+        if (err < 0)
+            goto out_free_iov;
 
         if (num_fds > 0) {
             // The dgram transport carries the parcel by cookie in the
@@ -692,35 +773,9 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             list_init(&scm->queue);
             scm->num_fds = num_fds;
             scm->inflight = 0;
-            unsigned fd_i = 0;
-            cmsg_off = 0;
-            while (cmsg_off < msg_fake.msg_controllen) {
-                struct guest_cmsghdr_marshaled cmsg;
-                const uint8_t *cmsg_data;
-                size_t data_len;
-                if (!guest_cmsg_parse(abi, msg_control, msg_fake.msg_controllen, &cmsg_off, &cmsg, &cmsg_data, &data_len)) {
-                    err = _EINVAL;
-                    goto out_free_scm;
-                }
-                if (cmsg.level != SOL_SOCKET_ || cmsg.type != SCM_RIGHTS_)
-                    continue;
-                const fd_t *fds = (const fd_t *) cmsg_data;
-                for (unsigned i = 0; i < data_len / sizeof(fd_t); i++) {
-                    STRACE(" sending fd %d", fds[i]);
-                    // A number that names no open descriptor is EBADF and
-                    // nothing is sent, as Linux's scm_fp_copy has it. (It
-                    // was a NULL handed to fd_retain: the emulator's own
-                    // crash, for any guest that passed a closed descriptor
-                    // or the -1 a failed open had just given it.)
-                    struct fd *passed = f_get_retain(fds[i]);
-                    if (passed == NULL) {
-                        scm->num_fds = fd_i; // only these are held
-                        err = _EBADF;
-                        goto out_free_scm;
-                    }
-                    scm->fds[fd_i++] = passed;
-                }
-            }
+            err = sendmsg_scm_collect(abi, msg_control, msg_fake.msg_controllen, scm);
+            if (err < 0)
+                goto out_free_scm;
             // After the descriptors are known good (EBADF comes first on
             // Linux, from scm_fp_copy) and before anything is queued.
             if (!unix_inflight_charge(scm)) {
@@ -740,38 +795,10 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                     goto out_free_scm;
                 }
             } else {
-            // Stream transport: the parcel is queued on the RECEIVING fd.
-            // Before the server's accept() there is no receiving fd, so it
-            // waits with the connect side's cookie instead and lands on the
-            // accepted socket when unix_socket_finish_peer() links the two.
-            // Linux allows fd passing from the moment connect() returns, and
-            // a client that connects and immediately passes an fd (Wayland,
-            // D-Bus) used to get EPIPE here.
-            // unix_token_lock nests OUTSIDE peer_lock.
-            lock(&unix_token_lock, 0);
-            lock(&peer_lock, 0);
-            struct fd *peer = sock->socket.unix_peer;
-            if (peer != NULL) {
-                printk("INFO: scm-send pid=%d num_fds=%u sock_real=%d peer_real=%d real_ctrl_len=%zu\n",
-                       current ? current->pid : -1, num_fds, sock->real_fd, peer->real_fd,
-                       msg.msg_controllen);
-                lock(&peer->lock, 0);
-                list_add_tail(&peer->socket.unix_scm, &scm->queue);
-                unlock(&peer->lock);
-            } else if (unix_token_queue_scm_locked(sock, scm)) {
-                printk("INFO: scm-send pid=%d num_fds=%u sock_real=%d peer_real=pending real_ctrl_len=%zu\n",
-                       current ? current->pid : -1, num_fds, sock->real_fd,
-                       msg.msg_controllen);
-            } else {
-                printk("INFO: scm-send pid=%d EPIPE: unix_peer is NULL on sock real_fd=%d\n",
-                       current ? current->pid : -1, sock->real_fd);
-                unlock(&peer_lock);
-                unlock(&unix_token_lock);
-                err = _EPIPE;
-                goto out_free_scm;
-            }
-            unlock(&peer_lock);
-            unlock(&unix_token_lock);
+                // Stream transport.
+                err = sendmsg_scm_queue_stream(sock, scm, num_fds, msg.msg_controllen);
+                if (err < 0)
+                    goto out_free_scm;
             }
         }
     }
@@ -963,9 +990,6 @@ out_free_scm:
             scm_free(scm);
         }
     }
-    goto out_free_iov;
-out_inval:
-    err = _EINVAL;
 out_free_iov:
     free_msghdr_iov(msg_iov, msg.msg_iovlen);
     free(msg_iov_fake);
