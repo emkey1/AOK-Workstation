@@ -676,7 +676,10 @@ in its own commit, before the cleanup reaches its file.
   as if MSG_WAITFORONE were set, so flags 0 returned one message where Linux
   waits for the rest. Found with it: the amd64 table, and the amd64 native
   switch, answer 417 (`recvmmsg_time64`, i386 only on Linux; x86_64 has no
-  syscall 417) with the i386 message layout. Unchecked; queued, not fixed.
+  syscall 417) with the i386 message layout. **Real, fixed 2026-12-16**
+  (`ad9ecbc31`) with `tests/manual/x86/amd64_time64_enosys.c`: x86_64 Linux
+  answers ENOSYS for all of 403-423, and amd64 had fourteen of them, copied
+  from i386's table in April. ppc64, on amd64's table, maps nothing there.
 - `kernel/calls.c`: i386 slot 67 (`sigaction`) points at the stub although
   `sys_sigaction` exists. **Real, fixed 2026-12-16** with
   `tests/manual/x86/i386_old_sigaction.c`: Linux answers it, with its own
