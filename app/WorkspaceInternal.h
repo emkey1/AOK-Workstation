@@ -320,4 +320,11 @@ static BOOL ISHWorkspaceDeviceHasLowMemoryForWorkspace(void) {
 
 static NSString *const ISHWorkspaceDesktopsDidChangeNotification = @"ISHWorkspaceDesktopsDidChange";
 
+// The Music player is a fixed-width "device": the window hugs it horizontally
+// (locked, non-resizable) and only grows/shrinks vertically. Width = the device
+// body width plus a thin margin on each side.
+static CGFloat ISHWorkspaceAudioDeviceWidth(void) {
+    return ISHWorkspaceUsesPhoneLayout() ? 240.0 : 200.0;
+}
+
 #pragma clang diagnostic pop
