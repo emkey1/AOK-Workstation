@@ -1739,11 +1739,6 @@ dword_t sys_futex_guest(guest_addr_t uaddr, dword_t op, dword_t val, guest_addr_
     return sys_futex_common(uaddr, op, val, timeout_or_val2, uaddr2, val3, false);
 }
 
-dword_t sys_futex_time64_guest(guest_addr_t uaddr, dword_t op, dword_t val, guest_addr_t timeout_or_val2,
-        guest_addr_t uaddr2, dword_t val3) {
-    return sys_futex_common(uaddr, op, val, timeout_or_val2, uaddr2, val3, true);
-}
-
 // futex(2) for a 64-bit guest. Its struct timespec is two 64-bit fields, the
 // same shape futex_time64 carries on a 32-bit guest -- so the plain call has to
 // be read that way too, and it was not: every 64-bit ABI went through

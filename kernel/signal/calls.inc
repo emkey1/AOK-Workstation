@@ -541,10 +541,6 @@ int_t sys_rt_sigtimedwait_time64(addr_t set_addr, addr_t info_addr, addr_t timeo
     return sys_rt_sigtimedwait_common(set_addr, info_addr, timeout_addr, set_size, true);
 }
 
-int_t sys_rt_sigtimedwait_time64_guest(guest_addr_t set_addr, guest_addr_t info_addr, guest_addr_t timeout_addr, uint_t set_size) {
-    return sys_rt_sigtimedwait_common(set_addr, info_addr, timeout_addr, set_size, true);
-}
-
 // Linux's check_kill_permission. The credential rule is the obvious part; the
 // exception is not, and it was missing entirely: SIGCONT may be sent to ANY
 // process in the same SESSION whatever its credentials.
