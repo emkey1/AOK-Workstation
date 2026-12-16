@@ -812,6 +812,134 @@ static void exit_hangup_session_tty(struct task *leader, struct tty_hangup_targe
     unlock(&ttys_lock);
 }
 
+// Linux's forget_original_parent: every child of the exiting `task` goes to
+// find_new_parent's choice, with what each move owes -- the parent-death
+// signal, an exit signal reset, a zombie announced, a process group found
+// orphaned. Called with pids_lock held; the signals collected in `notes`,
+// `pdeath` and `orphaned` go out after it is dropped.
+static void exit_reparent_children(struct task *task, struct exit_notes *notes,
+        struct pdeath_notes *pdeath, struct orphaned_pgrps *orphaned) {
+    struct task *new_parent = find_new_parent(task);
+    struct task *child, *tmp;
+    // Zombies handed to a sibling thread; see the end.
+    int reparented_zombies = 0;
+    // Handed to another thread of this same process, a child has not changed
+    // parents in any way a program can see: wait finds it from every thread
+    // before and after, and its exit is announced to the process whichever
+    // thread created it. Linux's forget_original_parent calls reparent_leader,
+    // which resets exit_signal and announces a zombie, only when the new
+    // parent is in another thread group: "If this is a threaded reparent
+    // there is no need to notify anyone anything has happened."
+    bool to_another_process = new_parent != NULL && new_parent->group != task->group;
+
+    list_for_each_entry_safe(&task->children, child, tmp, siblings) {
+        ptrace_detach_from_tracer(task, child);
+        child->parent = new_parent;
+        // After the new parent's own children, in the order they were in on
+        // ours: Linux's list_splice_tail_init. A subreaper's wait reaps its
+        // own zombies first and then ours, oldest first; at the head, ours
+        // came first (tests/manual/wait_child_order.c). Not when the new
+        // parent is this task -- init, taking everything with it -- where the
+        // child is on that list already, and one moved to the end of the list
+        // being walked would be walked again, for ever.
+        if (new_parent != task) {
+            list_remove(&child->siblings);
+            list_add_tail(&new_parent->children, &child->siblings);
+        }
+        // The parent-death signal, for a child PROCESS, whoever takes it -- a
+        // thread of this same process included, which is the one case every
+        // step below skips. Not for a thread of our own process, which AOK
+        // lists here only because it makes a thread the child of the thread
+        // that created it: Linux lists no thread as anyone's child, and a
+        // thread's setting is for its process's parent, sent when that one
+        // exits. Nor when init itself is going and takes everything with it.
+        if (child->group != NULL && child->group != task->group &&
+                child->group->leader == child && new_parent != task)
+            pdeath_collect_locked(pdeath, child);
+        // As Linux's reparent_leader does, and for the reason its comment
+        // gives ("we don't want people slaying init"): a child cloned with
+        // some other exit_signal must not get to send that signal to whoever
+        // inherits it. A sibling thread is not "whoever": a child cloned with
+        // SIGUSR1 by a worker that has since exited announces itself with
+        // SIGUSR1, as it would have while the worker lived.
+        //
+        // Leaders only. In AOK a thread is a child of whichever task created
+        // it, not of the group leader's parent as on Linux, so this list can
+        // hold threads too -- and a thread's exit_signal is not the process's.
+        // Nothing reads a non-leader's exit_signal today (every reader goes
+        // through leader->exit_signal), so this is precision rather than a
+        // fix, but it keeps the line saying what it means.
+        if (to_another_process && child->group != NULL && child->group->leader == child)
+            child->exit_signal = SIGCHLD_;
+        // Moving the child is not enough when it is already dead. Its exit was
+        // reported to US, and we are about to stop existing; unless the new
+        // parent is told, nothing ever wakes it to reap, and the zombie stays
+        // on the process table for the life of the system.
+        //
+        // That was the observed bug: with a real SysV init as pid 1 -- asleep
+        // in pselect, reaping only on SIGCHLD -- every orphaned zombie
+        // accumulated. `sudo anything` from a shell that forks-by-relaunch
+        // leaves exactly this shape, and a device had collected 16 of them.
+        // A manual `kill -CHLD 1` reaped all 16 at once, which is what named
+        // the missing piece.
+        //
+        // Announced as its own exit was, by the same routine: Linux's
+        // reparent_leader calls do_notify_parent, which exit_notify_process_locked
+        // is. So a new parent whose SIGCHLD is SIG_IGN or has SA_NOCLDWAIT has
+        // the zombie released here and now, and SIG_IGN is sent nothing -- not
+        // even a SIGCHLD queued because it blocks the signal. AOK used to send
+        // one SIGCHLD whatever the disposition and leave the zombie for a
+        // wait that a parent which disclaimed SIGCHLD never makes. One signal
+        // per zombie, as Linux sends them; they coalesce into the first
+        // still-pending copy, so it is the first one's siginfo that a new
+        // parent blocking SIGCHLD sees: the oldest, as on Linux, since this
+        // walks our children oldest first.
+        //
+        // Only a zombie that was announced to us as a process. A thread's
+        // zombie is its tracer's; a process a tracer still holds is announced
+        // by the tracer when it lets go; and one whose announcement is still
+        // waiting on a thread zombie goes to whoever is its parent by then.
+        // And only to another process: a sibling thread was told when the
+        // zombie died -- the SIGCHLD went to the process -- so a second one is
+        // news of nothing, and Linux does not call reparent_leader then.
+        if (child->zombie && child->group->leader == child && tracer_of(child) == NULL &&
+                !child->group->exit_notify_deferred) {
+            if (to_another_process && new_parent->group != NULL)
+                exit_notify_process_locked(child, notes);
+            else
+                reparented_zombies++;
+        }
+        // The orphaned-group rule again, for the CHILD's group: Linux's
+        // reparent_leader asks it of every child handed to another process
+        // (kill_orphaned_pgrp(p, father)), as exit_notify asks it of the
+        // exiting process's own group below. A shell puts each job in a group
+        // of its own, so a shell that exits with a job stopped orphans the
+        // JOB's group and never its own; asked only about its own, AOK left
+        // the job in state T for ever.
+        //
+        // Asked once the child has moved, as Linux asks it. Our children in
+        // that group still to be moved name us as their parent, and we are a
+        // way back into the session, so the group is found orphaned only at
+        // the last of them. A thread of this same process that takes them
+        // instead is the way back that we were, which is why Linux does not
+        // ask at all when the reparent is a threaded one.
+        if (to_another_process && child->group != NULL && child->group->leader == child) {
+            pid_t_ pgid = child->group->pgid;
+            pid_t_ sid = child->group->sid;
+            if (pgid != task->group->pgid && sid == task->group->sid &&
+                    pgrp_is_orphaned_locked(pgid, NULL, sid) &&
+                    pgrp_has_stopped_member_locked(pgid, sid))
+                orphaned_pgrps_add(orphaned, pgid);
+        }
+    }
+
+    // A zombie handed to a sibling thread is announced to nobody, but the
+    // condition is woken all the same. It is harmless: it is the one every
+    // thread of this process waits on anyway.
+    if (reparented_zombies > 0 && new_parent != NULL && new_parent->group != NULL)
+        notify(&new_parent->group->child_exit);
+}
+
 // Handles the termination of the current task. It releases resources, notifies the parent,
 // and re-parents any children. It ensures the task is not in a critical section and that
 // all locks are released before proceeding.  At least in theory
@@ -1009,8 +1137,6 @@ noreturn void do_exit(struct task *task, int status) {
     struct exit_notes notes;
     exit_notes_init(&notes);
 
-    // Zombies handed to a sibling thread; see the reparenting loop below.
-    int reparented_zombies = 0;
     struct halt_target *halt_targets = NULL;
     size_t halt_target_count = 0;
     // The groups of children this exit orphans; hung up after the locks.
@@ -1057,124 +1183,7 @@ noreturn void do_exit(struct task *task, int status) {
     bool last_thread = task->group->threads.next == &task->group_links &&
         task->group->threads.prev == &task->group_links;
 
-    // reparent children
-    struct task *new_parent = find_new_parent(task);
-    struct task *child, *tmp;
-    // Handed to another thread of this same process, a child has not changed
-    // parents in any way a program can see: wait finds it from every thread
-    // before and after, and its exit is announced to the process whichever
-    // thread created it. Linux's forget_original_parent calls reparent_leader,
-    // which resets exit_signal and announces a zombie, only when the new
-    // parent is in another thread group: "If this is a threaded reparent
-    // there is no need to notify anyone anything has happened."
-    bool to_another_process = new_parent != NULL && new_parent->group != task->group;
-
-    list_for_each_entry_safe(&task->children, child, tmp, siblings) {
-        ptrace_detach_from_tracer(task, child);
-        child->parent = new_parent;
-        // After the new parent's own children, in the order they were in on
-        // ours: Linux's list_splice_tail_init. A subreaper's wait reaps its
-        // own zombies first and then ours, oldest first; at the head, ours
-        // came first (tests/manual/wait_child_order.c). Not when the new
-        // parent is this task -- init, taking everything with it -- where the
-        // child is on that list already, and one moved to the end of the list
-        // being walked would be walked again, for ever.
-        if (new_parent != task) {
-            list_remove(&child->siblings);
-            list_add_tail(&new_parent->children, &child->siblings);
-        }
-        // The parent-death signal, for a child PROCESS, whoever takes it -- a
-        // thread of this same process included, which is the one case every
-        // step below skips. Not for a thread of our own process, which AOK
-        // lists here only because it makes a thread the child of the thread
-        // that created it: Linux lists no thread as anyone's child, and a
-        // thread's setting is for its process's parent, sent when that one
-        // exits. Nor when init itself is going and takes everything with it.
-        if (child->group != NULL && child->group != task->group &&
-                child->group->leader == child && new_parent != task)
-            pdeath_collect_locked(&pdeath, child);
-        // As Linux's reparent_leader does, and for the reason its comment
-        // gives ("we don't want people slaying init"): a child cloned with
-        // some other exit_signal must not get to send that signal to whoever
-        // inherits it. A sibling thread is not "whoever": a child cloned with
-        // SIGUSR1 by a worker that has since exited announces itself with
-        // SIGUSR1, as it would have while the worker lived.
-        //
-        // Leaders only. In AOK a thread is a child of whichever task created
-        // it, not of the group leader's parent as on Linux, so this list can
-        // hold threads too -- and a thread's exit_signal is not the process's.
-        // Nothing reads a non-leader's exit_signal today (every reader goes
-        // through leader->exit_signal), so this is precision rather than a
-        // fix, but it keeps the line saying what it means.
-        if (to_another_process && child->group != NULL && child->group->leader == child)
-            child->exit_signal = SIGCHLD_;
-        // Moving the child is not enough when it is already dead. Its exit was
-        // reported to US, and we are about to stop existing; unless the new
-        // parent is told, nothing ever wakes it to reap, and the zombie stays
-        // on the process table for the life of the system.
-        //
-        // That was the observed bug: with a real SysV init as pid 1 -- asleep
-        // in pselect, reaping only on SIGCHLD -- every orphaned zombie
-        // accumulated. `sudo anything` from a shell that forks-by-relaunch
-        // leaves exactly this shape, and a device had collected 16 of them.
-        // A manual `kill -CHLD 1` reaped all 16 at once, which is what named
-        // the missing piece.
-        //
-        // Announced as its own exit was, by the same routine: Linux's
-        // reparent_leader calls do_notify_parent, which exit_notify_process_locked
-        // is. So a new parent whose SIGCHLD is SIG_IGN or has SA_NOCLDWAIT has
-        // the zombie released here and now, and SIG_IGN is sent nothing -- not
-        // even a SIGCHLD queued because it blocks the signal. AOK used to send
-        // one SIGCHLD whatever the disposition and leave the zombie for a
-        // wait that a parent which disclaimed SIGCHLD never makes. One signal
-        // per zombie, as Linux sends them; they coalesce into the first
-        // still-pending copy, so it is the first one's siginfo that a new
-        // parent blocking SIGCHLD sees: the oldest, as on Linux, since this
-        // walks our children oldest first.
-        //
-        // Only a zombie that was announced to us as a process. A thread's
-        // zombie is its tracer's; a process a tracer still holds is announced
-        // by the tracer when it lets go; and one whose announcement is still
-        // waiting on a thread zombie goes to whoever is its parent by then.
-        // And only to another process: a sibling thread was told when the
-        // zombie died -- the SIGCHLD went to the process -- so a second one is
-        // news of nothing, and Linux does not call reparent_leader then.
-        if (child->zombie && child->group->leader == child && tracer_of(child) == NULL &&
-                !child->group->exit_notify_deferred) {
-            if (to_another_process && new_parent->group != NULL)
-                exit_notify_process_locked(child, &notes);
-            else
-                reparented_zombies++;
-        }
-        // The orphaned-group rule again, for the CHILD's group: Linux's
-        // reparent_leader asks it of every child handed to another process
-        // (kill_orphaned_pgrp(p, father)), as exit_notify asks it of the
-        // exiting process's own group below. A shell puts each job in a group
-        // of its own, so a shell that exits with a job stopped orphans the
-        // JOB's group and never its own; asked only about its own, AOK left
-        // the job in state T for ever.
-        //
-        // Asked once the child has moved, as Linux asks it. Our children in
-        // that group still to be moved name us as their parent, and we are a
-        // way back into the session, so the group is found orphaned only at
-        // the last of them. A thread of this same process that takes them
-        // instead is the way back that we were, which is why Linux does not
-        // ask at all when the reparent is a threaded one.
-        if (to_another_process && child->group != NULL && child->group->leader == child) {
-            pid_t_ pgid = child->group->pgid;
-            pid_t_ sid = child->group->sid;
-            if (pgid != task->group->pgid && sid == task->group->sid &&
-                    pgrp_is_orphaned_locked(pgid, NULL, sid) &&
-                    pgrp_has_stopped_member_locked(pgid, sid))
-                orphaned_pgrps_add(&orphaned, pgid);
-        }
-    }
-
-    // A zombie handed to a sibling thread is announced to nobody, but the
-    // condition is woken all the same. It is harmless: it is the one every
-    // thread of this process waits on anyway.
-    if (reparented_zombies > 0 && new_parent != NULL && new_parent->group != NULL)
-        notify(&new_parent->group->child_exit);
+    exit_reparent_children(task, &notes, &pdeath, &orphaned);
 
     // Does this exit orphan our own process group and leave stopped members
     // in it? Computed here, while the group still describes the pre-exit
@@ -1211,7 +1220,7 @@ noreturn void do_exit(struct task *task, int status) {
     // (__ptrace_detach). Taken from the head until the list is empty, and
     // unlinked whatever the detach decides, so no entry can be walked twice.
     while (!list_empty(&task->ptracees)) {
-        child = list_first_entry(&task->ptracees, struct task, ptrace_siblings);
+        struct task *child = list_first_entry(&task->ptracees, struct task, ptrace_siblings);
         bool ours = tracer_of(child) == task;
         ptrace_detach_from_tracer(task, child);
         list_remove_safe(&child->ptrace_siblings);
