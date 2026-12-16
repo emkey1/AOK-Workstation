@@ -779,6 +779,10 @@ struct fd *f_get_io(fd_t f);
 // in one of them: everything passed except fstatat and statx, which is where
 // modern glibc actually goes.
 struct fd *at_fd_for_path(fd_t f, const char *path);
+// What most *at() calls do first: read the name at `path_addr` into `path`
+// (MAX_PATH bytes) and find the directory it is relative to. Returns 0, the
+// name's error, or _EBADF.
+int at_path_read(fd_t at_f, guest_addr_t path_addr, char *path, struct fd **at);
 struct fd *f_get_retain(fd_t f);
 // steals a reference to the fd, gives it to the table on success and destroys it on error
 // flags is checked for O_CLOEXEC and O_NONBLOCK

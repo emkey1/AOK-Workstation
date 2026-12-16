@@ -154,12 +154,10 @@ struct open_how_ {
 
 static dword_t sys_faccessat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ mode, dword_t flags) {
     char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
+    struct fd *at;
+    int path_err = at_path_read(at_f, path_addr, path, &at);
     if (path_err)
         return path_err;
-    struct fd *at = at_fd_for_path(at_f, path);
-    if (at == NULL)
-        return _EBADF;
     STRACE("faccessat(%d, \"%s\", 0x%x, %d)", at_f, path, mode, flags);
 
     static int trace_dpkg_enabled = -1;
@@ -457,13 +455,11 @@ fd_t sys_creat(addr_t path_addr, mode_t_ mode) {
 
 static dword_t sys_readlinkat_common(fd_t at_f, guest_addr_t path_addr, guest_addr_t buf_addr, dword_t bufsize) {
     char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
+    struct fd *at;
+    int path_err = at_path_read(at_f, path_addr, path, &at);
     if (path_err)
         return path_err;
     STRACE("readlinkat(%d, \"%s\", %#x, %#x)", at_f, path, buf_addr, bufsize);
-    struct fd *at = at_fd_for_path(at_f, path);
-    if (at == NULL)
-        return _EBADF;
     // Linux: bufsiz <= 0 is EINVAL, and nothing is written. The parameter
     // arrives unsigned, so a negative size read as an enormous one, got
     // clamped to MAX_PATH, and the whole target was written into a buffer the
@@ -613,13 +609,11 @@ dword_t sys_linkat(fd_t src_at_f, addr_t src_addr, fd_t dst_at_f, addr_t dst_add
 #define AT_REMOVEDIR_ 0x200
 static dword_t sys_unlinkat_common(fd_t at_f, guest_addr_t path_addr, int_t flags) {
     char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
+    struct fd *at;
+    int path_err = at_path_read(at_f, path_addr, path, &at);
     if (path_err)
         return path_err;
     STRACE("unlinkat(%d, \"%s\", %d)", at_f, path, flags);
-    struct fd *at = at_fd_for_path(at_f, path);
-    if (at == NULL)
-        return _EBADF;
     if (flags & AT_REMOVEDIR_)
         return generic_rmdirat(at, path);
     else

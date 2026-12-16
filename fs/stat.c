@@ -425,13 +425,7 @@ static bool statat_flags_valid(int flags) {
 static int stat_path_begin(fd_t at_f, guest_addr_t path_addr, int flags, char path[MAX_PATH], struct fd **at) {
     if (!statat_flags_valid(flags))
         return _EINVAL;
-    int path_err = user_read_path(path_addr, path, MAX_PATH);
-    if (path_err)
-        return path_err;
-    *at = at_fd_for_path(at_f, path);
-    if (*at == NULL)
-        return _EBADF;
-    return 0;
+    return at_path_read(at_f, path_addr, path, at);
 }
 
 static dword_t sys_stat_path(fd_t at_f, addr_t path_addr, addr_t statbuf_addr, int flags) {

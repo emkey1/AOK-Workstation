@@ -138,6 +138,16 @@ struct fd *at_fd_for_path(fd_t f, const char *path) {
     return at_fd(f);
 }
 
+int at_path_read(fd_t at_f, guest_addr_t path_addr, char *path, struct fd **at) {
+    int path_err = user_read_path(path_addr, path, MAX_PATH);
+    if (path_err)
+        return path_err;
+    *at = at_fd_for_path(at_f, path);
+    if (*at == NULL)
+        return _EBADF;
+    return 0;
+}
+
 static bool http_resolver_trace_enabled(void) {
     if (!ENV_SWITCH("ISH_TRACE_HTTPFS"))
         return false;
@@ -332,13 +342,11 @@ static void amd64_as_source_trace_read(fd_t fd_no, const char *path, const void 
 
 static dword_t sys_mkdirat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ mode) {
     char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
+    struct fd *at;
+    int path_err = at_path_read(at_f, path_addr, path, &at);
     if (path_err)
         return path_err;
     STRACE("mkdirat(%d, %s, 0%o)", at_f, path, mode);
-    struct fd *at = at_fd_for_path(at_f, path);
-    if (at == NULL)
-        return _EBADF;
     apply_umask(&mode);
     // Keep S_ISVTX: mkdir("/tmp/x", 01777) must produce a sticky directory,
     // as it does on Linux (verified). Masking to 0777 silently dropped it, so
