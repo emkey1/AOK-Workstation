@@ -2208,76 +2208,42 @@ static int gen_arm64_undefined_at(struct gen_state *state, uint32_t insn) {
 }
 #define gen_arm64_undefined(state) gen_arm64_undefined_at(state, insn)
 
-int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
-    extern void gadget_interrupt(void);
-    extern void gadget_arm64_movz(void);
-    extern void gadget_arm64_movk(void);
-    extern void gadget_arm64_movn(void);
-    extern void gadget_arm64_adr(void);
-    extern void gadget_arm64_svc(void);
-    extern void gadget_arm64_b(void);
-    extern void gadget_arm64_bl(void);
-    extern void gadget_arm64_br(void);
-    extern void gadget_arm64_blr(void);
-    extern void gadget_arm64_ret(void);
-    extern void gadget_arm64_cbz(void);
-    extern void gadget_arm64_cbnz(void);
-    extern void gadget_arm64_tbz(void);
-    extern void gadget_arm64_tbnz(void);
-    extern void gadget_arm64_bcond_eq(void), gadget_arm64_bcond_ne(void);
-    extern void gadget_arm64_bcond_cs(void), gadget_arm64_bcond_cc(void);
-    extern void gadget_arm64_bcond_mi(void), gadget_arm64_bcond_pl(void);
-    extern void gadget_arm64_bcond_vs(void), gadget_arm64_bcond_vc(void);
-    extern void gadget_arm64_bcond_hi(void), gadget_arm64_bcond_ls(void);
-    extern void gadget_arm64_bcond_ge(void), gadget_arm64_bcond_lt(void);
-    extern void gadget_arm64_bcond_gt(void), gadget_arm64_bcond_le(void);
-    extern void gadget_arm64_add_imm(void);
-    extern void gadget_arm64_sub_imm(void);
-    extern void gadget_arm64_ldp64(void), gadget_arm64_ldp32(void);
-    extern void gadget_arm64_stp64(void), gadget_arm64_stp32(void);
+// What a family of gen_step_arm64's arms returns for an instruction that is
+// not one of its own: none of them returns a negative number otherwise.
+#define ARM64_NOT_MINE (-1)
 
-    state->arm64_orig_ip = state->arm64_ip;
-    state->orig_ip_extra = 0;
-    // ISH_ARM64_TRACE_IP debug probe: run arm64_trace_probe (emu/tlb.c)
-    // before the instruction at the traced guest pc.
-    if (unlikely(arm64_trace_ip_target() != 0) &&
-            state->arm64_ip == arm64_trace_ip_target()) {
-        extern void gadget_arm64_trace_probe(void);
-        gen(state, (unsigned long) gadget_arm64_trace_probe);
-        gen(state, state->arm64_orig_ip);
-    }
-    // Compare+branch fusion bookkeeping: consume the previous
-    // instruction's flags-live claim, and default to NOT live for this
-    // one (only the fast flag-setting paths below re-assert it).
-    bool arm64_flags_were_live = state->arm64_flags_live;
-    state->arm64_flags_live = false;
-    (void) arm64_flags_were_live;
+// The gadgets gen_step_arm64's arms name most often.
+extern void gadget_interrupt(void);
+extern void gadget_arm64_movz(void);
+extern void gadget_arm64_movk(void);
+extern void gadget_arm64_movn(void);
+extern void gadget_arm64_adr(void);
+extern void gadget_arm64_svc(void);
+extern void gadget_arm64_b(void);
+extern void gadget_arm64_bl(void);
+extern void gadget_arm64_br(void);
+extern void gadget_arm64_blr(void);
+extern void gadget_arm64_ret(void);
+extern void gadget_arm64_cbz(void);
+extern void gadget_arm64_cbnz(void);
+extern void gadget_arm64_tbz(void);
+extern void gadget_arm64_tbnz(void);
+extern void gadget_arm64_bcond_eq(void), gadget_arm64_bcond_ne(void);
+extern void gadget_arm64_bcond_cs(void), gadget_arm64_bcond_cc(void);
+extern void gadget_arm64_bcond_mi(void), gadget_arm64_bcond_pl(void);
+extern void gadget_arm64_bcond_vs(void), gadget_arm64_bcond_vc(void);
+extern void gadget_arm64_bcond_hi(void), gadget_arm64_bcond_ls(void);
+extern void gadget_arm64_bcond_ge(void), gadget_arm64_bcond_lt(void);
+extern void gadget_arm64_bcond_gt(void), gadget_arm64_bcond_le(void);
+extern void gadget_arm64_add_imm(void);
+extern void gadget_arm64_sub_imm(void);
+extern void gadget_arm64_ldp64(void), gadget_arm64_ldp32(void);
+extern void gadget_arm64_stp64(void), gadget_arm64_stp32(void);
 
-    uint32_t insn;
-    if (!tlb_read(tlb, state->arm64_ip, &insn, sizeof(insn))) {
-        // Instruction fetch from an unmapped page: deliver SIGSEGV with
-        // the fault address, not SIGILL — Linux (and the i386/amd64
-        // paths, via the SEGFAULT macro's INT_GPF) reports SEGV_MAPERR
-        // here. The arm64 interrupt gadget (control.S) stores the code
-        // stream's [pc][addr] words into arm64_pc/segfault_addr and
-        // clears segfault_was_write; the kernel's GPF handler forwards
-        // an unmapped read fault address to handle_page_fault_interrupt,
-        // which resolves it or delivers SIGSEGV at that address. arm64
-        // instructions are 4-byte aligned, so the fetch never straddles
-        // a page and the fetch address IS the faulting address.
-        // A page that is mapped but not executable is SEGV_ACCERR, and is
-        // not retried: INT_PF_EXEC (emu/interrupt.h).
-        extern void gadget_arm64_interrupt(void);
-        gen(state, (unsigned long) gadget_arm64_interrupt);
-        gen(state, tlb->fetch_denied ? INT_PF_EXEC : INT_GPF);
-        gen(state, state->arm64_orig_ip);
-        gen(state, state->arm64_orig_ip); // segfault_addr = fetch address
-        return 0;
-    }
-    state->arm64_ip += sizeof(insn);
-    if (unlikely(state->jitprof != NULL))
-        jitprof_note(state->jitprof, insn);
-
+// gen_step_arm64's arms for MOPS, the moves and ADR, and the add/subtract and
+// logical families.
+static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint32_t insn,
+        bool arm64_flags_were_live) {
     // FEAT_MOPS: CPYF* (o0=0) / CPY* (o0=1), op1 = P/M/E stage 0-2, and
     // SET* (o0=0, op1=3, op2<15:14> = stage). 00 011 o0 01 op1 0 Rs op2 01
     // Rn Rd. Any op2 hint (unprivileged, non-temporal) is the same thing
@@ -2997,7 +2963,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
             | ((uint64_t) sf << 21) | ((uint64_t) op_sub << 22) | ((uint64_t) S << 23));
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for general-register loads and stores: pairs, single
+// registers, literals.
+static int gen_arm64_loads_stores(struct gen_state *state, struct tlb *tlb, uint32_t insn) {
     // Load/store pair (LDP/STP), GPR only (V=0) — mask matches
     // arm64_execute()'s (bits[29:25]=10100, V=bit26=0). Params packed to
     // match jit/guest-arm64/memory.S's ldp64/ldp32/stp64/stp32 gadgets
@@ -3256,7 +3227,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, state->arm64_orig_ip); // fault-restart address (see memory.S's segfault paths)
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for SIMD and FP loads and stores, and moves into, out
+// of and between vector registers.
+static int gen_arm64_simd_moves(struct gen_state *state, uint32_t insn) {
     // ---- SIMD/FP loads/stores and register constants (Phase D) -----------
     // The blocker-driven minimal subset for musl memset/memcpy and
     // compiler-generated struct zeroing — see jit/guest-arm64/simd.S.
@@ -3675,7 +3651,11 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, vd | ((uint64_t) rn << 8) | (8ULL << 16) | (3ULL << 24));
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for scalar floating point.
+static int gen_arm64_fp(struct gen_state *state, uint32_t insn) {
     // ---- Scalar floating point (jit/guest-arm64/fp.S) ---------------------
     // S and D precision only; half (type=11) rejects. The exact FMOV
     // general<->FP matches above run first, so the FP<->integer family here
@@ -4009,7 +3989,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, rd | ((uint64_t) rn << 8) | ((uint64_t) rm << 16) | ((uint64_t) ra << 24));
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for AdvSIMD structure loads and stores, shifts by
+// immediate, by-element multiplies, three-same bitwise.
+static int gen_arm64_simd_a(struct gen_state *state, uint32_t insn) {
     // AdvSIMD load/store multiple structures (contiguous LD1/ST1 only —
     // musl's getcwd/string ops use them, e.g. `ld1 {v30.16b,v31.16b},[x2]`
     // crashed `cd /AOK` on-device). The interleaving LD2/3/4 opcodes are
@@ -4723,7 +4708,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, rd | ((uint64_t) rn << 8) | ((uint64_t) rm << 16));
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for the rest of AdvSIMD: three-same, three-different,
+// two-register misc, reductions, permutes, scalar misc and pairwise.
+static int gen_arm64_simd_b(struct gen_state *state, uint32_t insn) {
     // AdvSIMD three-same, vector (integer + FP): ported from OpenMinis'
     // gen.c three-same decode (mask 0x9f200400) and its U/opcode table,
     // with fixes: per-op element-size validity is enforced here (theirs
@@ -5509,7 +5499,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, rd | ((uint64_t) rn << 8) | ((uint64_t) sz << 16));
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for the crypto extension, and AdvSIMD modified
+// immediate.
+static int gen_arm64_crypto(struct gen_state *state, uint32_t insn) {
     // AArch64 crypto extension: AES, SHA1, SHA256, SHA512, SHA3
     // (ported from OpenMinis' crypto decode branches). SM3/SM4/SVE stay
     // unimplemented (no host coverage on Apple silicon).
@@ -5679,7 +5674,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, q ? imm64 : 0);
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for atomics, compare-and-swap, exclusives, acquire and
+// release.
+static int gen_arm64_atomics(struct gen_state *state, uint32_t insn) {
     // LSE atomic memory operations: LDADD/LDCLR/LDEOR/LDSET/LDSMAX/
     // LDSMIN/LDUMAX/LDUMIN (opc 0-7) and SWP (opc 8). A/R
     // acquire/release bits accepted and ignored (single-stepped-CPU
@@ -5918,7 +5918,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, state->arm64_orig_ip); // fault-restart address (see memory.S's segfault paths)
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for branches and SVC.
+static int gen_arm64_branches(struct gen_state *state, uint32_t insn,
+        bool arm64_flags_were_live) {
     // B, BL — mask matches arm64_execute()'s (bits[30:26]=00101). Target
     // computed at compile time (PC-relative, compile-time-known). Branches
     // always end the block — see control.S's header comment on why these
@@ -6143,7 +6148,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, state->arm64_ip); // next instruction, already advanced above
         return 0; // block ends: SVC always exits to the main loop
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for bitfields, EXTR, conditional select and compare,
+// and the 1-, 2- and 3-source data processing.
+static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
     // ---- Integer data-processing batch 2 (jit/guest-arm64/dpextra.S) -----
 
     // Bitfield: SBFM/BFM/UBFM (and all their aliases: LSL/LSR/ASR
@@ -6382,7 +6392,12 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
             | ((uint64_t) ra << 24) | ((uint64_t) sf << 32) | ((uint64_t) op << 33));
         return 1;
     }
+    return ARM64_NOT_MINE;
+}
 
+// gen_step_arm64's arms for hints, barriers, cache maintenance, system
+// registers and BRK.
+static int gen_arm64_system(struct gen_state *state, uint32_t insn) {
     // Hint space (NOP/YIELD/WFE/WFI/SEV/SEVL/BTI/PACIASP...): all
     // architecturally allowed to behave as NOP for userspace emulation.
     if ((insn & 0xfffff01f) == 0xd503201f)
@@ -6645,6 +6660,75 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         gen(state, state->arm64_orig_ip);
         return 0;
     }
+    return ARM64_NOT_MINE;
+}
+
+int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
+    state->arm64_orig_ip = state->arm64_ip;
+    state->orig_ip_extra = 0;
+    // ISH_ARM64_TRACE_IP debug probe: run arm64_trace_probe (emu/tlb.c)
+    // before the instruction at the traced guest pc.
+    if (unlikely(arm64_trace_ip_target() != 0) &&
+            state->arm64_ip == arm64_trace_ip_target()) {
+        extern void gadget_arm64_trace_probe(void);
+        gen(state, (unsigned long) gadget_arm64_trace_probe);
+        gen(state, state->arm64_orig_ip);
+    }
+    // Compare+branch fusion bookkeeping: consume the previous
+    // instruction's flags-live claim, and default to NOT live for this
+    // one (only the fast flag-setting paths below re-assert it).
+    bool arm64_flags_were_live = state->arm64_flags_live;
+    state->arm64_flags_live = false;
+    (void) arm64_flags_were_live;
+
+    uint32_t insn;
+    if (!tlb_read(tlb, state->arm64_ip, &insn, sizeof(insn))) {
+        // Instruction fetch from an unmapped page: deliver SIGSEGV with
+        // the fault address, not SIGILL — Linux (and the i386/amd64
+        // paths, via the SEGFAULT macro's INT_GPF) reports SEGV_MAPERR
+        // here. The arm64 interrupt gadget (control.S) stores the code
+        // stream's [pc][addr] words into arm64_pc/segfault_addr and
+        // clears segfault_was_write; the kernel's GPF handler forwards
+        // an unmapped read fault address to handle_page_fault_interrupt,
+        // which resolves it or delivers SIGSEGV at that address. arm64
+        // instructions are 4-byte aligned, so the fetch never straddles
+        // a page and the fetch address IS the faulting address.
+        // A page that is mapped but not executable is SEGV_ACCERR, and is
+        // not retried: INT_PF_EXEC (emu/interrupt.h).
+        extern void gadget_arm64_interrupt(void);
+        gen(state, (unsigned long) gadget_arm64_interrupt);
+        gen(state, tlb->fetch_denied ? INT_PF_EXEC : INT_GPF);
+        gen(state, state->arm64_orig_ip);
+        gen(state, state->arm64_orig_ip); // segfault_addr = fetch address
+        return 0;
+    }
+    state->arm64_ip += sizeof(insn);
+    if (unlikely(state->jitprof != NULL))
+        jitprof_note(state->jitprof, insn);
+
+    int ret;
+    if ((ret = gen_arm64_moves_arith(state, tlb, insn, arm64_flags_were_live)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_loads_stores(state, tlb, insn)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_simd_moves(state, insn)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_fp(state, insn)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_simd_a(state, insn)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_simd_b(state, insn)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_crypto(state, insn)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_atomics(state, insn)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_branches(state, insn, arm64_flags_were_live)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_dp_more(state, insn)) != ARM64_NOT_MINE)
+        return ret;
+    if ((ret = gen_arm64_system(state, insn)) != ARM64_NOT_MINE)
+        return ret;
 
     // Not yet ported to a gadget — raise INT_UNDEFINED and end the block
     // here (everything decoded so far in this block still runs; this
