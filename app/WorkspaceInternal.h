@@ -273,6 +273,7 @@ void ISHWorkspaceResizeWindowForTextScale(WorkspaceThemedToolViewController *vie
                                           CGSize previousSize, CGSize size, CGSize *autosizedSize);
 ISHWorkspaceContainedWindowView *ISHWorkspaceWindowContainingResponder(UIResponder *responder);
 CGSize ISHWorkspaceInfoContentSizeForTextScale(CGFloat textScale);
+UIColor *ISHWorkspaceThemeColorAdjustedForContrast(UIColor *color, UIColor *background, CGFloat minimumContrast);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
