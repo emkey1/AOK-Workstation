@@ -2,7 +2,8 @@
 // Not compiled on its own: kept in calls.c's translation unit because the
 // system call entry is hot, and a call that crossed files would not inline.
 
-static bool handle_amd64_native_memory_syscall(struct cpu_state *cpu, qword_t syscall_num,
+// The common calls: files, memory, sockets, signals, identity and time.
+static bool amd64_native_common(struct cpu_state *cpu, qword_t syscall_num,
         const qword_t raw_args[6]) {
     switch (syscall_num) {
     // seccomp(op, flags, args): args is a 64-bit pointer (a sock_fprog or an
@@ -372,6 +373,16 @@ static bool handle_amd64_native_memory_syscall(struct cpu_state *cpu, qword_t sy
         amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_munlock_guest(raw_args[0],
                 raw_args[1]));
         return true;
+    default:
+        return false;
+    }
+}
+
+// Memory locking, scheduling and process control, mounts, timers and
+// clocks, the *at calls, epoll and signalfd.
+static bool amd64_native_process_and_at(struct cpu_state *cpu, qword_t syscall_num,
+        const qword_t raw_args[6]) {
+    switch (syscall_num) {
     // mlock2(addr, len, flags): mlock's full-width range, and an int of flags,
     // whose register's upper half Linux never reads.
     case 325:
@@ -671,6 +682,16 @@ static bool handle_amd64_native_memory_syscall(struct cpu_state *cpu, qword_t sy
         amd64_syscall_result_dword(cpu, sys_prlimit64_guest(
                 (pid_t_) raw_args[0], (dword_t) raw_args[1], raw_args[2], raw_args[3]));
         return true;
+    default:
+        return false;
+    }
+}
+
+// Extended attributes, message queues and SysV IPC, the sendfile and
+// splice family, the new mount API and aio.
+static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
+        const qword_t raw_args[6]) {
+    switch (syscall_num) {
     case 188: // setxattr
     case 189: // lsetxattr
         amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) (sdword_t) (syscall_num == 188
@@ -1047,4 +1068,13 @@ static bool handle_amd64_native_memory_syscall(struct cpu_state *cpu, qword_t sy
     default:
         return false;
     }
+}
+
+// The amd64 system calls answered here rather than through the legacy
+// table, in three switches by subject. True when one of them answered.
+static bool handle_amd64_native_memory_syscall(struct cpu_state *cpu, qword_t syscall_num,
+        const qword_t raw_args[6]) {
+    return amd64_native_common(cpu, syscall_num, raw_args) ||
+        amd64_native_process_and_at(cpu, syscall_num, raw_args) ||
+        amd64_native_ipc_and_io(cpu, syscall_num, raw_args);
 }
