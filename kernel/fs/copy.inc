@@ -1,0 +1,510 @@
+// Part of kernel/fs.c, which #includes it here: sendfile, splice, vmsplice, tee, copy_file_range.
+// Not compiled on its own: the parts share the file's static state and
+// helpers, which one translation unit keeps private and inlinable.
+
+// a few stubs
+// Read one chunk into a host buffer for the sendfile()/copy_file_range() engine.
+// If off != NULL the read happens at *off without disturbing the fd's own file
+// position and *off is advanced; otherwise the fd's current position is used and
+// advanced (mirrors sys_read_buf). Returns bytes read, 0 at EOF, or -errno.
+static ssize_t copy_read_chunk(struct fd *fd, void *buf, size_t size, off_t_ *off) {
+    ssize_t res;
+    uint64_t delay_start = io_delay_start(fd);
+    lock(&fd->lock, 0);
+    if (off == NULL) {
+        if (fd->ops->read)
+            res = fd->ops->read(fd, buf, size);
+        else if (fd->ops->pread) {
+            res = fd->ops->pread(fd, buf, size, fd->offset);
+            if (res > 0)
+                fd->ops->lseek(fd, res, LSEEK_CUR);
+        } else
+            res = _EINVAL;
+    } else {
+        if (fd->ops->pread)
+            res = fd->ops->pread(fd, buf, size, *off);
+        else if (fd->ops->read && fd->ops->lseek) {
+            off_t_ saved = fd->ops->lseek(fd, 0, LSEEK_CUR);
+            if ((res = fd->ops->lseek(fd, *off, LSEEK_SET)) >= 0) {
+                res = fd->ops->read(fd, buf, size);
+                fd->ops->lseek(fd, saved, LSEEK_SET);
+            }
+        } else
+            res = _ESPIPE;
+        if (res > 0)
+            *off += res;
+    }
+    unlock(&fd->lock);
+    io_delay_end(delay_start);
+    return res;
+}
+
+// Symmetric write side for the copy engine.
+static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off_t_ *off) {
+    ssize_t res;
+    file_remove_privs(fd);
+    uint64_t delay_start = io_delay_start(fd);
+    lock(&fd->lock, 0);
+    if (off == NULL) {
+        if (fd->ops->write)
+            res = fd->ops->write(fd, buf, size);
+        else if (fd->ops->pwrite) {
+            res = fd->ops->pwrite(fd, buf, size, fd->offset);
+            if (res > 0)
+                fd->ops->lseek(fd, res, LSEEK_CUR);
+        } else
+            res = _EINVAL;
+    } else {
+        if (fd->ops->pwrite)
+            res = fd->ops->pwrite(fd, buf, size, *off);
+        else if (fd->ops->write && fd->ops->lseek) {
+            off_t_ saved = fd->ops->lseek(fd, 0, LSEEK_CUR);
+            if ((res = fd->ops->lseek(fd, *off, LSEEK_SET)) >= 0) {
+                res = fd->ops->write(fd, buf, size);
+                fd->ops->lseek(fd, saved, LSEEK_SET);
+            }
+        } else
+            res = _ESPIPE;
+        if (res > 0)
+            *off += res;
+    }
+    unlock(&fd->lock);
+    io_delay_end(delay_start);
+    return res;
+}
+
+// Shared engine for sendfile(), splice() and copy_file_range(): move up to
+// count bytes from in_fd to out_fd through a host bounce buffer. in_off/out_off
+// are host copies of the caller's offsets (NULL = use the fd's current
+// position). Returns bytes copied -- routinely short, see may_drain below --
+// or -errno if none.
+static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *out_off, uint64_t count) {
+    struct fd *in_fd = f_get_io(in_no);
+    struct fd *out_fd = f_get_io(out_no);
+    if (in_fd == NULL || out_fd == NULL)
+        return _EBADF;
+    if (S_ISDIR(in_fd->type) || S_ISDIR(out_fd->type))
+        return _EISDIR;
+    if ((fd_getflags(in_fd) & O_ACCMODE_) == O_WRONLY_)
+        return _EBADF;
+    if ((fd_getflags(out_fd) & O_ACCMODE_) == O_RDONLY_)
+        return _EBADF;
+    if (count > MAX_RW_COUNT)
+        count = MAX_RW_COUNT;
+    if (count == 0)
+        return 0;
+
+    size_t bufsize = count < 65536 ? (size_t) count : 65536;
+    char *buf = malloc(bufsize);
+    if (buf == NULL)
+        return _ENOMEM;
+
+    // Whether this copy may be driven all the way to `count`. Only a copy
+    // between two regular files can be: every other kind of endpoint blocks.
+    // sendfile(2), splice(2) and copy_file_range(2) are all documented to
+    // return short and every caller loops, so stopping after one chunk is a
+    // legal answer -- whereas looping for bytes that are not coming is a hang.
+    //
+    // GNU cat is the case that found it. Its copy_cat() fast path makes a pipe
+    // of its own and bounces the input through it:
+    //     pipe(p); splice(0, .., p[1], .., 65536); splice(p[0], .., 1, .., 65536)
+    // The second call asks for 65536 bytes from a pipe holding three, whose one
+    // writer is cat itself and which will not write again until this call
+    // returns. Waiting for the other 65533 waits forever: `echo hi | cat`,
+    // `cat <<EOF`, `seq 1 20000 | cat` and five of bash's own regression tests
+    // (alias, builtins, comsub, comsub-eof, comsub-posix) all hung right here.
+    //
+    // An fd whose type was never filled in reads as "not regular" and so takes
+    // the safe path.
+    bool may_drain = S_ISREG(in_fd->type) && S_ISREG(out_fd->type);
+    // A short write to anything but a regular file means the far end is full,
+    // and continuing means blocking until somebody drains it. Bytes already
+    // taken out of the input can only be handed back if the input has a
+    // position to rewind, so only then is stopping mid-chunk safe.
+    bool out_may_block = !S_ISREG(out_fd->type);
+    bool in_rewindable = in_off != NULL ||
+        (S_ISREG(in_fd->type) && in_fd->ops->lseek != NULL);
+
+    dword_t total = 0;
+    int err = 0;
+    TASK_MAY_BLOCK {
+        while (total < count) {
+            size_t want = count - total < bufsize ? (size_t) (count - total) : bufsize;
+            ssize_t nr = copy_read_chunk(in_fd, buf, want, in_off);
+            if (nr < 0) { err = (int) nr; break; }
+            if (nr == 0) break; // EOF on the input
+            io_account_read(in_fd, nr);
+            // Drain the whole chunk: a pipe/socket output can take it in
+            // several short writes. Anything that still can't be written must
+            // be "given back" to the input by rewinding its position, or those
+            // bytes would be silently lost (the caller retries the copy from
+            // an offset that has already skipped past them).
+            ssize_t chunk_written = 0;
+            while (chunk_written < nr) {
+                ssize_t nw = copy_write_chunk(out_fd, buf + chunk_written,
+                                              (size_t) (nr - chunk_written), out_off);
+                if (nw <= 0) { err = (int) nw; break; }
+                io_account_write(out_fd, nw);
+                chunk_written += nw;
+                // Full output, rewindable input: hand the rest back and return
+                // short. This is splice's own canonical idiom -- file into a
+                // pipe, pipe out to a socket, one thread doing both -- where
+                // the only reader of that pipe is the caller, waiting for this
+                // call to come back.
+                if (chunk_written < nr && out_may_block && in_rewindable)
+                    break;
+            }
+            total += (dword_t) chunk_written;
+            if (chunk_written < nr) {
+                off_t_ leftover = (off_t_) (nr - chunk_written);
+                if (in_off != NULL)
+                    *in_off -= leftover;
+                else if (in_fd->ops->lseek) {
+                    lock(&in_fd->lock, 0);
+                    in_fd->ops->lseek(in_fd, -leftover, LSEEK_CUR);
+                    unlock(&in_fd->lock);
+                }
+                break;
+            }
+            if (!may_drain)
+                break;
+        }
+    }
+
+    free(buf);
+    if (total > 0)
+        return total;
+    return err < 0 ? (dword_t) err : 0;
+}
+
+// sendfile(out_fd, in_fd, offset, count): the offset, if present, applies to
+// in_fd (read side); out_fd always uses its current position. off64 selects the
+// width of the guest *offset (i386 sendfile is 32-bit, sendfile64/amd64 64-bit).
+static dword_t do_sendfile(fd_t out_fd, fd_t in_fd, guest_addr_t offset_addr, uint64_t count, bool off64) {
+    // sendfile's input must be something mmap-like -- a regular file or a
+    // character device -- because Linux needs to seek it. A pipe, FIFO or
+    // socket is EINVAL, immediately. AOK checked nothing and went straight to
+    // a blocking read, so `sendfile(out, pipe_fd, ...)` sat there until
+    // somebody wrote enough bytes to the pipe, which for a caller expecting an
+    // immediate error is never. (The output end is unrestricted -- targeting a
+    // socket is sendfile's whole purpose.)
+    struct fd *in_f = f_get_io(in_fd);
+    if (in_f == NULL)
+        return _EBADF;
+    if (!S_ISREG(in_f->type) && !S_ISCHR(in_f->type))
+        return _EINVAL;
+
+    off_t_ off = 0;
+    off_t_ *off_ptr = NULL;
+    if (offset_addr != 0) {
+        if (off64) {
+            if (user_get(offset_addr, off))
+                return _EFAULT;
+        } else {
+            dword_t off32;
+            if (user_get(offset_addr, off32))
+                return _EFAULT;
+            off = (off_t_) (sdword_t) off32;
+        }
+        off_ptr = &off;
+    }
+    dword_t res = fd_copy_range(in_fd, off_ptr, out_fd, NULL, count);
+    if ((sdword_t) res >= 0 && off_ptr != NULL) {
+        if (off64) {
+            if (user_put(offset_addr, off))
+                return _EFAULT;
+        } else {
+            dword_t off32 = (dword_t) off;
+            if (user_put(offset_addr, off32))
+                return _EFAULT;
+        }
+    }
+    return res;
+}
+
+dword_t sys_sendfile(fd_t out_fd, fd_t in_fd, addr_t offset_addr, dword_t count) {
+    STRACE("sendfile(%d, %d, 0x%x, %d)", out_fd, in_fd, offset_addr, count);
+    return do_sendfile(out_fd, in_fd, offset_addr, count, false);
+}
+dword_t sys_sendfile64(fd_t out_fd, fd_t in_fd, addr_t offset_addr, dword_t count) {
+    STRACE("sendfile64(%d, %d, 0x%x, %d)", out_fd, in_fd, offset_addr, count);
+    return do_sendfile(out_fd, in_fd, offset_addr, count, true);
+}
+dword_t sys_sendfile_guest(fd_t out_fd, fd_t in_fd, guest_addr_t offset_addr, uint64_t count) {
+    STRACE("sendfile(%d, %d, 0x%llx, %llu)", out_fd, in_fd, (unsigned long long) offset_addr,
+           (unsigned long long) count);
+    return do_sendfile(out_fd, in_fd, offset_addr, count, true); // amd64 off_t is 64-bit
+}
+#define SPLICE_F_MOVE_     0x01
+#define SPLICE_F_NONBLOCK_ 0x02
+#define SPLICE_F_MORE_     0x04
+#define SPLICE_F_GIFT_     0x08
+
+// splice(2) was an unconditional EINVAL, so every caller of it -- and of the
+// `cat < file > pipe`-shaped fast paths libraries build on it -- fell back or
+// failed.
+//
+// What splice guarantees to the caller is which bytes move where, not that
+// they move without being copied: the zero-copy is why it exists on Linux, but
+// it is not observable through the syscall. So this moves them through the
+// same buffered engine sendfile and copy_file_range use, which already handles
+// the short-write case that would otherwise lose data taken out of a pipe.
+//
+// tee(2) stays unimplemented on purpose -- see sys_tee below.
+static dword_t do_splice(fd_t in_no, guest_addr_t in_off_addr, fd_t out_no,
+        guest_addr_t out_off_addr, uint64_t count, dword_t flags) {
+    if (flags & ~(SPLICE_F_MOVE_ | SPLICE_F_NONBLOCK_ | SPLICE_F_MORE_ | SPLICE_F_GIFT_))
+        return _EINVAL;
+
+    struct fd *in_fd = f_get_io(in_no);
+    struct fd *out_fd = f_get_io(out_no);
+    if (in_fd == NULL || out_fd == NULL)
+        return _EBADF;
+
+    // At least one end must be a pipe: splice moves data *through* a pipe, and
+    // with neither end one there is nothing it does that read+write does not.
+    bool in_is_pipe = S_ISFIFO(in_fd->type);
+    bool out_is_pipe = S_ISFIFO(out_fd->type);
+    if (!in_is_pipe && !out_is_pipe)
+        return _EINVAL;
+    // A pipe has no seekable position, so naming an offset for one is a
+    // contradiction rather than an out-of-range value.
+    if (in_is_pipe && in_off_addr != 0)
+        return _ESPIPE;
+    if (out_is_pipe && out_off_addr != 0)
+        return _ESPIPE;
+
+    if (count == 0)
+        return 0;
+
+    off_t_ in_off = 0, out_off = 0;
+    off_t_ *in_ptr = NULL, *out_ptr = NULL;
+    if (in_off_addr != 0) {
+        if (user_get(in_off_addr, in_off))
+            return _EFAULT;
+        in_ptr = &in_off;
+    }
+    if (out_off_addr != 0) {
+        if (user_get(out_off_addr, out_off))
+            return _EFAULT;
+        out_ptr = &out_off;
+    }
+    if ((in_ptr != NULL && in_off < 0) || (out_ptr != NULL && out_off < 0))
+        return _EINVAL;
+
+    // SPLICE_F_NONBLOCK is about the pipe end, not about the file: with
+    // nothing to read the answer is EAGAIN rather than a blocking wait. The
+    // buffered engine below would block, so ask first.
+    if ((flags & SPLICE_F_NONBLOCK_) && in_is_pipe && in_fd->ops->poll != NULL) {
+        if (!(in_fd->ops->poll(in_fd) & (POLL_READ | POLL_HUP | POLL_ERR)))
+            return _EAGAIN;
+    }
+
+    dword_t res = fd_copy_range(in_no, in_ptr, out_no, out_ptr, count);
+    if ((sdword_t) res >= 0) {
+        if (in_ptr != NULL && user_put(in_off_addr, in_off))
+            return _EFAULT;
+        if (out_ptr != NULL && user_put(out_off_addr, out_off))
+            return _EFAULT;
+    }
+    return res;
+}
+
+dword_t sys_splice(fd_t in_fd, addr_t in_off_addr, fd_t out_fd, addr_t out_off_addr, dword_t count, dword_t flags) {
+    STRACE("splice(%d, %#x, %d, %#x, %u, %#x)", in_fd, in_off_addr, out_fd, out_off_addr, count, flags);
+    return do_splice(in_fd, in_off_addr, out_fd, out_off_addr, count, flags);
+}
+
+dword_t sys_splice_guest(fd_t in_fd, guest_addr_t in_off_addr, fd_t out_fd, guest_addr_t out_off_addr, uint64_t count, dword_t flags) {
+    STRACE("splice(%d, %#llx, %d, %#llx, %llu, %#x)", in_fd,
+           (unsigned long long) in_off_addr, out_fd,
+           (unsigned long long) out_off_addr, (unsigned long long) count, flags);
+    return do_splice(in_fd, in_off_addr, out_fd, out_off_addr, count, flags);
+}
+
+// vmsplice(2): move an iovec into a pipe, or out of one. Linux does it by
+// mapping the caller's pages into the pipe buffer, which is what makes it
+// worth having; the observable result is that the bytes are in the pipe (or in
+// the iovec), and that is what this does. SPLICE_F_GIFT is the caller offering
+// its pages, which is meaningless without the mapping and is ignored -- Linux
+// ignores it too unless the pages are page-aligned.
+static dword_t do_vmsplice(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dword_t flags,
+        enum guest_abi abi) {
+    if (flags & ~(SPLICE_F_MOVE_ | SPLICE_F_NONBLOCK_ | SPLICE_F_MORE_ | SPLICE_F_GIFT_))
+        return _EINVAL;
+    struct fd *fd = f_get_io(f);
+    if (fd == NULL)
+        return _EBADF;
+    // Not a pipe is EBADF here, not EINVAL: Linux decides this by looking at
+    // whether the file has pipe operations at all.
+    if (!S_ISFIFO(fd->type))
+        return _EBADF;
+    // Linux's UIO_MAXIOV.
+    if (iov_count > 1024)
+        return _EINVAL;
+    if (iov_count == 0)
+        return 0;
+
+    struct guest_iovec_ *iovec = user_read_iovecs_abi(current, abi, iov_addr, (dword_t) iov_count);
+    if (IS_ERR(iovec))
+        return (dword_t) PTR_ERR(iovec);
+
+    // Which direction depends on which end of the pipe this is: the write end
+    // takes data in, the read end hands it out.
+    bool writing = (fd_getflags(fd) & O_ACCMODE_) != O_RDONLY_;
+    size_t total_size = 0;
+    for (uint64_t i = 0; i < iov_count; i++)
+        total_size += iovec[i].len;
+    if (total_size > MAX_RW_COUNT)
+        total_size = MAX_RW_COUNT;
+    if (total_size == 0) {
+        free(iovec);
+        return 0;
+    }
+
+    char *buf = malloc(total_size);
+    if (buf == NULL) {
+        free(iovec);
+        return _ENOMEM;
+    }
+
+    dword_t res;
+    if (writing) {
+        size_t off = 0;
+        for (uint64_t i = 0; i < iov_count && off < total_size; i++) {
+            size_t n = iovec[i].len;
+            if (n > total_size - off)
+                n = total_size - off;
+            if (user_read(iovec[i].base, buf + off, n)) {
+                free(buf);
+                free(iovec);
+                return _EFAULT;
+            }
+            off += n;
+        }
+        ssize_t wrote;
+        file_remove_privs(fd);
+        TASK_MAY_BLOCK {
+            wrote = fd->ops->write(fd, buf, total_size);
+        }
+        res = (dword_t) wrote;
+    } else {
+        ssize_t got;
+        TASK_MAY_BLOCK {
+            got = fd->ops->read(fd, buf, total_size);
+        }
+        if (got > 0) {
+            size_t off = 0;
+            for (uint64_t i = 0; i < iov_count && off < (size_t) got; i++) {
+                size_t n = iovec[i].len;
+                if (n > (size_t) got - off)
+                    n = (size_t) got - off;
+                if (user_write(iovec[i].base, buf + off, n)) {
+                    free(buf);
+                    free(iovec);
+                    return _EFAULT;
+                }
+                off += n;
+            }
+        }
+        res = (dword_t) got;
+    }
+    free(buf);
+    free(iovec);
+    return res;
+}
+
+dword_t sys_vmsplice(fd_t f, addr_t iov_addr, dword_t iov_count, dword_t flags) {
+    STRACE("vmsplice(%d, %#x, %u, %#x)", f, iov_addr, iov_count, flags);
+    return do_vmsplice(f, iov_addr, iov_count, flags, GUEST_ABI_I386);
+}
+
+dword_t sys_vmsplice_guest(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dword_t flags) {
+    STRACE("vmsplice(%d, %#llx, %llu, %#x)", f, (unsigned long long) iov_addr,
+           (unsigned long long) iov_count, flags);
+    return do_vmsplice(f, iov_addr, iov_count, flags, current->abi);
+}
+
+// tee(2) duplicates between two pipes WITHOUT consuming the source, which is a
+// statement about the pipe's own buffer: Linux implements it by taking another
+// reference to the pages already sitting in it.
+//
+// AOK's pipes are host pipes -- the guest fd is a real pipe fd, and the buffer
+// belongs to the host kernel, which offers no way to read without consuming.
+// Emulating it by reading and writing the bytes back would reorder anything
+// else already queued, and would deadlock outright against a full pipe. So
+// this stays ENOSYS: a caller that gets it falls back to read+write, which is
+// what it must already do for the kernels that predate tee.
+dword_t sys_tee(fd_t UNUSED(in_fd), fd_t UNUSED(out_fd), dword_t UNUSED(count), dword_t UNUSED(flags)) {
+    return _ENOSYS;
+}
+// copy_file_range(fd_in, off_in, fd_out, off_out, len, flags). off_in/off_out
+// are loff_t* (64-bit on both ABIs) or NULL. flags must be 0.
+static dword_t do_copy_file_range(fd_t in_fd, guest_addr_t in_off_addr, fd_t out_fd,
+        guest_addr_t out_off_addr, uint64_t len, uint_t flags) {
+    if (flags != 0)
+        return _EINVAL;
+    // Unlike sendfile (which legitimately targets a socket as out_fd, and
+    // shares fd_copy_range below), Linux's copy_file_range requires both
+    // ends to be regular files and rejects anything else -- including
+    // sockets and pipes -- with EINVAL before touching either fd, confirmed
+    // against real Linux. fd_copy_range has no such check, so falling
+    // through here for a socket would reach a genuine blocking read() with
+    // none of sys_recvfrom's signal-interruptible wrapping. stress-ng
+    // --sockabuse calls copy_file_range on a connected socket pair
+    // expecting exactly this EINVAL; getting past this check instead hung
+    // that thread forever (nothing else ever writes to the socket) in a
+    // read() no signal could interrupt, wedging the whole stress-ng run.
+    struct fd *in_f = f_get_io(in_fd);
+    struct fd *out_f = f_get_io(out_fd);
+    if (in_f == NULL || out_f == NULL)
+        return _EBADF;
+    // Linux's order, which matters because each errno tells the caller a
+    // different thing: a directory is EISDIR (it named the wrong object), an
+    // O_APPEND output is EBADF (the fd cannot honour an offset, so writing at
+    // the requested one would put the bytes somewhere else -- which is what
+    // happened, silently), and only then is anything else EINVAL.
+    if (S_ISDIR(in_f->type) || S_ISDIR(out_f->type))
+        return _EISDIR;
+    if (out_f->flags & O_APPEND_)
+        return _EBADF;
+    if (!S_ISREG(in_f->type) || !S_ISREG(out_f->type))
+        return _EINVAL;
+    off_t_ in_off = 0, out_off = 0;
+    off_t_ *in_ptr = NULL, *out_ptr = NULL;
+    if (in_off_addr != 0) {
+        if (user_get(in_off_addr, in_off))
+            return _EFAULT;
+        in_ptr = &in_off;
+    }
+    if (out_off_addr != 0) {
+        if (user_get(out_off_addr, out_off))
+            return _EFAULT;
+        out_ptr = &out_off;
+    }
+    // A negative offset is EOVERFLOW, not EINVAL: Linux distinguishes "this
+    // offset cannot be represented" from "these arguments do not go together".
+    if ((in_ptr != NULL && in_off < 0) || (out_ptr != NULL && out_off < 0))
+        return _EOVERFLOW;
+    dword_t res = fd_copy_range(in_fd, in_ptr, out_fd, out_ptr, len);
+    if ((sdword_t) res >= 0) {
+        if (in_ptr != NULL && user_put(in_off_addr, in_off))
+            return _EFAULT;
+        if (out_ptr != NULL && user_put(out_off_addr, out_off))
+            return _EFAULT;
+    }
+    return res;
+}
+
+dword_t sys_copy_file_range(fd_t in_fd, addr_t in_off, fd_t out_fd, addr_t out_off,
+        dword_t len, uint_t flags) {
+    STRACE("copy_file_range(%d, 0x%x, %d, 0x%x, %d, %#x)", in_fd, in_off, out_fd, out_off, len, flags);
+    return do_copy_file_range(in_fd, in_off, out_fd, out_off, len, flags);
+}
+dword_t sys_copy_file_range_guest(fd_t in_fd, guest_addr_t in_off, fd_t out_fd, guest_addr_t out_off,
+        uint64_t len, uint_t flags) {
+    STRACE("copy_file_range(%d, 0x%llx, %d, 0x%llx, %llu, %#x)", in_fd,
+           (unsigned long long) in_off, out_fd, (unsigned long long) out_off,
+           (unsigned long long) len, flags);
+    return do_copy_file_range(in_fd, in_off, out_fd, out_off, len, flags);
+}
