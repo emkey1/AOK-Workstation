@@ -433,11 +433,12 @@ out:
     return err;
 }
 
-dword_t sys_select(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr) {
+static dword_t select_timed(enum guest_abi abi, fd_t nfds, guest_addr_t readfds_addr,
+        guest_addr_t writefds_addr, guest_addr_t exceptfds_addr, guest_addr_t timeout_addr) {
     struct timespec timeout_ts = {};
     const struct timespec *timeout_ts_ptr = NULL;
     if (timeout_addr != 0) {
-        int err = read_select_timeout(GUEST_ABI_I386, timeout_addr, &timeout_ts);
+        int err = read_select_timeout(abi, timeout_addr, &timeout_ts);
         if (err < 0)
             return err;
         timeout_ts_ptr = &timeout_ts;
@@ -445,29 +446,17 @@ dword_t sys_select(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t 
     return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
 }
 
+dword_t sys_select(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr) {
+    return select_timed(GUEST_ABI_I386, nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_addr);
+}
+
 dword_t sys_select_amd64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr) {
-    struct timespec timeout_ts = {};
-    const struct timespec *timeout_ts_ptr = NULL;
-    if (timeout_addr != 0) {
-        int err = read_select_timeout(GUEST_ABI_AMD64, timeout_addr, &timeout_ts);
-        if (err < 0)
-            return err;
-        timeout_ts_ptr = &timeout_ts;
-    }
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
+    return sys_select_amd64_guest(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_addr);
 }
 
 dword_t sys_select_amd64_guest(fd_t nfds, guest_addr_t readfds_addr, guest_addr_t writefds_addr,
         guest_addr_t exceptfds_addr, guest_addr_t timeout_addr) {
-    struct timespec timeout_ts = {};
-    const struct timespec *timeout_ts_ptr = NULL;
-    if (timeout_addr != 0) {
-        int err = read_select_timeout(GUEST_ABI_AMD64, timeout_addr, &timeout_ts);
-        if (err < 0)
-            return err;
-        timeout_ts_ptr = &timeout_ts;
-    }
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
+    return select_timed(GUEST_ABI_AMD64, nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_addr);
 }
 
 struct poll_context {
@@ -666,15 +655,7 @@ out:
 }
 
 dword_t sys_poll(addr_t fds, dword_t nfds, int_t timeout) {
-    struct timespec timeout_ts;
-
-    const struct timespec *timeout_ts_ptr = NULL;
-    if (timeout >= 0) {
-        timeout_ts.tv_sec = timeout / 1000;
-        timeout_ts.tv_nsec = (timeout % 1000) * 1000000;
-        timeout_ts_ptr = &timeout_ts;
-    }
-    return sys_poll_common(fds, nfds, timeout_ts_ptr, timeout);
+    return sys_poll_guest(fds, nfds, timeout);
 }
 
 dword_t sys_poll_guest(guest_addr_t fds, dword_t nfds, int_t timeout) {
@@ -724,34 +705,7 @@ dword_t sys_pselect(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t
 }
 
 dword_t sys_pselect_amd64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr, addr_t sigmask_addr) {
-    struct {
-        addr_t mask_addr;
-        dword_t mask_size;
-    } sigmask = {};
-    if (sigmask_addr != 0) {
-        if (user_get(sigmask_addr, sigmask))
-            return _EFAULT;
-    }
-    sigset_t_ mask;
-    struct timespec timeout_ts = {};
-    const struct timespec *timeout_ts_ptr = NULL;
-
-    if (timeout_addr != 0) {
-        int err = read_pselect_timeout(GUEST_ABI_AMD64, timeout_addr, &timeout_ts);
-        if (err < 0)
-            return err;
-        timeout_ts_ptr = &timeout_ts;
-    }
-
-    if (sigmask.mask_addr != 0) {
-        if (sigmask.mask_size != sizeof(sigset_t_))
-            return _EINVAL;
-        if (user_get(sigmask.mask_addr, mask))
-            return _EFAULT;
-        sigmask_set_temp(mask);
-    }
-
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
+    return sys_pselect_amd64_guest(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_addr, sigmask_addr);
 }
 
 dword_t sys_pselect_amd64_guest(fd_t nfds, guest_addr_t readfds_addr, guest_addr_t writefds_addr,
@@ -824,12 +778,13 @@ dword_t sys_pselect_time64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr,
     return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
 }
 
-dword_t sys_ppoll(addr_t fds, dword_t nfds, addr_t timeout_addr, addr_t sigmask_addr, dword_t sigsetsize) {
+static dword_t ppoll_timed(enum guest_abi abi, guest_addr_t fds, dword_t nfds, guest_addr_t timeout_addr,
+        guest_addr_t sigmask_addr, dword_t sigsetsize) {
     struct timespec timeout_timespec = {};
     const struct timespec *timeout_ptr = NULL;
     int timeout_ms = -1;
     if (timeout_addr != 0) {
-        int err = read_ppoll_timeout(GUEST_ABI_I386, timeout_addr, &timeout_timespec, &timeout_ms);
+        int err = read_ppoll_timeout(abi, timeout_addr, &timeout_timespec, &timeout_ms);
         if (err < 0)
             return err;
         timeout_ptr = &timeout_timespec;
@@ -849,49 +804,15 @@ dword_t sys_ppoll(addr_t fds, dword_t nfds, addr_t timeout_addr, addr_t sigmask_
     return sys_poll_common(fds, nfds, timeout_ptr, timeout_ms);
 }
 
+dword_t sys_ppoll(addr_t fds, dword_t nfds, addr_t timeout_addr, addr_t sigmask_addr, dword_t sigsetsize) {
+    return ppoll_timed(GUEST_ABI_I386, fds, nfds, timeout_addr, sigmask_addr, sigsetsize);
+}
+
 dword_t sys_ppoll_amd64(addr_t fds, dword_t nfds, addr_t timeout_addr, addr_t sigmask_addr, dword_t sigsetsize) {
-    struct timespec timeout_timespec = {};
-    const struct timespec *timeout_ptr = NULL;
-    int timeout_ms = -1;
-    if (timeout_addr != 0) {
-        int err = read_ppoll_timeout(GUEST_ABI_AMD64, timeout_addr, &timeout_timespec, &timeout_ms);
-        if (err < 0)
-            return err;
-        timeout_ptr = &timeout_timespec;
-    }
-
-    sigset_t_ mask;
-    if (sigmask_addr != 0) {
-        if (sigsetsize != sizeof(sigset_t_))
-            return _EINVAL;
-        if (user_get(sigmask_addr, mask))
-            return _EFAULT;
-        sigmask_set_temp(mask);
-    }
-
-    return sys_poll_common(fds, nfds, timeout_ptr, timeout_ms);
+    return sys_ppoll_amd64_guest(fds, nfds, timeout_addr, sigmask_addr, sigsetsize);
 }
 
 dword_t sys_ppoll_amd64_guest(guest_addr_t fds, dword_t nfds, guest_addr_t timeout_addr,
         guest_addr_t sigmask_addr, dword_t sigsetsize) {
-    struct timespec timeout_timespec = {};
-    const struct timespec *timeout_ptr = NULL;
-    int timeout_ms = -1;
-    if (timeout_addr != 0) {
-        int err = read_ppoll_timeout(GUEST_ABI_AMD64, timeout_addr, &timeout_timespec, &timeout_ms);
-        if (err < 0)
-            return err;
-        timeout_ptr = &timeout_timespec;
-    }
-
-    sigset_t_ mask;
-    if (sigmask_addr != 0) {
-        if (sigsetsize != sizeof(sigset_t_))
-            return _EINVAL;
-        if (user_get(sigmask_addr, mask))
-            return _EFAULT;
-        sigmask_set_temp(mask);
-    }
-
-    return sys_poll_common(fds, nfds, timeout_ptr, timeout_ms);
+    return ppoll_timed(GUEST_ABI_AMD64, fds, nfds, timeout_addr, sigmask_addr, sigsetsize);
 }
