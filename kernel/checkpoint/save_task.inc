@@ -2,6 +2,19 @@
 // Not compiled on its own: the parts share the file's static state and
 // helpers, which one translation unit keeps private and inlinable.
 
+// One task, written in full: its record, its register file, its signal
+// dispositions and limits, its address space, its descriptors.
+//
+// `current` is REPOINTED at the task for the duration. That is an established
+// move in this tree (kernel/init.c does it in three places) and it is what
+// lets every helper below -- generic_getpath, mem_ptr, the filesystem's lseek
+// -- be the ordinary one rather than a second copy that takes an explicit
+// task. Safe because every other task is frozen; unsafe the moment that stops
+// being true.
+//
+// Three shapes, sharing the descriptor half: an ordinary task, a NATIVE task
+// (no address space to photograph, a self-description instead), and a zombie
+// (a status and nothing else).
 static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         struct ckpt_header *h, uint64_t *pages_out, struct ckpt_fd_ids *ids,
         const struct ckpt_shares *sh) {
