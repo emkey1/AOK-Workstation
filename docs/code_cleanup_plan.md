@@ -1,7 +1,7 @@
 # Code cleanup and refactor: the same app, tidier source
 
 Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phase 0
-under way: the object-code check is done.** It rests
+done 2026-12-16; Phase 1 next.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -303,12 +303,11 @@ Nothing else starts until these exist.
    ones: tests, x86-host gadgets, the x87 pieces `x87.S` includes, the vdso
    (built apart), `bash_glue.c` (bash is off) and `platform/linux.c`. These
    are Phase 1's candidates, each still needing the C. proof.
-3. **A speed baseline**: the command line done 2026-12-16, the device not
-   yet. `tests/bench-ab/cli-baseline.sh ISH ROUNDS` runs 7-Zip's
+3. **A speed baseline: done 2026-12-16**, on the command line and on bip. `tests/bench-ab/cli-baseline.sh ISH ROUNDS` runs 7-Zip's
    single-thread benchmark and `pybench.py` in each test root, round-robin,
    with guest address randomisation off; MBP5's numbers at 4ea79546e are in
-   "Speed baseline" below. The device leg (bip, `tests/bench-ab/ab.sh`) was
-   not taken: bip was locked. A merge in hot code is measured by an
+   "Speed baseline" below. The device leg ran the kit's `bench.sh` on
+   bip with build 574. A merge in hot code is measured by an
    interleaved A/B of its own before and after builds anyway; the stored
    numbers are for noticing drift across the whole project.
 4. **The project-file script: done 2026-12-16.**
@@ -493,9 +492,22 @@ lower is better):
 
 Raw rounds: MBP5 `~/bench-cleanup/baseline-4ea79546e.txt`.
 
-**Device, bip (A10X, iOS 17):** not yet taken. Build 574 (this code) is installed
-and booted into Devuan6-arm64; the kit's `bench.sh` refuses below 40% battery,
-and bip was at 15%, charging, on 2026-12-16.
+**Device, bip (A10X, iOS 17.7):** build 574 (the same product code) from its
+archive, booted into Devuan6-arm64, other roots entered with `mount-root.sh`;
+`tests/bench-ab/bench.sh` three times, 2026-12-16 12:09-12:46 London, battery
+40-60% on a wall charger. Median of 3, range in brackets. Rounds 1 and 2 ran
+at thermal "nominal"; round 3 ended "fair" on amd64, i386 and riscv64 and was
+about 10% slower there, so compare against the median, and against round 1-2
+figures only with the device cool.
+
+| root | 7-Zip | fib | method | dict | str |
+|---|---|---|---|---|---|
+| arm64 (Devuan6-arm64) | 400 (391-404) | 175 | 1053 | 3009 | 1205 |
+| amd64 (Alpine3.23.3-x86_64_2) | 206 (188-211) | 345 | 2008 | 7312 | 3393 |
+| i386 (Alpine3.23.3) | 183 (173-192) | 346 | 2014 | 8509 | 3263 |
+| riscv64 (Devuan6-riscv64) | 359 (332-363) | 217 | 1689 | 4107 | 1858 |
+
+Raw lines: bip `~mke/bench558/results.txt`, labels `cleanup-574-r1` to `-r3`.
 
 ## Working rules while this runs
 
