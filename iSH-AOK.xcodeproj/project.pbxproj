@@ -251,6 +251,7 @@
 		BB28C7BB268975AE00BDC834 /* LocationDevice.m in Sources */ = {isa = PBXBuildFile; fileRef = BB235533235D488400139E00 /* LocationDevice.m */; };
 		BB28C7BC268975B000BDC834 /* PasteboardDevice.m in Sources */ = {isa = PBXBuildFile; fileRef = 650B337322EA235C00B4C03E /* PasteboardDevice.m */; };
 		BB28C7BF2689799800BDC834 /* Roots.m in Sources */ = {isa = PBXBuildFile; fileRef = BB10E5CD248DBE66009C7A74 /* Roots.m */; };
+		FA3AC80743448D0ABEECC379 /* RootsControl.m in Sources */ = {isa = PBXBuildFile; fileRef = DF36B7C8D30C8AACCB2C391C /* RootsControl.m */; };
 		BB28C8F326896C1D00BDC834 /* SwapFilePicker.m in Sources */ = {isa = PBXBuildFile; fileRef = BB28C8F126896C1D00BDC834 /* SwapFilePicker.m */; };
 		BB2B4DAC231D94C300CB578B /* hterm_all.js in Resources */ = {isa = PBXBuildFile; fileRef = BB2B4DAB231D94C300CB578B /* hterm_all.js */; };
 		BB2B4DAD231D998300CB578B /* term.js in Resources */ = {isa = PBXBuildFile; fileRef = BB4A539C1FAA490C00A72ACE /* term.js */; };
@@ -794,6 +795,7 @@
 		BB10E5C2248DBA7B009C7A74 /* fakefs.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; name = fakefs.c; path = tools/fakefs.c; sourceTree = SOURCE_ROOT; };
 		BB10E5CC248DBE66009C7A74 /* Roots.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Roots.h; sourceTree = "<group>"; };
 		BB10E5CD248DBE66009C7A74 /* Roots.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Roots.m; sourceTree = "<group>"; };
+		DF36B7C8D30C8AACCB2C391C /* RootsControl.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RootsControl.m; sourceTree = "<group>"; };
 		BB10E5D1248DCFEA009C7A74 /* RootsTableViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RootsTableViewController.h; sourceTree = "<group>"; };
 		BB10E5D2248DCFEA009C7A74 /* RootsTableViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RootsTableViewController.m; sourceTree = "<group>"; };
 		BB13F4DC21C5770000343E17 /* NSError+ISHErrno.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "NSError+ISHErrno.h"; sourceTree = "<group>"; };
@@ -1146,6 +1148,7 @@
 			children = (
 				BB10E5CC248DBE66009C7A74 /* Roots.h */,
 				BB10E5CD248DBE66009C7A74 /* Roots.m */,
+				DF36B7C8D30C8AACCB2C391C /* RootsControl.m */,
 				BB10E5CF248DC21D009C7A74 /* Roots.storyboard */,
 				BB10E5D1248DCFEA009C7A74 /* RootsTableViewController.h */,
 				BB10E5D2248DCFEA009C7A74 /* RootsTableViewController.m */,
@@ -2539,6 +2542,7 @@
 				BB28C79926896B1F00BDC834 /* DelayedUITask.m in Sources */,
 				497A08C029633FFA00B323CF /* hook.c in Sources */,
 				BB28C7BF2689799800BDC834 /* Roots.m in Sources */,
+				FA3AC80743448D0ABEECC379 /* RootsControl.m in Sources */,
 				BB28C79A26896B1F00BDC834 /* Terminal.m in Sources */,
 				BB28C79B26896B1F00BDC834 /* FontPickerViewController.m in Sources */,
 				BB28C79D26896B1F00BDC834 /* SceneDelegate.m in Sources */,
