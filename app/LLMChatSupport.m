@@ -1110,7 +1110,12 @@ NSString *ISHLLMSplitThinkingFromContent(NSString *content,
     return start > 0 ? [visible substringFromIndex:start] : visible;
 }
 
-NSData *ISHLLMDirectHTTPPost(NSURL *url, NSData *body, NSString *apiKey, NSInteger *statusCodeOut, NSError **errorOut) {
+// One HTTP/1.1 exchange over a raw socket, for http endpoints (ATS keeps
+// NSURLSession off plaintext http): a POST of a JSON body, or with no body a
+// GET that accepts JSON. Returns the response body, and its status through
+// statusCodeOut. A response with no header/body separator is an error for a
+// POST, and comes back whole for a GET.
+static NSData *ISHLLMDirectHTTPRequest(NSURL *url, NSData *body, NSString *apiKey, NSInteger *statusCodeOut, NSError **errorOut) {
     NSString *host = url.host;
     if (host.length == 0) {
         if (errorOut != nil)
@@ -1148,17 +1153,21 @@ NSData *ISHLLMDirectHTTPPost(NSURL *url, NSData *body, NSString *apiKey, NSInteg
     if (url.port != nil)
         hostHeader = [hostHeader stringByAppendingFormat:@":%@", url.port];
     NSMutableString *headers = [NSMutableString stringWithFormat:
-        @"POST %@ HTTP/1.1\r\n"
-        @"Host: %@\r\n"
-        @"Content-Type: application/json\r\n"
-        @"Content-Length: %lu\r\n"
-        @"Connection: close\r\n",
-        path, hostHeader, (unsigned long) body.length];
+        @"%@ %@ HTTP/1.1\r\n"
+        @"Host: %@\r\n",
+        body != nil ? @"POST" : @"GET", path, hostHeader];
+    if (body != nil)
+        [headers appendFormat:@"Content-Type: application/json\r\n"
+                              @"Content-Length: %lu\r\n", (unsigned long) body.length];
+    else
+        [headers appendString:@"Accept: application/json\r\n"];
+    [headers appendString:@"Connection: close\r\n"];
     [headers appendString:ISHLLMRawAuthHeaders(apiKey)];
     [headers appendString:@"\r\n"];
 
     NSMutableData *requestData = [NSMutableData dataWithData:[headers dataUsingEncoding:NSUTF8StringEncoding]];
-    [requestData appendData:body];
+    if (body != nil)
+        [requestData appendData:body];
     const uint8_t *bytes = requestData.bytes;
     size_t remaining = requestData.length;
     while (remaining > 0) {
@@ -1194,6 +1203,8 @@ NSData *ISHLLMDirectHTTPPost(NSURL *url, NSData *body, NSString *apiKey, NSInteg
     NSData *separator = [@"\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
     NSRange separatorRange = [responseData rangeOfData:separator options:0 range:NSMakeRange(0, responseData.length)];
     if (separatorRange.location == NSNotFound) {
+        if (body == nil)
+            return responseData;
         if (errorOut != nil)
             *errorOut = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotParseResponse userInfo:nil];
         return nil;
@@ -1210,90 +1221,12 @@ NSData *ISHLLMDirectHTTPPost(NSURL *url, NSData *body, NSString *apiKey, NSInteg
     return [responseData subdataWithRange:NSMakeRange(bodyOffset, responseData.length - bodyOffset)];
 }
 
+NSData *ISHLLMDirectHTTPPost(NSURL *url, NSData *body, NSString *apiKey, NSInteger *statusCodeOut, NSError **errorOut) {
+    return ISHLLMDirectHTTPRequest(url, body ?: [NSData data], apiKey, statusCodeOut, errorOut);
+}
+
 NSData *ISHLLMDirectHTTPGet(NSURL *url, NSString *apiKey, NSInteger *statusCodeOut, NSError **errorOut) {
-    NSString *host = url.host;
-    if (host.length == 0) {
-        if (errorOut != nil)
-            *errorOut = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:nil];
-        return nil;
-    }
-    NSString *portString = url.port != nil ? url.port.stringValue : @"80";
-    struct addrinfo hints = {0};
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_family = AF_UNSPEC;
-    struct addrinfo *results = NULL;
-    int gai = getaddrinfo(host.UTF8String, portString.UTF8String, &hints, &results);
-    if (gai != 0) {
-        if (errorOut != nil) {
-            NSString *message = [NSString stringWithUTF8String:gai_strerror(gai)] ?: @"Name lookup failed";
-            *errorOut = [NSError errorWithDomain:NSPOSIXErrorDomain code:gai userInfo:@{NSLocalizedDescriptionKey: message}];
-        }
-        return nil;
-    }
-    int connectErrno = 0;
-    int fd = ISHLLMConnectWithTimeout(results, 15000, &connectErrno);
-    freeaddrinfo(results);
-    if (fd < 0) {
-        if (errorOut != nil)
-            *errorOut = ISHLLMConnectionError(host, portString, connectErrno);
-        return nil;
-    }
-    NSString *path = url.path.length > 0 ? url.path : @"/";
-    if (url.query.length > 0)
-        path = [path stringByAppendingFormat:@"?%@", url.query];
-    NSString *hostHeader = host;
-    if (url.port != nil)
-        hostHeader = [hostHeader stringByAppendingFormat:@":%@", url.port];
-    NSMutableString *requestText = [NSMutableString stringWithFormat:
-        @"GET %@ HTTP/1.1\r\n"
-        @"Host: %@\r\n"
-        @"Accept: application/json\r\n"
-        @"Connection: close\r\n",
-        path, hostHeader];
-    [requestText appendString:ISHLLMRawAuthHeaders(apiKey)];
-    [requestText appendString:@"\r\n"];
-    NSData *requestData = [requestText dataUsingEncoding:NSUTF8StringEncoding];
-    const uint8_t *bytes = requestData.bytes;
-    size_t remaining = requestData.length;
-    while (remaining > 0) {
-        ssize_t sent = send(fd, bytes, remaining, 0);
-        if (sent <= 0) {
-            int savedErrno = errno;
-            close(fd);
-            if (errorOut != nil)
-                *errorOut = [NSError errorWithDomain:NSPOSIXErrorDomain code:savedErrno userInfo:nil];
-            return nil;
-        }
-        bytes += sent;
-        remaining -= (size_t) sent;
-    }
-    NSMutableData *responseData = [NSMutableData data];
-    uint8_t buffer[8192];
-    for (;;) {
-        ssize_t nread = recv(fd, buffer, sizeof(buffer), 0);
-        if (nread < 0) {
-            int savedErrno = errno;
-            close(fd);
-            if (errorOut != nil)
-                *errorOut = [NSError errorWithDomain:NSPOSIXErrorDomain code:savedErrno userInfo:nil];
-            return nil;
-        }
-        if (nread == 0)
-            break;
-        [responseData appendBytes:buffer length:(NSUInteger) nread];
-    }
-    close(fd);
-    NSData *separator = [@"\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
-    NSRange separatorRange = [responseData rangeOfData:separator options:0 range:NSMakeRange(0, responseData.length)];
-    if (separatorRange.location == NSNotFound)
-        return responseData;
-    NSData *headerData = [responseData subdataWithRange:NSMakeRange(0, separatorRange.location)];
-    NSString *headerText = [[NSString alloc] initWithData:headerData encoding:NSISOLatin1StringEncoding] ?: @"";
-    NSArray<NSString *> *statusParts = [[headerText componentsSeparatedByString:@"\r\n"].firstObject componentsSeparatedByString:@" "];
-    if (statusParts.count >= 2 && statusCodeOut != NULL)
-        *statusCodeOut = statusParts[1].integerValue;
-    NSUInteger bodyOffset = NSMaxRange(separatorRange);
-    return [responseData subdataWithRange:NSMakeRange(bodyOffset, responseData.length - bodyOffset)];
+    return ISHLLMDirectHTTPRequest(url, nil, apiKey, statusCodeOut, errorOut);
 }
 
 // Fetch ISHLLMModelsEndpoint() and hand the raw response to `completion` on an
