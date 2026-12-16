@@ -88,7 +88,7 @@ S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL = 0xC, 0x12
 ZEROFILL = {S_ZEROFILL, S_GB_ZEROFILL, S_THREAD_LOCAL_ZEROFILL}
 R_UNSIGNED, R_SUBTRACTOR, R_ADDEND, R_POINTER_TO_GOT = 0, 1, 10, 7
 R_GOT = {5, 6, 7}   # GOT_LOAD_PAGE21, GOT_LOAD_PAGEOFF12, POINTER_TO_GOT
-CACHE_VERSION = b'same-code 6\n'
+CACHE_VERSION = b'same-code 7\n'
 DATA_RELOCS = {R_UNSIGNED, R_SUBTRACTOR, R_POINTER_TO_GOT}
 SKIP_SEGMENTS = {'__DWARF', '__LLVM'}
 SKIP_SECTIONS = {('__TEXT', '__eh_frame'), ('__LD', '__compact_unwind'),
@@ -106,7 +106,12 @@ ANON = re.compile(r'^(l|L|ltmp|_OBJC_SELECTOR_REFERENCES_|_OBJC_CLASSLIST_REFERE
 # another: the number is not the block, so blocks are known by their content.
 # GCC_except_table<N> is an exception table numbered by its function's place
 # in the file; the tables are derived from the code, like the unwind tables.
-NUMBERED = re.compile(r'\.\d+$|^_?OUTLINED_FUNCTION_\d+$|_block_invoke(?:_\d+)?$|^GCC_except_table\d+$')
+# A static local inside a block (static const char text[] in a method's block)
+# is named after the last global declared above it, not after the block:
+# _kSecond_block_invoke.text. Moving that global out renames it, so it too is
+# known by its content, wherever the block refers to it.
+NUMBERED = re.compile(r'\.\d+$|^_?OUTLINED_FUNCTION_\d+$|_block_invoke(?:_\d+)?$|^GCC_except_table\d+$|'
+                      r'_block_invoke(?:_\d+)?\.[A-Za-z_]\w*$')
 CATEGORY_IN_NAME = re.compile(r'([-+]\[[A-Za-z_]\w*)\([A-Za-z_]\w*\)')
 BLOCK_LEN = re.compile(r'^(_{2,3})\d+(?=[-+]\[)')
 METHOD_LIST = re.compile(r'^__OBJC_\$_(?:CATEGORY_)?(INSTANCE_METHODS|CLASS_METHODS)_(\w+?)(?:_\$_\w+)?$')
@@ -584,6 +589,12 @@ SELF_TEST_REPORT = '- (void)report { NSLog(@"%s %ld", __func__, (long)BoxShared)
 
 
 ZF_USE = 'void *zf_get(void) { return zf_live; }\n'
+# A static local in a block, after two globals: it is named _kSecond_block_invoke.text.
+BL_GLOBALS = 'NSString *const kFirst = @"first";\nNSString *const kSecond = @"second";\n'
+BL = ('#import <Foundation/Foundation.h>\n#include <stdio.h>\n' + BL_GLOBALS +
+      '@interface Runner : NSObject\n+ (void)run;\n@end\n@implementation Runner\n+ (void)run {\n'
+      '    dispatch_async(dispatch_get_main_queue(), ^{\n'
+      '        static const char text[] = "a static local in a block";\n        puts(text);\n    });\n}\n@end\n')
 ZF = ('static void *zf_live;\nstatic char zf_key;\nstatic char zf_key2;\n'
       'void zf_set(void *p) { zf_live = p; zf_key = 1; zf_key2 = 2; }\n' + ZF_USE)
 
@@ -638,6 +649,11 @@ def self_test():
         ('ObjC: one block changed in a moved method', {'a.m': SELF_TEST_SUPER + SELF_TEST_BASE_IMPL + SELF_TEST_SUB_IMPL},
          {'a.m': SELF_TEST_SUPER + SELF_TEST_BASE_IMPL,
           'b.m': SELF_TEST_SUPER + SELF_TEST_SUB_IMPL.replace('@"b"', '@"B"')}, False),
+        ('ObjC: global above a block moved out (its static renamed)', {'a.m': BL},
+         {'a.m': BL.replace('NSString *const kSecond = @"second";\n', ''),
+          'b.m': '#import <Foundation/Foundation.h>\nNSString *const kSecond = @"second";\n'}, True),
+        ('ObjC: a block\'s static local changed', {'a.m': BL},
+         {'a.m': BL.replace('a static local in a block', 'a static local in a black')}, False),
         ('ObjC: one token changed in a moved method', objc_base,
          {'a.m': objc_class, 'b.m': objc_cat.replace('later %ld', 'later: %ld')}, False),
     ]
