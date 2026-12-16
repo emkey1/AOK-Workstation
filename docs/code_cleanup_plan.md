@@ -1,7 +1,7 @@
 # Code cleanup and refactor: the same app, tidier source
 
-Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phase 0
-done 2026-12-16; Phase 1 next.** It rests
+Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phases 0
+and 1 done 2026-12-16; Phase 2 next.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -340,6 +340,34 @@ Kind C and the trivial B, to clear the ground.
   beside their older siblings.
 - The test lists: report the drift (it is a finding, and some of it is tests
   that should be running), then fix it under its own heading, not as cleanup.
+
+**Done 2026-12-16**, 1,837 lines out and 189 in, each step proven by
+`tools/check-same-code.sh` (every commit message gives its result):
+
+- `075a73dd0`: fourteen undispatched `sys_` functions and the helpers named
+  once. Of the sixteen, futimesat was a missing i386 table entry, not dead
+  code, and is wired (`62f041014`); sys_pselect_amd64's 32-bit path is never
+  run, but the amd64 and arm64 tables name it, so it stays. Kept as decision 2
+  asks: `dump_maps` and `mem_coredump`; and `smallclueHostWasRestored` (a
+  weak hook SmallCLUE calls) and the `hook.c` MIG handlers, which only look
+  unused.
+- `0c81bdd31`: the switches. There were ten, not seven, counted as functions
+  returning a constant false; their trace code, and the helpers, macros and
+  counters only it used, came out with them. sys_read_buf is the one
+  function whose code changed: the same instructions, laid out differently
+  once its gate lost an always-false term. Left: the store-trace ring in
+  `struct cpu_state`, written and no longer read, waits for a phase that
+  changes that struct anyway.
+- `2410e02b5`: the two `#if 0` blocks (the same code).
+- `f988a8e1d`, `0a72a7f18`, `0c5bb51bb`: the twins. The engine's three went
+  to headers (`emu/modrm.h`, `jit/jit.h`, `kernel/anonfd_ckpt.h`) as static
+  inline, with no change to the code; the app's two are exported from
+  `AppDelegate.m`; `host_fd_usage` went to a new `platform/posix.c`.
+- `919d182f1`: layout. The root plans are in `docs/`, `test` is gone, the
+  musts of shipped builds (556-563) are in `docs/historical`, and five
+  finished plans say so at the top.
+- `2e7151d08`: the test lists (four shipped tests now run, seven gained a
+  `need_file`, one duplicate gone).
 
 ### Phase 2: the app (L, low risk)
 
