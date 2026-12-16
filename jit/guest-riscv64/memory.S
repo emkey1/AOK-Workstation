@@ -1,13 +1,13 @@
 // RISC-V guest load/store gadgets.
 //
-// The TLB miss/slow/crosspage helper routines below are riscv64_-prefixed
-// copies of jit/guest-arm64/memory.S's (same register convention; that
-// file's extensive bug-history comments are inherited verbatim as fixes,
-// not re-learned), with the segfault paths writing CPU_riscv64_pc. The
-// fault-restart contract is identical: every memory gadget's LAST
-// code-stream word is its instruction's guest address, and the segfault
-// paths rewind CPU_riscv64_pc from [_ip, #-8] so a kernel-resolved fault
-// (CoW after fork) resumes at the FAULTING instruction, not block start.
+// The TLB miss/slow/crosspage helper routines are arm64's and ppc64's too,
+// from jit/guest-tlb-helpers.h, under riscv64_ names and with the segfault
+// paths writing CPU_riscv64_pc (same register convention; that file keeps
+// the bug-history comments). The fault-restart contract is the same for all
+// three: every memory gadget's LAST code-stream word is its instruction's
+// guest address, and the segfault paths rewind CPU_riscv64_pc from [_ip,
+// #-8] so a kernel-resolved fault (CoW after fork) resumes at the FAULTING
+// instruction, not block start.
 //
 // Load code stream:  [gadget][rd_off][rs1_off][imm][orig_ip]
 // Store code stream: [gadget][rs2_off][rs1_off][imm][orig_ip]
@@ -18,6 +18,7 @@
 
 #include "gadgets.h"
 #include "frag.h"
+#include "../guest-tlb-helpers.h"
 
 .text
 
@@ -26,210 +27,8 @@
 .extern __tlb_read_cross_page
 .extern __tlb_write_cross_page
 
-// Both segfault paths also rewind the guest PC to the FAULTING
-// INSTRUCTION, read from the fixed [-8] slot of the just-consumed code
-// stream: every memory-touching gadget's LAST parameter word is its
-// instruction's guest address (emitted by gen_step_riscv64), and every
-// gadget advances _ip past all its params before any prep macro can
-// fault, so [_ip, #-8] is always that address here. Without this, an
-// INT_PF resolved by the kernel (the everyday case: first write to a
-// copy-on-write page after fork) resumed at the BLOCK-START pc,
-// re-executing every instruction before the faulting one — real bug:
-// busybox sh crashed post-fork because musl's __syscall_ret block did
-// `mov x0,#-1` before the errno store, the store CoW-faulted, and the
-// rerun computed the errno pointer from the clobbered x0. Re-executing
-// just the faulting instruction is sound: its inputs are untouched at
-// fault time (writeback in the load/store gadgets happens after the
-// access).
-.global riscv64_segfault_read
-riscv64_segfault_read:
-    ldur x9, [_ip, #-8]
-    str x9, [_cpu, #CPU_riscv64_pc]
-    ldr x8, [_tlb, #(-TLB_entries+TLB_segfault_addr)]
-    str x8, [_cpu, #CPU_segfault_addr]
-    strb wzr, [_cpu, #CPU_segfault_was_write]
-    mov w0, #INT_PF
-    b jit_exit
-
-.global riscv64_segfault_write
-riscv64_segfault_write:
-    ldur x9, [_ip, #-8]
-    str x9, [_cpu, #CPU_riscv64_pc]
-    ldr x8, [_tlb, #(-TLB_entries+TLB_segfault_addr)]
-    str x8, [_cpu, #CPU_segfault_addr]
-    mov w9, #1
-    strb w9, [_cpu, #CPU_segfault_was_write]
-    mov w0, #INT_PF
-    b jit_exit
-
-// Real bug caught by testing: these routines used x19 as their own scratch
-// to stash the C call's return value across restore_c. But x19 (like
-// x19-x26 generally) is exactly the register range ldp_gadget/stp_gadget
-// (memory.S) hold their own live cross-call state in (rt/rt2/rn/mode/
-// offset -- chosen specifically because x19-x28 are callee-saved and
-// "guaranteed to survive any well-behaved C function call", per this
-// file's own earlier header comment). These hand-written routines are not
-// "well-behaved" in that sense: they clobber x19 without saving/restoring
-// it, silently corrupting a caller's live offset (e.g. ldp/stp's
-// pre/post-index displacement) on every miss/slow-path/crosspage call.
-// restore_c only reloads x0-x18+lr, so x19 can't be used as scratch here
-// either without permanently losing the caller's value. Fixed by using
-// x27 instead -- unused by every gadget in this port so far, genuinely
-// free for these routines' own internal use.
-.global riscv64_handle_read_miss
-riscv64_handle_read_miss:
-    // The second chance (emu/tlb.h, TLB_VICTIMS): the page most recently
-    // evicted from the table is the other of two pages that share an entry
-    // and are used in turn. Found, it changes places with the one in the
-    // entry, here, without the trip to C. A real miss pays the four
-    // instructions down to the branch. x27 is this helper's own; x9-x11 are
-    // the probe's scratch.
-    ldur x11, [_tlb, #(TLB_victim - TLB_entries + TLB_ENTRY_page)]
-    and x9, x7, #0xfffffffffffff000
-    cmp x9, x11
-    b.ne 1f
-    eor x10, x7, x7, lsr #10
-    ubfx x10, x10, #12, #10
-    add x10, x10, x10, lsl #1
-    add x10, _tlb, x10, lsl #3          // the page's entry
-    sub x27, _tlb, #(TLB_entries - TLB_victim)
-    .irp field, TLB_ENTRY_page, TLB_ENTRY_page_if_writable, TLB_ENTRY_data_minus_addr
-    ldr x9, [x27, #\field]
-    ldr x11, [x10, #\field]
-    str x9, [x10, #\field]
-    str x11, [x27, #\field]
-    .endr
-    add x7, x9, x7                      // x9: the found entry's data_minus_addr
-    ret
-1:
-    save_c
-    sub x0, _tlb, #TLB_entries
-    mov x1, _addr
-    mov x2, #MEM_READ
-    bl NAME(tlb_handle_miss)
-    mov x27, x0
-    restore_c
-    cbz x27, riscv64_segfault_read
-    mov _addr, x27
-    ret
-
-.global riscv64_handle_write_miss
-riscv64_handle_write_miss:
-    // The second chance (emu/tlb.h, TLB_VICTIMS): the page most recently
-    // evicted from the table is the other of two pages that share an entry
-    // and are used in turn. Found, it changes places with the one in the
-    // entry, here, without the trip to C. A real miss pays the four
-    // instructions down to the branch. x27 is this helper's own; x9-x11 are
-    // the probe's scratch.
-    // (write_prep has already found the table current and no revalidation due.)
-    ldur x11, [_tlb, #(TLB_victim - TLB_entries + TLB_ENTRY_page_if_writable)]
-    and x9, x7, #0xfffffffffffff000
-    cmp x9, x11
-    b.ne 1f
-    str x9, [_tlb, #(-TLB_entries+TLB_dirty_page)]
-    eor x10, x7, x7, lsr #10
-    ubfx x10, x10, #12, #10
-    add x10, x10, x10, lsl #1
-    add x10, _tlb, x10, lsl #3          // the page's entry
-    sub x27, _tlb, #(TLB_entries - TLB_victim)
-    .irp field, TLB_ENTRY_page, TLB_ENTRY_page_if_writable, TLB_ENTRY_data_minus_addr
-    ldr x9, [x27, #\field]
-    ldr x11, [x10, #\field]
-    str x9, [x10, #\field]
-    str x11, [x27, #\field]
-    .endr
-    add x7, x9, x7                      // x9: the found entry's data_minus_addr
-    ret
-1:
-    save_c
-    sub x0, _tlb, #TLB_entries
-    mov x1, _addr
-    mov x2, #MEM_WRITE
-    bl NAME(tlb_handle_miss)
-    mov x27, x0
-    restore_c
-    cbz x27, riscv64_segfault_write
-    mov _addr, x27
-    ret
-
-.global riscv64_resolve_write_ptr
-riscv64_resolve_write_ptr:
-    save_c
-    sub x0, _tlb, #TLB_entries
-    mov x1, _addr
-    bl NAME(tlb_write_ptr_slow)
-    mov x27, x0
-    restore_c
-    cbz x27, riscv64_segfault_write
-    mov _addr, x27
-    ret
-
-// Real bug caught by testing: _cpu is aliased to x1 (gadgets.h), the same
-// TWO real register-aliasing bugs caught here, one by testing, one by
-// the fix for the first: the AAPCS64 argument registers x0/x1/x2 ARE the
-// gadget convention's _tmp/_cpu/_tlb, so argument setup order is load-
-// bearing in both directions. The original wrote x1 (arg1 = addr) first,
-// clobbering _cpu before arg2 (= _cpu + LOCAL_value) read it. The first
-// "fix" moved the arg2 computation to the top -- which writes x2,
-// clobbering _tlb before arg0 (= _tlb - TLB_entries) read it, sending a
-// wild tlb pointer into __tlb_read_cross_page (caught by the page-
-// straddling case in tests/arm64/riscv64_dpextra.s, host-crashing on
-// tlb->mmu). The only safe order consumes x2 first and writes x1 last:
-//   x0 <- f(x2)   (reads _tlb; x0/_tmp holds nothing live)
-//   x2 <- f(x1)   (reads _cpu, overwrites _tlb -- already consumed)
-//   x3 <- x27
-//   x1 <- x7      (overwrites _cpu -- already consumed; x7/_addr last-read here)
-// Also uses x27 (not x19) for the size argument gadgets.h's bullshit macro
-// passes in -- same x19-corrupts-the-caller's-live-offset bug as the miss
-// handlers above, just via argument-passing instead of return-stash.
-//
-// Serves BOTH reads and crosspage WRITES (i386's design, mirrored): for a
-// write, this fills LOCAL_value with the current guest bytes, stashes the
-// guest address in LOCAL_value_addr, and redirects _addr to the buffer so
-// the gadget's store writes into it; write_done then detects the redirect
-// and riscv64_crosspage_store (below) flushes the buffer back to guest
-// memory at the stashed address.
-.global riscv64_crosspage_load
-riscv64_crosspage_load:
-    save_c
-    sub x0, _tlb, #TLB_entries
-    mov x2, LOCAL_value
-    add x2, _cpu, x2
-    mov x3, x27             // size in bytes, set by the caller (gadgets.h's bullshit macro)
-    mov x1, _addr
-    bl NAME(__tlb_read_cross_page)
-    mov x27, x0
-    restore_c
-    cbz x27, riscv64_segfault_read
-    str _addr, [_cpu, #LOCAL_value_addr]
-    mov _addr, LOCAL_value
-    add _addr, _cpu, _addr
-    ret
-
-// Real bug caught by re-reading i386's flow (not by a failing test --
-// nothing exercises crosspage writes yet): this used `mov x1, _addr` for
-// the guest address, but by flush time _addr has been REDIRECTED to the
-// LOCAL_value buffer by riscv64_crosspage_load above -- the guest address
-// only survives in LOCAL_value_addr, which is where i386's own
-// crosspage_store (jit/gadgets-aarch64/memory.S:138) reloads it from.
-// LOCAL_value_addr was also widened to 64 bits (jit/frame.h) since arm64
-// guest addresses don't fit the old 32-bit addr_t field.
-.global riscv64_crosspage_store
-riscv64_crosspage_store:
-    save_c
-    // Same argument-order constraint as riscv64_crosspage_load above:
-    // consume x2 (_tlb) before writing it, write x1 (_cpu) last.
-    sub x0, _tlb, #TLB_entries
-    ldr x3, [_cpu, #LOCAL_value_addr] // guest addr, staged in x3 while _cpu is intact
-    mov x2, LOCAL_value
-    add x2, _cpu, x2
-    mov x1, x3
-    mov x3, x27             // size in bytes, set by the caller (gadgets.h's write_bullshit)
-    bl NAME(__tlb_write_cross_page)
-    mov x27, x0
-    restore_c
-    cbz x27, riscv64_segfault_write
-    ret
+guest_tlb_miss_helpers riscv64, CPU_riscv64_pc
+guest_tlb_write_helpers riscv64
 
 
 // ---- Loads ---------------------------------------------------------------
