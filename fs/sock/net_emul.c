@@ -1,0 +1,934 @@
+#include "fs/sock/sock_internal.h"
+
+// ---- Network namespaces (kernel/net_ns.h) ----------------------------------
+
+struct net_namespace *net_ns_retain(struct net_namespace *ns) {
+    if (ns != NULL)
+        atomic_fetch_add(&ns->refcount, 1);
+    return ns;
+}
+
+void net_ns_release(struct net_namespace *ns) {
+    if (ns != NULL && atomic_fetch_sub(&ns->refcount, 1) == 1) {
+        // Its interfaces go with it, and a veth's far end too (fs/net_vif.h).
+        net_vif_namespace_gone(ns);
+        user_ns_release(ns->user_ns);
+        free(ns);
+    }
+}
+
+struct net_namespace *net_ns_new(struct user_namespace *owner) {
+    struct net_namespace *ns = calloc(1, sizeof(*ns));
+    if (ns == NULL)
+        return NULL;
+    atomic_init(&ns->refcount, 1);
+    ns->inode = ns_alloc_inum();
+    ns->user_ns = user_ns_retain(owner);
+    return ns;
+}
+
+struct net_namespace *current_net_ns(void) {
+    return current != NULL ? current->net_ns : NULL;
+}
+
+bool current_net_is_host(void) {
+    return current_net_ns() == NULL;
+}
+
+// Is this an inet socket of a private network namespace: one that must never
+// reach the host's network?
+bool sock_net_private_inet(const struct fd *sock) {
+    return sock->socket.net_ns != NULL &&
+        (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_);
+}
+
+// A host-format address: loopback (127/8, ::1, or 127/8 mapped into IPv6)?
+static bool host_sockaddr_is_loopback(const void *addr) {
+    const struct sockaddr *sa = addr;
+    if (sa->sa_family == AF_INET)
+        return (ntohl(((const struct sockaddr_in *) sa)->sin_addr.s_addr) >> 24) == 127;
+    if (sa->sa_family == AF_INET6) {
+        const struct in6_addr *a6 = &((const struct sockaddr_in6 *) sa)->sin6_addr;
+        if (IN6_IS_ADDR_LOOPBACK(a6))
+            return true;
+        return IN6_IS_ADDR_V4MAPPED(a6) && a6->s6_addr[12] == 127;
+    }
+    return false;
+}
+
+// Port 62078 is lockdown: the service through which an iPhone or iPad does
+// installing and signing apps, debugging and pairing. Through a loopback VPN a
+// program on the device can reach its own lockdown, and that is how a shell in
+// an iSH-based app became an on-device sideloading tool. The App Store build
+// refuses the port, to guest and native programs alike (native libc's connect
+// arrives here too), at any address; builds for sideloading leave it open.
+// See sock_refuse_lockdown in sock.h. EPERM, as Linux reports a connection its
+// own firewall refuses, with a line in dmesg saying why.
+#define LOCKDOWN_PORT 62078
+bool sock_refuse_lockdown = false;
+
+static int sock_lockdown_gate(const void *addr) {
+    if (!sock_refuse_lockdown)
+        return 0;
+    const struct sockaddr *sa = addr;
+    in_port_t port;
+    if (sa->sa_family == AF_INET)
+        port = ((const struct sockaddr_in *) addr)->sin_port;
+    else if (sa->sa_family == AF_INET6)
+        port = ((const struct sockaddr_in6 *) addr)->sin6_port;
+    else
+        return 0;
+    if (ntohs(port) != LOCKDOWN_PORT)
+        return 0;
+    static _Atomic unsigned reported = 0;
+    if (atomic_fetch_add(&reported, 1) < 4)
+        printk("AOK-Workstation: refused a connection to port %d (lockdown, an iPhone "
+               "or iPad's device services): this build does not allow it\n", LOCKDOWN_PORT);
+    return _EPERM;
+}
+
+// What a destination gets from a socket of a private network namespace, where
+// nothing is carried anywhere: ECONNREFUSED on loopback -- nothing can be
+// listening, since listen() is refused there -- and ENETUNREACH beyond it.
+// 0 for a socket this does not concern, and for AF_UNSPEC (a disconnect).
+// Every destination a program names (connect, sendto, sendmsg, sendmmsg) comes
+// through here first, so the lockdown refusal above is made here too.
+int sock_net_dest_gate(const struct fd *sock, const void *addr) {
+    int lockdown = sock_lockdown_gate(addr);
+    if (lockdown < 0)
+        return lockdown;
+    // (A TCP or UDP socket there is translated instead: net_emul_dest.)
+    if (!sock_net_private_inet(sock) || sock->socket.net_emul)
+        return 0;
+    const struct sockaddr *sa = addr;
+    if (sa->sa_family != AF_INET && sa->sa_family != AF_INET6)
+        return 0;
+    // (Loopback too, until "lo" is up: there is no route to it.)
+    return host_sockaddr_is_loopback(addr) && atomic_load(&sock->socket.net_ns->lo_up)
+        ? _ECONNREFUSED : _ENETUNREACH;
+}
+
+// bind() for an inet socket of a private network namespace: recorded, and
+// reported back by getsockname, with nothing bound on the host -- a host bind
+// would be a door onto the machine's network (a UDP socket bound there
+// receives whatever the LAN sends it). To the wildcard address, or to a
+// loopback address the namespace's "lo" has been given.
+static _Atomic unsigned net_ns_next_port = 0;
+
+// A host-format inet address as its family and bytes: IPv4 in the first
+// four, and an IPv4-mapped IPv6 address as the IPv4 one it is. true for IPv6.
+bool net_emul_addr_bytes(const void *addr, uint8_t out[16]) {
+    const struct sockaddr *sa = addr;
+    memset(out, 0, 16);
+    if (sa->sa_family == AF_INET6) {
+        const struct in6_addr *a6 = &((const struct sockaddr_in6 *) addr)->sin6_addr;
+        if (IN6_IS_ADDR_V4MAPPED(a6)) {
+            memcpy(out, &a6->s6_addr[12], 4);
+            return false;
+        }
+        memcpy(out, a6->s6_addr, 16);
+        return true;
+    }
+    memcpy(out, &((const struct sockaddr_in *) addr)->sin_addr, 4);
+    return false;
+}
+
+static bool net_emul_bytes_loopback(bool v6, const uint8_t *bytes) {
+    static const uint8_t lo6[16] = {[15] = 1};
+    return v6 ? memcmp(bytes, lo6, 16) == 0 : bytes[0] == 127;
+}
+
+// The other way: family and bytes (and a port, network order) as a host
+// address in `sock`'s own family -- an IPv4 one IPv4-mapped for an IPv6
+// socket.
+void net_emul_write_addr(const struct fd *sock, void *addr, uint_t *addr_len,
+        bool v6, const uint8_t *bytes, uint16_t port) {
+    memset(addr, 0, sizeof(struct sockaddr_in6));
+    if (sock->socket.domain == AF_INET6_) {
+        struct sockaddr_in6 *in6 = addr;
+#ifdef __APPLE__
+        in6->sin6_len = sizeof(*in6);
+#endif
+        in6->sin6_family = AF_INET6;
+        in6->sin6_port = port;
+        if (v6) {
+            memcpy(in6->sin6_addr.s6_addr, bytes, 16);
+        } else {
+            in6->sin6_addr.s6_addr[10] = in6->sin6_addr.s6_addr[11] = 0xff;
+            memcpy(&in6->sin6_addr.s6_addr[12], bytes, 4);
+        }
+        *addr_len = sizeof(*in6);
+    } else {
+        struct sockaddr_in *in = addr;
+#ifdef __APPLE__
+        in->sin_len = sizeof(*in);
+#endif
+        in->sin_family = AF_INET;
+        in->sin_port = port;
+        if (!v6)
+            memcpy(&in->sin_addr, bytes, 4);
+        *addr_len = sizeof(*in);
+    }
+}
+int sock_net_private_bind(struct fd *sock, void *addr, size_t addr_len) {
+    struct net_namespace *ns = sock->socket.net_ns;
+    struct sockaddr *sa = addr;
+    if (sa->sa_family != AF_INET && sa->sa_family != AF_INET6)
+        return _EAFNOSUPPORT;
+    if (sock->socket.bind_deferred || sock->socket.net_emul_bound)
+        return _EINVAL;     // bound already
+    bool wildcard = sa->sa_family == AF_INET
+        ? ((struct sockaddr_in *) sa)->sin_addr.s_addr == htonl(INADDR_ANY)
+        : IN6_IS_ADDR_UNSPECIFIED(&((struct sockaddr_in6 *) sa)->sin6_addr);
+    if (!wildcard) {
+        uint8_t bytes[16];
+        bool v6 = net_emul_addr_bytes(addr, bytes);
+        if (host_sockaddr_is_loopback(addr)) {
+            bool assigned = !v6 ? atomic_load(&ns->lo_addr4) : atomic_load(&ns->lo_addr6);
+            if (!assigned)
+                return _EADDRNOTAVAIL;
+        } else if (!net_vif_local(ns, v6, bytes)) {
+            // (An address of one of its veth or dummy links, fs/net_vif.h.)
+            return _EADDRNOTAVAIL;
+        }
+    }
+    in_port_t *port = sa->sa_family == AF_INET ? &((struct sockaddr_in *) sa)->sin_port
+                                               : &((struct sockaddr_in6 *) sa)->sin6_port;
+    if (*port != 0 && ntohs(*port) < 1024 && !ns_capable(ns->user_ns, CAP_NET_BIND_SERVICE_))
+        return _EACCES;
+    if (sock->socket.net_emul_icmp) {
+        // A raw socket's bind names an address and no port: recorded.
+        memcpy(sock->socket.deferred_addr, addr,
+               addr_len < sizeof(sock->socket.deferred_addr) ? addr_len : sizeof(sock->socket.deferred_addr));
+        sock->socket.deferred_addr_len = (socklen_t) addr_len;
+        sock->socket.bind_deferred = true;
+        return 0;
+    }
+    if (sock->socket.net_emul) {
+        // Recorded first, so that the binding fills the port into it.
+        memcpy(sock->socket.deferred_addr, addr,
+               addr_len < sizeof(sock->socket.deferred_addr) ? addr_len : sizeof(sock->socket.deferred_addr));
+        sock->socket.deferred_addr_len = (socklen_t) addr_len;
+        sock->socket.bind_deferred = true;
+        int err = net_emul_bind_port(sock, *port, wildcard);
+        if (err < 0)
+            sock->socket.bind_deferred = false;
+        return err;
+    }
+    // A port of the socket's own when it asked for any.
+    if (*port == 0)
+        *port = htons((uint16_t) (32768 + atomic_fetch_add(&net_ns_next_port, 1) % 28000));
+    memcpy(sock->socket.deferred_addr, addr,
+           addr_len < sizeof(sock->socket.deferred_addr) ? addr_len : sizeof(sock->socket.deferred_addr));
+    sock->socket.deferred_addr_len = (socklen_t) addr_len;
+    sock->socket.bind_deferred = true;
+    return 0;
+}
+
+// ---- Loopback in a private network namespace --------------------------------
+//
+// The namespace's own traffic: a TCP or UDP socket there talking to another
+// one there, over 127.0.0.1 or ::1. None of it may touch the host's network,
+// so none of it is the host's TCP or UDP: such a socket's host socket is an
+// AF_UNIX one of the matching kind (stream for TCP, datagram for UDP), and a
+// port is a binding in the table below, each with a host path of its own.
+//
+//   bind(127.0.0.1:P)     the table gains (namespace, kind, P), and the host
+//                         socket is bound to that entry's path
+//   connect / sendto      the destination port is looked up in the caller's
+//                         namespace and the host call goes to its path;
+//                         nobody bound there is ECONNREFUSED for TCP and a
+//                         datagram dropped for UDP, as on Linux
+//   accept / recvfrom     the host hands back the other end's path, which is
+//                         a binding too (a socket that connects or sends is
+//                         bound first, to a port of its own, as Linux binds
+//                         it), and that is read back as 127.0.0.1:port
+//
+// IPv4 and IPv6 each have their ports, as on Linux: a server binds
+// 0.0.0.0:P and [::]:P both (nginx and sshd do, with IPV6_V6ONLY on the
+// second), and a listener on [::1]:P is not reached at 127.0.0.1:P. The one
+// place they meet is Linux's too: an IPv6 socket bound to the wildcard
+// WITHOUT IPV6_V6ONLY is "dual", takes IPv4's port with it, and is what an
+// IPv4 destination finds when no IPv4 socket has the port. Within a family
+// one port is one binding, whatever address it named. The socket stays
+// AF_INET or AF_INET6 to everything the guest can ask of it.
+
+struct net_emul_bind {
+    const struct net_namespace *ns; // compared, never followed
+    bool dgram;
+    bool v6;                        // an IPv6 address, or an AF_INET6 socket's wildcard
+    bool dual;                      // ...that takes IPv4's traffic too
+    bool wildcard;                  // bound to any address, or else to `addr`
+    uint8_t addr[16];               // (an IPv4 one in the first four bytes)
+    uint16_t port;                  // network order
+    uint32_t id;                    // unix_socket_next_id(): names the host path
+    // Where its traffic last went, and from which address: what the far end
+    // reads back as this socket's address (a sender's, a connecting client's)
+    // and as its own (an accepted connection's). Loopback until it is sent
+    // across a veth (fs/net_vif.h).
+    bool route_set, route_v6;
+    uint8_t src[16], dst[16];
+    struct list links;
+};
+static lock_t net_emul_lock = LOCK_INITIALIZER;
+static struct list net_emul_binds;
+
+// Does a binding's address take traffic for `dst` (NULL: for any)? The
+// wildcard does; so does one loopback address for another, as it always has
+// here; any other address only for itself.
+static bool net_emul_bind_takes(const struct net_emul_bind *bind, bool v6, const uint8_t *dst) {
+    if (bind->wildcard || dst == NULL)
+        return true;
+    bool bind_v6 = bind->v6 && !bind->dual;
+    if (bind_v6 != v6)
+        return false;
+    if (net_emul_bytes_loopback(v6, bind->addr) && net_emul_bytes_loopback(v6, dst))
+        return true;
+    return memcmp(bind->addr, dst, v6 ? 16 : 4) == 0;
+}
+
+// The binding a destination of the given family (and address, or NULL)
+// finds, or with `any` the first one of either family (is the port free for
+// anyone?).
+static struct net_emul_bind *net_emul_find_locked(const struct net_namespace *ns, bool dgram,
+        uint16_t port, bool v6, bool any, const uint8_t *dst) {
+    if (list_null(&net_emul_binds))
+        list_init(&net_emul_binds);
+    struct net_emul_bind *bind, *dual = NULL;
+    list_for_each_entry(&net_emul_binds, bind, links) {
+        if (bind->ns != ns || bind->dgram != dgram || bind->port != port)
+            continue;
+        if (any)
+            return bind;
+        if (bind->v6 == v6 && net_emul_bind_takes(bind, v6, dst))
+            return bind;
+        if (!v6 && bind->dual)
+            dual = bind;
+    }
+    return dual;
+}
+
+// Would a new binding of the port collide with one that is there? Its own
+// family's always, unless the two name different addresses and neither is
+// the wildcard; the other family's when either of the two is dual.
+static bool net_emul_conflict_locked(const struct net_namespace *ns, bool dgram, uint16_t port,
+        bool v6, bool dual, bool wildcard, const uint8_t *addr) {
+    if (list_null(&net_emul_binds))
+        list_init(&net_emul_binds);
+    struct net_emul_bind *bind;
+    list_for_each_entry(&net_emul_binds, bind, links) {
+        if (bind->ns != ns || bind->dgram != dgram || bind->port != port)
+            continue;
+        if (bind->dual || dual)
+            return true;
+        if (bind->v6 == v6 && net_emul_bind_takes(bind, v6, wildcard ? NULL : addr))
+            return true;
+    }
+    return false;
+}
+
+bool sock_net_emul_dgram(const struct fd *sock) {
+    // (Everything but a stream: a raw ICMP socket is connectionless too,
+    // though nothing of its is ever looked up in the table.)
+    return (sock->socket.type & SOCKET_TYPE_MASK) != SOCK_STREAM_;
+}
+
+// The host address of binding `id`.
+static int net_emul_host_addr(uint32_t id, struct sockaddr_un *un, uint_t *len) {
+    memset(un, 0, sizeof(*un));
+    size_t path_len = 0;
+    int err = unix_host_sun_path(id, un, &path_len);
+    if (err < 0)
+        return err;
+    un->sun_family = AF_UNIX;
+#ifdef __APPLE__
+    un->sun_len = (unsigned char) (offsetof(struct sockaddr_un, sun_path) + path_len);
+#endif
+    *len = (uint_t) (offsetof(struct sockaddr_un, sun_path) + path_len);
+    return 0;
+}
+
+// Bind `sock` to `port` (network order; 0 for a free one of the kernel's
+// choosing), on the wildcard address or a loopback one. EADDRINUSE for a
+// port something in the namespace has.
+static _Atomic unsigned net_emul_next_port = 0;
+int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard) {
+    if (sock->socket.net_emul_bound)
+        return _EINVAL;
+    bool dgram = sock_net_emul_dgram(sock);
+    bool v6 = sock->socket.domain == AF_INET6_;
+    bool dual = v6 && wildcard && !sock->socket.net_emul_v6only;
+    // The address bind() named, recorded before this was called; none for a
+    // socket bound because it connected or sent.
+    uint8_t addr[16] = {0};
+    bool addr_v6 = v6;
+    if (!wildcard && sock->socket.bind_deferred)
+        addr_v6 = net_emul_addr_bytes(sock->socket.deferred_addr, addr);
+    else
+        wildcard = true;
+    struct net_emul_bind *entry = calloc(1, sizeof(*entry));
+    if (entry == NULL)
+        return _ENOMEM;
+    lock(&net_emul_lock, 0);
+    if (port == 0) {
+        for (int tries = 0; tries < 28000 && port == 0; tries++) {
+            uint16_t candidate = htons((uint16_t) (32768 + atomic_fetch_add(&net_emul_next_port, 1) % 28000));
+            // (A port nobody has in either family: what Linux hands out.)
+            if (net_emul_find_locked(sock->socket.net_ns, dgram, candidate, false, true, NULL) == NULL)
+                port = candidate;
+        }
+    } else if (net_emul_conflict_locked(sock->socket.net_ns, dgram, port, addr_v6, dual, wildcard, addr)) {
+        port = 0;
+    }
+    if (port == 0) {
+        unlock(&net_emul_lock);
+        free(entry);
+        return _EADDRINUSE;
+    }
+    // The family is the address's: an AF_INET6 socket on an IPv4-mapped
+    // address takes IPv4's traffic and none of IPv6's, and holds the port
+    // against an IPv4 bind of that address. Recorded as the socket's, it
+    // collided with nothing, itself included.
+    *entry = (struct net_emul_bind) {.ns = sock->socket.net_ns, .dgram = dgram, .v6 = addr_v6, .dual = dual,
+                                     .wildcard = wildcard, .port = port, .id = unix_socket_next_id()};
+    memcpy(entry->addr, addr, sizeof(addr));
+    list_add(&net_emul_binds, &entry->links);
+    unlock(&net_emul_lock);
+
+    struct sockaddr_un un;
+    uint_t len;
+    int err = net_emul_host_addr(entry->id, &un, &len);
+    if (err >= 0) {
+        unlink(un.sun_path);
+        if (bind(sock->real_fd, (struct sockaddr *) &un, len) < 0)
+            err = errno_map();
+    }
+    if (err < 0) {
+        lock(&net_emul_lock, 0);
+        list_remove(&entry->links);
+        unlock(&net_emul_lock);
+        free(entry);
+        return err;
+    }
+    sock->socket.net_emul_bound = true;
+    sock->socket.net_emul_id = entry->id;
+    // What getsockname reports: the address bind() was given, or the
+    // wildcard for a socket bound because it sent (a connect then names the
+    // address it leaves from: net_emul_dest).
+    if (!sock->socket.bind_deferred) {
+        uint8_t none[16] = {0};
+        uint_t len = 0;
+        net_emul_write_addr(sock, sock->socket.deferred_addr, &len, sock->socket.domain == AF_INET6_, none, 0);
+        sock->socket.deferred_addr_len = (socklen_t) len;
+        sock->socket.bind_deferred = true;
+    }
+    // (sin_port and sin6_port are at the same place.)
+    ((struct sockaddr_in *) sock->socket.deferred_addr)->sin_port = port;
+    return 0;
+}
+
+// The socket is closing: its port is free again.
+void net_emul_release(struct fd *sock) {
+    if (!sock->socket.net_emul_bound)
+        return;
+    struct net_emul_bind *entry, *found = NULL;
+    lock(&net_emul_lock, 0);
+    if (!list_null(&net_emul_binds)) {
+        list_for_each_entry(&net_emul_binds, entry, links) {
+            if (entry->id == sock->socket.net_emul_id) {
+                found = entry;
+                break;
+            }
+        }
+    }
+    if (found != NULL)
+        list_remove(&found->links);
+    unlock(&net_emul_lock);
+    if (found != NULL) {
+        struct sockaddr_un un;
+        uint_t len;
+        if (net_emul_host_addr(found->id, &un, &len) >= 0)
+            unlink(un.sun_path);
+        free(found);
+    }
+    sock->socket.net_emul_bound = false;
+}
+
+// A destination, given as a host-format inet address, as the host address
+// of the binding it names: `addr` is rewritten in place. ENETUNREACH for an
+// address that is not the namespace's loopback (or while "lo" is down);
+// ECONNREFUSED when nothing in the namespace is bound to the port. A socket
+// that has no port of its own yet is given one first.
+// Where traffic from `sock` to `dest` (host format) goes: *to the
+// namespace whose address it is, with `src` the address it leaves from and
+// `dst` the one it is for. Its own loopback, once "lo" is up; an address of
+// its own links; or across a veth (net_vif_resolve). ENETUNREACH with no
+// route; EHOSTUNREACH when the route reaches nobody who has it.
+int net_emul_route(const struct fd *sock, const void *dest, struct net_namespace **to,
+        bool *v6, uint8_t src[16], uint8_t dst[16]) {
+    struct net_namespace *ns = sock->socket.net_ns;
+    *v6 = net_emul_addr_bytes(dest, dst);
+    if (net_emul_bytes_loopback(*v6, dst)) {
+        if (!atomic_load(&ns->lo_up))
+            return _ENETUNREACH;
+        *to = ns;
+        memset(src, 0, 16);
+        if (*v6)
+            src[15] = 1;
+        else
+            src[0] = 127, src[3] = 1;
+        return 0;
+    }
+    int err = net_vif_resolve(ns, *v6, dst, to, src);
+    if (err < 0)
+        return err;
+    // A socket bound to one of its addresses sends from that one.
+    if (sock->socket.bind_deferred) {
+        uint8_t bound[16];
+        bool bound_v6 = net_emul_addr_bytes(sock->socket.deferred_addr, bound);
+        static const uint8_t zero[16];
+        if (bound_v6 == *v6 && memcmp(bound, zero, 16) != 0 && !net_emul_bytes_loopback(bound_v6, bound))
+            memcpy(src, bound, 16);
+    }
+    return 0;
+}
+
+// A connect: the far end is `dst` (with the port connect named), and the
+// socket's own address, if it was bound to the wildcard, is the one it
+// leaves from -- what getsockname says after a connect on Linux.
+void net_emul_connected(struct fd *sock, bool v6, const uint8_t *src, const uint8_t *dst) {
+    sock->socket.net_emul_peer_set = true;
+    sock->socket.net_emul_peer_v6 = v6;
+    memcpy(sock->socket.net_emul_peer_addr, dst, 16);
+    uint8_t bound[16];
+    static const uint8_t zero[16];
+    if (sock->socket.bind_deferred) {
+        net_emul_addr_bytes(sock->socket.deferred_addr, bound);
+        if (memcmp(bound, zero, 16) != 0)
+            return;
+        uint16_t port = ((struct sockaddr_in *) sock->socket.deferred_addr)->sin_port;
+        uint_t len = 0;
+        net_emul_write_addr(sock, sock->socket.deferred_addr, &len, v6, src, port);
+        sock->socket.deferred_addr_len = (socklen_t) len;
+    }
+}
+
+// Record on `sock`'s own binding where its traffic is going.
+static void net_emul_note_route(const struct fd *sock, bool v6, const uint8_t *src, const uint8_t *dst) {
+    struct net_emul_bind *entry;
+    lock(&net_emul_lock, 0);
+    if (!list_null(&net_emul_binds)) {
+        list_for_each_entry(&net_emul_binds, entry, links) {
+            if (entry->id == sock->socket.net_emul_id) {
+                entry->route_set = true;
+                entry->route_v6 = v6;
+                memcpy(entry->src, src, 16);
+                memcpy(entry->dst, dst, 16);
+                break;
+            }
+        }
+    }
+    unlock(&net_emul_lock);
+}
+
+int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting) {
+    const struct sockaddr *sa = addr;
+    if (sa->sa_family != AF_INET && sa->sa_family != AF_INET6)
+        return _EAFNOSUPPORT;
+    struct net_namespace *to;
+    bool v6;
+    uint8_t src[16], dst[16];
+    int err = net_emul_route(sock, addr, &to, &v6, src, dst);
+    if (err < 0)
+        return err;
+    uint16_t port = ((const struct sockaddr_in *) sa)->sin_port;
+    if (!sock->socket.net_emul_bound) {
+        err = net_emul_bind_port(sock, 0, true);
+        if (err < 0)
+            return err;
+    }
+    net_emul_note_route(sock, v6, src, dst);
+    if (connecting)
+        net_emul_connected(sock, v6, src, dst);
+    lock(&net_emul_lock, 0);
+    struct net_emul_bind *entry = net_emul_find_locked(to, sock_net_emul_dgram(sock), port, v6, false, dst);
+    uint32_t id = entry != NULL ? entry->id : 0;
+    unlock(&net_emul_lock);
+    if (entry == NULL)
+        return _ECONNREFUSED;
+    return net_emul_host_addr(id, addr, addr_len);
+}
+
+// The other way: an address the host reported for the far end (its binding's
+// path, or nothing for one with no name) as the loopback address and port it
+// is in the namespace, in host format and in `sock`'s own family.
+void net_emul_from_host(const struct fd *sock, void *addr, uint_t *addr_len) {
+    uint16_t port = 0;
+    bool route_set = false, route_v6 = false;
+    uint8_t src[16];
+    const struct sockaddr_un *un = addr;
+    if (*addr_len > offsetof(struct sockaddr_un, sun_path) && un->sun_family == AF_UNIX) {
+        char path[sizeof(un->sun_path) + 1];
+        size_t path_len = *addr_len - offsetof(struct sockaddr_un, sun_path);
+        if (path_len > sizeof(un->sun_path))
+            path_len = sizeof(un->sun_path);
+        memcpy(path, un->sun_path, path_len);
+        path[path_len] = '\0';
+        // The id is the path's last run of digits (unix_host_sun_path).
+        size_t end = strlen(path), start = end;
+        while (start > 0 && path[start - 1] >= '0' && path[start - 1] <= '9')
+            start--;
+        if (start < end) {
+            uint32_t id = (uint32_t) strtoul(path + start, NULL, 10);
+            struct net_emul_bind *entry;
+            lock(&net_emul_lock, 0);
+            if (!list_null(&net_emul_binds)) {
+                list_for_each_entry(&net_emul_binds, entry, links) {
+                    if (entry->id == id) {
+                        port = entry->port;
+                        route_set = entry->route_set;
+                        route_v6 = entry->route_v6;
+                        memcpy(src, entry->src, 16);
+                        break;
+                    }
+                }
+            }
+            unlock(&net_emul_lock);
+        }
+    }
+    // Where it sent from: loopback in the socket's family, until it is known
+    // to have come across a veth.
+    if (!route_set || net_emul_bytes_loopback(route_v6, src)) {
+        route_v6 = sock->socket.domain == AF_INET6_;
+        memset(src, 0, 16);
+        if (route_v6)
+            src[15] = 1;
+        else
+            src[0] = 127, src[3] = 1;
+    }
+    net_emul_write_addr(sock, addr, addr_len, route_v6, src, port);
+}
+
+// The address the far end (named by the host address the host gave) last
+// sent to: an accepted connection's own address. false when it is not known.
+bool net_emul_peer_dst(const void *addr, uint_t addr_len, bool *v6, uint8_t dst[16]) {
+    const struct sockaddr_un *un = addr;
+    if (addr_len <= offsetof(struct sockaddr_un, sun_path) || un->sun_family != AF_UNIX)
+        return false;
+    char path[sizeof(un->sun_path) + 1];
+    size_t path_len = addr_len - offsetof(struct sockaddr_un, sun_path);
+    if (path_len > sizeof(un->sun_path))
+        path_len = sizeof(un->sun_path);
+    memcpy(path, un->sun_path, path_len);
+    path[path_len] = '\0';
+    size_t end = strlen(path), start = end;
+    while (start > 0 && path[start - 1] >= '0' && path[start - 1] <= '9')
+        start--;
+    if (start == end)
+        return false;
+    uint32_t id = (uint32_t) strtoul(path + start, NULL, 10);
+    bool found = false;
+    struct net_emul_bind *entry;
+    lock(&net_emul_lock, 0);
+    if (!list_null(&net_emul_binds)) {
+        list_for_each_entry(&net_emul_binds, entry, links) {
+            if (entry->id == id) {
+                found = entry->route_set;
+                *v6 = entry->route_v6;
+                memcpy(dst, entry->dst, 16);
+                break;
+            }
+        }
+    }
+    unlock(&net_emul_lock);
+    return found;
+}
+
+// Where a send on such a socket goes. `addr` holds the destination the
+// caller gave (host-format inet) when `have_addr`, and is where the host
+// destination is left when *use_addr comes back true. A stream ignores an
+// address: it is connected. A datagram goes to the address given, or to the
+// one connect() recorded; one for a port nobody in the namespace is bound to
+// is *drop: reported sent and gone, as UDP's are.
+int net_emul_send_dest(struct fd *sock, bool have_addr, void *addr, uint_t *addr_len,
+        bool *use_addr, bool *drop) {
+    *use_addr = *drop = false;
+    if (!sock_net_emul_dgram(sock))
+        return 0;
+    if (!have_addr) {
+        if (sock->socket.net_emul_dest_port == 0)
+            return _EDESTADDRREQ;
+        uint8_t lo4[16] = {127, 0, 0, 1};
+        bool v6 = sock->socket.net_emul_peer_set && sock->socket.net_emul_peer_v6;
+        net_emul_write_addr(sock, addr, addr_len, v6,
+                sock->socket.net_emul_peer_set ? sock->socket.net_emul_peer_addr : lo4,
+                sock->socket.net_emul_dest_port);
+    }
+    int err = net_emul_dest(sock, addr, addr_len, false);
+    // (Nobody with the address, across a veth: gone, as UDP's are.)
+    if (err == _ECONNREFUSED || err == _EHOSTUNREACH) {
+        *drop = true;
+        return 0;
+    }
+    if (err < 0)
+        return err;
+    *use_addr = true;
+    return 0;
+}
+
+// ---- ICMP on a private network namespace's loopback -------------------------
+//
+// `ping 127.0.0.1` in a sandbox. A raw ICMP (or ICMPv6) socket there is a
+// host AF_UNIX datagram pair: the guest reads one end, and what it sends is
+// answered here into the other. An echo request to a loopback address, once
+// "lo" is up, comes back twice, as it does on Linux, where a raw socket hears
+// everything its protocol carries on the interface: the request itself, and
+// the reply to it. IPv4 arrives under an IP header, IPv6 without one, and an
+// ICMPv6 message leaves with the checksum the kernel fills in. Anything else
+// sent is carried nowhere. Measured on Linux 6.12 in `unshare -r -n`.
+//
+// A datagram ICMP socket ("ping socket") is EACCES there: a new network
+// namespace's ping_group_range admits nobody, on Linux too.
+
+static uint16_t net_emul_checksum(const uint8_t *data, size_t len, uint32_t sum) {
+    for (size_t i = 0; i + 1 < len; i += 2)
+        sum += (uint32_t) data[i] << 8 | data[i + 1];
+    if (len & 1)
+        sum += (uint32_t) data[len - 1] << 8;
+    while (sum >> 16)
+        sum = (sum & 0xffff) + (sum >> 16);
+    return (uint16_t) ~sum;
+}
+
+// (An ICMPv6 checksum covers the addresses it goes between: `src` and `dst`.)
+static void net_emul_icmp_set_checksum(uint8_t *msg, size_t len, bool v6, const uint8_t *src, const uint8_t *dst) {
+    msg[2] = msg[3] = 0;
+    uint32_t pseudo = 0;
+    if (v6) {
+        // The addresses, the length, and the next header (58).
+        for (int i = 0; i < 16; i += 2)
+            pseudo += ((uint32_t) src[i] << 8 | src[i + 1]) + ((uint32_t) dst[i] << 8 | dst[i + 1]);
+        pseudo += (uint32_t) (len >> 16) + (uint32_t) (len & 0xffff) + IPPROTO_ICMPV6;
+    }
+    uint16_t sum = net_emul_checksum(msg, len, pseudo);
+    msg[2] = (uint8_t) (sum >> 8);
+    msg[3] = (uint8_t) sum;
+}
+
+static bool net_emul_icmp_unwanted(const struct fd *sock, uint8_t type) {
+    if (sock->socket.domain == AF_INET6_)
+        return sock->socket.icmp6_filter_valid &&
+            (sock->socket.icmp6_filter[type >> 5] & (1u << (type & 31))) != 0;
+    return type < 32 && (sock->socket.net_emul_icmp_filter & (1u << type)) != 0;
+}
+
+static bool net_emul_icmp_from_push(struct fd *sock, bool v6, const uint8_t *addr) {
+    struct net_emul_icmp_from *ring = sock->socket.net_emul_icmp_from;
+    if (ring == NULL)
+        return true;
+    lock(&ring->lock, 0);
+    bool room = ring->count < NET_EMUL_ICMP_FROM_MAX;
+    if (room) {
+        unsigned at = (ring->head + ring->count++) % NET_EMUL_ICMP_FROM_MAX;
+        ring->from[at].v6 = v6;
+        memcpy(ring->from[at].addr, addr, 16);
+    }
+    unlock(&ring->lock);
+    return room;
+}
+
+// (The newest one back off, when the message it was for was not queued.)
+static void net_emul_icmp_from_unpush(struct fd *sock) {
+    struct net_emul_icmp_from *ring = sock->socket.net_emul_icmp_from;
+    if (ring == NULL)
+        return;
+    lock(&ring->lock, 0);
+    if (ring->count > 0)
+        ring->count--;
+    unlock(&ring->lock);
+}
+
+// The sender of the message just received (or, peeking, of the one at the
+// front): false when none is known.
+bool net_emul_icmp_from_take(struct fd *sock, bool peek, bool *v6, uint8_t addr[16]) {
+    struct net_emul_icmp_from *ring = sock->socket.net_emul_icmp_from;
+    if (ring == NULL)
+        return false;
+    lock(&ring->lock, 0);
+    bool have = ring->count > 0;
+    if (have) {
+        *v6 = ring->from[ring->head].v6;
+        memcpy(addr, ring->from[ring->head].addr, 16);
+        if (!peek) {
+            ring->head = (ring->head + 1) % NET_EMUL_ICMP_FROM_MAX;
+            ring->count--;
+        }
+    }
+    unlock(&ring->lock);
+    return have;
+}
+
+// What a receive on such a socket reports as its sender: the message's
+// source, port 0.
+void net_emul_icmp_from_report(struct fd *sock, bool have, bool v6, const uint8_t *addr,
+        void *out, uint_t *out_len) {
+    uint8_t lo[16] = {0};
+    if (!have) {
+        v6 = sock->socket.domain == AF_INET6_;
+        if (v6)
+            lo[15] = 1;
+        else
+            lo[0] = 127, lo[3] = 1;
+        addr = lo;
+    }
+    net_emul_write_addr(sock, out, out_len, v6, addr, 0);
+}
+
+// One message arriving at the socket: under an IP header for IPv4, from
+// `from` to `to` (16 bytes each; an IPv4 address in the first four).
+static void net_emul_icmp_deliver(struct fd *sock, const uint8_t *msg, size_t len,
+        const uint8_t *from_addr, const uint8_t *to_addr, bool request) {
+    if (net_emul_icmp_unwanted(sock, msg[0]))
+        return;
+    uint32_t from, to;
+    memcpy(&from, from_addr, 4);
+    memcpy(&to, to_addr, 4);
+    static _Atomic unsigned next_ip_id = 1;
+    size_t header = sock->socket.domain == AF_INET6_ ? 0 : 20;
+    uint8_t *packet = malloc(header + len);
+    if (packet == NULL)
+        return;
+    if (header != 0) {
+        unsigned id = atomic_fetch_add(&next_ip_id, 1);
+        size_t total = header + len;
+        uint8_t ip[20] = {
+            0x45, 0, (uint8_t) (total >> 8), (uint8_t) total,
+            (uint8_t) (id >> 8), (uint8_t) id, request ? 0x40 : 0, 0,   // DF on what was sent
+            64, IPPROTO_ICMP, 0, 0,
+        };
+        memcpy(ip + 12, &from, 4);
+        memcpy(ip + 16, &to, 4);
+        uint16_t sum = net_emul_checksum(ip, sizeof(ip), 0);
+        ip[10] = (uint8_t) (sum >> 8);
+        ip[11] = (uint8_t) sum;
+        memcpy(packet, ip, sizeof(ip));
+    }
+    memcpy(packet + header, msg, len);
+    // (A full queue drops it, as a full receive buffer drops a packet.)
+    if (net_emul_icmp_from_push(sock, sock->socket.domain == AF_INET6_, from_addr) &&
+            send(sock->socket.net_emul_icmp_fd, packet, header + len, MSG_DONTWAIT) < 0)
+        net_emul_icmp_from_unpush(sock);
+    free(packet);
+}
+
+// A send on such a socket: `dest` is the host-format address given, or NULL
+// for a connected socket's. The length sent, or an error.
+//
+// Across a veth (fs/net_vif.h) the far namespace answers an echo request to
+// an address it has, and only the reply comes back: the request went out on
+// the link, where this socket does not hear it. To an address of its own
+// links a namespace answers itself, as on its loopback. To one on a link
+// where nobody has it, the request is sent and nothing comes back.
+ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const void *dest) {
+    if (dest == NULL && sock->socket.net_emul_dest_port == 0)
+        return _EDESTADDRREQ;
+    bool v6 = sock->socket.domain == AF_INET6_;
+    struct sockaddr_in6 connected;
+    if (dest == NULL) {
+        uint8_t lo[16] = {0};
+        if (v6)
+            lo[15] = 1;
+        else
+            lo[0] = 127, lo[3] = 1;
+        uint_t connected_len;
+        net_emul_write_addr(sock, &connected, &connected_len,
+                sock->socket.net_emul_peer_set ? sock->socket.net_emul_peer_v6 : v6,
+                sock->socket.net_emul_peer_set ? sock->socket.net_emul_peer_addr : lo, 0);
+        dest = &connected;
+    }
+    struct net_namespace *to = NULL;
+    bool dest_v6;
+    uint8_t src[16], dst[16];
+    int err = net_emul_route(sock, dest, &to, &dest_v6, src, dst);
+    if (err == _ENETUNREACH)
+        return err;
+    if (len < 8)
+        return _EINVAL;
+    if (len > 65507)
+        return _EMSGSIZE;
+    if (err < 0)
+        return (ssize_t) len;
+    uint8_t *msg = malloc(len);
+    if (msg == NULL)
+        return _ENOMEM;
+    memcpy(msg, data, len);
+    // (The kernel fills an ICMPv6 checksum; an IPv4 one is the sender's.)
+    if (v6)
+        net_emul_icmp_set_checksum(msg, len, true, src, dst);
+    bool here = to == sock->socket.net_ns;
+    if (here)
+        net_emul_icmp_deliver(sock, msg, len, src, dst, true);
+    uint8_t echo = v6 ? 128 : 8, reply = v6 ? 129 : 0;
+    if (msg[0] == echo) {
+        msg[0] = reply;
+        net_emul_icmp_set_checksum(msg, len, v6, dst, src);
+        net_emul_icmp_deliver(sock, msg, len, dst, src, false);
+    }
+    free(msg);
+    return (ssize_t) len;
+}
+
+struct fd *sock_fd_adopt(int sock_fd, int domain, int type, int protocol) {
+    struct fd *fd = adhoc_fd_create(&socket_fdops);
+    if (fd == NULL)
+        return NULL;
+    // The namespace of whoever is making it (kernel/net_ns.h).
+    fd->socket.net_ns = net_ns_retain(current_net_ns());
+    fd->stat.mode = S_IFSOCK | 0666;
+    // A socket's inode belongs to whoever created it. adhoc_fd_create zeroes
+    // the whole statbuf, so this was uid 0 -- every socket in the system
+    // looked root-owned, and an unprivileged process could not set the times
+    // on a socket it had made itself: futimens answered EPERM where Linux
+    // succeeds (measured on 6.12, where sockfs and pipefs carry the creator's
+    // uid while the anon_inode family -- eventfd, epoll, timerfd, signalfd --
+    // really is root-owned and really does answer EPERM). fs/pipe.c has always
+    // done this; sockets were simply missed.
+    //
+    // The FILESYSTEM ids, as sock_alloc takes them (current_fsuid()), not the
+    // real ones: a setuid program's socket is its effective user's, and that
+    // owner is the uid column of /proc/net/tcp and ss (sock_uid). Measured on
+    // 6.12 as root after setresuid(-1, 65534, -1): st_uid 65534, and 65534 in
+    // /proc/net/tcp.
+    fd->stat.uid = current->fsuid;
+    fd->stat.gid = current->fsgid;
+    // fd->type is set by generic_open for path-opened files; a socket() fd
+    // never goes through that, so it was left 0 and every S_ISSOCK(fd->type)
+    // test in the tree read false for an actual socket -- including the poll
+    // layer's, which needs it to tell a half-close from a hangup, and the
+    // inotify close notification, which Linux does not emit for sockets.
+    fd->type = S_IFSOCK;
+    fd->real_fd = sock_fd;
+    fd->socket.domain = domain;
+    fd->socket.type = type & SOCKET_TYPE_MASK;
+    // SO_PROTOCOL reports the protocol the socket ACTUALLY speaks, which for
+    // the usual socket(AF_INET, SOCK_STREAM, 0) form is the family/type
+    // default rather than the 0 that was passed in. Storing the raw argument
+    // meant every default-protocol socket reported 0, so a caller using
+    // SO_PROTOCOL to find out what it had -- which is what the option is for
+    // -- learned nothing. Resolved once, here, where the type is known.
+    fd->socket.protocol = protocol;
+    if (protocol == 0 && (domain == AF_INET_ || domain == AF_INET6_)) {
+        switch (type & SOCKET_TYPE_MASK) {
+            case SOCK_STREAM_: fd->socket.protocol = IPPROTO_TCP; break;
+            case SOCK_DGRAM_:  fd->socket.protocol = IPPROTO_UDP; break;
+        }
+    }
+    sock_init_emulation_defaults(fd);
+    if (domain == AF_LOCAL_) {
+        cond_init(&fd->socket.unix_got_peer);
+        list_init(&fd->socket.unix_scm);
+        unix_seqpacket_host_init(fd);
+    }
+    sock_debug_event("fd-create", fd, 0, 0);
+    return fd;
+}

@@ -1,0 +1,1717 @@
+#include "fs/sock/sock_internal.h"
+
+int netlink_append_attr_raw(char *buf, size_t cap, size_t *len_io, uint16_t type,
+        const void *data, size_t data_len) {
+    size_t attr_len = sizeof(struct nlattr_) + data_len;
+    size_t aligned_len = NLA_ALIGN(attr_len);
+    if (*len_io + aligned_len > cap)
+        return _ENOBUFS;
+    struct nlattr_ *attr = (struct nlattr_ *) (buf + *len_io);
+    attr->nla_len = (uint16_t) attr_len;
+    attr->nla_type = type;
+    memcpy(attr + 1, data, data_len);
+    memset((char *) attr + attr_len, 0, aligned_len - attr_len);
+    *len_io += aligned_len;
+    return 0;
+}
+
+struct netlink_link_info {
+    uint32_t index;     // 0: ask if_nametoindex
+    uint32_t mtu;
+    uint32_t txqlen;
+    uint8_t operstate;
+    uint8_t carrier;
+    uint8_t address[16];
+    uint8_t broadcast[16];
+    size_t address_len;
+    size_t broadcast_len;
+};
+
+// An interface's index, from the AF_LINK entry the same getifaddrs list holds
+// for it. if_nametoindex gives the same number, but on Darwin it is a whole
+// getifaddrs of its own, and a dump asked it once per entry: ~80 host
+// getifaddrs for one `ip addr`, or one musl getifaddrs -- which btop makes
+// every second its net box is shown. Linux's is one ioctl.
+static uint32_t netlink_ifindex_in(const struct ifaddrs *addrs, const char *name) {
+#if defined(__APPLE__)
+    for (const struct ifaddrs *entry = addrs; entry != NULL; entry = entry->ifa_next) {
+        if (entry->ifa_name == NULL || entry->ifa_addr == NULL ||
+                entry->ifa_addr->sa_family != AF_LINK || strcmp(entry->ifa_name, name) != 0)
+            continue;
+        uint32_t index = ((const struct sockaddr_dl *) entry->ifa_addr)->sdl_index;
+        if (index != 0)
+            return index;
+        break;
+    }
+#else
+    (void) addrs;
+#endif
+    return if_nametoindex(name);
+}
+
+static void netlink_fill_link_info(const struct ifaddrs *addrs, const struct ifaddrs *cursor,
+        struct netlink_link_info *info) {
+    info->index = netlink_ifindex_in(addrs, cursor->ifa_name);
+    info->mtu = 1500;
+    info->txqlen = 1000;
+    info->operstate = (cursor->ifa_flags & IFF_RUNNING) ? IF_OPER_UP_ : IF_OPER_UNKNOWN_;
+    // Carrier is what IFF_LOWER_UP reports for a link that is up, and Darwin's
+    // IFF_RUNNING is where both come from (netlink_linux_if_flags).
+    info->carrier = (cursor->ifa_flags & IFF_RUNNING) ? 1 : 0;
+#if defined(__APPLE__)
+    if (cursor->ifa_data != NULL) {
+        const struct if_data *stats = (const struct if_data *) cursor->ifa_data;
+        if (stats->ifi_mtu != 0)
+            info->mtu = (uint32_t) stats->ifi_mtu;
+    }
+    for (const struct ifaddrs *entry = addrs; entry != NULL; entry = entry->ifa_next) {
+        if (entry->ifa_name == NULL || entry->ifa_addr == NULL)
+            continue;
+        if (strcmp(entry->ifa_name, cursor->ifa_name) != 0)
+            continue;
+        if (entry->ifa_addr->sa_family != AF_LINK)
+            continue;
+        const struct sockaddr_dl *sdl = (const struct sockaddr_dl *) entry->ifa_addr;
+        if (sdl->sdl_alen == 0)
+            continue;
+        size_t addr_len = sdl->sdl_alen;
+        if (addr_len > sizeof(info->address))
+            addr_len = sizeof(info->address);
+        memcpy(info->address, LLADDR(sdl), addr_len);
+        info->address_len = addr_len;
+        if ((cursor->ifa_flags & IFF_BROADCAST) && addr_len == 6) {
+            memset(info->broadcast, 0xff, addr_len);
+            info->broadcast_len = addr_len;
+        }
+        break;
+    }
+#endif
+}
+
+static bool netlink_addr_is_link_local(const struct sockaddr *sa) {
+    if (sa == NULL)
+        return false;
+    if (sa->sa_family == AF_INET) {
+        const uint8_t *bytes = (const uint8_t *) &((const struct sockaddr_in *) sa)->sin_addr;
+        return bytes[0] == 169 && bytes[1] == 254;
+    }
+    if (sa->sa_family == AF_INET6) {
+        const uint8_t *bytes = (const uint8_t *) &((const struct sockaddr_in6 *) sa)->sin6_addr;
+        return bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80;
+    }
+    return false;
+}
+
+static uint8_t netlink_addr_scope(const struct ifaddrs *ifa) {
+    if (ifa->ifa_flags & IFF_LOOPBACK)
+        return RT_SCOPE_HOST_;
+    if (netlink_addr_is_link_local(ifa->ifa_addr))
+        return RT_SCOPE_LINK_;
+    return RT_SCOPE_UNIVERSE_;
+}
+
+static uint8_t netlink_route_request_family(const void *payload, size_t payload_len) {
+    if (payload == NULL || payload_len < sizeof(struct rtgenmsg_))
+        return 0;
+    return ((const struct rtgenmsg_ *) payload)->rtgen_family;
+}
+
+uint32_t netlink_linux_if_flags(unsigned host_flags) {
+    uint32_t linux_flags = 0;
+    if (host_flags & IFF_UP)
+        linux_flags |= IFF_UP_LINUX_;
+    if (host_flags & IFF_BROADCAST)
+        linux_flags |= IFF_BROADCAST_LINUX_;
+    if (host_flags & IFF_LOOPBACK)
+        linux_flags |= IFF_LOOPBACK_LINUX_;
+    if (host_flags & IFF_POINTOPOINT)
+        linux_flags |= IFF_POINTOPOINT_LINUX_;
+    if (host_flags & IFF_RUNNING) {
+        // Linux splits "administratively up" (IFF_UP) from "carrier present"
+        // (IFF_LOWER_UP, netdevice-level L1 state); Darwin folds both into
+        // IFF_RUNNING. systemd-resolved's link_relevant() demands
+        // IFF_UP|IFF_LOWER_UP before it will consider a link usable --
+        // without LOWER_UP it sees no relevant links, declares
+        // io.systemd.Resolve.NetworkDown, and refuses EVERY DNS query (the
+        // upstream servers and UDP path never even get tried), which turned
+        // all hostname resolution off for the whole Arch guest via
+        // nsswitch's "resolve [!UNAVAIL=return]" hard stop.
+        //
+        // Only when the link is administratively UP, though. Darwin sets
+        // IFF_RUNNING on a utun device that is not IFF_UP, and carrier without
+        // "up" is not a state Linux produces: every interface on a Linux 6.12
+        // box reports UP and LOWER_UP together, never one without the other.
+        // wicked rejects the combination outright -- "utun5: unexpected
+        // combination of interface flags 0x10040", once per link per scan, in
+        // an openSUSE guest. A link left with no flags by this falls through
+        // to the IFF_NOARP default below, which is what Linux reports for its
+        // own flagless device (sit0), so it stays a link systemd-networkd will
+        // accept.
+        if (host_flags & IFF_UP)
+            linux_flags |= IFF_RUNNING_LINUX_ | IFF_LOWER_UP_LINUX_;
+    }
+#ifdef IFF_NOARP
+    if (host_flags & IFF_NOARP)
+        linux_flags |= IFF_NOARP_LINUX_;
+#endif
+#ifdef IFF_PROMISC
+    if (host_flags & IFF_PROMISC)
+        linux_flags |= IFF_PROMISC_LINUX_;
+#endif
+#ifdef IFF_MULTICAST
+    if (host_flags & IFF_MULTICAST)
+        linux_flags |= IFF_MULTICAST_LINUX_;
+#endif
+    // A Linux netdev never has an empty flag word: every device type's setup
+    // routine sets something, so even a fully-down device carries at least
+    // BROADCAST|MULTICAST (ethernet) or NOARP (tunnels). Darwin does have
+    // flagless interfaces -- `ifconfig stf0` (the 6to4 tunnel, present on
+    // macOS AND iOS) prints literally "flags=0<>" -- and passing that zero
+    // through synthesizes a link that cannot exist on Linux.
+    //
+    // systemd-networkd then SIGABRTs the moment it sees one. link_update_flags()
+    // (networkd-link.c) early-returns when the incoming flags and operstate both
+    // match what the Link already holds; a freshly allocated Link is zeroed, so
+    // flags==0 plus operstate==IF_OPER_UNKNOWN(0) compares equal on the very
+    // first RTM_NEWLINK and the function returns BEFORE calling
+    // link_update_operstate(). link->carrier_state is left at 0
+    // (LINK_OPERSTATE_MISSING), which is one of the two holes in
+    // link_carrier_state_table[], so link_carrier_state_to_string() returns NULL
+    // and link_save()'s assert(carrier_state) aborts -- taking down networkd on
+    // every restart ("Failed to start Network Configuration" in a tight loop).
+    //
+    // NOARP is the honest floor: it asserts only that the link does no ARP,
+    // which is trivially true of one advertising neither broadcast nor
+    // multicast, and it is exactly what Linux reports for its own counterpart
+    // of this device (`sit0` is "<NOARP>").
+    if (linux_flags == 0)
+        linux_flags = IFF_NOARP_LINUX_;
+    return linux_flags;
+}
+
+static uint8_t netlink_guest_family_from_host(sa_family_t family) {
+    switch (family) {
+        case AF_INET:
+            return AF_INET_;
+        case AF_INET6:
+            return AF_INET6_;
+        default:
+            return 0;
+    }
+}
+
+static uint8_t netlink_prefixlen_from_sockaddr(const struct sockaddr *sa) {
+    if (sa == NULL)
+        return 0;
+    const uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (sa->sa_family == AF_INET) {
+        bytes = (const uint8_t *) &((const struct sockaddr_in *) sa)->sin_addr;
+        len = sizeof(((const struct sockaddr_in *) sa)->sin_addr);
+    } else if (sa->sa_family == AF_INET6) {
+        bytes = (const uint8_t *) &((const struct sockaddr_in6 *) sa)->sin6_addr;
+        len = sizeof(((const struct sockaddr_in6 *) sa)->sin6_addr);
+    } else {
+        return 0;
+    }
+    uint8_t prefix = 0;
+    for (size_t i = 0; i < len; i++)
+        prefix += (uint8_t) __builtin_popcount(bytes[i]);
+    return prefix;
+}
+
+// Fills payload/payload_len with one RTM_NEWLINK-shaped ifinfomsg_+attrs
+// record for ifname. Shared by the dump path (netlink_append_route_link,
+// tagged with the requesting socket's seq and NLM_F_MULTI) and the
+// multicast-notification path (netlink_notify_route_link, untagged and
+// unflagged like a real spontaneous kernel notification) -- see
+// netlink_notify_link_change.
+static int netlink_build_link_payload(char *payload, size_t cap, size_t *payload_len_out,
+        const char *ifname, unsigned ifflags, const struct netlink_link_info *info) {
+    size_t payload_len = sizeof(struct ifinfomsg_);
+    memset(payload, 0, cap);
+    struct ifinfomsg_ *msg = (struct ifinfomsg_ *) payload;
+    msg->ifi_family = AF_UNSPEC;
+    msg->ifi_type = (strcmp(ifname, "lo0") == 0 || strcmp(ifname, "lo") == 0)
+        ? ARPHRD_LOOPBACK_
+        : ARPHRD_ETHER_;
+    msg->ifi_index = (int32_t) (info->index != 0 ? info->index : if_nametoindex(ifname));
+    msg->ifi_flags = netlink_linux_if_flags(ifflags);
+    msg->ifi_change = 0xffffffffu;
+
+    int err = netlink_append_attr_raw(payload, cap, &payload_len,
+            IFLA_IFNAME_, ifname, strlen(ifname) + 1);
+    if (err < 0)
+        return err;
+    err = netlink_append_attr_raw(payload, cap, &payload_len,
+            IFLA_MTU_, &info->mtu, sizeof(info->mtu));
+    if (err < 0)
+        return err;
+    if (info->address_len != 0) {
+        err = netlink_append_attr_raw(payload, cap, &payload_len,
+                IFLA_ADDRESS_, info->address, info->address_len);
+        if (err < 0)
+            return err;
+    }
+    if (info->broadcast_len != 0) {
+        err = netlink_append_attr_raw(payload, cap, &payload_len,
+                IFLA_BROADCAST_, info->broadcast, info->broadcast_len);
+        if (err < 0)
+            return err;
+    }
+    err = netlink_append_attr_raw(payload, cap, &payload_len,
+            IFLA_TXQLEN_, &info->txqlen, sizeof(info->txqlen));
+    if (err < 0)
+        return err;
+    err = netlink_append_attr_raw(payload, cap, &payload_len,
+            IFLA_OPERSTATE_, &info->operstate, sizeof(info->operstate));
+    if (err < 0)
+        return err;
+    // Linux puts IFLA_CARRIER in every link message (rtnl_fill_ifinfo), so a
+    // reader may take its absence as no carrier. waybar's network module does:
+    // it starts a link at carrier=false and only this attribute raises it, so
+    // without it a working interface showed "Disconnected".
+    err = netlink_append_attr_raw(payload, cap, &payload_len,
+            IFLA_CARRIER_, &info->carrier, sizeof(info->carrier));
+    if (err < 0)
+        return err;
+    *payload_len_out = payload_len;
+    return 0;
+}
+
+static int netlink_append_route_link(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+        const char *ifname, unsigned ifflags, const struct netlink_link_info *info) {
+    char payload[256];
+    size_t payload_len;
+    int err = netlink_build_link_payload(payload, sizeof(payload), &payload_len,
+            ifname, ifflags, info);
+    if (err < 0)
+        return err;
+    return netlink_append_nlmsg(sock, RTM_NEWLINK_, NLM_F_MULTI_,
+            req_hdr->nlmsg_seq, payload, payload_len);
+}
+
+static int netlink_append_route_links(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+        const void *payload, size_t payload_len) {
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return _EIO;
+
+    // Linux does NOT filter a link dump by the request's ifi_family: the
+    // RTM_GETLINK dump handler is registered under PF_UNSPEC and every other
+    // family falls back to it, so AF_INET/AF_INET6/AF_PACKET/AF_NETLINK all
+    // return the complete link list. Only PF_BRIDGE has its own handler
+    // (rtnl_bridge_getlink), which emits bridge ports only -- none here.
+    //
+    // We used to drop every link for any family other than AF_UNSPEC/AF_PACKET,
+    // which made `ip -4 addr` and `ip -6 addr` print NOTHING: iproute2 asks for
+    // the links first (with ifi_family set to the -4/-6 family), builds its
+    // ifindex->name map from the reply, then asks for the addresses. The
+    // address dump was already correct and filtered properly, but with an empty
+    // link map iproute2 has no name to attach an address to and silently drops
+    // every one of them. Plain `ip addr` sends AF_UNSPEC and was unaffected,
+    // which is why this hid: the family-qualified forms are the only casualties.
+    uint8_t family = netlink_route_request_family(payload, payload_len);
+    int err = 0;
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL)
+            continue;
+        if (family == AF_BRIDGE_)
+            continue;
+        bool seen = false;
+        for (const struct ifaddrs *prev = addrs; prev != cursor; prev = prev->ifa_next) {
+            if (prev->ifa_name != NULL && strcmp(prev->ifa_name, cursor->ifa_name) == 0) {
+                seen = true;
+                break;
+            }
+        }
+        if (seen)
+            continue;
+        struct netlink_link_info info = {};
+        netlink_fill_link_info(addrs, cursor, &info);
+        err = netlink_append_route_link(sock, req_hdr, cursor->ifa_name, cursor->ifa_flags, &info);
+        if (err < 0)
+            break;
+    }
+    freeifaddrs(addrs);
+    if (err >= 0)
+        err = netlink_append_done(sock, req_hdr->nlmsg_seq);
+    return err;
+}
+
+// RTM_GETLINK without NLM_F_DUMP asks for one link: by ifi_index, or when that
+// is not positive, by IFLA_IFNAME or IFLA_ALT_IFNAME (rtnl_getlink). Linux
+// answers with that link alone -- no NLM_F_MULTI, no NLMSG_DONE -- and then the
+// ACK if the request asked for one; ENODEV when nothing matches, EINVAL when
+// the request names no link. waybar's network module asks this way for the
+// link its default route leaves by, and `ip link show dev X` does too. This
+// used to answer with the whole link dump, so iproute2 printed the first link,
+// lo0, for any name, including one that does not exist.
+static int netlink_append_route_link_get(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+        const void *payload, size_t payload_len) {
+    if (payload_len < sizeof(struct ifinfomsg_))
+        return netlink_append_error(sock, req_hdr->nlmsg_seq, req_hdr, _EINVAL);
+    const struct ifinfomsg_ *req = (const struct ifinfomsg_ *) payload;
+    const void *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(*req));
+    size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req))
+        ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
+    const struct nlattr_ *name = NULL;
+    if (req->ifi_index <= 0) {
+        name = netlink_attr_find(attrs, attrs_len, IFLA_IFNAME_);
+        if (name == NULL)
+            name = netlink_attr_find(attrs, attrs_len, IFLA_ALT_IFNAME_);
+        if (name == NULL)
+            return netlink_append_error(sock, req_hdr->nlmsg_seq, req_hdr, _EINVAL);
+    }
+
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return _EIO;
+    // The first entry for a name, as the dump uses.
+    const struct ifaddrs *match = NULL;
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL)
+            continue;
+        if (name != NULL ? netlink_attr_streq(name, cursor->ifa_name)
+                : (int32_t) if_nametoindex(cursor->ifa_name) == req->ifi_index) {
+            match = cursor;
+            break;
+        }
+    }
+
+    int err;
+    if (match == NULL) {
+        err = netlink_append_error(sock, req_hdr->nlmsg_seq, req_hdr, _ENODEV);
+    } else {
+        struct netlink_link_info info = {};
+        netlink_fill_link_info(addrs, match, &info);
+        char reply[256];
+        size_t reply_len;
+        err = netlink_build_link_payload(reply, sizeof(reply), &reply_len,
+                match->ifa_name, match->ifa_flags, &info);
+        if (err >= 0)
+            err = netlink_append_nlmsg(sock, RTM_NEWLINK_, 0, req_hdr->nlmsg_seq, reply, reply_len);
+        if (err >= 0 && (req_hdr->nlmsg_flags & NLM_F_ACK_))
+            err = netlink_append_error(sock, req_hdr->nlmsg_seq, req_hdr, 0);
+    }
+    freeifaddrs(addrs);
+    return err;
+}
+
+// Fills payload/payload_len with one RTM_NEWADDR-shaped ifaddrmsg_+attrs
+// record for ifa. *payload_len_out == 0 on return with err == 0 means
+// "nothing to send" (an address family this emulation doesn't represent),
+// not an error -- mirrors netlink_append_route_addr's pre-existing
+// "return 0" no-op for that case. Shared by the dump path
+// (netlink_append_route_addr) and the notification path
+// (netlink_notify_route_addr) -- see netlink_build_link_payload's comment.
+static int netlink_build_addr_payload(char *payload, size_t cap, size_t *payload_len_out,
+        const struct ifaddrs *addrs, const struct ifaddrs *ifa) {
+    size_t payload_len = sizeof(struct ifaddrmsg_);
+    memset(payload, 0, cap);
+    struct ifaddrmsg_ *msg = (struct ifaddrmsg_ *) payload;
+    msg->ifa_family = netlink_guest_family_from_host(ifa->ifa_addr->sa_family);
+    msg->ifa_prefixlen = netlink_prefixlen_from_sockaddr(ifa->ifa_netmask);
+    msg->ifa_flags = 0;
+    msg->ifa_scope = netlink_addr_scope(ifa);
+    msg->ifa_index = netlink_ifindex_in(addrs, ifa->ifa_name);
+
+    if (ifa->ifa_addr->sa_family == AF_INET) {
+        const struct in_addr *addr = &((const struct sockaddr_in *) ifa->ifa_addr)->sin_addr;
+        int err = netlink_append_attr_raw(payload, cap, &payload_len,
+                IFA_LOCAL_, addr, sizeof(*addr));
+        if (err < 0)
+            return err;
+        err = netlink_append_attr_raw(payload, cap, &payload_len,
+                IFA_ADDRESS_, addr, sizeof(*addr));
+        if (err < 0)
+            return err;
+        if (ifa->ifa_dstaddr != NULL && (ifa->ifa_flags & IFF_POINTOPOINT)) {
+            const struct in_addr *dst = &((const struct sockaddr_in *) ifa->ifa_dstaddr)->sin_addr;
+            err = netlink_append_attr_raw(payload, cap, &payload_len,
+                    IFA_BROADCAST_, dst, sizeof(*dst));
+            if (err < 0)
+                return err;
+        } else if (ifa->ifa_broadaddr != NULL && (ifa->ifa_flags & IFF_BROADCAST)) {
+            const struct in_addr *bcast = &((const struct sockaddr_in *) ifa->ifa_broadaddr)->sin_addr;
+            err = netlink_append_attr_raw(payload, cap, &payload_len,
+                    IFA_BROADCAST_, bcast, sizeof(*bcast));
+            if (err < 0)
+                return err;
+        }
+    } else if (ifa->ifa_addr->sa_family == AF_INET6) {
+        const struct in6_addr *addr6 = &((const struct sockaddr_in6 *) ifa->ifa_addr)->sin6_addr;
+        int err = netlink_append_attr_raw(payload, cap, &payload_len,
+                IFA_LOCAL_, addr6, sizeof(*addr6));
+        if (err < 0)
+            return err;
+        err = netlink_append_attr_raw(payload, cap, &payload_len,
+                IFA_ADDRESS_, addr6, sizeof(*addr6));
+        if (err < 0)
+            return err;
+    } else {
+        *payload_len_out = 0;
+        return 0;
+    }
+
+    int err = netlink_append_attr_raw(payload, cap, &payload_len,
+            IFA_LABEL_, ifa->ifa_name, strlen(ifa->ifa_name) + 1);
+    if (err < 0)
+        return err;
+    // IFA_FLAGS is the u32 extension of ifaddrmsg's u8 ifa_flags field
+    // (Linux 3.14+) and modern userspace treats it as mandatory:
+    // systemd-resolved's link_address_update_rtnl() does a REQUIRED
+    // sd_netlink_message_read_u32(m, IFA_FLAGS, ...) and propagates the
+    // -ENODATA on miss all the way out of address coldplug, killing the
+    // whole daemon at startup ("Could not create manager: No data
+    // available"). All our addresses are host-configured and static, so
+    // IFA_F_PERMANENT is the honest value (and carries none of the
+    // DEPRECATED/TENTATIVE bits that would make resolved ignore the
+    // address).
+    uint32_t ifa_flags32 = IFA_F_PERMANENT_;
+    err = netlink_append_attr_raw(payload, cap, &payload_len,
+            IFA_FLAGS_, &ifa_flags32, sizeof(ifa_flags32));
+    if (err < 0)
+        return err;
+    msg->ifa_flags = (uint8_t) ifa_flags32;
+    *payload_len_out = payload_len;
+    return 0;
+}
+
+static int netlink_append_route_addr(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+        const struct ifaddrs *addrs, const struct ifaddrs *ifa) {
+    char payload[256];
+    size_t payload_len = 0;
+    int err = netlink_build_addr_payload(payload, sizeof(payload), &payload_len, addrs, ifa);
+    if (err < 0)
+        return err;
+    if (payload_len == 0)
+        return 0;
+    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_,
+            req_hdr->nlmsg_seq, payload, payload_len);
+}
+
+static int netlink_append_route_addrs(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+        const void *payload, size_t payload_len) {
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return _EIO;
+
+    uint8_t family = netlink_route_request_family(payload, payload_len);
+    int err = 0;
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL || cursor->ifa_addr == NULL)
+            continue;
+        if (cursor->ifa_addr->sa_family != AF_INET && cursor->ifa_addr->sa_family != AF_INET6)
+            continue;
+        if (family != AF_UNSPEC && family != 0 &&
+                netlink_guest_family_from_host(cursor->ifa_addr->sa_family) != family)
+            continue;
+        err = netlink_append_route_addr(sock, req_hdr, addrs, cursor);
+        if (err < 0)
+            break;
+    }
+    freeifaddrs(addrs);
+    if (err >= 0)
+        err = netlink_append_done(sock, req_hdr->nlmsg_seq);
+    return err;
+}
+
+// ---------------------------------------------------------------------
+// Multicast link/address-change notifications for RTNLGRP_LINK/
+// RTNLGRP_IPV4_IFADDR/RTNLGRP_IPV6_IFADDR subscribers.
+//
+// iSH has no real kernel to generate these spontaneously, so a dedicated
+// background thread (netlink_link_watch_thread, started once from main.c)
+// polls getifaddrs() periodically, diffs against the previous snapshot,
+// and for each interface/address that appeared or disappeared, appends an
+// RTM_NEWLINK/RTM_DELLINK/RTM_NEWADDR/RTM_DELADDR message (seq=0, no
+// NLM_F_MULTI -- exactly what a real spontaneous kernel notification looks
+// like, as opposed to a dump reply) to every currently-open netlink socket
+// whose subscribed groups match, then wakes any poller blocked on it.
+//
+// This exists specifically because subscribing to these groups and then
+// waiting for a notification that never arrives is what makes sd-netlink
+// managers (systemd-resolved, systemd's own PID 1 netlink setup) hang
+// forever once NETLINK_PKTINFO/SO_BINDTOIFINDEX are accepted -- see the
+// comments on those two option handlers in sys_setsockopt_guest_abi.
+// ---------------------------------------------------------------------
+
+static int netlink_notify_route_link(struct fd *sock, const char *ifname, unsigned ifflags,
+        const struct netlink_link_info *info, bool is_new) {
+    char payload[256];
+    size_t payload_len;
+    int err = netlink_build_link_payload(payload, sizeof(payload), &payload_len,
+            ifname, ifflags, info);
+    if (err < 0)
+        return err;
+    return netlink_append_nlmsg(sock, is_new ? RTM_NEWLINK_ : RTM_DELLINK_, 0, 0, payload, payload_len);
+}
+
+static int netlink_notify_route_addr(struct fd *sock, const struct ifaddrs *ifa, bool is_new) {
+    char payload[256];
+    size_t payload_len = 0;
+    int err = netlink_build_addr_payload(payload, sizeof(payload), &payload_len, NULL, ifa);
+    if (err < 0)
+        return err;
+    if (payload_len == 0)
+        return 0;
+    return netlink_append_nlmsg(sock, is_new ? RTM_NEWADDR_ : RTM_DELADDR_, 0, 0, payload, payload_len);
+}
+
+// Process-wide registry of every currently-open AF_NETLINK socket, so the
+// watcher thread has something to fan notifications out to. Membership is
+// unconditional (every netlink socket is registered at creation and
+// unregistered at close, regardless of its current subscribed groups) --
+// the group-match filter is applied per-notification at delivery time
+// instead, which keeps registration/deregistration free of any need to
+// track group-membership transitions in setsockopt/bind.
+lock_t netlink_notify_registry_lock = LOCK_INITIALIZER;
+struct list netlink_notify_registry = LIST_INITIALIZER(netlink_notify_registry);
+
+void netlink_notify_register(struct fd *sock) {
+    lock(&netlink_notify_registry_lock, 0);
+    if (!sock->socket.netlink_notify_registered) {
+        list_add(&netlink_notify_registry, &sock->socket.netlink_notify_link);
+        sock->socket.netlink_notify_registered = true;
+    }
+    unlock(&netlink_notify_registry_lock);
+}
+
+void netlink_notify_unregister(struct fd *sock) {
+    lock(&netlink_notify_registry_lock, 0);
+    if (sock->socket.netlink_notify_registered) {
+        list_remove(&sock->socket.netlink_notify_link);
+        sock->socket.netlink_notify_registered = false;
+    }
+    unlock(&netlink_notify_registry_lock);
+}
+
+// Snapshots every registered fd subscribed to `group` into `candidates`,
+// each held with a temporary fd_retain_if_live() reference (so a
+// concurrent sock_close() can't free it out from under the caller), and
+// returns how many. The registry lock's critical section stays short --
+// callers deliver outside it and release each reference with fd_close()
+// when done. Silently drops candidates past NETLINK_NOTIFY_MAX_CANDIDATES
+// (no real deployment should ever have anywhere near that many concurrent
+// netlink subscribers; dropping the excess is far better than an unbounded
+// stack array or blocking allocation from this thread).
+static size_t netlink_notify_snapshot_candidates(uint32_t group,
+        struct fd *candidates[NETLINK_NOTIFY_MAX_CANDIDATES]) {
+    uint32_t bit = 1u << (group - 1);
+    size_t candidate_count = 0;
+    lock(&netlink_notify_registry_lock, 0);
+    struct fd *sock;
+    list_for_each_entry(&netlink_notify_registry, sock, socket.netlink_notify_link) {
+        if (!(sock->socket.netlink_groups & bit))
+            continue;
+        struct fd *retained = fd_retain_if_live(sock);
+        if (retained == NULL)
+            continue;
+        if (candidate_count < NETLINK_NOTIFY_MAX_CANDIDATES)
+            candidates[candidate_count++] = retained;
+        else
+            fd_close(retained);
+    }
+    unlock(&netlink_notify_registry_lock);
+    return candidate_count;
+}
+
+// poll_wakeup() is called with no lock of ours held -- netlink_append_nlmsg
+// (called from the two *_route_link/_route_addr builders below) takes and
+// releases netlink_reply_lock internally, so by the time poll_wakeup() runs
+// here this thread holds nothing that fd's own sock_poll could need,
+// avoiding the lock-order hazard documented on poll_wakeup itself (fs/poll.c).
+static void netlink_notify_deliver_link(uint32_t group, const char *ifname, unsigned ifflags,
+        const struct netlink_link_info *info, bool is_new) {
+    struct fd *candidates[NETLINK_NOTIFY_MAX_CANDIDATES];
+    size_t count = netlink_notify_snapshot_candidates(group, candidates);
+    for (size_t i = 0; i < count; i++) {
+        netlink_notify_route_link(candidates[i], ifname, ifflags, info, is_new);
+        poll_wakeup(candidates[i], POLL_READ);
+        fd_close(candidates[i]);
+    }
+}
+
+static void netlink_notify_deliver_addr(uint32_t group, const struct ifaddrs *ifa, bool is_new) {
+    struct fd *candidates[NETLINK_NOTIFY_MAX_CANDIDATES];
+    size_t count = netlink_notify_snapshot_candidates(group, candidates);
+    for (size_t i = 0; i < count; i++) {
+        netlink_notify_route_addr(candidates[i], ifa, is_new);
+        poll_wakeup(candidates[i], POLL_READ);
+        fd_close(candidates[i]);
+    }
+}
+
+// ---------------------------------------------------------------------
+// Host network-state polling: periodically snapshots getifaddrs(), diffs
+// against the previous snapshot, and delivers a notification for each
+// interface/address that appeared or disappeared. Bounded arrays (no
+// dynamic allocation per interface/address) sized generously past any
+// real iSH deployment's interface count; entries past the bound are
+// silently dropped from watching, same tradeoff as
+// NETLINK_NOTIFY_MAX_CANDIDATES above.
+// ---------------------------------------------------------------------
+
+#define NETLINK_WATCH_MAX_LINKS 32
+#define NETLINK_WATCH_MAX_ADDRS 64
+
+struct netlink_watch_link {
+    char name[IFNAMSIZ_];
+    unsigned flags;
+    struct netlink_link_info info;
+};
+
+struct netlink_watch_addr {
+    char ifname[IFNAMSIZ_];
+    unsigned ifflags;
+    struct sockaddr_storage addr;
+    struct sockaddr_storage netmask;
+    struct sockaddr_storage dstaddr;
+    struct sockaddr_storage broadaddr;
+    bool has_dstaddr;
+    bool has_broadaddr;
+};
+
+struct netlink_watch_snapshot {
+    struct netlink_watch_link links[NETLINK_WATCH_MAX_LINKS];
+    size_t link_count;
+    struct netlink_watch_addr addrs[NETLINK_WATCH_MAX_ADDRS];
+    size_t addr_count;
+};
+
+static void netlink_watch_capture(struct netlink_watch_snapshot *snap) {
+    memset(snap, 0, sizeof(*snap));
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return;
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL)
+            continue;
+        bool seen_link = false;
+        for (size_t i = 0; i < snap->link_count; i++) {
+            if (strcmp(snap->links[i].name, cursor->ifa_name) == 0) {
+                seen_link = true;
+                break;
+            }
+        }
+        if (!seen_link && snap->link_count < NETLINK_WATCH_MAX_LINKS) {
+            struct netlink_watch_link *link = &snap->links[snap->link_count++];
+            strncpy(link->name, cursor->ifa_name, sizeof(link->name) - 1);
+            link->flags = cursor->ifa_flags;
+            netlink_fill_link_info(addrs, cursor, &link->info);
+        }
+
+        if (cursor->ifa_addr == NULL ||
+                (cursor->ifa_addr->sa_family != AF_INET && cursor->ifa_addr->sa_family != AF_INET6) ||
+                snap->addr_count >= NETLINK_WATCH_MAX_ADDRS)
+            continue;
+        struct netlink_watch_addr *a = &snap->addrs[snap->addr_count++];
+        strncpy(a->ifname, cursor->ifa_name, sizeof(a->ifname) - 1);
+        a->ifflags = cursor->ifa_flags;
+        size_t slen = cursor->ifa_addr->sa_family == AF_INET
+            ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
+        memcpy(&a->addr, cursor->ifa_addr, slen);
+        if (cursor->ifa_netmask != NULL)
+            memcpy(&a->netmask, cursor->ifa_netmask, slen);
+        if ((cursor->ifa_flags & IFF_POINTOPOINT) && cursor->ifa_dstaddr != NULL) {
+            memcpy(&a->dstaddr, cursor->ifa_dstaddr, slen);
+            a->has_dstaddr = true;
+        } else if ((cursor->ifa_flags & IFF_BROADCAST) && cursor->ifa_broadaddr != NULL) {
+            memcpy(&a->broadaddr, cursor->ifa_broadaddr, slen);
+            a->has_broadaddr = true;
+        }
+    }
+    freeifaddrs(addrs);
+}
+
+static bool netlink_watch_link_eq(const struct netlink_watch_link *a, const struct netlink_watch_link *b) {
+    return strcmp(a->name, b->name) == 0 && a->flags == b->flags &&
+        memcmp(&a->info, &b->info, sizeof(a->info)) == 0;
+}
+
+static bool netlink_watch_addr_eq(const struct netlink_watch_addr *a, const struct netlink_watch_addr *b) {
+    return strcmp(a->ifname, b->ifname) == 0 && memcmp(&a->addr, &b->addr, sizeof(a->addr)) == 0;
+}
+
+// Reconstructs a self-contained struct ifaddrs from a captured snapshot
+// entry, so the same netlink_notify_route_addr/netlink_build_addr_payload
+// path used for dumps also serves DEL notifications, whose real interface
+// state (needed to build the payload) is already gone from the host by the
+// time we notice it's missing.
+static void netlink_watch_addr_to_ifaddrs(const struct netlink_watch_addr *a, struct ifaddrs *out) {
+    memset(out, 0, sizeof(*out));
+    out->ifa_name = (char *) a->ifname;
+    out->ifa_flags = a->ifflags;
+    out->ifa_addr = (struct sockaddr *) &a->addr;
+    out->ifa_netmask = (struct sockaddr *) &a->netmask;
+    if (a->has_dstaddr)
+        out->ifa_dstaddr = (struct sockaddr *) &a->dstaddr;
+    if (a->has_broadaddr)
+        out->ifa_broadaddr = (struct sockaddr *) &a->broadaddr;
+}
+
+static void netlink_watch_diff_and_notify(const struct netlink_watch_snapshot *old,
+        const struct netlink_watch_snapshot *cur) {
+    for (size_t i = 0; i < old->link_count; i++) {
+        bool still_present = false;
+        for (size_t j = 0; j < cur->link_count; j++) {
+            if (netlink_watch_link_eq(&old->links[i], &cur->links[j])) {
+                still_present = true;
+                break;
+            }
+        }
+        if (!still_present)
+            netlink_notify_deliver_link(RTNLGRP_LINK_, old->links[i].name,
+                    old->links[i].flags, &old->links[i].info, false);
+    }
+    for (size_t j = 0; j < cur->link_count; j++) {
+        bool existed_before = false;
+        for (size_t i = 0; i < old->link_count; i++) {
+            if (netlink_watch_link_eq(&old->links[i], &cur->links[j])) {
+                existed_before = true;
+                break;
+            }
+        }
+        if (!existed_before)
+            netlink_notify_deliver_link(RTNLGRP_LINK_, cur->links[j].name,
+                    cur->links[j].flags, &cur->links[j].info, true);
+    }
+
+    for (size_t i = 0; i < old->addr_count; i++) {
+        bool still_present = false;
+        for (size_t j = 0; j < cur->addr_count; j++) {
+            if (netlink_watch_addr_eq(&old->addrs[i], &cur->addrs[j])) {
+                still_present = true;
+                break;
+            }
+        }
+        if (!still_present) {
+            struct ifaddrs fake;
+            netlink_watch_addr_to_ifaddrs(&old->addrs[i], &fake);
+            uint32_t group = old->addrs[i].addr.ss_family == AF_INET6
+                ? RTNLGRP_IPV6_IFADDR_ : RTNLGRP_IPV4_IFADDR_;
+            netlink_notify_deliver_addr(group, &fake, false);
+        }
+    }
+    for (size_t j = 0; j < cur->addr_count; j++) {
+        bool existed_before = false;
+        for (size_t i = 0; i < old->addr_count; i++) {
+            if (netlink_watch_addr_eq(&old->addrs[i], &cur->addrs[j])) {
+                existed_before = true;
+                break;
+            }
+        }
+        if (!existed_before) {
+            struct ifaddrs fake;
+            netlink_watch_addr_to_ifaddrs(&cur->addrs[j], &fake);
+            uint32_t group = cur->addrs[j].addr.ss_family == AF_INET6
+                ? RTNLGRP_IPV6_IFADDR_ : RTNLGRP_IPV4_IFADDR_;
+            netlink_notify_deliver_addr(group, &fake, true);
+        }
+    }
+}
+
+// One dedicated thread for the whole process (started once from
+// xX_main_Xx, see fs/sock.h). Heap-allocated snapshots: each is tens of KB
+// (32 links + 64 addrs, mostly sockaddr_storage), too large to keep on a
+// thread stack twice over comfortably. Sleeps in a single bounded interval
+// (not the multi-chunk pattern util/timer.c uses for arbitrary/huge
+// durations) since this interval is a small fixed constant, not
+// guest-controlled.
+static void *netlink_link_watch_thread(void *unused) {
+    (void) unused;
+    struct netlink_watch_snapshot *prev = malloc(sizeof(*prev));
+    struct netlink_watch_snapshot *cur = malloc(sizeof(*cur));
+    if (prev == NULL || cur == NULL) {
+        free(prev);
+        free(cur);
+        return NULL;
+    }
+    netlink_watch_capture(prev);
+    while (true) {
+        struct timespec interval = {.tv_sec = 5, .tv_nsec = 0};
+        nanosleep(&interval, NULL);
+        netlink_watch_capture(cur);
+        netlink_watch_diff_and_notify(prev, cur);
+        struct netlink_watch_snapshot *tmp = prev;
+        prev = cur;
+        cur = tmp;
+    }
+    return NULL;
+}
+
+void netlink_link_watch_start(void) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, netlink_link_watch_thread, NULL) == 0)
+        pthread_detach(thread);
+}
+
+static int netlink_append_route_route(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+        const struct host_route_entry *route) {
+    char payload[256] = {};
+    size_t payload_len = sizeof(struct rtmsg_);
+    struct rtmsg_ *msg = (struct rtmsg_ *) payload;
+    msg->rtm_family = AF_INET_;
+    msg->rtm_dst_len = route->prefix_len;
+    msg->rtm_src_len = 0;
+    msg->rtm_tos = 0;
+    msg->rtm_table = RT_TABLE_MAIN_;
+    msg->rtm_protocol = route->protocol == HOST_ROUTE_PROTOCOL_BOOT ? RTPROT_BOOT_ : RTPROT_KERNEL_;
+    msg->rtm_scope = route->scope == HOST_ROUTE_SCOPE_HOST ? RT_SCOPE_HOST_ :
+        route->scope == HOST_ROUTE_SCOPE_LINK ? RT_SCOPE_LINK_ : RT_SCOPE_UNIVERSE_;
+    msg->rtm_type = RTN_UNICAST_;
+    msg->rtm_flags = 0;
+
+    // Attributes in fib_dump_info's order. RTA_TABLE is in every route Linux
+    // reports (rtm_table alone cannot name a table above 255), and a route
+    // through a router carries RTA_GATEWAY: waybar's network module takes the
+    // default route to be the one with a gateway.
+    uint32_t table = RT_TABLE_MAIN_;
+    int err = netlink_append_attr_raw(payload, sizeof(payload), &payload_len,
+            RTA_TABLE_, &table, sizeof(table));
+    if (err < 0)
+        return err;
+    if (route->prefix_len != 0) {
+        err = netlink_append_attr_raw(payload, sizeof(payload), &payload_len,
+                RTA_DST_, &route->destination_be, sizeof(route->destination_be));
+        if (err < 0)
+            return err;
+    }
+    if (route->prefsrc_be != 0) {
+        err = netlink_append_attr_raw(payload, sizeof(payload), &payload_len,
+                RTA_PREFSRC_, &route->prefsrc_be, sizeof(route->prefsrc_be));
+        if (err < 0)
+            return err;
+    }
+    if (route->gateway_be != 0) {
+        err = netlink_append_attr_raw(payload, sizeof(payload), &payload_len,
+                RTA_GATEWAY_, &route->gateway_be, sizeof(route->gateway_be));
+        if (err < 0)
+            return err;
+    }
+    err = netlink_append_attr_raw(payload, sizeof(payload), &payload_len,
+            RTA_OIF_, &route->ifindex, sizeof(route->ifindex));
+    if (err < 0)
+        return err;
+
+    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, NLM_F_MULTI_,
+            req_hdr->nlmsg_seq, payload, payload_len);
+}
+
+static int netlink_append_route_routes(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+        const void *payload, size_t payload_len) {
+    uint8_t family = netlink_route_request_family(payload, payload_len);
+    if (family != AF_UNSPEC && family != 0 && family != AF_INET_)
+        return netlink_append_done(sock, req_hdr->nlmsg_seq);
+
+    struct host_route_table routes = {};
+    if (host_route_table_collect(&routes) != 0)
+        return _EIO;
+
+    int err = 0;
+    for (size_t i = 0; i < routes.count; i++) {
+        err = netlink_append_route_route(sock, req_hdr, &routes.entries[i]);
+        if (err < 0)
+            break;
+    }
+    host_route_table_free(&routes);
+    if (err >= 0)
+        err = netlink_append_done(sock, req_hdr->nlmsg_seq);
+    return err;
+}
+
+// ---- rtnetlink in a private network namespace (kernel/net_ns.h) -------------
+//
+// "lo", index 1: down and without an address until it is told otherwise,
+// which is the whole of what a sandbox does to its network before it runs
+// anything (bubblewrap: RTM_NEWADDR 127.0.0.1/8, then RTM_NEWLINK IFF_UP;
+// systemd for a PrivateNetwork= service: RTM_SETLINK up, and reads it back).
+// Then whatever veth and dummy links it is given (fs/net_vif.h): made,
+// changed, moved, deleted and addressed here, and listed with "lo".
+
+#define RTM_SETLINK_NET_NS_ 19
+#define RTM_DELROUTE_NET_NS_ 25
+#define IFLA_LINK_NET_NS_ 5
+#define IFLA_LINKINFO_NET_NS_ 18
+#define IFLA_NET_NS_PID_NET_NS_ 19
+#define IFLA_NET_NS_FD_NET_NS_ 28
+#define IFLA_INFO_KIND_NET_NS_ 1
+#define IFLA_INFO_DATA_NET_NS_ 2
+#define VETH_INFO_PEER_NET_NS_ 1
+#define RTPROT_STATIC_NET_NS_ 4
+#define RT_TABLE_UNSPEC_NET_NS_ 0
+#define NLM_F_EXCL_NET_NS_ 0x200
+#define NLM_F_CREATE_NET_NS_ 0x400
+#define IF_OPER_DOWN_NET_NS_ 2
+#define IF_OPER_LOWERLAYERDOWN_NET_NS_ 3
+#define RTNH_F_DEAD_NET_NS_ 1
+#define RTNH_F_LINKDOWN_NET_NS_ 16
+#define NLM_F_REPLACE_NET_NS_ 0x100
+#define CLONE_NEWNET_SOCK_ 0x40000000
+
+unsigned net_ns_lo_flags(struct net_namespace *ns) {
+    unsigned flags = IFF_LOOPBACK_LINUX_;
+    if (atomic_load(&ns->lo_up))
+        flags |= IFF_UP_LINUX_ | IFF_RUNNING_LINUX_ | IFF_LOWER_UP_LINUX_;
+    return flags;
+}
+
+static int net_ns_append_lo_link(struct fd *sock, struct net_namespace *ns, uint32_t seq, uint16_t msg_flags) {
+    char payload[256];
+    memset(payload, 0, sizeof(payload));
+    size_t len = sizeof(struct ifinfomsg_);
+    struct ifinfomsg_ *msg = (struct ifinfomsg_ *) payload;
+    msg->ifi_family = AF_UNSPEC;
+    msg->ifi_type = ARPHRD_LOOPBACK_;
+    msg->ifi_index = NET_NS_LO_INDEX;
+    msg->ifi_flags = net_ns_lo_flags(ns);
+    msg->ifi_change = 0xffffffffu;
+    uint32_t mtu = 65536, txqlen = 1000;
+    uint8_t operstate = atomic_load(&ns->lo_up) ? IF_OPER_UNKNOWN_ : IF_OPER_DOWN_NET_NS_;
+    uint8_t carrier = atomic_load(&ns->lo_up) ? 1 : 0;
+    uint8_t hw[6] = {0};
+    int err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_IFNAME_, "lo", 3);
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_MTU_, &mtu, sizeof(mtu));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_ADDRESS_, hw, sizeof(hw));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_BROADCAST_, hw, sizeof(hw));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_TXQLEN_, &txqlen, sizeof(txqlen));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_OPERSTATE_, &operstate, sizeof(operstate));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_CARRIER_, &carrier, sizeof(carrier));
+    if (err < 0)
+        return err;
+    return netlink_append_nlmsg(sock, RTM_NEWLINK_, msg_flags, seq, payload, len);
+}
+
+// A veth or dummy link, as rtnl_fill_ifinfo puts one: the flags Linux's
+// drivers give them (ether_setup's BROADCAST|MULTICAST; a dummy's NOARP), the
+// carrier the far end gives a veth, and IFLA_LINKINFO naming the kind, which
+// is how `ip -d link` and networkd tell one from the other.
+static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vif,
+        uint16_t type, uint16_t msg_flags, uint32_t seq) {
+    char payload[320];
+    memset(payload, 0, sizeof(payload));
+    size_t len = sizeof(struct ifinfomsg_);
+    struct ifinfomsg_ *msg = (struct ifinfomsg_ *) payload;
+    msg->ifi_family = AF_UNSPEC;
+    msg->ifi_type = ARPHRD_ETHER_;
+    msg->ifi_index = vif->index;
+    unsigned flags = IFF_BROADCAST_LINUX_ | (vif->kind == NET_VIF_DUMMY ? IFF_NOARP_LINUX_ : IFF_MULTICAST_LINUX_);
+    if (vif->up)
+        flags |= IFF_UP_LINUX_;
+    if (vif->lower_up)
+        flags |= IFF_RUNNING_LINUX_ | IFF_LOWER_UP_LINUX_;
+    msg->ifi_flags = flags;
+    msg->ifi_change = 0xffffffffu;
+    uint32_t mtu = vif->mtu, txqlen = 1000;
+    uint8_t operstate = !vif->up ? IF_OPER_DOWN_NET_NS_ :
+        vif->kind == NET_VIF_DUMMY ? IF_OPER_UNKNOWN_ :
+        vif->lower_up ? IF_OPER_UP_ : IF_OPER_LOWERLAYERDOWN_NET_NS_;
+    uint8_t carrier = vif->lower_up ? 1 : 0;
+    uint8_t broadcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    int err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_IFNAME_, vif->name, strlen(vif->name) + 1);
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_MTU_, &mtu, sizeof(mtu));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_ADDRESS_, vif->mac, sizeof(vif->mac));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_BROADCAST_, broadcast, sizeof(broadcast));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_TXQLEN_, &txqlen, sizeof(txqlen));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_OPERSTATE_, &operstate, sizeof(operstate));
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_CARRIER_, &carrier, sizeof(carrier));
+    if (err >= 0 && vif->kind == NET_VIF_VETH && vif->peer_index != 0) {
+        int32_t peer = vif->peer_index;
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_LINK_NET_NS_, &peer, sizeof(peer));
+    }
+    if (err >= 0) {
+        // IFLA_LINKINFO { IFLA_INFO_KIND "veth" | "dummy" }
+        const char *kind = vif->kind == NET_VIF_VETH ? "veth" : "dummy";
+        char nested[32];
+        size_t nested_len = 0;
+        err = netlink_append_attr_raw(nested, sizeof(nested), &nested_len, IFLA_INFO_KIND_NET_NS_, kind, strlen(kind) + 1);
+        if (err >= 0)
+            err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_LINKINFO_NET_NS_, nested, nested_len);
+    }
+    if (err < 0)
+        return err;
+    return netlink_append_nlmsg(sock, type, msg_flags, seq, payload, len);
+}
+
+static int net_ns_append_lo_addr(struct fd *sock, uint32_t seq, bool v6) {
+    char payload[128];
+    memset(payload, 0, sizeof(payload));
+    size_t len = sizeof(struct ifaddrmsg_);
+    struct ifaddrmsg_ *msg = (struct ifaddrmsg_ *) payload;
+    msg->ifa_family = v6 ? AF_INET6_ : AF_INET_;
+    msg->ifa_prefixlen = v6 ? 128 : 8;
+    msg->ifa_flags = 0x80; // IFA_F_PERMANENT
+    msg->ifa_scope = RT_SCOPE_HOST_;
+    msg->ifa_index = NET_NS_LO_INDEX;
+    int err;
+    if (v6) {
+        struct in6_addr addr = IN6ADDR_LOOPBACK_INIT;
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_ADDRESS_, &addr, sizeof(addr));
+    } else {
+        struct in_addr addr = {.s_addr = htonl(INADDR_LOOPBACK)};
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_LOCAL_, &addr, sizeof(addr));
+        if (err >= 0)
+            err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_ADDRESS_, &addr, sizeof(addr));
+        if (err >= 0)
+            err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_LABEL_, "lo", 3);
+    }
+    if (err < 0)
+        return err;
+    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_, seq, payload, len);
+}
+
+static int net_ns_append_vif_addr(struct fd *sock, uint32_t seq, const struct net_vif_info *vif,
+        const struct net_vif_addr *addr) {
+    char payload[160];
+    memset(payload, 0, sizeof(payload));
+    size_t len = sizeof(struct ifaddrmsg_);
+    struct ifaddrmsg_ *msg = (struct ifaddrmsg_ *) payload;
+    msg->ifa_family = addr->v6 ? AF_INET6_ : AF_INET_;
+    msg->ifa_prefixlen = addr->prefix;
+    msg->ifa_flags = IFA_F_PERMANENT_;
+    bool link_local = addr->v6 ? (addr->addr[0] == 0xfe && (addr->addr[1] & 0xc0) == 0x80)
+                               : (addr->addr[0] == 169 && addr->addr[1] == 254);
+    msg->ifa_scope = link_local ? RT_SCOPE_LINK_ : RT_SCOPE_UNIVERSE_;
+    msg->ifa_index = (uint32_t) vif->index;
+    size_t size = addr->v6 ? 16 : 4;
+    int err = 0;
+    if (!addr->v6)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_LOCAL_, addr->addr, size);
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_ADDRESS_, addr->addr, size);
+    if (err >= 0 && !addr->v6)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_LABEL_, vif->name, strlen(vif->name) + 1);
+    uint32_t flags = IFA_F_PERMANENT_;
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_FLAGS_, &flags, sizeof(flags));
+    if (err < 0)
+        return err;
+    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_, seq, payload, len);
+}
+
+static int net_ns_append_vif_route(struct fd *sock, uint32_t seq, const struct net_vif_route *route,
+        struct net_namespace *ns) {
+    char payload[160];
+    memset(payload, 0, sizeof(payload));
+    size_t len = sizeof(struct rtmsg_);
+    struct rtmsg_ *msg = (struct rtmsg_ *) payload;
+    msg->rtm_family = route->v6 ? AF_INET6_ : AF_INET_;
+    msg->rtm_dst_len = route->prefix;
+    msg->rtm_table = RT_TABLE_MAIN_;
+    msg->rtm_protocol = route->connected ? RTPROT_KERNEL_ : RTPROT_BOOT_;
+    msg->rtm_scope = route->connected || !route->has_gateway ? RT_SCOPE_LINK_ : RT_SCOPE_UNIVERSE_;
+    msg->rtm_type = RTN_UNICAST_;
+    // A route out of a link with no carrier is there and unusable: "dead
+    // linkdown", as fib_sync_down_dev marks it.
+    struct net_vif_info out;
+    if (route->oif != 0 && net_vif_get(ns, route->oif, NULL, &out) == 0 && !out.lower_up)
+        msg->rtm_flags = RTNH_F_DEAD_NET_NS_ | RTNH_F_LINKDOWN_NET_NS_;
+    size_t size = route->v6 ? 16 : 4;
+    uint32_t table = RT_TABLE_MAIN_;
+    int err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_TABLE_, &table, sizeof(table));
+    if (err >= 0 && route->prefix != 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_DST_, route->dst, size);
+    if (err >= 0 && route->connected && !route->v6) {
+        // The address that made it is its preferred source.
+        struct net_vif_info vif;
+        if (net_vif_get(ns, route->oif, NULL, &vif) == 0) {
+            for (int i = 0; i < vif.n_addrs; i++) {
+                if (!vif.addrs[i].v6 && vif.addrs[i].prefix == route->prefix) {
+                    err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_PREFSRC_, vif.addrs[i].addr, 4);
+                    break;
+                }
+            }
+        }
+    }
+    if (err >= 0 && route->has_gateway)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_GATEWAY_, route->gateway, size);
+    if (err >= 0 && route->oif != 0) {
+        int32_t oif = route->oif;
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_OIF_, &oif, sizeof(oif));
+    }
+    if (err < 0)
+        return err;
+    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, NLM_F_MULTI_, seq, payload, len);
+}
+
+// A reply to a request that changes something: only when it asked for one.
+static int net_ns_ack(struct fd *sock, const struct nlmsghdr_ *hdr, int err_code) {
+    if (err_code != 0 || (hdr->nlmsg_flags & NLM_F_ACK_))
+        return netlink_append_error(sock, hdr->nlmsg_seq, hdr, err_code);
+    return 0;
+}
+
+// The namespace IFLA_NET_NS_PID or IFLA_NET_NS_FD names, retained into *out
+// (NULL there is the initial one); *named false when the request names none.
+static int net_ns_named(const void *attrs, size_t len, bool *named, struct net_namespace **out) {
+    *named = false;
+    *out = NULL;
+    const struct nlattr_ *pid_attr = netlink_attr_find(attrs, len, IFLA_NET_NS_PID_NET_NS_);
+    const struct nlattr_ *fd_attr = netlink_attr_find(attrs, len, IFLA_NET_NS_FD_NET_NS_);
+    if (pid_attr != NULL && pid_attr->nla_len >= sizeof(*pid_attr) + 4) {
+        uint32_t pid;
+        memcpy(&pid, pid_attr + 1, 4);
+        struct task *task = pid_get_task_ref(pid);
+        if (task == NULL)
+            return _ESRCH;
+        bool gone = true;
+        if (task_lock_unless_exiting(task)) {
+            if (!task->exiting) {
+                gone = false;
+                *out = net_ns_retain(task->net_ns);
+            }
+            unlock(&task->general_lock);
+        }
+        task_ref_cnt_mod(task, -1);
+        if (gone)
+            return _ESRCH;
+        *named = true;
+        return 0;
+    }
+    if (fd_attr != NULL && fd_attr->nla_len >= sizeof(*fd_attr) + 4) {
+        int32_t fd_no;
+        memcpy(&fd_no, fd_attr + 1, 4);
+        struct fd *fd = f_get(fd_no);
+        unsigned nstype;
+        void *ns;
+        if (fd == NULL)
+            return _EBADF;
+        if (!proc_ns_fd_info(fd, &nstype, &ns) || nstype != CLONE_NEWNET_SOCK_)
+            return _EINVAL;
+        *out = net_ns_retain(ns);
+        *named = true;
+        return 0;
+    }
+    return 0;
+}
+
+static bool netlink_ns_capable(struct user_namespace *user_ns, unsigned cap) {
+    return ns_capable(user_ns, cap) && netlink_opener_capable(user_ns, cap);
+}
+
+// May the caller administer `ns`'s network? The initial one is the host's,
+// and nothing here makes links in it.
+static bool net_ns_admin(struct net_namespace *ns) {
+    return ns != NULL && netlink_ns_capable(ns->user_ns, CAP_NET_ADMIN_);
+}
+
+// The link a request names: by ifi_index, or by IFLA_IFNAME when that is 0.
+// 0 for "lo", the vif's index, -1 for none, or -2 when it names nothing.
+static int net_ns_request_link(struct net_namespace *ns, const struct ifinfomsg_ *req,
+        const void *attrs, size_t attrs_len, struct net_vif_info *vif) {
+    if (req->ifi_index == NET_NS_LO_INDEX)
+        return 0;
+    if (req->ifi_index != 0)
+        return net_vif_get(ns, req->ifi_index, NULL, vif) == 0 ? req->ifi_index : -1;
+    const struct nlattr_ *name = netlink_attr_find(attrs, attrs_len, IFLA_IFNAME_);
+    if (name == NULL)
+        return -2;
+    if (netlink_attr_streq(name, "lo"))
+        return 0;
+    char text[NET_VIF_NAME_MAX] = "";
+    size_t n = name->nla_len - sizeof(*name);
+    if (n >= sizeof(text))
+        return -1;
+    memcpy(text, name + 1, n);
+    return net_vif_get(ns, 0, text, vif) == 0 ? vif->index : -1;
+}
+
+// A string attribute, copied out NUL-terminated; false when it does not fit.
+static bool net_ns_attr_name(const struct nlattr_ *attr, char *out, size_t size) {
+    out[0] = '\0';
+    if (attr == NULL)
+        return true;
+    size_t n = attr->nla_len - sizeof(*attr);
+    while (n > 0 && ((const char *) (attr + 1))[n - 1] == '\0')
+        n--;
+    if (n >= size)
+        return false;
+    memcpy(out, attr + 1, n);
+    out[n] = '\0';
+    return true;
+}
+
+// rtnl_dev_combine_flags: what an ifinfomsg makes of IFF_UP. -1: as it is.
+static int net_ns_request_up(const struct ifinfomsg_ *req) {
+    if (req->ifi_change == 0 && req->ifi_flags == 0)
+        return -1;
+    if (req->ifi_change != 0 && !(req->ifi_change & IFF_UP_LINUX_))
+        return -1;
+    return (req->ifi_flags & IFF_UP_LINUX_) != 0;
+}
+
+// do_setlink, for a vif: name, MTU, MAC, up, and a move to another namespace.
+static int net_ns_set_vif(struct net_namespace *ns, int index, const struct ifinfomsg_ *req,
+        const void *attrs, size_t attrs_len, bool rename) {
+    struct net_vif_change change = {.up = net_ns_request_up(req)};
+    char name[NET_VIF_NAME_MAX];
+    const struct nlattr_ *name_attr = rename ? netlink_attr_find(attrs, attrs_len, IFLA_IFNAME_) : NULL;
+    if (!net_ns_attr_name(name_attr, name, sizeof(name)))
+        return _EINVAL;
+    if (name[0] != '\0')
+        change.name = name;
+    const struct nlattr_ *mtu = netlink_attr_find(attrs, attrs_len, IFLA_MTU_);
+    if (mtu != NULL && mtu->nla_len >= sizeof(*mtu) + 4)
+        memcpy(&change.mtu, mtu + 1, 4);
+    const struct nlattr_ *mac = netlink_attr_find(attrs, attrs_len, IFLA_ADDRESS_);
+    if (mac != NULL) {
+        if (mac->nla_len != sizeof(*mac) + 6)
+            return _EINVAL;
+        change.mac = (const uint8_t *) (mac + 1);
+    }
+    bool named;
+    struct net_namespace *to;
+    int err = net_ns_named(attrs, attrs_len, &named, &to);
+    if (err < 0)
+        return err;
+    if (named && to != ns) {
+        // Linux takes CAP_NET_ADMIN over both. There are no links in the
+        // initial namespace to move one to (fs/net_vif.h).
+        if (to == NULL)
+            err = _EOPNOTSUPP;
+        else if (!net_ns_admin(to))
+            err = _EPERM;
+        change.move = true;
+        change.to_ns = to;
+    }
+    if (err == 0)
+        err = net_vif_change(ns, index, &change);
+    // A move leaves the link down; the flags in the same request are not
+    // applied to it there (do_setlink moves it first and finds it gone).
+    net_ns_release(to);
+    return err;
+}
+
+// RTM_NEWLINK with a kind, for a link that does not exist yet.
+static int net_ns_new_vif(struct net_namespace *ns, const struct nlmsghdr_ *hdr, const struct ifinfomsg_ *req,
+        const void *attrs, size_t attrs_len, const struct nlattr_ *linkinfo) {
+    const void *info = linkinfo + 1;
+    size_t info_len = linkinfo->nla_len - sizeof(*linkinfo);
+    const struct nlattr_ *kind_attr = netlink_attr_find(info, info_len, IFLA_INFO_KIND_NET_NS_);
+    enum net_vif_kind kind;
+    if (kind_attr != NULL && netlink_attr_streq(kind_attr, "veth"))
+        kind = NET_VIF_VETH;
+    else if (kind_attr != NULL && netlink_attr_streq(kind_attr, "dummy"))
+        kind = NET_VIF_DUMMY;
+    else
+        return _EOPNOTSUPP;
+    if (!(hdr->nlmsg_flags & NLM_F_CREATE_NET_NS_))
+        return _ENODEV;
+
+    char name[NET_VIF_NAME_MAX], peer_name[NET_VIF_NAME_MAX];
+    if (!net_ns_attr_name(netlink_attr_find(attrs, attrs_len, IFLA_IFNAME_), name, sizeof(name)))
+        return _EINVAL;
+    // The peer: VETH_INFO_PEER in IFLA_INFO_DATA, an ifinfomsg and its own
+    // attributes.
+    const struct ifinfomsg_ *peer_req = NULL;
+    const void *peer_attrs = NULL;
+    size_t peer_attrs_len = 0;
+    peer_name[0] = '\0';
+    if (kind == NET_VIF_VETH) {
+        const struct nlattr_ *data = netlink_attr_find(info, info_len, IFLA_INFO_DATA_NET_NS_);
+        const struct nlattr_ *peer = data != NULL
+            ? netlink_attr_find(data + 1, data->nla_len - sizeof(*data), VETH_INFO_PEER_NET_NS_) : NULL;
+        if (peer != NULL) {
+            size_t peer_len = peer->nla_len - sizeof(*peer);
+            if (peer_len < sizeof(struct ifinfomsg_))
+                return _EINVAL;
+            peer_req = (const struct ifinfomsg_ *) (peer + 1);
+            peer_attrs = (const char *) peer_req + NLMSG_ALIGN(sizeof(*peer_req));
+            peer_attrs_len = peer_len > NLMSG_ALIGN(sizeof(*peer_req)) ? peer_len - NLMSG_ALIGN(sizeof(*peer_req)) : 0;
+            if (!net_ns_attr_name(netlink_attr_find(peer_attrs, peer_attrs_len, IFLA_IFNAME_), peer_name, sizeof(peer_name)))
+                return _EINVAL;
+        }
+    }
+
+    // Where each end goes: the request's namespace attribute moves the link
+    // itself, the peer's its peer (which is otherwise where the link is).
+    bool named;
+    struct net_namespace *where, *peer_where = NULL;
+    int err = net_ns_named(attrs, attrs_len, &named, &where);
+    if (err < 0)
+        return err;
+    if (!named)
+        where = net_ns_retain(ns);
+    if (err == 0 && peer_req != NULL) {
+        err = net_ns_named(peer_attrs, peer_attrs_len, &named, &peer_where);
+        if (err == 0 && !named)
+            peer_where = net_ns_retain(where);
+    } else if (err == 0) {
+        peer_where = net_ns_retain(where);
+    }
+    if (err == 0 && (where == NULL || (kind == NET_VIF_VETH && peer_where == NULL)))
+        err = _EOPNOTSUPP;
+    else if (err == 0 && (!net_ns_admin(where) || (kind == NET_VIF_VETH && !net_ns_admin(peer_where))))
+        err = _EPERM;
+    if (err == 0)
+        err = net_vif_create(where, kind, name[0] != '\0' ? name : NULL,
+                peer_name[0] != '\0' ? peer_name : NULL, peer_where);
+    // Then the flags and attributes each end was given, as
+    // rtnl_configure_link applies them.
+    struct net_vif_info made = {0};
+    bool have_made = false;
+    if (err == 0) {
+        have_made = name[0] != '\0' && net_vif_get(where, 0, name, &made) == 0;
+        if (!have_made) {
+            // (An unnamed link: the newest of the kind.) None at all, if
+            // another thread has deleted it since: there is then nothing to
+            // configure, and all[n - 1] was the stack below the array.
+            struct net_vif_info all[NET_NS_MAX_VIFS];
+            int n = net_vif_list(where, all, NET_NS_MAX_VIFS);
+            if (n > 0) {
+                made = all[n > NET_NS_MAX_VIFS ? NET_NS_MAX_VIFS - 1 : n - 1];
+                have_made = true;
+            }
+        }
+    }
+    if (have_made) {
+        // MTU and MAC from the request's own attributes, but not its namespace
+        // (it is already there) or its name (it has it).
+        struct net_vif_change change = {.up = net_ns_request_up(req)};
+        const struct nlattr_ *mtu = netlink_attr_find(attrs, attrs_len, IFLA_MTU_);
+        if (mtu != NULL && mtu->nla_len >= sizeof(*mtu) + 4)
+            memcpy(&change.mtu, mtu + 1, 4);
+        const struct nlattr_ *mac = netlink_attr_find(attrs, attrs_len, IFLA_ADDRESS_);
+        if (mac != NULL && mac->nla_len == sizeof(*mac) + 6)
+            change.mac = (const uint8_t *) (mac + 1);
+        net_vif_change(where, made.index, &change);
+        if (peer_req != NULL && made.peer_index != 0) {
+            struct net_vif_change peer_change = {.up = net_ns_request_up(peer_req)};
+            mtu = netlink_attr_find(peer_attrs, peer_attrs_len, IFLA_MTU_);
+            if (mtu != NULL && mtu->nla_len >= sizeof(*mtu) + 4)
+                memcpy(&peer_change.mtu, mtu + 1, 4);
+            mac = netlink_attr_find(peer_attrs, peer_attrs_len, IFLA_ADDRESS_);
+            if (mac != NULL && mac->nla_len == sizeof(*mac) + 6)
+                peer_change.mac = (const uint8_t *) (mac + 1);
+            net_vif_change(peer_where, made.peer_index, &peer_change);
+        }
+    }
+    net_ns_release(where);
+    net_ns_release(peer_where);
+    return err;
+}
+
+static int net_ns_link_request(struct net_namespace *ns, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len) {
+    if (payload_len < sizeof(struct ifinfomsg_))
+        return _EINVAL;
+    const struct ifinfomsg_ *req = payload;
+    const void *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(*req));
+    size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req)) ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
+    if (!netlink_ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+        return _EPERM;
+    struct net_vif_info vif;
+    int which = net_ns_request_link(ns, req, attrs, attrs_len, &vif);
+    const struct nlattr_ *linkinfo = netlink_attr_find(attrs, attrs_len, IFLA_LINKINFO_NET_NS_);
+
+    if (hdr->nlmsg_type == RTM_DELLINK_) {
+        if (which == 0)
+            return _EOPNOTSUPP;     // the loopback cannot go
+        if (which < 0)
+            return which == -2 ? _EINVAL : _ENODEV;
+        return net_vif_delete(ns, which);
+    }
+    if (which < 0) {
+        // Nothing by that name or number: a new link, if the request says
+        // what kind (RTM_SETLINK never makes one).
+        if (hdr->nlmsg_type != RTM_NEWLINK_ || linkinfo == NULL)
+            return which == -2 && hdr->nlmsg_type != RTM_NEWLINK_ ? _EINVAL :
+                   hdr->nlmsg_type == RTM_NEWLINK_ && which == -2 ? _EOPNOTSUPP : _ENODEV;
+        return net_ns_new_vif(ns, hdr, req, attrs, attrs_len, linkinfo);
+    }
+    if (hdr->nlmsg_type == RTM_NEWLINK_ && (hdr->nlmsg_flags & NLM_F_EXCL_NET_NS_))
+        return _EEXIST;
+    if (linkinfo != NULL) {
+        // A kind that is not the link's own.
+        const struct nlattr_ *kind = netlink_attr_find(linkinfo + 1, linkinfo->nla_len - sizeof(*linkinfo), IFLA_INFO_KIND_NET_NS_);
+        const char *own = which == 0 ? NULL : vif.kind == NET_VIF_VETH ? "veth" : "dummy";
+        if (kind != NULL && (own == NULL || !netlink_attr_streq(kind, own)))
+            return _EOPNOTSUPP;
+    }
+    if (which == 0) {
+        // "lo": up or down, and nowhere else.
+        bool named;
+        struct net_namespace *to;
+        int err = net_ns_named(attrs, attrs_len, &named, &to);
+        net_ns_release(to);
+        if (err < 0)
+            return err;
+        if (named && to != ns)
+            return _EINVAL;     // NETIF_F_NETNS_LOCAL
+        int up = net_ns_request_up(req);
+        if (up >= 0) {
+            atomic_store(&ns->lo_up, up != 0);
+            // Up, the loopback has its addresses, as Linux gives them.
+            if (up) {
+                atomic_store(&ns->lo_addr4, true);
+                atomic_store(&ns->lo_addr6, true);
+            }
+        }
+        return 0;
+    }
+    return net_ns_set_vif(ns, which, req, attrs, attrs_len, req->ifi_index != 0);
+}
+
+static int net_ns_addr_request(struct net_namespace *ns, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len) {
+    if (payload_len < sizeof(struct ifaddrmsg_))
+        return _EINVAL;
+    const struct ifaddrmsg_ *req = payload;
+    if (!netlink_ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+        return _EPERM;
+    bool add = hdr->nlmsg_type == RTM_NEWADDR_;
+    if (req->ifa_index == NET_NS_LO_INDEX) {
+        if (req->ifa_family == AF_INET_)
+            atomic_store(&ns->lo_addr4, add);
+        else if (req->ifa_family == AF_INET6_)
+            atomic_store(&ns->lo_addr6, add);
+        else
+            return _EAFNOSUPPORT;
+        return 0;
+    }
+    if (req->ifa_family != AF_INET_ && req->ifa_family != AF_INET6_)
+        return _EAFNOSUPPORT;
+    const void *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(*req));
+    size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req)) ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
+    struct net_vif_addr addr = {.v6 = req->ifa_family == AF_INET6_, .prefix = req->ifa_prefixlen};
+    size_t size = addr.v6 ? 16 : 4;
+    // IFA_LOCAL is the address; IFA_ADDRESS is it too unless the link is
+    // point-to-point (where it is the far end), which none here is.
+    const struct nlattr_ *local = netlink_attr_find(attrs, attrs_len, IFA_LOCAL_);
+    if (local == NULL)
+        local = netlink_attr_find(attrs, attrs_len, IFA_ADDRESS_);
+    if (local == NULL || local->nla_len < sizeof(*local) + size)
+        return _EINVAL;
+    memcpy(addr.addr, local + 1, size);
+    if (req->ifa_index == 0)
+        return _ENODEV;
+    if (add && (hdr->nlmsg_flags & NLM_F_REPLACE_NET_NS_)) {
+        int err = net_vif_address(ns, (int) req->ifa_index, true, &addr);
+        return err == _EEXIST ? 0 : err;
+    }
+    return net_vif_address(ns, (int) req->ifa_index, add, &addr);
+}
+
+static int net_ns_route_change(struct net_namespace *ns, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len) {
+    if (payload_len < sizeof(struct rtmsg_))
+        return _EINVAL;
+    const struct rtmsg_ *req = payload;
+    if (!netlink_ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+        return _EPERM;
+    if (req->rtm_family != AF_INET_ && req->rtm_family != AF_INET6_)
+        return _EAFNOSUPPORT;
+    const void *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(*req));
+    size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req)) ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
+    uint32_t table = req->rtm_table;
+    const struct nlattr_ *table_attr = netlink_attr_find(attrs, attrs_len, RTA_TABLE_);
+    if (table_attr != NULL && table_attr->nla_len >= sizeof(*table_attr) + 4)
+        memcpy(&table, table_attr + 1, 4);
+    // The main table alone: policy routing has nothing to choose between.
+    if (table != RT_TABLE_MAIN_ && table != RT_TABLE_UNSPEC_NET_NS_)
+        return _EOPNOTSUPP;
+    struct net_vif_route route = {.v6 = req->rtm_family == AF_INET6_, .prefix = req->rtm_dst_len};
+    size_t size = route.v6 ? 16 : 4;
+    const struct nlattr_ *dst = netlink_attr_find(attrs, attrs_len, RTA_DST_);
+    if (dst != NULL) {
+        if (dst->nla_len < sizeof(*dst) + size)
+            return _EINVAL;
+        memcpy(route.dst, dst + 1, size);
+    }
+    const struct nlattr_ *gateway = netlink_attr_find(attrs, attrs_len, RTA_GATEWAY_);
+    if (gateway != NULL) {
+        if (gateway->nla_len < sizeof(*gateway) + size)
+            return _EINVAL;
+        memcpy(route.gateway, gateway + 1, size);
+        route.has_gateway = true;
+    }
+    const struct nlattr_ *oif = netlink_attr_find(attrs, attrs_len, RTA_OIF_);
+    if (oif != NULL && oif->nla_len >= sizeof(*oif) + 4)
+        memcpy(&route.oif, oif + 1, 4);
+    bool add = hdr->nlmsg_type == RTM_NEWROUTE_;
+    if (add && route.oif == 0 && !route.has_gateway)
+        return _EINVAL;
+    int err = net_vif_route_change(ns, add, &route);
+    if (add && err == _EEXIST && (hdr->nlmsg_flags & NLM_F_REPLACE_NET_NS_)) {
+        net_vif_route_change(ns, false, &route);
+        err = net_vif_route_change(ns, true, &route);
+    }
+    return err;
+}
+
+// true when the request was one of this namespace's own to answer (*result
+// is then what netlink_handle_route_request returns).
+static bool net_ns_route_request(struct fd *sock, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len, int *result) {
+    struct net_namespace *ns = sock->socket.net_ns;
+    uint8_t family = payload_len >= 1 ? *(const uint8_t *) payload : AF_UNSPEC;
+    switch (hdr->nlmsg_type) {
+        case RTM_GETLINK_: {
+            struct net_vif_info vifs[NET_NS_MAX_VIFS];
+            if (hdr->nlmsg_flags & NLM_F_DUMP_) {
+                int err = 0;
+                if (family != AF_BRIDGE_) {
+                    err = net_ns_append_lo_link(sock, ns, hdr->nlmsg_seq, NLM_F_MULTI_);
+                    int n = net_vif_list(ns, vifs, NET_NS_MAX_VIFS);
+                    for (int i = 0; err >= 0 && i < n && i < NET_NS_MAX_VIFS; i++)
+                        err = net_ns_append_vif_link(sock, &vifs[i], RTM_NEWLINK_, NLM_F_MULTI_, hdr->nlmsg_seq);
+                }
+                *result = err < 0 ? err : netlink_append_done(sock, hdr->nlmsg_seq);
+                return true;
+            }
+            // One link, by index or by name.
+            if (payload_len < sizeof(struct ifinfomsg_)) {
+                *result = netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EINVAL);
+                return true;
+            }
+            const struct ifinfomsg_ *req = payload;
+            const void *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(*req));
+            size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req)) ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
+            int which = net_ns_request_link(ns, req, attrs, attrs_len, &vifs[0]);
+            int err;
+            if (which == 0)
+                err = net_ns_append_lo_link(sock, ns, hdr->nlmsg_seq, 0);
+            else if (which > 0)
+                err = net_ns_append_vif_link(sock, &vifs[0], RTM_NEWLINK_, 0, hdr->nlmsg_seq);
+            else
+                err = netlink_append_error(sock, hdr->nlmsg_seq, hdr, which == -2 ? _EINVAL : _ENODEV);
+            if (err >= 0 && which >= 0 && (hdr->nlmsg_flags & NLM_F_ACK_))
+                err = netlink_append_error(sock, hdr->nlmsg_seq, hdr, 0);
+            *result = err;
+            return true;
+        }
+        case RTM_GETADDR_: {
+            int err = 0;
+            if (atomic_load(&ns->lo_addr4) && (family == AF_UNSPEC || family == AF_INET_))
+                err = net_ns_append_lo_addr(sock, hdr->nlmsg_seq, false);
+            if (err >= 0 && atomic_load(&ns->lo_addr6) && (family == AF_UNSPEC || family == AF_INET6_))
+                err = net_ns_append_lo_addr(sock, hdr->nlmsg_seq, true);
+            struct net_vif_info vifs[NET_NS_MAX_VIFS];
+            int n = net_vif_list(ns, vifs, NET_NS_MAX_VIFS);
+            for (int i = 0; err >= 0 && i < n && i < NET_NS_MAX_VIFS; i++) {
+                for (int j = 0; err >= 0 && j < vifs[i].n_addrs; j++) {
+                    const struct net_vif_addr *addr = &vifs[i].addrs[j];
+                    if (family == AF_UNSPEC || family == (addr->v6 ? AF_INET6_ : AF_INET_))
+                        err = net_ns_append_vif_addr(sock, hdr->nlmsg_seq, &vifs[i], addr);
+                }
+            }
+            *result = err < 0 ? err : netlink_append_done(sock, hdr->nlmsg_seq);
+            return true;
+        }
+        case RTM_GETROUTE_: {
+            // The main table: what the links' addresses connect, and the
+            // routes added. (The loopback's own are in the local table, which
+            // is not listed here.)
+            struct net_vif_route routes[NET_NS_MAX_VIFS * 2];
+            int n = net_vif_routes(ns, routes, NET_NS_MAX_VIFS * 2);
+            int err = 0;
+            for (int i = 0; err >= 0 && i < n && i < NET_NS_MAX_VIFS * 2; i++)
+                if (family == AF_UNSPEC || family == (routes[i].v6 ? AF_INET6_ : AF_INET_))
+                    err = net_ns_append_vif_route(sock, hdr->nlmsg_seq, &routes[i], ns);
+            *result = err < 0 ? err : netlink_append_done(sock, hdr->nlmsg_seq);
+            return true;
+        }
+        case RTM_NEWADDR_:
+        case RTM_DELADDR_:
+            *result = net_ns_ack(sock, hdr, net_ns_addr_request(ns, hdr, payload, payload_len));
+            return true;
+        case RTM_NEWLINK_:
+        case RTM_SETLINK_NET_NS_:
+        case RTM_DELLINK_:
+            *result = net_ns_ack(sock, hdr, net_ns_link_request(ns, hdr, payload, payload_len));
+            return true;
+        case RTM_NEWROUTE_:
+        case RTM_DELROUTE_NET_NS_:
+            *result = net_ns_ack(sock, hdr, net_ns_route_change(ns, hdr, payload, payload_len));
+            return true;
+    }
+    return false;
+}
+
+int netlink_handle_route_request(struct fd *sock, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len) {
+    if (sock->socket.net_ns != NULL) {
+        int result;
+        if (net_ns_route_request(sock, hdr, payload, payload_len, &result))
+            return result;
+    }
+    // A request to make a link -- one with a kind (IFLA_LINKINFO), naming
+    // none the machine has. The initial namespace's links are the host's, and
+    // nothing makes one there (fs/net_vif.h): EOPNOTSUPP, what Linux says for
+    // a kind it has no driver for. The accepting ack below would leave `ip
+    // link add` reporting success and the caller waiting on an interface that
+    // never appears.
+    if (hdr->nlmsg_type == RTM_NEWLINK_ && payload_len >= sizeof(struct ifinfomsg_)) {
+        const struct ifinfomsg_ *req = payload;
+        const void *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(*req));
+        size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req)) ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
+        const struct nlattr_ *linkinfo = netlink_attr_find(attrs, attrs_len, IFLA_LINKINFO_NET_NS_);
+        char name[IFNAMSIZ_ + 1];
+        if (linkinfo != NULL && req->ifi_index == 0 &&
+                netlink_attr_find(linkinfo + 1, linkinfo->nla_len - sizeof(*linkinfo), IFLA_INFO_KIND_NET_NS_) != NULL &&
+                net_ns_attr_name(netlink_attr_find(attrs, attrs_len, IFLA_IFNAME_), name, sizeof(name)) &&
+                (name[0] == '\0' || if_nametoindex(name) == 0))
+            return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EOPNOTSUPP);
+    }
+    switch (hdr->nlmsg_type) {
+        case RTM_GETLINK_:
+            // Either bit of NLM_F_DUMP makes it a dump, as rtnetlink_rcv_msg
+            // tests it.
+            if (hdr->nlmsg_flags & NLM_F_DUMP_)
+                return netlink_append_route_links(sock, hdr, payload, payload_len);
+            return netlink_append_route_link_get(sock, hdr, payload, payload_len);
+        case RTM_GETADDR_:
+            return netlink_append_route_addrs(sock, hdr, payload, payload_len);
+        case RTM_GETROUTE_:
+            return netlink_append_route_routes(sock, hdr, payload, payload_len);
+        default:
+            // A bare NLMSG_DONE here is wrong for anything but a multi-part
+            // dump terminator -- it doesn't match what a caller doing a
+            // synchronous request/ack call (e.g. sd_netlink_call()-style,
+            // matching on NLMSG_ERROR for its nlmsg_seq) is waiting for, so
+            // that caller's recvmsg() never sees a satisfying reply and
+            // blocks forever. Real Linux only replies at all when NLM_F_ACK
+            // is set on the request; when it does, an accepted-but-
+            // unimplemented request (RTM_NEWLINK/RTM_SETLINK/RTM_DELADDR/...
+            // -- iSH doesn't actually configure anything) gets an
+            // NLMSG_ERROR with error=0, the real ack, not EOPNOTSUPP: a
+            // hard failure here would make callers that treat "the kernel
+            // rejected my request" as fatal (as opposed to "iSH silently
+            // no-ops it") abort setup entirely.
+            //
+            // Except a GET, which Linux always answers, whether or not the
+            // request asked for an ack: with the table, or with EOPNOTSUPP
+            // from rtnetlink_rcv_msg when nothing handles the type. Answering
+            // nothing was survivable while a receive on an empty queue failed
+            // at once with EAGAIN; now that it waits, it was a hang. `ip
+            // neigh` and `ip rule` (RTM_GETNEIGH, RTM_GETRULE), busybox and
+            // iproute2 alike, and iproute2's `ip netconf` (RTM_GETNETCONF)
+            // sat for ever, where before they had spun at 100% CPU. A dump
+            // gets the empty table, which is the table AOK has; a get of one
+            // object, EOPNOTSUPP. A GET is a type whose kind bits,
+            // (type - RTM_BASE) & 3, read 2 (rtnl_msgtype_kind), and only a
+            // real request is one.
+            if ((hdr->nlmsg_flags & NLM_F_REQUEST_) && hdr->nlmsg_type >= RTM_NEWLINK_ &&
+                    ((hdr->nlmsg_type - RTM_NEWLINK_) & 3) == 2) {
+                if (hdr->nlmsg_flags & NLM_F_DUMP_)
+                    return netlink_append_done(sock, hdr->nlmsg_seq);
+                return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EOPNOTSUPP);
+            }
+            if (hdr->nlmsg_flags & NLM_F_ACK_)
+                return netlink_append_error(sock, hdr->nlmsg_seq, hdr, 0);
+            return 0;
+    }
+}

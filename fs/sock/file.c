@@ -1,0 +1,1250 @@
+#include "fs/sock/sock_internal.h"
+
+lock_t peer_lock = LOCK_INITIALIZER;
+
+static ssize_t sock_ioctl_size(int cmd);
+
+static int sock_ifreq_name_from_index(struct ifreq_ *ifreq) {
+    unsigned ifindex = (unsigned) ifreq->ifr_ifru.ifindex;
+    if (ifindex == 0)
+        return _ENODEV;
+    struct if_nameindex *list = if_nameindex();
+    if (list == NULL)
+        return _EIO;
+    int err = _ENODEV;
+    for (struct if_nameindex *entry = list; entry->if_index != 0 || entry->if_name != NULL; entry++) {
+        if (entry->if_index != ifindex || entry->if_name == NULL)
+            continue;
+        memset(ifreq->ifr_name, 0, sizeof(ifreq->ifr_name));
+        strncpy(ifreq->ifr_name, entry->if_name, sizeof(ifreq->ifr_name) - 1);
+        err = 0;
+        break;
+    }
+    if_freenameindex(list);
+    return err;
+}
+
+static int sock_ifreq_index_from_name(struct ifreq_ *ifreq) {
+    if (ifreq->ifr_name[0] == '\0')
+        return _ENODEV;
+    unsigned ifindex = if_nametoindex(ifreq->ifr_name);
+    if (ifindex == 0)
+        return _ENODEV;
+    ifreq->ifr_ifru.ifindex = (int32_t) ifindex;
+    return 0;
+}
+
+static int sock_ifreq_flags_from_name(struct ifreq_ *ifreq) {
+    if (ifreq->ifr_name[0] == '\0')
+        return _ENODEV;
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return _EIO;
+    int err = _ENODEV;
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL)
+            continue;
+        if (strncmp(cursor->ifa_name, ifreq->ifr_name, sizeof(ifreq->ifr_name)) != 0)
+            continue;
+        ifreq->ifr_ifru.flags = (int16_t) netlink_linux_if_flags(cursor->ifa_flags);
+        err = 0;
+        break;
+    }
+    freeifaddrs(addrs);
+    return err;
+}
+
+static int sock_ifreq_txqlen_from_name(struct ifreq_ *ifreq) {
+    if (ifreq->ifr_name[0] == '\0')
+        return _ENODEV;
+    if (if_nametoindex(ifreq->ifr_name) == 0)
+        return _ENODEV;
+    // iSH does not model per-interface queueing. BusyBox's `ip addr` always
+    // probes SIOCGIFTXQLEN rather than reading the IFLA_TXQLEN we already put
+    // in the RTM_NEWLINK dump, so without this it spams "ioctl 0x8942 failed:
+    // Not a tty" (ENOTTY from the realfs passthrough). Report the conventional
+    // Linux default, matching netlink_fill_link_info()'s txqlen.
+    ifreq->ifr_ifru.qlen = 1000;
+    return 0;
+}
+
+static int sock_ifreq_mtu_from_name(struct ifreq_ *ifreq) {
+    if (ifreq->ifr_name[0] == '\0')
+        return _ENODEV;
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return _EIO;
+    int err = _ENODEV;
+    int32_t mtu = 1500;
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL)
+            continue;
+        if (strncmp(cursor->ifa_name, ifreq->ifr_name, sizeof(ifreq->ifr_name)) != 0)
+            continue;
+        err = 0;
+#if defined(__APPLE__)
+        if (cursor->ifa_data != NULL) {
+            const struct if_data *stats = (const struct if_data *) cursor->ifa_data;
+            if (stats->ifi_mtu != 0)
+                mtu = (int32_t) stats->ifi_mtu;
+        }
+#endif
+        break;
+    }
+    freeifaddrs(addrs);
+    if (err < 0)
+        return err;
+    ifreq->ifr_ifru.mtu = mtu;
+    return 0;
+}
+
+static int sock_ifreq_metric_from_name(struct ifreq_ *ifreq) {
+    if (ifreq->ifr_name[0] == '\0')
+        return _ENODEV;
+    if (if_nametoindex(ifreq->ifr_name) == 0)
+        return _ENODEV;
+    // iSH does not model per-route metrics; 0 is the Linux default net-tools/
+    // busybox ifconfig display when a device has none configured.
+    ifreq->ifr_ifru.metric = 0;
+    return 0;
+}
+
+static int sock_ifreq_hwaddr_from_name(struct ifreq_ *ifreq) {
+    if (ifreq->ifr_name[0] == '\0')
+        return _ENODEV;
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return _EIO;
+    int err = _ENODEV;
+    bool is_loopback = false;
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL)
+            continue;
+        if (strncmp(cursor->ifa_name, ifreq->ifr_name, sizeof(ifreq->ifr_name)) != 0)
+            continue;
+        err = 0;
+        if (cursor->ifa_flags & IFF_LOOPBACK)
+            is_loopback = true;
+    }
+    if (err < 0) {
+        freeifaddrs(addrs);
+        return err;
+    }
+
+    memset(&ifreq->ifr_ifru.addr, 0, sizeof(ifreq->ifr_ifru.addr));
+    ifreq->ifr_ifru.addr.family = is_loopback ? ARPHRD_LOOPBACK_ : ARPHRD_ETHER_;
+#if defined(__APPLE__)
+    // A loopback interface has no link-layer address; only look for one on
+    // AF_LINK entries here, mirroring netlink_fill_link_info()'s IFLA_ADDRESS.
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL || cursor->ifa_addr == NULL)
+            continue;
+        if (strcmp(cursor->ifa_name, ifreq->ifr_name) != 0)
+            continue;
+        if (cursor->ifa_addr->sa_family != AF_LINK)
+            continue;
+        const struct sockaddr_dl *sdl = (const struct sockaddr_dl *) cursor->ifa_addr;
+        if (sdl->sdl_alen == 0 || sdl->sdl_alen > sizeof(ifreq->ifr_ifru.addr.data))
+            continue;
+        memcpy(ifreq->ifr_ifru.addr.data, LLADDR(sdl), sdl->sdl_alen);
+        break;
+    }
+#endif
+    freeifaddrs(addrs);
+    return 0;
+}
+
+enum sock_ifreq_addr_field_ {
+    SOCK_IFREQ_ADDR_,
+    SOCK_IFREQ_DSTADDR_,
+    SOCK_IFREQ_BRDADDR_,
+    SOCK_IFREQ_NETMASK_,
+};
+
+// SIOCGIFADDR/DSTADDR/BRDADDR/NETMASK all read a struct sockaddr_in out of the
+// same ifr_ifru.addr slot; only which host-side address they report differs.
+// A device that exists but has no IPv4 configured (in_dev is NULL on real
+// Linux) fails with EADDRNOTAVAIL rather than ENODEV; a device with IPv4 but
+// not point-to-point/broadcast reports 0.0.0.0 for dst/brd, matching Linux.
+static int sock_ifreq_addr_field_from_name(struct ifreq_ *ifreq, enum sock_ifreq_addr_field_ field) {
+    if (ifreq->ifr_name[0] == '\0')
+        return _ENODEV;
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return _EIO;
+    bool device_found = false;
+    bool inet_found = false;
+    uint32_t result = 0;
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL)
+            continue;
+        if (strncmp(cursor->ifa_name, ifreq->ifr_name, sizeof(ifreq->ifr_name)) != 0)
+            continue;
+        device_found = true;
+        if (cursor->ifa_addr == NULL || cursor->ifa_addr->sa_family != AF_INET)
+            continue;
+        inet_found = true;
+        const struct sockaddr *want = NULL;
+        switch (field) {
+            case SOCK_IFREQ_ADDR_:
+                want = cursor->ifa_addr;
+                break;
+            case SOCK_IFREQ_DSTADDR_:
+                if ((cursor->ifa_flags & IFF_POINTOPOINT) && cursor->ifa_dstaddr != NULL)
+                    want = cursor->ifa_dstaddr;
+                break;
+            case SOCK_IFREQ_BRDADDR_:
+                if ((cursor->ifa_flags & IFF_BROADCAST) && cursor->ifa_broadaddr != NULL)
+                    want = cursor->ifa_broadaddr;
+                break;
+            case SOCK_IFREQ_NETMASK_:
+                want = cursor->ifa_netmask;
+                break;
+        }
+        if (want != NULL && want->sa_family == AF_INET)
+            result = ((const struct sockaddr_in *) want)->sin_addr.s_addr;
+        break;
+    }
+    freeifaddrs(addrs);
+    if (!device_found)
+        return _ENODEV;
+    if (!inet_found)
+        return _EADDRNOTAVAIL;
+
+    struct sockaddr_in_ *sin = (struct sockaddr_in_ *) &ifreq->ifr_ifru.addr;
+    memset(sin, 0, sizeof(*sin));
+    sin->sin_family = AF_INET_;
+    sin->sin_addr = result;
+    return 0;
+}
+
+static int sock_ifconf(void *arg) {
+    bool is_64bit = task_is_64bit(current);
+    struct guest_ifconf32_ *ifconf32 = arg;
+    struct guest_ifconf64_ *ifconf64 = arg;
+    int32_t guest_len = is_64bit ? ifconf64->guest_len : ifconf32->guest_len;
+    guest_addr_t guest_buf = is_64bit ? ifconf64->guest_buf : ifconf32->guest_buf;
+
+    struct ifaddrs *addrs = NULL;
+    if (getifaddrs(&addrs) != 0)
+        return _EIO;
+
+    // As Linux dev_ifconf(): a NULL ifc_buf is a size query and ifc_len is
+    // ignored, and with a buffer a negative ifc_len just fits nothing. OpenJDK
+    // makes the size query without setting ifc_len, so refusing a negative
+    // one made NetworkInterface.getNetworkInterfaces() throw (Gradle's "Could
+    // not determine a usable wildcard IP", #572).
+    size_t capacity = guest_len > 0 ? (size_t) guest_len : 0;
+    size_t used = 0;
+    size_t total = 0;
+    size_t entry_size = is_64bit ? sizeof(struct guest_ifreq_addr64_) : sizeof(struct guest_ifreq_addr32_);
+    int err = 0;
+
+    for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
+        if (cursor->ifa_name == NULL || cursor->ifa_addr == NULL)
+            continue;
+        if (cursor->ifa_addr->sa_family != AF_INET)
+            continue;
+
+        struct guest_ifreq_addr64_ entry = {};
+        strncpy(entry.ifr_name, cursor->ifa_name, sizeof(entry.ifr_name) - 1);
+        entry.guest_addr.sin_family = AF_INET_;
+        entry.guest_addr.sin_port = 0;
+        entry.guest_addr.sin_addr = ((const struct sockaddr_in *) cursor->ifa_addr)->sin_addr.s_addr;
+
+        total += entry_size;
+        if (guest_buf == 0 || used + entry_size > capacity)
+            continue;
+        if (user_write(guest_buf + used, &entry, entry_size)) {
+            err = _EFAULT;
+            break;
+        }
+        used += entry_size;
+    }
+
+    freeifaddrs(addrs);
+    if (err < 0)
+        return err;
+
+    int32_t result_len = guest_buf == 0 ? (int32_t) total : (int32_t) used;
+    if (is_64bit)
+        ifconf64->guest_len = result_len;
+    else
+        ifconf32->guest_len = result_len;
+    return 0;
+}
+
+void sock_translate_err(struct fd *fd, int *err) {
+    // on ios, when the device goes to sleep, all connected sockets are killed.
+    // reads/writes return ENOTCONN, which I'm pretty sure is a violation of
+    // posix. so instead, detect this and return ECONNRESET.
+    if (*err == _ENOTCONN) {
+        struct sockaddr addr;
+        socklen_t len = sizeof(addr);
+        if (getpeername(fd->real_fd, &addr, &len) < 0 && errno == EINVAL) {
+            *err = _ECONNRESET;
+            // ...and remember it. The host keeps answering ENOTCONN for as
+            // long as the fd exists, so this used to re-manufacture the same
+            // ECONNRESET on every call while sock_poll went on reporting the
+            // fd readable: poll says ready, recv says error, nothing changes.
+            // chronyd sat at 106% of one core doing that -- 23748 pselect6 and
+            // 47496 failing recvmmsg in 12 seconds of strace, on two fds. A
+            // reset connection reports itself ONCE on every other system.
+            fd->socket.conn_dead = true;
+        }
+    }
+}
+
+// A socket error that has already been taken off the host, if any.
+//
+// Linux hands a pending socket error to whichever call asks first and then
+// clears it. On Darwin that error lives in SO_ERROR, which is read-and-clear --
+// and AOK reads it ITSELF: socket_tcp_connect_write_ready() runs on every
+// sock_poll() of a stream socket. So by the time the guest's recv() arrives the
+// host has nothing left to report and the read looks like a clean end-of-file.
+//
+// Measured rather than reasoned: a TCP peer resetting with SO_LINGER 0 makes
+// recv() report ECONNRESET on the macOS host and on Linux 6.12 alike, and an
+// AOK guest agreed -- until the guest called poll() first, after which the same
+// recv() returned 0 bytes. "The peer reset me" and "the peer closed cleanly"
+// are different answers, and every guest that polls before reading was getting
+// the wrong one.
+//
+// getsockopt(SO_ERROR) already consulted this stash (see the fd.h comment on
+// host_connect_error). The reads have to as well, for the same reason.
+int sock_take_pending_error(struct fd *fd) {
+    int err = fd->socket.host_connect_error;
+    if (err == 0)
+        return 0;
+    fd->socket.host_connect_error = 0;
+    return err_map(err);
+}
+
+// Whether a host socket error is one Linux would never have raised: the
+// ECONNRESET Darwin leaves on an AF_UNIX datagram socket when the socket it is
+// connected to closes (xnu's unp_drop, from the closing socket's unp_detach).
+//
+// On Linux that socket is simply idle. It stays pointed at the dead peer, no
+// error is raised on it, and only its next send finds out. Measured on Linux
+// 6.12, a socketpair whose peer has closed with nothing queued: epoll(EPOLLIN)
+// reports nothing, poll(events=0) is 0, recv(MSG_DONTWAIT) is EAGAIN and
+// SO_ERROR is 0. AOK passed Darwin's error through, as EPOLLIN (the pending
+// error makes the host poll readable), as POLLERR (fs/poll.c's EVFILT_EXCEPT
+// arm) and as ECONNRESET from recv -- whichever looked first, since the error
+// is read-and-clear -- and a send took it too, failing a sendto() to a live
+// address that Linux delivers. So every place that can take it off the host
+// drops it.
+bool sock_host_error_is_peer_gone(struct fd *fd, int host_err) {
+    return host_err == ECONNRESET && fd != NULL && fd->ops == &socket_fdops &&
+        sock_is_unix_dgram(fd);
+}
+
+// For a host recv or send that just failed: whether that was the error above,
+// in which case it is gone now and the caller goes round again. Once per
+// call. The failing call cleared it itself, except for a MSG_PEEK, which
+// leaves a pending error in place -- so clear it here too, or a peek would
+// loop.
+bool sock_io_drop_peer_gone(struct fd *fd, bool *dropped) {
+    if (*dropped || !sock_host_error_is_peer_gone(fd, errno))
+        return false;
+    int so_error;
+    socklen_t so_error_len = sizeof(so_error);
+    sock_host_so_error(fd->real_fd, &so_error, &so_error_len);
+    *dropped = true;
+    return true;
+}
+
+// The error for a send with no destination on an AF_UNIX socket the host has
+// no connection for. Darwin says EDESTADDRREQ where Linux says ENOTCONN --
+// except the first time on a datagram socket whose connected peer has since
+// closed, which Linux reports as ECONNREFUSED, and only then disconnects (see
+// dgram_peer_set in fs/fd.h). Measured on Linux 6.12, for send and write
+// alike: ECONNREFUSED, then ENOTCONN. (For AF_INET both kernels use
+// EDESTADDRREQ.)
+int unix_send_unconnected_err(struct fd *sock, int err) {
+    if (sock->socket.domain != AF_LOCAL_ || (err != _EDESTADDRREQ && err != _ENOTCONN))
+        return err;
+    if (sock->socket.type == SOCK_DGRAM_ && sock->socket.dgram_peer_set) {
+        sock->socket.dgram_peer_set = false;
+        return _ECONNREFUSED;
+    }
+    return _ENOTCONN;
+}
+
+static int sock_poll(struct fd *fd) {
+    if (sock_is_devlog_sink(fd))
+        return POLL_WRITE;
+    if (sock_is_initctl_sink(fd))
+        return POLL_READ | POLL_WRITE | POLL_HUP;
+    if (fd->real_fd < 0) {
+        int types = POLL_WRITE;
+        // netlink_reply_lock (and the fields it guards) only exists in the
+        // "socket" arm of fd->'s union -- other real_fd<0 fd kinds (e.g.
+        // Pasteboard) alias the same bytes for unrelated fields, so this
+        // must stay gated on the domain check.
+        if (fd->socket.domain == AF_NETLINK_) {
+            lock(&fd->socket.netlink_reply_lock, 0);
+            if (fd->socket.netlink_reply_off < fd->socket.netlink_reply_len)
+                types |= POLL_READ;
+            if (fd->socket.netlink_overrun)
+                types |= POLL_ERR;      // the pending ENOBUFS
+            unlock(&fd->socket.netlink_reply_lock);
+        }
+        return types;
+    }
+    // Rebuilt by a checkpoint restore with its peer already closed. Unlike
+    // conn_dead just below, there IS an end-of-file waiting here, and that is
+    // the whole point: Linux reports a peer-closed socket as readable for
+    // exactly that reason, because a read returns 0. So POLL_READ belongs
+    // alongside POLL_HUP. Without it a program that waits for POLLIN before
+    // reading never reads the end-of-file it is being told about -- measured
+    // as revents 0x18 on a restored socket, the failure
+    // docs/historical/build_555_musts.md item 4 describes. Placed ahead of the
+    // half-close discriminator below on purpose: there is no live peer to ask
+    // with a zero-length send, and no half-close to tell apart.
+    if (fd->socket.ckpt_hungup)
+        return POLL_READ | POLL_HUP;
+    // The connection is gone for good -- iOS killed it while the device slept,
+    // and sock_translate_err has already said so once. Report what Linux shows
+    // for a dead connection, and specifically NOT POLL_READ: a poll loop that
+    // is told "readable" and then handed an error by every recv is exactly the
+    // 100%-CPU spin this flag exists to end. A reader still wakes, because
+    // select counts POLL_HUP and POLL_ERR as readable (kernel/poll.c's
+    // SELECT_READ, matching Linux), and gets the end-of-file the read paths
+    // now return.
+    if (fd->socket.conn_dead)
+        return POLL_ERR | POLL_HUP;
+    int types = realfs_poll(fd);
+    // A unix stream or seqpacket socket that is not connected -- never was,
+    // or only bound, or its connect() failed -- is POLLOUT|POLLHUP on Linux
+    // (unix_poll: a connection-based socket in TCP_CLOSE hangs up; measured
+    // 0x14 on 6.12), and nothing at all on Darwin, so a poll on one waited
+    // for ever. labwc did exactly that on the 5th-gen iPad after Xwayland
+    // crashed: its window manager waited on such a socket and the whole
+    // desktop froze. Asked only when the host reported nothing, which a
+    // connected socket almost never does (it is writable), and never of a
+    // listener, which Linux also reports as nothing.
+    if (types == 0 && fd->socket.domain == AF_LOCAL_ && !fd->socket.listening &&
+            (fd->socket.type == SOCK_STREAM_ || fd->socket.type == SOCK_SEQPACKET_)) {
+        struct sockaddr_storage peer;
+        socklen_t peer_len = sizeof(peer);
+        if (getpeername(fd->real_fd, (struct sockaddr *) &peer, &peer_len) < 0 &&
+                errno == ENOTCONN)
+            return POLL_WRITE | POLL_HUP;
+    }
+    // An AF_UNIX datagram socket whose peer has closed polls readable on
+    // Darwin, for the pending error Linux never raises (see
+    // sock_host_error_is_peer_gone). Take it off, and look again. Only when
+    // the host said readable, so an idle socket pays nothing; any other
+    // error is kept for the guest, as every internal SO_ERROR read keeps it.
+    if ((types & POLL_READ) && sock_is_unix_dgram(fd)) {
+        int so_error = 0;
+        socklen_t so_error_len = sizeof(so_error);
+        if (sock_host_so_error(fd->real_fd, &so_error, &so_error_len) == 0 &&
+                so_error != 0) {
+            if (sock_host_error_is_peer_gone(fd, so_error))
+                types = realfs_poll(fd);
+            else if (fd->socket.host_connect_error == 0)
+                fd->socket.host_connect_error = so_error;
+        }
+    }
+    // Darwin's poll() answers POLLHUP when EITHER direction is down, and gives
+    // no way to tell which. Linux keeps them apart: EPOLLRDHUP (with EPOLLIN)
+    // once there is nothing more to read, EPOLLHUP only once both directions
+    // are down. Reporting HUP for a half-close is provably wrong -- the socket
+    // is still writable, and a program treats EPOLLHUP as "connection over"
+    // and drops it.
+    //
+    // So ask about each direction. The read side first, with a poll for
+    // POLLIN alone: that registers only Darwin's read filter, whose EOF means
+    // the peer shut its side (or we shut our read side, which Linux also
+    // reports as RDHUP). Without it there is no RDHUP and no HUP at all, and
+    // the POLLHUP came from our OWN shutdown(SHUT_WR): Linux reports that as
+    // writable and nothing else (measured, 0x4 where AOK said OUT|HUP|RDHUP
+    // 0x2014, docs/historical/build_556_musts.md §3). It matters because the
+    // usual reason to shut down writing is to wait for the reply, and HUP
+    // said none would come.
+    //
+    // Then the write side, with a zero-length send: a single syscall with
+    // nothing to clean up, it transmits no segment, leaves pending inbound
+    // data alone, and returns EPIPE exactly when our own write direction has
+    // gone. (SIGPIPE is ignored process-wide -- kernel/init.c -- so it cannot
+    // fire here.) That alone could not tell our own half-close from the
+    // peer's full close, which is why it is asked second. Only for
+    // connection-oriented sockets: on a datagram socket a zero-length send
+    // would put an empty datagram on the wire.
+    if ((types & POLL_HUP) &&
+            (fd->socket.type == SOCK_STREAM_ || fd->socket.type == SOCK_SEQPACKET_)) {
+        types &= ~POLL_HUP;
+        struct pollfd read_side = {.fd = fd->real_fd, .events = POLLIN};
+        if (poll(&read_side, 1, 0) > 0 && (read_side.revents & POLLHUP)) {
+            types |= POLL_RDHUP;
+            if (send(fd->real_fd, "", 0, MSG_DONTWAIT) < 0 && errno == EPIPE)
+                types |= POLL_HUP;
+        }
+    }
+#if defined(__APPLE__)
+    if (types & POLL_WRITE)
+        sock_trace_tcp_info("poll-write", fd);
+    if ((types & POLL_WRITE) && !socket_tcp_connect_write_ready(fd))
+        types &= ~POLL_WRITE;
+#endif
+    if (fd->socket.ipv6_recverr && fd->socket.ipv6_recverr_fd >= 0) {
+        struct pollfd err_pfd = {
+            .fd = fd->socket.ipv6_recverr_fd,
+            .events = POLLIN,
+        };
+        if (poll(&err_pfd, 1, 0) > 0 && (err_pfd.revents & POLLIN))
+            types |= POLLERR;
+    }
+    return types;
+}
+
+static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
+    if (sock_is_initctl_sink(fd))
+        return 0;
+    if (fd->socket.domain == AF_NETLINK_) {
+        // Mirror recvfrom()/recvmsg(): deliver the buffered netlink reply to a
+        // bare read()/readv() too, waiting for one the same way when the
+        // socket blocks.
+        //
+        // Except for a read of nothing, which Linux's sock_read_iter answers
+        // with 0 before it looks at the queue. Now that an empty queue waits,
+        // passing it on would block a zero-length read until a message came
+        // -- and then eat that message, which recvmsg does and read does not.
+        if (size == 0)
+            return 0;
+        struct iovec iov = {
+            .iov_base = buf,
+            .iov_len = size,
+        };
+        struct msghdr msg = {
+            .msg_iov = &iov,
+            .msg_iovlen = 1,
+        };
+        return netlink_handle_recvmsg(fd, &msg, 0);
+    }
+    if (fd->real_fd < 0)
+        return _EOPNOTSUPP;
+    if (fd->socket.domain == AF_LOCAL_) {
+        // The peer handshake waits with none of the guest's timeout, so an
+        // interruption there is an untimed wait's: restartable.
+        int err = unix_socket_finish_peer(fd);
+        if (err < 0)
+            return signal_restart_or_eintr(err);
+    }
+    // AF_LOCAL datagrams arrive with an in-band cred header (see struct
+    // unix_dgram_cred_hdr): land it in a scratch struct via a 2-iov recvmsg
+    // so the caller's buffer receives only real payload.
+    bool unix_dgram = sock_is_unix_dgram(fd);
+    struct unix_dgram_cred_hdr dgram_hdr = {};
+    struct iovec dgram_iov[2] = {
+        {.iov_base = &dgram_hdr, .iov_len = sizeof(dgram_hdr)},
+        {.iov_base = buf, .iov_len = size},
+    };
+    struct msghdr dgram_msg = {.msg_iov = dgram_iov, .msg_iovlen = 2};
+    bool unix_seqpacket = sock_is_unix_seqpacket(fd);
+    struct unix_seqpacket_hdr seq_hdr = {};
+    ssize_t res = 0;
+    struct socket_io_wait wait = {};
+    bool peer_gone_dropped = false;
+    socket_force_host_nonblock(fd);
+    TASK_MAY_BLOCK {
+        while (1) {
+            errno = 0;
+            if (unix_dgram) {
+                res = recvmsg(fd->real_fd, &dgram_msg, 0);
+            } else if (unix_seqpacket) {
+                struct iovec room = {.iov_base = buf, .iov_len = size};
+                struct msghdr one = {.msg_iov = &room, .msg_iovlen = 1};
+                res = unix_seqpacket_recvmsg(fd, &one, 0, &seq_hdr);
+            } else {
+                res = read(fd->real_fd, buf, size);
+            }
+            if (res >= 0)
+                break;
+            if (sock_io_drop_peer_gone(fd, &peer_gone_dropped))
+                continue;
+            // Before the retry check, whose pending-signal test takes a lock
+            // and can clobber errno.
+            bool host_eintr = errno == EINTR;
+            if (socket_should_retry_io_eintr(fd, 0))
+                continue;
+            if (host_eintr) {
+                // A guest signal cut the host call itself short.
+                //
+                // break, not a goto past the loop: this loop is the whole
+                // body of TASK_MAY_BLOCK, a for loop whose end clears
+                // io_block, and a goto out of it skips that. read(2)'s own
+                // TASK_MAY_BLOCK hid it, but nothing here should rely on that.
+                res = socket_intr_errno(fd, POLLIN, &wait);
+                errno = 0;
+                break;
+            }
+            if ((errno == EAGAIN || errno == EWOULDBLOCK) &&
+                    socket_call_is_blocking(fd, 0)) {
+                int wait_err = socket_wait_ready(fd, POLLIN, &wait);
+                if (wait_err < 0) {
+                    res = wait_err;
+                    errno = 0;
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+    }
+    if (fd->socket.net_emul_icmp && res > 0) {
+        // (A read reports no sender, but takes the message's all the same.)
+        bool v6;
+        uint8_t from[16];
+        net_emul_icmp_from_take(fd, false, &v6, from);
+    }
+    if (res <= 0) {
+        // A pending socket error outranks both EOF and EAGAIN, and AOK's own
+        // poll probe may already have taken it off the host. See
+        // sock_take_pending_error.
+        int pending = sock_take_pending_error(fd);
+        if (pending != 0) {
+            sock_trace("read", fd, -1, pending);
+            return pending;
+        }
+    }
+    if (res < 0) {
+        if (res > -4096 && res < 0 && errno == 0)
+            return res;
+        if (socket_should_map_unix_eperm_to_eagain(fd, 0)) {
+            sock_x11_event("read-eagain", fd, -1, _EAGAIN, size);
+            return _EAGAIN;
+        }
+        int err = errno_map();
+        bool was_dead = fd->socket.conn_dead;
+        sock_translate_err(fd, &err);
+        // Already reported; a connection that is gone reads EOF from here on.
+        if (was_dead && err == _ECONNRESET) {
+            sock_trace("read", fd, 0, 0);
+            return 0;
+        }
+        sock_trace("read", fd, -1, err);
+        if (err == _EAGAIN)
+            sock_x11_event("read-eagain", fd, -1, err, size);
+        else
+            sock_x11_event("read-err", fd, -1, err, size);
+        return err;
+    }
+    // See the recvfrom path: plain read() discards the parcel.
+    if (unix_seqpacket && res >= 0 && seq_hdr.scm_cookie != 0) {
+        struct scm *dropped = unix_dgram_scm_take(seq_hdr.scm_cookie);
+        if (dropped != NULL)
+            scm_free(dropped);
+    }
+    if (unix_dgram && res >= (ssize_t) sizeof(dgram_hdr) &&
+            dgram_hdr.magic == UNIX_DGRAM_CRED_MAGIC) {
+        res -= sizeof(dgram_hdr);
+        // See the recvfrom path: plain read() discards the parcel.
+        if (dgram_hdr.scm_cookie != 0) {
+            struct scm *dropped = unix_dgram_scm_take(dgram_hdr.scm_cookie);
+            if (dropped != NULL)
+                scm_free(dropped);
+        }
+    }
+    sock_trace("read", fd, res, 0);
+    if (res == 0)
+        sock_x11_event("read-eof", fd, 0, 0, size);
+    return res;
+}
+
+static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
+    if (sock_is_devlog_sink(fd) || sock_is_initctl_sink(fd)) {
+        return size;
+    }
+    // Connected to port 0: sent as far as the writer is told (sendto above).
+    if (fd->socket.inet_port0_peer)
+        return size;
+    if (fd->socket.domain == AF_NETLINK_) {
+        // Netlink sockets are emulated in-process (real_fd < 0), so route a bare
+        // write()/writev() through the same request handler as sendto()/sendmsg().
+        // BusyBox's `ip` (and other tools) issue the rtnetlink dump request with
+        // write() rather than send(); without this they hit the real_fd < 0 guard
+        // below and get EOPNOTSUPP ("ip: write error: Not supported").
+        struct iovec iov = {
+            .iov_base = (void *) buf,
+            .iov_len = size,
+        };
+        struct msghdr msg = {
+            .msg_iov = &iov,
+            .msg_iovlen = 1,
+        };
+        return netlink_handle_sendmsg(fd, &msg);
+    }
+    if (fd->real_fd < 0)
+        return _EOPNOTSUPP;
+    sock_trace_write_preview(fd, buf, size);
+    // AF_LOCAL datagrams carry the sender's guest creds in-band; see
+    // struct unix_dgram_cred_hdr.
+    bool unix_dgram = sock_is_unix_dgram(fd);
+    struct unix_dgram_cred_hdr dgram_hdr;
+    struct iovec dgram_iov[2];
+    struct msghdr dgram_msg = {};
+    if (unix_dgram) {
+        unix_dgram_cred_hdr_fill(&dgram_hdr);
+        dgram_iov[0] = (struct iovec) {.iov_base = &dgram_hdr, .iov_len = sizeof(dgram_hdr)};
+        dgram_iov[1] = (struct iovec) {.iov_base = (void *) buf, .iov_len = size};
+        dgram_msg.msg_iov = dgram_iov;
+        dgram_msg.msg_iovlen = 2;
+    }
+    // A connected datagram socket of a private network namespace: connect()
+    // only recorded where it goes (see sys_connect_common).
+    struct sockaddr_max_ emul_dest;
+    uint_t emul_dest_len = 0;
+    bool emul_to = false;
+    if (fd->socket.net_emul_icmp)
+        return net_emul_icmp_send(fd, buf, size, NULL);
+    if (fd->socket.net_emul && sock_net_emul_dgram(fd)) {
+        bool drop;
+        int emul_err = net_emul_send_dest(fd, false, &emul_dest, &emul_dest_len, &emul_to, &drop);
+        if (emul_err < 0)
+            return emul_err;
+        if (drop)
+            return (ssize_t) size;
+    }
+    ssize_t res = 0;
+    // Plain write(2) on a socket is how most guests actually send, and a
+    // blocking one must not come back short. See the sendto path: the host
+    // call is nonblocking now so a fatal signal can reach a parked task, which
+    // makes finishing the request our job.
+    bool send_all = !unix_dgram && socket_call_is_blocking(fd, 0) && socket_is_stream(fd);
+    size_t sent = 0;
+    struct socket_io_wait wait = {};
+    bool peer_gone_dropped = false;
+    socket_force_host_nonblock(fd);
+    bool unix_seqpacket = sock_is_unix_seqpacket(fd);
+    TASK_MAY_BLOCK {
+        while (1) {
+            errno = 0;
+            if (unix_dgram) {
+                res = sendmsg(fd->real_fd, &dgram_msg, 0);
+            } else if (unix_seqpacket) {
+                struct iovec whole = {.iov_base = (void *) buf, .iov_len = size};
+                struct msghdr one = {.msg_iov = &whole, .msg_iovlen = 1};
+                res = unix_seqpacket_sendmsg(fd, &one, 0, 0, NULL);
+            } else if (emul_to) {
+                res = sendto(fd->real_fd, buf, size, 0, (void *) &emul_dest, emul_dest_len);
+            } else {
+                res = write(fd->real_fd, (const char *) buf + sent, size - sent);
+            }
+            if (res >= 0) {
+                if (!send_all)
+                    break;
+                sent += (size_t) res;
+                if (res == 0 || sent >= size) {
+                    res = (ssize_t) sent;
+                    break;
+                }
+                int wait_err = socket_wait_ready(fd, POLLOUT, &wait);
+                if (wait_err < 0) {
+                    res = (ssize_t) sent;
+                    break;
+                }
+                continue;
+            }
+            if (sock_io_drop_peer_gone(fd, &peer_gone_dropped))
+                continue;
+            bool host_eintr = errno == EINTR; // see sock_read
+            if (socket_should_retry_io_eintr(fd, 0))
+                continue;
+            if (host_eintr) {
+                // A guest signal cut the host call itself short. break, as in
+                // sock_read: a goto out of TASK_MAY_BLOCK leaves io_block set.
+                res = sent > 0 ? (ssize_t) sent : socket_intr_errno(fd, POLLOUT, &wait);
+                errno = 0;
+                break;
+            }
+            if ((errno == EAGAIN || errno == EWOULDBLOCK) &&
+                    socket_call_is_blocking(fd, 0)) {
+                int wait_err = socket_wait_ready(fd, POLLOUT, &wait);
+                if (wait_err < 0) {
+                    res = sent > 0 ? (ssize_t) sent : wait_err;
+                    break;
+                }
+                continue;
+            }
+            if (sent > 0)
+                res = (ssize_t) sent;
+            break;
+        }
+    }
+    if (res < 0) {
+        if (res > -4096 && res < 0 && errno == 0)
+            return res;
+        if (socket_should_map_unix_eperm_to_eagain(fd, 0)) {
+            sock_trace("write", fd, -1, _EAGAIN);
+            sock_x11_event("write-eagain", fd, -1, _EAGAIN, size);
+            return _EAGAIN;
+        }
+        int err = errno_map();
+        sock_translate_err(fd, &err);
+        err = unix_send_unconnected_err(fd, err);
+        sock_trace("write", fd, -1, err);
+        if (err == _EAGAIN)
+            sock_x11_event("write-eagain", fd, -1, err, size);
+        else
+            sock_x11_event("write-err", fd, -1, err, size);
+        return err;
+    }
+    if (unix_dgram && res >= (ssize_t) sizeof(dgram_hdr))
+        res -= sizeof(dgram_hdr);
+    sock_trace("write", fd, res, 0);
+    if ((size_t) res != size)
+        sock_x11_event("write-short", fd, res, 0, size);
+    return res;
+}
+
+// The interface ioctls for a socket of a private network namespace
+// (kernel/net_ns.h): "lo", index 1, and the namespace's veth and dummy links
+// (fs/net_vif.h). *handled is false for a command that is not one of them.
+static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *handled) {
+    *handled = true;
+    struct ifreq_ *ifreq = arg;
+    struct net_vif_info vifs[NET_NS_MAX_VIFS];
+    if (cmd == SIOCGIFCONF_) {
+        bool is_64bit = task_is_64bit(current);
+        struct guest_ifconf32_ *ifconf32 = arg;
+        struct guest_ifconf64_ *ifconf64 = arg;
+        int32_t guest_len = is_64bit ? ifconf64->guest_len : ifconf32->guest_len;
+        guest_addr_t guest_buf = is_64bit ? ifconf64->guest_buf : ifconf32->guest_buf;
+        size_t entry_size = is_64bit ? sizeof(struct guest_ifreq_addr64_) : sizeof(struct guest_ifreq_addr32_);
+        // One entry an IPv4 address of an up link, as inet_gifconf makes them.
+        int n = net_vif_list(ns, vifs, NET_NS_MAX_VIFS);
+        if (n > NET_NS_MAX_VIFS)
+            n = NET_NS_MAX_VIFS;
+        size_t total = 0, used = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = -1; i < n; i++) {
+                int count = i < 0 ? (atomic_load(&ns->lo_addr4) ? 1 : 0) : vifs[i].n_addrs;
+                for (int j = 0; j < count; j++) {
+                    if (i >= 0 && (vifs[i].addrs[j].v6 || !vifs[i].up))
+                        continue;
+                    if (pass == 0) {
+                        total += entry_size;
+                        continue;
+                    }
+                    if (guest_buf == 0 || guest_len <= 0 || used + entry_size > (size_t) guest_len)
+                        continue;
+                    struct guest_ifreq_addr64_ entry = {};
+                    strcpy(entry.ifr_name, i < 0 ? "lo" : vifs[i].name);
+                    entry.guest_addr.sin_family = AF_INET_;
+                    if (i < 0)
+                        entry.guest_addr.sin_addr = htonl(INADDR_LOOPBACK);
+                    else
+                        memcpy(&entry.guest_addr.sin_addr, vifs[i].addrs[j].addr, 4);
+                    if (user_write(guest_buf + used, &entry, entry_size))
+                        return _EFAULT;
+                    used += entry_size;
+                }
+            }
+        }
+        int32_t result_len = guest_buf == 0 ? (int32_t) total : (int32_t) used;
+        if (is_64bit)
+            ifconf64->guest_len = result_len;
+        else
+            ifconf32->guest_len = result_len;
+        return 0;
+    }
+    if (cmd == SIOCGIFNAME_) {
+        int index = ifreq->ifr_ifru.ifindex;
+        if (index != NET_NS_LO_INDEX && net_vif_get(ns, index, NULL, &vifs[0]) != 0)
+            return _ENODEV;
+        memset(ifreq->ifr_name, 0, sizeof(ifreq->ifr_name));
+        strcpy(ifreq->ifr_name, index == NET_NS_LO_INDEX ? "lo" : vifs[0].name);
+        return 0;
+    }
+    if (cmd != SIOCGIFINDEX_ && cmd != SIOCGIFFLAGS_ && cmd != SIOCSIFFLAGS_ && cmd != SIOCGIFTXQLEN_ && cmd != SIOCGIFMTU_ &&
+            cmd != SIOCGIFMETRIC_ && cmd != SIOCGIFHWADDR_ && cmd != SIOCGIFADDR_ &&
+            cmd != SIOCGIFDSTADDR_ && cmd != SIOCGIFBRDADDR_ && cmd != SIOCGIFNETMASK_) {
+        *handled = false;
+        return 0;
+    }
+    char name[IFNAMSIZ_ + 1] = "";
+    memcpy(name, ifreq->ifr_name, IFNAMSIZ_);
+    if (strcmp(name, "lo") != 0) {
+        struct net_vif_info *vif = &vifs[0];
+        if (net_vif_get(ns, 0, name, vif) != 0)
+            return _ENODEV;
+        switch (cmd) {
+            case SIOCGIFINDEX_: ifreq->ifr_ifru.ifindex = vif->index; return 0;
+            case SIOCGIFFLAGS_: {
+                unsigned flags = IFF_BROADCAST_LINUX_ | (vif->kind == NET_VIF_DUMMY ? IFF_NOARP_LINUX_ : IFF_MULTICAST_LINUX_);
+                if (vif->up)
+                    flags |= IFF_UP_LINUX_;
+                if (vif->lower_up)
+                    flags |= IFF_RUNNING_LINUX_;
+                ifreq->ifr_ifru.flags = (int16_t) flags;
+                return 0;
+            }
+            case SIOCSIFFLAGS_: {
+                if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+                    return _EPERM;
+                struct net_vif_change change = {.up = (ifreq->ifr_ifru.flags & IFF_UP_LINUX_) != 0};
+                return net_vif_change(ns, vif->index, &change);
+            }
+            case SIOCGIFTXQLEN_: ifreq->ifr_ifru.qlen = 1000; return 0;
+            case SIOCGIFMTU_: ifreq->ifr_ifru.mtu = (int) vif->mtu; return 0;
+            case SIOCGIFMETRIC_: ifreq->ifr_ifru.metric = 0; return 0;
+            case SIOCGIFHWADDR_:
+                memset(&ifreq->ifr_ifru, 0, sizeof(ifreq->ifr_ifru));
+                ifreq->ifr_ifru.addr.family = ARPHRD_ETHER_;
+                memcpy(ifreq->ifr_ifru.addr.data, vif->mac, 6);
+                return 0;
+        }
+        // Its first IPv4 address (the primary, as devinet_ioctl finds it).
+        const struct net_vif_addr *addr = NULL;
+        for (int i = 0; i < vif->n_addrs && addr == NULL; i++)
+            if (!vif->addrs[i].v6)
+                addr = &vif->addrs[i];
+        if (addr == NULL)
+            return _EADDRNOTAVAIL;
+        uint32_t a, mask = addr->prefix == 0 ? 0 : htonl(0xffffffffu << (32 - addr->prefix));
+        memcpy(&a, addr->addr, 4);
+        struct sockaddr_in_ *in = (struct sockaddr_in_ *) &ifreq->ifr_ifru.addr;
+        memset(&ifreq->ifr_ifru, 0, sizeof(ifreq->ifr_ifru));
+        in->sin_family = AF_INET_;
+        in->sin_addr = cmd == SIOCGIFNETMASK_ ? mask : cmd == SIOCGIFBRDADDR_ ? (a | ~mask) : a;
+        return 0;
+    }
+    switch (cmd) {
+        case SIOCGIFINDEX_: ifreq->ifr_ifru.ifindex = NET_NS_LO_INDEX; return 0;
+        case SIOCGIFFLAGS_: ifreq->ifr_ifru.flags = (int16_t) net_ns_lo_flags(ns); return 0;
+        case SIOCSIFFLAGS_: {
+            // `ip link set lo up` the old way (busybox, ifconfig): the same
+            // as RTM_NEWLINK above, addresses included.
+            if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+                return _EPERM;
+            bool up = (ifreq->ifr_ifru.flags & IFF_UP_LINUX_) != 0;
+            atomic_store(&ns->lo_up, up);
+            if (up) {
+                atomic_store(&ns->lo_addr4, true);
+                atomic_store(&ns->lo_addr6, true);
+            }
+            return 0;
+        }
+        case SIOCGIFTXQLEN_: ifreq->ifr_ifru.qlen = 1000; return 0;
+        case SIOCGIFMTU_: ifreq->ifr_ifru.mtu = 65536; return 0;
+        case SIOCGIFMETRIC_: ifreq->ifr_ifru.metric = 0; return 0;
+        case SIOCGIFHWADDR_:
+            memset(&ifreq->ifr_ifru, 0, sizeof(ifreq->ifr_ifru));
+            ifreq->ifr_ifru.addr.family = ARPHRD_LOOPBACK_;
+            return 0;
+    }
+    // An address of "lo": the one it has, once it has it.
+    if (!atomic_load(&ns->lo_addr4))
+        return _EADDRNOTAVAIL;
+    struct sockaddr_in_ *in = (struct sockaddr_in_ *) &ifreq->ifr_ifru.addr;
+    memset(&ifreq->ifr_ifru, 0, sizeof(ifreq->ifr_ifru));
+    in->sin_family = AF_INET_;
+    in->sin_addr = cmd == SIOCGIFNETMASK_ ? htonl(0xff000000u) : htonl(INADDR_LOOPBACK);
+    return 0;
+}
+
+static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
+    if (cmd == SIOCGSKNS_) {
+        // Which network namespace this socket lives in. AOK presents no
+        // network namespaces at all, as a kernel built without CONFIG_NET_NS
+        // does (no /proc/<pid>/ns/net -- see fs/proc/pid.c for why systemd
+        // needs that), so proc_ns_open finds no "net" and this is EINVAL.
+        // lsns sees no ns/net either and does not ask.
+        if (!superuser())
+            return _EPERM;
+        struct fd *ns = proc_ns_open(current->pid, "net");
+        if (ns == NULL || (IS_ERR(ns) && PTR_ERR(ns) == _ENOENT))
+            return _EINVAL;
+        if (IS_ERR(ns))
+            return PTR_ERR(ns);
+        return f_install(ns, O_CLOEXEC_);
+    }
+    if (fd->socket.net_ns != NULL) {
+        bool handled;
+        int err = net_ns_if_ioctl(fd->socket.net_ns, cmd, arg, &handled);
+        if (handled)
+            return err;
+    }
+    // The machine's interfaces are the host's, and not a guest's to set:
+    // what this ioctl has always answered here.
+    if (cmd == SIOCSIFFLAGS_)
+        return _ENOTTY;
+    if (cmd == SIOCGIFNAME_)
+        return sock_ifreq_name_from_index(arg);
+    if (cmd == SIOCGIFCONF_)
+        return sock_ifconf(arg);
+    if (cmd == SIOCGIFINDEX_)
+        return sock_ifreq_index_from_name(arg);
+    if (cmd == SIOCGIFFLAGS_)
+        return sock_ifreq_flags_from_name(arg);
+    if (cmd == SIOCGIFTXQLEN_)
+        return sock_ifreq_txqlen_from_name(arg);
+    if (cmd == SIOCGIFMTU_)
+        return sock_ifreq_mtu_from_name(arg);
+    if (cmd == SIOCGIFMETRIC_)
+        return sock_ifreq_metric_from_name(arg);
+    if (cmd == SIOCGIFHWADDR_)
+        return sock_ifreq_hwaddr_from_name(arg);
+    if (cmd == SIOCGIFADDR_)
+        return sock_ifreq_addr_field_from_name(arg, SOCK_IFREQ_ADDR_);
+    if (cmd == SIOCGIFDSTADDR_)
+        return sock_ifreq_addr_field_from_name(arg, SOCK_IFREQ_DSTADDR_);
+    if (cmd == SIOCGIFBRDADDR_)
+        return sock_ifreq_addr_field_from_name(arg, SOCK_IFREQ_BRDADDR_);
+    if (cmd == SIOCGIFNETMASK_)
+        return sock_ifreq_addr_field_from_name(arg, SOCK_IFREQ_NETMASK_);
+    if (fd->real_fd < 0) {
+        if (cmd == FIONREAD_) {
+            // SIOCINQ on a datagram socket is the size of the NEXT datagram,
+            // not the whole backlog. Gated on the domain like every other
+            // reader of these fields: other real_fd<0 kinds alias the union.
+            dword_t queued = 0;
+            if (fd->socket.domain == AF_NETLINK_) {
+                lock(&fd->socket.netlink_reply_lock, 0);
+                queued = (dword_t) (netlink_reply_datagram_end_locked(fd) -
+                        fd->socket.netlink_reply_off);
+                unlock(&fd->socket.netlink_reply_lock);
+            }
+            *(dword_t *) arg = queued;
+        }
+        else if (cmd == SIOCOUTQ_)
+            // Emulated (netlink) sockets never queue outgoing bytes.
+            *(dword_t *) arg = 0;
+        else
+            return _EINVAL;
+        return 0;
+    }
+    if (cmd == SIOCOUTQ_) {
+        // Linux SIOCOUTQ: bytes still queued in the socket's send buffer.
+        // dbus-broker calls this from socket_dispatch_write() whenever it has
+        // pending output and treats ANY failure as fatal (error_origin ->
+        // main-loop exit 1), so returning ENOTTY here killed the system bus
+        // the first time a connection's output backed up -- which is exactly
+        // what logind's session-scope creation traffic does on login.
+#if defined(__APPLE__)
+        int queued = 0;
+        socklen_t len = sizeof(queued);
+        if (getsockopt(fd->real_fd, SOL_SOCKET, SO_NWRITE, &queued, &len) < 0)
+            return errno_map();
+        *(dword_t *) arg = (dword_t) queued;
+#else
+        int queued = 0;
+        if (ioctl(fd->real_fd, TIOCOUTQ, &queued) < 0)
+            return errno_map();
+        *(dword_t *) arg = (dword_t) queued;
+#endif
+        return 0;
+    }
+    if (cmd == FIONREAD_ && sock_is_unix_seqpacket(fd)) {
+        int queued = unix_seqpacket_queued_bytes(fd);
+        if (queued < 0)
+            return errno_map();
+        *(dword_t *) arg = (dword_t) queued;
+        return 0;
+    }
+    return realfs_ioctl(fd, cmd, arg);
+}
+
+static ssize_t sock_ioctl_size(int cmd) {
+    switch (cmd) {
+        case SIOCGSKNS_:
+            return 0;   // no argument; the answer is the returned descriptor
+        case SIOCOUTQ_:
+            return sizeof(dword_t);
+        case SIOCGIFNAME_:
+        case SIOCGIFCONF_:
+        case SIOCGIFINDEX_:
+        case SIOCGIFFLAGS_:
+        case SIOCSIFFLAGS_:
+        case SIOCGIFTXQLEN_:
+        case SIOCGIFMTU_:
+        case SIOCGIFMETRIC_:
+        case SIOCGIFHWADDR_:
+        case SIOCGIFADDR_:
+        case SIOCGIFDSTADDR_:
+        case SIOCGIFBRDADDR_:
+        case SIOCGIFNETMASK_:
+            if (cmd != SIOCGIFCONF_)
+                return task_is_64bit(current) ? IFREQ_SIZE_64_ : IFREQ_SIZE_32_;
+            return task_is_64bit(current) ? sizeof(struct guest_ifconf64_) : sizeof(struct guest_ifconf32_);
+        default:
+            return realfs_ioctl_size(cmd);
+    }
+}
+
+static int sock_getflags(struct fd *fd) {
+    if (fd->real_fd < 0)
+        return fd->flags;
+    int flags = realfs_getflags(fd);
+    if (flags < 0)
+        return flags;
+    // The host O_NONBLOCK can deliberately diverge from the guest's:
+    // sys_accept4_common keeps listening sockets host-nonblocking forever so
+    // a guest accept can never wedge inside the host accept(). fd->flags
+    // carries the guest's own O_NONBLOCK for the open file description
+    // (maintained by realfs_setflags via f_install/F_SETFL/FIONBIO), so
+    // report that one, not the host's.
+    return (flags & ~O_NONBLOCK_) | (fd->flags & O_NONBLOCK_);
+}
+
+static int sock_setflags(struct fd *fd, dword_t flags) {
+    if (fd->real_fd < 0) {
+        fd->flags = (fd->flags & ~(O_APPEND_ | O_NONBLOCK_)) | (flags & (O_APPEND_ | O_NONBLOCK_));
+        return 0;
+    }
+    // The single choke point for guest F_SETFL and FIONBIO (kernel/fs.c
+    // set_nonblock routes through fd_setflags), and realfs_setflags writes the
+    // guest's flags straight onto the host description -- which drops the
+    // O_NONBLOCK socket_force_host_nonblock() put there. Drop the cache with
+    // it so the next call that can block re-forces.
+    fd->socket.host_nonblock = false;
+    return realfs_setflags(fd, flags);
+}
+
+static int sock_close(struct fd *fd) {
+    sockrestart_end_listen(fd);
+    if (fd->socket.domain == AF_LOCAL_ && fd->socket.listening)
+        unix_listener_unregister(fd);
+    if (fd->socket.domain == AF_NETLINK_) {
+        netlink_notify_unregister(fd);
+        netlink_reply_reset(fd);
+    }
+    if (fd->socket.domain == AF_INET_ && fd->socket.inet_nat_bound)
+        inet_nat_remove_owner(fd);
+    release_unix_names(fd);
+    // Kill any unconsumed peer tokens BEFORE breaking peer links: a cookie
+    // must never resolve to a freed fd, and unix_token_lock (taken first
+    // here and by the consuming side across lookup+link) is what makes the
+    // consume-vs-close race safe.
+    if (fd->socket.domain == AF_LOCAL_)
+        unix_token_unregister_sender(fd);
+    lock(&peer_lock, 0);
+    struct fd *peer = fd->socket.unix_peer;
+    if (peer != NULL)
+        peer->socket.unix_peer = NULL;
+    unlock(&peer_lock);
+    if (fd->socket.domain == AF_LOCAL_) {
+        lock(&fd->lock, 0);
+        struct scm *scm, *tmp;
+        list_for_each_entry_safe(&fd->socket.unix_scm, scm, tmp, queue) {
+            list_remove(&scm->queue);
+            scm_free(scm);
+        }
+        unlock(&fd->lock);
+    }
+    if (fd->socket.ipv6_recverr_fd >= 0) {
+        close(fd->socket.ipv6_recverr_fd);
+        fd->socket.ipv6_recverr_fd = -1;
+    }
+    if (fd->socket.net_emul)
+        net_emul_release(fd);
+    if (fd->socket.net_emul_icmp) {
+        close(fd->socket.net_emul_icmp_fd);
+        free(fd->socket.net_emul_icmp_from);
+        fd->socket.net_emul_icmp_from = NULL;
+        fd->socket.net_emul_icmp = false;
+    }
+    net_ns_release(fd->socket.net_ns);
+    fd->socket.net_ns = NULL;
+    if (fd->real_fd < 0)
+        return 0;
+    if (sock_is_unix_seqpacket(fd))
+        unix_seqpacket_discard_queue(fd);
+    else if (sock_is_unix_dgram(fd))
+        unix_dgram_discard_queue(fd);
+    return realfs_close(fd);
+}
+
+const struct fd_ops socket_fdops = {
+    .name = "socket",
+    .read = sock_read,
+    .write = sock_write,
+    // See socket_intr_errno.
+    .decides_restart = true,
+    .close = sock_close,
+    .poll = sock_poll,
+    .getflags = sock_getflags,
+    .setflags = sock_setflags,
+    .ioctl_size = sock_ioctl_size,
+    .ioctl = sock_ioctl,
+};
+
+#if (defined(__GNUC__) && __GNUC__ >= 8) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Wcast-function-type"
+#endif
+#if defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
+static struct socket_call {
+    syscall_t func;
+    int args;
+} socket_calls[] = {
+    {NULL},
+    {(syscall_t) sys_socket, 3},
+    {(syscall_t) sys_bind, 3},
+    {(syscall_t) sys_connect, 3},
+    {(syscall_t) sys_listen, 2},
+    {(syscall_t) sys_accept, 3},
+    {(syscall_t) sys_getsockname, 3},
+    {(syscall_t) sys_getpeername, 3},
+    {(syscall_t) sys_socketpair, 4},
+    {(syscall_t) sys_send, 4}, // send
+    {(syscall_t) sys_recv, 4}, // recv
+    {(syscall_t) sys_sendto, 6},
+    {(syscall_t) sys_recvfrom, 6},
+    {(syscall_t) sys_shutdown, 2},
+    {(syscall_t) sys_setsockopt, 5},
+    {(syscall_t) sys_getsockopt, 5},
+    {(syscall_t) sys_sendmsg, 3},
+    {(syscall_t) sys_recvmsg, 3},
+    {(syscall_t) sys_accept4, 4},
+    {(syscall_t) sys_recvmmsg, 5},
+    {(syscall_t) sys_sendmmsg, 4},
+};
+// #define SYS_SOCKET    1        /* sys_socket(2)        */
+// #define SYS_BIND    2        /* sys_bind(2)            */
+// #define SYS_CONNECT    3        /* sys_connect(2)        */
+// #define SYS_LISTEN    4        /* sys_listen(2)        */
+// #define SYS_ACCEPT    5        /* sys_accept(2)        */
+// #define SYS_GETSOCKNAME    6        /* sys_getsockname(2)        */
+// #define SYS_GETPEERNAME    7        /* sys_getpeername(2)        */
+// #define SYS_SOCKETPAIR    8        /* sys_socketpair(2)        */
+// #define SYS_SEND    9        /* sys_send(2)            */
+// #define SYS_RECV    10        /* sys_recv(2)            */
+// #define SYS_SENDTO    11        /* sys_sendto(2)        */
+// #define SYS_RECVFROM    12        /* sys_recvfrom(2)        */
+// #define SYS_SHUTDOWN    13        /* sys_shutdown(2)        */
+// #define SYS_SETSOCKOPT    14        /* sys_setsockopt(2)        */
+// #define SYS_GETSOCKOPT    15        /* sys_getsockopt(2)        */
+// #define SYS_SENDMSG    16        /* sys_sendmsg(2)        */
+// #define SYS_RECVMSG    17        /* sys_recvmsg(2)        */
+// #define SYS_ACCEPT4    18        /* sys_accept4(2)        */
+// #define SYS_RECVMMSG    19        /* sys_recvmmsg(2)        */
+// #define SYS_SENDMMSG    20        /* sys_sendmmsg(2)        */
+
+int_t sys_socketcall_guest(dword_t call_num, guest_addr_t args_addr) {
+    STRACE("%d ", call_num);
+    if (call_num < 1 || call_num >= sizeof(socket_calls)/sizeof(socket_calls[0]))
+        return _EINVAL;
+    struct socket_call call = socket_calls[call_num];
+    if (call.func == NULL) {
+        FIXME("socketcall %d (%s:%d)", call_num, current->comm, current->pid);
+        return _ENOSYS;
+    }
+
+    dword_t args[6];
+    if (user_read(args_addr, args, sizeof(dword_t) * call.args))
+        return _EFAULT;
+    int_t result = call.func(args[0], args[1], args[2], args[3], args[4], args[5]);
+    return result;
+}
+
+int_t sys_socketcall(dword_t call_num, addr_t args_addr) {
+    return sys_socketcall_guest(call_num, args_addr);
+}
+
+// ------------------------------------------------- checkpoint save/restore
+//

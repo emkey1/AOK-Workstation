@@ -79,7 +79,6 @@
 		497F6D0F254E5EA600C82F46 /* proc.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6BDD254E5C0D00C82F46 /* proc.c */; };
 		497F6D10254E5EA600C82F46 /* pty.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6C06254E5C0E00C82F46 /* pty.c */; };
 		497F6D11254E5EA600C82F46 /* real.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6C04254E5C0E00C82F46 /* real.c */; };
-		497F6D12254E5EA600C82F46 /* sock.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6BF7254E5C0E00C82F46 /* sock.c */; };
 		497F6D13254E5EA600C82F46 /* sockrestart.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6BFB254E5C0E00C82F46 /* sockrestart.c */; };
 		497F6D14254E5EA600C82F46 /* stat.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6BE3254E5C0D00C82F46 /* stat.c */; };
 		497F6D15254E5EA600C82F46 /* tmp.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6BEB254E5C0D00C82F46 /* tmp.c */; };
@@ -601,7 +600,6 @@
 		497F6BF4254E5C0D00C82F46 /* net.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = net.h; sourceTree = "<group>"; };
 		497F6BF5254E5C0E00C82F46 /* proc.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = proc.h; sourceTree = "<group>"; };
 		497F6BF6254E5C0E00C82F46 /* poll.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = poll.c; sourceTree = "<group>"; };
-		497F6BF7254E5C0E00C82F46 /* sock.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = sock.c; sourceTree = "<group>"; };
 		497F6BF8254E5C0E00C82F46 /* real.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = real.h; sourceTree = "<group>"; };
 		497F6BF9254E5C0E00C82F46 /* dir.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = dir.c; sourceTree = "<group>"; };
 		497F6BFA254E5C0E00C82F46 /* sockrestart.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = sockrestart.h; sourceTree = "<group>"; };
@@ -1609,7 +1607,6 @@
 				497F6C06254E5C0E00C82F46 /* pty.c */,
 				497F6C04254E5C0E00C82F46 /* real.c */,
 				497F6BF8254E5C0E00C82F46 /* real.h */,
-				497F6BF7254E5C0E00C82F46 /* sock.c */,
 				497F6BE1254E5C0D00C82F46 /* sock.h */,
 				497F6BFB254E5C0E00C82F46 /* sockrestart.c */,
 				497F6BFA254E5C0E00C82F46 /* sockrestart.h */,
@@ -2397,7 +2394,6 @@
 				497F6D0F254E5EA600C82F46 /* proc.c in Sources */,
 				497F6D10254E5EA600C82F46 /* pty.c in Sources */,
 				497F6D11254E5EA600C82F46 /* real.c in Sources */,
-				497F6D12254E5EA600C82F46 /* sock.c in Sources */,
 				5D4E7DF82B1E68EB006BA7D4 /* ro_locks.c in Sources */,
 				497F6D13254E5EA600C82F46 /* sockrestart.c in Sources */,
 				5D4E7DFA2B1E68F6006BA7D4 /* rw_locks.c in Sources */,
