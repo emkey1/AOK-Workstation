@@ -245,6 +245,227 @@ static _Thread_local int exec_plan_error;
 static void exec_setid_plan_file(struct exec_setid *plan, struct fd *fd,
         const struct statbuf *stat);
 
+// The heap's start and its reserved headroom, once the segments are mapped.
+static void exec_place_heap(struct task *save, struct elf_info header, struct exec_aslr aslr,
+        pages_t brk_headroom_pages) {
+    // The heap's start, randomized (randomize_va_space 2). The pages between
+    // the image and it are left unmapped, as on Linux.
+    if (aslr.brk_shift != 0 && save->mm->start_brk != 0) {
+        guest_addr_t shifted = save->mm->start_brk + ((guest_addr_t) aslr.brk_shift << PAGE_BITS);
+        if (elf_value_fits_addr(header.abi, shifted) &&
+                pt_is_hole(save->mem, PAGE(save->mm->start_brk), aslr.brk_shift))
+            save->mm->start_brk = save->mm->brk = shifted;
+    }
+
+    if (brk_headroom_pages > 0 && save->mm->start_brk != 0) {
+        // find_hole_for_elf() above only computed an address gap; nothing
+        // stops a later mmap() (ld.so, thread stacks, a GC's own segment
+        // allocation, ...) from landing in it and colliding with a
+        // subsequent brk() once the heap grows that far — sys_brk_guest
+        // requires pt_is_hole() over the new range and silently refuses to
+        // grow otherwise. Record the headroom as a plain [start, end) range
+        // on mem (brk_reserve_start/end) so pt_is_hole()/pt_find_hole() treat
+        // it as occupied, and sys_brk_guest claims prefixes of it for real as
+        // the heap grows into it. Deliberately NOT materialized as real
+        // page-table entries: those would have to be walked and
+        // copy-on-write'd by every future fork() of this process, which for
+        // a 1 GiB headroom made every fork() of a dynamic-PIE arm64/riscv64
+        // binary ruinously slow (~65x measured). Best-effort: if the range
+        // isn't actually free (shouldn't happen, find_hole_for_elf sized the
+        // hole to include it) just skip the reservation rather than failing
+        // exec.
+        page_t reserve_start = PAGE(BYTES_ROUND_UP(save->mm->start_brk));
+        page_t mmap_ceiling = save->mem->mmap_ceiling;
+        pages_t reserve_pages = brk_headroom_pages;
+        if (reserve_start >= mmap_ceiling)
+            reserve_pages = 0;
+        else if (reserve_start + reserve_pages > mmap_ceiling)
+            reserve_pages = mmap_ceiling - reserve_start;
+        if (reserve_pages > 0 && pt_is_hole(save->mem, reserve_start, reserve_pages)) {
+            save->mem->brk_reserve_start = reserve_start;
+            save->mem->brk_reserve_end = reserve_start + reserve_pages;
+        }
+    }
+}
+
+// The new stack's bounds and the memlock limit, from the rlimits.
+static void exec_set_stack_limits(struct task *save, page_t stack_page) {
+    // Record where the stack starts and how far down it may grow. Linux bounds
+    // stack expansion at RLIMIT_STACK measured from the stack's top; without
+    // this the only thing stopping a runaway recursion is whatever it collides
+    // with, which on a 64-bit guest is hundreds of megabytes away. See
+    // mem_growsdown_allowed. RLIM_INFINITY is passed through as 0, meaning
+    // "no rlimit bound" -- the guard gap still applies.
+    rlim_t_ stack_limit = rlimit(RLIMIT_STACK_);
+    mem_set_stack_bounds(save->mem, stack_page + 1,
+                         stack_limit == RLIM_INFINITY_ ? 0 : (uint64_t) stack_limit);
+    // prlimit64 from another process pushes a new limit into this space
+    // (rlimit_set), and it may have landed between the read and the store
+    // above, which would leave the older value. The new space is already
+    // installed as current->mm, so any change made after this re-read is
+    // pushed into it by its setter. Reading once more closes the gap.
+    rlim_t_ stack_limit_now = rlimit(RLIMIT_STACK_);
+    if (stack_limit_now != stack_limit)
+        mem_set_stack_bounds(save->mem, 0,
+                             stack_limit_now == RLIM_INFINITY_ ? 0 : (uint64_t) stack_limit_now);
+    // RLIMIT_MEMLOCK too, which a locked stack may not grow past (struct mem's
+    // memlock_limit_pages), read after the space is installed for the same
+    // reason as the re-read above.
+    rlim_t_ memlock_limit = rlimit(RLIMIT_MEMLOCK_);
+    mem_set_memlock_limit(save->mem, (uint64_t) memlock_limit, memlock_limit == RLIM_INFINITY_);
+}
+
+// AT_HWCAP: on aarch64, advertise exactly the ISA features the JIT
+// implements, so libc/OpenSSL take their accelerated paths.
+//   FP(0) ASIMD(1) AES(3) PMULL(4) SHA1(5) SHA2(6) CRC32(7)
+//   ATOMICS(8) CPUID(11) LRCPC(15) SHA3(17) SHA512(21) ILRCPC(26),
+// matching
+// the ID registers gen.c serves. These hold on EVERY host device:
+// CRC32 and SHA512 run as soft fallbacks where the host CPU lacks
+// the instruction (pre-A10 / pre-A13 — see gen.c's
+// arm64_probe_host_caps), the SHA3 ops are baseline NEON, the LSE
+// atomics run through C helpers, and LDAPR, LDAPUR and STLUR are a
+// plain access and a barrier. Deliberately NOT set: ASIMDDP (nothing
+// implements SDOT/UDOT yet). amd64 keeps 0 (that path
+// predates any x86 HWCAP need). Kept in sync with the ID_AA64ISAR0
+// and ISAR1 values.
+static qword_t exec_hwcap(void) {
+    qword_t hwcap = 0;
+    if (current->abi == GUEST_ABI_ARM64)
+        // CPUID: `mrs` of MIDR, MPIDR, REVIDR and the ID registers works
+        // from EL0 (gen.c answers them). /proc/cpuinfo has said "cpuid"
+        // all along; the bit that libraries actually test was missing,
+        // and MIDR itself was SIGILL.
+        hwcap = (1u << 0) | (1u << 1) | (1u << 3) | (1u << 4) |
+                (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8) |
+                (1u << 11) | (1u << 15) | (1u << 17) | (1u << 21) |
+                (1u << 26);
+    // riscv64 COMPAT_HWCAP_ISA_*: one bit per ISA letter (bit = c-'a'):
+    // rv64imafdcv. Linux has no bits here for the multi-letter extensions
+    // (Zba/Zbb/Zbs/Zicond, Zvbb ...); those are in riscv_hwprobe and
+    // /proc/cpuinfo. V goes when the process has it off (PR_RISCV_V_*).
+    if (current->abi == GUEST_ABI_RISCV64) {
+        hwcap = (1u << ('i' - 'a')) | (1u << ('m' - 'a')) |
+                (1u << ('a' - 'a')) | (1u << ('f' - 'a')) |
+                (1u << ('d' - 'a')) | (1u << ('c' - 'a'));
+        if (riscv64_v_enabled(current))
+            hwcap |= 1u << ('v' - 'a');
+    }
+    // ppc64: PPC_FEATURE_32|64|ALTIVEC|FPU|MMU|ARCH_2_05|ARCH_2_06|VSX|
+    // TRUE_LE, and in AT_HWCAP2 ARCH_2_07|ISEL: a POWER8 without DFP, HTM,
+    // the crypto ops, TAR, EBB or scv, which the gadgets do not have.
+    if (current->abi == GUEST_ABI_PPC64)
+        hwcap = 0x80000000u | 0x40000000u | 0x10000000u | 0x08000000u |
+                0x04000000u | 0x00001000u | 0x00000100u | 0x00000080u |
+                0x00000002u;
+    return hwcap;
+}
+
+// AT_HWCAP2: MOPS(43) on aarch64, the CPY/CPYF/SET memcpy and memset
+// instructions (jit/arm64_mops.c); glibc then picks __memcpy_mops
+// and friends. Matches ID_AA64ISAR2.MOPS in gen.c. ISH_MOPS=0 hides it.
+static qword_t exec_hwcap2(void) {
+    qword_t hwcap2 = 0;
+    if (current->abi == GUEST_ABI_ARM64 && arm64_mops_advertised())
+        hwcap2 = 1ull << 43;
+    if (current->abi == GUEST_ABI_PPC64)
+        hwcap2 = 0x80000000u | 0x08000000u;
+    return hwcap2;
+}
+
+// Every register of every guest engine as Linux's start_thread leaves it,
+// starting at `entry` with the stack at `sp`.
+static void exec_start_thread(struct task *save, guest_addr_t entry, guest_addr_t sp) {
+    save->cpu.amd64_syscall = (struct amd64_syscall_state) {};
+    // Every XSAVE component in its initial configuration, as Linux's
+    // start_thread leaves the FPU: x87 registers empty, nothing flagged,
+    // MXCSR 1F80H, every vector and opmask register zero -- none of the old
+    // image's -- and the MMX registers with them (they are the x87's).
+    xsave_init_state(&save->cpu);
+
+    memset(save->cpu.amd64_regs, 0, sizeof(save->cpu.amd64_regs));
+    // Linux's start_thread loads 0 into ES, DS, FS and GS.
+    memset(save->cpu.amd64_sreg, 0, sizeof(save->cpu.amd64_sreg));
+    // Or, for a 32-bit image, 0x2b into ES, DS and SS and 0 into FS and GS,
+    // and flush_thread empties the TLS entries. This clears tls_ptr too,
+    // which is amd64's FS base as well as i386's GS base.
+    i386_sreg_exec_reset(&save->cpu);
+    // start_thread clears the amd64 GS base with FS's (loading __USER_DS
+    // first on a CPU whose null selector would keep a base).
+    save->cpu.amd64_gs_base = 0;
+    save->cpu.amd64_rip = entry;
+    save->cpu.amd64_regs[amd64_rsp] = sp;
+    memset(save->cpu.amd64_store_trace, 0, sizeof(save->cpu.amd64_store_trace));
+    save->cpu.amd64_store_trace_next = 0;
+
+    save->cpu.esp = (addr_t) sp;
+    save->cpu.eip = (addr_t) entry;
+    save->cpu.eax = 0;
+    save->cpu.ebx = 0;
+    save->cpu.ecx = 0;
+    save->cpu.edx = 0;
+    save->cpu.esi = 0;
+    save->cpu.edi = 0;
+    save->cpu.ebp = 0;
+    collapse_flags(&save->cpu);
+    save->cpu.eflags = 0;
+
+    // Unconditional like the i386/amd64 blocks above — struct cpu_state's
+    // arm64 fields are always-present siblings (aarch64_guest_plan.md
+    // patch 2), so there's no harm initializing them for a non-arm64 task;
+    // only the abi-matched engine ever reads them.
+    memset(save->cpu.arm64_regs, 0, sizeof(save->cpu.arm64_regs));
+    save->cpu.arm64_pc = entry;
+    save->cpu.arm64_sp = sp;
+    save->cpu.arm64_nzcv = 0;
+    save->cpu.arm64_excl_addr = UINT64_MAX;
+    save->cpu.arm64_excl_val = 0;
+    save->cpu.arm64_fpsr = 0;
+    save->cpu.arm64_fpcr = 0;
+    memset(save->cpu.arm64_v, 0, sizeof(save->cpu.arm64_v));
+
+    // riscv64, same unconditional-sibling rationale as the arm64 block.
+    // regs[0] is the hardwired-zero x0 and must stay 0; sp is x2.
+    memset(save->cpu.riscv64_regs, 0, sizeof(save->cpu.riscv64_regs));
+    save->cpu.riscv64_zero_sink = 0;
+    save->cpu.riscv64_pc = entry;
+    save->cpu.riscv64_regs[riscv64_sp] = sp;
+    save->cpu.riscv64_res_addr = UINT64_MAX;
+    save->cpu.riscv64_res_val = 0;
+    memset(save->cpu.riscv64_f, 0, sizeof(save->cpu.riscv64_f));
+    save->cpu.riscv64_fcsr = 0;
+    // V: zeroed registers, and vtype with vill set (no vsetvl yet), as
+    // after a reset.
+    memset(save->cpu.riscv64_v, 0, sizeof(save->cpu.riscv64_v));
+    save->cpu.riscv64_vl = 0;
+    save->cpu.riscv64_vtype = 1ull << 63;
+    save->cpu.riscv64_vstart = 0;
+    save->cpu.riscv64_vxrm = 0;
+    save->cpu.riscv64_vxsat = 0;
+
+    // ppc64, the same. Linux's start_thread for an ELFv2 image: r1 the stack,
+    // r12 the entry (its global entry point computes the TOC from r12), the
+    // rest 0, FPSCR and VSCR 0 but VSCR[NJ], which a fresh POWER8 thread has.
+    memset(save->cpu.ppc64_gpr, 0, sizeof(save->cpu.ppc64_gpr));
+    save->cpu.ppc64_gpr[1] = sp;
+    save->cpu.ppc64_gpr[12] = entry;
+    save->cpu.ppc64_zero = 0;
+    save->cpu.ppc64_pc = entry;
+    save->cpu.ppc64_lr = 0;
+    save->cpu.ppc64_ctr = 0;
+    memset(save->cpu.ppc64_cr, 0, sizeof(save->cpu.ppc64_cr));
+    save->cpu.ppc64_so = save->cpu.ppc64_ov = save->cpu.ppc64_ca = 0;
+    save->cpu.ppc64_ov32 = save->cpu.ppc64_ca32 = 0;
+    save->cpu.ppc64_xer_rest = 0;
+    save->cpu.ppc64_fpscr = 0;
+    save->cpu.ppc64_vscr = 0x10000;
+    save->cpu.ppc64_vrsave = 0;
+    save->cpu.ppc64_res_addr = UINT64_MAX;
+    save->cpu.ppc64_res_size = 0;
+    save->cpu.ppc64_res_val = save->cpu.ppc64_res_val_hi = 0;
+    memset(save->cpu.ppc64_vsr, 0, sizeof(save->cpu.ppc64_vsr));
+}
+
 static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv, struct exec_args envp) {
     intptr_t err = 0;
     struct task *save = current;
@@ -474,44 +695,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
             save->mm->start_brk = save->mm->brk = BYTES_ROUND_UP(brk);
     }
 
-    // The heap's start, randomized (randomize_va_space 2). The pages between
-    // the image and it are left unmapped, as on Linux.
-    if (aslr.brk_shift != 0 && save->mm->start_brk != 0) {
-        guest_addr_t shifted = save->mm->start_brk + ((guest_addr_t) aslr.brk_shift << PAGE_BITS);
-        if (elf_value_fits_addr(header.abi, shifted) &&
-                pt_is_hole(save->mem, PAGE(save->mm->start_brk), aslr.brk_shift))
-            save->mm->start_brk = save->mm->brk = shifted;
-    }
-
-    if (brk_headroom_pages > 0 && save->mm->start_brk != 0) {
-        // find_hole_for_elf() above only computed an address gap; nothing
-        // stops a later mmap() (ld.so, thread stacks, a GC's own segment
-        // allocation, ...) from landing in it and colliding with a
-        // subsequent brk() once the heap grows that far — sys_brk_guest
-        // requires pt_is_hole() over the new range and silently refuses to
-        // grow otherwise. Record the headroom as a plain [start, end) range
-        // on mem (brk_reserve_start/end) so pt_is_hole()/pt_find_hole() treat
-        // it as occupied, and sys_brk_guest claims prefixes of it for real as
-        // the heap grows into it. Deliberately NOT materialized as real
-        // page-table entries: those would have to be walked and
-        // copy-on-write'd by every future fork() of this process, which for
-        // a 1 GiB headroom made every fork() of a dynamic-PIE arm64/riscv64
-        // binary ruinously slow (~65x measured). Best-effort: if the range
-        // isn't actually free (shouldn't happen, find_hole_for_elf sized the
-        // hole to include it) just skip the reservation rather than failing
-        // exec.
-        page_t reserve_start = PAGE(BYTES_ROUND_UP(save->mm->start_brk));
-        page_t mmap_ceiling = save->mem->mmap_ceiling;
-        pages_t reserve_pages = brk_headroom_pages;
-        if (reserve_start >= mmap_ceiling)
-            reserve_pages = 0;
-        else if (reserve_start + reserve_pages > mmap_ceiling)
-            reserve_pages = mmap_ceiling - reserve_start;
-        if (reserve_pages > 0 && pt_is_hole(save->mem, reserve_start, reserve_pages)) {
-            save->mem->brk_reserve_start = reserve_start;
-            save->mem->brk_reserve_end = reserve_start + reserve_pages;
-        }
-    }
+    exec_place_heap(save, header, aslr, brk_headroom_pages);
 
     qword_t entry_q = (qword_t) bias + header.entry_point;
     if (!elf_value_fits_addr(header.abi, entry_q)) {
@@ -579,29 +763,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
     if ((err = pt_map_nothing(save->mem, stack_page, 1,
             P_READ | P_WRITE | P_GROWSDOWN | (exec_stack ? P_EXEC : 0))) < 0)
         goto beyond_hope;
-    // Record where the stack starts and how far down it may grow. Linux bounds
-    // stack expansion at RLIMIT_STACK measured from the stack's top; without
-    // this the only thing stopping a runaway recursion is whatever it collides
-    // with, which on a 64-bit guest is hundreds of megabytes away. See
-    // mem_growsdown_allowed. RLIM_INFINITY is passed through as 0, meaning
-    // "no rlimit bound" -- the guard gap still applies.
-    rlim_t_ stack_limit = rlimit(RLIMIT_STACK_);
-    mem_set_stack_bounds(save->mem, stack_page + 1,
-                         stack_limit == RLIM_INFINITY_ ? 0 : (uint64_t) stack_limit);
-    // prlimit64 from another process pushes a new limit into this space
-    // (rlimit_set), and it may have landed between the read and the store
-    // above, which would leave the older value. The new space is already
-    // installed as current->mm, so any change made after this re-read is
-    // pushed into it by its setter. Reading once more closes the gap.
-    rlim_t_ stack_limit_now = rlimit(RLIMIT_STACK_);
-    if (stack_limit_now != stack_limit)
-        mem_set_stack_bounds(save->mem, 0,
-                             stack_limit_now == RLIM_INFINITY_ ? 0 : (uint64_t) stack_limit_now);
-    // RLIMIT_MEMLOCK too, which a locked stack may not grow past (struct mem's
-    // memlock_limit_pages), read after the space is installed for the same
-    // reason as the re-read above.
-    rlim_t_ memlock_limit = rlimit(RLIMIT_MEMLOCK_);
-    mem_set_memlock_limit(save->mem, (uint64_t) memlock_limit, memlock_limit == RLIM_INFINITY_);
+    exec_set_stack_limits(save, stack_page);
     write_unlock(&save->mem->lock);
     mem_locked = false;
 
@@ -723,59 +885,11 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
         p += sizeof(aux);
         save->mm->auxv_end = p;
     } else {
-        // AT_HWCAP: on aarch64, advertise exactly the ISA features the JIT
-        // implements, so libc/OpenSSL take their accelerated paths.
-        //   FP(0) ASIMD(1) AES(3) PMULL(4) SHA1(5) SHA2(6) CRC32(7)
-        //   ATOMICS(8) CPUID(11) LRCPC(15) SHA3(17) SHA512(21) ILRCPC(26),
-        // matching
-        // the ID registers gen.c serves. These hold on EVERY host device:
-        // CRC32 and SHA512 run as soft fallbacks where the host CPU lacks
-        // the instruction (pre-A10 / pre-A13 — see gen.c's
-        // arm64_probe_host_caps), the SHA3 ops are baseline NEON, the LSE
-        // atomics run through C helpers, and LDAPR, LDAPUR and STLUR are a
-        // plain access and a barrier. Deliberately NOT set: ASIMDDP (nothing
-        // implements SDOT/UDOT yet). amd64 keeps 0 (that path
-        // predates any x86 HWCAP need). Kept in sync with the ID_AA64ISAR0
-        // and ISAR1 values.
         // the V setting the new image gets (PR_RISCV_V_SET_CONTROL's next),
         // before AT_HWCAP says whether it has V
         riscv64_v_ctrl_exec(current);
-        qword_t hwcap = 0;
-        if (current->abi == GUEST_ABI_ARM64)
-            // CPUID: `mrs` of MIDR, MPIDR, REVIDR and the ID registers works
-            // from EL0 (gen.c answers them). /proc/cpuinfo has said "cpuid"
-            // all along; the bit that libraries actually test was missing,
-            // and MIDR itself was SIGILL.
-            hwcap = (1u << 0) | (1u << 1) | (1u << 3) | (1u << 4) |
-                    (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8) |
-                    (1u << 11) | (1u << 15) | (1u << 17) | (1u << 21) |
-                    (1u << 26);
-        // riscv64 COMPAT_HWCAP_ISA_*: one bit per ISA letter (bit = c-'a'):
-        // rv64imafdcv. Linux has no bits here for the multi-letter extensions
-        // (Zba/Zbb/Zbs/Zicond, Zvbb ...); those are in riscv_hwprobe and
-        // /proc/cpuinfo. V goes when the process has it off (PR_RISCV_V_*).
-        if (current->abi == GUEST_ABI_RISCV64) {
-            hwcap = (1u << ('i' - 'a')) | (1u << ('m' - 'a')) |
-                    (1u << ('a' - 'a')) | (1u << ('f' - 'a')) |
-                    (1u << ('d' - 'a')) | (1u << ('c' - 'a'));
-            if (riscv64_v_enabled(current))
-                hwcap |= 1u << ('v' - 'a');
-        }
-        // ppc64: PPC_FEATURE_32|64|ALTIVEC|FPU|MMU|ARCH_2_05|ARCH_2_06|VSX|
-        // TRUE_LE, and in AT_HWCAP2 ARCH_2_07|ISEL: a POWER8 without DFP, HTM,
-        // the crypto ops, TAR, EBB or scv, which the gadgets do not have.
-        if (current->abi == GUEST_ABI_PPC64)
-            hwcap = 0x80000000u | 0x40000000u | 0x10000000u | 0x08000000u |
-                    0x04000000u | 0x00001000u | 0x00000100u | 0x00000080u |
-                    0x00000002u;
-        // AT_HWCAP2: MOPS(43) on aarch64, the CPY/CPYF/SET memcpy and memset
-        // instructions (jit/arm64_mops.c); glibc then picks __memcpy_mops
-        // and friends. Matches ID_AA64ISAR2.MOPS in gen.c. ISH_MOPS=0 hides it.
-        qword_t hwcap2 = 0;
-        if (current->abi == GUEST_ABI_ARM64 && arm64_mops_advertised())
-            hwcap2 = 1ull << 43;
-        if (current->abi == GUEST_ABI_PPC64)
-            hwcap2 = 0x80000000u | 0x08000000u;
+        qword_t hwcap = exec_hwcap();
+        qword_t hwcap2 = exec_hwcap2();
         struct aux64_ent aux[] = {
             // First, where Linux's ARCH_DLINFO puts it, and left out entirely
             // when there is no vDSO rather than handed over as 0.
@@ -872,94 +986,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
     }
 
     save->mm->stack_start = sp;
-    save->cpu.amd64_syscall = (struct amd64_syscall_state) {};
-    // Every XSAVE component in its initial configuration, as Linux's
-    // start_thread leaves the FPU: x87 registers empty, nothing flagged,
-    // MXCSR 1F80H, every vector and opmask register zero -- none of the old
-    // image's -- and the MMX registers with them (they are the x87's).
-    xsave_init_state(&save->cpu);
-
-    memset(save->cpu.amd64_regs, 0, sizeof(save->cpu.amd64_regs));
-    // Linux's start_thread loads 0 into ES, DS, FS and GS.
-    memset(save->cpu.amd64_sreg, 0, sizeof(save->cpu.amd64_sreg));
-    // Or, for a 32-bit image, 0x2b into ES, DS and SS and 0 into FS and GS,
-    // and flush_thread empties the TLS entries. This clears tls_ptr too,
-    // which is amd64's FS base as well as i386's GS base.
-    i386_sreg_exec_reset(&save->cpu);
-    // start_thread clears the amd64 GS base with FS's (loading __USER_DS
-    // first on a CPU whose null selector would keep a base).
-    save->cpu.amd64_gs_base = 0;
-    save->cpu.amd64_rip = entry;
-    save->cpu.amd64_regs[amd64_rsp] = sp;
-    memset(save->cpu.amd64_store_trace, 0, sizeof(save->cpu.amd64_store_trace));
-    save->cpu.amd64_store_trace_next = 0;
-
-    save->cpu.esp = (addr_t) sp;
-    save->cpu.eip = (addr_t) entry;
-    save->cpu.eax = 0;
-    save->cpu.ebx = 0;
-    save->cpu.ecx = 0;
-    save->cpu.edx = 0;
-    save->cpu.esi = 0;
-    save->cpu.edi = 0;
-    save->cpu.ebp = 0;
-    collapse_flags(&save->cpu);
-    save->cpu.eflags = 0;
-
-    // Unconditional like the i386/amd64 blocks above — struct cpu_state's
-    // arm64 fields are always-present siblings (aarch64_guest_plan.md
-    // patch 2), so there's no harm initializing them for a non-arm64 task;
-    // only the abi-matched engine ever reads them.
-    memset(save->cpu.arm64_regs, 0, sizeof(save->cpu.arm64_regs));
-    save->cpu.arm64_pc = entry;
-    save->cpu.arm64_sp = sp;
-    save->cpu.arm64_nzcv = 0;
-    save->cpu.arm64_excl_addr = UINT64_MAX;
-    save->cpu.arm64_excl_val = 0;
-    save->cpu.arm64_fpsr = 0;
-    save->cpu.arm64_fpcr = 0;
-    memset(save->cpu.arm64_v, 0, sizeof(save->cpu.arm64_v));
-
-    // riscv64, same unconditional-sibling rationale as the arm64 block.
-    // regs[0] is the hardwired-zero x0 and must stay 0; sp is x2.
-    memset(save->cpu.riscv64_regs, 0, sizeof(save->cpu.riscv64_regs));
-    save->cpu.riscv64_zero_sink = 0;
-    save->cpu.riscv64_pc = entry;
-    save->cpu.riscv64_regs[riscv64_sp] = sp;
-    save->cpu.riscv64_res_addr = UINT64_MAX;
-    save->cpu.riscv64_res_val = 0;
-    memset(save->cpu.riscv64_f, 0, sizeof(save->cpu.riscv64_f));
-    save->cpu.riscv64_fcsr = 0;
-    // V: zeroed registers, and vtype with vill set (no vsetvl yet), as
-    // after a reset.
-    memset(save->cpu.riscv64_v, 0, sizeof(save->cpu.riscv64_v));
-    save->cpu.riscv64_vl = 0;
-    save->cpu.riscv64_vtype = 1ull << 63;
-    save->cpu.riscv64_vstart = 0;
-    save->cpu.riscv64_vxrm = 0;
-    save->cpu.riscv64_vxsat = 0;
-
-    // ppc64, the same. Linux's start_thread for an ELFv2 image: r1 the stack,
-    // r12 the entry (its global entry point computes the TOC from r12), the
-    // rest 0, FPSCR and VSCR 0 but VSCR[NJ], which a fresh POWER8 thread has.
-    memset(save->cpu.ppc64_gpr, 0, sizeof(save->cpu.ppc64_gpr));
-    save->cpu.ppc64_gpr[1] = sp;
-    save->cpu.ppc64_gpr[12] = entry;
-    save->cpu.ppc64_zero = 0;
-    save->cpu.ppc64_pc = entry;
-    save->cpu.ppc64_lr = 0;
-    save->cpu.ppc64_ctr = 0;
-    memset(save->cpu.ppc64_cr, 0, sizeof(save->cpu.ppc64_cr));
-    save->cpu.ppc64_so = save->cpu.ppc64_ov = save->cpu.ppc64_ca = 0;
-    save->cpu.ppc64_ov32 = save->cpu.ppc64_ca32 = 0;
-    save->cpu.ppc64_xer_rest = 0;
-    save->cpu.ppc64_fpscr = 0;
-    save->cpu.ppc64_vscr = 0x10000;
-    save->cpu.ppc64_vrsave = 0;
-    save->cpu.ppc64_res_addr = UINT64_MAX;
-    save->cpu.ppc64_res_size = 0;
-    save->cpu.ppc64_res_val = save->cpu.ppc64_res_val_hi = 0;
-    memset(save->cpu.ppc64_vsr, 0, sizeof(save->cpu.ppc64_vsr));
+    exec_start_thread(save, entry, sp);
 
     err = 0;
 out_free_interp:
