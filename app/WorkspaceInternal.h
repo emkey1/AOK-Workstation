@@ -70,38 +70,20 @@
 - (void)workspaceActivationDidChange:(NSNotification *)notification;
 - (void)workspaceDockFrameDidChange:(NSNotification *)notification;
 - (void)workspaceWorkspacesFrameDidChange:(NSNotification *)notification;
-- (NSDictionary<NSString *, NSNumber *> *)absoluteFrameDescriptorForFrame:(CGRect)frame;
-- (void)applyAbsoluteFrameDescriptor:(NSDictionary<NSString *, id> *)descriptor toWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)openDashboardWindow:(id)sender;
 - (void)openTerminalHerePreferringConsole:(BOOL)preferConsole;
-- (ISHWorkspaceContainedWindowView *)desktopWindowForToolIdentifier:(NSString *)toolIdentifier;
 - (ISHWorkspaceContainedWindowView *)desktopWindowHostingTerminalUUID:(NSUUID *)terminalUUID;
-- (void)focusDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
 
 
 // Called by the tools; defined in WorkspaceViewController.m with no declaration
 // before they moved out.
-- (void)resizeDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView toSize:(CGSize)size animated:(BOOL)animated;
 - (void)applyWorkspaceWallpaperImage:(UIImage *)image;
 - (BOOL)isGlobalToolIdentifier:(NSString *)toolIdentifier;
 
-- (nullable UIViewController *)contentViewControllerForDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (TerminalViewController *)createDesktopTerminalViewController;
 - (ISHWorkspaceContainedWindowView *)openDesktopTerminalWindowWithTitle:(NSString *)title terminalViewController:(TerminalViewController *)terminalViewController;
-- (void)pinDesktopWindowToBottomCenter:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)positionDesktopWindowAtTopRight:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)applySavedFrameDescriptor:(NSDictionary<NSString *, id> *)descriptor toWindow:(ISHWorkspaceContainedWindowView *)windowView fallbackSize:(CGSize)fallbackSize;
-- (ISHWorkspaceContainedWindowView *)createDesktopWindowWithTitle:(NSString *)title preferredSize:(CGSize)preferredSize showsCloseButton:(BOOL)showsCloseButton appliesInitialPlacement:(BOOL)appliesInitialPlacement;
-- (ISHWorkspaceContainedWindowView *)openWorkspaceToolWindowWithIdentifier:(NSString *)toolIdentifier;
-- (ISHWorkspaceContainedWindowView *)desktopWindowForTerminalRole:(NSString *)terminalRole;
-- (ISHWorkspaceContainedWindowView *)frontmostDesktopTerminalWindow;
-- (ISHWorkspaceContainedWindowView *)frontmostDesktopWindowExcludingDock;
 - (void)postDesktopsDidChange;
 - (NSString *)currentWorkspaceDisplayName;
 - (nullable ISHWorkspaceContainedWindowView *)openDesktopTerminalHerePreferringConsole:(BOOL)preferConsole reuseExisting:(BOOL)reuseExisting trackPrimaryRole:(BOOL)trackPrimaryRole;
-- (NSDictionary<NSString *, NSNumber *> *)normalizedFrameDescriptorForFrame:(CGRect)frame;
-- (NSString *)persistentTerminalRoleForWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (ISHWorkspaceContainedWindowView *)desktopWindowDisplayingTerminalUUID:(NSUUID *)terminalUUID;
 - (void)applyDesktopVisibility;
 - (void)assignRestoredWindow:(ISHWorkspaceContainedWindowView *)windowView toDesktopFromDescriptor:(NSDictionary<NSString *, id> *)descriptor;
 - (NSDictionary<NSString *, id> *)desktopsLayoutDescriptor;
@@ -110,6 +92,37 @@
 - (void)hideDesktopToast;
 - (void)showDesktopToastWithText:(NSString *)text holdFor:(NSTimeInterval)holdFor;
 - (void)openNewTerminalTabInWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)claimKeyboardFocusForTextScalableWindow:(ISHWorkspaceContainedWindowView *)windowView;
+@end
+
+// Defined in WorkspaceViewController+Windows.m.
+@interface WorkspaceViewController (Windows)
+- (void)attachViewController:(UIViewController *)viewController toDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)handleDesktopTap:(UITapGestureRecognizer *)recognizer;
+- (void)handleDesktopLongPress:(UILongPressGestureRecognizer *)recognizer;
+- (void)handleDesktopTwoFingerLongPress:(UILongPressGestureRecognizer *)recognizer;
+- (CGRect)desktopUsableBounds;
+- (void)clampDesktopWindowToVisibleBounds:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)applyInitialFrameIfNeededToDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (ISHWorkspaceContainedWindowView *)createDesktopWindowWithTitle:(NSString *)title preferredSize:(CGSize)preferredSize showsCloseButton:(BOOL)showsCloseButton;
+- (NSDictionary<NSString *, NSNumber *> *)absoluteFrameDescriptorForFrame:(CGRect)frame;
+- (void)applyAbsoluteFrameDescriptor:(NSDictionary<NSString *, id> *)descriptor toWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)openDashboardWindow:(id)sender;
+- (ISHWorkspaceContainedWindowView *)desktopWindowForToolIdentifier:(NSString *)toolIdentifier;
+- (void)focusDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)resizeDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView toSize:(CGSize)size animated:(BOOL)animated;
+- (nullable UIViewController *)contentViewControllerForDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)pinDesktopWindowToBottomCenter:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)positionDesktopWindowAtTopRight:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)applySavedFrameDescriptor:(NSDictionary<NSString *, id> *)descriptor toWindow:(ISHWorkspaceContainedWindowView *)windowView fallbackSize:(CGSize)fallbackSize;
+- (ISHWorkspaceContainedWindowView *)createDesktopWindowWithTitle:(NSString *)title preferredSize:(CGSize)preferredSize showsCloseButton:(BOOL)showsCloseButton appliesInitialPlacement:(BOOL)appliesInitialPlacement;
+- (ISHWorkspaceContainedWindowView *)openWorkspaceToolWindowWithIdentifier:(NSString *)toolIdentifier;
+- (ISHWorkspaceContainedWindowView *)desktopWindowForTerminalRole:(NSString *)terminalRole;
+- (ISHWorkspaceContainedWindowView *)frontmostDesktopTerminalWindow;
+- (ISHWorkspaceContainedWindowView *)frontmostDesktopWindowExcludingDock;
+- (NSDictionary<NSString *, NSNumber *> *)normalizedFrameDescriptorForFrame:(CGRect)frame;
+- (NSString *)persistentTerminalRoleForWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (ISHWorkspaceContainedWindowView *)desktopWindowDisplayingTerminalUUID:(NSUUID *)terminalUUID;
 @end
 
 // Defined in WorkspaceViewController+Menus.m.
