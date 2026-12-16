@@ -1,6 +1,7 @@
 # Code cleanup and refactor: the same app, tidier source
 
-Written 2026-12-16. Status: **a plan; nothing here has been started.** It rests
+Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phase 0
+next.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -243,8 +244,8 @@ Rules that go with them:
   (see the last section).
 - **No reformatting.** There is no formatter configuration today, and a
   whole-tree reformat would bury every line's history for no gain in structure.
-- **No renaming** beyond what a move needs. CLAUDE.md's rule on literal
-  identifiers stands.
+- **Renaming only where a name is wrong** (decision 3), in its own commit.
+  CLAUDE.md's rule on literal identifiers stands.
 - **Generated files and vendored code are left alone.**
 - **History follows the code**: a moved block keeps its history under
   `git log -C` and `git blame -C`, provided the move and any edit are separate
@@ -395,11 +396,8 @@ last, when the method is proven, and each step is benchmarked.
   `vdso_clock_ns` lives here by accident and is called from two guests' gadgets.
 - **The merges**, in rising order of risk: one TLB slow path for the three
   guests as a shared macro file (the riscv64 and ppc64 copies are already
-  identical); the two single-step functions; then the four run loops as one
-  body with per-guest hooks. That last one is the most valuable merge in the
-  tree and the most dangerous: it is the hottest C there is, the four differ in
-  ways that were each a bug fix, and it should be attempted only with the
-  benchmark baseline, the full gate on six roots and a device run.
+  identical); the two single-step functions; and the file split. The four run loops
+  stay four until the end of the project (decision 4).
 - **Left alone**: the three x86 decoders. Making them one would be a rewrite of
   three working programs, not a cleanup.
 
@@ -419,41 +417,68 @@ last, when the method is proven, and each step is benchmarked.
 - **`tools/`**: the unreferenced ones (`float80_x87_diff.c`,
   `gen-rv-rcache-test.py`, the `vk*.c` probes) kept or dropped by decision.
 
+### Phase 6: the run loops (M, highest risk)
+
+The last step (decision 4): the four run loops in `jit/jit.c` become one body
+with per-guest hooks. It is the most valuable merge in the tree and the most
+dangerous: the hottest C there is, and the four differ in ways that were each
+a bug fix. Each difference is listed and accounted for before the merge, and it
+lands only with the speed baseline, the full gate on six roots and a device
+run.
+
 ## Working rules while this runs
 
-- **One file, one owner.** A file being split is marked in `docs/TODO.md`
-  (`[in progress: ...]`) before the split starts, and the split of one file is
-  one short stretch of work, begun from a clean tree and pushed the same day.
+- **Development is paused for this project.** The maintainer, 2026-12-16: no
+  features and no bug fixes while it runs ("the app is fairly mature and can
+  deal with a brief development pause"). So no other work competes for these
+  files, and a split never waits on one.
+- **Begin each split from a clean tree** and push it the same day, so the tree
+  is never left half moved.
 - **Small commits on `working`**, each building and each passing its proof. No
-  long-lived refactor branch: it would rot against 278 commits a month.
-- **Feature work comes first.** A file with open work in another session waits.
+  long-lived refactor branch.
 - **The numbers are re-run at the end of each phase**, and this document's
   tables updated, so progress is measured and not asserted.
 
-## Decisions for the maintainer
+## Decisions
 
-1. **What "done" means.** Proposed: no hand-written C or Objective-C file over
-   3,000 lines, no assembly file over 5,000, no function over 500 lines except
-   the decoders' dispatch, and every duplicate named in this document gone or
+Made by the maintainer on 2026-12-16, each as recommended here except where
+it says otherwise.
+
+1. **Done means:** no hand-written C or Objective-C file over 3,000 lines, no
+   assembly file over 5,000, no function over 500 lines except the decoders'
+   dispatch switches, and every duplicate named in this document removed or
    listed with the reason it stays.
-2. **The debugging probes.** About 3,500 lines switched on by environment
-   variables, plus the two test harnesses compiled into the app. They are
-   reachable, so "functionally identical" taken strictly keeps them. Moving
-   them out of the hot files is free. Deleting them, or compiling them only
-   into debug builds, is a behaviour change and needs a yes.
-3. **Whether the test tree is in scope** beyond the list and the shared
-   helper, or the product alone.
-4. **The run loops.** Whether the four-into-one merge in `jit/jit.c` is wanted
-   at all, given the risk, or whether that file is only split.
-5. **Order.** This plan puts the app first because it is safest and the
-   largest file is there. Starting with `fs/sock.c` or `jit/gen.c` instead is
-   possible once Phase 0 is done.
+2. **The debugging probes and the test harnesses compiled into the app stay,
+   and keep doing what they do.** They move out of the hot files. Deleting
+   them, or building them only into Debug, is a separate decision for later.
+3. **Internal C names may be renamed where the name is wrong** (`_guest`
+   meaning one ABI here and another there; `amd64_jit_0f_vec_rm`, which only
+   the interpreter calls), each rename in its own commit. Never the literal
+   identifiers CLAUDE.md protects, and never a name assembly or the gadget
+   tables use.
+4. **`jit/jit.c` is split in Phase 4, and its four run loops are merged into
+   one at the very end of the project**, as the last step, with the speed
+   baseline, the full gate on six roots and a device run behind it.
+5. **The test tree is in scope only for one list of tests and a shared
+   `check()` for new tests.** Existing tests keep their own helpers unless
+   touched for another reason.
+6. **Order as planned:** the app, then kernel and filesystems, then the
+   translator and emulator.
+7. **No features and no bug fixes while this runs** (see "Working rules").
+8. **The possible defects below are checked first**: each is confirmed or
+   refuted against Linux, and a real one is fixed in its own commit with its
+   own test before the cleanup reaches that part of the tree. That is the one
+   exception to decision 7, and it exists so that no cleanup commit carries a
+   fix.
 
-## Found on the way: not cleanup, and not verified
+## Found on the way: to check before their area is cleaned
 
-The survey read a lot of code and noticed things that may be defects. None has
-been checked against Linux or run. Each needs the usual treatment (an oracle,
-a test, then a fix) outside this project.
+The survey read a lot of code and noticed things that may be defects. Four
+were confirmed in the source on 2026-12-16 (that `recvmmsg` drops its timeout,
+that i386 slot 67 is the stub, that `socket_set_recvpktinfo` does not exist,
+that `time_conformance` is in `all_tests` twice); none has been checked against
+Linux or run. Under decision 8 each gets an oracle, a test and a fix if real,
+in its own commit, before the cleanup reaches its file.
 
 - `kernel/poll.c`: `sys_pselect_amd64` reads the signal-mask argument as a
   32-bit address where the `_guest` copies read 64 bits, and the amd64 and
