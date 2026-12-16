@@ -151,6 +151,7 @@
 		66F6D8D15BB25D55FC157BDD /* LLMChatViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 8A878C6B5BF3537BE23A280C /* LLMChatViewController.m */; };
 		7D1582A708E54A98CEF01901 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 27540C36CB55E575C077AB88 /* AVFoundation.framework */; };
 		826E8F9723237C5BAA6FDD6A /* WorkspaceMarkdownViewer.m in Sources */ = {isa = PBXBuildFile; fileRef = 3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */; };
+		7DC42BCF8727B08EB6CA77E3 /* WorkspaceViewController+Keyboard.m in Sources */ = {isa = PBXBuildFile; fileRef = 4B120789B0AF5E9B9BF314DA /* WorkspaceViewController+Keyboard.m */; };
 		4C46867410C5525479827311 /* WorkspaceViewController+Desktops.m in Sources */ = {isa = PBXBuildFile; fileRef = 24FC1F0697B0DA48A2C1142F /* WorkspaceViewController+Desktops.m */; };
 		E19702BF6F1B58ACC6EBFDCC /* WorkspaceViewController+Windows.m in Sources */ = {isa = PBXBuildFile; fileRef = 38D33E6BCB6858E600430452 /* WorkspaceViewController+Windows.m */; };
 		22DBBA83838A79D7E1560CFD /* WorkspaceViewController+Menus.m in Sources */ = {isa = PBXBuildFile; fileRef = D22F95FC6F4C73233840EDEB /* WorkspaceViewController+Menus.m */; };
@@ -492,6 +493,7 @@
 		340B757F7B6F0A41BD73AE7D /* AudioPCMDecoder_Vorbis.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = AudioPCMDecoder_Vorbis.m; sourceTree = "<group>"; };
 		37D9BDEB8D8CF285B64CA4C9 /* LLMChatSettings.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LLMChatSettings.m; sourceTree = "<group>"; };
 		3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceMarkdownViewer.m; sourceTree = "<group>"; };
+		4B120789B0AF5E9B9BF314DA /* WorkspaceViewController+Keyboard.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Keyboard.m"; sourceTree = "<group>"; };
 		24FC1F0697B0DA48A2C1142F /* WorkspaceViewController+Desktops.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Desktops.m"; sourceTree = "<group>"; };
 		38D33E6BCB6858E600430452 /* WorkspaceViewController+Windows.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Windows.m"; sourceTree = "<group>"; };
 		D22F95FC6F4C73233840EDEB /* WorkspaceViewController+Menus.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Menus.m"; sourceTree = "<group>"; };
@@ -1342,6 +1344,7 @@
 				438B54F5AE6878B6B1BF54F1 /* WorkspaceMarkdownViewer.h */,
 				2F6AEA852CB04FE1C0573ABE /* WorkspaceInternal.h */,
 				3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */,
+				4B120789B0AF5E9B9BF314DA /* WorkspaceViewController+Keyboard.m */,
 				24FC1F0697B0DA48A2C1142F /* WorkspaceViewController+Desktops.m */,
 				38D33E6BCB6858E600430452 /* WorkspaceViewController+Windows.m */,
 				D22F95FC6F4C73233840EDEB /* WorkspaceViewController+Menus.m */,
@@ -2514,6 +2517,7 @@
 				AC2AD539A8142C5355A695B7 /* ShellFileBrowser.m in Sources */,
 				AC2AD539A8142C5355A695C1 /* Snippets.m in Sources */,
 				826E8F9723237C5BAA6FDD6A /* WorkspaceMarkdownViewer.m in Sources */,
+				7DC42BCF8727B08EB6CA77E3 /* WorkspaceViewController+Keyboard.m in Sources */,
 				4C46867410C5525479827311 /* WorkspaceViewController+Desktops.m in Sources */,
 				E19702BF6F1B58ACC6EBFDCC /* WorkspaceViewController+Windows.m in Sources */,
 				22DBBA83838A79D7E1560CFD /* WorkspaceViewController+Menus.m in Sources */,

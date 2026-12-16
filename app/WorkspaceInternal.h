@@ -81,6 +81,11 @@
 - (nullable ISHWorkspaceTerminalTabsViewController *)terminalTabsForWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (NSArray<TerminalViewController *> *)terminalViewControllersInWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (void)openNewTerminalTabInWindow:(ISHWorkspaceContainedWindowView *)windowView;
+@end
+
+// Defined in WorkspaceViewController+Keyboard.m.
+@interface WorkspaceViewController (Keyboard)
+- (nullable UIResponder *)workspaceFirstResponder;
 - (void)claimKeyboardFocusForTextScalableWindow:(ISHWorkspaceContainedWindowView *)windowView;
 @end
 
