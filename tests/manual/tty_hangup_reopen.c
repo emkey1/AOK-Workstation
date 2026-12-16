@@ -13,6 +13,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -41,19 +42,26 @@ int main(int argc, char **argv) {
     // the emulator, which is exactly what let the flag become permanent. A pty
     // version of this test passes even against the broken build.
     //
-    // tty2 rather than tty1: tty1 is the System Console, and a test has no
-    // business hanging up the terminal somebody may be watching.
-    // tty5 rather than tty1: tty1 is the System Console, and a test has no
-    // business hanging up a terminal somebody may be watching. Created if the
-    // root does not ship it -- a minimal rootfs often has only tty0/tty1.
-    static const char slave_path[] = "/dev/tty5";
-    int probe = open(slave_path, O_RDWR | O_NOCTTY);
-    if (probe < 0 && errno == ENOENT) {
-        (void) mknod(slave_path, S_IFCHR | 0600, makedev(4, 5));
-        probe = open(slave_path, O_RDWR | O_NOCTTY);
+    // A console tty nothing else owns: tty61, past anything an inittab names,
+    // in a node of the test's own (as tty_open_race does, on tty60). It was
+    // /dev/tty5, which a root booted under its own init -- the app's legs
+    // since 557 -- gives to a getty, whose session then holds it, so the
+    // child's TIOCSCTTY failed and the test with it on every root.
+    char dir[] = "/tmp/tty_hangup_reopen.XXXXXX";
+    if (mkdtemp(dir) == NULL) {
+        test_logf("  %-54s SKIP (%s)\n", "a directory for the device node", strerror(errno));
+        return finish_suite("tty_hangup_reopen");
     }
+    char slave_path[sizeof(dir) + 8];
+    snprintf(slave_path, sizeof(slave_path), "%s/tty61", dir);
+    int probe = -1;
+    if (mknod(slave_path, S_IFCHR | 0600, makedev(4, 61)) == 0)
+        probe = open(slave_path, O_RDWR | O_NOCTTY);
     if (probe < 0) {
+        // Not root, or a filesystem that will not hold or open a device node.
         test_logf("  %-54s SKIP (%s)\n", "console tty available", strerror(errno));
+        unlink(slave_path);
+        rmdir(dir);
         return finish_suite("tty_hangup_reopen");
     }
     close(probe);
@@ -103,5 +111,7 @@ int main(int argc, char **argv) {
     if (reopened >= 0)
         close(reopened);
     close(keeper);
+    unlink(slave_path);
+    rmdir(dir);
     return finish_suite("tty_hangup_reopen");
 }
