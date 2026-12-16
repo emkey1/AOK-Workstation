@@ -101,6 +101,10 @@
 - (UISceneSession *)sceneSessionHostingTerminalUUID:(NSUUID *)terminalUUID API_AVAILABLE(ios(13.0));
 - (BOOL)focusSceneSession:(UISceneSession *)sceneSession title:(NSString *)title API_AVAILABLE(ios(13.0));
 
+// Called by the tools; defined in WorkspaceViewController.m with no declaration
+// before they moved out.
+- (void)resizeDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView toSize:(CGSize)size animated:(BOOL)animated;
+
 @end
 
 static NSString *const ISHWorkspaceToolClockIdentifier = @"clock";
@@ -262,6 +266,12 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 BOOL ISHWorkspaceUsesPhoneLayout(void);
 NSString *ISHWorkspaceNetworkSummaryText(void);
 CGFloat ISHWorkspaceCurrentDensity(void);
+NSString *ISHInitialWindowTitle(void);
+CGSize ISHWorkspaceMonitorContentSizeForTextScale(CGFloat textScale);
+CGSize ISHWorkspacePreferredToolContentSize(NSString *toolIdentifier);
+void ISHWorkspaceResizeWindowForTextScale(WorkspaceThemedToolViewController *viewController, CGSize defaultSize,
+                                          CGSize previousSize, CGSize size, CGSize *autosizedSize);
+ISHWorkspaceContainedWindowView *ISHWorkspaceWindowContainingResponder(UIResponder *responder);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
@@ -270,5 +280,7 @@ CGFloat ISHWorkspaceCurrentDensity(void);
 static CGFloat ISHWorkspaceDensityValue(CGFloat compact, CGFloat roomy) {
     return compact + ((roomy - compact) * ISHWorkspaceCurrentDensity());
 }
+
+static NSString *const ISHWorkspaceGaugeStyleDidChangeNotification = @"ISHWorkspaceGaugeStyleDidChange";
 
 #pragma clang diagnostic pop
