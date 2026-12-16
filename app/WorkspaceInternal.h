@@ -57,8 +57,6 @@
 @property (nonatomic, strong) UIView *windowCard;
 @property (nonatomic, strong) UILabel *layoutManagerWorkspaceLabel;
 
-- (void)openWorkspaceToolWithIdentifier:(NSString *)toolIdentifier;
-- (void)openOrFocusWorkspaceToolIdentifier:(NSString *)toolIdentifier;
 - (void)switchToDesktopIndex:(NSInteger)index;
 - (void)createNewDesktop;
 - (void)removeDesktopAtIndex:(NSInteger)index;
@@ -67,18 +65,7 @@
 - (NSString *)nameForDesktopAtIndex:(NSInteger)index;
 - (NSString *)customNameForDesktopAtIndex:(NSInteger)index;
 - (void)setName:(NSString *)name forDesktopAtIndex:(NSInteger)index;
-- (void)ensureDefaultWorkspaceUtilitiesOpen;
-- (void)ensureDefaultLLMChatWindowOpenIfNeeded;
-- (void)persistDefaultWorkspaceUtilityFrames;
-- (NSString *)persistentWorkspacesWindowFrameDefaultsKey;
-- (void)applyInitialPlacementToWorkspacesWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)applyInitialPlacementToLauncherWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)persistLauncherWindowFrame;
-- (void)restoreLauncherWindowPlacement;
 - (nullable ISHWorkspaceContainedWindowView *)openTerminalWindowForArrangementDescriptor:(NSDictionary<NSString *, id> *)descriptor;
-- (void)persistDockWindowFrame;
-- (NSString *)persistentDockWindowDescriptorDefaultsKey;
-- (void)applyInitialPlacementToDockWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (void)workspaceActivationDidChange:(NSNotification *)notification;
 - (void)workspaceDockFrameDidChange:(NSNotification *)notification;
 - (void)workspaceWorkspacesFrameDidChange:(NSNotification *)notification;
@@ -99,7 +86,6 @@
 - (BOOL)workspaceDesktopsArrangementIsSaved;
 - (void)saveWorkspaceDesktops;
 - (void)restoreWorkspaceDesktops;
-- (void)autosizeWorkspacesWindow;
 - (void)runLauncherShortcutWithCommand:(NSString *)command title:(NSString *)title;
 - (void)presentAddLauncherOptionsFromView:(UIView *)sourceView path:(NSArray<NSNumber *> *)path;
 - (void)presentEditLauncherShortcutAtPath:(NSArray<NSNumber *> *)path index:(NSUInteger)index;
@@ -110,7 +96,44 @@
 - (nullable UIViewController *)contentViewControllerForDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
 - (TerminalViewController *)createDesktopTerminalViewController;
 - (ISHWorkspaceContainedWindowView *)openDesktopTerminalWindowWithTitle:(NSString *)title terminalViewController:(TerminalViewController *)terminalViewController;
+- (void)pinDesktopWindowToBottomCenter:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)positionDesktopWindowAtTopRight:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)applySavedFrameDescriptor:(NSDictionary<NSString *, id> *)descriptor toWindow:(ISHWorkspaceContainedWindowView *)windowView fallbackSize:(CGSize)fallbackSize;
+- (ISHWorkspaceContainedWindowView *)createDesktopWindowWithTitle:(NSString *)title preferredSize:(CGSize)preferredSize showsCloseButton:(BOOL)showsCloseButton appliesInitialPlacement:(BOOL)appliesInitialPlacement;
+- (ISHWorkspaceContainedWindowView *)openWorkspaceToolWindowWithIdentifier:(NSString *)toolIdentifier;
+- (ISHWorkspaceContainedWindowView *)desktopWindowForTerminalRole:(NSString *)terminalRole;
+- (ISHWorkspaceContainedWindowView *)frontmostDesktopTerminalWindow;
+- (ISHWorkspaceContainedWindowView *)frontmostDesktopWindowExcludingDock;
+- (void)postDesktopsDidChange;
+- (NSString *)currentWorkspaceDisplayName;
+- (nullable ISHWorkspaceContainedWindowView *)openDesktopTerminalHerePreferringConsole:(BOOL)preferConsole reuseExisting:(BOOL)reuseExisting trackPrimaryRole:(BOOL)trackPrimaryRole;
+- (void)presentDesktopRootMenuFromView:(UIView *)sourceView sourceRect:(CGRect)sourceRect;
+@end
+
+// Defined in WorkspaceViewController+Dock.m.
+@interface WorkspaceViewController (Dock)
+- (UILabel *)workspaceLabelWithTextStyle:(UIFontTextStyle)textStyle monospaced:(BOOL)monospaced;
+- (UIView *)workspaceCardWithContentStack:(UIStackView **)contentStackOut;
+- (ISHWorkspaceContainedWindowView *)createDockWindow;
+- (void)refreshWorkspaceStatus;
+- (void)applyCompactSizingToOpenWorkspaceToolWindows;
+- (void)ensureDefaultWorkspaceUtilitiesOpen;
+- (void)ensureDefaultLLMChatWindowOpenIfNeeded;
+- (void)persistDefaultWorkspaceUtilityFrames;
+- (NSString *)persistentWorkspacesWindowFrameDefaultsKey;
+- (void)applyInitialPlacementToWorkspacesWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)applyInitialPlacementToLauncherWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)persistLauncherWindowFrame;
+- (void)restoreLauncherWindowPlacement;
+- (void)persistDockWindowFrame;
+- (NSString *)persistentDockWindowDescriptorDefaultsKey;
+- (void)applyInitialPlacementToDockWindow:(ISHWorkspaceContainedWindowView *)windowView;
+- (void)autosizeWorkspacesWindow;
 - (void)refreshDockButtons;
+- (void)presentUtilsDockActionsFromView:(UIView *)sourceView;
+- (void)presentWorkspaceStyleChooserFromView:(UIView *)sourceView;
+- (void)presentTerminalDockActionsFromView:(UIView *)sourceView;
+- (UIButton *)workspaceActionButtonWithTitle:(NSString *)title selector:(SEL)selector;
 @end
 
 // Defined in WorkspaceViewController+Scenes.m.
@@ -372,6 +395,7 @@ NSString *ISHWorkspaceTitleForTerminalRole(NSString *terminalRole, Terminal *ter
 NSArray<NSString *> *ISHWorkspaceOpenableToolIdentifiers(void);
 NSDictionary<NSString *, UIColor *> *ISHWorkspaceThemeDescriptor(void);
 UIView *ISHWorkspaceFindFirstResponder(UIView *view);
+CGSize ISHWorkspaceWorkspacesContentSize(NSUInteger count);
 #pragma GCC visibility pop
 
 // Every file includes all of these and uses some; the rest are not compiled
@@ -488,5 +512,55 @@ static CGFloat ISHWorkspaceSteppedTextScale(CGFloat current, NSInteger step) {
 }
 
 static NSString *const ISHWorkspaceForgottenHiddenSessionsDefaultsKey = @"ISHWorkspaceForgottenHiddenSessions";
+
+static NSString *const ISHWorkspacePersistentWorkspacesWindowFrameDefaultsKey = @"ISHWorkspacePersistentWorkspacesWindowFrame";
+
+static NSString *const ISHWorkspaceLegacyPersistentWorkspacesWindowFrameDefaultsKeyPrefix = @"ISHWorkspacePersistentWorkspacesWindowFrame";
+
+static NSString *const ISHWorkspacePersistentDockWindowDescriptorDefaultsKey = @"ISHWorkspacePersistentDockWindowDescriptor";
+
+static NSString *const ISHWorkspacePersistentLauncherWindowFrameDefaultsKey = @"ISHWorkspacePersistentLauncherWindowFrame";
+
+static NSString *const ISHWorkspaceDockFrameDidChangeNotification = @"ISHWorkspaceDockFrameDidChange";
+
+static NSString *const ISHWorkspaceWorkspacesFrameDidChangeNotification = @"ISHWorkspaceWorkspacesFrameDidChange";
+
+static NSString *const ISHWorkspaceTerminalRoleSessionShell = @"session-shell";
+
+static NSString *const ISHWorkspaceTerminalRoleSystemConsole = @"system-console";
+
+static CGSize ISHWorkspacePreferredDockContentSize(void) {
+    if (ISHWorkspaceUsesPhoneLayout())
+        return CGSizeMake(188, 56);
+    return CGSizeMake(220, 64);
+}
+
+static CGSize ISHWorkspaceMinimumDockContentSize(void) {
+    if (ISHWorkspaceUsesPhoneLayout())
+        return CGSizeMake(156, 48);
+    return CGSizeMake(180, 56);
+}
+
+static CGSize ISHWorkspaceMaximumDockContentSize(void) {
+    if (ISHWorkspaceUsesPhoneLayout())
+        return CGSizeMake(240, 88);
+    return CGSizeMake(320, 104);
+}
+
+// The size an applet's window should have with its text at `textScale`: Info's and Monitor's grow
+// with the text, and every other applet's is its preferred size whatever the scale. Anything that
+// sizes a window back to "its" size has to ask this, not ISHWorkspacePreferredToolContentSize, or
+// it undoes the growth and adjustsFontSizeToFitWidth shrinks the larger text back again.
+// At 1.0 it is the preferred size exactly: the scaled width rounds up, and a fractional Monitor
+// width would otherwise move the compact-sizing threshold by a fraction of a point.
+static CGSize ISHWorkspacePreferredToolContentSizeForTextScale(NSString *toolIdentifier, CGFloat textScale) {
+    if (fabs(textScale - 1.0) < 0.001)
+        return ISHWorkspacePreferredToolContentSize(toolIdentifier);
+    if ([toolIdentifier isEqualToString:ISHWorkspaceToolInfoIdentifier])
+        return ISHWorkspaceInfoContentSizeForTextScale(textScale);
+    if ([toolIdentifier isEqualToString:ISHWorkspaceToolMonitorIdentifier])
+        return ISHWorkspaceMonitorContentSizeForTextScale(textScale);
+    return ISHWorkspacePreferredToolContentSize(toolIdentifier);
+}
 
 #pragma clang diagnostic pop
