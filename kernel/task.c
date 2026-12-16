@@ -436,7 +436,7 @@ struct task *pid_get_task_zombie_ref(dword_t id) {
 // through a pid -- and then blocks on that lock waits for the exit while the
 // exit waits for it, and both stop for good: the reader, the exiting process,
 // and whoever waits for that process. c0ccaed3 found it in /proc/meminfo and
-// /proc/net, fs/sock.c in the socket walks, and /proc/<pid>/* had a dozen more
+// /proc/net, fs/sock/netlink.c in the socket walks, and /proc/<pid>/* had a dozen more
 // copies, one per handler.
 //
 // Any other holder is an ordinary critical section and is waited out -- a busy
@@ -995,7 +995,7 @@ uint64_t guest_uptime_ticks(void) {
 // decaying average), and a reader that polls every 10 s samples at half
 // Linux's rate, and only ever at the instant it wakes. So, as on Linux, a timer
 // takes the samples: a detached thread that wakes every 5 s, the same shape as
-// the netlink link watcher (fs/sock.c), started when the first process is
+// the netlink link watcher (fs/sock/rtnetlink.c), started when the first process is
 // created. A reader still applies an overdue sample itself, so if that thread
 // cannot be created, or has not been scheduled yet, the average degrades to
 // the old read-driven behaviour rather than freezing.

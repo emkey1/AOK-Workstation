@@ -376,7 +376,7 @@ static int wait_for_common(cond_t *cond, lock_t *lock, struct timespec *timeout,
     //
     // The ways out of a wait are a notify, a signal, and the freezer's wake --
     // and the freezer's wake is host pokes that a device can lose (fs/poll.c
-    // and fs/sock.c cap their host waits for the same reason). A wait with no
+    // and fs/sock/wait.c cap their host waits for the same reason). A wait with no
     // deadline, or a long one, then outlives the freeze: a shell in `wait`
     // (rt_sigsuspend) refused a suspend on an iPad with "did not reach a
     // syscall boundary within 5000ms (blocked in arm64 syscall 133)", while
@@ -521,7 +521,7 @@ int wait_for_ignore_signals(cond_t *cond, lock_t *lock, struct timespec *timeout
 // else is a spurious wakeup and returns 0. The caller re-checks its condition,
 // as it must after any wakeup, and waits again -- and that wait does not come
 // straight back, because wait_for has already consumed the poke's mark. Same
-// two halves as the netlink receive wait in fs/sock.c.
+// two halves as the netlink receive wait in fs/sock/netlink.c.
 //
 // io_block is put back as it was rather than cleared: a FUSE request can be
 // made from inside read(2) or write(2), which have already set it.
@@ -599,7 +599,7 @@ void sigusr1_handler(int UNUSED(sig)) {
 // pending SIGKILL. A second, independent signal gives the wake another way in.
 //
 // Deliberately weaker than sigusr1_handler: it never unwinds. fs/real.c,
-// fs/poll.c and fs/sock.c block SIGUSR1 around the window where they arm
+// fs/poll.c and fs/sock/wait.c block SIGUSR1 around the window where they arm
 // sigunwind_start(), precisely so no poke can siglongjmp out of it; SIGUSR2 is
 // NOT blocked there, so unwinding from here would jump out of exactly the
 // window they protect. All this needs to do is make the host syscall return

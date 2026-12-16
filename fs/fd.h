@@ -121,7 +121,7 @@ struct fd {
             struct net_namespace *net_ns;
             // An inet stream or datagram socket of a private network
             // namespace: its host socket is an AF_UNIX one, through which the
-            // namespace's loopback traffic travels (fs/sock.c, "Loopback in a
+            // namespace's loopback traffic travels (fs/sock/net_emul.c, "Loopback in a
             // private network namespace"). net_emul_id names its binding's
             // host path while it is bound; net_emul_dest_port is a connected
             // datagram socket's destination, in network order, or 0.
@@ -147,7 +147,7 @@ struct fd {
             bool net_emul_peer_v6;
             uint8_t net_emul_peer_addr[16];
             // A raw ICMP socket's: where each message queued to it came from,
-            // in order, for the address a receive reports (fs/sock.c).
+            // in order, for the address a receive reports (fs/sock/net_emul.c).
             struct net_emul_icmp_from *net_emul_icmp_from;
             int domain;
             int type;
@@ -198,7 +198,7 @@ struct fd {
             bool listening; // listen() called: SO_ACCEPTCONN (Darwin can't report it)
             // The host description is kept nonblocking whenever a guest call
             // that may block has run on it, so no guest task can ever wedge
-            // unkillably inside a host recvmsg/sendmsg (fs/sock.c
+            // unkillably inside a host recvmsg/sendmsg (fs/sock/wait.c
             // socket_force_host_nonblock; the guest's own O_NONBLOCK lives in
             // fd->flags and is what sock_getflags reports). Cached to keep the
             // I/O fast path off fcntl; cleared by anything that writes the host
@@ -207,7 +207,7 @@ struct fd {
             // SO_ERROR is read-and-clear at the host level: the first getsockopt()
             // to observe a nonzero value resets it to 0 for every later reader.
             // iSH's own internal readiness probes (see socket_tcp_connect_write_ready
-            // in fs/sock.c, called from every poll/epoll scan of a connecting socket)
+            // in fs/sock/wait.c, called from every poll/epoll scan of a connecting socket)
             // query it purely as a boolean and would otherwise silently steal the
             // one authoritative read a guest's own getsockopt(SOL_SOCKET, SO_ERROR)
             // needs after a nonblocking connect() -- observed making a refused
@@ -216,7 +216,7 @@ struct fd {
             // guest-facing getsockopt(SO_ERROR) handler in preference to a
             // since-reset host value of 0.
             int host_connect_error;
-            // Set once the ENOTCONN->ECONNRESET translation in fs/sock.c has
+            // Set once the ENOTCONN->ECONNRESET translation in fs/sock/file.c has
             // fired: iOS killed this connected socket when the device slept and
             // it is never coming back. Without it the translation re-delivered
             // the same error on every call while poll went on reporting the fd
@@ -309,7 +309,7 @@ struct fd {
             char so_bindtodevice[16];
 
             // AF_UNIX SOCK_SEQPACKET carried as framed messages on a host
-            // stream, because the host has no SEQPACKET (fs/sock.c, struct
+            // stream, because the host has no SEQPACKET (fs/sock/sock_internal.h, struct
             // unix_seqpacket_hdr). The send lock keeps one frame's write whole
             // against another sender's, and the receive lock one frame's
             // read against another reader's; seqpacket_lowat is the
@@ -334,7 +334,7 @@ struct fd {
             char deferred_addr[128];
             uint_t deferred_addr_len;
 
-            // Guest-loopback NAT (fs/sock.c inet_nat_*): when a guest
+            // Guest-loopback NAT (fs/sock/nat.c inet_nat_*): when a guest
             // bind() asks for a loopback endpoint the host can't provide
             // (a 127.x.y.z alias macOS doesn't have, or a privileged
             // port), the host socket is silently re-bound to
@@ -365,7 +365,7 @@ struct fd {
             // offset of one datagram, and bytes past the last entry are a
             // datagram still being built. A netlink socket is a datagram
             // socket, so one recvmsg returns ONE of these -- see
-            // netlink_reply_seal_locked in fs/sock.c for why a dump's
+            // netlink_reply_seal_locked in fs/sock/netlink.c for why a dump's
             // NLMSG_DONE has to arrive in a datagram of its own.
             size_t *netlink_reply_bounds;
             size_t netlink_reply_nbounds;
@@ -374,7 +374,7 @@ struct fd {
             // notification-append path below) against a background
             // notifier thread racing the guest thread's own sendmsg/
             // recvmsg/poll on this fd -- see netlink_notify_link_change in
-            // fs/sock.c. Nothing else in this file touched these fields
+            // fs/sock/rtnetlink.c. Nothing else in this file touched these fields
             // from more than one thread before that feature existed, so
             // there was previously no lock here at all.
             lock_t netlink_reply_lock;
@@ -392,7 +392,7 @@ struct fd {
             bool netlink_sndtimeo_set;
             // Membership in the process-wide list of netlink sockets
             // subscribed to at least one multicast group (netlink_groups
-            // != 0), maintained in fs/sock.c. Only valid while
+            // != 0), maintained in fs/sock/rtnetlink.c. Only valid while
             // netlink_notify_registered is true.
             struct list netlink_notify_link;
             bool netlink_notify_registered;

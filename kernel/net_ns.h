@@ -25,7 +25,7 @@ struct fd;
 //     is not the host's TCP or UDP at all: its host socket is an AF_UNIX one,
 //     a port is a binding in a table of the namespace's own, and loopback
 //     traffic between the namespace's sockets goes from one such socket to
-//     another (fs/sock.c, "Loopback in a private network namespace"). So a
+//     another (fs/sock/net_emul.c, "Loopback in a private network namespace"). So a
 //     server there listens, a client connects to it, datagrams are answered
 //     -- and a destination that is neither the namespace's loopback nor
 //     reached through one of its links is ENETUNREACH, because there is

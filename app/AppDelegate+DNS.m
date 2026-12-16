@@ -372,7 +372,7 @@ static NSData *ISHForwardDnsQuery(const uint8_t *query, size_t length, NSArray<N
 }
 
 // Where guests find the relay: systemd-resolved's stub address, mapped by the
-// loopback NAT (fs/sock.c) onto the relay's real 127.0.0.1:<ephemeral>.
+// loopback NAT (fs/sock/nat.c) onto the relay's real 127.0.0.1:<ephemeral>.
 // Not 127.0.0.1:53: a guest's own resolver wants that port, and a relay the
 // app had lost track of (localDnsServerFD reset under it, below) held it so
 // that every later bind failed EADDRINUSE.

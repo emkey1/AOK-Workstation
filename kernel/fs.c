@@ -1102,7 +1102,7 @@ dword_t sys_mknodat(fd_t at_f, addr_t path_addr, mode_t_ mode, dev_t_ dev) {
 // Unless the op decided that already (fd_ops.decides_restart), because the
 // decision is not always the handler's to make. signal(7) never restarts a
 // socket wait with SO_RCVTIMEO/SO_SNDTIMEO armed, whatever SA_RESTART says, and
-// only fs/sock.c knows whether the wait that was interrupted had one. It
+// only fs/sock/wait.c knows whether the wait that was interrupted had one. It
 // answers _ERESTART or _EINTR itself; converting its _EINTR here too restarted
 // exactly the calls Linux never does. A read with a 600ms SO_RCVTIMEO and an
 // SA_RESTART signal at 150ms came back EAGAIN after ~756ms, having waited the

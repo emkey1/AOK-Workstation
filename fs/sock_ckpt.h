@@ -9,7 +9,7 @@
 // The model is sockrestart's, not a photograph. A host socket cannot outlive
 // the process that owned it -- and on iOS it does not even outlive a
 // suspension, because the system tears connected sockets down while the app is
-// frozen (see fs/sock.c's ENOTCONN->ECONNRESET translation). So what travels
+// frozen (see fs/sock/file.c's ENOTCONN->ECONNRESET translation). So what travels
 // is enough to REBUILD, and a connection that cannot be rebuilt comes back
 // hung up rather than costing the whole session.
 

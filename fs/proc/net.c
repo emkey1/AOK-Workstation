@@ -270,7 +270,7 @@ static int proc_show_if_inet6(struct proc_entry * UNUSED(entry), struct proc_dat
 
             // Scope classification matches the byte ranges iSH already uses
             // for IPv4/IPv6 route scope elsewhere (see netlink_addr_is_link_local
-            // in fs/sock.c): fe80::/10 link-local, fec0::/10 (deprecated)
+            // in fs/sock/rtnetlink.c): fe80::/10 link-local, fec0::/10 (deprecated)
             // site-local, ::1 host-local, everything else global. These are the
             // nibble-shifted values real /proc/net/if_inet6 emits (not the raw
             // IPV6_ADDR_SCOPE_* route constants), matching the sample above.
@@ -324,7 +324,7 @@ static int proc_show_raw6(struct proc_entry *UNUSED(entry), struct proc_data *UN
 // The socket tables below all list the same thing -- every socket some
 // process has open -- so they share one walk with sock_diag (ss), and take
 // each socket's inode number and owner from the same two accessors. See
-// sock_snapshot_collect, sock_inode and sock_uid in fs/sock.c.
+// sock_snapshot_collect, sock_inode and sock_uid in fs/sock/netlink.c.
 
 // An address word as Linux prints one: a __be32 exactly as it sits in memory,
 // read as a machine word and printed %08X. Every architecture a guest can be

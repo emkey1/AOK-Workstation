@@ -316,7 +316,7 @@ _Atomic long sleep_wedged_repairs;
 //
 // Every other blocking site in the tree already defends itself this way --
 // fs/real.c's realfs_wait_readable polls with a 100ms timeout and re-checks
-// realfs_guest_signal_pending, fs/poll.c has its notify pipe, fs/sock.c does the
+// realfs_guest_signal_pending, fs/poll.c has its notify pipe, fs/sock/wait.c does the
 // equivalent -- precisely because the host SIGUSR1 poke that signal_wake_task
 // sends is not reliable. This was the one blocking site left holding a bare,
 // unbounded host nanosleep with no pending check at all, so a lost poke meant a

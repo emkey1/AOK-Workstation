@@ -13,7 +13,7 @@
 // a MAC and addresses; routes are a namespace's own, plus the connected one
 // every address on an up interface brings. There is no second network
 // behind any of it: what crosses a veth is the namespaces' own traffic, the
-// emulated sockets of fs/sock.c talking to each other. Nothing is forwarded
+// emulated sockets of fs/sock/net_emul.c talking to each other. Nothing is forwarded
 // further than the far end of one veth.
 
 #include <stdbool.h>

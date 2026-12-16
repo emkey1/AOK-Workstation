@@ -3871,7 +3871,7 @@ noreturn void nlibc_assert_rtn(const char *func, const char *file, int line, con
 
 // ---------------------------------------------------------------- networking
 //
-// AOK's sockets are real host sockets underneath (fs/sock.c), so what routing
+// AOK's sockets are real host sockets underneath (fs/sock/), so what routing
 // through the dispatcher buys is not the traffic -- it is everything around
 // it. A socket becomes a GUEST descriptor, which is what makes it work with
 // the same close, poll, select, dup and fd table as every other descriptor a
@@ -4816,7 +4816,7 @@ int nlibc_getpeereid(int fd_no, uid_t *euid, gid_t *egid) {
         return nlibc_fail((int) res);
     if (native_scratch_get(&cred, guest_cred, sizeof(cred)) < 0)
         return nlibc_fail(_EFAULT);
-    // fs/sock.c answers uid = gid = -1 for a socket with no peer to report --
+    // fs/sock/sockopt.c answers uid = gid = -1 for a socket with no peer to report --
     // an unconnected socket, or one that is not AF_UNIX at all. getpeereid's
     // contract is to fail there rather than hand back that sentinel.
     if (cred.uid == (dword_t) -1 && cred.gid == (dword_t) -1)
@@ -5470,7 +5470,7 @@ int nlibc_getnameinfo(const void *addr, socklen_t addrlen, char *host, socklen_t
 // being reported as the guest's.
 //
 // But AOK has no interfaces of its own. It has no network stack: a guest
-// socket is a host socket (fs/sock.c), so the addresses a guest program can
+// socket is a host socket (fs/sock/), so the addresses a guest program can
 // bind to and the routes its packets take are the host's. The kernel already
 // says so out loud -- fs/proc/net.c builds /proc/net/dev, /proc/net/if_inet6
 // and /proc/net/route by calling this very function -- so `cat /proc/net/dev`
@@ -10098,7 +10098,7 @@ struct protoent *nlibc_getprotobynumber(int proto) {
 //
 // openlog/syslog/closelog reach the DEVICE's log: os_log or ASL on iOS, the
 // Mac's syslog on the CLI. The guest has its own /dev/log and AOK already
-// serves it (fs/sock.c contemplates "a syslogd reading /dev/log"), so this is
+// serves it (fs/sock/calls.c contemplates "a syslogd reading /dev/log"), so this is
 // not a missing capability -- it is a message delivered to the wrong machine.
 //
 // It is also live on EVERY run rather than on some unusual path: log.c's

@@ -524,7 +524,7 @@ int nlibc_sendfile(int in_fd, int out_fd, off_t offset, off_t *len,
                    void *hdtr, int flags);
 int nlibc_getsockopt(int fd, int level, int option, void *value, socklen_t *len);
 /* The peer's credentials on a guest AF_UNIX socket, over the guest's
- * SO_PEERCRED (fs/sock.c). The host's getpeereid answers about a host
+ * SO_PEERCRED (fs/sock/sockopt.c). The host's getpeereid answers about a host
  * descriptor with the same number, i.e. about the iOS account. */
 int nlibc_getpeereid(int fd, uid_t *euid, gid_t *egid);
 
@@ -800,7 +800,7 @@ int nlibc_posix_spawnp(pid_t *pid, const char *file,
 
 /* Logging. The device's log is not the guest's: openlog/syslog land in os_log
  * or ASL on iOS and in the Mac's syslog on the CLI, where the guest has its own
- * /dev/log that AOK already serves (fs/sock.c). openlog also sets a
+ * /dev/log that AOK already serves (fs/sock/calls.c). openlog also sets a
  * PROCESS-WIDE identity on the host, so one guest task running ssh would rename
  * the log identity of the whole app. */
 void nlibc_openlog(const char *ident, int option, int facility);

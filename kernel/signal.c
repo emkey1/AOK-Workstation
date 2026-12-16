@@ -2637,7 +2637,7 @@ static bool signal_passed_over(struct sighand *sighand, int sig) {
 //
 // "Deliverable" is task_wake_blocked() rather than plain ->blocked, which is
 // the same question every other pending-signal predicate in the kernel asks
-// (fs/real.c, fs/poll.c, fs/sock.c, kernel/futex.c). Using the raw blocked set
+// (fs/real.c, fs/poll.c, fs/sock/wait.c, kernel/futex.c). Using the raw blocked set
 // here made the two halves disagree for a native program: the shim blocks
 // every signal it has a handler for and runs the handler at a checkpoint
 // instead, so the wait side counted it as pending and cut the syscall short

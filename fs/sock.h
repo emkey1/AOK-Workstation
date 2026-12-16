@@ -20,11 +20,11 @@
 extern const struct fd_ops socket_fdops;
 
 // Build the struct fd for an already-created host socket, without
-// installing it in any descriptor table. See fs/sock.c.
+// installing it in any descriptor table. See fs/sock/net_emul.c.
 struct fd *sock_fd_adopt(int sock_fd, int domain, int type, int protocol);
 
 // Whether an error read off a host socket is one Linux never raises there,
-// and so must not reach the guest. See fs/sock.c.
+// and so must not reach the guest. See fs/sock/file.c.
 bool sock_host_error_is_peer_gone(struct fd *fd, int host_err);
 // Netlink, for the kernel's own messages (kernel/mqueue.c's SIGEV_THREAD).
 int netlink_fd_check(struct fd *fd);
@@ -33,7 +33,7 @@ int netlink_deliver_datagram(struct fd *sock, const void *data, size_t len);
 // Every open socket of one domain, across every process, each retained once
 // however many descriptors share it: what /proc/net/{tcp,tcp6,udp,udp6,unix}
 // and NETLINK_SOCK_DIAG (ss) list. A type of -1 takes every type. One walk for
-// all of them, so the listings cannot drift apart; see fs/sock.c.
+// all of them, so the listings cannot drift apart; see fs/sock/netlink.c.
 struct sock_snapshot {
     struct fd **fds;
     unsigned count;
@@ -222,7 +222,7 @@ struct scm {
     unsigned num_fds;
     // The descriptors this parcel has charged to its sender's count of
     // descriptors in flight, and whose count that is: see unix_inflight_charge
-    // in fs/sock.c. Zero until the parcel is complete.
+    // in fs/sock/msg.c. Zero until the parcel is complete.
     unsigned inflight;
     uid_t_ inflight_uid;
     struct fd *fds[];
@@ -311,7 +311,7 @@ static inline int sock_type_to_real(int type, int protocol) {
 #define MSG_WAITALL_ 0x100
 #define MSG_ERRQUEUE_ 0x2000
 // recvmmsg only: stop blocking once one message has come. Never passed to the
-// host; fs/sock.c's recvmmsg turns it into MSG_DONTWAIT after the first.
+// host; fs/sock/msg.c's recvmmsg turns it into MSG_DONTWAIT after the first.
 #define MSG_WAITFORONE_ 0x10000
 // Suppress SIGPIPE for this send only. Nothing is passed to the host: host
 // SIGPIPE is already SIG_IGN process-wide (kernel/init.c), and Darwin has no
@@ -546,7 +546,7 @@ static inline int sock_opt_to_real(int fake, int level) {
             // NOT 0: that is a valid option number, so returning it sent the
             // host a setsockopt for TCP option 0 instead of reporting the
             // option unmapped. -1 is what the callers test for.
-            case TCP_DEFER_ACCEPT_: return -1; // handled in fs/sock.c
+            case TCP_DEFER_ACCEPT_: return -1; // handled in fs/sock/sockopt.c
 #if defined(__linux__)
             case TCP_INFO_: return TCP_INFO;
             case TCP_CONGESTION_: return TCP_CONGESTION;
@@ -630,7 +630,7 @@ static inline int sock_level_to_real(int fake) {
 
 // Where bound guest unix sockets live on the host, as "<prefix>.<id>". The app
 // points it into its own container's tmp. Left NULL (the CLI, the simulator),
-// each process gets a private directory instead -- see fs/sock.c -- which
+// each process gets a private directory instead -- see fs/sock/unix.c -- which
 // sock_host_dir_cleanup() removes; call that on any exit that skips atexit.
 extern const char *sock_tmp_prefix;
 void sock_host_dir_cleanup(void);

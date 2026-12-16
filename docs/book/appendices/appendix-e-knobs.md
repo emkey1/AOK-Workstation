@@ -55,7 +55,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_FAKE_MNT2` | `main.c` |
 | `ISH_FAULT_REPORTS` | `kernel/calls.c` |
 | `ISH_FORCE_MAC_SHEETS` | `app/UIViewController+Extras.m` |
-| `ISH_FORCE_SEQPACKET_EPERM` | `fs/sock.c` |
+| `ISH_FORCE_SEQPACKET_EPERM` | `fs/sock/calls.c` |
 | `ISH_FORCE_WRITE_REVALIDATE` | `emu/memory.c` |
 | `ISH_FOREIGN_EXEC` | `main.c` |
 | `ISH_FUTEX_HEAP_WAIT` | `kernel/futex.c` |
@@ -101,7 +101,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_NATIVE_PASSWORD` | `main.c` |
 | `ISH_NATIVE_ROOT` | `main.c` |
 | `ISH_NATIVE_USER` | `main.c` |
-| `ISH_NETLINK_DIAG` | `fs/sock.c` |
+| `ISH_NETLINK_DIAG` | `fs/sock/netlink.c` |
 | `ISH_NO_ADDR_FUSE` | `jit/gen.c` |
 | `ISH_NO_ALU_FUSE` | `jit/gen.c` |
 | `ISH_NO_MMAP_GROWTH_FAST` | `kernel/mmap.c` |
@@ -189,7 +189,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_TRACE_POLL_WAIT_COMM` | `fs/poll.c` |
 | `ISH_TRACE_REALFS_IO` | `fs/real.c` |
 | `ISH_TRACE_SIGNAL_EINTR` | `fs/real.c` |
-| `ISH_TRACE_SOCK_DEBUG` | `fs/sock.c` |
+| `ISH_TRACE_SOCK_DEBUG` | `fs/sock/wait.c` |
 | `ISH_TRACE_TERMINAL_LIFECYCLE` | `app/Terminal.m`, `app/TerminalView.m` |
 | `ISH_TRACE_WAITS` | `util/sync.c` |
 | `ISH_VDSO` | `kernel/exec.c` |

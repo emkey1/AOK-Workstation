@@ -315,7 +315,7 @@ static bool listener_is_dead(struct saved_socket *saved) {
 }
 
 // A dead AF_UNIX listener's name is still taken by its socket file. The
-// path is this process's own ishsock name for that one guest socket (fs/sock.c
+// path is this process's own ishsock name for that one guest socket (fs/sock/unix.c
 // unix_host_sun_path), so nothing else can be using it; remove it only if it
 // is still a socket all the same.
 static void unlink_stale_unix_name(struct saved_socket *saved) {

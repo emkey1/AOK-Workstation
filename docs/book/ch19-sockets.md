@@ -261,7 +261,7 @@ destroyed it.
 
 ---
 
-*Anchors:* [fs/sock.c](../../fs/sock.c), [fs/sock.h](../../fs/sock.h),
+*Anchors:* [fs/sock/](../../fs/sock/), [fs/sock.h](../../fs/sock.h),
 [fs/sockrestart.c](../../fs/sockrestart.c), [fs/sockrestart.h](../../fs/sockrestart.h),
 [fs/net_route.c](../../fs/net_route.c), [fs/proc/net.c](../../fs/proc/net.c),
 [kernel/poll.c](../../kernel/poll.c),

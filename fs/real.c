@@ -91,7 +91,7 @@ static inline void realfs_count_write(ssize_t res) {
 // the deferral was built around.
 static bool realfs_guest_signal_pending(void) {
     // A CHECKPOINT FREEZE ends a wait on a host descriptor as a signal does --
-    // the twin of the same change in fs/sock.c's socket_guest_signal_pending,
+    // the twin of the same change in fs/sock/wait.c's socket_guest_signal_pending,
     // and for fs/poll.c's reason: these callers exist to IGNORE a bare poke,
     // and a freeze is the one poke that must end the wait, because the syscall
     // has to return for the dispatcher to rewind over it and the task to park.

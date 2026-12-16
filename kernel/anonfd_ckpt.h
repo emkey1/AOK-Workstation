@@ -14,7 +14,7 @@
 // and every login waits on the bus. See kernel/checkpoint.c's
 // ckpt_classify_fd.
 //
-// Each rule lives with the thing it describes, the way fs/sock.c's
+// Each rule lives with the thing it describes, the way fs/sock/ckpt.c's
 // sock_ckpt_describe/sock_ckpt_rebuild do: only the file that owns a
 // descriptor type knows what its state is.
 

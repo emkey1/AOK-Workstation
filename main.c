@@ -294,7 +294,7 @@ static noreturn void cli_halt(int status) {
         nlibc_flush_all_streams();
     }
     // _exit skips atexit, and this process's host socket directory has to go
-    // with it (fs/sock.c). Nothing it touches is a guest lock.
+    // with it (fs/sock/unix.c). Nothing it touches is a guest lock.
     sock_host_dir_cleanup();
     if ((status & 0x7f) == 0)          // WIFEXITED
         _exit((status >> 8) & 0xff);
