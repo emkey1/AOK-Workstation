@@ -777,6 +777,7 @@ src = [
     'emu/host_fault.c',
     'platform/standalone.c',
 
+    'platform/posix.c',
     'platform/' + host_machine.system() + '.c',
 ]
 

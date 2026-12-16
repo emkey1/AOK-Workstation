@@ -1,5 +1,6 @@
 #ifndef PLATFORM_H
 #define PLATFORM_H
+#include <sys/resource.h>
 #include "misc.h"
 
 // for some reason a tick is always 10ms
@@ -152,6 +153,9 @@ struct host_fd_usage host_fd_usage(void);
 // Raises the soft limit as far as the host allows. Called once, before the
 // guest runs; safe to call again.
 void host_raise_fd_limit(void);
+// For host_raise_fd_limit, before it changes anything: the soft limit found,
+// kept as host_fd_usage's `started`. Only the first call counts.
+void host_fd_limit_note_start(rlim_t soft);
 
 int get_cpu_count(void);
 int get_cpu_count_allowed(void);

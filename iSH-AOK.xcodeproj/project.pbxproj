@@ -119,6 +119,7 @@
 		497F6D36254E5EA600C82F46 /* user.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6C8B254E5C9700C82F46 /* user.c */; };
 		497F6D37254E5EA600C82F46 /* vdso.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6C79254E5C9700C82F46 /* vdso.c */; };
 		497F6D38254E5EA600C82F46 /* darwin.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6CC3254E5CB300C82F46 /* darwin.c */; };
+		C41865EE170D59FD8A640621 /* posix.c in Sources */ = {isa = PBXBuildFile; fileRef = 1F3FE9417DD96F0E39CBA49F /* posix.c */; };
 		497F6D39254E5EA600C82F46 /* linux.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6CC4254E5CB300C82F46 /* linux.c */; };
 		497F6D3A254E5EA600C82F46 /* fifo.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6CCF254E5CC800C82F46 /* fifo.c */; };
 		497F6D3B254E5EA600C82F46 /* sync.c in Sources */ = {isa = PBXBuildFile; fileRef = 497F6CD2254E5CC800C82F46 /* sync.c */; };
@@ -620,6 +621,7 @@
 		497F6CA1254E5C9800C82F46 /* resource.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = resource.h; sourceTree = "<group>"; };
 		497F6CC2254E5CB300C82F46 /* platform.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = platform.h; sourceTree = "<group>"; };
 		497F6CC3254E5CB300C82F46 /* darwin.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = darwin.c; sourceTree = "<group>"; };
+		1F3FE9417DD96F0E39CBA49F /* posix.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = posix.c; sourceTree = "<group>"; };
 		497F6CC4254E5CB300C82F46 /* linux.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = linux.c; sourceTree = "<group>"; };
 		497F6CCB254E5CC800C82F46 /* fifo.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = fifo.h; sourceTree = "<group>"; };
 		497F6CCC254E5CC800C82F46 /* sync.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = sync.h; sourceTree = "<group>"; };
@@ -1123,6 +1125,7 @@
 			isa = PBXGroup;
 			children = (
 				497F6CC3254E5CB300C82F46 /* darwin.c */,
+				1F3FE9417DD96F0E39CBA49F /* posix.c */,
 				497F6CC4254E5CB300C82F46 /* linux.c */,
 				497F6CC2254E5CB300C82F46 /* platform.h */,
 			);
@@ -2274,6 +2277,7 @@
 				497F6D36254E5EA600C82F46 /* user.c in Sources */,
 				497F6D37254E5EA600C82F46 /* vdso.c in Sources */,
 				497F6D38254E5EA600C82F46 /* darwin.c in Sources */,
+				C41865EE170D59FD8A640621 /* posix.c in Sources */,
 				49302D8E277669D300C9885A /* ish.c in Sources */,
 				497F6D39254E5EA600C82F46 /* linux.c in Sources */,
 				497F6D3A254E5EA600C82F46 /* fifo.c in Sources */,
