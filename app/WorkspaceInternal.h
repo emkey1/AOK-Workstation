@@ -112,6 +112,7 @@
 - (void)presentAddLauncherOptionsFromView:(UIView *)sourceView path:(NSArray<NSNumber *> *)path;
 - (void)presentEditLauncherShortcutAtPath:(NSArray<NSNumber *> *)path index:(NSUInteger)index;
 - (void)autosizeLauncherWindowForItemCount:(NSUInteger)itemCount showsBackRow:(BOOL)showsBackRow;
+- (void)applyWorkspaceWallpaperImage:(UIImage *)image;
 
 @end
 
@@ -259,12 +260,13 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 @property (nonatomic, strong, nullable) UIColor *valueColor;
 @end
 
-// Tile builders of WorkspaceThemedToolViewController that the tools use, defined
+// Methods of WorkspaceThemedToolViewController that the tools use, defined
 // with the rest of the class in WorkspaceViewController.m.
 @interface WorkspaceThemedToolViewController ()
 - (UIStackView *)workspaceTileHeaderRowWithIcon:(NSString *)symbolName caption:(NSString *)caption trailingLabel:(UILabel * __strong *)trailingLabel;
 - (UIView *)workspaceStatTileWithIcon:(NSString *)symbolName caption:(NSString *)caption valueLabel:(UILabel * __strong *)valueLabel;
 - (UIView *)workspaceGaugeTileWithIcon:(NSString *)symbolName caption:(NSString *)caption subtitleLabel:(UILabel * __strong *)subtitleLabel gauge:(WorkspaceGaugeView * __strong *)gauge;
+- (void)workspaceThemeDidChange:(NSNotification *)notification;
 @end
 
 // What ISHWorkspaceLauncherMutateAtPath runs on one level of the shortcut tree.
@@ -313,6 +315,22 @@ void ISHWorkspaceLauncherMoveShortcut(NSArray<NSNumber *> *sourcePath, NSUIntege
 NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceLauncherShortcuts(void);
 NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceShortcutChildren(NSDictionary<NSString *, id> *shortcut);
 BOOL ISHWorkspaceShortcutIsGroup(NSDictionary<NSString *, id> *shortcut);
+NSArray<NSDictionary<NSString *, NSString *> *> *ISHWorkspaceBuiltInThemeChoices(void);
+NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *ISHWorkspaceBuiltInThemePalette(NSString *identifier);
+NSString *ISHWorkspaceCurrentThemeIdentifier(void);
+NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceCustomThemeRecords(void);
+UIImage *ISHWorkspaceThemeArtworkImage(NSString *identifier,
+                                       NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *palette,
+                                       CGSize size,
+                                       BOOL wallpaper);
+UIColor *ISHWorkspaceThemeBlendColors(UIColor *foreground, UIColor *background);
+UIColor *ISHWorkspaceThemeColorFromDescriptor(NSDictionary<NSString *, NSNumber *> *descriptor);
+CGFloat ISHWorkspaceThemeContrastRatio(UIColor *first, UIColor *second);
+NSDictionary<NSString *, UIColor *> *ISHWorkspaceThemeDescriptorFromEditablePalette(NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *palette);
+NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *ISHWorkspaceThemeEditablePaletteForIdentifier(NSString *identifier);
+BOOL ISHWorkspaceThemeIdentifierIsValid(NSString *identifier);
+NSDictionary<NSString *, id> *ISHWorkspaceThemeRecordForIdentifier(NSString *identifier);
+BOOL ISHWorkspaceUsesRingGauges(void);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
@@ -353,5 +371,25 @@ static CGFloat ISHWorkspaceLauncherRowHeight(CGFloat textScale) {
 static CGFloat ISHWorkspaceLauncherBackRowHeight(CGFloat textScale) {
     return ceil((ISHWorkspaceUsesPhoneLayout() ? 28.0 : 30.0) * textScale);
 }
+
+static NSString *const ISHWorkspaceToolThemePreferenceKey = @"ISHWorkspaceToolTheme";
+
+static NSString *const ISHWorkspaceCustomThemesDefaultsKey = @"ISHWorkspaceCustomThemes";
+
+static NSString *const ISHWorkspaceToolDensityPreferenceKey = @"ISHWorkspaceToolDensity";
+
+static NSString *const ISHWorkspaceGaugeStylePreferenceKey = @"ISHWorkspaceGaugeStyle";
+
+static NSString *const ISHWorkspaceToolThemeDidChangeNotification = @"ISHWorkspaceToolThemeDidChange";
+
+static NSString *const ISHWorkspaceToolThemeGraphiteIdentifier = @"graphite";
+
+// The theme a workspace uses when nobody has chosen one.
+//
+// Graphite rather than Aurora since 555: Aurora's light background under the
+// launcher applet's own text did not carry enough contrast to read, and it is
+// the one surface a new user meets first. A theme that has been CHOSEN is
+// stored and is never touched by this; only "no preference yet" resolves here.
+static NSString *const ISHWorkspaceToolThemeDefaultIdentifier = ISHWorkspaceToolThemeGraphiteIdentifier;
 
 #pragma clang diagnostic pop
