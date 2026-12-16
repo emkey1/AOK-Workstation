@@ -327,6 +327,9 @@
 		C0A200062F2F0003000000B2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C0A200062F2F0003000000B1 /* PrivacyInfo.xcprivacy */; };
 		C3060403DA76F382061A1170 /* DisplayRFBClient.m in Sources */ = {isa = PBXBuildFile; fileRef = 704575CA466EF25ECC14EA7B /* DisplayRFBClient.m */; };
 		C9DC7E00D7ACBDB0B88FAE97 /* LLMChatSettings.m in Sources */ = {isa = PBXBuildFile; fileRef = 37D9BDEB8D8CF285B64CA4C9 /* LLMChatSettings.m */; };
+		1287CC85A576E181ED93C5E8 /* LLMToolPermissionsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 12F2D2A71D55E6DC00042D24 /* LLMToolPermissionsViewController.m */; };
+		2ED2DBCC1FA1111933938FB8 /* LLMDestinationSettings.m in Sources */ = {isa = PBXBuildFile; fileRef = D718C785B534A087B8F56679 /* LLMDestinationSettings.m */; };
+		AB43677A7B327A005F11D1C4 /* LLMChatSessionListViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 8F393AD5816D444E97D99877 /* LLMChatSessionListViewController.m */; };
 		DC09D58C8595F3ACD279A0D2 /* AudioPlayerEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = 59516B05C7A2120D1EE19975 /* AudioPlayerEngine.m */; };
 		E02D963E8F2A7D5D58954A0D /* MarkdownRenderer.m in Sources */ = {isa = PBXBuildFile; fileRef = 57D6250B1A93D2423FF389EB /* MarkdownRenderer.m */; };
 		F8AF2E023A182D2DF0E331A0 /* DisplayRFBShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = C64EFBFD4819B3516B73356F /* DisplayRFBShaders.metal */; };
@@ -512,6 +515,9 @@
 		339C4B7260DE3DF9776043F8 /* AudioPCMDecoder.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = AudioPCMDecoder.h; sourceTree = "<group>"; };
 		340B757F7B6F0A41BD73AE7D /* AudioPCMDecoder_Vorbis.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = AudioPCMDecoder_Vorbis.m; sourceTree = "<group>"; };
 		37D9BDEB8D8CF285B64CA4C9 /* LLMChatSettings.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LLMChatSettings.m; sourceTree = "<group>"; };
+		12F2D2A71D55E6DC00042D24 /* LLMToolPermissionsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LLMToolPermissionsViewController.m; sourceTree = "<group>"; };
+		D718C785B534A087B8F56679 /* LLMDestinationSettings.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LLMDestinationSettings.m; sourceTree = "<group>"; };
+		8F393AD5816D444E97D99877 /* LLMChatSessionListViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LLMChatSessionListViewController.m; sourceTree = "<group>"; };
 		3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceMarkdownViewer.m; sourceTree = "<group>"; };
 		B3B74D12DCCB974BA6D6166E /* WorkspaceViewController+Terminals.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Terminals.m"; sourceTree = "<group>"; };
 		4B120789B0AF5E9B9BF314DA /* WorkspaceViewController+Keyboard.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "WorkspaceViewController+Keyboard.m"; sourceTree = "<group>"; };
@@ -1750,6 +1756,9 @@
 				3DAB153C6AF1B9F81CC861FD /* LLMChatPermissions.h */,
 				8A878C6B5BF3537BE23A280C /* LLMChatViewController.m */,
 				37D9BDEB8D8CF285B64CA4C9 /* LLMChatSettings.m */,
+				12F2D2A71D55E6DC00042D24 /* LLMToolPermissionsViewController.m */,
+				D718C785B534A087B8F56679 /* LLMDestinationSettings.m */,
+				8F393AD5816D444E97D99877 /* LLMChatSessionListViewController.m */,
 				BB267FA423A48F1500ED7CAF /* AltIconViewController.h */,
 				BB267FA523A48F1500ED7CAF /* AltIconViewController.m */,
 				BB101B362364CF57000A93BC /* FontPickerViewController.h */,
@@ -2578,6 +2587,9 @@
 				2D71F9600DE765ABE3544923 /* LLMKeychain.m in Sources */,
 				66F6D8D15BB25D55FC157BDD /* LLMChatViewController.m in Sources */,
 				C9DC7E00D7ACBDB0B88FAE97 /* LLMChatSettings.m in Sources */,
+				1287CC85A576E181ED93C5E8 /* LLMToolPermissionsViewController.m in Sources */,
+				2ED2DBCC1FA1111933938FB8 /* LLMDestinationSettings.m in Sources */,
+				AB43677A7B327A005F11D1C4 /* LLMChatSessionListViewController.m in Sources */,
 				C0A000032E00000300000001 /* WorkspaceViewController.m in Sources */,
 				BB28C7A726896B1F00BDC834 /* UIViewController+Extras.m in Sources */,
 				BB28C7A826896B1F00BDC834 /* NSObject+SaneKVO.m in Sources */,

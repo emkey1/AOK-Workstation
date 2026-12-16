@@ -394,6 +394,7 @@ NSString *ISHLLMChangeSummary(ISHLLMFileChange *change);
 
 // LLMChatSettings.m
 void ISHConfigureLLMSettingsNavigationController(UINavigationController *navigationController);
+// LLMChatSessionListViewController.m
 NSString *ISHLLMDestinationNameForID(NSString *destinationID);
 NSString *ISHLLMRelativeDateDescription(double timestamp);
 
