@@ -1,0 +1,59 @@
+//
+//  AppDelegateInternal.h
+//  AOK-Workstation
+//
+//  What AppDelegate.m and its categories share: the class extension, the
+//  category interfaces, and the C helpers more than one of them calls.
+//
+
+#import <SystemConfiguration/SystemConfiguration.h>
+#if __has_include(<Network/Network.h>)
+#import <Network/Network.h>
+#endif
+#import "AppDelegate.h"
+#import "Diagnostics.h"
+#include "kernel/task.h"
+
+@interface AppDelegate ()
+
+@property SCNetworkReachabilityRef reachability;
+#if __has_include(<Network/Network.h>)
+@property (strong, nonatomic) nw_path_monitor_t pathMonitor API_AVAILABLE(ios(12.0));
+@property (strong, nonatomic) dispatch_queue_t pathMonitorQueue API_AVAILABLE(ios(12.0));
+#endif
+@property int localDnsServerFD;
+@property BOOL localDnsServerRunning;
+@property (strong, nonatomic) dispatch_source_t localDnsServerReadSource;
+@property (strong, nonatomic) dispatch_queue_t localDnsServerQueue;
+// Where the relay forwards: resolv.conf's servers less any loopback one
+// (sockaddr bytes), set by each DNS refresh. Atomic: read per query.
+@property (copy) NSArray<NSData *> *dnsUpstreamServers;
+@property (strong, nonatomic) ISHMetricKitSubscriber *metricKitSubscriber;
+@property BOOL dnsRefreshQueued;
+@property NSUInteger dnsRefreshFailures;
+@property BOOL dnsRefreshRunning;
+@property BOOL waitingForInitialRootImport;
+
+@end
+
+// Defined in AppDelegate+DNS.m.
+@interface AppDelegate (DNS)
+- (void)stopLocalDnsServer;
+- (void)configureDns;
+- (void)scheduleDnsRefresh:(NSString *)reason;
+@end
+
+#pragma GCC visibility push(hidden)
+void ISHRunHoldingBackgroundAssertion(NSString *name, void (^work)(void));
+bool PushInitTaskAsCurrent(struct task **previousCurrent);
+#pragma GCC visibility pop
+
+// Inlined wherever it is called, so each file compiles its own copy.
+__attribute__((unused))
+static void PopCurrentTask(struct task *previousCurrent) {
+    struct task *borrowedCurrent = current;
+    current = previousCurrent;
+    if (borrowedCurrent != NULL) {
+        task_ref_cnt_mod(borrowedCurrent, -1);
+    }
+}

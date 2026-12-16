@@ -280,6 +280,7 @@
 		BBD23D5F258DA450003DCB40 /* Screenshots.m in Sources */ = {isa = PBXBuildFile; fileRef = BBD23D5E258DA450003DCB40 /* Screenshots.m */; };
 		BBD23D77258DA4BC003DCB40 /* SnapshotHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBD23D76258DA4BC003DCB40 /* SnapshotHelper.swift */; };
 		BBECF3BC26913F1600DEC937 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = BB792B541F96D90D00FFB7A4 /* AppDelegate.m */; };
+		0898F7A89D22EF41E3BAA851 /* AppDelegate+DNS.m in Sources */ = {isa = PBXBuildFile; fileRef = 4F4A7576A348A98ECA4A3E21 /* AppDelegate+DNS.m */; };
 		4AB1A61FB7D31EB7E262914D /* Diagnostics.m in Sources */ = {isa = PBXBuildFile; fileRef = E56BF67142EB9A689EA13AA8 /* Diagnostics.m */; };
 		BBFB2C7E259026C200545EAB /* libish_emu.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BBFB2C5B2590257E00545EAB /* libish_emu.a */; };
 		BBFB2CEC2590296B00545EAB /* libish_emu.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BBFB2C5B2590257E00545EAB /* libish_emu.a */; platformFilter = ios; };
@@ -820,7 +821,9 @@
 		BB78AB2A1FAD22440013E782 /* TerminalView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TerminalView.m; sourceTree = "<group>"; };
 		BB792B501F96D90D00FFB7A4 /* iSH-AOK.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "iSH-AOK.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB792B531F96D90D00FFB7A4 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
+		865654973B98CA3F5782B3C5 /* AppDelegateInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegateInternal.h; sourceTree = "<group>"; };
 		BB792B541F96D90D00FFB7A4 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppDelegate.m; sourceTree = "<group>"; };
+		4F4A7576A348A98ECA4A3E21 /* AppDelegate+DNS.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "AppDelegate+DNS.m"; sourceTree = "<group>"; };
 		E56BF67142EB9A689EA13AA8 /* Diagnostics.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Diagnostics.m; sourceTree = "<group>"; };
 		BB792B561F96D90D00FFB7A4 /* TerminalViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TerminalViewController.h; sourceTree = "<group>"; };
 		BB792B571F96D90D00FFB7A4 /* TerminalViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TerminalViewController.m; sourceTree = "<group>"; };
@@ -1275,7 +1278,9 @@
 				5D9897CE28B6B953003D3670 /* AppStore.xcconfig */,
 				5D9897CF28B6B953003D3670 /* ViewController.h */,
 				BB792B531F96D90D00FFB7A4 /* AppDelegate.h */,
+				865654973B98CA3F5782B3C5 /* AppDelegateInternal.h */,
 				BB792B541F96D90D00FFB7A4 /* AppDelegate.m */,
+				4F4A7576A348A98ECA4A3E21 /* AppDelegate+DNS.m */,
 				E56BF67142EB9A689EA13AA8 /* Diagnostics.m */,
 				BB565EA52734F22D00C93EAE /* CurrentRoot.h */,
 				BB565EA32734F1FB00C93EAE /* CurrentRoot.m */,
@@ -2483,6 +2488,7 @@
 				BB28C7A326896B1F00BDC834 /* BarButton.m in Sources */,
 				BB28C7A426896B1F00BDC834 /* AppGroup.m in Sources */,
 				BBECF3BC26913F1600DEC937 /* AppDelegate.m in Sources */,
+				0898F7A89D22EF41E3BAA851 /* AppDelegate+DNS.m in Sources */,
 				4AB1A61FB7D31EB7E262914D /* Diagnostics.m in Sources */,
 				BB28C7A526896B1F00BDC834 /* UIApplication+OpenURL.m in Sources */,
 				497A08C12963401100B323CF /* AccessibilityFixes.m in Sources */,
