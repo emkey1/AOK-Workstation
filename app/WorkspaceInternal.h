@@ -104,6 +104,10 @@
 // Called by the tools; defined in WorkspaceViewController.m with no declaration
 // before they moved out.
 - (void)resizeDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView toSize:(CGSize)size animated:(BOOL)animated;
+- (BOOL)workspaceDesktopsArrangementIsSaved;
+- (void)saveWorkspaceDesktops;
+- (void)restoreWorkspaceDesktops;
+- (void)autosizeWorkspacesWindow;
 
 @end
 
@@ -277,6 +281,21 @@ UIColor *ISHWorkspaceThemeColorAdjustedForContrast(UIColor *color, UIColor *back
 uint64_t ISHWorkspacePhysicalMemoryBytes(void);
 CGFloat ISHWorkspaceThemeFontSize(UIFontTextStyle textStyle);
 CGFloat ISHWorkspaceThemeRelativeLuminance(UIColor *color);
+UIScene *ISHWorkspaceConnectedSceneForSession(UISceneSession *session) API_AVAILABLE(ios(13.0));
+BOOL ISHWorkspaceHiddenSessionIsForgotten(UISceneSession *session) API_AVAILABLE(ios(13.0));
+NSString *ISHWorkspaceNameForSession(UISceneSession *session) API_AVAILABLE(ios(13.0));
+UIViewController *ISHWorkspaceRootViewControllerForScene(UIScene *scene) API_AVAILABLE(ios(13.0));
+NSString *ISHWorkspaceSceneRoleDescription(UISceneSession *session) API_AVAILABLE(ios(13.0));
+NSArray<UISceneSession *> *ISHWorkspaceSortedSceneSessions(void) API_AVAILABLE(ios(13.0));
+NSString *ISHWorkspaceTerminalDisplayName(Terminal *terminal);
+void ISHWorkspaceThemeDrawLinearGradient(CGContextRef context,
+                                         CGRect rect,
+                                         UIColor *startColor,
+                                         UIColor *endColor);
+UIColor *ISHWorkspaceThemeOnSurfaceColor(UIColor *fill, CGFloat minimumContrast);
+UIColor *ISHWorkspaceThemeWashOverColor(UIColor *wash, CGFloat alpha, UIColor *base);
+UIViewController *ISHWorkspaceTopViewController(UIViewController *viewController);
+BOOL ISHWorkspaceUsesModernStyle(void);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
@@ -296,5 +315,7 @@ static NSUInteger ISHWorkspacePhysicalMemoryMarketedGB(void) {
 static BOOL ISHWorkspaceDeviceHasLowMemoryForWorkspace(void) {
     return ISHWorkspacePhysicalMemoryMarketedGB() < 4;
 }
+
+static NSString *const ISHWorkspaceDesktopsDidChangeNotification = @"ISHWorkspaceDesktopsDidChange";
 
 #pragma clang diagnostic pop
