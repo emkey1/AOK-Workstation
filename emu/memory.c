@@ -79,13 +79,6 @@ void mem_quiesce_wake_parked(struct mem *mem) {
     pthread_mutex_unlock(&mem->quiesce_park_lock);
 }
 
-static bool amd64_jit_debug_enabled(void) {
-    static int enabled = -1;
-    if (enabled == -1)
-        enabled = getenv("ISH_TRACE_AMD64_JIT") != NULL ? 1 : 0;
-    return enabled == 1;
-}
-
 // increment the change count
 static void mem_changed(struct mem *mem);
 // Swap-in with the address-space write lock already held; defined with the rest

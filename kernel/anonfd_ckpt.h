@@ -21,6 +21,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include "fs/fd.h"
 #include "kernel/timer_ckpt.h"
 
@@ -105,5 +107,33 @@ char *memfd_ckpt_describe(struct fd *fd, size_t *len, uint64_t max_contents);
 uint64_t memfd_ckpt_size(struct fd *fd);
 bool memfd_ckpt_ident(const char *blob, size_t len, uint64_t *ident);
 struct fd *memfd_ckpt_new(const char *blob, size_t len, struct fd *same);
+
+// ---- the blob ---------------------------------------------------------------
+//
+// A small append-only buffer and its reader, for the blob a describe writes and
+// a rebuild reads (inotify's and memfd's). A failed allocation or a short
+// read is remembered rather than reported at each call: check `failed` or
+// `bad` once at the end.
+struct ckpt_blob { char *buf; size_t len, cap; bool failed; };
+static inline void ckpt_blob_put(struct ckpt_blob *b, const void *p, size_t n) {
+    if (b->failed || n == 0)
+        return;
+    if (b->len + n > b->cap) {
+        size_t cap = b->cap ? b->cap * 2 : 256;
+        while (cap < b->len + n)
+            cap *= 2;
+        char *nb = realloc(b->buf, cap);
+        if (nb == NULL) { b->failed = true; return; }
+        b->buf = nb; b->cap = cap;
+    }
+    memcpy(b->buf + b->len, p, n);
+    b->len += n;
+}
+struct ckpt_blob_rd { const char *p; size_t left; bool bad; };
+static inline void ckpt_blob_get(struct ckpt_blob_rd *r, void *out, size_t n) {
+    if (r->bad || n > r->left) { r->bad = true; memset(out, 0, n); return; }
+    memcpy(out, r->p, n);
+    r->p += n; r->left -= n;
+}
 
 #endif

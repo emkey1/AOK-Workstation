@@ -108,4 +108,11 @@ static inline bool modrm_decode32(addr_t *ip, struct tlb *tlb, struct modrm *mod
     return true;
 }
 
+// In 64-bit mode the ES, CS, SS and DS prefixes are accepted and ignored; FS
+// and GS still select a base. The amd64 interpreter and translator both skip
+// these four while reading prefixes.
+static inline bool amd64_ignored_segment_prefix(byte_t byte) {
+    return byte == 0x26 || byte == 0x2e || byte == 0x36 || byte == 0x3e;
+}
+
 #endif

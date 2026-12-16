@@ -365,16 +365,6 @@ void dump_amd64_cc1_jit_trace(const struct cpu_state *cpu) {
     }
 }
 
-// forceinline: this gates ~5 amd64_jit_debug() points per executed block in the
-// hottest emulator loop. As a plain (un-inlined) call the cached check still cost
-// a measurable slice; inlined it is a single static load + compare.
-static inline __attribute__((always_inline)) bool amd64_jit_debug_enabled(void) {
-    static int enabled = -1;
-    if (enabled == -1)
-        enabled = getenv("ISH_TRACE_AMD64_JIT") != NULL ? 1 : 0;
-    return enabled == 1;
-}
-
 // ISH_AMD64_NOCHAIN=1: leave the amd64 frontend's branch words unpatched, so
 // every block boundary round-trips to C instead of dispatching through
 // amd64_chain. Bisection hatch for suspected chaining bugs -- the tagging and

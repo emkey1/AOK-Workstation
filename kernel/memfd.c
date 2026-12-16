@@ -466,29 +466,6 @@ int_t sys_memfd_create_guest(guest_addr_t name_addr, uint_t flags) {
     return f_install(fd, (flags & MFD_CLOEXEC_) ? O_CLOEXEC_ : 0);
 }
 
-// A small append-only buffer and its reader, for the checkpoint blob.
-struct ckpt_blob { char *buf; size_t len, cap; bool failed; };
-static void ckpt_blob_put(struct ckpt_blob *b, const void *p, size_t n) {
-    if (b->failed || n == 0)
-        return;
-    if (b->len + n > b->cap) {
-        size_t cap = b->cap ? b->cap * 2 : 256;
-        while (cap < b->len + n)
-            cap *= 2;
-        char *nb = realloc(b->buf, cap);
-        if (nb == NULL) { b->failed = true; return; }
-        b->buf = nb; b->cap = cap;
-    }
-    memcpy(b->buf + b->len, p, n);
-    b->len += n;
-}
-struct ckpt_blob_rd { const char *p; size_t left; bool bad; };
-static void ckpt_blob_get(struct ckpt_blob_rd *r, void *out, size_t n) {
-    if (r->bad || n > r->left) { r->bad = true; memset(out, 0, n); return; }
-    memcpy(out, r->p, n);
-    r->p += n; r->left -= n;
-}
-
 // ---- checkpoint (kernel/anonfd_ckpt.h) ------------------------------------
 //
 //   uint64 ident, uint64 offset,

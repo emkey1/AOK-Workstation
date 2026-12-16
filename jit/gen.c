@@ -111,10 +111,6 @@ static inline byte_t amd64_modrm_rm(byte_t modrm) {
     return modrm & 0x7;
 }
 
-static inline bool amd64_jit_ignored_segment_prefix(byte_t byte) {
-    return byte == 0x26 || byte == 0x2e || byte == 0x36 || byte == 0x3e;
-}
-
 static bool amd64_opcode_needs_modrm(const struct amd64_jit_insn *insn) {
     if (insn->two_byte_opcode) {
         switch (insn->op2) {
@@ -374,13 +370,6 @@ static bool amd64_opcode_needs_modrm(const struct amd64_jit_insn *insn) {
     default:
         return false;
     }
-}
-
-static bool amd64_jit_debug_enabled(void) {
-    static int enabled = -1;
-    if (enabled == -1)
-        enabled = getenv("ISH_TRACE_AMD64_JIT") != NULL ? 1 : 0;
-    return enabled == 1;
 }
 
 static void amd64_jit_debug(const char *fmt, ...) {
@@ -9159,7 +9148,7 @@ static bool gen_decode_amd64(struct gen_state *state, struct tlb *tlb,
             insn->address_size_prefix = true;
             continue;
         }
-        if (amd64_jit_ignored_segment_prefix(byte)) {
+        if (amd64_ignored_segment_prefix(byte)) {
             continue;
         }
         if (byte == 0x64) {

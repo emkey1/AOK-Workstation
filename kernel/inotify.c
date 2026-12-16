@@ -871,29 +871,6 @@ void inotify_notify_move(const char *old_path, const char *new_path, bool is_dir
     inotify_for_each_instance(inotify_emit_move_cb, &event);
 }
 
-// A small append-only buffer and its reader, for the checkpoint blob.
-struct ckpt_blob { char *buf; size_t len, cap; bool failed; };
-static void ckpt_blob_put(struct ckpt_blob *b, const void *p, size_t n) {
-    if (b->failed || n == 0)
-        return;
-    if (b->len + n > b->cap) {
-        size_t cap = b->cap ? b->cap * 2 : 256;
-        while (cap < b->len + n)
-            cap *= 2;
-        char *nb = realloc(b->buf, cap);
-        if (nb == NULL) { b->failed = true; return; }
-        b->buf = nb; b->cap = cap;
-    }
-    memcpy(b->buf + b->len, p, n);
-    b->len += n;
-}
-struct ckpt_blob_rd { const char *p; size_t left; bool bad; };
-static void ckpt_blob_get(struct ckpt_blob_rd *r, void *out, size_t n) {
-    if (r->bad || n > r->left) { r->bad = true; memset(out, 0, n); return; }
-    memcpy(out, r->p, n);
-    r->p += n; r->left -= n;
-}
-
 // ---- checkpoint (kernel/anonfd_ckpt.h) ------------------------------------
 //
 //   int32 next_wd, uint32 overflowed, uint32 n_watches, uint32 n_events

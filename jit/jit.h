@@ -2,6 +2,8 @@
 #define JIT_H
 #define ENGINE_JIT 1
 #include <stdatomic.h>
+#include <stdbool.h>
+#include <stdlib.h>
 #include "misc.h"
 #include "emu/mmu.h"
 #include "util/list.h"
@@ -433,6 +435,17 @@ void i386_trace_special_reg_op(const char *op, addr_t ip, int reg);
 struct cpu_state;
 void dump_amd64_cc1_jit_trace(const struct cpu_state *cpu);
 void jit_cleanup_jetsam_after_interrupt(struct cpu_state *cpu);
+
+// ISH_TRACE_AMD64_JIT, read once per file that asks. forceinline: in jit.c this
+// gates ~5 amd64_jit_debug() points per executed block in the hottest emulator
+// loop. As a plain (un-inlined) call the cached check still cost a measurable
+// slice; inlined it is a single static load + compare.
+static inline __attribute__((always_inline)) bool amd64_jit_debug_enabled(void) {
+    static int enabled = -1;
+    if (enabled == -1)
+        enabled = getenv("ISH_TRACE_AMD64_JIT") != NULL ? 1 : 0;
+    return enabled == 1;
+}
 
 #endif
 

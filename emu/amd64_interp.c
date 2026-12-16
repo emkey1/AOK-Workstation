@@ -43,10 +43,6 @@ struct amd64_modrm {
 };
 
 
-static inline bool amd64_ignored_segment_prefix(byte_t byte) {
-    return byte == 0x26 || byte == 0x2e || byte == 0x36 || byte == 0x3e;
-}
-
 struct fpu_env32 {
     uint32_t control;
     uint32_t status;
