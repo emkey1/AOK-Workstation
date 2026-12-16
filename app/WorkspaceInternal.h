@@ -260,6 +260,15 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 // through the GOT: the same code as when they were static.
 #pragma GCC visibility push(hidden)
 BOOL ISHWorkspaceUsesPhoneLayout(void);
+NSString *ISHWorkspaceNetworkSummaryText(void);
+CGFloat ISHWorkspaceCurrentDensity(void);
 #pragma GCC visibility pop
+
+// Constants, classes and small helpers the tools share, moved here whole: a
+// file that uses one compiles it just as WorkspaceViewController.m did.
+
+static CGFloat ISHWorkspaceDensityValue(CGFloat compact, CGFloat roomy) {
+    return compact + ((roomy - compact) * ISHWorkspaceCurrentDensity());
+}
 
 #pragma clang diagnostic pop

@@ -151,6 +151,7 @@
 		66F6D8D15BB25D55FC157BDD /* LLMChatViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 8A878C6B5BF3537BE23A280C /* LLMChatViewController.m */; };
 		7D1582A708E54A98CEF01901 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 27540C36CB55E575C077AB88 /* AVFoundation.framework */; };
 		826E8F9723237C5BAA6FDD6A /* WorkspaceMarkdownViewer.m in Sources */ = {isa = PBXBuildFile; fileRef = 3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */; };
+		4DB935D8613541ACAB97ADEC /* WorkspaceNetworks.m in Sources */ = {isa = PBXBuildFile; fileRef = CCF7171A61D24A33B285184C /* WorkspaceNetworks.m */; };
 		0F3485062B0CBD3F5C349548 /* WorkspaceStatus.m in Sources */ = {isa = PBXBuildFile; fileRef = 12C9D6D00200FDDEBC83E3C6 /* WorkspaceStatus.m */; };
 		131789CD8F350387024B75C1 /* WorkspaceMotePad.m in Sources */ = {isa = PBXBuildFile; fileRef = 26584A06A0BEC483F3F19ED4 /* WorkspaceMotePad.m */; };
 		8373773A4AE4AA88C0E3CCBC /* AudioLibrary.m in Sources */ = {isa = PBXBuildFile; fileRef = F9B4AFAD2A89EB3E27D10A36 /* AudioLibrary.m */; };
@@ -467,6 +468,7 @@
 		340B757F7B6F0A41BD73AE7D /* AudioPCMDecoder_Vorbis.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = AudioPCMDecoder_Vorbis.m; sourceTree = "<group>"; };
 		37D9BDEB8D8CF285B64CA4C9 /* LLMChatSettings.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LLMChatSettings.m; sourceTree = "<group>"; };
 		3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceMarkdownViewer.m; sourceTree = "<group>"; };
+		CCF7171A61D24A33B285184C /* WorkspaceNetworks.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceNetworks.m; sourceTree = "<group>"; };
 		12C9D6D00200FDDEBC83E3C6 /* WorkspaceStatus.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceStatus.m; sourceTree = "<group>"; };
 		26584A06A0BEC483F3F19ED4 /* WorkspaceMotePad.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceMotePad.m; sourceTree = "<group>"; };
 		3F264C7242E0E51BAA5B5CF3 /* audiocodecs.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = wrapper.xcframework; name = audiocodecs.xcframework; path = "deps/audiocodecs-static/audiocodecs.xcframework"; sourceTree = SOURCE_ROOT; };
@@ -1292,6 +1294,7 @@
 				438B54F5AE6878B6B1BF54F1 /* WorkspaceMarkdownViewer.h */,
 				2F6AEA852CB04FE1C0573ABE /* WorkspaceInternal.h */,
 				3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */,
+				CCF7171A61D24A33B285184C /* WorkspaceNetworks.m */,
 				12C9D6D00200FDDEBC83E3C6 /* WorkspaceStatus.m */,
 				26584A06A0BEC483F3F19ED4 /* WorkspaceMotePad.m */,
 				C100D3488E931E73E9A1AC8C /* WorkspaceImageViewer.h */,
@@ -2439,6 +2442,7 @@
 				AC2AD539A8142C5355A695B7 /* ShellFileBrowser.m in Sources */,
 				AC2AD539A8142C5355A695C1 /* Snippets.m in Sources */,
 				826E8F9723237C5BAA6FDD6A /* WorkspaceMarkdownViewer.m in Sources */,
+				4DB935D8613541ACAB97ADEC /* WorkspaceNetworks.m in Sources */,
 				0F3485062B0CBD3F5C349548 /* WorkspaceStatus.m in Sources */,
 				131789CD8F350387024B75C1 /* WorkspaceMotePad.m in Sources */,
 				54D528EF4254773BF6EDC8AB /* WorkspaceImageViewer.m in Sources */,
