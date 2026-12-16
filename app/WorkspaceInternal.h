@@ -274,6 +274,9 @@ void ISHWorkspaceResizeWindowForTextScale(WorkspaceThemedToolViewController *vie
 ISHWorkspaceContainedWindowView *ISHWorkspaceWindowContainingResponder(UIResponder *responder);
 CGSize ISHWorkspaceInfoContentSizeForTextScale(CGFloat textScale);
 UIColor *ISHWorkspaceThemeColorAdjustedForContrast(UIColor *color, UIColor *background, CGFloat minimumContrast);
+uint64_t ISHWorkspacePhysicalMemoryBytes(void);
+CGFloat ISHWorkspaceThemeFontSize(UIFontTextStyle textStyle);
+CGFloat ISHWorkspaceThemeRelativeLuminance(UIColor *color);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
@@ -284,5 +287,14 @@ static CGFloat ISHWorkspaceDensityValue(CGFloat compact, CGFloat roomy) {
 }
 
 static NSString *const ISHWorkspaceGaugeStyleDidChangeNotification = @"ISHWorkspaceGaugeStyleDidChange";
+
+static NSUInteger ISHWorkspacePhysicalMemoryMarketedGB(void) {
+    const uint64_t oneGB = 1000ull * 1000ull * 1000ull;
+    return (NSUInteger) ((ISHWorkspacePhysicalMemoryBytes() + oneGB - 1) / oneGB);
+}
+
+static BOOL ISHWorkspaceDeviceHasLowMemoryForWorkspace(void) {
+    return ISHWorkspacePhysicalMemoryMarketedGB() < 4;
+}
 
 #pragma clang diagnostic pop
