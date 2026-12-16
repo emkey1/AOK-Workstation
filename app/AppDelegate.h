@@ -31,7 +31,7 @@ struct task;
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 
-@property (strong, nonatomic) UIWindow *window;
+@property (strong, nonatomic, nullable) UIWindow *window;
 - (void)exitApp;
 
 + (intptr_t)bootError;
@@ -43,7 +43,7 @@ struct task;
 + (BOOL)pushUsableInitTaskAsCurrent:(struct task * _Nullable * _Nonnull)previousCurrent;
 + (void)popCurrentTask:(struct task * _Nullable)previousCurrent;
 
-+ (void)maybePresentStartupMessageOnViewController:(UIViewController *)vc;
++ (void)maybePresentStartupMessageOnViewController:(UIViewController * _Nonnull)vc;
 
 - (void)refreshDnsConfiguration;
 
@@ -76,7 +76,7 @@ struct task;
 // account in the booted native root, as the first-start prompt does (sudo,
 // groups, native zsh, home directory). Calls completion with whether one was
 // added; NO at once when no native root is booted.
-+ (void)presentAddNativeUserFromViewController:(UIViewController *)host
++ (void)presentAddNativeUserFromViewController:(UIViewController * _Nonnull)host
                                     completion:(void (^ _Nullable)(BOOL added))completion;
 // The account name whose /etc/passwd UID matches ISHDefaultUserAccountUID (see
 // UserPreferences.h), or nil if this rootfs has no such account. "Open Everything as Default
@@ -94,7 +94,7 @@ struct task;
 
 @end
 
-extern NSString *const ProcessExitedNotification;
+extern NSString * _Nonnull const ProcessExitedNotification;
 
 // Suspension handling for the fakefs; implemented in SuspendGuard.m.
 //
@@ -121,12 +121,12 @@ void ISHSuspendGuardEnterForeground(void);
 // image and thaws before returning. Call it off the main thread. It returns 0,
 // or a guest _E* code with /proc/ish/checkpoint's last_refusal naming the
 // cause. The guest is unharmed either way -- a checkpoint is a copy.
-NSString *ISHSuspendSessionImagePath(void);
+NSString * _Nullable ISHSuspendSessionImagePath(void);
 // The name an AUTOMATIC save uses -- the system taking the session when it
 // kills the app, as opposed to a Save or Suspend the user asked for. One fixed
 // name per root, so those replace each other instead of filling the slots. See
 // the definition in AppDelegate.m.
-NSString *ISHSuspendAutomaticSessionImagePath(void);
+NSString * _Nullable ISHSuspendAutomaticSessionImagePath(void);
 // The image this launch resumed from, or nil for an ordinary boot. The Workspace
 // asks so it can apply THAT image's arrangement rather than the newest one on
 // file -- picking the older of two sessions used to come back wearing the newer
@@ -165,8 +165,8 @@ void ISHPresentFinalScreen(NSString *_Nonnull title, NSString *_Nonnull message)
 // "Suspend Anyway" calls `proceed(YES)` (save everything else), Cancel does
 // nothing. With nothing on the GPU, `proceed(NO)` straight away. `verb` is the
 // button's word: @"Suspend" or @"Save". Main thread.
-void ISHSuspendSessionConfirmGPUThen(UIViewController *host, NSString *verb,
-                                     void (^proceed)(BOOL leaveOutGPU));
+void ISHSuspendSessionConfirmGPUThen(UIViewController * _Nullable host, NSString * _Nonnull verb,
+                                     void (^ _Nonnull proceed)(BOOL leaveOutGPU));
 
 // What every Save button does after its own checks: the GPU question
 // (ISHSuspendSessionConfirmGPUThen), then ISHSuspendSessionSaveNow OFF the
@@ -188,7 +188,7 @@ void ISHPresentSessionNotSavedAlert(UIViewController *_Nonnull host, const struc
 // resume, offered only to delete: saved by another build (loadable NO) or on a
 // root that is gone (orphan YES). Each entry: path, name, date, bytes, tasks,
 // hostname, loadable, root, rootName, orphan. Newest first.
-NSArray<NSDictionary *> *ISHSessionSlots(void);
+NSArray<NSDictionary *> * _Nonnull ISHSessionSlots(void);
 // The identity sessions saved on the named root record
 // (checkpoint_root_identity). 0 if it has none.
 uint64_t ISHSessionRootIdentityNamed(NSString *_Nullable name);
