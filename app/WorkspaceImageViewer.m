@@ -4,6 +4,7 @@
 //
 
 #import "WorkspaceImageViewer.h"
+#import "WorkspaceToolbar.h"
 #import "GuestFileBridge.h"
 #import "UIViewController+Extras.h"
 #import <ImageIO/ImageIO.h>
@@ -113,26 +114,16 @@ static NSSet<NSString *> *ISHImageViewerSupportedExtensions(void) {
 #pragma mark View construction
 
 - (void)buildToolbar {
-    _toolbarView = [UIView new];
-    _toolbarView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.toolContentView addSubview:_toolbarView];
-
-    _prevButton = [self toolbarIconButtonNamed:@"chevron.left" action:@selector(navigatePrev)];
+    _prevButton = ISHWorkspaceToolbarIconButton(@"chevron.left", self, @selector(navigatePrev));
     _prevButton.accessibilityLabel = NSLocalizedString(@"Previous Image", @"Accessibility label for the previous-image button");
     _prevButton.accessibilityHint = NSLocalizedString(@"Displays the previous image in the folder.", @"Accessibility hint for the previous-image button");
-    _nextButton = [self toolbarIconButtonNamed:@"chevron.right" action:@selector(navigateNext)];
+    _nextButton = ISHWorkspaceToolbarIconButton(@"chevron.right", self, @selector(navigateNext));
     _nextButton.accessibilityLabel = NSLocalizedString(@"Next Image", @"Accessibility label for the next-image button");
     _nextButton.accessibilityHint = NSLocalizedString(@"Displays the next image in the folder.", @"Accessibility hint for the next-image button");
     _prevButton.enabled = NO;
     _nextButton.enabled = NO;
 
-    _titleLabel = [UILabel new];
-    _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
-    _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    _titleLabel.textAlignment = NSTextAlignmentCenter;
-    _titleLabel.text = NSLocalizedString(@"Image", @"Image viewer title label before an image is loaded");
-    [_titleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    _titleLabel = ISHWorkspaceToolbarTitleLabel(NSLocalizedString(@"Image", @"Image viewer title label before an image is loaded"));
 
     _zoomToggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
     _zoomToggleButton.translatesAutoresizingMaskIntoConstraints = NO;
@@ -141,38 +132,19 @@ static NSSet<NSString *> *ISHImageViewerSupportedExtensions(void) {
     _zoomToggleButton.enabled = NO;
     [self updateZoomToggleTitle];
 
-    _shareButton = [self toolbarIconButtonNamed:@"square.and.arrow.up" action:@selector(shareCurrentImage)];
+    _shareButton = ISHWorkspaceToolbarIconButton(@"square.and.arrow.up", self, @selector(shareCurrentImage));
     _shareButton.accessibilityLabel = NSLocalizedString(@"Share", @"Accessibility label for the share button");
     _shareButton.accessibilityHint = NSLocalizedString(@"Opens the share sheet for the current image.", @"Accessibility hint for the share button");
     _shareButton.enabled = NO;
-    _reloadButton = [self toolbarIconButtonNamed:@"arrow.clockwise" action:@selector(reload)];
+    _reloadButton = ISHWorkspaceToolbarIconButton(@"arrow.clockwise", self, @selector(reload));
     _reloadButton.accessibilityLabel = NSLocalizedString(@"Reload", @"Accessibility label for the reload button");
     _reloadButton.accessibilityHint = NSLocalizedString(@"Reloads the current image.", @"Accessibility hint for the reload button");
     _reloadButton.enabled = NO;
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
+    _toolbarView = ISHWorkspaceToolbarView(@[
         _prevButton, _nextButton, _titleLabel, _zoomToggleButton, _shareButton, _reloadButton,
-    ]];
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    stack.axis = UILayoutConstraintAxisHorizontal;
-    stack.alignment = UIStackViewAlignmentCenter;
-    stack.spacing = 8.0;
-    [_toolbarView addSubview:stack];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:_toolbarView.leadingAnchor constant:10],
-        [stack.trailingAnchor constraintEqualToAnchor:_toolbarView.trailingAnchor constant:-10],
-        [stack.centerYAnchor constraintEqualToAnchor:_toolbarView.centerYAnchor],
-    ]];
-}
-
-- (UIButton *)toolbarIconButtonNamed:(NSString *)symbolName action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    [button setImage:[UIImage systemImageNamed:symbolName] forState:UIControlStateNormal];
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [button.widthAnchor constraintGreaterThanOrEqualToConstant:28].active = YES;
-    return button;
+    ], 8.0);
+    [self.toolContentView addSubview:_toolbarView];
 }
 
 - (void)buildImageArea {

@@ -133,6 +133,7 @@
 		4B1EA0032F53200100000001 /* ish_accel.c in Sources */ = {isa = PBXBuildFile; fileRef = 4B1EA0032F53200100000002 /* ish_accel.c */; };
 		4B1EA0042F53200100000001 /* ish_accel_aes.c in Sources */ = {isa = PBXBuildFile; fileRef = 4B1EA0042F53200100000002 /* ish_accel_aes.c */; };
 		54D528EF4254773BF6EDC8AB /* WorkspaceImageViewer.m in Sources */ = {isa = PBXBuildFile; fileRef = 8C79AE703940107B279572E7 /* WorkspaceImageViewer.m */; };
+		9ED9853ADF690DA82F5B34DA /* WorkspaceToolbar.m in Sources */ = {isa = PBXBuildFile; fileRef = FD4863BCCADAA76B4220002A /* WorkspaceToolbar.m */; };
 		5C673E18D378FA13A793371F /* MotePadDocumentStore.m in Sources */ = {isa = PBXBuildFile; fileRef = 4EB3F3EC2B21C7D6F418D1C2 /* MotePadDocumentStore.m */; };
 		90C36CCD8B3362231A095952 /* MotePadFileBrowser.m in Sources */ = {isa = PBXBuildFile; fileRef = A7890DA12982233B5319D9E0 /* MotePadFileBrowser.m */; };
 		5D4E7DF82B1E68EB006BA7D4 /* ro_locks.c in Sources */ = {isa = PBXBuildFile; fileRef = 5D59DADB2B179A2300FA995C /* ro_locks.c */; };
@@ -760,6 +761,7 @@
 		8632A7BE219A59FB00F02325 /* UserPreferences.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = UserPreferences.m; sourceTree = "<group>"; };
 		8A878C6B5BF3537BE23A280C /* LLMChatViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LLMChatViewController.m; sourceTree = "<group>"; };
 		8C79AE703940107B279572E7 /* WorkspaceImageViewer.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceImageViewer.m; sourceTree = "<group>"; };
+		FD4863BCCADAA76B4220002A /* WorkspaceToolbar.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceToolbar.m; sourceTree = "<group>"; };
 		8DA9B7B2A14CC33EF9CF003E /* WorkspaceFileManager.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = WorkspaceFileManager.m; sourceTree = "<group>"; };
 		8DA9B7B2A14CC33EF9CF00B7 /* ShellFileBrowser.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = ShellFileBrowser.m; sourceTree = "<group>"; };
 		8DA9B7B2A14CC33EF9CF00C1 /* Snippets.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = Snippets.m; sourceTree = "<group>"; };
@@ -970,6 +972,7 @@
 		C0A200042F2F000100000007 /* GuestCommandRunner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GuestCommandRunner.h; sourceTree = "<group>"; };
 		C0A200042F2F000100000008 /* ShortcutActivityBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ShortcutActivityBridge.h; sourceTree = "<group>"; };
 		C100D3488E931E73E9A1AC8C /* WorkspaceImageViewer.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = WorkspaceImageViewer.h; sourceTree = "<group>"; };
+		3DF4AFF6DE25F486FA9DA1D5 /* WorkspaceToolbar.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = WorkspaceToolbar.h; sourceTree = "<group>"; };
 		C64EFBFD4819B3516B73356F /* DisplayRFBShaders.metal */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.metal; path = DisplayRFBShaders.metal; sourceTree = "<group>"; };
 		C9934D01E356E81EDFCCD344 /* WorkspaceFileManager.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = WorkspaceFileManager.h; sourceTree = "<group>"; };
 		C9934D01E356E81EDFCCD3B7 /* ShellFileBrowser.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = ShellFileBrowser.h; sourceTree = "<group>"; };
@@ -1445,7 +1448,9 @@
 				12C9D6D00200FDDEBC83E3C6 /* WorkspaceStatus.m */,
 				26584A06A0BEC483F3F19ED4 /* WorkspaceMotePad.m */,
 				C100D3488E931E73E9A1AC8C /* WorkspaceImageViewer.h */,
+				3DF4AFF6DE25F486FA9DA1D5 /* WorkspaceToolbar.h */,
 				8C79AE703940107B279572E7 /* WorkspaceImageViewer.m */,
+				FD4863BCCADAA76B4220002A /* WorkspaceToolbar.m */,
 				461ED952F7CB7E4FBF484A4E /* WorkspaceVideoPlayer.h */,
 				01BF35C50FE269DF759E5D59 /* WorkspaceVideoPlayer.m */,
 				B18C2A50D6539BA2D4AD3783 /* WorkspaceTranscoder.m */,
@@ -2650,6 +2655,7 @@
 				0F3485062B0CBD3F5C349548 /* WorkspaceStatus.m in Sources */,
 				131789CD8F350387024B75C1 /* WorkspaceMotePad.m in Sources */,
 				54D528EF4254773BF6EDC8AB /* WorkspaceImageViewer.m in Sources */,
+				9ED9853ADF690DA82F5B34DA /* WorkspaceToolbar.m in Sources */,
 				FF0F1FAE84EA95701F222D85 /* WorkspaceVideoPlayer.m in Sources */,
 				D58C32B48BAE5AB61C772980 /* WorkspaceTranscoder.m in Sources */,
 				7EEDF1D9C29A2CB043AD7C96 /* Transcode.m in Sources */,

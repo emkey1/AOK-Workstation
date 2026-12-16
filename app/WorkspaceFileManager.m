@@ -4,6 +4,7 @@
 //
 
 #import "WorkspaceFileManager.h"
+#import "WorkspaceToolbar.h"
 #import "GuestFileBridge.h"
 #import "AudioLibrary.h"
 #import "AudioPlayerEngine.h"
@@ -294,20 +295,16 @@ static NSString *ISHHomeDirectoryForUID(NSData *passwdData, uid_t targetUID) {
 }
 
 - (void)buildToolbar {
-    _toolbarView = [UIView new];
-    _toolbarView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.toolContentView addSubview:_toolbarView];
-
-    _backButton = [self toolbarIconButtonNamed:@"chevron.left" action:@selector(navigateBack)];
+    _backButton = ISHWorkspaceToolbarIconButton(@"chevron.left", self, @selector(navigateBack));
     _backButton.accessibilityLabel = NSLocalizedString(@"Back", @"Accessibility label for the back button");
     _backButton.accessibilityHint = NSLocalizedString(@"Navigates to the previously visited folder.", @"Accessibility hint for the back button");
-    _forwardButton = [self toolbarIconButtonNamed:@"chevron.right" action:@selector(navigateForward)];
+    _forwardButton = ISHWorkspaceToolbarIconButton(@"chevron.right", self, @selector(navigateForward));
     _forwardButton.accessibilityLabel = NSLocalizedString(@"Forward", @"Accessibility label for the forward button");
     _forwardButton.accessibilityHint = NSLocalizedString(@"Navigates forward in your folder history.", @"Accessibility hint for the forward button");
-    _upButton = [self toolbarIconButtonNamed:@"arrow.up" action:@selector(navigateUp)];
+    _upButton = ISHWorkspaceToolbarIconButton(@"arrow.up", self, @selector(navigateUp));
     _upButton.accessibilityLabel = NSLocalizedString(@"Up", @"Accessibility label for the parent-folder button");
     _upButton.accessibilityHint = NSLocalizedString(@"Navigates to the parent folder.", @"Accessibility hint for the parent-folder button");
-    _moreButton = [self toolbarIconButtonNamed:@"ellipsis.circle" action:nil];
+    _moreButton = ISHWorkspaceToolbarIconButton(@"ellipsis.circle", self, nil);
     _moreButton.accessibilityLabel = NSLocalizedString(@"More Actions", @"Accessibility label for the overflow menu button");
     _moreButton.accessibilityHint = NSLocalizedString(@"Shows additional file manager options.", @"Accessibility hint for the overflow menu button");
     _moreButton.showsMenuAsPrimaryAction = YES;
@@ -339,18 +336,8 @@ static NSString *ISHHomeDirectoryForUID(NSData *passwdData, uid_t targetUID) {
         _pathScrollHeightConstraint,
     ]];
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_backButton, _forwardButton, _upButton, _pathScrollView, _moreButton]];
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    stack.axis = UILayoutConstraintAxisHorizontal;
-    stack.alignment = UIStackViewAlignmentCenter;
-    stack.spacing = 10.0;
-    [_toolbarView addSubview:stack];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:_toolbarView.leadingAnchor constant:10],
-        [stack.trailingAnchor constraintEqualToAnchor:_toolbarView.trailingAnchor constant:-10],
-        [stack.centerYAnchor constraintEqualToAnchor:_toolbarView.centerYAnchor],
-    ]];
+    _toolbarView = ISHWorkspaceToolbarView(@[_backButton, _forwardButton, _upButton, _pathScrollView, _moreButton], 10.0);
+    [self.toolContentView addSubview:_toolbarView];
 }
 
 // One tappable button per path component ("/" plus each directory), the last
@@ -407,16 +394,6 @@ static NSString *ISHHomeDirectoryForUID(NSData *passwdData, uid_t targetUID) {
     CGFloat overflow = _pathStack.bounds.size.width - _pathScrollView.bounds.size.width;
     if (overflow > 0)
         [_pathScrollView setContentOffset:CGPointMake(overflow, 0) animated:NO];
-}
-
-- (UIButton *)toolbarIconButtonNamed:(NSString *)symbolName action:(nullable SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    [button setImage:[UIImage systemImageNamed:symbolName] forState:UIControlStateNormal];
-    if (action != NULL)
-        [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [button.widthAnchor constraintGreaterThanOrEqualToConstant:28].active = YES;
-    return button;
 }
 
 - (void)buildTableView {

@@ -4,6 +4,7 @@
 //
 
 #import "WorkspaceMarkdownViewer.h"
+#import "WorkspaceToolbar.h"
 #import "GuestFileBridge.h"
 #import "UIViewController+Extras.h"
 #import "MarkdownRenderer.h"
@@ -48,53 +49,24 @@ static const NSUInteger kMarkdownViewerMaxBytes = 4 * 1024 * 1024;  // 4 MiB; re
 #pragma mark View construction
 
 - (void)buildToolbar {
-    _toolbarView = [UIView new];
-    _toolbarView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.toolContentView addSubview:_toolbarView];
-
-    _backButton = [self toolbarIconButtonNamed:@"chevron.left" action:@selector(navigateBack)];
+    _backButton = ISHWorkspaceToolbarIconButton(@"chevron.left", self, @selector(navigateBack));
     _backButton.accessibilityLabel = NSLocalizedString(@"Back", @"Accessibility label for the back button");
     _backButton.accessibilityHint = NSLocalizedString(@"Navigates back to the previous document.", @"Accessibility hint for the back button");
     _backButton.enabled = NO;
 
-    _titleLabel = [UILabel new];
-    _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
-    _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    _titleLabel.textAlignment = NSTextAlignmentCenter;
-    _titleLabel.text = @"Markdown";
-    [_titleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    _titleLabel = ISHWorkspaceToolbarTitleLabel(@"Markdown");
 
-    _editButton = [self toolbarIconButtonNamed:@"pencil" action:@selector(openInMotePad)];
+    _editButton = ISHWorkspaceToolbarIconButton(@"pencil", self, @selector(openInMotePad));
     _editButton.accessibilityLabel = NSLocalizedString(@"Edit", @"Accessibility label for the edit button");
     _editButton.accessibilityHint = NSLocalizedString(@"Opens the current document in the text editor.", @"Accessibility hint for the edit button");
     _editButton.enabled = NO;
-    _reloadButton = [self toolbarIconButtonNamed:@"arrow.clockwise" action:@selector(reload)];
+    _reloadButton = ISHWorkspaceToolbarIconButton(@"arrow.clockwise", self, @selector(reload));
     _reloadButton.accessibilityLabel = NSLocalizedString(@"Reload", @"Accessibility label for the reload button");
     _reloadButton.accessibilityHint = NSLocalizedString(@"Reloads the current document.", @"Accessibility hint for the reload button");
     _reloadButton.enabled = NO;
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_backButton, _titleLabel, _editButton, _reloadButton]];
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    stack.axis = UILayoutConstraintAxisHorizontal;
-    stack.alignment = UIStackViewAlignmentCenter;
-    stack.spacing = 10.0;
-    [_toolbarView addSubview:stack];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:_toolbarView.leadingAnchor constant:10],
-        [stack.trailingAnchor constraintEqualToAnchor:_toolbarView.trailingAnchor constant:-10],
-        [stack.centerYAnchor constraintEqualToAnchor:_toolbarView.centerYAnchor],
-    ]];
-}
-
-- (UIButton *)toolbarIconButtonNamed:(NSString *)symbolName action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    [button setImage:[UIImage systemImageNamed:symbolName] forState:UIControlStateNormal];
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [button.widthAnchor constraintGreaterThanOrEqualToConstant:28].active = YES;
-    return button;
+    _toolbarView = ISHWorkspaceToolbarView(@[_backButton, _titleLabel, _editButton, _reloadButton], 10.0);
+    [self.toolContentView addSubview:_toolbarView];
 }
 
 - (void)buildTextView {
