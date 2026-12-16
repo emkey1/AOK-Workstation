@@ -1,7 +1,7 @@
 # Code cleanup and refactor: the same app, tidier source
 
 Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phases 0,
-1 and 2 done 2026-12-16; Phase 3 next.** It rests
+1 and 2 done 2026-12-16; Phase 3's splits done, its merges next.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -515,6 +515,44 @@ private headers now carry); the merges removed 573.
   `ckpt_restore_task_`, the two native dispatchers) are cut into named parts
   last, each as a kind A change where the compiler inlines the parts back, and
   kind B where it does not.
+
+**Splits done 2026-12-16**, `909a6b66e` to `311bb485e`. The merges and the
+long functions are next.
+
+| File | Before | After |
+|---|---|---|
+| `fs/sock.c` | 15,061 | 12 files in `fs/sock/`, largest `calls.c` 2,796 |
+| `kernel/native_libc.c` | 10,503 | 193, and 9 pieces, largest 2,096 |
+| `kernel/calls.c` | 8,138 | 1,816, and 8 pieces, largest 1,760 |
+| `kernel/checkpoint.c` | 6,851 | 822, and 8 pieces, largest 1,690 |
+| `kernel/signal.c` | 5,535 | 876, and 8 pieces, largest 998 |
+| `kernel/fs.c` | 4,212 | 409, and 5 pieces, largest 1,166 |
+| `fs/mount.c` | 3,901 | 661, and 4 pieces, largest 1,033 |
+| `kernel/task.c` | 3,662 | 440, and 4 pieces, largest 1,005 |
+| `kernel/exec.c` | 3,621 | 931, and 4 pieces, largest 987 |
+
+No file in `kernel/` or `fs/` is over 3,000 lines now; the largest is
+`kernel/time.c` (2,934).
+
+- **Pieces, not separate files**, for all but `fs/sock.c`: each `.inc` is
+  `#include`d by its old file where its lines stood, so the file stays one
+  translation unit (the `jit/hle-table.inc` pattern from "What limits a
+  split"). All eight of those commits are SAME CODE. A real split of
+  `kernel/native_libc.c` was tried first and was not: it made static helpers
+  external and lost folds such as `nlibc_fail(_EBADF)` through a static
+  `nlibc_host_errno`.
+- **`fs/sock/` is separate files**, with `sock_internal.h` declaring 115
+  helpers hidden. Its commit (`f4dcc5d1b`) lists every difference the check
+  found: helpers that lost `static`, their callers, and three lock helpers
+  emitted in more objects; no GOT loads added. The 45 socket tests pass.
+- **Tools that read these files** follow them: meson's native syscall list
+  reads `kernel/calls/table_arm64.inc`, `tools/difftest-native-getopt.sh`
+  reads `kernel/native_libc/options.inc`.
+- **One defect** (decision 8), fixed in its own commit with a test:
+  `ad9ecbc31`, amd64 answered system calls 403-423, which x86_64 Linux does
+  not have. The full gate passed with it (amd64 513, i386 494, no failures).
+- **Comments only**: `f7123518a` (references to `fs/sock.c`) and `8b4ba1fc2`
+  (`ckpt_save_task`'s comment was 900 lines from it, twice).
 
 ### Phase 4: translator and emulator (L, highest risk)
 
