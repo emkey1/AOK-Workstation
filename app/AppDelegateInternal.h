@@ -48,11 +48,27 @@
 void ISHRunHoldingBackgroundAssertion(NSString *name, void (^work)(void));
 bool PushInitTaskAsCurrent(struct task **previousCurrent);
 BOOL ISHSessionSlotResumable(NSDictionary *slot);
+extern atomic_bool ishGuestHalted;
+extern atomic_bool ishGuestSuspended;
 extern NSString *ishSessionRestoredImage;
 extern NSString *ishSessionResumeChoice;
 extern BOOL ishSessionResumeDecided;
 extern BOOL ishSessionBootHeldForChoice;
 #pragma GCC visibility pop
+
+// ISHGuestHalted() and ISHGuestSuspended(), which AppDelegate.h declares, for
+// inlining in the files that include this one, as the compiler inlined them
+// when all their callers were in AppDelegate.m. extern inline with gnu_inline
+// is a definition used only for inlining: it never emits the function, so
+// AppDelegate.m's own definitions stay the only ones, and other files still
+// call those. The bodies must match AppDelegate.m's.
+__attribute__((gnu_inline)) extern inline bool ISHGuestSuspended(void) {
+    return atomic_load(&ishGuestSuspended);
+}
+
+__attribute__((gnu_inline)) extern inline bool ISHGuestHalted(void) {
+    return atomic_load(&ishGuestHalted);
+}
 
 // Inlined wherever it is called, so each file compiles its own copy.
 __attribute__((unused))
