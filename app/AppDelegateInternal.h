@@ -48,6 +48,7 @@
 void ISHRunHoldingBackgroundAssertion(NSString *name, void (^work)(void));
 bool PushInitTaskAsCurrent(struct task **previousCurrent);
 BOOL ISHSessionSlotResumable(NSDictionary *slot);
+void ISHPresentNativeUserPrompt(int attempt);
 extern atomic_bool ishGuestHalted;
 extern atomic_bool ishGuestSuspended;
 extern NSString *ishSessionRestoredImage;

@@ -36,6 +36,16 @@ struct task;
 + (intptr_t)ensureBooted;
 + (BOOL)pushUsableInitTaskAsCurrent:(struct task * _Nullable * _Nonnull)previousCurrent;
 + (void)popCurrentTask:(struct task * _Nullable)previousCurrent;
+
++ (void)maybePresentStartupMessageOnViewController:(UIViewController *)vc;
+
+- (void)refreshDnsConfiguration;
+
+@end
+
+// The guest's sshd and its accounts; AppDelegate+GuestAccounts.m.
+@interface AppDelegate (GuestAccounts)
+
 // Whether the booted native root has been asked to run sshd. NO when no
 // native root is booted, or when the guest could not be read. The answer
 // lives in the root, not in a preference; see kernel/guest_sshd.h.
@@ -71,15 +81,11 @@ struct task;
 // headlessCommandAccountName answers nil: preference off, or no such account.
 + (BOOL)headlessCommandAccountOwner:(NSInteger * _Nullable)uid gid:(NSInteger * _Nullable)gid;
 
-+ (void)maybePresentStartupMessageOnViewController:(UIViewController *)vc;
-
-- (void)refreshDnsConfiguration;
-
 @end
 
 extern NSString *const ProcessExitedNotification;
 
-// Suspension handling for the fakefs; implemented in AppDelegate.m.
+// Suspension handling for the fakefs; implemented in SuspendGuard.m.
 //
 // These must be driven from the SCENE delegate. This app adopts UIScene, and
 // UIKit does not call applicationDidEnterBackground: / willEnterForeground: on
