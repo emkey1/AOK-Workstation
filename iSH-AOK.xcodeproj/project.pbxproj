@@ -231,6 +231,10 @@
 		BB28C7A426896B1F00BDC834 /* AppGroup.m in Sources */ = {isa = PBXBuildFile; fileRef = BB9C7B84240A240E00F5D4F0 /* AppGroup.m */; };
 		BB28C7A526896B1F00BDC834 /* UIApplication+OpenURL.m in Sources */ = {isa = PBXBuildFile; fileRef = BBFB557B215878C600DFE6DE /* UIApplication+OpenURL.m */; };
 		BB28C7A626896B1F00BDC834 /* AboutViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BBFB5578215876CD00DFE6DE /* AboutViewController.m */; };
+		5AEAAA09E88CABAD31B92491 /* LegalViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 5B06D77C65B862D41BF7FB47 /* LegalViewController.m */; };
+		AFD381E888BF62B0F6B0B13A /* DesktopSetupViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BFCE25C3432FD6E736A1F928 /* DesktopSetupViewController.m */; };
+		10A6DF8B0B8EBF48D11C0032 /* ToolbarKeysViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A1A5D9979D48D07359787192 /* ToolbarKeysViewController.m */; };
+		45C1F5F68289197E28694FA0 /* DiagnosticsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 87C2E8FFC0CA699759ABCC69 /* DiagnosticsViewController.m */; };
 		AA1CE0CE2F0B000000000001 /* LicencesViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AA1CE0CE2F0B000000000002 /* LicencesViewController.m */; };
 		AA71B0AA2F2F000000000001 /* TipJar.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA71B0AA2F2F000000000002 /* TipJar.swift */; };
 		AA71B0AA2F2F000000000003 /* TipJarViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AA71B0AA2F2F000000000004 /* TipJarViewController.m */; };
@@ -907,6 +911,10 @@
 		BBFB557021586C4800DFE6DE /* UIViewController+Extras.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "UIViewController+Extras.m"; sourceTree = "<group>"; };
 		BBFB5577215876CD00DFE6DE /* AboutViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AboutViewController.h; sourceTree = "<group>"; };
 		BBFB5578215876CD00DFE6DE /* AboutViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AboutViewController.m; sourceTree = "<group>"; };
+		5B06D77C65B862D41BF7FB47 /* LegalViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LegalViewController.m; sourceTree = "<group>"; };
+		BFCE25C3432FD6E736A1F928 /* DesktopSetupViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DesktopSetupViewController.m; sourceTree = "<group>"; };
+		A1A5D9979D48D07359787192 /* ToolbarKeysViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ToolbarKeysViewController.m; sourceTree = "<group>"; };
+		87C2E8FFC0CA699759ABCC69 /* DiagnosticsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DiagnosticsViewController.m; sourceTree = "<group>"; };
 		AA1CE0CE2F0B000000000002 /* LicencesViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = LicencesViewController.m; sourceTree = "<group>"; };
 		AA1CE0CE2F0B000000000003 /* LicencesViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LicencesViewController.h; sourceTree = "<group>"; };
 		AA71B0AA2F2F000000000002 /* TipJar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TipJar.swift; sourceTree = "<group>"; };
@@ -1699,6 +1707,10 @@
 				BB1D9D92234A8FE100F364E8 /* AboutNavigationController.m */,
 				BBFB5577215876CD00DFE6DE /* AboutViewController.h */,
 				BBFB5578215876CD00DFE6DE /* AboutViewController.m */,
+				5B06D77C65B862D41BF7FB47 /* LegalViewController.m */,
+				BFCE25C3432FD6E736A1F928 /* DesktopSetupViewController.m */,
+				A1A5D9979D48D07359787192 /* ToolbarKeysViewController.m */,
+				87C2E8FFC0CA699759ABCC69 /* DiagnosticsViewController.m */,
 				AA1CE0CE2F0B000000000003 /* LicencesViewController.h */,
 				AA1CE0CE2F0B000000000002 /* LicencesViewController.m */,
 				AA1CE0CE2F0B000000000005 /* Licences.json */,
@@ -2541,6 +2553,10 @@
 				BB28C7A526896B1F00BDC834 /* UIApplication+OpenURL.m in Sources */,
 				497A08C12963401100B323CF /* AccessibilityFixes.m in Sources */,
 				BB28C7A626896B1F00BDC834 /* AboutViewController.m in Sources */,
+				5AEAAA09E88CABAD31B92491 /* LegalViewController.m in Sources */,
+				AFD381E888BF62B0F6B0B13A /* DesktopSetupViewController.m in Sources */,
+				10A6DF8B0B8EBF48D11C0032 /* ToolbarKeysViewController.m in Sources */,
+				45C1F5F68289197E28694FA0 /* DiagnosticsViewController.m in Sources */,
 				AA1CE0CE2F0B000000000001 /* LicencesViewController.m in Sources */,
 				AA71B0AA2F2F000000000003 /* TipJarViewController.m in Sources */,
 				AA71B0AB2F30000000000001 /* NativeUserForm.m in Sources */,

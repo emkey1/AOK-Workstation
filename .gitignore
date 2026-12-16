@@ -38,6 +38,7 @@ diagnostics*
 !app/DiagnosticsBridge.h
 !app/Diagnostics.h
 !app/Diagnostics.m
+!app/DiagnosticsViewController.m
 
 .claude/
 CLAUDE.md
