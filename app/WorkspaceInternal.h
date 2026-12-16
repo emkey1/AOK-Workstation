@@ -236,6 +236,25 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 @interface WorkspaceSettingsNavigationController : AboutNavigationController <WorkspaceTextScalable>
 @end
 
+// A self-contained gauge that draws either a ring (default) or a horizontal bar, switching
+// live when the workspace gauge-style preference changes. Used by the status applets.
+@interface WorkspaceGaugeView : UIView
+@property (nonatomic) double progress;
+@property (nonatomic) BOOL compact;
+@property (nonatomic, copy, nullable) NSString *valueText;
+@property (nonatomic, strong, nullable) UIColor *fillColor;
+@property (nonatomic, strong, nullable) UIColor *trackColor;
+@property (nonatomic, strong, nullable) UIColor *valueColor;
+@end
+
+// Tile builders of WorkspaceThemedToolViewController that the tools use, defined
+// with the rest of the class in WorkspaceViewController.m.
+@interface WorkspaceThemedToolViewController ()
+- (UIStackView *)workspaceTileHeaderRowWithIcon:(NSString *)symbolName caption:(NSString *)caption trailingLabel:(UILabel * __strong *)trailingLabel;
+- (UIView *)workspaceStatTileWithIcon:(NSString *)symbolName caption:(NSString *)caption valueLabel:(UILabel * __strong *)valueLabel;
+- (UIView *)workspaceGaugeTileWithIcon:(NSString *)symbolName caption:(NSString *)caption subtitleLabel:(UILabel * __strong *)subtitleLabel gauge:(WorkspaceGaugeView * __strong *)gauge;
+@end
+
 // Helpers the tools call, defined in WorkspaceViewController.m. Hidden, so
 // a call or an address in another file is reached directly and not
 // through the GOT: the same code as when they were static.
