@@ -469,6 +469,7 @@
 		408A2639236440F8008A4E81 /* iOSFS.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iOSFS.m; sourceTree = "<group>"; };
 		408A263B23644102008A4E81 /* iOSFS.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iOSFS.h; sourceTree = "<group>"; };
 		438B54F5AE6878B6B1BF54F1 /* WorkspaceMarkdownViewer.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = WorkspaceMarkdownViewer.h; sourceTree = "<group>"; };
+		2F6AEA852CB04FE1C0573ABE /* WorkspaceInternal.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = WorkspaceInternal.h; sourceTree = "<group>"; };
 		461ED952F7CB7E4FBF484A4E /* WorkspaceVideoPlayer.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = WorkspaceVideoPlayer.h; sourceTree = "<group>"; };
 		46F9CCCA8673E426A3B257F5 /* DisplayViewController.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = DisplayViewController.h; sourceTree = "<group>"; };
 		49087C13295DF0490058075B /* hook.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = hook.h; sourceTree = "<group>"; };
@@ -1285,6 +1286,7 @@
 				AA03WSNOT00000000000BB03 /* WorkspaceNotifications.h */,
 				AA02WSNOT00000000000BB02 /* WorkspaceNotifications.m */,
 				438B54F5AE6878B6B1BF54F1 /* WorkspaceMarkdownViewer.h */,
+				2F6AEA852CB04FE1C0573ABE /* WorkspaceInternal.h */,
 				3A510B0EF1C9B96522FE6860 /* WorkspaceMarkdownViewer.m */,
 				C100D3488E931E73E9A1AC8C /* WorkspaceImageViewer.h */,
 				8C79AE703940107B279572E7 /* WorkspaceImageViewer.m */,

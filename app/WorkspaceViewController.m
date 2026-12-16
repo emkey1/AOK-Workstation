@@ -48,120 +48,12 @@
 #include <sys/sysctl.h>
 #include <string.h>
 
-@class ISHWorkspaceContainedWindowView;
-
-@interface WorkspaceViewController () <UIGestureRecognizerDelegate>
-
-@property (nonatomic, copy) NSString *initialToolIdentifier;
-@property (nonatomic) BOOL didOpenInitialTool;
-@property (nonatomic, strong) UIButton *modernMenuPip;
-@property (nonatomic) BOOL didEnsureDefaultWorkspaceUtilities;
-@property (nonatomic) BOOL didAskSessionResumeChoice;
-// The arrangement signature as of the last Save, for the applet's saved/unsaved
-// indicator. nil until this launch reads or writes a snapshot.
-@property (nonatomic, copy) NSString *savedDesktopsSignature;
-@property (nonatomic, strong) UIView *desktopSurfaceView;
-@property (nonatomic, strong) UIImageView *desktopWallpaperView;
-@property (nonatomic, copy) NSString *appliedWallpaperThemeIdentifier;
-@property (nonatomic) CGSize appliedWallpaperImageSize;
-@property (nonatomic, strong) NSMutableArray<UIView *> *desktopWindows;
-@property (nonatomic) NSInteger activeDesktopIndex;
-@property (nonatomic) NSInteger desktopCount;
-@property (nonatomic, strong) NSMutableIndexSet *lockedDesktopIndices;
-// A name per Desktop index, "" for one without a name of its own. Shifted with the
-// Desktops like lockedDesktopIndices; trailing unnamed entries are dropped.
-@property (nonatomic, strong) NSMutableArray<NSString *> *desktopNames;
-@property (nonatomic, weak) UILabel *desktopIndicatorLabel;
-@property (nonatomic) BOOL rootMenuSaveInProgress;
-@property (nonatomic) NSInteger desktopWindowCascadeIndex;
-@property (nonatomic, weak) ISHWorkspaceContainedWindowView *dashboardWindow;
-@property (nonatomic, weak) ISHWorkspaceContainedWindowView *dockWindow;
-@property (nonatomic) BOOL didEvaluateStartupMemoryWarning;
-@property (nonatomic, strong) UIView *startupMemoryWarningOverlayView;
-@property (nonatomic, strong) UISwitch *startupMemoryWarningDisableSwitch;
-@property (nonatomic, strong) UIButton *dockUtilsButton;
-@property (nonatomic, strong) UIButton *dockTerminalButton;
-@property (nonatomic, strong) UIStackView *bodyStack;
-@property (nonatomic, strong) UIView *windowCard;
-@property (nonatomic, strong) UILabel *layoutManagerWorkspaceLabel;
-
-- (void)openWorkspaceToolWithIdentifier:(NSString *)toolIdentifier;
-- (void)openOrFocusWorkspaceToolIdentifier:(NSString *)toolIdentifier;
-- (void)switchToDesktopIndex:(NSInteger)index;
-- (void)createNewDesktop;
-- (void)removeDesktopAtIndex:(NSInteger)index;
-- (BOOL)isDesktopLockedAtIndex:(NSInteger)index;
-- (void)toggleDesktopLockAtIndex:(NSInteger)index;
-- (NSString *)nameForDesktopAtIndex:(NSInteger)index;
-- (NSString *)customNameForDesktopAtIndex:(NSInteger)index;
-- (void)setName:(NSString *)name forDesktopAtIndex:(NSInteger)index;
-- (void)ensureDefaultWorkspaceUtilitiesOpen;
-- (void)ensureDefaultLLMChatWindowOpenIfNeeded;
-- (void)persistDefaultWorkspaceUtilityFrames;
-- (NSString *)persistentWorkspacesWindowFrameDefaultsKey;
-- (void)applyInitialPlacementToWorkspacesWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)applyInitialPlacementToLauncherWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)persistLauncherWindowFrame;
-- (void)restoreLauncherWindowPlacement;
-- (nullable ISHWorkspaceContainedWindowView *)openTerminalWindowForArrangementDescriptor:(NSDictionary<NSString *, id> *)descriptor;
-- (void)persistDockWindowFrame;
-- (NSString *)persistentDockWindowDescriptorDefaultsKey;
-- (void)applyInitialPlacementToDockWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (void)workspaceActivationDidChange:(NSNotification *)notification;
-- (void)workspaceDockFrameDidChange:(NSNotification *)notification;
-- (void)workspaceWorkspacesFrameDidChange:(NSNotification *)notification;
-- (NSDictionary<NSString *, NSNumber *> *)absoluteFrameDescriptorForFrame:(CGRect)frame;
-- (void)applyAbsoluteFrameDescriptor:(NSDictionary<NSString *, id> *)descriptor toWindow:(ISHWorkspaceContainedWindowView *)windowView;
-- (NSString *)currentWorkspaceLayoutStorageIdentifier;
-- (NSArray<NSDictionary<NSString *, id> *> *)savedWorkspaceLayoutForCurrentScene;
-- (void)openDashboardWindow:(id)sender;
-- (void)openNewWorkspaceWindow:(id)sender;
-- (void)closeHiddenWorkspaceWindows:(id)sender;
-- (NSArray<UISceneSession *> *)hiddenWorkspaceSceneSessions API_AVAILABLE(ios(13.0));
-- (void)openTerminalHerePreferringConsole:(BOOL)preferConsole;
-- (void)openExistingTerminalHereWithUUID:(NSUUID *)terminalUUID;
-- (void)focusSceneWithPersistentIdentifier:(NSString *)identifier;
-- (void)closeSceneWithPersistentIdentifier:(NSString *)identifier title:(NSString *)title;
-- (ISHWorkspaceContainedWindowView *)desktopWindowForToolIdentifier:(NSString *)toolIdentifier;
-- (ISHWorkspaceContainedWindowView *)desktopWindowHostingTerminalUUID:(NSUUID *)terminalUUID;
-- (void)focusDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView;
-
-- (UISceneSession *)sceneSessionHostingTerminalUUID:(NSUUID *)terminalUUID API_AVAILABLE(ios(13.0));
-- (BOOL)focusSceneSession:(UISceneSession *)sceneSession title:(NSString *)title API_AVAILABLE(ios(13.0));
-
-@end
+#import "WorkspaceInternal.h"
 
 NSString *const ISHInitialWindowWorkspaceValue = @"workspace";
 NSString *const ISHInitialWindowChooseFilesystemValue = @"choose-filesystem";
 NSString *const ISHInitialWindowWaylandValue = @"wayland";
 NSString *const ISHWorkspaceWindowDidComeToFrontNotification = @"ISHWorkspaceWindowDidComeToFront";
-static NSString *const ISHWorkspaceToolClockIdentifier = @"clock";
-static NSString *const ISHWorkspaceToolInfoIdentifier = @"info";
-static NSString *const ISHWorkspaceToolMonitorIdentifier = @"monitor";
-static NSString *const ISHWorkspaceToolNetworksIdentifier = @"networks";
-static NSString *const ISHWorkspaceToolStatusIdentifier = @"status";
-static NSString *const ISHWorkspaceToolWorkspacesIdentifier = @"workspaces";
-static NSString *const ISHWorkspaceToolSessionsIdentifier = @"sessions";
-static NSString *const ISHWorkspaceToolStorageIdentifier = @"storage";
-static NSString *const ISHWorkspaceToolShortcutsIdentifier = @"shortcuts";
-static NSString *const ISHWorkspaceToolBrowserIdentifier = @"browser";
-static NSString *const ISHWorkspaceToolThemesIdentifier = @"themes";
-static NSString *const ISHWorkspaceToolFilesystemsIdentifier = @"filesystems";
-static NSString *const ISHWorkspaceToolSettingsIdentifier = @"settings";
-static NSString *const ISHWorkspaceToolDiagnosticsIdentifier = @"diagnostics";
-static NSString *const ISHWorkspaceToolLLMIdentifier = @"llm";
-static NSString *const ISHWorkspaceToolLauncherIdentifier = @"launcher";
-static NSString *const ISHWorkspaceToolAudioIdentifier = @"audio";
-static NSString *const ISHWorkspaceToolEqualizerIdentifier = @"equalizer";
-static NSString *const ISHWorkspaceToolSoundIdentifier = @"sound";
-static NSString *const ISHWorkspaceToolNotificationsIdentifier = @"notifications";
-static NSString *const ISHWorkspaceToolMotePadIdentifier = @"motepad";
-static NSString *const ISHWorkspaceToolFileManagerIdentifier = @"filemanager";
-static NSString *const ISHWorkspaceToolMarkdownViewerIdentifier = @"markdown";
-static NSString *const ISHWorkspaceToolImageViewerIdentifier = @"imageviewer";
-static NSString *const ISHWorkspaceToolVideoPlayerIdentifier = @"videoplayer";
-static NSString *const ISHWorkspaceToolTranscodeIdentifier = @"transcode";
-static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 
 // The live Workspace, for the /proc/ish/workspace bridge to reach from a guest
 // thread. Weak on purpose: leaving Workspace mode deallocates the controller
@@ -489,56 +381,6 @@ static CGRect ISHWorkspaceRectWithRoundedOriginPreservingSize(CGRect frame) {
     frame.origin.y = round(frame.origin.y);
     return frame;
 }
-
-@interface ISHWorkspaceContainedWindowView : UIView <UIGestureRecognizerDelegate>
-
-@property (nonatomic) CGSize preferredSize;
-// The frame this window had before a layout clamp shrank/moved it to fit a smaller
-// desktop surface (rotation to portrait, or the portrait-sized snapshot layout pass iOS
-// runs when the app is backgrounded). CGRectNull when no restore is pending. Cleared by
-// any deliberate frame change (drag, resize, programmatic placement via preferredSize).
-@property (nonatomic) CGRect frameBeforeBoundsClamp;
-@property (nonatomic) BOOL didApplyInitialFrame;
-@property (nonatomic) BOOL draggable;
-@property (nonatomic) BOOL resizable;
-@property (nonatomic, strong) UIView *titleBarView;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UIButton *closeButton;
-@property (nonatomic, strong) UIButton *utilityButton;
-@property (nonatomic, strong) UIView *contentContainerView;
-@property (nonatomic, strong) UIView *panelView;
-@property (nonatomic, strong) UIView *resizeHandleView;
-@property (nonatomic, strong) NSLayoutConstraint *resizeHandleTopConstraint;
-@property (nonatomic, strong) NSLayoutConstraint *resizeHandleBottomConstraint;
-@property (nonatomic, strong) NSLayoutConstraint *resizeHandleTrailingConstraint;
-@property (nonatomic, strong) NSLayoutConstraint *resizeHandleLeadingConstraint;
-@property (nonatomic, copy, nullable) dispatch_block_t closeHandler;
-@property (nonatomic, copy, nullable) dispatch_block_t utilityHandler;
-@property (nonatomic, copy, nullable) dispatch_block_t didBecomeFrontmostHandler;
-@property (nonatomic, copy, nullable) dispatch_block_t frameDidChangeHandler;
-@property (nonatomic, weak) TerminalViewController *hostedTerminalViewController;
-@property (nonatomic) NSInteger workspaceDesktopIndex;
-@property (nonatomic, copy) NSString *workspaceToolIdentifier;
-@property (nonatomic, copy) NSString *workspaceTerminalRole;
-// For /proc/ish/applets: a number no other window this run has had, and when
-// the window was made (CACurrentMediaTime, so the age is monotonic).
-@property (nonatomic, readonly) NSUInteger workspaceWindowSerial;
-@property (nonatomic, readonly) CFTimeInterval workspaceOpenedAt;
-@property (nonatomic) BOOL pinnedToBottomCenter;
-- (void)bringWindowToFront;
-@property (nonatomic) BOOL resizeHandleAtTopRight;
-@property (nonatomic) BOOL titleBarDoubleTapZoomEnabled;
-@property (nonatomic) BOOL zoomedToFullscreen;
-@property (nonatomic) CGRect restoreFrameBeforeZoom;
-@property (nonatomic) CGSize minimumSize;
-@property (nonatomic) CGSize maximumSize;
-
-- (instancetype)initWithTitle:(NSString *)title showsCloseButton:(BOOL)showsCloseButton;
-- (void)setUtilityButtonTitle:(nullable NSString *)title handler:(nullable dispatch_block_t)handler;
-- (void)applyWorkspaceChromeTheme:(NSDictionary<NSString *, UIColor *> *)theme active:(BOOL)active;
-- (void)applyModernWorkspaceChromeTheme:(NSDictionary<NSString *, UIColor *> *)theme active:(BOOL)active;
-
-@end
 
 @implementation ISHWorkspaceContainedWindowView
 
@@ -2691,61 +2533,6 @@ static BOOL ISHWorkspaceThemeIdentifierIsBuiltIn(NSString *identifier) {
     }
     return NO;
 }
-
-// WorkspaceThemedToolViewController's @interface now lives in
-// WorkspaceViewController.h so applets defined in their own translation unit
-// (e.g. WorkspaceFileManager.m) can subclass it.
-
-@interface WorkspaceClockToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceInfoToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceMonitorToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceNetworksToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceStatusToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceWorkspacesToolViewController : WorkspaceThemedToolViewController
-@end
-
-
-@interface WorkspaceSessionsToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceStorageToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceShortcutsToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceLauncherToolViewController : WorkspaceThemedToolViewController <UITableViewDataSource, UITableViewDelegate, UITableViewDragDelegate, UITableViewDropDelegate, UIDropInteractionDelegate, WorkspaceStatefulTool>
-- (CGSize)launcherContentSizeForDisplayedLevel;
-@end
-
-@interface WorkspaceBrowserToolViewController : WorkspaceThemedToolViewController <UITextFieldDelegate, WKNavigationDelegate, WKUIDelegate, WorkspaceStatefulTool, WorkspaceTextScalable, WorkspaceFileOpenable>
-@end
-
-@interface WorkspaceThemesToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceEqualizerToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceAudioPlayerToolViewController : WorkspaceThemedToolViewController
-@end
-
-@interface WorkspaceMotePadToolViewController : WorkspaceThemedToolViewController
-@end
-
-// Settings in a Workspace window; see its branch in the factory below.
-@interface WorkspaceSettingsNavigationController : AboutNavigationController <WorkspaceTextScalable>
-@end
 
 static UIViewController *ISHCreateWorkspaceToolViewController(NSString *toolIdentifier) {
     if ([toolIdentifier isEqualToString:ISHWorkspaceToolLLMIdentifier])
