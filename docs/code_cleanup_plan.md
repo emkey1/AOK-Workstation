@@ -287,15 +287,44 @@ Nothing else starts until these exist.
    category and a duplicated method fail.
    *Cost:* two incremental builds and a comparison, minutes once MBP5's tree
    is warm. The first build on a fresh tree is a full one.
-2. **The app's link map**, to finish the unused-code list for code the command
-   line does not link.
-3. **A speed baseline** on the optimised command-line build and on one device,
-   with the interleaved A/B method `tests/bench-ab` already uses, stored so a
-   later run has something to be compared with.
-4. **A script that adds a source file to `project.pbxproj`**, since Phase 2
-   adds dozens.
-5. **The targets** (see "Decisions"), and this document's numbers re-run as the
-   starting line.
+2. **The app's link map: done 2026-12-16.** `tools/dead-code.py REPO MAP...`
+   lists our own code that no link keeps, given the dead-stripping maps of
+   every product. The maps came from MBP5: the app and the File Provider from
+   the check's own build with `LD_GENERATE_MAP_FILE=YES` added to its
+   xcodebuild line (both already link with `-dead_strip`), the command line by
+   re-running `build-o2`'s link of `ish` with `-Wl,-map,FILE` to a scratch
+   output. At 4ea79546e: **291 symbols, 44,374 bytes, in 76 files, kept by no
+   link** -- a third of what the command line alone drops (855), because the
+   app reaches code the command line does not. The largest are
+   `kernel/native_libc.c` (10.9 KB: libc calls no native program makes, among
+   them `getopt_long`'s internals), `emu/avx.c` (10.1 KB, used on x86 hosts),
+   `jit/helpers.c` (2.2 KB), `emu/i386_sreg.c`, `emu/fpu.c` and `kernel/log.c`
+   (about 1.6 KB each). No own file is wholly unloaded except the expected
+   ones: tests, x86-host gadgets, the x87 pieces `x87.S` includes, the vdso
+   (built apart), `bash_glue.c` (bash is off) and `platform/linux.c`. These
+   are Phase 1's candidates, each still needing the C. proof.
+3. **A speed baseline**: the command line done 2026-12-16, the device not
+   yet. `tests/bench-ab/cli-baseline.sh ISH ROUNDS` runs 7-Zip's
+   single-thread benchmark and `pybench.py` in each test root, round-robin,
+   with guest address randomisation off; MBP5's numbers at 4ea79546e are in
+   "Speed baseline" below. The device leg (bip, `tests/bench-ab/ab.sh`) was
+   not taken: bip was locked. A merge in hot code is measured by an
+   interleaved A/B of its own before and after builds anyway; the stored
+   numbers are for noticing drift across the whole project.
+4. **The project-file script: done 2026-12-16.**
+   `tools/pbxproj-add-file.py NEW --like EXISTING` puts a new file in its
+   neighbour's group and, for a file of the same kind, in every build phase
+   the neighbour is in; it refuses anything it cannot place exactly once and
+   checks the project still parses. *Proof on the real build:* three methods
+   of `AltIconViewController` moved into a category in a new file, its
+   private properties into a new private header, both added by the script:
+   `tools/check-same-code.sh` said SAME CODE (979 objects, three methods now
+   in another one). An unquoted `+` in a name, its first version's mistake,
+   made Xcode refuse the whole project; the parse check is there for that.
+5. **The targets and the starting line: done 2026-12-16.** The targets are
+   decision 1. `tools/source-survey.py` re-run at 4ea79546e gives this
+   document's numbers unchanged (no product code moved since bf1a35634), so
+   its tables are the starting line.
 
 ### Phase 1: sweep (S, low risk)
 
@@ -443,6 +472,30 @@ dangerous: the hottest C there is, and the four differ in ways that were each
 a bug fix. Each difference is listed and accounted for before the merge, and it
 lands only with the speed baseline, the full gate on six roots and a device
 run.
+
+## Speed baseline
+
+Taken at 4ea79546e (the product code of build 574), before any cleanup, so
+drift across the project shows. A merge in hot code is still judged by an
+interleaved A/B of its own before and after builds.
+
+**Command line, MBP5** (M5 Max, `build-o2/ish`, guest address randomisation
+off; `tests/bench-ab/cli-baseline.sh ~/ish-suite/4ea79546e/ish 5`; median of 5
+rounds, range in brackets; 7-Zip in MIPS, higher is better; Python in ms,
+lower is better):
+
+| root | 7-Zip | fib | method | dict | str |
+|---|---|---|---|---|---|
+| alpine-amd64 | 750 (735-764) | 96 | 409 | 1056 | 509 |
+| alpine-arm64 | 1662 (1491-1701) | 54 | 233 | 604 | 312 |
+| alpine-i386 | 681 (674-688) | 112 | 466 | 1059 | 832 |
+| alpine-riscv64 | (no 7z) | 73 | 358 | 847 | 407 |
+
+Raw rounds: MBP5 `~/bench-cleanup/baseline-4ea79546e.txt`.
+
+**Device, bip (A10X, iOS 17):** not yet taken. Build 574 (this code) is installed
+and booted into Devuan6-arm64; the kit's `bench.sh` refuses below 40% battery,
+and bip was at 15%, charging, on 2026-12-16.
 
 ## Working rules while this runs
 
