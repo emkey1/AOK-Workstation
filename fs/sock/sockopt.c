@@ -72,6 +72,227 @@ static int netlink_timeo_set(struct fd *sock, dword_t option, const char *value,
     return 0;
 }
 
+// SO_BINDTODEVICE on any socket but a private namespace's (above).
+static int setsockopt_bindtodevice(struct fd *sock, char *value, dword_t value_len) {
+    char name[sizeof(sock->socket.so_bindtodevice)];
+    size_t copy = value_len < sizeof(name) - 1 ? value_len : sizeof(name) - 1;
+    memcpy(name, value, copy);
+    name[copy] = '\0';
+
+    unsigned index = 0;
+    if (name[0] != '\0') {
+        index = if_nametoindex(name);
+        // A name that matches no interface is ENODEV, not EINVAL: the
+        // request was well formed, the device just is not there.
+        if (index == 0)
+            return _ENODEV;
+    }
+    // A fake socket (netlink, the devlog sink) has no host fd and nothing
+    // to bind; the name is still recorded so the get reports it.
+    if (sock->real_fd >= 0 &&
+            (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)) {
+#if defined(IP_BOUND_IF) && defined(IPV6_BOUND_IF)
+        // Darwin: bind by interface INDEX.
+        int host_opt = sock->socket.domain == AF_INET6_ ? IPV6_BOUND_IF : IP_BOUND_IF;
+        int host_level = sock->socket.domain == AF_INET6_ ? IPPROTO_IPV6 : IPPROTO_IP;
+        int idx = (int) index;
+        if (setsockopt(sock->real_fd, host_level, host_opt, &idx, sizeof(idx)) < 0)
+            return errno_map();
+#elif defined(SO_BINDTODEVICE)
+        // Building on Linux, where the host has the real thing and takes
+        // the NAME. Binding to a device is privileged there, and a guest
+        // that is not privileged on the host should not fail for that
+        // reason alone -- the name is recorded either way, which is what
+        // the guest can observe.
+        (void) setsockopt(sock->real_fd, SOL_SOCKET, SO_BINDTODEVICE,
+                          name, (socklen_t) strlen(name));
+#else
+        (void) index;
+#endif
+    }
+    strcpy(sock->socket.so_bindtodevice, name);
+    return 0;
+}
+
+// The SOL_SOCKET options Darwin has no knob for, remembered (see the caller).
+static int setsockopt_kept_socket(struct fd *sock, dword_t option, char *value, dword_t value_len) {
+    if (value_len < sizeof(dword_t))
+        return _EINVAL;
+    dword_t v = *(dword_t *) value;
+    switch (option) {
+        case SO_PRIORITY_:
+            // Linux: 0..6 unprivileged, above that needs CAP_NET_ADMIN.
+            if (v > 6 && !superuser())
+                return _EPERM;
+            sock->socket.so_priority = v;
+            break;
+        case SO_MARK_:
+            // Routing marks are CAP_NET_ADMIN on Linux, and EPERM is what
+            // a caller checks for -- never EINVAL.
+            if (!superuser())
+                return _EPERM;
+            sock->socket.so_mark = v;
+            break;
+        case SO_BUSY_POLL_:
+            if (!superuser() && v != 0)
+                return _EPERM;
+            sock->socket.so_busy_poll = v;
+            break;
+        case SO_NO_CHECK_: sock->socket.so_no_check = v != 0; break;
+        case SO_TIMESTAMPNS_: sock->socket.so_timestampns = v != 0; break;
+        case SO_INCOMING_CPU_: sock->socket.so_incoming_cpu = v; break;
+    }
+    return 0;
+}
+
+// SO_ZEROCOPY, SO_TIMESTAMPING and SO_PEEK_OFF, refused when on (see the caller).
+static int setsockopt_promised_later(struct fd *sock, dword_t option, char *value, dword_t value_len) {
+    if (value_len < sizeof(dword_t))
+        return _EINVAL;
+    dword_t v = *(dword_t *) value;
+    // Offset 0 asks to peek from the front, which is what AOK does
+    // anyway, so it is accepted along with the -1 that disables it.
+    // Only a positive offset would move data the guest sees.
+    bool asking_for_nothing = option == SO_PEEK_OFF_
+        ? (int32_t) v <= 0
+        : v == 0;
+    if (!asking_for_nothing)
+        return _EOPNOTSUPP;
+    if (option == SO_PEEK_OFF_)
+        sock->socket.so_peek_off = v;
+    return 0;
+}
+
+// SO_RCVBUF, SO_SNDBUF and their FORCE forms on a socket with a host fd (see the caller).
+static int setsockopt_buffer_size(struct fd *sock, dword_t option, char *value, dword_t value_len) {
+    if (value_len < sizeof(dword_t))
+        return _EINVAL;
+    bool force = option == SO_RCVBUFFORCE_ || option == SO_SNDBUFFORCE_;
+    bool rcv = option == SO_RCVBUF_ || option == SO_RCVBUFFORCE_;
+    if (force && !superuser())
+        return _EPERM;
+    uint32_t v = *(dword_t *) value;
+    if (v > (uint32_t) INT32_MAX / 2)
+        v = (uint32_t) INT32_MAX / 2;
+    if (!force && v > SOCK_MEM_MAX)
+        v = SOCK_MEM_MAX;
+    uint32_t doubled = v * 2;
+    uint32_t floor = rcv ? SOCK_MIN_RCVBUF : SOCK_MIN_SNDBUF;
+    if (doubled < floor)
+        doubled = floor;
+    // Best-effort on the host; its own clamps are its business, and a
+    // rejection must not fail a call Linux always accepts.
+    //
+    // Except under a SEQPACKET socket, whose host buffers must hold the
+    // largest message the guest may send, for that message to go out
+    // whole (unix_seqpacket_sendmsg): they grow with the guest's number
+    // and never shrink below their start, and the guest's number is
+    // what limits a message (unix_seqpacket_max_msg).
+    if (sock_is_unix_seqpacket(sock)) {
+        int want = (int) doubled + (int) sizeof(struct unix_seqpacket_hdr);
+        if (want > sock->socket.seqpacket_host_buf)
+            unix_seqpacket_host_buffers(sock, want);
+    } else {
+        int host_val = (int) (v == 0 ? floor / 2 : v);
+        (void) setsockopt(sock->real_fd, SOL_SOCKET,
+                          rcv ? SO_RCVBUF : SO_SNDBUF, &host_val, sizeof(host_val));
+    }
+    if (rcv) {
+        sock->socket.so_rcvbuf = doubled;
+        sock->socket.so_rcvbuf_set = true;
+    } else {
+        sock->socket.so_sndbuf = doubled;
+        sock->socket.so_sndbuf_set = true;
+    }
+    return 0;
+}
+
+// The TCP options Darwin has no knob for, remembered.
+static int setsockopt_kept_tcp(struct fd *sock, dword_t option, char *value, dword_t value_len) {
+    if (value_len < sizeof(dword_t))
+        return _EINVAL;
+    dword_t v = *(dword_t *) value;
+    switch (option) {
+        case TCP_SYNCNT_:
+            // Linux: 1..MAXSYNRETRIES(127), anything else EINVAL.
+            if (v == 0 || v > 127) return _EINVAL;
+            sock->socket.tcp_syncnt = v; break;
+        case TCP_LINGER2_: sock->socket.tcp_linger2 = v; break;
+        case TCP_WINDOW_CLAMP_: sock->socket.tcp_window_clamp = v; break;
+        case TCP_USER_TIMEOUT_:
+            if ((int_t) v < 0) return _EINVAL;
+            sock->socket.tcp_user_timeout = v; break;
+        case TCP_QUICKACK_:
+            sock->socket.tcp_quickack = v != 0;
+            sock->socket.tcp_quickack_set = true;
+            break;
+    }
+    return 0;
+}
+
+// SOL_NETLINK on a netlink socket AOK answers itself (no host fd).
+static int setsockopt_netlink_level(struct fd *sock, dword_t option, char *value, dword_t value_len) {
+    if (option == NETLINK_ADD_MEMBERSHIP_ || option == NETLINK_DROP_MEMBERSHIP_) {
+        if (value_len < sizeof(dword_t))
+            return _EINVAL;
+        dword_t group = *(dword_t *) value;
+        if (group == 0 || group > 32)
+            return _EINVAL;
+        uint32_t bit = 1u << (group - 1);
+        if (option == NETLINK_ADD_MEMBERSHIP_)
+            sock->socket.netlink_groups |= bit;
+        else
+            sock->socket.netlink_groups &= ~bit;
+        return 0;
+    }
+    if (option == NETLINK_NO_ENOBUFS_) {
+        // A reader that would rather lose messages quietly than be told:
+        // the queue is bounded all the same.
+        if (value_len < sizeof(dword_t))
+            return _EINVAL;
+        bool enabled = (*(dword_t *) value) != 0;
+        lock(&sock->socket.netlink_reply_lock, 0);
+        sock->socket.netlink_no_enobufs = enabled;
+        if (enabled)
+            sock->socket.netlink_congested = false;
+        unlock(&sock->socket.netlink_reply_lock);
+        return 0;
+    }
+    if (option == NETLINK_CAP_ACK_ || option == NETLINK_EXT_ACK_ || option == NETLINK_GET_STRICT_CHK_) {
+        if (value_len < sizeof(dword_t))
+            return _EINVAL;
+        bool enabled = (*(dword_t *) value) != 0;
+        if (option == NETLINK_CAP_ACK_)
+            sock->socket.netlink_cap_ack = enabled;
+        else if (option == NETLINK_EXT_ACK_)
+            sock->socket.netlink_ext_ack = enabled;
+        else
+            sock->socket.netlink_get_strict_chk = enabled;
+        return 0;
+    }
+    if (option == NETLINK_PKTINFO_) {
+        // sd-netlink sets this unconditionally when creating an
+        // rtnetlink manager socket and treats setsockopt failure as
+        // fatal ("Could not create manager: Protocol not available"),
+        // which sent systemd-resolved into a forever-retry loop that
+        // blocked the rest of boot on slow (amd64-on-arm64) hosts.
+        // Accepting it is safe now for two reasons, both load-bearing:
+        // (1) netlink_handle_sendmsg no longer discards unread acks of
+        // pipelined requests, which was the ACTUAL cause of the PID 1
+        // boot hang two earlier attempts at accepting this option ran
+        // into (loopback_setup fires three requests back-to-back and
+        // collects the acks in seq order; we were destroying all but
+        // the last), and (2) netlink_link_watch_thread delivers real
+        // multicast notifications to subscribed sockets, so a manager
+        // that goes on to wait for link/address change events isn't
+        // waiting on something structurally impossible. No PKTINFO
+        // cmsg is attached to messages (nothing needs it yet); the
+        // option itself is tracked-and-ignored like NETLINK_CAP_ACK.
+        return 0;
+    }
+    return _ENOPROTOOPT;
+}
+
 static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t option,
         guest_addr_t value_addr, dword_t value_len, enum guest_abi abi) {
     STRACE("setsockopt(%d, %d, %d, %#llx, %d)", sock_fd, level, option,
@@ -250,44 +471,7 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             return 0;
     }
     if (level == SOL_SOCKET_ && option == SO_BINDTODEVICE_) {
-        char name[sizeof(sock->socket.so_bindtodevice)];
-        size_t copy = value_len < sizeof(name) - 1 ? value_len : sizeof(name) - 1;
-        memcpy(name, value, copy);
-        name[copy] = '\0';
-
-        unsigned index = 0;
-        if (name[0] != '\0') {
-            index = if_nametoindex(name);
-            // A name that matches no interface is ENODEV, not EINVAL: the
-            // request was well formed, the device just is not there.
-            if (index == 0)
-                return _ENODEV;
-        }
-        // A fake socket (netlink, the devlog sink) has no host fd and nothing
-        // to bind; the name is still recorded so the get reports it.
-        if (sock->real_fd >= 0 &&
-                (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)) {
-#if defined(IP_BOUND_IF) && defined(IPV6_BOUND_IF)
-            // Darwin: bind by interface INDEX.
-            int host_opt = sock->socket.domain == AF_INET6_ ? IPV6_BOUND_IF : IP_BOUND_IF;
-            int host_level = sock->socket.domain == AF_INET6_ ? IPPROTO_IPV6 : IPPROTO_IP;
-            int idx = (int) index;
-            if (setsockopt(sock->real_fd, host_level, host_opt, &idx, sizeof(idx)) < 0)
-                return errno_map();
-#elif defined(SO_BINDTODEVICE)
-            // Building on Linux, where the host has the real thing and takes
-            // the NAME. Binding to a device is privileged there, and a guest
-            // that is not privileged on the host should not fail for that
-            // reason alone -- the name is recorded either way, which is what
-            // the guest can observe.
-            (void) setsockopt(sock->real_fd, SOL_SOCKET, SO_BINDTODEVICE,
-                              name, (socklen_t) strlen(name));
-#else
-            (void) index;
-#endif
-        }
-        strcpy(sock->socket.so_bindtodevice, name);
-        return 0;
+        return setsockopt_bindtodevice(sock, value, value_len);
     }
 
     // SOL_SOCKET options Linux accepts unconditionally and Darwin has no knob
@@ -298,33 +482,7 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             (option == SO_PRIORITY_ || option == SO_MARK_ ||
              option == SO_BUSY_POLL_ || option == SO_NO_CHECK_ ||
              option == SO_TIMESTAMPNS_ || option == SO_INCOMING_CPU_)) {
-        if (value_len < sizeof(dword_t))
-            return _EINVAL;
-        dword_t v = *(dword_t *) value;
-        switch (option) {
-            case SO_PRIORITY_:
-                // Linux: 0..6 unprivileged, above that needs CAP_NET_ADMIN.
-                if (v > 6 && !superuser())
-                    return _EPERM;
-                sock->socket.so_priority = v;
-                break;
-            case SO_MARK_:
-                // Routing marks are CAP_NET_ADMIN on Linux, and EPERM is what
-                // a caller checks for -- never EINVAL.
-                if (!superuser())
-                    return _EPERM;
-                sock->socket.so_mark = v;
-                break;
-            case SO_BUSY_POLL_:
-                if (!superuser() && v != 0)
-                    return _EPERM;
-                sock->socket.so_busy_poll = v;
-                break;
-            case SO_NO_CHECK_: sock->socket.so_no_check = v != 0; break;
-            case SO_TIMESTAMPNS_: sock->socket.so_timestampns = v != 0; break;
-            case SO_INCOMING_CPU_: sock->socket.so_incoming_cpu = v; break;
-        }
-        return 0;
+        return setsockopt_kept_socket(sock, option, value, value_len);
     }
 
     // Three options whose whole value is a promise to deliver something
@@ -351,20 +509,7 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     if (level == SOL_SOCKET_ &&
             (option == SO_ZEROCOPY_ || option == SO_TIMESTAMPING_ ||
              option == SO_PEEK_OFF_)) {
-        if (value_len < sizeof(dword_t))
-            return _EINVAL;
-        dword_t v = *(dword_t *) value;
-        // Offset 0 asks to peek from the front, which is what AOK does
-        // anyway, so it is accepted along with the -1 that disables it.
-        // Only a positive offset would move data the guest sees.
-        bool asking_for_nothing = option == SO_PEEK_OFF_
-            ? (int32_t) v <= 0
-            : v == 0;
-        if (!asking_for_nothing)
-            return _EOPNOTSUPP;
-        if (option == SO_PEEK_OFF_)
-            sock->socket.so_peek_off = v;
-        return 0;
+        return setsockopt_promised_later(sock, option, value, value_len);
     }
 
     // SO_RCVBUF/SO_SNDBUF: Linux stores TWICE what it is asked for and
@@ -380,71 +525,14 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     if (level == SOL_SOCKET_ && sock->real_fd >= 0 &&
             (option == SO_RCVBUF_ || option == SO_SNDBUF_ ||
              option == SO_RCVBUFFORCE_ || option == SO_SNDBUFFORCE_)) {
-        if (value_len < sizeof(dword_t))
-            return _EINVAL;
-        bool force = option == SO_RCVBUFFORCE_ || option == SO_SNDBUFFORCE_;
-        bool rcv = option == SO_RCVBUF_ || option == SO_RCVBUFFORCE_;
-        if (force && !superuser())
-            return _EPERM;
-        uint32_t v = *(dword_t *) value;
-        if (v > (uint32_t) INT32_MAX / 2)
-            v = (uint32_t) INT32_MAX / 2;
-        if (!force && v > SOCK_MEM_MAX)
-            v = SOCK_MEM_MAX;
-        uint32_t doubled = v * 2;
-        uint32_t floor = rcv ? SOCK_MIN_RCVBUF : SOCK_MIN_SNDBUF;
-        if (doubled < floor)
-            doubled = floor;
-        // Best-effort on the host; its own clamps are its business, and a
-        // rejection must not fail a call Linux always accepts.
-        //
-        // Except under a SEQPACKET socket, whose host buffers must hold the
-        // largest message the guest may send, for that message to go out
-        // whole (unix_seqpacket_sendmsg): they grow with the guest's number
-        // and never shrink below their start, and the guest's number is
-        // what limits a message (unix_seqpacket_max_msg).
-        if (sock_is_unix_seqpacket(sock)) {
-            int want = (int) doubled + (int) sizeof(struct unix_seqpacket_hdr);
-            if (want > sock->socket.seqpacket_host_buf)
-                unix_seqpacket_host_buffers(sock, want);
-        } else {
-            int host_val = (int) (v == 0 ? floor / 2 : v);
-            (void) setsockopt(sock->real_fd, SOL_SOCKET,
-                              rcv ? SO_RCVBUF : SO_SNDBUF, &host_val, sizeof(host_val));
-        }
-        if (rcv) {
-            sock->socket.so_rcvbuf = doubled;
-            sock->socket.so_rcvbuf_set = true;
-        } else {
-            sock->socket.so_sndbuf = doubled;
-            sock->socket.so_sndbuf_set = true;
-        }
-        return 0;
+        return setsockopt_buffer_size(sock, option, value, value_len);
     }
 
     if (level == IPPROTO_TCP &&
             (option == TCP_SYNCNT_ || option == TCP_LINGER2_ ||
              option == TCP_WINDOW_CLAMP_ || option == TCP_USER_TIMEOUT_ ||
              option == TCP_QUICKACK_)) {
-        if (value_len < sizeof(dword_t))
-            return _EINVAL;
-        dword_t v = *(dword_t *) value;
-        switch (option) {
-            case TCP_SYNCNT_:
-                // Linux: 1..MAXSYNRETRIES(127), anything else EINVAL.
-                if (v == 0 || v > 127) return _EINVAL;
-                sock->socket.tcp_syncnt = v; break;
-            case TCP_LINGER2_: sock->socket.tcp_linger2 = v; break;
-            case TCP_WINDOW_CLAMP_: sock->socket.tcp_window_clamp = v; break;
-            case TCP_USER_TIMEOUT_:
-                if ((int_t) v < 0) return _EINVAL;
-                sock->socket.tcp_user_timeout = v; break;
-            case TCP_QUICKACK_:
-                sock->socket.tcp_quickack = v != 0;
-                sock->socket.tcp_quickack_set = true;
-                break;
-        }
-        return 0;
+        return setsockopt_kept_tcp(sock, option, value, value_len);
     }
     if (level == IPPROTO_TCP && option == TCP_FASTOPEN_) {
         if (value_len < sizeof(dword_t))
@@ -471,65 +559,7 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         return 0;
     }
     if (sock->socket.domain == AF_NETLINK_ && sock->real_fd < 0 && level == SOL_NETLINK_) {
-        if (option == NETLINK_ADD_MEMBERSHIP_ || option == NETLINK_DROP_MEMBERSHIP_) {
-            if (value_len < sizeof(dword_t))
-                return _EINVAL;
-            dword_t group = *(dword_t *) value;
-            if (group == 0 || group > 32)
-                return _EINVAL;
-            uint32_t bit = 1u << (group - 1);
-            if (option == NETLINK_ADD_MEMBERSHIP_)
-                sock->socket.netlink_groups |= bit;
-            else
-                sock->socket.netlink_groups &= ~bit;
-            return 0;
-        }
-        if (option == NETLINK_NO_ENOBUFS_) {
-            // A reader that would rather lose messages quietly than be told:
-            // the queue is bounded all the same.
-            if (value_len < sizeof(dword_t))
-                return _EINVAL;
-            bool enabled = (*(dword_t *) value) != 0;
-            lock(&sock->socket.netlink_reply_lock, 0);
-            sock->socket.netlink_no_enobufs = enabled;
-            if (enabled)
-                sock->socket.netlink_congested = false;
-            unlock(&sock->socket.netlink_reply_lock);
-            return 0;
-        }
-        if (option == NETLINK_CAP_ACK_ || option == NETLINK_EXT_ACK_ || option == NETLINK_GET_STRICT_CHK_) {
-            if (value_len < sizeof(dword_t))
-                return _EINVAL;
-            bool enabled = (*(dword_t *) value) != 0;
-            if (option == NETLINK_CAP_ACK_)
-                sock->socket.netlink_cap_ack = enabled;
-            else if (option == NETLINK_EXT_ACK_)
-                sock->socket.netlink_ext_ack = enabled;
-            else
-                sock->socket.netlink_get_strict_chk = enabled;
-            return 0;
-        }
-        if (option == NETLINK_PKTINFO_) {
-            // sd-netlink sets this unconditionally when creating an
-            // rtnetlink manager socket and treats setsockopt failure as
-            // fatal ("Could not create manager: Protocol not available"),
-            // which sent systemd-resolved into a forever-retry loop that
-            // blocked the rest of boot on slow (amd64-on-arm64) hosts.
-            // Accepting it is safe now for two reasons, both load-bearing:
-            // (1) netlink_handle_sendmsg no longer discards unread acks of
-            // pipelined requests, which was the ACTUAL cause of the PID 1
-            // boot hang two earlier attempts at accepting this option ran
-            // into (loopback_setup fires three requests back-to-back and
-            // collects the acks in seq order; we were destroying all but
-            // the last), and (2) netlink_link_watch_thread delivers real
-            // multicast notifications to subscribed sockets, so a manager
-            // that goes on to wait for link/address change events isn't
-            // waiting on something structurally impossible. No PKTINFO
-            // cmsg is attached to messages (nothing needs it yet); the
-            // option itself is tracked-and-ignored like NETLINK_CAP_ACK.
-            return 0;
-        }
-        return _ENOPROTOOPT;
+        return setsockopt_netlink_level(sock, option, value, value_len);
     }
     if (sock->socket.domain == AF_NETLINK_ && sock->real_fd < 0) {
         // No real fd to ask the host kernel for these, so track what was
