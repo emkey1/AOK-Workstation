@@ -13,6 +13,7 @@ FOUNDATION_EXPORT NSSet<NSString *> *ISHAudioSupportedExtensions(void);
 #include "kernel/calls.h"
 #include "kernel/errno.h"
 #include "kernel/fs.h"
+#import "AppDelegate.h"
 #include "kernel/task.h"
 #include "fs/fd.h"
 #include "fs/path.h"
@@ -26,7 +27,6 @@ FOUNDATION_EXPORT NSSet<NSString *> *ISHAudioSupportedExtensions(void);
 #define DT_DIR 4
 #endif
 
-static NSString *const kPersistGuestPrefix = @"/AOK/persist/";
 static const int kMaxScanDepth = 8;
 
 @implementation ISHAudioLibrary {
@@ -50,18 +50,10 @@ static const int kMaxScanDepth = 8;
 
 #pragma mark Host paths
 
-// Host URL for the /AOK/persist mount (the AppGroup container's AOK/persist).
-- (NSURL *)persistHostBaseURL {
-    NSURL *container = ContainerURL();
-    if (container == nil) return nil;
-    return [[container URLByAppendingPathComponent:@"AOK" isDirectory:YES]
-            URLByAppendingPathComponent:@"persist" isDirectory:YES];
-}
-
 - (NSString *)musicGuestPath { return @"/AOK/persist/music"; }
 
 - (NSURL *)musicDirectoryURL {
-    NSURL *base = [self persistHostBaseURL];
+    NSURL *base = ISHPersistHostURL();
     if (base == nil) return nil;
     NSURL *music = [base URLByAppendingPathComponent:@"music" isDirectory:YES];
     [NSFileManager.defaultManager createDirectoryAtURL:music
@@ -70,7 +62,7 @@ static const int kMaxScanDepth = 8;
 }
 
 - (NSURL *)playlistsDirectoryURL {
-    NSURL *base = [self persistHostBaseURL];
+    NSURL *base = ISHPersistHostURL();
     if (base == nil) return nil;
     NSURL *dir = [base URLByAppendingPathComponent:@"playlists" isDirectory:YES];
     [NSFileManager.defaultManager createDirectoryAtURL:dir
@@ -95,7 +87,7 @@ static const int kMaxScanDepth = 8;
     // NSFileManager — this works from any thread. The guest VFS, by contrast,
     // resolves paths through the thread-local `current` task, which is unset on
     // our GCD worker threads (see -withGuestTaskContext:).
-    NSURL *hostDir = [self hostURLForPersistGuestPath:guestPath];
+    NSURL *hostDir = ISHPersistHostURLForGuestPath(guestPath);
     if (hostDir != nil)
         return [self scanHostDirectory:hostDir guestBasePath:guestPath];
 
@@ -109,24 +101,6 @@ static const int kMaxScanDepth = 8;
         return [a.guestPath caseInsensitiveCompare:b.guestPath];
     }];
     return tracks;
-}
-
-// Host URL for a path under the realfs /AOK/persist mount, or nil if not under it.
-- (NSURL *)hostURLForPersistGuestPath:(NSString *)guestPath {
-    BOOL isPersistRoot = [guestPath isEqualToString:@"/AOK/persist"] || [guestPath isEqualToString:@"/AOK/persist/"];
-    if (!isPersistRoot && ![guestPath hasPrefix:kPersistGuestPrefix])
-        return nil;
-    NSURL *base = [self persistHostBaseURL];
-    if (base == nil)
-        return nil;
-    NSString *rel = isPersistRoot ? @"" : [guestPath substringFromIndex:kPersistGuestPrefix.length];
-    NSURL *hostURL = base;
-    for (NSString *component in rel.pathComponents) {
-        if (component.length == 0 || [component isEqualToString:@"/"])
-            continue;
-        hostURL = [hostURL URLByAppendingPathComponent:component];
-    }
-    return hostURL;
 }
 
 // Enumerate a real host directory (recursively) for supported audio files,
@@ -159,28 +133,11 @@ static const int kMaxScanDepth = 8;
     return tracks;
 }
 
-// Run a guest-VFS operation under a borrowed task context. fs/path.c resolves
-// paths through the thread-local `current` task, which is unset on GCD worker
-// threads, so we borrow pid 1 exactly as the app's boot code does
-// (PushInitTaskAsCurrent in AppDelegate) and restore afterward. Returns NO if
-// init isn't usable yet (e.g. before the guest has booted).
+// Run a guest-VFS operation as the guest's init (ISHRunAsGuestInit): fs/path.c
+// resolves paths through the thread-local `current` task, which is unset on
+// GCD worker threads. Returns NO if init isn't usable yet.
 - (BOOL)withGuestTaskContext:(void (^)(void))block {
-    struct task *previous = current;
-    struct task *init = pid_get_task_global_ref(1);
-    if (init != NULL) {
-        bool usable;
-        lock(&init->general_lock, 0);
-        usable = init->mm != NULL && init->mem != NULL && init->files != NULL && init->fs != NULL;
-        unlock(&init->general_lock);
-        if (!usable) { task_ref_cnt_mod(init, -1); init = NULL; }
-    }
-    if (init == NULL)
-        return NO;
-    current = init;
-    block();
-    current = previous;
-    task_ref_cnt_mod(init, -1);
-    return YES;
+    return ISHRunAsGuestInit(block);
 }
 
 // Recursive VFS walk — works for fakefs roots as well as the realfs /AOK/persist.
@@ -219,7 +176,7 @@ static const int kMaxScanDepth = 8;
 - (NSURL *)resolvePlayableURLForGuestPath:(NSString *)guestPath error:(NSError **)error {
     // Fast path: /AOK/persist is realfs-backed, so the host file IS the backing
     // file — no copy, and reachable from any thread.
-    NSURL *hostURL = [self hostURLForPersistGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil && [NSFileManager.defaultManager fileExistsAtPath:hostURL.path])
         return hostURL;
 

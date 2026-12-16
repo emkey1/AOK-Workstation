@@ -204,17 +204,13 @@ static NSArray<NSString *> *ISHFileProviderInstalledRootNames(void) {
 
 NSString *const ISHFileProviderPersistRootName = @".persist";
 
-// /AOK/persist itself (see AOKPersistDirectoryURL in AppDelegate.m / PersistRootsDir
-// in Roots.m) -- a real, writable, host-backed directory shared by every booted
-// root, mounted by the guest kernel as a plain realfs mount (no fakefs metadata
-// db of its own). Unlike an installed root, it has no "data" subdirectory: this
-// directory itself is the mount's real content.
+// /AOK/persist itself (ISHPersistHostURL, AppGroup.m) -- a real, writable,
+// host-backed directory shared by every booted root, mounted by the guest
+// kernel as a plain realfs mount (no fakefs metadata db of its own). Unlike an
+// installed root, it has no "data" subdirectory: this directory itself is the
+// mount's real content.
 static NSURL *ISHFileProviderPersistDirectoryURL(void) {
-    NSURL *container = ContainerURL();
-    if (container == nil)
-        return nil;
-    return [[container URLByAppendingPathComponent:@"AOK" isDirectory:YES]
-            URLByAppendingPathComponent:@"persist" isDirectory:YES];
+    return ISHPersistHostURL();
 }
 
 // The fakefs metadata db this extension keeps for browsing /AOK/persist through

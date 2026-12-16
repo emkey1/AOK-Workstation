@@ -32,7 +32,6 @@
 
 NSString *const ISHGuestFileErrorDomain = @"ISHGuestFileErrorDomain";
 
-static NSString *const kPersistGuestPrefix = @"/AOK/persist/";
 static const NSUInteger kExtractionChunkSize = 1 << 20;  // 1 MiB
 
 // A read or write at or below this size is treated as an interactive operation;
@@ -353,29 +352,11 @@ static ISHGuestFileKind ISHGuestFileKindFromMode(mode_t mode) {
 
 #pragma mark Borrowed task context
 
-// Run a guest-VFS operation under a borrowed task context. fs/path.c resolves
-// paths through the thread-local `current` task, which is unset on GCD/UI
-// threads, so we borrow pid 1 exactly as the app's boot code does
-// (PushInitTaskAsCurrent) and restore afterward. Returns NO if init isn't
-// usable yet (e.g. before the guest has booted). Identical in AudioLibrary.m
-// and MotePadDocumentStore.m; those migrate onto this bridge in a later pass.
+// Run a guest-VFS operation as the guest's init (ISHRunAsGuestInit): fs/path.c
+// resolves paths through the thread-local `current` task, which is unset on
+// GCD and UI threads. Returns NO if init isn't usable yet.
 - (BOOL)withGuestTaskContext:(void (^)(void))block {
-    struct task *previous = current;
-    struct task *init = pid_get_task_global_ref(1);
-    if (init != NULL) {
-        bool usable;
-        lock(&init->general_lock, 0);
-        usable = init->mm != NULL && init->mem != NULL && init->files != NULL && init->fs != NULL;
-        unlock(&init->general_lock);
-        if (!usable) { task_ref_cnt_mod(init, -1); init = NULL; }
-    }
-    if (init == NULL)
-        return NO;
-    current = init;
-    block();
-    current = previous;
-    task_ref_cnt_mod(init, -1);
-    return YES;
+    return ISHRunAsGuestInit(block);
 }
 
 - (BOOL)isGuestAvailable {
@@ -392,41 +373,12 @@ static ISHGuestFileKind ISHGuestFileKindFromMode(mode_t mode) {
 
 #pragma mark Realfs (/AOK/persist) fast path
 
-- (nullable NSURL *)persistHostBaseURL {
-    NSURL *container = ContainerURL();
-    if (container == nil) return nil;
-    return [[container URLByAppendingPathComponent:@"AOK" isDirectory:YES]
-            URLByAppendingPathComponent:@"persist" isDirectory:YES];
-}
-
-- (nullable NSURL *)hostURLForRealfsGuestPath:(NSString *)guestPath {
-    BOOL isPersistRoot = [guestPath isEqualToString:@"/AOK/persist"] || [guestPath isEqualToString:@"/AOK/persist/"];
-    if (!isPersistRoot && ![guestPath hasPrefix:kPersistGuestPrefix])
-        return nil;
-    NSURL *base = [self persistHostBaseURL];
-    if (base == nil)
-        return nil;
-    NSString *rel = isPersistRoot ? @"" : [guestPath substringFromIndex:kPersistGuestPrefix.length];
-    NSURL *hostURL = base;
-    for (NSString *component in rel.pathComponents) {
-        if (component.length == 0 || [component isEqualToString:@"/"])
-            continue;
-        // ".." would walk the host URL out of the persist base into the rest
-        // of the app container -- decline the fast path and let the VFS
-        // resolve it (path_normalize handles dot-dot inside guest namespace).
-        if ([component isEqualToString:@"."] || [component isEqualToString:@".."])
-            return nil;
-        hostURL = [hostURL URLByAppendingPathComponent:component];
-    }
-    return hostURL;
-}
-
 // The persist base with host symlinks resolved (e.g. /var vs /private/var),
 // with a trailing slash so prefix checks can't match a sibling like
 // ".../persistXYZ". Used to confirm a resolved symlink target stayed inside
 // the persist area before treating it as realfs-reachable.
 - (nullable NSString *)resolvedPersistBasePrefix {
-    NSURL *base = [self persistHostBaseURL];
+    NSURL *base = ISHPersistHostURL();
     if (base == nil) return nil;
     NSString *resolved = base.URLByResolvingSymlinksInPath.path;
     if (resolved.length == 0) return nil;
@@ -575,7 +527,7 @@ static ISHGuestFileKind ISHGuestFileKindFromMode(mode_t mode) {
         if ([self isOperationCancelled:token]) {
             error = [self cancelledError];  // cancelled before it ever started
         } else {
-        NSURL *hostDir = [self hostURLForRealfsGuestPath:path];
+        NSURL *hostDir = ISHPersistHostURLForGuestPath(path);
         BOOL hostIsDir = NO;
         BOOL hostExists = hostDir != nil && [NSFileManager.defaultManager fileExistsAtPath:hostDir.path isDirectory:&hostIsDir];
         if (hostExists && hostIsDir) {
@@ -709,7 +661,7 @@ static ISHGuestFileKind ISHGuestFileKindFromMode(mode_t mode) {
 
 // Must run on a lane.
 - (nullable ISHGuestFileItem *)statSync:(NSString *)guestPath error:(NSError **)error {
-    NSURL *hostURL = [self hostURLForRealfsGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil) {
         ISHGuestFileItem *item = [self itemForHostURL:hostURL guestPath:guestPath];
         if (item == nil && error) *error = [self errorWithGuestErrno:_ENOENT message:NSLocalizedString(@"No such file or directory", @"File operation error shown in the file manager")];
@@ -753,7 +705,7 @@ static ISHGuestFileKind ISHGuestFileKindFromMode(mode_t mode) {
                           completion:(void (^)(int64_t, int64_t, NSError * _Nullable))completion {
     NSString *path = [self normalizedGuestPath:guestPath];
     [self enqueueOnLane:ISHGuestFileLaneInteractive paths:@[path] work:^{
-        NSURL *hostURL = [self hostURLForRealfsGuestPath:path];
+        NSURL *hostURL = ISHPersistHostURLForGuestPath(path);
         if (hostURL != nil) {
             NSDictionary<NSFileAttributeKey, id> *attrs =
                 [NSFileManager.defaultManager attributesOfFileSystemForPath:hostURL.path error:NULL];
@@ -823,7 +775,7 @@ static ISHGuestFileKind ISHGuestFileKindFromMode(mode_t mode) {
 // Must run on a lane.
 - (nullable NSData *)readDataSync:(NSString *)guestPath maxBytes:(NSUInteger)maxBytes
                              token:(nullable NSUUID *)token error:(NSError **)error {
-    NSURL *hostURL = [self hostURLForRealfsGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil)
         return [self readHostRegularFileAtURL:hostURL maxBytes:maxBytes token:token error:error];
 
@@ -1217,7 +1169,7 @@ static ISHGuestFileKind ISHGuestFileKindFromMode(mode_t mode) {
 
 // Must run on a lane.
 - (BOOL)writeDataSync:(NSData *)data toGuestPath:(NSString *)guestPath error:(NSError **)error {
-    NSURL *hostURL = [self hostURLForRealfsGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil) {
         // A symlink to a regular file is written through (NSDataWritingAtomic
         // would otherwise replace the link itself); anything else that exists
@@ -1459,7 +1411,7 @@ static void ISHApplyDefaultOwnerForCreation(NSString *path) {
     [self enqueueOnLane:ISHGuestFileLaneInteractive paths:@[path] work:^{
         NSError *error = nil;
         BOOL ok = NO;
-        NSURL *hostURL = [self hostURLForRealfsGuestPath:path];
+        NSURL *hostURL = ISHPersistHostURLForGuestPath(path);
         if (hostURL != nil) {
             [NSFileManager.defaultManager createDirectoryAtURL:hostURL.URLByDeletingLastPathComponent
                                    withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -1489,9 +1441,9 @@ static void ISHApplyDefaultOwnerForCreation(NSString *path) {
 
     // Within one backing store this is a single rename; across the realfs/fakefs
     // boundary -moveSync: falls back to copy-then-delete, which is O(file size).
-    // -hostURLForRealfsGuestPath: answers which it is from the paths alone, with
+    // ISHPersistHostURLForGuestPath answers which it is from the paths alone, with
     // no VFS call, so the lane is settled before anything is enqueued.
-    BOOL crossesStores = ([self hostURLForRealfsGuestPath:src] != nil) != ([self hostURLForRealfsGuestPath:dst] != nil);
+    BOOL crossesStores = (ISHPersistHostURLForGuestPath(src) != nil) != (ISHPersistHostURLForGuestPath(dst) != nil);
     ISHGuestFileLane lane = crossesStores ? ISHGuestFileLaneBulk : ISHGuestFileLaneInteractive;
     [self enqueueOnLane:lane paths:@[src, dst] work:^{
         NSError *error = nil;
@@ -1508,8 +1460,8 @@ static void ISHApplyDefaultOwnerForCreation(NSString *path) {
             token:(nullable NSUUID *)token error:(NSError **)error {
     if ([sourcePath isEqualToString:destinationPath])
         return YES;  // moving something onto itself is a no-op, not an error
-    NSURL *srcHost = [self hostURLForRealfsGuestPath:sourcePath];
-    NSURL *dstHost = [self hostURLForRealfsGuestPath:destinationPath];
+    NSURL *srcHost = ISHPersistHostURLForGuestPath(sourcePath);
+    NSURL *dstHost = ISHPersistHostURLForGuestPath(destinationPath);
 
     if (srcHost != nil && dstHost != nil) {
         [NSFileManager.defaultManager createDirectoryAtURL:dstHost.URLByDeletingLastPathComponent
@@ -1579,8 +1531,8 @@ static void ISHApplyDefaultOwnerForCreation(NSString *path) {
         if (error) *error = [self errorWithGuestErrno:_EINVAL message:NSLocalizedString(@"Source and destination are the same file", @"File operation error shown in the file manager")];
         return NO;
     }
-    NSURL *srcHost = [self hostURLForRealfsGuestPath:sourcePath];
-    NSURL *dstHost = [self hostURLForRealfsGuestPath:destinationPath];
+    NSURL *srcHost = ISHPersistHostURLForGuestPath(sourcePath);
+    NSURL *dstHost = ISHPersistHostURLForGuestPath(destinationPath);
 
     if (srcHost != nil && dstHost != nil) {
         [NSFileManager.defaultManager createDirectoryAtURL:dstHost.URLByDeletingLastPathComponent
@@ -1603,8 +1555,8 @@ static void ISHApplyDefaultOwnerForCreation(NSString *path) {
 // with NSFileManager, which already streams.
 - (BOOL)copyStreamingFrom:(NSString *)sourcePath toGuestPath:(NSString *)destinationPath
                      token:(nullable NSUUID *)token error:(NSError **)error {
-    NSURL *srcHost = [self hostURLForRealfsGuestPath:sourcePath];
-    NSURL *dstHost = [self hostURLForRealfsGuestPath:destinationPath];
+    NSURL *srcHost = ISHPersistHostURLForGuestPath(sourcePath);
+    NSURL *dstHost = ISHPersistHostURLForGuestPath(destinationPath);
 
     __block BOOL ok = NO;
     __block NSError *failure = nil;
@@ -1817,7 +1769,7 @@ static void ISHApplyDefaultOwnerForCreation(NSString *path) {
 
 // Must run on a lane.
 - (BOOL)removeSync:(NSString *)guestPath recursive:(BOOL)recursive error:(NSError **)error {
-    NSURL *hostURL = [self hostURLForRealfsGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil) {
         struct stat lst;
         if (lstat(hostURL.fileSystemRepresentation, &lst) != 0) {

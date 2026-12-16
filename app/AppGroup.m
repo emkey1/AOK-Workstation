@@ -221,6 +221,33 @@ NSURL *ISHRootsExposureDirectoryURL(void) {
             URLByAppendingPathComponent:@"roots" isDirectory:YES];
 }
 
+NSURL *ISHPersistHostURL(void) {
+    NSURL *containerURL = ContainerURL();
+    if (containerURL == nil)
+        return nil;
+    return [[containerURL URLByAppendingPathComponent:@"AOK" isDirectory:YES]
+            URLByAppendingPathComponent:@"persist" isDirectory:YES];
+}
+
+NSURL *ISHPersistHostURLForGuestPath(NSString *guestPath) {
+    static NSString *const prefix = @"/AOK/persist/";
+    BOOL isPersistRoot = [guestPath isEqualToString:@"/AOK/persist"] || [guestPath isEqualToString:prefix];
+    if (!isPersistRoot && ![guestPath hasPrefix:prefix])
+        return nil;
+    NSURL *hostURL = ISHPersistHostURL();
+    if (hostURL == nil)
+        return nil;
+    NSString *rel = isPersistRoot ? @"" : [guestPath substringFromIndex:prefix.length];
+    for (NSString *component in rel.pathComponents) {
+        if (component.length == 0 || [component isEqualToString:@"/"])
+            continue;
+        if ([component isEqualToString:@"."] || [component isEqualToString:@".."])
+            return nil;
+        hostURL = [hostURL URLByAppendingPathComponent:component];
+    }
+    return hostURL;
+}
+
 static NSString *ISHAppGroupLockSafeComponent(NSString *value) {
     if (value.length == 0)
         return @"default";

@@ -51,8 +51,8 @@ static NSURL *RootsDir(void) {
 }
 
 // /AOK/persist is a single shared real-fs mount -- the AppGroup container's
-// AOK/persist directory (see AOKPersistDirectoryURL / the do_mount in
-// AppDelegate). It is the same regardless of which root is booted and is NOT
+// AOK/persist directory (see ISHPersistHostURL / the do_mount in
+// AppDelegate+Boot.m). It is the same regardless of which root is booted and is NOT
 // inside any root's fakefs data dir (that's just an empty mount point), so
 // both cachedRootArchiveURLs and the bundled-archive downloader address it
 // directly as a host directory.

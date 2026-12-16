@@ -256,22 +256,14 @@ static void ISHWriteWorkspaceLaunchers(NSURL *binURL) {
     }
 }
 
-static NSURL *AOKPersistDirectoryURL(void) {
-    NSURL *containerURL = ContainerURL();
-    if (containerURL == nil)
-        return nil;
-    return [[containerURL URLByAppendingPathComponent:@"AOK" isDirectory:YES]
-            URLByAppendingPathComponent:@"persist" isDirectory:YES];
-}
-
-// The sibling of AOKPersistDirectoryURL -- a real, writable, host-backed
+// The sibling of ISHPersistHostURL -- a real, writable, host-backed
 // directory mounted at /AOK/roots the same way /AOK/persist is mounted, purely
 // so other installed roots can be exposed as real (mkdir'd) subdirectories
 // under it -- is ISHRootsExposureDirectoryURL() in AppGroup.m, because Roots.m
 // needs it too (renaming a root moves its mount point). Distinct from
 // AOK/persist/roots, which is the cached-archive-download directory (Roots.h).
 
-// Sibling of AOKPersistDirectoryURL, but a fakefs (data/ dir + meta.db SQLite
+// Sibling of ISHPersistHostURL (AppGroup.m), but a fakefs (data/ dir + meta.db SQLite
 // metadata, same on-disk layout as an installed root) instead of a realfs
 // directory. Mounted at /AOK/fakefs on every boot, shared across all
 // installed roots. Complements /AOK/persist: persist is host-backed and
@@ -707,7 +699,7 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
     // Linux's own virtual filesystems do, where proc reports "proc" and a tmpfs
     // reports "tmpfs". Display only; mount->source still opens the real path.
     mount_set_display_source("/AOK", "aokfs");
-    NSURL *aokPersistURL = AOKPersistDirectoryURL();
+    NSURL *aokPersistURL = ISHPersistHostURL();
     if (aokPersistURL != nil) {
         NSError *persistError = nil;
         if ([NSFileManager.defaultManager createDirectoryAtURL:aokPersistURL

@@ -38,7 +38,6 @@
 // How many levels of guest symlink to resolve manually before giving up.
 #define MOTEPAD_MAX_SYMLINK_DEPTH 8
 
-static NSString *const kPersistGuestPrefix = @"/AOK/persist/";
 
 @implementation MotePadDirectoryEntry
 @end
@@ -112,56 +111,17 @@ static NSString *const kPersistGuestPrefix = @"/AOK/persist/";
 
 #pragma mark Host paths (realfs /AOK/persist fast path)
 
-- (NSURL *)persistHostBaseURL {
-    NSURL *container = ContainerURL();
-    if (container == nil) return nil;
-    return [[container URLByAppendingPathComponent:@"AOK" isDirectory:YES]
-            URLByAppendingPathComponent:@"persist" isDirectory:YES];
-}
-
-// Host URL for a path under the realfs /AOK/persist mount, or nil if not under it.
-// /AOK/persist is a real host directory, so anything under it can be reached with
-// NSFileManager from any thread — no guest VFS, no borrowed task context needed.
-- (NSURL *)hostURLForPersistGuestPath:(NSString *)guestPath {
-    BOOL isPersistRoot = [guestPath isEqualToString:@"/AOK/persist"] || [guestPath isEqualToString:@"/AOK/persist/"];
-    if (!isPersistRoot && ![guestPath hasPrefix:kPersistGuestPrefix])
-        return nil;
-    NSURL *base = [self persistHostBaseURL];
-    if (base == nil)
-        return nil;
-    NSString *rel = isPersistRoot ? @"" : [guestPath substringFromIndex:kPersistGuestPrefix.length];
-    NSURL *hostURL = base;
-    for (NSString *component in rel.pathComponents) {
-        if (component.length == 0 || [component isEqualToString:@"/"])
-            continue;
-        hostURL = [hostURL URLByAppendingPathComponent:component];
-    }
-    return hostURL;
-}
+// /AOK/persist is a real host directory, so anything under it can be reached
+// with NSFileManager from any thread (ISHPersistHostURLForGuestPath) -- no
+// guest VFS, no borrowed task context needed.
 
 #pragma mark Borrowed task context
 
-// Run a guest-VFS operation under a borrowed task context. fs/path.c resolves
-// paths through the thread-local `current` task, which is unset on GCD/UI threads,
-// so we borrow pid 1 exactly as the app's boot code does (PushInitTaskAsCurrent)
-// and restore afterward. Returns NO if init isn't usable yet.
+// Run a guest-VFS operation as the guest's init (ISHRunAsGuestInit): fs/path.c
+// resolves paths through the thread-local `current` task, which is unset on
+// GCD and UI threads. Returns NO if init isn't usable yet.
 - (BOOL)withGuestTaskContext:(void (^)(void))block {
-    struct task *previous = current;
-    struct task *init = pid_get_task_global_ref(1);
-    if (init != NULL) {
-        bool usable;
-        lock(&init->general_lock, 0);
-        usable = init->mm != NULL && init->mem != NULL && init->files != NULL && init->fs != NULL;
-        unlock(&init->general_lock);
-        if (!usable) { task_ref_cnt_mod(init, -1); init = NULL; }
-    }
-    if (init == NULL)
-        return NO;
-    current = init;
-    block();
-    current = previous;
-    task_ref_cnt_mod(init, -1);
-    return YES;
+    return ISHRunAsGuestInit(block);
 }
 
 #pragma mark Directory listing
@@ -169,7 +129,7 @@ static NSString *const kPersistGuestPrefix = @"/AOK/persist/";
 - (nullable NSArray<MotePadDirectoryEntry *> *)listDirectoryAtGuestPath:(NSString *)guestPath {
     guestPath = [self normalizedGuestPath:guestPath];
 
-    NSURL *hostDir = [self hostURLForPersistGuestPath:guestPath];
+    NSURL *hostDir = ISHPersistHostURLForGuestPath(guestPath);
     BOOL hostIsDir = NO;
     if (hostDir != nil && [NSFileManager.defaultManager fileExistsAtPath:hostDir.path isDirectory:&hostIsDir] && hostIsDir)
         return [self listHostDirectory:hostDir guestBasePath:guestPath];
@@ -277,7 +237,7 @@ static NSString *const kPersistGuestPrefix = @"/AOK/persist/";
 - (nullable NSString *)readTextFileAtGuestPath:(NSString *)guestPath error:(NSError **)error {
     guestPath = [self normalizedGuestPath:guestPath];
 
-    NSURL *hostURL = [self hostURLForPersistGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil && [NSFileManager.defaultManager fileExistsAtPath:hostURL.path]) {
         NSData *data = [self readHostRegularFileAtURL:hostURL error:error];
         if (data == nil) return nil;
@@ -378,7 +338,7 @@ static NSString *const kPersistGuestPrefix = @"/AOK/persist/";
     guestPath = [self normalizedGuestPath:guestPath];
     NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
 
-    NSURL *hostURL = [self hostURLForPersistGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil) {
         // A symlink to a regular file is written through (NSDataWritingAtomic would
         // otherwise replace the link itself); anything else that exists and is not a
@@ -616,7 +576,7 @@ static void MotePadApplyDefaultOwnerForCreation(NSString *path) {
 - (BOOL)fileExistsAtGuestPath:(NSString *)guestPath isDirectory:(BOOL *)isDirectory {
     guestPath = [self normalizedGuestPath:guestPath];
 
-    NSURL *hostURL = [self hostURLForPersistGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil) {
         BOOL dir = NO;
         BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:hostURL.path isDirectory:&dir];
@@ -649,7 +609,7 @@ static void MotePadApplyDefaultOwnerForCreation(NSString *path) {
 - (NSDate *)modificationDateAtGuestPath:(NSString *)guestPath {
     guestPath = [self normalizedGuestPath:guestPath];
 
-    NSURL *hostURL = [self hostURLForPersistGuestPath:guestPath];
+    NSURL *hostURL = ISHPersistHostURLForGuestPath(guestPath);
     if (hostURL != nil) {
         NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:hostURL.path error:NULL];
         return attributes.fileModificationDate;

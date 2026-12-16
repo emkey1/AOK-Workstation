@@ -20,6 +20,13 @@ FOUNDATION_EXPORT os_log_t _Nonnull ISHSuspendLog(void);
 // when there is no usable init task yet, EACCES for anything not executable.
 FOUNDATION_EXPORT BOOL ISHGuestExecutableExists(NSString * _Nonnull path, intptr_t * _Nullable errOut);
 
+// Runs block as the guest's init task, for host code that reaches the guest's
+// filesystem: path lookups go through the thread-local `current`, which GCD
+// and UI threads lack. Borrows pid 1 while it has memory, files and a
+// filesystem, and puts `current` back afterwards. NO, without running block,
+// when there is no such init yet (before boot) or any more.
+FOUNDATION_EXPORT BOOL ISHRunAsGuestInit(void (^ _Nonnull block)(void));
+
 struct task;
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>

@@ -305,6 +305,17 @@ bool PushInitTaskAsCurrent(struct task **previousCurrent) {
     return init != NULL;
 }
 
+BOOL ISHRunAsGuestInit(void (^block)(void)) {
+    struct task *previous;
+    if (!PushInitTaskAsCurrent(&previous)) {
+        current = previous;
+        return NO;
+    }
+    block();
+    PopCurrentTask(previous);
+    return YES;
+}
+
 // "Keep Screen Turned On". It was applied once, at launch, and that is not
 // enough: the system's idea of the idle timer and the app's can part company
 // while the app is inactive (reported 2026-10-12: the setting on, the screen
