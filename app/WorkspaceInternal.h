@@ -259,7 +259,7 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 - (UIView *)workspaceGaugeTileWithIcon:(NSString *)symbolName caption:(NSString *)caption subtitleLabel:(UILabel * __strong *)subtitleLabel gauge:(WorkspaceGaugeView * __strong *)gauge;
 @end
 
-// Helpers the tools call, defined in WorkspaceViewController.m. Hidden, so
+// Helpers the tools call, each defined in one of the Workspace's files. Hidden, so
 // a call or an address in another file is reached directly and not
 // through the GOT: the same code as when they were static.
 #pragma GCC visibility push(hidden)
@@ -272,6 +272,7 @@ CGSize ISHWorkspacePreferredToolContentSize(NSString *toolIdentifier);
 void ISHWorkspaceResizeWindowForTextScale(WorkspaceThemedToolViewController *viewController, CGSize defaultSize,
                                           CGSize previousSize, CGSize size, CGSize *autosizedSize);
 ISHWorkspaceContainedWindowView *ISHWorkspaceWindowContainingResponder(UIResponder *responder);
+CGSize ISHWorkspaceInfoContentSizeForTextScale(CGFloat textScale);
 #pragma GCC visibility pop
 
 // Constants, classes and small helpers the tools share, moved here whole: a
