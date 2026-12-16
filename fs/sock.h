@@ -572,7 +572,7 @@ static inline int sock_opt_to_real(int fake, int level) {
             case IPV6_TCLASS_: return IPV6_TCLASS;
             case IPV6_V6ONLY_: return IPV6_V6ONLY;
             // The IPv6 twin of IP_PKTINFO. systemd-resolved's LLMNR/mDNS and
-            // DNS-stub IPv6 UDP sockets set this via socket_set_recvpktinfo()
+            // DNS-stub IPv6 UDP sockets set this via systemd's socket_set_recvpktinfo()
             // and treat failure as fatal to link processing ("LLMNR-IPv6(UDP):
             // Failed to set common socket options"), which cascaded into
             // "Could not create manager" and took down all DNS. Darwin hides

@@ -591,6 +591,12 @@ in its own commit, before the cleanup reaches its file.
   and the JIT benchmark scripts run them. `aio_basic` passes on Linux but for
   one check that is AOK's own rule, as its comment now says.
 - `fs/sock.h:572` names a function, `socket_set_recvpktinfo`, that does not
-  exist.
+  exist. **Not a defect:** it is systemd's (`socket-util.c`), the caller the
+  comment describes; the comment now says "systemd's".
 - `emu/amd64_interp.c`: `amd64_cc1_trace_record_enabled` is consulted on every
-  interpreted instruction.
+  interpreted instruction. **Not a defect (measured 2026-12-16):** it is a
+  deliberate flight recorder for cc1, dumped on a cc1 fault, and with the JIT
+  on the interpreter barely runs: the same amd64 `cc1 -O2` compile took
+  11.73-11.77 s as `cc1` (recording) and 11.73-11.79 s as a copy named `dd1`,
+  five interleaved rounds. Left alone; the diagnostics phase can decide
+  whether it should stay always-on.
