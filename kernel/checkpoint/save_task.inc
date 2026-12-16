@@ -2,6 +2,129 @@
 // Not compiled on its own: the parts share the file's static state and
 // helpers, which one translation unit keeps private and inlinable.
 
+// The description of one descriptor seen for the first time: what kind it
+// is, and what travels with it -- which standard stream, which pty or
+// terminal, a pipe's or a connected pair's queued bytes, an anonymous
+// object's contents, a socket's name. 0, or the error that refuses the save.
+static int ckpt_describe_fd(struct ckpt_saved_fd *s) {
+    int ret;
+    s->kind = ckpt_classify_fd((int) s->num, s->fd, s->path,
+                               sizeof(s->path));
+    if (s->kind == 0)
+        return _EOPNOTSUPP;
+    // A standard stream travels as WHICH one it is, 0, 1 or 2.
+    s->offset = s->kind == CKPT_FD_STDIO ? (uint64_t) (s->fd->host_stdio - 1)
+                                         : ckpt_fd_offset(s->fd);
+    // A pty travels as its NUMBER: that is what pairs a master with
+    // its slave across a restore, where both get new ones.
+    if (s->kind == CKPT_FD_PTY_MASTER || s->kind == CKPT_FD_PTY_SLAVE) {
+        struct tty *terminal = fd_tty(s->fd);
+        s->offset = terminal != NULL ? (uint64_t) terminal->num : 0;
+    }
+    // And a terminal travels as WHICH terminal it is -- driver major
+    // and number -- not merely as a path: a descriptor opened through
+    // /dev/tty records "/dev/tty", which names no terminal at all, and
+    // one held by a process not on that terminal (the tmux server
+    // holds every attached client's) has to be found again by what it
+    // is. See ckpt_restore_tty_record.
+    if (s->kind == CKPT_FD_TTY) {
+        struct tty *terminal = fd_tty(s->fd);
+        s->offset = terminal != NULL
+                ? ckpt_tty_identity(terminal->type, terminal->num) : 0;
+    }
+    if (s->kind == CKPT_FD_PIPE) {
+        // Only the READ end carries the contents: the bytes are in the
+        // pipe once, and taking them from both ends would double them.
+        if (!(s->fd->flags & O_WRONLY_) &&
+                (ret = ckpt_pipe_drain(s->fd, &s->pipe_bytes,
+                                       &s->pipe_len)) < 0)
+            return ret;
+        s->offset = s->pipe_len;
+    }
+    if ((ret = ckpt_describe_anon(s)) < 0)
+        return ret;
+    // Asked while everything is frozen, which is the only moment the
+    // answer is stable: it reads the host socket's own name and
+    // whether it has a peer.
+    if (s->kind == CKPT_FD_SOCKET &&
+            (ret = sock_ckpt_describe(s->fd, &s->sock)) < 0)
+        return ret;
+    // A connected local pair's queue travels with it, the way a pipe's
+    // leftover bytes do: `offset` says how many follow the record.
+    if (s->kind == CKPT_FD_SOCKET) {
+        s->offset = 0;
+        if (s->sock.state == SOCK_CKPT_PAIR) {
+            size_t qlen = 0;
+            s->pipe_bytes = sock_ckpt_queued(s->fd, &qlen);
+            s->pipe_len = s->pipe_bytes != NULL ? qlen : 0;
+            s->offset = s->pipe_len;
+        }
+    }
+    return 0;
+}
+
+// What a process's standard streams were looking at, gathered across its
+// descriptors by ckpt_note_terminal.
+struct ckpt_tty_seen {
+    uint32_t kind;
+    int num;
+    int session, fg_group;
+    struct termios_ termios;
+    struct winsize_ winsize;
+    char path[64];
+};
+
+// WHICH terminal this process's standard streams were on, asked of
+// every descriptor rather than only the ones being described. A shell
+// and the login that forked it hold the SAME struct fd for their
+// terminal, so the second is a CKPT_FD_REF -- and looking only at
+// descriptions recorded every process but the first in a session as
+// having no terminal, which put them all back on the console. The
+// question here is not "what does this descriptor need in order to
+// come back", it is "what was this process looking at".
+// fd_tty, not s->fd->tty: the field is a union arm and is only a tty
+// pointer on a descriptor that IS one. A daemon with its standard
+// streams on /dev/null or a socket read as having a terminal and this
+// locked whatever the arm held (see fs/tty.h).
+static void ckpt_note_terminal(const struct ckpt_saved_fd *s, struct ckpt_header *h,
+        struct ckpt_tty_seen *t) {
+    struct tty *fd_terminal = fd_tty(s->fd);
+    if (s->num <= 2 && fd_terminal != NULL) {
+        // tty->type is the driver's major, which is what pty_open_fake
+        // set; the device node's rdev is a second-hand copy of it.
+        int major = fd_terminal->type;
+        bool pts = major == TTY_PSEUDO_SLAVE_MAJOR;
+        // A pty always wins over a console: it is the terminal a person is
+        // looking at, and a process holding both is one that opened the
+        // console for logging.
+        if (pts ? t->kind != CKPT_TTY_PTS : t->kind == CKPT_TTY_NONE) {
+            t->kind = pts ? CKPT_TTY_PTS : CKPT_TTY_CONSOLE;
+            t->num = fd_terminal->num;
+            lock(&fd_terminal->lock, 0);
+            t->session = fd_terminal->session;
+            t->fg_group = fd_terminal->fg_group;
+            t->termios = fd_terminal->termios;
+            t->winsize = fd_terminal->winsize;
+            unlock(&fd_terminal->lock);
+            char p[MAX_PATH + 1];
+            if (generic_getpath_backing(s->fd, p) >= 0 && p[0] == '/')
+                snprintf(t->path, sizeof(t->path), "%s", p);
+            else
+                t->path[0] = '\0';
+            // The image's console, as a fallback for a record that names
+            // no path of its own. A pty must never set it: the app has
+            // BOTH -- a console supervisor and a session window -- and
+            // whichever was described first used to win, which is how a
+            // session on /dev/pts/1 came back on /dev/console.
+            if (!pts && h->console[0] == '\0' && t->path[0] == '/') {
+                snprintf(h->console, sizeof(h->console), "%s", t->path);
+                h->console_major = (uint32_t) major;
+                h->console_minor = dev_minor(s->fd->stat.rdev);
+            }
+        }
+    }
+}
+
 // One task, written in full: its record, its register file, its signal
 // dispositions and limits, its address space, its descriptors.
 //
@@ -101,12 +224,7 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
     }
     unlock(&files->lock);
 
-    uint32_t tty_kind = CKPT_TTY_NONE;
-    int tty_num = 0;
-    int tty_session = 0, tty_fg_group = 0;
-    struct termios_ tty_termios = {0};
-    struct winsize_ tty_winsize = {0};
-    char tty_path[64] = {0};
+    struct ckpt_tty_seen tty = {.kind = CKPT_TTY_NONE};
     for (unsigned i = 0; i < nfds; i++) {
         struct ckpt_saved_fd *s = &saved[i];
         s->id = ckpt_fd_id(ids, s->fd, &s->first);
@@ -114,110 +232,11 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
             // Already described, here or in another process. What matters is
             // that it comes back as the SAME object.
             s->kind = CKPT_FD_REF;
-        } else {
-            s->kind = ckpt_classify_fd((int) s->num, s->fd, s->path,
-                                       sizeof(s->path));
-            if (s->kind == 0) {
-                ret = _EOPNOTSUPP;
-                goto out;
-            }
-            // A standard stream travels as WHICH one it is, 0, 1 or 2.
-            s->offset = s->kind == CKPT_FD_STDIO ? (uint64_t) (s->fd->host_stdio - 1)
-                                                 : ckpt_fd_offset(s->fd);
-            // A pty travels as its NUMBER: that is what pairs a master with
-            // its slave across a restore, where both get new ones.
-            if (s->kind == CKPT_FD_PTY_MASTER || s->kind == CKPT_FD_PTY_SLAVE) {
-                struct tty *terminal = fd_tty(s->fd);
-                s->offset = terminal != NULL ? (uint64_t) terminal->num : 0;
-            }
-            // And a terminal travels as WHICH terminal it is -- driver major
-            // and number -- not merely as a path: a descriptor opened through
-            // /dev/tty records "/dev/tty", which names no terminal at all, and
-            // one held by a process not on that terminal (the tmux server
-            // holds every attached client's) has to be found again by what it
-            // is. See ckpt_restore_tty_record.
-            if (s->kind == CKPT_FD_TTY) {
-                struct tty *terminal = fd_tty(s->fd);
-                s->offset = terminal != NULL
-                        ? ckpt_tty_identity(terminal->type, terminal->num) : 0;
-            }
-            if (s->kind == CKPT_FD_PIPE) {
-                // Only the READ end carries the contents: the bytes are in the
-                // pipe once, and taking them from both ends would double them.
-                if (!(s->fd->flags & O_WRONLY_) &&
-                        (ret = ckpt_pipe_drain(s->fd, &s->pipe_bytes,
-                                               &s->pipe_len)) < 0)
-                    goto out;
-                s->offset = s->pipe_len;
-            }
-            if ((ret = ckpt_describe_anon(s)) < 0)
-                goto out;
-            // Asked while everything is frozen, which is the only moment the
-            // answer is stable: it reads the host socket's own name and
-            // whether it has a peer.
-            if (s->kind == CKPT_FD_SOCKET &&
-                    (ret = sock_ckpt_describe(s->fd, &s->sock)) < 0)
-                goto out;
-            // A connected local pair's queue travels with it, the way a pipe's
-            // leftover bytes do: `offset` says how many follow the record.
-            if (s->kind == CKPT_FD_SOCKET) {
-                s->offset = 0;
-                if (s->sock.state == SOCK_CKPT_PAIR) {
-                    size_t qlen = 0;
-                    s->pipe_bytes = sock_ckpt_queued(s->fd, &qlen);
-                    s->pipe_len = s->pipe_bytes != NULL ? qlen : 0;
-                    s->offset = s->pipe_len;
-                }
-            }
+        } else if ((ret = ckpt_describe_fd(s)) < 0) {
+            goto out;
         }
 
-        // WHICH terminal this process's standard streams were on, asked of
-        // every descriptor rather than only the ones being described. A shell
-        // and the login that forked it hold the SAME struct fd for their
-        // terminal, so the second is a CKPT_FD_REF -- and looking only at
-        // descriptions recorded every process but the first in a session as
-        // having no terminal, which put them all back on the console. The
-        // question here is not "what does this descriptor need in order to
-        // come back", it is "what was this process looking at".
-        // fd_tty, not s->fd->tty: the field is a union arm and is only a tty
-        // pointer on a descriptor that IS one. A daemon with its standard
-        // streams on /dev/null or a socket read as having a terminal and this
-        // locked whatever the arm held (see fs/tty.h).
-        struct tty *fd_terminal = fd_tty(s->fd);
-        if (s->num <= 2 && fd_terminal != NULL) {
-            // tty->type is the driver's major, which is what pty_open_fake
-            // set; the device node's rdev is a second-hand copy of it.
-            int major = fd_terminal->type;
-            bool pts = major == TTY_PSEUDO_SLAVE_MAJOR;
-            // A pty always wins over a console: it is the terminal a person is
-            // looking at, and a process holding both is one that opened the
-            // console for logging.
-            if (pts ? tty_kind != CKPT_TTY_PTS : tty_kind == CKPT_TTY_NONE) {
-                tty_kind = pts ? CKPT_TTY_PTS : CKPT_TTY_CONSOLE;
-                tty_num = fd_terminal->num;
-                lock(&fd_terminal->lock, 0);
-                tty_session = fd_terminal->session;
-                tty_fg_group = fd_terminal->fg_group;
-                tty_termios = fd_terminal->termios;
-                tty_winsize = fd_terminal->winsize;
-                unlock(&fd_terminal->lock);
-                char p[MAX_PATH + 1];
-                if (generic_getpath_backing(s->fd, p) >= 0 && p[0] == '/')
-                    snprintf(tty_path, sizeof(tty_path), "%s", p);
-                else
-                    tty_path[0] = '\0';
-                // The image's console, as a fallback for a record that names
-                // no path of its own. A pty must never set it: the app has
-                // BOTH -- a console supervisor and a session window -- and
-                // whichever was described first used to win, which is how a
-                // session on /dev/pts/1 came back on /dev/console.
-                if (!pts && h->console[0] == '\0' && tty_path[0] == '/') {
-                    snprintf(h->console, sizeof(h->console), "%s", tty_path);
-                    h->console_major = (uint32_t) major;
-                    h->console_minor = dev_minor(s->fd->stat.rdev);
-                }
-            }
-        }
+        ckpt_note_terminal(s, h, &tty);
     }
 
     // ---- its process's timers, then its signals --------------------------
@@ -292,12 +311,12 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         .sched_policy = task->sched_policy,
         .robust_list = task->robust_list,
         .did_exec = task->did_exec ? 1 : 0,
-        .tty_kind = tty_kind,
-        .tty_num = (uint32_t) tty_num,
-        .tty_session = tty_session,
-        .tty_fg_group = tty_fg_group,
-        .tty_termios = tty_termios,
-        .tty_winsize = tty_winsize,
+        .tty_kind = tty.kind,
+        .tty_num = (uint32_t) tty.num,
+        .tty_session = tty.session,
+        .tty_fg_group = tty.fg_group,
+        .tty_termios = tty.termios,
+        .tty_winsize = tty.winsize,
         .n_sigactions = NUM_SIGS,
         .cwd_len = (uint32_t) strlen(cwd),
         .root_len = (uint32_t) strlen(root),
@@ -352,7 +371,7 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
     if (sh->files != 0)
         rec.n_fds = 0;
     memcpy(rec.comm, task->comm, sizeof(rec.comm));
-    memcpy(rec.tty_path, tty_path, sizeof(rec.tty_path));
+    memcpy(rec.tty_path, tty.path, sizeof(rec.tty_path));
 
     struct ckpt_count_ctx counts = {0};
     const char *native_state = NULL;
