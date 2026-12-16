@@ -392,4 +392,12 @@ static NSString *const ISHWorkspaceToolThemeGraphiteIdentifier = @"graphite";
 // stored and is never touched by this; only "no preference yet" resolves here.
 static NSString *const ISHWorkspaceToolThemeDefaultIdentifier = ISHWorkspaceToolThemeGraphiteIdentifier;
 
+static const CGFloat ISHWorkspaceWindowTitleBarHeight = 24.0;
+
+static CGRect ISHWorkspaceRectWithRoundedOriginPreservingSize(CGRect frame) {
+    frame.origin.x = round(frame.origin.x);
+    frame.origin.y = round(frame.origin.y);
+    return frame;
+}
+
 #pragma clang diagnostic pop
