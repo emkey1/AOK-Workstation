@@ -1628,117 +1628,32 @@ done_unlocked_arm64:
 // (fault, syscall) triggered by the single instruction is returned as-is,
 // letting the normal dispatch handle it exactly as it would outside
 // single-step.
-static int cpu_single_step_arm64(struct cpu_state *cpu, struct tlb *tlb) {
-    struct jit *jit = cpu->mmu->jit;
-
-    jit_host_fault_thread_init();
-
-    // Same rule as cpu_step_to_interrupt_arm64: this frontend has no entry
-    // refresh, so the first call after execve can still see the TLB bound to
-    // the old, freed mm. gen_step_arm64 needs a valid TLB immediately, to
-    // fetch the instruction bytes it decodes -- skipping this crashed
-    // single-stepping the very first instruction after starti/execve
-    // (mmu_translate on a stale mmu pointer).
-    if (tlb->mmu != cpu->mmu || tlb->mem_changes != cpu->mmu->changes)
-        tlb_refresh(tlb, cpu->mmu);
-
-    struct gen_state state;
-    if (!gen_start_arm64(cpu->arm64_pc, &state))
-        return INT_GPF; // OOM allocating the block
-    state.oom_active = true;
-    state.single_step = true; // one instruction: no lookahead fusions
-    // _setjmp, not setjmp: on Darwin (BSD semantics, unlike glibc) plain
-    // setjmp/longjmp save and restore the signal mask, which is a real
-    // sigprocmask SYSCALL -- and this runs once per block compilation, so a
-    // translation-heavy guest pays it constantly. It showed up as
-    // cpu_step_to_interrupt -> setjmp -> sigprocmask in a gcc-compile profile.
-    // Nothing between here and gen()'s longjmp touches the signal mask (this
-    // region is pure decode plus realloc), so there is no mask to preserve.
-    // Same reasoning as the crash-unwind sigsetjmp's savemask=0 below.
-    if (_setjmp(state.oom_recovery) != 0) {
-        free(state.block);
-        return INT_GPF;
-    }
-    if (gen_step(&state, tlb))
-        gen_exit(&state); // ordinary instruction: force a terminator here
-    gen_end(&state);
-    state.block->used = state.capacity;
-
-    struct jit_frame frame_storage = {};
-    struct jit_frame *frame = &frame_storage;
-    frame->cpu = *cpu;
-    frame->chain_budget = 8192; // see jit_frame.chain_budget; unused here (this
-                                // block never chains) but jit_enter reads it
-                                // unconditionally
-
-    // jit_crash_fn (the host fault handler) only treats a fault as JIT-internal
-    // and recoverable via siglongjmp when jit_crash_lock is non-NULL -- with it
-    // NULL, it abort()s the whole process instead. This block isn't in any
-    // shared table (no jit_insert, no cache entry), so nothing else can ever
-    // look it up, jetsam it, or race a free against it -- the real lock isn't
-    // needed for THIS block's safety. Taken anyway purely to satisfy that
-    // contract; a plain read-lock, negligible cost for what's inherently a
-    // rare, deliberate, slow-path operation (a ptrace single-step in flight).
-    jetsam_read_lock_polled(jit);
-    jit_crash_lock = &jit->jetsam_lock;
-    jit_crash_frame = frame;
-    jit_crash_cpu = cpu;
-    jit_crash_interrupt = INT_GPF;
-    jit_crash_addr = frame->cpu.arm64_pc;
-    if (sigsetjmp(jit_crash_unwind_buf, 0) != 0) {
-        if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
-            *jit_crash_cpu = jit_crash_frame->cpu;
-        cpu->segfault_addr = jit_crash_addr;
-        cpu->segfault_was_write = false;
-        cpu->segfault_reported = false;
-        jit_crash_unwind_active = false;
-        jit_crash_mutex_lock = NULL;
-        jit_crash_frame = NULL;
-        jit_crash_cpu = NULL;
-        free(state.block);
-        return jit_crash_interrupt;
-    }
-    jit_crash_unwind_active = true;
-
-    int interrupt = jit_enter(state.block, frame, tlb);
-
-    jit_crash_lock = NULL;
-    pthread_rwlock_unlock(&jit->jetsam_lock.l);
-    jit_crash_unwind_active = false;
-    jit_crash_frame = NULL;
-    jit_crash_cpu = NULL;
-
-    jit_frame_sync_out(cpu, frame);
-    free(state.block);
-
-    if (interrupt == INT_NONE)
-        interrupt = INT_DEBUG;
-    return interrupt;
-}
-
-// The riscv64 half of the same thing, and until now it did not exist: the
-// riscv64 dispatch below returned cpu_step_to_interrupt_riscv64
+//
+// One function for the three gadget-only guests, arm64, riscv64 and ppc64:
+// `arm64`, else `ppc64`, else riscv64 picks the pc and the compile function.
+//
+// riscv64 had none at first: its dispatch returned cpu_step_to_interrupt_riscv64
 // unconditionally and never looked at cpu->tf, so PTRACE_SINGLESTEP ran the
 // tracee to its next stop exactly like PTRACE_CONT -- and returned success
 // while doing it, which is the worst shape a missing feature can take. A
 // debugger on a riscv64 guest saw `stepi` run away, took `step`, `next` and
 // `finish` with it, and nothing anywhere reported a failure.
 //
-// A clone of cpu_single_step_arm64 above with the pc field and the compile
-// function swapped, which is exactly what it can be: gen_step_riscv64 has the
-// same 1/0 "not a terminator" / "already terminated" contract as
-// gen_step_arm64 (unlike amd64, where 0 is overloaded with "cannot
-// translate"), gen_exit already knows how to emit a riscv64 continuation, and
-// poked_ptr is set by the dispatch before either frontend is entered. If a
-// fourth copy of this ever appears, factor it.
-static int cpu_single_step_gadget64(struct cpu_state *cpu, struct tlb *tlb, bool ppc64) {
+// It was written as a clone of the arm64 function with the pc field and
+// the compile function swapped, which is all it needs: gen_step_riscv64 (and
+// gen_step_ppc64) has the same 1/0 "not a terminator" / "already terminated"
+// contract as gen_step_arm64 (unlike amd64, where 0 is overloaded with "cannot
+// translate"), gen_exit already knows how to emit their continuations, and
+// poked_ptr is set by the dispatch before any frontend is entered. The
+// copies are now this one function.
+static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool arm64, bool ppc64) {
     struct jit *jit = cpu->mmu->jit;
 
     jit_host_fault_thread_init();
 
-    // Same rule as cpu_step_to_interrupt_riscv64: this frontend has no entry
-    // refresh, so the first call after execve can still see the TLB bound to
-    // the old, freed mm. gen_step_riscv64 needs a valid TLB immediately, to
+    // Same rule as these guests' run loops: they have no entry refresh, so
+    // the first call after execve can still see the TLB bound to the old,
+    // freed mm. gen_step_arm64 (or _riscv64, _ppc64) needs a valid TLB now, to
     // fetch the instruction bytes it decodes -- skipping this crashed
     // single-stepping the very first instruction after starti/execve
     // (mmu_translate on a stale mmu pointer).
@@ -1746,8 +1661,10 @@ static int cpu_single_step_gadget64(struct cpu_state *cpu, struct tlb *tlb, bool
         tlb_refresh(tlb, cpu->mmu);
 
     struct gen_state state;
-    if (!(ppc64 ? gen_start_ppc64(cpu->ppc64_pc, &state)
-               : gen_start_riscv64(cpu->riscv64_pc, &state)))
+    bool started = arm64 ? gen_start_arm64(cpu->arm64_pc, &state)
+                 : ppc64 ? gen_start_ppc64(cpu->ppc64_pc, &state)
+                 : gen_start_riscv64(cpu->riscv64_pc, &state);
+    if (!started)
         return INT_GPF; // OOM allocating the block
     state.oom_active = true;
     state.single_step = true; // one instruction: no lookahead fusions
@@ -1788,7 +1705,7 @@ static int cpu_single_step_gadget64(struct cpu_state *cpu, struct tlb *tlb, bool
     jit_crash_frame = frame;
     jit_crash_cpu = cpu;
     jit_crash_interrupt = INT_GPF;
-    jit_crash_addr = *jit_gadget64_pc(&frame->cpu, ppc64);
+    jit_crash_addr = arm64 ? frame->cpu.arm64_pc : *jit_gadget64_pc(&frame->cpu, ppc64);
     if (sigsetjmp(jit_crash_unwind_buf, 0) != 0) {
         if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
             *jit_crash_cpu = jit_crash_frame->cpu;
@@ -1818,14 +1735,6 @@ static int cpu_single_step_gadget64(struct cpu_state *cpu, struct tlb *tlb, bool
     if (interrupt == INT_NONE)
         interrupt = INT_DEBUG;
     return interrupt;
-}
-
-static int cpu_single_step_riscv64(struct cpu_state *cpu, struct tlb *tlb) {
-    return cpu_single_step_gadget64(cpu, tlb, false);
-}
-
-static int cpu_single_step_ppc64(struct cpu_state *cpu, struct tlb *tlb) {
-    return cpu_single_step_gadget64(cpu, tlb, true);
 }
 
 // riscv64 frontend: a mechanical clone of cpu_step_to_interrupt_arm64
@@ -2587,7 +2496,7 @@ rearm_amd64:
 //
 // This used to be three lines routing cpu->tf straight to the interpreter, and
 // it was the last place ordinary amd64 execution reached it. Modelled on
-// cpu_single_step_arm64 above, whose own comment named this function as the
+// cpu_single_step_jit64 above, whose own comment named this function as the
 // thing it improved on, and on i386's cpu_single_step: compile and execute
 // exactly one guest instruction as a private, ephemeral block that is never
 // inserted into the jit's table, so it needs none of the frontend's cache,
@@ -2730,18 +2639,18 @@ static int cpu_run_engine_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
             force_interp = getenv("ISH_ARM64_FORCE_INTERP") != NULL;
         if (force_interp)
             return cpu_run_to_interrupt_arm64(cpu, tlb);
-        return cpu->tf ? cpu_single_step_arm64(cpu, tlb)
+        return cpu->tf ? cpu_single_step_jit64(cpu, tlb, true, false)
                        : cpu_step_to_interrupt_arm64(cpu, tlb);
     }
     if (current != NULL && current->abi == GUEST_ABI_RISCV64) {
         // Same poked_ptr rule as arm64 above.
         cpu->poked_ptr = &cpu->_poked;
-        return cpu->tf ? cpu_single_step_riscv64(cpu, tlb)
+        return cpu->tf ? cpu_single_step_jit64(cpu, tlb, false, false)
                        : cpu_step_to_interrupt_riscv64(cpu, tlb);
     }
     if (current != NULL && current->abi == GUEST_ABI_PPC64) {
         cpu->poked_ptr = &cpu->_poked;
-        return cpu->tf ? cpu_single_step_ppc64(cpu, tlb)
+        return cpu->tf ? cpu_single_step_jit64(cpu, tlb, false, true)
                        : cpu_step_to_interrupt_ppc64(cpu, tlb);
     }
     if (current != NULL && current->abi == GUEST_ABI_AMD64) {
