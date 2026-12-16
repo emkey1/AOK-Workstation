@@ -22,3 +22,12 @@ extern NSString *const ISHDiagnosticsStoreDidUpdateNotification;
 @end
 
 NS_ASSUME_NONNULL_END
+
+// Receives MetricKit's diagnostic payloads (crashes, hangs) and keeps them
+// with the store's other diagnostics. The AppDelegate makes and registers one.
+@interface ISHMetricKitSubscriber : NSObject
+
+- (void)registerIfAvailable;
+- (void)unregisterIfNeeded;
+
+@end

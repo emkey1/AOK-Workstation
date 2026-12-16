@@ -33,8 +33,11 @@ diagnostics*
 # DiagnosticsBridge.h is a real build dependency (included by kernel/calls.c for
 # both the CLI and app builds), not generated diagnostics output. The pattern
 # above matches it case-insensitively on macOS, so a fresh checkout silently
-# lacked it and the build broke. Keep it tracked.
+# lacked it and the build broke. Keep it tracked, and the diagnostics store's
+# own source with it.
 !app/DiagnosticsBridge.h
+!app/Diagnostics.h
+!app/Diagnostics.m
 
 .claude/
 CLAUDE.md
