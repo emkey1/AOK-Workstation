@@ -8,15 +8,6 @@
 #import "TerminalViewController.h"
 #import <os/log.h>
 
-// The same subsystem and category AppDelegate's suspend logging uses, so a
-// window's session decision reads in one stream with the resume that preceded
-// it. Console.app: subsystem app.ish.iSH-AOK, category suspend.
-static os_log_t ISHSuspendLog(void) {
-    static os_log_t log;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ log = os_log_create("app.ish.iSH-AOK", "suspend"); });
-    return log;
-}
 #import "AppDelegate.h"
 #import "UIApplication+OpenURL.h"
 #import "TerminalView.h"
@@ -97,38 +88,6 @@ static NSArray<NSString *> *ISHCommandWithDefaultUserSubstitution(NSArray<NSStri
     if (accountName.length == 0)
         return command;
     return @[command[0], command[1], accountName];
-}
-
-static BOOL ISHGuestExecutableExists(NSString *path, intptr_t *errOut) {
-    struct task *previousCurrent = NULL;
-    BOOL borrowedInit = [AppDelegate pushUsableInitTaskAsCurrent:&previousCurrent];
-    if (!borrowedInit) {
-        [AppDelegate popCurrentTask:previousCurrent];
-        if (errOut != NULL)
-            *errOut = _ENOENT;
-        return NO;
-    }
-    struct statbuf stat;
-    int err = generic_statat(AT_PWD, path.UTF8String, &stat, 0);
-    [AppDelegate popCurrentTask:previousCurrent];
-    if (err < 0) {
-        if (errOut != NULL)
-            *errOut = err;
-        return NO;
-    }
-    if (!S_ISREG(stat.mode)) {
-        if (errOut != NULL)
-            *errOut = _EACCES;
-        return NO;
-    }
-    if (!(stat.mode & 0111)) {
-        if (errOut != NULL)
-            *errOut = _EACCES;
-        return NO;
-    }
-    if (errOut != NULL)
-        *errOut = 0;
-    return YES;
 }
 
 static NSArray<NSString *> *ISHCommandDescriptions(NSArray<NSArray<NSString *> *> *commands) {

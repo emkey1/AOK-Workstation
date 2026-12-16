@@ -92,7 +92,7 @@ __attribute__((constructor)) static void ISHRefuseLockdown(void) {
 #endif
 
 // Visible in Console.app with subsystem app.ish.iSH-AOK, category suspend.
-static os_log_t ISHSuspendLog(void) {
+os_log_t ISHSuspendLog(void) {
     static os_log_t log;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{ log = os_log_create("app.ish.iSH-AOK", "suspend"); });
@@ -1113,7 +1113,7 @@ static BOOL BootCommandIsInteractiveConsoleShellFallback(NSArray<NSString *> *co
     return NO;
 }
 
-static BOOL BootExecutableExists(NSString *path, intptr_t *errOut) {
+BOOL ISHGuestExecutableExists(NSString *path, intptr_t *errOut) {
     struct task *previousCurrent = NULL;
     BOOL borrowedInit = [AppDelegate pushUsableInitTaskAsCurrent:&previousCurrent];
     if (!borrowedInit) {
@@ -1365,7 +1365,7 @@ static NSArray<NSString *> *BootCommandWithInitFallback(NSArray<NSString *> *com
         return command;
 
     intptr_t configuredErr = 0;
-    if (BootExecutableExists(command[0], &configuredErr)) {
+    if (ISHGuestExecutableExists(command[0], &configuredErr)) {
         bootUsesConsoleSessionFallback = NO;
         bootUsesNativeFakeInit = NO;
         return command;
@@ -1397,7 +1397,7 @@ static NSArray<NSString *> *BootCommandWithInitFallback(NSArray<NSString *> *com
     for (NSArray<NSString *> *candidate in candidates) {
         NSString *path = candidate.firstObject;
         intptr_t err = 0;
-        if (BootExecutableExists(path, &err)) {
+        if (ISHGuestExecutableExists(path, &err)) {
             NSMutableDictionary<NSString *, id> *fallbackDetails = [NSMutableDictionary dictionaryWithDictionary:details ?: @{}];
             fallbackDetails[@"configuredCommand"] = [command componentsJoinedByString:@" "];
             fallbackDetails[@"fallbackCommand"] = [candidate componentsJoinedByString:@" "];

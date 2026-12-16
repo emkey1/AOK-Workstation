@@ -6,8 +6,19 @@
 //
 
 #import <UIKit/UIKit.h>
+#import <os/log.h>
 
 FOUNDATION_EXPORT void ISHScheduleLaunchJournalCompletion(NSDictionary<NSString *, id> * _Nullable details);
+
+// Suspend and resume logging, for AppDelegate and each window's session
+// decision alike, so they read as one stream. Console.app: subsystem
+// app.ish.iSH-AOK, category suspend.
+FOUNDATION_EXPORT os_log_t _Nonnull ISHSuspendLog(void);
+
+// Whether path, looked up in the guest as its init task, is a regular file
+// with an execute bit. errOut, if given, gets 0 or the guest's errno: ENOENT
+// when there is no usable init task yet, EACCES for anything not executable.
+FOUNDATION_EXPORT BOOL ISHGuestExecutableExists(NSString * _Nonnull path, intptr_t * _Nullable errOut);
 
 struct task;
 
