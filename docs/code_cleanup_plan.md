@@ -857,7 +857,7 @@ The differences, and what became of each:
 | poke pointer, TLB refresh and an early poke on entry | amd64 | kept |
 | `i386_cache`; `assert(jit->mmu == cpu->mmu)` | i386; not amd64 | kept |
 | debug output (`amd64_jit_debug`, the `apk` and zero-rip printks) | amd64 | kept |
-| crash state (`jit_crash_interrupt`, `jit_crash_addr`) set again at `rearm` | i386, amd64 | kept: the review found it observable, because `app/hook.c`'s PC=0 path writes those thread-locals on the exception server's thread, so after an unmapped-fault retry the others report the retried fault's address 0 |
+| crash state (`jit_crash_interrupt`, `jit_crash_addr`) set again at `rearm` | i386, amd64 | kept: the review found it observable, because `app/hook.c`'s PC=0 path wrote those thread-locals on the exception server's thread, so after an unmapped-fault retry the others reported the retried fault's address 0. That path is gone since the fix for it (2026-12-17), so every way into the unwind sets both on the faulting thread and the difference no longer shows; unifying it is now only tidying |
 | `jit_crash_mutex_lock` cleared on the way out | amd64 | unified: no other guest's loop sets it |
 | `jit_host_fault_thread_init` before or after the scratch frame | | unified, after; neither touches the other |
 | return-cache store before or after the `force_no_jit_cache` poke | | unified, before; both are this thread's stores, and only its gadgets read the cache |
