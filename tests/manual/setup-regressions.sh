@@ -96,8 +96,8 @@ if ! command -v cc >/dev/null 2>&1; then
     fi
 fi
 
-# The guest's family, as the manifest's run=ARCHES names it. ppc64 and anything
-# else unknown get only the tests marked plain `run`.
+# The guest's family, as the manifest's run=ARCHES names it. Anything unknown
+# gets only the tests marked plain `run`.
 guest_arch=$(uname -m 2>/dev/null || echo unknown)
 is_x86_guest=0
 case "$guest_arch" in
@@ -105,6 +105,7 @@ case "$guest_arch" in
     i?86) guest_family=i386; is_x86_guest=1 ;;
     aarch64|arm64) guest_family=arm64 ;;
     riscv64) guest_family=riscv64 ;;
+    ppc64le|ppc64) guest_family=ppc64 ;;
     *) guest_family=other ;;
 esac
 

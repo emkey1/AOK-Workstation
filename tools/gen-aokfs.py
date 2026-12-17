@@ -99,7 +99,7 @@ def emit_data(data, var):
     return "\n".join(pieces)
 
 
-TEST_GUESTS = ("i386", "amd64", "arm64", "riscv64", "x86")
+TEST_GUESTS = ("i386", "amd64", "arm64", "riscv64", "ppc64", "x86")
 
 
 def is_tests_manifest(source_dir):

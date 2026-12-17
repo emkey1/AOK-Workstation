@@ -131,7 +131,7 @@ leg_run() {
 leg_run_config() {
     _cfg_log=$1; _cfg_root=$2; _cfg_only=$3; shift 3
     env "$@" "$ISH" -f "$_cfg_root" /bin/sh -c \
-        "/AOK/tests/setup-regressions.sh --run --only $_cfg_only 2>&1" \
+        "$cfg_guest_env /AOK/tests/setup-regressions.sh --run --only $_cfg_only 2>&1" \
         > "$LOGDIR/$_cfg_log.log" 2>&1
     echo $? > "$LOGDIR/$_cfg_log.rc"
 }
@@ -354,6 +354,9 @@ fi
 config_root=$REPO/build/devuan-arm64-test
 [ -d "$config_root" ] || config_root=$REPO/build/alpine-arm64-test
 config_mnt2=$REPO/build/alpine-i386-test
+# Variables for the GUEST's environment, before the runner: the guest does not
+# inherit the host's, which the arguments after run_config's second set.
+cfg_guest_env=
 
 run_config() {
     _rc_name=$1; _rc_only=$2; shift 2
@@ -383,6 +386,13 @@ if [ -d "$config_root" ] && { [ -z "$ONLY" ] || [ "$ONLY" = config ]; }; then
     fi
     run_config crypto aes_gcm_accel ISH_CRYPTO_ACCEL=1
     run_config pixman pixman_accel,pixman_shim ISH_PIX_ACCEL=1
+    # A shared realfs mount, mounted the way the app mounts /AOK/persist: the
+    # CLI has no /AOK/persist, so realfs_shared_owner is told where this one is.
+    mkdir -p "$LOGDIR/realmnt"
+    cfg_guest_env=REALFS_SHARED=/realmnt
+    run_config realfs realfs_shared_owner \
+        ISH_REAL_MNT="$LOGDIR/realmnt" ISH_REAL_MNT_SHARED=1
+    cfg_guest_env=
 fi
 
 # The unprivileged leg, on the glibc root: it is the one whose /tmp and user

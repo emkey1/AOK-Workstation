@@ -11,7 +11,7 @@
 #               everything else -> 0444.
 #   run         the suite builds and runs this test on every guest.
 #   run=ARCHES  only on these guests, comma-separated: i386, amd64, arm64,
-#               riscv64, or x86 for both i386 and amd64. A test that cannot
+#               riscv64, ppc64, or x86 for both i386 and amd64. A test that cannot
 #               run on a guest is left off that guest's list rather than left
 #               to skip there: the release gate counts a skip as a failure.
 #               (bcd_adjust is i386 only because DAA and the other BCD
@@ -225,7 +225,7 @@ tty_open_race.c                run root
 mmap_validation.c              run
 madvise_lazy_reservation.c     run
 mmap_lazy_split_commit.c       run
-mmap_lazy_sparse.c             run
+mmap_lazy_sparse.c             run=amd64,arm64,riscv64,ppc64
 mmap_hole_scaling.c            run
 mmap_shared_integrity.c        run
 fs_permission_rules.c          run root
@@ -296,8 +296,8 @@ cross_process_state.c          run
 concurrent_dir_futex.c         run
 sock_bind_refuse.c             run
 unix_listen_nonblock.c         run
-riscv64_ldst_pair.c            run
-arm64_mops.c                   run
+riscv64_ldst_pair.c            run=riscv64
+arm64_mops.c                   run=arm64
 time_clocks_ticks.c            run
 futex_robust_requeue.c         run
 futex_pi.c                     run
@@ -341,7 +341,7 @@ ptrace_tracee_exit.c           run
 ptrace_strace_startup.c        run
 ptrace_startup_with_shell.c    run
 ptrace_poke_text.c             run
-ptrace_pokeuser.c              run
+ptrace_pokeuser.c              run=x86
 mlock_accounting.c             run
 fcntl_lock.c                   run
 fcntl_ofd.c                    run
@@ -408,7 +408,7 @@ sock_timeo_eintr.c             run
 mount_flags.c                  run root
 mount_bind_rbind.c             run root
 chroot_mountinfo.c             run root
-time64_nsec_padding.c          run
+time64_nsec_padding.c          run=i386
 pwritev2_flags.c               run
 jit_fork_inherit.c             run
 namespace_errno.c              run root
