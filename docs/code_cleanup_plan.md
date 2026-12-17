@@ -1,8 +1,7 @@
 # Code cleanup and refactor: the same app, tidier source
 
 Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phases 0,
-1, 2, 3 and 4 done 2026-12-16, Phase 5 done 2026-12-17; Phase 6 waits for the
-maintainer's word.** It rests
+1, 2, 3 and 4 done 2026-12-16, Phases 5 and 6 done 2026-12-17.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -818,6 +817,119 @@ dangerous: the hottest C there is, and the four differ in ways that were each
 a bug fix. Each difference is listed and accounted for before the merge, and it
 lands only with the speed baseline, the full gate on six roots and a device
 run.
+
+**Started 2026-12-17.** The merge (kind B): `jit_loop`, one always-inlined
+body taking the guest as a constant, inlined into a small `noinline` function
+per guest, so each guest still gets its own copy with the other guests'
+branches folded away. The crash-recovery `sigsetjmp`, the scratch frame and
+the jetsam read lock stay in `jit_run_to_interrupt`, which calls the guest's
+loop from a switch, because a function that calls `sigsetjmp` cannot be
+inlined. A first version inlined all five loops into `jit_run_to_interrupt`;
+the compiler then stopped inlining `lock()` and `unlock()` into them, and one
+benchmark round ran 6 to 18% slower on every root. `jit/jit.c` goes
+from 2,748 lines to 2,146. Without comments the four loops were 279 (i386),
+210 (arm64), 217 (riscv64 and ppc64) and 284 (amd64) lines; arm64 and
+riscv64/ppc64 differed in 37 of them, i386 and arm64 in 131, i386 and amd64
+in 361.
+
+The differences, and what became of each:
+
+| difference | guests | in the merge |
+|---|---|---|
+| pc field; compile function; `jit_enter` or `jit_enter_amd64` | all | kept (`jit_loop_pc`, `jit_loop_compile`) |
+| code-write check (`jit_code_write_prepare`, `jit_insert_checked`) | i386, amd64 | kept; the others `jit_insert` |
+| shared-table lookup before `jit->lock` | not amd64 | kept |
+| `jit->lock` taken through the crash-tracked pair | amd64 | kept (`jit_loop_lock`) |
+| yield checks around compiling, before and after | not amd64 | kept |
+| last block and return cache cleared before compiling | amd64 | kept |
+| a block that will not compile | amd64: its interpreter, or `INT_GPF`; i386: free the invalidated blocks, then flush everything; arm64, riscv64, ppc64: flush everything | kept (`jit_loop_oom_flush`) |
+| null `code[0]` check | amd64 before chaining, also `used == 0`, then its interpreter; the others after, then recompile | kept |
+| chain-word test | i386 32 bits; the others a bit-63 tag over 48 bits; amd64 asks `ISH_AMD64_NOCHAIN` per slot | kept (`jit_loop_chain_matches`) |
+| chaining switches (`ISH_I386_NOCHAIN`, `NOBACKCHAIN`) | i386 | kept |
+| return-cache publish | arm64, riscv64, amd64 | kept (`jit_loop_publishes_ret_cache`) |
+| cc1 trace, and which interrupt it records | i386 (after the timer checks), amd64 (straight after the block) | kept |
+| ppc64 trace file | ppc64 | kept |
+| timer | amd64 counts blocks per call; the others `cpu.cycle`, kept across calls | kept |
+| `force_no_jit_cache` boundary break | not amd64 | kept |
+| `INT_GPF` retry (`jit_x86_gpf_looks_retryable`) | i386 | kept |
+| poke pointer, TLB refresh and an early poke on entry | amd64 | kept |
+| `i386_cache`; `assert(jit->mmu == cpu->mmu)` | i386; not amd64 | kept |
+| debug output (`amd64_jit_debug`, the `apk` and zero-rip printks) | amd64 | kept |
+| crash state (`jit_crash_interrupt`, `jit_crash_addr`) set again at `rearm` | i386, amd64 | kept: the review found it observable, because `app/hook.c`'s PC=0 path writes those thread-locals on the exception server's thread, so after an unmapped-fault retry the others report the retried fault's address 0 |
+| `jit_crash_mutex_lock` cleared on the way out | amd64 | unified: no other guest's loop sets it |
+| `jit_host_fault_thread_init` before or after the scratch frame | | unified, after; neither touches the other |
+| return-cache store before or after the `force_no_jit_cache` poke | | unified, before; both are this thread's stores, and only its gadgets read the cache |
+| publish flag read once per entry, before or after the crash setup | | unified, after the lock, so again after a crash retry; the setting does not change while running |
+| amd64's block count across a crash retry | amd64 | restarts; it was a non-volatile local across the `longjmp`, so its value there was indeterminate |
+| i386's printk and TRACE formats; its OOM message's `current->pid` | i386 | unified to the 64-bit formats and arm64's NULL check; the same output for a 32-bit address |
+
+Kept differences that look worth a second look once the project is over, none
+of them changed here (decision 7): amd64 has no OOM ladder and no shared-table
+lookup, and clears its return cache on every compile; the gadget-only guests do
+not check translated code against later writes; amd64's timer restarts on
+every call where the others' carries over; and i386, arm64, riscv64 and ppc64
+chain into a block before the null-`code[0]` check rejects it. They are in
+`docs/TODO.md`.
+
+- **An independent review** read each guest's old loop against the merged one
+  with the guest substituted in. It found one difference the first version
+  had called unobservable (the crash state at `rearm`, above), now kept, and
+  confirmed the rest; a second read of the amendment found nothing new.
+- **The full gate**, on the merge's `-O2` command-line build (`cli-o2`, with
+  assertions on): no failure on any leg. arm64 409, i386 432, amd64 433,
+  riscv64 398, devuan-arm64 409, devuan-amd64 433, the seven configuration
+  passes, native 115; the gadget register audit reports nothing. The gate
+  still says FAILED for one test that never ran, `native_net_options`, which
+  skips the same way on every build (SmallCLUE's ping, in `docs/TODO.md`).
+  arm64, riscv64 and devuan-arm64 have one test fewer than at Phase 5's gate,
+  which ran before `x86_unaligned_lock` was registered for x86 only
+  (`d2f1ed32f`). Logs: MBP5
+  `~/ish-suite/p6-after/logs`.
+- **On the M4 iPad**, a Release build of the merge (so the guests' loops are
+  the inlined, folded ones the App Store build runs), each root booted: no
+  failure on any of the five release roots. Devuan6-arm64 436, Alpine
+  aarch64 436, x86_64 519, i386 500, riscv64 426 (the arm64 and riscv64 roots
+  one fewer than Phase 5's, for the same reason), with the same skips as
+  Phase 5, and dmesg the same as Phase 5's on every root (five JIT crash
+  recoveries each from the fault tests, and the same rejected encodings on
+  arm64 and riscv64 from the illegal-instruction tests). Logs:
+  `~/ish-device-logs/p6-851f5d3c9/` on the Air.
+- **Speed**, the bar set before the run, as for Phase 4: no column on any root
+  more than 2% worse. `120d14ec5` (before) against the merge, both `-O2`
+  command-line builds (`~/aok-same-code/cli-o2` on MBP5), six rounds
+  interleaved with the order alternating, on m6 (an idle M6 Mac mini; MBP5
+  was busy with other work, and six rounds there swung 20% from round to
+  round). Medians, `tests/bench-ab/cli-baseline.sh` (7-Zip in MIPS, higher is
+  better; the Python columns in ms, lower is better; riscv64's root has no
+  7-Zip):
+
+  | root | 7z | fib | method | dict | str |
+  |---|---|---|---|---|---|
+  | amd64 | 784 → 784 | 94 → 94 | 391.5 → 391.5 | 968 → 968 | 470.5 → 472 (+0.3%) |
+  | arm64 | 1819 → 1822 | 57 → 57 | 249.5 → 248 | 587 → 586.5 | 301 → 297.5 |
+  | i386 | 689.5 → 700 | 108 → 107.5 | 441 → 435 | 1037.5 → 1038.5 (+0.1%) | 851.5 → 847.5 |
+  | riscv64 | | 69 → 69 | 339.5 → 338 | 807 → 815.5 (+1.1%) | 390 → 391 (+0.3%) |
+
+  The worst column is 1.1% worse, inside the bar; the rest are level or
+  better. Rows: `ab-m6.txt`, kept with the earlier MBP5 runs in
+  `~/ish-suite/bench-p6/` on MBP5.
+
+**Done 2026-12-17**, the last phase. `tools/source-survey.py` at the merge,
+against the done line (decision 1):
+
+- **Files**: met. No hand-written C or Objective-C file is over 3,000 lines,
+  and no assembly file over 5,000 (the largest, `jit/gadgets-aarch64/evex.inc`,
+  is 4,539); the three over are the generated `stitch.inc`, `rcache.S` and
+  `stitch.h`.
+- **Functions**: not met by one. Over 500 lines are the i386 decoder
+  (`emu/decode.h`, 2,251) and `vec_avx32` (515), both dispatch switches the
+  line allows; `main` in `tools/ppc64-termios-values.c` (527), a list of
+  `#ifdef`s written by a shell loop, which counts as generated; and
+  `-[AppDelegate boot]` in `app/AppDelegate+Boot.m`, 946 lines. Phase 2 moved
+  it and made its device registrations a table, but did not cut it into its
+  twelve phases as planned. `jit_loop` is 484.
+- About 9,539 functions (11,555 at the survey), 239 of 100 lines or more (320)
+  and 61 of 200 or more (95).
 
 ## Speed baseline
 
