@@ -237,7 +237,7 @@ def shared_externals(archive):
 # -- so the deps/<name> guess lands on nothing and falls through to deps/bash,
 # where every OpenSSH symbol is reported MISSED. meson also splits it across
 # several archives, because scp.c and smult_curve25519_ref.c each need a
-# compiler flag no other file may see (see openssh_special in meson.build), and
+# compiler flag no other file may see (see openssh_special in deps/meson/smallclue/meson.build), and
 # all of those share the one tree. libopenssh_stubs.a is the exception: it is
 # SmallCLUE's own glue file, deps/smallclue/src/openssh_stubs.c.
 OPENSSH = os.path.join(REPO, "deps", "smallclue", "third-party", "openssh")
@@ -268,7 +268,7 @@ def vendor_for(archive):
 
 # Directories inside a vendored tree that are not compiled into the app.
 # OpenSSH's contrib/ and regress/ are excluded by the same names in
-# meson.build; patching them would put __thread on declarations no build ever
+# deps/meson/smallclue/meson.build; patching them would put __thread on declarations no build ever
 # sees, which is pure churn in a submodule fork whose diff has to stay readable.
 UNBUILT = (os.sep + "contrib" + os.sep, os.sep + "regress" + os.sep)
 

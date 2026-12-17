@@ -32,6 +32,15 @@ invokes `xcode-meson.sh` and `xcode-ninja.sh`, which configure and drive meson
 under Xcode's environment, then links the resulting `libish.a`. So the emulator
 sources have exactly one build description, and the app build consumes it.
 
+That description is the top-level `meson.build`, which declares every target,
+and a `meson.build` beside each part of the source that lists its files:
+`kernel/`, `fs/`, `emu/`, `jit/`, `util/`, `platform/`, and
+`deps/meson/<tree>/` for each vendored native program (SmallCLUE with
+Nextvi, libgit2 and OpenSSH; bash; zsh; dash), whose own trees are
+submodules. A new `.c` is one line in its directory's file. The targets stay
+in one place on purpose: where a target is declared decides where its
+archive is written and what its objects are named, and tools read both.
+
 That is the right architecture and it is also the source of every trap in this
 chapter, because *what Xcode passes to meson* is a second configuration surface
 that looks like it does not exist.
@@ -214,7 +223,8 @@ having to repeat — **build what the user will run, and check it there.**
 
 ---
 
-*Anchors:* [meson.build](../../meson.build), [meson_options.txt](../../meson_options.txt),
+*Anchors:* [meson.build](../../meson.build), [kernel/meson.build](../../kernel/meson.build),
+[deps/meson/](../../deps/meson), [meson_options.txt](../../meson_options.txt),
 [xcode-meson.sh](../../xcode-meson.sh), [xcode-ninja.sh](../../xcode-ninja.sh),
 [app/iSH.xcconfig](../../app/iSH.xcconfig), [app/Project.xcconfig](../../app/Project.xcconfig),
 [app/XcodeDebug.xcconfig](../../app/XcodeDebug.xcconfig),

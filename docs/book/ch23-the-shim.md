@@ -352,7 +352,7 @@ by inspection.
 [tools/check-native-libc.py](../../tools/check-native-libc.py),
 [tools/gen-nlibc-renames.py](../../tools/gen-nlibc-renames.py),
 [kernel/task.h](../../kernel/task.h) (`native_env`, `native_prog_blocked`,
-`native_held`), [meson.build](../../meson.build) (the force-include).
+`native_held`), [deps/meson/smallclue/meson.build](../../deps/meson/smallclue/meson.build) (the force-include).
 
 *Story:* `df: /: Socket operation on non-socket` — a Linux `ENOSYS` whose sign
 had been flipped rather than translated, formatted by the host's `strerror` into

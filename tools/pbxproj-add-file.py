@@ -13,8 +13,9 @@ only, which is what a private header needs.
 
 The code cleanup (docs/code_cleanup_plan.md) splits the app's big files into
 many; this is so each split is one command and cannot miss a target. Meson
-needs no tool: a new .c is one line beside its neighbour in meson.build, and a
-piece #included by one .c (the plan's way for hot code) is in no build file.
+needs no tool: a new .c is one line beside its neighbour in its directory's
+meson.build, and a piece #included by one .c (the plan's way for hot code) is
+in no build file.
 
 Object ids are made from the path, so a second run with the same arguments
 would make the same ids; it refuses instead, as it refuses anything it cannot

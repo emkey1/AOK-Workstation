@@ -630,7 +630,7 @@ Two caveats worth keeping rather than claiming more than was shown:
   imply, and one piece of advice circulating online is simply out of date.
 
   *What we ship.* More than the entry said. OpenSSH built `--without-openssl`
-  falls back to its own ChaCha20-Poly1305 and Ed25519 (meson.build:820-832),
+  falls back to its own ChaCha20-Poly1305 and Ed25519 (deps/meson/smallclue/meson.build, its OpenSSH note),
   but the bigger exposure is the **bundled roots**, which we distribute to
   every user: Alpine carries `libcrypto3`/`libssl3` (OpenSSL 3.5.8) and Devuan
   carries `libgcrypt20` and `gpgv`. Crypto Accel maps guest AES and SHA
