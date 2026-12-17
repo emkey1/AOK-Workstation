@@ -1,7 +1,9 @@
 # Code cleanup and refactor: the same app, tidier source
 
 Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phases 0,
-1, 2, 3 and 4 done 2026-12-16, Phases 5 and 6 done 2026-12-17.** It rests
+1, 2, 3 and 4 done 2026-12-16, Phases 5 and 6 done 2026-12-17; development
+resumed 2026-12-17, the maintainer: "The pause is over, back to normal
+development".** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
