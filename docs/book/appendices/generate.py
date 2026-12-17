@@ -11,6 +11,7 @@ code they describe:
 
 Run from the repository root:  python3 docs/book/appendices/generate.py
 """
+import glob
 import os
 import re
 import subprocess
@@ -79,7 +80,11 @@ def classify(fn, comment):
 
 
 def gen_c():
-    src = read("kernel/calls.c")
+    # The tables are pieces of calls.c since the cleanup's Phase 3
+    # (kernel/calls/table_*.inc, included into it).
+    src = "\n".join(read(p) for p in ["kernel/calls.c"] + sorted(
+        os.path.relpath(f, ROOT)
+        for f in glob.glob(os.path.join(ROOT, "kernel", "calls", "table_*.inc"))))
     tables = parse_tables(src)
     out = [HEADER, "# Appendix C. Syscall coverage\n",
            "Generated from `kernel/calls.c`. Chapter 11's warning applies to every row:",
@@ -125,7 +130,8 @@ def gen_c():
         out.append("")
 
     out.append("---\n")
-    out.append("*Source:* [kernel/calls.c](../../../kernel/calls.c). "
+    out.append("*Source:* [kernel/calls.c](../../../kernel/calls.c) and its "
+               "`kernel/calls/table_*.inc`. "
                "Stubs that are absent from a table entirely return `ENOSYS` "
                "through the NULL path, and numbers past the table's end deliver "
                "`SIGSYS` (Chapter 11).")
@@ -176,7 +182,7 @@ def gen_e():
     # untracked copy of opt/AOK that put a second, bogus source path beside two
     # knobs. Build trees, vendored code and dot-directories stay out as before.
     listed = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--",
-                             "*.c", "*.m", "*.h", "*.mm", "*.swift"],
+                             "*.c", "*.m", "*.h", "*.mm", "*.swift", "*.inc"],
                             capture_output=True, check=True).stdout.decode()
     for rel in filter(None, listed.split("\0")):
         top = rel.split("/", 1)[0]
@@ -188,7 +194,8 @@ def gen_e():
                 text = f.read()
         except OSError:
             continue
-        for m in re.finditer(r'getenv\(\s*"(ISH_[A-Z0-9_]+)"', text):
+        # ENV_SWITCH (debug.h) is the getenv every trace switch goes through.
+        for m in re.finditer(r'(?:getenv|ENV_SWITCH)\(\s*"(ISH_[A-Z0-9_]+)"', text):
             envs.setdefault(m.group(1), set()).add(rel)
 
     opts = []

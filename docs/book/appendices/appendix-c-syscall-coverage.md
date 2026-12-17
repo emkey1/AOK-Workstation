@@ -13,8 +13,8 @@ so a NULL check passes — editing it changes nothing.
 
 | table | entries | implemented | native dispatch | stubs |
 |---|--:|--:|--:|--:|
-| i386 | 380 | 346 | 0 | 34 |
-| amd64 | 350 | 315 | 3 | 32 |
+| i386 | 381 | 348 | 0 | 33 |
+| amd64 | 336 | 301 | 3 | 32 |
 | arm64 / riscv64 | 324 | 252 | 4 | 68 |
 
 riscv64 shares arm64's table: both are asm-generic ABIs with identical
@@ -74,7 +74,7 @@ numbering (Chapter 7).
 | 64 | `sys_getppid` | implemented |  |
 | 65 | `sys_getpgrp` | implemented |  |
 | 66 | `sys_setsid` | implemented |  |
-| 67 | `syscall_stub` | stub | returns ENOSYS, logged |
+| 67 | `sys_sigaction` | implemented |  |
 | 74 | `sys_sethostname` | implemented |  |
 | 75 | `sys_setrlimit32` | implemented |  |
 | 76 | `sys_old_getrlimit32` | implemented |  |
@@ -255,6 +255,7 @@ numbering (Chapter 7).
 | 296 | `sys_mkdirat` | implemented |  |
 | 297 | `sys_mknodat` | implemented |  |
 | 298 | `sys_fchownat` | implemented |  |
+| 299 | `sys_futimesat` | implemented |  |
 | 300 | `sys_fstatat64` | implemented |  |
 | 301 | `sys_unlinkat` | implemented |  |
 | 302 | `sys_renameat` | implemented |  |
@@ -699,20 +700,6 @@ numbering (Chapter 7).
 | 328 | `sys_pwritev2_amd64` | implemented |  |
 | 332 | `sys_statx_amd64` | implemented |  |
 | 334 | `sys_rseq` | implemented |  |
-| 403 | `sys_clock_gettime64` | implemented |  |
-| 404 | `sys_clock_settime64` | implemented |  |
-| 406 | `sys_clock_getres_time64` | implemented |  |
-| 407 | `sys_clock_nanosleep_time64` | implemented |  |
-| 408 | `sys_timer_gettime64` | implemented |  |
-| 409 | `sys_timer_settime64` | implemented |  |
-| 410 | `sys_timerfd_gettime64` | implemented |  |
-| 411 | `sys_timerfd_settime64` | implemented |  |
-| 412 | `sys_utimensat64` | implemented |  |
-| 413 | `sys_pselect_time64` | implemented |  |
-| 414 | `sys_ppoll_time64` | implemented |  |
-| 417 | `sys_recvmmsg_time64` | implemented |  |
-| 421 | `sys_rt_sigtimedwait_time64` | implemented |  |
-| 422 | `sys_futex_time64` | implemented |  |
 | 424 | `sys_pidfd_send_signal` | implemented |  |
 | 425 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 426 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
@@ -1091,4 +1078,4 @@ numbering (Chapter 7).
 
 ---
 
-*Source:* [kernel/calls.c](../../../kernel/calls.c). Stubs that are absent from a table entirely return `ENOSYS` through the NULL path, and numbers past the table's end deliver `SIGSYS` (Chapter 11).
+*Source:* [kernel/calls.c](../../../kernel/calls.c) and its `kernel/calls/table_*.inc`. Stubs that are absent from a table entirely return `ENOSYS` through the NULL path, and numbers past the table's end deliver `SIGSYS` (Chapter 11).

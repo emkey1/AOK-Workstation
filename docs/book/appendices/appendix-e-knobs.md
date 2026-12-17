@@ -15,18 +15,18 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 
 | variable | read in |
 |---|---|
-| `ISH_AMD64_CC1_FORCE_INTERP` | `jit/jit.c` |
-| `ISH_AMD64_CC1_TRACE` | `jit/jit.c` |
-| `ISH_AMD64_FORCE_INTERP_HI` | `jit/jit.c` |
-| `ISH_AMD64_FORCE_INTERP_LO` | `jit/jit.c` |
-| `ISH_AMD64_NOCHAIN` | `jit/jit.c` |
-| `ISH_AMD64_NO_FUSE` | `jit/gen.c` |
+| `ISH_AMD64_CC1_FORCE_INTERP` | `jit/jit/debug.inc` |
+| `ISH_AMD64_CC1_TRACE` | `jit/jit/debug.inc` |
+| `ISH_AMD64_FORCE_INTERP_HI` | `jit/jit.c`, `jit/jit/debug.inc` |
+| `ISH_AMD64_FORCE_INTERP_LO` | `jit/jit/debug.inc` |
+| `ISH_AMD64_NOCHAIN` | `jit/jit/debug.inc` |
+| `ISH_AMD64_NO_FUSE` | `jit/gen/fusion.inc` |
 | `ISH_AOK_LIFECYCLE` | `tests/manual/process_lifecycle.c` |
 | `ISH_AOK_STRESS` | `tests/manual/x86/atomic_cmpxchg32.c`, `tests/manual/x86/atomic_cmpxchg8b.c`, `tests/manual/x86/atomic_xadd32.c` |
-| `ISH_ARM64_FAULT_MEMDUMP` | `kernel/calls.c` |
+| `ISH_ARM64_FAULT_MEMDUMP` | `kernel/calls/faults.inc` |
 | `ISH_ARM64_FORCE_INTERP` | `jit/jit.c` |
-| `ISH_ARM64_FORCE_SOFT_CRYPTO` | `jit/gen.c` |
-| `ISH_ARM64_NO_FUSE` | `jit/gen.c` |
+| `ISH_ARM64_FORCE_SOFT_CRYPTO` | `jit/gen/arm64_helpers.inc` |
+| `ISH_ARM64_NO_FUSE` | `jit/gen/fusion.inc` |
 | `ISH_ARM64_TRACE_IP` | `emu/tlb.c` |
 | `ISH_ARM64_TRACE_LDR` | `emu/tlb.c` |
 | `ISH_ARM64_TRACE_LOOKUP` | `emu/tlb.c` |
@@ -34,14 +34,14 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_ARM64_WATCH_VAL` | `emu/tlb.c` |
 | `ISH_BOOT_ROOT` | `app/Roots.m` |
 | `ISH_BRIDGE_LANE_LOG` | `app/GuestFileBridge.m` |
-| `ISH_BRIDGE_LANE_SELFTEST` | `app/GuestFileBridge.m` |
+| `ISH_BRIDGE_LANE_SELFTEST` | `app/GuestFileBridgeSelfTest.m` |
 | `ISH_BRIDGE_SINGLE_LANE` | `app/GuestFileBridge.m` |
 | `ISH_CHECKPOINT_AFTER` | `main.c` |
 | `ISH_CHECKPOINT_DEBUG` | `kernel/checkpoint.c` |
 | `ISH_CHECKPOINT_LEAVE_OUT` | `main.c` |
-| `ISH_CHECKPOINT_LOSE_WAKES` | `kernel/signal.c` |
+| `ISH_CHECKPOINT_LOSE_WAKES` | `kernel/signal/queue.inc` |
 | `ISH_CHECKPOINT_OVERLAP` | `main.c` |
-| `ISH_CHECKPOINT_TEST_FAIL_PID` | `kernel/checkpoint.c` |
+| `ISH_CHECKPOINT_TEST_FAIL_PID` | `kernel/checkpoint/restore_task.inc` |
 | `ISH_CLI_PTY` | `main.c` |
 | `ISH_CRYPTO_ACCEL` | `main.c` |
 | `ISH_DEBUG_CLONE_FAIL_DELAY_US` | `kernel/fork.c` |
@@ -53,7 +53,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_FAKEFS_LOCKSTATS` | `main.c`, `util/lockstats.c` |
 | `ISH_FAKEFS_PARALLEL_READS` | `fs/fake-conn.c` |
 | `ISH_FAKE_MNT2` | `main.c` |
-| `ISH_FAULT_REPORTS` | `kernel/calls.c` |
+| `ISH_FAULT_REPORTS` | `kernel/calls/faults.inc` |
 | `ISH_FORCE_MAC_SHEETS` | `app/UIViewController+Extras.m` |
 | `ISH_FORCE_SEQPACKET_EPERM` | `fs/sock/calls.c` |
 | `ISH_FORCE_WRITE_REVALIDATE` | `emu/memory.c` |
@@ -82,18 +82,18 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_HLE_TRACE` | `jit/hle.c` |
 | `ISH_HOST_AMD64_JIT` | `main.c` |
 | `ISH_HOST_I386_JIT` | `main.c` |
-| `ISH_I386_CHAIN_MAX` | `jit/jit.c` |
-| `ISH_I386_NOBACKCHAIN` | `jit/jit.c` |
-| `ISH_I386_NOCHAIN` | `jit/jit.c` |
-| `ISH_JIT_INHERIT` | `jit/jit.c` |
+| `ISH_I386_CHAIN_MAX` | `jit/jit/debug.inc` |
+| `ISH_I386_NOBACKCHAIN` | `jit/jit/debug.inc` |
+| `ISH_I386_NOCHAIN` | `jit/jit/debug.inc` |
+| `ISH_JIT_INHERIT` | `jit/jit/fork_xcache.inc` |
 | `ISH_JIT_PROFILE` | `jit/jitprof.c` |
-| `ISH_JIT_TIMING` | `jit/jit.c`, `main.c` |
-| `ISH_JIT_XCACHE` | `jit/jit.c` |
+| `ISH_JIT_TIMING` | `jit/jit/debug.inc`, `main.c` |
+| `ISH_JIT_XCACHE` | `jit/jit/fork_xcache.inc` |
 | `ISH_KQ_TEST_FAIL` | `kernel/native_kqueue.c` |
-| `ISH_LAZY_TRACE` | `emu/memory.c` |
+| `ISH_LAZY_TRACE` | `emu/memory/lazy.inc` |
 | `ISH_LOCKSTATS` | `main.c`, `util/lockstats.c` |
 | `ISH_MEM_CLASS_CHECK` | `fs/proc/root.c` |
-| `ISH_MEM_NO_PAGE_PACKING` | `emu/memory.c` |
+| `ISH_MEM_NO_PAGE_PACKING` | `emu/memory/packing.inc` |
 | `ISH_MEM_QUARANTINE` | `emu/memory.c` |
 | `ISH_MIRROR_NO_MPROTECT` | `emu/memory.c` |
 | `ISH_MOPS` | `jit/arm64_mops.c` |
@@ -102,11 +102,11 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_NATIVE_ROOT` | `main.c` |
 | `ISH_NATIVE_USER` | `main.c` |
 | `ISH_NETLINK_DIAG` | `fs/sock/netlink.c` |
-| `ISH_NO_ADDR_FUSE` | `jit/gen.c` |
-| `ISH_NO_ALU_FUSE` | `jit/gen.c` |
+| `ISH_NO_ADDR_FUSE` | `jit/gen/fusion.inc` |
+| `ISH_NO_ALU_FUSE` | `jit/gen/fusion.inc` |
 | `ISH_NO_MMAP_GROWTH_FAST` | `kernel/mmap.c` |
-| `ISH_NO_MOVMR_FUSE` | `jit/gen.c` |
-| `ISH_NO_PUSHPOP_FUSE` | `jit/gen.c` |
+| `ISH_NO_MOVMR_FUSE` | `jit/gen/fusion.inc` |
+| `ISH_NO_PUSHPOP_FUSE` | `jit/gen/fusion.inc` |
 | `ISH_PIXMAN_SHIM_OFF` | `opt/AOK/tools/pixman/ish_pixman_shim.c` |
 | `ISH_PIXMAN_STATS` | `opt/AOK/tools/pixman/ish_pixman_shim.c` |
 | `ISH_PIX_ACCEL` | `main.c` |
@@ -115,12 +115,12 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_PRESENT_DISPLAY` | `main.c` |
 | `ISH_PRESENT_DUMP` | `main.c` |
 | `ISH_PRESENT_INPUT` | `main.c` |
-| `ISH_PTHREAD_CANARY` | `kernel/task.c` |
-| `ISH_PTHREAD_WATCH` | `kernel/task.c` |
-| `ISH_PTHREAD_WATCH_SELFTEST` | `kernel/task.c` |
+| `ISH_PTHREAD_CANARY` | `kernel/task/canary.inc` |
+| `ISH_PTHREAD_WATCH` | `kernel/task/canary.inc` |
+| `ISH_PTHREAD_WATCH_SELFTEST` | `kernel/task/canary.inc` |
 | `ISH_PT_OCCUPANCY_CHECK` | `emu/memory.c` |
 | `ISH_QUIESCE_STATS` | `main.c` |
-| `ISH_RANDOMIZE_VA_SPACE` | `kernel/exec.c` |
+| `ISH_RANDOMIZE_VA_SPACE` | `kernel/exec/load.inc` |
 | `ISH_RCACHE_TEST_OFF` | `tests/manual/riscv64/rcache_run.c` |
 | `ISH_REALFS_NOFOLLOW_ANY` | `fs/real.c` |
 | `ISH_REAL_MNT` | `main.c` |
@@ -128,18 +128,18 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_REFUSE_LOCKDOWN` | `main.c` |
 | `ISH_RESTORE` | `xX_main_Xx.h` |
 | `ISH_RESTORE_FALLBACK` | `xX_main_Xx.h` |
-| `ISH_RISCV64_NO_FUSE` | `jit/gen.c` |
+| `ISH_RISCV64_NO_FUSE` | `jit/gen/fusion.inc` |
 | `ISH_RISCV64_VENDOR_EXT` | `jit/riscv64_vendor_ext.c` |
 | `ISH_SESSION` | `xX_main_Xx.h` |
-| `ISH_SESSION_RESUME` | `app/AppDelegate.m` |
+| `ISH_SESSION_RESUME` | `app/Sessions.m` |
 | `ISH_SOCKRESTART_AFTER` | `main.c` |
 | `ISH_SOCKRESTART_TEST_DESTROY` | `fs/sockrestart.c` |
 | `ISH_STALE_JIT_PEER` | `tests/manual/vfork_exec_stale_jit.c` |
 | `ISH_SUSPEND_STAYS` | `main.c` |
-| `ISH_SWAP_NO_MADVISE` | `emu/memory.c` |
-| `ISH_SWAP_NO_MPROTECT` | `emu/memory.c` |
-| `ISH_TASK_DUMP_ALL_THREADS` | `kernel/task.c` |
-| `ISH_TASK_DUMP_EVERY` | `kernel/task.c` |
+| `ISH_SWAP_NO_MADVISE` | `emu/memory/swap.inc` |
+| `ISH_SWAP_NO_MPROTECT` | `emu/memory/swap.inc` |
+| `ISH_TASK_DUMP_ALL_THREADS` | `kernel/task/lifecycle.inc` |
+| `ISH_TASK_DUMP_EVERY` | `kernel/task/lifecycle.inc` |
 | `ISH_TEST_DETACH_TREE` | `main.c` |
 | `ISH_TEST_FAIL_TASK_START_AFTER` | `kernel/task.c` |
 | `ISH_TEST_GUEST_CMD` | `main.c` |
@@ -150,8 +150,8 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_TEST_GUEST_PROCESS` | `main.c` |
 | `ISH_TEST_GUEST_TIMEOUT_MS` | `main.c` |
 | `ISH_TEST_GUEST_USER` | `main.c` |
-| `ISH_TEST_LOSE_WAKE_POKES` | `kernel/signal.c` |
-| `ISH_TEST_POKE_BLOCKED_TASKS` | `kernel/task.c` |
+| `ISH_TEST_LOSE_WAKE_POKES` | `kernel/signal/queue.inc` |
+| `ISH_TEST_POKE_BLOCKED_TASKS` | `kernel/task/lifecycle.inc` |
 | `ISH_TEST_QUIESCE` | `main.c` |
 | `ISH_TEST_QUIESCE_DELAY_MS` | `main.c` |
 | `ISH_TEST_QUIESCE_HOLD_MS` | `main.c` |
@@ -159,24 +159,24 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_TEST_SECOND_MOUNT` | `tests/manual/mount_cross_dev.c` |
 | `ISH_TEST_TIMER_FIRE_DELAY_MS` | `util/timer.c` |
 | `ISH_TEST_WATCHDOG_SCALE` | `tests/manual/test_common.h` |
-| `ISH_TRACE_AMD64_AS` | `emu/amd64_interp.c` |
-| `ISH_TRACE_AMD64_AS_ALU` | `emu/amd64_interp.c` |
+| `ISH_TRACE_AMD64_AS` | `emu/amd64_interp/probes.inc` |
+| `ISH_TRACE_AMD64_AS_ALU` | `emu/amd64_interp/probes.inc` |
 | `ISH_TRACE_AMD64_AS_SOURCE` | `kernel/fs.c` |
-| `ISH_TRACE_AMD64_AS_STDERR` | `emu/amd64_interp.c` |
-| `ISH_TRACE_AMD64_BASH` | `emu/amd64_interp.c` |
+| `ISH_TRACE_AMD64_AS_STDERR` | `emu/amd64_interp.c`, `emu/amd64_interp/probes.inc` |
+| `ISH_TRACE_AMD64_BASH` | `emu/amd64_interp/probes.inc` |
 | `ISH_TRACE_AMD64_BRIDGES` | `jit/gen.c` |
-| `ISH_TRACE_AMD64_CC1` | `emu/amd64_interp.c` |
-| `ISH_TRACE_AMD64_JIT` | `emu/memory.c`, `jit/gen.c`, `jit/jit.c` |
-| `ISH_TRACE_AMD64_JIT_STATS` | `emu/amd64_interp.c`, `jit/jit.c` |
-| `ISH_TRACE_AMD64_SUSPECT` | `emu/amd64_interp.c` |
-| `ISH_TRACE_AMD64_TTY` | `kernel/calls.c` |
+| `ISH_TRACE_AMD64_CC1` | `emu/amd64_interp/probes.inc` |
+| `ISH_TRACE_AMD64_JIT` | `jit/jit.h` |
+| `ISH_TRACE_AMD64_JIT_STATS` | `emu/amd64_interp/jit_helpers.inc`, `jit/jit/debug.inc` |
+| `ISH_TRACE_AMD64_SUSPECT` | `emu/amd64_interp/probes.inc` |
+| `ISH_TRACE_AMD64_TTY` | `kernel/calls/trace.inc` |
 | `ISH_TRACE_AMD64_TTY_STDIO` | `kernel/fs.c` |
-| `ISH_TRACE_AMD64_UNDEFINED` | `emu/amd64_interp.c` |
-| `ISH_TRACE_AMD64_WRITES` | `kernel/calls.c` |
+| `ISH_TRACE_AMD64_UNDEFINED` | `emu/amd64_interp/probes.inc` |
+| `ISH_TRACE_AMD64_WRITES` | `kernel/calls/trace.inc` |
 | `ISH_TRACE_DPKG_FAKEFS` | `fs/fake.c` |
 | `ISH_TRACE_DPKG_REALFS` | `fs/real.c` |
-| `ISH_TRACE_DPKG_STAT` | `fs/stat.c`, `kernel/fs.c` |
-| `ISH_TRACE_DPKG_SYSCALL` | `kernel/calls.c` |
+| `ISH_TRACE_DPKG_STAT` | `fs/stat.c`, `kernel/fs/paths.inc` |
+| `ISH_TRACE_DPKG_SYSCALL` | `kernel/calls/trace.inc` |
 | `ISH_TRACE_EPOLL` | `fs/poll.c`, `kernel/epoll.c` |
 | `ISH_TRACE_FUTEX` | `kernel/futex.c` |
 | `ISH_TRACE_GUEST_FATAL` | `emu/amd64_interp.c`, `platform/standalone.c` |
@@ -192,7 +192,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_TRACE_SOCK_DEBUG` | `fs/sock/wait.c` |
 | `ISH_TRACE_TERMINAL_LIFECYCLE` | `app/Terminal.m`, `app/TerminalView.m` |
 | `ISH_TRACE_WAITS` | `util/sync.c` |
-| `ISH_VDSO` | `kernel/exec.c` |
+| `ISH_VDSO` | `kernel/exec/load.inc` |
 | `ISH_VIRTGPU` | `fs/virtgpu.c` |
 | `ISH_WAITFLAG_LEAK` | `util/sync.c` |
 | `ISH_WAITFLAG_TRACE` | `util/sync.c` |
