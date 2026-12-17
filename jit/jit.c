@@ -1633,10 +1633,10 @@ rearm:
     jit_crash_frame = frame;
     jit_crash_cpu = cpu;
     // i386 and amd64 set these again here; arm64, riscv64 and ppc64 keep
-    // what the last fault left. It shows: the PC=0 fault path in app/hook.c
-    // writes these thread-locals on the Mach exception server's thread, not
-    // the faulting one, so a PC=0 fault after an unmapped-fault retry reports
-    // the pc on i386 and amd64 and the retried fault's 0 on the others.
+    // what the last fault left. Every way into the unwind now sets both on
+    // the faulting thread first (jit_translate_host_fault,
+    // jit_unmapped_guest_fault), so the difference no longer shows; it did
+    // while app/hook.c's PC=0 path set them on the exception server's thread.
     if (g == JIT_LOOP_I386 || g == JIT_LOOP_AMD64) {
         jit_crash_interrupt = INT_GPF;
         jit_crash_addr = jit_loop_pc(&frame->cpu, g);
@@ -1655,6 +1655,8 @@ rearm:
     // between jit_entry_scratch_get's generation sample and this point -- the
     // one window neither that sample nor the loop's cleanup_seq snapshot covers.
     jit_entry_scratch_refresh(scratch, jit);
+    if (unlikely(jit_null_dispatch_armed))
+        jit_null_dispatch_now();
 
     unsigned out;
     int interrupt;

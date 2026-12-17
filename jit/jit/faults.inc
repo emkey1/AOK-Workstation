@@ -34,6 +34,9 @@ __thread guest_addr_t jit_crash_addr = 0;
 // sigsetjmp return to retry with a flushed TLB instead of delivering a guest
 // SIGSEGV; see jit_unmapped_guest_fault.
 __thread bool jit_crash_unmapped = false;
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 static inline void jit_crash_track_mutex_lock(lock_t *mutex) {
     jit_crash_mutex_lock = mutex;
@@ -396,6 +399,41 @@ void jit_host_fault_thread_init(void) {
     if (!jit_host_fault_mach_active())
         jit_install_host_fault_signal_handler();
     installed = true;
+}
+
+// Fault injection (/proc/ish/jit_fault): a dispatch through a null pointer,
+// on demand, so the host fault handlers' answer to one can be tested. Armed
+// per thread, because the write that arms it runs on the guest thread that
+// then takes the fault, and consumed before the fault, so the retry the
+// handlers make does not fault again.
+static __thread bool jit_null_dispatch_armed;
+static atomic_ulong jit_null_dispatch_fired;
+
+bool jit_null_dispatch_arm(void) {
+#if defined(__APPLE__) && TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
+    // On an iOS device a branch to 0 never reaches the Mach handler: the
+    // kernel kills the app at once, as code signing's "Invalid Page"
+    // (KERN_PROTECTION_FAILURE at 0, SIGKILL; seen on the M4 iPad, iOS 27,
+    // 2026-12-17). Arming it there would only end the app.
+    return false;
+#else
+    jit_null_dispatch_armed = true;
+    return true;
+#endif
+}
+
+unsigned long jit_null_dispatch_count(void) {
+    return atomic_load(&jit_null_dispatch_fired);
+}
+
+__attribute__((noinline))
+static void jit_null_dispatch_now(void) {
+    jit_null_dispatch_armed = false;
+    atomic_fetch_add(&jit_null_dispatch_fired, 1);
+    // volatile, or the compiler may see the call through NULL and emit a trap
+    // in its place: the point is a branch to 0, PC=0, as a null gadget gives.
+    void (*volatile target)(void) = NULL;
+    target();
 }
 
 // Acquire jetsam write lock with a short timeout. Uses non-blocking

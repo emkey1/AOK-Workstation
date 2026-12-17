@@ -409,6 +409,14 @@ struct jit_timing_stats {
 void jit_timing_set(bool on);
 void jit_timing_get(struct jit_timing_stats *stats);
 
+// Fault injection for the crash-recovery test (/proc/ish/jit_fault,
+// tests/manual/jit_null_dispatch.c): the next JIT entry on the calling thread
+// branches to address 0, the fault a null gadget or code pointer causes.
+// False, and nothing armed, where that fault cannot be survived (an iOS
+// device).
+bool jit_null_dispatch_arm(void);
+unsigned long jit_null_dispatch_count(void);
+
 bool amd64_jit_is_enabled(void);
 void amd64_jit_set_enabled(bool enabled);
 // Block-compile accounting for the amd64 frontend, published through

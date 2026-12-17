@@ -1597,6 +1597,32 @@ static int proc_ish_show_jit_timing(struct proc_entry *UNUSED(e), struct proc_da
     return 0;
 }
 
+// /proc/ish/jit_fault: fault injection for testing the JIT's crash recovery.
+// Root writes `null_dispatch`, and the writing thread's next entry into the
+// JIT branches to address 0 -- what a null gadget or code pointer does -- so
+// the host fault handlers' recovery can be seen to work
+// (tests/manual/jit_null_dispatch.c). Read: how many have fired, machine-wide.
+// EOPNOTSUPP on an iOS device, where that fault ends the app before any
+// handler sees it.
+static int proc_ish_show_jit_fault(struct proc_entry *UNUSED(e), struct proc_data *buf) {
+    proc_printf(buf, "null_dispatch %lu\n", jit_null_dispatch_count());
+    return 0;
+}
+
+static int proc_ish_update_jit_fault(struct proc_entry *UNUSED(e), struct proc_data *d) {
+    if (!superuser())
+        return _EPERM;
+    size_t n = d->size;
+    while (n > 0 && (d->data[n - 1] == '\n' || d->data[n - 1] == ' '))
+        n--;
+    static const char word[] = "null_dispatch";
+    if (n != sizeof(word) - 1 || memcmp(d->data, word, n) != 0)
+        return _EINVAL;
+    if (!jit_null_dispatch_arm())
+        return _EOPNOTSUPP;
+    return 0;
+}
+
 // /proc/ish/jit_inherit: 1 (the default; ISH_JIT_INHERIT=0 starts it at 0)
 // when a forked child copies its parent's translated blocks instead of
 // translating them again (jit_fork in jit/jit.c). Write 0 or 1.
@@ -2437,6 +2463,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"fault_reports", S_IFREG | 0644, .show = proc_ish_show_fault_reports, .update = proc_ish_update_fault_reports},
     {"jit_cache", S_IFREG | 0644, .show = proc_ish_show_jit_cache, .update = proc_ish_update_jit_cache},
     {"jit_timing", S_IFREG | 0644, .show = proc_ish_show_jit_timing, .update = proc_ish_update_jit_timing},
+    {"jit_fault", S_IFREG | 0644, .show = proc_ish_show_jit_fault, .update = proc_ish_update_jit_fault},
     {"i386_jit_fuse", S_IFREG | 0644, .show = proc_ish_show_i386_jit_fuse, .update = proc_ish_update_i386_jit_fuse},
     {"riscv64_jit_fuse", S_IFREG | 0644, .show = proc_ish_show_riscv64_jit_fuse, .update = proc_ish_update_riscv64_jit_fuse},
     {"i386_no_cache_comm", S_IFREG | 0644, .show = proc_ish_show_i386_no_cache_comm, .update = proc_ish_update_i386_no_cache_comm},

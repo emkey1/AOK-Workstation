@@ -25,11 +25,6 @@
 // No Foundation.h
 extern void NSLog(CFStringRef, ...);
 
-// Defined in jit/jit.c. Called on the faulting JIT thread after a redirected
-// Mach exception; releases jetsam_lock and unwinds back into JIT C code.
-extern void jit_crash_fn(void);
-extern __thread int jit_crash_interrupt;
-extern __thread guest_addr_t jit_crash_addr;
 // Faulting-thread dispatcher for a host bad-access. This Mach handler runs on a
 // dedicated server thread where `current` is NULL, so it cannot reverse-map the
 // fault; it redirects the faulting thread's PC here (fault address in x0), and
@@ -92,26 +87,7 @@ kern_return_t catch_mach_exception_raise_state(
     arm_thread_state64_t *old = (arm_thread_state64_t *)old_state;
     arm_thread_state64_t *new = (arm_thread_state64_t *)new_state;
 
-    // JIT crash recovery is only safe for the original null-gadget dispatch
-    // case, where translated code branches through a zero code pointer and
-    // faults at PC=0. Redirecting arbitrary bad accesses or illegal
-    // instructions back into jit_crash_fn causes infinite recovery loops and
-    // hides real JIT bugs in helper stubs.
-    // This handler is registered per-thread only on threads that called
-    // jit_install_thread_exception_handler(), so exception_port == jit_crash_port
-    // only for known JIT execution threads.
-    if (exception_port == jit_crash_port &&
-        exception == EXC_BAD_ACCESS &&
-        arm_thread_state64_get_pc(*old) == 0) {
-        jit_crash_interrupt = INT_GPF;
-        jit_crash_addr = 0;
-        *new = *old;
-        *new_stateCnt = old_stateCnt;
-        arm_thread_state64_set_pc_fptr(*new, (void *)jit_crash_fn);
-        return KERN_SUCCESS;
-    }
-
-    // Bad access at a real PC on a JIT thread. This could be a store/load to a
+    // A bad access on a JIT thread. This could be a store/load to a
     // now-invalid file-backed mmap page (backing file truncated under the
     // mapping) that should become a guest SIGBUS, or a genuine JIT bug. We can't
     // tell here -- reverse-mapping needs the faulting task's `current`, which is
@@ -120,6 +96,19 @@ kern_return_t catch_mach_exception_raise_state(
     // with `current` intact and either delivers a guest SIGBUS or crashes for a
     // real bug. Redirecting here (vs KERN_FAILURE) trades a slightly less direct
     // crash backtrace for real bugs against correctly surfacing guest SIGBUS.
+    //
+    // A dispatch through a null gadget or code pointer (PC=0, fault address 0)
+    // takes this path too, as it does through the command-line build's SIGSEGV
+    // handler: 0 maps to no guest page, so jit_crash_bus_fn treats it as the
+    // unmapped-fault case, flushing and re-executing a few times before the
+    // guest gets SIGSEGV at 0. It used to be redirected to jit_crash_fn after
+    // setting jit_crash_interrupt and jit_crash_addr here, but those are
+    // thread-locals and this is the exception server's thread, so the faulting
+    // thread never saw them and reported whatever its run loop had left.
+    //
+    // This handler is registered per-thread only on threads that called
+    // jit_install_thread_exception_handler(), so exception_port == jit_crash_port
+    // only for known JIT execution threads.
     if (exception_port == jit_crash_port &&
         exception == EXC_BAD_ACCESS &&
         codeCnt > 1) {
@@ -236,9 +225,11 @@ static void setup_jit_crash_port(void) {
 }
 
 // Called once per JIT execution pthread.  Registers this thread for
-// EXC_BAD_ACCESS using the dedicated crash recovery port.  A PC=0 bad access
-// (null gadget dispatch) is redirected by catch_mach_exception_raise_state to
-// jit_crash_fn(), which releases jetsam_lock and exits the thread cleanly.
+// EXC_BAD_ACCESS using the dedicated crash recovery port.  A bad access, a
+// PC=0 one (null gadget dispatch) included, is redirected by
+// catch_mach_exception_raise_state to jit_crash_bus_fn() on the faulting
+// thread, which turns it into a guest signal or a retry through
+// jit_crash_fn(), or aborts for a fault outside guest execution.
 void jit_install_thread_exception_handler(void) {
     pthread_once(&jit_crash_port_once, setup_jit_crash_port);
     if (jit_crash_port == MACH_PORT_NULL)
