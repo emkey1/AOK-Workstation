@@ -89,6 +89,19 @@ int main(int argc, char **argv) {
         always_ready("/dev/zero is IN|OUT", open("/dev/zero", O_RDWR));
         always_ready("/dev/urandom is IN|OUT", open("/dev/urandom", O_RDONLY));
         always_ready("a directory is IN|OUT", open("/tmp", O_RDONLY | O_DIRECTORY));
+
+        // The files AOK serves from inside the binary at /AOK/tests. They had
+        // no poll operation, and AOK's poll took that for "never ready", so
+        // busybox sh, whose `read` builtin polls its fd first, waited forever
+        // on `read x < /AOK/tests/README.txt` (found 2026-12-17, when the
+        // suite began reading its list of tests from there). Linux has no
+        // /AOK; there the regular file and directory above stand in.
+        if (access("/AOK/tests/README.txt", R_OK) == 0) {
+            always_ready("an /AOK/tests file is IN|OUT",
+                         open("/AOK/tests/README.txt", O_RDONLY));
+            always_ready("the /AOK/tests directory is IN|OUT",
+                         open("/AOK/tests", O_RDONLY | O_DIRECTORY));
+        }
     }
 
     // ---- and select agrees, without failing ------------------------------

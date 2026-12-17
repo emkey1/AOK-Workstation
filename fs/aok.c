@@ -14,6 +14,7 @@
 #include "kernel/fs.h"
 #include "kernel/hostinfo.h"
 #include "fs/fd.h"
+#include "fs/poll.h"
 #include "fs/real.h"
 
 #define AOKFS_MAGIC 0x414f4b31
@@ -1497,9 +1498,18 @@ static int aokfs_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t page
     return err;
 }
 
+// Every file and directory here is always readable and writable as far as
+// poll is concerned: Linux polls a file with no poll operation through
+// DEFAULT_POLLMASK, and an fd_ops without .poll reads as never ready in
+// fs/poll.c, which hung busybox sh's `read` (it polls first) on any /AOK file.
+static int aokfs_poll(struct fd *UNUSED(fd)) {
+    return POLL_READ | POLL_WRITE;
+}
+
 static const struct fd_ops aokfs_fdops = {
     .name = "aokfs",
     .read = aokfs_read,
+    .poll = aokfs_poll,
     .write = aokfs_write,
     .pread = aokfs_pread,
     .pwrite = aokfs_pwrite,
