@@ -1,7 +1,8 @@
 # Code cleanup and refactor: the same app, tidier source
 
 Written 2026-12-16. Status: **decided 2026-12-16 (see "Decisions"); Phases 0,
-1, 2, 3 and 4 done 2026-12-16.** It rests
+1, 2, 3 and 4 done 2026-12-16, Phase 5 done 2026-12-17; Phase 6 waits for the
+maintainer's word.** It rests
 on a survey of the tree at `bf1a35634` (build 574).
 
 The goal is the maintainer's: "end up with a functionally identical app that is
@@ -739,6 +740,76 @@ were in.
 - **`tools/`**: the unreferenced ones (`float80_x87_diff.c`,
   `gen-rv-rcache-test.py`, the `vk*.c` probes) kept or dropped by decision.
 
+**As done (2026-12-17):**
+
+- **One list of tests** (`e8fa107d1`). Each line of `fs/aok-tests.manifest`
+  is `<file> [mode] [run | run=ARCHES] [root]`; `setup-regressions.sh` builds
+  its list, in the manifest's order, from the copy served at
+  `/AOK/tests/aok-tests.manifest`, and `tools/gen-aokfs.py` refuses a line the
+  suite would misread (an unknown guest, `root` without `run`, a duplicate
+  name). 1,364 lines of script became about 760. Proof: the suite script run
+  under a fake compiler for all five guests made the same compiler calls as
+  before, and runners differing only in the order of the root list; then real
+  guests on MBP5. `e3bd4b3b6` narrows the five tests the Phase 4 gate found
+  registered where they skip, and gives `realfs_shared_owner` its shared
+  mount in a gate pass of its own.
+- **`test_check`, `test_check_eq`, `test_check_errno`** (`5afa19689`): a
+  condition with a printf message, a labelled got/want, and a call that must
+  fail with one errno, the three shapes most of the 208 local `check()`s
+  take. New names, so no test's own `check()` collides. Controls: each fails
+  when made wrong, and passes otherwise.
+- **`meson.build`** (`04d9160d5`, kind A): 2,240 lines to 1,118. The source
+  lists are in `kernel/`, `fs/`, `util/`, `platform/`, `emu/` and `jit/`, and
+  each vendored tree's configuration in `deps/meson/<tree>/` (their own trees
+  are submodules, and their shim directories are include paths, where a
+  `meson.build` adds an `-I`). Every target stays at the top, because where a
+  target is declared decides where its archive goes and what its objects are
+  called. Proof: in four configurations (macOS defaults, macOS with
+  everything on, the iOS Release cross build, and a reduced one) the compile
+  commands are byte-identical and `build.ninja` differs only in the list of
+  files meson watches.
+- **Generators** (`2627b4ca4`): `tools/check-generated.py` regenerates
+  every checked-in generated file it can into a scratch directory and
+  compares (80 files, about 10 s, in `check-all.py`). It found two stale:
+  `x87_kat.c` (`b12829b7f`, the same tests) and the book's appendices
+  (`4d8c63217`), whose generator the Phase 3 and 4 splits had broken.
+- **`tools/`**: all kept. None is dead: `gen-rv-rcache-test.py` is now run by
+  `check-generated.py`; `float80_x87_diff.c` is the x87 oracle, run by hand
+  on an x86 host; the `vk*.c` probes are the render node's guest probes,
+  cited in Chapter 41 and the roadmap.
+- **`_GNU_SOURCE`** (`b22213b25`, kind A): three files, not six: `exec.c`,
+  `task.c` and `native_tz.c` were already guarded.
+- **Found on the way**: busybox's `read` polls first, and aokfs had no
+  `.poll`, so the suite hung reading its own manifest; aokfs files now poll
+  readable and writable as Linux's do (`0ef667678`, with a case in
+  `poll_default_mask.c`). Five other fd types have no `.poll`, and
+  SmallCLUE's native ping gets EAGAIN on the Mac command-line build (so
+  `native_net_options` never runs there): both are in `docs/TODO.md`, not
+  fixed here. One thing the one list made visible: `x86_unaligned_lock` was
+  registered for every guest and printed PASS where it can only skip; it runs
+  on the x86 guests only now (`d2f1ed32f`).
+- **The same-code check** (`tools/check-same-code.sh`) on the meson split:
+  the binaries differ only in the embedded documentation (the book's
+  Chapter 34 gained a paragraph on the split) and the padding after it.
+- **The full gate on `04d9160d5`**, all of Phase 5: every leg without a
+  failure (arm64 410, i386 432, amd64 433, riscv64 399, devuan-arm64 410,
+  devuan-amd64 433, seven configuration passes, native 115). Of the eight
+  tests that never ran at Phase 4, one is left: `native_net_options`, which
+  needs a ping the command-line build cannot make (in `docs/TODO.md`). The
+  other failure it reported was the gate folder again: it lacked the object
+  directories the gadget audit reads, and run on the same build's objects
+  the audit reports nothing. Test compiles all missed the suite cache this
+  time (`test_common.h` changed), so devuan-amd64 took an hour, not twelve
+  minutes.
+- **On the M4 iPad** (build 574 from `04d9160d5`, each root booted, not
+  chrooted): no failure on any of the five release roots. Devuan6-arm64 437
+  tests, Alpine aarch64 437, x86_64 519, i386 500, riscv64 427. Each skips
+  the six tests a device cannot run (the swap controls are CLI-only, the
+  memory guard needs its environment, and ping cannot reach 127.0.0.1);
+  riscv64's root (Alpine 3.23.3) also has no libpixman, so the two pixman
+  tests skip there. dmesg holds only what the fault and trap tests cause on
+  purpose. Logs: `~/ish-device-logs/574-p5/` on the Air.
+
 ### Phase 6: the run loops (M, highest risk)
 
 The last step (decision 4): the four run loops in `jit/jit.c` become one body
@@ -889,4 +960,5 @@ in its own commit, before the cleanup reaches its file.
   `kernel/native_tz.c` `#define _GNU_SOURCE` on top of the build's own
   `-D_GNU_SOURCE`, and clang warns (`-Wmacro-redefined`) whenever one of them
   recompiles. The warning is the only effect; it belongs to the Phase 5 build
-  work (an `#ifndef` guard, or the lines dropped).
+  work (an `#ifndef` guard, or the lines dropped). **Fixed 2026-12-17** (`b22213b25`):
+  three of the six were unguarded.
