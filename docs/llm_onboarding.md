@@ -287,9 +287,10 @@ Four places in this tree decide whether new work is visible on device, and
 
 1. **`fs/aok-*.manifest`** — a file not listed here is absent from `/AOK` on
    device. No build failure, no missing-file error, it's just not there.
-2. **`tests/manual/setup-regressions.sh`** (`need_file` / `all_tests`) plus
-   the manifest above — a test missing from either is silently absent from
-   the guest suite; the run still reports success, just without it.
+2. **`fs/aok-tests.manifest`'s `run` column** — the guest suite's list of
+   tests is that manifest (`setup-regressions.sh` reads it), so a test whose
+   line lacks `run` is shipped but never run; the run still reports success,
+   just without it.
 3. **`kernel/native.c`** — the native-program registry. `/AOK/native` is
    served from exactly what's registered here.
 4. **The Xcode build settings mirroring meson's options** — a feature with no

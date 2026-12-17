@@ -278,7 +278,7 @@ def gen_f():
     for line in manifest.split("\n"):
         line = line.strip()
         if line and not line.startswith("#"):
-            listed.add(line)
+            listed.add(line.split()[0])
 
     # Walk, do not listdir: the per-architecture tests live in tests/manual/x86,
     # arm64, riscv64 and crypto, the manifest carries them with those prefixes,
@@ -317,8 +317,8 @@ def gen_f():
     out.append("---\n")
     out.append("*Sources:* `tests/manual/`, "
                "[fs/aok-tests.manifest](../../../fs/aok-tests.manifest). "
-               "Registration also requires two lines in "
-               "`tests/manual/setup-regressions.sh` (Chapter 9).")
+               "A line marked `run` there is also what "
+               "`tests/manual/setup-regressions.sh` builds and runs (Chapter 9).")
     return "\n".join(out) + "\n"
 
 

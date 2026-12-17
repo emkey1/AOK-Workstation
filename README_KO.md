@@ -466,10 +466,10 @@ sh /AOK/tests/setup-regressions.sh --only fs_conformance,futex_core --run
 ```
 
 테스트를 추가하려면 소스를 `tests/manual/`에 넣고
-[fs/aok-tests.manifest](fs/aok-tests.manifest)에 등록해야 합니다. 이 매니페스트가
-`/AOK/tests`로 게시하는 역할을 합니다. 또한 빌드 및 실행되도록
-[tests/manual/setup-regressions.sh](tests/manual/setup-regressions.sh)에도 추가하세요.
-매니페스트에서 빠진 테스트는 기기에서 아무 말 없이 사라집니다.
+[fs/aok-tests.manifest](fs/aok-tests.manifest)에 한 줄을 추가해 `run`으로 표시하세요
+(한 게스트에서만 돌릴 때는 `run=arm64` 등, uid 0이 필요하면 `root`도 붙입니다).
+이 매니페스트가 소스를 `/AOK/tests`로 게시하고, 동시에 `setup-regressions.sh`가
+빌드하고 실행하는 테스트 목록이기도 합니다. 각 열의 의미는 매니페스트 머리말에 있습니다.
 
 예외인 스위트가 셋 있습니다. `native_zsh_fork_state.sh`(119개), `native_bash_fork_state.sh`(20개),
 `native_stdio_redirect.sh` 는 C 가 아니라 셸 스크립트여서 `setup-regressions.sh` 가

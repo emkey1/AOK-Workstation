@@ -424,10 +424,10 @@ sh /AOK/tests/setup-regressions.sh --install-deps --run   # 全部构建并运�
 sh /AOK/tests/setup-regressions.sh --only fs_conformance,futex_core --run
 ```
 
-新增测试时，把源码放进 `tests/manual/`，并登记到
-[fs/aok-tests.manifest](fs/aok-tests.manifest)，正是这个清单把它发布到 `/AOK/tests`；
-同时加入 [tests/manual/setup-regressions.sh](tests/manual/setup-regressions.sh) 以便被
-构建和运行。清单里遗漏的测试会在设备上悄无声息地消失。
+新增测试时，把源码放进 `tests/manual/`，并在
+[fs/aok-tests.manifest](fs/aok-tests.manifest) 中加一行，标记为 `run`（只在某一种客体上
+运行时写 `run=arm64` 等；需要 uid 0 时再加 `root`）。这个清单既把源码发布到
+`/AOK/tests`，也是 `setup-regressions.sh` 构建并运行的测试列表；各列的含义见清单开头的说明。
 
 有三个套件是例外：`native_zsh_fork_state.sh`（119 个用例）、`native_bash_fork_state.sh`
 （20 个）和 `native_stdio_redirect.sh` 是 shell 脚本而非 C，因此 `setup-regressions.sh`

@@ -14,6 +14,11 @@ The embedding is byte-exact: file content is reproduced verbatim (size is the
 real byte count, not strlen). fs/aok.c consults this table so any edit to a
 listed file -- or adding a new manifest line -- propagates on the next build.
 
+The tests manifest (the one whose source directory holds setup-regressions.sh)
+is also the guest suite's list of tests: its lines carry run and root columns,
+checked here, and the manifest itself is served as /AOK/tests/aok-tests.manifest
+for setup-regressions.sh to read.
+
 Usage: gen-aokfs.py <manifest> <source-dir> <output.inc>
                     [dest-prefix] [symbol-suffix]
                     [--also <manifest> <source-dir> <dest-prefix>]...
@@ -30,7 +35,12 @@ import sys
 
 
 def parse_manifest(manifest_path):
-    """Return a list of (filename, mode) from the manifest."""
+    """Return a list of (filename, mode, words) from the manifest.
+
+    words are what follows the name and the optional octal mode: the tests
+    manifest's run and root columns (check_test_list reads them). Every other
+    manifest has none, and a word there is refused, so a typo cannot pass for
+    a column."""
     entries = []
     with open(manifest_path, "r") as f:
         for line in f:
@@ -39,11 +49,12 @@ def parse_manifest(manifest_path):
                 continue
             parts = line.split()
             name = parts[0]
-            if len(parts) > 1:
-                mode = int(parts[1], 8)
+            words = parts[1:]
+            if words and re.fullmatch(r"[0-7]+", words[0]):
+                mode = int(words.pop(0), 8)
             else:
                 mode = 0o555 if name.endswith(".sh") else 0o444
-            entries.append((name, mode))
+            entries.append((name, mode, words))
     return entries
 
 
@@ -88,36 +99,65 @@ def emit_data(data, var):
     return "\n".join(pieces)
 
 
-def check_runner_requirements(entries, source_dir):
-    """Fail the build if setup-regressions.sh needs a file the manifest omits.
+TEST_GUESTS = ("i386", "amd64", "arm64", "riscv64", "x86")
 
-    The runner calls need_file for each source it requires and exits on the
-    first one missing, so a single unlisted test does not skip that test -- it
-    stops the ENTIRE on-device suite before a line of it runs. That happened
-    twice: inaddr_any_iface.c (added by 4102fc1d) and x86/port_io_gpf.c, each
-    silently disabling the primary release gate until someone tried to run it.
-    Nothing else notices, because the manifest and the runner are edited in
-    different places and only meet on a device.
 
-    Returns an error string, or None when the two agree.
+def is_tests_manifest(source_dir):
+    """The tests manifest is the one read from beside setup-regressions.sh."""
+    return os.path.exists(os.path.join(source_dir, "setup-regressions.sh"))
+
+
+def check_test_list(manifest_path, entries, source_dir):
+    """Refuse a manifest whose columns the guest suite would misread.
+
+    The tests manifest is also the suite's list of tests (setup-regressions.sh
+    reads it from /AOK/tests), and the runner ignores a word it does not know.
+    So a misspelt guest in run=, or a word in the wrong place, would quietly
+    take a test off a list; the build is the one place that sees every line.
+    Other manifests have no columns beyond the mode.
+
+    Returns an error string, or None.
     """
-    runner = os.path.join(source_dir, "setup-regressions.sh")
-    if not os.path.exists(runner):
-        return None  # not the tests manifest (tools/docs use this too)
-
-    with open(runner, "r") as f:
-        text = f.read()
-    # Match indented calls too: the arch-specific ones live inside conditionals.
-    required = set(re.findall(r"\bneed_file\s+(\S+)", text))
-    listed = {name for name, _mode in entries}
-    missing = sorted(required - listed)
-    if not missing:
+    problems = []
+    names = {}
+    tests = is_tests_manifest(source_dir)
+    for name, _mode, words in entries:
+        if not tests:
+            if words:
+                problems.append("%s: unknown column(s) %s" % (name, " ".join(words)))
+            continue
+        run = None
+        root = False
+        for word in words:
+            if word == "run":
+                run = TEST_GUESTS
+            elif word.startswith("run="):
+                run = word[4:].split(",")
+                bad = [g for g in run if g not in TEST_GUESTS]
+                if bad or not word[4:]:
+                    problems.append("%s: %s names no guest this suite knows "
+                                    "(%s)" % (name, word, ", ".join(TEST_GUESTS)))
+            elif word == "root":
+                root = True
+            else:
+                problems.append("%s: unknown column %s" % (name, word))
+        for word in sorted(set(words)):
+            if words.count(word) > 1:
+                problems.append("%s: %s given twice" % (name, word))
+        if root and run is None:
+            problems.append("%s: root without run" % name)
+        if run is None:
+            continue
+        if not name.endswith(".c"):
+            problems.append("%s: only a .c source can be run" % name)
+        test = os.path.basename(name)[:-2]
+        if test in names:
+            problems.append("%s: test name %s is %s's already"
+                            % (name, test, names[test]))
+        names[test] = name
+    if not problems:
         return None
-    return (
-        "%s requires %d file(s) that %s does not embed, which would leave the "
-        "on-device suite unable to start:\n%s\nAdd them to the manifest.\n"
-        % (runner, len(missing), "the manifest",
-           "".join("    %s\n" % m for m in missing)))
+    return "%s:\n%s" % (manifest_path, "".join("    %s\n" % p for p in problems))
 
 
 def usage():
@@ -151,15 +191,20 @@ def main():
     sym_suffix = args[4] if len(args) > 4 else ""
     groups = [(manifest_path, source_dir, dest_prefix)] + extra
 
-    # (served-name, mode, source-dir, dest-prefix) for every file in every group.
+    # (served-name, mode, source-file, dest-prefix) for every file in every group.
     entries = []
     for g_manifest, g_source, g_prefix in groups:
         g_entries = parse_manifest(g_manifest)
-        err = check_runner_requirements(g_entries, g_source)
+        err = check_test_list(g_manifest, g_entries, g_source)
         if err:
             sys.stderr.write(err)
             return 1
-        entries.extend((name, mode, g_source, g_prefix) for name, mode in g_entries)
+        entries.extend((name, mode, os.path.join(g_source, name), g_prefix)
+                       for name, mode, _words in g_entries)
+        # The suite reads its list of tests from the manifest, so the manifest
+        # is served beside the tests it names.
+        if is_tests_manifest(g_source):
+            entries.append(("aok-tests.manifest", 0o444, g_manifest, g_prefix))
 
     out = []
     out.append("/* Auto-generated by tools/gen-aokfs.py from %s. Do not edit. */"
@@ -177,8 +222,7 @@ def main():
     out.append("")
 
     table = []
-    for idx, (name, mode, g_source, g_prefix) in enumerate(entries):
-        src = os.path.join(g_source, name)
+    for idx, (name, mode, src, g_prefix) in enumerate(entries):
         with open(src, "rb") as f:
             data = f.read()
         var = "aokfs_gen_data%s_%d" % (sym_suffix, idx)

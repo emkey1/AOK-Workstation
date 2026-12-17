@@ -280,19 +280,17 @@ precisely than any document does.
 
 Two things about it will catch a new contributor.
 
-**There are three registration points, in two files.** A test must be listed in
-`fs/aok-tests.manifest`, or its source is never embedded into the binary and
-`/AOK/tests/<name>.c` does not exist in the guest at all; and it must appear
-*twice* in `setup-regressions.sh` — once in the `need_file` copy-in check and
-once in the `all_tests=` run list.
-
-The manifest is the quiet one. The two `setup-regressions.sh` lines are in the
-same file and get edited together, and then the script cannot find a source that
-was never shipped. A test missing from the manifest is **silently absent on the
-device**: it does not fail, it does not appear, and the run reports success
-without it. Confirm with `ls /AOK/tests/<name>.c` in the guest after a rebuild —
-and note that `ninja` must actually have run, because the manifest is compiled
-in (Chapter 21).
+**A test is registered in one place**, `fs/aok-tests.manifest`, by one line:
+its path, then `run` (or `run=i386,amd64` and the like, for the guests it can
+run on), then `root` if it needs uid 0. The manifest embeds the source into the
+binary, so that `/AOK/tests/<name>.c` exists in the guest, and it is served
+there too, as the list `setup-regressions.sh` builds and runs, in the
+manifest's order. Until December 2026 the same names were kept in four lists in
+two files, and a test missing from one of them was **silently absent**: it did
+not fail, it did not appear, and the run reported success without it. The build
+now refuses a manifest line the suite would misread. Note that `ninja` must
+actually have run after an edit, because the manifest is compiled in
+(Chapter 21).
 
 **tier0 registration is automatic, and cannot be opted out of.** The conductor's
 discovery picks up every `tests/manual/*.c` that includes `test_common.h`, so a

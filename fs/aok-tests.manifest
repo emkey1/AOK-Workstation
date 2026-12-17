@@ -1,644 +1,664 @@
-# Files exposed read-only at /AOK/tests, embedded into the kernel by
-# tools/gen-aokfs.py at build time (see meson.build / fs/aok.c).
+# The files served read-only at /AOK/tests, and the guest regression suite's
+# one list of tests. tools/gen-aokfs.py embeds every file named here into the
+# kernel at build time (see meson.build / fs/aok.c), and serves this manifest
+# too, as /AOK/tests/aok-tests.manifest; setup-regressions.sh reads it there
+# and builds and runs the lines marked `run`, in the order they appear.
 #
-# Each line: <filename> [mode]
+# Each line: <filename> [mode] [run | run=ARCHES] [root]
 #   <filename>  is read from tests/manual/<filename> and served at
 #               /AOK/tests/<filename>.
 #   [mode]      optional octal permission bits. Defaults: .sh -> 0555,
 #               everything else -> 0444.
+#   run         the suite builds and runs this test on every guest.
+#   run=ARCHES  only on these guests, comma-separated: i386, amd64, arm64,
+#               riscv64, or x86 for both i386 and amd64. A test that cannot
+#               run on a guest is left off that guest's list rather than left
+#               to skip there: the release gate counts a skip as a failure.
+#               (bcd_adjust is i386 only because DAA and the other BCD
+#               adjusts cannot be encoded in 64-bit mode at all.)
+#   root        the test needs uid 0. An unprivileged run starts it through
+#               `sudo -n`; with no passwordless sudo the test skips itself.
 #
-# To add a regression to /AOK/tests, add its source under tests/manual/ and
-# list it here -- the next build picks it up automatically. Order here is the
-# order shown by `ls /AOK/tests`.
+# A test's name is its file name without the directory and the ".c", and is
+# unique among the run lines; gen-aokfs.py refuses the build otherwise.
+#
+# To add a regression, put its source under tests/manual/ and add one line
+# here. The next build embeds it and the suite runs it.
 
+# Support: the runner, headers, golden answers, the peer that
+# vfork_exec_stale_jit builds twelve copies of, and programs and scripts the
+# suite does not run (checkpoint_restore.sh and the JIT benchmark scripts run
+# checkpoint_lazy_reservation and jit_bench).
 README.txt
-aio_basic.c
-aio_threads.c
-sigwait_kill.c
-tty_hangup_reopen.c
-x86/atomics32.c
 x86/atomic_common.h
 test_common.h
-x86/atomic_xadd32.c
-x86/atomic_cmpxchg32.c
-x86/atomic_cmpxchg8b.c
-x86/atomic_logic32.c
-x86/atomic_lock_contended.c
-x86/atomic_neg_not.c
-x86/cow_atomic_fault.c
-x86/x87_fpu.c
-x86/x87_fsqrt.c
-x86/x87_kat.c
-x86/x87_env.c
-x86/x87_kat_unmasked.c
-x86/x87_mf.c
-x86/x87_compare_c1.c
-x86/x87_trans.c
-x86/x87_page_edge.c
-x86/alu_flags.c
-x86/lock_misaligned.c
-x86/priv_gp.c
 x86/priv_gp.expected.h
-x86/movnt_stores.c
-x86/sse_align_gp.c
 x86/sse_align_gp.expected.h
-x86/pf_error_code.c
-x86/mmap2_high_offset.c
-x86/sse_scalar.c
-x86/x86_loop.c
-x86/bcd_adjust.c
-x86/port_io_gpf.c
-x86/gpf_siginfo.c
-x86/cpuid_xsave.c
-x86/cpuid_signature.c
-x86/null_deref_siginfo.c
-x86/smc_patch_race.c
-x86/fpu_state_span.c
-x86/x86_smc.c
-x86/x86_smc_alias.c
-x86/x86_fp_env.c
-x86/x86_xsave.c
-x86/x86_movbe.c
-x86/x86_rdtscp.c
-x86/x86_lock_ops.c
-x86/x86_bt_mem_index.c
-x86/x86_sys_desc.c
-x86/x86_mmx_x87_alias.c
-x86/x86_prefetch.c
-x86/x86_signal_entry_flags.c
-x86/x86_cpuid_xgetbv.c
-x86/x86_ud_siginfo.c
-x86/i386_push16.c
-x86/i386_old_sigaction.c
-x86/i386_futimesat.c
-x86/i386_flags_pushf_lahf.c
-x86/i386_enter_branch16.c
-signal_core.c
-singlestep_fused.c
-fp_env.c
-signal_restart.c
-signal_realtime.c
-signal_altstack.c
-signal_stop_cont.c
-signal_forced_trap.c
-signal_poll.c
-signal_child_burst.c
-eventfd_interrupt.c
-futex_core.c
-process_lifecycle.c
-pthread_sync.c
-ptrace_group_stop.c
-ptrace_group_stop_report.c
-ptrace_trap_siginfo.c
-swap_roundtrip.c
-zswap_roundtrip.c
-zswap_fork_cow.c
-zram_idle_reclaim.c
-ptrace_thread_follow.c
-epoll_mod_wake.c
-epoll_oneshot_rearm.c
-epoll_mod_spurious_wake.c
-epoll_data_layout.c
-epoll_eloop.c
-epoll_exclusive.c
-ptrace_exit_kill.c
-ptrace_tracee_exit.c
-ptrace_strace_startup.c
-ptrace_startup_with_shell.c
-ptrace_poke_text.c
-ptrace_pokeuser.c
-mlock_accounting.c
-fcntl_lock.c
-fcntl_ofd.c
-fcntl_setown.c
-at_empty_path.c
-at_absolute_path.c
-native_exec_cloexec.c
-native_ptrace_group_stop.c
-utimensat_fd.c
-copy_file_range.c
-name_to_handle_at.c
-sendfile_vhangup.c
-pidfd_open.c
-pidfd_clone.c
-pidfd_fdinfo_pid.c
-fsopen_move_mount.c
-keyctl_link.c
-mountinfo_epollet.c
-mountinfo_tree.c
-mount_bind_id.c
-mount_bind_getpath.c
-inotify_bind_alias.c
-mount_bind_busy.c
-chroot_dotdot.c
-proc_link_chroot_escape.c
-proc_net_socket_ids.c
-mount_lazy_detached.c
-mntns_basic.c
-mount_propagation.c
-mount_cover_setattr.c
-userns_basic.c
-userns_nproc.c
-pidns_basic.c
-setns_sandbox.c
-netns_basic.c
-netns_veth.c
-connect_refused_adjacent.c
-exec_link_by_fd.c
-exec_fd_pathless.c
-tmpfs_nlink.c
-unix_dgram_cred.c
-unix_abstract_release.c
-unix_path_name_release.c
-unix_sock_host_isolation.c
-unix_bind_dir_perms.c
-scm_rights_stress.c
-scm_rights_bad_fd.c
-host_fd_limit.c
-fault_report_policy.c
-ambient_caps.c
-fs_conformance.c
-process_conformance.c
-time_conformance.c
-mem_conformance.c
-mem_vsz_rss_peaks.c
-meminfo_scaling.c
-sock_conformance.c
-getpeername_smallbuf.c
-netlink_route.c
-netlink_audit.c
-netlink_blocking_recv.c
-sock_timeo_eintr.c
-mount_flags.c
-mount_bind_rbind.c
-chroot_mountinfo.c
-time64_nsec_padding.c
-pwritev2_flags.c
-jit_fork_inherit.c
-namespace_errno.c
-fcntl_getfl_flags.c
-fuse_basic.c
-fuse_userns.c
-fuse_fsopen.c
-fuse_threaded_daemon.c
-sysfs_dev_ns.c
-native_stdio_lock.c
-native_sed.c
-native_stty.c
-native_ln.c
-native_tar_quoting.c
-native_coreutils.c
-native_applet_race.c
-native_tz_roots.c
-native_libc_state.c
-native_abort.c
-native_net_options.c
-unaligned_page_edge.c
-tlb_collide.c
-devtmpfs_mount.c
-aokfs_mmap.c
-clone_error_cleanup.c
-uts_namespace.c
-setns_join.c
-xattr_ops.c
-file_caps_exec.c
-rseq_register.c
-mqueue_ops.c
-ipc_namespace.c
-posix_timer_fork.c
-vfork_fatal_signal.c
-vfork_exec_stale_jit.c
 vfork_exec_stale_jit_peer.c
-getppid_thread.c
-concurrent_exec_tlb.c
-exec_i386_fault_addr.c
-random_seed.c
-getrusage_group.c
-proc_pid_stat_cputime.c
-pty_line_discipline.c
-proc_pid_io.c
-acct_records.c
-taskstats_genl.c
-tmpfs_mmap.c
-tmpfs_statfs.c
-tmpfs_append.c
-tmpfs_accmode.c
-memfd_mmap.c
-mount_stdev.c
-mount_cross_dev.c
-mount_fake_long_source.c
-cgroup2_rmdir.c
-cgroup2_live.c
-unix_peercred_before_accept.c
-mmap_truncate_sigbus.c
-null_page_fault.c
-null_call_siginfo.c
-lseek_errno_window.c
-signalfd_epoll_deadlock.c
-pidfd_epoll_deadlock.c
-pidfd_zombie.c
-signalfd_thread_group.c
-wayland_scm_shm.c
-chroot_getcwd.c
-iovec_abi_marshal.c
-fakefs_type_race.c
-fakefs_casefold.c
-fakefs_inode_alias.c
-fifo_open_creat_deadlock.c
-proc_stat_monotonic.c
-proc_uptime_clock.c
-clock_boot_origin.c
-vdso_clock.c
-counter_ns.c
-proc_loadavg_rises.c
-blocked_wait_state.c
-proc_readdir_tgid.c
-proc_field_layout.c
-proc_cmdline_environ.c
-proc_read_snapshot.c
-proc_read_writeonly.c
-proc_pid_exit_race.c
-sock_conn_error.c
-sock_getfd_errno.c
-sock_nosignal.c
-signal_restart_coverage.c
-signal_stop_restart.c
-utimensat_omit.c
-stat_time_range.c
-anon_inode_names.c
-tty_hangup_leader_only.c
-native_dash_patterns.c
-native_fnmatch_applets.c
-native_zsh_blocked_sigchld.c
-creds_groups_access.c
-sock_optlen.c
-inotify_events.c
-posix_timer_exec.c
-sock_options.c
-ptrace_attach.c
-ptrace_detach_survives.c
-ptrace_eventmsg.c
-ptrace_stop_races.c
-ptrace_stop_restart.c
-ptrace_seize_trap_stop.c
-ptrace_spinning_thread.c
-inet_nat_bind.c
-inet_bind_conflict.c
-sock_io_lengths.c
-opath_fd_calls.c
-timer_thread_id.c
-sysv_ipc_perms.c
-write_strips_setid.c
-memfd_seal_maps.c
-clone_pidfd_efault.c
-sigqueue_limit.c
-userns_map_opener.c
-proc_fd_across_exec.c
-mq_notify_owner_exit.c
-securebits_rules.c
-userns_remount_owner.c
-setns_shared_fs.c
-sysv_msg_limits.c
-mm_huge_ranges.c
-netlink_rcvbuf_bound.c
-unix_inflight_limit.c
-seccomp_tsync_clone.c
-brk_mremap_edges.c
-fd_call_edges.c
-sigreturn_system_flags.c
-netlink_opener_caps.c
-scm_creds_sent_values.c
-bind_conflict_families.c
-scm_creds_real_ids.c
-reuseport_socket_owner.c
-signal_process_target.c
-exec_de_thread.c
-tty_hangup_signal.c
-create_eexist_first.c
-sigchld_disposition.c
-proc_conformance.c
-fcntl_lock_validation.c
-tty_line_discipline.c
-tty_ctty_ioctls.c
-tty_job_control.c
-tty_open_race.c
-mmap_validation.c
-madvise_lazy_reservation.c
-mmap_lazy_split_commit.c
-mmap_lazy_sparse.c
-mmap_hole_scaling.c
 checkpoint_lazy_reservation.c
-mmap_shared_integrity.c
-fs_permission_rules.c
-fs_remove_enoent_order.c
-fs_create_trailing_slash.c
-fs_open_creat_isdir.c
-fs_symlink_trailing_slash.c
-fs_final_dot_order.c
-fs_nofollow_trailing_slash.c
-fs_chown_no_change.c
-fs_linkat_flags.c
-fs_chown_kills_privs.c
-fs_chgrp_membership.c
-fs_ctime_updates.c
-proc_ptrace_access.c
-seccomp_filter.c
-rlimit_enforce.c
-nx_enforce.c
-aslr_layout.c
-jit_cache_switch.c
-fs_at_validation.c
-sock_conformance_opts.c
-poll_rdhup_bounds.c
-recvmmsg_timeout.c
-poll_shutwr_dgram.c
-poll_pipe_ends.c
-poll_default_mask.c
-poll_idle_cpu.c
-wake_poke_lost.c
-mem_guard_small_growth.c
-kmsg_stream.c
-kmsg_records.c
-syslog_read_blocks.c
-syslog_read_clear.c
-resource_limits_sched.c
-signal_routing_perms.c
-mounts_list_race.c
-sysctl_write_rules.c
-fallocate_modes.c
-openat2_resolve.c
-splice_vmsplice.c
-privs_syscall_misc.c
-timeout_and_cpu_timer.c
-open_tmpfile.c
-mount_flag_perms.c
-sgid_inherit.c
-sockopt_conventions.c
-tty_canon_queue.c
-timer_conventions.c
-timer_lateness.c
-timer_rearm_wake.c
-timer_missed_periods.c
-itimer_prof_rate.c
-timer_thread_cpu_early.c
-mmap_conventions.c
-virtgpu_node.c
-fd_conventions.c
-proc_files.c
-signal_conventions.c
-signal_restart_record.c
-signal_ignored_restart.c
-signal_process_wake_one.c
-wake_mask_isolation.c
-host_port_leak.c
-signal_handler_mask.c
-signal_dequeue_order.c
-dir_tmpfs.c
-futex_validation.c
-futex_timeout_duration.c
-orphan_pgrp_wait.c
-reparent_zombie_notify.c
-reparent_to_sibling_thread.c
-pdeath_signal.c
-wait_clone_child.c
-notify_parent_cldstop.c
-subreaper_not_inherited.c
-reparent_zombie_disposition.c
-wait_child_order.c
-fork_tgroup_reset.c
-rusage_monotonic.c
-dirfd_position.c
-cross_process_state.c
-concurrent_dir_futex.c
-exec_perm_rules.c
-exec_shebang_interpreter.c
-exec_empty_env_string.c
-execve_null_argv.c
-execve_arg_max.c
-exec_cred_ids.c
-sock_bind_refuse.c
-accept_emfile.c
-unix_listen_nonblock.c
-riscv64_ldst_pair.c
-arm64_mops.c
-hardlink_proc_path.c
-time_clocks_ticks.c
-futex_robust_requeue.c
-futex_pi.c
-exec_standin_trap.c
-futex_shared_mapping.c
-inotify_mask_queue.c
-inotify_close_race.c
-statx_mnt_id_timerfd.c
-timerfd_settime_readiness.c
-pixman_accel.c
-pixman_shim.c
-opath_symlink_pidfd_wait.c
-pidfd_self_exit_deadlock.c
-prctl_capbset_drop.c
-oom_score_adj.c
-sysv_ipc.c
-shm_rmid_attach.c
-accept_rcvtimeo.c
-accept_herd_single_winner.c
-accept_kill.c
-socket_kill.c
-inaddr_any_iface.c
-udp_connect_port0.c
-epoll_dup_add.c
-inotify_mount_paths.c
-inotify_fionread.c
-procfd_reopen.c
-opath_proc_nameless.c
-proc_link_deleted.c
-opath_open_flags.c
-scm_rights_pidfd.c
-siocoutq.c
-sock_ifconf_sizing.c
-signal_group_blocked_eintr.c
-scm_credentials_rules.c
-unix_scm_before_accept.c
-unix_recv_name.c
-x86_unaligned_lock.c
-epoll_nested.c
-epoll_edge_triggered.c
-unix_seqpacket_msgs.c
-tmpfs_exec.c
-kcmp.c
-file_perms.c
-ftruncate_fd_mode.c
-syscall_wiring.c
-sysfs_cpu_topology.c
-cpu_count_agree.c
-sysfs_power_supply.c
-proc_ish_arch.c
-proc_ish_host_state.c
-x86/amd64_regress.c
-x86/amd64_popcnt.c
-x86/amd64_cmpxchg.c
-x86/amd64_xadd.c
-x86/amd64_muldiv.c
-x86/amd64_push_rm.c
-x86/amd64_alu_mem.c
-x86/amd64_xchg_mem.c
-x86/amd64_shift.c
-x86/amd64_0f_rm.c
-x86/amd64_misc_rm.c
-x86/amd64_sse_int.c
-x86/amd64_sse_shift.c
-x86/amd64_sse_mov.c
-x86/amd64_sse_float.c
-x86/amd64_sse_ud.c
-x86/amd64_sse4_int.c
-x86/amd64_sse4_misc.c
-x86/amd64_pcmpstr.c
-x86/amd64_mxcsr.c
-x86/amd64_pushf_popf.c
-x86/amd64_ret_pop.c
-x86/amd64_moffs_stack16.c
-x86/amd64_loop_addr32.c
-x86/amd64_string_ops.c
-x86/amd64_sse_tiny.c
-x86/amd64_vex_int.c
-x86/amd64_vex_float.c
-x86/amd64_vex_imm.c
-x86/amd64_vex_move.c
-x86/amd64_vex_width.c
-x86/amd64_vex_gpr.c
-x86/amd64_vex_misc.c
-x86/amd64_vex_mask.c
-x86/amd64_vex_bmi.c
-x86/amd64_vex_fma.c
-x86/amd64_vex_f16c.c
-x86/amd64_vex_gather.c
-x86/amd64_avx512_kmask.c
-x86/amd64_avx512_int.c
-x86/amd64_avx512_cmp.c
-x86/amd64_avx512_misc.c
-x86/amd64_avx512_float.c
-x86/amd64_avx512_perm.c
-x86/amd64_avx512_xform.c
-x86/amd64_avx512_ext.c
-x86/amd64_avx512_gather.c
-x86/amd64_vex_ud.c
-x86/amd64_evex_ud.c
-x86/amd64_incdec.c
-x86/amd64_ff_indirect.c
-x86/amd64_odd_shapes.c
-x86/amd64_addr32.c
-x86/amd64_cmpxchg16b.c
-x86/amd64_0fae.c
-x86/amd64_iret.c
-x86/amd64_time64_enosys.c
-x86/amd64_x87_cache.c
-x86/popf_ac_id.c
-x86/amd64_singlestep.c
-x86/amd64_segment_regs.c
-x86/amd64_gs_base.c
-x86/avx_regress.c
-x86/avx32_smoke.c
-x86/i386_segment_regs.c
-x86/i386_sse_int.c
-x86/i386_sse_shift.c
-x86/i386_sse_mov.c
-x86/i386_sse_float.c
-x86/i386_sse4_int.c
-x86/i386_sse4_misc.c
-x86/i386_pcmpstr.c
-x86/i386_mxcsr.c
-x86/i386_bcd.c
-x86/i386_string_ops.c
-x86/i386_sse_tiny.c
-x86/i386_vex_int.c
-x86/i386_vex_float.c
-x86/i386_vex_imm.c
-x86/i386_vex_move.c
-x86/i386_vex_width.c
-x86/i386_vex_gpr.c
-x86/i386_vex_misc.c
-x86/i386_vex_mask.c
-x86/i386_vex_bmi.c
-x86/i386_vex_fma.c
-x86/i386_vex_f16c.c
-x86/i386_vex_gather.c
-x86/i386_avx512_kmask.c
-x86/i386_avx512_int.c
-x86/i386_avx512_cmp.c
-x86/i386_avx512_misc.c
-x86/i386_avx512_float.c
-x86/i386_avx512_perm.c
-x86/i386_avx512_xform.c
-x86/i386_avx512_ext.c
-x86/i386_avx512_gather.c
-x86/i386_vex_ud.c
-x86/i386_evex_ud.c
-x86/i386_vex_vvvv3.c
 x86/amd64_jit_guest_bench.sh
 setup-regressions.sh
-arm64/atomics64.c
-arm64/arm64_lse_gadgets.c
-arm64/arm64_vldst_gadgets.c
-arm64/arm64_sha512_crc32.c
-arm64/arm64_regress.c
-arm64/vector_smoke.c
-arm64/simd_elem_moves.c
-arm64/simd_three_same.c
 arm64/simd_three_same.golden
-arm64/alu_ospec.c
 arm64/alu_ospec.golden
-arm64/ldst_lspec.c
-arm64/vldst_lspec.c
 arm64/ldst_lspec.golden
-arm64/smc_stale_block.c
-arm64/arm64_fp_env.c
-arm64/stlr_ldar_publish.c
-arm64/ptrace_singlestep.c
-arm64/ands_bcond_fusion.c
-arm64/cbz_tbz.c
-arm64/pair_fusion.c
-arm64/stitch_run.c
-arm64/adc_mul_ospec.c
-arm64/alu_shift_ospec.c
-arm64/hle_loop.c
-arm64/dc_zva.c
-arm64/fcvt_half.c
-arm64/cpu_identity.c
-arm64/arm64_lrcpc.c
-arm64/arm64_pac_ret.c
-riscv64/ptrace_regset.c
-riscv64/riscv64_singlestep.c
-riscv64/jalr_retcache.c
-riscv64/alu_pair.c
-riscv64/riscv64_pair_fusion.c
-riscv64/branch_pair.c
-riscv64/rcache_run.c
-riscv64/riscv64_fp_env.c
-riscv64/riscv64_rva23_scalar.c
-riscv64/riscv64_rva23_fp.c
-riscv64/riscv64_rvv.c
-riscv64/riscv64_rvv_signal.c
-riscv64/riscv64_rvv_ptrace.c
-riscv64/riscv64_rvv_restore.c
-riscv64/riscv64_rvv_gadgets.c
-riscv64/riscv64_rvv_ctrl.c
-riscv64/riscv64_fp_rules.c
-riscv64/riscv64_amo_align.c
-arm64/ret_retcache.c
 jit_fuse_ab.sh
 jit_bench.c
-jit_writer_starvation.c
-aes_gcm_accel.c
 native_stdio_redirect.sh
 native_zsh_fork_state.sh
 native_mode.sh
 native_bash_fork_state.sh
 native_signal_write_eintr.sh
-stack_guard_gap.c
-stack_rlimit_pushdown.c
-realfs_long_name.c
-realfs_shared_owner.c
-setsid_thread_group.c
-group_signal_target.c
-signal_sender_tgid.c
-syscall_page_past_eof.c
-x86/rep_interruptible.c
+
+# The suite, in the order it runs.
+x86/avx32_smoke.c              run=i386
+x86/bcd_adjust.c               run=i386
+x86/i386_segment_regs.c        run=i386
+x86/i386_push16.c              run=i386
+x86/i386_old_sigaction.c       run=i386
+x86/i386_futimesat.c           run=i386
+x86/i386_enter_branch16.c      run=i386
+x86/i386_flags_pushf_lahf.c    run=i386
+x86/i386_sse_int.c             run=i386
+x86/i386_sse_shift.c           run=i386
+x86/i386_sse_mov.c             run=i386
+x86/i386_sse_float.c           run=i386
+x86/i386_sse4_int.c            run=i386
+x86/i386_sse4_misc.c           run=i386
+x86/i386_pcmpstr.c             run=i386
+x86/i386_mxcsr.c               run=i386
+x86/i386_bcd.c                 run=i386
+x86/i386_string_ops.c          run=i386
+x86/i386_sse_tiny.c            run=i386
+x86/i386_vex_int.c             run=i386
+x86/i386_vex_float.c           run=i386
+x86/i386_vex_imm.c             run=i386
+x86/i386_vex_move.c            run=i386
+x86/i386_vex_width.c           run=i386
+x86/i386_vex_gpr.c             run=i386
+x86/i386_vex_misc.c            run=i386
+x86/i386_vex_mask.c            run=i386
+x86/i386_vex_bmi.c             run=i386
+x86/i386_vex_fma.c             run=i386
+x86/i386_vex_f16c.c            run=i386
+x86/i386_vex_gather.c          run=i386
+x86/i386_avx512_kmask.c        run=i386
+x86/i386_vex_vvvv3.c           run=i386
+x86/i386_avx512_int.c          run=i386
+x86/i386_avx512_cmp.c          run=i386
+x86/i386_avx512_misc.c         run=i386
+x86/i386_avx512_float.c        run=i386
+x86/i386_avx512_perm.c         run=i386
+x86/i386_avx512_xform.c        run=i386
+x86/i386_avx512_ext.c          run=i386
+x86/i386_avx512_gather.c       run=i386
+x86/i386_vex_ud.c              run=i386
+x86/i386_evex_ud.c             run=i386
+x86/rep_interruptible.c        run=x86
+x86/atomics32.c                run=x86
+x86/atomic_xadd32.c            run=x86
+x86/atomic_cmpxchg32.c         run=x86
+x86/atomic_cmpxchg8b.c         run=x86
+x86/atomic_logic32.c           run=x86
+x86/atomic_lock_contended.c    run=x86
+x86/atomic_neg_not.c           run=x86
+x86/cow_atomic_fault.c         run=x86
+x86/x87_fpu.c                  run=x86
+x86/x87_fsqrt.c                run=x86
+x86/x87_kat.c                  run=x86
+x86/x87_kat_unmasked.c         run=x86
+x86/x87_env.c                  run=x86
+x86/x87_mf.c                   run=x86
+x86/x87_compare_c1.c           run=x86
+x86/x87_trans.c                run=x86
+x86/x87_page_edge.c            run=x86
+x86/alu_flags.c                run=x86
+x86/lock_misaligned.c          run=x86
+x86/priv_gp.c                  run=x86
+x86/movnt_stores.c             run=x86
+x86/sse_align_gp.c             run=x86
+x86/pf_error_code.c            run=x86
+x86/mmap2_high_offset.c        run=x86
+x86/sse_scalar.c               run=x86
+x86/x86_loop.c                 run=x86
+x86/port_io_gpf.c              run=x86
+x86/gpf_siginfo.c              run=x86
+x86/cpuid_xsave.c              run=x86
+x86/cpuid_signature.c          run=x86
+x86/fpu_state_span.c           run=x86
+x86/x86_smc.c                  run=x86
+x86/popf_ac_id.c               run=x86
+x86/null_deref_siginfo.c       run=x86
+x86/smc_patch_race.c           run=x86
+x86/x86_smc_alias.c            run=x86
+x86/x86_fp_env.c               run=x86
+x86/x86_xsave.c                run=x86
+x86/x86_movbe.c                run=x86
+x86/x86_rdtscp.c               run=x86
+x86/x86_lock_ops.c             run=x86
+x86/x86_bt_mem_index.c         run=x86
+x86/x86_sys_desc.c             run=x86
+x86/x86_mmx_x87_alias.c        run=x86
+x86/x86_ud_siginfo.c           run=x86
+x86/x86_prefetch.c             run=x86
+x86/x86_signal_entry_flags.c   run=x86
+x86/x86_cpuid_xgetbv.c         run=x86
+signal_core.c                  run
+fp_env.c                       run
+signal_restart.c               run
+signal_restart_coverage.c      run
+signal_restart_record.c        run
+signal_ignored_restart.c       run
+signal_process_wake_one.c      run
+wake_mask_isolation.c          run
+host_port_leak.c               run
+signal_handler_mask.c          run
+signal_dequeue_order.c         run
+sigwait_kill.c                 run
+signal_stop_restart.c          run
+utimensat_omit.c               run
+stat_time_range.c              run
+anon_inode_names.c             run
+creds_groups_access.c          run root
+sock_optlen.c                  run
+inotify_events.c               run
+posix_timer_exec.c             run
+sock_options.c                 run
+ptrace_attach.c                run
+inet_nat_bind.c                run
+inet_bind_conflict.c           run root
+sock_io_lengths.c              run
+opath_fd_calls.c               run
+timer_thread_id.c              run
+sysv_ipc_perms.c               run root
+write_strips_setid.c           run root
+memfd_seal_maps.c              run
+clone_pidfd_efault.c           run
+sigqueue_limit.c               run
+userns_map_opener.c            run
+proc_fd_across_exec.c          run root
+mq_notify_owner_exit.c         run
+securebits_rules.c             run root
+userns_remount_owner.c         run root
+setns_shared_fs.c              run
+sysv_msg_limits.c              run root
+mm_huge_ranges.c               run
+netlink_rcvbuf_bound.c         run
+unix_inflight_limit.c          run
+seccomp_tsync_clone.c          run
+brk_mremap_edges.c             run
+fd_call_edges.c                run
+sigreturn_system_flags.c       run
+netlink_opener_caps.c          run
+scm_creds_sent_values.c        run
+bind_conflict_families.c       run
+scm_creds_real_ids.c           run root
+reuseport_socket_owner.c       run root
+signal_process_target.c        run
+exec_de_thread.c               run
+jit_writer_starvation.c        run
+tty_hangup_signal.c            run
+tty_hangup_leader_only.c       run
+create_eexist_first.c          run root
+fs_create_trailing_slash.c     run
+fs_open_creat_isdir.c          run
+fs_symlink_trailing_slash.c    run
+fs_final_dot_order.c           run
+fs_nofollow_trailing_slash.c   run
+fs_linkat_flags.c              run
+fs_chown_no_change.c           run
+fs_chown_kills_privs.c         run
+fs_chgrp_membership.c          run
+fs_ctime_updates.c             run root
+proc_ptrace_access.c           run
+seccomp_filter.c               run
+rlimit_enforce.c               run
+nx_enforce.c                   run
+aslr_layout.c                  run
+jit_cache_switch.c             run root
+sigchld_disposition.c          run
+proc_conformance.c             run
+fcntl_lock_validation.c        run
+tty_line_discipline.c          run
+tty_ctty_ioctls.c              run
+tty_job_control.c              run
+tty_open_race.c                run root
+mmap_validation.c              run
+madvise_lazy_reservation.c     run
+mmap_lazy_split_commit.c       run
+mmap_lazy_sparse.c             run
+mmap_hole_scaling.c            run
+mmap_shared_integrity.c        run
+fs_permission_rules.c          run root
+fs_remove_enoent_order.c       run root
+fs_at_validation.c             run
+sock_conformance_opts.c        run
+poll_rdhup_bounds.c            run
+recvmmsg_timeout.c             run
+aio_basic.c                    run
+aio_threads.c                  run
+tty_hangup_reopen.c            run root
+poll_shutwr_dgram.c            run
+poll_pipe_ends.c               run
+poll_default_mask.c            run
+poll_idle_cpu.c                run
+wake_poke_lost.c               run
+mem_guard_small_growth.c       run
+exec_perm_rules.c              run root
+exec_shebang_interpreter.c     run
+exec_empty_env_string.c        run
+execve_arg_max.c               run
+execve_null_argv.c             run
+exec_cred_ids.c                run
+syslog_read_blocks.c           run root
+syslog_read_clear.c            run root
+kmsg_stream.c                  run
+kmsg_records.c                 run root
+resource_limits_sched.c        run
+signal_routing_perms.c         run
+mounts_list_race.c             run root
+sysctl_write_rules.c           run root
+fallocate_modes.c              run
+openat2_resolve.c              run
+splice_vmsplice.c              run
+privs_syscall_misc.c           run
+timeout_and_cpu_timer.c        run
+open_tmpfile.c                 run
+mount_flag_perms.c             run root
+sgid_inherit.c                 run root
+sockopt_conventions.c          run
+tty_canon_queue.c              run
+timer_conventions.c            run
+timer_lateness.c               run
+timer_rearm_wake.c             run
+timer_thread_cpu_early.c       run
+timer_missed_periods.c         run
+itimer_prof_rate.c             run
+mmap_conventions.c             run
+fd_conventions.c               run
+proc_files.c                   run
+signal_conventions.c           run
+dir_tmpfs.c                    run
+futex_validation.c             run
+futex_timeout_duration.c       run
+orphan_pgrp_wait.c             run
+reparent_zombie_notify.c       run
+reparent_to_sibling_thread.c   run
+pdeath_signal.c                run
+wait_clone_child.c             run
+notify_parent_cldstop.c        run
+subreaper_not_inherited.c      run
+reparent_zombie_disposition.c  run
+wait_child_order.c             run
+fork_tgroup_reset.c            run
+rusage_monotonic.c             run
+dirfd_position.c               run
+cross_process_state.c          run
+concurrent_dir_futex.c         run
+sock_bind_refuse.c             run
+unix_listen_nonblock.c         run
+riscv64_ldst_pair.c            run
+arm64_mops.c                   run
+time_clocks_ticks.c            run
+futex_robust_requeue.c         run
+futex_pi.c                     run
+exec_standin_trap.c            run
+futex_shared_mapping.c         run root
+inotify_mask_queue.c           run
+signal_realtime.c              run
+signal_altstack.c              run
+signal_stop_cont.c             run
+signal_forced_trap.c           run
+signal_poll.c                  run
+signal_child_burst.c           run
+eventfd_interrupt.c            run
+futex_core.c                   run
+process_lifecycle.c            run
+pthread_sync.c                 run
+ptrace_group_stop.c            run
+ptrace_group_stop_report.c     run
+ptrace_trap_siginfo.c          run
+swap_roundtrip.c               run
+zswap_roundtrip.c              run
+zswap_fork_cow.c               run
+zram_idle_reclaim.c            run
+ptrace_thread_follow.c         run
+ptrace_detach_survives.c       run
+ptrace_eventmsg.c              run
+ptrace_stop_races.c            run
+ptrace_stop_restart.c          run
+ptrace_seize_trap_stop.c       run
+ptrace_spinning_thread.c       run
+epoll_mod_wake.c               run
+epoll_oneshot_rearm.c          run
+epoll_mod_spurious_wake.c      run
+epoll_data_layout.c            run
+epoll_eloop.c                  run
+epoll_exclusive.c              run
+epoll_dup_add.c                run
+epoll_edge_triggered.c         run
+ptrace_exit_kill.c             run
+ptrace_tracee_exit.c           run
+ptrace_strace_startup.c        run
+ptrace_startup_with_shell.c    run
+ptrace_poke_text.c             run
+ptrace_pokeuser.c              run
+mlock_accounting.c             run
+fcntl_lock.c                   run
+fcntl_ofd.c                    run
+fcntl_setown.c                 run
+at_empty_path.c                run root
+at_absolute_path.c             run
+utimensat_fd.c                 run
+copy_file_range.c              run
+name_to_handle_at.c            run
+sendfile_vhangup.c             run
+pidfd_open.c                   run
+pidfd_zombie.c                 run
+pidfd_clone.c                  run
+pidfd_fdinfo_pid.c             run
+fsopen_move_mount.c            run root
+keyctl_link.c                  run
+mountinfo_epollet.c            run root
+mountinfo_tree.c               run
+mount_bind_id.c                run root
+mount_bind_getpath.c           run root
+mount_bind_busy.c              run root
+chroot_dotdot.c                run root
+proc_link_chroot_escape.c      run root
+proc_net_socket_ids.c          run
+mount_lazy_detached.c          run root
+mntns_basic.c                  run root
+mount_propagation.c            run
+mount_cover_setattr.c          run root
+userns_basic.c                 run root
+userns_nproc.c                 run
+pidns_basic.c                  run
+setns_sandbox.c                run
+netns_basic.c                  run
+netns_veth.c                   run
+connect_refused_adjacent.c     run
+exec_link_by_fd.c              run root
+exec_fd_pathless.c             run root
+tmpfs_accmode.c                run root
+tmpfs_nlink.c                  run root
+unix_dgram_cred.c              run
+unix_abstract_release.c        run
+unix_path_name_release.c       run
+unix_sock_host_isolation.c     run
+unix_bind_dir_perms.c          run
+unix_seqpacket_msgs.c          run
+ambient_caps.c                 run root
+scm_rights_stress.c            run
+scm_rights_bad_fd.c            run
+host_fd_limit.c                run
+fault_report_policy.c          run root
+scm_rights_pidfd.c             run
+fs_conformance.c               run
+process_conformance.c          run
+time_conformance.c             run
+mem_conformance.c              run
+mem_vsz_rss_peaks.c            run
+meminfo_scaling.c              run
+sock_conformance.c             run
+getpeername_smallbuf.c         run
+netlink_route.c                run
+netlink_audit.c                run root
+netlink_blocking_recv.c        run
+sock_timeo_eintr.c             run
+mount_flags.c                  run root
+mount_bind_rbind.c             run root
+chroot_mountinfo.c             run root
+time64_nsec_padding.c          run
+pwritev2_flags.c               run
+jit_fork_inherit.c             run
+namespace_errno.c              run root
+fcntl_getfl_flags.c            run
+fuse_basic.c                   run root
+fuse_userns.c                  run
+fuse_fsopen.c                  run root
+fuse_threaded_daemon.c         run root
+native_stdio_lock.c            run
+native_sed.c                   run
+native_dash_patterns.c         run
+native_fnmatch_applets.c       run
+native_zsh_blocked_sigchld.c   run
+native_stty.c                  run
+native_ln.c                    run
+native_tar_quoting.c           run
+native_coreutils.c             run
+native_applet_race.c           run
+native_tz_roots.c              run root
+native_libc_state.c            run
+native_abort.c                 run
+native_net_options.c           run
+unaligned_page_edge.c          run
+tlb_collide.c                  run
+devtmpfs_mount.c               run
+clone_error_cleanup.c          run
+uts_namespace.c                run root
+setns_join.c                   run root
+xattr_ops.c                    run
+file_caps_exec.c               run root
+rseq_register.c                run
+mqueue_ops.c                   run
+ipc_namespace.c                run root
+posix_timer_fork.c             run
+vfork_fatal_signal.c           run
+vfork_exec_stale_jit.c         run
+getppid_thread.c               run
+concurrent_exec_tlb.c          run
+exec_i386_fault_addr.c         run
+native_exec_cloexec.c          run
+native_ptrace_group_stop.c     run
+random_seed.c                  run
+getrusage_group.c              run
+proc_pid_stat_cputime.c        run
+pty_line_discipline.c          run
+proc_pid_io.c                  run
+taskstats_genl.c               run
+acct_records.c                 run root
+tmpfs_mmap.c                   run
+tmpfs_statfs.c                 run
+tmpfs_append.c                 run
+memfd_mmap.c                   run
+mount_stdev.c                  run
+mount_cross_dev.c              run
+mount_fake_long_source.c       run root
+cgroup2_rmdir.c                run root
+cgroup2_live.c                 run root
+unix_peercred_before_accept.c  run
+mmap_truncate_sigbus.c         run
+null_page_fault.c              run
+null_call_siginfo.c            run
+lseek_errno_window.c           run
+signalfd_epoll_deadlock.c      run
+pidfd_epoll_deadlock.c         run
+signalfd_thread_group.c        run
+wayland_scm_shm.c              run
+chroot_getcwd.c                run root
+iovec_abi_marshal.c            run
+fakefs_type_race.c             run
+fakefs_casefold.c              run
+fakefs_inode_alias.c           run
+fifo_open_creat_deadlock.c     run
+proc_stat_monotonic.c          run
+proc_uptime_clock.c            run
+clock_boot_origin.c            run
+vdso_clock.c                   run
+counter_ns.c                   run
+proc_loadavg_rises.c           run
+blocked_wait_state.c           run
+proc_readdir_tgid.c            run
+proc_field_layout.c            run
+proc_cmdline_environ.c         run
+proc_read_snapshot.c           run
+proc_read_writeonly.c          run root
+proc_pid_exit_race.c           run
+sock_conn_error.c              run
+sock_getfd_errno.c             run
+sock_nosignal.c                run
+inotify_close_race.c           run
+inotify_mount_paths.c          run
+inotify_bind_alias.c           run root
+inotify_fionread.c             run
+statx_mnt_id_timerfd.c         run
+timerfd_settime_readiness.c    run
+opath_symlink_pidfd_wait.c     run
+pidfd_self_exit_deadlock.c     run
+prctl_capbset_drop.c           run
+oom_score_adj.c                run root
+sysv_ipc.c                     run
+shm_rmid_attach.c              run
+accept_rcvtimeo.c              run
+accept_herd_single_winner.c    run
+accept_kill.c                  run
+accept_emfile.c                run
+socket_kill.c                  run
+inaddr_any_iface.c             run
+udp_connect_port0.c            run
+procfd_reopen.c                run
+opath_proc_nameless.c          run
+opath_open_flags.c             run
+proc_link_deleted.c            run
+siocoutq.c                     run
+sock_ifconf_sizing.c           run
+signal_group_blocked_eintr.c   run
+scm_credentials_rules.c        run
+unix_scm_before_accept.c       run
+unix_recv_name.c               run
+x86_unaligned_lock.c           run
+epoll_nested.c                 run root
+tmpfs_exec.c                   run root
+kcmp.c                         run
+pixman_accel.c                 run
+pixman_shim.c                  run
+aes_gcm_accel.c                run
+file_perms.c                   run root
+ftruncate_fd_mode.c            run
+syscall_wiring.c               run
+sysfs_cpu_topology.c           run
+cpu_count_agree.c              run
+sysfs_dev_ns.c                 run root
+sysfs_power_supply.c           run
+proc_ish_arch.c                run
+proc_ish_host_state.c          run
+stack_guard_gap.c              run
+stack_rlimit_pushdown.c        run
+realfs_long_name.c             run root
+realfs_shared_owner.c          run
+virtgpu_node.c                 run
+setsid_thread_group.c          run
+group_signal_target.c          run
+signal_sender_tgid.c           run
+syscall_page_past_eof.c        run
+aokfs_mmap.c                   run
+hardlink_proc_path.c           run
+x86/amd64_regress.c            run=amd64
+x86/amd64_popcnt.c             run=amd64
+x86/amd64_cmpxchg.c            run=amd64
+x86/amd64_xadd.c               run=amd64
+x86/amd64_muldiv.c             run=amd64
+x86/amd64_push_rm.c            run=amd64
+x86/amd64_alu_mem.c            run=amd64
+x86/amd64_xchg_mem.c           run=amd64
+x86/amd64_shift.c              run=amd64
+x86/amd64_0f_rm.c              run=amd64
+x86/amd64_misc_rm.c            run=amd64
+x86/amd64_sse_int.c            run=amd64
+x86/amd64_sse_shift.c          run=amd64
+x86/amd64_sse_mov.c            run=amd64
+x86/amd64_sse_float.c          run=amd64
+x86/amd64_sse_ud.c             run=amd64
+x86/amd64_sse4_int.c           run=amd64
+x86/amd64_sse4_misc.c          run=amd64
+x86/amd64_pcmpstr.c            run=amd64
+x86/amd64_mxcsr.c              run=amd64
+x86/amd64_pushf_popf.c         run=amd64
+x86/amd64_ret_pop.c            run=amd64
+x86/amd64_moffs_stack16.c      run=amd64
+x86/amd64_loop_addr32.c        run=amd64
+x86/amd64_string_ops.c         run=amd64
+x86/avx_regress.c              run=amd64
+x86/amd64_incdec.c             run=amd64
+x86/amd64_ff_indirect.c        run=amd64
+x86/amd64_odd_shapes.c         run=amd64
+x86/amd64_addr32.c             run=amd64
+x86/amd64_cmpxchg16b.c         run=amd64
+x86/amd64_0fae.c               run=amd64
+x86/amd64_iret.c               run=amd64
+x86/amd64_time64_enosys.c      run=amd64
+x86/amd64_x87_cache.c          run=amd64
+x86/amd64_singlestep.c         run=amd64
+x86/amd64_segment_regs.c       run=amd64
+x86/amd64_gs_base.c            run=amd64
+x86/amd64_sse_tiny.c           run=amd64
+x86/amd64_vex_int.c            run=amd64
+x86/amd64_vex_float.c          run=amd64
+x86/amd64_vex_imm.c            run=amd64
+x86/amd64_vex_move.c           run=amd64
+x86/amd64_vex_width.c          run=amd64
+x86/amd64_vex_gpr.c            run=amd64
+x86/amd64_vex_misc.c           run=amd64
+x86/amd64_vex_mask.c           run=amd64
+x86/amd64_vex_bmi.c            run=amd64
+x86/amd64_vex_fma.c            run=amd64
+x86/amd64_vex_f16c.c           run=amd64
+x86/amd64_vex_gather.c         run=amd64
+x86/amd64_avx512_kmask.c       run=amd64
+x86/amd64_avx512_int.c         run=amd64
+x86/amd64_avx512_cmp.c         run=amd64
+x86/amd64_avx512_misc.c        run=amd64
+x86/amd64_avx512_float.c       run=amd64
+x86/amd64_avx512_perm.c        run=amd64
+x86/amd64_avx512_xform.c       run=amd64
+x86/amd64_avx512_ext.c         run=amd64
+x86/amd64_avx512_gather.c      run=amd64
+x86/amd64_vex_ud.c             run=amd64
+x86/amd64_evex_ud.c            run=amd64
+arm64/atomics64.c              run=arm64
+arm64/arm64_lse_gadgets.c      run=arm64
+arm64/arm64_vldst_gadgets.c    run=arm64
+arm64/arm64_sha512_crc32.c     run=arm64
+arm64/arm64_regress.c          run=arm64
+arm64/vector_smoke.c           run=arm64
+arm64/simd_elem_moves.c        run=arm64
+arm64/simd_three_same.c        run=arm64
+arm64/alu_ospec.c              run=arm64
+arm64/ldst_lspec.c             run=arm64
+arm64/vldst_lspec.c            run=arm64
+arm64/smc_stale_block.c        run=arm64
+arm64/ret_retcache.c           run=arm64
+arm64/stlr_ldar_publish.c      run=arm64
+arm64/ptrace_singlestep.c      run=arm64
+riscv64/ptrace_regset.c        run=riscv64
+riscv64/jalr_retcache.c        run=riscv64
+riscv64/alu_pair.c             run=riscv64
+riscv64/branch_pair.c          run=riscv64
+riscv64/riscv64_pair_fusion.c  run=riscv64
+riscv64/rcache_run.c           run=riscv64
+riscv64/riscv64_singlestep.c   run=riscv64
+singlestep_fused.c             run=arm64,riscv64
+arm64/ands_bcond_fusion.c      run=arm64
+arm64/cbz_tbz.c                run=arm64
+arm64/pair_fusion.c            run=arm64
+arm64/stitch_run.c             run=arm64
+arm64/adc_mul_ospec.c          run=arm64
+arm64/alu_shift_ospec.c        run=arm64
+arm64/hle_loop.c               run=arm64
+arm64/dc_zva.c                 run=arm64
+arm64/fcvt_half.c              run=arm64
+arm64/cpu_identity.c           run=arm64
+arm64/arm64_fp_env.c           run=arm64
+arm64/arm64_lrcpc.c            run=arm64
+arm64/arm64_pac_ret.c          run=arm64
+riscv64/riscv64_fp_env.c       run=riscv64
+riscv64/riscv64_rva23_scalar.c run=riscv64
+riscv64/riscv64_rva23_fp.c     run=riscv64
+riscv64/riscv64_rvv.c          run=riscv64
+riscv64/riscv64_rvv_signal.c   run=riscv64
+riscv64/riscv64_rvv_ptrace.c   run=riscv64
+riscv64/riscv64_rvv_restore.c  run=riscv64
+riscv64/riscv64_rvv_gadgets.c  run=riscv64
+riscv64/riscv64_rvv_ctrl.c     run=riscv64
+riscv64/riscv64_fp_rules.c     run=riscv64
+riscv64/riscv64_amo_align.c    run=riscv64

@@ -469,11 +469,11 @@ sh /AOK/tests/setup-regressions.sh --install-deps --run   # build and run everyt
 sh /AOK/tests/setup-regressions.sh --only fs_conformance,futex_core --run
 ```
 
-Adding a test means dropping the source in `tests/manual/` and listing it in
-[fs/aok-tests.manifest](fs/aok-tests.manifest), which is what publishes it to
-`/AOK/tests`, plus [tests/manual/setup-regressions.sh](tests/manual/setup-regressions.sh)
-so it is built and run. A test missing from the manifest is silently absent on
-device.
+Adding a test means dropping the source in `tests/manual/` and adding one line
+to [fs/aok-tests.manifest](fs/aok-tests.manifest), marked `run` (or
+`run=arm64` and so on for one guest, and `root` if it needs uid 0). The
+manifest both publishes the source to `/AOK/tests` and is the list
+`setup-regressions.sh` builds and runs; its header describes the columns.
 
 Three suites are the exception: `native_zsh_fork_state.sh` (119 cases),
 `native_bash_fork_state.sh` (20) and `native_stdio_redirect.sh` are shell
