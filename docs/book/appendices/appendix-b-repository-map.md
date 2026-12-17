@@ -44,8 +44,9 @@ Each of these decides whether work is visible, and none of them errors:
 
 1. `fs/aok-*.manifest` — a file not listed is absent from `/AOK` on device
    (Chapter 21).
-2. `tests/manual/setup-regressions.sh` — two lines, `need_file` and
-   `all_tests`; plus the manifest above (Chapter 9).
+2. The `run` column of `fs/aok-tests.manifest` — a test listed without it is
+   served in `/AOK/tests` but never built or run, because
+   `setup-regressions.sh` takes its list from that file (Chapter 9).
 3. `kernel/native.c` — the registry; `/AOK/native` is served from it
    (Chapter 22).
 4. The Xcode knobs mirroring meson's options — a feature with no knob never

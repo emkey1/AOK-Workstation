@@ -1,12 +1,26 @@
 # Release Notes Since `builds/iSH-AOK_573`
 
-3 commits, and one fix: a terminal that showed its prompt and took no typing.
+143 commits. Most of them are a cleanup of the source code that changes nothing
+you can see: the largest files are split into pieces and the copied code is
+merged, with every move checked to leave the compiled code the same. Around it:
+a System Console that could stop taking typing, `halt` and `shutdown -h` on
+Devuan, a shell command for notifications, and a few system calls that now
+answer as Linux's do.
 
 ## Before you update
 
 **Saved sessions from 573 will not restore.** An image is tied to the build that
 saved it. The guest boots fresh, and the resume picker marks such an image "can't be
 restored".
+
+## New
+
+- **`/AOK/tools/notify.sh` posts a notification from the shell**, without
+  writing the JSON `/dev/notification` takes. `notify.sh "make finished"` is a
+  body alone, `notify.sh Build "make finished"` a title and a body, and options
+  cover the rest: sound, delay, repeat, a link, an image, buttons, `--clear`.
+  `-n` prints the JSON instead of posting it. `tail -1 log | notify.sh -t Build
+  -b -` takes the body from standard input. See `/AOK/docs/notifications.md`.
 
 ## Fixed
 
@@ -16,35 +30,70 @@ restored".
   `login:` and took no typing until the app was started again. init, the boot
   scripts and getty all open the console while the app is still launching, so it
   came and went with timing. An open now waits for the one before it, and both
-  get the same terminal.
-
-  It was reported from an iPhone as a terminal that did not respond while the
-  rest of the app was fine. That phone was not at hand, so this is the defect
-  that fits the report; the report itself was not reproduced.
+  get the same terminal. It was reported from an iPhone as a terminal that did
+  not respond while the rest of the app was fine; that report itself was not
+  reproduced.
+- **`halt` and `shutdown -h now` work on Devuan.** The guest went to runlevel 0,
+  remounted its root read-only, and stayed there, because the kernel refused the
+  `reboot()` call sysvinit and systemd make last. Halting, powering off and
+  restarting now stop the machine, and the app shows its **System Halted**
+  alert. AOK-Workstation cannot restart itself, so a restart halts too.
+- **Programs that read an `/AOK` file through `poll` no longer wait for ever.**
+  busybox `sh`'s `read` polls before reading, so `read x < /AOK/tests/README.txt`
+  hung. These files are now always ready, as a Linux file is.
+- **`recvmmsg` honours its timeout and waits for the rest of the batch**, as
+  Linux does. It used to return after the first message whatever was asked, and
+  ignored a bad or unreadable timeout.
+- **i386: two old system calls answer.** The original `sigaction` (67), which a
+  static binary from an older libc uses to install a signal handler, and
+  `futimesat` (299) both failed with `ENOSYS`.
+- **amd64: system calls 403 to 423 fail with `ENOSYS`**, as on x86_64 Linux.
+  They are the 32-bit ABIs' `*_time64` calls, and fourteen of them had been
+  answered on amd64, one with the wrong layout. Only a program probing for them
+  could tell.
 
 ## Behind the scenes
 
-- **The book's regression-suite appendix is current**: 661 test programs.
+- **The source cleanup** (Phases 0 to 5 of `docs/code_cleanup_plan.md`). Files
+  of tens of thousands of lines are now directories of pieces: `fs/sock.c` became
+  `fs/sock/`, and `jit/gen.c`, `jit/jit.c`, the gadget file `math.S`,
+  `kernel/calls.c`, `kernel/signal.c`, `kernel/checkpoint.c`,
+  `kernel/native_libc.c` and the big Objective-C controllers were split the same
+  way. Each move was checked function by function to compile to the same machine
+  code (`tools/check-same-code.sh`). The few real merges of copied code were
+  checked with the full regression suite and, where the code is hot, a benchmark:
+  the speed is the same within 2%. The run loops in `jit/jit.c` are not touched
+  yet; they come last.
+- **One list of tests.** Each test is one line in `fs/aok-tests.manifest`, which
+  both publishes it to `/AOK/tests` and tells `setup-regressions.sh` to build and
+  run it, on which guests and whether as root. Tests that were shipped but never
+  run (`aio_basic`, `aio_threads`, `tty_hangup_reopen`, x86's `atomics32`) run
+  now, and tests listed where they can only skip are listed only where they run.
+- **`meson.build`** is split into a file per directory, with compile commands
+  byte-identical to before.
+- **Every checked-in generated file is checked against its generator**
+  (`tools/check-generated.py`, 80 files). It found two stale; both are
+  regenerated.
+- **The book's regression-suite appendix is current**: 665 test programs, 615 of
+  them listed.
 
 ## Tested
 
-This build was made to have a build at Apple, and was tested as far as its one
-change goes. The full release gate was **not** run.
+- **The full release gate** on an M5 MacBook Pro, on the code of this build: no
+  failures on Alpine arm64 (410 tests), i386 (432), amd64 (433) and riscv64
+  (399), Devuan arm64 (410) and amd64 (433), the seven configuration passes
+  (zram, zswap, the memory guard, cross-device, crypto, pixman and a shared real
+  filesystem) and the native-mode leg (115). `native_net_options` did not run:
+  SmallCLUE's ping hears no reply on the command-line build.
+- **On an M4 iPad Pro**, each root booted under its own init: no failures on
+  Devuan 6 arm64 (437 tests), Alpine 3.24 aarch64 (437), x86_64 (519) and i386
+  (500), and Alpine 3.23 riscv64 (427). Each skips the six tests a device cannot
+  run (the forced-eviction swap controls, the memory guard's environment, and the
+  ping above), and the riscv64 root also has no libpixman.
+- **The System Console fix** in an iPhone simulator (iOS 27.0) with the Devuan
+  arm64 root under its own init. The new test, `tty_open_race`, has eight
+  programs open an unused console together. With the race held open for 20 ms,
+  the build without the fix gave them separate terminals in 200 rounds of 200;
+  the build with it, in none of 200.
 
-- **The fix**, in an iPhone simulator (iOS 27.0) with the Devuan arm64 root booted
-  under its own init. The new test, `tty_open_race`, has eight programs open an
-  unused console together and checks that they share one terminal. With the race
-  held open for 20 ms, the build without the fix gave them separate terminals in
-  200 rounds of 200, as many as 8 at once; the build with the fix, in none of 200.
-  Without that delay the race is too short for the test to hit while the app is
-  idle: 400 rounds found nothing in either build. So the test passing says less
-  than the test failing would.
-- **Typing**, in the same simulator with the fixed build: the Session Shell ran
-  what was typed, and the System Console's `login:` answered `root` with
-  `Password:`.
-- **The terminal tests** on an M5 MacBook Pro, all nine of them, on the six roots
-  the gate uses (Alpine i386, amd64, arm64 and riscv64; Devuan arm64 and amd64):
-  no failures.
-
-**Not run:** the rest of the guest regression suite, the end-to-end test, and
-anything on a device.
+**Not run:** the end-to-end test, and anything on an iPhone.
