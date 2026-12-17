@@ -1,6 +1,6 @@
 # Release Notes Since `builds/iSH-AOK_573`
 
-143 commits. Most of them are a cleanup of the source code that changes nothing
+Version 1.3.2, build 574. 145 commits. Most of them are a cleanup of the source code that changes nothing
 you can see: the largest files are split into pieces and the copied code is
 merged, with every move checked to leave the compiled code the same. Around it:
 a System Console that could stop taking typing, `halt` and `shutdown -h` on
