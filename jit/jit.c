@@ -844,14 +844,680 @@ static inline bool jit_should_yield(struct jit *jit, struct cpu_state *cpu) {
     return cpu_take_poke(cpu);
 }
 
-static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
-    struct jit *jit = cpu->mmu->jit;
+// The run loop: one body for the five guests the JIT runs (i386, arm64,
+// riscv64, ppc64, amd64). Until 2026-12 it was four copies, i386's first and
+// the others cloned from it, each since fixed on its own; every difference
+// between them that changes what runs is kept here, as a test of `g`, and
+// docs/code_cleanup_plan.md (Phase 6) lists them all with the reason each
+// stays.
+//
+// `g` is a constant at every call (one small function per guest, below), and
+// the body is always inlined into it, so each guest gets its own copy with the
+// other guests' branches folded away: the same machine code shape the separate
+// copies had, not a per-block test of the guest. The crash-recovery
+// sigsetjmp stays in jit_run_to_interrupt, because a function that calls
+// sigsetjmp cannot be inlined.
+enum jit_loop_guest {
+    JIT_LOOP_I386,
+    JIT_LOOP_ARM64,
+    JIT_LOOP_RISCV64,
+    JIT_LOOP_PPC64,
+    JIT_LOOP_AMD64,
+};
 
-    // Install EXC_BAD_ACCESS on this thread once, for JIT crash recovery.
-    // Thread-level exception ports are scoped to only this pthread; no other
-    // thread in the process is affected.  Cost is one Mach call per OS thread
-    // lifetime (guarded by a thread-local flag), not per jit_enter call.
-    jit_host_fault_thread_init();
+#define JIT_LOOP_INLINE static inline __attribute__((always_inline))
+
+JIT_LOOP_INLINE guest_addr_t jit_loop_pc(const struct cpu_state *cpu, enum jit_loop_guest g) {
+    switch (g) {
+    case JIT_LOOP_I386:    return cpu->eip;
+    case JIT_LOOP_ARM64:   return cpu->arm64_pc;
+    case JIT_LOOP_RISCV64: return cpu->riscv64_pc;
+    case JIT_LOOP_PPC64:   return cpu->ppc64_pc;
+    case JIT_LOOP_AMD64:   return cpu->amd64_rip;
+    }
+    __builtin_unreachable();
+}
+
+// lock(), with its lockstats site named for the guest's loop as it was named
+// before the merge, so the statistics attribute the loop's locking as they
+// did (sites are keyed by lock group and name; riscv64 and ppc64 shared one
+// function).
+JIT_LOOP_INLINE void jit_loop_plain_lock(lock_t *l, enum jit_loop_guest g) {
+    static const char *const names[] = {
+        [JIT_LOOP_I386] = "cpu_step_to_interrupt",
+        [JIT_LOOP_ARM64] = "cpu_step_to_interrupt_arm64",
+        [JIT_LOOP_RISCV64] = "cpu_step_to_interrupt_gadget64",
+        [JIT_LOOP_PPC64] = "cpu_step_to_interrupt_gadget64",
+        [JIT_LOOP_AMD64] = "cpu_step_to_interrupt_amd64_frontend",
+    };
+    static struct lock_site *sites[JIT_LOOP_AMD64 + 1];
+    if (lockstats_on && sites[g] == NULL)
+        sites[g] = lockstats_site(lock_group_name(l), names[g]);
+    mylock_at(l, 0, lockstats_on ? sites[g] : NULL);
+}
+
+// The amd64 engine takes jit->lock through the crash-tracked pair, so a fault
+// while it holds the lock releases it (jit_crash_fn); the others take it
+// plainly.
+JIT_LOOP_INLINE void jit_loop_lock(struct jit *jit, enum jit_loop_guest g) {
+    if (g == JIT_LOOP_AMD64)
+        jit_crash_track_mutex_lock(&jit->lock);
+    else
+        jit_loop_plain_lock(&jit->lock, g);
+}
+
+JIT_LOOP_INLINE void jit_loop_unlock(struct jit *jit, enum jit_loop_guest g) {
+    if (g == JIT_LOOP_AMD64)
+        jit_crash_track_mutex_unlock(&jit->lock);
+    else
+        unlock(&jit->lock);
+}
+
+// The x86 guests check translated code against later writes to it
+// (code_writes.inc); the gadget-only guests do not.
+JIT_LOOP_INLINE bool jit_loop_checks_code_writes(enum jit_loop_guest g) {
+    return g == JIT_LOOP_I386 || g == JIT_LOOP_AMD64;
+}
+
+JIT_LOOP_INLINE struct jit_block *jit_loop_compile(guest_addr_t ip, struct tlb *tlb,
+        bool check_code, bool *fallback_to_interp, enum jit_loop_guest g) {
+    switch (g) {
+    case JIT_LOOP_I386:    return jit_compile_consistent(ip, tlb, check_code);
+    case JIT_LOOP_ARM64:   return jit_block_compile_arm64(ip, tlb);
+    case JIT_LOOP_RISCV64: return jit_block_compile_riscv64(ip, tlb);
+    case JIT_LOOP_PPC64:   return jit_block_compile_ppc64(ip, tlb);
+    case JIT_LOOP_AMD64:   return jit_compile_consistent_amd64(ip, tlb, check_code, fallback_to_interp);
+    }
+    __builtin_unreachable();
+}
+
+// Read once per entry, not per dispatch. The gadget half of each of these
+// levers is chosen at translation time (gen_step_arm64's BR/BLR/RET case,
+// riscv64's jalr, amd64_sret), so a mid-run flip only takes effect for newly
+// compiled blocks regardless -- publishing per-entry keeps the OFF arm free of
+// the store instead of making it pay for a cache nothing reads. i386 and ppc64
+// have no return cache keyed this way.
+JIT_LOOP_INLINE bool jit_loop_publishes_ret_cache(enum jit_loop_guest g) {
+    switch (g) {
+    case JIT_LOOP_I386:    return false;
+    case JIT_LOOP_ARM64:   return (arm64_jit_fuse_mask() & JIT_FUSE_A64_RETCACHE) != 0;
+    case JIT_LOOP_RISCV64: return (riscv64_jit_fuse_mask() & JIT_FUSE_RV_RETCACHE) != 0;
+    case JIT_LOOP_PPC64:   return false;
+    case JIT_LOOP_AMD64:   return (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_RETCACHE) != 0;
+    }
+    __builtin_unreachable();
+}
+_Static_assert(JIT_RETURN_CACHE_SIZE == 4096,
+        "LINKREG_RET_CACHE_HASH and jalr_cached's ubfx width must agree");
+
+// Only i386 has a switch for chaining as a whole outside the patch loop
+// (ISH_I386_NOCHAIN); amd64's (ISH_AMD64_NOCHAIN) is tested per slot, in
+// jit_loop_chain_matches.
+JIT_LOOP_INLINE bool jit_loop_chaining_enabled(enum jit_loop_guest g) {
+    return g == JIT_LOOP_I386 ? i386_jit_chaining_enabled() : true;
+}
+
+// Whether the previous block's branch word `slot` still names `addr` and can
+// be patched to jump straight to it. i386's words hold the 32-bit target.
+// The 64-bit guests' unchained targets carry bit 63 (control.S's tagged-word
+// scheme) over a 48-bit address; a patched word is a host code pointer with
+// bit 63 clear, so requiring the tag makes re-checking an already-patched
+// slot a no-op instead of a (low-probability) false re-patch.
+JIT_LOOP_INLINE bool jit_loop_chain_matches(unsigned long *slot, guest_addr_t addr,
+        enum jit_loop_guest g) {
+    if (g == JIT_LOOP_AMD64 && !amd64_jit_chaining_enabled())
+        return false;
+    if (slot == NULL)
+        return false;
+    if (g == JIT_LOOP_I386)
+        return (*slot & 0xffffffff) == addr;
+    return (*slot >> 63) != 0 && (*slot & 0xffffffffffffULL) == addr;
+}
+
+// The OOM ladder's flush: take the jetsam write lock and free every block
+// already invalidated, after invalidating every block first when `all`.
+// Raise write_wanted before write_lock so threads executing in jit_enter see
+// it at the next block boundary and exit promptly, releasing their read locks
+// without waiting for the cycle counter.
+JIT_LOOP_INLINE void jit_loop_oom_flush(struct jit *jit, struct jit_block **cache,
+        struct jit_frame *frame, bool all, enum jit_loop_guest g) {
+    atomic_fetch_add_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
+    if (jetsam_write_lock_timed(jit)) {
+        if (all)
+            jit_invalidate_all(jit); // takes and releases jit->lock itself
+        jit_loop_plain_lock(&jit->lock, g);
+        jit_free_jetsam(jit);
+        unlock(&jit->lock);
+        atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
+        pthread_rwlock_unlock(&jit->jetsam_lock.l);
+        memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
+        memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+        frame->last_block = NULL;
+    }
+    atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
+}
+
+// How jit_loop left, for jit_run_to_interrupt to finish.
+enum {
+    // Still holding jetsam_lock for read: release it.
+    JIT_LOOP_HELD = 1 << 0,
+    // Run amd64's interpreter once every lock and the crash state are let go,
+    // and return what it returns.
+    JIT_LOOP_INTERP = 1 << 1,
+};
+
+// Called with jetsam_lock held for read and the crash unwind armed. Returns
+// the interrupt with the frame synced out to *cpu, and says in *out how it
+// left.
+JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit *jit,
+        struct jit_block **cache, struct jit_frame *frame,
+        const enum jit_loop_guest g, unsigned *out) {
+    enum { AMD64_FRONTEND_TIMER_BLOCK_QUANTUM = 1024 };
+    const bool publish_ret_cache = jit_loop_publishes_ret_cache(g);
+
+    // Track cleanup_seq locally (NOT in frame, which would corrupt assembly
+    // gadget offsets for ret_cache — see frame.h "keep in sync with asm").
+    // The loop drops jetsam_lock around block compilation (below). While it is
+    // dropped, another thread can take the write lock and run jit_free_jetsam(),
+    // freeing blocks still referenced by the cache[] and the assembly
+    // ret_cache; cleanup_seq is bumped under the write lock after each free,
+    // so a change means purge those dangling pointers before dereferencing
+    // them. (The amd64 engine was once missing this guard, which let a stale
+    // cache[] entry reach jit_block_disconnect() on freed memory and fault.)
+    unsigned last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
+    // i386's INT_GPF retry (below).
+    guest_addr_t last_retry_ip = 0;
+    guest_addr_t last_retry_addr = 0;
+    bool last_retry_write = false;
+    unsigned last_retry_count = 0;
+    // amd64's timer: blocks entered this call. The other guests count
+    // cpu.cycle instead, which carries over from one call to the next.
+    unsigned blocks_executed = 0;
+
+    *out = JIT_LOOP_HELD;
+    int interrupt = INT_NONE;
+    while (interrupt == INT_NONE) {
+        // Another task thread can change this address space while we are still
+        // running translated blocks. Revalidate the software TLB at block
+        // boundaries so stale cached host pointers do not survive mmap/munmap/COW.
+        // Compare the mmu pointer too: after execve swaps in a fresh mm, the new
+        // change counter can numerically collide with the old snapshot (change
+        // ids are seeded uniquely per mm but increment locally), and a
+        // counter-only check would leave the TLB pointing at the freed mm. The
+        // gadget-only guests have no refresh on entry, so for them this is also
+        // the first one after execve.
+        if (tlb->mmu != cpu->mmu || tlb->mem_changes != cpu->mmu->changes)
+            tlb_refresh(tlb, cpu->mmu);
+
+        // Check write_wanted before any potentially slow operation (block lookup,
+        // compilation). This ensures we release the read lock promptly even if we
+        // haven't reached jit_enter yet — e.g. while waiting for jit->lock or
+        // inside jit_block_compile under debug malloc.
+        //
+        // The amd64 engine used to check only the poke flag here, so a thread
+        // burning CPU in guest code held jetsam_lock for read across up to
+        // AMD64_FRONTEND_TIMER_BLOCK_QUANTUM (1024) entries of up to
+        // chain_budget (8192) chained blocks each -- millions of blocks -- with
+        // write_wanted raised the whole time. The writer polls trywrlock every
+        // 5ms for five seconds and never once found the lock free, so
+        // jit_cleanup_jetsam_if_needed burned its entire timeout having freed
+        // nothing. That was jit_writer_starvation's 18-second pthread_create on
+        // a glibc amd64 root: glibc's pthread_create maps and unmaps enough per
+        // thread to keep the jetsam list non-empty, so every sibling returning
+        // from the JIT lined up behind the same spinner (20000 bare
+        // create/joins took 19.2s on Devuan amd64 against 1.7s on Alpine).
+        if (jit_should_yield(jit, cpu)) {
+            interrupt = INT_TIMER;
+            jit_frame_sync_out(cpu, frame);
+            break;
+        }
+        guest_addr_t ip = jit_loop_pc(&frame->cpu, g);
+        if (unlikely(guestprof_on))
+            guestprof_pc(ip, 0);
+        if (g == JIT_LOOP_AMD64 && unlikely(amd64_frontend_debug_active()) &&
+                amd64_cc1_force_interp_block(ip)) {
+            frame->last_block = NULL;
+            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+            jit_frame_sync_out(cpu, frame);
+            // If an explicit RIP range is set (ISH_AMD64_FORCE_INTERP_LO/_HI), run
+            // the interpreter ONLY while rip stays in the range, then hand back to
+            // the JIT. A tight range isolates a single instruction, so a bisection
+            // pins the exact faulty gadget instead of the whole interp-until-syscall
+            // stretch. (debug path; single-threaded use.) Otherwise (cc1 ranges /
+            // "all") keep the original interp-until-interrupt behavior.
+            if (getenv("ISH_AMD64_FORCE_INTERP_HI") != NULL) {
+                bool saved_tf = cpu->tf;
+                int rc = INT_DEBUG;
+                while (amd64_cc1_force_interp_block(cpu->amd64_rip)) {
+                    cpu->tf = 1;
+                    rc = cpu_run_to_interrupt_amd64(cpu, tlb);
+                    if (rc != INT_DEBUG)
+                        break;
+                }
+                cpu->tf = saved_tf;
+                frame->cpu = *cpu;
+                frame->cpu.eip = (dword_t) frame->cpu.amd64_rip;
+                if (rc == INT_DEBUG)
+                    continue; // rip left the range; resume the JIT
+                // a real interrupt fired mid-range; return it
+                jit_frame_sync_out(cpu, frame);
+                return rc;
+            }
+            jit_frame_sync_out(cpu, frame);
+            *out = JIT_LOOP_HELD | JIT_LOOP_INTERP;
+            return INT_NONE;
+        }
+        size_t cache_index = jit_cache_hash(ip);
+        struct jit_block *block = cache[cache_index];
+        if (g == JIT_LOOP_AMD64)
+            amd64_jit_debug("frontend enter ip=%llx comm=%s abi=%d",
+                    (unsigned long long) ip,
+                    current != NULL ? current->comm : "(null)",
+                    current != NULL ? current->abi : -1);
+        if (block == NULL || block->addr != ip || block->is_jetsam) {
+            // Another thread may have it: look in the shared table under the
+            // bucket's own lock first (jit.lookup_lock), and take the jit's
+            // lock only to translate. amd64 has no such fast path.
+            block = g == JIT_LOOP_AMD64 ? NULL : jit_lookup_shared(jit, ip);
+            if (block != NULL) {
+                cache[cache_index] = block;
+            } else {
+            jit_loop_lock(jit, g);
+            block = jit_lookup(jit, ip);
+            if (block == NULL) {
+                uint64_t code_write_seq = 0;
+                bool check_code = false;
+                if (jit_loop_checks_code_writes(g)) {
+                    code_write_seq = jit_code_write_prepare(jit, ip, tlb);
+                    check_code = jit_code_written(jit, ip);
+                }
+                // Compile outside jetsam_lock: jit_block_compile allocates memory,
+                // and under debug malloc (guard pages + scribbling) this is very slow.
+                // Holding jetsam_lock during compilation starves jetsam write-lock
+                // waiters, and can chain-deadlock when malloc zone locks are contested
+                // between goroutines that do and don't yet hold jetsam_lock.
+                jit_loop_unlock(jit, g);
+                jit_crash_lock = NULL;  // Lock released; disable crash recovery until re-acquired
+                if (g == JIT_LOOP_AMD64) {
+                    frame->last_block = NULL;
+                    memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+                }
+                pthread_rwlock_unlock(&jit->jetsam_lock.l);
+
+                if (g != JIT_LOOP_AMD64 && jit_should_yield(jit, cpu)) {
+                    jit_frame_sync_out(cpu, frame);
+                    *out = 0;
+                    return INT_TIMER;
+                }
+
+                bool fallback_to_interp = false;
+                block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g);
+
+                if (block == NULL && g == JIT_LOOP_AMD64) {
+                    // No OOM ladder: the amd64 engine hands the block to its
+                    // interpreter when it cannot translate it, and fails the
+                    // task otherwise.
+                    amd64_jit_debug("frontend no-block ip=%llx fallback=%d",
+                            (unsigned long long) ip, fallback_to_interp);
+                    jit_frame_sync_out(cpu, frame);
+                    *out = fallback_to_interp ? JIT_LOOP_INTERP : 0;
+                    return INT_GPF;
+                }
+                if (block == NULL && g == JIT_LOOP_I386) {
+                    // OOM attempt 1 (i386 only): free the blocks already
+                    // invalidated and retry.
+                    jit_loop_oom_flush(jit, cache, frame, false, g);
+                    if (jit_should_yield(jit, cpu)) {
+                        jit_frame_sync_out(cpu, frame);
+                        *out = 0;
+                        return INT_TIMER;
+                    }
+                    block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g);
+                    if (block == NULL)
+                        printk("JIT OOM at %#llx pid %d: flushed entire cache\n",
+                               (unsigned long long) ip, current ? current->pid : -1);
+                }
+                if (block == NULL) {
+                    // OOM, last attempt: flush the entire JIT cache for this task.
+                    jit_loop_oom_flush(jit, cache, frame, true, g);
+                    if (jit_should_yield(jit, cpu)) {
+                        jit_frame_sync_out(cpu, frame);
+                        *out = 0;
+                        return INT_TIMER;
+                    }
+                    block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g);
+                    if (block == NULL) {
+                        // Still OOM even after full flush: kill this guest task,
+                        // handing the caller the state it died at (with the
+                        // per-block sync gone, *cpu is otherwise stale here).
+                        jit_frame_sync_out(cpu, frame);
+                        printk("JIT OOM at %#llx pid %d: even after full flush, killing task\n",
+                               (unsigned long long) ip, current ? current->pid : -1);
+                        *out = 0;
+                        return INT_GPF;
+                    }
+                }
+
+                // Re-acquire jetsam_lock now that compilation is done. If a jetsam
+                // cleanup is already pending, discard the block and yield — it will
+                // be recompiled (or found in the hash) on the next call.
+                jetsam_read_lock_polled(jit);
+                jit_crash_lock = &jit->jetsam_lock;  // Re-enable crash recovery
+                if (g != JIT_LOOP_AMD64 && jit_should_yield(jit, cpu)) {
+                    jit_block_free(NULL, block);
+                    interrupt = INT_TIMER;
+                    jit_frame_sync_out(cpu, frame);
+                    break;
+                }
+
+                // Insert into hash. Another thread may have compiled the same block
+                // while we were outside the locks; if so, use theirs and discard ours.
+                jit_loop_lock(jit, g);
+                struct jit_block *existing = jit_lookup(jit, ip);
+                if (existing != NULL) {
+                    jit_block_free(NULL, block);
+                    block = existing;
+                } else if (jit_loop_checks_code_writes(g)) {
+                    jit_insert_checked(jit, block, code_write_seq);
+                } else {
+                    jit_insert(jit, block);
+                }
+            } else if (g != JIT_LOOP_AMD64) {
+                TRACE("%d %08llx --- missed cache\n", current_pid(current), (unsigned long long) ip);
+            }
+            cache[cache_index] = block;
+            jit_loop_unlock(jit, g);
+            }
+        }
+        // If cleanup_seq changed since last_block was set, jetsam blocks were
+        // freed (by cpu_run_to_interrupt or an OOM path). last_block may be a
+        // dangling pointer, AND the cache may contain stale pointers to freed
+        // blocks whose memory has been reused — clear both. The local `block`
+        // stays valid: jit_lookup never returns jetsam blocks, a freshly
+        // compiled block is not jetsam, and jetsam_lock is held from here
+        // through jit_enter().
+        if (atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed) != last_block_cleanup_seq) {
+            frame->last_block = NULL;
+            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
+            // Also clear the assembly-level return cache: it holds raw pointers
+            // into jit_block code arrays. If jetsam freed those blocks, a ret
+            // gadget reading a stale entry reads scribbled memory and stores
+            // it into frame->last_block, causing a crash on the next iteration.
+            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+            last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
+        }
+        // A block with a null code[0] would crash the thread via gret's `br x0`
+        // (PC=0x0) and, because the dying thread holds jetsam_lock read, leave
+        // write-lock waiters permanently stuck. The amd64 engine checks before
+        // chaining, and hands the block to its interpreter; the others check
+        // after (below), and recompile.
+        if (g == JIT_LOOP_AMD64 &&
+                (block->used == 0 || __atomic_load_n(&block->code[0], __ATOMIC_RELAXED) == 0)) {
+            printk("[amd64-jit] frontend null-code comm=%s pid=%d block=%#llx end=%#llx used=%zu\n",
+                   current != NULL ? current->comm : "?",
+                   current != NULL ? current->pid : -1,
+                   (unsigned long long) block->addr,
+                   (unsigned long long) block->end_addr,
+                   block->used);
+            jit_loop_lock(jit, g);
+            if (!block->is_jetsam) {
+                jit_block_disconnect(jit, block);
+                block->is_jetsam = true;
+                list_add(&jit->jetsam, &block->jetsam);
+            }
+            cache[cache_index] = NULL;
+            jit_loop_unlock(jit, g);
+            frame->last_block = NULL;
+            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+            jit_frame_sync_out(cpu, frame);
+            interrupt = cpu_run_to_interrupt_amd64(cpu, tlb);
+            break;
+        }
+        struct jit_block *last_block = frame->last_block;
+        if (last_block != NULL && jit_loop_chaining_enabled(g) &&
+                (last_block->jump_ip[0] != NULL ||
+                 last_block->jump_ip[1] != NULL)) {
+            jit_loop_lock(jit, g);
+            // can't mint new pointers to a block that has been marked jetsam
+            // and is thus assumed to have no pointers left
+            if (!last_block->is_jetsam && !block->is_jetsam) {
+                for (int i = 0; i <= 1; i++) {
+                    if (jit_loop_chain_matches(last_block->jump_ip[i], block->addr, g)) {
+                        // Backward edges (target addr <= source block addr)
+                        // ARE linked, on every guest. The old objection -- a
+                        // chained loop never returns to C, so the cycle counter
+                        // never fires and jetsam_lock write waiters starve --
+                        // is answered by the per-entry chain budget
+                        // (jit_frame.chain_budget, reset below before every
+                        // jit_enter and decremented by the chaining gadgets,
+                        // which exit to C on expiry).
+                        //
+                        // On i386 this matters more than a forward-edge win:
+                        // an UNLINKED backward edge did not merely round-trip
+                        // to C, it re-took jit->lock here on every single loop
+                        // iteration only to rediscover the edge and refuse it.
+                        // The == case is the self-loop (`1: dec; jnz 1b`), the
+                        // hottest pattern of all, so it is linked too. Only
+                        // i386 can still turn them off (ISH_I386_NOBACKCHAIN).
+                        if (g == JIT_LOOP_I386 && block->addr <= last_block->addr &&
+                                (!i386_jit_back_chaining_enabled() ||
+                                 !i386_back_chain_budget_remaining()))
+                            continue;
+                        // Use store-release so that block->code[] writes from
+                        // compilation are visible to any thread that reads this
+                        // linked pointer. The reader side (gret in entry.S) has
+                        // a matching dmb ishld load barrier; together they form
+                        // a proper acquire-release pair on AArch64. Without
+                        // this, a goroutine can see the new code pointer but
+                        // still read 0 from code[0], causing br x0 → PC=0x0.
+                        __atomic_store_n(last_block->jump_ip[i], (unsigned long) block->code, __ATOMIC_RELEASE);
+                        list_add(&block->jumps_from[i], &last_block->jumps_from_links[i]);
+                    }
+                }
+            }
+            jit_loop_unlock(jit, g);
+        }
+
+        frame->last_block = block;
+        // Deliberately NOT re-reading cleanup_seq here: a concurrent
+        // jit_invalidate_range can bump it between the check above and this
+        // point, and refreshing the snapshot would swallow that bump — the
+        // next iteration would skip the purge and dispatch through a stale
+        // cache/ret_cache entry. Leaving the snapshot alone means at worst
+        // one spurious purge next iteration.
+        //
+        // block may be jetsam, but that's ok, because it can't be freed until
+        // every thread on this jit is not executing anything.
+        //
+        // On amd64, frame->last_block stays set after the block runs: C set it
+        // to the entered block and amd64_chain updates LOCAL_last_block as it
+        // links through blocks, so the patch loop above sees the true
+        // predecessor next iteration.
+
+        if (g != JIT_LOOP_AMD64 && __atomic_load_n(&block->code[0], __ATOMIC_RELAXED) == 0) {
+            printk("WARNING: JIT block %08llx pid %d has null code[0]; invalidating\n",
+                   (unsigned long long) block->addr, current ? current->pid : -1);
+            jit_loop_lock(jit, g);
+            if (!block->is_jetsam) {
+                jit_block_disconnect(jit, block);
+                block->is_jetsam = true;
+                list_add(&jit->jetsam, &block->jetsam);
+            }
+            cache[cache_index] = NULL;
+            frame->last_block = NULL;
+            jit_loop_unlock(jit, g);
+            continue;
+        }
+
+        if (g != JIT_LOOP_AMD64)
+            TRACE("%d %08llx --- cycle %ld\n", current_pid(current), (unsigned long long) ip, frame->cpu.cycle);
+        // Publish this dispatch to the assembly return cache, keyed by guest
+        // address, so a later return or indirect branch computing this address
+        // as its target can enter the block directly instead of coming back
+        // here (arm64's ret_cache_dispatch in jit/guest-arm64/control.S,
+        // gadget_riscv64_jalr_cached, amd64_sret in math.S; the entry
+        // self-validates there by block->addr and is_jetsam). Placed after the
+        // null-code[0] checks, so an entry never names a block this loop just
+        // rejected.
+        //
+        // A plain store: the only reader is this same thread's gadgets, so
+        // there is no cross-thread publication to order. Everything that can
+        // make the pointer meaningless already clears the whole array -- the
+        // cleanup_seq purge above, and jit_entry_scratch_get on a block free or
+        // an address-space switch.
+        if (publish_ret_cache)
+            frame->ret_cache[LINKREG_RET_CACHE_HASH(block->addr)] = (long) block->code;
+        bool force_block_boundary_break = g != JIT_LOOP_AMD64 &&
+                current != NULL && current->force_no_jit_cache;
+        if (force_block_boundary_break)
+            __atomic_store_n(cpu->poked_ptr, true, __ATOMIC_SEQ_CST);
+        // before_block_cpu is consumed only by the cc1 amd64 JIT trace, which is
+        // off unless the guest is amd64 'cc1'. Copying the whole cpu_state every
+        // block otherwise is pure overhead on the hottest loop in the emulator,
+        // so take the snapshot only when the trace is actually enabled; gate it
+        // on the debug master switch first, because amd64_cc1_jit_trace_enabled
+        // is an out-of-line call and showed up at ~2% in a gzip profile.
+        bool cc1_trace = (g == JIT_LOOP_I386 || g == JIT_LOOP_AMD64) &&
+                amd64_frontend_debug_active() && amd64_cc1_jit_trace_enabled();
+        struct cpu_state before_block_cpu;
+        if (cc1_trace)
+            before_block_cpu = frame->cpu;
+        frame->chain_budget = 8192; // see jit_frame.chain_budget
+        if (g == JIT_LOOP_PPC64 && unlikely(ppc64_trace_file() != NULL)) {
+            fwrite(&block->addr, sizeof(block->addr), 1, ppc64_trace_file());
+            frame->chain_budget = 1;
+        }
+        if (g == JIT_LOOP_AMD64) {
+            amd64_jit_debug("frontend exec block ip=%llx end=%llx",
+                    (unsigned long long) ip,
+                    (unsigned long long) block->end_addr);
+            amd64_jit_debug("frontend block slots 0=%lx 1=%lx 2=%lx 3=%lx",
+                    block->used > 0 ? block->code[0] : 0,
+                    block->used > 1 ? block->code[1] : 0,
+                    block->used > 2 ? block->code[2] : 0,
+                    block->used > 3 ? block->code[3] : 0);
+        }
+        interrupt = g == JIT_LOOP_AMD64 ? jit_enter_amd64(block, frame, tlb)
+                                        : jit_enter(block, frame, tlb);
+
+        if (g == JIT_LOOP_AMD64) {
+            if (cc1_trace)
+                amd64_cc1_jit_trace_record(block->addr, tlb, &before_block_cpu, &frame->cpu, interrupt);
+            if (ip != 0 && frame->cpu.amd64_rip == 0) {
+                printk("[amd64-jit] frontend zero-rip comm=%s pid=%d block=%#llx end=%#llx rsp=%#llx int=%d slots=%lx %lx %lx %lx\n",
+                       current != NULL ? current->comm : "?",
+                       current != NULL ? current->pid : -1,
+                       (unsigned long long) block->addr,
+                       (unsigned long long) block->end_addr,
+                       (unsigned long long) frame->cpu.amd64_regs[amd64_rsp],
+                       interrupt,
+                       block->used > 0 ? block->code[0] : 0,
+                       block->used > 1 ? block->code[1] : 0,
+                       block->used > 2 ? block->code[2] : 0,
+                       block->used > 3 ? block->code[3] : 0);
+            }
+            amd64_jit_debug("frontend post block rip=%llx rsp=%llx trap=%x int=%d",
+                    (unsigned long long) frame->cpu.amd64_rip,
+                    (unsigned long long) frame->cpu.amd64_regs[amd64_rsp],
+                    frame->cpu.trapno,
+                    interrupt);
+            frame->cpu.eip = (dword_t) frame->cpu.amd64_rip;
+            // write_wanted as well as the poke flag, for the reason at the top
+            // of this loop: the block quantum below is far too coarse to be
+            // the only thing that lets a jetsam writer in.
+            if (interrupt == INT_NONE && jit_should_yield(jit, cpu))
+                interrupt = INT_TIMER;
+            if (interrupt == INT_NONE && ++blocks_executed >= AMD64_FRONTEND_TIMER_BLOCK_QUANTUM)
+                interrupt = INT_TIMER;
+            if (interrupt != INT_NONE)
+                jit_frame_sync_out(cpu, frame);
+            continue;
+        }
+
+        // Use load (not exchange) so we don't clear write_wanted — only the
+        // write-lock holder should clear it after jetsam cleanup completes.
+        if (interrupt == INT_NONE && jit_should_yield(jit, cpu))
+            interrupt = INT_TIMER;
+        if (interrupt == INT_NONE && ++frame->cpu.cycle % (1 << 10) == 0)
+            interrupt = INT_TIMER;
+        if (cc1_trace)
+            amd64_cc1_jit_trace_record(block->addr, tlb, &before_block_cpu, &frame->cpu, interrupt);
+        // The frame is the authoritative cpu state while the JIT runs; syncing
+        // it back out per block cost ~28% of host time on CPU-bound guest code
+        // (a full cpu_state memcpy per block, and CPython-shaped code returns
+        // to C at nearly every basic block). Nothing between here and the next
+        // jit_enter reads guest registers from *cpu, so sync only when we are
+        // actually handing an interrupt back to the caller -- the INT_GPF
+        // retry's jit_x86_gpf_looks_retryable(cpu) below does read it, and that
+        // only runs when interrupt == INT_GPF, which is covered here.
+        if (interrupt != INT_NONE)
+            jit_frame_sync_out(cpu, frame);
+        if (current != NULL && current->force_no_jit_cache) {
+            frame->last_block = NULL;
+            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+            // Already synced just above (interrupt was INT_TIMER); swallowing
+            // it here only resumes the loop.
+            if (force_block_boundary_break && interrupt == INT_TIMER)
+                interrupt = INT_NONE;
+        }
+        // i386's retry of a fault that may be a stale translation: retire the
+        // block, flush the TLB and run it once more before the fault stands.
+        if (g == JIT_LOOP_I386 && interrupt == INT_GPF && current != NULL &&
+                (current->abi == GUEST_ABI_I386 || current->abi == GUEST_ABI_AMD64) &&
+                jit_x86_gpf_looks_retryable(cpu)) {
+            guest_addr_t fault_ip = current->abi == GUEST_ABI_AMD64 ? cpu->amd64_rip : cpu->eip;
+            bool same_retry = fault_ip == last_retry_ip &&
+                    cpu->segfault_addr == last_retry_addr &&
+                    cpu->segfault_was_write == last_retry_write;
+            if (!same_retry) {
+                last_retry_ip = fault_ip;
+                last_retry_addr = cpu->segfault_addr;
+                last_retry_write = cpu->segfault_was_write;
+                last_retry_count = 0;
+            }
+            if (last_retry_count < 1) {
+                last_retry_count++;
+                jit_loop_lock(jit, g);
+                if (!block->is_jetsam) {
+                    jit_block_disconnect(jit, block);
+                    block->is_jetsam = true;
+                    list_add(&jit->jetsam, &block->jetsam);
+                }
+                cache[cache_index] = NULL;
+                frame->last_block = NULL;
+                memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+                jit_loop_unlock(jit, g);
+                tlb_flush(tlb);
+                interrupt = INT_NONE;
+                continue;
+            }
+        }
+    }
+    return interrupt;
+}
+
+// Each guest's loop in a function of its own, not inlined into
+// jit_run_to_interrupt: with all five in one function the compiler stopped
+// inlining the small helpers they call (lock() among them, on the per-block
+// chaining path), which cost 6 to 18% on the command-line benchmarks. A crash
+// unwinds through these frames to jit_run_to_interrupt's sigsetjmp, which is
+// fine: they hold nothing that outlives the jump.
+#define JIT_LOOP_FN(name, guest) \
+    static __attribute__((noinline)) int name(struct cpu_state *cpu, struct tlb *tlb, \
+            struct jit *jit, struct jit_block **cache, struct jit_frame *frame, unsigned *out) { \
+        return jit_loop(cpu, tlb, jit, cache, frame, guest, out); \
+    }
+JIT_LOOP_FN(jit_loop_i386, JIT_LOOP_I386)
+JIT_LOOP_FN(jit_loop_arm64, JIT_LOOP_ARM64)
+JIT_LOOP_FN(jit_loop_riscv64, JIT_LOOP_RISCV64)
+JIT_LOOP_FN(jit_loop_ppc64, JIT_LOOP_PPC64)
+JIT_LOOP_FN(jit_loop_amd64, JIT_LOOP_AMD64)
+#undef JIT_LOOP_FN
+
+// Entry to the run loop, once per call: the scratch frame, the crash-recovery
+// target, the jetsam read lock, and putting them all back on the way out.
+static int jit_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb, enum jit_loop_guest g) {
+    struct jit *jit = cpu->mmu->jit;
 
     // Keep the hot path off malloc/free. With iOS debug malloc enabled
     // (guard pages + scribbling), even these small short-lived allocations
@@ -878,21 +1544,40 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
     // survive an entry: a stale value names a block this entry never validated.
     // The old `= {}` zeroed it implicitly; now it is explicit.
     frame->last_block = NULL;
+    if (g == JIT_LOOP_AMD64) {
+        // The dispatch sets the poke flag's pointer for the other guests
+        // before calling here; amd64 sets its own, and refreshes the TLB on
+        // every entry.
+        cpu->poked_ptr = &cpu->_poked;
+        tlb_refresh(tlb, cpu->mmu);
+    }
     frame->cpu = *cpu;
-    frame->i386_cache = cache;
-    assert(jit->mmu == cpu->mmu);
+    if (g == JIT_LOOP_AMD64) {
+        if (cpu_take_poke(cpu))
+            return INT_TIMER;
+    } else {
+        if (g == JIT_LOOP_I386)
+            frame->i386_cache = cache;
+        assert(jit->mmu == cpu->mmu);
+    }
+
+    // Install EXC_BAD_ACCESS on this thread once, for JIT crash recovery.
+    // Thread-level exception ports are scoped to only this pthread; no other
+    // thread in the process is affected.  Cost is one Mach call per OS thread
+    // lifetime (guarded by a thread-local flag), not per jit_enter call.
+    jit_host_fault_thread_init();
 
     jit_crash_frame = frame;
     jit_crash_cpu = cpu;
     jit_crash_interrupt = INT_GPF;
-    jit_crash_addr = frame->cpu.eip;
+    jit_crash_addr = jit_loop_pc(&frame->cpu, g);
     // savesigs=0: this sigsetjmp is the JIT crash-recovery target, reached only via
     // jit_crash_fn() from the Mach EXC_BAD_ACCESS handler. That handler redirects the
     // faulting thread (thread_set_state) without touching the host signal mask, so the
     // mask is invariant from here to any fault — there is nothing to restore. Saving it
     // (savesigs=1) cost a sigprocmask + sigaltstack syscall pair on EVERY block-dispatch
-    // entry: ~35% of host time for a syscall-heavy guest. siglongjmp(...,1) at line ~418
-    // honors the savemask=0 flag and acts as _longjmp (no mask restore).
+    // entry: ~35% of host time for a syscall-heavy guest. siglongjmp(...,1) honors the
+    // savemask=0 flag and acts as _longjmp (no mask restore).
     //
     // volatile: lives across the sigsetjmp/siglongjmp crash unwind below; a
     // register copy rolled back by longjmp would defeat the retry cap.
@@ -901,17 +1586,21 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         frame = scratch != NULL ? &scratch->frame : &stack_frame_storage;
         if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
             *jit_crash_cpu = jit_crash_frame->cpu;
-        // Same stale-TLB heal as cpu_step_to_interrupt_arm64: a host fault
-        // mid-gadget that reverse-maps to NO guest page means this thread's
-        // cached host translation went stale under a concurrent
-        // COW/mmap/munmap; the guest page is usually still valid under its
-        // new backing. Delivering SIGSEGV here (with the meaningless si_addr
-        // 0 this path produces) kills an innocent guest process, and the
-        // main loop's jit_x86_gpf_looks_retryable can't rescue it because it
-        // insists on a nonzero segfault_addr. Flush and re-execute from the
-        // fault ip: a transient race heals invisibly, and a genuinely-bad
-        // guest address refaults through mmu_translate as a clean guest
-        // SIGSEGV with an accurate si_addr. Capped so a repeat can't spin.
+        // A host fault mid-gadget with NO guest mapping behind it is the
+        // stale-TLB signature: a sibling CPU's concurrent COW/mmap/munmap
+        // replaced the page's host backing after this thread's TLB cached
+        // the old pointer, and the guest page is usually still perfectly
+        // valid under its NEW backing (observed on device: PID 1 faulted in
+        // a function prologue while its stack pages remained readable --
+        // delivering the SIGSEGV froze systemd and wedged the boot).
+        // Delivering SIGSEGV here, with the meaningless si_addr 0 this path
+        // produces, kills an innocent guest process, and i386's
+        // jit_x86_gpf_looks_retryable can't rescue it because it insists on a
+        // nonzero segfault_addr. Flush the TLB and dispatch caches and
+        // re-execute from the fault pc: a transient race heals invisibly, and
+        // a genuinely-unmapped guest address refaults through mmu_translate as
+        // a clean guest SIGSEGV with an accurate si_addr. Capped so a
+        // pathological repeat can't spin.
         if (jit_crash_unmapped && unmapped_retries < 8) {
             jit_crash_unmapped = false;
             unmapped_retries++;
@@ -919,9 +1608,18 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
             memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
             memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
             tlb_flush(tlb);
-            goto rearm_i386;
+            goto rearm;
         }
         jit_crash_unmapped = false;
+        if (g == JIT_LOOP_AMD64 && current != NULL && strcmp(current->comm, "apk") == 0) {
+            printk("[amd64-jit] crash unwind apk crash_addr=%#llx frame-rip=%#llx cpu-rip=%#llx eip=%#x rsp=%#llx int=%d\n",
+                   (unsigned long long) jit_crash_addr,
+                   jit_crash_frame != NULL ? (unsigned long long) jit_crash_frame->cpu.amd64_rip : 0,
+                   jit_crash_cpu != NULL ? (unsigned long long) jit_crash_cpu->amd64_rip : 0,
+                   jit_crash_cpu != NULL ? jit_crash_cpu->eip : 0,
+                   jit_crash_cpu != NULL ? (unsigned long long) jit_crash_cpu->amd64_regs[amd64_rsp] : 0,
+                   jit_crash_interrupt);
+        }
         cpu->segfault_addr = jit_crash_addr;
         cpu->segfault_was_write = false;
         cpu->segfault_reported = false;
@@ -931,11 +1629,18 @@ static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
         jit_crash_cpu = NULL;
         return jit_crash_interrupt;
     }
-rearm_i386:
+rearm:
     jit_crash_frame = frame;
     jit_crash_cpu = cpu;
-    jit_crash_interrupt = INT_GPF;
-    jit_crash_addr = frame->cpu.eip;
+    // i386 and amd64 set these again here; arm64, riscv64 and ppc64 keep
+    // what the last fault left. It shows: the PC=0 fault path in app/hook.c
+    // writes these thread-locals on the Mach exception server's thread, not
+    // the faulting one, so a PC=0 fault after an unmapped-fault retry reports
+    // the pc on i386 and amd64 and the retried fault's 0 on the others.
+    if (g == JIT_LOOP_I386 || g == JIT_LOOP_AMD64) {
+        jit_crash_interrupt = INT_GPF;
+        jit_crash_addr = jit_loop_pc(&frame->cpu, g);
+    }
     jit_crash_unwind_active = true;
 
     // Use pthread directly (not read_lock) to block in the kernel rather than
@@ -948,661 +1653,67 @@ rearm_i386:
     jit_crash_lock = &jit->jetsam_lock;
     // The read lock now excludes jit_free_jetsam, so re-check whether one ran
     // between jit_entry_scratch_get's generation sample and this point -- the
-    // one window neither that sample nor last_block_cleanup_seq below covers.
+    // one window neither that sample nor the loop's cleanup_seq snapshot covers.
     jit_entry_scratch_refresh(scratch, jit);
 
-    // Track cleanup_seq locally (NOT in frame, which would corrupt assembly
-    // gadget offsets for ret_cache — see frame.h "keep in sync with asm").
-    unsigned last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-    guest_addr_t last_retry_ip = 0;
-    guest_addr_t last_retry_addr = 0;
-    bool last_retry_write = false;
-    unsigned last_retry_count = 0;
-
-    int interrupt = INT_NONE;
-    while (interrupt == INT_NONE) {
-        // Another task thread can change this address space while we are still
-        // running translated blocks. Revalidate the software TLB at block
-        // boundaries so stale cached host pointers do not survive mmap/munmap/COW.
-        // Compare the mmu pointer too: after execve swaps in a fresh mm, the new
-        // change counter can numerically collide with the old snapshot, and a
-        // counter-only check would leave the TLB pointing at the freed mm.
-        if (tlb->mmu != cpu->mmu || tlb->mem_changes != cpu->mmu->changes)
-            tlb_refresh(tlb, cpu->mmu);
-
-        // Check write_wanted before any potentially slow operation (block lookup,
-        // compilation). This ensures we release the read lock promptly even if we
-        // haven't reached jit_enter yet — e.g. while waiting for jit->lock or
-        // inside jit_block_compile under debug malloc.
-        if (jit_should_yield(jit, cpu)) {
-            interrupt = INT_TIMER;
-            jit_frame_sync_out(cpu, frame);
-            break;
-        }
-        addr_t ip = frame->cpu.eip;
-        if (unlikely(guestprof_on))
-            guestprof_pc(ip, 0);
-        size_t cache_index = jit_cache_hash(ip);
-        struct jit_block *block = cache[cache_index];
-        if (block == NULL || block->addr != ip || block->is_jetsam) {
-            // Another thread may have it: look in the shared table under the
-            // bucket's own lock first (jit.lookup_lock), and take the jit's
-            // lock only to translate.
-            block = jit_lookup_shared(jit, ip);
-            if (block != NULL) {
-                cache[cache_index] = block;
-            } else {
-            lock(&jit->lock, 0);
-            block = jit_lookup(jit, ip);
-            if (block == NULL) {
-                uint64_t code_write_seq = jit_code_write_prepare(jit, ip, tlb);
-                bool check_code = jit_code_written(jit, ip);
-                // Compile outside jetsam_lock: jit_block_compile allocates memory,
-                // and under debug malloc (guard pages + scribbling) this is very slow.
-                // Holding jetsam_lock during compilation starves jetsam write-lock
-                // waiters, and can chain-deadlock when malloc zone locks are contested
-                // between goroutines that do and don't yet hold jetsam_lock.
-                unlock(&jit->lock);
-                jit_crash_lock = NULL;  // Lock released; disable crash recovery until re-acquired
-                pthread_rwlock_unlock(&jit->jetsam_lock.l);
-
-                if (jit_should_yield(jit, cpu)) {
-                    interrupt = INT_TIMER;
-                    jit_frame_sync_out(cpu, frame);
-                    goto done_unlocked;
-                }
-
-                block = jit_compile_consistent(ip, tlb, check_code);
-
-                if (block == NULL) {
-                    // OOM attempt 1: free already-invalidated (jetsam) blocks and retry.
-                    // Raise write_wanted before write_lock so goroutines executing in
-                    // jit_enter see it at the next block boundary and exit promptly,
-                    // releasing their read locks without waiting for the cycle counter.
-                    atomic_fetch_add_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-                    if (jetsam_write_lock_timed(jit)) {
-                        lock(&jit->lock, 0);
-                        jit_free_jetsam(jit);
-                        unlock(&jit->lock);
-                        atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
-                        pthread_rwlock_unlock(&jit->jetsam_lock.l);
-                        memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-                        memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-                        frame->last_block = NULL;
-                    }
-                    atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-
-                    if (jit_should_yield(jit, cpu)) {
-                        interrupt = INT_TIMER;
-                        jit_frame_sync_out(cpu, frame);
-                        goto done_unlocked;
-                    }
-                    block = jit_compile_consistent(ip, tlb, check_code);
-
-                    if (block == NULL) {
-                        // OOM attempt 2: flush the entire JIT cache for this task.
-                        printk("JIT OOM at %#x pid %d: flushed entire cache\n", ip, current->pid);
-                        atomic_fetch_add_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-                        if (jetsam_write_lock_timed(jit)) {
-                            // jit_invalidate_all acquires/releases jit->lock internally
-                            jit_invalidate_all(jit);
-                            lock(&jit->lock, 0);
-                            jit_free_jetsam(jit);
-                            unlock(&jit->lock);
-                            atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
-                            pthread_rwlock_unlock(&jit->jetsam_lock.l);
-                            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-                            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-                            frame->last_block = NULL;
-                        }
-                        atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-
-                        if (jit_should_yield(jit, cpu)) {
-                            interrupt = INT_TIMER;
-                            jit_frame_sync_out(cpu, frame);
-                            goto done_unlocked;
-                        }
-                        block = jit_compile_consistent(ip, tlb, check_code);
-                        if (block == NULL) {
-                            // Still OOM even after full flush: kill this guest task
-                            printk("JIT OOM at %#x pid %d: even after full flush, killing task\n",
-                                   ip, current->pid);
-                            jit_crash_unwind_active = false;
-                            jit_crash_frame = NULL;
-                            jit_crash_cpu = NULL;
-                            jit_crash_lock = NULL;
-                            jit_frame_sync_out(cpu, frame);
-                            return INT_GPF;
-                        }
-                    }
-                }
-
-                // Re-acquire jetsam_lock now that compilation is done. If a jetsam
-                // cleanup is already pending, discard the block and yield — it will
-                // be recompiled (or found in the hash) on the next call.
-                jetsam_read_lock_polled(jit);
-                jit_crash_lock = &jit->jetsam_lock;  // Re-enable crash recovery
-                if (jit_should_yield(jit, cpu)) {
-                    jit_block_free(NULL, block);
-                    interrupt = INT_TIMER;
-                    jit_frame_sync_out(cpu, frame);
-                    break;
-                }
-
-                // Insert into hash. Another thread may have compiled the same block
-                // while we were outside the locks; if so, use theirs and discard ours.
-                lock(&jit->lock, 0);
-                struct jit_block *existing = jit_lookup(jit, ip);
-                if (existing != NULL) {
-                    jit_block_free(NULL, block);
-                    block = existing;
-                } else {
-                    jit_insert_checked(jit, block, code_write_seq);
-                }
-            } else {
-                TRACE("%d %08x --- missed cache\n", current_pid(current), ip);
-            }
-            cache[cache_index] = block;
-            unlock(&jit->lock);
-            }
-        }
-        struct jit_block *last_block = frame->last_block;
-        // If cleanup_seq changed since last_block was set, jetsam blocks were
-        // freed (by cpu_run_to_interrupt or an OOM path). last_block may be a
-        // dangling pointer, AND the cache may contain stale pointers to freed
-        // blocks whose memory has been reused — clear both.
-        if (atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed) != last_block_cleanup_seq) {
-            last_block = frame->last_block = NULL;
-            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-            // Also clear the assembly-level return cache: it holds raw pointers
-            // into jit_block code arrays. If jetsam freed those blocks, a ret
-            // gadget reading a stale entry reads scribbled memory and stores
-            // it into frame->last_block, causing a crash on the next iteration.
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-        }
-        if (last_block != NULL && i386_jit_chaining_enabled() &&
-                (last_block->jump_ip[0] != NULL ||
-                 last_block->jump_ip[1] != NULL)) {
-            lock(&jit->lock, 0);
-            // can't mint new pointers to a block that has been marked jetsam
-            // and is thus assumed to have no pointers left
-            if (!last_block->is_jetsam && !block->is_jetsam) {
-                for (int i = 0; i <= 1; i++) {
-                    if (last_block->jump_ip[i] != NULL &&
-                            (*last_block->jump_ip[i] & 0xffffffff) == block->addr) {
-                        // Backward edges (target addr <= source block addr) ARE
-                        // linked, as the arm64/riscv64/amd64 engines already do.
-                        // The old objection -- a chained loop never returns to C,
-                        // so the cycle counter never fires and jetsam_lock write
-                        // waiters starve -- is answered by the per-entry chain
-                        // budget (jit_frame.chain_budget, reset below before every
-                        // jit_enter, decremented by jit_ret_chain and the ret
-                        // gadget's return-cache path, exiting to C on expiry).
-                        //
-                        // This matters more than a forward-edge win: an UNLINKED
-                        // backward edge did not merely round-trip to C, it re-took
-                        // jit->lock here on every single loop iteration only to
-                        // rediscover the edge and refuse it. A pure-compute guest
-                        // loop showed pthread_mutex_lock/unlock and
-                        // modify_locks_held_count in its profile for that reason.
-                        // The == case is the self-loop (`1: dec; jnz 1b`), the
-                        // hottest pattern of all, so it is linked too.
-                        if (block->addr <= last_block->addr &&
-                                (!i386_jit_back_chaining_enabled() ||
-                                 !i386_back_chain_budget_remaining()))
-                            continue;
-                        // Use store-release so that block->code[] writes from
-                        // compilation are visible to any thread that reads this
-                        // linked pointer. The reader side (gret in entry.S) has
-                        // a matching dmb ishld load barrier; together they form
-                        // a proper acquire-release pair on AArch64. Without
-                        // this, a goroutine can see the new code pointer but
-                        // still read 0 from code[0], causing br x0 → PC=0x0.
-                        __atomic_store_n(last_block->jump_ip[i], (unsigned long) block->code, __ATOMIC_RELEASE);
-                        list_add(&block->jumps_from[i], &last_block->jumps_from_links[i]);
-                    }
-                }
-            }
-
-            unlock(&jit->lock);
-        }
-        
-        frame->last_block = block;
-        // Deliberately NOT re-reading cleanup_seq here: a concurrent
-        // jit_invalidate_range can bump it between the check above and this
-        // point, and refreshing the snapshot would swallow that bump — the
-        // next iteration would skip the purge and dispatch through a stale
-        // cache/ret_cache entry. Leaving the snapshot alone means at worst
-        // one spurious purge next iteration.
-
-        // block may be jetsam, but that's ok, because it can't be freed until
-        // every thread on this jit is not executing anything
-
-        // Defensive: a block with a null code[0] would crash the goroutine via
-        // gret's `br x0` (PC=0x0) and, because the dying thread holds jetsam_lock
-        // read, leave write-lock waiters permanently stuck. Detect and discard it
-        // here; recompilation on the next iteration will produce a valid block.
-        if (__atomic_load_n(&block->code[0], __ATOMIC_RELAXED) == 0) {
-            printk("WARNING: JIT block %08x pid %d has null code[0]; invalidating\n",
-                   block->addr, current ? current->pid : -1);
-            lock(&jit->lock, 0);
-            if (!block->is_jetsam) {
-                jit_block_disconnect(jit, block);
-                block->is_jetsam = true;
-                list_add(&jit->jetsam, &block->jetsam);
-            }
-            cache[cache_index] = NULL;
-            frame->last_block = NULL;
-            unlock(&jit->lock);
-            continue;
-        }
-
-        TRACE("%d %08x --- cycle %ld\n", current_pid(current), ip, frame->cpu.cycle);
-
-        bool force_block_boundary_break = current != NULL && current->force_no_jit_cache;
-        // before_block_cpu is consumed only by the cc1 amd64 JIT trace, which is
-        // off unless the guest is amd64 'cc1'. Copying the whole cpu_state every
-        // block otherwise is pure overhead on the hottest loop in the emulator,
-        // so take the snapshot only when the trace is actually enabled.
-        bool cc1_trace = amd64_frontend_debug_active() && amd64_cc1_jit_trace_enabled();
-        struct cpu_state before_block_cpu;
-        if (cc1_trace)
-            before_block_cpu = frame->cpu;
-        if (force_block_boundary_break)
-            __atomic_store_n(cpu->poked_ptr, true, __ATOMIC_SEQ_CST);
-        frame->chain_budget = 8192; // see jit_frame.chain_budget
-        interrupt = jit_enter(block, frame, tlb);
-        // Use load (not exchange) so we don't clear write_wanted — only the
-        // write-lock holder should clear it after jetsam cleanup completes.
-        if (interrupt == INT_NONE && jit_should_yield(jit, cpu))
-            interrupt = INT_TIMER;
-        if (interrupt == INT_NONE && ++frame->cpu.cycle % (1 << 10) == 0)
-            interrupt = INT_TIMER;
-        if (cc1_trace)
-            amd64_cc1_jit_trace_record(block->addr, tlb, &before_block_cpu, &frame->cpu, interrupt);
-        // Same reasoning as the arm64 frontend (see cpu_step_to_interrupt_arm64):
-        // the frame is authoritative while the JIT runs, and syncing the whole
-        // cpu_state out per block is pure overhead. Nothing below reads guest
-        // registers from *cpu unless an interrupt is being returned -- the
-        // INT_GPF retry path's jit_x86_gpf_looks_retryable(cpu) does, and that
-        // only runs when interrupt == INT_GPF, which is covered here.
-        if (interrupt != INT_NONE)
-            jit_frame_sync_out(cpu, frame);
-        if (current != NULL && current->force_no_jit_cache) {
-            frame->last_block = NULL;
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            if (force_block_boundary_break && interrupt == INT_TIMER)
-                interrupt = INT_NONE;
-        }
-        if (interrupt == INT_GPF && current != NULL &&
-                (current->abi == GUEST_ABI_I386 || current->abi == GUEST_ABI_AMD64)) {
-            bool retryable = jit_x86_gpf_looks_retryable(cpu);
-            if (!retryable)
-                goto no_jit_retry;
-            guest_addr_t fault_ip = current->abi == GUEST_ABI_AMD64 ? cpu->amd64_rip : cpu->eip;
-            bool same_retry = fault_ip == last_retry_ip &&
-                    cpu->segfault_addr == last_retry_addr &&
-                    cpu->segfault_was_write == last_retry_write;
-            if (!same_retry) {
-                last_retry_ip = fault_ip;
-                last_retry_addr = cpu->segfault_addr;
-                last_retry_write = cpu->segfault_was_write;
-                last_retry_count = 0;
-            }
-            if (last_retry_count < 1) {
-                last_retry_count++;
-                lock(&jit->lock, 0);
-                if (!block->is_jetsam) {
-                    jit_block_disconnect(jit, block);
-                    block->is_jetsam = true;
-                    list_add(&jit->jetsam, &block->jetsam);
-                }
-                cache[cache_index] = NULL;
-                frame->last_block = NULL;
-                memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-                unlock(&jit->lock);
-                tlb_flush(tlb);
-                interrupt = INT_NONE;
-                continue;
-            }
-        }
-no_jit_retry:
-        ;
+    unsigned out;
+    int interrupt;
+    switch (g) {
+    case JIT_LOOP_I386:
+        interrupt = jit_loop_i386(cpu, tlb, jit, cache, frame, &out);
+        break;
+    case JIT_LOOP_ARM64:
+        interrupt = jit_loop_arm64(cpu, tlb, jit, cache, frame, &out);
+        break;
+    case JIT_LOOP_RISCV64:
+        interrupt = jit_loop_riscv64(cpu, tlb, jit, cache, frame, &out);
+        break;
+    case JIT_LOOP_PPC64:
+        interrupt = jit_loop_ppc64(cpu, tlb, jit, cache, frame, &out);
+        break;
+    case JIT_LOOP_AMD64:
+        interrupt = jit_loop_amd64(cpu, tlb, jit, cache, frame, &out);
+        break;
+    default:
+        __builtin_unreachable();
     }
 
-    // Release jetsam_lock before freeing: with debug malloc scribbling, free()
-    // is O(size) and would hold the lock unnecessarily long.
-    jit_crash_lock = NULL;  // Disable crash recovery before unlocking (avoids
-                            // double-unlock if EXC_BAD_ACCESS fires during unlock)
-    pthread_rwlock_unlock(&jit->jetsam_lock.l);
-done_unlocked:
-    jit_crash_unwind_active = false;
-    jit_crash_frame = NULL;
-    jit_crash_cpu = NULL;
-    return interrupt;
-
-}
-
-// AArch64 guest JIT main loop (aarch64_guest_plan.md's JIT gadget port).
-// Mirrors cpu_step_to_interrupt (i386) closely -- same crash-recovery/
-// jetsam-lock/block-cache/block-chaining machinery, which is guest-arch-
-// agnostic reuse (block/jit structures don't know or care which guest
-// architecture compiled them) -- with two deliberate simplifications for
-// this first slice:
-//   - ip tracking uses frame->cpu.arm64_pc, not eip.
-//   - the x86 guests' INT_GPF retry-on-fault dance (jit_x86_gpf_looks_retryable)
-//     is omitted; that logic exists for an x86-JIT-specific correctness
-//     workaround that hasn't been shown to apply here. If real testing
-//     surfaces an equivalent class of transient fault for arm64 gadgets,
-//     add the analogous retry then, informed by what's actually observed
-//     -- not speculatively now.
-static int cpu_step_to_interrupt_arm64(struct cpu_state *cpu, struct tlb *tlb) {
-    struct jit *jit = cpu->mmu->jit;
-
-    jit_host_fault_thread_init();
-
-    // Per-thread persistent scratch instead of ~40 KB of stack zeroed on every
-    // entry -- i.e. on every guest syscall. See jit_entry_scratch_get(). The
-    // stack fallback keeps the old behaviour if the one-per-thread allocation
-    // ever fails, so an OOM degrades to slow rather than to broken.
-    struct jit_entry_scratch *scratch = jit_entry_scratch_get(jit);
-    struct jit_block *stack_cache[JIT_CACHE_SIZE]; // uninitialized on purpose
-    struct jit_frame stack_frame_storage;
-    struct jit_block **cache;
-    struct jit_frame *frame;
-    if (scratch != NULL) {
-        cache = scratch->cache;
-        frame = &scratch->frame;
-    } else {
-        memset(stack_cache, 0, sizeof(stack_cache));
-        memset(&stack_frame_storage, 0, sizeof(stack_frame_storage));
-        cache = stack_cache;
-        frame = &stack_frame_storage;
-    }
-    // last_block chains blocks together and is the one frame field that must not
-    // survive an entry: a stale value names a block this entry never validated.
-    // The old `= {}` zeroed it implicitly; now it is explicit.
-    frame->last_block = NULL;
-    frame->cpu = *cpu;
-    assert(jit->mmu == cpu->mmu);
-
-    // Read once per entry, not per dispatch. The gadget half of this lever is
-    // chosen at translation time (gen_step_arm64's BR/BLR/RET case), so a
-    // mid-run flip of the knob only takes effect for newly compiled blocks
-    // regardless -- publishing per-entry keeps the OFF arm free of the store
-    // instead of making it pay for a cache nothing reads.
-    const bool publish_ret_cache =
-        (arm64_jit_fuse_mask() & JIT_FUSE_A64_RETCACHE) != 0;
-
-    jit_crash_frame = frame;
-    jit_crash_cpu = cpu;
-    jit_crash_interrupt = INT_GPF;
-    jit_crash_addr = frame->cpu.arm64_pc;
-    // volatile: lives across the sigsetjmp/siglongjmp crash unwind below;
-    // a register copy rolled back by longjmp would defeat the retry cap.
-    volatile unsigned unmapped_retries = 0;
-    if (sigsetjmp(jit_crash_unwind_buf, 0) != 0) {
-        frame = scratch != NULL ? &scratch->frame : &stack_frame_storage;
-        if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
-            *jit_crash_cpu = jit_crash_frame->cpu;
-        // A host fault mid-gadget with NO guest mapping behind it is the
-        // stale-TLB signature: a sibling CPU's concurrent COW/mmap/munmap
-        // replaced the page's host backing after this thread's TLB cached
-        // the old pointer, and the guest page is usually still perfectly
-        // valid under its NEW backing (observed on device: PID 1 faulted in
-        // a function prologue while its stack pages remained readable --
-        // delivering the SIGSEGV froze systemd and wedged the boot). This
-        // is the arm64 analog of the x86 frontends' INT_GPF retry dance
-        // (jit_x86_gpf_looks_retryable), whose absence here was an explicit
-        // "add it when real testing surfaces it" TODO. Flush the TLB and
-        // dispatch caches and re-execute from the fault pc: a transient
-        // race heals invisibly, and a genuinely-unmapped guest address
-        // refaults through mmu_translate as a clean guest SIGSEGV with an
-        // accurate si_addr. Capped so a pathological repeat can't spin.
-        if (jit_crash_unmapped && unmapped_retries < 8) {
-            jit_crash_unmapped = false;
-            unmapped_retries++;
-            frame->last_block = NULL;
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-            tlb_flush(tlb);
-            goto rearm_arm64;
-        }
-        jit_crash_unmapped = false;
-        cpu->segfault_addr = jit_crash_addr;
-        cpu->segfault_was_write = false;
-        cpu->segfault_reported = false;
-        jit_crash_unwind_active = false;
+    if (out & JIT_LOOP_HELD) {
+        // Release jetsam_lock before freeing: with debug malloc scribbling, free()
+        // is O(size) and would hold the lock unnecessarily long.
+        jit_crash_lock = NULL;  // Disable crash recovery before unlocking (avoids
+                                // double-unlock if EXC_BAD_ACCESS fires during unlock)
         jit_crash_mutex_lock = NULL;
-        jit_crash_frame = NULL;
-        jit_crash_cpu = NULL;
-        return jit_crash_interrupt;
+        pthread_rwlock_unlock(&jit->jetsam_lock.l);
     }
-rearm_arm64:
-    jit_crash_frame = frame;
-    jit_crash_cpu = cpu;
-    jit_crash_unwind_active = true;
-
-    jetsam_read_lock_polled(jit);
-    jit_crash_lock = &jit->jetsam_lock;
-    // The read lock now excludes jit_free_jetsam, so re-check whether one ran
-    // between jit_entry_scratch_get's generation sample and this point -- the
-    // one window neither that sample nor last_block_cleanup_seq below covers.
-    jit_entry_scratch_refresh(scratch, jit);
-
-    unsigned last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-
-    int interrupt = INT_NONE;
-    while (interrupt == INT_NONE) {
-        // This frontend has no entry refresh, so the first iteration after
-        // execve still sees the TLB bound to the old, freed mm. Change ids are
-        // seeded uniquely per mm but increment locally, so the old snapshot
-        // frequently collides numerically with the new mm's counter -- compare
-        // the mmu pointer too, or the refresh is skipped and the JIT keeps
-        // translating through freed memory.
-        if (tlb->mmu != cpu->mmu || tlb->mem_changes != cpu->mmu->changes)
-            tlb_refresh(tlb, cpu->mmu);
-
-        if (jit_should_yield(jit, cpu)) {
-            interrupt = INT_TIMER;
-            jit_frame_sync_out(cpu, frame);
-            break;
-        }
-        guest_addr_t ip = frame->cpu.arm64_pc;
-        if (unlikely(guestprof_on))
-            guestprof_pc(ip, 0);
-        size_t cache_index = jit_cache_hash(ip);
-        struct jit_block *block = cache[cache_index];
-        if (block == NULL || block->addr != ip || block->is_jetsam) {
-            // Another thread may have it: look in the shared table under the
-            // bucket's own lock first (jit.lookup_lock), and take the jit's
-            // lock only to translate.
-            block = jit_lookup_shared(jit, ip);
-            if (block != NULL) {
-                cache[cache_index] = block;
-            } else {
-            lock(&jit->lock, 0);
-            block = jit_lookup(jit, ip);
-            if (block == NULL) {
-                unlock(&jit->lock);
-                jit_crash_lock = NULL;
-                pthread_rwlock_unlock(&jit->jetsam_lock.l);
-
-                if (jit_should_yield(jit, cpu)) {
-                    interrupt = INT_TIMER;
-                    jit_frame_sync_out(cpu, frame);
-                    goto done_unlocked_arm64;
-                }
-
-                block = jit_block_compile_arm64(ip, tlb);
-                if (block == NULL) {
-                    atomic_fetch_add_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-                    if (jetsam_write_lock_timed(jit)) {
-                        jit_invalidate_all(jit);
-                        lock(&jit->lock, 0);
-                        jit_free_jetsam(jit);
-                        unlock(&jit->lock);
-                        atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
-                        pthread_rwlock_unlock(&jit->jetsam_lock.l);
-                        memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-                        memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-                        frame->last_block = NULL;
-                    }
-                    atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-
-                    if (jit_should_yield(jit, cpu)) {
-                        interrupt = INT_TIMER;
-                        jit_frame_sync_out(cpu, frame);
-                        goto done_unlocked_arm64;
-                    }
-                    block = jit_block_compile_arm64(ip, tlb);
-                    if (block == NULL) {
-                        // Hand the caller the state this task died at: with the
-                        // per-block sync gone, *cpu is otherwise stale here.
-                        jit_frame_sync_out(cpu, frame);
-                        printk("JIT OOM at %#llx pid %d: even after full flush, killing task\n",
-                               (unsigned long long) ip, current ? current->pid : -1);
-                        jit_crash_unwind_active = false;
-                        jit_crash_frame = NULL;
-                        jit_crash_cpu = NULL;
-                        jit_crash_lock = NULL;
-                        return INT_GPF;
-                    }
-                }
-
-                jetsam_read_lock_polled(jit);
-                jit_crash_lock = &jit->jetsam_lock;
-                if (jit_should_yield(jit, cpu)) {
-                    jit_block_free(NULL, block);
-                    interrupt = INT_TIMER;
-                    jit_frame_sync_out(cpu, frame);
-                    break;
-                }
-
-                lock(&jit->lock, 0);
-                struct jit_block *existing = jit_lookup(jit, ip);
-                if (existing != NULL) {
-                    jit_block_free(NULL, block);
-                    block = existing;
-                } else {
-                    jit_insert(jit, block);
-                }
-            } else {
-                TRACE("%d %08llx --- missed cache (arm64)\n", current_pid(current), (unsigned long long) ip);
-            }
-            cache[cache_index] = block;
-            unlock(&jit->lock);
-            }
-        }
-        struct jit_block *last_block = frame->last_block;
-        if (atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed) != last_block_cleanup_seq) {
-            last_block = frame->last_block = NULL;
-            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-        }
-        if (last_block != NULL &&
-                (last_block->jump_ip[0] != NULL ||
-                 last_block->jump_ip[1] != NULL)) {
-            lock(&jit->lock, 0);
-            if (!last_block->is_jetsam && !block->is_jetsam) {
-                for (int i = 0; i <= 1; i++) {
-                    // Unchained arm64 targets carry bit 63 (control.S's
-                    // tagged-word scheme); a patched word is a host code
-                    // pointer with bit 63 clear. Requiring the tag makes
-                    // re-checking an already-patched slot a no-op instead
-                    // of a (low-probability) false re-patch.
-                    if (last_block->jump_ip[i] != NULL &&
-                            (*last_block->jump_ip[i] >> 63) != 0 &&
-                            (*last_block->jump_ip[i] & 0xffffffffffffULL) == block->addr) {
-                        // Backward edges (loops) ARE linked here: this engine's
-                        // chain gadget enforces a per-entry chain budget
-                        // (jit_frame.chain_budget), so a chained loop returns
-                        // to C every few thousand dispatches and cannot starve
-                        // jetsam writers or the cycle counter. Every guest
-                        // engine now follows this rule -- amd64 since 4c279c9c
-                        // and i386 since jit_ret_chain gained the same budget.
-                        __atomic_store_n(last_block->jump_ip[i], (unsigned long) block->code, __ATOMIC_RELEASE);
-                        list_add(&block->jumps_from[i], &last_block->jumps_from_links[i]);
-                    }
-                }
-            }
-            unlock(&jit->lock);
-        }
-
-        frame->last_block = block;
-        // Deliberately NOT re-reading cleanup_seq here: a concurrent
-        // jit_invalidate_range can bump it between the check above and this
-        // point, and refreshing the snapshot would swallow that bump — the
-        // next iteration would skip the purge and dispatch through a stale
-        // cache/ret_cache entry. Leaving the snapshot alone means at worst
-        // one spurious purge next iteration.
-
-        if (__atomic_load_n(&block->code[0], __ATOMIC_RELAXED) == 0) {
-            printk("WARNING: JIT block %08llx pid %d has null code[0]; invalidating\n",
-                   (unsigned long long) block->addr, current ? current->pid : -1);
-            lock(&jit->lock, 0);
-            if (!block->is_jetsam) {
-                jit_block_disconnect(jit, block);
-                block->is_jetsam = true;
-                list_add(&jit->jetsam, &block->jetsam);
-            }
-            cache[cache_index] = NULL;
-            frame->last_block = NULL;
-            unlock(&jit->lock);
-            continue;
-        }
-
-        TRACE("%d %08llx --- cycle %ld (arm64)\n", current_pid(current), (unsigned long long) ip, frame->cpu.cycle);
-        // Publish this dispatch to the assembly return cache, so a later
-        // br/blr/ret computing this address as its target can enter the block
-        // directly instead of coming back here (ret_cache_dispatch in
-        // jit/guest-arm64/control.S). Placed after the null-code[0] check above,
-        // so an entry never names a block this loop just rejected.
-        //
-        // A plain store: the only reader is this same thread's gadgets, so
-        // there is no cross-thread publication to order. Everything that can
-        // make the pointer meaningless already clears the whole array -- the
-        // cleanup_seq purge above, and jit_entry_scratch_get on a block free or
-        // an address-space switch.
-        if (publish_ret_cache)
-            frame->ret_cache[LINKREG_RET_CACHE_HASH(block->addr)] = (long) block->code;
-        bool force_block_boundary_break = current != NULL && current->force_no_jit_cache;
-        if (force_block_boundary_break)
-            __atomic_store_n(cpu->poked_ptr, true, __ATOMIC_SEQ_CST);
-        frame->chain_budget = 8192; // see jit_frame.chain_budget
-        interrupt = jit_enter(block, frame, tlb);
-        if (interrupt == INT_NONE && jit_should_yield(jit, cpu))
-            interrupt = INT_TIMER;
-        if (interrupt == INT_NONE && ++frame->cpu.cycle % (1 << 10) == 0)
-            interrupt = INT_TIMER;
-        // The frame is the authoritative cpu state while the JIT runs; syncing
-        // it back out per block cost ~28% of host time on CPU-bound guest code
-        // (a full cpu_state memcpy per block, and CPython-shaped code returns
-        // to C at nearly every basic block). Nothing between here and the next
-        // jit_enter reads guest registers from *cpu, so sync only when we are
-        // actually handing an interrupt back to the caller.
-        if (interrupt != INT_NONE)
-            jit_frame_sync_out(cpu, frame);
-        if (current != NULL && current->force_no_jit_cache) {
-            frame->last_block = NULL;
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            // Already synced just above (interrupt was INT_TIMER); swallowing
-            // it here only resumes the loop.
-            if (force_block_boundary_break && interrupt == INT_TIMER)
-                interrupt = INT_NONE;
-        }
-    }
-
-    jit_crash_lock = NULL;
-    pthread_rwlock_unlock(&jit->jetsam_lock.l);
-done_unlocked_arm64:
     jit_crash_unwind_active = false;
     jit_crash_frame = NULL;
     jit_crash_cpu = NULL;
+    if (out & JIT_LOOP_INTERP)
+        return cpu_run_to_interrupt_amd64(cpu, tlb);
     return interrupt;
 }
+
+static int cpu_step_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
+    return jit_run_to_interrupt(cpu, tlb, JIT_LOOP_I386);
+}
+
+static int cpu_step_to_interrupt_arm64(struct cpu_state *cpu, struct tlb *tlb) {
+    return jit_run_to_interrupt(cpu, tlb, JIT_LOOP_ARM64);
+}
+
+static int cpu_step_to_interrupt_riscv64(struct cpu_state *cpu, struct tlb *tlb) {
+    return jit_run_to_interrupt(cpu, tlb, JIT_LOOP_RISCV64);
+}
+
+static int cpu_step_to_interrupt_ppc64(struct cpu_state *cpu, struct tlb *tlb) {
+    return jit_run_to_interrupt(cpu, tlb, JIT_LOOP_PPC64);
+}
+
+static int cpu_step_to_interrupt_amd64_frontend(struct cpu_state *cpu, struct tlb *tlb) {
+    return jit_run_to_interrupt(cpu, tlb, JIT_LOOP_AMD64);
+}
+
 
 // arm64 has no interpreter fallback (JIT-gadget-only), unlike amd64's
 // cpu_single_step_amd64_frontend, which just routes cpu->tf through to the
@@ -1737,330 +1848,6 @@ static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool ar
     return interrupt;
 }
 
-// riscv64 frontend: a mechanical clone of cpu_step_to_interrupt_arm64
-// above with the pc field and compile function swapped — same jetsam,
-// crash-unwind, cache, and chaining behavior. Kept separate like the
-// amd64 frontend rather than parameterized; if a third copy ever
-// appears, factor the loop.
-static int cpu_step_to_interrupt_gadget64(struct cpu_state *cpu, struct tlb *tlb, bool ppc64) {
-    struct jit *jit = cpu->mmu->jit;
-
-    jit_host_fault_thread_init();
-
-    // Per-thread persistent scratch instead of ~40 KB of stack zeroed on every
-    // entry -- i.e. on every guest syscall. See jit_entry_scratch_get(). The
-    // stack fallback keeps the old behaviour if the one-per-thread allocation
-    // ever fails, so an OOM degrades to slow rather than to broken.
-    struct jit_entry_scratch *scratch = jit_entry_scratch_get(jit);
-    struct jit_block *stack_cache[JIT_CACHE_SIZE]; // uninitialized on purpose
-    struct jit_frame stack_frame_storage;
-    struct jit_block **cache;
-    struct jit_frame *frame;
-    if (scratch != NULL) {
-        cache = scratch->cache;
-        frame = &scratch->frame;
-    } else {
-        memset(stack_cache, 0, sizeof(stack_cache));
-        memset(&stack_frame_storage, 0, sizeof(stack_frame_storage));
-        cache = stack_cache;
-        frame = &stack_frame_storage;
-    }
-    // last_block chains blocks together and is the one frame field that must not
-    // survive an entry: a stale value names a block this entry never validated.
-    // The old `= {}` zeroed it implicitly; now it is explicit.
-    frame->last_block = NULL;
-    frame->cpu = *cpu;
-    assert(jit->mmu == cpu->mmu);
-
-    // Read once per entry rather than per dispatch. The gadget half of this
-    // lever is chosen at translation time (gen_step_riscv64's RISCV64_OP_JALR),
-    // so a mid-run flip of the knob only takes effect for newly compiled blocks
-    // regardless -- publishing per-entry keeps the OFF arm free of the store
-    // instead of making it pay for a cache nothing reads.
-    const bool publish_ret_cache = !ppc64 &&
-        (riscv64_jit_fuse_mask() & JIT_FUSE_RV_RETCACHE) != 0;
-
-    jit_crash_frame = frame;
-    jit_crash_cpu = cpu;
-    jit_crash_interrupt = INT_GPF;
-    jit_crash_addr = *jit_gadget64_pc(&frame->cpu, ppc64);
-    // volatile: lives across the sigsetjmp/siglongjmp crash unwind below; a
-    // register copy rolled back by longjmp would defeat the retry cap.
-    volatile unsigned unmapped_retries = 0;
-    if (sigsetjmp(jit_crash_unwind_buf, 0) != 0) {
-        frame = scratch != NULL ? &scratch->frame : &stack_frame_storage;
-        if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
-            *jit_crash_cpu = jit_crash_frame->cpu;
-        // Same stale-TLB heal as cpu_step_to_interrupt_arm64: a host fault
-        // mid-gadget that reverse-maps to NO guest page means this thread's
-        // cached host translation went stale under a concurrent COW/mmap/
-        // munmap, and the guest page is usually still valid under its new
-        // backing. Flush and re-execute from the fault pc: a transient race
-        // heals invisibly, and a genuinely-bad guest address refaults through
-        // mmu_translate as a clean guest SIGSEGV with an accurate si_addr.
-        // Capped so a pathological repeat can't spin.
-        if (jit_crash_unmapped && unmapped_retries < 8) {
-            jit_crash_unmapped = false;
-            unmapped_retries++;
-            frame->last_block = NULL;
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-            tlb_flush(tlb);
-            goto rearm_riscv64;
-        }
-        jit_crash_unmapped = false;
-        cpu->segfault_addr = jit_crash_addr;
-        cpu->segfault_was_write = false;
-        cpu->segfault_reported = false;
-        jit_crash_unwind_active = false;
-        jit_crash_mutex_lock = NULL;
-        jit_crash_frame = NULL;
-        jit_crash_cpu = NULL;
-        return jit_crash_interrupt;
-    }
-rearm_riscv64:
-    jit_crash_frame = frame;
-    jit_crash_cpu = cpu;
-    jit_crash_unwind_active = true;
-
-    jetsam_read_lock_polled(jit);
-    jit_crash_lock = &jit->jetsam_lock;
-    // The read lock now excludes jit_free_jetsam, so re-check whether one ran
-    // between jit_entry_scratch_get's generation sample and this point -- the
-    // one window neither that sample nor last_block_cleanup_seq below covers.
-    jit_entry_scratch_refresh(scratch, jit);
-
-    unsigned last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-
-    int interrupt = INT_NONE;
-    while (interrupt == INT_NONE) {
-        // This frontend has no entry refresh, so the first iteration after
-        // execve still sees the TLB bound to the old, freed mm. Change ids are
-        // seeded uniquely per mm but increment locally, so the old snapshot
-        // frequently collides numerically with the new mm's counter -- compare
-        // the mmu pointer too, or the refresh is skipped and the JIT keeps
-        // translating through freed memory.
-        if (tlb->mmu != cpu->mmu || tlb->mem_changes != cpu->mmu->changes)
-            tlb_refresh(tlb, cpu->mmu);
-
-        if (jit_should_yield(jit, cpu)) {
-            interrupt = INT_TIMER;
-            // per-block sync gone, *cpu is otherwise stale here.
-            jit_frame_sync_out(cpu, frame);
-            break;
-        }
-        guest_addr_t ip = *jit_gadget64_pc(&frame->cpu, ppc64);
-        if (unlikely(guestprof_on))
-            guestprof_pc(ip, 0);
-        size_t cache_index = jit_cache_hash(ip);
-        struct jit_block *block = cache[cache_index];
-        if (block == NULL || block->addr != ip || block->is_jetsam) {
-            // Another thread may have it: look in the shared table under the
-            // bucket's own lock first (jit.lookup_lock), and take the jit's
-            // lock only to translate.
-            block = jit_lookup_shared(jit, ip);
-            if (block != NULL) {
-                cache[cache_index] = block;
-            } else {
-            lock(&jit->lock, 0);
-            block = jit_lookup(jit, ip);
-            if (block == NULL) {
-                unlock(&jit->lock);
-                jit_crash_lock = NULL;
-                pthread_rwlock_unlock(&jit->jetsam_lock.l);
-
-                if (jit_should_yield(jit, cpu)) {
-                    interrupt = INT_TIMER;
-                    jit_frame_sync_out(cpu, frame);
-                    goto done_unlocked_riscv64;
-                }
-
-                block = ppc64 ? jit_block_compile_ppc64(ip, tlb) : jit_block_compile_riscv64(ip, tlb);
-                if (block == NULL) {
-                    atomic_fetch_add_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-                    if (jetsam_write_lock_timed(jit)) {
-                        jit_invalidate_all(jit);
-                        lock(&jit->lock, 0);
-                        jit_free_jetsam(jit);
-                        unlock(&jit->lock);
-                        atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
-                        pthread_rwlock_unlock(&jit->jetsam_lock.l);
-                        memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-                        memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-                        frame->last_block = NULL;
-                    }
-                    atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-
-                    if (jit_should_yield(jit, cpu)) {
-                        interrupt = INT_TIMER;
-                        jit_frame_sync_out(cpu, frame);
-                        goto done_unlocked_riscv64;
-                    }
-                    block = ppc64 ? jit_block_compile_ppc64(ip, tlb) : jit_block_compile_riscv64(ip, tlb);
-                    if (block == NULL) {
-                        // per-block sync gone, *cpu is otherwise stale here.
-                        jit_frame_sync_out(cpu, frame);
-                        printk("JIT OOM at %#llx pid %d: even after full flush, killing task\n",
-                               (unsigned long long) ip, current ? current->pid : -1);
-                        jit_crash_unwind_active = false;
-                        jit_crash_frame = NULL;
-                        jit_crash_cpu = NULL;
-                        jit_crash_lock = NULL;
-                        return INT_GPF;
-                    }
-                }
-
-                jetsam_read_lock_polled(jit);
-                jit_crash_lock = &jit->jetsam_lock;
-                if (jit_should_yield(jit, cpu)) {
-                    jit_block_free(NULL, block);
-                    interrupt = INT_TIMER;
-                    jit_frame_sync_out(cpu, frame);
-                    break;
-                }
-
-                lock(&jit->lock, 0);
-                struct jit_block *existing = jit_lookup(jit, ip);
-                if (existing != NULL) {
-                    jit_block_free(NULL, block);
-                    block = existing;
-                } else {
-                    jit_insert(jit, block);
-                }
-            } else {
-                TRACE("%d %08llx --- missed cache (riscv64)\n", current_pid(current), (unsigned long long) ip);
-            }
-            cache[cache_index] = block;
-            unlock(&jit->lock);
-            }
-        }
-        struct jit_block *last_block = frame->last_block;
-        if (atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed) != last_block_cleanup_seq) {
-            last_block = frame->last_block = NULL;
-            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-        }
-        if (last_block != NULL &&
-                (last_block->jump_ip[0] != NULL ||
-                 last_block->jump_ip[1] != NULL)) {
-            lock(&jit->lock, 0);
-            if (!last_block->is_jetsam && !block->is_jetsam) {
-                for (int i = 0; i <= 1; i++) {
-                    // Unchained arm64 targets carry bit 63 (control.S's
-                    // tagged-word scheme); a patched word is a host code
-                    // pointer with bit 63 clear. Requiring the tag makes
-                    // re-checking an already-patched slot a no-op instead
-                    // of a (low-probability) false re-patch.
-                    if (last_block->jump_ip[i] != NULL &&
-                            (*last_block->jump_ip[i] >> 63) != 0 &&
-                            (*last_block->jump_ip[i] & 0xffffffffffffULL) == block->addr) {
-                        // Backward edges (loops) ARE linked here: this engine's
-                        // chain gadget enforces a per-entry chain budget
-                        // (jit_frame.chain_budget), so a chained loop returns
-                        // to C every few thousand dispatches and cannot starve
-                        // jetsam writers or the cycle counter. Every guest
-                        // engine now follows this rule -- amd64 since 4c279c9c
-                        // and i386 since jit_ret_chain gained the same budget.
-                        __atomic_store_n(last_block->jump_ip[i], (unsigned long) block->code, __ATOMIC_RELEASE);
-                        list_add(&block->jumps_from[i], &last_block->jumps_from_links[i]);
-                    }
-                }
-            }
-            unlock(&jit->lock);
-        }
-
-        frame->last_block = block;
-        // Deliberately NOT re-reading cleanup_seq here: a concurrent
-        // jit_invalidate_range can bump it between the check above and this
-        // point, and refreshing the snapshot would swallow that bump — the
-        // next iteration would skip the purge and dispatch through a stale
-        // cache/ret_cache entry. Leaving the snapshot alone means at worst
-        // one spurious purge next iteration.
-
-        if (__atomic_load_n(&block->code[0], __ATOMIC_RELAXED) == 0) {
-            printk("WARNING: JIT block %08llx pid %d has null code[0]; invalidating\n",
-                   (unsigned long long) block->addr, current ? current->pid : -1);
-            lock(&jit->lock, 0);
-            if (!block->is_jetsam) {
-                jit_block_disconnect(jit, block);
-                block->is_jetsam = true;
-                list_add(&jit->jetsam, &block->jetsam);
-            }
-            cache[cache_index] = NULL;
-            frame->last_block = NULL;
-            unlock(&jit->lock);
-            continue;
-        }
-
-        TRACE("%d %08llx --- cycle %ld (arm64)\n", current_pid(current), (unsigned long long) ip, frame->cpu.cycle);
-        bool force_block_boundary_break = current != NULL && current->force_no_jit_cache;
-        if (force_block_boundary_break)
-            __atomic_store_n(cpu->poked_ptr, true, __ATOMIC_SEQ_CST);
-        // Publish this dispatch to the assembly return cache, so a later jalr
-        // computing this address as its target can enter the block directly
-        // instead of coming back here (gadget_riscv64_jalr_cached). Placed
-        // after the null-code[0] check above, so an entry never names a block
-        // this loop just rejected.
-        //
-        // A plain store: the only reader is this same thread's gadgets, so
-        // there is no cross-thread publication to order. Everything that can
-        // make the pointer meaningless already clears the whole array -- the
-        // cleanup_seq purge above, and jit_entry_scratch_get on a block free or
-        // an address-space switch.
-        if (publish_ret_cache) {
-            _Static_assert(JIT_RETURN_CACHE_SIZE == 4096,
-                    "LINKREG_RET_CACHE_HASH and jalr_cached's ubfx width must agree");
-            frame->ret_cache[LINKREG_RET_CACHE_HASH(block->addr)] = (long) block->code;
-        }
-        frame->chain_budget = 8192; // see jit_frame.chain_budget
-        // ISH_PPC64_TRACE=<file>: every block entered, its guest address as 8
-        // bytes, for a diff against an emulator's trace; chaining is off, so
-        // that every block comes through here.
-        if (ppc64 && unlikely(ppc64_trace_file() != NULL)) {
-            fwrite(&block->addr, sizeof(block->addr), 1, ppc64_trace_file());
-            frame->chain_budget = 1;
-        }
-        interrupt = jit_enter(block, frame, tlb);
-        if (interrupt == INT_NONE && jit_should_yield(jit, cpu))
-            interrupt = INT_TIMER;
-        if (interrupt == INT_NONE && ++frame->cpu.cycle % (1 << 10) == 0)
-            interrupt = INT_TIMER;
-        // Only when an interrupt is actually being returned. This ran
-        // unconditionally, copying the whole >3KB cpu_state out of the frame on
-        // EVERY block: 27.5% of this engine's host time in a profile (1596 of
-        // 5811 samples in _platform_memmove, versus 13 for the arm64 guest doing
-        // the same work). The arm64 and i386 frontends were fixed for exactly
-        // this (9e8723b8, 68374669); riscv64 was missed.
-        // The frame is authoritative while the JIT runs and nothing below reads
-        // guest registers from *cpu, so the sync is only owed on the way out,
-        // which is why every early exit above now syncs explicitly.
-        if (interrupt != INT_NONE)
-            jit_frame_sync_out(cpu, frame);
-        if (current != NULL && current->force_no_jit_cache) {
-            frame->last_block = NULL;
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            if (force_block_boundary_break && interrupt == INT_TIMER)
-                interrupt = INT_NONE;
-        }
-    }
-
-    jit_crash_lock = NULL;
-    pthread_rwlock_unlock(&jit->jetsam_lock.l);
-done_unlocked_riscv64:
-    jit_crash_unwind_active = false;
-    jit_crash_frame = NULL;
-    jit_crash_cpu = NULL;
-    return interrupt;
-}
-
-static int cpu_step_to_interrupt_riscv64(struct cpu_state *cpu, struct tlb *tlb) {
-    return cpu_step_to_interrupt_gadget64(cpu, tlb, false);
-}
-
-static int cpu_step_to_interrupt_ppc64(struct cpu_state *cpu, struct tlb *tlb) {
-    return cpu_step_to_interrupt_gadget64(cpu, tlb, true);
-}
 
 static int cpu_single_step(struct cpu_state *cpu, struct tlb *tlb) {
     struct gen_state state;
@@ -2102,395 +1889,6 @@ static int cpu_single_step_no_debug(struct cpu_state *cpu, struct tlb *tlb) {
     return interrupt;
 }
 
-static int cpu_step_to_interrupt_amd64_frontend(struct cpu_state *cpu, struct tlb *tlb) {
-    struct jit *jit = cpu->mmu->jit;
-    enum { AMD64_FRONTEND_TIMER_BLOCK_QUANTUM = 1024 };
-    // Per-thread persistent scratch instead of ~40 KB of stack zeroed on every
-    // entry -- i.e. on every guest syscall. See jit_entry_scratch_get(). The
-    // stack fallback keeps the old behaviour if the one-per-thread allocation
-    // ever fails, so an OOM degrades to slow rather than to broken.
-    struct jit_entry_scratch *scratch = jit_entry_scratch_get(jit);
-    struct jit_block *stack_cache[JIT_CACHE_SIZE]; // uninitialized on purpose
-    struct jit_frame stack_frame_storage;
-    struct jit_block **cache;
-    struct jit_frame *frame;
-    if (scratch != NULL) {
-        cache = scratch->cache;
-        frame = &scratch->frame;
-    } else {
-        memset(stack_cache, 0, sizeof(stack_cache));
-        memset(&stack_frame_storage, 0, sizeof(stack_frame_storage));
-        cache = stack_cache;
-        frame = &stack_frame_storage;
-    }
-    // last_block chains blocks together and is the one frame field that must not
-    // survive an entry: a stale value names a block this entry never validated.
-    // The old `= {}` zeroed it implicitly; now it is explicit.
-    frame->last_block = NULL;
-    int interrupt;
-    bool fallback_to_interp;
-    guest_addr_t ip;
-    struct jit_block *block;
-    unsigned blocks_executed = 0;
-    int ret;
-
-    cpu->poked_ptr = &cpu->_poked;
-    tlb_refresh(tlb, cpu->mmu);
-    frame->cpu = *cpu;
-
-    if (cpu_take_poke(cpu))
-        return INT_TIMER;
-
-    jit_host_fault_thread_init();
-
-    // Read once per entry, as the arm64 frontend does: the gadget half
-    // (amd64_sret) is chosen at translation time.
-    const bool publish_ret_cache =
-        (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_RETCACHE) != 0;
-
-    jit_crash_frame = frame;
-    jit_crash_cpu = cpu;
-    jit_crash_interrupt = INT_GPF;
-    jit_crash_addr = frame->cpu.amd64_rip;
-    // savesigs=0: see the i386 cpu_step_to_interrupt site — crash recovery arrives from
-    // the Mach exception handler, which leaves the host signal mask untouched, so there
-    // is no mask to save or restore here.
-    //
-    // volatile: lives across the sigsetjmp/siglongjmp crash unwind below; a
-    // register copy rolled back by longjmp would defeat the retry cap.
-    volatile unsigned unmapped_retries = 0;
-    if (sigsetjmp(jit_crash_unwind_buf, 0) != 0) {
-        frame = scratch != NULL ? &scratch->frame : &stack_frame_storage;
-        if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
-            *jit_crash_cpu = jit_crash_frame->cpu;
-        // Same stale-TLB heal as cpu_step_to_interrupt (i386): a host fault
-        // mid-gadget that reverse-maps to NO guest page means this thread's
-        // cached host translation went stale under a concurrent COW/mmap/
-        // munmap, and the guest page is usually still valid under its new
-        // backing. Flush and re-execute from the fault rip: a transient race
-        // heals invisibly, and a genuinely-bad guest address refaults through
-        // mmu_translate as a clean guest SIGSEGV with an accurate si_addr.
-        // Capped so a pathological repeat can't spin.
-        if (jit_crash_unmapped && unmapped_retries < 8) {
-            jit_crash_unmapped = false;
-            unmapped_retries++;
-            frame->last_block = NULL;
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-            tlb_flush(tlb);
-            goto rearm_amd64;
-        }
-        jit_crash_unmapped = false;
-        if (current != NULL && strcmp(current->comm, "apk") == 0) {
-            printk("[amd64-jit] crash unwind apk crash_addr=%#llx frame-rip=%#llx cpu-rip=%#llx eip=%#x rsp=%#llx int=%d\n",
-                   (unsigned long long) jit_crash_addr,
-                   jit_crash_frame != NULL ? (unsigned long long) jit_crash_frame->cpu.amd64_rip : 0,
-                   jit_crash_cpu != NULL ? (unsigned long long) jit_crash_cpu->amd64_rip : 0,
-                   jit_crash_cpu != NULL ? jit_crash_cpu->eip : 0,
-                   jit_crash_cpu != NULL ? (unsigned long long) jit_crash_cpu->amd64_regs[amd64_rsp] : 0,
-                   jit_crash_interrupt);
-        }
-        cpu->segfault_addr = jit_crash_addr;
-        cpu->segfault_was_write = false;
-        cpu->segfault_reported = false;
-        jit_crash_unwind_active = false;
-        jit_crash_frame = NULL;
-        jit_crash_cpu = NULL;
-        return jit_crash_interrupt;
-    }
-rearm_amd64:
-    jit_crash_frame = frame;
-    jit_crash_cpu = cpu;
-    jit_crash_interrupt = INT_GPF;
-    jit_crash_addr = frame->cpu.amd64_rip;
-    jit_crash_unwind_active = true;
-
-    jetsam_read_lock_polled(jit);
-    jit_crash_lock = &jit->jetsam_lock;
-    // The read lock now excludes jit_free_jetsam, so re-check whether one ran
-    // between jit_entry_scratch_get's generation sample and this point -- the
-    // one window neither that sample nor last_block_cleanup_seq below covers.
-    jit_entry_scratch_refresh(scratch, jit);
-    // This frontend drops jetsam_lock around block compilation (below). While it
-    // is dropped, another thread can take the write lock and run jit_free_jetsam(),
-    // freeing blocks still referenced by our per-call cache[] and the assembly
-    // ret_cache. Track cleanup_seq (bumped under the write lock after each free)
-    // so we can purge those dangling pointers before dereferencing them. The i386
-    // cpu_step_to_interrupt has the identical guard; the amd64 frontend was missing
-    // it, which let a stale cache[] entry reach jit_block_disconnect() on freed
-    // memory and fault (EXC_BAD_ACCESS in jit_block_disconnect under SMP load).
-    unsigned last_block_cleanup_seq =
-        atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-    while (true) {
-        if (tlb->mmu != cpu->mmu || tlb->mem_changes != cpu->mmu->changes)
-            tlb_refresh(tlb, cpu->mmu);
-
-        // Stand aside for a jetsam writer before starting another block, the
-        // same guard the i386, arm64 and riscv64 frontends have at this exact
-        // point. This engine used to check only the poke flag, so a thread
-        // burning CPU in guest code held jetsam_lock for read across up to
-        // AMD64_FRONTEND_TIMER_BLOCK_QUANTUM (1024) entries of up to
-        // chain_budget (8192) chained blocks each -- millions of blocks -- with
-        // write_wanted raised the whole time. The writer polls trywrlock every
-        // 5ms for five seconds and never once found the lock free, so
-        // jit_cleanup_jetsam_if_needed burned its entire timeout having freed
-        // nothing. A host sample of the stalled run shows it exactly: the
-        // spinner in jit_enter for 3965 of 3977 samples, five siblings burning
-        // the full timeout in jit_cleanup_jetsam_if_needed, and no writer ever
-        // getting in.
-        //
-        // That is jit_writer_starvation's 18-second pthread_create on a glibc
-        // amd64 root. Why glibc: its pthread_create maps and unmaps enough per
-        // thread to keep the jetsam list non-empty, so every sibling returning
-        // from the JIT lines up behind the same spinner. Measured with a bare
-        // create/join loop and no spinner at all, 20000 of them take 19.2s on
-        // build/devuan-amd64-test against 1.7s on build/alpine-amd64-test, and
-        // the glibc run's profile is all pt_unmap_always / jit_invalidate_range
-        // / jit_free_jetsam. musl asks for a fraction of that, which is why the
-        // same build passed on every Alpine root while failing 8/8 here.
-        if (jit_should_yield(jit, cpu)) {
-            jit_frame_sync_out(cpu, frame);
-            ret = INT_TIMER;
-            break;
-        }
-
-        fallback_to_interp = false;
-        ip = frame->cpu.amd64_rip;
-        if (unlikely(guestprof_on))
-            guestprof_pc(ip, 0);
-        if (unlikely(amd64_frontend_debug_active()) && amd64_cc1_force_interp_block(ip)) {
-            frame->last_block = NULL;
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            jit_frame_sync_out(cpu, frame);
-            // If an explicit RIP range is set (ISH_AMD64_FORCE_INTERP_LO/_HI), run
-            // the interpreter ONLY while rip stays in the range, then hand back to
-            // the JIT. A tight range isolates a single instruction, so a bisection
-            // pins the exact faulty gadget instead of the whole interp-until-syscall
-            // stretch. (debug path; single-threaded use.) Otherwise (cc1 ranges /
-            // "all") keep the original interp-until-interrupt behavior.
-            if (getenv("ISH_AMD64_FORCE_INTERP_HI") != NULL) {
-                bool saved_tf = cpu->tf;
-                int rc = INT_DEBUG;
-                while (amd64_cc1_force_interp_block(cpu->amd64_rip)) {
-                    cpu->tf = 1;
-                    rc = cpu_run_to_interrupt_amd64(cpu, tlb);
-                    if (rc != INT_DEBUG)
-                        break;
-                }
-                cpu->tf = saved_tf;
-                frame->cpu = *cpu;
-                frame->cpu.eip = (dword_t) frame->cpu.amd64_rip;
-                if (rc == INT_DEBUG)
-                    continue; // rip left the range; resume the JIT
-                // a real interrupt fired mid-range; return it
-                jit_crash_lock = NULL;
-                jit_crash_mutex_lock = NULL;
-                pthread_rwlock_unlock(&jit->jetsam_lock.l);
-                jit_crash_unwind_active = false;
-                jit_crash_frame = NULL;
-                jit_crash_cpu = NULL;
-                jit_frame_sync_out(cpu, frame);
-                return rc;
-            }
-            jit_crash_lock = NULL;
-            jit_crash_mutex_lock = NULL;
-            pthread_rwlock_unlock(&jit->jetsam_lock.l);
-            jit_crash_unwind_active = false;
-            jit_crash_frame = NULL;
-            jit_crash_cpu = NULL;
-            jit_frame_sync_out(cpu, frame);
-            return cpu_run_to_interrupt_amd64(cpu, tlb);
-        }
-        size_t cache_index = jit_cache_hash(ip);
-        block = cache[cache_index];
-        amd64_jit_debug("frontend enter ip=%llx comm=%s abi=%d",
-                (unsigned long long) ip,
-                current != NULL ? current->comm : "(null)",
-                current != NULL ? current->abi : -1);
-        if (block == NULL || block->addr != ip || block->is_jetsam) {
-            jit_crash_track_mutex_lock(&jit->lock);
-            block = jit_lookup(jit, ip);
-            if (block == NULL) {
-                uint64_t code_write_seq = jit_code_write_prepare(jit, ip, tlb);
-                bool check_code = jit_code_written(jit, ip);
-                jit_crash_track_mutex_unlock(&jit->lock);
-                jit_crash_lock = NULL;
-                frame->last_block = NULL;
-                memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-                pthread_rwlock_unlock(&jit->jetsam_lock.l);
-
-                block = jit_compile_consistent_amd64(ip, tlb, check_code, &fallback_to_interp);
-                if (block == NULL) {
-                    amd64_jit_debug("frontend no-block ip=%llx fallback=%d",
-                            (unsigned long long) ip, fallback_to_interp);
-                    jit_frame_sync_out(cpu, frame);
-                    jit_crash_unwind_active = false;
-                    jit_crash_frame = NULL;
-                    jit_crash_cpu = NULL;
-                    if (fallback_to_interp)
-                        return cpu_run_to_interrupt_amd64(cpu, tlb);
-                    return INT_GPF;
-                }
-
-                jetsam_read_lock_polled(jit);
-                jit_crash_lock = &jit->jetsam_lock;
-                jit_crash_track_mutex_lock(&jit->lock);
-                struct jit_block *existing = jit_lookup(jit, ip);
-                if (existing != NULL) {
-                    jit_block_free(NULL, block);
-                    block = existing;
-                } else {
-                    jit_insert_checked(jit, block, code_write_seq);
-                }
-            }
-            cache[cache_index] = block;
-            jit_crash_track_mutex_unlock(&jit->lock);
-        }
-        // If a jetsam cleanup freed blocks while we had jetsam_lock dropped for
-        // compilation, our cache[] and ret_cache may now hold pointers into freed
-        // (and possibly reused) block memory. Purge them before they are read by
-        // the null-code check below, by jit_enter()'s ret prediction, or by the
-        // next iteration's cache lookup. The local `block` stays valid: jit_lookup
-        // never returns jetsam blocks and a freshly compiled block is not jetsam,
-        // and we hold jetsam_lock continuously from here through jit_enter().
-        if (atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed) !=
-                last_block_cleanup_seq) {
-            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            frame->last_block = NULL;
-            last_block_cleanup_seq =
-                atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-        }
-        if (block->used == 0 || __atomic_load_n(&block->code[0], __ATOMIC_RELAXED) == 0) {
-            printk("[amd64-jit] frontend null-code comm=%s pid=%d block=%#llx end=%#llx used=%zu\n",
-                   current != NULL ? current->comm : "?",
-                   current != NULL ? current->pid : -1,
-                   (unsigned long long) block->addr,
-                   (unsigned long long) block->end_addr,
-                   block->used);
-            jit_crash_track_mutex_lock(&jit->lock);
-            if (!block->is_jetsam) {
-                jit_block_disconnect(jit, block);
-                block->is_jetsam = true;
-                list_add(&jit->jetsam, &block->jetsam);
-            }
-            cache[cache_index] = NULL;
-            jit_crash_track_mutex_unlock(&jit->lock);
-            frame->last_block = NULL;
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            jit_frame_sync_out(cpu, frame);
-            ret = cpu_run_to_interrupt_amd64(cpu, tlb);
-            break;
-        }
-        // Block chaining, the riscv64/arm64 frontend design: patch the
-        // previous block's tagged branch words (bit 63 set, low 48 bits =
-        // target rip) to this block's code so the branch gadget continues
-        // through amd64_branch_dispatch without returning here. Both
-        // forward AND backward edges: amd64_chain enforces the per-entry
-        // chain budget, so chained loops still surface for jetsam/pokes.
-        // (The earlier forward-only experiment measured no win on a -O0
-        // build; at -O2 this round trip dominated the gzip profile.)
-        {
-            struct jit_block *last_block = frame->last_block;
-            if (last_block != NULL &&
-                    (last_block->jump_ip[0] != NULL ||
-                     last_block->jump_ip[1] != NULL)) {
-                jit_crash_track_mutex_lock(&jit->lock);
-                if (!last_block->is_jetsam && !block->is_jetsam) {
-                    for (int i = 0; i <= 1; i++) {
-                        if (amd64_jit_chaining_enabled() &&
-                                last_block->jump_ip[i] != NULL &&
-                                (*last_block->jump_ip[i] >> 63) != 0 &&
-                                (*last_block->jump_ip[i] & 0xffffffffffffULL) == block->addr) {
-                            __atomic_store_n(last_block->jump_ip[i],
-                                    (unsigned long) block->code, __ATOMIC_RELEASE);
-                            list_add(&block->jumps_from[i], &last_block->jumps_from_links[i]);
-                        }
-                    }
-                }
-                jit_crash_track_mutex_unlock(&jit->lock);
-            }
-        }
-        frame->last_block = block;
-        frame->chain_budget = 8192; // see jit_frame.chain_budget
-        // Publish this dispatch to the return cache, keyed by guest address
-        // as the arm64 frontend keys it: a later ret to this address enters
-        // the block directly (math.S amd64_sret), and the entry self-validates
-        // there (block->addr, is_jetsam). The cleanup_seq purge above and
-        // jit_entry_scratch_get clear the array whenever it could go stale.
-        if (publish_ret_cache)
-            frame->ret_cache[LINKREG_RET_CACHE_HASH(block->addr)] = (long) block->code;
-
-        amd64_jit_debug("frontend exec block ip=%llx end=%llx",
-                (unsigned long long) ip,
-                (unsigned long long) block->end_addr);
-        amd64_jit_debug("frontend block slots 0=%lx 1=%lx 2=%lx 3=%lx",
-                block->used > 0 ? block->code[0] : 0,
-                block->used > 1 ? block->code[1] : 0,
-                block->used > 2 ? block->code[2] : 0,
-                block->used > 3 ? block->code[3] : 0);
-        {
-            // Gate on the debug master switch like the i386 frontend
-            // (3558ee46): amd64_cc1_jit_trace_enabled is an out-of-line
-            // call in the per-block hot loop and showed up at ~2% in a
-            // gzip profile.
-            bool cc1_trace = amd64_frontend_debug_active() && amd64_cc1_jit_trace_enabled();
-            struct cpu_state before_block_cpu;
-            if (cc1_trace)
-                before_block_cpu = frame->cpu;
-        interrupt = jit_enter_amd64(block, frame, tlb);
-            if (cc1_trace)
-                amd64_cc1_jit_trace_record(block->addr, tlb, &before_block_cpu, &frame->cpu, interrupt);
-        }
-        if (ip != 0 && frame->cpu.amd64_rip == 0) {
-            printk("[amd64-jit] frontend zero-rip comm=%s pid=%d block=%#llx end=%#llx rsp=%#llx int=%d slots=%lx %lx %lx %lx\n",
-                   current != NULL ? current->comm : "?",
-                   current != NULL ? current->pid : -1,
-                   (unsigned long long) block->addr,
-                   (unsigned long long) block->end_addr,
-                   (unsigned long long) frame->cpu.amd64_regs[amd64_rsp],
-                   interrupt,
-                   block->used > 0 ? block->code[0] : 0,
-                   block->used > 1 ? block->code[1] : 0,
-                   block->used > 2 ? block->code[2] : 0,
-                   block->used > 3 ? block->code[3] : 0);
-        }
-        amd64_jit_debug("frontend post block rip=%llx rsp=%llx trap=%x int=%d",
-                (unsigned long long) frame->cpu.amd64_rip,
-                (unsigned long long) frame->cpu.amd64_regs[amd64_rsp],
-                frame->cpu.trapno,
-                interrupt);
-        frame->cpu.eip = (dword_t) frame->cpu.amd64_rip;
-        // frame->last_block stays set: C set it to the entered block and
-        // amd64_chain updates LOCAL_last_block as it links through blocks,
-        // so the patch loop above sees the true predecessor next iteration.
-        if (interrupt != INT_NONE) {
-            jit_frame_sync_out(cpu, frame);
-            ret = interrupt;
-            break;
-        }
-        // write_wanted as well as the poke flag, for the reason at the top of
-        // this loop: the block quantum below is far too coarse to be the only
-        // thing that lets a jetsam writer in.
-        if (jit_should_yield(jit, cpu)) {
-            jit_frame_sync_out(cpu, frame);
-            ret = INT_TIMER;
-            break;
-        }
-        if (++blocks_executed >= AMD64_FRONTEND_TIMER_BLOCK_QUANTUM) {
-            jit_frame_sync_out(cpu, frame);
-            ret = INT_TIMER;
-            break;
-        }
-    }
-    jit_crash_lock = NULL;
-    jit_crash_mutex_lock = NULL;
-    pthread_rwlock_unlock(&jit->jetsam_lock.l);
-    jit_crash_unwind_active = false;
-    jit_crash_frame = NULL;
-    jit_crash_cpu = NULL;
-    return ret;
-}
 
 // amd64 single-step, on the JIT.
 //
