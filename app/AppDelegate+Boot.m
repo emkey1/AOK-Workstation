@@ -279,78 +279,9 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
             URLByAppendingPathComponent:@"fakefs" isDirectory:YES];
 }
 
-@implementation AppDelegate (Boot)
-
-+ (intptr_t)ensureBooted {
-    // Held, if somebody is about to ask which session to resume.
-    //
-    // Everything below happens exactly once, so the first caller through here
-    // settles whether this launch boots fresh or is rebuilt from an image. In
-    // Workspace mode that first caller was never the picker: an applet reaching
-    // the guest, or the Wayland display connecting, got here while the question
-    // was still on screen -- and the restore could no longer run.
-    if (ishSessionBootHeldForChoice) {
-        if (ISHSessionResumeChoicePending()) {
-            [ISHDiagnosticsStore recordBreadcrumb:@"boot.held.sessionChoice"];
-            return _EAGAIN;
-        }
-        ishSessionBootHeldForChoice = NO;
-    }
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        [ISHDiagnosticsStore recordLaunchStage:@"boot.ensure.begin"];
-	        bootFailureTitle = nil;
-	        bootFailureMessage = nil;
-	        bootFailureOverlayText = nil;
-	        bootFailureDetails = nil;
-	        bootUsesConsoleSessionFallback = NO;
-	        bootUsesNativeFakeInit = NO;
-        AppDelegate *delegate = (AppDelegate *) UIApplication.sharedApplication.delegate;
-        if ([delegate isKindOfClass:AppDelegate.class]) {
-            // Under an assertion, as the secondary mounts already are
-            // (ISHDispatchBootWork): boot mounts the root, which opens its
-            // meta.db in the shared App Group container, and an app suspended
-            // while SQLite holds that file's lock is killed with 0xdead10cc.
-            // A 561 report (iPad14,5, 2026-10-17) was exactly that: the main
-            // thread in fake_db_init under willFinishLaunching, 1.2 s after
-            // launch, before any scene existed to arm the suspend guard.
-            ISHRunHoldingBackgroundAssertion(@"boot", ^{
-                bootError = [delegate boot];
-            });
-        } else {
-            bootError = RecordBootFailure(_ESRCH,
-                                          @"boot.delegate.missing",
-                                          NSLocalizedString(@"Boot failed before app setup", @"Boot failure alert title"),
-                                          NSLocalizedString(@"The application delegate was not available when boot was requested.", @"Boot failure reason"),
-                                          NSLocalizedString(@"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.", @"Boot failure recovery advice"),
-                                          nil);
-        }
-        if (bootError < 0) {
-            [ISHDiagnosticsStore recordLaunchStage:@"boot.ensure.failed"
-                                           details:bootFailureDetails ?: @{@"error": @(bootError),
-                                                                           @"errorDescription": ISHDescriptionForErrno(bootError)}];
-        } else {
-            [ISHDiagnosticsStore recordLaunchStage:@"boot.ensure.end"];
-            if ([Roots.instance isNativeRootNamed:Roots.instance.bootedRoot]) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    ISHPresentNativeUserPrompt(0);
-                });
-            }
-        }
-    });
-    return bootError;
-}
-
-- (intptr_t)boot {
-    [ISHDiagnosticsStore recordLaunchStage:@"boot.begin"];
-    // Record what the user asked of the pager before anything can start it.
-    // swap_startup() reads this, further down, once the boot is committed.
-    NSInteger swapSizeMB = 0;
-    BOOL swapEnabled = ISHPublishSwapConfiguration(&swapSizeMB);
-    [ISHDiagnosticsStore recordLaunchStage:@"boot.swap.configured"
-                                   details:@{@"enabled": @(swapEnabled),
-                                             @"sizeMB": @(swapSizeMB)}];
-    NSString *bootRoot = Roots.instance.rootToBoot;
+// The root to boot exists: one is selected, and a name ISH_BOOT_ROOT gives is
+// an installed root. 0, or the failure recorded.
+static intptr_t BootCheckRootToBoot(NSString *bootRoot) {
     if (bootRoot == nil) {
         return RecordBootFailure(_ENOENT,
                                  @"boot.root.none",
@@ -377,30 +308,12 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
                                        details:@{@"root": bootRoot,
                                                  @"defaultRoot": Roots.instance.defaultRoot ?: @""}];
     }
-    // From here on this root is /, whatever the user later sets the default to.
-    // Roots consults this before letting a rename or delete touch a root's
-    // backing store; see -[Roots bootedRoot].
-    Roots.instance.bootedRoot = bootRoot;
-    NSError *rootLockError = nil;
-    int rootLockFd = ISHAppGroupAcquireNamedLock(@"root", bootRoot, YES, &rootLockError);
-    if (rootLockFd < 0) {
-        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.lock.failed"
-                                       details:@{@"root": bootRoot,
-                                                 @"error": rootLockError.localizedDescription ?: @"unknown"}];
-    } else {
-        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.locked"
-                                       details:@{@"root": bootRoot}];
-    }
-    @try {
-    [ISHDiagnosticsStore recordLaunchStage:@"boot.root.selected"
-                                   details:@{@"root": bootRoot}];
-    NSString *guestABI = [Roots.instance guestABIForRootNamed:bootRoot];
-    if ([guestABI isEqualToString:@"amd64"]) {
-        NSLog(@"Attempting experimental amd64 guest boot for root %@", bootRoot);
-        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.amd64"
-                                       details:@{@"root": bootRoot}];
-    }
+    return 0;
+}
 
+// The root's directory, data and meta.db are there; mount it as / and make the
+// first process. 0, or the failure recorded.
+static intptr_t BootMountRoot(NSString *bootRoot, NSString *guestABI) {
     NSURL *root = [Roots.instance rootUrl:bootRoot];
     NSURL *rootData = [root URLByAppendingPathComponent:@"data" isDirectory:YES];
     NSURL *rootMetadata = [root URLByAppendingPathComponent:@"meta.db" isDirectory:NO];
@@ -473,23 +386,11 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
                                    @"guestABI": guestABI ?: @""});
     }
     [ISHDiagnosticsStore recordLaunchStage:@"boot.first_process.ready"];
+    return 0;
+}
 
-    // Native mode (docs/native_mode_plan.md): a root with no distribution in
-    // it. Its init is arm64 -- an image-less first task is i386 by default,
-    // and every native program is arm64 host code -- and its directories have
-    // to exist before the /dev, /run and /tmp repairs below assume them. The
-    // links into /AOK/native wait for /AOK, further down.
-    BOOL nativeRoot = [Roots.instance isNativeRootNamed:bootRoot];
-    if (nativeRoot) {
-        native_root_adopt_abi(current);
-        native_root_make_dirs();
-        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.native"
-                                       details:@{@"root": bootRoot}];
-    }
-
-    FsInitialize();
-
-
+// The device nodes and directories the app owns, repaired on every boot.
+static void BootRepairCoreNodes(void) {
     // Repair or recreate the core device nodes the app owns. This keeps older
     // roots working when a device major/minor changes in a later app build.
     //
@@ -588,9 +489,12 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
     // symlinks inside the root's own /sys, which the sysfs mount below hid on
     // every boot.
     generic_mkdirat(AT_PWD, "/AOK", 0555);
+}
 
-    
-    
+// The app's own devices: 0, or the failure recorded for the first that will
+// not register.
+static intptr_t BootRegisterAppDevices(NSString *bootRoot, NSString *guestABI) {
+    intptr_t err;
     // The app's own devices: each is registered, then given its node. If one
     // cannot be registered the boot stops with an alert naming it.
     //
@@ -672,7 +576,12 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
         EnsureCharacterDevice(devices[i].path, devices[i].mode, dev_make(devices[i].major, devices[i].minor));
     }
     EnsureSymlink("/dev/rtc", "/dev/rtc0");
+    return 0;
+}
 
+// /AOK, with a native root's provisioning and the login-shell repair that
+// need it.
+static void BootMountAOK(NSString *bootRoot, BOOL nativeRoot) {
     do_mount(&aokfs, NSBundle.mainBundle.resourcePath.UTF8String, "/AOK", "", MS_READONLY_);
     // A native root is provisioned at every boot, now that /AOK/native is
     // there to link to: the build's programs on PATH, the /etc files a root
@@ -699,6 +608,10 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
     // Linux's own virtual filesystems do, where proc reports "proc" and a tmpfs
     // reports "tmpfs". Display only; mount->source still opens the real path.
     mount_set_display_source("/AOK", "aokfs");
+}
+
+// /AOK/persist, its bin/lib/etc and the Workspace launchers.
+static void BootMountPersist(void) {
     NSURL *aokPersistURL = ISHPersistHostURL();
     if (aokPersistURL != nil) {
         NSError *persistError = nil;
@@ -748,7 +661,10 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
             NSLog(@"Could not create /AOK/persist backing directory: %@", persistError);
         }
     }
+}
 
+// /AOK/roots, and every other installed root under it in the background.
+static void BootMountOtherRoots(void) {
     // Expose every other installed root read-write under /AOK/roots/<name>,
     // so the booted guest can `mount -t fake /AOK/roots/<name>/data <point>`
     // and chroot into it -- e.g. running an i686 root's toolchain from an
@@ -838,7 +754,10 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
             NSLog(@"Could not create /AOK/roots backing directory: %@", rootsError);
         }
     }
+}
 
+// /AOK/fakefs, in the background.
+static void BootMountSharedFakefs(void) {
     // /AOK/fakefs: a shared fakefs mounted on every boot regardless of which
     // root is booted (see AOKSharedFakefsDirectoryURL above for what it's
     // for). Created empty on first use via fakefs_init_empty. Unlike
@@ -892,7 +811,10 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
             }
         });
     }
+}
 
+// /proc, /sys, /dev/pts and the user's iOS mounts.
+static void BootMountKernelFilesystems(void) {
     do_mount(&procfs, "proc", "/proc", "", 0);
     // Mount sysfs on /sys like the CLI does (main.c). Without it, tools that
     // read /sys/devices/system/cpu -- e.g. htop 3.4+ for its CPU count -- see
@@ -903,9 +825,11 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
     do_mount(&devptsfs, "devpts", "/dev/pts", "", 0);
 
     iosfs_init(); // let it mount any filesystems from user defaults
+}
 
-    [self scheduleDnsRefresh:@"boot"];
-    
+// The kernel's hooks into the app, the socket directory and the console's
+// tty driver.
+static void BootInstallHostHooks(void) {
     exit_hook = ios_handle_exit;
     halt_hook = ios_handle_halt;
     checkpoint_suspended_hook = ios_handle_guest_suspend;
@@ -917,18 +841,21 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
     
     tty_drivers[TTY_CONSOLE_MAJOR] = &ios_console_driver;
     set_console_device(TTY_CONSOLE_MAJOR, 1);
-    // Mimic the Linux kernel's console handoff to init: stdio on
-    // /dev/console (5:1 alias), which NEVER becomes the controlling
-    // terminal (see fs/tty.c). Passing TTY_CONSOLE_MAJOR here made
-    // create_stdio's device check miss the 5:1 node and fall back to
-    // opening tty1 directly, auto-attaching it to PID 1's session -- which
-    // permanently blocked getty@tty1's TIOCSCTTY, leaving every systemd
+}
+
+// What BootResumeSuspendedSession returns when this launch boots fresh.
+static const intptr_t BootNotResumed = 1;
+
+// Resume the suspended session this launch settled on, if there is one: 0
+// when it is resumed and the boot is done, the failure recorded, or
+// BootNotResumed to boot fresh.
+static intptr_t BootResumeSuspendedSession(NSString *bootRoot) {
     // ---- suspend to disk: resume, if there is a session to resume -----------
     //
-    // AFTER the tty driver is registered just above, and that ordering is not
-    // cosmetic: a restored process can have a terminal open, and re-opening
-    // one goes through tty_device_open, which ASSERTS on a major with no
-    // driver. Placed earlier, every resume killed the app with SIGABRT on
+    // AFTER the tty driver is registered (BootInstallHostHooks, called just
+    // before), and that ordering is not cosmetic: a restored process can have
+    // a terminal open, and re-opening one goes through tty_device_open, which
+    // ASSERTS on a major with no driver. Placed earlier, every resume killed the app with SIGABRT on
     // that assert -- the crash report names tty_device_open directly.
     //
     // Still before the boot command, because a restored
@@ -1149,44 +1076,11 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
                                            details:@{@"err": @(rerr)}];
         }
     }
+    return BootNotResumed;
+}
 
-    // boot without a console login prompt (agetty parked pre-exec in
-    // acquire_terminal, "[(agetty)]" in ps).
-    err = create_stdio("/dev/console", TTY_ALTERNATE_MAJOR, DEV_CONSOLE_MINOR);
-    if (err < 0) {
-        return RecordBootFailure(err,
-                                 @"boot.stdio.failed",
-                                 NSLocalizedString(@"Boot failed while opening console", @"Boot failure alert title"),
-                                 NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not attach init to /dev/console.", @"Boot failure reason"),
-                                 NSLocalizedString(@"The root's /dev entries may be damaged. Choose another filesystem or reimport this one.", @"Boot failure recovery advice"),
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @"",
-                                   @"path": @"/dev/console"});
-    }
-    
-    NSArray<NSString *> *command;
-    command = UserPreferences.shared.bootCommand;
-    if (command.count == 0 || command[0].length == 0) {
-        return RecordBootFailure(_EINVAL,
-                                 @"boot.command.empty",
-                                 NSLocalizedString(@"Boot command is empty", @"Boot failure alert title"),
-                                 NSLocalizedString(@"AOK-Workstation cannot start init because the configured boot command is empty.", @"Boot failure reason"),
-                                 NSLocalizedString(@"Set a boot command in Settings. The default is /sbin/init.", @"Boot failure recovery advice"),
-                                 @{@"root": bootRoot,
-                                   @"guestABI": guestABI ?: @""});
-    }
-    command = BootCommandWithInitFallback(command,
-                                          @{@"root": bootRoot,
-                                            @"guestABI": guestABI ?: @""});
-    NSString *commandString = [command componentsJoinedByString:@" "];
-    NSArray<NSString *> *argvCommand = bootUsesNativeFakeInit ? FakeInitLoginShellArgvForCommand(command) : command;
-    char argv[4096];
-    [Terminal convertCommand:argvCommand toArgs:argv limitSize:sizeof(argv)];
-    NSData *envpData = BootEnvironmentForCommand(command.firstObject);
-    // Provision /etc/hostname and /etc/hosts before launching init on EVERY boot path
-    // (real /sbin/init and the fake-init fallback). Docker-exported images ship both as
-    // empty 0-byte files, which otherwise leaves the system with an empty hostname.
-    ProvisionGuestHostFiles();
+// The pager and the jetsam early warning, started once the boot is committed.
+static void BootStartSwap(BOOL swapEnabled, NSInteger swapSizeMB) {
     // Start the pager, if the user asked for one. This is the last point common
     // to both init paths and the first at which the boot is committed -- every
     // remaining failure is init's own -- which is what it wants: swap_startup()
@@ -1194,9 +1088,10 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
     // this (no root, an unmountable filesystem, an empty boot command)
     // should not leave a preallocated file behind it.
     //
-    // Does nothing at all unless swap_set_preference() above said enabled with
-    // a size; that is the shipping default, and in it the guest sees byte-for-
-    // byte what it saw before any of this existed. Record what actually
+    // Does nothing at all unless swap_set_preference() said enabled with a size
+    // (ISHPublishSwapConfiguration, at the start of -boot); off is the shipping
+    // default, and in it the guest sees byte-for-byte what it saw before any of
+    // this existed. Record what actually
     // happened rather than what was asked for: swap_enabled() is read back
     // AFTER the call, so an enable that failed to reserve its area shows up
     // here as off instead of being reported as on because the preference said
@@ -1237,6 +1132,56 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
                                              @"externalRequested": @(externalSwapWanted),
                                              @"externalReady": @(externalSwapReady),
                                              @"running": @(swap_enabled())}];
+}
+
+// init on the console: the configured boot command, or the fallback console.
+// 0, or the failure recorded.
+static intptr_t BootStartInit(NSString *bootRoot, NSString *guestABI, BOOL swapEnabled, NSInteger swapSizeMB) {
+    intptr_t err;
+    // Mimic the Linux kernel's console handoff to init: stdio on
+    // /dev/console (5:1 alias), which NEVER becomes the controlling
+    // terminal (see fs/tty.c). Passing TTY_CONSOLE_MAJOR here made
+    // create_stdio's device check miss the 5:1 node and fall back to
+    // opening tty1 directly, auto-attaching it to PID 1's session -- which
+    // permanently blocked getty@tty1's TIOCSCTTY, leaving every systemd
+    // boot without a console login prompt (agetty parked pre-exec in
+    // acquire_terminal, "[(agetty)]" in ps).
+    err = create_stdio("/dev/console", TTY_ALTERNATE_MAJOR, DEV_CONSOLE_MINOR);
+    if (err < 0) {
+        return RecordBootFailure(err,
+                                 @"boot.stdio.failed",
+                                 NSLocalizedString(@"Boot failed while opening console", @"Boot failure alert title"),
+                                 NSLocalizedString(@"The filesystem was mounted, but AOK-Workstation could not attach init to /dev/console.", @"Boot failure reason"),
+                                 NSLocalizedString(@"The root's /dev entries may be damaged. Choose another filesystem or reimport this one.", @"Boot failure recovery advice"),
+                                 @{@"root": bootRoot,
+                                   @"guestABI": guestABI ?: @"",
+                                   @"path": @"/dev/console"});
+    }
+    
+    NSArray<NSString *> *command;
+    command = UserPreferences.shared.bootCommand;
+    if (command.count == 0 || command[0].length == 0) {
+        return RecordBootFailure(_EINVAL,
+                                 @"boot.command.empty",
+                                 NSLocalizedString(@"Boot command is empty", @"Boot failure alert title"),
+                                 NSLocalizedString(@"AOK-Workstation cannot start init because the configured boot command is empty.", @"Boot failure reason"),
+                                 NSLocalizedString(@"Set a boot command in Settings. The default is /sbin/init.", @"Boot failure recovery advice"),
+                                 @{@"root": bootRoot,
+                                   @"guestABI": guestABI ?: @""});
+    }
+    command = BootCommandWithInitFallback(command,
+                                          @{@"root": bootRoot,
+                                            @"guestABI": guestABI ?: @""});
+    NSString *commandString = [command componentsJoinedByString:@" "];
+    NSArray<NSString *> *argvCommand = bootUsesNativeFakeInit ? FakeInitLoginShellArgvForCommand(command) : command;
+    char argv[4096];
+    [Terminal convertCommand:argvCommand toArgs:argv limitSize:sizeof(argv)];
+    NSData *envpData = BootEnvironmentForCommand(command.firstObject);
+    // Provision /etc/hostname and /etc/hosts before launching init on EVERY boot path
+    // (real /sbin/init and the fake-init fallback). Docker-exported images ship both as
+    // empty 0-byte files, which otherwise leaves the system with an empty hostname.
+    ProvisionGuestHostFiles();
+    BootStartSwap(swapEnabled, swapSizeMB);
     if (bootUsesNativeFakeInit) {
         FakeInitPrepareGuestRoot();
         err = StartFallbackConsoleSupervisor(command, argvCommand, argv, sizeof(argv), envpData);
@@ -1280,6 +1225,144 @@ static NSURL *AOKSharedFakefsDirectoryURL(void) {
                                    @"command": commandString ?: @""});
     }
     [ISHDiagnosticsStore recordLaunchStage:@"boot.init.started"];
+    return 0;
+}
+
+@implementation AppDelegate (Boot)
+
++ (intptr_t)ensureBooted {
+    // Held, if somebody is about to ask which session to resume.
+    //
+    // Everything below happens exactly once, so the first caller through here
+    // settles whether this launch boots fresh or is rebuilt from an image. In
+    // Workspace mode that first caller was never the picker: an applet reaching
+    // the guest, or the Wayland display connecting, got here while the question
+    // was still on screen -- and the restore could no longer run.
+    if (ishSessionBootHeldForChoice) {
+        if (ISHSessionResumeChoicePending()) {
+            [ISHDiagnosticsStore recordBreadcrumb:@"boot.held.sessionChoice"];
+            return _EAGAIN;
+        }
+        ishSessionBootHeldForChoice = NO;
+    }
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.ensure.begin"];
+	        bootFailureTitle = nil;
+	        bootFailureMessage = nil;
+	        bootFailureOverlayText = nil;
+	        bootFailureDetails = nil;
+	        bootUsesConsoleSessionFallback = NO;
+	        bootUsesNativeFakeInit = NO;
+        AppDelegate *delegate = (AppDelegate *) UIApplication.sharedApplication.delegate;
+        if ([delegate isKindOfClass:AppDelegate.class]) {
+            // Under an assertion, as the secondary mounts already are
+            // (ISHDispatchBootWork): boot mounts the root, which opens its
+            // meta.db in the shared App Group container, and an app suspended
+            // while SQLite holds that file's lock is killed with 0xdead10cc.
+            // A 561 report (iPad14,5, 2026-10-17) was exactly that: the main
+            // thread in fake_db_init under willFinishLaunching, 1.2 s after
+            // launch, before any scene existed to arm the suspend guard.
+            ISHRunHoldingBackgroundAssertion(@"boot", ^{
+                bootError = [delegate boot];
+            });
+        } else {
+            bootError = RecordBootFailure(_ESRCH,
+                                          @"boot.delegate.missing",
+                                          NSLocalizedString(@"Boot failed before app setup", @"Boot failure alert title"),
+                                          NSLocalizedString(@"The application delegate was not available when boot was requested.", @"Boot failure reason"),
+                                          NSLocalizedString(@"Restart AOK-Workstation. If this repeats, open Diagnostics from recovery mode.", @"Boot failure recovery advice"),
+                                          nil);
+        }
+        if (bootError < 0) {
+            [ISHDiagnosticsStore recordLaunchStage:@"boot.ensure.failed"
+                                           details:bootFailureDetails ?: @{@"error": @(bootError),
+                                                                           @"errorDescription": ISHDescriptionForErrno(bootError)}];
+        } else {
+            [ISHDiagnosticsStore recordLaunchStage:@"boot.ensure.end"];
+            if ([Roots.instance isNativeRootNamed:Roots.instance.bootedRoot]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    ISHPresentNativeUserPrompt(0);
+                });
+            }
+        }
+    });
+    return bootError;
+}
+
+- (intptr_t)boot {
+    [ISHDiagnosticsStore recordLaunchStage:@"boot.begin"];
+    // Record what the user asked of the pager before anything can start it.
+    // swap_startup() reads this, further down, once the boot is committed.
+    NSInteger swapSizeMB = 0;
+    BOOL swapEnabled = ISHPublishSwapConfiguration(&swapSizeMB);
+    [ISHDiagnosticsStore recordLaunchStage:@"boot.swap.configured"
+                                   details:@{@"enabled": @(swapEnabled),
+                                             @"sizeMB": @(swapSizeMB)}];
+    NSString *bootRoot = Roots.instance.rootToBoot;
+    intptr_t err = BootCheckRootToBoot(bootRoot);
+    if (err < 0)
+        return err;
+    // From here on this root is /, whatever the user later sets the default to.
+    // Roots consults this before letting a rename or delete touch a root's
+    // backing store; see -[Roots bootedRoot].
+    Roots.instance.bootedRoot = bootRoot;
+    NSError *rootLockError = nil;
+    int rootLockFd = ISHAppGroupAcquireNamedLock(@"root", bootRoot, YES, &rootLockError);
+    if (rootLockFd < 0) {
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.lock.failed"
+                                       details:@{@"root": bootRoot,
+                                                 @"error": rootLockError.localizedDescription ?: @"unknown"}];
+    } else {
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.locked"
+                                       details:@{@"root": bootRoot}];
+    }
+    @try {
+    [ISHDiagnosticsStore recordLaunchStage:@"boot.root.selected"
+                                   details:@{@"root": bootRoot}];
+    NSString *guestABI = [Roots.instance guestABIForRootNamed:bootRoot];
+    if ([guestABI isEqualToString:@"amd64"]) {
+        NSLog(@"Attempting experimental amd64 guest boot for root %@", bootRoot);
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.amd64"
+                                       details:@{@"root": bootRoot}];
+    }
+
+    err = BootMountRoot(bootRoot, guestABI);
+    if (err < 0)
+        return err;
+
+    // Native mode (docs/native_mode_plan.md): a root with no distribution in
+    // it. Its init is arm64 -- an image-less first task is i386 by default,
+    // and every native program is arm64 host code -- and its directories have
+    // to exist before the /dev, /run and /tmp repairs below assume them. The
+    // links into /AOK/native wait for /AOK, further down.
+    BOOL nativeRoot = [Roots.instance isNativeRootNamed:bootRoot];
+    if (nativeRoot) {
+        native_root_adopt_abi(current);
+        native_root_make_dirs();
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.native"
+                                       details:@{@"root": bootRoot}];
+    }
+
+    FsInitialize();
+
+    BootRepairCoreNodes();
+    err = BootRegisterAppDevices(bootRoot, guestABI);
+    if (err < 0)
+        return err;
+    BootMountAOK(bootRoot, nativeRoot);
+    BootMountPersist();
+    BootMountOtherRoots();
+    BootMountSharedFakefs();
+    BootMountKernelFilesystems();
+    [self scheduleDnsRefresh:@"boot"];
+    BootInstallHostHooks();
+    err = BootResumeSuspendedSession(bootRoot);
+    if (err != BootNotResumed)
+        return err;
+    err = BootStartInit(bootRoot, guestABI, swapEnabled, swapSizeMB);
+    if (err < 0)
+        return err;
     } @finally {
         ISHAppGroupReleaseLock(rootLockFd);
     }
