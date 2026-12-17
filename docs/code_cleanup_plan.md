@@ -921,15 +921,53 @@ against the done line (decision 1):
   and no assembly file over 5,000 (the largest, `jit/gadgets-aarch64/evex.inc`,
   is 4,539); the three over are the generated `stitch.inc`, `rcache.S` and
   `stitch.h`.
-- **Functions**: not met by one. Over 500 lines are the i386 decoder
-  (`emu/decode.h`, 2,251) and `vec_avx32` (515), both dispatch switches the
-  line allows; `main` in `tools/ppc64-termios-values.c` (527), a list of
-  `#ifdef`s written by a shell loop, which counts as generated; and
-  `-[AppDelegate boot]` in `app/AppDelegate+Boot.m`, 946 lines. Phase 2 moved
-  it and made its device registrations a table, but did not cut it into its
-  twelve phases as planned. `jit_loop` is 484.
-- About 9,539 functions (11,555 at the survey), 239 of 100 lines or more (320)
+- **Functions**: met once `-boot` was cut (below). Over 500 lines are the
+  i386 decoder (`emu/decode.h`, 2,251) and `vec_avx32` (515), both dispatch
+  switches the line allows, and `main` in `tools/ppc64-termios-values.c`
+  (527), a list of `#ifdef`s written by a shell loop, which counts as
+  generated. `jit_loop` is 484.
+- About 9,552 functions (11,555 at the survey), 240 of 100 lines or more (320)
   and 61 of 200 or more (95).
+
+**`-boot` cut into its phases** (`e485ba741`, kind B; the maintainer asked
+for it once the survey above found it the one function still over the line).
+Phase 2 had moved `-[AppDelegate boot]` to `app/AppDelegate+Boot.m` and made
+its device registrations a table, but left it 946 lines. It is now 80 that
+call twelve static functions in boot order, each one phase's code unchanged:
+`BootCheckRootToBoot`, `BootMountRoot`, `BootRepairCoreNodes`,
+`BootRegisterAppDevices`, `BootMountAOK`, `BootMountPersist`,
+`BootMountOtherRoots`, `BootMountSharedFakefs`, `BootMountKernelFilesystems`,
+`BootInstallHostHooks`, `BootResumeSuspendedSession` (229 lines, the
+longest) and `BootStartInit` (with `BootStartSwap`). A phase that can stop
+the boot returns 0 or the failure `RecordBootFailure` recorded, which is
+always negative; the resume phase returns `BootNotResumed` (1) when the
+launch boots fresh, so its own returns stay as they were.
+
+- **Kind B, not A.** The compiler inlines every phase back into `-boot`, but
+  with the phases small it now also inlines three helpers `-boot` used to
+  call (the external swap file's opener, the Workspace launcher writer and
+  the shared fakefs path), so the same-code check reports `-boot` changed
+  (17,392 bytes to 17,920) and nothing else.
+- **Review**: an independent read of every hunk found no change in what
+  runs, its order, the values each phase gets, or the return paths, and
+  every return still leaves through `-boot`'s `@finally`. It found one
+  comment pointing "above" at code that is now below it, reworded in the
+  commit (comments only, after the builds below).
+- **Simulator suite** (`tools/sim-suite.sh`, MBP5, the cut's app at
+  `43719d850`, five roots at once): no failure on amd64 (514), i386 (495),
+  riscv64 (421) or devuan-arm64 (431). alpine-arm64 failed
+  `chroot_mountinfo` once (430 passed) and passed all 431 run alone straight
+  after; that test passes on every other leg here and on the device, so it
+  is in `docs/TODO.md`, not counted against the cut.
+- **On the M4 iPad**, the cut's Release build, each root booted through the
+  new `-boot`: no failure on any of the five release roots (Devuan6-arm64
+  436, Alpine aarch64 436, x86_64 519, i386 500, riscv64 426, the same as
+  Phase 6), and dmesg the same as Phase 6's on every root. Logs:
+  `~/ish-device-logs/boot-43719d850/` on the Air.
+- **Not exercised** by any of these: a native root's boot, resuming a
+  suspended session, and the boot's failure alerts. Those phases'
+  code is unchanged apart from where it sits, which is what the review
+  checked.
 
 ## Speed baseline
 
