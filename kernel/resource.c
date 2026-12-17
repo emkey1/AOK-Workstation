@@ -1,6 +1,8 @@
 #if __linux__
 // pull in RUSAGE_THREAD
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <sys/resource.h>
 #elif __APPLE__
 // pull in thread_info and friends

@@ -1,4 +1,6 @@
-#define _GNU_SOURCE // for dladdr/Dl_info (refcount-underflow diagnostic)
+#ifndef _GNU_SOURCE // for dladdr/Dl_info (refcount-underflow diagnostic)
+#define _GNU_SOURCE
+#endif
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/mman.h>
