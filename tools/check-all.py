@@ -58,6 +58,12 @@ NEEDS_BUILD = {
     'check-licences.py': 'needs the crates a build fetches',
 }
 
+# Named check-* but not a check of the tree: it compares the machine code of
+# two commits and needs them named (tools/check-same-code.sh BEFORE AFTER).
+# Run with no arguments it prints its usage and fails, so every full run of
+# this script reported a failure.
+NOT_CHECKS = {'check-same-code.sh'}
+
 # What each one is for, in one line, so a red run says what broke without
 # anybody having to open the script.
 ABOUT = {
@@ -69,6 +75,8 @@ ABOUT = {
         'the Licences screen lists everything the build puts in the app',
     'check-device-table.py':
         'kernel/hostinfo.m knows every device Xcode can build for',
+    'check-generated.py':
+        'every checked-in generated file is what its generator makes today',
     'check-native-libc.py':
         'the native libc shim agrees with the kernel about its structs',
     'check-shared-gadgets.sh':
@@ -85,7 +93,7 @@ def discover():
     for path in sorted(glob.glob(os.path.join(HERE, 'check-*.py')) +
                        glob.glob(os.path.join(HERE, 'check-*.sh'))):
         name = os.path.basename(path)
-        if name != SELF:
+        if name != SELF and name not in NOT_CHECKS:
             names.append(name)
     return names
 

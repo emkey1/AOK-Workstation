@@ -2,8 +2,10 @@
 # Regenerate fs/aok-terminfo.manifest and fs/aok-zsh-functions.manifest, the
 # lists of support files /AOK/native/libs serves beside helix's runtime (see
 # the aok_generated_libs target in meson.build). Run from the repository root
-# after changing opt/AOK/share/terminfo or bumping deps/zsh.
+# after changing opt/AOK/share/terminfo or bumping deps/zsh. An argument
+# names another directory to write them into (tools/check-generated.py).
 set -e
+out=$(cd "${1:-$(dirname "$0")/../fs}" && pwd)
 cd "$(dirname "$0")/.."
 
 {
@@ -13,7 +15,7 @@ cd "$(dirname "$0")/.."
     echo "# 3.24's ncurses-terminfo-base (ncurses' MIT-style licence)."
     echo "# Regenerate this list with tools/gen-native-share-manifests.sh."
     (cd opt/AOK/share/terminfo && find . -type f | sed 's|^\./||' | LC_ALL=C sort)
-} > fs/aok-terminfo.manifest
+} > "$out/aok-terminfo.manifest"
 
 # The parts of zsh's own function tree a shell with no distro under it wants:
 # the completion system and the everyday function libraries. Completion/Linux
@@ -35,4 +37,4 @@ Functions/Exceptions"
             find "$d" -type f ! -name '.distfiles' ! -name '*.orig' ! -name '*.rej'
         done
      } | LC_ALL=C sort)
-} > fs/aok-zsh-functions.manifest
+} > "$out/aok-zsh-functions.manifest"

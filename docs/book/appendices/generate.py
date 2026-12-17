@@ -330,12 +330,15 @@ def gen_f():
 
 
 def main():
+    # An optional directory to write into instead of this one, for
+    # tools/check-generated.py's comparison.
+    out_dir = sys.argv[1] if len(sys.argv) > 1 else OUT
     for name, fn in (("appendix-c-syscall-coverage.md", gen_c),
                      ("appendix-d-proc-ish.md", gen_d),
                      ("appendix-e-knobs.md", gen_e),
                      ("appendix-f-regression-suite.md", gen_f)):
         text = fn()
-        with open(os.path.join(OUT, name), "w") as f:
+        with open(os.path.join(out_dir, name), "w") as f:
             f.write(text)
         print("%-40s %6d bytes" % (name, len(text)))
 
