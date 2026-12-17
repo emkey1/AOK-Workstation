@@ -1,6 +1,7 @@
 #ifndef ISH_TESTS_COMMON_H
 #define ISH_TESTS_COMMON_H
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -95,6 +96,62 @@ static void failf(const char *label, uint64_t got0, uint64_t got1, uint64_t got2
            " expected=%016" PRIx64 " %016" PRIx64 " %016" PRIx64 "\n",
            label, got0, got1, got2, exp0, exp1, exp2);
     failures_total++;
+}
+
+// The checks a new test uses (cleanup plan, decision 5). Each counts a failure
+// in failures_total, for finish_suite() to report, prints a FAIL line saying
+// what it saw and what it wanted, prints the line for a pass too under -v, and
+// returns whether it passed. The tests written before 2026-12-17 define their
+// own check(), in a dozen shapes; they keep it unless touched for another
+// reason, since a converted test has to be shown to fail again when it should.
+// These names are new so that the two never collide.
+
+// A condition, described printf-style:
+//     test_check(n == 3, "read returned %zd, wanted 3", n);
+__attribute__((unused, format(printf, 2, 3)))
+static int test_check(int cond, const char *fmt, ...) {
+    if (!cond)
+        failures_total++;
+    if (cond && !test_verbose)
+        return cond;
+    va_list ap;
+    va_start(ap, fmt);
+    printf(cond ? "  ok   " : "FAIL ");
+    vprintf(fmt, ap);
+    va_end(ap);
+    printf("\n");
+    return cond;
+}
+
+// Two integers that must be equal:
+//     test_check_eq("st_nlink after link()", st.st_nlink, 2);
+__attribute__((unused))
+static int test_check_eq(const char *label, long long got, long long want) {
+    int ok = got == want;
+    if (!ok)
+        failures_total++;
+    if (!ok || test_verbose)
+        printf("%s %s: got %lld (%#llx), want %lld (%#llx)\n", ok ? "  ok  " : "FAIL",
+               label, got, (unsigned long long) got, want, (unsigned long long) want);
+    return ok;
+}
+
+// A call that must fail with one errno. errno is read here, after the
+// arguments are evaluated, so make the call in the argument list:
+//     test_check_errno("rmdir of a non-empty directory", rmdir(dir), ENOTEMPTY);
+__attribute__((unused))
+static int test_check_errno(const char *label, long ret, int want_errno) {
+    int err = errno;
+    int ok = ret == -1 && err == want_errno;
+    if (!ok)
+        failures_total++;
+    if (!ok || test_verbose) {
+        printf("%s %s: got %ld", ok ? "  ok  " : "FAIL", label, ret);
+        if (ret == -1)
+            printf(" errno %d (%s)", err, strerror(err));
+        printf(", want -1 errno %d (%s)\n", want_errno, strerror(want_errno));
+    }
+    return ok;
 }
 
 static int finish_suite(const char *suite_name) {

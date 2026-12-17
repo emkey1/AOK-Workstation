@@ -271,7 +271,10 @@ sh /AOK/tests/setup-regressions.sh --install-deps --run
 sh /AOK/tests/setup-regressions.sh --only fs_conformance,futex_core --run
 ```
 
-Each program exits non-zero on failure and accepts `-v`. They cover signals,
+Each program exits non-zero on failure and accepts `-v`. A new one checks with
+`test_common.h`'s `test_check(cond, fmt, ...)`, `test_check_eq(label, got,
+want)` and `test_check_errno(label, call, errno)`, and ends with
+`finish_suite(name)`; the older ones each carry their own `check()`. They cover signals,
 futexes, process lifecycle, the filesystem layer, the JIT, and per-architecture
 instruction behaviour — and each one exists because something behaved
 differently from Linux and somebody had to find out why. That makes the
