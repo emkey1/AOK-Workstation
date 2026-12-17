@@ -526,7 +526,7 @@ signal_group_blocked_eintr.c   run
 scm_credentials_rules.c        run
 unix_scm_before_accept.c       run
 unix_recv_name.c               run
-x86_unaligned_lock.c           run
+x86_unaligned_lock.c           run=x86
 epoll_nested.c                 run root
 tmpfs_exec.c                   run root
 kcmp.c                         run
