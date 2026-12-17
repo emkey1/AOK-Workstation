@@ -12882,7 +12882,7 @@ int main(int argc, char **argv) {
             for (int mi = 0; mi < NMODE; mi++) {
                 t = init;
                 t.cw = modes[mi];
-                if (kinds[fi] == 'c') { uint16_t x; memcpy(&x, t.mem, 2); x |= 0x3f; memcpy(t.mem, &x, 2); }   // stay masked
+                if (kinds[fi] == 'c') { uint16_t x; memcpy(&x, t.mem, 2); x = (uint16_t) ((x & ~0x3f) | (modes[mi] & 0x3f)); memcpy(t.mem, &x, 2); }   // the mode's masks
                 fn[fi](&t);
                 uint32_t h = digest(&t);
                 checks++;
@@ -12901,6 +12901,6 @@ int main(int argc, char **argv) {
     for (int i = 0; i < NFORM; i++)
         if (bad_form[i])
             printf("  form %d %s: %lu of %d\n", i, names[i], bad_form[i], NCASE * NMODE);
-    printf("x87_kat: %s (%d forms, %lu checks, %lu mismatches)\n", bad ? "FAIL" : "PASS", NFORM, checks, bad);
+    printf("%s: %s (%d forms, %lu checks, %lu mismatches)\n", "x87_kat", bad ? "FAIL" : "PASS", NFORM, checks, bad);
     return bad != 0;
 }
