@@ -52,6 +52,14 @@ restored".
   answered on amd64, one with the wrong layout. Only a program probing for them
   could tell.
 
+- **OpenGL programs on the GPU draw from client-side vertex arrays.** Mesa's
+  glthread sends such a draw on as `DrawArraysInstancedBaseInstance`, which
+  zink's OpenGL 2.1 / ES 2.0 context here does not have, so Mesa reported an
+  error and drew nothing. `setup-gpu.sh` now installs a Mesa configuration
+  rule that turns glthread off for zink; run `sudo sh /AOK/tools/setup-gpu.sh`
+  again in a root set up before this build (the desktop setup page shows it as
+  partly installed until then).
+
 ## Behind the scenes
 
 - **The source cleanup** (Phases 0 to 5 of `docs/code_cleanup_plan.md`). Files

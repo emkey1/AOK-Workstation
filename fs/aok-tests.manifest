@@ -48,6 +48,8 @@ native_zsh_fork_state.sh
 native_mode.sh
 wayfire_decoration_mode.sh
 gl_launch_fallback.sh
+gpu_glthread_drirc.sh
+gles2_texture_upload.c
 native_bash_fork_state.sh
 native_signal_write_eintr.sh
 
@@ -418,6 +420,7 @@ evdev_gamepad.c                run root
 ping_socket_connect.c          run
 wayfire_decoration_mode.c      run
 gl_launch_fallback.c           run
+gpu_glthread_drirc.c           run
 namespace_errno.c              run root
 fcntl_getfl_flags.c            run
 fuse_basic.c                   run root
