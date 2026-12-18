@@ -529,10 +529,19 @@ compositor on such a root has had little testing yet. On an older app build
 the script still says that OpenGL is in software, rather than reporting a GL
 version from the software renderer.
 
-Where zink works, OpenGL programs still render in software by default: on this GPU zink offers
+Where zink works, OpenGL programs started from a shell still render in software by default: on this GPU zink offers
 only OpenGL 2.1 and OpenGL ES 2.0, where software rendering offers 4.5, so a
-program needing more would fail on the GPU instead of running slowly. Put one
-on the GPU with `gpu-run`, which suits older and simpler programs (glmark2
+program needing more would fail on the GPU instead of running slowly.
+
+A program started from the desktop's menu tries the GPU first: it starts on
+zink, and if it quits within ten seconds with a failure, usually because it
+wants more OpenGL than that, it starts again in software. This covers
+Wayfire's and labwc's menus, fuzzel, wofi and the file manager. It doesn't
+cover Xfce's panel menu, which starts programs itself. A program that starts on
+the GPU but draws wrongly doesn't fall back; start that one from a shell, where
+it gets software rendering.
+
+Put a program started from a shell on the GPU with `gpu-run`, which suits older and simpler programs (glmark2
 runs about twenty times as fast):
 
 ```sh
@@ -540,8 +549,9 @@ gpu-run glmark2-wayland
 ```
 
 `sudo sh /AOK/tools/setup-gpu.sh --gl-default` makes the GPU the desktop's
-default for every OpenGL program from its next session, and `--gl-software`
-puts it back. On Devuan this works on all four guest architectures (riscv64
+default for every OpenGL program from its next session, with no fallback, and
+`--gl-software` makes software the default for every program, menu launches
+included. On Devuan this works on all four guest architectures (riscv64
 is checked on an A10X iPad; i386 has the driver, not yet tried); Alpine's
 riscv64 and i386 builds have no Vulkan driver for the device and stay in
 software.

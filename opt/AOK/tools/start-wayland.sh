@@ -784,6 +784,18 @@ if [ -z "${LIBGL_ALWAYS_SOFTWARE+set}" ] && [ -f /etc/aok-gpu.conf ] &&
    grep -q '^AOK_GL=gpu' /etc/aok-gpu.conf 2>/dev/null && wl_gpu_usable_for /usr/bin/env; then
     export LIBGL_ALWAYS_SOFTWARE=0 MESA_LOADER_DRIVER_OVERRIDE=zink
 fi
+# With no choice made either way (no AOK_GL in /etc/aok-gpu.conf) and the GPU
+# usable, a program started from a menu tries the GPU first: aok-gl-launch
+# (below) runs it on zink and, if it quits within seconds -- most often for
+# want of more than OpenGL 2.1 -- runs it again in software. A program started
+# from a shell keeps the software default. The menu had started every program
+# in software, Neverball as slowly as one that needs OpenGL 4.5.
+AOK_GL_MENU=
+if [ "$AOK_WL_OWN_RENDERER" != 1 ] && [ -z "${LIBGL_ALWAYS_SOFTWARE+set}" ] &&
+   ! grep -qs '^AOK_GL=' /etc/aok-gpu.conf && wl_gpu_usable_for /usr/bin/env; then
+    AOK_GL_MENU=auto
+fi
+export AOK_GL_MENU
 # (the caller's own renderer on a machine's display: Mesa picks the card's driver)
 [ "$AOK_WL_OWN_RENDERER" = 1 ] || export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE-1}"
 # Debian/Devuan firefox-esr routes its Wayland connection through a bundled
@@ -977,6 +989,45 @@ case ":$PATH:" in
     *) PATH="$AOK_SESSION_BIN:$PATH" ;;
 esac
 export PATH
+
+# How the desktop's menus start a program: GLib's launcher (wf-panel's menu,
+# wofi, pcmanfm) through GIO_LAUNCH_DESKTOP, which names the helper GLib starts
+# every program with in place of its own gio-launch-desktop; labwc's
+# Applications menu, fuzzel and sway's launcher put it before the command.
+# With AOK_GL_MENU=auto it tries the GPU first (see AOK_GL_MENU above);
+# otherwise it does what gio-launch-desktop does and nothing more.
+# tests/manual/gl_launch_fallback.sh runs it out of this file.
+cat > "$AOK_SESSION_BIN/aok-gl-launch" <<'GL_LAUNCH_EOF'
+#!/bin/sh
+# aok-gl-launch PROGRAM [ARG...] -- written by /AOK/tools/start-wayland.sh.
+# Starts a program for one of the desktop's menus. With AOK_GL_MENU=auto, its
+# OpenGL goes to the GPU (zink, OpenGL 2.1), and a program that quits on it
+# within AOK_GL_FALLBACK_SECS (10) with a failure -- one that needs more
+# OpenGL than that, as a rule -- is started again in software (llvmpipe,
+# OpenGL 4.5), the environment's default. Like GLib's gio-launch-desktop, it
+# gives the program GIO_LAUNCHED_DESKTOP_FILE_PID, its own pid.
+[ $# -gt 0 ] || exit 1
+run_here() {
+    GIO_LAUNCHED_DESKTOP_FILE_PID=$$
+    export GIO_LAUNCHED_DESKTOP_FILE_PID
+    exec "$@"
+}
+[ "${AOK_GL_MENU:-}" = auto ] || run_here "$@"
+start=$(date +%s 2>/dev/null || echo 0)
+# A shell of its own, so that $$ -- the pid exec keeps -- is the program's.
+# /bin/sh by its path: a native root's sh on PATH is AOK's native dash, whose
+# exec starts the program as a new process (docs/TODO.md).
+LIBGL_ALWAYS_SOFTWARE=0 MESA_LOADER_DRIVER_OVERRIDE=zink \
+    /bin/sh -c 'GIO_LAUNCHED_DESKTOP_FILE_PID=$$; export GIO_LAUNCHED_DESKTOP_FILE_PID; exec "$@"' aok-gl-launch "$@"
+status=$?
+end=$(date +%s 2>/dev/null || echo 0)
+[ "$status" = 0 ] && exit 0
+[ $((end - start)) -lt "${AOK_GL_FALLBACK_SECS:-10}" ] || exit "$status"
+echo "aok-gl-launch: $1 quit on the GPU (status $status) after $((end - start)) s; starting it again in software" >&2
+run_here "$@"
+GL_LAUNCH_EOF
+chmod 755 "$AOK_SESSION_BIN/aok-gl-launch"
+export GIO_LAUNCH_DESKTOP="$AOK_SESSION_BIN/aok-gl-launch"
 
 # 8 bits per channel for OpenGL programs. Mesa's EGL and GLX offer 10-bit
 # configs as well, and EGL ranks deeper ones first, so a program asking for "at
@@ -1275,7 +1326,7 @@ chosen_name="$(cut -f1 "$MAP_FILE" | wofi --show dmenu --prompt Applications)"
 exec_line="$(awk -F'\t' -v name="$chosen_name" '$1 == name { print $2; exit }' "$MAP_FILE")"
 [ -n "$exec_line" ] || exit 0
 
-exec sh -c "$exec_line"
+exec aok-gl-launch sh -c "$exec_line"
 APP_LAUNCHER_EOF
     chmod +x "$HOME/.config/sway/app-launcher.sh"
 fi
@@ -1467,6 +1518,8 @@ if [ $# -gt 0 ]; then
             if (manages_the_desktop(execline)) return
             execline = strip_field_codes(execline)
             if (terminal == "true") execline = "foot " execline
+            # Through the menus' launcher, which may try the GPU first.
+            execline = "aok-gl-launch " execline
             s = section_for(categories)
             n = ++count[s]
             label[s, n] = name
@@ -1588,7 +1641,7 @@ PANEL_EOF
     cat > "$HOME/.config/labwc/launcher.sh" <<'LAUNCHER_EOF'
 #!/bin/sh
 if command -v fuzzel >/dev/null 2>&1; then
-    exec fuzzel --terminal=foot
+    exec fuzzel --terminal=foot --launch-prefix=aok-gl-launch
 elif command -v wofi >/dev/null 2>&1; then
     exec wofi --show drun --term=foot
 fi
