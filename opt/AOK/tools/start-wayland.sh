@@ -778,11 +778,14 @@ fi
 # programs started here are; `sh` can be AOK-Workstation's native dash, no ELF at all.)
 # OpenGL programs render in software unless /etc/aok-gpu.conf (written by
 # /AOK/tools/setup-gpu.sh --gl-default) says AOK_GL=gpu: zink on this GPU is
-# OpenGL 2.1 / ES 2.0 against llvmpipe's 4.5, so the GPU cannot be everyone's
-# default. A caller's own LIBGL_ALWAYS_SOFTWARE wins either way.
+# OpenGL 2.1 / ES 3.0 against llvmpipe's 4.5, so the GPU cannot be everyone's
+# default. A caller's own LIBGL_ALWAYS_SOFTWARE wins either way. zink says
+# ES 2.0 by itself; ES 3.0 lacks only transform feedback here (MoltenVK has
+# none), so it is told 3.0, as gpu-run does. Only with zink: llvmpipe is 3.2.
 if [ -z "${LIBGL_ALWAYS_SOFTWARE+set}" ] && [ -f /etc/aok-gpu.conf ] &&
    grep -q '^AOK_GL=gpu' /etc/aok-gpu.conf 2>/dev/null && wl_gpu_usable_for /usr/bin/env; then
     export LIBGL_ALWAYS_SOFTWARE=0 MESA_LOADER_DRIVER_OVERRIDE=zink
+    export MESA_GLES_VERSION_OVERRIDE="${MESA_GLES_VERSION_OVERRIDE-3.0}"
 fi
 # With no choice made either way (no AOK_GL in /etc/aok-gpu.conf) and the GPU
 # usable, a program started from a menu tries the GPU first: aok-gl-launch
@@ -1001,7 +1004,7 @@ cat > "$AOK_SESSION_BIN/aok-gl-launch" <<'GL_LAUNCH_EOF'
 #!/bin/sh
 # aok-gl-launch PROGRAM [ARG...] -- written by /AOK/tools/start-wayland.sh.
 # Starts a program for one of the desktop's menus. With AOK_GL_MENU=auto, its
-# OpenGL goes to the GPU (zink, OpenGL 2.1), and a program that quits on it
+# OpenGL goes to the GPU (zink, OpenGL 2.1 / ES 3.0), and a program that quits on it
 # within AOK_GL_FALLBACK_SECS (10) with a failure -- one that needs more
 # OpenGL than that, as a rule -- is started again in software (llvmpipe,
 # OpenGL 4.5), the environment's default. Like GLib's gio-launch-desktop, it
@@ -1017,7 +1020,9 @@ start=$(date +%s 2>/dev/null || echo 0)
 # A shell of its own, so that $$ -- the pid exec keeps -- is the program's.
 # /bin/sh by its path: a native root's sh on PATH is AOK's native dash, whose
 # exec starts the program as a new process (docs/TODO.md).
+# ES 3.0 as gpu-run gives it, on the GPU attempt only: software is ES 3.2.
 LIBGL_ALWAYS_SOFTWARE=0 MESA_LOADER_DRIVER_OVERRIDE=zink \
+    MESA_GLES_VERSION_OVERRIDE="${MESA_GLES_VERSION_OVERRIDE-3.0}" \
     /bin/sh -c 'GIO_LAUNCHED_DESKTOP_FILE_PID=$$; export GIO_LAUNCHED_DESKTOP_FILE_PID; exec "$@"' aok-gl-launch "$@"
 status=$?
 end=$(date +%s 2>/dev/null || echo 0)
@@ -2202,8 +2207,9 @@ COMPOSITOR_START_MARK="$XDG_RUNTIME_DIR/compositor-started"
 #   Vulkan renderer takes none but LINEAR. Mesa picks the driver per program
 #   (drirc "dri_driver"), so a private drirc directory -- Mesa's own defaults
 #   plus that one rule -- gives zink to the compositor and not to the programs
-#   it starts: zink here offers only OpenGL 2.1 and GLES 2.0 (MoltenVK lacks
-#   what GL 3 needs), where llvmpipe offers 4.5.
+#   it starts: zink here offers only OpenGL 2.1 and GLES 2.0 by itself
+#   (MoltenVK lacks what GL 3 needs; programs on zink are told ES 3.0, which
+#   wants only transform feedback), where llvmpipe offers 4.5.
 # - Xwayland gets zink the same way, for its glamor: without it Xwayland has
 #   no DRI3, and an X11 OpenGL program (Extreme Tux Racer, anything on SFML or
 #   GLEW) cannot reach the GPU at all -- it runs in software, or not at all

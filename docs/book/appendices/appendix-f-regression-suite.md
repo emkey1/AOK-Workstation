@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-665 C programs in `tests/manual/`, of which **615 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+673 C programs in `tests/manual/`, of which **623 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -113,6 +113,7 @@ does not say what it is for.
 | `epoll_mod_wake.c` | yes | epoll_mod_wake: arming an already-ready emulated fd (eventfd) via EPOLL_CTL_MOD must wake a thread already blocked in epoll_wait on that set. AOK... |
 | `epoll_nested.c` | yes | Epoll-inside-epoll readiness, the exact topology systemd boots with: sd-event's epoll registers libmount's mount-monitor epoll fd (level-triggered... |
 | `epoll_oneshot_rearm.c` | yes | epoll_oneshot_rearm: after an EPOLLONESHOT event is delivered, the fd must stay REGISTERED in the epoll so EPOLL_CTL_MOD can re-arm it (Linux... |
+| `evdev_gamepad.c` | yes | The virtual gamepad as an evdev device: /dev/input/event0 (13:64) and its /sys/class/input description, as a game finds and reads it. |
 | `eventfd_interrupt.c` | yes | A signal interrupting a blocked eventfd read or poll: EINTR without SA_RESTART, the read restarted with it, on the main thread and on a waiter thread. |
 | `exec_cred_ids.c` | yes | exec_cred_ids.c -- what an exec leaves in the saved and filesystem ids, and in AT_SECURE, set-id file or not. |
 | `exec_de_thread.c` | yes | execve from a non-leader thread (Linux's de_thread). |
@@ -176,7 +177,11 @@ does not say what it is for.
 | `getpeername_smallbuf.c` | yes | getpeername()/getsockname() with a small or zero-length caller buffer. |
 | `getppid_thread.c` | yes | getppid_thread.c — the parent reported to a child must be the parent PROCESS, not the parent THREAD. |
 | `getrusage_group.c` | yes | Covers: getrusage(RUSAGE_SELF) and clock_gettime(CLOCK_PROCESS_CPUTIME_ID) must sum usage across every thread in the process, not just report the... |
+| `gl_launch_fallback.c` | yes | gl_launch_fallback -- runs /AOK/tests/gl_launch_fallback.sh, which checks aok-gl-launch, the launcher start-wayland.sh gives the desktop's menus:... |
+| `gles2_texture_upload.c` | yes | gles2_texture_upload -- OpenGL ES 2.0 draws on the GPU must come out pixel for pixel as in software, whether the vertices come from a buffer... |
 | `gles_null_bindings.c` | — | gles_null_bindings.c -- OpenGL ES on the GPU with a current Mesa: the cases zink hands the Vulkan driver a null binding for, checked against llvmpipe. |
+| `gpu_glthread_drirc.c` | yes | gpu_glthread_drirc -- runs /AOK/tests/gpu_glthread_drirc.sh, which checks the drirc rule setup-gpu.sh installs to turn Mesa's glthread off on... |
+| `gpu_run_env.c` | yes | gpu_run_env -- runs /AOK/tests/gpu_run_env.sh, which checks that gpu-run (written by setup-gpu.sh) puts a program on zink and tells it OpenGL ES... |
 | `group_signal_target.c` | yes | A signal sent to a process group reaches each process in it through a thread that can take it. |
 | `guestprof/ctl_blocked.c` | — | POSITIVE CONTROL 3: time parked in a wait must land in the BLOCKED bucket, not in "kernel" -- that split is what keeps a network-bound workload... |
 | `guestprof/ctl_inflate.c` | — | POSITIVE CONTROL 1 for the guest profiler: burn essentially all of the guest's time inside libz's inflate, so a profiler that is working must... |
@@ -201,6 +206,7 @@ does not say what it is for.
 | `jit_bench.c` | yes | jit_bench.c -- the two compute workloads jit_fuse_ab.sh drives, in the two shapes the JIT's control-flow machinery is actually sensitive to. |
 | `jit_cache_switch.c` | yes | /proc/ish/jit_cache, the switch behind the app's "Cache Translated Code" setting: translated code kept beyond the process that made it... |
 | `jit_fork_inherit.c` | yes | A forked child runs the code its memory holds, whatever the parent's JIT has. |
+| `jit_null_dispatch.c` | yes | A dispatch through a null gadget or code pointer (PC=0) is recovered on the guest's own thread: the guest carries on, with its state intact. |
 | `jit_writer_starvation.c` | yes | A compute-bound thread must not stall its siblings for seconds. |
 | `kcmp.c` | yes | kcmp(2): compare whether two processes share a kernel resource. systemd uses KCMP_FILE heavily (fd-store dedup, serialization across re-exec); AOK... |
 | `keyctl_link.c` | yes | keyctl(KEYCTL_LINK, ...) must not ENOSYS: systemd-executor's setup_keyring() runs this for every service with the default KeyringMode=shared (link... |
@@ -289,6 +295,7 @@ does not say what it is for.
 | `pidfd_self_exit_deadlock.c` | yes | A task that opens a pidfd on ITSELF and never closes it before exiting must not deadlock. Two related bugs found booting Arch Linux ARM's aarch64... |
 | `pidfd_zombie.c` | yes | pidfd_open(2) on a task that has exited but not been reaped. |
 | `pidns_basic.c` | yes | Pid namespaces: a set of processes that see only each other, the first of them as pid 1. |
+| `ping_socket_connect.c` | yes | A connected ping socket gets its echo reply. |
 | `pixman_accel.c` | yes | Differential test for the AOK pixman accelerator (ISH_SYS_PIXOP syscall, kernel/ish_accel_pix.c): every FILL/COPY/OVER result the accelerator... |
 | `pixman_shim.c` | yes | Differential test for the pixman accelerator's guest shim (opt/AOK/tools/pixman/ish_pixman_shim.c), the layer pixman_accel.c does not reach: which... |
 | `poll_default_mask.c` | yes | What poll and select say about files that have no poll operation, and how many results they count. |
@@ -514,6 +521,7 @@ does not say what it is for.
 | `wait_clone_child.c` | yes | wait_clone_child.c -- which children a wait is for: a child that announces its exit with anything but SIGCHLD is a "clone child", and only... |
 | `wake_mask_isolation.c` | yes | wake_mask_isolation.c -- one thread's interrupted wait must not change what any OTHER thread can be woken by. |
 | `wake_poke_lost.c` | yes | A blocking wait must end even when every wake poke to this task is lost. |
+| `wayfire_decoration_mode.c` | yes | wayfire_decoration_mode -- runs /AOK/tests/wayfire_decoration_mode.sh, which checks that start-wayland.sh gives Wayfire server-side title bars... |
 | `wayland_scm_shm.c` | yes | Wayland substrate: SCM_RIGHTS fd-passing shape + memfd seals, the two emulator bugs found bringing up a real Wayland compositor (wlroots/cage) +... |
 | `write_strips_setid.c` | yes | write_strips_setid.c -- which calls take the set-user-ID bit off a file. Linux drops it when an unprivileged process changes the file's contents,... |
 | `x86/alu_flags.c` | yes | Arithmetic flags of the i386/amd64 ALU ops against a reference model written with plain integer arithmetic (it never reads a flag, so it does not... |

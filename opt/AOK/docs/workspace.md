@@ -530,8 +530,12 @@ the script still says that OpenGL is in software, rather than reporting a GL
 version from the software renderer.
 
 Where zink works, OpenGL programs started from a shell still render in software by default: on this GPU zink offers
-only OpenGL 2.1 and OpenGL ES 2.0, where software rendering offers 4.5, so a
-program needing more would fail on the GPU instead of running slowly.
+only OpenGL 2.1 and OpenGL ES 3.0, where software rendering offers 4.5, so a
+program needing more would fail on the GPU instead of running slowly. (zink
+itself would say ES 2.0. ES 3.0 lacks only transform feedback here, so
+`gpu-run`, the menus and the GPU default tell programs 3.0; one that uses
+transform feedback would misdraw on the GPU. Set `MESA_GLES_VERSION_OVERRIDE`
+yourself to choose otherwise.)
 
 A program started from the desktop's menu tries the GPU first: it starts on
 zink, and if it quits within ten seconds with a failure, usually because it

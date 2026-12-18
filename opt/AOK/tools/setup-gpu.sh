@@ -16,7 +16,7 @@
 # and, with --demos, glmark2 (Devuan and Arch; Alpine has none).
 #
 # Vulkan programs use the GPU with nothing more. OpenGL programs do not by
-# default: on this GPU zink offers OpenGL 2.1 and OpenGL ES 2.0 where software
+# default: on this GPU zink offers OpenGL 2.1 and OpenGL ES 3.0 where software
 # rendering (llvmpipe) offers 4.5, so a program needing more than 2.1 would
 # fail outright on the GPU rather than run slowly. `gpu-run PROGRAM` puts one
 # program on the GPU; --gl-default makes the GPU the desktop's default for
@@ -86,9 +86,10 @@ GPU_PKGS_PACMAN="vulkan-virtio mesa vulkan-tools mesa-utils"
 GPU_PKGS_APK="mesa-vulkan-virtio vulkan-loader mesa-dri-gallium mesa-egl vulkan-tools mesa-utils"
 
 # --status, for the app's desktop setup page: "gpu installed" when every
-# package, gpu-run and the drirc rule are there; "gpu partly installed" when
-# gpu-run is (this script ran) and a package or the rule is not (a root set up
-# before the rule, which the page then offers to set up again); else "gpu not installed" -- a desktop
+# package, gpu-run (the one giving ES 3.0) and the drirc rule are there; "gpu
+# partly installed" when gpu-run is (this script ran) and a package, the rule
+# or the ES 3.0 line is not (a root set up before them, which the page then
+# offers to set up again); else "gpu not installed" -- a desktop
 # pulls some of Mesa in by itself, which is not this. One query, no GPU.
 if [ "$STATUS_ONLY" = 1 ]; then
     if command -v apt-get >/dev/null 2>&1; then
@@ -106,7 +107,8 @@ if [ "$STATUS_ONLY" = 1 ]; then
     fi
     n_want=$(printf '%s\n' $want | wc -l | tr -d ' ')
     n_have=$(printf '%s\n' "$have" | sed '/^$/d' | sort -u | wc -l | tr -d ' ')
-    if [ "$n_have" -ge "$n_want" ] && [ -x "$GPU_RUN" ] && [ -f "$DRIRC" ]; then
+    if [ "$n_have" -ge "$n_want" ] && [ -x "$GPU_RUN" ] && [ -f "$DRIRC" ] &&
+       grep -q MESA_GLES_VERSION_OVERRIDE "$GPU_RUN" 2>/dev/null; then
         echo "gpu installed"
     elif [ -x "$GPU_RUN" ]; then
         echo "gpu partly installed"
@@ -190,6 +192,11 @@ check() {
         ok "glthread off on zink ($DRIRC)"
     else
         bad "no $DRIRC -- programs drawing from client-side vertex arrays draw nothing on the GPU (run this script again as root)"
+    fi
+    if grep -q MESA_GLES_VERSION_OVERRIDE "$GPU_RUN" 2>/dev/null; then
+        ok "gpu-run gives OpenGL ES 3.0"
+    elif [ -x "$GPU_RUN" ]; then
+        bad "$GPU_RUN gives OpenGL ES 2.0, from before this build (run this script again as root)"
     fi
     if command -v vulkaninfo >/dev/null 2>&1; then
         gpu=$(bounded vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*= //p' | grep -m1 Venus)
@@ -321,14 +328,18 @@ cat > "$GPU_RUN" <<'GPU_RUN_EOF'
 #!/bin/sh
 # gpu-run PROGRAM [ARG...] -- run an OpenGL program on the GPU (AOK-Workstation),
 # through zink on the Venus Vulkan driver. Installed by
-# /AOK/tools/setup-gpu.sh. zink here offers OpenGL 2.1 / OpenGL ES 2.0;
-# a program that needs more reports that it cannot get a context.
+# /AOK/tools/setup-gpu.sh. zink here offers OpenGL 2.1 and OpenGL ES 3.0; a
+# program that needs more reports that it cannot get a context.
 if [ $# -eq 0 ]; then
     echo "usage: gpu-run PROGRAM [ARG...]" >&2
     exit 2
 fi
 export LIBGL_ALWAYS_SOFTWARE=0
 export MESA_LOADER_DRIVER_OVERRIDE=zink
+# zink would say ES 2.0: ES 3.0 lacks only transform feedback here, which
+# MoltenVK does not have. Games that want 3.0 (SuperTuxKart) get it; one that
+# uses transform feedback would misdraw. A caller's own setting wins.
+export MESA_GLES_VERSION_OVERRIDE="${MESA_GLES_VERSION_OVERRIDE-3.0}"
 # SDL programs pick X11 when DISPLAY is set; Wayland is the direct path.
 if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -z "${SDL_VIDEODRIVER:-}" ]; then
     export SDL_VIDEODRIVER=wayland
@@ -339,7 +350,7 @@ chmod 755 "$GPU_RUN"
 
 # Mesa's glthread off on zink. Under glthread a draw from client-side vertex
 # arrays reaches the driver as DrawArraysInstancedBaseInstance, which an
-# OpenGL 2.1 / ES 2.0 context -- all zink offers here -- does not have: Mesa
+# OpenGL 2.1 / ES 3.0 context -- all zink offers here -- does not have: Mesa
 # raised GL_INVALID_OPERATION ("unsupported function called") and drew
 # nothing. SuperTuxKart's text went missing that way (2026-12-18); llvmpipe,
 # at OpenGL 4.5 / ES 3.2, has the entry point. mesa_glthread=true in the
@@ -349,7 +360,7 @@ mkdir -p "$(dirname "$DRIRC")"
 cat > "$DRIRC" <<'DRIRC_EOF'
 <?xml version="1.0" standalone="yes"?>
 <!-- Written by /AOK/tools/setup-gpu.sh (AOK-Workstation). zink here offers
-     OpenGL 2.1 / ES 2.0, without DrawArraysInstancedBaseInstance; glthread
+     OpenGL 2.1 / ES 3.0, without DrawArraysInstancedBaseInstance; glthread
      sends client-side vertex array draws through it, and Mesa drops them. -->
 <driconf>
     <device driver="zink">
@@ -367,7 +378,7 @@ if [ -n "$GL_CHOICE" ]; then
     {
         echo "# Written by /AOK/tools/setup-gpu.sh; start-wayland.sh reads it."
         echo "# AOK_GL=gpu: OpenGL programs in the Wayland desktop use the GPU (zink,"
-        echo "# OpenGL 2.1 / ES 2.0). AOK_GL=software: llvmpipe (OpenGL 4.5)."
+        echo "# OpenGL 2.1 / ES 3.0). AOK_GL=software: llvmpipe (OpenGL 4.5)."
         echo "AOK_GL=$GL_CHOICE"
     } > "$CONF"
     note "takes effect in the next desktop session (close the Wayland window and reopen it)"

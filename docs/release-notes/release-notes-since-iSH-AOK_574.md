@@ -75,6 +75,15 @@ restored".
   as a fan too, the letters smeared into wedges; a fan drawn after a list came
   out half drawn.
 
+- **Programs on the GPU get OpenGL ES 3.0**, where zink had reported 2.0.
+  `gpu-run`, the desktop menus' GPU-first launches and the GPU default now
+  tell Mesa 3.0: all it lacks here is transform feedback, which few programs
+  use and those would misdraw. SuperTuxKart runs its full renderer on the GPU
+  rather than warning that the driver is too old. Run
+  `sudo sh /AOK/tools/setup-gpu.sh` again to update `gpu-run` in a root set up
+  before this build; set `MESA_GLES_VERSION_OVERRIDE` yourself to choose
+  otherwise.
+
 ## Behind the scenes
 
 - **The source cleanup** (Phases 0 to 5 of `docs/code_cleanup_plan.md`). Files
