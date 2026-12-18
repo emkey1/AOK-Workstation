@@ -74,9 +74,12 @@ extern NSString *const kThemeBackgroundColor;
 // the guest reads as /dev/input/event0. Off by default.
 @property BOOL displayGamepad;
 // While the on-screen gamepad shows, tilting the device works its left stick
-// (DisplayTilt.h): steering, measured from how it was held when tilt began.
-// Off by default.
+// (DisplayTilt.h): steering, measured from the centre below. Off by default.
 @property BOOL displayGamepadTilt;
+// Tilt steering's centre: how far the screen's top edge is lifted from flat,
+// in degrees, when the stick is straight ahead. 30 by default, within
+// -45..90 (DisplayTilt.h's limits; out of range reads as the nearer one).
+@property double displayGamepadTiltCentre;
 @property NSInteger workspaceLaunchCount;
 @property (nonatomic) Theme *theme;
 @property (nonatomic) Palette *palette;

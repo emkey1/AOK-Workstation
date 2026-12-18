@@ -22,6 +22,14 @@ restored".
   `-n` prints the JSON instead of posting it. `tail -1 log | notify.sh -t Build
   -b -` takes the body from standard input. See `/AOK/docs/notifications.md`.
 
+- **An on-screen gamepad for Wayland games, with tilt steering.** The display
+  menu's **On-Screen Gamepad** draws sticks, a d-pad, face buttons, bumpers
+  and triggers over the desktop, and games find an Xbox-style pad at
+  `/dev/input/event0`. **Tilt Steering** has
+  tilting the device work the left stick, straight ahead with the top edge
+  lifted 30 degrees as it is held to play; **Set Tilt Center Here** makes the
+  way you hold it the centre. `/AOK/docs/gamepad.md` has the details.
+
 ## Fixed
 
 - **A System Console that ignored the keyboard.** When two programs opened the

@@ -23,12 +23,16 @@ keyboard works as usual.
 With the pad on, the same menu offers **Tilt Steering**. Tilting the iPad or
 iPhone then works the left stick: tip the right edge down to steer right, and
 the top edge away from you for up. About 20 degrees is a full push, and the
-first couple of degrees count as centre, so a steady hand doesn't drift. The
-tilt is measured from how you held the device when tilt began, flat on a
-table, angled in your hands, or upright, and **Recenter Tilt** takes the way
-you hold it now as the new centre. Holding it upright, you steer by turning it
-like a steering wheel. A thumb on the left stick takes over from the tilt
-until it lifts.
+first couple of degrees count as centre, so a steady hand doesn't drift.
+
+Straight ahead is the device held as you play: its top edge lifted about 30
+degrees toward you from flat. Lying flat on a table is a push up. To make the
+way you hold it your centre, hold it so and choose **Set Tilt Center Here**;
+the app remembers that angle, in every orientation, and **Reset Tilt Center**
+goes back to 30 degrees. The centre is only how far the top edge is lifted:
+level from side to side is always straight ahead. Holding it upright, you
+steer by turning it like a steering wheel. A thumb on the left stick takes
+over from the tilt until it lifts.
 
 ## What a game sees
 

@@ -17,6 +17,7 @@
 #import <CoreMotion/CoreMotion.h>
 #import "DisplayGamepadView.h"
 #include "DisplayTilt.h"
+#import "UserPreferences.h"
 #include "fs/input.h"
 
 typedef NS_ENUM(NSInteger, GamepadControlKind) {
@@ -52,11 +53,12 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
     NSMapTable<UITouch *, GamepadControl *> *_touches;
     UIImpactFeedbackGenerator *_haptic;
     // Tilt steering: CoreMotion's gravity, 60 times a second, while tilt is on
-    // and the pad is on screen. _tiltReference is the gravity when steering
-    // began (none yet: the next reading becomes it).
+    // and the pad is on screen, measured from the centre angle the
+    // preferences hold. _lastGravity is the latest reading, for setting the
+    // centre to how the device is held.
     CMMotionManager *_motion;
-    BOOL _haveTiltReference;
-    CMAcceleration _tiltReference;
+    BOOL _haveGravity;
+    CMAcceleration _lastGravity;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -369,8 +371,13 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
     [self updateTilt];
 }
 
-- (void)recenterTilt {
-    _haveTiltReference = NO;
+- (BOOL)setTiltCentreHere {
+    if (!_haveGravity)
+        return NO;
+    int orientation = (int) self.window.windowScene.interfaceOrientation;
+    UserPreferences.shared.displayGamepadTiltCentre = display_tilt_centre_degrees(
+        (display_tilt_vec){_lastGravity.x, _lastGravity.y, _lastGravity.z}, orientation);
+    return YES;
 }
 
 - (GamepadControl *)leftStick {
@@ -388,7 +395,7 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
         if (!motion.deviceMotionAvailable)
             return;
         _motion = motion;
-        _haveTiltReference = NO;
+        _haveGravity = NO;
         motion.deviceMotionUpdateInterval = 1.0 / 60;
         __weak DisplayGamepadView *weakSelf = self;
         [motion startDeviceMotionUpdatesToQueue:NSOperationQueue.mainQueue
@@ -411,19 +418,16 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
 }
 
 - (void)tiltWithGravity:(CMAcceleration)g {
-    if (!_haveTiltReference) {
-        _tiltReference = g;
-        _haveTiltReference = YES;
-    }
+    _lastGravity = g;
+    _haveGravity = YES;
     GamepadControl *stick = [self leftStick];
     // A thumb on the stick overrides the tilt; it takes over again on release.
     if (stick == nil || stick.held)
         return;
     int orientation = (int) self.window.windowScene.interfaceOrientation;
     int32_t x, y;
-    display_tilt_axes((display_tilt_vec){g.x, g.y, g.z},
-                      (display_tilt_vec){_tiltReference.x, _tiltReference.y, _tiltReference.z},
-                      orientation, &x, &y);
+    display_tilt_vec centre = display_tilt_centre(UserPreferences.shared.displayGamepadTiltCentre, orientation);
+    display_tilt_axes((display_tilt_vec){g.x, g.y, g.z}, centre, orientation, &x, &y);
     CGPoint value = CGPointMake(x / 32767.0, y / 32767.0);
     if (CGPointEqualToPoint(value, stick.value))
         return;

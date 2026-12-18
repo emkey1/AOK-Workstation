@@ -11,9 +11,12 @@
 //  right edge and y toward the top edge as the device stands in portrait, z
 //  out of the screen. Lying face up it is (0, 0, -1).
 //
-//  The tilt is measured from a reference, the gravity when steering began,
-//  not from lying flat: an iPad held at 45 degrees in the hands, or standing
-//  upright, steers the same as one on a table. The current gravity is turned
+//  The tilt is measured from a centre, not from lying flat: by default the
+//  screen's top edge lifted 30 degrees toward the player, as a device is held
+//  to play, and the player can set their own (display_tilt_centre_degrees of
+//  how they hold it now). The centre is an angle about the screen's horizontal
+//  axis only, so level side to side is always straight ahead, and the same
+//  angle serves every orientation. The current gravity is turned
 //  by the rotation that takes the reference to straight down; what it then
 //  has across the screen is the tilt. That stays sound at any holding angle,
 //  where angles computed from the raw components would swing wildly near
@@ -41,11 +44,69 @@ enum {
 
 // The tilt that pushes the stick all the way: about 20 degrees.
 #define DISPLAY_TILT_FULL 0.34
+// The centre's default angle: the top edge lifted this far from flat.
+#define DISPLAY_TILT_DEFAULT_CENTRE_DEGREES 30.0
+// The angles a centre may have: from the top edge dipped a little to upright.
+#define DISPLAY_TILT_MIN_CENTRE_DEGREES (-45.0)
+#define DISPLAY_TILT_MAX_CENTRE_DEGREES 90.0
 // The tilt the stick ignores, so a steady hand reads as centred: about 2
 // degrees. Past it the stick starts from zero rather than jumping.
 #define DISPLAY_TILT_DEAD 0.035
 
-// The stick for gravity G, steering having begun at gravity REF, with the
+// A device-frame vector in the screen's frame for ORIENTATION: x toward the
+// screen's right edge, y toward its top edge, z unchanged.
+static inline display_tilt_vec display_tilt_to_screen(display_tilt_vec d, int orientation) {
+    switch (orientation) {
+        case DISPLAY_TILT_PORTRAIT_UPSIDE_DOWN: return (display_tilt_vec){-d.x, -d.y, d.z};
+        case DISPLAY_TILT_LANDSCAPE_LEFT: return (display_tilt_vec){d.y, -d.x, d.z};
+        case DISPLAY_TILT_LANDSCAPE_RIGHT: return (display_tilt_vec){-d.y, d.x, d.z};
+        default: return d;
+    }
+}
+
+// The inverse: a screen-frame vector in the device's frame.
+static inline display_tilt_vec display_tilt_to_device(display_tilt_vec s, int orientation) {
+    switch (orientation) {
+        case DISPLAY_TILT_PORTRAIT_UPSIDE_DOWN: return (display_tilt_vec){-s.x, -s.y, s.z};
+        case DISPLAY_TILT_LANDSCAPE_LEFT: return (display_tilt_vec){-s.y, s.x, s.z};
+        case DISPLAY_TILT_LANDSCAPE_RIGHT: return (display_tilt_vec){s.y, -s.x, s.z};
+        default: return s;
+    }
+}
+
+static inline double display_tilt_clamp_centre(double degrees) {
+    if (!(degrees >= DISPLAY_TILT_MIN_CENTRE_DEGREES))  // NaN too
+        return degrees > DISPLAY_TILT_MAX_CENTRE_DEGREES ? DISPLAY_TILT_MAX_CENTRE_DEGREES
+                                                        : DISPLAY_TILT_MIN_CENTRE_DEGREES;
+    return degrees > DISPLAY_TILT_MAX_CENTRE_DEGREES ? DISPLAY_TILT_MAX_CENTRE_DEGREES : degrees;
+}
+
+// The gravity, in the device's frame, of a device held at the centre DEGREES
+// (the screen's top edge lifted that far from flat) with the screen in
+// ORIENTATION: the reference display_tilt_axes measures from.
+static inline display_tilt_vec display_tilt_centre(double degrees, int orientation) {
+    double t = display_tilt_clamp_centre(degrees) * M_PI / 180.0;
+    display_tilt_vec s = {0, -sin(t), -cos(t)};
+    return display_tilt_to_device(s, orientation);
+}
+
+// The centre a device at gravity G is held at, with the screen in
+// ORIENTATION: how far its top edge is lifted from flat, in degrees, within
+// the centre's limits. How it leans side to side does not count.
+static inline double display_tilt_centre_degrees(display_tilt_vec g, int orientation) {
+    display_tilt_vec s = display_tilt_to_screen(g, orientation);
+    if (fabs(s.y) < 1e-9 && fabs(s.z) < 1e-9)
+        return DISPLAY_TILT_DEFAULT_CENTRE_DEGREES;  // on its side: no angle to take
+    double a = atan2(-s.y, -s.z) * 180.0 / M_PI;
+    // Past the limits, the nearer one going round: tipped back beyond upright,
+    // or face down, is upright.
+    double back = (DISPLAY_TILT_MAX_CENTRE_DEGREES + DISPLAY_TILT_MIN_CENTRE_DEGREES + 360.0) / 2;
+    if (a < back - 360.0)
+        a += 360.0;
+    return display_tilt_clamp_centre(a);
+}
+
+// The stick for gravity G, measured from the reference gravity REF, with the
 // screen in ORIENTATION: *X right-positive and *Y down-positive (Linux's
 // axes, and UIKit's), each -32767..32767, inside the unit circle.
 static inline void display_tilt_axes(display_tilt_vec g, display_tilt_vec ref,
@@ -80,13 +141,8 @@ static inline void display_tilt_axes(display_tilt_vec g, display_tilt_vec ref,
     // r's x and y are along the device's edges; the screen's right and down
     // depend on how the interface stands. Gravity leaning toward an edge is
     // that edge tipping down, which pushes the stick that way.
-    double sx, sy;
-    switch (orientation) {
-        case DISPLAY_TILT_PORTRAIT_UPSIDE_DOWN: sx = -r.x; sy = r.y; break;
-        case DISPLAY_TILT_LANDSCAPE_LEFT: sx = r.y; sy = r.x; break;
-        case DISPLAY_TILT_LANDSCAPE_RIGHT: sx = -r.y; sy = -r.x; break;
-        default: sx = r.x; sy = -r.y; break;
-    }
+    display_tilt_vec rs = display_tilt_to_screen(r, orientation);
+    double sx = rs.x, sy = -rs.y;
 
     double len = sqrt(sx * sx + sy * sy);
     if (len <= DISPLAY_TILT_DEAD)

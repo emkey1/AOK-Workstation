@@ -20,8 +20,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Tilting the device works the left stick while this is on and the pad is on
 // screen (DisplayTilt.h). A thumb on the stick takes precedence.
 @property (nonatomic) BOOL tiltEnabled;
-// The way the device is held now becomes centre.
-- (void)recenterTilt;
+// Makes the angle the device is held at now tilt steering's centre (the
+// preference displayGamepadTiltCentre). NO, changing nothing, if there is
+// no motion reading yet.
+- (BOOL)setTiltCentreHere;
 
 @end
 

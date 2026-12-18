@@ -3,6 +3,7 @@
 #import "DisplayRFBClient.h"
 #import "DisplayRFBView.h"
 #import "DisplayGamepadView.h"
+#include "DisplayTilt.h"
 #import "ExternalDisplaySceneDelegate.h"
 #import "Terminal.h"
 #import "AppDelegate.h"
@@ -1460,8 +1461,9 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
         });
     }];
     // Tilt steering works the pad's left stick, so it is offered with the pad.
-    // It is centred on how the device is held when it starts; Recenter Tilt
-    // takes the way it is held now.
+    // It is centred on the screen's top edge lifted 30 degrees, as a device is
+    // held to play; Set Tilt Center Here takes the angle it is held at now,
+    // Reset Tilt Center goes back to 30.
     if (gamepad) {
         BOOL tilt = UserPreferences.shared.displayGamepadTilt;
         [sheet addActionWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Tilt Steering: %@", @"Wayland display menu toggle: tilting the device works the on-screen gamepad's left stick; %@ is On or Off"), tilt ? NSLocalizedString(@"On", @"Toggle state") : NSLocalizedString(@"Off", @"Toggle state")]
@@ -1474,11 +1476,18 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
         }];
         if (tilt) {
             __weak DisplayGamepadView *weakPad = _gamepadView;
-            [sheet addActionWithTitle:NSLocalizedString(@"Recenter Tilt", @"Wayland display menu action: the way the device is held now becomes the centre for tilt steering")
+            [sheet addActionWithTitle:NSLocalizedString(@"Set Tilt Center Here", @"Wayland display menu action: the angle the device is held at now becomes the centre for tilt steering, and is remembered")
                                 style:UIAlertActionStyleDefault
                               handler:^(__unused UIAlertAction *action) {
-                [weakPad recenterTilt];
+                [weakPad setTiltCentreHere];
             }];
+            if (fabs(UserPreferences.shared.displayGamepadTiltCentre - DISPLAY_TILT_DEFAULT_CENTRE_DEGREES) > 0.5) {
+                [sheet addActionWithTitle:NSLocalizedString(@"Reset Tilt Center", @"Wayland display menu action: tilt steering's centre goes back to the default, the device's top edge lifted 30 degrees")
+                                    style:UIAlertActionStyleDefault
+                                  handler:^(__unused UIAlertAction *action) {
+                    UserPreferences.shared.displayGamepadTiltCentre = DISPLAY_TILT_DEFAULT_CENTRE_DEGREES;
+                }];
+            }
         }
     }
     // GH #529: no way to dismiss the on-screen keyboard in standalone Wayland
