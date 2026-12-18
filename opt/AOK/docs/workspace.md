@@ -217,8 +217,10 @@ If you change **Open Everything as Default User**, the view offers to restart th
 as the right user.
 
 A finger on the desktop is the pointer: where you touch is where it goes, and
-the touch is the left button. On a phone the targets are smaller than a
-fingertip, so the window's menu has **Touchpad Mode** (build 559), which
+the touch is the left button. Two fingers dragged together scroll what is
+under the first, the content following them, and a trackpad's two-finger
+scroll or a mouse's wheel scrolls what is under the pointer (build 575). On
+a phone the targets are smaller than a fingertip, so the window's menu has **Touchpad Mode** (build 559), which
 treats the whole view as a laptop's touchpad instead. The menu is the round **···**
 button in the strip along the top of the Wayland window, beside **Paste**; with
 the Wayland display as the whole app and **Maximize Screen Space** on, that
@@ -234,7 +236,8 @@ strip is hidden and the round **≡** button in the lower-right corner opens it.
 | Tap with two fingers | Right click |
 | Tap with three fingers | Middle click |
 
-A mouse, a trackpad and a pencil are unaffected: they already point.
+A mouse, a trackpad and a pencil are unaffected: they already point, and
+the wheel or a trackpad's scroll still scrolls.
 
 The same menu sets the desktop's **Resolution** (how many pixels it has per
 point of the view) and its **Appearance** (how big things look: **Match

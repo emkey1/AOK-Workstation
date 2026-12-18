@@ -186,6 +186,17 @@ static const struct virtgpu_present_ops display_direct_ops = {
     BOOL _tpDragging;                // the left button is held for that drag
     NSTimeInterval _tpLastTapAt;     // when the last one-finger tap ended
     CGFloat _tpScrollX, _tpScrollY;  // two-finger travel not yet sent as wheel steps
+    // Fingers as the pointer (Touchpad Mode off). The press waits a moment
+    // after touch-down, so that a second finger can make it a scroll instead
+    // of a click on whatever lay under the first: see -pointerFingersDown:.
+    NSMutableArray<UITouch *> *_ptTouches; // fingers down, first first
+    CGPoint _ptStart;                // where the first one touched
+    BOOL _ptPressed;                 // the left button has been sent down
+    BOOL _ptScrolling;               // a second finger came: this gesture scrolls
+    NSUInteger _ptPressGeneration;   // invalidates a scheduled press
+    CGPoint _ptLastCentroid;         // the fingers' centre at the last event
+    CGFloat _ptScrollX, _ptScrollY;  // travel not yet sent as wheel steps
+    CGFloat _wheelX, _wheelY;        // the same, for a trackpad's or mouse's scrolling
     // The same position in framebuffer coordinates. A mirror has no pointer
     // input of its own and a different size, so this is what it scales into
     // its own bounds to place the cursor overlay.
@@ -233,14 +244,9 @@ static const struct virtgpu_present_ops display_direct_ops = {
         self.backgroundColor = UIColor.blackColor;
         self.layer.cornerRadius = 10.0;
         self.layer.masksToBounds = YES;
-        self.multipleTouchEnabled = NO;
-        // ...unless fingers are a touchpad, whose scroll and right-click take
-        // two. The menu's toggle writes the preference; this follows it.
-        [self applyTouchInputPreference];
-        [NSNotificationCenter.defaultCenter addObserver:self
-                                               selector:@selector(touchInputPreferenceDidChange:)
-                                                   name:NSUserDefaultsDidChangeNotification
-                                                 object:nil];
+        // Two fingers scroll in both modes, and a touchpad's right-click
+        // takes two, so the second finger has to be delivered.
+        self.multipleTouchEnabled = YES;
         // Without this, iOS reserves space above the accessory bar for its own
         // (never-shown, since we have no text field) predictive-text strip
         // whenever a hardware keyboard is attached, leaving a visible gap
@@ -253,6 +259,15 @@ static const struct virtgpu_present_ops display_direct_ops = {
         // touch-compatibility synthesis) -- this is the only way to track
         // the remote cursor to plain hover movement.
         [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(handleHover:)]];
+        // A trackpad's two-finger scroll and a mouse's wheel arrive as neither
+        // touches nor hover: only a pan recogniser that allows scrolling sees
+        // them. This one takes no touches at all, so it never competes with
+        // the fingers above.
+        UIPanGestureRecognizer *wheel = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleScroll:)];
+        wheel.allowedScrollTypesMask = UIScrollTypeMaskAll;
+        wheel.allowedTouchTypes = @[];
+        wheel.cancelsTouchesInView = NO;
+        [self addGestureRecognizer:wheel];
 
         // The accessory strip is suppressed while a hardware keyboard is attached and
         // the user asked for that (Settings -> External Keyboard); connect/disconnect
@@ -572,37 +587,56 @@ static BOOL DisplayHardwareKeyboardAttached(void) {
         [self becomeFirstResponder];
 }
 
+// Three kinds of touch: fingers in Touchpad Mode (the touchpad* methods),
+// fingers as the pointer (the pointerFingers* methods), and the rest -- a
+// pencil, or a trackpad's or mouse's click -- which point at what they touch,
+// one at a time, as they always have.
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *_Nullable)event {
     [self takeKeyboardFocusFromTouch];
     NSSet<UITouch *> *fingers = [self touchpadFingersIn:touches];
     if (fingers.count != 0)
         [self touchpadFingersDown:fingers];
-    if (fingers.count != touches.count)
-        [self sendPointerEventFromTouches:[self touches:touches without:fingers] down:YES];
+    NSSet<UITouch *> *rest = [self touches:touches without:fingers];
+    NSSet<UITouch *> *pointing = [self pointerFingersIn:rest];
+    if (pointing.count != 0)
+        [self pointerFingersDown:pointing];
+    rest = [self touches:rest without:pointing];
+    if (rest.count != 0)
+        [self sendPointerEventFromTouches:rest down:YES];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *_Nullable)event {
     NSSet<UITouch *> *fingers = [self touchpadFingersIn:touches];
     if (fingers.count != 0)
         [self touchpadFingersMoved];
-    if (fingers.count != touches.count)
-        [self sendPointerEventFromTouches:[self touches:touches without:fingers] down:YES];
+    NSSet<UITouch *> *rest = [self touches:touches without:fingers];
+    NSSet<UITouch *> *pointing = [self pointerFingersIn:rest];
+    if (pointing.count != 0)
+        [self pointerFingersMoved];
+    rest = [self touches:rest without:pointing];
+    if (rest.count != 0)
+        [self sendPointerEventFromTouches:rest down:YES];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *_Nullable)event {
-    NSSet<UITouch *> *fingers = [self touchpadFingersIn:touches];
-    if (fingers.count != 0)
-        [self touchpadFingersUp:fingers cancelled:NO];
-    if (fingers.count != touches.count)
-        [self sendPointerEventFromTouches:[self touches:touches without:fingers] down:NO];
+    [self touchesFinished:touches cancelled:NO];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *_Nullable)event {
+    [self touchesFinished:touches cancelled:YES];
+}
+
+- (void)touchesFinished:(NSSet<UITouch *> *)touches cancelled:(BOOL)cancelled {
     NSSet<UITouch *> *fingers = [self touchpadFingersIn:touches];
     if (fingers.count != 0)
-        [self touchpadFingersUp:fingers cancelled:YES];
-    if (fingers.count != touches.count)
-        [self sendPointerEventFromTouches:[self touches:touches without:fingers] down:NO];
+        [self touchpadFingersUp:fingers cancelled:cancelled];
+    NSSet<UITouch *> *rest = [self touches:touches without:fingers];
+    NSSet<UITouch *> *pointing = [self pointerFingersIn:rest];
+    if (pointing.count != 0)
+        [self pointerFingersUp:pointing cancelled:cancelled];
+    rest = [self touches:rest without:pointing];
+    if (rest.count != 0)
+        [self sendPointerEventFromTouches:rest down:NO];
 }
 
 #pragma mark - Touchpad mode
@@ -655,21 +689,6 @@ static CGFloat DisplayTouchpadGain(CGFloat pointsPerSecond) {
     NSMutableSet<UITouch *> *rest = [touches mutableCopy];
     [rest minusSet:fingers];
     return rest;
-}
-
-// (Posted on whichever thread wrote the default.)
-- (void)touchInputPreferenceDidChange:(NSNotification *)note {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self applyTouchInputPreference];
-    });
-}
-
-// Two-finger gestures need the second finger delivered; the direct mode's
-// one-touch stream is what it has always been.
-- (void)applyTouchInputPreference {
-    BOOL touchpad = UserPreferences.shared.displayTouchpadMode;
-    if (self.multipleTouchEnabled != touchpad)
-        self.multipleTouchEnabled = touchpad;
 }
 
 - (CGPoint)touchpadCentroid {
@@ -749,16 +768,8 @@ static CGFloat DisplayTouchpadGain(CGFloat pointsPerSecond) {
         // is toward the top of the document, which is the wheel turned up.
         _tpScrollX += dx;
         _tpScrollY += dy;
-        while (fabs(_tpScrollY) >= DisplayTouchpadWheelStep) {
-            BOOL down = _tpScrollY > 0;
-            [self touchpadClick:down ? DisplayWheelUp : DisplayWheelDown];
-            _tpScrollY -= down ? DisplayTouchpadWheelStep : -DisplayTouchpadWheelStep;
-        }
-        while (fabs(_tpScrollX) >= DisplayTouchpadWheelStep) {
-            BOOL right = _tpScrollX > 0;
-            [self touchpadClick:right ? DisplayWheelLeft : DisplayWheelRight];
-            _tpScrollX -= right ? DisplayTouchpadWheelStep : -DisplayTouchpadWheelStep;
-        }
+        [self sendWheelForTravelX:&_tpScrollX y:&_tpScrollY step:DisplayTouchpadWheelStep
+                      atViewPoint:[self touchpadPointer] held:_tpDragging ? DisplayButtonLeft : 0];
         return;
     }
 
@@ -815,6 +826,144 @@ static CGFloat DisplayTouchpadGain(CGFloat pointsPerSecond) {
     }
 }
 
+// Wheel steps for scrolled travel, at a point, with any button held. Travel
+// is the content's: down the screen is toward the top of the document, which
+// is the wheel turned up. What is left over waits for the next event.
+- (void)sendWheelForTravelX:(CGFloat *)travelX y:(CGFloat *)travelY step:(CGFloat)step
+                atViewPoint:(CGPoint)point held:(uint8_t)held {
+    while (fabs(*travelY) >= step) {
+        BOOL down = *travelY > 0;
+        [self sendPointerEventAtViewPoint:point buttonMask:held | (down ? DisplayWheelUp : DisplayWheelDown)];
+        [self sendPointerEventAtViewPoint:point buttonMask:held];
+        *travelY -= down ? step : -step;
+    }
+    while (fabs(*travelX) >= step) {
+        BOOL right = *travelX > 0;
+        [self sendPointerEventAtViewPoint:point buttonMask:held | (right ? DisplayWheelLeft : DisplayWheelRight)];
+        [self sendPointerEventAtViewPoint:point buttonMask:held];
+        *travelX -= right ? step : -step;
+    }
+}
+
+#pragma mark - Fingers as the pointer
+
+// How long a still finger waits before it presses. Long enough for a second
+// finger landing with it to be seen -- two fingers never land in the same
+// instant -- and short enough not to be felt in a click or a drag.
+static const NSTimeInterval DisplayPointerPressDelay = 0.08;
+
+- (NSSet<UITouch *> *)pointerFingersIn:(NSSet<UITouch *> *)touches {
+    NSMutableSet<UITouch *> *fingers = [NSMutableSet set];
+    for (UITouch *touch in touches) {
+        if (touch.type == UITouchTypeDirect || [_ptTouches containsObject:touch])
+            [fingers addObject:touch];
+    }
+    return fingers;
+}
+
+- (CGPoint)pointerCentroid {
+    CGPoint sum = CGPointZero;
+    for (UITouch *touch in _ptTouches) {
+        CGPoint p = [touch locationInView:self];
+        sum.x += p.x;
+        sum.y += p.y;
+    }
+    NSUInteger n = MAX((NSUInteger) 1, _ptTouches.count);
+    return CGPointMake(sum.x / n, sum.y / n);
+}
+
+// The first finger moves the pointer to itself at once, so the desktop's
+// hover follows it, and presses a moment later: sooner if it moves (a drag,
+// pressed where it began) or lifts (a click). A second finger before then
+// makes the gesture a scroll, at where the first one touched.
+- (void)pointerFingersDown:(NSSet<UITouch *> *)fingers {
+    if (_ptTouches == nil)
+        _ptTouches = [NSMutableArray array];
+    BOOL first = _ptTouches.count == 0;
+    for (UITouch *touch in fingers) {
+        if (![_ptTouches containsObject:touch])
+            [_ptTouches addObject:touch];
+    }
+    if (first) {
+        _ptStart = [_ptTouches.firstObject locationInView:self];
+        _ptPressed = NO;
+        _ptScrolling = _ptTouches.count >= 2;
+        _ptScrollX = _ptScrollY = 0;
+        [self sendPointerEventAtViewPoint:_ptStart buttonMask:0];
+        if (!_ptScrolling) {
+            NSUInteger generation = ++_ptPressGeneration;
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (DisplayPointerPressDelay * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [weakSelf pointerPressIfStill:generation];
+            });
+        }
+    } else if (!_ptPressed) {
+        // Not pressed yet: no click has reached the desktop, so this can
+        // still be a scroll. (Once pressed, a second finger is ignored and
+        // the first one goes on dragging.)
+        _ptScrolling = YES;
+        _ptPressGeneration++;
+    }
+    _ptLastCentroid = [self pointerCentroid];
+}
+
+- (void)pointerPressIfStill:(NSUInteger)generation {
+    if (generation != _ptPressGeneration || _ptPressed || _ptScrolling || _ptTouches.count == 0)
+        return;
+    _ptPressed = YES;
+    [self sendPointerEventAtViewPoint:_ptStart buttonMask:DisplayButtonLeft];
+}
+
+- (void)pointerFingersMoved {
+    if (_ptTouches.count == 0)
+        return;
+    if (_ptScrolling) {
+        CGPoint centroid = [self pointerCentroid];
+        _ptScrollX += centroid.x - _ptLastCentroid.x;
+        _ptScrollY += centroid.y - _ptLastCentroid.y;
+        _ptLastCentroid = centroid;
+        [self sendWheelForTravelX:&_ptScrollX y:&_ptScrollY step:DisplayTouchpadWheelStep
+                      atViewPoint:_ptStart held:0];
+        return;
+    }
+    CGPoint p = [_ptTouches.firstObject locationInView:self];
+    if (!_ptPressed) {
+        // Within a tap's slop the finger has not moved: wait for the press.
+        if (hypot(p.x - _ptStart.x, p.y - _ptStart.y) < DisplayTouchpadTapSlop)
+            return;
+        _ptPressed = YES;
+        _ptPressGeneration++;
+        [self sendPointerEventAtViewPoint:_ptStart buttonMask:DisplayButtonLeft];
+    }
+    [self sendPointerEventAtViewPoint:p buttonMask:DisplayButtonLeft];
+}
+
+- (void)pointerFingersUp:(NSSet<UITouch *> *)fingers cancelled:(BOOL)cancelled {
+    UITouch *leader = _ptTouches.firstObject;
+    CGPoint leaderPoint = leader != nil ? [leader locationInView:self] : _ptStart;
+    for (UITouch *touch in fingers)
+        [_ptTouches removeObject:touch];
+    if (_ptTouches.count != 0) {
+        _ptLastCentroid = [self pointerCentroid];
+        return;
+    }
+    // The last finger is up: the gesture is over.
+    _ptPressGeneration++;
+    if (_ptScrolling) {
+        _ptScrolling = NO;
+        return;
+    }
+    if (_ptPressed) {
+        _ptPressed = NO;
+        [self sendPointerEventAtViewPoint:leaderPoint buttonMask:0];
+    } else if (!cancelled) {
+        // Lifted before the press came: a click, where it touched.
+        [self sendPointerEventAtViewPoint:_ptStart buttonMask:DisplayButtonLeft];
+        [self sendPointerEventAtViewPoint:_ptStart buttonMask:0];
+    }
+}
+
 - (void)sendPointerEventFromTouches:(NSSet<UITouch *> *)touches down:(BOOL)down {
     UITouch *touch = touches.anyObject;
     if (touch == nil)
@@ -853,6 +1002,24 @@ static CGFloat DisplayTouchpadGain(CGFloat pointsPerSecond) {
     if (recognizer.state != UIGestureRecognizerStateChanged && recognizer.state != UIGestureRecognizerStateBegan)
         return;
     [self sendPointerEventAtViewPoint:[recognizer locationInView:self] buttonMask:0x00];
+}
+
+// A trackpad's scroll or a mouse's wheel (the recogniser takes no touches).
+// iPadOS has already applied the scrolling direction set in Settings, so the
+// translation is the content's movement, as the fingers' is.
+static const CGFloat DisplayWheelStep = 10.0; // points of scrolling per wheel step
+
+- (void)handleScroll:(UIPanGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateBegan)
+        _wheelX = _wheelY = 0;
+    if (recognizer.state != UIGestureRecognizerStateBegan && recognizer.state != UIGestureRecognizerStateChanged)
+        return;
+    CGPoint t = [recognizer translationInView:self];
+    [recognizer setTranslation:CGPointZero inView:self];
+    _wheelX += t.x;
+    _wheelY += t.y;
+    CGPoint at = _havePointerPoint ? _lastPointerViewPoint : [recognizer locationInView:self];
+    [self sendWheelForTravelX:&_wheelX y:&_wheelY step:DisplayWheelStep atViewPoint:at held:0];
 }
 
 #pragma mark - Cursor overlay
