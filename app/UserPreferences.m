@@ -27,6 +27,7 @@ static NSString *const kPreferenceDisplayTouchpadModeKey = @"Display Touchpad Mo
 static NSString *const kPreferenceDisplayGamepadKey = @"Display Gamepad";
 static NSString *const kPreferenceDisplayGamepadTiltKey = @"Display Gamepad Tilt";
 static NSString *const kPreferenceDisplayGamepadTiltCentreKey = @"Display Gamepad Tilt Centre";
+static NSString *const kPreferenceDisplayGamepadTiltReverseKey = @"Display Gamepad Tilt Reverse";
 static NSString *const kPreferenceWorkspaceLaunchCountKey = @"Workspaces At Launch";
 static NSString *const kPreferenceOverrideControlSpaceKey = @"Override Control Space";
 static NSString *const kPreferenceFontFamilyKey = @"Font Family";
@@ -344,6 +345,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceDisplayGamepadKey: @(NO),
             kPreferenceDisplayGamepadTiltKey: @(NO),
             kPreferenceDisplayGamepadTiltCentreKey: @(DISPLAY_TILT_DEFAULT_CENTRE_DEGREES),
+            kPreferenceDisplayGamepadTiltReverseKey: @(0),
             kPreferenceWorkspaceLaunchCountKey: @(1),
             kPreferenceThemeKey: @"Solarized",
             kPreferenceLoginAsDefaultUserKey: @(NO),
@@ -392,6 +394,7 @@ void amd64_jit_preference_set(bool enabled) {
             @"display_gamepad": kPreferenceDisplayGamepadKey,
             @"display_gamepad_tilt": kPreferenceDisplayGamepadTiltKey,
             @"display_gamepad_tilt_centre": kPreferenceDisplayGamepadTiltCentreKey,
+            @"display_gamepad_tilt_reverse": kPreferenceDisplayGamepadTiltReverseKey,
             @"workspace_launch_count": kPreferenceWorkspaceLaunchCountKey,
             @"override_control_space": kPreferenceOverrideControlSpaceKey,
             @"font_family": kPreferenceFontFamilyKey,
@@ -461,6 +464,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceDisplayGamepadKey: property(displayGamepad),
             kPreferenceDisplayGamepadTiltKey: property(displayGamepadTilt),
             kPreferenceDisplayGamepadTiltCentreKey: property(displayGamepadTiltCentre),
+            kPreferenceDisplayGamepadTiltReverseKey: property(displayGamepadTiltReverse),
             kPreferenceWorkspaceLaunchCountKey: property(workspaceLaunchCount),
             kPreferenceOverrideControlSpaceKey: property(overrideControlSpace),
             kPreferenceFontFamilyKey: property(fontFamily),
@@ -649,6 +653,21 @@ void amd64_jit_preference_set(bool enabled) {
 }
 
 - (BOOL)validateDisplayGamepadTiltCentre:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSNumber.class];
+}
+
+// MARK: displayGamepadTiltReverse
+- (NSInteger)displayGamepadTiltReverse {
+    return [_defaults integerForKey:kPreferenceDisplayGamepadTiltReverseKey] &
+        (DISPLAY_TILT_REVERSE_X | DISPLAY_TILT_REVERSE_Y);
+}
+
+- (void)setDisplayGamepadTiltReverse:(NSInteger)displayGamepadTiltReverse {
+    [_defaults setInteger:displayGamepadTiltReverse & (DISPLAY_TILT_REVERSE_X | DISPLAY_TILT_REVERSE_Y)
+                   forKey:kPreferenceDisplayGamepadTiltReverseKey];
+}
+
+- (BOOL)validateDisplayGamepadTiltReverse:(id *)value error:(NSError **)error {
     return [*value isKindOfClass:NSNumber.class];
 }
 

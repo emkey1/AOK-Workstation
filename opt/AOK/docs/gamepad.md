@@ -30,7 +30,11 @@ degrees toward you from flat. Lying flat on a table is a push up. To make the
 way you hold it your centre, hold it so and choose **Set Tilt Center Here**;
 the app remembers that angle, in every orientation, and **Reset Tilt Center**
 goes back to 30 degrees. The centre is only how far the top edge is lifted:
-level from side to side is always straight ahead. Holding it upright, you
+level from side to side is always straight ahead.
+
+If a direction feels backwards, **Tilt Direction** turns it round. Each choice
+moves to the next setting: Normal, Up/Down Reversed, Left/Right Reversed, Both
+Reversed. The app remembers the setting. Holding it upright, you
 steer by turning it like a steering wheel. A thumb on the left stick takes
 over from the tilt until it lifts.
 

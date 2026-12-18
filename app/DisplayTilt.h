@@ -106,6 +106,22 @@ static inline double display_tilt_centre_degrees(display_tilt_vec g, int orienta
     return display_tilt_clamp_centre(a);
 }
 
+// Which of the stick's axes tilt drives the other way round, for players
+// who find the default backwards: tipping the right edge down steers right,
+// and tipping the top edge away pushes up, unless reversed here.
+enum {
+    DISPLAY_TILT_REVERSE_X = 1,     // left and right
+    DISPLAY_TILT_REVERSE_Y = 2,     // up and down
+};
+
+// X and Y with the axes REVERSE names turned round.
+static inline void display_tilt_reverse(int reverse, int32_t *x, int32_t *y) {
+    if (reverse & DISPLAY_TILT_REVERSE_X)
+        *x = -*x;
+    if (reverse & DISPLAY_TILT_REVERSE_Y)
+        *y = -*y;
+}
+
 // The stick for gravity G, measured from the reference gravity REF, with the
 // screen in ORIENTATION: *X right-positive and *Y down-positive (Linux's
 // axes, and UIKit's), each -32767..32767, inside the unit circle.

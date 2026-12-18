@@ -165,6 +165,35 @@ int main(void) {
     display_tilt_vec nan_c = display_tilt_centre(NAN, DISPLAY_TILT_PORTRAIT);
     expect("nan_centre_is_a_number", !isnan(nan_c.y) && !isnan(nan_c.z), 0, 0);
 
+    // Reversed axes: the push the other way on the axis named, the other
+    // axis untouched, in every orientation (reversal follows the screen, not
+    // the device).
+    for (int i = 0; i < 4; i++) {
+        int o = orients[i];
+        display_tilt_vec centre = display_tilt_centre(DISPLAY_TILT_DEFAULT_CENTRE_DEGREES, o);
+        display_tilt_vec rs = {cos(t) * s10, -sin(t), -cos(t) * c10};
+        int32_t nx, ny;
+        axes(display_tilt_to_device(rs, o), centre, o, &nx, &ny);
+        int32_t rx = nx, ry = ny;
+        display_tilt_reverse(DISPLAY_TILT_REVERSE_X, &rx, &ry);
+        snprintf(name, sizeof name, "%s_reverse_x_steers_left", oname[i]);
+        expect(name, rx == -nx && ry == ny && rx < 0, rx, ry);
+        // Flat from the 30 degree centre: up, full; reversed, down.
+        int32_t fx, fy;
+        axes(flat, centre, o, &fx, &fy);
+        display_tilt_reverse(DISPLAY_TILT_REVERSE_Y, &fx, &fy);
+        snprintf(name, sizeof name, "%s_reverse_y_flat_is_down", oname[i]);
+        expect(name, fx == 0 && fy == 32767, fx, fy);
+        rx = nx; ry = ny;
+        display_tilt_reverse(DISPLAY_TILT_REVERSE_X | DISPLAY_TILT_REVERSE_Y, &rx, &ry);
+        snprintf(name, sizeof name, "%s_reverse_both", oname[i]);
+        expect(name, rx == -nx && ry == -ny, rx, ry);
+        rx = nx; ry = ny;
+        display_tilt_reverse(0, &rx, &ry);
+        snprintf(name, sizeof name, "%s_reverse_none_is_unchanged", oname[i]);
+        expect(name, rx == nx && ry == ny, rx, ry);
+    }
+
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }

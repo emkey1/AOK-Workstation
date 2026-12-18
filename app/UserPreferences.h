@@ -80,6 +80,10 @@ extern NSString *const kThemeBackgroundColor;
 // in degrees, when the stick is straight ahead. 30 by default, within
 // -45..90 (DisplayTilt.h's limits; out of range reads as the nearer one).
 @property double displayGamepadTiltCentre;
+// Which stick axes tilt drives reversed: DisplayTilt.h's DISPLAY_TILT_REVERSE_X
+// (left and right) and DISPLAY_TILT_REVERSE_Y (up and down). 0, neither, by
+// default.
+@property NSInteger displayGamepadTiltReverse;
 @property NSInteger workspaceLaunchCount;
 @property (nonatomic) Theme *theme;
 @property (nonatomic) Palette *palette;

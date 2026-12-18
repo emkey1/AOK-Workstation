@@ -18,6 +18,7 @@
 #import "DisplayGamepadView.h"
 #include "DisplayTilt.h"
 #import "UserPreferences.h"
+#include "debug.h"
 #include "fs/input.h"
 
 typedef NS_ENUM(NSInteger, GamepadControlKind) {
@@ -375,8 +376,12 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
     if (!_haveGravity)
         return NO;
     int orientation = (int) self.window.windowScene.interfaceOrientation;
-    UserPreferences.shared.displayGamepadTiltCentre = display_tilt_centre_degrees(
+    double degrees = display_tilt_centre_degrees(
         (display_tilt_vec){_lastGravity.x, _lastGravity.y, _lastGravity.z}, orientation);
+    UserPreferences.shared.displayGamepadTiltCentre = degrees;
+    // What was measured, for when a direction seems wrong: dmesg shows it.
+    printk("tilt: centre set to %.1f degrees (gravity %.3f %.3f %.3f, interface orientation %d)\n",
+           degrees, _lastGravity.x, _lastGravity.y, _lastGravity.z, orientation);
     return YES;
 }
 
@@ -428,6 +433,7 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
     int32_t x, y;
     display_tilt_vec centre = display_tilt_centre(UserPreferences.shared.displayGamepadTiltCentre, orientation);
     display_tilt_axes((display_tilt_vec){g.x, g.y, g.z}, centre, orientation, &x, &y);
+    display_tilt_reverse((int) UserPreferences.shared.displayGamepadTiltReverse, &x, &y);
     CGPoint value = CGPointMake(x / 32767.0, y / 32767.0);
     if (CGPointEqualToPoint(value, stick.value))
         return;
