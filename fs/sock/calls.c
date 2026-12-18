@@ -1143,9 +1143,18 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
     // route question. As on Linux, getpeername then says ENOTCONN (there is
     // no peer port), and a send without an address goes nowhere: Linux's goes
     // to port 0, where nothing listens.
+    //
+    // UDP only. A ping socket (SOCK_DGRAM with IPPROTO_ICMP or ICMPV6) is a
+    // datagram socket too, and its address has port 0 because ICMP has no
+    // ports: connected, it is connected to the host, and its sends must go.
+    // Taken for UDP it was, and every echo request a connected ping socket
+    // sent was dropped as sent -- SmallCLUE's ping connects, so it lost every
+    // reply, to 127.0.0.1 too (native_net_options skipped as "ping cannot
+    // reach 127.0.0.1" on every root from then on).
     bool port0_peer = false;
     if ((sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
-            sock->socket.type == SOCK_DGRAM_ && !sock->socket.net_emul) {
+            sock->socket.type == SOCK_DGRAM_ && !sock->socket.net_emul &&
+            (sock->socket.protocol == 0 || sock->socket.protocol == IPPROTO_UDP)) {
         struct sockaddr *dest = (struct sockaddr *) &sockaddr;
         if (dest->sa_family == AF_INET && ((struct sockaddr_in *) dest)->sin_port == 0) {
             ((struct sockaddr_in *) dest)->sin_port = htons(SOCK_PORT0_STAND_IN);

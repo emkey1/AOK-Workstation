@@ -413,6 +413,7 @@ pwritev2_flags.c               run
 jit_fork_inherit.c             run
 jit_null_dispatch.c            run root
 evdev_gamepad.c                run root
+ping_socket_connect.c          run
 namespace_errno.c              run root
 fcntl_getfl_flags.c            run
 fuse_basic.c                   run root
