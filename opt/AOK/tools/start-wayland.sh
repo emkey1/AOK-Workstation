@@ -1270,6 +1270,47 @@ elif [ -d "$X11_SOCKET_DIR" ] && ! [ -w "$X11_SOCKET_DIR" ]; then
     die "$X11_SOCKET_DIR is not writable by uid $CURRENT_UID, so $COMPOSITOR_CMD cannot start Xwayland and would exit -- a root session created it; run: sudo chmod 1777 $X11_SOCKET_DIR"
 fi
 
+# X displays left behind. Linux empties /tmp at boot; here it outlives the
+# app, so every session's /tmp/.X<n>-lock and /tmp/.X11-unix/X<n> stayed. Each
+# lock holds its compositor's pid, and wlroots takes a display only when its
+# lock names no live process -- but guest pids start again at 1 with every
+# boot, and Wayfire is the same pid each time (275 on the M4), so every old lock
+# named Wayfire itself: it skipped :0 to :3, took :4, and an X program told
+# DISPLAY=:0 found nothing there. A lock is stale when its pid is gone, when it
+# was written before this boot, or when the process now holding its pid started
+# after the lock was written (the pid reused); its socket goes with it. A live
+# session's display is left alone. X_TMP is for tests/manual/x_stale_locks.sh.
+aok_clear_stale_x_locks() {
+    _xt=${X_TMP:-/tmp}
+    _now=$(date +%s)
+    _up=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+    _boot=$((_now - ${_up:-0}))
+    _hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
+    for _l in "$_xt"/.X*-lock; do
+        [ -f "$_l" ] || continue
+        _n=${_l#"$_xt"/.X}; _n=${_n%-lock}
+        case "$_n" in ''|*[!0-9]*) continue ;; esac
+        _pid=""
+        read -r _pid < "$_l" 2>/dev/null
+        _mt=$(stat -c %Y "$_l" 2>/dev/null) || continue
+        _stale=no
+        case "$_pid" in
+            ''|*[!0-9]*) _stale=yes ;;
+            *)
+                if [ "$_mt" -lt $((_boot - 2)) ] || [ ! -d "/proc/$_pid" ]; then
+                    _stale=yes
+                else
+                    _st=$(awk '{ print $22 }' "/proc/$_pid/stat" 2>/dev/null)
+                    [ -n "$_st" ] && [ $((_boot + _st / _hz)) -gt $((_mt + 2)) ] && _stale=yes
+                fi
+                ;;
+        esac
+        [ "$_stale" = yes ] || continue
+        rm -f "$_l" "$_xt/.X11-unix/X$_n" 2>/dev/null
+    done
+}
+aok_clear_stale_x_locks
+
 # Seed a minimal sway config + a wofi-driven app launcher, for anyone who
 # sets WAYLAND_COMPOSITOR_CMD=sway instead of the labwc default below. sway
 # has no menu system at all; everything is a keybinding, dispatched straight

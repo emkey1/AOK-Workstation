@@ -84,6 +84,13 @@ restored".
   before this build; set `MESA_GLES_VERSION_OVERRIDE` yourself to choose
   otherwise.
 
+- **X programs find the desktop at `DISPLAY=:0` again.** Each session left its
+  X display's lock in `/tmp`, which outlives the app here, and with the
+  compositor getting the same process ID every launch those locks looked
+  alive: Xwayland moved up a number each time (`:4` by the fifth launch), and a
+  program told `:0` could not open a display. The desktop now clears locks
+  left by earlier sessions before it starts, and keeps a running session's.
+
 ## Behind the scenes
 
 - **The source cleanup** (Phases 0 to 5 of `docs/code_cleanup_plan.md`). Files

@@ -50,6 +50,7 @@ wayfire_decoration_mode.sh
 gl_launch_fallback.sh
 gpu_glthread_drirc.sh
 gpu_run_env.sh
+x_stale_locks.sh
 gles2_texture_upload.c
 native_bash_fork_state.sh
 native_signal_write_eintr.sh
@@ -423,6 +424,7 @@ wayfire_decoration_mode.c      run
 gl_launch_fallback.c           run
 gpu_glthread_drirc.c           run
 gpu_run_env.c                  run
+x_stale_locks.c                run
 namespace_errno.c              run root
 fcntl_getfl_flags.c            run
 fuse_basic.c                   run root
