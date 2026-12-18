@@ -1,5 +1,6 @@
 #include <sys/stat.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@
 #include "fs/real.h"
 #include "fs/dev.h"
 #include "fs/devices.h"
+#include "fs/input.h"
 #include "fs/dyndev.h"
 #include "util/refcount.h"
 #include "util/timer.h"
@@ -553,6 +555,27 @@ static int tmpfs_populate_devtmpfs_root(struct tmp_dirent *dir) {
     err = tmpfs_add_dev_subdir(dir, "shm", 01777);
     if (err < 0)
         return err;
+
+    // Input devices (fs/input.c), the ones there are: /dev/input/eventN.
+    // 0666 like AOK's other host devices, not Linux's 0660 root:input -- no
+    // udev rule here gives the desktop's user the input group.
+    for (int i = 0; i < INPUT_MAX_DEVICES; i++) {
+        if (!input_device_present(i))
+            continue;
+        err = tmpfs_add_dev_subdir(dir, "input", 0755);
+        if (err < 0)
+            return err;
+        struct tmp_dirent *input = tmpfs_dir_lookup(dir, "input");
+        if (IS_ERR(input))
+            return PTR_ERR(input);
+        char name[16];
+        snprintf(name, sizeof(name), "event%d", i);
+        err = tmpfs_add_dev_node(input, name, S_IFCHR | 0666,
+                                 dev_make(INPUT_MAJOR, INPUT_EVDEV_MINOR_BASE + i));
+        tmp_dirent_release(input);
+        if (err < 0)
+            return err;
+    }
 
     err = tmpfs_add_dev_symlink(dir, "fd", "/proc/self/fd");
     if (err < 0)

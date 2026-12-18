@@ -52,6 +52,7 @@ fs_src = files(
     'tmp.c',
     'fuse.c',
     'virtgpu.c',
+    'input.c',
 
     'poll.c',
 ) + [

@@ -16,6 +16,7 @@
 #include "kernel/memcomp.h"
 #include "kernel/zswap.h"
 #include "fs/poll.h"
+#include "fs/input.h"
 #include "util/sync.h"
 #include "platform/platform.h"
 #include <stdatomic.h>
@@ -1623,6 +1624,47 @@ static int proc_ish_update_jit_fault(struct proc_entry *UNUSED(e), struct proc_d
     return 0;
 }
 
+// /proc/ish/input: the input devices (fs/input.c), and a way to drive them
+// without the app. Reading lists each device. Root writes `gamepad` to
+// register the virtual gamepad -- the app registers it at boot; the
+// command-line build only when asked -- and `emit TYPE CODE VALUE` to send the
+// gamepad one event, as the on-screen pad does (tests/manual/evdev_gamepad.c).
+static int proc_ish_show_input(struct proc_entry *UNUSED(e), struct proc_data *buf) {
+    for (int i = 0; i < INPUT_MAX_DEVICES; i++) {
+        const struct input_device_desc *d = input_device_desc_at(i);
+        if (d != NULL)
+            proc_printf(buf, "event%d %s\n", i, d->name);
+    }
+    return 0;
+}
+
+static int proc_ish_update_input(struct proc_entry *UNUSED(e), struct proc_data *d) {
+    if (!superuser())
+        return _EPERM;
+    char line[64];
+    size_t n = d->size < sizeof(line) - 1 ? d->size : sizeof(line) - 1;
+    memcpy(line, d->data, n);
+    line[n] = '\0';
+    while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == ' '))
+        line[--n] = '\0';
+    if (strcmp(line, "gamepad") == 0) {
+        int index = input_gamepad_register();
+        return index < 0 ? index : 0;
+    }
+    unsigned type, code;
+    int value;
+    char extra;
+    if (sscanf(line, "emit %u %u %d %c", &type, &code, &value, &extra) == 3) {
+        if (input_gamepad_index() < 0)
+            return _ENODEV;
+        if (type > 0xffff || code > 0xffff)
+            return _EINVAL;
+        input_device_emit(input_gamepad_index(), (uint16_t) type, (uint16_t) code, value);
+        return 0;
+    }
+    return _EINVAL;
+}
+
 // /proc/ish/jit_inherit: 1 (the default; ISH_JIT_INHERIT=0 starts it at 0)
 // when a forked child copies its parent's translated blocks instead of
 // translating them again (jit_fork in jit/jit.c). Write 0 or 1.
@@ -2464,6 +2506,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"jit_cache", S_IFREG | 0644, .show = proc_ish_show_jit_cache, .update = proc_ish_update_jit_cache},
     {"jit_timing", S_IFREG | 0644, .show = proc_ish_show_jit_timing, .update = proc_ish_update_jit_timing},
     {"jit_fault", S_IFREG | 0644, .show = proc_ish_show_jit_fault, .update = proc_ish_update_jit_fault},
+    {"input", S_IFREG | 0644, .show = proc_ish_show_input, .update = proc_ish_update_input},
     {"i386_jit_fuse", S_IFREG | 0644, .show = proc_ish_show_i386_jit_fuse, .update = proc_ish_update_i386_jit_fuse},
     {"riscv64_jit_fuse", S_IFREG | 0644, .show = proc_ish_show_riscv64_jit_fuse, .update = proc_ish_update_riscv64_jit_fuse},
     {"i386_no_cache_comm", S_IFREG | 0644, .show = proc_ish_show_i386_no_cache_comm, .update = proc_ish_update_i386_no_cache_comm},

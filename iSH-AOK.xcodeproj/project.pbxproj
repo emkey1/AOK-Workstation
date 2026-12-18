@@ -184,6 +184,7 @@
 		131789CD8F350387024B75C1 /* WorkspaceMotePad.m in Sources */ = {isa = PBXBuildFile; fileRef = 26584A06A0BEC483F3F19ED4 /* WorkspaceMotePad.m */; };
 		8373773A4AE4AA88C0E3CCBC /* AudioLibrary.m in Sources */ = {isa = PBXBuildFile; fileRef = F9B4AFAD2A89EB3E27D10A36 /* AudioLibrary.m */; };
 		8D457CFF8048C780CA8A5561 /* DisplayRFBView.m in Sources */ = {isa = PBXBuildFile; fileRef = F849D89896B2C39F45F1E7E5 /* DisplayRFBView.m */; };
+		58CDD772D5F4CEDEDF70392C /* DisplayGamepadView.m in Sources */ = {isa = PBXBuildFile; fileRef = 20C50E8A3A3B44F538DFDBD4 /* DisplayGamepadView.m */; };
 		9BB992DCCE1343B81D71A938 /* LLMChatSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = 1BCB82C7F2994769EADB8945 /* LLMChatSupport.m */; };
 		9C2BEE382C85ECD21A4672CA /* AudioPCMDecoder_Opus.m in Sources */ = {isa = PBXBuildFile; fileRef = 0877CBCD3AD3639A48727F42 /* AudioPCMDecoder_Opus.m */; };
 		9E0E330D31CAA2DC36F0F208 /* FoundationModels.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1C46BFA5283C8409E80F5EC /* FoundationModels.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
@@ -977,10 +978,12 @@
 		C9934D01E356E81EDFCCD3C1 /* Snippets.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = Snippets.h; sourceTree = "<group>"; };
 		DB5F3377782D953C463D3F4C /* AudioLibrary.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = AudioLibrary.h; sourceTree = "<group>"; };
 		DEAD678A36BE975280C995BA /* DisplayRFBView.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = DisplayRFBView.h; sourceTree = "<group>"; };
+		094CC827E1F77FFFC83007C0 /* DisplayGamepadView.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = DisplayGamepadView.h; sourceTree = "<group>"; };
 		EDE84B56A5A0D9AC87E4DABB /* MediaPlayer.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MediaPlayer.framework; path = System/Library/Frameworks/MediaPlayer.framework; sourceTree = SDKROOT; };
 		F2335E04AD7BA30533F45B20 /* AudioPCMDecoder_Internal.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = AudioPCMDecoder_Internal.h; sourceTree = "<group>"; };
 		F6CFEC30BC981057316A8873 /* GuestFileBridge.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = GuestFileBridge.h; sourceTree = "<group>"; };
 		F849D89896B2C39F45F1E7E5 /* DisplayRFBView.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = DisplayRFBView.m; sourceTree = "<group>"; };
+		20C50E8A3A3B44F538DFDBD4 /* DisplayGamepadView.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = DisplayGamepadView.m; sourceTree = "<group>"; };
 		F9B4AFAD2A89EB3E27D10A36 /* AudioLibrary.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = AudioLibrary.m; sourceTree = "<group>"; };
 		AA10C0DE2E9A000000000001 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		AA10C0DE2E9A000000000003 /* About.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = About.xcstrings; sourceTree = "<group>"; };
@@ -1457,9 +1460,11 @@
 				336DFB895C466449FA941BEF /* DisplayViewController.m */,
 				704575CA466EF25ECC14EA7B /* DisplayRFBClient.m */,
 				F849D89896B2C39F45F1E7E5 /* DisplayRFBView.m */,
+				20C50E8A3A3B44F538DFDBD4 /* DisplayGamepadView.m */,
 				C64EFBFD4819B3516B73356F /* DisplayRFBShaders.metal */,
 				A6CA9F3287E76895B984C378 /* DisplayRFBClient.h */,
 				DEAD678A36BE975280C995BA /* DisplayRFBView.h */,
+				094CC827E1F77FFFC83007C0 /* DisplayGamepadView.h */,
 				BB28C8F226896C1D00BDC834 /* SwapFilePicker.h */,
 				BB28C8F126896C1D00BDC834 /* SwapFilePicker.m */,
 			);
@@ -2658,6 +2663,7 @@
 				2E93B4EE793B2F3424392363 /* DisplayViewController.m in Sources */,
 				C3060403DA76F382061A1170 /* DisplayRFBClient.m in Sources */,
 				8D457CFF8048C780CA8A5561 /* DisplayRFBView.m in Sources */,
+				58CDD772D5F4CEDEDF70392C /* DisplayGamepadView.m in Sources */,
 				A143B4E425BDFAE03A1725CD /* AOKFoundationModelsBridge.swift in Sources */,
 				AA71B0AA2F2F000000000001 /* TipJar.swift in Sources */,
 				C0A200042F2F000100000005 /* GuestCommandRunner.m in Sources */,

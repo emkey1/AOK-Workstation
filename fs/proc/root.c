@@ -32,6 +32,7 @@
 // same way for the same reason.
 #include "fs/poll.h"
 #include "fs/virtgpu.h"
+#include "fs/input.h"
 #include "jit/arm64_mops.h"
 
 extern int console_major;
@@ -1555,6 +1556,40 @@ enum sysfs_node_kind {
     sysfs_render_subsystem,
     sysfs_class_drm,
     sysfs_class_drm_render,
+    sysfs_virtual,
+    sysfs_virtual_input,
+    sysfs_input_dir,
+    sysfs_input_name,
+    sysfs_input_phys,
+    sysfs_input_uniq,
+    sysfs_input_properties,
+    sysfs_input_modalias,
+    sysfs_input_uevent,
+    sysfs_input_subsystem,
+    sysfs_input_id,
+    sysfs_input_bustype,
+    sysfs_input_vendor,
+    sysfs_input_product,
+    sysfs_input_version,
+    sysfs_input_caps,
+    sysfs_input_cap_ev,
+    sysfs_input_cap_key,
+    sysfs_input_cap_rel,
+    sysfs_input_cap_abs,
+    sysfs_input_cap_msc,
+    sysfs_input_cap_led,
+    sysfs_input_cap_snd,
+    sysfs_input_cap_ff,
+    sysfs_input_cap_sw,
+    sysfs_event_dir,
+    sysfs_event_dev,
+    sysfs_event_uevent,
+    sysfs_event_device,
+    sysfs_event_subsystem,
+    sysfs_class_input,
+    sysfs_class_input_input,
+    sysfs_class_input_event,
+    sysfs_dev_char_input,
 };
 
 // A node is identified by (kind, cpu, index). cpu is -1 except under cpuN/,
@@ -1715,6 +1750,54 @@ static const struct sysfs_node_desc sysfs_node_descs[] = {
     {sysfs_class_block_dev, sysfs_class_block, GUEST_DISK_NAME, SYSFS_DIR},
     {sysfs_class_drm, sysfs_class, "drm", SYSFS_DIR},
     {sysfs_class_drm_render, sysfs_class_drm, "renderD128", SYSFS_LNK},
+
+    // The input devices (fs/input.c): today the virtual gamepad, input0 with
+    // its event0, present only once registered. libudev enumerates
+    // /sys/class/input; with no udev daemon to have tagged the device, SDL
+    // decides it is a joystick from the capability bitmaps, read from the
+    // parent of event0 -- so the shape matters, not only the files:
+    //
+    //   /sys/devices/virtual/input/input0/{name, id/, capabilities/, uevent, ...}
+    //   /sys/devices/virtual/input/input0/event0/{dev, uevent, device, subsystem}
+    //   /sys/class/input/{input0, event0} -> ../../devices/virtual/input/...
+    //   /sys/dev/char/13:64 -> ../../devices/virtual/input/input0/event0
+    //
+    // /sys/devices/virtual and /sys/class/input exist on every Linux system;
+    // only what is under them comes and goes.
+    {sysfs_virtual, sysfs_devices, "virtual", SYSFS_DIR},
+    {sysfs_virtual_input, sysfs_virtual, "input", SYSFS_DIR},
+    {sysfs_input_dir, sysfs_virtual_input, "input0", SYSFS_DIR},
+    {sysfs_input_name, sysfs_input_dir, "name", SYSFS_REG},
+    {sysfs_input_phys, sysfs_input_dir, "phys", SYSFS_REG},
+    {sysfs_input_uniq, sysfs_input_dir, "uniq", SYSFS_REG},
+    {sysfs_input_properties, sysfs_input_dir, "properties", SYSFS_REG},
+    {sysfs_input_modalias, sysfs_input_dir, "modalias", SYSFS_REG},
+    {sysfs_input_uevent, sysfs_input_dir, "uevent", SYSFS_REG},
+    {sysfs_input_subsystem, sysfs_input_dir, "subsystem", SYSFS_LNK},
+    {sysfs_input_id, sysfs_input_dir, "id", SYSFS_DIR},
+    {sysfs_input_bustype, sysfs_input_id, "bustype", SYSFS_REG},
+    {sysfs_input_vendor, sysfs_input_id, "vendor", SYSFS_REG},
+    {sysfs_input_product, sysfs_input_id, "product", SYSFS_REG},
+    {sysfs_input_version, sysfs_input_id, "version", SYSFS_REG},
+    {sysfs_input_caps, sysfs_input_dir, "capabilities", SYSFS_DIR},
+    {sysfs_input_cap_ev, sysfs_input_caps, "ev", SYSFS_REG},
+    {sysfs_input_cap_key, sysfs_input_caps, "key", SYSFS_REG},
+    {sysfs_input_cap_rel, sysfs_input_caps, "rel", SYSFS_REG},
+    {sysfs_input_cap_abs, sysfs_input_caps, "abs", SYSFS_REG},
+    {sysfs_input_cap_msc, sysfs_input_caps, "msc", SYSFS_REG},
+    {sysfs_input_cap_led, sysfs_input_caps, "led", SYSFS_REG},
+    {sysfs_input_cap_snd, sysfs_input_caps, "snd", SYSFS_REG},
+    {sysfs_input_cap_ff, sysfs_input_caps, "ff", SYSFS_REG},
+    {sysfs_input_cap_sw, sysfs_input_caps, "sw", SYSFS_REG},
+    {sysfs_event_dir, sysfs_input_dir, "event0", SYSFS_DIR},
+    {sysfs_event_dev, sysfs_event_dir, "dev", SYSFS_REG},
+    {sysfs_event_uevent, sysfs_event_dir, "uevent", SYSFS_REG},
+    {sysfs_event_device, sysfs_event_dir, "device", SYSFS_LNK},
+    {sysfs_event_subsystem, sysfs_event_dir, "subsystem", SYSFS_LNK},
+    {sysfs_class_input, sysfs_class, "input", SYSFS_DIR},
+    {sysfs_class_input_input, sysfs_class_input, "input0", SYSFS_LNK},
+    {sysfs_class_input_event, sysfs_class_input, "event0", SYSFS_LNK},
+    {sysfs_dev_char_input, sysfs_dev_char, "13:64", SYSFS_LNK},
 
     // /sys/class/net, which is where a lot of userland actually looks for
     // per-interface byte counters -- NOT /proc/net/dev. btop is one: its binary
@@ -1942,6 +2025,9 @@ static int sysfs_node_multiplicity(enum sysfs_node_kind kind) {
     }
     if (kind == sysfs_dev_char_drm || kind == sysfs_gpu_dir || kind == sysfs_class_drm)
         return virtgpu_available() ? 1 : 0;
+    if (kind == sysfs_virtual_input || kind == sysfs_class_input_input ||
+        kind == sysfs_class_input_event || kind == sysfs_dev_char_input)
+        return input_device_present(0) ? 1 : 0;
     if (kind == sysfs_cpu_dir)
         return sysfs_cpu_count();
     if (kind == sysfs_net_dir)
@@ -2207,6 +2293,28 @@ static size_t sysfs_file_data(struct sysfs_node node, char *buf, size_t bufsize)
         case sysfs_render_uevent:
             return snprintf(buf, bufsize, "MAJOR=%d\nMINOR=%d\nDEVNAME=dri/renderD128\n",
                             DRM_MAJOR, DEV_VIRTGPU_RENDER_MINOR);
+
+        case sysfs_input_name: return input_sysfs_format(0, INPUT_SYSFS_NAME, buf, bufsize);
+        case sysfs_input_phys: return input_sysfs_format(0, INPUT_SYSFS_PHYS, buf, bufsize);
+        case sysfs_input_uniq: return input_sysfs_format(0, INPUT_SYSFS_UNIQ, buf, bufsize);
+        case sysfs_input_properties: return input_sysfs_format(0, INPUT_SYSFS_PROPERTIES, buf, bufsize);
+        case sysfs_input_modalias: return input_sysfs_format(0, INPUT_SYSFS_MODALIAS, buf, bufsize);
+        case sysfs_input_uevent: return input_sysfs_format(0, INPUT_SYSFS_UEVENT, buf, bufsize);
+        case sysfs_input_bustype: return input_sysfs_format(0, INPUT_SYSFS_BUSTYPE, buf, bufsize);
+        case sysfs_input_vendor: return input_sysfs_format(0, INPUT_SYSFS_VENDOR, buf, bufsize);
+        case sysfs_input_product: return input_sysfs_format(0, INPUT_SYSFS_PRODUCT, buf, bufsize);
+        case sysfs_input_version: return input_sysfs_format(0, INPUT_SYSFS_VERSION, buf, bufsize);
+        case sysfs_input_cap_ev: return input_sysfs_format(0, INPUT_SYSFS_CAP_EV, buf, bufsize);
+        case sysfs_input_cap_key: return input_sysfs_format(0, INPUT_SYSFS_CAP_KEY, buf, bufsize);
+        case sysfs_input_cap_rel: return input_sysfs_format(0, INPUT_SYSFS_CAP_REL, buf, bufsize);
+        case sysfs_input_cap_abs: return input_sysfs_format(0, INPUT_SYSFS_CAP_ABS, buf, bufsize);
+        case sysfs_input_cap_msc: return input_sysfs_format(0, INPUT_SYSFS_CAP_MSC, buf, bufsize);
+        case sysfs_input_cap_led: return input_sysfs_format(0, INPUT_SYSFS_CAP_LED, buf, bufsize);
+        case sysfs_input_cap_snd: return input_sysfs_format(0, INPUT_SYSFS_CAP_SND, buf, bufsize);
+        case sysfs_input_cap_ff: return input_sysfs_format(0, INPUT_SYSFS_CAP_FF, buf, bufsize);
+        case sysfs_input_cap_sw: return input_sysfs_format(0, INPUT_SYSFS_CAP_SW, buf, bufsize);
+        case sysfs_event_dev: return input_sysfs_format(0, INPUT_SYSFS_EVENT_DEV, buf, bufsize);
+        case sysfs_event_uevent: return input_sysfs_format(0, INPUT_SYSFS_EVENT_UEVENT, buf, bufsize);
 
         // Always a tty name: this file names a VIRTUAL CONSOLE, and tty1 is
         // the one AOK presents even when the console itself was redirected to
@@ -2504,6 +2612,7 @@ static ssize_t sysfs_readlink(struct mount *UNUSED(mount), const char *path,
     // elsewhere is refused without walking anywhere.
     static const char *const link_prefixes[] = {
         "dev/block/", "dev/char/", "devices/platform/", "class/drm/",
+        "devices/virtual/", "class/input/",
     };
     const char *p = path;
     while (*p == '/')
@@ -2542,6 +2651,22 @@ static ssize_t sysfs_readlink(struct mount *UNUSED(mount), const char *path,
             break;
         case sysfs_render_subsystem:
             len = snprintf(target, sizeof(target), "../../../../../class/drm");
+            break;
+        case sysfs_input_subsystem:
+            len = snprintf(target, sizeof(target), "../../../../class/input");
+            break;
+        case sysfs_event_subsystem:
+            len = snprintf(target, sizeof(target), "../../../../../class/input");
+            break;
+        case sysfs_event_device:
+            len = snprintf(target, sizeof(target), "../../input0");
+            break;
+        case sysfs_class_input_input:
+            len = snprintf(target, sizeof(target), "../../devices/virtual/input/input0");
+            break;
+        case sysfs_class_input_event:
+        case sysfs_dev_char_input:
+            len = snprintf(target, sizeof(target), "../../devices/virtual/input/input0/event0");
             break;
         default:
             return _EINVAL;

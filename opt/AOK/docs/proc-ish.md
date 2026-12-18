@@ -211,6 +211,7 @@ Most of `/proc/ish` is read-only. The exceptions:
 | `workspace` | `0666` | ask the app to open a [Workspace](workspace.md) tool; writable by an ordinary user, because opening a window is not an administrative act |
 | `roots` | `0644` | the installed [root filesystems](roots.md); root-only, because switching them is |
 | `foreign_exec` | `0644` | what a program from another root runs as when its loader is not here: `root`, `libs` or `off` — Settings → Other Filesystems → **Programs From Other Roots**; see [roots.md](roots.md#running-another-roots-programs-by-path) |
+| `input` | `0644` | the input devices, one `eventN name` per line; root may `emit TYPE CODE VALUE` to the [gamepad](gamepad.md) |
 | `checkpoint` | `0644` | save or suspend the whole session; see [suspend.md](suspend.md) |
 | `snapshot` | `0644` | `echo <name>` clones the booted root to a sibling root; only with `ISH_GUEST_SNAPSHOT` set |
 | `swap`, `mem_compress` | `0644` | the pager and the compression estimate below |

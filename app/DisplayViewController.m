@@ -2,6 +2,7 @@
 #import "AboutViewController.h"
 #import "DisplayRFBClient.h"
 #import "DisplayRFBView.h"
+#import "DisplayGamepadView.h"
 #import "ExternalDisplaySceneDelegate.h"
 #import "Terminal.h"
 #import "AppDelegate.h"
@@ -241,6 +242,9 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
     BOOL _keyboardChangeSettling;
     CFTimeInterval _lastForcedResponderCycle;
     DisplayRFBView *_displayView;
+    // The on-screen gamepad, over _displayView and the same size; shown while
+    // UserPreferences.displayGamepad is on.
+    DisplayGamepadView *_gamepadView;
     // The mirror on an external display, and the container it was put in (kept
     // so a departing external scene can prove the mirror is still its own).
     DisplayRFBView *_Nullable _externalMirrorView;
@@ -313,6 +317,12 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Wayland";
+    // The menu's On-Screen Gamepad toggle writes the preference; this follows
+    // it, as DisplayRFBView follows Touchpad Mode.
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(gamepadPreferenceDidChange:)
+                                               name:NSUserDefaultsDidChangeNotification
+                                             object:nil];
 
     _toolbarCard = [self workspaceThemeCardView];
     [self.toolContentView addSubview:_toolbarCard];
@@ -1438,6 +1448,17 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
             [weakSelf menuPipTapped:sender];
         });
     }];
+    // The on-screen gamepad, which games read as a controller
+    // (/dev/input/event0). Only the touches on its controls are taken.
+    BOOL gamepad = UserPreferences.shared.displayGamepad;
+    [sheet addActionWithTitle:[NSString stringWithFormat:NSLocalizedString(@"On-Screen Gamepad: %@", @"Wayland display menu toggle; %@ is On or Off"), gamepad ? NSLocalizedString(@"On", @"Toggle state") : NSLocalizedString(@"Off", @"Toggle state")]
+                        style:UIAlertActionStyleDefault
+                      handler:^(__unused UIAlertAction *action) {
+        UserPreferences.shared.displayGamepad = !gamepad;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf menuPipTapped:sender];
+        });
+    }];
     // GH #529: no way to dismiss the on-screen keyboard in standalone Wayland
     // mode short of leaving the session (Terminal has hideKeyboardButton for
     // exactly this; Display had nothing). resignFirstResponder is a no-op if
@@ -1676,10 +1697,49 @@ static NSString *const DisplayWorkspaceAttachNoticeHiddenKey = @"DisplayWorkspac
             [_displayView.trailingAnchor constraintEqualToAnchor:self.toolContentView.trailingAnchor],
             [_displayView.bottomAnchor constraintEqualToAnchor:bottomAnchor],
         ]];
+        // The gamepad lies over the desktop, the same size. It takes only
+        // the touches that land on its controls; the rest reach the desktop.
+        _gamepadView = [[DisplayGamepadView alloc] initWithFrame:CGRectZero];
+        _gamepadView.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.toolContentView addSubview:_gamepadView];
+        [NSLayoutConstraint activateConstraints:@[
+            [_gamepadView.topAnchor constraintEqualToAnchor:_displayView.topAnchor],
+            [_gamepadView.bottomAnchor constraintEqualToAnchor:_displayView.bottomAnchor],
+            [_gamepadView.leadingAnchor constraintEqualToAnchor:_displayView.leadingAnchor],
+            [_gamepadView.trailingAnchor constraintEqualToAnchor:_displayView.trailingAnchor],
+        ]];
+        [self applyGamepadPreference];
         if (_menuPip != nil)
             [self.view bringSubviewToFront:_menuPip];
     }
     return _displayView;
+}
+
+#pragma mark - On-screen gamepad
+
+// (Posted on whichever thread wrote the default.)
+- (void)gamepadPreferenceDidChange:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self applyGamepadPreference];
+    });
+}
+
+- (void)applyGamepadPreference {
+    if (_gamepadView == nil)
+        return;
+    BOOL show = UserPreferences.shared.displayGamepad;
+    if (_gamepadView.hidden == !show)
+        return;
+    if (!show)
+        [_gamepadView releaseAll];
+    _gamepadView.hidden = !show;
+    // The software keyboard would cover the sticks and d-pad, and take their
+    // touches: put it away, as the menu's Hide Keyboard does. (Show Keyboard
+    // still brings it back over the pad, for the odd bit of typing.)
+    if (show && _displayView.isFirstResponder && GCKeyboard.coalescedKeyboard == nil) {
+        _displayView.keyboardPutAway = YES;
+        [_displayView resignFirstResponder];
+    }
 }
 
 #pragma mark - DisplayRFBClientDelegate

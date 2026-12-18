@@ -23,6 +23,7 @@ static NSString *const kPreferenceShowTerminalQuickButtonsKey = @"Show Terminal 
 static NSString *const kPreferenceAutoShowKeyboardKey = @"Auto Show Keyboard";
 static NSString *const kPreferenceKeepKeyboardHiddenInMouseModeKey = @"Keep Keyboard Hidden in Mouse Mode";
 static NSString *const kPreferenceDisplayTouchpadModeKey = @"Display Touchpad Mode";
+static NSString *const kPreferenceDisplayGamepadKey = @"Display Gamepad";
 static NSString *const kPreferenceWorkspaceLaunchCountKey = @"Workspaces At Launch";
 static NSString *const kPreferenceOverrideControlSpaceKey = @"Override Control Space";
 static NSString *const kPreferenceFontFamilyKey = @"Font Family";
@@ -337,6 +338,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceAutoShowKeyboardKey: @(YES),
             kPreferenceKeepKeyboardHiddenInMouseModeKey: @(NO),
             kPreferenceDisplayTouchpadModeKey: @(NO),
+            kPreferenceDisplayGamepadKey: @(NO),
             kPreferenceWorkspaceLaunchCountKey: @(1),
             kPreferenceThemeKey: @"Solarized",
             kPreferenceLoginAsDefaultUserKey: @(NO),
@@ -382,6 +384,7 @@ void amd64_jit_preference_set(bool enabled) {
             @"auto_show_keyboard": kPreferenceAutoShowKeyboardKey,
             @"keep_keyboard_hidden_in_mouse_mode": kPreferenceKeepKeyboardHiddenInMouseModeKey,
             @"display_touchpad_mode": kPreferenceDisplayTouchpadModeKey,
+            @"display_gamepad": kPreferenceDisplayGamepadKey,
             @"workspace_launch_count": kPreferenceWorkspaceLaunchCountKey,
             @"override_control_space": kPreferenceOverrideControlSpaceKey,
             @"font_family": kPreferenceFontFamilyKey,
@@ -448,6 +451,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceAutoShowKeyboardKey: property(autoShowKeyboard),
             kPreferenceKeepKeyboardHiddenInMouseModeKey: property(keepKeyboardHiddenInMouseMode),
             kPreferenceDisplayTouchpadModeKey: property(displayTouchpadMode),
+            kPreferenceDisplayGamepadKey: property(displayGamepad),
             kPreferenceWorkspaceLaunchCountKey: property(workspaceLaunchCount),
             kPreferenceOverrideControlSpaceKey: property(overrideControlSpace),
             kPreferenceFontFamilyKey: property(fontFamily),
@@ -606,6 +610,15 @@ void amd64_jit_preference_set(bool enabled) {
 
 - (void)setDisplayTouchpadMode:(BOOL)displayTouchpadMode {
     [_defaults setBool:displayTouchpadMode forKey:kPreferenceDisplayTouchpadModeKey];
+}
+
+// MARK: displayGamepad
+- (BOOL)displayGamepad {
+    return [_defaults boolForKey:kPreferenceDisplayGamepadKey];
+}
+
+- (void)setDisplayGamepad:(BOOL)displayGamepad {
+    [_defaults setBool:displayGamepad forKey:kPreferenceDisplayGamepadKey];
 }
 
 // MARK: workspaceLaunchCount

@@ -35,8 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
 // is attached. A touch (or the Workspace window coming to the front) takes it
 // only for a hardware keyboard: takeKeyboardFocusFromTouch. Auto-Show
 // Keyboard takes it when the display opens, unless the keyboard was put away
-// from the menu (keyboardPutAway, cleared by the menu's Show Keyboard):
-// takeKeyboardFocusIfWanted. Every tap used to take it, so on an iPad with no
+// from the menu (keyboardPutAway, cleared by the menu's Show Keyboard) or the
+// on-screen gamepad is up: takeKeyboardFocusIfWanted. Every tap used to take it, so on an iPad with no
 // keyboard the software one came back on each click in the desktop.
 @property (nonatomic) BOOL keyboardPutAway;
 - (void)takeKeyboardFocusIfWanted;

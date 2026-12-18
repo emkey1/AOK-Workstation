@@ -9,6 +9,7 @@
 #include "kernel/swap.h"
 #include "fs/poll.h"
 #include "fs/virtgpu.h"
+#include "fs/input.h"
 #include "kernel/task.h"
 #include "kernel/abi.h"
 
@@ -172,6 +173,7 @@ struct dev_ops *char_devs[256] = {
 #ifdef ISH_VIRTGPU
     [DRM_MAJOR] = &virtgpu_dev,
 #endif
+    [INPUT_MAJOR] = &evdev_dev,
 };
 
 const struct dev_node_spec dev_standard_nodes[] = {

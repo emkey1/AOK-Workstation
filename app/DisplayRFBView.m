@@ -553,8 +553,12 @@ static BOOL DisplayHardwareKeyboardAttached(void) {
 - (void)takeKeyboardFocusIfWanted {
     if (self.isFirstResponder)
         return;
+    // Not under the on-screen gamepad: the software keyboard covers its
+    // sticks and d-pad, which then take no touches at all. A hardware
+    // keyboard covers nothing.
     if (DisplayHardwareKeyboardAttached() ||
-            (UserPreferences.shared.autoShowKeyboard && !self.keyboardPutAway))
+            (UserPreferences.shared.autoShowKeyboard && !self.keyboardPutAway &&
+             !UserPreferences.shared.displayGamepad))
         [self becomeFirstResponder];
 }
 

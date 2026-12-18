@@ -70,6 +70,9 @@ extern NSString *const kThemeBackgroundColor;
 // from where it is, tap clicks, two fingers scroll or right-click) rather
 // than as the pointer itself. Off by default. GH #628.
 @property BOOL displayTouchpadMode;
+// The Wayland display shows the on-screen gamepad (DisplayGamepadView), which
+// the guest reads as /dev/input/event0. Off by default.
+@property BOOL displayGamepad;
 @property NSInteger workspaceLaunchCount;
 @property (nonatomic) Theme *theme;
 @property (nonatomic) Palette *palette;

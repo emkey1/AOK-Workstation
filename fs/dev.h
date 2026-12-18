@@ -91,5 +91,6 @@ int dev_open(int major, int minor, int type, struct fd *fd);
 
 extern struct dev_ops null_dev;
 extern struct dev_ops fuse_dev; // fs/fuse.c
+extern struct dev_ops evdev_dev; // fs/input.c
 
 #endif

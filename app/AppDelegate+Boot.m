@@ -68,6 +68,7 @@
 #include "fs/dyndev.h"
 #include "fs/devices.h"
 #include "fs/virtgpu.h"
+#include "fs/input.h"
 #include "tools/fakefs.h"
 #include "fs/path.h"
 #include "fs/real.h"
@@ -423,6 +424,16 @@ static void BootRepairCoreNodes(void) {
     EnsureCharacterDevice("/dev/random", S_IFCHR|0666, dev_make(MEM_MAJOR, DEV_RANDOM_MINOR));
     EnsureCharacterDevice("/dev/urandom", S_IFCHR|0666, dev_make(MEM_MAJOR, DEV_URANDOM_MINOR));
     EnsureCharacterDevice("/dev/fuse", S_IFCHR|0666, dev_make(MISC_MAJOR, DEV_FUSE_MINOR));
+    // The virtual gamepad (fs/input.c), which the Display's on-screen pad
+    // feeds. Registered here, before anything in the guest can look, so it is
+    // there from boot as a plugged-in controller is: nothing in the guest
+    // watches for one arriving later (no udev daemon sends the uevent).
+    int gamepad = input_gamepad_register();
+    if (gamepad >= 0) {
+        generic_mkdirat(AT_PWD, "/dev/input", 0755);
+        EnsureCharacterDevice("/dev/input/event0", S_IFCHR|0666,
+                              dev_make(INPUT_MAJOR, INPUT_EVDEV_MINOR_BASE + gamepad));
+    }
     // The GPU render node (fs/virtgpu.c, #484), when the renderer is linked in.
     if (virtgpu_available()) {
         generic_mkdirat(AT_PWD, "/dev/dri", 0755);
