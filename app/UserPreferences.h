@@ -73,6 +73,10 @@ extern NSString *const kThemeBackgroundColor;
 // The Wayland display shows the on-screen gamepad (DisplayGamepadView), which
 // the guest reads as /dev/input/event0. Off by default.
 @property BOOL displayGamepad;
+// While the on-screen gamepad shows, tilting the device works its left stick
+// (DisplayTilt.h): steering, measured from how it was held when tilt began.
+// Off by default.
+@property BOOL displayGamepadTilt;
 @property NSInteger workspaceLaunchCount;
 @property (nonatomic) Theme *theme;
 @property (nonatomic) Palette *palette;

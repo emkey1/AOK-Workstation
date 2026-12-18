@@ -18,6 +18,18 @@ While the pad is on, the software keyboard stays down, because it would cover
 the sticks. **Show Keyboard** in the same menu still brings it up. A hardware
 keyboard works as usual.
 
+## Tilt steering
+
+With the pad on, the same menu offers **Tilt Steering**. Tilting the iPad or
+iPhone then works the left stick: tip the right edge down to steer right, and
+the top edge away from you for up. About 20 degrees is a full push, and the
+first couple of degrees count as centre, so a steady hand doesn't drift. The
+tilt is measured from how you held the device when tilt began, flat on a
+table, angled in your hands, or upright, and **Recenter Tilt** takes the way
+you hold it now as the new centre. Holding it upright, you steer by turning it
+like a steering wheel. A thumb on the left stick takes over from the tilt
+until it lifts.
+
 ## What a game sees
 
 | control | evdev code | range |

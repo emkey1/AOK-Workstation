@@ -1459,6 +1459,28 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
             [weakSelf menuPipTapped:sender];
         });
     }];
+    // Tilt steering works the pad's left stick, so it is offered with the pad.
+    // It is centred on how the device is held when it starts; Recenter Tilt
+    // takes the way it is held now.
+    if (gamepad) {
+        BOOL tilt = UserPreferences.shared.displayGamepadTilt;
+        [sheet addActionWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Tilt Steering: %@", @"Wayland display menu toggle: tilting the device works the on-screen gamepad's left stick; %@ is On or Off"), tilt ? NSLocalizedString(@"On", @"Toggle state") : NSLocalizedString(@"Off", @"Toggle state")]
+                            style:UIAlertActionStyleDefault
+                          handler:^(__unused UIAlertAction *action) {
+            UserPreferences.shared.displayGamepadTilt = !tilt;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf menuPipTapped:sender];
+            });
+        }];
+        if (tilt) {
+            __weak DisplayGamepadView *weakPad = _gamepadView;
+            [sheet addActionWithTitle:NSLocalizedString(@"Recenter Tilt", @"Wayland display menu action: the way the device is held now becomes the centre for tilt steering")
+                                style:UIAlertActionStyleDefault
+                              handler:^(__unused UIAlertAction *action) {
+                [weakPad recenterTilt];
+            }];
+        }
+    }
     // GH #529: no way to dismiss the on-screen keyboard in standalone Wayland
     // mode short of leaving the session (Terminal has hideKeyboardButton for
     // exactly this; Display had nothing). resignFirstResponder is a no-op if
@@ -1727,6 +1749,7 @@ static NSString *const DisplayWorkspaceAttachNoticeHiddenKey = @"DisplayWorkspac
 - (void)applyGamepadPreference {
     if (_gamepadView == nil)
         return;
+    _gamepadView.tiltEnabled = UserPreferences.shared.displayGamepadTilt;
     BOOL show = UserPreferences.shared.displayGamepad;
     if (_gamepadView.hidden == !show)
         return;

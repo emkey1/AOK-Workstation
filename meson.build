@@ -1007,6 +1007,13 @@ if not meson.is_cross_build()
         include_directories: includes)
     test('list', list_test)
 
+    # app/DisplayTilt.h: tilt steering's gravity-to-stick arithmetic (which
+    # way each orientation steers, any holding angle, dead zone, full tilt).
+    display_tilt_test = executable('display_tilt_test', ['tests/unit/display_tilt_test.c'],
+        include_directories: include_directories('app'),
+        link_args: cc.get_supported_link_arguments('-lm'))
+    test('display_tilt', display_tilt_test)
+
     # emu/fpu.c's m80 helpers touch the operand's 10 bytes and no more. An
     # x86_64-host build runs every x87 m80 load through them.
     fpu_m80_test = executable('fpu_m80_test',

@@ -14,7 +14,9 @@
 //  the main thread: input_device_emit() only takes a lock and queues.
 //
 
+#import <CoreMotion/CoreMotion.h>
 #import "DisplayGamepadView.h"
+#include "DisplayTilt.h"
 #include "fs/input.h"
 
 typedef NS_ENUM(NSInteger, GamepadControlKind) {
@@ -49,6 +51,12 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
     NSArray<GamepadControl *> *_controls;
     NSMapTable<UITouch *, GamepadControl *> *_touches;
     UIImpactFeedbackGenerator *_haptic;
+    // Tilt steering: CoreMotion's gravity, 60 times a second, while tilt is on
+    // and the pad is on screen. _tiltReference is the gravity when steering
+    // began (none yet: the next reading becomes it).
+    CMMotionManager *_motion;
+    BOOL _haveTiltReference;
+    CMAcceleration _tiltReference;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -340,6 +348,89 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
     [super willMoveToWindow:newWindow];
     if (newWindow == nil)
         [self releaseAll];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self updateTilt];
+}
+
+- (void)setHidden:(BOOL)hidden {
+    [super setHidden:hidden];
+    [self updateTilt];
+}
+
+#pragma mark - Tilt steering
+
+- (void)setTiltEnabled:(BOOL)tiltEnabled {
+    if (_tiltEnabled == tiltEnabled)
+        return;
+    _tiltEnabled = tiltEnabled;
+    [self updateTilt];
+}
+
+- (void)recenterTilt {
+    _haveTiltReference = NO;
+}
+
+- (GamepadControl *)leftStick {
+    for (GamepadControl *c in _controls)
+        if (c.kind == GamepadControlStick && c.code == ABS_X_)
+            return c;
+    return nil;
+}
+
+// Runs the motion updates exactly while tilt is on and the pad can be seen.
+- (void)updateTilt {
+    BOOL run = _tiltEnabled && self.window != nil && !self.hidden;
+    if (run && _motion == nil) {
+        CMMotionManager *motion = [[CMMotionManager alloc] init];
+        if (!motion.deviceMotionAvailable)
+            return;
+        _motion = motion;
+        _haveTiltReference = NO;
+        motion.deviceMotionUpdateInterval = 1.0 / 60;
+        __weak DisplayGamepadView *weakSelf = self;
+        [motion startDeviceMotionUpdatesToQueue:NSOperationQueue.mainQueue
+                                    withHandler:^(CMDeviceMotion *m, __unused NSError *error) {
+            if (m != nil)
+                [weakSelf tiltWithGravity:m.gravity];
+        }];
+    } else if (!run && _motion != nil) {
+        [_motion stopDeviceMotionUpdates];
+        _motion = nil;
+        // Steering stops centred, unless a thumb has the stick.
+        GamepadControl *stick = [self leftStick];
+        if (stick != nil && !stick.held && !CGPointEqualToPoint(stick.value, CGPointZero)) {
+            stick.value = CGPointZero;
+            [self send:EV_ABS_ code:stick.code value:0];
+            [self send:EV_ABS_ code:stick.code2 value:0];
+            [self report];
+        }
+    }
+}
+
+- (void)tiltWithGravity:(CMAcceleration)g {
+    if (!_haveTiltReference) {
+        _tiltReference = g;
+        _haveTiltReference = YES;
+    }
+    GamepadControl *stick = [self leftStick];
+    // A thumb on the stick overrides the tilt; it takes over again on release.
+    if (stick == nil || stick.held)
+        return;
+    int orientation = (int) self.window.windowScene.interfaceOrientation;
+    int32_t x, y;
+    display_tilt_axes((display_tilt_vec){g.x, g.y, g.z},
+                      (display_tilt_vec){_tiltReference.x, _tiltReference.y, _tiltReference.z},
+                      orientation, &x, &y);
+    CGPoint value = CGPointMake(x / 32767.0, y / 32767.0);
+    if (CGPointEqualToPoint(value, stick.value))
+        return;
+    stick.value = value;
+    [self send:EV_ABS_ code:stick.code value:x];
+    [self send:EV_ABS_ code:stick.code2 value:y];
+    [self report];
 }
 
 #pragma mark - Drawing

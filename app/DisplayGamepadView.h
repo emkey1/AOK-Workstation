@@ -17,6 +17,12 @@ NS_ASSUME_NONNULL_BEGIN
 // guest so. Called when the pad is hidden, so nothing stays pressed.
 - (void)releaseAll;
 
+// Tilting the device works the left stick while this is on and the pad is on
+// screen (DisplayTilt.h). A thumb on the stick takes precedence.
+@property (nonatomic) BOOL tiltEnabled;
+// The way the device is held now becomes centre.
+- (void)recenterTilt;
+
 @end
 
 NS_ASSUME_NONNULL_END
