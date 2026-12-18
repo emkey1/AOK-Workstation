@@ -40,6 +40,7 @@ set -u
 KEY=/AOK/tools/aok-apt.asc
 URL=https://emkey1.github.io/aok-apt
 SUITE=excalibur
+ARCHES_LINE='Architectures: arm64 amd64'
 
 ROOT=
 ONCE=0
@@ -94,6 +95,20 @@ if [ "$REMOVE" = 1 ]; then
     exit 0
 fi
 
+# The repository has arm64 and amd64 indexes and no others. A source that
+# does not say so has apt ask it for every architecture dpkg has, and after
+# `dpkg --add-architecture i386` each update says "Skipping acquire of
+# configured file 'main/binary-i386/Packages' ... doesn't support
+# architecture 'i386'". A source this script wrote before it said so gets
+# the line, on any run (--once from `sudo apt` too); one it did not write is
+# left alone.
+if [ -f "$SOURCES" ] && grep -q 'Written by /AOK/tools/aok-apt.sh' "$SOURCES" &&
+        ! grep -q '^Architectures:' "$SOURCES"; then
+    { cat "$SOURCES" && printf '%s\n' "$ARCHES_LINE"; } > "$SOURCES.new" &&
+        mv "$SOURCES.new" "$SOURCES" && chmod 644 "$SOURCES" ||
+        die "cannot update $SOURCES"
+fi
+
 [ "$ONCE" = 1 ] && [ -e "$STAMP" ] && exit 0
 
 # The packages are built for one release and two architectures.
@@ -143,6 +158,7 @@ Types: deb
 URIs: $URL
 Suites: $SUITE
 Components: main
+$ARCHES_LINE
 Signed-By: /usr/share/keyrings/aok-apt.asc
 EOF
 chmod 644 "$SOURCES"

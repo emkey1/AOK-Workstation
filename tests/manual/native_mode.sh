@@ -82,6 +82,26 @@ case "${1:-}" in
         cmp -s /AOK/tools/aok-apt.asc "$T/ok/usr/share/keyrings/aok-apt.asc" &&
         [ -s "$T/ok/var/lib/aok/aok-apt" ] && got=yes
     check aok_apt_added "0 yes" "$rc $got"
+    # Only the architectures it has: no "doesn't support architecture
+    # 'i386'" from apt once dpkg has i386 too.
+    got=$(grep '^Architectures:' "$T/ok/etc/apt/sources.list.d/aok.sources" 2>/dev/null)
+    check aok_apt_architectures "Architectures: arm64 amd64" "$got"
+    # A source written before that line, by this script: --once adds it,
+    # quietly. One written by someone else is not touched.
+    grep -v '^Architectures:' "$T/ok/etc/apt/sources.list.d/aok.sources" > "$T/old.sources"
+    cp "$T/old.sources" "$T/ok/etc/apt/sources.list.d/aok.sources"
+    upgrade_out=$(sh "$A" --root "$T/ok" --once -q 2>&1)
+    got=$(grep -c '^Architectures: arm64 amd64$' "$T/ok/etc/apt/sources.list.d/aok.sources")
+    check aok_apt_old_source_upgraded "1 []" "$got [$upgrade_out]"
+    sh "$A" --root "$T/ok" --once -q > /dev/null 2>&1
+    got=$(grep -c '^Architectures:' "$T/ok/etc/apt/sources.list.d/aok.sources")
+    check aok_apt_upgrade_once_only 1 "$got"
+    grep -v 'Written by' "$T/old.sources" > "$T/ok/etc/apt/sources.list.d/aok.sources"
+    sh "$A" --root "$T/ok" --once -q > /dev/null 2>&1
+    got=$(grep -c '^Architectures:' "$T/ok/etc/apt/sources.list.d/aok.sources")
+    check aok_apt_foreign_source_untouched 0 "$got"
+    rm -f "$T/ok/etc/apt/sources.list.d/aok.sources"
+    sh "$A" --root "$T/ok" -q > /dev/null 2>&1
     case "$out" in *"Added AOK-Workstation's package source"*) pass aok_apt_says_added ;; *) fail aok_apt_says_added "[$out]" ;; esac
     check aok_apt_once_quiet "" "$(sh "$A" --root "$T/ok" --once -q 2>&1)"
     sh "$A" --root "$T/ok" --remove > /dev/null 2>&1
