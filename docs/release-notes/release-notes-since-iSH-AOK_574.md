@@ -29,8 +29,8 @@ restored".
   tilting the device work the left stick, straight ahead with the top edge
   lifted 30 degrees as it is held to play; **Set Tilt Center Here** makes the
   way you hold it the centre, a **TILT** button on the pad turns it on and off
-  (off for a game's menus), and **Tilt Direction** reverses up and down,
-  left and right, or both. `/AOK/docs/gamepad.md` has the details.
+  (off for a game's menus), and **Tilt Left/Right** and **Tilt Up/Down**
+  reverse each axis on its own. `/AOK/docs/gamepad.md` has the details.
 
 ## Fixed
 

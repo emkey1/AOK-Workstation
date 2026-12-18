@@ -37,9 +37,9 @@ and off in one touch; it is lit while tilt steers. Turn it off in a game's
 menus, where tilt would move through them by itself: nothing outside the game
 can tell a menu from a race.
 
-If a direction feels backwards, **Tilt Direction** turns it round. Each choice
-moves to the next setting: Normal, Up/Down Reversed, Left/Right Reversed, Both
-Reversed. The app remembers the setting. Holding it upright, you
+If a direction feels backwards, **Tilt Left/Right** and **Tilt Up/Down** in the
+display menu each turn their axis round (Normal or Reversed), separately. The
+app remembers them. Holding it upright, you
 steer by turning it like a steering wheel. A thumb on the left stick takes
 over from the tilt until it lifts.
 

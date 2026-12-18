@@ -1476,40 +1476,27 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
         }];
         if (tilt) {
             __weak DisplayGamepadView *weakPad = _gamepadView;
-            // One item cycling through the four ways round, so a player who finds
-            // either axis backwards can turn it.
+            // Each axis reversed on its own, for players who find one or both
+            // backwards; each item flips its own bit of the preference.
             NSInteger reverse = UserPreferences.shared.displayGamepadTiltReverse;
-            NSString *direction;
-            switch (reverse) {
-                case DISPLAY_TILT_REVERSE_Y:
-                    direction = NSLocalizedString(@"Up/Down Reversed", @"Tilt direction state: tipping the top edge away pushes the stick down instead of up");
-                    break;
-                case DISPLAY_TILT_REVERSE_X:
-                    direction = NSLocalizedString(@"Left/Right Reversed", @"Tilt direction state: tipping the right edge down steers left instead of right");
-                    break;
-                case DISPLAY_TILT_REVERSE_X | DISPLAY_TILT_REVERSE_Y:
-                    direction = NSLocalizedString(@"Both Reversed", @"Tilt direction state: both tilt axes work the other way round");
-                    break;
-                default:
-                    direction = NSLocalizedString(@"Normal", @"Tilt direction state: tipping the right edge down steers right, tipping the top edge away pushes up");
-                    break;
+            NSString *normal = NSLocalizedString(@"Normal", @"Tilt axis state: works the usual way round");
+            NSString *reversed = NSLocalizedString(@"Reversed", @"Tilt axis state: works the other way round");
+            struct { NSInteger bit; NSString *title; } axes[] = {
+                {DISPLAY_TILT_REVERSE_X, NSLocalizedString(@"Tilt Left/Right: %@", @"Wayland display menu toggle: whether tipping the right edge down steers right (Normal) or left (Reversed); %@ is Normal or Reversed")},
+                {DISPLAY_TILT_REVERSE_Y, NSLocalizedString(@"Tilt Up/Down: %@", @"Wayland display menu toggle: whether tipping the top edge away pushes the stick up (Normal) or down (Reversed); %@ is Normal or Reversed")},
+            };
+            for (size_t i = 0; i < sizeof(axes) / sizeof(axes[0]); i++) {
+                NSInteger bit = axes[i].bit;
+                [sheet addActionWithTitle:[NSString stringWithFormat:axes[i].title, (reverse & bit) ? reversed : normal]
+                                    style:UIAlertActionStyleDefault
+                                  handler:^(__unused UIAlertAction *action) {
+                    UserPreferences.shared.displayGamepadTiltReverse =
+                        UserPreferences.shared.displayGamepadTiltReverse ^ bit;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [weakSelf menuPipTapped:sender];
+                    });
+                }];
             }
-            [sheet addActionWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Tilt Direction: %@", @"Wayland display menu item: which way tilting works the stick; choosing it moves to the next setting; %@ is Normal, Up/Down Reversed, Left/Right Reversed or Both Reversed"), direction]
-                                style:UIAlertActionStyleDefault
-                              handler:^(__unused UIAlertAction *action) {
-                // Normal, then up/down (the axis most often wanted the other
-                // way), left/right, both.
-                static const NSInteger order[4] = {0, DISPLAY_TILT_REVERSE_Y, DISPLAY_TILT_REVERSE_X,
-                                                   DISPLAY_TILT_REVERSE_X | DISPLAY_TILT_REVERSE_Y};
-                NSInteger next = 0;
-                for (int i = 0; i < 4; i++)
-                    if (order[i] == reverse)
-                        next = order[(i + 1) % 4];
-                UserPreferences.shared.displayGamepadTiltReverse = next;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [weakSelf menuPipTapped:sender];
-                });
-            }];
             [sheet addActionWithTitle:NSLocalizedString(@"Set Tilt Center Here", @"Wayland display menu action: the angle the device is held at now becomes the centre for tilt steering, and is remembered")
                                 style:UIAlertActionStyleDefault
                               handler:^(__unused UIAlertAction *action) {
