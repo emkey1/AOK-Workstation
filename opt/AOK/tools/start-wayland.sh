@@ -1608,6 +1608,23 @@ config_cksum() {
         home != "" { while ((i = index($0, home)) > 0) $0 = substr($0, 1, i - 1) "~" substr($0, i + length(home)) }
         { print }' "$1" | cksum | awk '{ print $1 ":" $2 }'
 }
+# wayfire_decoration_mode_server FILE: give a wayfire.ini that chooses no
+# decoration mode preferred_decoration_mode = server, in its [core] section
+# (why: the Wayfire part below). tests/manual/wayfire_decoration_mode.sh runs
+# this function out of this file.
+wayfire_decoration_mode_server() {
+    [ -f "$1" ] || return 0
+    grep -qs '^[[:space:]]*preferred_decoration_mode' "$1" && return 0
+    awk '{ print }
+        !done && /^\[core\][[:space:]]*$/ {
+            print "# Title bars drawn by Wayfire. Its default, client, has SDL 2 games hang"
+            print "# before their window appears (see start-wayland.sh)."
+            print "preferred_decoration_mode = server"
+            done = 1
+        }
+        END { if (!done) { print ""; print "[core]"; print "preferred_decoration_mode = server" } }' \
+        "$1" > "$1.new.$$" && mv -f "$1.new.$$" "$1" || rm -f "$1.new.$$"
+}
 install_default_config() {
     config_target="$1"
     config_new="$config_target.new.$$"
@@ -1784,13 +1801,17 @@ fi
 # terminal is started below, as for every desktop. Written only when missing:
 # edit it freely, or with wcm (the Wayfire Config Manager).
 if [ "$AOK_DESKTOP" = wayfire ]; then
-    # Earlier defaults, from before the panel moved out of autostart.
-    install_default_config "$HOME/.config/wayfire.ini" "2333436050:1405 3256557696:1516" <<'WAYFIRE_INI_EOF'
+    # Earlier defaults: two from before the panel moved out of autostart, one
+    # from before preferred_decoration_mode.
+    install_default_config "$HOME/.config/wayfire.ini" "2333436050:1405 3256557696:1516 3918825464:1506" <<'WAYFIRE_INI_EOF'
 # Written by /AOK/tools/start-wayland.sh on the first Wayfire session. Edit
 # freely, or with wcm (the Wayfire Config Manager): it is only written when
 # there is none. Keys use Alt, as the labwc desktop does: the app keeps the
 # Command (Super) key for itself.
 [core]
+# Title bars drawn by Wayfire. Its default, client, has SDL 2 games hang
+# before their window appears (see start-wayland.sh).
+preferred_decoration_mode = server
 plugins = alpha animate autostart command cube decoration expo fast-switcher foreign-toplevel grid gtk-shell move oswitch place resize switcher vswitch wayfire-shell window-rules wm-actions wobbly zoom
 xwayland = true
 vwidth = 4
@@ -1839,6 +1860,18 @@ activate = <alt> BTN_RIGHT
 friction = 3.0
 spring_k = 8.0
 WAYFIRE_INI_EOF
+    # Wayfire's own default decoration mode is client, so it tells a window
+    # asking through xdg-decoration to draw its own title bar. SDL 2 (2.32)
+    # answers that by unmapping the window and mapping it again with libdecor,
+    # from inside the loop in Wayland_ShowWindow that waits for the first
+    # configure; back in that loop it waits on the xdg flag of a window that
+    # is now libdecor's, for ever. SuperTux, and every SDL game started from
+    # the menu (SDL_VIDEODRIVER=wayland above), hung before its window
+    # appeared. With server, as labwc and sway answer, the window keeps its
+    # first mapping and Wayfire's decoration plugin draws the title bar.
+    # A wayfire.ini that was edited, and so kept above, gets the line unless
+    # it already chooses a mode.
+    wayfire_decoration_mode_server "$HOME/.config/wayfire.ini"
     # wf-shell's panel hides itself until the pointer reaches the top edge,
     # once the wayfire-shell plugin gives it the means to; on a touch screen
     # that is a panel nobody finds. Kept in view here.
