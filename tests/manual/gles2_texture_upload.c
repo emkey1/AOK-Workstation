@@ -73,6 +73,21 @@ typedef float GLfloat;
 #define GL_FLOAT 0x1406
 #define GL_TRIANGLE_STRIP 0x0005
 #define GL_TRIANGLES 0x0004
+#define GL_RENDERBUFFER 0x8D41
+#define GL_DEPTH_COMPONENT16 0x81A5
+#define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_DEPTH_TEST 0x0B71
+#define GL_CULL_FACE 0x0B44
+#define GL_LEQUAL 0x0203
+#define GL_CW 0x0900
+#define GL_CCW 0x0901
+#define GL_DEPTH_BUFFER_BIT 0x0100
+#define GL_TRIANGLE_FAN 0x0006
+#define GL_BLEND 0x0BE2
+#define GL_ZERO 0
+#define GL_ONE 1
+#define GL_SRC_ALPHA 0x0302
+#define GL_ONE_MINUS_SRC_ALPHA 0x0303
 #define GL_ELEMENT_ARRAY_BUFFER 0x8893
 #define GL_UNSIGNED_SHORT 0x1403
 #define GL_COLOR_BUFFER_BIT 0x4000
@@ -120,6 +135,16 @@ static struct {
     void (*Clear)(GLenum);
     void (*DrawArrays)(GLenum, GLint, GLsizei);
     void (*DrawElements)(GLenum, GLsizei, GLenum, const void *);
+    void (*GenRenderbuffers)(GLsizei, GLuint *);
+    void (*BindRenderbuffer)(GLenum, GLuint);
+    void (*RenderbufferStorage)(GLenum, GLenum, GLsizei, GLsizei);
+    void (*FramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
+    void (*DeleteRenderbuffers)(GLsizei, const GLuint *);
+    void (*Enable)(GLenum);
+    void (*Disable)(GLenum);
+    void (*DepthFunc)(GLenum);
+    void (*BlendFunc)(GLenum, GLenum);
+    void (*FrontFace)(GLenum);
     void (*ReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
     void (*Finish)(void);
     void (*DeleteTextures)(GLsizei, const GLuint *);
@@ -598,8 +623,10 @@ static void stk_batch(int quads, int cols, int rows, int row0, int total_rows, i
         gl.VertexAttribPointer(1, 2, GL_FLOAT, 0, sizeof *img, img->tc);
         gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, 1, sizeof *img, img->color);
         gl.VertexAttribPointer(3, 3, GL_FLOAT, 0, sizeof *img, img->normal);
-        static const uint16_t quad_idx[6] = {0, 1, 2, 0, 2, 3};
-        gl.DrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, quad_idx);
+        // A fan of four, as irrlicht draws an image: Metal has none, so
+        // zink turns it into a triangle list with indices of its own.
+        static const uint16_t quad_idx[4] = {0, 1, 2, 3};
+        gl.DrawElements(GL_TRIANGLE_FAN, 4, GL_UNSIGNED_SHORT, quad_idx);
     }
     for (int q = 0; q < quads; q++) {
         int cx = q % cols, cy = row0 + q / cols;
@@ -634,7 +661,7 @@ static void stk_batch(int quads, int cols, int rows, int row0, int total_rows, i
 // A menu's frame: BATCHES text batches of varying length, back to back with
 // no wait between them, each into its own rows, with an image draw before
 // each when IMAGES; then one read of the whole target.
-static void check_stk_frame(int batches, int images) {
+static void check_stk_frame(int batches, int images, int depth_cull) {
     enum { COLS = 32 };
     int counts[256], rows_of[256], total_rows = 1;
     for (int i = 0; i < batches; i++) {
@@ -660,9 +687,22 @@ static void check_stk_frame(int batches, int images) {
     gl.GenFramebuffers(1, &fbo);
     gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
     gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0);
+    GLuint rb = 0;
+    if (depth_cull) {
+        // As SuperTuxKart's menus run: a depth buffer, depth test LEQUAL,
+        // and back faces culled (its quads face the front).
+        gl.GenRenderbuffers(1, &rb);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, rb);
+        gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, W, H);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
+        gl.Enable(GL_DEPTH_TEST);
+        gl.DepthFunc(GL_LEQUAL);
+        gl.Enable(GL_CULL_FACE);
+        gl.FrontFace(GL_CCW);
+    }
     gl.Viewport(0, 0, W, H);
     gl.ClearColor(0.5f, 0.5f, 0.5f, 0.5f);
-    gl.Clear(GL_COLOR_BUFFER_BIT);
+    gl.Clear(GL_COLOR_BUFFER_BIT | (depth_cull ? GL_DEPTH_BUFFER_BIT : 0));
     gl.BindTexture(GL_TEXTURE_2D, tex);
     gl.UseProgram(prog_color);
     gl.BindBuffer(GL_ARRAY_BUFFER, 0);
@@ -694,8 +734,13 @@ static void check_stk_frame(int batches, int images) {
     cases++;
     if (wrong || draw_error) {
         failures++;
-        printf("stk_frame_%d_batches%s: FAIL %d pixels wrong, first in batch %d; GL error 0x%x\n",
-               batches, images ? "_with_images" : "", wrong, first_batch, draw_error);
+        printf("stk_frame_%d_batches%s%s: FAIL %d pixels wrong, first in batch %d; GL error 0x%x\n",
+               batches, images ? "_with_images" : "", depth_cull ? "_depth_cull" : "", wrong, first_batch, draw_error);
+    }
+    if (depth_cull) {
+        gl.Disable(GL_DEPTH_TEST);
+        gl.Disable(GL_CULL_FACE);
+        gl.DeleteRenderbuffers(1, &rb);
     }
     for (int a = 2; a < 4; a++) gl.DisableVertexAttribArray((GLuint) a);
     gl.UseProgram(prog);
@@ -703,6 +748,104 @@ static void check_stk_frame(int batches, int images) {
     GLuint t2[2] = {tex, out};
     gl.DeleteTextures(2, t2);
     free(got);
+}
+
+// A triangle fan and a triangle list drawn with the same program and state,
+// so a driver with dynamic topology (zink) draws both with one pipeline:
+// FAN_FIRST builds it for the fan, else for the list. MoltenVK took whether to
+// turn a draw from a fan into triangles from the pipeline's topology, not the
+// draw's, so a list drawn after a fan came out as a fan (every triangle on
+// vertex 0: SuperTuxKart's text smeared into wedges) and a fan drawn after a
+// list came out as a list (half of each image). The blend function picked is
+// one no other case uses, so the pipeline is a new one.
+static void check_fan_and_list(int fan_first) {
+    enum { W = 32, H = 16 };
+    struct vert { GLfloat pos[2]; GLubyte color[4]; };
+    // The fan: the left half, red. The list: two quads on the right, green,
+    // with a gap between them that a fan would fill.
+    static const struct vert fan[4] = {
+        {{-1, -1}, {255, 0, 0, 255}}, {{0, -1}, {255, 0, 0, 255}},
+        {{0, 1}, {255, 0, 0, 255}}, {{-1, 1}, {255, 0, 0, 255}},
+    };
+    static const struct vert list[8] = {
+        {{0.25f, -1}, {0, 255, 0, 255}}, {{0.5f, -1}, {0, 255, 0, 255}},
+        {{0.5f, 1}, {0, 255, 0, 255}}, {{0.25f, 1}, {0, 255, 0, 255}},
+        {{0.75f, -1}, {0, 255, 0, 255}}, {{1, -1}, {0, 255, 0, 255}},
+        {{1, 1}, {0, 255, 0, 255}}, {{0.75f, 1}, {0, 255, 0, 255}},
+    };
+    static const uint16_t fan_idx[4] = {0, 1, 2, 3};
+    static const uint16_t list_idx[12] = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    static const GLubyte white[4] = {255, 255, 255, 255};
+    GLuint tex, out, fbo;
+    gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    gl.GenTextures(1, &tex);
+    gl.BindTexture(GL_TEXTURE_2D, tex);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+    gl.GenTextures(1, &out);
+    gl.BindTexture(GL_TEXTURE_2D, out);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    gl.GenFramebuffers(1, &fbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0);
+    gl.Viewport(0, 0, W, H);
+    gl.ClearColor(0.5f, 0.5f, 0.5f, 0.5f);
+    gl.Clear(GL_COLOR_BUFFER_BIT);
+    gl.BindTexture(GL_TEXTURE_2D, tex);
+    gl.UseProgram(prog_color);
+    gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    // Opaque colours, so either function leaves the source as it is.
+    gl.Enable(GL_BLEND);
+    if (fan_first) gl.BlendFunc(GL_ONE, GL_ZERO);
+    else gl.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl.EnableVertexAttribArray(0);
+    gl.EnableVertexAttribArray(2);
+    gl.DisableVertexAttribArray(1);
+    gl.DisableVertexAttribArray(3);
+    while (GetError() != 0) {}
+    for (int k = 0; k < 2; k++) {
+        if ((k == 0) == (fan_first != 0)) {
+            gl.VertexAttribPointer(0, 2, GL_FLOAT, 0, sizeof *fan, fan->pos);
+            gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, 1, sizeof *fan, fan->color);
+            gl.DrawElements(GL_TRIANGLE_FAN, 4, GL_UNSIGNED_SHORT, fan_idx);
+        } else {
+            gl.VertexAttribPointer(0, 2, GL_FLOAT, 0, sizeof *list, list->pos);
+            gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, 1, sizeof *list, list->color);
+            gl.DrawElements(GL_TRIANGLES, 12, GL_UNSIGNED_SHORT, list_idx);
+        }
+    }
+    GLenum draw_error = GetError();
+    GLubyte got[W * H * 4];
+    gl.PixelStorei(GL_PACK_ALIGNMENT, 1);
+    gl.ReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, got);
+    gl.Finish();
+    int fan_wrong = 0, list_wrong = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            GLubyte e[4] = {128, 128, 128, 128};
+            int in_fan = x < 16, in_list = (x >= 20 && x < 24) || x >= 28;
+            if (in_fan) { e[0] = 255; e[1] = 0; e[2] = 0; e[3] = 255; }
+            if (in_list) { e[0] = 0; e[1] = 255; e[2] = 0; e[3] = 255; }
+            if (memcmp(e, got + (y * W + x) * 4, 4) != 0) {
+                if (in_fan) fan_wrong++;
+                else list_wrong++;
+            }
+        }
+    cases++;
+    if (fan_wrong || list_wrong || draw_error) {
+        failures++;
+        printf("%s: FAIL fan %d pixels wrong, list (and around it) %d; GL error 0x%x\n",
+               fan_first ? "fan_then_list" : "list_then_fan", fan_wrong, list_wrong, draw_error);
+    }
+    gl.Disable(GL_BLEND);
+    gl.DisableVertexAttribArray(2);
+    gl.EnableVertexAttribArray(1);
+    gl.UseProgram(prog);
+    gl.DeleteFramebuffers(1, &fbo);
+    GLuint t2[2] = {tex, out};
+    gl.DeleteTextures(2, t2);
 }
 
 int main(void) {
@@ -725,7 +868,10 @@ int main(void) {
     LOAD(lg, gl, "gl", BindAttribLocation); LOAD(lg, gl, "gl", LinkProgram); LOAD(lg, gl, "gl", GetProgramiv);
     LOAD(lg, gl, "gl", UseProgram); LOAD(lg, gl, "gl", VertexAttribPointer);
     LOAD(lg, gl, "gl", EnableVertexAttribArray); LOAD(lg, gl, "gl", DisableVertexAttribArray); LOAD(lg, gl, "gl", Viewport); LOAD(lg, gl, "gl", ClearColor);
-    LOAD(lg, gl, "gl", Clear); LOAD(lg, gl, "gl", DrawArrays); LOAD(lg, gl, "gl", DrawElements); LOAD(lg, gl, "gl", ReadPixels);
+    LOAD(lg, gl, "gl", Clear); LOAD(lg, gl, "gl", DrawArrays); LOAD(lg, gl, "gl", DrawElements);
+    LOAD(lg, gl, "gl", GenRenderbuffers); LOAD(lg, gl, "gl", BindRenderbuffer); LOAD(lg, gl, "gl", RenderbufferStorage);
+    LOAD(lg, gl, "gl", FramebufferRenderbuffer); LOAD(lg, gl, "gl", DeleteRenderbuffers); LOAD(lg, gl, "gl", Enable);
+    LOAD(lg, gl, "gl", Disable); LOAD(lg, gl, "gl", DepthFunc); LOAD(lg, gl, "gl", BlendFunc); LOAD(lg, gl, "gl", FrontFace); LOAD(lg, gl, "gl", ReadPixels);
     LOAD(lg, gl, "gl", Finish); LOAD(lg, gl, "gl", DeleteTextures); LOAD(lg, gl, "gl", DeleteFramebuffers);
     LOAD(lg, gl, "gl", GenBuffers); LOAD(lg, gl, "gl", BindBuffer); LOAD(lg, gl, "gl", BufferData);
 
@@ -760,8 +906,10 @@ int main(void) {
     gl.GetProgramiv(prog, GL_LINK_STATUS, &ok);
     if (!ok) { printf("FAIL: shader program did not link\n"); return 1; }
     {
-        const char *vs2 = "attribute vec2 p; attribute vec2 t; attribute vec4 c; attribute vec3 n; varying vec2 v; varying vec4 vc;"
-                          "void main() { v = t; vc = c; gl_Position = vec4(p, 0.0, 1.0); }";
+        // As irrlicht's 2D shader: the position a vec4 fed two components,
+        // so z and w are GL's defaults, 0 and 1.
+        const char *vs2 = "attribute vec4 p; attribute vec2 t; attribute vec4 c; attribute vec3 n; varying vec2 v; varying vec4 vc;"
+                          "void main() { v = t; vc = c; gl_Position = p; }";
         const char *fs2 = "precision mediump float; uniform sampler2D s; varying vec2 v; varying vec4 vc;"
                           "void main() { gl_FragColor = texture2D(s, v) * vc; }";
         GLuint a = gl.CreateShader(GL_VERTEX_SHADER), b2 = gl.CreateShader(GL_FRAGMENT_SHADER);
@@ -800,13 +948,16 @@ int main(void) {
         for (int size = 256; size <= 1024; size *= 2)
             for (int db = 0; db <= 1; db++)
                 check_atlas(formats[fi], size, db);
+    check_fan_and_list(1);
+    check_fan_and_list(0);
     int text_quads[] = {1, 2, 5, 17, 60, 250, 1000};
     for (unsigned qi = 0; qi < sizeof text_quads / sizeof *text_quads; qi++)
         check_stk_text(text_quads[qi], 32);
     int frame_batches[] = {2, 10, 40, 120, 250};
     for (unsigned bi = 0; bi < sizeof frame_batches / sizeof *frame_batches; bi++)
         for (int im = 0; im <= 1; im++)
-            check_stk_frame(frame_batches[bi], im);
+            for (int dc = 0; dc <= 1; dc++)
+                check_stk_frame(frame_batches[bi], im, dc);
     // Strides that are not 16, and changing from one draw to the next.
     int strides[] = {36, 16, 20, 44, 36, 24, 36, 28, 52, 16, 36};
     for (unsigned si = 0; si < sizeof strides / sizeof *strides; si++)

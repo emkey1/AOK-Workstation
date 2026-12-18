@@ -60,6 +60,13 @@ restored".
   again in a root set up before this build (the desktop setup page shows it as
   partly installed until then).
 
+- **Triangle fans and triangle lists on the GPU no longer mix each other up.**
+  Whether to convert a draw from a fan was decided from the topology a
+  pipeline was first built with, but zink sets the topology per draw. After
+  SuperTuxKart's menus drew their background images as fans, every string drew
+  as a fan too, the letters smeared into wedges; a fan drawn after a list came
+  out half drawn.
+
 ## Behind the scenes
 
 - **The source cleanup** (Phases 0 to 5 of `docs/code_cleanup_plan.md`). Files
