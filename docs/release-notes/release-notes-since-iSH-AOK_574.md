@@ -28,7 +28,8 @@ restored".
   `/dev/input/event0`. **Tilt Steering** has
   tilting the device work the left stick, straight ahead with the top edge
   lifted 30 degrees as it is held to play; **Set Tilt Center Here** makes the
-  way you hold it the centre, and **Tilt Direction** reverses up and down,
+  way you hold it the centre, a **TILT** button on the pad turns it on and off
+  (off for a game's menus), and **Tilt Direction** reverses up and down,
   left and right, or both. `/AOK/docs/gamepad.md` has the details.
 
 ## Fixed

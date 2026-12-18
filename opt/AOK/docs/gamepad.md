@@ -32,6 +32,11 @@ the app remembers that angle, in every orientation, and **Reset Tilt Center**
 goes back to 30 degrees. The centre is only how far the top edge is lifted:
 level from side to side is always straight ahead.
 
+The pad's **TILT** button, above L3 by the left stick, turns tilt steering on
+and off in one touch; it is lit while tilt steers. Turn it off in a game's
+menus, where tilt would move through them by itself: nothing outside the game
+can tell a menu from a race.
+
 If a direction feels backwards, **Tilt Direction** turns it round. Each choice
 moves to the next setting: Normal, Up/Down Reversed, Left/Right Reversed, Both
 Reversed. The app remembers the setting. Holding it upright, you

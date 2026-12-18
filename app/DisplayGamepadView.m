@@ -26,6 +26,7 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
     GamepadControlTrigger,   // an axis, 255 while held
     GamepadControlStick,     // two axes, -32767..32767
     GamepadControlDpad,      // the hat, -1..1 on each axis
+    GamepadControlTilt,      // turns tilt steering on and off; sends nothing
 };
 
 @interface GamepadControl : NSObject
@@ -107,6 +108,7 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
         [self control:GamepadControlButton label:@"●" code:BTN_MODE_],
         [self control:GamepadControlButton label:@"L3" code:BTN_THUMBL_],
         [self control:GamepadControlButton label:@"R3" code:BTN_THUMBR_],
+        [self control:GamepadControlTilt label:NSLocalizedString(@"TILT", @"On-screen gamepad button that turns tilt steering on and off; keep it short, it is drawn small") code:0],
     ];
 }
 
@@ -192,6 +194,19 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
     l3.radius = r3.radius = small;
     l3.center = CGPointMake(leftStick.center.x + unit + small * 1.6, leftStick.center.y + unit - small);
     r3.center = CGPointMake(rightStick.center.x - unit - small * 1.6, rightStick.center.y + unit - small);
+    // Tilt on and off, above L3 beside the left stick, for the left thumb:
+    // a game's menus are no place for tilt (it moves through them by itself),
+    // and nothing outside the game can tell a menu from a race, so the player
+    // switches it, in one touch.
+    GamepadControl *tilt = nil;
+    for (GamepadControl *c in _controls)
+        if (c.kind == GamepadControlTilt)
+            tilt = c;
+    tilt.round = NO;
+    CGSize tiltSize = CGSizeMake(small * 3.4, small * 1.7);
+    tilt.rect = CGRectMake(l3.center.x - tiltSize.width / 2, l3.center.y - small * 3.2 - tiltSize.height / 2,
+                           tiltSize.width, tiltSize.height);
+    tilt.center = CGPointMake(CGRectGetMidX(tilt.rect), CGRectGetMidY(tilt.rect));
     [self setNeedsDisplay];
 }
 
@@ -268,6 +283,16 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
 
 - (void)press:(GamepadControl *)c with:(UITouch *)t {
     CGPoint p = [t locationInView:self];
+    if (c.kind == GamepadControlTilt) {
+        // The preference, so the display menu's Tilt Steering agrees; the
+        // display applies it back to tiltEnabled.
+        [_haptic impactOccurred];
+        c.held = YES;
+        BOOL on = !self.tiltEnabled;
+        self.tiltEnabled = on;
+        UserPreferences.shared.displayGamepadTilt = on;
+        return;
+    }
     switch (c.kind) {
         case GamepadControlButton:
         case GamepadControlTrigger:
@@ -313,12 +338,18 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
             [self send:EV_ABS_ code:ABS_HAT0Y_ value:hy];
             break;
         }
+        case GamepadControlTilt:
+            break;  // handled above
     }
     [self report];
 }
 
 - (void)let:(GamepadControl *)c {
     c.held = NO;
+    if (c.kind == GamepadControlTilt) {
+        [self setNeedsDisplay];
+        return;
+    }
     switch (c.kind) {
         case GamepadControlButton:
             [self send:EV_KEY_ code:c.code value:0];
@@ -335,6 +366,8 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
             c.value = CGPointZero;
             [self send:EV_ABS_ code:ABS_HAT0X_ value:0];
             [self send:EV_ABS_ code:ABS_HAT0Y_ value:0];
+            break;
+        case GamepadControlTilt:
             break;
     }
     [self report];
@@ -370,6 +403,7 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
         return;
     _tiltEnabled = tiltEnabled;
     [self updateTilt];
+    [self setNeedsDisplay];  // the TILT button shows the state
 }
 
 - (BOOL)setTiltCentreHere {
@@ -493,6 +527,18 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
                     }
                 }
                 continue;
+            }
+            case GamepadControlTilt: {
+                // Lit while tilt steers, in the system tint so it reads as a
+                // state rather than a press.
+                shape = [UIBezierPath bezierPathWithRoundedRect:c.rect cornerRadius:c.rect.size.height / 2];
+                UIColor *on = [self.tintColor colorWithAlphaComponent:0.55];
+                [(self.tiltEnabled ? on : (c.held ? pressed : fill)) setFill];
+                [shape fill];
+                [edge setStroke];
+                shape.lineWidth = 1.5;
+                [shape stroke];
+                break;
             }
             default:
                 if (c.round)
