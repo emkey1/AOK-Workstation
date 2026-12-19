@@ -395,6 +395,63 @@ void nlibc_flush_std(void) {
     }
 }
 
+#ifdef __linux__
+#include <stdio_ext.h>
+#define nlibc_purge __fpurge
+#else
+#define nlibc_purge fpurge
+#endif
+
+// A new image on this thread. Every stream still registered to this thread's
+// id is a dead program's: an earlier image here that never reached
+// nlibc_flush_std, or a program on a thread that has exited -- a signal kills
+// one without unwinding its stdio -- whose id the system has since handed to
+// this thread. Its buffer is a dead process's, which Linux throws away with
+// it. It was flushed instead, at the next flush walk this id made: `seq |
+// head -1` killed seq by SIGPIPE with "284" and more in its stdout buffer, and
+// the next native dash to start on a thread with that id wrote them into its
+// own stdout when it exec'd (nlibc_exec_in_place flushes this thread's
+// streams); native_tz_roots read "284" for a zone.
+//
+// So purge them and drop them from the registry. Only the standard streams
+// are closed: they were wrapped with close_fd 0, while closing a stream the
+// dead program fopen'd would close a descriptor NUMBER in the task now
+// running, which is no longer that program's. Those are left to leak with the
+// rest of its heap. A lock held by the dead thread is not waited for.
+static void nlibc_streams_discard_stale(void) {
+    for (int i = 0; i < 3; i++) {
+        FILE *dead = nlibc_std[i];
+        if (dead == NULL)
+            continue;
+        nlibc_std[i] = NULL;
+        nlibc_stream_forget(dead);
+        if (ftrylockfile(dead) == 0) {
+            nlibc_purge(dead);
+            funlockfile(dead);
+            fclose(dead);
+        }
+    }
+    pthread_t self = pthread_self();
+    for (;;) {
+        FILE *dead = NULL;
+        pthread_mutex_lock(&nlibc_stream_lock);
+        for (struct nlibc_stream *s = nlibc_streams; s != NULL; s = s->next) {
+            if (pthread_equal(s->owner, self)) {
+                dead = s->file;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&nlibc_stream_lock);
+        if (dead == NULL)
+            break;
+        nlibc_stream_forget(dead);
+        if (ftrylockfile(dead) == 0) {
+            nlibc_purge(dead);
+            funlockfile(dead);
+        }
+    }
+}
+
 // Flush one stream if its lock can be had, and never wait for it.
 //
 // fflush(NULL) walks EVERY host stream and takes each stream's lock to do it.

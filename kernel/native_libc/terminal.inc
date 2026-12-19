@@ -510,6 +510,7 @@ void nlibc_image_start(void) {
     memset(&nlibc_mbtowc_state, 0, sizeof(nlibc_mbtowc_state));
     memset(&nlibc_wctomb_state, 0, sizeof(nlibc_wctomb_state));
     nlibc_signgam_value = 0;
+    nlibc_streams_discard_stale();
 }
 
 char *nlibc_asctime(const struct tm *tm) {

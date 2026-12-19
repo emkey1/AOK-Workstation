@@ -170,9 +170,13 @@ int main(int argc, char **argv) {
     }
 
     // Each root alone first: the zone files are read at all.
-    char got[64];
-    check(!strcmp(one_date(root[0], got, sizeof(got)), "AAA"), "chroot a alone: AAA");
-    check(!strcmp(one_date(root[1], got, sizeof(got)), "BBB"), "chroot b, straight after a: BBB");
+    char got[64], what0[96];
+    one_date(root[0], got, sizeof(got));
+    snprintf(what0, sizeof(what0), "chroot a alone: AAA (got \"%s\")", got);
+    check(!strcmp(got, "AAA"), what0);
+    one_date(root[1], got, sizeof(got));
+    snprintf(what0, sizeof(what0), "chroot b, straight after a: BBB (got \"%s\")", got);
+    check(!strcmp(got, "BBB"), what0);
 
     // Both at once.
     char script[160];

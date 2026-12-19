@@ -40,6 +40,11 @@ restored".
   background can be seconds, and iOS ends an app it suspends holding such a
   lock. The lock is now taken only after the file operation, for the moment it
   takes to record it. The Files app's renames and deletes changed the same way.
+- **A killed native program's leftover output no longer turns up in a later
+  program's.** A native program stopped by a signal (`seq | head -1` ends `seq`
+  that way) could leave unwritten output behind, and a later native program
+  would print it as if it were its own. Linux throws that output away, and now
+  AOK-Workstation does too.
 - **Waiting on four kinds of file never ended.** `poll` and `select` on the
   `/dev/pts` directory, an mqueue directory, a `/proc/<pid>/ns` file or an
   `fsopen` context waited for their whole timeout, where Linux says at once that

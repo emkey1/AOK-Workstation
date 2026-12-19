@@ -432,6 +432,7 @@ fuse_userns.c                  run
 fuse_fsopen.c                  run root
 fuse_threaded_daemon.c         run root
 native_stdio_lock.c            run
+native_dead_stream.c           run
 native_sed.c                   run
 native_dash_patterns.c         run
 native_fnmatch_applets.c       run
