@@ -41,10 +41,6 @@ static UINavigationController *ISHCreateRootsNavigationController(void) {
     return [[WorkspaceToolNavigationController alloc] initWithRootViewController:rootsViewController];
 }
 
-static UIViewController *ISHCreateRootsViewController(void) {
-    return [[UIStoryboard storyboardWithName:@"Roots" bundle:nil] instantiateInitialViewController];
-}
-
 // The Launcher applet sizes itself to its item count: an optional "‹ Back" row, the item list
 // (a real UITableView since the native-reorder rewrite), and the Add/Edit footer row, with
 // insets — each of those three pieces has its own height, so they're tracked separately rather
@@ -546,9 +542,9 @@ static UIViewController *ISHCreateWorkspaceToolViewController(NSString *toolIden
         // screen; with no navigation stack to push onto, UIKit falls back to
         // presenting it modally, and a modally presented push destination has
         // no back button -- so the only ways out of the detail screen were
-        // deleting the filesystem or exporting it. (ISHCreateRootsViewController
-        // is what the rest of the app already avoids: SceneDelegate wraps this
-        // same storyboard in a navigation controller too.)
+        // deleting the filesystem or exporting it. (The bare storyboard
+        // controller is what the rest of the app already avoids: SceneDelegate
+        // wraps this same storyboard in a navigation controller too.)
         return ISHCreateRootsNavigationController();
     if ([toolIdentifier isEqualToString:ISHWorkspaceToolSettingsIdentifier]) {
         // Embed the whole navigation controller (like Filesystems/Roots above), not just its

@@ -6,6 +6,7 @@
 //
 
 #import "AppDelegate.h"
+#import "ISHButtonInsets.h"
 #import "Roots.h"
 #import "UIApplication+OpenURL.h"
 #import "UserPreferences.h"
@@ -75,7 +76,7 @@
 - (UIButton *)sessionButtonWithTitle:(NSString *)title subtitle:(NSString *)subtitle selector:(SEL)selector {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.translatesAutoresizingMaskIntoConstraints = NO;
-    button.contentEdgeInsets = UIEdgeInsetsMake(7, 10, 7, 10);
+    ISHButtonSetContentInsets(button, UIEdgeInsetsMake(7, 10, 7, 10));
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     button.titleLabel.numberOfLines = 0;
     button.layer.cornerRadius = 12;

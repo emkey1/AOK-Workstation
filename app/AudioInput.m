@@ -1,7 +1,9 @@
 #import "AudioInput.h"
 #import <AudioToolbox/AudioQueue.h>
 
-static const UInt32 kAudioInputBufferCount = 3;
+// An enum, not a static const: the count sizes an array below, and a const
+// variable is not a constant expression in C.
+enum { kAudioInputBufferCount = 3 };
 static const UInt32 kAudioInputBufferBytes = 4096;
 
 @interface AudioInput () {

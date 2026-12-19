@@ -100,7 +100,6 @@
 #endif
 #include <grp.h>
 #include <pwd.h>
-#include <stdnoreturn.h>
 #include <termios.h>
 #include <sys/utsname.h>
 #include <stdarg.h>
@@ -233,13 +232,17 @@ int nlibc_fileno(FILE *stream);
 char *nlibc_setlocale(int category, const char *name);
 
 /* The host's exit() would end the whole app; a native program is a task. */
-noreturn void nlibc_exit(int status);
+// _Noreturn spelled out, not <stdnoreturn.h>'s noreturn: this header is
+// force-included into every native program, and that header's macro rewrote
+// their own __attribute__((noreturn)) into an attribute clang ignores (dash's
+// badnum and yyerror lost theirs).
+_Noreturn void nlibc_exit(int status);
 /* And so would the host's abort(): the program dies of SIGABRT, as on Linux,
  * and the app goes on. A Rust panic ends here too (deps/rust-native is
  * panic=abort), and so does a failed assert(), through Darwin's handler. */
-noreturn void nlibc_abort(void);
+_Noreturn void nlibc_abort(void);
 #if defined(__APPLE__)
-noreturn void nlibc_assert_rtn(const char *func, const char *file, int line, const char *expr);
+_Noreturn void nlibc_assert_rtn(const char *func, const char *file, int line, const char *expr);
 #endif
 
 /* Identity: the GUEST's, not the device's. whoami said "mobile" before this. */

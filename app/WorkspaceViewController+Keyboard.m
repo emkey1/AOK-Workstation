@@ -7,6 +7,7 @@
 //
 
 #import "WorkspaceInternal.h"
+#import "ISHKeyCommand.h"
 
 @implementation WorkspaceViewController (Keyboard)
 
@@ -139,22 +140,10 @@ static UIResponder *ISHWorkspaceFirstResponderAmongViewControllers(UIViewControl
 - (NSArray<UIKeyCommand *> *)keyCommands {
     UIView *editingResponder = ISHWorkspaceFindFirstResponder(self.view);
     BOOL textEditing = [editingResponder isKindOfClass:UITextView.class] && ((UITextView *) editingResponder).isEditable;
-    UIKeyCommand *previous = [UIKeyCommand keyCommandWithInput:UIKeyInputLeftArrow
-                                                 modifierFlags:UIKeyModifierCommand
-                                                        action:@selector(hotkeyPreviousDesktop:)
-                                          discoverabilityTitle:textEditing ? NSLocalizedString(@"Move to Start of Line", @"keyboard shortcut title") : NSLocalizedString(@"Previous Desktop", @"keyboard shortcut title")];
-    UIKeyCommand *next = [UIKeyCommand keyCommandWithInput:UIKeyInputRightArrow
-                                             modifierFlags:UIKeyModifierCommand
-                                                    action:@selector(hotkeyNextDesktop:)
-                                      discoverabilityTitle:textEditing ? NSLocalizedString(@"Move to End of Line", @"keyboard shortcut title") : NSLocalizedString(@"Next Desktop", @"keyboard shortcut title")];
-    UIKeyCommand *cycleForward = [UIKeyCommand keyCommandWithInput:@"\t"
-                                                     modifierFlags:UIKeyModifierControl
-                                                            action:@selector(hotkeyCycleWindows:)
-                                              discoverabilityTitle:NSLocalizedString(@"Next Window", @"keyboard shortcut title")];
-    UIKeyCommand *cycleBackward = [UIKeyCommand keyCommandWithInput:@"\t"
-                                                      modifierFlags:UIKeyModifierControl | UIKeyModifierShift
-                                                             action:@selector(hotkeyCycleWindows:)
-                                               discoverabilityTitle:NSLocalizedString(@"Previous Window", @"keyboard shortcut title")];
+    UIKeyCommand *previous = ISHKeyCommand(UIKeyInputLeftArrow, UIKeyModifierCommand, @selector(hotkeyPreviousDesktop:), textEditing ? NSLocalizedString(@"Move to Start of Line", @"keyboard shortcut title") : NSLocalizedString(@"Previous Desktop", @"keyboard shortcut title"));
+    UIKeyCommand *next = ISHKeyCommand(UIKeyInputRightArrow, UIKeyModifierCommand, @selector(hotkeyNextDesktop:), textEditing ? NSLocalizedString(@"Move to End of Line", @"keyboard shortcut title") : NSLocalizedString(@"Next Desktop", @"keyboard shortcut title"));
+    UIKeyCommand *cycleForward = ISHKeyCommand(@"\t", UIKeyModifierControl, @selector(hotkeyCycleWindows:), NSLocalizedString(@"Next Window", @"keyboard shortcut title"));
+    UIKeyCommand *cycleBackward = ISHKeyCommand(@"\t", UIKeyModifierControl | UIKeyModifierShift, @selector(hotkeyCycleWindows:), NSLocalizedString(@"Previous Window", @"keyboard shortcut title"));
     // Without this, iOS's own system-reserved default for Cmd+Arrow silently wins over the app:
     // the command still shows up in the Cmd-hold discoverability HUD (which lists everything
     // registered, not just what wins), but the action never fires. Same fix TerminalView.m

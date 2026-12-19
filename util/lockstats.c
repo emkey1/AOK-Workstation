@@ -211,12 +211,10 @@ void lockstats_dump(void) {
     }
 
     struct lock_site *sorted[MAX_SITES];
-    uint64_t calls = 0, wait = 0, hold = 0, wait_max = 0;
+    uint64_t calls = 0, wait_max = 0;
     for (unsigned i = 0; i < n; i++) {
         sorted[i] = &sites[i];
         calls += atomic_load_explicit(&sites[i].calls, memory_order_relaxed);
-        wait += atomic_load_explicit(&sites[i].wait_ns, memory_order_relaxed);
-        hold += atomic_load_explicit(&sites[i].hold_ns, memory_order_relaxed);
         uint64_t m = atomic_load_explicit(&sites[i].wait_max_ns, memory_order_relaxed);
         if (m > wait_max)
             wait_max = m;

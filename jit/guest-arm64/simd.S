@@ -333,7 +333,7 @@ a64_vcopy_mem:
 .gadget \name
     ldst_single_setup
     read_prep \bits, \name
-    movi v31.2d, #0
+    movi v31.16b, #0
     \ldinsn \vreg, [_addr]
     add x9, _cpu, #CPU_v0
     add x9, x9, x20, lsl #4
@@ -380,7 +380,7 @@ vload_single vload128, 128, ldr, q31
     add x7, x10, x19
     read_prep \bits, \name
     .if \bits != 128
-        movi v31.2d, #0
+        movi v31.16b, #0
     .endif
     \ldinsn \vreg, [_addr]
     str q31, [_cpu, x8]
@@ -492,7 +492,7 @@ vstore_single vstore128, 128, str, q31
     ldr x7, [_ip, #8]         // absolute guest address
     add _ip, _ip, #24         // rt + address + trailing orig_ip (fault restart)
     read_prep \bits, \name
-    movi v31.2d, #0
+    movi v31.16b, #0
     \ldinsn \vreg, [_addr]
     add x9, _cpu, #CPU_v0
     add x9, x9, x20, lsl #4
@@ -535,8 +535,8 @@ vload_literal vload_lit_q,  128, ldr, q31
 3:  mov x7, x24
 4:
     read_prep \bits, \name
-    movi v30.2d, #0
-    movi v31.2d, #0
+    movi v30.16b, #0
+    movi v31.16b, #0
     \ldinsn \vreg1, [_addr]
     \ldinsn \vreg2, [_addr, #\bytes]
     add x9, _cpu, #CPU_v0
@@ -626,8 +626,8 @@ vstp_gadget vstp128, 256, 16, str, q30, q31
     add x7, x10, x19
     read_prep \bits, \name
     .if \bytes != 16
-        movi v30.2d, #0
-        movi v31.2d, #0
+        movi v30.16b, #0
+        movi v31.16b, #0
     .endif
     ldr \vreg1, [_addr]
     ldr \vreg2, [_addr, #\bytes]

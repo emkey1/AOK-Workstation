@@ -6,6 +6,7 @@
 //
 
 #import "ScrollbarView.h"
+#import "ISHKeyCommand.h"
 #import "TerminalView.h"
 #import "UserPreferences.h"
 #import "UIApplication+OpenURL.h"
@@ -1509,10 +1510,7 @@ static const char *viRepeatKeys = "hjkl";
     if (UserPreferences.shared.backtickMapEscape) {
         [self addKey:@"`" withModifiers:0];
     }
-    [_keyCommands addObject:[UIKeyCommand keyCommandWithInput:@"k"
-                                                modifierFlags:UIKeyModifierCommand|UIKeyModifierShift
-                                                       action:@selector(clearScrollback:)
-                                         discoverabilityTitle:NSLocalizedString(@"Clear Scrollback", @"Hardware keyboard shortcut title")]];
+    [_keyCommands addObject:ISHKeyCommand(@"k", UIKeyModifierCommand|UIKeyModifierShift, @selector(clearScrollback:), NSLocalizedString(@"Clear Scrollback", @"Hardware keyboard shortcut title"))];
     // Suspend to disk. Not implemented here: it goes up the responder chain to
     // TerminalViewController, which owns the save.
     //
@@ -1526,10 +1524,10 @@ static const char *viRepeatKeys = "hjkl";
     // Command is free here: AOK-Workstation sends Control and Alt to the guest and
     // keeps Command for the app, which is why Clear Scrollback could take
     // Command-Shift-K above.
-    [_keyCommands addObject:[UIKeyCommand keyCommandWithInput:@"s"
-                                                modifierFlags:UIKeyModifierCommand
-                                                       action:@selector(saveSessionFromKeyCommand:)
-                                         discoverabilityTitle:NSLocalizedString(@"Save Session", @"Hardware keyboard shortcut title")]];
+    // Answered up the responder chain, by TerminalViewController
+    // (TerminalViewController+SessionMenu.m), whose header this view does not
+    // import: hence the selector by name.
+    [_keyCommands addObject:ISHKeyCommand(@"s", UIKeyModifierCommand, NSSelectorFromString(@"saveSessionFromKeyCommand:"), NSLocalizedString(@"Save Session", @"Hardware keyboard shortcut title"))];
 
     return _keyCommands;
 }

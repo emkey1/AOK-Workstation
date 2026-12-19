@@ -167,23 +167,12 @@ static const char *native_label(const char *arch) {
 // kernel, so the honest answer is the guest's own architecture. uname gives
 // that, and it is whatever the booted rootfs is.
 //
-// Cached: uname does not change under us.
-// File scope rather than function-local statics purely so reset_state() can
-// clear them -- see the note there. Neither value changes under a running
-// guest, but the process can outlive the guest: switching roots restarts the
-// guest inside the same app, and the answer to both questions can differ
-// across that.
-static const char *guest_arch_cached = NULL;
+// Cached. File scope rather than a function-local static purely so
+// reset_state() can clear it -- see the note there. It does not change under a
+// running guest, but the process can outlive the guest: switching roots
+// restarts the guest inside the same app, and the answer can differ across
+// that.
 static const char *host_arch_cached = NULL;
-
-static const char *guest_arch(void) {
-    if (guest_arch_cached != NULL)
-        return guest_arch_cached;
-    struct utsname u;
-    guest_arch_cached = uname(&u) == 0
-        ? arch_from_machine(u.machine) : arch_intern("?");
-    return guest_arch_cached;
-}
 
 // The architecture of the HOST AOK-Workstation is running on, which is the one native
 // programs (below) were compiled for. AOK-Workstation publishes it as a "host arch"
@@ -1695,7 +1684,6 @@ static void print_batch(struct proc_sample *cur, int cur_n,
 //    the colour variables.)
 static void reset_state(void) {
     disable_colors();
-    guest_arch_cached = NULL;
     host_arch_cached = NULL;
     sort_mode = SORT_CPU;
     show_cmdline = true;

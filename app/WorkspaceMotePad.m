@@ -6,6 +6,7 @@
 //
 
 #import "MotePadDocumentStore.h"
+#import "ISHButtonInsets.h"
 #import "MotePadFileBrowser.h"
 #import "WorkspaceInternal.h"
 
@@ -406,7 +407,7 @@ static const CGFloat kMotePadDefaultFontSize = 14.0;
         button.translatesAutoresizingMaskIntoConstraints = NO;
         [button setTitle:name forState:UIControlStateNormal];
         button.titleLabel.font = [UIFont systemFontOfSize:ISHWorkspaceUsesPhoneLayout() ? 13 : 14 weight:UIFontWeightMedium];
-        button.contentEdgeInsets = UIEdgeInsetsMake(4, ISHWorkspaceUsesPhoneLayout() ? 6 : 8, 4, ISHWorkspaceUsesPhoneLayout() ? 6 : 8);
+        ISHButtonSetContentInsets(button, UIEdgeInsetsMake(4, ISHWorkspaceUsesPhoneLayout() ? 6 : 8, 4, ISHWorkspaceUsesPhoneLayout() ? 6 : 8));
         [button addTarget:self action:@selector(menuButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
         [_menuButtons addObject:button];
         [menuStack addArrangedSubview:button];
@@ -1242,14 +1243,14 @@ static NSMutableSet<NSString *> *MotePadClaimedDraftSlots(void) {
     __weak typeof(self) ws = self;
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Find Next", @"MotePad find alert button") style:UIAlertActionStyleDefault
                                             handler:^(__unused UIAlertAction *a) {
-        [ws findNext:alert.textFields.firstObject.text];
+        [ws mpFindText:alert.textFields.firstObject.text];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", @"alert button") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)mpFindNext {
-    if (_lastSearch.length > 0) { [self findNext:_lastSearch]; return; }
+    if (_lastSearch.length > 0) { [self mpFindText:_lastSearch]; return; }
     [self mpFind];
 }
 
@@ -1262,7 +1263,10 @@ static NSMutableSet<NSString *> *MotePadClaimedDraftSlots(void) {
     [self mpFind];  // pre-iOS 16 has no system replace UI
 }
 
-- (void)findNext:(NSString *)needle {
+// Not findNext:, which it was: UIResponder declares that action since iOS 16
+// (the system Find, Command-G), sent with a sender rather than a string, and a
+// method of that name here overrode it.
+- (void)mpFindText:(NSString *)needle {
     if (needle.length == 0) return;
     _lastSearch = [needle copy];  // remember for Find Next (⌘G)
     NSString *haystack = _textView.text;

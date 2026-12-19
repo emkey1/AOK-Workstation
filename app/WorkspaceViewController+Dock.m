@@ -8,6 +8,7 @@
 //
 
 #import "AboutViewController.h"
+#import "ISHButtonInsets.h"
 #import "Roots.h"
 #import "UIViewController+Extras.h"
 #import "UserPreferences.h"
@@ -57,11 +58,11 @@
     button.translatesAutoresizingMaskIntoConstraints = NO;
     button.accessibilityIdentifier = identifier;
     if (ISHWorkspaceUsesPhoneLayout()) {
-        button.contentEdgeInsets = UIEdgeInsetsMake(1, 4, 1, 4);
+        ISHButtonSetContentInsets(button, UIEdgeInsetsMake(1, 4, 1, 4));
         button.layer.cornerRadius = 8;
         [button.heightAnchor constraintGreaterThanOrEqualToConstant:18].active = YES;
     } else {
-        button.contentEdgeInsets = UIEdgeInsetsMake(1, 5, 1, 5);
+        ISHButtonSetContentInsets(button, UIEdgeInsetsMake(1, 5, 1, 5));
         button.layer.cornerRadius = 10;
         [button.heightAnchor constraintGreaterThanOrEqualToConstant:20].active = YES;
     }

@@ -8,6 +8,7 @@
 #import <UIKit/UIKit.h>
 #import "ISHExternalDisplayContent.h"
 #import "Terminal.h"
+#import "Snippets.h"
 
 typedef NS_ENUM(NSInteger, ISHFreshSessionTerminalDisplayMode) {
     ISHFreshSessionTerminalDisplayModeAuto = 0,
@@ -81,6 +82,12 @@ typedef NS_ENUM(NSInteger, ISHFreshSessionTerminalDisplayMode) {
 // view living on the external screen; this controller keeps the keyboard, the
 // accessory bar and first responder, so input is unaffected.
 
+@end
+
+// Public, so the Workspace can hand a terminal to the Snippets picker as its
+// delegate: the terminal knows whether the guest has bracketed paste on.
+// Implemented in TerminalViewController.m.
+@interface TerminalViewController (Snippets) <ISHSnippetsDelegate>
 @end
 
 extern struct tty_driver ios_tty_driver;

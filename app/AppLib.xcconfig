@@ -4,3 +4,8 @@ HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT) $(SRCROOT)/deps/libarchive/libarch
 // AOK_REFUSE_LOCKDOWN (Project.xcconfig) for app/AppDelegate.m, which this
 // target compiles: AOK_REFUSE_LOCKDOWN_YES=1 or AOK_REFUSE_LOCKDOWN_NO=1.
 GCC_PREPROCESSOR_DEFINITIONS = $(inherited) AOK_REFUSE_LOCKDOWN_$(AOK_REFUSE_LOCKDOWN)=1
+
+// A file that holds only an Objective-C category (UIApplication+OpenURL.m)
+// exports no symbol of its own, and libtool says so on every build. Not a
+// fault: the category is in the archive and -ObjC loads it.
+OTHER_LIBTOOLFLAGS = $(inherited) -no_warning_for_no_symbols

@@ -948,9 +948,19 @@ int_t sys_sched_setparam(pid_t_ pid, addr_t param_addr) {
 }
 
 int_t sys_sched_setparam_guest(pid_t_ pid, guest_addr_t param_addr) {
+    // Linux's do_sched_setparam order: a negative pid, then the copy, then the
+    // lookup -- and only then the priority the policy refuses.
+    if (pid < 0)
+        return _EINVAL;
     int_t sched_priority;
     if (user_get(param_addr, sched_priority))
         return _EFAULT;
+    if (pid != 0) {
+        struct task *task = pid_get_task_ref(pid);
+        if (task == NULL)
+            return _ESRCH;
+        task_ref_cnt_mod(task, -1);
+    }
     // iSH only supports SCHED_OTHER (policy 0), and Linux returns EINVAL for
     // any non-zero priority on SCHED_OTHER tasks.
     if (sched_priority != 0)

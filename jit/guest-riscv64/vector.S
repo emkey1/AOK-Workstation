@@ -1398,18 +1398,18 @@ vubody_\op\()_\masked\()_e\sew :
     vf_minmax fmaxnm, \T
 .endm
 .macro vfo_sgnj T
-    movi v2.2d, #0
+    movi v2.16b, #0
     fneg v2.\T, v2.\T
     bit v0.16b, v23.16b, v2.16b
 .endm
 .macro vfo_sgnjn T
-    movi v2.2d, #0
+    movi v2.16b, #0
     fneg v2.\T, v2.\T
     mvn v3.16b, v23.16b
     bit v0.16b, v3.16b, v2.16b
 .endm
 .macro vfo_sgnjx T
-    movi v2.2d, #0
+    movi v2.16b, #0
     fneg v2.\T, v2.\T
     and v3.16b, v23.16b, v2.16b
     eor v0.16b, v0.16b, v3.16b
@@ -1477,7 +1477,7 @@ vfbbody_\op\()_\kind\()_\masked\()_e\sew :
 .ifc \op, rdiv
     fmov v21.\T, #1.0
 .else
-    movi v21.2d, #0
+    movi v21.16b, #0
 .endif
 .endif
     ldr x3, [_cpu, #CPU_riscv64_v]
@@ -1579,7 +1579,7 @@ vfcbody_\op\()_\kind\()_\masked\()_e\sew :
     vf_scalar \sew
 .endif
     lsl x6, x12, #\lg
-    movi v21.2d, #0
+    movi v21.16b, #0
     ldr x16, [_cpu, #CPU_riscv64_v]
     ldr x17, [_cpu, #(CPU_riscv64_v + 8)]
     mov x3, #0

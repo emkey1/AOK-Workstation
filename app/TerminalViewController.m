@@ -6,6 +6,7 @@
 //
 
 #import "TerminalViewControllerInternal.h"
+#import "ISHKeyCommand.h"
 #import <os/log.h>
 
 #import "AppDelegate.h"
@@ -683,11 +684,7 @@ static const NSInteger kMaximumTerminalFontSize = 72;
         overlay.backgroundColor = [UIColor colorWithWhite:1 alpha:0.96];
     }
 
-    UIActivityIndicatorViewStyle style = UIActivityIndicatorViewStyleGray;
-    if (@available(iOS 13, *)) {
-        style = UIActivityIndicatorViewStyleMedium;
-    }
-    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:style];
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     spinner.translatesAutoresizingMaskIntoConstraints = NO;
     [spinner startAnimating];
     if (@available(iOS 13, *)) {
@@ -1289,60 +1286,30 @@ static const NSInteger kMaximumTerminalFontSize = 72;
                 ? NSLocalizedString(@"Switch to Session Shell", @"Keyboard shortcut title")
                 : [NSString stringWithFormat:NSLocalizedString(@"Switch to tty%u", @"Keyboard shortcut title; %u is a tty number"), i];
             [commands addObject:
-             [UIKeyCommand keyCommandWithInput:[NSString stringWithFormat:@"%d", i]
-                                 modifierFlags:UIKeyModifierCommand|UIKeyModifierAlternate|UIKeyModifierShift
-                                        action:@selector(switchTerminal:)
-                          discoverabilityTitle:title]];
+             ISHKeyCommand([NSString stringWithFormat:@"%d", i], UIKeyModifierCommand|UIKeyModifierAlternate|UIKeyModifierShift, @selector(switchTerminal:), title)];
         }
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@"+"
-                             modifierFlags:UIKeyModifierCommand
-                                    action:@selector(increaseFontSize:)
-                      discoverabilityTitle:NSLocalizedString(@"Increase Font Size", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@"+", UIKeyModifierCommand, @selector(increaseFontSize:), NSLocalizedString(@"Increase Font Size", @"Keyboard shortcut title"))];
         [commands addObject:
          [UIKeyCommand keyCommandWithInput:@"="
                              modifierFlags:UIKeyModifierCommand
                                     action:@selector(increaseFontSize:)]];
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@"-"
-                             modifierFlags:UIKeyModifierCommand
-                                    action:@selector(decreaseFontSize:)
-                      discoverabilityTitle:NSLocalizedString(@"Decrease Font Size", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@"-", UIKeyModifierCommand, @selector(decreaseFontSize:), NSLocalizedString(@"Decrease Font Size", @"Keyboard shortcut title"))];
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@"0"
-                             modifierFlags:UIKeyModifierCommand
-                                    action:@selector(resetFontSize:)
-                      discoverabilityTitle:NSLocalizedString(@"Reset Font Size", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@"0", UIKeyModifierCommand, @selector(resetFontSize:), NSLocalizedString(@"Reset Font Size", @"Keyboard shortcut title"))];
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@","
-                             modifierFlags:UIKeyModifierCommand
-                                    action:@selector(showAbout:)
-                      discoverabilityTitle:NSLocalizedString(@"Settings", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@",", UIKeyModifierCommand, @selector(showAbout:), NSLocalizedString(@"Settings", @"Keyboard shortcut title"))];
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@"f"
-                             modifierFlags:UIKeyModifierCommand
-                                    action:@selector(showFindBar:)
-                      discoverabilityTitle:NSLocalizedString(@"Find in Scrollback", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@"f", UIKeyModifierCommand, @selector(showFindBar:), NSLocalizedString(@"Find in Scrollback", @"Keyboard shortcut title"))];
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@"b"
-                             modifierFlags:UIKeyModifierCommand
-                                    action:@selector(showFileBrowser:)
-                      discoverabilityTitle:NSLocalizedString(@"Browse Files", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@"b", UIKeyModifierCommand, @selector(showFileBrowser:), NSLocalizedString(@"Browse Files", @"Keyboard shortcut title"))];
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@"j"
-                             modifierFlags:UIKeyModifierCommand
-                                    action:@selector(showSnippets:)
-                      discoverabilityTitle:NSLocalizedString(@"Snippets", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@"j", UIKeyModifierCommand, @selector(showSnippets:), NSLocalizedString(@"Snippets", @"Keyboard shortcut title"))];
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@"g"
-                             modifierFlags:UIKeyModifierCommand
-                                    action:@selector(findNext:)
-                      discoverabilityTitle:NSLocalizedString(@"Find Next", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@"g", UIKeyModifierCommand, @selector(findNext:), NSLocalizedString(@"Find Next", @"Keyboard shortcut title"))];
         [commands addObject:
-         [UIKeyCommand keyCommandWithInput:@"g"
-                             modifierFlags:UIKeyModifierCommand|UIKeyModifierShift
-                                    action:@selector(findPrevious:)
-                      discoverabilityTitle:NSLocalizedString(@"Find Previous", @"Keyboard shortcut title")]];
+         ISHKeyCommand(@"g", UIKeyModifierCommand|UIKeyModifierShift, @selector(findPrevious:), NSLocalizedString(@"Find Previous", @"Keyboard shortcut title"))];
     }
     if (!self.findBarVisible)
         return commands;

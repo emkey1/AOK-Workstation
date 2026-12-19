@@ -5,7 +5,7 @@
 //  Created by Theodore Dubois on 9/20/18.
 //
 
-#import <MobileCoreServices/MobileCoreServices.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <sys/stat.h>
 #include <sys/mount.h>
 #include <copyfile.h>
@@ -273,7 +273,7 @@ static NSString *ISHFileProviderNormalizedGuestPath(NSString *path) {
     return [NSFileManager.defaultManager stringWithFileSystemRepresentation:buf length:strlen(buf)];
 }
 
-// Files has no notion of a symlink: an item typed kUTTypeSymLink arrives as a
+// Files has no notion of a symlink: an item typed UTTypeSymbolicLink arrives as a
 // file of unknown type that will not open, so /bin on a usrmerge root showed
 // as a 7-byte "?" holding the text "usr/bin", and bin, sbin and lib were all
 // dead ends. Resolve the link here and let the item stand for what it points
@@ -536,21 +536,23 @@ static const unsigned ISHFileProviderChildItemCountCap = 2000;
     return [NSDate dateWithTimeIntervalSince1970:statbuf.st_mtimespec.tv_sec + (NSTimeInterval) statbuf.st_mtimespec.tv_nsec / 1000000000];
 }
 
-- (NSString *)typeIdentifier {
+// contentType, not the typeIdentifier string iOS 15 deprecated: the same
+// answers as UTTypes. A name whose extension no type claims would get a
+// dynamic type ("dyn.…"), which no app opens, so it is offered as plain text.
+- (UTType *)contentType {
     if (self.isDomainRoot || self.isRoot) {
-        return (NSString *) kUTTypeFolder;
+        return UTTypeFolder;
     }
     mode_t_ mode = self.contentMode;
     if ((mode & S_IFMT) == S_IFDIR)
-        return (NSString *) kUTTypeFolder;
+        return UTTypeFolder;
     if ((mode & S_IFMT) == S_IFLNK)
-        return (NSString *) kUTTypeSymLink;
-    NSString *uti = CFBridgingRelease(UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension,
-                                                                            (__bridge CFStringRef _Nonnull) self.path.pathExtension, nil));
-    if ([uti hasPrefix:@"dyn."])
-        uti = (NSString *) kUTTypePlainText;
-    NSLog(@"uti of %@ is %@", self.path, uti);
-    return uti;
+        return UTTypeSymbolicLink;
+    UTType *type = [UTType typeWithFilenameExtension:self.path.pathExtension];
+    if (type == nil || type.dynamic)
+        type = UTTypePlainText;
+    NSLog(@"uti of %@ is %@", self.path, type.identifier);
+    return type;
 }
 
 // locking on these keeps the remove/copy operation atomic

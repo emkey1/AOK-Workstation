@@ -6,6 +6,7 @@
 //
 
 #import "AppDelegate.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "AppGroup.h"
 #import "Roots.h"
 #import "RootsTableViewController.h"
@@ -389,13 +390,17 @@ static void RootConfirmAndDelete(UIViewController *host, NSString *rootName,
     [alert addActionWithTitle:NSLocalizedString(@"Browse Files…", @"Import menu action: pick an archive in Files")
                         style:UIAlertActionStyleDefault
                       handler:^(__unused UIAlertAction *action) {
-        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-                                                  initWithDocumentTypes:RootArchiveContentTypes()
-                                                  inMode:UIDocumentPickerModeImport];
-        [self presentViewController:picker animated:YES completion:nil];
-        if (@available(iOS 13, *)) {
-            picker.shouldShowFileExtensions = YES;
+        // asCopy: what UIDocumentPickerModeImport did -- a copy in our Inbox.
+        NSMutableArray<UTType *> *types = [NSMutableArray array];
+        for (NSString *identifier in RootArchiveContentTypes()) {
+            UTType *type = [UTType typeWithIdentifier:identifier];
+            if (type != nil)
+                [types addObject:type];
         }
+        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+                                                  initForOpeningContentTypes:types asCopy:YES];
+        [self presentViewController:picker animated:YES completion:nil];
+        picker.shouldShowFileExtensions = YES;
         picker.delegate = self;
     }];
 
@@ -437,11 +442,7 @@ static void RootConfirmAndDelete(UIViewController *host, NSString *rootName,
     UIView *container = [[UIView alloc] initWithFrame:self.tableView.bounds];
     UIActivityIndicatorView *spinner = nil;
     if (Roots.instance.initialBundledRootImportInProgress) {
-        if (@available(iOS 13, *)) {
-            spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-        } else {
-            spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
-        }
+        spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
         spinner.translatesAutoresizingMaskIntoConstraints = NO;
         [spinner startAnimating];
         [container addSubview:spinner];
@@ -1223,13 +1224,11 @@ static UIColor *RootRowInUseAccentColor(void) {
                     return;
                 }
 
+                // asCopy: what UIDocumentPickerModeExportToService did.
                 UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-                                                          initWithURL:self.exportURL
-                                                          inMode:UIDocumentPickerModeExportToService];
+                                                          initForExportingURLs:@[self.exportURL] asCopy:YES];
                 picker.delegate = self;
-                if (@available(iOS 13, *)) {
-                    picker.shouldShowFileExtensions = YES;
-                }
+                picker.shouldShowFileExtensions = YES;
                 [self presentViewController:picker animated:YES completion:nil];
             }];
         });

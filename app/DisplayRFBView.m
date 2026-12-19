@@ -1051,7 +1051,7 @@ static const CGFloat DisplayWheelStep = 10.0; // points of scrolling per wheel s
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef) bgra);
     CGImageRef image = CGImageCreate(width, height, 8, 32, (size_t) width * 4, colorSpace,
-                                      kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
+                                      (CGBitmapInfo) kCGBitmapByteOrder32Little | (CGBitmapInfo) kCGImageAlphaPremultipliedFirst,
                                       provider, NULL, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(colorSpace);
     CGDataProviderRelease(provider);
@@ -1613,9 +1613,9 @@ static const uint32_t kKeysymRight = 0xFF53;
         // tracking along with it) for no reason. Mirrors the exact guard
         // TerminalViewController's _updateStyleFromPreferences: already has
         // (only reload when inputAccessoryView would actually differ).
-        if (hidden == _accessoryBarHidden)
+        if (hidden == self->_accessoryBarHidden)
             return;
-        _accessoryBarHidden = hidden;
+        self->_accessoryBarHidden = hidden;
         if (self.isFirstResponder)
             [self reloadInputViews];
     });

@@ -126,12 +126,12 @@ static int proc_sys_scalar_update(struct sys_scalar *scalar, struct proc_data *d
 }
 
 static struct sys_scalar proc_sys_vm_scalars[] = {
-    {"dirty_background_ratio", 10},
-    {"dirty_ratio", 20},
-    {"max_map_count", 262144},
-    {"mmap_min_addr", 65536},
-    {"overcommit_memory", 0},
-    {"swappiness", 60},
+    {.name = "dirty_background_ratio", .value = 10},
+    {.name = "dirty_ratio", .value = 20},
+    {.name = "max_map_count", .value = 262144},
+    {.name = "mmap_min_addr", .value = 65536},
+    {.name = "overcommit_memory", .value = 0},
+    {.name = "swappiness", .value = 60},
 };
 #define PROC_SYS_VM_SCALARS_LEN (sizeof(proc_sys_vm_scalars) / sizeof(proc_sys_vm_scalars[0]))
 
@@ -254,12 +254,12 @@ static bool proc_binfmt_misc_readdir(struct proc_entry *UNUSED(entry), unsigned 
     if (!binfmt_misc_is_mounted())
         return false;
     if (*index == 0) {
-        *next_entry = (struct proc_entry) {&proc_binfmt_register};
+        *next_entry = (struct proc_entry) {.meta = &proc_binfmt_register};
         (*index)++;
         return true;
     }
     if (*index == 1) {
-        *next_entry = (struct proc_entry) {&proc_binfmt_status};
+        *next_entry = (struct proc_entry) {.meta = &proc_binfmt_status};
         (*index)++;
         return true;
     }
@@ -267,7 +267,7 @@ static bool proc_binfmt_misc_readdir(struct proc_entry *UNUSED(entry), unsigned 
     if (!binfmt_misc_name_at(*index - 2, name, sizeof(name)))
         return false;
     (*index)++;
-    *next_entry = (struct proc_entry) {&proc_binfmt_entry};
+    *next_entry = (struct proc_entry) {.meta = &proc_binfmt_entry};
     next_entry->name = strdup(name);
     return true;
 }
@@ -365,7 +365,7 @@ static struct proc_dir_entry proc_sys_fs_inotify_entries[] = {
 static bool proc_sys_fs_inotify_readdir(struct proc_entry *UNUSED(entry), unsigned long *index,
         struct proc_entry *next_entry) {
     if (*index < PROC_SYS_FS_INOTIFY_LEN) {
-        *next_entry = (struct proc_entry) {&proc_sys_fs_inotify_entries[*index], *index, NULL, NULL, 0, 0, NULL};
+        *next_entry = (struct proc_entry) {.meta = &proc_sys_fs_inotify_entries[*index], .index = *index};
         (*index)++;
         return true;
     }
@@ -440,7 +440,7 @@ static struct proc_dir_entry proc_sys_fs_entries[] = {
 
 static bool proc_sys_fs_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, struct proc_entry *next_entry) {
     if (*index < PROC_SYS_FS_LEN) {
-        *next_entry = (struct proc_entry) {&proc_sys_fs_entries[*index], *index, NULL, NULL, 0, 0, NULL};
+        *next_entry = (struct proc_entry) {.meta = &proc_sys_fs_entries[*index], .index = *index};
         (*index)++;
         return true;
     }
@@ -448,9 +448,9 @@ static bool proc_sys_fs_readdir(struct proc_entry *UNUSED(entry), unsigned long 
 }
 
 static struct sys_scalar proc_sys_net_core_scalars[] = {
-    {"rmem_max", 212992},
-    {"somaxconn", 128},
-    {"wmem_max", 212992},
+    {.name = "rmem_max", .value = 212992},
+    {.name = "somaxconn", .value = 128},
+    {.name = "wmem_max", .value = 212992},
 };
 #define PROC_SYS_NET_CORE_SCALARS_LEN (sizeof(proc_sys_net_core_scalars) / sizeof(proc_sys_net_core_scalars[0]))
 
@@ -477,9 +477,9 @@ static struct proc_dir_entry proc_sys_net_core_entry = {NULL, S_IFREG | 0644,
     .getname = proc_sys_net_core_getname, .show = proc_sys_net_core_show, .update = proc_sys_net_core_update};
 
 static struct sys_scalar proc_sys_net_ipv4_scalars[] = {
-    {"ip_default_ttl", 64},
-    {"ip_forward", 0},
-    {"tcp_syncookies", 1},
+    {.name = "ip_default_ttl", .value = 64},
+    {.name = "ip_forward", .value = 0},
+    {.name = "tcp_syncookies", .value = 1},
 };
 #define PROC_SYS_NET_IPV4_SCALARS_LEN (sizeof(proc_sys_net_ipv4_scalars) / sizeof(proc_sys_net_ipv4_scalars[0]))
 
@@ -531,7 +531,7 @@ struct proc_dir_entry proc_sys_debug[] = {
 
 static bool proc_sys_debug_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, struct proc_entry *next_entry) {
     if (*index < PROC_SYS_DEBUG_LEN) {
-        *next_entry = (struct proc_entry) {&proc_sys_debug[*index], *index, NULL, NULL, 0, 0, NULL};
+        *next_entry = (struct proc_entry) {.meta = &proc_sys_debug[*index], .index = *index};
         (*index)++;
         return true;
     }
@@ -686,7 +686,7 @@ struct proc_dir_entry proc_sys_kernel_random[] = {
 
 static bool proc_sys_kernel_random_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, struct proc_entry *next_entry) {
     if (*index < PROC_SYS_KERNEL_RANDOM_LEN) {
-        *next_entry = (struct proc_entry) {&proc_sys_kernel_random[*index], *index, NULL, NULL, 0, 0, NULL};
+        *next_entry = (struct proc_entry) {.meta = &proc_sys_kernel_random[*index], .index = *index};
         (*index)++;
         return true;
     }
@@ -800,7 +800,7 @@ struct proc_dir_entry proc_sys_kernel[] = {
 
 static bool proc_sys_kernel_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, struct proc_entry *next_entry) {
     if (*index < PROC_SYS_KERNEL_LEN) {
-        *next_entry = (struct proc_entry) {&proc_sys_kernel[*index], *index, NULL, NULL, 0, 0, NULL};
+        *next_entry = (struct proc_entry) {.meta = &proc_sys_kernel[*index], .index = *index};
         (*index)++;
         return true;
     }
@@ -820,7 +820,7 @@ struct proc_dir_entry proc_sys_net[] = {
 
 static bool proc_sys_net_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, struct proc_entry *next_entry) {
     if (*index < PROC_SYS_NET_LEN) {
-        *next_entry = (struct proc_entry) {&proc_sys_net[*index], *index, NULL, NULL, 0, 0, NULL};
+        *next_entry = (struct proc_entry) {.meta = &proc_sys_net[*index], .index = *index};
         (*index)++;
         return true;
     }

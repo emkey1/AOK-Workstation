@@ -1009,7 +1009,7 @@ evex_l3 rorv_q, 0, evb_rot, 0, 0, 64, 2d
     mov  v0.16b, v1.16b
     cmp  w12, 15
     b.ls .Ledq_in\@
-    movi v0.2d, 0
+    movi v0.16b, 0
     b    .Ledq_out\@
 .Ledq_in\@:
     adr  x11, vex_iota16
@@ -1149,10 +1149,10 @@ evex_l3 xf_sqrtsd, 2, xf_body_sqrt, d, 2d, 0
     mov  v0.16b, v2.16b
 .if !\p
   .ifc \t,s
-    movi v1.2d, 0
+    movi v1.16b, 0
     mov  v1.s[0], v0.s[0]
   .else
-    movi v1.2d, 0
+    movi v1.16b, 0
     mov  v1.d[0], v0.d[0]
   .endif
     mov  v0.16b, v1.16b
@@ -2220,7 +2220,7 @@ evex_l3 popcntw, 0, evb_popcntbw, 1
     movi v5.16b, 0x3f
     and  v4.16b, v1.16b, v5.16b
     ushr v6.16b, v4.16b, 3               /* the byte of the qword */
-    movi v7.2d, 0
+    movi v7.16b, 0
     mov  x9, 0x0808080808080808
     mov  v7.d[1], x9
     add  v6.16b, v6.16b, v7.16b
@@ -2292,7 +2292,7 @@ evex_gf_inverse:                         /* x^-1 in GF(2^8), 0 for 0 */
     tbx  v4.16b, {v16.16b, v17.16b, v18.16b, v19.16b}, v6.16b
     mov  v0.16b, v4.16b
 .endif
-    movi v7.2d, 0
+    movi v7.16b, 0
     mov  x9, 0x0808080808080808
     mov  v7.d[1], x9                     /* each byte's qword, as a tbl base */
     dup  v2.16b, w12                     /* imm8 */
@@ -2570,7 +2570,7 @@ evex_l3 gf2p8affineinvqb, 2, evb_gf2p8affine, 1
 # with the round key added after the column mix, not before the S-box. ----
 .arch_extension aes
 .macro evb_aes dec, last                 /* s1 the state, s2 the round key */
-    movi v4.2d, 0
+    movi v4.16b, 0
 .if \dec
     aesd v0.16b, v4.16b
   .if !\last
@@ -2595,7 +2595,7 @@ evex_l3 aesimc, 0, evb_aesimc
 .macro evb_aeskga                        /* s2's dwords 1 and 3 through the S-box; each also rotated ^ imm8 */
     dup  v4.4s, v1.s[1]
     dup  v5.4s, v1.s[3]
-    movi v6.2d, 0
+    movi v6.16b, 0
     aese v4.16b, v6.16b                  /* (equal columns: ShiftRows moves nothing) */
     aese v5.16b, v6.16b
     mov  w9, v4.s[0]
@@ -3535,7 +3535,7 @@ evex_l3 rangesd, 2, evb_range, d, 2d, 0
     xf_lanes \t, \p
     xf_daz \a                            /* v5: s2, DAZ'd */
     mov  v1.16b, v5.16b
-    movi v0.2d, 0
+    movi v0.16b, 0
     xf_isnan v20, v1, \a
     cmtst v21.\a, v1.\a, v19.\a
     and  v22.16b, v20.16b, v21.16b       /* QNaN */
@@ -3945,7 +3945,7 @@ evex_l3 cvttpd2uqq, 2, evb_cvt_f2i, d, 2d, 1, 1
     ubfx x9, x8, 52, 2
     mov  w10, 1
     lsl  w10, w10, w9
-    movi v1.2d, 0
+    movi v1.16b, 0
     cmp  w11, w10
     b.hs .Lecn_ld\@
     tbz  x8, 15, .Lecn_reg\@
@@ -4247,7 +4247,7 @@ evex_comis ucomisd, d, 2d, fcmp
 # VINSERTPS; VMOVLPS/HPS/LPD/HPD/HLPS/LHPS; VMOVSS/SD's merges. ----
 .macro evb_ins esz                       /* s1 (or zeros) with element (imm8 mod the count) = s2's element 0 */
     tbz  x8, 46, 1f
-    movi v0.2d, 0
+    movi v0.16b, 0
 1:  mov  x9, (EVEX_STAGE + 128)
     add  x9, _cpu, x9
     str  q0, [x9]
@@ -4345,7 +4345,7 @@ evex_l3 movhi, 0, evb_lohi, hi
 evex_l3 hi2lo, 0, evb_hi2lo
 .macro evb_movs esz                      /* VMOVSS/SD: s2's element 0 over s1 (memory: over zeros) */
     tbz  x8, 15, 1f
-    movi v0.2d, 0
+    movi v0.16b, 0
 1:
 .if \esz == 2
     mov  v0.s[0], v1.s[0]

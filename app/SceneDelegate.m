@@ -168,14 +168,6 @@ void ISHWindowShowWaylandDisplay(UIWindow *window) {
     ISHWindowTransitionToRoot(window, CreateStandaloneDisplayViewController());
 }
 
-static NSUserActivity *SceneRequestedActivity(UISceneSession *session, UISceneConnectionOptions *connectionOptions) API_AVAILABLE(ios(13.0));
-static NSUserActivity *SceneRequestedActivity(UISceneSession *session, UISceneConnectionOptions *connectionOptions) {
-    NSUserActivity *activity = connectionOptions.userActivities.anyObject;
-    if (activity != nil)
-        return activity;
-    return session.stateRestorationActivity;
-}
-
 // ---- Home Screen quick actions (#577) -------------------------------------
 // A long press on the app's icon offers the places AOK-Workstation can open, for this
 // once and over whatever Startup Mode is set to. Each is one of the

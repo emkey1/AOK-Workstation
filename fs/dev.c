@@ -177,46 +177,46 @@ struct dev_ops *char_devs[256] = {
 };
 
 const struct dev_node_spec dev_standard_nodes[] = {
-    {"null",    0666, MEM_MAJOR, DEV_NULL_MINOR},
-    {"zero",    0666, MEM_MAJOR, DEV_ZERO_MINOR},
-    {"full",    0666, MEM_MAJOR, DEV_FULL_MINOR},
-    {"random",  0666, MEM_MAJOR, DEV_RANDOM_MINOR},
-    {"urandom", 0666, MEM_MAJOR, DEV_URANDOM_MINOR},
-    {"kmsg",    0644, MEM_MAJOR, DEV_KMSG_MINOR},
-    {"tty",     0666, TTY_ALTERNATE_MAJOR, DEV_TTY_MINOR},
-    {"console", 0666, TTY_ALTERNATE_MAJOR, DEV_CONSOLE_MINOR},
-    {"ptmx",    0666, TTY_ALTERNATE_MAJOR, DEV_PTMX_MINOR},
+    {.name = "null",    .mode = 0666, .major = MEM_MAJOR, .minor = DEV_NULL_MINOR},
+    {.name = "zero",    .mode = 0666, .major = MEM_MAJOR, .minor = DEV_ZERO_MINOR},
+    {.name = "full",    .mode = 0666, .major = MEM_MAJOR, .minor = DEV_FULL_MINOR},
+    {.name = "random",  .mode = 0666, .major = MEM_MAJOR, .minor = DEV_RANDOM_MINOR},
+    {.name = "urandom", .mode = 0666, .major = MEM_MAJOR, .minor = DEV_URANDOM_MINOR},
+    {.name = "kmsg",    .mode = 0644, .major = MEM_MAJOR, .minor = DEV_KMSG_MINOR},
+    {.name = "tty",     .mode = 0666, .major = TTY_ALTERNATE_MAJOR, .minor = DEV_TTY_MINOR},
+    {.name = "console", .mode = 0666, .major = TTY_ALTERNATE_MAJOR, .minor = DEV_CONSOLE_MINOR},
+    {.name = "ptmx",    .mode = 0666, .major = TTY_ALTERNATE_MAJOR, .minor = DEV_PTMX_MINOR},
     // systemd's getty@tty1.service carries ConditionPathExists=/dev/tty0 (the
     // Linux "current VT" alias) and silently skips without it, while agetty
     // itself opens /dev/tty1; the rest round out the usual VT set.
-    {"tty0",    0666, TTY_CONSOLE_MAJOR, 0},
-    {"tty1",    0666, TTY_CONSOLE_MAJOR, 1},
-    {"tty2",    0666, TTY_CONSOLE_MAJOR, 2},
-    {"tty3",    0666, TTY_CONSOLE_MAJOR, 3},
-    {"tty4",    0666, TTY_CONSOLE_MAJOR, 4},
-    {"tty5",    0666, TTY_CONSOLE_MAJOR, 5},
-    {"tty6",    0666, TTY_CONSOLE_MAJOR, 6},
-    {"tty7",    0666, TTY_CONSOLE_MAJOR, 7},
-    {"rtc0",    0666, DEV_RTC_MAJOR, DEV_RTC_MINOR},
-    {"fuse",    0666, MISC_MAJOR, DEV_FUSE_MINOR},
+    {.name = "tty0",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 0},
+    {.name = "tty1",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 1},
+    {.name = "tty2",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 2},
+    {.name = "tty3",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 3},
+    {.name = "tty4",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 4},
+    {.name = "tty5",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 5},
+    {.name = "tty6",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 6},
+    {.name = "tty7",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 7},
+    {.name = "rtc0",    .mode = 0666, .major = DEV_RTC_MAJOR, .minor = DEV_RTC_MINOR},
+    {.name = "fuse",    .mode = 0666, .major = MISC_MAJOR, .minor = DEV_FUSE_MINOR},
     // 0660 and not 0666: a Linux swap block device is brw-rw---- root:disk
     // (verified against /dev/loop1). dev_node_spec carries no uid/gid so this
     // lands root:root, which is as close as AOK can say -- there is no disk
     // group here.
-    {"aokswap0", 0660, AOKSWAP_MAJOR, DEV_AOKSWAP_MINOR, .is_block = true},
+    {.name = "aokswap0", .mode = 0660, .major = AOKSWAP_MAJOR, .minor = DEV_AOKSWAP_MINOR, .is_block = true},
 };
 const size_t dev_standard_nodes_count = sizeof(dev_standard_nodes)/sizeof(dev_standard_nodes[0]);
 
 const struct dev_node_spec dev_dynamic_nodes[] = {
-    {"clipboard", 0666, DYN_DEV_MAJOR, DEV_CLIPBOARD_MINOR},
-    {"location",  0666, DYN_DEV_MAJOR, DEV_LOCATION_MINOR},
-    {"dsp",       0666, DYN_DEV_MAJOR, DEV_DSP_MINOR},
-    {"url",       0666, DYN_DEV_MAJOR, DEV_URL_MINOR},
-    {"notification", 0666, DYN_DEV_MAJOR, DEV_NOTIFICATION_MINOR},
+    {.name = "clipboard", .mode = 0666, .major = DYN_DEV_MAJOR, .minor = DEV_CLIPBOARD_MINOR},
+    {.name = "location",  .mode = 0666, .major = DYN_DEV_MAJOR, .minor = DEV_LOCATION_MINOR},
+    {.name = "dsp",       .mode = 0666, .major = DYN_DEV_MAJOR, .minor = DEV_DSP_MINOR},
+    {.name = "url",       .mode = 0666, .major = DYN_DEV_MAJOR, .minor = DEV_URL_MINOR},
+    {.name = "notification", .mode = 0666, .major = DYN_DEV_MAJOR, .minor = DEV_NOTIFICATION_MINOR},
     // 0444 rather than the 0666 the others carry: this node is read-only by
     // construction (no ->write, so a write is EBADF), and 0444 is what /dev
     // publishes for a capture node whose only operation is read.
-    {"mic",       0444, DYN_DEV_MAJOR, DEV_MIC_MINOR},
+    {.name = "mic",       .mode = 0444, .major = DYN_DEV_MAJOR, .minor = DEV_MIC_MINOR},
 };
 const size_t dev_dynamic_nodes_count = sizeof(dev_dynamic_nodes)/sizeof(dev_dynamic_nodes[0]);
 

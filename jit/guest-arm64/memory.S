@@ -587,7 +587,7 @@ store_single_fast store64_fast,  64, str,  x17
     add x7, x10, x11
     read_prep \bits, \name
     .if \bits != 128
-        movi v31.2d, #0
+        movi v31.16b, #0
     .endif
     \ldinsn \vreg, [_addr]
     str q31, [_cpu, x8]

@@ -8,6 +8,7 @@
 #include <fts.h>
 #include <sys/stat.h>
 #import "AppGroup.h"
+#import "ISHButtonInsets.h"
 #import "Roots.h"
 #include "kernel/swap.h"
 #import "WorkspaceInternal.h"
@@ -305,7 +306,7 @@ static NSString *const ISHWorkspaceStorageRowReuseIdentifier = @"ISHWorkspaceSto
     button.translatesAutoresizingMaskIntoConstraints = NO;
     button.layer.cornerRadius = 10;
     button.layer.borderWidth = 1;
-    button.contentEdgeInsets = UIEdgeInsetsMake(5, 10, 5, 10);
+    ISHButtonSetContentInsets(button, UIEdgeInsetsMake(5, 10, 5, 10));
     button.titleLabel.font = [UIFont systemFontOfSize:ISHWorkspaceThemeFontSize(UIFontTextStyleCaption1)
                                                weight:UIFontWeightSemibold];
     [button setTitle:NSLocalizedString(@"Refresh", @"Storage tool button") forState:UIControlStateNormal];

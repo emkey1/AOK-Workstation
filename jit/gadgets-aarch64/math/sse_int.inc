@@ -573,7 +573,7 @@ amd64_vi packssdw, packwd, sqxtn, -, x
     uminv h2, v1.8h
     dup  v3.8h, v2.h[0]
     cmeq v3.8h, v1.8h, v3.8h
-    movi v4.2d, 0
+    movi v4.16b, 0
     movz x9, 0x0000
     movk x9, 0x0001, lsl 16
     movk x9, 0x0002, lsl 32
@@ -586,7 +586,7 @@ amd64_vi packssdw, packwd, sqxtn, -, x
     mov  v4.d[1], x9                     /* 0 1 ... 7 */
     orn  v4.16b, v4.16b, v3.16b          /* not equal: 0xffff */
     uminv h4, v4.8h
-    movi v0.2d, 0
+    movi v0.16b, 0
     mov  v0.h[0], v2.h[0]
     mov  v0.h[1], v4.h[0]
 .endif
@@ -1320,7 +1320,7 @@ amd64_s4_crc _soft
 1:  neg  x10, x10
 .else
     b.ls 1f
-    movi v0.2d, 0                    /* past the width: all zero */
+    movi v0.16b, 0                    /* past the width: all zero */
     b    2f
 1:
   .ifc \kind,srl
@@ -1445,7 +1445,7 @@ amd64_vsh psllq, sll, 64, 2d, 1d
     ldr  q0, [x9]
     cmp  x10, 15
     b.ls 1f
-    movi v0.2d, 0
+    movi v0.16b, 0
     b    2f
 1:  adr  x11, 3f
     ldr  q2, [x11]                   /* 0, 1, ... 15 */

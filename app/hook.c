@@ -210,14 +210,17 @@ static void *jit_crash_exception_handler(void *unused) {
 static void setup_jit_crash_port(void) {
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &jit_crash_port) != KERN_SUCCESS)
         return;
+    // mach_port_destruct, not the deprecated mach_port_destroy: it names the
+    // rights it drops. Here only the receive right exists.
     if (mach_port_insert_right(mach_task_self(), jit_crash_port, jit_crash_port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
-        mach_port_destroy(mach_task_self(), jit_crash_port);
+        mach_port_destruct(mach_task_self(), jit_crash_port, 0, 0);
         jit_crash_port = MACH_PORT_NULL;
         return;
     }
     pthread_t thread;
     if (pthread_create(&thread, NULL, jit_crash_exception_handler, NULL) != 0) {
-        mach_port_destroy(mach_task_self(), jit_crash_port);
+        // The receive right and the one send right made above.
+        mach_port_destruct(mach_task_self(), jit_crash_port, -1, 0);
         jit_crash_port = MACH_PORT_NULL;
         return;
     }

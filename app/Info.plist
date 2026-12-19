@@ -6,7 +6,7 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Workstation</string>
-	<!-- Root filesystem archives: Files' Share and another app's "Open in"
+	<!-- Root filesystem archives: Files’ Share and another app’s “Open in”
 	     list the app for these, and an archive handed over that way is
 	     offered for import as a new filesystem (SceneDelegate.m,
 	     ISHSceneOfferRootArchiveImport). Alternate, not Owner: opening a .gz
@@ -52,14 +52,14 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<!-- Export compliance. The app carries encryption that is not the
-	     operating system's. OpenSSH is configured without OpenSSL and falls
+	     operating system’s. OpenSSH is configured without OpenSSL and falls
 	     back to its own ChaCha20-Poly1305 and Ed25519 (meson.build:820-832);
-	     the root filesystems, which go to every user, carry OpenSSL (Alpine's
+	     the root filesystems, which go to every user, carry OpenSSL (Alpine’s
 	     libcrypto3/libssl3), libgcrypt (Devuan) and OpenSSH (the native
 	     root); and Crypto Accel maps guest AES and SHA instructions onto the
-	     host's ARMv8 crypto extensions.
+	     host’s ARMv8 crypto extensions.
 
-	     All of it is IETF/NIST-standard, which is the middle row of Apple's
+	     All of it is IETF/NIST-standard, which is the middle row of Apple’s
 	     table (developer.apple.com/help/app-store-connect/reference/
 	     app-information/export-compliance-documentation-for-encryption): an
 	     industry-standard algorithm not provided by the OS. No CCATS. That
@@ -68,16 +68,16 @@
 
 	     Decided 2026-11-26: the app is not distributed in France and no
 	     declaration will be filed, so the app needs no documentation, and
-	     Apple's "Complying with Encryption Export Regulations" says to set
-	     this key to NO when the app "only uses forms of encryption that are
-	     exempt from export compliance documentation requirements". NO also
+	     Apple’s “Complying with Encryption Export Regulations” says to set
+	     this key to NO when the app “only uses forms of encryption that are
+	     exempt from export compliance documentation requirements”. NO also
 	     ends the encryption questions App Store Connect asked for each build.
 
 	     If France is ever turned on, this must become YES together with
 	     ITSEncryptionExportComplianceCode, the code Apple issues once the
 	     French declaration is accepted. YES without the code is refused at
-	     upload: build 566 got error 90592 ("export compliance key value []
-	     doesn't match"). See docs/app_store_assessment.md. -->
+	     upload: build 566 got error 90592 (“export compliance key value []
+	     doesn’t match”). See docs/app_store_assessment.md. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -85,7 +85,7 @@
 	<!-- NO: an archive opened from another app arrives as a copy in
 	     Documents/Inbox, which the import deletes when it is done. YES would
 	     hand over the original, but together with UIFileSharingEnabled it
-	     would also list the app's Documents folder in the Files app, which it
+	     would also list the app’s Documents folder in the Files app, which it
 	     has never been. App Store Connect wants this key set whenever
 	     CFBundleDocumentTypes is (ITMS-90737). -->
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -96,8 +96,8 @@
 		     It is one of the keys iOS 10 introduced, and the presence of any
 		     of them makes NSAllowsArbitraryLoads be ignored on iOS 10 and
 		     later -- it is kept only for older systems. The two together
-		     therefore read as "allow everything" and mean "allow local
-		     networking and the exception domains below", which is how plain
+		     therefore read as “allow everything” and mean “allow local
+		     networking and the exception domains below”, which is how plain
 		     HTTP to a public host came to fail in the app while HTTPS and
 		     localhost worked. Arbitrary loads is strictly the broader of the
 		     two, so nothing is lost by letting it apply.

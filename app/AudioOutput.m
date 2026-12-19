@@ -4,7 +4,9 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioQueue.h>
 
-static const UInt32 kAudioOutputBufferCount = 3;
+// An enum, not a static const: the count sizes an array below, and a const
+// variable is not a constant expression in C.
+enum { kAudioOutputBufferCount = 3 };
 static const UInt32 kAudioOutputBufferBytes = 4096;
 
 // The playback category this file installs when it finds a category that is

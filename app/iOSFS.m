@@ -6,6 +6,7 @@
 //
 
 #import <Foundation/Foundation.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UIKit/UIKit.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -77,12 +78,9 @@ const NSFileCoordinatorWritingOptions NSFileCoordinatorWritingForCreating = NSFi
     }
 
     dispatch_async(dispatch_get_main_queue(), ^(void) {
-        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[ @"public.folder" ] inMode:UIDocumentPickerModeOpen];
+        // Opened in place (no asCopy), as UIDocumentPickerModeOpen did.
+        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder]];
         picker.delegate = self;
-        if (@available(iOS 13, *)) {
-        } else {
-            picker.allowsMultipleSelection = YES;
-        }
         picker.presentationController.delegate = self;
         [presenter presentViewController:picker animated:true completion:nil];
     });

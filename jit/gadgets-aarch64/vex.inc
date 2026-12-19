@@ -151,7 +151,7 @@
     ubfx x10, x8, 16, 8
     cmp  x10, 15
     b.ls .Ldq_in\@
-    movi v0.2d, 0
+    movi v0.16b, 0
     b    .Ldq_out\@
 .Ldq_in\@:
     adr  x11, vex_iota16
@@ -447,7 +447,7 @@ vex_l3 xf_hsubpd, q2, xf_body_hadd, 1, d, 2d
     xc fcmgt, 3, 4, 5, \t, \a, \p
     b    .Lc32_rel\@
 .Lc32_false\@:
-    movi v3.2d, 0
+    movi v3.16b, 0
     b    .Lc32_rel\@
 .Lc32_true\@:
     movi v3.2d, 0xffffffffffffffff
@@ -750,7 +750,7 @@ vex_zero zeroall, 1
 .macro vp2_lane sh, out
     ubfx x9, x8, (16 + \sh), 2
     tbz  x8, (19 + \sh), 1f
-    movi v\out\().2d, 0
+    movi v\out\().16b, 0
     b    5f
 1:  cbnz x9, 2f
     mov  v\out\().16b, v0.16b
@@ -1515,8 +1515,8 @@ vex_comis xf_ucomisd, d, 2d, fcmp
 .macro vex_test name, kind
 .gadget vex_\name
     ldr  x8, [_ip]
-    movi v20.2d, 0
-    movi v21.2d, 0
+    movi v20.16b, 0
+    movi v21.16b, 0
 .ifc \kind,ps
     movi v22.4s, 0x80, lsl 24
 .endif
@@ -1717,7 +1717,7 @@ vex_blendv pblendvb, 16b
     str  q0, [x15]
     vex_addr x15, x9, CPU_ymm_hi, 4
     tbnz \word, 16, 1f
-    movi v1.2d, 0
+    movi v1.16b, 0
 1:  str  q1, [x15]
     vex_addr x15, x9, CPU_zmm_hi, 5
     stp  xzr, xzr, [x15]
@@ -2127,7 +2127,7 @@ vex_msk_amd64 8
   .ifc \t,s
     dup  v3.2d, x9
   .else
-    movi v3.2d, 0
+    movi v3.16b, 0
     mov  v3.d[1], x9
   .endif
     eor  v26.16b, v26.16b, v3.16b

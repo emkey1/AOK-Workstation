@@ -6,6 +6,7 @@
 //
 
 #import "WorkspaceInternal.h"
+#import "ISHButtonInsets.h"
 
 // A softer companion to ISHWorkspaceThemeOnSurfaceColor's ink, for secondary
 // text on the same fill -- but only as soft as that fill allows. Aurora's
@@ -266,7 +267,7 @@ static BOOL ISHWorkspaceThemeIdentifierIsBuiltIn(NSString *identifier) {
     button.translatesAutoresizingMaskIntoConstraints = NO;
     button.layer.cornerRadius = 10;
     button.layer.borderWidth = 1;
-    button.contentEdgeInsets = UIEdgeInsetsMake(7, 10, 7, 10);
+    ISHButtonSetContentInsets(button, UIEdgeInsetsMake(7, 10, 7, 10));
     button.titleLabel.font = [self themeUtilityButtonFont];
     [button setTitle:title forState:UIControlStateNormal];
     [button addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];

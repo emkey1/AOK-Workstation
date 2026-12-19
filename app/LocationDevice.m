@@ -79,7 +79,7 @@ BOOL CLIsAuthorized(CLAuthorizationStatus status) {
         self.locationManager = [CLLocationManager new];
         self.locationManager.delegate = self;
         self.locationManager.allowsBackgroundLocationUpdates = YES;
-        if (CLIsAuthorized([CLLocationManager authorizationStatus])) {
+        if (CLIsAuthorized(self.locationManager.authorizationStatus)) {
             [self.locationManager startUpdatingLocation];
             atomic_store(&location_updates_running, true);
             [self.locationManager requestLocation];
@@ -123,7 +123,10 @@ BOOL CLIsAuthorized(CLAuthorizationStatus status) {
     return err;
 }
 
-- (void)locationManager:(CLLocationManager *)manager didChangeAuthorizationStatus:(CLAuthorizationStatus)status {
+// The iOS 14 form of the callback: the status is the manager's own now, and the
+// old -locationManager:didChangeAuthorizationStatus: is deprecated.
+- (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
+    CLAuthorizationStatus status = manager.authorizationStatus;
     if (status == kCLAuthorizationStatusAuthorizedAlways || status == kCLAuthorizationStatusAuthorizedWhenInUse) {
         NSLog(@"got auth, starting updates");
         [manager startUpdatingLocation];

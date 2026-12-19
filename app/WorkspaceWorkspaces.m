@@ -6,6 +6,7 @@
 //
 
 #import "AppDelegate.h"
+#import "ISHButtonInsets.h"
 #import "SceneDelegate.h"
 #import "UIApplication+OpenURL.h"
 #import "UIViewController+Extras.h"
@@ -486,7 +487,7 @@ static NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceSceneDescriptors(UIW
     jump.translatesAutoresizingMaskIntoConstraints = NO;
     jump.tag = index;
     jump.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    jump.contentEdgeInsets = UIEdgeInsetsMake(4, 12, 4, 12);
+    ISHButtonSetContentInsets(jump, UIEdgeInsetsMake(4, 12, 4, 12));
     jump.titleLabel.font = [UIFont systemFontOfSize:ISHWorkspaceThemeFontSize(UIFontTextStyleSubheadline)
                                              weight:active ? UIFontWeightSemibold : UIFontWeightRegular];
     jump.layer.cornerRadius = 10;

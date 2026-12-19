@@ -500,6 +500,9 @@ static NSData *ISHForwardDnsQuery(const uint8_t *query, size_t length, NSArray<N
                     case nw_path_status_satisfiable:
                         status = "satisfiable";
                         break;
+                    case nw_path_status_invalid:
+                        status = "invalid";
+                        break;
                 }
                 [ISHDiagnosticsStore recordBreadcrumb:@"dns.pathUpdate"
                                               details:@{@"status": [NSString stringWithUTF8String:status] ?: @"unknown"}];

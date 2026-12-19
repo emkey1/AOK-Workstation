@@ -7,6 +7,7 @@
 //
 
 #import "WorkspaceInternal.h"
+#import "ISHButtonInsets.h"
 
 // The header, its description and every button's two-line caption follow
 // Cmd+= / Cmd+- / Cmd+0.
@@ -61,7 +62,7 @@
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.translatesAutoresizingMaskIntoConstraints = NO;
     button.accessibilityIdentifier = identifier;
-    button.contentEdgeInsets = UIEdgeInsetsMake(8, 10, 8, 10);
+    ISHButtonSetContentInsets(button, UIEdgeInsetsMake(8, 10, 8, 10));
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     button.titleLabel.numberOfLines = 0;
     button.layer.cornerRadius = 12;

@@ -1,4 +1,5 @@
 #import "DisplayViewController.h"
+#import "ISHButtonInsets.h"
 #import "AboutViewController.h"
 #import "DisplayRFBClient.h"
 #import "DisplayRFBView.h"
@@ -862,7 +863,7 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [button setTitle:title forState:UIControlStateNormal];
     button.titleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
-    button.contentEdgeInsets = UIEdgeInsetsZero;
+    ISHButtonSetContentInsets(button, UIEdgeInsetsZero);
     // The buttons keep their width; the status label beside them wraps into
     // what is left. At equal priorities a failure message (which runs to
     // several lines) squeezed Paste and Ctrl+Alt+Del to nothing on a phone and

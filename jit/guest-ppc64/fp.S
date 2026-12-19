@@ -779,7 +779,7 @@ vsldoi_n \n
 .gadget \name
     ldp x9, x10, [_ip]
     ldr q0, [_cpu, x10]
-    movi v1.2d, #0
+    movi v1.16b, #0
     fneg v1.2d, v1.2d               // the sign bits
     \op v0.16b, v0.16b, v1.16b
     str q0, [_cpu, x9]
@@ -1001,7 +1001,7 @@ vf3 xvcmpgesp, fcmge, 4s, 0
 .macro vcpsgn name, arr
 .gadget \name
     v3_in
-    movi v2.2d, #0
+    movi v2.16b, #0
     fneg v2.\arr, v2.\arr               // the sign bits
     bsl v2.16b, v0.16b, v1.16b
     str q2, [_cpu, x9]
@@ -1155,7 +1155,7 @@ vrecip xvrsqrtesp, 4s, 1
 // The signed conversions to integers give a NaN the most negative value, as
 // the scalar ones do (the host gives 0); the unsigned give it 0, as the host.
 .macro nan_min_v v, t1, t2, arr
-    movi \t2\().2d, #0
+    movi \t2\().16b, #0
     fneg \t2\().\arr, \t2\().\arr       // the sign bit alone: the most negative
     bif \v\().16b, \t2\().16b, \t1\().16b
 .endm

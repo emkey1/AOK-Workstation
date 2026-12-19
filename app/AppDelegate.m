@@ -608,9 +608,11 @@ static UINavigationController *CreateAboutNavigationController(BOOL recoveryMode
     // header belongs to the app target, and this file compiles earlier, in
     // libiSH-AOKApp, where a __has_include would always be false. The class is
     // absent below iOS 16 or if AppIntents wasn't available at build time.
+    // NSSelectorFromString for the same reason: no header here declares it.
     Class appShortcutsBridge = NSClassFromString(@"ISHAppShortcutsBridge");
-    if ([appShortcutsBridge respondsToSelector:@selector(refreshAppShortcuts)])
-        [appShortcutsBridge performSelector:@selector(refreshAppShortcuts)];
+    SEL refreshAppShortcuts = NSSelectorFromString(@"refreshAppShortcuts");
+    if ([appShortcutsBridge respondsToSelector:refreshAppShortcuts])
+        ((void (*)(id, SEL)) [appShortcutsBridge methodForSelector:refreshAppShortcuts])(appShortcutsBridge, refreshAppShortcuts);
     // Finishes a tip (Settings > Leave a Tip) that completed while no screen
     // was waiting for it. StoreKit hands an unfinished one over again at every
     // launch until something finishes it.

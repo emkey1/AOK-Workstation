@@ -6,6 +6,7 @@
 //
 
 #import "ThemesViewController.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "NSObject+SaneKVO.h"
 #import "Theme.h"
@@ -303,12 +304,9 @@ enum {
 }
 
 - (void)importTheme {
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[ @"public.json" ] inMode:UIDocumentPickerModeOpen];
+    // Opened in place (no asCopy), as UIDocumentPickerModeOpen did.
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJSON]];
     picker.delegate = self;
-    if (@available(iOS 13, *)) {
-    } else {
-        picker.allowsMultipleSelection = YES;
-    }
     [self presentViewController:picker animated:true completion:nil];
 }
 
