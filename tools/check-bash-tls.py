@@ -157,6 +157,16 @@ def shared_mutable(objdir):
                 continue
             if name[1:] in ALLOW:
                 continue
+            # dash's snapshot buffers, one per thread-local, which
+            # tools/dash-tls-reset.py generates into every dash source. They
+            # are shared on purpose: the first dash to start fills them once,
+            # under pthread_once in deps/dash/src/aok_heap.c, and every later
+            # dash on any thread only reads them back to reset its own
+            # thread-locals. Matched by prefix because the generator writes
+            # one per thread-local -- 101 of them for 575 -- and a new global
+            # in dash adds another.
+            if name.startswith("_aok_snap_"):
+                continue
             out.setdefault(name, set()).add(entry)
     return out
 

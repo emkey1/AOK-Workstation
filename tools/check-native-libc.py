@@ -574,6 +574,11 @@ HOST_THREAD_RUNTIME = {
 
 DEFAULT_TARGETS = ("build/libsmallclue.a", "build/libnextvi.a", "build/libgit2.a",
                    "build/libbash.a", "build/libzsh.a", "build/libdash.a",
+                   # dash's own AOK helpers (exec in place, the heap list, the
+                   # thread-local snapshot), built apart so they compile with
+                   # warnings on. libdash.a calls into them, so they have to
+                   # be read with it or every one looks like a host call.
+                   "build/libdash_aok.a",
                    "build/libopenssh.a",
                    "build/libopenssh_scp.a", "build/libopenssh_stubs.a",
                    "build/libopenssh_smult_curve25519_ref.a",
