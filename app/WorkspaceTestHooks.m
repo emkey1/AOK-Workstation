@@ -22,6 +22,9 @@
 //    open-terminal                New Terminal, as the root menu does it
 //    new-tab <id>                 New Tab in that Terminal window
 //    type <id> <tab> <text>       send text to a tab (\n \r \t \\ decoded)
+//    key <id> <tab> <mods> <key>  press a key on a hardware keyboard: the tab's
+//                                 own UIKeyCommand for it (mods: any of c s a,
+//                                 or -), handled as UIKit would dispatch it
 //    frame <id> <x> <y> <w> <h>   place a window, fractions of the desktop
 //    desktops <n>                 have n Desktops
 //    assign <id> <desktop>        move a window to a Desktop (from 0)
@@ -724,6 +727,35 @@ static void ISHWorkspaceTestRun(NSString *line) {
         }
         NSString *text = [[args subarrayWithRange:NSMakeRange(2, args.count - 2)] componentsJoinedByString:@" "];
         [tabs[tabIndex].terminal sendInput:[ISHWorkspaceTestDecode(text) dataUsingEncoding:NSUTF8StringEncoding]];
+        answer(YES, nil);
+        return;
+    }
+    if ([verb isEqualToString:@"key"] && args.count == 4) {
+        NSArray<TerminalViewController *> *tabs = [workspace terminalViewControllersInWindow:windowView];
+        NSInteger tabIndex = args[1].integerValue;
+        if (tabIndex < 0 || tabIndex >= (NSInteger) tabs.count) {
+            answer(NO, @"no such tab");
+            return;
+        }
+        UIKeyModifierFlags flags = 0;
+        if ([args[2] containsString:@"c"]) flags |= UIKeyModifierControl;
+        if ([args[2] containsString:@"s"]) flags |= UIKeyModifierShift;
+        if ([args[2] containsString:@"a"]) flags |= UIKeyModifierAlternate;
+        UIResponder *termView = [tabs[tabIndex] valueForKey:@"termView"];
+        // The command the terminal registered, so a chord it never claimed
+        // fails here as it would on a keyboard.
+        UIKeyCommand *command = nil;
+        for (UIKeyCommand *candidate in termView.keyCommands) {
+            if (candidate.modifierFlags == flags && [candidate.input isEqualToString:args[3]]) {
+                command = candidate;
+                break;
+            }
+        }
+        if (command == nil) {
+            answer(NO, @"the terminal claims no such key command");
+            return;
+        }
+        [UIApplication.sharedApplication sendAction:command.action to:termView from:command forEvent:nil];
         answer(YES, nil);
         return;
     }
