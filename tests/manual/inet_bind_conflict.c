@@ -131,6 +131,12 @@ static int bind_to(int s, const struct addr *a, int port) {
     return bind(s, (struct sockaddr *) &sin6, sizeof(sin6));
 }
 
+// Why free_port last gave up: the step and its errno. One pair in a device
+// suite run (575, twice) found no port in 50 tries and the test could not say
+// why; it has not happened alone.
+static const char *free_port_step = "-";
+static int free_port_errno;
+
 // A port nothing holds: asked of the kernel, on both families, then let go.
 // Other suites run beside this one on the same host and share its ports, so
 // a fixed range would collide with them.
@@ -143,6 +149,8 @@ static int free_port(int type) {
         socklen_t len = sizeof(sin);
         if (s < 0 || bind(s, (struct sockaddr *) &sin, sizeof(sin)) < 0 ||
                 getsockname(s, (struct sockaddr *) &sin, &len) < 0) {
+            free_port_errno = errno;
+            free_port_step = s < 0 ? "socket(AF_INET)" : "bind(0.0.0.0:0)";
             if (s >= 0)
                 close(s);
             continue;
@@ -156,6 +164,10 @@ static int free_port(int type) {
         sin6.sin6_family = AF_INET6;
         sin6.sin6_port = htons(port);
         int ok = s6 >= 0 && bind(s6, (struct sockaddr *) &sin6, sizeof(sin6)) == 0;
+        if (!ok) {
+            free_port_errno = errno;
+            free_port_step = s6 < 0 ? "socket(AF_INET6)" : "bind([::]:port)";
+        }
         if (s6 >= 0)
             close(s6);
         if (ok)
@@ -171,8 +183,10 @@ static char run_pair(int type, const struct addr *first, int fra, int frp, int f
         const struct addr *second, int sra, int srp, int *err) {
     *err = 0;
     int port = free_port(type);
-    if (port < 0)
+    if (port < 0) {
+        printf("  no free port in 50 tries: last %s, %s\n", free_port_step, strerror(free_port_errno));
         return '!';
+    }
     int v = make_socket(first, type, fra, frp);
     if (v < 0 || bind_to(v, first, port) < 0 || (flisten && listen(v, 4) < 0)) {
         *err = errno;
