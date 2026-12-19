@@ -212,8 +212,10 @@ static const struct native_program native_programs[] = {
       .ckpt_state_var = "AOK_ZSH_STATE_FD" },
 #endif
 #ifdef ISH_NATIVE_DASH
-    { .name = "dash", .main = native_dash_main },
-    { .name = "sh", .main = native_dash_main },
+    // exec_in_place: dash takes back what an exec in place leaves on its
+    // thread (deps/dash/src/aok_heap.c), so its exec keeps the pid.
+    { .name = "dash", .main = native_dash_main, .exec_in_place = true },
+    { .name = "sh", .main = native_dash_main, .exec_in_place = true },
 #endif
 };
 
@@ -481,7 +483,10 @@ bool native_exec_landing_available(void) {
 }
 
 bool native_exec_in_place_wanted(void) {
-    return current != NULL && current->ptrace.traced &&
+    if (current == NULL)
+        return false;
+    const struct native_program *running = native_program_running(current);
+    return (current->ptrace.traced || (running != NULL && running->exec_in_place)) &&
         native_exec_landing_available() &&
         !native_frames_live() &&
         __atomic_load_n(&current->native_helper_threads, __ATOMIC_ACQUIRE) == 0 &&

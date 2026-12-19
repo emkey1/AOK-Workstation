@@ -50,6 +50,12 @@ restored".
   `fsopen` context waited for their whole timeout, where Linux says at once that
   they are readable and writable. And `epoll` now refuses the last two, as
   Linux does, rather than watching them for an event that never comes.
+- **`exec` in the native `sh` kept the shell's pid only on paper.** The
+  program it exec'd ran as a new process, so `sh -c 'echo $$; exec prog'` showed
+  two pids, and a pid file written that way, or a supervisor waiting on the pid
+  it started, followed the wrong process. `exec` now replaces the shell, as it
+  does on Linux, and a native `sh` exec'd after it starts as a fresh shell. Each
+  native `sh` also now gives its memory back when it ends.
 - **A System Console that ignored the keyboard.** When two programs opened the
   same console at the same moment, each was given a terminal of its own, and the
   first of them to close left the one on screen connected to nothing: it showed

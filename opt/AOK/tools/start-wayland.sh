@@ -1019,7 +1019,8 @@ run_here() {
 start=$(date +%s 2>/dev/null || echo 0)
 # A shell of its own, so that $$ -- the pid exec keeps -- is the program's.
 # /bin/sh by its path: a native root's sh on PATH is AOK's native dash, whose
-# exec starts the program as a new process (docs/TODO.md).
+# exec started the program as a new process before the app's 575 (fixed there;
+# this script can meet an older app).
 # ES 3.0 as gpu-run gives it, on the GPU attempt only: software is ES 3.2.
 LIBGL_ALWAYS_SOFTWARE=0 MESA_LOADER_DRIVER_OVERRIDE=zink \
     MESA_GLES_VERSION_OVERRIDE="${MESA_GLES_VERSION_OVERRIDE-3.0}" \

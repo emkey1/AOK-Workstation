@@ -816,8 +816,14 @@ endif
 
 subdir('deps/meson/dash')
 libdash = []
+libdash_aok = []
 if have_dash
     libdash = static_library('dash', dash_src,
+        include_directories: dash_includes,
+        implicit_include_directories: false,
+        c_args: dash_defs + ['-w'])  # vendored code, not ours to police
+    # ...but AOK's own files in its tree are (deps/meson/dash/meson.build).
+    libdash_aok = static_library('dash_aok', dash_aok_src,
         include_directories: dash_includes,
         implicit_include_directories: false,
         c_args: dash_defs)
@@ -960,7 +966,7 @@ libktop = static_library('ktop', 'opt/AOK/tools/ktop/ktop.c',
 
 libish = library('ish', src,
     objects: librustnative,
-    link_whole: [libsmallclue, libnextvi, libbash, libzsh, libdash, libopenssh, libmotepad, libktop, libwlpresent, libtranscode] + libopenssh_special + libcurlshim + liblibgit2 + virgl_libs,
+    link_whole: [libsmallclue, libnextvi, libbash, libzsh, libdash, libdash_aok, libopenssh, libmotepad, libktop, libwlpresent, libtranscode] + libopenssh_special + libcurlshim + liblibgit2 + virgl_libs,
     include_directories: includes, c_args: ish_c_args)
 # SecureTransport, for libgit2's HTTPS (the app links it in app/App.xcconfig).
 libgit2_deps = have_libgit2 and not meson.is_cross_build() ? \
@@ -1013,6 +1019,17 @@ if not meson.is_cross_build()
         include_directories: include_directories('app'),
         link_args: cc.get_supported_link_arguments('-lm'))
     test('display_tilt', display_tilt_test)
+
+    # Every thread-local of dash's is in the snapshot a second dash on one
+    # thread is restored from (deps/dash/src/aok_heap.c): a global added to
+    # dash without regenerating (tools/dash-tls-reset.py) fails here.
+    if have_dash
+        test('dash_tls_reset', find_program('python3'),
+            args: [meson.project_source_root() / 'tools/dash-tls-reset.py', '--check',
+                   '--objdir', meson.project_build_root() / 'libdash.a.p',
+                   '--objdir', meson.project_build_root() / 'libdash_aok.a.p'],
+            depends: [libdash, libdash_aok])
+    endif
 
     # emu/fpu.c's m80 helpers touch the operand's 10 bytes and no more. An
     # x86_64-host build runs every x87 m80 load through them.

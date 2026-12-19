@@ -42,6 +42,9 @@
 #include "kernel/native_libc.h"
 #include "kernel/task.h"
 
+// deps/dash/src/aok_heap.c: what an earlier dash on this thread left.
+void aok_dash_thread_start(void);
+
 // dash's own main(), renamed by -Dmain=dash_main in meson.build for the same
 // reason bash's and ktop's are: a native program is called, not executed.
 int dash_main(int argc, char **argv);
@@ -49,25 +52,12 @@ int dash_main(int argc, char **argv);
 int native_dash_main(int argc, char *const argv[], char *const envp[]) {
     (void) envp;   // dash reads the routed `environ`, as zsh does
 
-    // Re-entry on the SAME thread. dash's globals are ordinary statics -- it
-    // has had no thread-local conversion, because unlike zsh it has no reason
-    // to run two of itself in one address space yet. Two dashes on two guest
-    // TASKS are two threads and are fine; two on one task share one copy of
-    // everything, and the second inherits the first's variables, functions and
-    // parser state.
-    //
-    // __thread rather than a plain static, for the reason zsh_glue.c gives: as
-    // a plain static this would fire on the FIRST dash of every task, since
-    // each re-launched child is a new task.
-    //
-    // Said on the guest's own stderr as well as the log, because the person
-    // watching a shell behave strangely is not reading AOK's log.
-    static __thread bool dash_has_run;
-    if (dash_has_run) {
-        native_printf(2, "native dash: this is the second dash on this task; "
-                "its globals are the first one's and it will misbehave.\n");
-    }
-    dash_has_run = true;
+    // Re-entry on the SAME thread. dash's globals are thread-locals
+    // (tools/dash-tls-rewrite.py), so dashes on two tasks are two shells; a
+    // dash that exec'd in place (native.c's exec_in_place) left its heap and
+    // its globals on this thread, and a second dash here starts by taking
+    // both back (deps/dash/src/aok_heap.c).
+    aok_dash_thread_start();
 
     int status = dash_main(argc, (char **) argv);
     nlibc_flush_std();

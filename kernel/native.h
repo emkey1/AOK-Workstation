@@ -112,6 +112,14 @@ struct native_program {
     // belongs at it now (-1: nothing does); fills at most `max` and returns
     // how many there are. Same thread, same moment as ckpt_dump.
     int (*ckpt_fds)(int *pairs, int max);
+
+    // Its exec replaces the task's image in place, keeping the pid, as Linux
+    // does, even untraced (native_exec_in_place_wanted, below). Only for a
+    // program that takes back what that leaves on its thread -- its heap and
+    // its thread-locals -- the next time it starts there; dash does
+    // (deps/dash/src/aok_heap.c). Without this an untraced exec stands in:
+    // the program runs as a child, and the pid changes.
+    bool exec_in_place;
 };
 
 // NULL when no native program of that name is compiled into this build. Exec
@@ -200,7 +208,9 @@ void nlibc_exec_standin_resume(dword_t child) __attribute__((__noreturn__));
 // program, if the exec was of a native one. What the program had allocated is
 // left behind, which is the price and why an untraced exec still stands in.
 //
-// Wanted when the task is traced and the unwind is safe: this thread is the
+// Also wanted for a program whose table entry says exec_in_place (dash, which
+// cleans up after itself). Wanted when the task is traced, or the program
+// says so, and the unwind is safe: this thread is the
 // one native_exec_run_pending runs the program on, no shim call below is
 // mid-flight, the program has no threads of its own, and no host stdio lock is
 // held. Anything else keeps the stand-in.

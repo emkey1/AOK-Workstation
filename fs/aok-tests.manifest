@@ -464,6 +464,7 @@ getppid_thread.c               run
 concurrent_exec_tlb.c          run
 exec_i386_fault_addr.c         run
 native_exec_cloexec.c          run
+native_dash_exec_pid.c         run
 native_ptrace_group_stop.c     run
 random_seed.c                  run
 getrusage_group.c              run
