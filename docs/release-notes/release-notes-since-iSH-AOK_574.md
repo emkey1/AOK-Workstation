@@ -40,6 +40,11 @@ restored".
   background can be seconds, and iOS ends an app it suspends holding such a
   lock. The lock is now taken only after the file operation, for the moment it
   takes to record it. The Files app's renames and deletes changed the same way.
+- **Waiting on four kinds of file never ended.** `poll` and `select` on the
+  `/dev/pts` directory, an mqueue directory, a `/proc/<pid>/ns` file or an
+  `fsopen` context waited for their whole timeout, where Linux says at once that
+  they are readable and writable. And `epoll` now refuses the last two, as
+  Linux does, rather than watching them for an event that never comes.
 - **A System Console that ignored the keyboard.** When two programs opened the
   same console at the same moment, each was given a terminal of its own, and the
   first of them to close left the one on screen connected to nothing: it showed

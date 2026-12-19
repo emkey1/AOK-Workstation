@@ -712,6 +712,13 @@ struct fd_ops {
     // taken from stat.mode instead (sockets -> socket:, pipes -> pipe:).
     const char *anon_inode_class;
 
+    // Linux has no poll operation for this file, so epoll_ctl refuses it with
+    // EPERM, though poll and select answer DEFAULT_POLLMASK (.poll =
+    // poll_default_mask). For what kernel/epoll.c's coarse rule -- directories
+    // and regular files on ordinary filesystems -- does not catch: a
+    // /proc/<pid>/ns file, an fsopen context.
+    bool epoll_refuses;
+
     // Which family this is, for anything that has to reason about descriptors
     // by KIND rather than by behaviour. Set by every fd_ops in the tree.
     //

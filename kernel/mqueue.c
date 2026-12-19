@@ -1324,6 +1324,7 @@ static const struct fd_ops mq_fdops = {
 static const struct fd_ops mqueuefs_dir_fdops = {
     .name = "mqueue",
     .readdir = mqueuefs_readdir,
+    .poll = poll_default_mask,  // Linux's DEFAULT_POLLMASK (fs/poll.h)
     .lseek = mqueuefs_dir_lseek,
 };
 

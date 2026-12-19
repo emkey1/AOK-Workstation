@@ -1808,3 +1808,7 @@ static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd) {
 static void real_poll_close(struct real_poll *real) {
     close(real->fd);
 }
+
+int poll_default_mask(struct fd *UNUSED(fd)) {
+    return POLL_READ | POLL_WRITE;
+}

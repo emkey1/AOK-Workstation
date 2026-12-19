@@ -5,6 +5,7 @@
 #include "fs/path.h"
 #include "fs/real.h"
 #include "fs/dev.h"
+#include "fs/poll.h"
 #include "kernel/binfmt_misc.h"
 #include "kernel/mnt_ns.h"
 #include "kernel/user_ns.h"

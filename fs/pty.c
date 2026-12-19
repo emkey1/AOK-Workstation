@@ -6,6 +6,7 @@
 #include "kernel/errno.h"
 #include "fs/tty.h"
 #include "fs/devices.h"
+#include "fs/poll.h"
 
 extern struct tty_driver pty_slave;
 
@@ -392,4 +393,5 @@ const struct fs_ops devptsfs = {
 static const struct fd_ops devpts_fdops = {
     .name = "devpts",
     .readdir = devpts_readdir,
+    .poll = poll_default_mask,  // Linux's DEFAULT_POLLMASK (fs/poll.h)
 };

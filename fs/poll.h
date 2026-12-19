@@ -107,6 +107,14 @@ struct poll_fd {
 // is why it is deliberately NOT in POLL_ALWAYS_LISTENING.
 #define POLL_RDHUP 0x2000
 #define POLL_ONESHOT (1 << 30)
+
+// A file Linux polls through DEFAULT_POLLMASK, having no poll operation of its
+// own: always readable and writable, whatever it is and however it was opened.
+// An fd_ops with no .poll reads as NEVER ready in fs/poll.c, so a blocking
+// poll on one waits to its timeout; give such files this. (epoll is another
+// matter: Linux refuses to watch them, EPERM, which kernel/epoll.c decides.)
+struct fd;
+int poll_default_mask(struct fd *fd);
 #define POLL_EDGETRIGGERED (1ul << 31)
 // Matches guest EPOLLEXCLUSIVE (1 << 28); ADD/MOD store the raw guest event
 // bits into poll_fd->types with no translation, so this bit rides along

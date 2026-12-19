@@ -18,6 +18,7 @@
 #include "fs/fd.h"
 #include "fs/mmap_cache.h"
 #include "fs/tty.h"
+#include "fs/poll.h"
 #include "kernel/fs.h"
 #include "kernel/vdso.h"
 #include "platform/platform.h"
@@ -2335,6 +2336,8 @@ static int proc_ns_close(struct fd *fd) {
 
 static const struct fd_ops proc_ns_fdops = {
     .read = proc_ns_read,
+    .poll = poll_default_mask,  // Linux's DEFAULT_POLLMASK (fs/poll.h)
+    .epoll_refuses = true,      // and no poll operation: epoll_ctl is EPERM
     .close = proc_ns_close,
     .ioctl_size = proc_ns_ioctl_size,
     .ioctl = proc_ns_ioctl,

@@ -229,7 +229,11 @@ int_t sys_epoll_ctl_guest(fd_t epoll_f, int_t op, fd_t f, guest_addr_t event_add
         // the ones that matter.
         bool synthetic_fs = fd->mount != NULL &&
             (fd->mount->fs == &procfs || fd->mount->fs == &sysfs);
-        if (S_ISDIR(fd->type) || (S_ISREG(fd->type) && !synthetic_fs))
+        //
+        // And a file whose fd_ops says Linux has no poll for it (epoll_refuses):
+        // a namespace file, an fsopen context.
+        if (S_ISDIR(fd->type) || (S_ISREG(fd->type) && !synthetic_fs) ||
+                (fd->ops != NULL && fd->ops->epoll_refuses))
             res = _EPERM;
         else if (poll_has_fd(epoll->epollfd.poll, fd, f))
             res = _EEXIST;

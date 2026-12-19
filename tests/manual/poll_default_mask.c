@@ -28,7 +28,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/epoll.h>
+#include <sys/mount.h>
 #include <sys/select.h>
+#include <sys/syscall.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -102,6 +105,63 @@ int main(int argc, char **argv) {
             always_ready("the /AOK/tests directory is IN|OUT",
                          open("/AOK/tests", O_RDONLY | O_DIRECTORY));
         }
+    }
+
+    // ---- the synthetic files with no poll operation ----------------------
+    // Four kinds of AOK descriptor had no .poll and fs/poll.c read that as
+    // never ready, so a blocking poll on one sat to its timeout (found
+    // 2026-12-17, after /AOK's files hung busybox sh's `read`): the devpts
+    // directory, the mqueue filesystem's directory, a /proc/<pid>/ns file and
+    // an fsopen context. Linux polls each through DEFAULT_POLLMASK. epoll is
+    // the other half: Linux refuses to watch a file with no poll operation at
+    // all, EPERM, and that must stay so.
+    {
+        // Where nothing has mounted the mqueue filesystem, mount one (root
+        // only; the case is unavailable otherwise).
+        const char *mq = "/dev/mqueue";
+        int mq_mounted = 0;
+        if (access(mq, F_OK) != 0) {
+            mq = "/tmp/poll_default_mask.mq";
+            mkdir(mq, 0755);
+            mq_mounted = mount("mqueue", mq, "mqueue", 0, NULL) == 0;
+        }
+        const struct { const char *path; int flags; } synth[] = {
+            { "/dev/pts", O_RDONLY | O_DIRECTORY },
+            { mq, O_RDONLY | O_DIRECTORY },
+            { "/proc/self/ns/uts", O_RDONLY },
+        };
+        for (size_t i = 0; i < sizeof(synth) / sizeof(synth[0]); i++) {
+            char what[96];
+            int fd = open(synth[i].path, synth[i].flags);
+            if (fd >= 0) {
+                int ep = epoll_create1(0);
+                struct epoll_event ev = { .events = EPOLLIN };
+                errno = 0;
+                int r = epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev);
+                snprintf(what, sizeof(what), "epoll_ctl(%s) is EPERM", synth[i].path);
+                ck(what, r < 0 ? errno : 0, EPERM);
+                close(ep);
+            }
+            snprintf(what, sizeof(what), "%s is IN|OUT", synth[i].path);
+            always_ready(what, fd);
+        }
+        if (mq_mounted)
+            umount(mq);
+        if (strcmp(mq, "/dev/mqueue") != 0)
+            rmdir(mq);
+#ifdef SYS_fsopen
+        // Needs CAP_SYS_ADMIN; unavailable otherwise, on Linux as here.
+        int fc = (int) syscall(SYS_fsopen, "tmpfs", 0);
+        if (fc >= 0) {
+            int ep = epoll_create1(0);
+            struct epoll_event ev = { .events = EPOLLIN };
+            errno = 0;
+            int r = epoll_ctl(ep, EPOLL_CTL_ADD, fc, &ev);
+            ck("epoll_ctl(fsopen context) is EPERM", r < 0 ? errno : 0, EPERM);
+            close(ep);
+        }
+        always_ready("an fsopen context is IN|OUT", fc);
+#endif
     }
 
     // ---- and select agrees, without failing ------------------------------

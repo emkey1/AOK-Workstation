@@ -11,6 +11,8 @@ static struct fd_ops fscontext_ops = {
     .name = "fscontext",
     .anon_inode_class = "[fscontext]",
     .close = fscontext_close,
+    .poll = poll_default_mask,  // Linux's DEFAULT_POLLMASK (fs/poll.h)
+    .epoll_refuses = true,      // and no poll operation: epoll_ctl is EPERM
 };
 
 #define FSOPEN_CLOEXEC_ 1
