@@ -22,40 +22,8 @@ restored".
   `-n` prints the JSON instead of posting it. `tail -1 log | notify.sh -t Build
   -b -` takes the body from standard input. See `/AOK/docs/notifications.md`.
 
-- **An on-screen gamepad for Wayland games, with tilt steering.** The display
-  menu's **On-Screen Gamepad** draws sticks, a d-pad, face buttons, bumpers
-  and triggers over the desktop, and games find an Xbox-style pad at
-  `/dev/input/event0`. **Tilt Steering** has
-  tilting the device work the left stick, straight ahead with the top edge
-  lifted 30 degrees as it is held to play; **Set Tilt Center Here** makes the
-  way you hold it the centre, a **TILT** button on the pad turns it on and off
-  (off for a game's menus), and **Tilt Left/Right** and **Tilt Up/Down**
-  reverse each axis on its own. `/AOK/docs/gamepad.md` has the details.
-
 ## Fixed
 
-- **iOS could close AOK-Workstation in the background while a file was being
-  renamed.** A rename, delete, create or link held a lock on the filesystem's
-  database for as long as iOS took to do the file operation itself, which in the
-  background can be seconds, and iOS ends an app it suspends holding such a
-  lock. The lock is now taken only after the file operation, for the moment it
-  takes to record it. The Files app's renames and deletes changed the same way.
-- **A killed native program's leftover output no longer turns up in a later
-  program's.** A native program stopped by a signal (`seq | head -1` ends `seq`
-  that way) could leave unwritten output behind, and a later native program
-  would print it as if it were its own. Linux throws that output away, and now
-  AOK-Workstation does too.
-- **Waiting on four kinds of file never ended.** `poll` and `select` on the
-  `/dev/pts` directory, an mqueue directory, a `/proc/<pid>/ns` file or an
-  `fsopen` context waited for their whole timeout, where Linux says at once that
-  they are readable and writable. And `epoll` now refuses the last two, as
-  Linux does, rather than watching them for an event that never comes.
-- **`exec` in the native `sh` kept the shell's pid only on paper.** The
-  program it exec'd ran as a new process, so `sh -c 'echo $$; exec prog'` showed
-  two pids, and a pid file written that way, or a supervisor waiting on the pid
-  it started, followed the wrong process. `exec` now replaces the shell, as it
-  does on Linux, and a native `sh` exec'd after it starts as a fresh shell. Each
-  native `sh` also now gives its memory back when it ends.
 - **A System Console that ignored the keyboard.** When two programs opened the
   same console at the same moment, each was given a terminal of its own, and the
   first of them to close left the one on screen connected to nothing: it showed
@@ -83,37 +51,6 @@ restored".
   They are the 32-bit ABIs' `*_time64` calls, and fourteen of them had been
   answered on amd64, one with the wrong layout. Only a program probing for them
   could tell.
-
-- **OpenGL programs on the GPU draw from client-side vertex arrays.** Mesa's
-  glthread sends such a draw on as `DrawArraysInstancedBaseInstance`, which
-  zink's OpenGL 2.1 / ES 2.0 context here does not have, so Mesa reported an
-  error and drew nothing. `setup-gpu.sh` now installs a Mesa configuration
-  rule that turns glthread off for zink; run `sudo sh /AOK/tools/setup-gpu.sh`
-  again in a root set up before this build (the desktop setup page shows it as
-  partly installed until then).
-
-- **Triangle fans and triangle lists on the GPU no longer mix each other up.**
-  Whether to convert a draw from a fan was decided from the topology a
-  pipeline was first built with, but zink sets the topology per draw. After
-  SuperTuxKart's menus drew their background images as fans, every string drew
-  as a fan too, the letters smeared into wedges; a fan drawn after a list came
-  out half drawn.
-
-- **Programs on the GPU get OpenGL ES 3.0**, where zink had reported 2.0.
-  `gpu-run`, the desktop menus' GPU-first launches and the GPU default now
-  tell Mesa 3.0: all it lacks here is transform feedback, which few programs
-  use and those would misdraw. SuperTuxKart runs its full renderer on the GPU
-  rather than warning that the driver is too old. Run
-  `sudo sh /AOK/tools/setup-gpu.sh` again to update `gpu-run` in a root set up
-  before this build; set `MESA_GLES_VERSION_OVERRIDE` yourself to choose
-  otherwise.
-
-- **X programs find the desktop at `DISPLAY=:0` again.** Each session left its
-  X display's lock in `/tmp`, which outlives the app here, and with the
-  compositor getting the same process ID every launch those locks looked
-  alive: Xwayland moved up a number each time (`:4` by the fifth launch), and a
-  program told `:0` could not open a display. The desktop now clears locks
-  left by earlier sessions before it starts, and keeps a running session's.
 
 ## Behind the scenes
 

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-674 C programs in `tests/manual/`, of which **624 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+676 C programs in `tests/manual/`, of which **626 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -255,7 +255,9 @@ does not say what it is for.
 | `native_abort.c` | yes | abort() in a native program ends the program, not the emulator. |
 | `native_applet_race.c` | yes | native_applet_race.c -- native applets started at the same moment each run as the applet they were asked for. |
 | `native_coreutils.c` | yes | native_coreutils.c -- SmallCLUE's ls, rm, wc, head, tail, sort, cp, mv, date, chmod, xargs, find and grep against the answers of GNU coreutils... |
+| `native_dash_exec_pid.c` | yes | native_dash_exec_pid.c -- native dash's exec keeps the pid, as Linux's does. |
 | `native_dash_patterns.c` | yes | native_dash_patterns.c -- native dash's pattern matching against Debian's dash 0.5.12 (camd, glibc). |
+| `native_dead_stream.c` | yes | native_dead_stream.c -- a native program killed by a signal takes its buffered output with it, as a process does on Linux. |
 | `native_exec_cloexec.c` | yes | An exec closes every descriptor marked close-on-exec. AOK-Workstation's native dispatch (kernel/native.h) did not: it runs the program in place of... |
 | `native_fnmatch_applets.c` | yes | native_fnmatch_applets.c -- SmallCLUE's pattern options against GNU's answers: find -name/-iname/-path, ls -I/--hide, grep --include/--exclude,... |
 | `native_libc_state.c` | yes | native_libc_state.c -- native programs each have their own rand() stream. |

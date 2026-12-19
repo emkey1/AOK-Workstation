@@ -259,7 +259,8 @@ Beneath a Steel Sky and six more games, each started through a wrapper that
 plays its sound through `/dev/dsp` and draws on the GPU where that works; it
 hides Chocolate Doom's Heretic, Hexen and Strife entries until their commercial
 data is installed, and leaves Extreme Tux Racer out for now: its pointer is out
-of step at the desktop's 2x scale and two of its menu boxes draw wrong on zink.
+of step at the desktop's 2x scale. (Its menu boxes, which drew filled solid on
+zink, have drawn right since 575's GPU fixes below.)
 The stack has been run on Devuan and Alpine, on amd64 and arm64 guests; Arch
 resolves the same package names and nobody has run a session on it, and the
 user's guide says exactly that.
@@ -391,12 +392,34 @@ and MoltenVK inside the kernel. Chapter 41 lists its edges and
 
 Two choices in the script are worth knowing. The compositor loads zink only
 because a private driver config names it for `labwc` and `sway`: zink on this
-GPU offers OpenGL 2.1 and GLES 2.0 where software rendering offers 4.5, so
-every other GL program stays in software unless run through `gpu-run` — a
-program that needs more than 2.1 then runs slowly instead of failing. And if the
-compositor's output does not come up on the GPU, the script falls back to
-software rendering — wlroots' pixman renderer, with Chapter 33's accelerator
-underneath — and says so. `ISH_DISPLAY_GPU=0` starts there.
+GPU offers OpenGL 2.1 where software rendering offers 4.5, so a GL program
+started from a shell stays in software unless run through `gpu-run` — a program
+that needs more than 2.1 then runs slowly instead of failing. Since 575 the
+desktop's menus go the other way: they try the GPU first and retry in software
+only when the program cannot start there. And if the compositor's output does
+not come up on the GPU, the script falls back to software rendering — wlroots'
+pixman renderer, with Chapter 33's accelerator underneath — and says so.
+`ISH_DISPLAY_GPU=0` starts there.
+
+zink's own report is GLES 2.0, because the one extension ES 3.0 needs that it
+lacks is transform feedback, which MoltenVK does not have. Everything else ES
+3.0 asks for is there, so since 575 `gpu-run`, the menus' GPU attempt and the
+GPU default tell Mesa 3.0 (`MESA_GLES_VERSION_OVERRIDE`), and SuperTuxKart runs
+its full renderer instead of warning that the driver is too old; a program that
+uses transform feedback would misdraw. Getting games to draw right on the GPU
+found two more bugs underneath. Mesa's glthread turned a draw from client-side
+vertex arrays into a call zink's context here does not have, and drew nothing,
+so `setup-gpu.sh` turns glthread off for zink. And the MoltenVK fork decided
+whether a draw was a triangle fan from the pipeline's first topology rather
+than the draw's own, so after one fan every string SuperTuxKart drew came out
+as wedges.
+
+Games want a gamepad, and since 575 the app gives them one in this chapter's
+pattern: the display menu's **On-Screen Gamepad** draws sticks, a d-pad and
+buttons over the desktop, and the guest finds an Xbox-style pad at
+`/dev/input/event0`, an evdev node any SDL game reads without being told.
+Tilt steering works its left stick from the device's motion sensors.
+`/AOK/docs/gamepad.md` is the user's side.
 
 ### What the desktop found, and what is still open
 

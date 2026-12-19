@@ -118,6 +118,16 @@ to do with SQLite.
 That is correct, and it has two consequences that shape everything else in this
 chapter: the transaction is long, and it holds a file lock the entire time.
 
+Until 575 it did. Since then the *mutex* is still held across the host call —
+that is what keeps the operation atomic against other writers in the process —
+but the SQLite lock is not. `db_begin_write` takes only `fs->lock`; the
+`BEGIN IMMEDIATE` waits for the first statement that needs it
+(`db_txn_begin_sql`), and an operation whose host call comes first gives the lock
+back before it (`db_release_sql`). Rename now renames on the host first and
+records it after; `open` with `O_CREAT`, `rmdir` and `link`'s recovery release
+the lock before their host calls. A crash between the two halves leaves what a
+crash between the host call and the commit always could.
+
 ## 17.4 One mutex, and 78% of wall clock
 
 The first consequence showed up as a performance mystery: concurrent guest tasks
@@ -176,9 +186,9 @@ field reports looked like:
 > at guest task exit), in `fakefs_migrate` during a mount, or simply in
 > `realfs_unlink` with a transaction open and no sqlite frame in sight.
 
-The fix is a quiesce gate. Before the app suspends, it blocks *new* transactions
-and waits for in-flight ones to drain, so the process reaches a state where no
-fakefs lock is held.
+The first fix was a quiesce gate. Before the app suspends, it blocks *new*
+transactions and waits for in-flight ones to drain, so the process reaches a
+state where no fakefs lock is held.
 
 Four design choices in that gate are worth pulling out.
 
@@ -201,12 +211,21 @@ after five seconds, because a backgrounded-but-alive app that stays frozen is a
 different bug — the symptom was `sshd` accepting connections while sessions hung
 before ever reaching a shell.
 
-And the honest ending: this is not fully gone, by design. The gate waits two
-seconds; a transaction that takes longer is still reachable, and the residual
-reports are the escape hatch rather than a defect. Three commits in build 549
-took it from a recurring crash — 41 reports across builds 516–545 — to a rare
-one, and the remaining cases are a bounded, understood risk rather than a
-mystery.
+Three commits in build 549 took it from a recurring crash — 41 reports across
+builds 516–545 — to a rare one. The rare one was the gate's own limit: it waits
+two seconds, and a transaction holding its lock across a host rename that iOS
+was slow to finish in the background outlasted it (a 573 report: reopened after
+a few minutes in the background, the app was gone).
+
+575 removed the reason the wait was needed, by Section 17.3's change: no write
+holds the SQLite lock across a host call any more. So there are now two gates.
+The snapshot gate (`fakefs_quiesce_begin`) still waits for whole operations,
+because a snapshot must not see half of one. The suspension gate
+(`fakefs_suspend_quiesce_begin`) waits only for SQLite locks, which are held for
+the moment it takes to write a row; a write that arrives while it is set parks
+before its `BEGIN`, holding only the in-process mutex, which iOS does not care
+about. `fs/fake-write-lock-test.c` holds a host call open in one thread and
+checks that the suspension gate drains while it is still running.
 
 ## 17.6 Building one, rebuilding one, moving one
 
@@ -282,7 +301,8 @@ this project is what the platform forbids.
 [fs/fake-inode-reuse-test.c](../../fs/fake-inode-reuse-test.c),
 [fs/fake-lockstats.h](../../fs/fake-lockstats.h),
 [tools/fakefsify.c](../../tools/fakefsify.c), [kernel/fs.c](../../kernel/fs.c)
-(`fd_copy_range`), `app/AppDelegate.m` (the suspension gate),
+(`fd_copy_range`), `app/SuspendGuard.m` (the suspension gate),
+[fs/fake-write-lock-test.c](../../fs/fake-write-lock-test.c),
 `tests/manual/sendfile_vhangup.c`.
 
 *Story:* `0xdead10cc` — 41 crash reports across builds 516–545, all of them iOS

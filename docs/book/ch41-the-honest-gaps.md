@@ -557,9 +557,11 @@ the same place:
   driver hears of the failure when the host declares the context fatal, and
   aborts.
 - **Bounded by the distributions.** Alpine builds no virgl GL driver at all, so
-  GL goes through zink on top of Venus — and zink here is GL 2.1 and GLES 2.0,
-  so GL programs stay on llvmpipe unless told otherwise, and only the
-  compositor is pointed at the GPU by default. Alpine's i386 and riscv64
+  GL goes through zink on top of Venus — and zink here is GL 2.1 and, with no
+  transform feedback in MoltenVK, GLES 2.0 by its own report (told 3.0 since
+  575, which is right for everything but transform feedback). So a GL program
+  from a shell stays on llvmpipe unless told otherwise; the compositor and,
+  since 575, programs from the desktop's menus try the GPU first. Alpine's i386 and riscv64
   builds have no Venus driver either, so those guests stay on software
   rendering. And Mesa 25.2 and later will not start zink at all without
   `robustness2`'s `nullDescriptor`, which MoltenVK reported as absent: until
