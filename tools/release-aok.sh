@@ -134,6 +134,17 @@ archive_default_path() {
 archive_build() {
     require_cmd xcodebuild
     out="${1:-$(archive_default_path)}"
+    # A fresh clone (the clean copy of a tag an App Store archive should come
+    # from) has dash's generated sources but not its config.h, and Meson
+    # refuses the tree without it. The release workflow configures it the
+    # same way; configure only -- see tools/configure-dash.sh.
+    if [ -f "$repo_root/deps/dash/src/aok_mksignames.c" ] && [ ! -f "$repo_root/deps/dash/config.h" ]; then
+        note "Configuring deps/dash (no config.h in this checkout)"
+        (cd "$repo_root/deps/dash" && ../../tools/configure-dash.sh --quiet)
+    fi
+    # Keeps helix-term's build.rs from cloning grammars AOK never uses.
+    HELIX_DISABLE_AUTO_GRAMMAR_BUILD=1
+    export HELIX_DISABLE_AUTO_GRAMMAR_BUILD
     note "Archiving to: $out"
     xcodebuild \
         -project "$project" \
