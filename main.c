@@ -542,7 +542,7 @@ static void *quiesce_test_thread(void *arg) {
         delay_ms = 0;
     usleep((useconds_t) delay_ms * 1000);
     unsigned straggling = 0;
-    bool drained = fakefs_quiesce_begin(2000, &straggling);
+    bool drained = fakefs_suspend_quiesce_begin(2000, &straggling);
     // The pager gets the same gate, for the same reason the app applies it: it
     // writes guest memory to a file, and being mid-write when the process is
     // frozen is not a state to be in. Exercised here so the CLI can test it.
@@ -556,7 +556,7 @@ static void *quiesce_test_thread(void *arg) {
     if (hold_ms < 0)
         hold_ms = 0;
     usleep((useconds_t) hold_ms * 1000);
-    fakefs_quiesce_end();
+    fakefs_suspend_quiesce_end();
     swap_quiesce_end();
     fprintf(stderr, "[quiesce] lifted\n");
     return NULL;

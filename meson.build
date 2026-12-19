@@ -1044,6 +1044,12 @@ if not meson.is_cross_build()
 
     # No gadget may read a vector register across a call that can reach C:
     # save_c keeps general registers only, and on an A10X the TLB slow path
+    # A fakefs write holds no SQLite lock across its host call, and the
+    # suspension quiesce knows it. See the test's header.
+    fakefs_write_lock_test = executable('fakefs_write_lock_test', ['fs/fake-write-lock-test.c'],
+        include_directories: includes, link_with: libfakefs)
+    test('fakefs_write_lock', fakefs_write_lock_test)
+
     # came back with v0 changed (a4e9b84fc). The checker reads the assembled
     # objects, Mach-O ones, so this is for an Apple silicon host.
     if host_machine.cpu_family() == 'aarch64' and host_machine.system() == 'darwin'

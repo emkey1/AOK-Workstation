@@ -98,7 +98,7 @@ static void ISHQuiesceForSuspension(void) {
     ishQuiesceStayLogged = false;
     unsigned generation = ++ishQuiesceGeneration;
     unsigned stragglers = 0;
-    bool drained = fakefs_quiesce_begin(2000, &stragglers);
+    bool drained = fakefs_suspend_quiesce_begin(2000, &stragglers);
     // The pager writes guest memory to a file, so it needs the same treatment
     // and for the same reason: being mid-write when iOS freezes us is not a
     // state to be in. It stops new EVICTION only -- a fault already in flight
@@ -161,7 +161,7 @@ static void ISHQuiesceHoldElapsed(unsigned generation) {
         // the gate. Lifting it here as well costs nothing and covers a
         // transition that has not reported yet.
         ishQuiesced = false;
-        fakefs_quiesce_end();
+        fakefs_suspend_quiesce_end();
         swap_quiesce_end();
         return;
     }
@@ -189,7 +189,7 @@ static void ISHQuiesceHoldElapsed(unsigned generation) {
         }
     }
     ishQuiesced = false;
-    fakefs_quiesce_end();
+    fakefs_suspend_quiesce_end();
     swap_quiesce_end();
     // Rebuild the listeners here too. Not because they were damaged -- if this
     // runs, iOS never froze us -- but so the saved list does not stay populated
@@ -405,7 +405,7 @@ void ISHSuspendGuardEnterForeground(void) {
     ishQuiesceDeferredForSave = false;
     // Lift the gate before anything else: guest tasks may be parked on it.
     ishQuiesced = false;
-    fakefs_quiesce_end();
+    fakefs_suspend_quiesce_end();
     swap_quiesce_end();
     // Put the listening sockets back. A no-op unless backgrounding recorded
     // some, which is why this is safe on every foreground transition.

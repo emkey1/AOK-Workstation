@@ -402,6 +402,12 @@ retry:
             }
         }
     }
+    // The FIFO check read the database, which took the SQLite lock; give it
+    // back before the host open (fs->lock stays held, so the create and its
+    // metadata are still one step to every other writer in the process). The
+    // host call holds no file lock: see db_begin_write in fake-db.h.
+    if (open_flags & O_CREAT_)
+        db_release_sql(fs);
     struct fd *fd = realfs.open(mount, host_path, open_flags, 0666);
     if (IS_ERR(fd)) {
         if (open_flags & O_CREAT_)
@@ -485,6 +491,8 @@ static int fakefs_link(struct mount *mount, const char *src, const char *dst) {
     int err = realfs.link(mount, host_src, host_dst);
     if (err == _EEXIST && path_get_inode(fs, dst) == 0) {
         // Recover from a stale host-side temp path that is missing from fakefs.
+        // No SQLite lock across the host calls; see fakefs_open.
+        db_release_sql(fs);
         int cleanup_err = realfs.unlink(mount, host_dst);
         if (cleanup_err == 0 || cleanup_err == _ENOENT)
             err = realfs.link(mount, host_src, host_dst);
@@ -548,7 +556,10 @@ static int fakefs_rmdir(struct mount *mount, const char *path) {
         // only in the metadata, so rmdir("symlink-to-dir") and rmdir("file")
         // still take the normal ENOTDIR path below -- as they must.
         struct ish_stat ishstat;
-        if (path_read_stat(fs, path, &ishstat, NULL) && S_ISDIR(ishstat.mode)) {
+        bool meta_dir = path_read_stat(fs, path, &ishstat, NULL) && S_ISDIR(ishstat.mode);
+        // No SQLite lock across the host call; see fakefs_open.
+        db_release_sql(fs);
+        if (meta_dir) {
             err = realfs.unlink(mount, host_path);
             if (err >= 0)
                 printk("fakefs: removed type-mismatched entry %s (metadata said directory, host did not)\n", path);
@@ -574,13 +585,18 @@ static int fakefs_rename(struct mount *mount, const char *src, const char *dst) 
         name_err = fakefs_host_path(dst, host_dst);
     if (name_err < 0)
         return name_err;
+    // The host rename first, then the metadata: the rename's SQLite lock is
+    // taken by path_rename's first statement, so a slow host rename holds
+    // none. It used to run inside the transaction, and 573 was killed for it
+    // (RUNNINGBOARD 0xdead10cc, a guest thread in renameatx_np). fs->lock,
+    // taken here, still makes the pair one step to every other writer.
     db_begin_write(fs);
-    path_rename(fs, src, dst);
     int err = realfs.rename(mount, host_src, host_dst);
     if (err < 0) {
         db_rollback(fs);
         return err;
     }
+    path_rename(fs, src, dst);
     db_commit(fs);
     return 0;
 }

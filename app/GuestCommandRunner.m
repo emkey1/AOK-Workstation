@@ -163,7 +163,7 @@ static NSString *ISHCommandOutputText(const char *bytes, size_t len, BOOL trunca
     // New transactions would park on it until the 5 s max-hold timer fires;
     // lift it up front instead, exactly as ISHSuspendGuardEnterForeground does.
     // Idempotent when the gate is not engaged.
-    fakefs_quiesce_end();
+    fakefs_suspend_quiesce_end();
 
     // "Open Everything as Default User": run as the same account the user's
     // own workspace terminals sign in as, via su and that account's login

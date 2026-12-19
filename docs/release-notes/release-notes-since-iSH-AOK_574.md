@@ -34,6 +34,12 @@ restored".
 
 ## Fixed
 
+- **iOS could close AOK-Workstation in the background while a file was being
+  renamed.** A rename, delete, create or link held a lock on the filesystem's
+  database for as long as iOS took to do the file operation itself, which in the
+  background can be seconds, and iOS ends an app it suspends holding such a
+  lock. The lock is now taken only after the file operation, for the moment it
+  takes to record it. The Files app's renames and deletes changed the same way.
 - **A System Console that ignored the keyboard.** When two programs opened the
   same console at the same moment, each was given a terminal of its own, and the
   first of them to close left the one on screen connected to nothing: it showed

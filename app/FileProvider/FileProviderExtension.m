@@ -944,8 +944,10 @@ static BOOL ISHFileProviderItemIsChangeable(FileProviderItem *item, NSFileProvid
         if (![self doDelete:[self pathFromURL:suburl mount:mount] mount:mount itemIdentifier:identifier error:error])
             return NO;
     }
+    // The host call before the metadata, so it holds no SQLite lock (the
+    // BEGIN runs at the first statement; see db_begin_write in fs/fake-db.h).
+    // This process is killed for a lock held at suspension as the app is.
     db_begin_write(&mount->db);
-    path_unlink(&mount->db, ISHFileProviderCPath(path));
     const char *hostPath = ISHFileProviderCPath(ISHHostPathForGuestPath(path));
     int err = unlinkat(mount->root_fd, fix_path(hostPath), 0);
     if (err < 0)
@@ -956,6 +958,7 @@ static BOOL ISHFileProviderItemIsChangeable(FileProviderItem *item, NSFileProvid
             *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
         return NO;
     }
+    path_unlink(&mount->db, ISHFileProviderCPath(path));
     db_commit(&mount->db);
     return YES;
 }
@@ -995,8 +998,8 @@ static BOOL ISHFileProviderItemIsChangeable(FileProviderItem *item, NSFileProvid
 }
 
 - (BOOL)doRename:(NSString *)src to:(NSString *)dst mount:(struct fakefs_mount *)mount itemIdentifier:(NSFileProviderItemIdentifier)identifier error:(NSError **)error {
+    // Host first, as in doDelete.
     db_begin_write(&mount->db);
-    path_rename(&mount->db, ISHFileProviderCPath(src), ISHFileProviderCPath(dst));
     int err = renameat(mount->root_fd, fix_path(ISHFileProviderCPath(ISHHostPathForGuestPath(src))),
                        mount->root_fd, fix_path(ISHFileProviderCPath(ISHHostPathForGuestPath(dst))));
     if (err < 0) {
@@ -1005,6 +1008,7 @@ static BOOL ISHFileProviderItemIsChangeable(FileProviderItem *item, NSFileProvid
             *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
         return NO;
     }
+    path_rename(&mount->db, ISHFileProviderCPath(src), ISHFileProviderCPath(dst));
     db_commit(&mount->db);
     return YES;
 }

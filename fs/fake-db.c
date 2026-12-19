@@ -30,6 +30,7 @@ static sqlite3_stmt *db_prepare(struct fakefs_db *fs, const char *stmt) {
 }
 
 bool db_exec(struct fakefs_db *fs, sqlite3_stmt *stmt) {
+    db_txn_begin_sql();
     int err = sqlite3_step(stmt);
     db_check_error(fs);
     return err == SQLITE_ROW;
@@ -43,34 +44,81 @@ void db_exec_reset(struct fakefs_db *fs, sqlite3_stmt *stmt) {
     db_reset(fs, stmt);
 }
 
-// Suspension quiesce gate; see the contract in fake-db.h. Deliberately raw
-// pthread primitives rather than the emulator's lock_t/cond_t: the quiescing
-// side runs on the host UI thread, where `current` is NULL and the
-// task-aware interruptible waits do not apply.
+// The quiesce gates; see the contract in fake-db.h. Deliberately raw pthread
+// primitives rather than the emulator's lock_t/cond_t: the quiescing side runs
+// on the host UI thread, where `current` is NULL and the task-aware
+// interruptible waits do not apply.
+//
+// Two counts, because the two callers want two different things:
+//
+//   ops_in_flight    write operations, from db_begin_write to their commit or
+//                    rollback -- the host operation they make included. A
+//                    snapshot waits for these, so the files and the database
+//                    describe one instant.
+//   locks_in_flight  SQL transactions open on a connection, which is to say a
+//                    SQLite file lock held: a read transaction from its begin,
+//                    a write from the first statement it runs (its BEGIN
+//                    IMMEDIATE is deferred to there, db_txn_begin_sql). iOS
+//                    kills an app suspended holding one, RUNNINGBOARD
+//                    0xdead10cc, so the suspension waits for these alone.
+//
+// A write's host operation comes before its first statement in every fakefs
+// operation, so a host call that is slow -- a backgrounded app's I/O is
+// throttled -- holds the in-process writer mutex but no file lock. It used to
+// hold both: BEGIN IMMEDIATE ran in db_begin_write, the suspension quiesce gave
+// up on the straggler after two seconds, and 573 was killed with a guest
+// thread in fakefs_rename -> renameatx_np (2026-12-17, iPhone17,1).
 static pthread_mutex_t quiesce_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t quiesce_cond = PTHREAD_COND_INITIALIZER;
-static bool quiesce_requested = false;
-static unsigned transactions_in_flight = 0;
+static bool quiesce_full;       // fakefs_quiesce_begin: a snapshot
+static bool quiesce_locks;      // fakefs_suspend_quiesce_begin: a suspension
+static unsigned ops_in_flight = 0;
+static unsigned locks_in_flight = 0;
 
-// Must be called before taking fs->lock, so a task parked here owns nothing.
-static void transaction_enter(void) {
-    pthread_mutex_lock(&quiesce_mutex);
-    while (quiesce_requested)
+// A new transaction of either kind parks while either gate is engaged. Called
+// before taking fs->lock, so a task parked here owns nothing.
+static void quiesce_wait_entry_locked(void) {
+    while (quiesce_full || quiesce_locks)
         pthread_cond_wait(&quiesce_cond, &quiesce_mutex);
-    transactions_in_flight++;
-    pthread_mutex_unlock(&quiesce_mutex);
 }
 
-static void transaction_leave(void) {
+static void read_txn_enter(void) {
     pthread_mutex_lock(&quiesce_mutex);
-    if (transactions_in_flight > 0)
-        transactions_in_flight--;
-    if (transactions_in_flight == 0)
-        pthread_cond_broadcast(&quiesce_cond);
+    quiesce_wait_entry_locked();
+    locks_in_flight++;
     pthread_mutex_unlock(&quiesce_mutex);
 }
 
-bool fakefs_quiesce_begin(unsigned timeout_ms, unsigned *still_in_flight) {
+static void write_op_enter(void) {
+    pthread_mutex_lock(&quiesce_mutex);
+    quiesce_wait_entry_locked();
+    ops_in_flight++;
+    pthread_mutex_unlock(&quiesce_mutex);
+}
+
+// A write about to take its file lock. Under a suspension it waits here
+// instead -- holding fs->lock, the in-process writer mutex, which no file lock
+// is and which nothing that quiesces takes. Under a snapshot it goes on: the
+// snapshot is waiting for it to finish.
+static void write_lock_enter(void) {
+    pthread_mutex_lock(&quiesce_mutex);
+    while (quiesce_locks)
+        pthread_cond_wait(&quiesce_cond, &quiesce_mutex);
+    locks_in_flight++;
+    pthread_mutex_unlock(&quiesce_mutex);
+}
+
+static void quiesce_leave(bool op, bool lock) {
+    pthread_mutex_lock(&quiesce_mutex);
+    if (op && ops_in_flight > 0)
+        ops_in_flight--;
+    if (lock && locks_in_flight > 0)
+        locks_in_flight--;
+    pthread_cond_broadcast(&quiesce_cond);
+    pthread_mutex_unlock(&quiesce_mutex);
+}
+
+static bool quiesce_drain(bool *gate, bool count_ops, unsigned timeout_ms, unsigned *still_in_flight) {
     struct timespec deadline;
     clock_gettime(CLOCK_REALTIME, &deadline);
     deadline.tv_sec += timeout_ms / 1000;
@@ -81,38 +129,61 @@ bool fakefs_quiesce_begin(unsigned timeout_ms, unsigned *still_in_flight) {
     }
 
     pthread_mutex_lock(&quiesce_mutex);
-    quiesce_requested = true;
+    *gate = true;
     int err = 0;
-    while (transactions_in_flight > 0 && err == 0)
+    while ((locks_in_flight > 0 || (count_ops && ops_in_flight > 0)) && err == 0)
         err = pthread_cond_timedwait(&quiesce_cond, &quiesce_mutex, &deadline);
-    unsigned remaining = transactions_in_flight;
+    unsigned remaining = count_ops && ops_in_flight > locks_in_flight ? ops_in_flight : locks_in_flight;
     pthread_mutex_unlock(&quiesce_mutex);
 
     if (still_in_flight != NULL)
         *still_in_flight = remaining;
     // A straggler is possible and must not hang the caller: a transaction can
     // stay open across a blocking host operation (opening a FIFO with no peer,
-    // say), and the caller is running out its own suspension deadline.
+    // say), and the caller is running out its own deadline.
     return remaining == 0;
+}
+
+bool fakefs_quiesce_begin(unsigned timeout_ms, unsigned *still_in_flight) {
+    return quiesce_drain(&quiesce_full, true, timeout_ms, still_in_flight);
+}
+
+bool fakefs_suspend_quiesce_begin(unsigned timeout_ms, unsigned *still_in_flight) {
+    return quiesce_drain(&quiesce_locks, false, timeout_ms, still_in_flight);
 }
 
 void fakefs_quiesce_end(void) {
     pthread_mutex_lock(&quiesce_mutex);
-    quiesce_requested = false;
+    quiesce_full = false;
     pthread_cond_broadcast(&quiesce_cond);
     pthread_mutex_unlock(&quiesce_mutex);
 }
 
-// The lockstats clock starts AFTER transaction_enter: the quiesce gate is a
+void fakefs_suspend_quiesce_end(void) {
+    pthread_mutex_lock(&quiesce_mutex);
+    quiesce_locks = false;
+    pthread_cond_broadcast(&quiesce_cond);
+    pthread_mutex_unlock(&quiesce_mutex);
+}
+
+// The lockstats clock starts AFTER the entry gate: the quiesce gate is a
 // different (and much rarer) wait, and folding it in would inflate the lock
 // numbers every time the app suspends.
 // A thread holds at most one fakefs transaction at a time, so how that
 // transaction was acquired can ride on the thread rather than on the
 // connection (which the fallback path shares between threads).
 static _Thread_local bool txn_exclusive;
+// A write transaction whose BEGIN IMMEDIATE has not run yet: the connection
+// it will run on. NULL once it has (txn_sql_open), and outside a write.
+static _Thread_local struct fakefs_db *txn_sql_pending;
+// This thread's transaction holds a SQLite lock: its BEGIN has run.
+static _Thread_local bool txn_sql_open;
 
 static void db_begin_locked(struct fakefs_db *fs, struct lock_site *site, bool exclusive) {
-    transaction_enter();
+    if (exclusive)
+        write_op_enter();
+    else
+        read_txn_enter();
     txn_exclusive = exclusive;
     // A read transaction on a pooled connection touches nothing shared: its own
     // handle, its own statements, its own WAL snapshot. Only writers need the
@@ -147,25 +218,67 @@ static void db_end_locked(struct fakefs_db *fs, bool exclusive) {
     lockstats_account(fs, t2);
 }
 
-void db_begin_read_at(struct fakefs_db *fs, struct lock_site *site) {
-    db_begin_locked(fs, site, false);
-    db_exec_reset(fs, fs->stmt.begin_deferred);
+// A statement of the transaction's own (begin, commit, rollback), stepped
+// without db_txn_begin_sql -- which is what runs the begin.
+static void db_exec_txn_stmt(struct fakefs_db *fs, sqlite3_stmt *stmt) {
+    sqlite3_step(stmt);
+    db_check_error(fs);
+    sqlite3_reset(stmt);
+    db_check_error(fs);
 }
 
+void db_txn_begin_sql(void) {
+    struct fakefs_db *fs = txn_sql_pending;
+    if (fs == NULL)
+        return;
+    txn_sql_pending = NULL;
+    write_lock_enter();
+    db_exec_txn_stmt(fs, fs->stmt.begin_immediate);
+    txn_sql_open = true;
+}
+
+void db_begin_read_at(struct fakefs_db *fs, struct lock_site *site) {
+    db_begin_locked(fs, site, false);
+    db_exec_txn_stmt(fs, fs->stmt.begin_deferred);
+    txn_sql_pending = NULL;
+    txn_sql_open = true;
+}
+
+// The writer mutex now; the file lock at the first statement. See the gates
+// above for why.
 void db_begin_write_at(struct fakefs_db *fs, struct lock_site *site) {
     db_begin_locked(fs, site, true);
-    db_exec_reset(fs, fs->stmt.begin_immediate);
+    txn_sql_pending = fs;
+    txn_sql_open = false;
+}
+
+static void db_end(struct fakefs_db *fs, sqlite3_stmt *end_stmt) {
+    bool exclusive = txn_exclusive;
+    bool had_lock = txn_sql_open;
+    if (had_lock)
+        db_exec_txn_stmt(fs, end_stmt);
+    txn_sql_pending = NULL;
+    txn_sql_open = false;
+    db_end_locked(fs, exclusive);
+    // A write counts as an operation throughout and as a lock from its BEGIN;
+    // a read is a lock from its begin.
+    quiesce_leave(exclusive, had_lock);
 }
 
 void db_commit(struct fakefs_db *fs) {
-    db_exec_reset(fs, fs->stmt.commit);
-    db_end_locked(fs, txn_exclusive);
-    transaction_leave();
+    db_end(fs, fs->stmt.commit);
 }
 void db_rollback(struct fakefs_db *fs) {
-    db_exec_reset(fs, fs->stmt.rollback);
-    db_end_locked(fs, txn_exclusive);
-    transaction_leave();
+    db_end(fs, fs->stmt.rollback);
+}
+
+void db_release_sql(struct fakefs_db *fs) {
+    if (!txn_exclusive || !txn_sql_open)
+        return;
+    db_exec_txn_stmt(fs, fs->stmt.rollback);
+    txn_sql_open = false;
+    txn_sql_pending = fs;
+    quiesce_leave(false, true);
 }
 
 static void bind_path(sqlite3_stmt *stmt, int i, const char *path) {
@@ -227,6 +340,7 @@ static inode_t fakefs_next_inode_init(struct fakefs_db *fs);
 static inode_t next_inode_mark(struct fakefs_db *fs) {
     // select next_inode from meta
     inode_t mark = 0;
+    db_txn_begin_sql();
     if (sqlite3_step(fs->stmt.next_inode_get) == SQLITE_ROW)
         mark = (inode_t) sqlite3_column_int64(fs->stmt.next_inode_get, 0);
     sqlite3_reset(fs->stmt.next_inode_get);
@@ -248,6 +362,7 @@ inode_t path_create(struct fakefs_db *fs, const char *path, struct ish_stat *sta
         // insert into stats (inode, stat) values (?, ?)
         sqlite3_bind_int64(fs->stmt.path_create_stat, 1, inode);
         sqlite3_bind_blob(fs->stmt.path_create_stat, 2, stat, sizeof(*stat), SQLITE_TRANSIENT);
+        db_txn_begin_sql();
         int err = sqlite3_step(fs->stmt.path_create_stat);
         sqlite3_reset(fs->stmt.path_create_stat);
         if (err == SQLITE_DONE) {
@@ -318,6 +433,7 @@ int inode_xattr_put(struct fakefs_db *fs, inode_t inode, const char *name, const
         sqlite3_bind_zeroblob(stmt, 3, 0);
     else
         sqlite3_bind_blob(stmt, 3, value, (int) size, SQLITE_TRANSIENT);
+    db_txn_begin_sql();
     int err = sqlite3_step(stmt);
     sqlite3_reset(stmt);
     if (err != SQLITE_DONE) {

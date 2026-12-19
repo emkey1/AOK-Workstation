@@ -128,10 +128,26 @@ int fake_db_create_schema(const char *db_path);
 // A transaction holds fs->lock from begin to commit/rollback. The macros exist
 // only so ISH_FAKEFS_LOCKSTATS can attribute the hold to the fakefs entry point
 // that opened it (fakefs_stat, fakefs_unlink, ...) rather than to db_begin_*.
+//
+// A WRITE transaction takes fs->lock -- the in-process writer mutex -- at
+// db_begin_write, and its SQLite lock (BEGIN IMMEDIATE) only at the first
+// statement it runs (db_txn_begin_sql, which db_exec and the raw steps in
+// fake-db.c call). So an operation makes its host call -- rename, unlink,
+// mkdir, the create -- after db_begin_write and BEFORE its first statement,
+// and holds no file lock while the host is slow. See the quiesce gates below
+// for why that matters. A read transaction takes its SQLite lock at begin.
 void db_begin_read_at(struct fakefs_db *fs, struct lock_site *site);
 void db_begin_write_at(struct fakefs_db *fs, struct lock_site *site);
 void db_commit(struct fakefs_db *fs);
 void db_rollback(struct fakefs_db *fs);
+// Runs the pending BEGIN IMMEDIATE of this thread's write transaction, if it
+// has not run yet. Every statement-running helper calls it first.
+void db_txn_begin_sql(void);
+// Inside a write transaction that has only READ so far: ends the SQL
+// transaction, giving up the file lock, and keeps fs->lock, so the operation
+// can make a host call and then write. For an operation that has to look
+// before its host call (fakefs_open's FIFO check). A no-op before the BEGIN.
+void db_release_sql(struct fakefs_db *fs);
 
 #define FAKEFS_DB_BEGIN(fs, which) do {                                       \
     static struct lock_site *_fls_txn;                                 \
@@ -147,8 +163,9 @@ void db_rollback(struct fakefs_db *fs);
 // iOS kills a process that is suspended while holding a file or SQLite lock,
 // with RUNNINGBOARD 0xdead10cc. A fakefs transaction holds one for its whole
 // duration, not merely while executing inside libsqlite3 -- fakefs_unlink and
-// friends keep it open across the real host operation -- so a suspension
-// landing anywhere in that window is fatal. That is what these crashes look
+// friends used to keep it open across the real host operation, before writes
+// deferred their BEGIN (db_begin_write above) -- so a suspension landing
+// anywhere in that window is fatal. That is what these crashes look
 // like in the field: threads caught in db_exec under fakefs_inode_orphaned
 // (fd-table teardown at guest task exit), in fakefs_migrate during a mount, or
 // simply in realfs_unlink with a transaction open and no sqlite frame in sight.
@@ -167,8 +184,18 @@ void db_rollback(struct fakefs_db *fs);
 // it reached zero. It returns false on timeout, having still set the gate: the
 // caller is on a deadline of its own and must not hang, so it reports the
 // stragglers and carries on.
+//
+// Two gates, since a write's host call holds no file lock (db_begin_write
+// above). fakefs_quiesce_begin is for a SNAPSHOT: it waits for whole
+// operations, host calls included, so the files and the database describe one
+// instant. fakefs_suspend_quiesce_begin is for a SUSPENSION: it waits only for
+// SQLite locks to be released, and a write still in its host call parks before
+// taking one (holding fs->lock, which is not a file lock). Each has its own
+// end; new transactions park while either is engaged.
 bool fakefs_quiesce_begin(unsigned timeout_ms, unsigned *still_in_flight);
 void fakefs_quiesce_end(void);
+bool fakefs_suspend_quiesce_begin(unsigned timeout_ms, unsigned *still_in_flight);
+void fakefs_suspend_quiesce_end(void);
 
 bool db_exec(struct fakefs_db *fs, sqlite3_stmt *stmt);
 void db_reset(struct fakefs_db *fs, sqlite3_stmt *stmt);
