@@ -1,6 +1,6 @@
 # Release Notes Since `builds/iSH-AOK_574`
 
-Version 1.3.2, build 575. COMMITS commits. Mostly Wayland games: an on-screen
+Version 1.3.2, build 575. 36 commits. Mostly Wayland games: an on-screen
 gamepad with tilt steering, two-finger scrolling, and fixes that get
 SuperTuxKart, SuperTux and Neverball drawing right on the GPU, with OpenGL ES
 3.0. Around them: a fix for iOS closing the app in the background, `exec` in
@@ -123,4 +123,20 @@ restored".
 
 ## Tested
 
-TESTED
+- **The full release gate** on an M5 MacBook Air, on the code of this build: no
+  failures on Alpine arm64 (461 tests), i386 (484), amd64 (485) and riscv64
+  (450), Devuan arm64 (461) and amd64 (485), the seven configuration passes
+  (zram, zswap, the memory guard, cross-device, crypto, pixman and a shared real
+  filesystem) and the native-mode leg (119).
+- **On an M4 iPad Pro** (iPadOS 27.0), each root booted under its own init:
+  Alpine 3.24 aarch64 (446 tests), x86_64 (529) and Alpine 3.23 riscv64 (436)
+  with no failures; Devuan 6 arm64 (446) and Alpine 3.24 i386 (510) each with
+  one, the same one: `inet_bind_conflict` found no free port for one of its
+  2352 pairs, a failure of the test's own setup rather than of a bind. It passed
+  every time run alone on both roots, and now says why when it happens.
+- **The fixes each have a test that fails without them**: `fakefs_write_lock`
+  (three checks), `native_dead_stream` (6 of 36 echoes carried stale output),
+  `poll_default_mask` (a case per file type, checked against Linux) and
+  `native_dash_exec_pid` (two pids, where there should be one).
+
+**Not run:** the end-to-end test, and anything on an iPhone.
