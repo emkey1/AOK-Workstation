@@ -508,6 +508,20 @@ x87 code (#692) went from 234 to 150 ns a point on a Mac, at single precision
 from 237 to 151. `x87_kat_fast` holds the fast route to 62,208 of the Ryzen's
 answers, and `x87_top_paths` every way TOP is set without a push or a pop.
 
+SSE and AVX had a chain of their own. Their gadgets compute on the host's
+vector unit, whose status register, FPSR, holds the guest's live MXCSR flags,
+and every add, subtract, multiply and divide read FPSR before its operation.
+Reading FPSR waits for every floating-point operation in flight, so each
+instruction waited for the one before it. Only multiply and divide ever
+needed the value, and only when a lane's result could come out exactly at the
+smallest normal, where x86 decides tininess after rounding and the host
+before; that can be ruled out beforehand from the operands' exponent fields,
+and FMA's equivalent from the product's lowest bit. In 577 the read happens
+only then. The scalar SSE version of #692's transform went from 141 to 57 ns
+a point on an M4, packed from 36 to 17. `i386_sse_tiny` and `amd64_sse_tiny`
+hold cases at each edge of each window, and fail if any edge is moved in by
+one.
+
 ## 5.9 Vectors
 
 `union xmm_reg xmm[16]` covers SSE, and the arm64 guest's `V0`–`V31` reuse

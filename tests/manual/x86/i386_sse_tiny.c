@@ -7,187 +7,281 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-static const struct { char k; uint64_t a, b; } cases[] = {
-    {'s', 0x35a9735aull, 0xa4160bdull},
-    {'s', 0x35a9735aull, 0xa4160beull},
-    {'s', 0x35f953a6ull, 0xa036d09ull},
-    {'s', 0x35934f06ull, 0xa5e71c6ull},
-    {'s', 0x35934f06ull, 0xa5e71c7ull},
-    {'s', 0xb5b28993ull, 0xa378928ull},
-    {'s', 0x35d351d2ull, 0xa1b104eull},
-    {'s', 0x35862e3full, 0xa743544ull},
-    {'s', 0xb5862e3full, 0xa743545ull},
-    {'s', 0xb5894597ull, 0xa6eb575ull},
-    {'s', 0x35894597ull, 0xa6eb576ull},
-    {'s', 0xb5e91f84ull, 0xa0c8f98ull},
-    {'s', 0x35c497c8ull, 0xa26adf1ull},
-    {'s', 0xb58c0c74ull, 0xa69f9d0ull},
-    {'s', 0xb5aecee4ull, 0xa3b7381ull},
-    {'s', 0xb5ca98ccull, 0xa21bd6bull},
-    {'s', 0xb5876c82ull, 0xa71f759ull},
-    {'s', 0x35876c82ull, 0xa71f75aull},
-    {'s', 0xb5f4712eull, 0xa060d5cull},
-    {'s', 0xb5c0f3a7ull, 0xa29d327ull},
-    {'s', 0x359b7b3aull, 0xa52c07full},
-    {'s', 0x359b7b3aull, 0xa52c080ull},
-    {'s', 0xb584cca8ull, 0xa76bf7eull},
-    {'s', 0x358b0051ull, 0xa6bbd28ull},
-    {'S', 0x85f66aull, 0x3f85f66bull},
-    {'S', 0xc740caull, 0x3fc740cbull},
-    {'S', 0xede24aull, 0x3fede24bull},
-    {'S', 0x910bdeull, 0x3f910bdfull},
-    {'S', 0xa511e9ull, 0x3fa511eaull},
-    {'S', 0xb5a658ull, 0x3fb5a659ull},
-    {'S', 0x9276f2ull, 0x3f9276f3ull},
-    {'S', 0xc53530ull, 0x3fc53531ull},
-    {'S', 0x8f13cfull, 0x3f8f13d0ull},
-    {'S', 0xc913b2ull, 0x3fc913b3ull},
-    {'S', 0xa77c54ull, 0x3fa77c55ull},
-    {'S', 0xc7b681ull, 0x3fc7b682ull},
-    {'S', 0xe876d3ull, 0x3fe876d4ull},
-    {'S', 0xd74bdcull, 0x3fd74bddull},
-    {'S', 0x972209ull, 0x3f97220aull},
-    {'S', 0x8d30ecull, 0x3f8d30edull},
-    {'d', 0x3eb923a794e3bf91ull, 0x1445dd56407b717ull},
-    {'d', 0x3eb30185a38fd547ull, 0x14af05e4aa8efdfull},
-    {'d', 0xbeb18f135f557203ull, 0x14d28b5836d8a77ull},
-    {'d', 0x3eb18f135f557203ull, 0x14d28b5836d8a78ull},
-    {'d', 0xbebb64ce8c38fb29ull, 0x142b0bc83d9f367ull},
-    {'d', 0xbeb907a71012f037ull, 0x144749e551a7573ull},
-    {'d', 0x3eb907a71012f037ull, 0x144749e551a7574ull},
-    {'d', 0x3eb9e7760f4205b4ull, 0x143c3e29a318f3aull},
-    {'d', 0xbeb7f15034b9b5dfull, 0x145626b6166e4f1ull},
-    {'d', 0x3eb881edae2eb154ull, 0x144e43baf1b6aedull},
-    {'d', 0xbeb881edae2eb154ull, 0x144e43baf1b6aeeull},
-    {'d', 0x3ebc6f876d76b07eull, 0x142016c698a2f86ull},
-    {'d', 0xbebc6f876d76b07eull, 0x142016c698a2f87ull},
-    {'d', 0x3eb7731a506bf2efull, 0x145d583cb262262ull},
-    {'d', 0xbebec66a95e761d1ull, 0x140a30857e35921ull},
-    {'d', 0x3eb5c90a7403e430ull, 0x14780879cabd028ull},
-    {'D', 0x19be4b49b64a07ull, 0x3ff9be4b49b64a08ull},
-    {'D', 0x112bd4faecbd37ull, 0x3ff12bd4faecbd38ull},
-    {'D', 0x1830e01e398f0full, 0x3ff830e01e398f10ull},
-    {'D', 0x12a3af6b0a18e7ull, 0x3ff2a3af6b0a18e8ull},
-    {'D', 0x15790fc1d3fcfeull, 0x3ff5790fc1d3fcffull},
-    {'D', 0x1eeeac26e87554ull, 0x3ffeeeac26e87555ull},
-    {'D', 0x16bf467d2caf81ull, 0x3ff6bf467d2caf82ull},
-    {'D', 0x1f646e0a097c96ull, 0x3fff646e0a097c97ull},
-    {'D', 0x113deeab1031cfull, 0x3ff13deeab1031d0ull},
-    {'D', 0x18ede0c3baea9dull, 0x3ff8ede0c3baea9eull},
-    {'D', 0x1ca02192b1d3f1ull, 0x3ffca02192b1d3f2ull},
-    {'D', 0x1d17f9e01f5056ull, 0x3ffd17f9e01f5057ull},
-    {'c', 0x380fffffffffffffull, 0x0ull},
-    {'c', 0xb80fffffffffffffull, 0x0ull},
-    {'c', 0x380ffffffffffffeull, 0x0ull},
-    {'c', 0xb80ffffffffffffeull, 0x0ull},
-    {'c', 0x380ffffffffffffdull, 0x0ull},
-    {'c', 0xb80ffffffffffffdull, 0x0ull},
-    {'c', 0x380ffffffff00000ull, 0x0ull},
-    {'c', 0xb80ffffffff00000ull, 0x0ull},
-    {'c', 0x380ffffff0000000ull, 0x0ull},
-    {'c', 0xb80ffffff0000000ull, 0x0ull},
-    {'c', 0x380fffffe0000001ull, 0x0ull},
-    {'c', 0xb80fffffe0000001ull, 0x0ull},
-    {'c', 0x380fffffe0000000ull, 0x0ull},
-    {'c', 0xb80fffffe0000000ull, 0x0ull},
-    {'c', 0x380fffffdfffffffull, 0x0ull},
-    {'c', 0xb80fffffdfffffffull, 0x0ull},
-    {'c', 0x380fffffc0000000ull, 0x0ull},
-    {'c', 0xb80fffffc0000000ull, 0x0ull},
+static const struct { char k; uint64_t a, b, c; } cases[] = {
+    {'s', 0x35a9735aull, 0xa4160bdull, 0},
+    {'s', 0x35a9735aull, 0xa4160beull, 0},
+    {'s', 0x35f953a6ull, 0xa036d09ull, 0},
+    {'s', 0x35934f06ull, 0xa5e71c6ull, 0},
+    {'s', 0x35934f06ull, 0xa5e71c7ull, 0},
+    {'s', 0xb5b28993ull, 0xa378928ull, 0},
+    {'s', 0x35d351d2ull, 0xa1b104eull, 0},
+    {'s', 0x35862e3full, 0xa743544ull, 0},
+    {'s', 0xb5862e3full, 0xa743545ull, 0},
+    {'s', 0xb5894597ull, 0xa6eb575ull, 0},
+    {'s', 0x35894597ull, 0xa6eb576ull, 0},
+    {'s', 0xb5e91f84ull, 0xa0c8f98ull, 0},
+    {'s', 0x35c497c8ull, 0xa26adf1ull, 0},
+    {'s', 0xb58c0c74ull, 0xa69f9d0ull, 0},
+    {'s', 0xb5aecee4ull, 0xa3b7381ull, 0},
+    {'s', 0xb5ca98ccull, 0xa21bd6bull, 0},
+    {'s', 0xb5876c82ull, 0xa71f759ull, 0},
+    {'s', 0x35876c82ull, 0xa71f75aull, 0},
+    {'s', 0xb5f4712eull, 0xa060d5cull, 0},
+    {'s', 0xb5c0f3a7ull, 0xa29d327ull, 0},
+    {'s', 0x359b7b3aull, 0xa52c07full, 0},
+    {'s', 0x359b7b3aull, 0xa52c080ull, 0},
+    {'s', 0xb584cca8ull, 0xa76bf7eull, 0},
+    {'s', 0x358b0051ull, 0xa6bbd28ull, 0},
+    {'S', 0x85f66aull, 0x3f85f66bull, 0},
+    {'S', 0xc740caull, 0x3fc740cbull, 0},
+    {'S', 0xede24aull, 0x3fede24bull, 0},
+    {'S', 0x910bdeull, 0x3f910bdfull, 0},
+    {'S', 0xa511e9ull, 0x3fa511eaull, 0},
+    {'S', 0xb5a658ull, 0x3fb5a659ull, 0},
+    {'S', 0x9276f2ull, 0x3f9276f3ull, 0},
+    {'S', 0xc53530ull, 0x3fc53531ull, 0},
+    {'S', 0x8f13cfull, 0x3f8f13d0ull, 0},
+    {'S', 0xc913b2ull, 0x3fc913b3ull, 0},
+    {'S', 0xa77c54ull, 0x3fa77c55ull, 0},
+    {'S', 0xc7b681ull, 0x3fc7b682ull, 0},
+    {'S', 0xe876d3ull, 0x3fe876d4ull, 0},
+    {'S', 0xd74bdcull, 0x3fd74bddull, 0},
+    {'S', 0x972209ull, 0x3f97220aull, 0},
+    {'S', 0x8d30ecull, 0x3f8d30edull, 0},
+    {'d', 0x3eb923a794e3bf91ull, 0x1445dd56407b717ull, 0},
+    {'d', 0x3eb30185a38fd547ull, 0x14af05e4aa8efdfull, 0},
+    {'d', 0xbeb18f135f557203ull, 0x14d28b5836d8a77ull, 0},
+    {'d', 0x3eb18f135f557203ull, 0x14d28b5836d8a78ull, 0},
+    {'d', 0xbebb64ce8c38fb29ull, 0x142b0bc83d9f367ull, 0},
+    {'d', 0xbeb907a71012f037ull, 0x144749e551a7573ull, 0},
+    {'d', 0x3eb907a71012f037ull, 0x144749e551a7574ull, 0},
+    {'d', 0x3eb9e7760f4205b4ull, 0x143c3e29a318f3aull, 0},
+    {'d', 0xbeb7f15034b9b5dfull, 0x145626b6166e4f1ull, 0},
+    {'d', 0x3eb881edae2eb154ull, 0x144e43baf1b6aedull, 0},
+    {'d', 0xbeb881edae2eb154ull, 0x144e43baf1b6aeeull, 0},
+    {'d', 0x3ebc6f876d76b07eull, 0x142016c698a2f86ull, 0},
+    {'d', 0xbebc6f876d76b07eull, 0x142016c698a2f87ull, 0},
+    {'d', 0x3eb7731a506bf2efull, 0x145d583cb262262ull, 0},
+    {'d', 0xbebec66a95e761d1ull, 0x140a30857e35921ull, 0},
+    {'d', 0x3eb5c90a7403e430ull, 0x14780879cabd028ull, 0},
+    {'D', 0x19be4b49b64a07ull, 0x3ff9be4b49b64a08ull, 0},
+    {'D', 0x112bd4faecbd37ull, 0x3ff12bd4faecbd38ull, 0},
+    {'D', 0x1830e01e398f0full, 0x3ff830e01e398f10ull, 0},
+    {'D', 0x12a3af6b0a18e7ull, 0x3ff2a3af6b0a18e8ull, 0},
+    {'D', 0x15790fc1d3fcfeull, 0x3ff5790fc1d3fcffull, 0},
+    {'D', 0x1eeeac26e87554ull, 0x3ffeeeac26e87555ull, 0},
+    {'D', 0x16bf467d2caf81ull, 0x3ff6bf467d2caf82ull, 0},
+    {'D', 0x1f646e0a097c96ull, 0x3fff646e0a097c97ull, 0},
+    {'D', 0x113deeab1031cfull, 0x3ff13deeab1031d0ull, 0},
+    {'D', 0x18ede0c3baea9dull, 0x3ff8ede0c3baea9eull, 0},
+    {'D', 0x1ca02192b1d3f1ull, 0x3ffca02192b1d3f2ull, 0},
+    {'D', 0x1d17f9e01f5056ull, 0x3ffd17f9e01f5057ull, 0},
+    {'s', 0x357fffffull, 0xa7fffffull, 0},
+    {'s', 0x357fffffull, 0xa7ffffeull, 0},
+    {'s', 0xb57ffffeull, 0xa7fffffull, 0},
+    {'s', 0x1fffffffull, 0x1fffffffull, 0},
+    {'s', 0x9fffffffull, 0x1ffffffeull, 0},
+    {'s', 0x1ffffffeull, 0x1fffffffull, 0},
+    {'s', 0x80ffffffull, 0x3effffffull, 0},
+    {'s', 0x80ffffffull, 0x3efffffeull, 0},
+    {'s', 0xfffffeull, 0x3effffffull, 0},
+    {'s', 0x3effffffull, 0xffffffull, 0},
+    {'s', 0xbeffffffull, 0xfffffeull, 0},
+    {'s', 0x3efffffeull, 0xffffffull, 0},
+    {'S', 0xa7fffffull, 0x49800000ull, 0},
+    {'S', 0xa7fffffull, 0x49800001ull, 0},
+    {'S', 0xa7ffffeull, 0x49800000ull, 0},
+    {'S', 0x3f7fffffull, 0x7e800000ull, 0},
+    {'S', 0x3f7fffffull, 0x7e800001ull, 0},
+    {'S', 0x3f7ffffeull, 0x7e800000ull, 0},
+    {'S', 0xffffffull, 0x40000000ull, 0},
+    {'S', 0xffffffull, 0x40000001ull, 0},
+    {'S', 0xfffffeull, 0x40000000ull, 0},
+    {'S', 0x3fffffffull, 0x7f000000ull, 0},
+    {'S', 0x3fffffffull, 0x7f000001ull, 0},
+    {'S', 0x3ffffffeull, 0x7f000000ull, 0},
+    {'d', 0xbeafffffffffffffull, 0x14fffffffffffffull, 0},
+    {'d', 0x3eafffffffffffffull, 0x14ffffffffffffeull, 0},
+    {'d', 0x3eaffffffffffffeull, 0x14fffffffffffffull, 0},
+    {'d', 0x9fffffffffffffffull, 0x1fffffffffffffffull, 0},
+    {'d', 0x9fffffffffffffffull, 0x1ffffffffffffffeull, 0},
+    {'d', 0x1ffffffffffffffeull, 0x1fffffffffffffffull, 0},
+    {'d', 0x1fffffffffffffull, 0x3fdfffffffffffffull, 0},
+    {'d', 0x801fffffffffffffull, 0x3fdffffffffffffeull, 0},
+    {'d', 0x801ffffffffffffeull, 0x3fdfffffffffffffull, 0},
+    {'d', 0x3fdfffffffffffffull, 0x1fffffffffffffull, 0},
+    {'d', 0xbfdfffffffffffffull, 0x1ffffffffffffeull, 0},
+    {'d', 0xbfdffffffffffffeull, 0x1fffffffffffffull, 0},
+    {'D', 0x14fffffffffffffull, 0x4130000000000000ull, 0},
+    {'D', 0x14fffffffffffffull, 0x4130000000000001ull, 0},
+    {'D', 0x14ffffffffffffeull, 0x4130000000000000ull, 0},
+    {'D', 0x3fefffffffffffffull, 0x7fd0000000000000ull, 0},
+    {'D', 0x3fefffffffffffffull, 0x7fd0000000000001ull, 0},
+    {'D', 0x3feffffffffffffeull, 0x7fd0000000000000ull, 0},
+    {'D', 0x1fffffffffffffull, 0x4000000000000000ull, 0},
+    {'D', 0x1fffffffffffffull, 0x4000000000000001ull, 0},
+    {'D', 0x1ffffffffffffeull, 0x4000000000000000ull, 0},
+    {'D', 0x3fffffffffffffffull, 0x7fe0000000000000ull, 0},
+    {'D', 0x3fffffffffffffffull, 0x7fe0000000000001ull, 0},
+    {'D', 0x3ffffffffffffffeull, 0x7fe0000000000000ull, 0},
+    {'c', 0x380fffffffffffffull, 0x0ull, 0},
+    {'c', 0xb80fffffffffffffull, 0x0ull, 0},
+    {'c', 0x380ffffffffffffeull, 0x0ull, 0},
+    {'c', 0xb80ffffffffffffeull, 0x0ull, 0},
+    {'c', 0x380ffffffffffffdull, 0x0ull, 0},
+    {'c', 0xb80ffffffffffffdull, 0x0ull, 0},
+    {'c', 0x380ffffffff00000ull, 0x0ull, 0},
+    {'c', 0xb80ffffffff00000ull, 0x0ull, 0},
+    {'c', 0x380ffffff0000000ull, 0x0ull, 0},
+    {'c', 0xb80ffffff0000000ull, 0x0ull, 0},
+    {'c', 0x380fffffe0000001ull, 0x0ull, 0},
+    {'c', 0xb80fffffe0000001ull, 0x0ull, 0},
+    {'c', 0x380fffffe0000000ull, 0x0ull, 0},
+    {'c', 0xb80fffffe0000000ull, 0x0ull, 0},
+    {'c', 0x380fffffdfffffffull, 0x0ull, 0},
+    {'c', 0xb80fffffdfffffffull, 0x0ull, 0},
+    {'c', 0x380fffffc0000000ull, 0x0ull, 0},
+    {'c', 0xb80fffffc0000000ull, 0x0ull, 0},
+    {'f', 0xb482e357ull, 0x16ef4799ull, 0xbf4adb1ull},
+    {'f', 0xa795829bull, 0x239a6c6dull, 0xbb45fc6ull},
+    {'f', 0x11078bd1ull, 0x3a0d52cfull, 0x8b95a7b3ull},
+    {'f', 0xbb108e39ull, 0x103cfff7ull, 0xbd571f4ull},
+    {'f', 0x99b20aa3ull, 0x31f406f5ull, 0xc29b6f9ull},
+    {'f', 0x29954b7dull, 0x21ba3a2bull, 0x8bd93588ull},
+    {'f', 0x92ee970bull, 0x385406baull, 0xbc59b58ull},
+    {'f', 0x9bb5286full, 0x2f045c53ull, 0xb3b5459ull},
+    {'f', 0x20f12d3bull, 0x2a149427ull, 0x8b8bf9b7ull},
+    {'f', 0x188a9f3full, 0x322f2f41ull, 0x8b3db8e1ull},
+    {'f', 0x98be1343ull, 0x32086e95ull, 0xb4a98a9ull},
+    {'f', 0x1c12a587ull, 0x2ed5efc9ull, 0x8b751a26ull},
+    {'f', 0xac4e0e55ull, 0x1d720c24ull, 0xa42d342ull},
+    {'f', 0x9e10101bull, 0x2b3c07b3ull, 0x9d3a032ull},
+    {'f', 0x33deb145ull, 0x15bb0de2ull, 0x8a22b781ull},
+    {'f', 0xbbeff00dull, 0xdfa0625ull, 0xa6a561full},
+    {'f', 0x3d323979ull, 0xc0231deull, 0x89b547aeull},
+    {'f', 0x8d889ed9ull, 0x3bd7f621ull, 0x9e68165ull},
+    {'F', 0x1bf1c244298cb3a5ull, 0x27402a1507a903d3ull, 0x8341f0f973f3d184ull},
+    {'F', 0x7f9118b000f49c9ull, 0x3b4422b3065adf87ull, 0x834f8c4b85ab4267ull},
+    {'F', 0xe3068739d1de2a1ull, 0x35000ea9efc57e9full, 0x8340777d476f4f35ull},
+    {'F', 0x2185d39d9a2ef80full, 0x21b110b4b0470911ull, 0x834747a18e91ca20ull},
+    {'F', 0x90f7cf20d953ee27ull, 0x3230d34451775e69ull, 0x3390982040bc3eaull},
+    {'F', 0x3ce4fd587bdc968bull, 0x6424ce99c82bdbaull, 0x833801e9664eaeebull},
+    {'F', 0x93b57b6fbfeaa155ull, 0x2f72c316886fac03ull, 0x33930cc5ac3be16ull},
+    {'F', 0x232b12aad42fddbbull, 0x20003a3bda95411aull, 0x833b7533c621dd35ull},
+    {'F', 0xb035b0ee2ac34447ull, 0x12c7051445119c0eull, 0x30f353922b2a725ull},
+    {'F', 0x9dcc77028aa4248dull, 0x253190b17a6b9f26ull, 0x30f3fdd8885341bull},
+    {'F', 0xab79cfc839194243ull, 0x17822d7d0a205539ull, 0x30d53235aff45bbull},
+    {'F', 0x3483a0b9cda6c6fdull, 0xe73642467af6808ull, 0x8307c9b5d64f46eaull},
 };
-#define NC 86
-struct st { uint8_t x[32], y[32], o[32]; unsigned mx, st; } __attribute__((aligned(32)));
+#define NC 164
+struct st { uint8_t x[32], y[32], o[32]; unsigned mx, st; uint8_t z[32]; } __attribute__((aligned(32)));
 __attribute__((noinline)) static void f0(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n mulss %%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n mulss %%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f1(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n mulps %%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n mulps %%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f2(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vmulss %%xmm1,%%xmm0,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vmulss %%xmm1,%%xmm0,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f3(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vmulps %%ymm1,%%ymm0,%%ymm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vmulps %%ymm1,%%ymm0,%%ymm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f4(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n mulps 32(%1),%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n mulps 32(%1),%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f5(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vmulps 32(%1),%%ymm0,%%ymm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vmulps 32(%1),%%ymm0,%%ymm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f6(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n dpps $0xf1,%%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n dpps $0xf1,%%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f7(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vdpps $0xf1,%%ymm1,%%ymm0,%%ymm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vdpps $0xf1,%%ymm1,%%ymm0,%%ymm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f8(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n divss %%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n divss %%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f9(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n divps %%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n divps %%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f10(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vdivss %%xmm1,%%xmm0,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vdivss %%xmm1,%%xmm0,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f11(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vdivps %%ymm1,%%ymm0,%%ymm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vdivps %%ymm1,%%ymm0,%%ymm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f12(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n mulsd %%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n mulsd %%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f13(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n mulpd %%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n mulpd %%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f14(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vmulpd %%ymm1,%%ymm0,%%ymm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vmulpd %%ymm1,%%ymm0,%%ymm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f15(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n dppd $0x31,%%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n dppd $0x31,%%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f16(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n divsd %%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n divsd %%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f17(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n divpd %%xmm1,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n divpd %%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f18(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vdivpd %%ymm1,%%ymm0,%%ymm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vdivpd %%ymm1,%%ymm0,%%ymm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f19(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n cvtsd2ss %%xmm0,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n cvtsd2ss %%xmm0,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f20(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n cvtpd2ps %%xmm0,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n cvtpd2ps %%xmm0,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f21(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vcvtpd2psy %%ymm0,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vcvtpd2psy %%ymm0,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 __attribute__((noinline)) static void f22(struct st *t) {
-    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n ldmxcsr 96(%1)\n vcvtsd2ss %%xmm0,%%xmm0,%%xmm0\n"
-                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vcvtsd2ss %%xmm0,%%xmm0,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
+}
+__attribute__((noinline)) static void f23(struct st *t) {
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vfmadd213ss %%xmm2,%%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
+}
+__attribute__((noinline)) static void f24(struct st *t) {
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vfmadd213ps %%ymm2,%%ymm1,%%ymm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
+}
+__attribute__((noinline)) static void f25(struct st *t) {
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vfmadd213sd %%xmm2,%%xmm1,%%xmm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
+}
+__attribute__((noinline)) static void f26(struct st *t) {
+    __asm__ volatile("vmovdqu (%1), %%ymm0\n vmovdqu 32(%1), %%ymm1\n vmovdqu 104(%1), %%ymm2\n ldmxcsr 96(%1)\n vfmadd213pd %%ymm2,%%ymm1,%%ymm0\n"
+                     "stmxcsr 100(%1)\n vmovdqu %%ymm0, 64(%1)\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }
 static const struct { const char *name; void (*fn)(struct st *); char k; int lane, zero; } ops[] = {
     {"mulss", f0, 's', 0, 0},
@@ -213,33 +307,41 @@ static const struct { const char *name; void (*fn)(struct st *); char k; int lan
     {"cvtpd2ps", f20, 'c', 1, 0},
     {"vcvtpd2ps", f21, 'c', 3, 0},
     {"vcvtsd2ss", f22, 'c', 0, 0},
+    {"vfmadd213ss", f23, 'f', 0, 0},
+    {"vfmadd213ps", f24, 'f', 5, 0},
+    {"vfmadd213sd", f25, 'F', 0, 0},
+    {"vfmadd213pd", f26, 'F', 2, 0},
 };
-#define NO 23
+#define NO 27
 static const unsigned modes[] = {0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9f80, 0xbf80, 0xdf80, 0xff80};
 static const uint64_t want[NO][8] = {
-    {0x9b33d8a9821ed95cull, 0xa16928895bb0178cull, 0x8a62b53114f9471cull, 0xa3cb81d43bbca7e5ull, 0x616e4aad47f24aa5ull, 0x5ae1d349040e915ull, 0xf33601b675de5485ull, 0xc62daecdac2f08e5ull},
-    {0x76c170d0c8f70de4ull, 0x902f4532b9d9274ull, 0x53a17c8ba2b98084ull, 0x1049820536e7865ull, 0xa442c733d0a84765ull, 0x939334c230400e75ull, 0x3a187a2a91a9de65ull, 0x5eca225cdf7c00e5ull},
-    {0x8dc182e6cb67a01cull, 0xb060d2726cac78cull, 0xc99855c7621ed69cull, 0x4ea0ee55d079abe5ull, 0x7ddacf9977090a5ull, 0xe84903b07b007c95ull, 0x4ef4c91ada5a485ull, 0xf6ecf09305e625e5ull},
-    {0xf42071a2f16d35dcull, 0x8bba4089abe7b70cull, 0x1a6619b64cf7821cull, 0x9749cdfdfefc00e5ull, 0xc964951303741ba5ull, 0x46ec831e4f1a9a15ull, 0xe6d8a8f261590385ull, 0xd3fd9767000763e5ull},
-    {0x85e3e6a597a72864ull, 0xfa92aef4ae65d7f4ull, 0xa264915cd2bf7c84ull, 0x6fe0589015817365ull, 0x2286f751c8782c65ull, 0x673c8491b734f175ull, 0xffd5d14ddeadb65ull, 0x5edeabeb3a626de5ull},
-    {0xb5c5890afe31bcdcull, 0xb08ff31da31ade0cull, 0xb336e291522e41cull, 0xcf83b17e6a128de5ull, 0xa3a6c3996d4a70a5ull, 0x44e13bb5fbfcd015ull, 0xbf167680d2941a85ull, 0xb5a682a4100cb3e5ull},
-    {0x7ac7b45b498a58e2ull, 0x41df536e09c5951eull, 0xc97d8d6d32dfe32aull, 0x7dc06e05b83f3205ull, 0xbe8402c4483d8ea5ull, 0x1c69bf79e7d81e95ull, 0xa569eeafab21eb85ull, 0xabdd747279d563e5ull},
-    {0xa238e95854041fa2ull, 0xd1c806a30f66aadeull, 0x8bcaee18f8090deaull, 0xc05f5d45d9422605ull, 0xd421d5f78fab1a5ull, 0xaca86adf567ee595ull, 0x78734bd5be64b85ull, 0xabdd747279d563e5ull},
-    {0xf5a9e9e7d51bfca5ull, 0x4ada7f9b8120cea5ull, 0xe89858fcd2bbc2a5ull, 0xe718f0603be9d0a5ull, 0x170cafc874cfe8a5ull, 0x33aea67cd4a086a5ull, 0xe85952ea749f12a5ull, 0xdefd069b7d7af6a5ull},
-    {0x22d9d1885bec74a5ull, 0xb5b2df047a4b16a5ull, 0x3cdbed46399636a5ull, 0xaa0da0b8e29230a5ull, 0x236e924515928a5ull, 0xcaae14ee8462fea5ull, 0x595ab310046280a5ull, 0x81bf1db6cec86ea5ull},
-    {0x63d10687b21a3aa5ull, 0x23fd5ee337c6a6a5ull, 0xd8d03b28510250a5ull, 0xd19216152c86b2a5ull, 0x8cefe1656e70a0a5ull, 0x5d9c5d5ad655faa5ull, 0xb7bf21771ffa48a5ull, 0xa9b4317ab5874aa5ull},
-    {0xde8db29c202529a5ull, 0x5b5a868b882417a5ull, 0x44049fb39ce9f7a5ull, 0x821bff46301b1ba5ull, 0x8577fc0884b180a5ull, 0x25b4ef3ccb13cca5ull, 0xa87168076af9c6a5ull, 0xbc2a0c71599ed2a5ull},
-    {0x77a06da44466865ull, 0xc28824db7eb347b0ull, 0xb03e046a65e55ad0ull, 0x39cea627d30d3a25ull, 0xc866ba0f4626d925ull, 0xb089f2134c4bdf25ull, 0xebe05937d5a41245ull, 0xf949046ec8fbb325ull},
-    {0x12066182151e9865ull, 0x30492b4b51919600ull, 0x4dbd942444488860ull, 0x6cd1cac8dfc65325ull, 0x51f743d430ab6625ull, 0x2bafdc83a1ad0325ull, 0x6d38e6a958293da5ull, 0x7c9d4eb658300c25ull},
-    {0xa97b96c2d6e14e65ull, 0xc8d2e9a3f9bec020ull, 0xbcd2a5aea1077ec0ull, 0x76658ff0069c0325ull, 0x7a48ef932355e325ull, 0x6fa7174881fb0a25ull, 0x13575b760e64d625ull, 0xa2f18a83afa3f725ull},
-    {0x68699558204a2f3dull, 0x7562c068be392d36ull, 0x6c89a5ad494091aaull, 0xa3020df7b1cd69a5ull, 0xfb9f8560effbcce5ull, 0x65f8b58f6c4d37a5ull, 0xd6655fccc6f8f5c5ull, 0x3ef80bf2f7f2ea5ull},
-    {0x725ee5e03a1df845ull, 0x830cd05fb4f805ull, 0x32c1504fb48d6545ull, 0x262b78305b603b85ull, 0xce404d22b9c7ff45ull, 0x95e3ce89fca41805ull, 0x5951b46bc71fe845ull, 0xae7de9b39fd81f85ull},
-    {0xc8efad6ccf2333c5ull, 0x258a73247795f545ull, 0x9de3d42bb0072b45ull, 0xcade9a0a2ae46e45ull, 0xa977ed060d24c245ull, 0xd27a61af4dcd205ull, 0xf4f3a884ad1161c5ull, 0x70b905ca4a5f6405ull},
-    {0x83808e634c834545ull, 0xa8a511afe8e2b805ull, 0x478f40c348927f45ull, 0x8949be5098c7a505ull, 0xf1eae8deaaec1c45ull, 0x9b92d35385a63705ull, 0x4c0faa3abf323945ull, 0x1b9fd0290f9ce685ull},
+    {0xd717a17908397fbcull, 0xd9c10484200d23c5ull, 0x400f4ad963dfd7d5ull, 0x784ecede925e3b05ull, 0xe0117d67660f4b05ull, 0x309c69344ecd33f5ull, 0x7edf0705bfe01765ull, 0xebdd69b7f7033845ull},
+    {0x8a8a52847ff18b84ull, 0x4425f0288a2c98a5ull, 0x57e4a09796d6a0f5ull, 0x1295eeba90d7cb05ull, 0xb118369bb13d7885ull, 0x84f7614dd2d492d5ull, 0xcaa7c10ee9cc805ull, 0xfacf9b4ddd4ba8c5ull},
+    {0x78a7a2432cf58cfcull, 0x8012e95e49d1df45ull, 0x7e292e8ee26ff9d5ull, 0x2af1991a9bcd5505ull, 0x98ebb19c1a65c885ull, 0x2838aa1b87413bf5ull, 0x1a7579b1b9913e5ull, 0xc6348f8a1662f045ull},
+    {0xb847c5a486ff8ebcull, 0x1593517c5132af05ull, 0x792593771b94fbd5ull, 0xd6e34baf32de8385ull, 0x81c0b877658ade05ull, 0x3380f641fe96d3f5ull, 0x7156e4fb0bae3765ull, 0x5db5435b5adb9145ull},
+    {0x6eb96d762ce2c904ull, 0x9e69ab569ef38665ull, 0x17265f26602982f5ull, 0xddfff1a32b533505ull, 0x92f05ff70dc7fe85ull, 0x6ab49b867490ddd5ull, 0x38006e31455e6305ull, 0x12d3e9fbff48b3c5ull},
+    {0x94a5194c3a1c003cull, 0x87c01e7e78300085ull, 0xcabaa9c89cce7955ull, 0xf7f8498bb2c77605ull, 0xb08305f5b8b24905ull, 0x8ba564c095e342f5ull, 0xbb806d6c2b16b65ull, 0xb817d85dbc0bc545ull},
+    {0x4e3db158849569d2ull, 0xe903ae6ce9a4ba55ull, 0x4914ecef95944145ull, 0x7e2755fc217e5ef5ull, 0xc4b296fd80e840c5ull, 0x98f9aa2045542235ull, 0xd7ac7c86f663fea5ull, 0x3ef1a8b2519aa105ull},
+    {0xb16eae4a76e9f392ull, 0xa2b3ba5ea704ded5ull, 0x8ccb807a31501345ull, 0xfdd2ffe065fab8f5ull, 0x1bb02bebdbb9a3c5ull, 0x77d3cded1656af35ull, 0x52b90dea81b05ea5ull, 0x3ef1a8b2519aa105ull},
+    {0x58a4c8186b39fd85ull, 0x5ee7d73eee83cca5ull, 0xe291d548c1317f85ull, 0x61775e9f374a28a5ull, 0xfc2b408fe86c4685ull, 0xcbb4939658f20485ull, 0xd244e848acceb485ull, 0x35642d4a983f9e85ull},
+    {0x6d5289379779a85ull, 0x5557dbe2efaae8a5ull, 0x8bef5901cd544b85ull, 0xd243f9fbcabfeba5ull, 0x252a832b057d1285ull, 0x38f5cb06fc11c685ull, 0x34dc6c654c150785ull, 0x4adf4ffc8c510785ull},
+    {0xdd6675240daa8c85ull, 0xa23ca6efb59c5aa5ull, 0xc501855f5ad5f385ull, 0xf408ca688ccba0a5ull, 0xd8a0f3f9eb36f705ull, 0x8e094badadb2aa85ull, 0x58a3c2fd708a1b05ull, 0x230b8f6d35eafe85ull},
+    {0x766d5d8c5f236f85ull, 0xdcd9a5dfff4ecfa5ull, 0x3b11b672bac7ab85ull, 0x3483377b5eca96a5ull, 0xbf43d5a5ca20d645ull, 0x2866f395d1cbee05ull, 0xd889eee4b8e3f9c5ull, 0x5eead1e371175605ull},
+    {0xacb04108e7f88f05ull, 0xc5a930fd027b9531ull, 0x816386dbf723fd71ull, 0x9d96efe847db5005ull, 0x28ea3cf08dcf79c5ull, 0x5bf0d2541194d785ull, 0x58023912c35537e5ull, 0xb00c8edc5b875905ull},
+    {0x6030d96f6d33a885ull, 0x1b37108d28130741ull, 0x92e166e20d3e7e41ull, 0xfee67953a52af645ull, 0x9307bad1ea456dc5ull, 0x4bf6827947426985ull, 0x2f5ce8fe8029b5c5ull, 0xaab6e6da9ff9f485ull},
+    {0xfd90bf96c5528585ull, 0x9fa54dc9c939b2c1ull, 0xb4c16b77eea97e41ull, 0x90da9f590e588345ull, 0xc8941fcb044febc5ull, 0x8d70d52230f05885ull, 0x235e2cdc44271b45ull, 0xf33652a39c380485ull},
+    {0x98b4e689bed0863dull, 0x6e156f7135a433c7ull, 0xdad66b04bdd4bcbbull, 0x9871f2ad179895e5ull, 0xede46e331095de05ull, 0xebd0a3147ff088c5ull, 0x83233a6743826be5ull, 0x3c69e807fd232cc5ull},
+    {0xd57d305fd1354525ull, 0xb0f900bc6c39245ull, 0xbe925e93d58e3f25ull, 0x8178b67e0c935bc5ull, 0xf60d4fbdcdd2c7e5ull, 0x9b119a688d0e57e5ull, 0x9a085dbc5a94a265ull, 0xbbc11bf0e5b99065ull},
+    {0x1bc20f6bcadf9aa5ull, 0x70ca6caa5e404305ull, 0x94e9f18594b16425ull, 0xeb87ce2267f31105ull, 0xec653a08f2556be5ull, 0x9360ac95f5271e5ull, 0xdd9bb17930a11d65ull, 0x4257abfea5242265ull},
+    {0x93eed6d9a7cac725ull, 0x18d19b4ef4ea32c5ull, 0x8cda14493d9f98a5ull, 0x1ed6d82e25dac5ull, 0x233758d0abc833e5ull, 0x4615171a6071b5e5ull, 0x82772e31ecb0b465ull, 0x4a0a20b25f972065ull},
     {0xf914c36767183a35ull, 0x11fac77812f81dc5ull, 0x49b14c73ff6a7445ull, 0x3dcf4daa24fdc725ull, 0xb8fd16b2acb97575ull, 0xa333759a9bbd9935ull, 0xab5bfcf5af41e075ull, 0xa461a9dd554dde15ull},
     {0x87b2ef6b88172f35ull, 0xd605b65da1fec815ull, 0xf055d00357d9b9b5ull, 0x158ff8d7a2f46575ull, 0x85be6074f4e74475ull, 0xed0030d6932d2d75ull, 0x227c91e864803e75ull, 0xb5da6f370d8f5355ull},
     {0x413f3c4077b8aa15ull, 0xaab64d3add325f55ull, 0x11092d1d6b7d87f5ull, 0x9e16af2fed41e6b5ull, 0x15282ddf52a0f575ull, 0x7820402da37616d5ull, 0xa71e8be6a3968755ull, 0xdf4bbcdfaf751435ull},
     {0xdbe052f47af7aff5ull, 0xc78f72ea7a4eab45ull, 0x936bb1ecc7e96f45ull, 0x7e0ce6c450d69025ull, 0xb8be415fd632935ull, 0xea6d23ffcb82fb75ull, 0xf182d4c2ea352cb5ull, 0x18883fd38e7a31d5ull},
+    {0xc61207ddcbf7e035ull, 0xb0d41cb6d3c22abcull, 0x90fd6cde81a5c0ccull, 0x63a58742df9da355ull, 0x5056916ddd23d795ull, 0x6e0ab453057daa05ull, 0x565475a7999bbe15ull, 0x575a5ace4eb5e935ull},
+    {0x78bb117b8820b575ull, 0x4f9331dc43756f24ull, 0x73938f37c81e7754ull, 0x9b391333defd8c15ull, 0x51bfd92c13cd6635ull, 0xe74a84b3a9a603c5ull, 0x4ebfb3dea39aa855ull, 0xbba5d8c0cf0c13b5ull},
+    {0x4480463cac287625ull, 0x53d81c9f8093db30ull, 0xe22259a15452df10ull, 0xb1c0de51734f0405ull, 0xd0d2780afbc3fe05ull, 0xd68786d1a065ae45ull, 0xf6c4966f36f6ac85ull, 0x6734d24d537cac45ull},
+    {0xf9fbd60960c8d525ull, 0xb4670d117525b770ull, 0xc88d5160a4b9a210ull, 0x103147910cabf685ull, 0x79d0eb666f0977c5ull, 0xf9eaee860712a685ull, 0xa70d766792655bc5ull, 0x59a14c28963df505ull},
 };
 
 int main(int argc, char **argv) {
@@ -247,7 +349,7 @@ int main(int argc, char **argv) {
     unsigned long checks = 0, bad = 0;
     static struct st t;
     for (int oi = 0; oi < NO; oi++) {
-        int dbl = ops[oi].k != 's' && ops[oi].k != 'S';
+        int dbl = ops[oi].k != 's' && ops[oi].k != 'S' && ops[oi].k != 'f';
         for (int mi = 0; mi < 8; mi++) {
             uint64_t h = 0xcbf29ce484222325ull;
             for (int c = 0; c < NC; c++) {
@@ -255,10 +357,13 @@ int main(int argc, char **argv) {
                 for (int l = 0; l < (dbl ? 4 : 8); l++) {
                     if (dbl) { double v = ops[oi].zero ? 0 : 1; memcpy(t.x + 8 * l, &v, 8); memcpy(t.y + 8 * l, &v, 8); }
                     else { float v = ops[oi].zero ? 0 : 1; memcpy(t.x + 4 * l, &v, 4); memcpy(t.y + 4 * l, &v, 4); }
+                    memset(t.z, 0, sizeof t.z);
                 }
                 int L = ops[oi].lane;
                 if (dbl) { memcpy(t.x + 8 * L, &cases[c].a, 8); memcpy(t.y + 8 * L, &cases[c].b, 8); }
                 else { uint32_t a = cases[c].a, b = cases[c].b; memcpy(t.x + 4 * L, &a, 4); memcpy(t.y + 4 * L, &b, 4); }
+                if (dbl) memcpy(t.z + 8 * L, &cases[c].c, 8);
+                else { uint32_t z = cases[c].c; memcpy(t.z + 4 * L, &z, 4); }
                 t.mx = modes[mi];
                 ops[oi].fn(&t);
                 unsigned f = t.st;                   /* all of MXCSR: a gadget once lost its controls */

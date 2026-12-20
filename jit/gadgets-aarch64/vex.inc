@@ -2219,6 +2219,41 @@ vex_msk_amd64 8
     mov  v24.16b, v4.16b
     mov  v26.16b, v6.16b
     fma_signs \op, \t, \a
+    /* Reading FPSR waits for every FP op in flight, so take the flags
+       before the op only for the lanes the tininess fix-up below can have
+       work in: those whose exact result is inexact near +-the smallest
+       normal. C and a normal product are multiples of the smallest
+       denormal, and so is their sum, which near the smallest normal is
+       then exact; so only a product whose lowest bit is below the smallest
+       denormal can need it: ea + eb < 151 (single), < 1076 (double), where
+       a denormal's field 0 errs low. 152 and 1077 are taken; a zero A' or
+       B leaves C, exact. */
+.ifc \t,s
+    shl  v27.4s, v24.4s, 1
+    shl  v28.4s, v5.4s, 1
+    ushr v29.4s, v27.4s, 24
+    ushr v30.4s, v28.4s, 24
+    add  v29.4s, v29.4s, v30.4s
+    movi v30.4s, 153
+    cmhi v29.4s, v30.4s, v29.4s          /* ea + eb <= 152 */
+    cmtst v27.4s, v27.4s, v27.4s
+    cmtst v28.4s, v28.4s, v28.4s
+.else
+    shl  v27.2d, v24.2d, 1
+    shl  v28.2d, v5.2d, 1
+    ushr v29.2d, v27.2d, 53
+    ushr v30.2d, v28.2d, 53
+    add  v29.2d, v29.2d, v30.2d
+    mov  x9, 1078
+    dup  v30.2d, x9
+    cmhi v29.2d, v30.2d, v29.2d          /* ea + eb <= 1077 */
+    cmtst v27.2d, v27.2d, v27.2d
+    cmtst v28.2d, v28.2d, v28.2d
+.endif
+    and  v29.16b, v29.16b, v27.16b
+    and  v29.16b, v29.16b, v28.16b
+    and  v29.16b, v29.16b, v7.16b
+    xf_any v29, .Lfma_fast\@
     mrs  x16, fpsr                       /* the flags before the op */
     fma_op 2, 24, 5, 26, \t, \a, \p
     /* Underflow and FTZ decide tininess after rounding on x86 (to the
@@ -2281,6 +2316,9 @@ vex_msk_amd64 8
     orr  w9, w9, 0x30
     str  w9, [_cpu, CPU_mxcsr]
 1:  msr  fpsr, x17
+    b    .Lfma_tiny_done\@
+.Lfma_fast\@:
+    fma_op 2, 24, 5, 26, \t, \a, \p
 .Lfma_tiny_done\@:
     xf_ftz \a
     /* an invalid result with no NaN operand: x86's default NaN */

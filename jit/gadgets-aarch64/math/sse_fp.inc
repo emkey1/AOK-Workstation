@@ -325,22 +325,103 @@
 .endif
 .endm
 
+# MUL/DIV: v20 = the active lanes whose result could round to exactly
+# +-the smallest normal, the only ones xf_tiny has work for -- decided from
+# the exponent fields beforehand, so that the common case never reads FPSR.
+# A product's exponent is ea + eb - bias, plus 0 or 1; a quotient's ea - eb
+# + bias, minus 0 or 1. The result rounds to the smallest normal only from
+# exponent emin - 1 or emin, so ea + eb - bias (ea - eb + bias) is within
+# +-1 of 0: within +-2 is taken. A lane with a denormal operand (field 0,
+# not zero: its exponent is not its field) is taken too.
+.macro xf_tiny_window op, t, a
+.ifc \t,s
+    shl  v20.4s, v0.4s, 1
+    ushr v20.4s, v20.4s, 24              /* ea */
+    shl  v21.4s, v1.4s, 1
+    ushr v21.4s, v21.4s, 24              /* eb */
+  .ifc \op,fmul
+    add  v22.4s, v20.4s, v21.4s
+    mvni v23.4s, 124                     /* 2 - bias, as -125 */
+  .else
+    sub  v22.4s, v20.4s, v21.4s
+    movi v23.4s, 129                     /* bias + 2 */
+  .endif
+    add  v22.4s, v22.4s, v23.4s
+    movi v23.4s, 4
+    cmhi v22.4s, v22.4s, v23.4s
+    mvn  v22.16b, v22.16b                /* in the window */
+    shl  v24.4s, v0.4s, 1
+    shl  v25.4s, v1.4s, 1
+    cmeq v20.4s, v20.4s, 0
+    cmeq v21.4s, v21.4s, 0
+    cmtst v24.4s, v24.4s, v24.4s
+    cmtst v25.4s, v25.4s, v25.4s
+.else
+    shl  v20.2d, v0.2d, 1
+    ushr v20.2d, v20.2d, 53
+    shl  v21.2d, v1.2d, 1
+    ushr v21.2d, v21.2d, 53
+  .ifc \op,fmul
+    add  v22.2d, v20.2d, v21.2d
+    mov  x9, -1021                       /* 2 - bias */
+  .else
+    sub  v22.2d, v20.2d, v21.2d
+    mov  x9, 1025                        /* bias + 2 */
+  .endif
+    dup  v23.2d, x9
+    add  v22.2d, v22.2d, v23.2d
+    mov  x9, 4
+    dup  v23.2d, x9
+    cmhi v22.2d, v22.2d, v23.2d
+    mvn  v22.16b, v22.16b
+    shl  v24.2d, v0.2d, 1
+    shl  v25.2d, v1.2d, 1
+    cmeq v20.2d, v20.2d, 0
+    cmeq v21.2d, v21.2d, 0
+    cmtst v24.2d, v24.2d, v24.2d
+    cmtst v25.2d, v25.2d, v25.2d
+.endif
+    and  v20.16b, v20.16b, v24.16b       /* a denormal operand */
+    and  v21.16b, v21.16b, v25.16b
+    orr  v20.16b, v20.16b, v21.16b
+    orr  v20.16b, v20.16b, v22.16b
+    and  v20.16b, v20.16b, v7.16b
+.endm
+
 # ---- bodies (v0, v1 loaded; result v2) ----
-.macro xf_body_arith op, t, a, p, excl
-    xf_consts \t
-    xf_lanes \t, \p
-    xf_pre2 \a, \excl
-    mrs  x16, fpsr
+# FPSR holds the guest's live MXCSR flags, and reading it waits for every FP
+# op in flight, so each read chains an op to the one before it. ADD and SUB
+# never need it; MUL and DIV only for xf_tiny, and only in its window.
+.macro xf_arith_op op, t, a, p
 .if \p
     \op  v2.\a, v4.\a, v5.\a
 .else
     \op  \t\()2, \t\()4, \t\()5
 .endif
+.endm
+.macro xf_op_tiny op, t, a, p          /* MUL/DIV, xf_tiny only in its window */
+    xf_tiny_window \op, \t, \a
+    xf_any v20, .Lxw_fast\@
+    mrs  x16, fpsr
+    xf_arith_op \op, \t, \a, \p
+    xf_tiny \op, \t, \a, \p
+    b    .Lxw_done\@
+.Lxw_fast\@:
+    xf_arith_op \op, \t, \a, \p
+.Lxw_done\@:
+.endm
+.macro xf_body_arith op, t, a, p, excl
+    xf_consts \t
+    xf_lanes \t, \p
+    xf_pre2 \a, \excl
 .ifc \op,fmul
-    xf_tiny fmul, \t, \a, \p
-.endif
-.ifc \op,fdiv
-    xf_tiny fdiv, \t, \a, \p
+    xf_op_tiny \op, \t, \a, \p
+.else
+  .ifc \op,fdiv
+    xf_op_tiny \op, \t, \a, \p
+  .else
+    xf_arith_op \op, \t, \a, \p
+  .endif
 .endif
     xf_ftz \a
     xf_nanfix \t, \a, 2
@@ -763,15 +844,34 @@ amd64_xf hsubpd, hadd, d, 2d, 1, 1
     xf_pre1n 4s
     fcvtl v2.2d, v5.2s
 .endm
+.macro xf_cvt_window                  /* v20: v7's doubles that could round to +-2^-126 */
+    shl  v20.2d, v5.2d, 1
+    ushr v20.2d, v20.2d, 53              /* 896 is just below 2^-126 */
+    mov  x9, -894
+    dup  v21.2d, x9
+    add  v20.2d, v20.2d, v21.2d
+    mov  x9, 4
+    dup  v21.2d, x9
+    cmhi v20.2d, v20.2d, v21.2d
+    bic  v20.16b, v7.16b, v20.16b
+.endm
 .macro xfb_cvtpd2ps
     xf_consts d
     movi v7.16b, 0xff
     xf_pre1n 2d
+    xf_cvt_window
+    xf_any v20, .Lxc_fast\@
     mrs  x16, fpsr
     fcvtn v2.2s, v5.2d
     xf_consts s
     movi d7, 0xffffffffffffffff
     xf_tiny_cvt 1
+    b    .Lxc_done\@
+.Lxc_fast\@:
+    fcvtn v2.2s, v5.2d
+    xf_consts s
+    movi d7, 0xffffffffffffffff
+.Lxc_done\@:
     xf_ftz 4s
 .endm
 .macro xfb_cvtss2sd
@@ -786,11 +886,19 @@ amd64_xf hsubpd, hadd, d, 2d, 1, 1
     xf_consts d
     movi d7, 0xffffffffffffffff
     xf_pre1n 2d
+    xf_cvt_window
+    xf_any v20, .Lxc_fast\@
     mrs  x16, fpsr
     fcvt s2, d5
     xf_consts s
     movi d7, 0x00000000ffffffff
     xf_tiny_cvt 0
+    b    .Lxc_done\@
+.Lxc_fast\@:
+    fcvt s2, d5
+    xf_consts s
+    movi d7, 0x00000000ffffffff
+.Lxc_done\@:
     xf_ftz 4s
     mov  v0.s[0], v2.s[0]
     mov  v2.16b, v0.16b
@@ -1294,9 +1402,7 @@ amd64_xf_round roundsd, d, 2d, 0, 8
     and  v0.16b, v0.16b, v7.16b
     and  v1.16b, v1.16b, v7.16b
     xf_pre2 4s, 0
-    mrs  x16, fpsr
-    fmul v2.4s, v4.4s, v5.4s
-    xf_tiny fmul, s, 4s, 1
+    xf_op_tiny fmul, s, 4s, 1
     xf_ftz 4s
     xf_nanfix s, 4s, 2
     uzp1 v0.4s, v2.4s, v2.4s             /* p0 p2 */
@@ -1323,9 +1429,7 @@ amd64_xf_round roundsd, d, 2d, 0, 8
     and  v0.16b, v0.16b, v7.16b
     and  v1.16b, v1.16b, v7.16b
     xf_pre2 2d, 0
-    mrs  x16, fpsr
-    fmul v2.2d, v4.2d, v5.2d
-    xf_tiny fmul, d, 2d, 1
+    xf_op_tiny fmul, d, 2d, 1
     xf_ftz 2d
     xf_nanfix d, 2d, 2
     mov  v0.16b, v2.16b

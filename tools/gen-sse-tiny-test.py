@@ -6,7 +6,7 @@
 # (to the precision, the exponent unbounded), so a result that rounds up to
 # +-the smallest normal from just below it may or may not be tiny: that sets
 # UE, and under FTZ flushes the result to a signed zero. MUL, DIV, the
-# narrowing CVTs and the DP products (SSE and VEX), on operand pairs whose
+# narrowing CVTs, the DP products (SSE and VEX) and FMA, on operand pairs whose
 # exact result lies just below +-minnorm, under the four roundings with FTZ
 # off and on: each op's results and MXCSR flags hashed per mode and checked
 # against the hashes an AMD Ryzen gives (camd: run the test with "hashes" to
@@ -56,6 +56,79 @@ for a, b in pairs(24, 8, 23, 0): CASES.append(('s', a ^ (random.getrandbits(1) <
 for a, b in pairs(16, 8, 23, 1): CASES.append(('S', a, b))
 for a, b in pairs(16, 11, 52, 0): CASES.append(('d', a ^ (random.getrandbits(1) << 63), b))
 for a, b in pairs(12, 11, 52, 1): CASES.append(('D', a, b))
+# The edges of the gadgets' window (xf_tiny_window, sse_fp.inc), which the
+# pairs above never reach: a product whose significands multiply to just
+# under 4, so its exponent fields sum to bias - 1 (both significands all
+# ones), and a quotient whose significands divide to just under 2, so its
+# fields differ by -bias (the dividend's all ones, the divisor's 1 or just
+# above).
+def edges(eb, mb, kind):
+    bias = (1 << (eb - 1)) - 1
+    ones = (1 << mb) - 1
+    out = []
+    for ea in (bias - 1 - 20, (bias - 1) // 2, 1, bias - 2):
+        e2 = bias - 1 - ea
+        for ma, mb_ in ((ones, ones), (ones, ones - 1), (ones - 1, ones)):
+            out.append((kind, (ea << mb) | ma, (e2 << mb) | mb_))
+    return out
+def dedges(eb, mb, kind):
+    bias = (1 << (eb - 1)) - 1
+    ones = (1 << mb) - 1
+    out = []
+    for e2 in (bias + 20, 2 * bias - 1, bias + 1, (1 << eb) - 2):
+        ea = e2 - bias
+        for ma, mb_ in ((ones, 0), (ones, 1), (ones - 1, 0)):
+            out.append((kind, (ea << mb) | ma, (e2 << mb) | mb_))
+    return out
+for k, a, b in edges(8, 23, 's'): CASES.append((k, a ^ (random.getrandbits(1) << 31), b))
+for k, a, b in dedges(8, 23, 'S'): CASES.append((k, a, b))
+for k, a, b in edges(11, 52, 'd'): CASES.append((k, a ^ (random.getrandbits(1) << 63), b))
+for k, a, b in dedges(11, 52, 'D'): CASES.append((k, a, b))
+def rep(v, eb, mb):                       # v's bits, or None if not representable
+    bias = (1 << (eb - 1)) - 1
+    if v == 0: return 0
+    sg = 1 if v < 0 else 0; v = abs(v)
+    e = 0
+    while F(2) ** (e + 1) <= v: e += 1
+    while F(2) ** e > v: e -= 1
+    if e < 1 - bias: return None
+    m = v / F(2) ** (e - mb)
+    if m.denominator != 1 or e + bias >= (1 << eb) - 1: return None
+    return (sg << (eb + mb)) | ((e + bias) << mb) | (int(m) - (1 << mb))
+def fma_edges(eb, mb, kind, n):
+    # a * b + c with ea + eb = S at and just inside the gadgets' bound
+    # (xf FMA window, vex.inc): the exact result just under +-2^emin, by
+    # less than the smallest denormal, so it rounds -- for some roundings to
+    # +-2^emin, where x86's tininess (after rounding) and the host's differ.
+    bias = (1 << (eb - 1)) - 1
+    m = F(2) ** (1 - bias)
+    den = F(2) ** (1 - bias - mb)
+    out = []
+    for S in (bias + mb, bias + mb - 1, bias + mb - 4):    # the bound is S < bias + mb + 1
+        lsb = F(2) ** (S - 2 * bias - 2 * mb)
+        got = 0
+        while got < n:
+            ea = random.randint(20, S - 20)
+            e2 = S - ea
+            k = random.randint(1, int(den / lsb) - 1)
+            # c's ulp is about P's, 2^-mb of it: R = that / lsb; the
+            # significands' product M must be -k mod R for c to be exact
+            A = (1 << mb) | random.getrandbits(mb) | 1
+            c = None
+            for R in (1 << mb, 1 << (mb + 1)):
+                B = (-k * pow(A, -1, R)) % R
+                while B < (1 << mb): B += R
+                if B >= (2 << mb): continue
+                a = (ea << mb) | (A - (1 << mb)); b = (e2 << mb) | (B - (1 << mb))
+                P = fr(a, eb, mb) * fr(b, eb, mb)
+                c = rep(m - k * lsb - P, eb, mb)
+                if c is not None: break
+            if c is None: continue
+            sg = random.getrandbits(1)
+            out.append((kind, a ^ (sg << (eb + mb)), b, c ^ (sg << (eb + mb))))
+            got += 1
+    return out
+FCASES = fma_edges(8, 23, 'f', 6) + fma_edges(11, 52, 'F', 4)
 import struct
 for k in (1, 2, 3, 1 << 20, 1 << 28, (1 << 29) - 1, 1 << 29, (1 << 29) + 1, 1 << 30):
     x = 2.0 ** -126 * (1 - k * 2.0 ** -53)
@@ -74,6 +147,9 @@ OPS = [  # kind, name, lane, zero fill, insn
     ('D', 'vdivpd', 2, 0, 'vdivpd %%ymm1,%%ymm0,%%ymm0'),
     ('c', 'cvtsd2ss', 0, 0, 'cvtsd2ss %%xmm0,%%xmm0'), ('c', 'cvtpd2ps', 1, 0, 'cvtpd2ps %%xmm0,%%xmm0'),
     ('c', 'vcvtpd2ps', 3, 0, 'vcvtpd2psy %%ymm0,%%xmm0'), ('c', 'vcvtsd2ss', 0, 0, 'vcvtsd2ss %%xmm0,%%xmm0,%%xmm0'),
+    # ymm0 = ymm1 * ymm0 + ymm2 (z)
+    ('f', 'vfmadd213ss', 0, 0, 'vfmadd213ss %%xmm2,%%xmm1,%%xmm0'), ('f', 'vfmadd213ps', 5, 0, 'vfmadd213ps %%ymm2,%%ymm1,%%ymm0'),
+    ('F', 'vfmadd213sd', 0, 0, 'vfmadd213sd %%xmm2,%%xmm1,%%xmm0'), ('F', 'vfmadd213pd', 2, 0, 'vfmadd213pd %%ymm2,%%ymm1,%%ymm0'),
 ]
 MODES = [0x1f80 | rc << 13 | ftz << 15 for ftz in (0, 1) for rc in range(4)]
 o = []; w = o.append
@@ -86,16 +162,18 @@ w(f'''// Generated by tools/gen-sse-tiny-test.py{" --i386" if I386 else ""} -- d
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-static const struct {{ char k; uint64_t a, b; }} cases[] = {{''')
+static const struct {{ char k; uint64_t a, b, c; }} cases[] = {{''')
 for k, a, b in CASES:
-    w(f"    {{'{k}', {a:#x}ull, {b:#x}ull}},")
+    w(f"    {{'{k}', {a:#x}ull, {b:#x}ull, 0}},")
+for k, a, b, c in FCASES:
+    w(f"    {{'{k}', {a:#x}ull, {b:#x}ull, {c:#x}ull}},")
 w('};')
-w(f'#define NC {len(CASES)}')
-w('struct st { uint8_t x[32], y[32], o[32]; unsigned mx, st; } __attribute__((aligned(32)));')
+w(f'#define NC {len(CASES) + len(FCASES)}')
+w('struct st { uint8_t x[32], y[32], o[32]; unsigned mx, st; uint8_t z[32]; } __attribute__((aligned(32)));')
 for i, (k, name, lane, z, insn) in enumerate(OPS):
     w(f'''__attribute__((noinline)) static void f{i}(struct st *t) {{
-    __asm__ volatile("vmovdqu (%1), %%ymm0\\n vmovdqu 32(%1), %%ymm1\\n ldmxcsr 96(%1)\\n {insn}\\n"
-                     "stmxcsr 100(%1)\\n vmovdqu %%ymm0, 64(%1)\\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1");
+    __asm__ volatile("vmovdqu (%1), %%ymm0\\n vmovdqu 32(%1), %%ymm1\\n vmovdqu 104(%1), %%ymm2\\n ldmxcsr 96(%1)\\n {insn}\\n"
+                     "stmxcsr 100(%1)\\n vmovdqu %%ymm0, 64(%1)\\n vzeroupper" : "=m"(*t) : "r"(t) : "memory", "xmm0", "xmm1", "xmm2");
 }}''')
 w('static const struct { const char *name; void (*fn)(struct st *); char k; int lane, zero; } ops[] = {')
 for i, (k, name, lane, z, insn) in enumerate(OPS):
@@ -116,7 +194,7 @@ int main(int argc, char **argv) {
     unsigned long checks = 0, bad = 0;
     static struct st t;
     for (int oi = 0; oi < NO; oi++) {
-        int dbl = ops[oi].k != 's' && ops[oi].k != 'S';
+        int dbl = ops[oi].k != 's' && ops[oi].k != 'S' && ops[oi].k != 'f';
         for (int mi = 0; mi < 8; mi++) {
             uint64_t h = 0xcbf29ce484222325ull;
             for (int c = 0; c < NC; c++) {
@@ -124,10 +202,13 @@ int main(int argc, char **argv) {
                 for (int l = 0; l < (dbl ? 4 : 8); l++) {
                     if (dbl) { double v = ops[oi].zero ? 0 : 1; memcpy(t.x + 8 * l, &v, 8); memcpy(t.y + 8 * l, &v, 8); }
                     else { float v = ops[oi].zero ? 0 : 1; memcpy(t.x + 4 * l, &v, 4); memcpy(t.y + 4 * l, &v, 4); }
+                    memset(t.z, 0, sizeof t.z);
                 }
                 int L = ops[oi].lane;
                 if (dbl) { memcpy(t.x + 8 * L, &cases[c].a, 8); memcpy(t.y + 8 * L, &cases[c].b, 8); }
                 else { uint32_t a = cases[c].a, b = cases[c].b; memcpy(t.x + 4 * L, &a, 4); memcpy(t.y + 4 * L, &b, 4); }
+                if (dbl) memcpy(t.z + 8 * L, &cases[c].c, 8);
+                else { uint32_t z = cases[c].c; memcpy(t.z + 4 * L, &z, 4); }
                 t.mx = modes[mi];
                 ops[oi].fn(&t);
                 unsigned f = t.st;                   /* all of MXCSR: a gadget once lost its controls */
