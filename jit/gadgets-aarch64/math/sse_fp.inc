@@ -1000,6 +1000,7 @@ xf_cvtsi cvtsi2sd, d
     str  q2, [x14]
 .endif
 .ifc \name,cvtps2pi
+    mov  v1.d[1], xzr                    /* only the low two lanes: the others' flags would leak into MXCSR */
     xf_consts s
     movi d7, 0xffffffffffffffff
     xf_daz 4s
@@ -1007,6 +1008,7 @@ xf_cvtsi cvtsi2sd, d
     str  d2, [x14]
 .endif
 .ifc \name,cvttps2pi
+    mov  v1.d[1], xzr                    /* only the low two lanes: the others' flags would leak into MXCSR */
     xf_consts s
     movi d7, 0xffffffffffffffff
     xf_daz 4s

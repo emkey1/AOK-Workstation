@@ -125,6 +125,7 @@ x86/sse_align_gp.c             run=x86
 x86/pf_error_code.c            run=x86
 x86/mmap2_high_offset.c        run=x86
 x86/sse_scalar.c               run=x86
+x86/sse_mmx_cvt.c              run=x86
 x86/x86_loop.c                 run=x86
 x86/port_io_gpf.c              run=x86
 x86/gpf_siginfo.c              run=x86

@@ -441,6 +441,15 @@ restart:
                            READMODRM_MEM; V_OP(movh_p, modrm_val, xmm_modrm_reg,64); break;
                 case 0x17: TRACEI("movhpd modrm, xmm");
                            READMODRM_MEM; V_OP(movh_pm, xmm_modrm_reg, modrm_val,64); break;
+                // 66 0F 2A/2C/2D: the MMX conversions, on the amd64 engine's
+                // gadgets (sse_fp.inc xf_mmxcvt). gen_mmx_enter/touch already
+                // count them as MMX instructions. They were SIGILL.
+                case 0x2a: TRACEI("cvtpi2pd mm:modrm, xmm");
+                           READMODRM; V_GOP(amd64_xf_cvtpi2pd_r, mm_modrm_val, xmm_modrm_reg,64); break;
+                case 0x2c: TRACEI("cvttpd2pi xmm:modrm, mm");
+                           READMODRM; V_GOP(amd64_xf_cvttpd2pi_r, xmm_modrm_val, mm_modrm_reg,128); break;
+                case 0x2d: TRACEI("cvtpd2pi xmm:modrm, mm");
+                           READMODRM; V_GOP(amd64_xf_cvtpd2pi_r, xmm_modrm_val, mm_modrm_reg,128); break;
                 case 0x2e: TRACEI("ucomisd xmm, xmm:modrm");
                            READMODRM; V_OP(single_ucomi, xmm_modrm_val, xmm_modrm_reg,64); break;
                 case 0x2f: TRACEI("comisd xmm, xmm:modrm");
@@ -940,6 +949,13 @@ restart:
                            break;
                 case 0x17: TRACEI("movhps modrm, xmm");
                            READMODRM_MEM; V_OP(movh_pm, xmm_modrm_reg, modrm_val,64); break;
+                // 0F 2A/2C/2D: the MMX conversions, as the 66 forms above.
+                case 0x2a: TRACEI("cvtpi2ps mm:modrm, xmm");
+                           READMODRM; V_GOP(amd64_xf_cvtpi2ps_r, mm_modrm_val, xmm_modrm_reg,64); break;
+                case 0x2c: TRACEI("cvttps2pi xmm:modrm, mm");
+                           READMODRM; V_GOP(amd64_xf_cvttps2pi_r, xmm_modrm_val, mm_modrm_reg,64); break;
+                case 0x2d: TRACEI("cvtps2pi xmm:modrm, mm");
+                           READMODRM; V_GOP(amd64_xf_cvtps2pi_r, xmm_modrm_val, mm_modrm_reg,64); break;
                 case 0x2e: TRACEI("ucomiss xmm, xmm:modrm");
                            READMODRM; V_OP(single_ucomi, xmm_modrm_val, xmm_modrm_reg,32); break;
                 case 0x2f: TRACEI("comiss xmm, xmm:modrm");
