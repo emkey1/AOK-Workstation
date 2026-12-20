@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-676 C programs in `tests/manual/`, of which **626 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+677 C programs in `tests/manual/`, of which **627 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -661,6 +661,7 @@ does not say what it is for.
 | `x86/rep_interruptible.c` | yes | rep_interruptible.c -- a long REP string op must be interruptible, and must still be correct after being interrupted. |
 | `x86/smc_patch_race.c` | yes | smc_patch_race -- code patched by another thread, the way HotSpot patches it, never runs as a mixture of old and new instruction bytes. |
 | `x86/sse_align_gp.c` | yes | Alignment-checked SSE memory operands from user mode, against what Linux does with them (measured on camd, an AMD x86-64 box running Linux 6.12,... |
+| `x86/sse_mmx_cvt.c` | yes | The MMX <-> SSE conversions, 0F 2A/2C/2D and 66 0F 2A/2C/2D: CVTPI2PS, CVTPI2PD, CVT(T)PS2PI and CVT(T)PD2PI, register and memory forms, on i386... |
 | `x86/sse_scalar.c` | yes | Scalar SSE arithmetic on the x86 engines: addsd/subsd/mulsd/divsd and the ss forms, register to register (xmm3 -> xmm6, xmm2 -> xmm5), over... |
 | `x86/x86_bt_mem_index.c` | yes | x86_bt_mem_index.c -- the bit index of BT/BTS/BTR/BTC on a memory operand. A register index is signed and reaches past the operand: the bit is at... |
 | `x86/x86_cpuid_xgetbv.c` | yes | x86_cpuid_xgetbv.c -- CPUID's leaf and subleaf rules, as the CPUID gadgets look them up (jit/gadgets-aarch64/misc.S cpuid_lookup on emu/cpuid.h's... |
