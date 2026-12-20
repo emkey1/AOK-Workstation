@@ -6,6 +6,13 @@
 #   (compile PROBE.c on an x86 machine, -m32 or not, run it: ANSWERS)
 #   tools/gen-x87-test.py test ANSWERS OUT.c
 #
+# probe-unmasked/test-unmasked make x87_kat_unmasked.c (exceptions unmasked),
+# and probe-fast/test-fast x87_kat_fast.c: the arithmetic forms alone, on
+# operands chosen for the + - * / fast path (x87-arith.S's x87_fast2) --
+# significands of 24 and 53 bits and wider, exponents at the edges of a
+# single's range and of the path's band, rounding ties, cancellation, exact
+# quotients, denormal floats it must refuse.
+#
 # Every D8-DF form but the transcendentals and the environment loads and
 # stores (x87_env.c has those) runs on the same pseudo-random operands --
 # special values, denormals, pseudo-denormals, unnormals, pseudo-NaNs and
@@ -109,6 +116,20 @@ UNMASKED = len(sys.argv) > 1 and sys.argv[1].endswith('-unmasked')
 if UNMASKED:
     NCASE = 16
     MODES = [0x0340, 0x0b40, 0x0040, 0x037e, 0x037d, 0x037b, 0x0377, 0x036f, 0x035f]
+FAST = len(sys.argv) > 1 and sys.argv[1].endswith('-fast')
+if FAST:
+    F = []
+    for r, n in ((0, 'fadd'), (1, 'fmul'), (4, 'fsub'), (5, 'fsubr'), (6, 'fdiv'), (7, 'fdivr')):
+        add(f'{n} st,st1', reg(0xd8, r, 1))
+    for r, n in ((0, 'fadd'), (1, 'fmul'), (4, 'fsubr'), (5, 'fsub'), (6, 'fdivr'), (7, 'fdiv')):
+        add(f'{n} st1,st', reg(0xdc, r, 1))
+        add(f'{n}p st1,st', reg(0xde, r, 1))
+    for op, kind, sz in ((0xd8, 'f', 'm32'), (0xdc, 'd', 'm64'), (0xda, 'i', 'm32int')):
+        for r, n in ((0, 'fadd'), (1, 'fmul'), (4, 'fsub'), (5, 'fsubr'), (6, 'fdiv'), (7, 'fdivr')):
+            add(f'f{"i" if kind == "i" else ""}{n[1:]} {sz}', mem(op, r), kind)
+    NCASE = 96
+    # masked, as x87_kat, and PE alone unmasked at single and double precision
+    MODES = MODES + [0x005f, 0x025f]
 
 COMMON = r'''#include <stdint.h>
 #include <stdio.h>
@@ -219,6 +240,107 @@ static void show(const struct io *t) {
 }
 '''
 
+# The fast variant's operands: the path's own classes, each value often tied
+# to the one before it (on the stack B comes first, then A; the memory
+# operand is tied to A).
+FAST_VALS = r"""
+static struct f80 last, opa;
+static unsigned long nval;
+static int expo(uint64_t r) {
+    int j = (int) ((r >> 12) % 7) - 3;
+    switch ((r >> 8) % 16) {
+    case 9: return -126 + j;                                  // a single's bottom
+    case 10: return 127 + j - 1;                              // its top
+    case 11: return -900 + j;                                 // the band's
+    case 12: return 900 + j;
+    case 13: return -1022 + j;                                // a double's, outside it
+    case 14: return (int) ((r >> 12) % 21) - 10;
+    case 15: return 0;
+    default: return (int) ((r >> 12) % 81) - 40;
+    }
+}
+static uint64_t sig(uint64_t r, uint64_t m) {
+    int w;
+    switch ((r >> 20) % 8) {
+    case 0: case 1: case 2: case 3: w = 24; break;
+    case 4: w = 53; break;
+    case 5: w = 1 + (int) ((r >> 24) % 64); break;
+    case 6: w = 11 + (int) ((r >> 24) % 13); break;
+    default: w = 54 + (int) ((r >> 24) % 11); break;
+    }
+    m |= 1ull << 63;
+    return w >= 64 ? m : m & ~0ull << (64 - w);
+}
+static struct f80 mk(uint64_t m, int e, uint16_t s) { return (struct f80) {m, (uint16_t) (s | (16383 + e))}; }
+static int lexp(struct f80 v) { return (v.se & 0x7fff) - 16383; }
+// one value, \last the one it may be tied to; w: the widest significand
+static struct f80 fval(int w, int emin, int emax) {
+    uint64_t r = rnd(), m = rnd();
+    uint16_t s = (uint16_t) ((r >> 63) << 15);
+    struct f80 v;
+    int e = expo(r);
+    switch ((r >> 30) % 10) {
+    case 1: {                                                 // half an ulp of last at 24, 53 or 64 bits: a tie
+        static const int k[] = {24, 53, 64, 25};
+        v = mk(1ull << 63, lexp(last) - k[(r >> 40) % 4], s);
+        break;
+    }
+    case 2: v = last; v.se ^= 0x8000; break;                  // the opposite: an exact zero
+    case 3: v = last; v.m ^= 1ull << (r >> 40) % 63; break;   // close: cancellation
+    case 4: v = (struct f80) {0, s}; break;                   // zero
+    case 5: {                                                 // a small integer
+        uint64_t x = (r >> 40) % (1u << ((r >> 36) % 20 + 1)) + 1;
+        int z = __builtin_clzll(x);
+        v = mk(x << z, 63 - z, s);
+        break;
+    }
+    case 6: v = mk(1ull << 63, (int) ((r >> 40) % 21) - 10, s); break;   // a power of two
+    case 7: v = mk(last.m, lexp(last) + (int) ((r >> 40) % 5) - 2, s); break;   // last's significand: exact quotients
+    default: v = mk(sig(r, m), e, s); break;
+    }
+    if (v.m && (lexp(v) < emin || lexp(v) > emax)) v = mk(v.m, e < emin ? emin : e > emax ? emax : e, (uint16_t) (v.se & 0x8000));
+    if (w < 64 && v.m) v.m &= ~0ull << (64 - w);
+    if (v.m && !(v.m >> 63)) v.m |= 1ull << 63;
+    return v;
+}
+static struct f80 val(void) {
+    struct f80 v = fval(64, -16000, 16000);
+    last = v;
+    if (++nval % 8 == 2) opa = v;                             // A
+    return v;
+}
+static void memval(uint8_t *mp, char kind) {
+    uint64_t r = rnd();
+    for (int i = 0; i < 16; i++) mp[i] = (uint8_t) rnd();
+    last = opa;
+    switch (kind) {
+    case 'f': {
+        uint32_t x;
+        if (r % 16 == 0) x = (uint32_t) (((r >> 63) << 31) | ((r >> 8) & 0x7fffff) | 1);   // a denormal
+        else {
+            struct f80 v = fval(24, -126, 127);
+            x = v.m ? (uint32_t) ((uint32_t) (v.se >> 15) << 31 | (uint32_t) (lexp(v) + 127) << 23 | (uint32_t) ((v.m << 1) >> 41))
+                    : (uint32_t) (v.se >> 15) << 31;
+        }
+        memcpy(mp, &x, 4);
+        break;
+    }
+    case 'd': {
+        struct f80 v = fval(53, -1022, 1023);
+        uint64_t x = v.m ? (uint64_t) (v.se >> 15) << 63 | (uint64_t) (lexp(v) + 1023) << 52 | (v.m << 1) >> 12
+                         : (uint64_t) (v.se >> 15) << 63;
+        memcpy(mp, &x, 8);
+        break;
+    }
+    case 'i': {
+        uint32_t x = r & 1 ? (uint32_t) ((r >> 8) % 2001 - 1000) : (uint32_t) (rnd() >> ((r >> 8) % 32));
+        memcpy(mp, &x, 4);
+        break;
+    }
+    }
+}
+"""
+
 def runner(i, code):
     b = ', '.join(f'0x{x:02x}' for x in code)
     return f'''__attribute__((noinline)) static void f{i}(struct io *t) {{
@@ -267,9 +389,22 @@ CASE_LOOP = r'''
     }
 '''
 
+FAST_NOTE = '''
+//
+// This is the fast variant (tools/gen-x87-test.py test-fast): the arithmetic
+// forms alone, on operands chosen for the + - * / fast path in
+// jit/gadgets-aarch64/x87-arith.S.''' if FAST else ''
+
+def common():
+    if not FAST:
+        return COMMON
+    i = COMMON.index('// an 80-bit operand')
+    j = COMMON.index('struct io {')
+    return COMMON[:i] + FAST_VALS + COMMON[j:]
+
 def main():
-    if sys.argv[1] in ('probe', 'probe-unmasked'):
-        o = ['// probe for tools/gen-x87-test.py -- run on x86 hardware', COMMON]
+    if sys.argv[1] in ('probe', 'probe-unmasked', 'probe-fast'):
+        o = ['// probe for tools/gen-x87-test.py -- run on x86 hardware', common()]
         for i, (_, code, _) in enumerate(F):
             o.append(runner(i, code))
         table(o)
@@ -292,7 +427,7 @@ def main():
 // recorded on real x86 hardware (an AMD Ryzen): per case a 16-bit hash of
 // FXSAVE's control word, status word, tag and registers, the memory operand,
 // the flags and AX. Builds -m32 and 64-bit alike. -v N prints form N in
-// full (diff it against the hardware's), -l lists the forms.''', COMMON]
+// full (diff it against the hardware's), -l lists the forms.''' + FAST_NOTE, common()]
     for i, (_, code, _) in enumerate(F):
         o.append(runner(i, code))
     table(o)
@@ -321,7 +456,8 @@ int main(int argc, char **argv) {
     printf("%s: %s (%d forms, %lu checks, %lu mismatches)\n", TESTNAME, bad ? "FAIL" : "PASS", NFORM, checks, bad);
     return bad != 0;
 }''')
-    open(sys.argv[3], 'w').write('\n'.join(o).replace('TESTNAME', '"x87_kat_unmasked"' if UNMASKED else '"x87_kat"'))
+    name = '"x87_kat_unmasked"' if UNMASKED else '"x87_kat_fast"' if FAST else '"x87_kat"'
+    open(sys.argv[3], 'w').write('\n'.join(o).replace('TESTNAME', name))
     print(len(F), 'forms')
 
 main()

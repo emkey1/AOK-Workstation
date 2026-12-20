@@ -16,14 +16,27 @@
 # contract, and the forms that reach guest memory.
 #
 # State: cpu->fp[8] (16 bytes each: the 64-bit significand, then sign and
-# exponent), TOP in fsw bits 11-13, the abridged tag in cpu->x87_valid (bit i
-# set when PHYSICAL register i holds a value), fcw. ST(i) is fp[(TOP + i) & 7].
+# exponent), TOP in fsw bits 11-13 and again in cpu->x87_top (every store
+# of fsw that can move TOP stores the byte too: x87-stack.S says why), the
+# abridged tag in cpu->x87_valid (bit i set when PHYSICAL register i holds a
+# value), fcw. ST(i) is fp[(TOP + i) & 7].
 
 .macro x87_ld_fsw r
     ldrh \r, [_cpu, CPU_fsw]
 .endm
 .macro x87_st_fsw r
     strh \r, [_cpu, CPU_fsw]
+    ubfx w16, \r, 11, 3
+    strb w16, [_cpu, CPU_x87_top]
+.endm
+.macro x87_st_fsw_flags r
+    strh \r, [_cpu, CPU_fsw]
+.endm
+.macro x87_ld_top r
+    ldrb \r, [_cpu, CPU_x87_top]
+.endm
+.macro x87_st_top r
+    strb \r, [_cpu, CPU_x87_top]
 .endm
 .macro x87_ld_valid r
     ldrb \r, [_cpu, CPU_x87_valid]
@@ -346,7 +359,7 @@ x87_tag_load:
     strh w15, [_cpu, CPU_fcw]
     ldrh w8, [x9, \w]
     x87_es_update
-    strh w8, [_cpu, CPU_fsw]
+    x87_st_fsw w8
     ldrh w0, [x9, 2*\w]
     mov x16, x9
     bl x87_tag_load
@@ -483,7 +496,7 @@ x87m_gadget \arch, fnsave16
 \arch\()_x87_after_fnsave:
     mov w8, 0x37f
     strh w8, [_cpu, CPU_fcw]
-    strh wzr, [_cpu, CPU_fsw]
+    x87_st_fsw wzr
     strb wzr, [_cpu, CPU_x87_valid]
     x87m_ret \arch
 .endm
@@ -590,7 +603,7 @@ x87m_gadget \arch, fxrstor
     strh w15, [_cpu, CPU_fcw]
     ldrh w8, [x9, 2]
     x87_es_update
-    strh w8, [_cpu, CPU_fsw]
+    x87_st_fsw w8
     ldrb w10, [x9, 4]
     strb w10, [_cpu, CPU_x87_valid]
     ubfx w8, w8, 11, 3
@@ -1021,6 +1034,7 @@ x87m_gadget \arch, xrstor
     orr  w8, w8, w9
 11: strh w8, [_cpu, CPU_fsw]
     ubfx w8, w8, 11, 3
+    strb w8, [_cpu, CPU_x87_top]
     mov  w14, 0
 2:  lsl  x17, x14, 4
     add  x17, x17, 32
@@ -1040,6 +1054,7 @@ x87m_gadget \arch, xrstor
 3:  mov  w8, 0x37f                      /* initialized */
     strh w8, [_cpu, CPU_fcw]
     strh wzr, [_cpu, CPU_fsw]
+    strb wzr, [_cpu, CPU_x87_top]
     strb wzr, [_cpu, CPU_x87_valid]
     add  x9, _cpu, CPU_fp
     mov  w14, 8
@@ -1129,6 +1144,7 @@ x87_i386_gp:
     ldrh w8, [_cpu, CPU_fsw]
     and  w8, w8, ~0x3800
     strh w8, [_cpu, CPU_fsw]
+    strb wzr, [_cpu, CPU_x87_top]
     mov  w8, 0xff
     strb w8, [_cpu, CPU_x87_valid]
     ldr  x9, [_ip]

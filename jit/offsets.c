@@ -46,6 +46,7 @@ void cpu() {
     OFFSET(CPU, cpu_state, fcw);
     OFFSET(CPU, cpu_state, fp);
     OFFSET(CPU, cpu_state, x87_valid);
+    OFFSET(CPU, cpu_state, x87_top);
     OFFSET(CPU, cpu_state, xmm);
     OFFSET(CPU, cpu_state, ymm_hi);
     OFFSET(CPU, cpu_state, zmm_hi);

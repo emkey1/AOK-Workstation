@@ -488,6 +488,26 @@ the hardware: the Ryzen itself is one ulp off in about 2% of cases. `float80`
 in C remains what the interpreter and the x86_64-host backend run, and the
 model the gadgets were checked against.
 
+Build 577 made the gadgets faster without changing an answer. Add, subtract,
+multiply and divide take a hardware route when their operands fit a double
+(`x87_fast2` in `x87-arith.S`). An add or a multiply goes to the host's double
+unit only when its exact result is known in advance, from the operands'
+exponents and lowest set bits, to fit 53 bits: it is then exact, raises no host
+flag, and so never touches FPSR, which holds the guest's SSE flags and which
+costs more to read or write than the whole integer route. Single precision,
+the setting Direct3D 9 imposes, then rounds that double to 24 bits in integer
+registers. Divides save and restore FPSR, and rely on a double's 53 bits being
+at least 2 * 24 + 2: rounding the double quotient again to 24 bits gives the
+correctly rounded single. The bigger gain was not arithmetic. Every
+instruction found its registers through TOP in the status word, and wrote the
+status word last, flags included, so each instruction waited for the one
+before it to finish its arithmetic. TOP now has a byte of its own
+(`cpu->x87_top`) that the stack code reads and writes as soon as it knows it;
+every other store of the status word stores the byte too. A 3D transform in
+x87 code (#692) went from 234 to 150 ns a point on a Mac, at single precision
+from 237 to 151. `x87_kat_fast` holds the fast route to 62,208 of the Ryzen's
+answers, and `x87_top_paths` every way TOP is set without a push or a pop.
+
 ## 5.9 Vectors
 
 `union xmm_reg xmm[16]` covers SSE, and the arm64 guest's `V0`–`V31` reuse

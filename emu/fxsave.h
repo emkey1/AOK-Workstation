@@ -115,6 +115,7 @@ static inline void fxsave_restore(struct cpu_state *cpu,
     word_t fcw = area->fcw;
     fpu_ldcw16(cpu, &fcw);
     cpu->fsw = area->fsw;
+    cpu_x87_top_sync(cpu);
     cpu->x87_valid = area->ftw;
     cpu->mxcsr = area->mxcsr;
 

@@ -381,6 +381,7 @@ static void set_user_fpregs_i386(struct cpu_state *cpu, const struct user_fpregs
     word_t cw = (word_t) f->cwd;
     fpu_ldcw16(cpu, &cw);
     cpu->fsw = (word_t) f->swd;
+    cpu_x87_top_sync(cpu);
     cpu->x87_valid = x87_valid_from_full_tag((word_t) f->twd);
     const uint8_t *st = (const uint8_t *) f->st_space;
     for (int i = 0; i < 8; i++) {
@@ -440,6 +441,7 @@ static void get_user_fpregs_amd64(struct task *task, struct user_fpregs_struct_a
 static void set_user_fpregs_amd64(struct cpu_state *cpu, const struct user_fpregs_struct_amd64_ *user_fpregs_) {
     cpu->fcw = user_fpregs_->cwd;
     cpu->fsw = user_fpregs_->swd;
+    cpu_x87_top_sync(cpu);
     cpu->mxcsr = user_fpregs_->mxcsr & 0xffff;
     cpu->x87_valid = (byte_t) user_fpregs_->twd;
 

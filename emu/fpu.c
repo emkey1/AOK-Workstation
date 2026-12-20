@@ -57,6 +57,7 @@ static void fpu_transcendental_inexact(struct cpu_state *cpu, float80 result) {
 // The interpreter's x87 keeps the tag the gadgets keep (cpu->x87_valid).
 static void fpu_push(struct cpu_state *cpu, float80 f) {
     cpu->top--;
+    cpu_x87_top_sync(cpu);
     ST(0) = f;
     cpu->x87_valid |= (byte_t) (1u << cpu->top);
 }
@@ -64,6 +65,7 @@ static void fpu_push(struct cpu_state *cpu, float80 f) {
 void fpu_pop(struct cpu_state *cpu) {
     cpu->x87_valid &= (byte_t) ~(1u << cpu->top);
     cpu->top++;
+    cpu_x87_top_sync(cpu);
 }
 
 void fpu_xch(struct cpu_state *cpu, int i) {
@@ -77,12 +79,14 @@ void fpu_incstp(struct cpu_state *cpu) {
     // element as free. We don't have stack tagging yet so in practice there's
     // no difference.
     cpu->top++;
+    cpu_x87_top_sync(cpu);
 }
 
 // FDECSTP (D9 F6), fincstp's mirror: TOP moves down one and nothing else
 // happens. Missing, like FPTAN and FYL2XP1 below, so it raised SIGILL.
 void fpu_decstp(struct cpu_state *cpu) {
     cpu->top--;
+    cpu_x87_top_sync(cpu);
 }
 
 // loads
@@ -788,6 +792,7 @@ void fpu_stenv32(struct cpu_state *cpu, struct fpu_env32 *env) {
 void fpu_ldenv32(struct cpu_state *cpu, struct fpu_env32 *env) {
     cpu->fcw = env->control;
     cpu->fsw = env->status;
+    cpu_x87_top_sync(cpu);
     // frstor/fldenv restore the control word too, so the live rounding and
     // precision state has to follow it.
     fpu_sync_control(cpu);
@@ -852,6 +857,7 @@ void fpu_ldmxcsr32(struct cpu_state *cpu, dword_t *value) {
 void fpu_init(struct cpu_state *cpu) {
     cpu->fcw = 0x037f;
     cpu->fsw = 0;
+    cpu_x87_top_sync(cpu);
     cpu->x87_valid = 0;
     fpu_sync_control(cpu);
 }

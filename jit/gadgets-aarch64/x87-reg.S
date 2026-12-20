@@ -121,6 +121,8 @@ x87_com_rr ucom, 0
     bic w11, w11, w12
     x87_st_valid w11
     add w9, w9, 1
+    and w9, w9, 7
+    x87_st_top w9
     bfi w8, w9, 11, 3
 4:  bic w7, w7, X87_C1
     tst w7, X87_SF

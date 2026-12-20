@@ -27,11 +27,16 @@
 #                         exponent. ST(i) is register (TOP + i) & 7
 #   CPU_fcw               the offset of the control word, 16 bits
 #   x87_ld_fsw REG        REG = the status word, TOP in bits 11-13
-#   x87_st_fsw REG        the status word = REG (which may be wzr)
+#   x87_st_fsw REG        the status word = REG (which may be wzr), and the
+#                         TOP byte its TOP
+#   x87_st_fsw_flags REG  the status word = REG, whose TOP the TOP byte
+#                         holds already
+#   x87_ld_top REG        REG = the TOP byte: always the status word's TOP
+#   x87_st_top REG        the TOP byte = REG (0-7)
 #   x87_ld_valid REG      REG = the abridged tag: bit i set when physical
 #                         register i holds a value
 #   x87_st_valid REG      the abridged tag = REG (which may be wzr)
-#                         (these four may use x16 and x17, nothing else)
+#                         (these may use x16 and x17, nothing else)
 #   x87_wait              leave, raising #MF, if the status word's ES is set
 #   x87_comi_flags        the guest's ZF, PF and CF from w9 (EFLAGS's bits);
 #                         OF, SF and AF clear. May use w9-w11
@@ -446,11 +451,231 @@ x87_ret_nan:
 .endm
 
 # ---------------------------------------------------------------------------
+# The hardware fast path for + - * /: when both operands are plain values a
+# double holds, the host's double arithmetic gives the x87's answer in a few
+# instructions instead of the 128-bit integer route.
+#
+# It applies when the control word rounds to nearest, no operand came from a
+# denormal float, and each operand is zero or a normal whose significand
+# fits the precision -- 53 bits, or 24 when precision control is single --
+# with its exponent well inside a double's (unbiased -900..900).
+#
+# An add or a multiply goes to the host only when its exact result is known,
+# from the operands' exponents and lowest set bits, to fit a double: the
+# result is then exact, so the host's rounding mode does not matter and it
+# raises no flag. That matters because the host FPSR holds the guest's SSE
+# flags, and reading or writing it costs more than the whole integer route.
+# A divide is rarely exact, so it saves and restores FPSR, and checks that
+# the host (whose FPCR carries the guest's MXCSR) rounds to nearest. Every
+# exponent is checked first, so nothing can overflow or underflow.
+#
+# Then by precision control:
+#
+#   extended  an exact result only; an inexact divide goes the slow way.
+#   double    the double's result is RN53 of the exact one, the x87's.
+#   single    the double's result rounded to 24 bits, in integer registers.
+#             An add or multiply's double is exact. A divide's is RN53 of
+#             the exact quotient, and with both operands of 24 bits (53 >=
+#             2 * 24 + 2) rounding that again to 24 is RN24 of the exact.
+#
+# PE is the result's inexactness, C1 that it was rounded away from zero:
+# from the rounding at 24 bits when that discards anything, which the double
+# (between the exact result and any other single) decides; otherwise from a
+# divide's exact residual, A - q * B, whose sign says which side of the
+# exact quotient the double fell. Anything else, and nothing changed, it
+# branches to \slow.
+#
+# Uses x0, x8-x14, x16 and v0-v4; keeps x3-x6, w7 and w17 until it succeeds.
+# ---------------------------------------------------------------------------
+
+# \dreg = (\m, \se) as a double, or \slow; x10: the significand's bits that
+# must be zero. \efw/\efx: the double's exponent field (0 for zero), \tz the
+# significand's trailing zeros. Clobbers x0, x8, x9.
+.macro x87_fast_opnd m, se, dreg, efw, efx, tz, slow
+    and \efw, \se, 0x7fff
+    cbnz \efw, .Lfo1\@
+    cbnz \m, \slow                  // a denormal
+    ubfx w8, \se, 15, 1
+    lsl x8, x8, 63
+    b .Lfo2\@
+.Lfo1\@:
+    tst \m, x10
+    b.ne \slow
+    tbz \m, 63, \slow               // an unnormal (or infinity, NaN)
+    sub \efw, \efw, 3, lsl 12       // the double's exponent field:
+    sub \efw, \efw, 3072            // less 16383 - 1023
+    sub w9, \efw, 123
+    cmp w9, 1800
+    b.hi \slow                      // outside 123..1923
+    rbit x9, \m
+    clz \tz, x9
+    ubfx w8, \se, 15, 1
+    orr x8, \efx, x8, lsl 11
+    ubfx x9, \m, 11, 52
+    orr x8, x9, x8, lsl 52
+.Lfo2\@:
+    fmov \dreg, x8
+.endm
+
+# A = the double in \x (a nonzero normal): its sign, its exponent rebiased,
+# its fraction under the integer bit. Clobbers x0, x9.
+.macro x87_fast_fromdbl x
+    ubfx x9, \x, 52, 11
+    add w9, w9, 3, lsl 12
+    add w9, w9, 3072
+    lsr x0, \x, 63
+    orr w4, w9, w0, lsl 15
+    lsl x3, \x, 11
+    orr x3, x3, 0x8000000000000000
+.endm
+
+.macro x87_fast2 op, slow
+    tst w15, 0xc00
+    b.ne \slow                      // RC: not to nearest
+    tbnz w7, 16, \slow              // a denormal float operand: DE
+    ubfx w16, w15, 8, 2             // PC: 0 single, 2 double, 1 and 3 extended
+    mov x10, 0x7ff
+    mov x9, 0xffffffffff
+    cmp w16, 0
+    csel x10, x9, x10, eq
+    x87_fast_opnd x3, w4, d0, w11, x11, x12, \slow
+    x87_fast_opnd x5, w6, d1, w13, x13, x14, \slow
+.ifc \op,add
+    cbz w11, .Lf2go\@               // a zero operand: exact
+    cbz w13, .Lf2go\@
+    // exact if the sum's bits, from the lower lowest set bit to one above
+    // the higher top bit, fit 53
+    cmp w11, w13
+    csel w0, w11, w13, hi
+    sub w8, w11, 63
+    add w8, w8, w12
+    sub w9, w13, 63
+    add w9, w9, w14
+    cmp w8, w9
+    csel w8, w8, w9, lt
+    sub w0, w0, w8
+    cmp w0, 51
+    b.gt \slow
+.endif
+.ifc \op,mul
+    cbz w11, .Lf2go\@
+    cbz w13, .Lf2go\@
+    // exact if the significands' bits add up to 53 at most; and the
+    // product's exponent (unbiased) within -1000..1000
+    add w0, w12, w14
+    cmp w0, 75
+    b.lt \slow
+    add w0, w11, w13
+    sub w0, w0, 1046
+    cmp w0, 2000
+    b.hi \slow
+.endif
+.ifc \op,div
+    cbz w13, \slow                  // by zero: ZE
+    cbz w11, \slow                  // zero: the slow way is quick
+    sub w0, w11, w13
+    add w0, w0, 1000
+    cmp w0, 2000
+    b.hi \slow                      // the quotient's exponent outside -1000..1000
+    mrs x9, fpcr
+    tst x9, (3 << 22)
+    b.ne \slow                      // the host rounds otherwise
+    mrs x12, fpsr
+    msr fpsr, xzr
+    fdiv d2, d0, d1
+    mrs x10, fpsr
+    ubfx w10, w10, 4, 1             // IXC: the double is inexact
+.else
+.Lf2go\@:
+.ifc \op,add
+    fadd d2, d0, d1
+.else
+    fmul d2, d0, d1
+.endif
+    mov w10, 0
+.endif
+    fmov x8, d2
+.ifnc \op,div
+    lsl x0, x8, 1
+    cbnz x0, .Lf2nz\@
+    // zero, and exact: x - x is +0 rounding to nearest, -0 + -0 is -0, and a
+    // product's sign is the signs' exclusive or
+.ifc \op,add
+    and w0, w4, w6
+.else
+    eor w0, w4, w6
+.endif
+    and w4, w0, 0x8000
+    mov x3, 0
+    bic w7, w7, X87_C1
+    ret
+.Lf2nz\@:
+.endif
+    mov w14, 0                      // C1
+    tbnz w16, 0, .Lf2ext\@
+    cbnz w16, .Lf2dbl\@
+    // single: round the double at its fraction's bit 29, to nearest even,
+    // without a branch on the direction, which real data makes random:
+    // add half less one, and the kept bit's lowest, then cut. A carry runs
+    // into the exponent. PE if anything was cut, C1 if it rounded up.
+    mov x9, 0x1fffffff
+    ands x11, x8, x9
+    cset w0, ne
+    orr w7, w7, w0, lsl 5           // X87_PE
+    bic x12, x8, x9
+    ubfx x11, x8, 29, 1
+    add x11, x11, x9, lsr 1         // 0x0fffffff + the kept lowest bit
+    add x8, x8, x11
+    bic x8, x8, x9
+    cmp x8, x12
+    cset w14, ne
+.ifc \op,div
+    cbz w0, .Lf2dbl\@               // nothing below 24 bits: the double's own
+.endif
+    b .Lf2rng\@
+.Lf2ext\@:
+    cbnz w10, .Lf2slow\@            // extended: only an exact result
+.Lf2dbl\@:
+    cbz w10, .Lf2rng\@
+    orr w7, w7, X87_PE
+.ifc \op,div
+    fmsub d4, d2, d1, d0            // A - d2 * B = (q - d2) * B, exactly
+    fmov x11, d4
+    fmov x9, d1
+    eor x11, x11, x9                // the sign of q - d2
+    eor x11, x11, x8                // not d2's: d2 is the larger
+    lsr x14, x11, 63
+.endif
+.Lf2rng\@:
+    cbnz w16, .Lf2ok\@
+    ubfx x9, x8, 52, 11             // single: a normal single's exponent
+    sub x9, x9, 897
+    cmp x9, 253
+    b.hi .Lf2slow\@
+.Lf2ok\@:
+    bfi w7, w14, 9, 1
+    x87_fast_fromdbl x8
+.ifc \op,div
+    msr fpsr, x12
+.endif
+    ret
+.Lf2slow\@:
+.ifc \op,div
+    msr fpsr, x12
+.endif
+    bic w7, w7, X87_PE
+    bic w7, w7, X87_C1
+    b \slow
+.endm
+
+# ---------------------------------------------------------------------------
 # A = A + B. (Subtraction flips a sign first.)
 # ---------------------------------------------------------------------------
 x87_add:
     mov w17, 0
 x87_add_f:                          // w17: bit 0 A's sign was flipped, bit 1 B's
+    x87_fast2 add, .Ladd_slow
+.Ladd_slow:
     str lr, [sp, -16]!
     bl x87_cls2
     cmp w12, 6
@@ -556,6 +781,8 @@ x87_subr:
 # A = A * B
 # ---------------------------------------------------------------------------
 x87_mul:
+    x87_fast2 mul, .Lmul_slow
+.Lmul_slow:
     str lr, [sp, -16]!
     x87_check2
     eor w11, w4, w6
@@ -640,6 +867,8 @@ x87_divlu:
 # A = A / B
 # ---------------------------------------------------------------------------
 x87_div:
+    x87_fast2 div, .Ldiv_slow
+.Ldiv_slow:
     str lr, [sp, -16]!
     bl x87_cls2
     cmp w12, 6

@@ -82,6 +82,7 @@ static inline void xsave_fill(struct cpu_state *cpu, uint8_t *buf, int nregs) {
 static inline void xsave_init_state(struct cpu_state *cpu) {
     cpu->fcw = 0x37f;
     cpu->fsw = 0;
+    cpu_x87_top_sync(cpu);
     cpu->x87_valid = 0;
     memset(cpu->fp, 0, sizeof(cpu->fp));
     cpu->mxcsr = 0x1f80;
@@ -124,6 +125,7 @@ static inline void xsave_restore(struct cpu_state *cpu, const uint8_t *buf, qwor
             word_t fcw = fx.fcw;
             fpu_ldcw16(cpu, &fcw);
             cpu->fsw = fx.fsw;
+            cpu_x87_top_sync(cpu);
             cpu->x87_valid = fx.ftw;
             for (int i = 0; i < 8; i++) {
                 float80 value = {0};
@@ -136,6 +138,7 @@ static inline void xsave_restore(struct cpu_state *cpu, const uint8_t *buf, qwor
             word_t fcw = 0x37f;
             fpu_ldcw16(cpu, &fcw);
             cpu->fsw = 0;
+            cpu_x87_top_sync(cpu);
             cpu->x87_valid = 0;
             memset(cpu->fp, 0, sizeof(cpu->fp));
         }

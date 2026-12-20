@@ -1,5 +1,12 @@
 # The x87's register stack and status word: see x87-arith.S for the
 # conventions and for what a host supplies.
+#
+# TOP is read from the host's TOP byte (x87_ld_top), not from the status
+# word, and an operation that moves it writes the byte as soon as it knows
+# the new TOP. The status word's store comes last and waits for the
+# operation's flags; were the next operation to find its registers through
+# that store, every x87 instruction would wait for the one before it to
+# finish its arithmetic. x87_put_fsw so stores the status word alone.
 
 # ---------------------------------------------------------------------------
 # Stack access. x87_slot: x9 = &ST(w0) for TOP in w8. Clobbers w0.
@@ -21,9 +28,8 @@
 # IE and SF, C1 clear, and the indefinite for a result. w0 out: 0, or 1 on
 # underflow. Clobbers x8-x13.
 x87_get2:
-    x87_ld_fsw w8
+    x87_ld_top w8
     x87_ld_valid w9
-    ubfx w8, w8, 11, 3
     add w0, w0, w8
     and w0, w0, 7
     add w10, w10, w8
@@ -52,9 +58,8 @@ x87_underflow:
 
 # A = ST(w0) (one operand). Same contract.
 x87_get1:
-    x87_ld_fsw w8
+    x87_ld_top w8
     x87_ld_valid w9
-    ubfx w8, w8, 11, 3
     add w0, w0, w8
     and w0, w0, 7
     add x12, _cpu, CPU_fp
@@ -67,7 +72,8 @@ x87_get1:
     ret
 
 # The status word after an operation: fsw w8 gains the exceptions in w7 and
-# takes C1 from it; ES and B follow any unmasked exception. Stored.
+# takes C1 from it; ES and B follow any unmasked exception. Stored, but not
+# the TOP byte: a caller that moved TOP has written that already.
 x87_put_fsw:
     and w10, w7, 0x7f
     orr w8, w8, w10
@@ -78,7 +84,7 @@ x87_put_fsw:
     cbz w10, 1f
     mov w10, 0x8080
     orr w8, w8, w10
-1:  x87_st_fsw w8
+1:  x87_st_fsw_flags w8
     ret
 
 # ST(w0 bits 3-5) = A, then pop if bit 6, then the status word -- unless an
@@ -88,7 +94,7 @@ x87_put:
     bic w10, w7, w15
     tst w10, (X87_IE | X87_DE | X87_ZE)
     b.ne x87_put_fsw
-    ubfx w9, w8, 11, 3
+    x87_ld_top w9
     ubfx w10, w0, 3, 3
     x87_slot x11, w10, w9
     str x3, [x11]
@@ -102,6 +108,8 @@ x87_put:
     lsl w12, w12, w9
     bic w11, w11, w12
     add w9, w9, 1
+    and w9, w9, 7
+    x87_st_top w9
     bfi w8, w9, 11, 3
 1:  x87_st_valid w11
     b x87_put_fsw
@@ -129,7 +137,7 @@ x87_put_cc:
     bic w8, w8, w11
     orr w8, w8, w10
     x87_ld_valid w11
-    ubfx w9, w8, 11, 3
+    x87_ld_top w9
     cbz w0, 4f
 5:  mov w12, 1
     lsl w12, w12, w9
@@ -138,6 +146,7 @@ x87_put_cc:
     and w9, w9, 7
     subs w0, w0, 1
     b.ne 5b
+    x87_st_top w9
     bfi w8, w9, 11, 3
     x87_st_valid w11
 4:  bic w7, w7, X87_C1
@@ -149,7 +158,7 @@ x87_put_cc:
 x87_push:
     x87_ld_fsw w8
     x87_ld_valid w11
-    ubfx w9, w8, 11, 3
+    x87_ld_top w9
     sub w9, w9, 1
     and w9, w9, 7
     lsr w10, w11, w9
@@ -166,6 +175,7 @@ x87_push:
     lsl w10, w10, w9
     orr w11, w11, w10
     x87_st_valid w11
+    x87_st_top w9
     bfi w8, w9, 11, 3
     b x87_put_fsw
 
@@ -175,12 +185,14 @@ x87_push:
 x87_pop1:
     x87_ld_fsw w8
     x87_ld_valid w11
-    ubfx w9, w8, 11, 3
+    x87_ld_top w9
     mov w12, 1
     lsl w12, w12, w9
     bic w11, w11, w12
     x87_st_valid w11
     add w9, w9, 1
+    and w9, w9, 7
+    x87_st_top w9
     bfi w8, w9, 11, 3
     b x87_put_fsw
 .endm

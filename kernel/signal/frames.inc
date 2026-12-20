@@ -123,6 +123,7 @@ static void restore_i386_fpstate(struct fpstate_ *fpstate, struct cpu_state *cpu
         word_t cw = (word_t) fpstate->cw;
         fpu_ldcw16(cpu, &cw);
         cpu->fsw = (word_t) fpstate->sw;
+        cpu_x87_top_sync(cpu);
         cpu->x87_valid = x87_valid_from_full_tag((word_t) fpstate->tag);
         for (int i = 0; i < 8; i++) {
             float80 value = {0};

@@ -346,7 +346,11 @@ struct cpu_state {
     // is FNINIT's state, and the one a fresh task starts in. FNSTENV's full
     // two-bit tags are derived from it and the register contents.
     byte_t x87_valid;
-    byte_t x87_pad_;
+    // TOP again (fsw bits 11-13), which the JIT's x87 gadgets read their
+    // registers through, so that finding the operands never waits for the
+    // last instruction's flags (jit/gadgets-aarch64/x87-stack.S). It always
+    // equals top: C that stores fsw or top calls cpu_x87_top_sync after.
+    byte_t x87_top;
     union {
         word_t fcw;
         struct {
@@ -553,6 +557,11 @@ static inline guest_addr_t amd64_seg_base(const struct cpu_state *cpu, enum amd6
 }
 
 #define CPU_OFFSET(field) offsetof(struct cpu_state, field)
+
+// After C stores fsw (or its top): the copy of TOP the gadgets read.
+static inline void cpu_x87_top_sync(struct cpu_state *cpu) {
+    cpu->x87_top = (byte_t) cpu->top;
+}
 
 static_assert(CPU_OFFSET(eax) == CPU_OFFSET(regs[0]), "register order");
 static_assert(CPU_OFFSET(ecx) == CPU_OFFSET(regs[1]), "register order");
