@@ -502,6 +502,43 @@ codecs, the emulator's own syscall path is the larger prize on the workloads
 people actually run, and `ISH_FAKEFS_LOCKSTATS` is the instrument already
 pointed at it.
 
+## 7a. Python (added 2026-12-20)
+
+Asked because of a proposal to run Python's C libraries as host code behind
+paravirtual calls, the way the crypto and pixman accelerators work. CLI,
+`build-o2`, %on-CPU by object. arm64 is `alpine-arm64-324` (Python 3.14.7,
+musl); amd64 is `devuan-amd64-test` (Python 3.13, glibc, libpython linked into
+`/usr/bin/python3.13`). numpy 2.5.5 came from pip into a venv.
+
+| workload | interpreter | other objects |
+|---|---:|---|
+| pure Python (nbody, a binary tree, string/dict work), arm64 | 99.0% | — |
+| pure Python, amd64 | 95.7% | libc 2.9% |
+| `pip install numpy`, arm64 (61% blocked on the network) | 81.7% | kernel 6.3%, ld-musl 4.3%, libz 3.1%, libcrypto 2.5% |
+| stdlib mix (zlib, hashlib, json, re, sqlite3), arm64 | 57.3% | sqlite 16.7%, libz 12.7%, `_json` 9.6%, libcrypto 1.1% |
+| stdlib mix, amd64 | 50.6% | sqlite 20.6%, libz 15.3%, libcrypto 10.1% |
+| numpy (400² matmul, sin/sqrt over 2M, FFT, sort), arm64 | 12.7% | ld-musl 30.7% (nearly all libm `sin`), `_multiarray_umath` 26.9% (mostly the Highway sort), openblas 13.2%, unattributed 13.5% |
+
+Read:
+
+- **Python code is the interpreter.** Pure Python and `pip install` spend
+  82-99% of on-CPU time in CPython's own loop. Routing libraries to host code
+  cannot touch that; only the engine, or a native CPython, can.
+- **The library shares are the stdlib mix's, and the mix is mine.** sqlite plus
+  zlib is 29% (arm64) to 36% (amd64) of it, so a perfect, free accelerator for
+  both would make that workload at most 1.4-1.6x faster. sqlite is also a poor
+  fit for a paravirtual call: its file I/O has to go through the guest's
+  filesystem, and it calls back into guest code.
+- **libcrypto at 10% on amd64 against 1% on arm64** is the missing x86
+  AES/SHA instructions again (section 7, B), not a Python problem.
+- **openblas mostly spins.** `blas_thread_server` (idle worker threads waiting
+  for work) took 3x the samples of `dgemm_kernel_ARMV8`. `OPENBLAS_NUM_THREADS=1`
+  is worth trying before anything is built for BLAS.
+- **The unattributed numpy share** is at addresses with no file-backed
+  executable mapping; ASLR moved them between runs, so they are not
+  identified. Probably openblas or numpy segments that musl's loader mapped
+  anonymously.
+
 ## 8. Reproducing
 
 ```sh
