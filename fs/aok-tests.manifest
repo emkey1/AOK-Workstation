@@ -77,6 +77,7 @@ x86/i386_string_ops.c          run=i386
 x86/i386_sse_tiny.c            run=i386
 x86/i386_sse_pair.c            run=i386
 x86/i386_comis_jcc.c           run=i386
+x86/i386_fold_fault.c          run=i386
 x86/i386_vex_int.c             run=i386
 x86/i386_vex_float.c           run=i386
 x86/i386_vex_imm.c             run=i386

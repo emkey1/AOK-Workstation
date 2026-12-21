@@ -1989,15 +1989,12 @@ static bool gen_i386_vec_mapped(struct gen_state *state, const struct i386_vec_g
     unsigned long word_imm = has_imm ? (unsigned long) imm << 8 : 0;
     unsigned s_idx = r, t = 8;
     if (mem) {
-        gen_addr(state, modrm, seg_tls);
         void (*ld)(void) = m->mem_bits == 16 ? gadget_vec_ldtmp16 : m->mem_bits == 32 ? gadget_vec_ldtmp32
                 : m->mem_bits == 64 ? gadget_vec_ldtmp64 : gadget_vec_ldtmp128;
         uint16_t slot;
+        bool align = false;
         if (m->src == VK_X) {
-            if (m->mem_bits == 128 && (size == 128 || state->vec_align128) && !state->vec_noalign) {
-                GEN(gadget_vec_align16);
-                GEN(state->orig_ip);
-            }
+            align = m->mem_bits == 128 && (size == 128 || state->vec_align128) && !state->vec_noalign;
             s_idx = 15;
             slot = CPU_OFFSET(xmm[15]);
         } else if (m->src == VK_M) {
@@ -2010,7 +2007,16 @@ static bool gen_i386_vec_mapped(struct gen_state *state, const struct i386_vec_g
             s_idx = 0;
             slot = CPU_OFFSET(amd64_regs[0]);
         }
-        GEN(ld);
+        // the address straight before the load, folded into it when it can
+        // be (gen_i386_vec_access); the MMX stash above never touches it
+        if (align) {
+            gen_addr(state, modrm, seg_tls);
+            GEN(gadget_vec_align16);
+            GEN(state->orig_ip);
+            GEN(ld);
+        } else {
+            gen_i386_vec_access(state, modrm, seg_tls, ld);
+        }
         GEN(state->orig_ip);
         GEN(slot);
     } else if (m->src == VK_G) {
@@ -2239,8 +2245,7 @@ static bool gen_i386_vec_move(struct gen_state *state, void (*helper)(), enum ar
     if ((IS(movl_p64) || IS(movh_p64) || IS(movl_pm64) || IS(movh_pm64)) && modrm->type != modrm_reg) {
         bool load = IS(movl_p64) || IS(movh_p64);
         uint16_t off = CPU_OFFSET(xmm[modrm->opcode & 7]) + (IS(movh_p64) || IS(movh_pm64) ? 8 : 0);
-        gen_addr(state, modrm, seg_tls);
-        GEN(load ? gadget_vec_ldtmp64 : gadget_vec_st64);
+        gen_i386_vec_access(state, modrm, seg_tls, load ? gadget_vec_ldtmp64 : gadget_vec_st64);
         GEN(state->orig_ip);
         GEN(off);
         return true;
@@ -2281,11 +2286,8 @@ static bool gen_i386_vec_move(struct gen_state *state, void (*helper)(), enum ar
         GEN(src_off | ((uint64_t) dst_off << 16));
         return true;
     }
-    gen_addr(state, modrm, seg_tls);
-    if ((IS(zero128_copy128) || IS(merge128)) && (size == 128 || state->vec_align128) && !state->vec_noalign) {
-        GEN(gadget_vec_align16);
-        GEN(state->orig_ip);
-    }
+    bool align = (IS(zero128_copy128) || IS(merge128)) && (size == 128 || state->vec_align128) &&
+            !state->vec_noalign;
     void (*g)(void);
     uint16_t off;
     if (rm_is_src) {
@@ -2300,7 +2302,14 @@ static bool gen_i386_vec_move(struct gen_state *state, void (*helper)(), enum ar
     }
     if (g == NULL)
         return false;
-    GEN(g);
+    if (align) {
+        gen_addr(state, modrm, seg_tls);
+        GEN(gadget_vec_align16);
+        GEN(state->orig_ip);
+        GEN(g);
+    } else {
+        gen_i386_vec_access(state, modrm, seg_tls, g);   // folded when it can be
+    }
     GEN(state->orig_ip);
     GEN(off);
     if (g == gadget_vec_ld32z || g == gadget_vec_ld64z)  // a scalar op may follow (gen_xf_pair)

@@ -2552,3 +2552,68 @@ amd64_xm_store store32, 4
 .endm
 amd64_gen_popf popf64, 8, 0x24
 amd64_gen_popf popf16, 2, 0
+
+# i386: the address gadget folded into a vector memory access, as memory.S's
+# fused_load32_mem: [addr_<base>][disp][<target>][orig_ip]... becomes
+# [fold_<target>_<base>][disp][orig_ip]..., one indirect dispatch replaced by
+# a direct branch into the unchanged target (gen.c gen_i386_fold_addr). The
+# prologue computes _addr exactly as addr_<base> does (32-bit, wrapping) and
+# steps _ip over disp to where the target expects it. Rows in
+# fold_addr_table: the target, then its eight prologues in modrm base order.
+.macro fold_addr_one target, rname, reg
+    .gadget fold_\target\()_\rname
+        ldr  _addr, [_ip]
+        add  _addr, _addr, \reg
+        add  _ip, _ip, 8
+        b    NAME(gadget_\target)
+.endm
+.macro fold_addr target
+    .macro fold_addr_r rname, reg
+        fold_addr_one \target, \rname, \reg
+    .endm
+    .each_reg fold_addr_r
+    .purgem fold_addr_r
+    .pushsection_rodata
+    .quad NAME(gadget_\target)
+    .quad NAME(gadget_fold_\target\()_reg_a), NAME(gadget_fold_\target\()_reg_c)
+    .quad NAME(gadget_fold_\target\()_reg_d), NAME(gadget_fold_\target\()_reg_b)
+    .quad NAME(gadget_fold_\target\()_reg_sp), NAME(gadget_fold_\target\()_reg_bp)
+    .quad NAME(gadget_fold_\target\()_reg_si), NAME(gadget_fold_\target\()_reg_di)
+    .popsection
+.endm
+.macro fold_xf_ld op, fw, nx, gx
+.ifb \nx
+    fold_addr i386_xf_ld_\op\()ss_\fw
+    fold_addr i386_xf_ld_\op\()sd_\fw
+.else
+    fold_addr i386_xf_ld2_\op\()\nx\()ss_\fw\()\gx
+    fold_addr i386_xf_ld2_\op\()\nx\()sd_\fw\()\gx
+.endif
+.endm
+.pushsection_rodata
+.global.name fold_addr_table
+.popsection
+fold_addr vec_ld32z
+fold_addr vec_ld64z
+fold_addr vec_st32
+fold_addr vec_st64
+fold_addr vec_st128
+fold_addr vec_ldtmp16
+fold_addr vec_ldtmp32
+fold_addr vec_ldtmp64
+fold_addr vec_ldtmp128
+.irp op, add, sub, mul
+  .irp fw, 0, 1, 2, 3
+    fold_xf_ld \op, \fw
+  .endr
+  .irp nx, add, sub, mul
+    .irp fw, 0, 2
+      .irp gx, 0, 1, 2, 3
+        fold_xf_ld \op, \fw, \nx, \gx
+      .endr
+    .endr
+  .endr
+.endr
+.pushsection_rodata
+.global.name fold_addr_table_end
+.popsection

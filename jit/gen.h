@@ -98,6 +98,7 @@ struct gen_state {
     // (1 + index into its table; 0 = none). Zeroed by gen_start.
     unsigned xf_pair_end;
     int xf_pair_op;
+    unsigned xf_pair_fold; // i386: base + 1 when that load's address was folded into it
     bool xf_pair_mem; // that op was amd64's memory form ([g][meta][disp][next_ip][imm])
     // The segment override of the i386 instruction being decoded, whose base
     // gen_addr adds. Here rather than in the decoder's locals because an

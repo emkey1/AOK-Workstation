@@ -749,6 +749,7 @@ static const struct jit_fuse_entry i386_fuse_names[] = {
     {"movimm", JIT_FUSE_MOVI}, {"movx", JIT_FUSE_MOVX}, {"imul", JIT_FUSE_IMUL},
     {"addrsi", JIT_FUSE_ADDRSI}, {"cmprr", JIT_FUSE_CMPRR}, {"ssepair", JIT_FUSE_SSEPAIR},
     {"comisjcc", JIT_FUSE_COMISJCC},
+    {"vaddr", JIT_FUSE_VADDR},
 };
 static const struct jit_fuse_entry arm64_fuse_names[] = {
     {"bcond", JIT_FUSE_A64_BCOND}, {"ldst", JIT_FUSE_A64_LDST},

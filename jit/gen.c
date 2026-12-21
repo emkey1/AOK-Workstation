@@ -1379,6 +1379,7 @@ bool gen_start(guest_addr_t addr, struct gen_state *state) {
     state->xf_pair_end = 0;
     state->xf_pair_op = 0;
     state->xf_pair_mem = false;
+    state->xf_pair_fold = 0;
     state->capacity = JIT_BLOCK_INITIAL_CAPACITY;
     state->size = 0;
     state->ip = addr;
@@ -2352,6 +2353,16 @@ XF_PAIR_OPS(XF_LS2_DECL, ss, 0) XF_PAIR_OPS(XF_LS2_DECL, sd, 0)
     gadget_i386_xf_ld2_##a##b##t##_02, gadget_i386_xf_ld2_##a##b##t##_03}, \
     {gadget_i386_xf_ld2_##a##b##t##_20, gadget_i386_xf_ld2_##a##b##t##_21, \
     gadget_i386_xf_ld2_##a##b##t##_22, gadget_i386_xf_ld2_##a##b##t##_23}},
+// i386 address folding (math.S fold_addr): target's prologue for a base
+// register, NULL if it has none. Rows: the target, then the eight in modrm
+// base order.
+extern void *const fold_addr_table[], *const fold_addr_table_end[];
+static void (*i386_fold_for(void (*target)(void), unsigned base))(void) {
+    for (void *const *row = fold_addr_table; row < fold_addr_table_end; row += 9)
+        if (row[0] == (void *) target)
+            return base < 8 ? (void (*)(void)) row[1 + base] : NULL;
+    return NULL;
+}
 // What a gadget is to the pairing: 0-5 add sub mul ss, add sub mul sd; 6-11
 // the same ps, pd; XF_MOVQ the register MOVQ, XF_LOADQ MOVQ (and MOVSD) from
 // memory, XF_LOADS MOVSS/MOVD from memory; i386's MOVSS/MOVD and MOVSD/MOVQ
@@ -2408,11 +2419,16 @@ static bool gen_xf_pair(struct gen_state *state, void (*g)(void), unsigned word,
             unsigned fw1 = xf_pair_fw((unsigned) w1, d1) == 2 ? 1 : 0;
             unsigned fw3 = xf_pair_fw(word, (unsigned) (w1 >> 4) & 0xf);
             unsigned which = (op1 % 3) * 3 + op % 3;
-            code[state->size - (i386 ? 4 : 5)] = (unsigned long)
-                    (i386 ? ild2 : ls2)[op / 3][which][fw1][fw3];
-            code[state->size - 1] = w1 | (unsigned long) word << 8;
-            state->xf_pair_op = 0;
-            return true;
+            void (*f)(void) = (i386 ? ild2 : ls2)[op / 3][which][fw1][fw3];
+            unsigned fb = i386 ? state->xf_pair_fold : 0;    // [fold][disp] for [g]
+            if (fb)
+                f = i386_fold_for(f, fb - 1);
+            if (f != NULL) {
+                code[state->size - (i386 ? (fb ? 5 : 4) : 5)] = (unsigned long) f;
+                code[state->size - 1] = w1 | (unsigned long) word << 8;
+                state->xf_pair_op = 0;
+                return true;
+            }
         }
     }
     if (prev >= 0 && prev < XF_TRIP && state->xf_pair_end == state->size) {
@@ -2437,12 +2453,18 @@ static bool gen_xf_pair(struct gen_state *state, void (*g)(void), unsigned word,
             gen(state, word);
             trip = XF_TRIP + op;
         } else if ((prev == XF_ILDS && op < 3) || (prev == XF_ILDD && op >= 3 && op < 6)) {
-            // i386 [g][orig_ip][xmm offset]
+            // i386 [g][orig_ip][xmm offset], or [fold][disp][orig_ip][xmm
+            // offset] with the address folded in (gen_i386_vec_access)
             unsigned d1 = (unsigned) ((code[state->size - 1] - CPU_OFFSET(xmm[0])) / 16);
+            unsigned fb = state->xf_pair_fold;
             f = ild[op][xf_pair_fw(word, d1)];
-            code[state->size - 3] = (unsigned long) f;
-            gen(state, word);
-            trip = XF_TRIP + 8 + op;
+            if (fb)
+                f = i386_fold_for(f, fb - 1);
+            if (f != NULL) {
+                code[state->size - (fb ? 4 : 3)] = (unsigned long) f;
+                gen(state, word);
+                trip = XF_TRIP + 8 + op;
+            }
         } else if (prev == XF_LOADQ && op >= 6 && op < 12) {
             // [g][meta][disp][next_ip]
             f = lq[op - 6][xf_pair_fw(word, (code[state->size - 3] >> 8) & 0xf)];
@@ -2961,6 +2983,29 @@ bool gen_addr(struct gen_state *state, struct modrm *modrm, bool seg_tls) {
     return true;
 }
 #define g_addr() gen_addr(state, &modrm, seg_tls)
+
+// An i386 vector memory access [target][orig_ip][...] (the caller emits the
+// words after target): [fold_<target>_<base>][disp] for a base + disp
+// address (math.S fold_addr), else the address gadgets and [target].
+// xf_pair_fold says which, for gen_xf_pair.
+static void gen_i386_vec_access(struct gen_state *state, struct modrm *modrm, bool seg_tls,
+        void (*target)(void)) {
+    state->xf_pair_fold = 0;
+#if defined(__aarch64__)
+    if ((i386_jit_fuse_mask() & JIT_FUSE_VADDR) && !seg_tls && modrm->type != modrm_mem_si &&
+            modrm->base != reg_none && modrm->base < reg_count) {
+        void (*f)(void) = i386_fold_for(target, (unsigned) modrm->base);
+        if (f != NULL) {
+            GEN(f);
+            GEN(modrm->offset);
+            state->xf_pair_fold = (unsigned) modrm->base + 1;
+            return;
+        }
+    }
+#endif
+    gen_addr(state, modrm, seg_tls);
+    GEN(target);
+}
 
 #include "jit/gen/fusion.inc"
 
