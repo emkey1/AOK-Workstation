@@ -34,22 +34,22 @@
 #define GROUP 64
 #define OPS 40
 static const uint32_t expect[CASES / GROUP] = {
-    0x232e1996, 0x02873506, 0xba229243, 0x7bb7f40f, 0x6aaa6233, 0x78ca205b, 0xd5b3c426, 0x8c48829d,
-    0x8a7f068e, 0xa32a7735, 0xea2543d4, 0xec95bc45, 0xad258ebe, 0x6257b4ed, 0x884e164a, 0xf5cc21e2,
-    0xc44b0aa7, 0x7b77499a, 0x76c37999, 0x5e5d06b6, 0x9ee12361, 0xdeb440ea, 0xeb39bbc6, 0xa5f2dada,
-    0x1312fd69, 0x015b9ba0, 0xd46e654c, 0x6cb5e264, 0xc0479119, 0x2db22210, 0x08b6da32, 0xb6b748f9,
-    0x148cef40, 0x90bc1320, 0x9dbd822e, 0x40876947, 0xd7a124e3, 0x7c784fd8, 0xa860a5b6, 0x99d65942,
-    0x77901954, 0x5368570e, 0x5f2e652f, 0xbfed1f29, 0xd464cfb8, 0x3d9ddb96, 0x5f6e7b1d, 0xde98c456,
-    0x1756161d, 0x39e76c53, 0xfbcd9b4a, 0xb2af2517, 0x9918a966, 0xb5e75382, 0x34ce72a3, 0x8f2fd66c,
-    0x884a77b0, 0xc62e319f, 0xb0e23bb8, 0x9f34313e, 0x39f66ca0, 0x51b99940, 0x132cf369, 0xce420225,
-    0x7b991714, 0x1f55df32, 0x74d02a45, 0x0e0a50ad, 0x85b8f527, 0x22babd0f, 0x77ec169c, 0x9ba47054,
-    0x656799db, 0xc3891004, 0xde54a7d9, 0x7b6a7ed3, 0xae58e36b, 0xf85d8d13, 0x95e64e7a, 0x3ced5e69,
-    0x5840b8d2, 0x89d9ac7a, 0x32bd58c0, 0x7ff0818b, 0xd2857c17, 0x2436f9e7, 0x12c80ae0, 0xa79eab25,
-    0x6d80d48f, 0xf2a9e801, 0x81d35824, 0x6c063411, 0xbcce4c33, 0xae887dd2, 0xbe0fbebe, 0x5d05c076,
-    0xbc8d431b, 0xf8b0966c, 0x763cdec4, 0x72a1e864, 0x36d4a7fe, 0x250e9d1f, 0x5473990c, 0x42aeeb27,
-    0x4fa74418, 0xca6a08fd, 0x199ee406, 0xfd84996e, 0x47286912, 0xc74e31fa, 0x11556860, 0xa51e41b5,
-    0x397e68e6, 0x0b6643fa, 0x657ae7e4, 0x96e8c1b2, 0xea03d78a, 0xbdddda91, 0xb8ba3d53, 0x196359fe,
-    0x5952fc79, 0xa6e19d66, 0x5acee83c, 0xdcdf95b0, 0xedcdb118, 0xb2634a3a, 0x76c66294, 0x5fb08d56,
+    0xe1a65143, 0xb8ca3b5f, 0x2dbfe2ac, 0x252d9329, 0x0833f96b, 0xbc5e87e0, 0x0d95888d, 0xf6fbbc1c,
+    0x4d0a0bb8, 0x7d651c1e, 0x94e56aae, 0xada34c67, 0xbdb11ce2, 0x0b0fc027, 0x493179e5, 0xaaee9986,
+    0x57bee238, 0xc35da6f6, 0x0ba23aea, 0xa368b86b, 0xb3b88210, 0x4a11a9f6, 0x73294590, 0x2ac30e57,
+    0x655c57f4, 0x543273af, 0x887da1aa, 0x65e28813, 0x49cff2e6, 0xd7f3a917, 0x0dc0c2df, 0x46441d6a,
+    0xff39f208, 0x7053ca68, 0x79953e69, 0xc396bd82, 0x95680946, 0xdb854a2d, 0x07585006, 0x38ebc5f3,
+    0x0f7e44b0, 0x4fceb10c, 0x531ae42c, 0xc92d33b6, 0x3355e421, 0x53ce68db, 0x3586db77, 0xf0f23742,
+    0xd81e9300, 0xc55862f1, 0x616379f5, 0x4a4fb35d, 0xef431dd9, 0x60651b1f, 0x8222abc8, 0x93a7d823,
+    0xf02dd16c, 0x19083fcb, 0x828007ef, 0xb3318ac6, 0xa18d807b, 0xff940d43, 0xae0452b2, 0x9d11a703,
+    0x4f47635b, 0x0332c486, 0xa2dd8752, 0x83b0a32d, 0xa8003c66, 0x52c85d09, 0x6cd47e36, 0x066ff506,
+    0x2ca687ea, 0xff0755c2, 0x812167f0, 0xf52aa47e, 0x5216fa5b, 0x5eccf722, 0xbf3a1f22, 0x1fcbf0e0,
+    0x4ca62f64, 0xaf3a1aa0, 0x98a34735, 0x4e9a9782, 0x6cb91d59, 0xf7f6601f, 0x34d700b0, 0xf841ff77,
+    0x7ae5e60c, 0xf046348a, 0xf83ae9d5, 0xbaa25945, 0x56e01ff8, 0x99d158e7, 0xb78aea2b, 0xe8c08308,
+    0x3370509e, 0x2acf53de, 0x0fde98dc, 0x5136c523, 0xb787a40f, 0xf8ed9e49, 0xec89c916, 0xaa08d608,
+    0xd474c569, 0x0c8daeb4, 0x4bd20ffa, 0x94446d6f, 0xd711173f, 0xb39cf48e, 0xb6908f23, 0xdb68e603,
+    0x03e21329, 0x455b89d7, 0xaaed5bfb, 0xe205f643, 0x7d972151, 0x34802b4a, 0x474ef300, 0x4049d9f3,
+    0x172c8df9, 0x0a753528, 0x8465d7ec, 0xa3f22165, 0xaebeab8c, 0x3cf11b29, 0x1b0c4dff, 0xfe49a1a6,
 };
 
 static uint64_t seed;
@@ -77,7 +77,9 @@ static uint64_t f64bits(uint32_t e, uint64_t frac, uint32_t sign) {
     return (uint64_t) sign << 63 | (uint64_t) e << 52 | (frac & 0xfffffffffffffull);
 }
 static uint64_t value(void) {
-    uint64_t r = (uint64_t) rnd() << 32 ^ (uint64_t) rnd() << 11 ^ rnd();
+    uint64_t r = (uint64_t) rnd() << 32;
+    r ^= (uint64_t) rnd() << 11;
+    r ^= rnd();
     uint32_t s = pick(2), k = pick(40);
     if (k < 12) return f64bits(1023 - 6 + pick(12), r, s);              // ordinary
     if (k < 22) return f64bits(1023 - 6 + pick(12), r & ~0x1fffffffull, s); // a single's
@@ -85,15 +87,23 @@ static uint64_t value(void) {
     if (k < 32) return f64bits(1023 - 130 + pick(260), r, s);           // about a single's range
     if (k < 34) return f64bits(1023 - 520 + pick(40), r, s);            // the edges of what is held
     if (k < 36) return f64bits(1023 + 480 + pick(40), r, s);
-    if (k == 36) return f64bits(pick(2) ? 0 : 2047, pick(2) ? r : 0, s); // denormal, zero, inf, NaN
+    if (k == 36) {                                                      // denormal, zero, inf, NaN
+        uint32_t e = pick(2) ? 0 : 2047;
+        return f64bits(e, pick(2) ? r : 0, s);
+    }
     if (k == 37) return f64bits(1 + pick(2046), r, s);
     return f64bits(0, 0, s);
 }
 static uint32_t value32(void) {
     uint32_t k = pick(16);
-    if (k == 0) return pick(2) << 31 | (pick(2) ? 0xffu << 23 : 0) | (pick(2) ? rnd() & 0x7fffff : 0);
-    if (k == 1) return rnd() ^ rnd() << 1;
-    return pick(2) << 31 | (127 - 8 + pick(16)) << 23 | (rnd() & 0x7fffff);
+    uint32_t s = k == 1 ? 0 : pick(2) << 31;
+    if (k == 0) {
+        s |= pick(2) ? 0xffu << 23 : 0;
+        return s | (pick(2) ? rnd() & 0x7fffff : 0);
+    }
+    if (k == 1) return rnd();
+    s |= (127 - 8 + pick(16)) << 23;
+    return s | (rnd() & 0x7fffff);
 }
 
 static unsigned cword(void) {
@@ -132,11 +142,15 @@ static void emit(int sse) {
         else if (load == 1) bm(0xdd, 0, 8 * pick(4));
         else if (load == 2) { b(0xd9); b(0xc0 + pick((unsigned) depth)); }
         if (load < 3) depth++;
-        if (load == 3 && pick(2)) bm(pick(2) ? 0xd8 : 0xdc, 1, 8 * pick(4));
+        if (load == 3 && pick(2)) { unsigned o = pick(2) ? 0xd8 : 0xdc; bm(o, 1, 8 * pick(4)); }
         else { b(0xd8); b(0xc8 + rm); }
         if (pick(4) && n > 1) {
             static const uint8_t p[3] = {0xc0, 0xe0, 0xe8};
-            b(0xde); b(p[pick(3)] + 1 + pick(n - 1)); depth--;
+            unsigned o = p[pick(3)] + 1;
+            if (load == 0 && pick(2)) o = 0xc1;
+            else o += pick(n - 1);
+            b(0xde); b(o); depth--;
+            if (o == 0xc1 && pick(2)) bm(0xd8, 0, 32 + 4 * pick(4));    // and fadd m32
         }
         return;
     }
@@ -144,9 +158,18 @@ static void emit(int sse) {
         // fcomi or fucomi, popping or not; jcc over an fchs
         unsigned p = pick(2);
         static const uint8_t cc[8] = {0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x7a, 0x7b};
-        b(p ? 0xdf : 0xdb); b((pick(2) ? 0xe8 : 0xf0) + pick(wild ? 8 : (unsigned) depth));
+        unsigned o = pick(2) ? 0xe8 : 0xf0;
+        b(p ? 0xdf : 0xdb); b(o + pick(wild ? 8 : (unsigned) depth));
         depth -= (int) p;
         b(cc[pick(8)]); b(2); b(0xd9); b(0xe0);
+        return;
+    }
+    if (depth > 1 && pick(12) == 0) {
+        // fxch; fstp, fst, fadd, fmul, fsub or fsubr m
+        unsigned o = pick(10);
+        b(0xd9); b(0xc8 + pick(wild ? 8 : (unsigned) depth));
+        if (o < 4) { unsigned p = 2 + (o != 0), w = pick(3); bm(w ? 0xd9 : 0xdd, p, slot()); depth -= p == 3; }
+        else { static const uint8_t r[6] = {0, 0, 1, 1, 4, 5}; bm(0xd8, r[o - 4], 32 + 4 * pick(4)); }
         return;
     }
     unsigned k = pick(100), i = pick(wild ? 8 : (unsigned) depth);
@@ -192,7 +215,7 @@ static void emit(int sse) {
             unsigned o = slot();
             static const uint8_t cc[3] = {0x92, 0x94, 0x9a};
             for (unsigned n = 0; n < 3; n++) { b(0x0f); b(cc[n]); b(0x47); b(o + n); }
-            if (depth > 1) { b(pick(2) ? 0xda : 0xdb); b(0xc0 | pick(4) << 3 | pick((unsigned) depth)); }
+            if (depth > 1) { b(pick(2) ? 0xda : 0xdb); unsigned o = 0xc0 | pick(4) << 3; b(o | pick((unsigned) depth)); }
             return;
         }
         bm(0xdd, 7, slot());                                            // fnstsw m16
@@ -245,11 +268,20 @@ static uint32_t run(int n, int dump) {
     for (int i = 0; i < 8; i++) rnd();
     memset(&mem, 0, sizeof(mem));
     for (int i = 0; i < 4; i++) mem.in[i] = value();
-    for (int i = 0; i < 2; i++) mem.in[4 + i] = value32() | (uint64_t) value32() << 32;
-    mem.in[6] = pick(2) ? (uint64_t) (pick(2000) - 1000) | (uint64_t) pick(9) << 32 : (uint64_t) rnd() << 32 ^ rnd();
-    mem.in[7] = pick(3) ? pick(100000) - 50000ull : (uint64_t) rnd() << 32 ^ (uint64_t) rnd() << 3;
+    for (int i = 0; i < 2; i++) {
+        mem.in[4 + i] = value32();
+        mem.in[4 + i] |= (uint64_t) value32() << 32;
+    }
+    int small = pick(2) != 0;
+    mem.in[6] = small ? pick(2000) - 1000 : rnd();
+    mem.in[6] |= (uint64_t) (small ? pick(9) : rnd()) << 32;
+    small = pick(3) != 0;
+    mem.in[7] = small ? pick(100000) - 50000ull : (uint64_t) rnd() << 32;
+    if (!small) mem.in[7] ^= (uint64_t) rnd() << 3;
     // MXCSR: usually as a process starts, sometimes rounding elsewhere
-    mem.mx = mxcsr_in = 0x1f80 | (sse && pick(4) == 0 ? pick(4) << 13 : 0) | (sse && pick(2) ? 0x20 : 0);
+    mxcsr_in = 0x1f80 | (sse && pick(4) == 0 ? pick(4) << 13 : 0);
+    mxcsr_in |= sse && pick(2) ? 0x20 : 0;
+    mem.mx = mxcsr_in;
     at = 0; depth = 0; nout = 0;
     b(0xdb); b(0xe3);                           // fninit
     set_cw(cword());
@@ -366,6 +398,14 @@ int main(int argc, char **argv) {
     int bad = groups("", verbose, answers);
     if (verbose || answers)
         return bad != 0;
+    // fld st(0) with ST(0) empty and the register it goes to full: C1 says
+    // underflow (AMD and Intel); AOK said overflow
+    uint16_t sw;
+    __asm__ volatile("fninit; fld1; fincstp; fld %%st(0); fnstsw %0; fninit" : "=m"(sw));
+    if (sw != 0x3841) {
+        printf("fld of an empty register onto a full one: status %04x, hardware 3841\n", sw);
+        bad++;
+    }
 
     struct sigaction sa = {.sa_handler = on_alarm, .sa_flags = SA_RESTART};
     struct itimerval every = {{0, 500}, {0, 500}}, off = {{0, 0}, {0, 0}};

@@ -219,7 +219,9 @@ x87_comi_rr ucomi, 0
 1:  x87_begin
     ldr w0, [_ip]
     bl x87_get1
-    bl x87_push
+    cbz w0, 2f
+    orr w7, w7, (1 << 30)           // an empty register: C1 stays clear, if
+2:  bl x87_push                     // there is no room for it either
     gret_nomem 1
 
 # [i | pop << 6 | quiet << 7]: FST/FSTP ST(i): ST(i) = ST(0), a copy (an SNaN

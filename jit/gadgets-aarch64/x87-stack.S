@@ -176,6 +176,7 @@ x87_push:
     and w9, w9, 7
     lsr w10, w11, w9
     tbz w10, 0, 1f
+    tbnz w7, 30, 1f                 // (x87_fld_rr: that one's told)
     mov w7, (X87_IE | X87_SF | X87_C1)
     x87_indef x3, w4
 1:  bic w10, w7, w15
