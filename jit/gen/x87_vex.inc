@@ -283,6 +283,45 @@ static int x86_mmx_dst(const byte_t *b, unsigned n, bool amd64) {
     return -1;
 }
 
+// What an x86 instruction does to the host's inexact flag (x87-dbl.S).
+enum x86_fp_kind {
+    X86_FP_NONE,
+    X86_FP_X87,
+    // A scalar load: it raises nothing, but the arithmetic it is fused with
+    // does (gen_sse_scalar's pairs), so what goes ahead of that goes here.
+    X86_FP_SSE_LOAD,
+    // May round, and so raise MXCSR's PE. Any VEX or EVEX one counts: naming
+    // too many costs little.
+    X86_FP_SSE,
+};
+static enum x86_fp_kind x86_fp_kind(const byte_t *b, unsigned n, bool amd64) {
+    unsigned i = 0;
+    bool scalar = false;
+    while (i < n && (b[i] == 0x66 || b[i] == 0xf2 || b[i] == 0xf3 || b[i] == 0x26 || b[i] == 0x2e ||
+                b[i] == 0x36 || b[i] == 0x3e || b[i] == 0x64 || b[i] == 0x65 || b[i] == 0x67 ||
+                b[i] == 0xf0 || (amd64 && b[i] >= 0x40 && b[i] <= 0x4f))) {
+        scalar |= b[i] == 0xf2 || b[i] == 0xf3;
+        i++;
+    }
+    if (i + 1 < n && b[i] >= 0xd8 && b[i] <= 0xdf)
+        return X86_FP_X87;
+    if (i + 2 >= n)
+        return X86_FP_NONE;
+    if (b[i] == 0xc4 || b[i] == 0xc5 || b[i] == 0x62)
+        return amd64 || b[i + 1] >= 0xc0 ? X86_FP_SSE : X86_FP_NONE; // (else LES, LDS, BOUND)
+    if (b[i] != 0x0f)
+        return X86_FP_NONE;
+    byte_t op = b[i + 1];
+    if (op == 0x10 && scalar)
+        return X86_FP_SSE_LOAD;
+    if (op == 0x3a)
+        return (b[i + 2] >= 0x08 && b[i + 2] <= 0x0b) || b[i + 2] == 0x40 || b[i + 2] == 0x41 ?
+            X86_FP_SSE : X86_FP_NONE;
+    return op == 0x2a || op == 0x2c || op == 0x2d || (op >= 0x51 && op <= 0x53) ||
+        (op >= 0x58 && op <= 0x5f) || op == 0x7c || op == 0x7d || op == 0xd0 || op == 0xe6 ?
+        X86_FP_SSE : X86_FP_NONE;
+}
+
 // mmx_wait (x87.S) ahead of an MMX instruction's gadgets; returns the register
 // it writes (x86_mmx_dst) for the mmx_touch that goes after them, or -1.
 static int gen_mmx_enter(struct gen_state *state, struct tlb *tlb, guest_addr_t ip) {
@@ -290,6 +329,17 @@ static int gen_mmx_enter(struct gen_state *state, struct tlb *tlb, guest_addr_t 
     unsigned n = 0;
     while (n < sizeof(b) && tlb_read(tlb, ip + n, &b[n], 1))
         n++;
+    enum x86_fp_kind kind = x86_fp_kind(b, n, state->amd64);
+    if (kind == X86_FP_X87) {
+        state->x87_apart = false;
+    } else if (kind != X86_FP_NONE && state->amd64) {
+        if (kind == X86_FP_SSE)
+            atomic_store_explicit(&tlb->mmu->jit->x86_sse_fp, true, memory_order_relaxed);
+    } else if (kind != X86_FP_NONE && !state->x87_apart && (i386_jit_fuse_mask() & JIT_FUSE_X87DBL)) {
+        extern void gadget_x87_apart(void);
+        gen(state, (unsigned long) gadget_x87_apart);
+        state->x87_apart = true;
+    }
     int dst = x86_mmx_dst(b, n, state->amd64);
     if (dst < 0)
         return -1;

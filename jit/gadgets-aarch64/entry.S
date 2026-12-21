@@ -82,6 +82,14 @@ jit_ret:
 .global jit_exit
 jit_exit:
     save_regs
+    # The x87's registers and status word as C knows them (x87-dbl.S): x87_mode
+    # and x87_lazy, both clear for every other guest.
+    ldrh w16, [_cpu, CPU_x87_mode]
+    mov w17, 0xff01
+    tst w16, w17
+    b.eq 1f
+    bl NAME(x87_settle)
+1:
     ldr lr, [sp, 0x60]
     ldp x28, x29, [sp, 0x50]
     ldp x26, x27, [sp, 0x40]

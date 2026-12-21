@@ -19,18 +19,23 @@
 # exponent), TOP in fsw bits 11-13 and again in cpu->x87_top (every store
 # of fsw that can move TOP stores the byte too: x87-stack.S says why), the
 # abridged tag in cpu->x87_valid (bit i set when PHYSICAL register i holds a
-# value), fcw. ST(i) is fp[(TOP + i) & 7].
+# value), fcw. ST(i) is fp[(TOP + i) & 7]. While the JIT runs, a register may
+# hold a double and fsw's TOP and C1 may be behind: x87-dbl.S.
 
-.macro x87_ld_fsw r
+.macro x87_ld_fsw r                    // (its C1 may be stale: x87-dbl.S)
     ldrh \r, [_cpu, CPU_fsw]
+    ldrb w16, [_cpu, CPU_x87_top]
+    bfi \r, w16, 11, 3
 .endm
 .macro x87_st_fsw r
     strh \r, [_cpu, CPU_fsw]
     ubfx w16, \r, 11, 3
     strb w16, [_cpu, CPU_x87_top]
+    strb wzr, [_cpu, CPU_x87_lazy]
 .endm
 .macro x87_st_fsw_flags r
     strh \r, [_cpu, CPU_fsw]
+    strb wzr, [_cpu, CPU_x87_lazy]
 .endm
 .macro x87_ld_top r
     ldrb \r, [_cpu, CPU_x87_top]
@@ -63,6 +68,7 @@ x87_wp .req x19
 .endm
 
 #include "x87-arith.S"
+#include "x87-dbl.S"
 #include "x87-stack.S"
 
 # ---------------------------------------------------------------------------
@@ -176,7 +182,8 @@ x87_fcmov_all amd64_x87_fcmov, x87_flag_amd64
 
 # FNSTSW AX on amd64: the register cache is flushed, so straight to RAX.
 .gadget amd64_x87_fnstsw_ax
-    ldrh w8, [_cpu, CPU_fsw]
+    bl x87_settle_c1
+    x87_ld_fsw w8
     add x9, _cpu, CPU_amd64_regs
     strh w8, [x9]
     gret_nomem
@@ -284,6 +291,7 @@ x87m_gadget \arch, fldcw
     and w15, w15, w8
     orr w15, w15, 0x40
     strh w15, [_cpu, CPU_fcw]
+    x87_set_class
     ldrh w8, [_cpu, CPU_fsw]
     x87_es_update
     strh w8, [_cpu, CPU_fsw]
@@ -298,7 +306,8 @@ x87m_gadget \arch, fnstcw
     x87m_wtail \arch, 16, \arch\()_fnstcw
 x87m_gadget \arch, fnstsw
     x87m_wprep \arch, 16, \arch\()_fnstsw
-    ldrh w0, [_cpu, CPU_fsw]
+    bl x87_settle_c1
+    x87_ld_fsw w0
     strh w0, [x19]
     x87m_wdone \arch, 16, \arch\()_fnstsw
     x87m_ret \arch
@@ -352,11 +361,13 @@ x87_tag_load:
 # the 32-bit format (fields a dword apart), 2 for the 16-bit one. Then the
 # eight registers, ST(0) first, from \regs on (0: none).
 .macro x87_env_load w, regs
+    x87_settled
     ldrh w15, [x9]
     mov w8, 0x1f3f
     and w15, w15, w8
     orr w15, w15, 0x40
     strh w15, [_cpu, CPU_fcw]
+    x87_set_class
     ldrh w8, [x9, \w]
     x87_es_update
     x87_st_fsw w8
@@ -378,7 +389,7 @@ x87_tag_load:
         str x14, [x12]
         add x13, x13, \regs
         ldrh w14, [x13, 8]
-        strh w14, [x12, 8]
+        str x14, [x12, 8]
         add w10, w10, 1
         cmp w10, 8
         b.lo 1b
@@ -388,6 +399,7 @@ x87_tag_load:
 # tag and FDS read as FFFF; the instruction and data pointers and the opcode
 # are not kept (they are 0).
 .macro x87_env_store w, regs
+    x87_settled
     bl x87_fulltag
     ldrh w8, [_cpu, CPU_fcw]
     ldrh w9, [_cpu, CPU_fsw]
@@ -489,13 +501,15 @@ x87m_gadget \arch, fnsave16
     ldrh w15, [_cpu, CPU_fcw]
     orr w15, w15, 0x3f
     strh w15, [_cpu, CPU_fcw]
+    x87_set_class
     ldrh w8, [_cpu, CPU_fsw]
     x87_es_update
     strh w8, [_cpu, CPU_fsw]
     x87m_ret \arch
 \arch\()_x87_after_fnsave:
-    mov w8, 0x37f
-    strh w8, [_cpu, CPU_fcw]
+    mov w15, 0x37f
+    strh w15, [_cpu, CPU_fcw]
+    x87_set_class
     x87_st_fsw wzr
     strb wzr, [_cpu, CPU_x87_valid]
     x87m_ret \arch
@@ -508,6 +522,7 @@ x87m_gadget \arch, fnsave16
 # rest of the area is not written, as on hardware.
 .macro x87m_fxsave arch, nxmm
 x87m_gadget \arch, fxsave
+    x87_settled
     .ifc \arch,i386
         tst _addr, 15                   // the area must be 16-byte aligned: #GP
         b.ne x87_i386_gp
@@ -588,6 +603,7 @@ x87m_gadget \arch, fxsave
 # SSE runs on the host) installed in FPCR and its flags out of FPSR.
 .macro x87m_fxrstor arch, nxmm
 x87m_gadget \arch, fxrstor
+    x87_settled
     .ifc \arch,i386
         tst _addr, 15                   // the area must be 16-byte aligned: #GP
         b.ne x87_i386_gp
@@ -601,6 +617,7 @@ x87m_gadget \arch, fxrstor
     and w15, w15, w8
     orr w15, w15, 0x40
     strh w15, [_cpu, CPU_fcw]
+    x87_set_class
     ldrh w8, [x9, 2]
     x87_es_update
     x87_st_fsw w8
@@ -616,7 +633,7 @@ x87m_gadget \arch, fxrstor
     ldr x0, [x14, 32]
     str x0, [x13]
     ldrh w0, [x14, 40]
-    strh w0, [x13, 8]
+    str x0, [x13, 8]
     add w10, w10, 1
     cmp w10, 8
     b.lo 1b
@@ -923,6 +940,7 @@ x87m_fxrstor amd64, 16
 
 .macro x87m_xsave arch, nxmm
 x87m_gadget \arch, xsave
+    x87_settled
     xs_pages \arch, write, \arch\()_xsave, 0
     /* x87: bytes 0-23 and 32-159 */
     tbz  w13, 0, 3f
@@ -992,6 +1010,7 @@ x87m_gadget \arch, xsave
 
 .macro x87m_xrstor arch, nxmm
 x87m_gadget \arch, xrstor
+    x87_settled
     xs_pages \arch, read, \arch\()_xrstor, 1
     /* the checks, before anything changes */
     mov  x16, XSAVE_LEGACY_SIZE_
@@ -1025,6 +1044,9 @@ x87m_gadget \arch, xrstor
     orr  w8, w8, 0x40
     strh w8, [_cpu, CPU_fcw]
     and  w17, w8, 0x3f                  /* the masks */
+    mov  w15, w8
+    x87_set_class w14, w9               /* (x10-x12 are the area's) */
+    xs_ptr x15, xzr
     ldrh w8, [x15, 2]
     mov  w9, 0x8080                     /* ES and B: an unmasked exception pending */
     bic  w8, w8, w9
@@ -1045,14 +1067,14 @@ x87m_gadget \arch, xrstor
     and  w9, w9, 7
     add  x9, _cpu, x9, lsl 4
     add  x9, x9, CPU_fp
-    str  x17, [x9]
-    strh w15, [x9, 8]
+    stp  x17, x15, [x9]
     add  w14, w14, 1
     cmp  w14, 8
     b.lo 2b
     b    4f
-3:  mov  w8, 0x37f                      /* initialized */
-    strh w8, [_cpu, CPU_fcw]
+3:  mov  w15, 0x37f                     /* initialized */
+    strh w15, [_cpu, CPU_fcw]
+    x87_set_class w14, w9
     strh wzr, [_cpu, CPU_fsw]
     strb wzr, [_cpu, CPU_x87_top]
     strb wzr, [_cpu, CPU_x87_valid]
@@ -1139,6 +1161,7 @@ x87_i386_gp:
 # -- mmx_touch, [register], gret 1.
 .gadget mmx_wait
     x87_wait
+    x87_settled                         // (MMX reads the registers raw)
     gret_nomem 1
 .gadget mmx_touch
     ldrh w8, [_cpu, CPU_fsw]

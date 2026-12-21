@@ -2151,6 +2151,15 @@ amd64_xm_store store32, 4
 # the rounding mode goes onto FPCR (x86 RC 0 nearest 1 down 2 up 3 zero ->
 # RMode 0 2 1 3; FZ stays off for amd64, emu/fpenv.c).
 # STMXCSR: the host's flags (IOC DZC OFC UFC IXC IDC) fold into MXCSR first.
+# The x87 may lean on MXCSR and the host's flags (x87-dbl.S): put it back.
+.macro x87_settle_first
+    ldrh w16, [_cpu, CPU_x87_mode]
+    mov  w17, 0xff01
+    tst  w16, w17
+    b.eq .Lxsf\@
+    bl   NAME(x87_settle)
+.Lxsf\@:
+.endm
 .macro mxcsr_install                     /* w12 = the new MXCSR, its reserved bits clear */
     str  w12, [_cpu, CPU_mxcsr]
     msr  fpsr, xzr
@@ -2212,6 +2221,7 @@ amd64_xm_store store32, 4
     gret 1
 
 .gadget amd64_ldmxcsr_m
+    x87_settle_first
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
     amd64_vmem_addr
@@ -2229,6 +2239,7 @@ amd64_xm_store store32, 4
     amd64_vread_bullshit 4, ldmxcsr_m
 
 .gadget amd64_stmxcsr_m
+    x87_settle_first
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
     amd64_vmem_addr
@@ -2242,6 +2253,7 @@ amd64_xm_store store32, 4
 # The same for the i386 guest, the address in _addr. [orig_ip], gret 1.
 # (The host FZ is off for it too on an aarch64 host: emu/fpenv.c.)
 .gadget i386_ldmxcsr
+    x87_settle_first
     read_prep 32, i386_ldmxcsr
     ldr  w12, [_xaddr]
     lsr  w13, w12, 16
@@ -2258,6 +2270,7 @@ amd64_xm_store store32, 4
     read_bullshit 32, i386_ldmxcsr
 
 .gadget i386_stmxcsr
+    x87_settle_first
     write_prep 32, i386_stmxcsr
     mxcsr_fold
     str  w12, [_xaddr]

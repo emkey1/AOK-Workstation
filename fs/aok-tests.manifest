@@ -122,6 +122,7 @@ x86/x87_mf.c                   run=x86
 x86/x87_compare_c1.c           run=x86
 x86/x87_trans.c                run=x86
 x86/x87_page_edge.c            run=x86
+x86/x87_held.c                 run=x86
 x86/alu_flags.c                run=x86
 x86/lock_misaligned.c          run=x86
 x86/priv_gp.c                  run=x86

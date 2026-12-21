@@ -7,6 +7,9 @@
 # operation's flags; were the next operation to find its registers through
 # that store, every x87 instruction would wait for the one before it to
 # finish its arithmetic. x87_put_fsw so stores the status word alone.
+#
+# A register may hold a double instead of 80 bits (x87-dbl.S): x87_get1 and
+# x87_get2 give 80 bits either way, and what is stored here is 80 bits.
 
 # ---------------------------------------------------------------------------
 # Stack access. x87_slot: x9 = &ST(w0) for TOP in w8. Clobbers w0.
@@ -37,16 +40,24 @@ x87_get2:
     add x12, _cpu, CPU_fp
     add x13, x12, x10, lsl 4
     add x12, x12, x0, lsl 4
-    ldr x3, [x12]
-    ldrh w4, [x12, 8]
-    ldr x5, [x13]
-    ldrh w6, [x13, 8]
+    ldp x3, x4, [x12]
+    ldp x5, x6, [x13]
     lsr w0, w9, w0
     lsr w10, w9, w10
+    orr x8, x4, x6
+    tbnz x8, 63, 8f                 // a double (x87-dbl.S)
+7:
     and w0, w0, w10
     tbz w0, 0, x87_underflow
     mov w0, 0
     ret
+8:  mov w8, w0
+    tbz x4, 63, 9f
+    xd_to80 x3, 4, 11
+9:  tbz x6, 63, 9f
+    xd_to80 x5, 6, 11
+9:  mov w0, w8
+    b 7b
 x87_underflow:
     mov w0, (X87_C1 | X87_DE | X87_PE | X87_UE | X87_OE | X87_ZE)
     bic w7, w7, w0
@@ -64,10 +75,13 @@ x87_get1:
     and w0, w0, 7
     add x12, _cpu, CPU_fp
     add x12, x12, x0, lsl 4
-    ldr x3, [x12]
-    ldrh w4, [x12, 8]
+    ldp x3, x4, [x12]
     lsr w0, w9, w0
     tbz w0, 0, x87_underflow
+    tbnz x4, 63, 8f                 // a double (x87-dbl.S)
+    mov w0, 0
+    ret
+8:  xd_to80 x3, 4, 11
     mov w0, 0
     ret
 
@@ -97,8 +111,7 @@ x87_put:
     x87_ld_top w9
     ubfx w10, w0, 3, 3
     x87_slot x11, w10, w9
-    str x3, [x11]
-    strh w4, [x11, 8]
+    stp x3, x4, [x11]               // x4: the high 48 bits are zero
     x87_ld_valid w11
     mov w12, 1
     lsl w12, w12, w10
@@ -169,8 +182,7 @@ x87_push:
     tbnz w10, 0, x87_put_fsw
     add x10, _cpu, CPU_fp
     add x10, x10, w9, uxtw 4
-    str x3, [x10]
-    strh w4, [x10, 8]
+    stp x3, x4, [x10]
     mov w10, 1
     lsl w10, w10, w9
     orr w11, w11, w10

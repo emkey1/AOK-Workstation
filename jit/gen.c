@@ -1361,6 +1361,7 @@ bool gen_start(guest_addr_t addr, struct gen_state *state) {
     state->ppc64_ip = addr;
     state->ppc64_orig_ip = addr;
     state->amd64 = false;
+    state->x87_apart = false;
     state->amd64_fallback_to_interp = false;
     state->amd64_abort_block_to_interp = false;
     state->amd64_deferred_rip_valid = false;

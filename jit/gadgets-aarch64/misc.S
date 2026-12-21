@@ -913,7 +913,12 @@ vec_ldtmp 128
     gret_nomem 1
 
 .gadget fstsw_ax
-    ldrh w10, [_cpu, CPU_fsw]
+    ldrb w9, [_cpu, CPU_x87_lazy]
+    cbz w9, 1f
+    bl NAME(x87_settle_c1)
+1:  ldrh w10, [_cpu, CPU_fsw]
+    ldrb w9, [_cpu, CPU_x87_top]
+    bfi w10, w9, 11, 3
     movs eax, w10, h
     gret
 

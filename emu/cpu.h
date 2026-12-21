@@ -365,6 +365,15 @@ struct cpu_state {
             bitfield rc:2;
             bitfield y:1;
         };
+        // The aarch64 JIT's x87 only, while it runs (x87-dbl.S in
+        // jit/gadgets-aarch64; cpu_x87_enter), in the union's unused half:
+        // which precision the control word asks for and whether registers may
+        // hold doubles; what of fsw is behind.
+        struct {
+            word_t fcw_;
+            byte_t x87_mode;
+            byte_t x87_lazy;
+        };
     };
 
     // SSE control/status word (ldmxcsr/stmxcsr; also reported by fxsave). SSE
@@ -401,6 +410,11 @@ struct cpu_state {
     // access atomically
     bool *poked_ptr;
     bool _poked;
+    // More of x87_mode's, in padding again. x87_owed: an inexact flag in the
+    // host's FPSR is the x87's, not SSE's. x87_sse_fp: bit 0, an amd64
+    // program with SSE arithmetic; bit 1, no doubles at all (i386_jit_fuse's x87dbl=0).
+    byte_t x87_owed;
+    byte_t x87_sse_fp;
 
     // ---- AVX / AVX-512 state (GH #525) ----
     //
@@ -487,7 +501,12 @@ struct cpu_state {
     // word an `(rA|0)` operand reads when rA is 0, and is never written.
     // r1 is the stack pointer and r13 the thread pointer: no out-of-band SP
     // or TLS register.
-    qword_t ppc64_gpr[32];
+    union {
+        qword_t ppc64_gpr[32];
+        // An x86 guest's: the last x87 operation's operands, for its C1
+        // (x87-dbl.S). Nothing outside the JIT reads them.
+        double x87_rec[2];
+    };
     qword_t ppc64_zero;
     qword_t ppc64_pc;
     qword_t ppc64_lr;
@@ -562,6 +581,24 @@ static inline guest_addr_t amd64_seg_base(const struct cpu_state *cpu, enum amd6
 static inline void cpu_x87_top_sync(struct cpu_state *cpu) {
     cpu->x87_top = (byte_t) cpu->top;
 }
+
+// Before the aarch64 JIT runs x86 code: the fields only it uses (x87-dbl.S),
+// from the state C keeps, and each register's unused bytes, zero -- it marks a
+// register that holds a double there. x87_settle undoes it all at jit_exit.
+static inline void cpu_x87_enter(struct cpu_state *cpu, bool off) {
+    unsigned c = cpu->fcw & 0xf20; // RC, PC, PM
+    cpu->x87_mode = c == 0x220 ? 2 : c == 0x020 ? 4 : 0;
+    cpu->x87_lazy = 0;
+    cpu->x87_owed = 0;
+    cpu->x87_sse_fp = off ? 2 : 0;
+    for (int i = 0; i < 8; i++) {
+        uint64_t *hi = (uint64_t *) (void *) &cpu->fp[i] + 1;
+        *hi &= 0xffff;
+    }
+}
+static_assert(sizeof(float80) == 16, "an x87 register is two words");
+static_assert(CPU_OFFSET(x87_lazy) == CPU_OFFSET(x87_mode) + 1 && CPU_OFFSET(x87_mode) % 2 == 0,
+        "the gadgets load x87_mode and x87_lazy as one halfword");
 
 static_assert(CPU_OFFSET(eax) == CPU_OFFSET(regs[0]), "register order");
 static_assert(CPU_OFFSET(ecx) == CPU_OFFSET(regs[1]), "register order");

@@ -18,6 +18,25 @@
 .macro x87_rr name, core
 .gadget x87_\name\()_rr
     x87_wait
+    xd_begin rr_\name
+    ldr w0, [_ip]
+    ubfx w11, w0, 3, 3
+    xd_sti x12, w11, .Lxo_rr_\name
+    mov w14, w0
+    xd_sti x13, w14, .Lxo_rr_\name
+    xd_ldd d0, x12, .Lxp_rr_\name
+    xd_ldd d1, x13, .Lxp_rr_\name
+    xd_arith \name, rr_\name
+    ubfx w5, w0, 6, 1               // pop, or not
+    lsl w6, w5, w8
+    bic w15, w15, w6
+    add w8, w8, w5
+    and w8, w8, 7
+    strb w15, [_cpu, CPU_x87_valid]
+    strb w8, [_cpu, CPU_x87_top]
+    gret_nomem 1
+    xd_arith_cold \name, rr_\name
+    xd_otherwise rr_\name
     x87_begin
     ldr w0, [_ip]
     ubfx w0, w0, 3, 3
@@ -41,6 +60,18 @@ x87_rr divr, x87_divr
 .macro x87_com_rr name, signalling
 .gadget x87_\name\()_rr
     x87_wait
+    xd_begin rr_\name
+    ldr w0, [_ip]
+    mov w14, w0
+    ubfx w0, w0, 6, 2
+    xd_st0 x12, .Lxo_rr_\name
+    xd_sti x13, w14, .Lxo_rr_\name
+    xd_ldd d0, x12, .Lxp_rr_\name
+    xd_ldd d1, x13, .Lxp_rr_\name
+    xd_compare
+    xd_popn w0
+    gret_nomem 1
+    xd_otherwise rr_\name
     x87_begin
     mov w0, 0
     ldr w10, [_ip]
@@ -62,6 +93,13 @@ x87_com_rr ucom, 0
 # FTST: ST(0) against +0, signalling.
 .gadget x87_ftst
     x87_wait
+    xd_begin ftst
+    xd_st0 x12, .Lxo_ftst
+    xd_ldd d0, x12, .Lxp_ftst
+    movi d1, 0
+    xd_compare
+    gret_nomem 1
+    xd_otherwise ftst
     x87_begin
     mov w0, 0
     bl x87_get1
@@ -84,6 +122,29 @@ x87_com_rr ucom, 0
 .macro x87_comi_rr name, signalling
 .gadget x87_\name\()_rr
     x87_wait
+    xd_begin rr_\name
+    ldr w0, [_ip]
+    mov w14, w0
+    xd_st0 x12, .Lxo_rr_\name
+    xd_sti x13, w14, .Lxo_rr_\name
+    xd_ldd d0, x12, .Lxp_rr_\name
+    xd_ldd d1, x13, .Lxp_rr_\name
+    ubfx w5, w0, 6, 1               // pop, or not
+    lsl w6, w5, w8
+    bic w15, w15, w6
+    add w8, w8, w5
+    and w8, w8, 7
+    strb w15, [_cpu, CPU_x87_valid]
+    strb w8, [_cpu, CPU_x87_top]
+    xd_lazy_keep w5, w6
+    fcmp d0, d1
+    cset w9, mi                     // X87_EFL_CF
+    cset w10, eq
+    orr w9, w9, w10, lsl 6          // X87_EFL_ZF
+    x87_comi_flags
+    gret_nomem 1
+    xd_otherwise rr_\name
+    bl x87_settle_c1
     x87_begin
     mov w0, 0
     ldr w10, [_ip]
@@ -135,10 +196,19 @@ x87_com_rr ucom, 0
 x87_comi_rr comi, 1
 x87_comi_rr ucomi, 0
 
+# The copies move a register as it is, 80 bits or a double, whatever the mode.
 # [i]: FLD ST(i)
 .gadget x87_fld_rr
     x87_wait
-    x87_begin
+    xd_stack
+    ldr w14, [_ip]
+    xd_sti x13, w14, 1f
+    xd_pushslot 1f
+    ldr q0, [x13]
+    str q0, [x12]
+    xd_push_done
+    gret_nomem 1
+1:  x87_begin
     ldr w0, [_ip]
     bl x87_get1
     bl x87_push
@@ -150,17 +220,32 @@ x87_comi_rr ucomi, 0
 # (an AMD Ryzen; FSTP8 and FSTP9 underflow as FSTP does).
 .gadget x87_fst_rr
     x87_wait
-    x87_begin
+    xd_stack
+    ldr w0, [_ip]
+    xd_st0 x13, 2f
+    add w14, w0, w8
+    and w14, w14, 7
+    ldr q0, [x13]
+    str q0, [x17, w14, uxtw 4]
+    mov w5, 1
+    lsl w5, w5, w14
+    orr w15, w15, w5
+    ubfx w5, w0, 6, 1               // pop, or not
+    lsl w6, w5, w8
+    bic w15, w15, w6
+    add w8, w8, w5
+    and w8, w8, 7
+    xd_push_done
+    gret_nomem 1
+2:  x87_begin
     mov w0, 0
     bl x87_get1
-    cbz w0, 1f
     ldr w0, [_ip]
     tbz w0, 7, 1f
     mov w7, 0
     bl x87_pop1
     gret_nomem 1
-1:  ldr w0, [_ip]
-    lsl w0, w0, 3
+1:  lsl w0, w0, 3
     ldr w10, [_ip]
     and w10, w10, 0x40
     orr w0, w0, w10
@@ -170,20 +255,26 @@ x87_comi_rr ucomi, 0
 # [i]: FXCH: an empty register taking part is the indefinite (IE, SF).
 .gadget x87_fxch
     x87_wait
-    x87_begin
-    x87_ld_fsw w8
+    xd_stack
+    ldr w14, [_ip]
+    xd_sti x13, w14, 4f
+    xd_st0 x12, 4f
+    ldr q0, [x12]
+    ldr q1, [x13]
+    str q0, [x13]
+    str q1, [x12]
+    mov w10, XD_C1_0
+    xd_lazy w10
+    gret_nomem 1
+4:  x87_begin
     x87_ld_valid w9
-    ubfx w8, w8, 11, 3
     ldr w10, [_ip]
     add w10, w10, w8
     and w10, w10, 7
-    add x12, _cpu, CPU_fp
-    add x13, x12, x10, lsl 4
-    add x12, x12, x8, lsl 4
-    ldr x3, [x12]
-    ldrh w4, [x12, 8]
-    ldr x5, [x13]
-    ldrh w6, [x13, 8]
+    add x13, x17, x10, lsl 4
+    add x12, x17, x8, lsl 4
+    ldp x3, x4, [x12]
+    ldp x5, x6, [x13]
     lsr w11, w9, w8
     tbnz w11, 0, 1f
     mov w7, (X87_IE | X87_SF)
@@ -194,10 +285,8 @@ x87_comi_rr ucomi, 0
     x87_indef x5, w6
 2:  bic w11, w7, w15
     tbnz w11, 0, 3f
-    str x5, [x12]
-    strh w6, [x12, 8]
-    str x3, [x13]
-    strh w4, [x13, 8]
+    stp x5, x6, [x12]
+    stp x3, x4, [x13]
     mov w11, 1
     lsl w12, w11, w8
     lsl w11, w11, w10
@@ -211,9 +300,8 @@ x87_comi_rr ucomi, 0
 # [i | pop << 6]: FFREE/FFREEP ST(i): tag it empty, then pop.
 .gadget x87_ffree
     x87_wait
-    x87_ld_fsw w8
     x87_ld_valid w11
-    ubfx w9, w8, 11, 3
+    x87_ld_top w9
     ldr w10, [_ip]
     add w12, w10, w9
     and w12, w12, 7
@@ -224,15 +312,28 @@ x87_comi_rr ucomi, 0
     lsl w12, w13, w9
     bic w11, w11, w12
     add w9, w9, 1
-    bfi w8, w9, 11, 3
-    x87_st_fsw w8
+    and w9, w9, 7
+    x87_st_top w9
 1:  x87_st_valid w11
+    mov w12, XD_C1_0
+    xd_lazy w12
     gret_nomem 1
 
 # FCHS, FABS: the sign bit only (no exception for any NaN), C1 clear.
-.macro x87_sign name, op, imm
+.macro x87_sign name, op, imm, dop, dimm
 .gadget x87_\name
     x87_wait
+    xd_stack
+    xd_st0 x12, 2f
+    ldr x10, [x12, 8]
+    tbz x10, 63, 2f
+    ldr x5, [x12]
+    \dop x5, x5, \dimm
+    str x5, [x12]
+    mov w10, XD_C1_0
+    xd_lazy w10
+    gret_nomem 1
+2:
     x87_begin
     mov w0, 0
     bl x87_get1
@@ -242,8 +343,8 @@ x87_comi_rr ucomi, 0
     bl x87_put
     gret_nomem 1
 .endm
-x87_sign fchs, eor, 0x8000
-x87_sign fabs, and, 0x7fff
+x87_sign fchs, eor, 0x8000, eor, 0x8000000000000000
+x87_sign fabs, and, 0x7fff, and, 0x7fffffffffffffff
 
 # FXAM: C3 C2 C0 the class of ST(0) -- 000 unsupported, 001 NaN, 010
 # normal, 011 infinity, 100 zero, 101 empty, 110 denormal -- and C1 its sign.
@@ -254,9 +355,10 @@ x87_sign fabs, and, 0x7fff
     ubfx w10, w8, 11, 3
     add x12, _cpu, CPU_fp
     add x12, x12, x10, lsl 4
-    ldr x3, [x12]
-    ldrh w4, [x12, 8]
-    mov w11, X87_CC
+    ldp x3, x4, [x12]
+    tbz x4, 63, 1f                  // a double (x87-dbl.S)
+    xd_to80 x3, 4, 11
+1:  mov w11, X87_CC
     bic w8, w8, w11
     lsr w11, w4, 15
     bfi w8, w11, 9, 1
@@ -278,7 +380,22 @@ x87_fxam_cc:
 # nearest when the bits past 64 are above a half (all but log2(10)'s).
 .gadget x87_fldc
     x87_wait
-    x87_begin
+    ldrb w16, [_cpu, CPU_x87_mode]
+    tbz w16, XD_ARMED, 3f
+    ldr w0, [_ip]
+    ands w0, w0, 7                  // 0 FLD1, 6 FLDZ: as doubles
+    ccmp w0, 6, 4, ne
+    b.ne 3f
+    xd_stack
+    xd_pushslot 3f
+    cmp w0, 0
+    mov x5, 0x3ff0000000000000
+    csel x5, x5, xzr, eq
+    mov x6, XD_MARK
+    stp x5, x6, [x12]
+    xd_push_done
+    gret_nomem 1
+3:  x87_begin
     ldr w0, [_ip]
     and w0, w0, 7
     adr x8, x87_consts
@@ -315,41 +432,42 @@ x87_consts:
 # FINCSTP, FDECSTP: TOP +-1, the tags untouched, C1 clear.
 .gadget x87_fincstp
     x87_wait
-    x87_ld_fsw w8
-    ubfx w9, w8, 11, 3
+    x87_ld_top w9
     add w9, w9, 1
-    bfi w8, w9, 11, 3
-    bic w8, w8, X87_C1
-    x87_st_fsw w8
+    and w9, w9, 7
+    x87_st_top w9
+    mov w10, XD_C1_0
+    xd_lazy w10
     gret_nomem 1
 .gadget x87_fdecstp
     x87_wait
-    x87_ld_fsw w8
-    ubfx w9, w8, 11, 3
+    x87_ld_top w9
     sub w9, w9, 1
-    bfi w8, w9, 11, 3
-    bic w8, w8, X87_C1
-    x87_st_fsw w8
+    and w9, w9, 7
+    x87_st_top w9
+    mov w10, XD_C1_0
+    xd_lazy w10
     gret_nomem 1
 
 # FNCLEX: the exception flags, SF, ES and B. FNINIT: control word 037F,
 # status 0 (TOP 0), every register empty.
 .gadget x87_fnclex
+    x87_settled
     x87_ld_fsw w8
     and w8, w8, 0x7f00
     x87_st_fsw w8
     gret_nomem 1
 .gadget x87_fninit
-    mov w8, 0x37f
-    strh w8, [_cpu, CPU_fcw]
+    x87_settled
+    mov w15, 0x37f
+    strh w15, [_cpu, CPU_fcw]
+    x87_set_class
     x87_st_fsw wzr
     x87_st_valid wzr
     gret_nomem 1
 
 # One-operand arithmetic on ST(0).
 .macro x87_r1 name, core
-.gadget x87_\name
-    x87_wait
     x87_begin
     mov w0, 0
     bl x87_get1
@@ -359,8 +477,22 @@ x87_consts:
     bl x87_put
     gret_nomem 1
 .endm
-x87_r1 fsqrt, x87_sqrt
-x87_r1 frndint, x87_rndint
+.gadget x87_fsqrt
+    x87_wait
+    xd_begin fsqrt
+    xd_st0 x12, .Lxo_fsqrt
+    xd_ldd d0, x12, .Lxp_fsqrt
+    ldr x5, [x12]
+    tbnz x5, 63, .Lxo_fsqrt
+    fmov d1, d0                     // (to be a single, for xd_arith_cold)
+    xd_arith sqrt, fsqrt
+    gret_nomem 1
+    xd_arith_cold sqrt, fsqrt
+    xd_otherwise fsqrt
+    x87_r1 fsqrt, x87_sqrt
+.gadget x87_frndint
+    x87_wait
+    x87_r1 frndint, x87_rndint
 
 # FSCALE: ST(0) = ST(0) * 2^trunc(ST(1)).
 .gadget x87_fscale
@@ -445,8 +577,7 @@ x87_r1 frndint, x87_rndint
     b.ne 10f
     add x10, _cpu, CPU_fp
     add x10, x10, x9, lsl 4
-    str x5, [x10]
-    strh w6, [x10, 8]
+    stp x5, x6, [x10]
     x87_ld_valid w11
     mov w10, 1
     lsl w10, w10, w9
@@ -472,8 +603,8 @@ x87_prem:
     mov w17, w0
     x87_check2
     cmp w12, 3
-    b.eq x87_ret_invalid            // infinity rem anything
-    cbz w13, x87_ret_invalid        // anything rem 0
+    b.eq 23f                        // infinity rem anything
+    cbz w13, 23f                    // anything rem 0
     cmp w13, 3
     b.eq 21f                        // finite rem infinity: A, Q = 0
     cbz w12, 20f                    // 0 rem finite: 0
@@ -541,6 +672,8 @@ x87_prem:
 20: mov w8, (X87_C0 | X87_C1 | X87_C2 | X87_C3)
     bic w7, w7, w8
     b x87_ret_a
+23: bic w7, w7, X87_DE              // invalid, whatever else
+    b x87_ret_invalid
 30: // |A| < |B| by exponent: A, but FPREM1 rounds a quotient over a half to 1
     cbz w17, 22b
     cmn w13, 1
@@ -607,15 +740,21 @@ x87_prem:
     tbnz w10, 0, 2f                 // unmasked IE: nothing
     tst w10, X87_DE
     b.ne 2f
+    // a NaN, from a NaN, an invalid operation or an empty register: no
+    // quotient, and C0 and C3 stay as they were (C1 and C2 clear)
+    and w11, w4, 0x7fff
+    mov w10, 0x7fff
+    cmp w11, w10
     mov w9, (X87_C0 | X87_C2 | X87_C3)
+    mov w10, X87_C2
+    csel w9, w10, w9, eq
     bic w8, w8, w9
     and w9, w7, w9
     orr w8, w8, w9
     ubfx w9, w8, 11, 3
     add x10, _cpu, CPU_fp
     add x10, x10, x9, lsl 4
-    str x3, [x10]
-    strh w4, [x10, 8]
+    stp x3, x4, [x10]
     x87_ld_valid w11
     mov w10, 1
     lsl w10, w10, w9
@@ -639,6 +778,16 @@ x87_prem_g fprem1, 1
     .if \neg
         eor w11, w11, 1
     .endif
+    mov w7, w11
+    xd_stack
+    ldr w14, [_ip]
+    xd_sti x13, w14, 3f
+    xd_st0 x12, 3f
+    ldr q0, [x13]
+    cbz w7, 2f
+    str q0, [x12]
+2:  gret_nomem 1                    // C1 as it was
+3:  mov w11, w7
     x87_begin
     mov w0, 0
     ldr w10, [_ip]

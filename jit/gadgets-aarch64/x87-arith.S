@@ -622,12 +622,12 @@ x87_ret_nan:
     ands x11, x8, x9
     cset w0, ne
     orr w7, w7, w0, lsl 5           // X87_PE
-    bic x12, x8, x9
+    bic x13, x8, x9                 // (x12 is the host flags, for div)
     ubfx x11, x8, 29, 1
     add x11, x11, x9, lsr 1         // 0x0fffffff + the kept lowest bit
     add x8, x8, x11
     bic x8, x8, x9
-    cmp x8, x12
+    cmp x8, x13
     cset w14, ne
 .ifc \op,div
     cbz w0, .Lf2dbl\@               // nothing below 24 bits: the double's own

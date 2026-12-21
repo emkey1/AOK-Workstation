@@ -834,6 +834,25 @@ static inline void jit_frame_sync_out(struct cpu_state *cpu, struct jit_frame *f
     __atomic_store_n(cpu->poked_ptr, poked, __ATOMIC_SEQ_CST);
 }
 
+// The frame now holds *cpu, for an x86 guest: the x87 fields only the JIT uses.
+static inline void jit_frame_x87_enter(struct jit_frame *frame, struct jit *jit) {
+#if defined(__aarch64__)
+    cpu_x87_enter(&frame->cpu, !(i386_jit_fuse_mask() & JIT_FUSE_X87DBL));
+    frame->cpu.x87_sse_fp |= atomic_load_explicit(&jit->x86_sse_fp, memory_order_relaxed);
+#else
+    (void) frame; (void) jit;
+#endif
+}
+// A host fault left a gadget half way: jit_exit's x87_settle, which it missed.
+static inline void jit_frame_x87_settle(struct jit_frame *frame) {
+#if defined(__aarch64__)
+    extern void jit_x87_settle(struct cpu_state *cpu);
+    jit_x87_settle(&frame->cpu);
+#else
+    (void) frame;
+#endif
+}
+
 static inline bool cpu_take_poke(struct cpu_state *cpu) {
     return __atomic_exchange_n(cpu->poked_ptr, false, __ATOMIC_SEQ_CST);
 }
@@ -1096,6 +1115,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 }
                 cpu->tf = saved_tf;
                 frame->cpu = *cpu;
+                jit_frame_x87_enter(frame, jit);
                 frame->cpu.eip = (dword_t) frame->cpu.amd64_rip;
                 if (rc == INT_DEBUG)
                     continue; // rip left the range; resume the JIT
@@ -1397,6 +1417,9 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                     block->used > 2 ? block->code[2] : 0,
                     block->used > 3 ? block->code[3] : 0);
         }
+        // (this block's translation, or a sibling's, may have been the first
+        // with SSE arithmetic in it)
+        frame->cpu.x87_sse_fp |= atomic_load_explicit(&jit->x86_sse_fp, memory_order_relaxed);
         interrupt = g == JIT_LOOP_AMD64 ? jit_enter_amd64(block, frame, tlb)
                                         : jit_enter(block, frame, tlb);
 
@@ -1552,6 +1575,8 @@ static int jit_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb, enum jit
         tlb_refresh(tlb, cpu->mmu);
     }
     frame->cpu = *cpu;
+    if (g == JIT_LOOP_I386 || g == JIT_LOOP_AMD64)
+        jit_frame_x87_enter(frame, jit);
     if (g == JIT_LOOP_AMD64) {
         if (cpu_take_poke(cpu))
             return INT_TIMER;
@@ -1584,6 +1609,8 @@ static int jit_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb, enum jit
     volatile unsigned unmapped_retries = 0;
     if (sigsetjmp(jit_crash_unwind_buf, 0) != 0) {
         frame = scratch != NULL ? &scratch->frame : &stack_frame_storage;
+        if (jit_crash_frame != NULL)
+            jit_frame_x87_settle(jit_crash_frame);
         if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
             *jit_crash_cpu = jit_crash_frame->cpu;
         // A host fault mid-gadget with NO guest mapping behind it is the
@@ -1820,6 +1847,8 @@ static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool ar
     jit_crash_interrupt = INT_GPF;
     jit_crash_addr = arm64 ? frame->cpu.arm64_pc : *jit_gadget64_pc(&frame->cpu, ppc64);
     if (sigsetjmp(jit_crash_unwind_buf, 0) != 0) {
+        if (jit_crash_frame != NULL)
+            jit_frame_x87_settle(jit_crash_frame);
         if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
             *jit_crash_cpu = jit_crash_frame->cpu;
         cpu->segfault_addr = jit_crash_addr;
@@ -1861,6 +1890,7 @@ static int cpu_single_step(struct cpu_state *cpu, struct tlb *tlb) {
 
     struct jit_block *block = state.block;
     struct jit_frame frame = {.cpu = *cpu};
+    jit_frame_x87_enter(&frame, cpu->mmu->jit);
     int interrupt = jit_enter(block, &frame, tlb);
     // *cpu is still the pre-block state here (committed below), so pass it
     // directly as the trace's "before" instead of snapshotting the cpu_state.
@@ -1882,6 +1912,7 @@ static int cpu_single_step_no_debug(struct cpu_state *cpu, struct tlb *tlb) {
 
     struct jit_block *block = state.block;
     struct jit_frame frame = {.cpu = *cpu};
+    jit_frame_x87_enter(&frame, cpu->mmu->jit);
     int interrupt = jit_enter(block, &frame, tlb);
     // *cpu is still the pre-block state here (committed below), so pass it
     // directly as the trace's "before" instead of snapshotting the cpu_state.
@@ -1961,6 +1992,7 @@ static int cpu_single_step_amd64(struct cpu_state *cpu, struct tlb *tlb) {
     struct jit_frame frame_storage = {};
     struct jit_frame *frame = &frame_storage;
     frame->cpu = *cpu;
+    jit_frame_x87_enter(frame, jit);
     frame->chain_budget = 8192; // jit_enter reads it unconditionally
 
     // jit_crash_fn only treats a fault as JIT-internal and recoverable when
@@ -1974,6 +2006,8 @@ static int cpu_single_step_amd64(struct cpu_state *cpu, struct tlb *tlb) {
     jit_crash_interrupt = INT_GPF;
     jit_crash_addr = frame->cpu.amd64_rip;
     if (sigsetjmp(jit_crash_unwind_buf, 0) != 0) {
+        if (jit_crash_frame != NULL)
+            jit_frame_x87_settle(jit_crash_frame);
         if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
             *jit_crash_cpu = jit_crash_frame->cpu;
         cpu->segfault_addr = jit_crash_addr;

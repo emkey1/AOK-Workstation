@@ -1538,8 +1538,7 @@ x87_put_push:
     ubfx w9, w8, 11, 3
     add x10, _cpu, CPU_fp
     add x10, x10, x9, lsl 4
-    str x3, [x10]
-    strh w4, [x10, 8]
+    stp x3, x4, [x10]
     x87_ld_valid w11
     mov w10, 1
     lsl w10, w10, w9

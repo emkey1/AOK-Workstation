@@ -33,6 +33,9 @@ struct gen_state {
     // size is the element width but whose memory operand is a whole m128:
     // it is alignment-checked like any other.
     bool vec_align128;
+    // i386: x87_apart has run in this block, and no x87 instruction since
+    // (gen_mmx_enter).
+    bool x87_apart;
     bool amd64;
     bool arm64;
     bool riscv64;

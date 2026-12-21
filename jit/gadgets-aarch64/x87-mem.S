@@ -39,6 +39,14 @@
 x87m_gadget \arch, \op\()_\kind
     x87m_wait \arch
     x87m_rprep \arch, \bits, \arch\()_\op\()_\kind
+    xd_begin \arch\()_\op\()_\kind
+    xd_st0 x12, .Lxo_\arch\()_\op\()_\kind
+    xd_ldd d0, x12, .Lxp_\arch\()_\op\()_\kind
+    xd_ldm \kind, 1, .Lxo_\arch\()_\op\()_\kind
+    xd_arith \op, \arch\()_\op\()_\kind
+    x87m_ret \arch
+    xd_arith_cold \op, \arch\()_\op\()_\kind
+    xd_otherwise \arch\()_\op\()_\kind
     x87m_load_kind \kind
     x87_begin
     bl \ld
@@ -55,6 +63,16 @@ x87m_gadget \arch, \op\()_\kind
 x87m_gadget \arch, \op\()_\kind
     x87m_wait \arch
     x87m_rprep \arch, \bits, \arch\()_\op\()_\kind
+    xd_begin \arch\()_\op\()_\kind
+    xd_st0 x12, .Lxo_\arch\()_\op\()_\kind
+    xd_ldd d0, x12, .Lxp_\arch\()_\op\()_\kind
+    xd_ldm \kind, 1, .Lxo_\arch\()_\op\()_\kind
+    xd_compare
+    .if \pops
+        xd_popn \pops
+    .endif
+    x87m_ret \arch
+    xd_otherwise \arch\()_\op\()_\kind
     x87m_load_kind \kind
     x87_begin
     bl \ld
@@ -81,11 +99,27 @@ x87m_gadget \arch, \op\()_\kind
     x87m_arith \arch, \kind, \bits, \ld, divr, x87_divr
 .endm
 
+# FLD and FILD while registers may be doubles, or on past it.
+.macro xd_fld arch, kind
+    ldrb w16, [_cpu, CPU_x87_mode]
+    tbz w16, XD_ARMED, .Lxf\@
+    xd_stack
+    xd_ldm \kind, 1, .Lxf\@
+    xd_pushslot .Lxf\@
+    fmov x5, d1
+    mov x6, XD_MARK
+    stp x5, x6, [x12]
+    xd_push_done
+    x87m_ret \arch
+.Lxf\@:
+.endm
+
 # Loads: push the converted value. FLD m32/m64 quiet an SNaN, with IE.
 .macro x87m_fld_float arch, kind, bits, ld
 x87m_gadget \arch, fld_\kind
     x87m_wait \arch
     x87m_rprep \arch, \bits, \arch\()_fld_\kind
+    xd_fld \arch, \kind
     x87m_load_kind \kind
     x87_begin
     bl \ld
@@ -106,6 +140,7 @@ x87m_gadget \arch, fld_\kind
 x87m_gadget \arch, fild_\kind
     x87m_wait \arch
     x87m_rprep \arch, \bits, \arch\()_fild_\kind
+    xd_fld \arch, \kind
     \ldi x0, [x9]
     x87_begin
     bl x87_ld_int
@@ -147,10 +182,23 @@ x87m_gadget \arch, fbld
 # Stores: convert ST(0) (the indefinite if it is empty), then -- unless an
 # unmasked IE, OE or UE, which store nothing and pop nothing -- store, and
 # pop for the P forms.
-.macro x87m_store arch, name, bits, pop, conv, st
+# fast: the conversion while registers may be doubles (x87-dbl.S's xdc_), if
+# there is one. It stores where the other does, and says so in w7 bit 31.
+.macro x87m_store arch, name, bits, pop, conv, st, fast
 x87m_gadget \arch, \name
     x87m_wait \arch
     x87m_wprep \arch, \bits, \arch\()_\name
+    .ifnb \fast
+        ldrb w16, [_cpu, CPU_x87_mode]
+        tbz w16, XD_ARMED, 5f
+        xd_stack
+        xd_st0 x12, 5f
+        xd_ldd d0, x12, 5f
+        \fast 5f
+        \st
+        b 6f
+5:
+    .endif
     x87_begin
     mov w0, 0
     bl x87_get1
@@ -160,7 +208,19 @@ x87m_gadget \arch, \name
     tst w10, w11
     b.ne 8f
     \st
-    x87m_wdone \arch, \bits, \arch\()_\name
+6:  x87m_wdone \arch, \bits, \arch\()_\name
+    .ifnb \fast
+        tbz w7, 31, 7f
+        and w7, w7, 1
+        add w7, w7, XD_C1_0
+        xd_lazy w7
+        .if \pop
+            xd_stack
+            xd_popn 1
+        .endif
+        x87m_ret \arch
+7:
+    .endif
     .if \pop
         bl x87_pop1
     .else
@@ -233,18 +293,18 @@ x87m_gadget \arch, \name
     strh w9, [x87_wp, 8]
 .endm
 .macro x87m_stores arch
-    x87m_store \arch, fst_f32, 32, 0, x87c_f32, x87s_w
-    x87m_store \arch, fstp_f32, 32, 1, x87c_f32, x87s_w
-    x87m_store \arch, fst_f64, 64, 0, x87c_f64, x87s_x
-    x87m_store \arch, fstp_f64, 64, 1, x87c_f64, x87s_x
+    x87m_store \arch, fst_f32, 32, 0, x87c_f32, x87s_w, xdc_f32
+    x87m_store \arch, fstp_f32, 32, 1, x87c_f32, x87s_w, xdc_f32
+    x87m_store \arch, fst_f64, 64, 0, x87c_f64, x87s_x, xdc_f64
+    x87m_store \arch, fstp_f64, 64, 1, x87c_f64, x87s_x, xdc_f64
     x87m_store \arch, fstp_f80, 80, 1, x87c_none, x87s_t
-    x87m_store \arch, fist_i16, 16, 0, x87c_i16, x87s_h
-    x87m_store \arch, fistp_i16, 16, 1, x87c_i16, x87s_h
-    x87m_store \arch, fist_i32, 32, 0, x87c_i32, x87s_w
-    x87m_store \arch, fistp_i32, 32, 1, x87c_i32, x87s_w
-    x87m_store \arch, fistp_i64, 64, 1, x87c_i64, x87s_x
-    x87m_store \arch, fisttp_i16, 16, 1, x87c_tt16, x87s_h
-    x87m_store \arch, fisttp_i32, 32, 1, x87c_tt32, x87s_w
-    x87m_store \arch, fisttp_i64, 64, 1, x87c_tt64, x87s_x
+    x87m_store \arch, fist_i16, 16, 0, x87c_i16, x87s_h, xdc_i16
+    x87m_store \arch, fistp_i16, 16, 1, x87c_i16, x87s_h, xdc_i16
+    x87m_store \arch, fist_i32, 32, 0, x87c_i32, x87s_w, xdc_i32
+    x87m_store \arch, fistp_i32, 32, 1, x87c_i32, x87s_w, xdc_i32
+    x87m_store \arch, fistp_i64, 64, 1, x87c_i64, x87s_x, xdc_i64
+    x87m_store \arch, fisttp_i16, 16, 1, x87c_tt16, x87s_h, xdc_tt16
+    x87m_store \arch, fisttp_i32, 32, 1, x87c_tt32, x87s_w, xdc_tt32
+    x87m_store \arch, fisttp_i64, 64, 1, x87c_tt64, x87s_x, xdc_tt64
     x87m_store \arch, fbstp, 80, 1, x87c_bcd, x87s_bcd
 .endm
