@@ -799,6 +799,100 @@
     str  q0, [x10]
     gret 1
 .endm
+# A MOVSS/MOVSD load (MOVD/MOVQ from memory too: the same zero-extended
+# load) and the scalar add/sub/mul after it as one gadget, or the two scalar
+# ops after it as one (gen_xf_pair):
+#  amd64_xf_ls_<op>s{s,d}_mr<fw>: amd64_xm_load32z/load64z, then the op:
+#    [meta][disp][next_ip][s2 | d2<<4], gret 4.
+#  amd64_xf_ls2_<op><op3>s{s,d}_mr<fw><fw3>: then a third, its [s3 | d3<<4]
+#    above the second's in the last word.
+#  i386_xf_ld_<op>s{s,d}_<fw>: misc.S vec_ld32z/vec_ld64z (an address gadget
+#    before it), then the op: [orig_ip][xmm offset][s2 | d2<<4], gret 3.
+#  i386_xf_ld2_<op><op3>s{s,d}_<fw><fw3>: the same with a third.
+# fw against the loaded register (the three-op forms only 0 and 2: gcc loads
+# into the op's destination, and 0, a reload, is right for 1 and 3 too), fw3
+# against the second's destination. A fault in the load comes first, at the
+# load's ip, before anything has changed.
+.macro xf_ld_ops op, t, a, fw, nx, gx
+    xf_pair_second f\op, \t, \a, \fw
+.ifnb \nx
+    lsr  x8, x8, 8
+    xf_pair_second f\nx, \t, \a, \gx
+.endif
+.endm
+.macro amd64_xf_ls_g nm, op, t, a, fw, nx, gx
+.gadget amd64_xf_\nm
+    ldr  x8, [_ip]
+    ldr  x9, [_ip, 8]
+    ubfx x10, x8, 8, 4
+    amd64_vmem_addr
+.ifc \t,s
+    amd64_vread_prep 4, xf_\nm
+    ldr  s2, [x9]
+.else
+    amd64_vread_prep 8, xf_\nm
+    ldr  d2, [x9]
+.endif
+    add  x14, _cpu, CPU_xmm
+    add  x14, x14, x10, lsl 4
+    str  q2, [x14]
+    ldr  x8, [_ip, 24]
+    xf_ld_ops \op, \t, \a, \fw, \nx, \gx
+    gret 4
+.ifc \t,s
+    amd64_vread_bullshit 4, xf_\nm
+.else
+    amd64_vread_bullshit 8, xf_\nm
+.endif
+.endm
+.macro i386_xf_ld_g nm, op, t, a, fw, nx, gx
+.gadget i386_xf_\nm
+.ifc \t,s
+    read_prep 32, i386_xf_\nm
+    ldr  s2, [_xaddr]
+.else
+    read_prep 64, i386_xf_\nm
+    ldr  d2, [_xaddr]
+    dmb  ish                    /* as vec_ld64z */
+.endif
+    ldrh w8, [_ip, 8]
+    add  x14, _cpu, x8
+    str  q2, [x14]
+    ldr  x8, [_ip, 16]
+    xf_ld_ops \op, \t, \a, \fw, \nx, \gx
+    gret 3
+.ifc \t,s
+    read_bullshit 32, i386_xf_\nm
+.else
+    read_bullshit 64, i386_xf_\nm
+.endif
+.endm
+.macro xf_ld_inst op, fw, nx, gx
+.ifb \nx
+    amd64_xf_ls_g ls_\op\()ss_mr\fw, \op, s, 4s, \fw
+    amd64_xf_ls_g ls_\op\()sd_mr\fw, \op, d, 2d, \fw
+    i386_xf_ld_g ld_\op\()ss_\fw, \op, s, 4s, \fw
+    i386_xf_ld_g ld_\op\()sd_\fw, \op, d, 2d, \fw
+.else
+    amd64_xf_ls_g ls2_\op\()\nx\()ss_mr\fw\()\gx, \op, s, 4s, \fw, \nx, \gx
+    amd64_xf_ls_g ls2_\op\()\nx\()sd_mr\fw\()\gx, \op, d, 2d, \fw, \nx, \gx
+    i386_xf_ld_g ld2_\op\()\nx\()ss_\fw\()\gx, \op, s, 4s, \fw, \nx, \gx
+    i386_xf_ld_g ld2_\op\()\nx\()sd_\fw\()\gx, \op, d, 2d, \fw, \nx, \gx
+.endif
+.endm
+.irp op, add, sub, mul
+  .irp fw, 0, 1, 2, 3
+    xf_ld_inst \op, \fw
+  .endr
+  .irp nx, add, sub, mul
+    .irp fw, 0, 2
+      .irp gx, 0, 1, 2, 3
+        xf_ld_inst \op, \fw, \nx, \gx
+      .endr
+    .endr
+  .endr
+.endr
+
 .irp op, add, sub, mul
   .irp fw, 0, 1, 2, 3
     amd64_xf_zq \op, s, 4s, \fw

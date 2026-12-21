@@ -21,6 +21,12 @@
 # amd64_xf_zq_*, amd64_xf_lq_*, amd64_xf_*_zq_rr*), every lane of the packed
 # operands filled from the same values.
 #
+# Both: a MOVSS/MOVSD load then a scalar add/sub/mul (ls; math.S
+# amd64_xf_ls_*, i386_xf_ld_*), in the four register arrangements against the
+# loaded register; and the load then two scalar ops (ls2; amd64_xf_ls2_*,
+# i386_xf_ld2_*), the first op in the four arrangements against the loaded
+# register, the second in the four against the first's destination.
+#
 # Switch the fusion off (echo ssepair=0 > /proc/ish/i386_jit_fuse, or
 # amd64_jit_fuse) and the same test checks the unfused gadgets against the
 # same answers.
@@ -100,6 +106,14 @@ combos = [('mr' if m else 'rr', t, a, b, fw) for m in (0, 1) for t in 'sd' for a
 if amd64:
     combos += [(k, t, '', b, fw) for k in ('zq', 'lq') for t in 'sd' for b in OPS for fw in range(4)]
     combos += [('pzq', t, a, '', z) for t in 'sd' for a in OPS for z in range(2)]
+# a MOVSS/MOVSD load (slot 1's value) into the first op's destination, then
+# a scalar op
+combos += [('ls', t, '', b, fw) for t in 'sd' for b in OPS for fw in range(4)]
+# the load into slot 0, then two ops; fw = fw1 * 4 + fw3
+combos += [('ls2', t, a, b, fw) for t in 'sd' for a in OPS for b in OPS for fw in range(16)]
+# the first op against the loaded slot 0, the second against its destination D
+LS2_OP1 = [(1, 2), (0, 2), (1, 0), (0, 0)]
+def ls2_op2(fw3, d): return [(3, 1), (d, 1), (3, d), (d, d)][fw3]
 def pname(c):
     k, t, a, b, fw = c
     if k in ('rr', 'mr'):
@@ -108,6 +122,10 @@ def pname(c):
         return f'movq+{b}p{t}/fw{fw}'
     if k == 'lq':
         return f'movq mem+{b}p{t}/fw{fw}'
+    if k == 'ls':
+        return f'movs{t} mem+{b}s{t}/fw{fw}'
+    if k == 'ls2':
+        return f'movs{t} mem+{a}s{t}+{b}s{t}/fw{fw // 4}{fw % 4}'
     return f'{a}p{t}+movq/{"d1" if fw else "other"}'
 L = []
 w = L.append
@@ -133,12 +151,18 @@ for i, (k, t, a, b, fw) in enumerate(combos):
     ld = ''.join(f'movups {16 * k}(%0), %%xmm{R[k]}\\n\\t' for k in range(4))
     stq = '\\n\\t'.join(f'movups %%xmm{R[k]}, {16 * k}(%0)' for k in range(4))
     w(f'    __asm__ volatile("{ld}ldmxcsr (%1)\\n\\t"')
-    if k == 'pzq':
+    if k == 'ls2':
+        s1, e1 = LS2_OP1[fw // 4]
+        s2, e2 = ls2_op2(fw % 4, e1)
+        ops = (f'movs{t} 16(%0), %%xmm{R[0]}\\n\\t{a}s{t} %%xmm{R[s1]}, %%xmm{R[e1]}\\n\\t'
+               f'{b}s{t} %%xmm{R[s2]}, %%xmm{R[e2]}')
+    elif k == 'pzq':
         ops = f'{a}p{t} %%xmm{R[1]}, %%xmm{R[0]}\\n\\tmovq %%xmm{R[0] if fw else R[3]}, %%xmm{R[2]}'
     else:
         s1, d1, s2, d2 = ARR[fw]
-        src1 = '16(%0)' if k in ('mr', 'lq') else f'%%xmm{R[s1]}'
-        first = f'movq {src1}, %%xmm{R[d1]}' if k in ('zq', 'lq') else f'{a}s{t} {src1}, %%xmm{R[d1]}'
+        src1 = '16(%0)' if k in ('mr', 'lq', 'ls') else f'%%xmm{R[s1]}'
+        first = (f'movq {src1}, %%xmm{R[d1]}' if k in ('zq', 'lq') else
+                 f'movs{t} {src1}, %%xmm{R[d1]}' if k == 'ls' else f'{a}s{t} {src1}, %%xmm{R[d1]}')
         second = f'{b}p{t}' if k in ('zq', 'lq') else f'{b}s{t}'
         ops = f'{first}\\n\\t{second} %%xmm{R[s2]}, %%xmm{R[d2]}'
     w(f'            "{ops}\\n\\t"')

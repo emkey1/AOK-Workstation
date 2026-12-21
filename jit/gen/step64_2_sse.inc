@@ -890,7 +890,7 @@
                 gen(state, meta);
                 gen(state, disp);
                 gen(state, (unsigned long) next_ip);
-                if (g == gadget_amd64_xm_load64z)
+                if (g == gadget_amd64_xm_load64z || g == gadget_amd64_xm_load32z)
                     gen_xf_pair_note_mem(state, g, amd64_jit_fuse_mask() & JIT_FUSE_AMD64_SSEPAIR);
             }
             gen_amd64_defer_rip(state, next_ip);

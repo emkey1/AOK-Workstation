@@ -1504,11 +1504,1883 @@ static void p203(uint32_t *st, uint32_t *mx) {
             "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
             :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
 }
-#define NP 204
-static pair_fn *const fns[NP] = {p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19, p20, p21, p22, p23, p24, p25, p26, p27, p28, p29, p30, p31, p32, p33, p34, p35, p36, p37, p38, p39, p40, p41, p42, p43, p44, p45, p46, p47, p48, p49, p50, p51, p52, p53, p54, p55, p56, p57, p58, p59, p60, p61, p62, p63, p64, p65, p66, p67, p68, p69, p70, p71, p72, p73, p74, p75, p76, p77, p78, p79, p80, p81, p82, p83, p84, p85, p86, p87, p88, p89, p90, p91, p92, p93, p94, p95, p96, p97, p98, p99, p100, p101, p102, p103, p104, p105, p106, p107, p108, p109, p110, p111, p112, p113, p114, p115, p116, p117, p118, p119, p120, p121, p122, p123, p124, p125, p126, p127, p128, p129, p130, p131, p132, p133, p134, p135, p136, p137, p138, p139, p140, p141, p142, p143, p144, p145, p146, p147, p148, p149, p150, p151, p152, p153, p154, p155, p156, p157, p158, p159, p160, p161, p162, p163, p164, p165, p166, p167, p168, p169, p170, p171, p172, p173, p174, p175, p176, p177, p178, p179, p180, p181, p182, p183, p184, p185, p186, p187, p188, p189, p190, p191, p192, p193, p194, p195, p196, p197, p198, p199, p200, p201, p202, p203};
-static const char dbl[NP] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1};
-static const char pk[NP] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-static const char *const names[NP] = {"addss+addss/fw0", "addss+addss/fw1", "addss+addss/fw2", "addss+addss/fw3", "addss+subss/fw0", "addss+subss/fw1", "addss+subss/fw2", "addss+subss/fw3", "addss+mulss/fw0", "addss+mulss/fw1", "addss+mulss/fw2", "addss+mulss/fw3", "subss+addss/fw0", "subss+addss/fw1", "subss+addss/fw2", "subss+addss/fw3", "subss+subss/fw0", "subss+subss/fw1", "subss+subss/fw2", "subss+subss/fw3", "subss+mulss/fw0", "subss+mulss/fw1", "subss+mulss/fw2", "subss+mulss/fw3", "mulss+addss/fw0", "mulss+addss/fw1", "mulss+addss/fw2", "mulss+addss/fw3", "mulss+subss/fw0", "mulss+subss/fw1", "mulss+subss/fw2", "mulss+subss/fw3", "mulss+mulss/fw0", "mulss+mulss/fw1", "mulss+mulss/fw2", "mulss+mulss/fw3", "addsd+addsd/fw0", "addsd+addsd/fw1", "addsd+addsd/fw2", "addsd+addsd/fw3", "addsd+subsd/fw0", "addsd+subsd/fw1", "addsd+subsd/fw2", "addsd+subsd/fw3", "addsd+mulsd/fw0", "addsd+mulsd/fw1", "addsd+mulsd/fw2", "addsd+mulsd/fw3", "subsd+addsd/fw0", "subsd+addsd/fw1", "subsd+addsd/fw2", "subsd+addsd/fw3", "subsd+subsd/fw0", "subsd+subsd/fw1", "subsd+subsd/fw2", "subsd+subsd/fw3", "subsd+mulsd/fw0", "subsd+mulsd/fw1", "subsd+mulsd/fw2", "subsd+mulsd/fw3", "mulsd+addsd/fw0", "mulsd+addsd/fw1", "mulsd+addsd/fw2", "mulsd+addsd/fw3", "mulsd+subsd/fw0", "mulsd+subsd/fw1", "mulsd+subsd/fw2", "mulsd+subsd/fw3", "mulsd+mulsd/fw0", "mulsd+mulsd/fw1", "mulsd+mulsd/fw2", "mulsd+mulsd/fw3", "addss mem+addss/fw0", "addss mem+addss/fw1", "addss mem+addss/fw2", "addss mem+addss/fw3", "addss mem+subss/fw0", "addss mem+subss/fw1", "addss mem+subss/fw2", "addss mem+subss/fw3", "addss mem+mulss/fw0", "addss mem+mulss/fw1", "addss mem+mulss/fw2", "addss mem+mulss/fw3", "subss mem+addss/fw0", "subss mem+addss/fw1", "subss mem+addss/fw2", "subss mem+addss/fw3", "subss mem+subss/fw0", "subss mem+subss/fw1", "subss mem+subss/fw2", "subss mem+subss/fw3", "subss mem+mulss/fw0", "subss mem+mulss/fw1", "subss mem+mulss/fw2", "subss mem+mulss/fw3", "mulss mem+addss/fw0", "mulss mem+addss/fw1", "mulss mem+addss/fw2", "mulss mem+addss/fw3", "mulss mem+subss/fw0", "mulss mem+subss/fw1", "mulss mem+subss/fw2", "mulss mem+subss/fw3", "mulss mem+mulss/fw0", "mulss mem+mulss/fw1", "mulss mem+mulss/fw2", "mulss mem+mulss/fw3", "addsd mem+addsd/fw0", "addsd mem+addsd/fw1", "addsd mem+addsd/fw2", "addsd mem+addsd/fw3", "addsd mem+subsd/fw0", "addsd mem+subsd/fw1", "addsd mem+subsd/fw2", "addsd mem+subsd/fw3", "addsd mem+mulsd/fw0", "addsd mem+mulsd/fw1", "addsd mem+mulsd/fw2", "addsd mem+mulsd/fw3", "subsd mem+addsd/fw0", "subsd mem+addsd/fw1", "subsd mem+addsd/fw2", "subsd mem+addsd/fw3", "subsd mem+subsd/fw0", "subsd mem+subsd/fw1", "subsd mem+subsd/fw2", "subsd mem+subsd/fw3", "subsd mem+mulsd/fw0", "subsd mem+mulsd/fw1", "subsd mem+mulsd/fw2", "subsd mem+mulsd/fw3", "mulsd mem+addsd/fw0", "mulsd mem+addsd/fw1", "mulsd mem+addsd/fw2", "mulsd mem+addsd/fw3", "mulsd mem+subsd/fw0", "mulsd mem+subsd/fw1", "mulsd mem+subsd/fw2", "mulsd mem+subsd/fw3", "mulsd mem+mulsd/fw0", "mulsd mem+mulsd/fw1", "mulsd mem+mulsd/fw2", "mulsd mem+mulsd/fw3", "movq+addps/fw0", "movq+addps/fw1", "movq+addps/fw2", "movq+addps/fw3", "movq+subps/fw0", "movq+subps/fw1", "movq+subps/fw2", "movq+subps/fw3", "movq+mulps/fw0", "movq+mulps/fw1", "movq+mulps/fw2", "movq+mulps/fw3", "movq+addpd/fw0", "movq+addpd/fw1", "movq+addpd/fw2", "movq+addpd/fw3", "movq+subpd/fw0", "movq+subpd/fw1", "movq+subpd/fw2", "movq+subpd/fw3", "movq+mulpd/fw0", "movq+mulpd/fw1", "movq+mulpd/fw2", "movq+mulpd/fw3", "movq mem+addps/fw0", "movq mem+addps/fw1", "movq mem+addps/fw2", "movq mem+addps/fw3", "movq mem+subps/fw0", "movq mem+subps/fw1", "movq mem+subps/fw2", "movq mem+subps/fw3", "movq mem+mulps/fw0", "movq mem+mulps/fw1", "movq mem+mulps/fw2", "movq mem+mulps/fw3", "movq mem+addpd/fw0", "movq mem+addpd/fw1", "movq mem+addpd/fw2", "movq mem+addpd/fw3", "movq mem+subpd/fw0", "movq mem+subpd/fw1", "movq mem+subpd/fw2", "movq mem+subpd/fw3", "movq mem+mulpd/fw0", "movq mem+mulpd/fw1", "movq mem+mulpd/fw2", "movq mem+mulpd/fw3", "addps+movq/other", "addps+movq/d1", "subps+movq/other", "subps+movq/d1", "mulps+movq/other", "mulps+movq/d1", "addpd+movq/other", "addpd+movq/d1", "subpd+movq/other", "subpd+movq/d1", "mulpd+movq/other", "mulpd+movq/d1"};
+static void p204(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p205(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p206(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm10, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p207(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p208(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p209(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p210(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm10, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p211(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p212(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p213(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p214(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm10, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p215(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p216(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p217(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p218(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm10, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p219(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p220(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p221(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p222(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm10, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p223(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p224(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p225(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p226(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm10, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p227(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p228(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p229(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\taddss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p230(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\taddss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p231(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\taddss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p232(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p233(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\taddss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p234(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\taddss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p235(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\taddss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p236(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p237(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\taddss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p238(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\taddss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p239(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\taddss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p240(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p241(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\taddss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p242(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\taddss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p243(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\taddss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p244(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p245(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\tsubss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p246(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\tsubss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p247(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\tsubss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p248(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p249(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\tsubss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p250(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\tsubss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p251(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\tsubss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p252(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p253(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\tsubss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p254(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\tsubss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p255(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\tsubss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p256(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p257(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\tsubss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p258(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\tsubss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p259(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\tsubss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p260(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p261(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\tmulss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p262(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\tmulss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p263(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm10\n\tmulss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p264(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p265(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\tmulss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p266(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\tmulss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p267(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm10\n\tmulss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p268(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p269(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\tmulss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p270(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\tmulss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p271(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm9, %%xmm0\n\tmulss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p272(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p273(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\tmulss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p274(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\tmulss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p275(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\taddss %%xmm0, %%xmm0\n\tmulss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p276(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p277(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\taddss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p278(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\taddss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p279(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\taddss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p280(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p281(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\taddss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p282(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\taddss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p283(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\taddss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p284(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p285(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\taddss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p286(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\taddss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p287(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\taddss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p288(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p289(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\taddss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p290(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\taddss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p291(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\taddss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p292(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p293(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\tsubss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p294(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\tsubss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p295(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\tsubss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p296(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p297(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\tsubss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p298(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\tsubss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p299(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\tsubss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p300(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p301(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\tsubss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p302(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\tsubss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p303(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\tsubss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p304(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p305(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\tsubss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p306(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\tsubss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p307(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\tsubss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p308(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p309(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\tmulss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p310(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\tmulss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p311(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm10\n\tmulss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p312(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p313(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\tmulss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p314(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\tmulss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p315(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm10\n\tmulss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p316(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p317(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\tmulss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p318(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\tmulss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p319(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm9, %%xmm0\n\tmulss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p320(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p321(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\tmulss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p322(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\tmulss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p323(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tsubss %%xmm0, %%xmm0\n\tmulss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p324(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p325(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\taddss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p326(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\taddss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p327(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\taddss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p328(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p329(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\taddss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p330(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\taddss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p331(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\taddss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p332(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p333(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\taddss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p334(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\taddss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p335(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\taddss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p336(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\taddss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p337(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\taddss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p338(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\taddss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p339(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\taddss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p340(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p341(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\tsubss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p342(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\tsubss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p343(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\tsubss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p344(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p345(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\tsubss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p346(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\tsubss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p347(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\tsubss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p348(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p349(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\tsubss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p350(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\tsubss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p351(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\tsubss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p352(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\tsubss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p353(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\tsubss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p354(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\tsubss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p355(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\tsubss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p356(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p357(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\tmulss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p358(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\tmulss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p359(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm10\n\tmulss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p360(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p361(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\tmulss %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p362(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\tmulss %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p363(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm10\n\tmulss %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p364(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p365(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\tmulss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p366(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\tmulss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p367(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm9, %%xmm0\n\tmulss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p368(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\tmulss %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p369(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\tmulss %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p370(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\tmulss %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p371(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movss 16(%0), %%xmm0\n\tmulss %%xmm0, %%xmm0\n\tmulss %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p372(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p373(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\taddsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p374(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\taddsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p375(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\taddsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p376(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p377(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\taddsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p378(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\taddsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p379(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\taddsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p380(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p381(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\taddsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p382(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\taddsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p383(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\taddsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p384(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p385(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\taddsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p386(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\taddsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p387(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\taddsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p388(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p389(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\tsubsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p390(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\tsubsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p391(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\tsubsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p392(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p393(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\tsubsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p394(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\tsubsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p395(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\tsubsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p396(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p397(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\tsubsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p398(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\tsubsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p399(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p400(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p401(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\tsubsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p402(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\tsubsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p403(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p404(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p405(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\tmulsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p406(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\tmulsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p407(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm10\n\tmulsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p408(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p409(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\tmulsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p410(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\tmulsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p411(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm10\n\tmulsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p412(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p413(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\tmulsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p414(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\tmulsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p415(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm9, %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p416(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p417(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\tmulsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p418(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\tmulsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p419(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\taddsd %%xmm0, %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p420(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p421(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\taddsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p422(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\taddsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p423(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\taddsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p424(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p425(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\taddsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p426(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\taddsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p427(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\taddsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p428(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p429(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\taddsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p430(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\taddsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p431(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\taddsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p432(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p433(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\taddsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p434(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\taddsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p435(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\taddsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p436(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p437(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\tsubsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p438(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\tsubsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p439(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\tsubsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p440(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p441(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\tsubsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p442(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\tsubsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p443(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\tsubsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p444(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p445(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\tsubsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p446(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\tsubsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p447(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p448(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p449(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\tsubsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p450(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\tsubsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p451(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p452(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p453(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\tmulsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p454(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\tmulsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p455(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm10\n\tmulsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p456(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p457(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\tmulsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p458(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\tmulsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p459(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm10\n\tmulsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p460(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p461(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\tmulsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p462(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\tmulsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p463(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm9, %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p464(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p465(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\tmulsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p466(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\tmulsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p467(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p468(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p469(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\taddsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p470(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\taddsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p471(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\taddsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p472(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p473(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\taddsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p474(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\taddsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p475(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\taddsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p476(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p477(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\taddsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p478(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\taddsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p479(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\taddsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p480(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\taddsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p481(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\taddsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p482(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\taddsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p483(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\taddsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p484(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p485(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\tsubsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p486(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\tsubsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p487(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\tsubsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p488(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p489(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\tsubsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p490(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\tsubsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p491(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\tsubsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p492(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p493(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\tsubsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p494(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\tsubsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p495(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p496(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\tsubsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p497(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\tsubsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p498(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\tsubsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p499(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\tsubsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p500(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p501(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\tmulsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p502(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\tmulsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p503(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm10\n\tmulsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p504(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p505(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\tmulsd %%xmm10, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p506(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\tmulsd %%xmm3, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p507(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm10\n\tmulsd %%xmm10, %%xmm10\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p508(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p509(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\tmulsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p510(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\tmulsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p511(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm9, %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p512(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\tmulsd %%xmm3, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p513(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\tmulsd %%xmm0, %%xmm9\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p514(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\tmulsd %%xmm3, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+static void p515(uint32_t *st, uint32_t *mx) {
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm9\n\tmovups 32(%0), %%xmm10\n\tmovups 48(%0), %%xmm3\n\tldmxcsr (%1)\n\t"
+            "movsd 16(%0), %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\tmulsd %%xmm0, %%xmm0\n\t"
+            "stmxcsr (%1)\n\tldmxcsr 4(%1)\n\tmovups %%xmm0, 0(%0)\n\tmovups %%xmm9, 16(%0)\n\tmovups %%xmm10, 32(%0)\n\tmovups %%xmm3, 48(%0)"
+            :: "r"(st), "r"(mx) : "xmm0", "xmm9", "xmm10", "xmm3", "memory");
+}
+#define NP 516
+static pair_fn *const fns[NP] = {p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19, p20, p21, p22, p23, p24, p25, p26, p27, p28, p29, p30, p31, p32, p33, p34, p35, p36, p37, p38, p39, p40, p41, p42, p43, p44, p45, p46, p47, p48, p49, p50, p51, p52, p53, p54, p55, p56, p57, p58, p59, p60, p61, p62, p63, p64, p65, p66, p67, p68, p69, p70, p71, p72, p73, p74, p75, p76, p77, p78, p79, p80, p81, p82, p83, p84, p85, p86, p87, p88, p89, p90, p91, p92, p93, p94, p95, p96, p97, p98, p99, p100, p101, p102, p103, p104, p105, p106, p107, p108, p109, p110, p111, p112, p113, p114, p115, p116, p117, p118, p119, p120, p121, p122, p123, p124, p125, p126, p127, p128, p129, p130, p131, p132, p133, p134, p135, p136, p137, p138, p139, p140, p141, p142, p143, p144, p145, p146, p147, p148, p149, p150, p151, p152, p153, p154, p155, p156, p157, p158, p159, p160, p161, p162, p163, p164, p165, p166, p167, p168, p169, p170, p171, p172, p173, p174, p175, p176, p177, p178, p179, p180, p181, p182, p183, p184, p185, p186, p187, p188, p189, p190, p191, p192, p193, p194, p195, p196, p197, p198, p199, p200, p201, p202, p203, p204, p205, p206, p207, p208, p209, p210, p211, p212, p213, p214, p215, p216, p217, p218, p219, p220, p221, p222, p223, p224, p225, p226, p227, p228, p229, p230, p231, p232, p233, p234, p235, p236, p237, p238, p239, p240, p241, p242, p243, p244, p245, p246, p247, p248, p249, p250, p251, p252, p253, p254, p255, p256, p257, p258, p259, p260, p261, p262, p263, p264, p265, p266, p267, p268, p269, p270, p271, p272, p273, p274, p275, p276, p277, p278, p279, p280, p281, p282, p283, p284, p285, p286, p287, p288, p289, p290, p291, p292, p293, p294, p295, p296, p297, p298, p299, p300, p301, p302, p303, p304, p305, p306, p307, p308, p309, p310, p311, p312, p313, p314, p315, p316, p317, p318, p319, p320, p321, p322, p323, p324, p325, p326, p327, p328, p329, p330, p331, p332, p333, p334, p335, p336, p337, p338, p339, p340, p341, p342, p343, p344, p345, p346, p347, p348, p349, p350, p351, p352, p353, p354, p355, p356, p357, p358, p359, p360, p361, p362, p363, p364, p365, p366, p367, p368, p369, p370, p371, p372, p373, p374, p375, p376, p377, p378, p379, p380, p381, p382, p383, p384, p385, p386, p387, p388, p389, p390, p391, p392, p393, p394, p395, p396, p397, p398, p399, p400, p401, p402, p403, p404, p405, p406, p407, p408, p409, p410, p411, p412, p413, p414, p415, p416, p417, p418, p419, p420, p421, p422, p423, p424, p425, p426, p427, p428, p429, p430, p431, p432, p433, p434, p435, p436, p437, p438, p439, p440, p441, p442, p443, p444, p445, p446, p447, p448, p449, p450, p451, p452, p453, p454, p455, p456, p457, p458, p459, p460, p461, p462, p463, p464, p465, p466, p467, p468, p469, p470, p471, p472, p473, p474, p475, p476, p477, p478, p479, p480, p481, p482, p483, p484, p485, p486, p487, p488, p489, p490, p491, p492, p493, p494, p495, p496, p497, p498, p499, p500, p501, p502, p503, p504, p505, p506, p507, p508, p509, p510, p511, p512, p513, p514, p515};
+static const char dbl[NP] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+static const char pk[NP] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static const char *const names[NP] = {"addss+addss/fw0", "addss+addss/fw1", "addss+addss/fw2", "addss+addss/fw3", "addss+subss/fw0", "addss+subss/fw1", "addss+subss/fw2", "addss+subss/fw3", "addss+mulss/fw0", "addss+mulss/fw1", "addss+mulss/fw2", "addss+mulss/fw3", "subss+addss/fw0", "subss+addss/fw1", "subss+addss/fw2", "subss+addss/fw3", "subss+subss/fw0", "subss+subss/fw1", "subss+subss/fw2", "subss+subss/fw3", "subss+mulss/fw0", "subss+mulss/fw1", "subss+mulss/fw2", "subss+mulss/fw3", "mulss+addss/fw0", "mulss+addss/fw1", "mulss+addss/fw2", "mulss+addss/fw3", "mulss+subss/fw0", "mulss+subss/fw1", "mulss+subss/fw2", "mulss+subss/fw3", "mulss+mulss/fw0", "mulss+mulss/fw1", "mulss+mulss/fw2", "mulss+mulss/fw3", "addsd+addsd/fw0", "addsd+addsd/fw1", "addsd+addsd/fw2", "addsd+addsd/fw3", "addsd+subsd/fw0", "addsd+subsd/fw1", "addsd+subsd/fw2", "addsd+subsd/fw3", "addsd+mulsd/fw0", "addsd+mulsd/fw1", "addsd+mulsd/fw2", "addsd+mulsd/fw3", "subsd+addsd/fw0", "subsd+addsd/fw1", "subsd+addsd/fw2", "subsd+addsd/fw3", "subsd+subsd/fw0", "subsd+subsd/fw1", "subsd+subsd/fw2", "subsd+subsd/fw3", "subsd+mulsd/fw0", "subsd+mulsd/fw1", "subsd+mulsd/fw2", "subsd+mulsd/fw3", "mulsd+addsd/fw0", "mulsd+addsd/fw1", "mulsd+addsd/fw2", "mulsd+addsd/fw3", "mulsd+subsd/fw0", "mulsd+subsd/fw1", "mulsd+subsd/fw2", "mulsd+subsd/fw3", "mulsd+mulsd/fw0", "mulsd+mulsd/fw1", "mulsd+mulsd/fw2", "mulsd+mulsd/fw3", "addss mem+addss/fw0", "addss mem+addss/fw1", "addss mem+addss/fw2", "addss mem+addss/fw3", "addss mem+subss/fw0", "addss mem+subss/fw1", "addss mem+subss/fw2", "addss mem+subss/fw3", "addss mem+mulss/fw0", "addss mem+mulss/fw1", "addss mem+mulss/fw2", "addss mem+mulss/fw3", "subss mem+addss/fw0", "subss mem+addss/fw1", "subss mem+addss/fw2", "subss mem+addss/fw3", "subss mem+subss/fw0", "subss mem+subss/fw1", "subss mem+subss/fw2", "subss mem+subss/fw3", "subss mem+mulss/fw0", "subss mem+mulss/fw1", "subss mem+mulss/fw2", "subss mem+mulss/fw3", "mulss mem+addss/fw0", "mulss mem+addss/fw1", "mulss mem+addss/fw2", "mulss mem+addss/fw3", "mulss mem+subss/fw0", "mulss mem+subss/fw1", "mulss mem+subss/fw2", "mulss mem+subss/fw3", "mulss mem+mulss/fw0", "mulss mem+mulss/fw1", "mulss mem+mulss/fw2", "mulss mem+mulss/fw3", "addsd mem+addsd/fw0", "addsd mem+addsd/fw1", "addsd mem+addsd/fw2", "addsd mem+addsd/fw3", "addsd mem+subsd/fw0", "addsd mem+subsd/fw1", "addsd mem+subsd/fw2", "addsd mem+subsd/fw3", "addsd mem+mulsd/fw0", "addsd mem+mulsd/fw1", "addsd mem+mulsd/fw2", "addsd mem+mulsd/fw3", "subsd mem+addsd/fw0", "subsd mem+addsd/fw1", "subsd mem+addsd/fw2", "subsd mem+addsd/fw3", "subsd mem+subsd/fw0", "subsd mem+subsd/fw1", "subsd mem+subsd/fw2", "subsd mem+subsd/fw3", "subsd mem+mulsd/fw0", "subsd mem+mulsd/fw1", "subsd mem+mulsd/fw2", "subsd mem+mulsd/fw3", "mulsd mem+addsd/fw0", "mulsd mem+addsd/fw1", "mulsd mem+addsd/fw2", "mulsd mem+addsd/fw3", "mulsd mem+subsd/fw0", "mulsd mem+subsd/fw1", "mulsd mem+subsd/fw2", "mulsd mem+subsd/fw3", "mulsd mem+mulsd/fw0", "mulsd mem+mulsd/fw1", "mulsd mem+mulsd/fw2", "mulsd mem+mulsd/fw3", "movq+addps/fw0", "movq+addps/fw1", "movq+addps/fw2", "movq+addps/fw3", "movq+subps/fw0", "movq+subps/fw1", "movq+subps/fw2", "movq+subps/fw3", "movq+mulps/fw0", "movq+mulps/fw1", "movq+mulps/fw2", "movq+mulps/fw3", "movq+addpd/fw0", "movq+addpd/fw1", "movq+addpd/fw2", "movq+addpd/fw3", "movq+subpd/fw0", "movq+subpd/fw1", "movq+subpd/fw2", "movq+subpd/fw3", "movq+mulpd/fw0", "movq+mulpd/fw1", "movq+mulpd/fw2", "movq+mulpd/fw3", "movq mem+addps/fw0", "movq mem+addps/fw1", "movq mem+addps/fw2", "movq mem+addps/fw3", "movq mem+subps/fw0", "movq mem+subps/fw1", "movq mem+subps/fw2", "movq mem+subps/fw3", "movq mem+mulps/fw0", "movq mem+mulps/fw1", "movq mem+mulps/fw2", "movq mem+mulps/fw3", "movq mem+addpd/fw0", "movq mem+addpd/fw1", "movq mem+addpd/fw2", "movq mem+addpd/fw3", "movq mem+subpd/fw0", "movq mem+subpd/fw1", "movq mem+subpd/fw2", "movq mem+subpd/fw3", "movq mem+mulpd/fw0", "movq mem+mulpd/fw1", "movq mem+mulpd/fw2", "movq mem+mulpd/fw3", "addps+movq/other", "addps+movq/d1", "subps+movq/other", "subps+movq/d1", "mulps+movq/other", "mulps+movq/d1", "addpd+movq/other", "addpd+movq/d1", "subpd+movq/other", "subpd+movq/d1", "mulpd+movq/other", "mulpd+movq/d1", "movss mem+addss/fw0", "movss mem+addss/fw1", "movss mem+addss/fw2", "movss mem+addss/fw3", "movss mem+subss/fw0", "movss mem+subss/fw1", "movss mem+subss/fw2", "movss mem+subss/fw3", "movss mem+mulss/fw0", "movss mem+mulss/fw1", "movss mem+mulss/fw2", "movss mem+mulss/fw3", "movsd mem+addsd/fw0", "movsd mem+addsd/fw1", "movsd mem+addsd/fw2", "movsd mem+addsd/fw3", "movsd mem+subsd/fw0", "movsd mem+subsd/fw1", "movsd mem+subsd/fw2", "movsd mem+subsd/fw3", "movsd mem+mulsd/fw0", "movsd mem+mulsd/fw1", "movsd mem+mulsd/fw2", "movsd mem+mulsd/fw3", "movss mem+addss+addss/fw00", "movss mem+addss+addss/fw01", "movss mem+addss+addss/fw02", "movss mem+addss+addss/fw03", "movss mem+addss+addss/fw10", "movss mem+addss+addss/fw11", "movss mem+addss+addss/fw12", "movss mem+addss+addss/fw13", "movss mem+addss+addss/fw20", "movss mem+addss+addss/fw21", "movss mem+addss+addss/fw22", "movss mem+addss+addss/fw23", "movss mem+addss+addss/fw30", "movss mem+addss+addss/fw31", "movss mem+addss+addss/fw32", "movss mem+addss+addss/fw33", "movss mem+addss+subss/fw00", "movss mem+addss+subss/fw01", "movss mem+addss+subss/fw02", "movss mem+addss+subss/fw03", "movss mem+addss+subss/fw10", "movss mem+addss+subss/fw11", "movss mem+addss+subss/fw12", "movss mem+addss+subss/fw13", "movss mem+addss+subss/fw20", "movss mem+addss+subss/fw21", "movss mem+addss+subss/fw22", "movss mem+addss+subss/fw23", "movss mem+addss+subss/fw30", "movss mem+addss+subss/fw31", "movss mem+addss+subss/fw32", "movss mem+addss+subss/fw33", "movss mem+addss+mulss/fw00", "movss mem+addss+mulss/fw01", "movss mem+addss+mulss/fw02", "movss mem+addss+mulss/fw03", "movss mem+addss+mulss/fw10", "movss mem+addss+mulss/fw11", "movss mem+addss+mulss/fw12", "movss mem+addss+mulss/fw13", "movss mem+addss+mulss/fw20", "movss mem+addss+mulss/fw21", "movss mem+addss+mulss/fw22", "movss mem+addss+mulss/fw23", "movss mem+addss+mulss/fw30", "movss mem+addss+mulss/fw31", "movss mem+addss+mulss/fw32", "movss mem+addss+mulss/fw33", "movss mem+subss+addss/fw00", "movss mem+subss+addss/fw01", "movss mem+subss+addss/fw02", "movss mem+subss+addss/fw03", "movss mem+subss+addss/fw10", "movss mem+subss+addss/fw11", "movss mem+subss+addss/fw12", "movss mem+subss+addss/fw13", "movss mem+subss+addss/fw20", "movss mem+subss+addss/fw21", "movss mem+subss+addss/fw22", "movss mem+subss+addss/fw23", "movss mem+subss+addss/fw30", "movss mem+subss+addss/fw31", "movss mem+subss+addss/fw32", "movss mem+subss+addss/fw33", "movss mem+subss+subss/fw00", "movss mem+subss+subss/fw01", "movss mem+subss+subss/fw02", "movss mem+subss+subss/fw03", "movss mem+subss+subss/fw10", "movss mem+subss+subss/fw11", "movss mem+subss+subss/fw12", "movss mem+subss+subss/fw13", "movss mem+subss+subss/fw20", "movss mem+subss+subss/fw21", "movss mem+subss+subss/fw22", "movss mem+subss+subss/fw23", "movss mem+subss+subss/fw30", "movss mem+subss+subss/fw31", "movss mem+subss+subss/fw32", "movss mem+subss+subss/fw33", "movss mem+subss+mulss/fw00", "movss mem+subss+mulss/fw01", "movss mem+subss+mulss/fw02", "movss mem+subss+mulss/fw03", "movss mem+subss+mulss/fw10", "movss mem+subss+mulss/fw11", "movss mem+subss+mulss/fw12", "movss mem+subss+mulss/fw13", "movss mem+subss+mulss/fw20", "movss mem+subss+mulss/fw21", "movss mem+subss+mulss/fw22", "movss mem+subss+mulss/fw23", "movss mem+subss+mulss/fw30", "movss mem+subss+mulss/fw31", "movss mem+subss+mulss/fw32", "movss mem+subss+mulss/fw33", "movss mem+mulss+addss/fw00", "movss mem+mulss+addss/fw01", "movss mem+mulss+addss/fw02", "movss mem+mulss+addss/fw03", "movss mem+mulss+addss/fw10", "movss mem+mulss+addss/fw11", "movss mem+mulss+addss/fw12", "movss mem+mulss+addss/fw13", "movss mem+mulss+addss/fw20", "movss mem+mulss+addss/fw21", "movss mem+mulss+addss/fw22", "movss mem+mulss+addss/fw23", "movss mem+mulss+addss/fw30", "movss mem+mulss+addss/fw31", "movss mem+mulss+addss/fw32", "movss mem+mulss+addss/fw33", "movss mem+mulss+subss/fw00", "movss mem+mulss+subss/fw01", "movss mem+mulss+subss/fw02", "movss mem+mulss+subss/fw03", "movss mem+mulss+subss/fw10", "movss mem+mulss+subss/fw11", "movss mem+mulss+subss/fw12", "movss mem+mulss+subss/fw13", "movss mem+mulss+subss/fw20", "movss mem+mulss+subss/fw21", "movss mem+mulss+subss/fw22", "movss mem+mulss+subss/fw23", "movss mem+mulss+subss/fw30", "movss mem+mulss+subss/fw31", "movss mem+mulss+subss/fw32", "movss mem+mulss+subss/fw33", "movss mem+mulss+mulss/fw00", "movss mem+mulss+mulss/fw01", "movss mem+mulss+mulss/fw02", "movss mem+mulss+mulss/fw03", "movss mem+mulss+mulss/fw10", "movss mem+mulss+mulss/fw11", "movss mem+mulss+mulss/fw12", "movss mem+mulss+mulss/fw13", "movss mem+mulss+mulss/fw20", "movss mem+mulss+mulss/fw21", "movss mem+mulss+mulss/fw22", "movss mem+mulss+mulss/fw23", "movss mem+mulss+mulss/fw30", "movss mem+mulss+mulss/fw31", "movss mem+mulss+mulss/fw32", "movss mem+mulss+mulss/fw33", "movsd mem+addsd+addsd/fw00", "movsd mem+addsd+addsd/fw01", "movsd mem+addsd+addsd/fw02", "movsd mem+addsd+addsd/fw03", "movsd mem+addsd+addsd/fw10", "movsd mem+addsd+addsd/fw11", "movsd mem+addsd+addsd/fw12", "movsd mem+addsd+addsd/fw13", "movsd mem+addsd+addsd/fw20", "movsd mem+addsd+addsd/fw21", "movsd mem+addsd+addsd/fw22", "movsd mem+addsd+addsd/fw23", "movsd mem+addsd+addsd/fw30", "movsd mem+addsd+addsd/fw31", "movsd mem+addsd+addsd/fw32", "movsd mem+addsd+addsd/fw33", "movsd mem+addsd+subsd/fw00", "movsd mem+addsd+subsd/fw01", "movsd mem+addsd+subsd/fw02", "movsd mem+addsd+subsd/fw03", "movsd mem+addsd+subsd/fw10", "movsd mem+addsd+subsd/fw11", "movsd mem+addsd+subsd/fw12", "movsd mem+addsd+subsd/fw13", "movsd mem+addsd+subsd/fw20", "movsd mem+addsd+subsd/fw21", "movsd mem+addsd+subsd/fw22", "movsd mem+addsd+subsd/fw23", "movsd mem+addsd+subsd/fw30", "movsd mem+addsd+subsd/fw31", "movsd mem+addsd+subsd/fw32", "movsd mem+addsd+subsd/fw33", "movsd mem+addsd+mulsd/fw00", "movsd mem+addsd+mulsd/fw01", "movsd mem+addsd+mulsd/fw02", "movsd mem+addsd+mulsd/fw03", "movsd mem+addsd+mulsd/fw10", "movsd mem+addsd+mulsd/fw11", "movsd mem+addsd+mulsd/fw12", "movsd mem+addsd+mulsd/fw13", "movsd mem+addsd+mulsd/fw20", "movsd mem+addsd+mulsd/fw21", "movsd mem+addsd+mulsd/fw22", "movsd mem+addsd+mulsd/fw23", "movsd mem+addsd+mulsd/fw30", "movsd mem+addsd+mulsd/fw31", "movsd mem+addsd+mulsd/fw32", "movsd mem+addsd+mulsd/fw33", "movsd mem+subsd+addsd/fw00", "movsd mem+subsd+addsd/fw01", "movsd mem+subsd+addsd/fw02", "movsd mem+subsd+addsd/fw03", "movsd mem+subsd+addsd/fw10", "movsd mem+subsd+addsd/fw11", "movsd mem+subsd+addsd/fw12", "movsd mem+subsd+addsd/fw13", "movsd mem+subsd+addsd/fw20", "movsd mem+subsd+addsd/fw21", "movsd mem+subsd+addsd/fw22", "movsd mem+subsd+addsd/fw23", "movsd mem+subsd+addsd/fw30", "movsd mem+subsd+addsd/fw31", "movsd mem+subsd+addsd/fw32", "movsd mem+subsd+addsd/fw33", "movsd mem+subsd+subsd/fw00", "movsd mem+subsd+subsd/fw01", "movsd mem+subsd+subsd/fw02", "movsd mem+subsd+subsd/fw03", "movsd mem+subsd+subsd/fw10", "movsd mem+subsd+subsd/fw11", "movsd mem+subsd+subsd/fw12", "movsd mem+subsd+subsd/fw13", "movsd mem+subsd+subsd/fw20", "movsd mem+subsd+subsd/fw21", "movsd mem+subsd+subsd/fw22", "movsd mem+subsd+subsd/fw23", "movsd mem+subsd+subsd/fw30", "movsd mem+subsd+subsd/fw31", "movsd mem+subsd+subsd/fw32", "movsd mem+subsd+subsd/fw33", "movsd mem+subsd+mulsd/fw00", "movsd mem+subsd+mulsd/fw01", "movsd mem+subsd+mulsd/fw02", "movsd mem+subsd+mulsd/fw03", "movsd mem+subsd+mulsd/fw10", "movsd mem+subsd+mulsd/fw11", "movsd mem+subsd+mulsd/fw12", "movsd mem+subsd+mulsd/fw13", "movsd mem+subsd+mulsd/fw20", "movsd mem+subsd+mulsd/fw21", "movsd mem+subsd+mulsd/fw22", "movsd mem+subsd+mulsd/fw23", "movsd mem+subsd+mulsd/fw30", "movsd mem+subsd+mulsd/fw31", "movsd mem+subsd+mulsd/fw32", "movsd mem+subsd+mulsd/fw33", "movsd mem+mulsd+addsd/fw00", "movsd mem+mulsd+addsd/fw01", "movsd mem+mulsd+addsd/fw02", "movsd mem+mulsd+addsd/fw03", "movsd mem+mulsd+addsd/fw10", "movsd mem+mulsd+addsd/fw11", "movsd mem+mulsd+addsd/fw12", "movsd mem+mulsd+addsd/fw13", "movsd mem+mulsd+addsd/fw20", "movsd mem+mulsd+addsd/fw21", "movsd mem+mulsd+addsd/fw22", "movsd mem+mulsd+addsd/fw23", "movsd mem+mulsd+addsd/fw30", "movsd mem+mulsd+addsd/fw31", "movsd mem+mulsd+addsd/fw32", "movsd mem+mulsd+addsd/fw33", "movsd mem+mulsd+subsd/fw00", "movsd mem+mulsd+subsd/fw01", "movsd mem+mulsd+subsd/fw02", "movsd mem+mulsd+subsd/fw03", "movsd mem+mulsd+subsd/fw10", "movsd mem+mulsd+subsd/fw11", "movsd mem+mulsd+subsd/fw12", "movsd mem+mulsd+subsd/fw13", "movsd mem+mulsd+subsd/fw20", "movsd mem+mulsd+subsd/fw21", "movsd mem+mulsd+subsd/fw22", "movsd mem+mulsd+subsd/fw23", "movsd mem+mulsd+subsd/fw30", "movsd mem+mulsd+subsd/fw31", "movsd mem+mulsd+subsd/fw32", "movsd mem+mulsd+subsd/fw33", "movsd mem+mulsd+mulsd/fw00", "movsd mem+mulsd+mulsd/fw01", "movsd mem+mulsd+mulsd/fw02", "movsd mem+mulsd+mulsd/fw03", "movsd mem+mulsd+mulsd/fw10", "movsd mem+mulsd+mulsd/fw11", "movsd mem+mulsd+mulsd/fw12", "movsd mem+mulsd+mulsd/fw13", "movsd mem+mulsd+mulsd/fw20", "movsd mem+mulsd+mulsd/fw21", "movsd mem+mulsd+mulsd/fw22", "movsd mem+mulsd+mulsd/fw23", "movsd mem+mulsd+mulsd/fw30", "movsd mem+mulsd+mulsd/fw31", "movsd mem+mulsd+mulsd/fw32", "movsd mem+mulsd+mulsd/fw33"};
 static const uint64_t want[NP][4] = {
     {0xa978362ddcd8a760ull, 0xa50ae896960c09f6ull, 0x4491e3ec4c4c8890ull, 0xc54269d2e07959d3ull},
     {0x1dfb01da2fc08b72ull, 0x188ec08c43b27dccull, 0xf092c4d203898d25ull, 0x9de9ca13cabf0a75ull},
@@ -1714,6 +3586,318 @@ static const uint64_t want[NP][4] = {
     {0xc12ddebc0fdcba14ull, 0x48d435f4e99023f4ull, 0xdadd2c77f9c4d1c6ull, 0xc5ab69b7f4267478ull},
     {0x857571cb2fee65a0ull, 0xbde5edafffc17650ull, 0x768414c5d76a9ecull, 0x7b41657a229bfaf8ull},
     {0xd42000924b4271d2ull, 0x14808abd29e272c4ull, 0xb4734688f7b45bacull, 0x4b22f0d8caaf7ebfull},
+    {0x97b1dfc8755404ull, 0x60f60646ed4d97f8ull, 0x1b8a9f9077c79036ull, 0x74bb9cbea782a889ull},
+    {0x97b1dfc8755404ull, 0x60f60646ed4d97f8ull, 0x1b8a9f9077c79036ull, 0x74bb9cbea782a889ull},
+    {0x71b374311e8691ecull, 0xc767c97c99b587e4ull, 0x1887325b11c6867eull, 0x2c1f7eb70dd68911ull},
+    {0x1b1f1ea542ea1027ull, 0x9d2d78fcd2aec863ull, 0xc6bf6681cfde912ull, 0xcedd5e677efa0792ull},
+    {0x61c5e197b359bddull, 0x743fb3ecfce92c4dull, 0xc5b5398f36a3454dull, 0x33e89dbb5050cddfull},
+    {0x61c5e197b359bddull, 0x743fb3ecfce92c4dull, 0xc5b5398f36a3454dull, 0x33e89dbb5050cddfull},
+    {0x7fee670081c0110dull, 0x136761d5606bd9b5ull, 0xb1042f5ef0d6f164ull, 0xdfdc90f1b7cf40d3ull},
+    {0xcbda43af36f6abe6ull, 0x7864e01825808592ull, 0xf86000dddc6868e6ull, 0x8cf2304b037884e6ull},
+    {0xdbb106f536a657a9ull, 0x19259ef73aaea94aull, 0x7cc4cd43cedb13baull, 0xfc209ac301547a52ull},
+    {0xdbb106f536a657a9ull, 0x19259ef73aaea94aull, 0x7cc4cd43cedb13baull, 0xfc209ac301547a52ull},
+    {0x3a65005ca9676b85ull, 0xcdf6554dfeab94beull, 0xf27ea39730051522ull, 0xeae9e3b4df53cf8aull},
+    {0xd7dc518f20125777ull, 0x885a6b5e8e75007bull, 0x6cd25e386ecb8df0ull, 0x36cab6cbc0c438f0ull},
+    {0xabe29e31414be89eull, 0xb23b95ca1b1e032bull, 0x95c93b3bcabe37c9ull, 0x466bf7a4c56528c6ull},
+    {0xabe29e31414be89eull, 0xb23b95ca1b1e032bull, 0x95c93b3bcabe37c9ull, 0x466bf7a4c56528c6ull},
+    {0x37f09c0ee540c4feull, 0x343b9a093031f957ull, 0x64de83849ded4a05ull, 0xcf1efef1c3bdf182ull},
+    {0x77177ec687401d7full, 0x84a4709c0de96cc5ull, 0xda33c0d304f3b10aull, 0x10ac267eb43b308aull},
+    {0x9c1f46d42390e159ull, 0x4799b3e983097cull, 0xb38e07847ad0dcf2ull, 0x4f375faf7c7247c9ull},
+    {0x9c1f46d42390e159ull, 0x4799b3e983097cull, 0xb38e07847ad0dcf2ull, 0x4f375faf7c7247c9ull},
+    {0xa922516a958fe229ull, 0x2b84af8cff40dcf0ull, 0xe00672f53efe5fbfull, 0xdd929d5eb110c6d1ull},
+    {0x21085f46adf580a1ull, 0x5f43aa2e72d1c285ull, 0xcebdcd3dfb092861ull, 0x67aff16ce8a66a61ull},
+    {0xf0eba5675299ebc1ull, 0x888c8f916b086a02ull, 0x4e7644c4f201f22ull, 0x3d1775dbacd7295full},
+    {0xf0eba5675299ebc1ull, 0x888c8f916b086a02ull, 0x4e7644c4f201f22ull, 0x3d1775dbacd7295full},
+    {0x562d2d05bd0b35d9ull, 0x8317d9c068ff9f66ull, 0xd12b492a16401c4aull, 0xcf16bb713e53adf7ull},
+    {0x7612bd3bd8d84da0ull, 0xdc2801e62ac7ec5cull, 0xb35ba8b6c2a17a3full, 0x4155d3c8c550093full},
+    {0xcadb3fc2599d2213ull, 0xf09e27c2de2469cbull, 0xa7504b0153d7d898ull, 0xa3da19301c7bddbull},
+    {0xdb97fca7a9836b16ull, 0x9be032865fc2d9c0ull, 0x82503518950cd4acull, 0x28abc9bbf162dda2ull},
+    {0x52f139b1dbe33ed3ull, 0x8eff9f582db74eddull, 0x9f88d552e98aafbfull, 0x246dcc8b4014641aull},
+    {0x8190c798d62d155dull, 0x6ee4a2687ec38071ull, 0x118bd8641a47517bull, 0x37aa9b08b2f38280ull},
+    {0xcadb3fc2599d2213ull, 0xf09e27c2de2469cbull, 0xa7504b0153d7d898ull, 0xa3da19301c7bddbull},
+    {0xdb97fca7a9836b16ull, 0x9be032865fc2d9c0ull, 0x82503518950cd4acull, 0x28abc9bbf162dda2ull},
+    {0x52f139b1dbe33ed3ull, 0x8eff9f582db74eddull, 0x9f88d552e98aafbfull, 0x246dcc8b4014641aull},
+    {0x8190c798d62d155dull, 0x6ee4a2687ec38071ull, 0x118bd8641a47517bull, 0x37aa9b08b2f38280ull},
+    {0x3e2a698996f67234ull, 0xd989f27401800650ull, 0x9fb3a1b5d0bf03bcull, 0x1ac9904c917b97bcull},
+    {0x8d2bba1172e1f8b7ull, 0xfd776910f60f327cull, 0xb4a43d730b15df3ull, 0xe5f5af8708c91518ull},
+    {0xf1eaa5e30789f1a4ull, 0x1ebbe137e3ef10bfull, 0x904f7644c7cfdfc9ull, 0xd88902b5d8a2246aull},
+    {0xab3e0c3af55c4a6eull, 0x2b27981bc568c31aull, 0x8439184eb40c810bull, 0xce0bb8f8cc819e8bull},
+    {0x3e2a698996f67234ull, 0xd989f27401800650ull, 0x9fb3a1b5d0bf03bcull, 0x1ac9904c917b97bcull},
+    {0x8d2bba1172e1f8b7ull, 0xfd776910f60f327cull, 0xb4a43d730b15df3ull, 0xe5f5af8708c91518ull},
+    {0xf1eaa5e30789f1a4ull, 0x1ebbe137e3ef10bfull, 0x904f7644c7cfdfc9ull, 0xd88902b5d8a2246aull},
+    {0xab3e0c3af55c4a6eull, 0x2b27981bc568c31aull, 0x8439184eb40c810bull, 0xce0bb8f8cc819e8bull},
+    {0xcd62c2ad46b18636ull, 0x55c5b21aaf9cab96ull, 0x81d793bd4e3da10ull, 0x5a96b9a05819415bull},
+    {0xa721020c9caf87b6ull, 0x5c8d7336bcea2232ull, 0x4073fec62e3fcd30ull, 0x84a6eb21978a4464ull},
+    {0x937b43b54fbf0cd3ull, 0x59f915724d40abefull, 0x2af93faa928f9a8bull, 0xb3fe4c280ded37dcull},
+    {0x512b725c3dddac16ull, 0xd4ccda70a4f2badeull, 0xcfd85bcb2b42396ull, 0x36bbd91d8d7e0516ull},
+    {0xcd62c2ad46b18636ull, 0x55c5b21aaf9cab96ull, 0x81d793bd4e3da10ull, 0x5a96b9a05819415bull},
+    {0xa721020c9caf87b6ull, 0x5c8d7336bcea2232ull, 0x4073fec62e3fcd30ull, 0x84a6eb21978a4464ull},
+    {0x937b43b54fbf0cd3ull, 0x59f915724d40abefull, 0x2af93faa928f9a8bull, 0xb3fe4c280ded37dcull},
+    {0x512b725c3dddac16ull, 0xd4ccda70a4f2badeull, 0xcfd85bcb2b42396ull, 0x36bbd91d8d7e0516ull},
+    {0xb3d059964d1573edull, 0x7e0aaf0c9b37b515ull, 0xa82a59f0648259ecull, 0x15a5c7f08839556cull},
+    {0x4302a67fce12d18full, 0x259e55549fd7f9a6ull, 0x5793907d7cc47253ull, 0xcd46cd2d25bfb653ull},
+    {0x1d7a6b8d2c187184ull, 0xc938e457caf49dbdull, 0x58b2133771780481ull, 0x912e2fddc9809f81ull},
+    {0xa8b62d0672efcb0aull, 0xb97d3cb85085d55eull, 0x3ac7fe4c42bf010eull, 0xd03754c0a1a5670eull},
+    {0xb3d059964d1573edull, 0x7e0aaf0c9b37b515ull, 0xa82a59f0648259ecull, 0x15a5c7f08839556cull},
+    {0x4302a67fce12d18full, 0x259e55549fd7f9a6ull, 0x5793907d7cc47253ull, 0xcd46cd2d25bfb653ull},
+    {0x1d7a6b8d2c187184ull, 0xc938e457caf49dbdull, 0x58b2133771780481ull, 0x912e2fddc9809f81ull},
+    {0xa8b62d0672efcb0aull, 0xb97d3cb85085d55eull, 0x3ac7fe4c42bf010eull, 0xd03754c0a1a5670eull},
+    {0xdcefae9449467623ull, 0x369ac99f2da3cd8full, 0xa25f349b76989bf2ull, 0xc5af895cbd2d9861ull},
+    {0x167ba66c76f77b39ull, 0x3a4ad4f236eec151ull, 0x58e5d3730739f7a4ull, 0x46f11179cf8e6e3cull},
+    {0xeb0893159867f730ull, 0x9d1da71aaedc1bb8ull, 0x6f4cac4d6cf9099bull, 0x67cdf34d37ac5c14ull},
+    {0xa4c09885a2d22896ull, 0xbd41226036ddfa0eull, 0x4943dd809219d3baull, 0x267f226879333adull},
+    {0xdcefae9449467623ull, 0x369ac99f2da3cd8full, 0xa25f349b76989bf2ull, 0xc5af895cbd2d9861ull},
+    {0x167ba66c76f77b39ull, 0x3a4ad4f236eec151ull, 0x58e5d3730739f7a4ull, 0x46f11179cf8e6e3cull},
+    {0xeb0893159867f730ull, 0x9d1da71aaedc1bb8ull, 0x6f4cac4d6cf9099bull, 0x67cdf34d37ac5c14ull},
+    {0xa4c09885a2d22896ull, 0xbd41226036ddfa0eull, 0x4943dd809219d3baull, 0x267f226879333adull},
+    {0xdd35f144fdb5374cull, 0xd2971b86d63a9f28ull, 0xb207f55b7d752106ull, 0x713e6f77dbc11d06ull},
+    {0x473103219b73c99ull, 0x8552d3ac7a2af7edull, 0x1912a28fdb2834d3ull, 0xc9fee5d3bc207453ull},
+    {0xdb394292264c765eull, 0x5635ce929ee712eeull, 0x875e9b312597dad5ull, 0x5fb33233718f36d5ull},
+    {0xf60f6327554b8d53ull, 0xc33bdcdc84eb63full, 0x3fd39427c234b090ull, 0xafc45e1f858ded10ull},
+    {0xdd35f144fdb5374cull, 0xd2971b86d63a9f28ull, 0xb207f55b7d752106ull, 0x713e6f77dbc11d06ull},
+    {0x473103219b73c99ull, 0x8552d3ac7a2af7edull, 0x1912a28fdb2834d3ull, 0xc9fee5d3bc207453ull},
+    {0xdb394292264c765eull, 0x5635ce929ee712eeull, 0x875e9b312597dad5ull, 0x5fb33233718f36d5ull},
+    {0xf60f6327554b8d53ull, 0xc33bdcdc84eb63full, 0x3fd39427c234b090ull, 0xafc45e1f858ded10ull},
+    {0xfada51e56db5313aull, 0x5b8a3acd08290a6aull, 0xbfce4123c89fccc3ull, 0xd3f7742eb5022e61ull},
+    {0x1649f06d558e6c2eull, 0xdf7a1d10d52d402eull, 0x756731f8c88e2477ull, 0xaa34cd9fe56a95e8ull},
+    {0xc17da4a8afea0f4eull, 0x86c692c239558c2aull, 0x31e677c24f0accc7ull, 0xd02d5a9b69d74e76ull},
+    {0xa5ff5d680a8460c5ull, 0xe9fb81e846ec8146ull, 0x2fc4e82886b0d5b0ull, 0x2e145ee16fc40a8aull},
+    {0xfada51e56db5313aull, 0x5b8a3acd08290a6aull, 0xbfce4123c89fccc3ull, 0xd3f7742eb5022e61ull},
+    {0x1649f06d558e6c2eull, 0xdf7a1d10d52d402eull, 0x756731f8c88e2477ull, 0xaa34cd9fe56a95e8ull},
+    {0xc17da4a8afea0f4eull, 0x86c692c239558c2aull, 0x31e677c24f0accc7ull, 0xd02d5a9b69d74e76ull},
+    {0xa5ff5d680a8460c5ull, 0xe9fb81e846ec8146ull, 0x2fc4e82886b0d5b0ull, 0x2e145ee16fc40a8aull},
+    {0xe1bfcbee715452edull, 0x50cfca22154f9715ull, 0x8d9ced882342dfacull, 0x905b974ca95ffeacull},
+    {0xbea631b2c0689c66ull, 0x5b44bce99bb65fdbull, 0x2841132e277cd6e6ull, 0x5bff2dbce023e466ull},
+    {0x815039c5b1a4898dull, 0x27ae9e7d91b5e4cull, 0xe332cb068259484dull, 0x6d0d79b7ebdd6b4dull},
+    {0xcbda43af36f6abe6ull, 0x7864e01825808592ull, 0xf86000dddc6868e6ull, 0x8cf2304b037884e6ull},
+    {0xe1bfcbee715452edull, 0x50cfca22154f9715ull, 0x8d9ced882342dfacull, 0x905b974ca95ffeacull},
+    {0xbea631b2c0689c66ull, 0x5b44bce99bb65fdbull, 0x2841132e277cd6e6ull, 0x5bff2dbce023e466ull},
+    {0x815039c5b1a4898dull, 0x27ae9e7d91b5e4cull, 0xe332cb068259484dull, 0x6d0d79b7ebdd6b4dull},
+    {0xcbda43af36f6abe6ull, 0x7864e01825808592ull, 0xf86000dddc6868e6ull, 0x8cf2304b037884e6ull},
+    {0xb394b6197c53ffb7ull, 0x4fc84317f1d50993ull, 0xbf70f2031a7f982full, 0xa7341b876867109ull},
+    {0xc6407c41c1569f24ull, 0x8ed7baae47038c28ull, 0xe62195b75e779953ull, 0xeea7b99f254e913cull},
+    {0x384aa53569e2e9ccull, 0xcc42fcf82cec3764ull, 0x802b9017abc7c39ull, 0x3f28bcebbaa5355aull},
+    {0x40baf143b189f4b6ull, 0x1122cc351f5beafeull, 0x4eae340b21d7bab6ull, 0xb8d058e6c0ec6eb6ull},
+    {0xb394b6197c53ffb7ull, 0x4fc84317f1d50993ull, 0xbf70f2031a7f982full, 0xa7341b876867109ull},
+    {0xc6407c41c1569f24ull, 0x8ed7baae47038c28ull, 0xe62195b75e779953ull, 0xeea7b99f254e913cull},
+    {0x384aa53569e2e9ccull, 0xcc42fcf82cec3764ull, 0x802b9017abc7c39ull, 0x3f28bcebbaa5355aull},
+    {0x40baf143b189f4b6ull, 0x1122cc351f5beafeull, 0x4eae340b21d7bab6ull, 0xb8d058e6c0ec6eb6ull},
+    {0x43423b331191c379ull, 0xa421ddf7c878d01dull, 0xf2cc48ea03449a79ull, 0xa56b29b2a0ec2df9ull},
+    {0xa5aec4727c82c966ull, 0x2c89f5aad254ba5bull, 0xcbb22099b674ea66ull, 0xfa678ce182edd766ull},
+    {0xb315348042296a0dull, 0x93f9ae99c2f517ccull, 0xc197b27cca60edcdull, 0xa54e72b351ea54cdull},
+    {0xcbda43af36f6abe6ull, 0x7864e01825808592ull, 0xf86000dddc6868e6ull, 0x8cf2304b037884e6ull},
+    {0x43423b331191c379ull, 0xa421ddf7c878d01dull, 0xf2cc48ea03449a79ull, 0xa56b29b2a0ec2df9ull},
+    {0xa5aec4727c82c966ull, 0x2c89f5aad254ba5bull, 0xcbb22099b674ea66ull, 0xfa678ce182edd766ull},
+    {0xb315348042296a0dull, 0x93f9ae99c2f517ccull, 0xc197b27cca60edcdull, 0xa54e72b351ea54cdull},
+    {0xcbda43af36f6abe6ull, 0x7864e01825808592ull, 0xf86000dddc6868e6ull, 0x8cf2304b037884e6ull},
+    {0xd4f23be2db35b63aull, 0x810f15b1cc73718eull, 0x1752956482b04a1dull, 0x5751907a48d78407ull},
+    {0xcc7d17986ee5bdefull, 0xbea1a0d2a9f077efull, 0xa0f7a79a5289eaccull, 0xaff5be29aa3f46daull},
+    {0xbdb810fa89fa6377ull, 0xe74254d784fd123ull, 0xc7eb2fc7a41921ccull, 0xa8b9cf0df77560b0ull},
+    {0x4a287857c361b7a5ull, 0xb82e291a463c1e75ull, 0x64d6ce7061628e7bull, 0xda6f29144446304aull},
+    {0xd4f23be2db35b63aull, 0x810f15b1cc73718eull, 0x1752956482b04a1dull, 0x5751907a48d78407ull},
+    {0xcc7d17986ee5bdefull, 0xbea1a0d2a9f077efull, 0xa0f7a79a5289eaccull, 0xaff5be29aa3f46daull},
+    {0xbdb810fa89fa6377ull, 0xe74254d784fd123ull, 0xc7eb2fc7a41921ccull, 0xa8b9cf0df77560b0ull},
+    {0x4a287857c361b7a5ull, 0xb82e291a463c1e75ull, 0x64d6ce7061628e7bull, 0xda6f29144446304aull},
+    {0x8c6918376fdc212dull, 0x4b8c73fa07a6898dull, 0x9c0406992529a256ull, 0xfef486452c8146d6ull},
+    {0xddcd53f739f208f9ull, 0x445abf357a3f3b9dull, 0xcff4ec8985fa62f9ull, 0xfd29bd47c8fb4f79ull},
+    {0xda84547933591d66ull, 0x3c00922e8c3feb12ull, 0xeb055ee18b064866ull, 0xe25778d0b1941266ull},
+    {0xcbda43af36f6abe6ull, 0x7864e01825808592ull, 0x69f676612defffe6ull, 0x8cf2304b037884e6ull},
+    {0x8c6918376fdc212dull, 0x4b8c73fa07a6898dull, 0x9c0406992529a256ull, 0xfef486452c8146d6ull},
+    {0xddcd53f739f208f9ull, 0x445abf357a3f3b9dull, 0xcff4ec8985fa62f9ull, 0xfd29bd47c8fb4f79ull},
+    {0xda84547933591d66ull, 0x3c00922e8c3feb12ull, 0xeb055ee18b064866ull, 0xe25778d0b1941266ull},
+    {0xcbda43af36f6abe6ull, 0x7864e01825808592ull, 0x69f676612defffe6ull, 0x8cf2304b037884e6ull},
+    {0xc2a82d0191925f46ull, 0x5b235b568db1aeedull, 0xa63d4cf4723e4990ull, 0x4adefca9fc76ea5cull},
+    {0x93081186899ce98dull, 0x8bbbba928c96d169ull, 0x4251e7607259eaa1ull, 0x93beb67e051b7440ull},
+    {0x4863925201b7dc39ull, 0xe560e69eb6b5fc5aull, 0xb11f252cdd68ed92ull, 0x8e6572540ef6626full},
+    {0xb82ed740983185f1ull, 0xa30b04df989eb526ull, 0xd2f483eaea166cdeull, 0x440a786dfd67a85full},
+    {0xc2a82d0191925f46ull, 0x5b235b568db1aeedull, 0xa63d4cf4723e4990ull, 0x4adefca9fc76ea5cull},
+    {0x93081186899ce98dull, 0x8bbbba928c96d169ull, 0x4251e7607259eaa1ull, 0x93beb67e051b7440ull},
+    {0x4863925201b7dc39ull, 0xe560e69eb6b5fc5aull, 0xb11f252cdd68ed92ull, 0x8e6572540ef6626full},
+    {0xb82ed740983185f1ull, 0xa30b04df989eb526ull, 0xd2f483eaea166cdeull, 0x440a786dfd67a85full},
+    {0x50eb65f92e9e54a8ull, 0xd3fafce9595965d4ull, 0x4bb8d1ef079a8be2ull, 0x62add81708f95f62ull},
+    {0x564eaea0507f950aull, 0x346d884015d7b5b1ull, 0xa9d6110dbe12930aull, 0x121d87c3abde282ull},
+    {0x71a9ea61acb18f1dull, 0x6627de798a4d84eaull, 0x4b00c01e68a949a2ull, 0x2cf4c0933d33177aull},
+    {0x5fc4bce3a77c0758ull, 0x5f2fd8b324a98626ull, 0xe63cf828a77d5123ull, 0x1f3b3b6b1b5ce0a3ull},
+    {0x50eb65f92e9e54a8ull, 0xd3fafce9595965d4ull, 0x4bb8d1ef079a8be2ull, 0x62add81708f95f62ull},
+    {0x564eaea0507f950aull, 0x346d884015d7b5b1ull, 0xa9d6110dbe12930aull, 0x121d87c3abde282ull},
+    {0x71a9ea61acb18f1dull, 0x6627de798a4d84eaull, 0x4b00c01e68a949a2ull, 0x2cf4c0933d33177aull},
+    {0x5fc4bce3a77c0758ull, 0x5f2fd8b324a98626ull, 0xe63cf828a77d5123ull, 0x1f3b3b6b1b5ce0a3ull},
+    {0xa9adef06a84431a3ull, 0xa77ffd68b86d00cull, 0x354071a28129c970ull, 0x661fc43568b1e4b4ull},
+    {0x7f21a2b70c889bc4ull, 0x59afcfd71a376c72ull, 0x946d907baa42a7eull, 0x21be2f133b1b065dull},
+    {0x77eb4577ce601b90ull, 0xa6bf277bdea74621ull, 0x9be84051a48fe1cfull, 0xf6e1036ea6fc52aull},
+    {0xfa8f58aaca395b88ull, 0xb077cbb8a2865456ull, 0xa1bb29bd4f0ad32cull, 0x80a38f890269ded4ull},
+    {0xa9adef06a84431a3ull, 0xa77ffd68b86d00cull, 0x354071a28129c970ull, 0x661fc43568b1e4b4ull},
+    {0x7f21a2b70c889bc4ull, 0x59afcfd71a376c72ull, 0x946d907baa42a7eull, 0x21be2f133b1b065dull},
+    {0x77eb4577ce601b90ull, 0xa6bf277bdea74621ull, 0x9be84051a48fe1cfull, 0xf6e1036ea6fc52aull},
+    {0xfa8f58aaca395b88ull, 0xb077cbb8a2865456ull, 0xa1bb29bd4f0ad32cull, 0x80a38f890269ded4ull},
+    {0x3c51888530ff60adull, 0xe678eeaf9369468dull, 0xe0961633212cc16ull, 0x95f194905cbc6f16ull},
+    {0x2e8831b557b85114ull, 0x756b615fa27348abull, 0xe886622be587053full, 0xa2467d7b76bcfdd7ull},
+    {0xe3104b7a9ab4478bull, 0x7309d2eaddfd7608ull, 0x3d9148a6ea614a2cull, 0x62cbc01d25df5bbbull},
+    {0x179640a73471bad4ull, 0x5c6f89a9eca030a6ull, 0xddee8df9c219edcull, 0x6d71325dbac7ee5cull},
+    {0x3c51888530ff60adull, 0xe678eeaf9369468dull, 0xe0961633212cc16ull, 0x95f194905cbc6f16ull},
+    {0x2e8831b557b85114ull, 0x756b615fa27348abull, 0xe886622be587053full, 0xa2467d7b76bcfdd7ull},
+    {0xe3104b7a9ab4478bull, 0x7309d2eaddfd7608ull, 0x3d9148a6ea614a2cull, 0x62cbc01d25df5bbbull},
+    {0x179640a73471bad4ull, 0x5c6f89a9eca030a6ull, 0xddee8df9c219edcull, 0x6d71325dbac7ee5cull},
+    {0xa22b147ebcb822a2ull, 0xb730a3c31fc066d1ull, 0x2f1fb232d71d3916ull, 0xc90ded6e190aaeceull},
+    {0xfc70546e30126a7cull, 0x58f0720e768c10c0ull, 0xfa38e7826f2ef899ull, 0xd2ed96f58e372898ull},
+    {0x4bac7c3758cb4118ull, 0xa2e34b97efd9c8a7ull, 0x9fd3d23ba5701c72ull, 0x1e7b64cadcb9ef7ull},
+    {0x3bdec10794a99d32ull, 0x8711b29b31c4d735ull, 0x8f426fe37881bbf9ull, 0x4e921da7fdca8f1dull},
+    {0xa22b147ebcb822a2ull, 0xb730a3c31fc066d1ull, 0x2f1fb232d71d3916ull, 0xc90ded6e190aaeceull},
+    {0xfc70546e30126a7cull, 0x58f0720e768c10c0ull, 0xfa38e7826f2ef899ull, 0xd2ed96f58e372898ull},
+    {0x4bac7c3758cb4118ull, 0xa2e34b97efd9c8a7ull, 0x9fd3d23ba5701c72ull, 0x1e7b64cadcb9ef7ull},
+    {0x3bdec10794a99d32ull, 0x8711b29b31c4d735ull, 0x8f426fe37881bbf9ull, 0x4e921da7fdca8f1dull},
+    {0x50892519b6eb7ec8ull, 0xb29315df0c8092ecull, 0x8f48b3943fa677a8ull, 0x5622371461a5fb28ull},
+    {0x6f4e1feb4b6100afull, 0xaa34a0f6fd687d7dull, 0x369289d489328b12ull, 0xa83e234eecc0ca66ull},
+    {0xecca7a31cb37dc84ull, 0x73e87a1bb11502beull, 0xbf2a729dc4180c56ull, 0x7f7fcb078c0ecdfeull},
+    {0x4305265f5e30b310ull, 0x81d6ee58527004f2ull, 0xf9924636e4d68b4cull, 0xe6478e911a3d984cull},
+    {0x50892519b6eb7ec8ull, 0xb29315df0c8092ecull, 0x8f48b3943fa677a8ull, 0x5622371461a5fb28ull},
+    {0x6f4e1feb4b6100afull, 0xaa34a0f6fd687d7dull, 0x369289d489328b12ull, 0xa83e234eecc0ca66ull},
+    {0xecca7a31cb37dc84ull, 0x73e87a1bb11502beull, 0xbf2a729dc4180c56ull, 0x7f7fcb078c0ecdfeull},
+    {0x4305265f5e30b310ull, 0x81d6ee58527004f2ull, 0xf9924636e4d68b4cull, 0xe6478e911a3d984cull},
+    {0xf24671c5262f0cb2ull, 0x3016a43aefe71c13ull, 0xccee0f232085d884ull, 0x204d3dab9545344bull},
+    {0x9e95445d0ec9627ull, 0x7444d540402960e8ull, 0xb5d7ee9e184cfcefull, 0xd78125525f2c7ca8ull},
+    {0x941370fbf95acdedull, 0x1027e73035a5909full, 0xa4f0b7a16a5d805aull, 0x7e7aa739eef9b0e2ull},
+    {0xc558314eb8364e12ull, 0xbb03ee06c52ec464ull, 0x479c3ac8dd5dce51ull, 0x90e7686a93481e42ull},
+    {0xf24671c5262f0cb2ull, 0x3016a43aefe71c13ull, 0xccee0f232085d884ull, 0x204d3dab9545344bull},
+    {0x9e95445d0ec9627ull, 0x7444d540402960e8ull, 0xb5d7ee9e184cfcefull, 0xd78125525f2c7ca8ull},
+    {0x941370fbf95acdedull, 0x1027e73035a5909full, 0xa4f0b7a16a5d805aull, 0x7e7aa739eef9b0e2ull},
+    {0xc558314eb8364e12ull, 0xbb03ee06c52ec464ull, 0x479c3ac8dd5dce51ull, 0x90e7686a93481e42ull},
+    {0x10ce4fef3c7f40e9ull, 0x578c325d10bc6479ull, 0x92273ffca411a159ull, 0xf2e9211054d43659ull},
+    {0x7256e891b81be9aull, 0x538d25c0011d52fbull, 0xbb0ac8ec39fd9969ull, 0x7c1b634f35299cc8ull},
+    {0x64d25c410422ff6cull, 0x38ce081c156a0c4full, 0x35af45cca931264eull, 0x76e18538e086aeabull},
+    {0xe5521c41c3621270ull, 0x88ca20e70e183548ull, 0x9f175425aa95e931ull, 0x906017960a0cf531ull},
+    {0x10ce4fef3c7f40e9ull, 0x578c325d10bc6479ull, 0x92273ffca411a159ull, 0xf2e9211054d43659ull},
+    {0x7256e891b81be9aull, 0x538d25c0011d52fbull, 0xbb0ac8ec39fd9969ull, 0x7c1b634f35299cc8ull},
+    {0x64d25c410422ff6cull, 0x38ce081c156a0c4full, 0x35af45cca931264eull, 0x76e18538e086aeabull},
+    {0xe5521c41c3621270ull, 0x88ca20e70e183548ull, 0x9f175425aa95e931ull, 0x906017960a0cf531ull},
+    {0x42859ea779a54dd8ull, 0xc51e5479f767a0dfull, 0xde2bbc0dc2cd86ffull, 0x1c39de620cb55274ull},
+    {0x777de792d09e6735ull, 0x23f945f89ee69a00ull, 0x3f0c1d10aa91feb0ull, 0x1bddce05eb9667e5ull},
+    {0x494f29a979918197ull, 0xb36ce9f8c31a7cb3ull, 0x6129a5caa5e84b75ull, 0x22fcf00067b376b7ull},
+    {0x35fd191e960356e1ull, 0x5ffa8061e0d87ddull, 0x6f646200084031e1ull, 0xbca75c2f629446e1ull},
+    {0x42859ea779a54dd8ull, 0xc51e5479f767a0dfull, 0xde2bbc0dc2cd86ffull, 0x1c39de620cb55274ull},
+    {0x777de792d09e6735ull, 0x23f945f89ee69a00ull, 0x3f0c1d10aa91feb0ull, 0x1bddce05eb9667e5ull},
+    {0x494f29a979918197ull, 0xb36ce9f8c31a7cb3ull, 0x6129a5caa5e84b75ull, 0x22fcf00067b376b7ull},
+    {0x35fd191e960356e1ull, 0x5ffa8061e0d87ddull, 0x6f646200084031e1ull, 0xbca75c2f629446e1ull},
+    {0x72b0f230cfb4ff87ull, 0xa53f7fc365146011ull, 0x546995913f808e8aull, 0xab3d0235e634b98aull},
+    {0xaf034ab2407b7313ull, 0x5de17a7d75666db0ull, 0xf5209251605d3febull, 0x2d1dcadb0bf189ebull},
+    {0xf646a825c1a45bc5ull, 0xb82c71327dba3544ull, 0x74306785bbbd7724ull, 0x760488efe9cfbd24ull},
+    {0x669795eaf0c4649ull, 0x6cd07a88917f0d91ull, 0x5f5ce3dfc990a6e9ull, 0xdb70e837566abf69ull},
+    {0x72b0f230cfb4ff87ull, 0xa53f7fc365146011ull, 0x546995913f808e8aull, 0xab3d0235e634b98aull},
+    {0xaf034ab2407b7313ull, 0x5de17a7d75666db0ull, 0xf5209251605d3febull, 0x2d1dcadb0bf189ebull},
+    {0xf646a825c1a45bc5ull, 0xb82c71327dba3544ull, 0x74306785bbbd7724ull, 0x760488efe9cfbd24ull},
+    {0x669795eaf0c4649ull, 0x6cd07a88917f0d91ull, 0x5f5ce3dfc990a6e9ull, 0xdb70e837566abf69ull},
+    {0xe2fe9a8794cea361ull, 0x62cf639f890a119aull, 0x4259b6b55cd9bbc1ull, 0x26d48cafd977f796ull},
+    {0xc38bbf3625b88917ull, 0xebc26c14ee517bbeull, 0x3e81653427918115ull, 0x37d531e6e98744daull},
+    {0xaf8e2ce400182249ull, 0xa05cd9f6ca73cf7dull, 0xf8fbe84424c004e8ull, 0x8fe935655438e854ull},
+    {0xfa13725f6796b37bull, 0xa535e3b3025b797full, 0x6bdb3ba70a3cb9e2ull, 0x621a2b9339250c98ull},
+    {0xe2fe9a8794cea361ull, 0x62cf639f890a119aull, 0x4259b6b55cd9bbc1ull, 0x26d48cafd977f796ull},
+    {0xc38bbf3625b88917ull, 0xebc26c14ee517bbeull, 0x3e81653427918115ull, 0x37d531e6e98744daull},
+    {0xaf8e2ce400182249ull, 0xa05cd9f6ca73cf7dull, 0xf8fbe84424c004e8ull, 0x8fe935655438e854ull},
+    {0xfa13725f6796b37bull, 0xa535e3b3025b797full, 0x6bdb3ba70a3cb9e2ull, 0x621a2b9339250c98ull},
+    {0x85d3a79d59551aaaull, 0x87ad828517667cacull, 0x91e1922116f34de8ull, 0xeb79e570755181e8ull},
+    {0x3a7a062c930bb0aeull, 0x2f86ffdfbc2cbbd8ull, 0xee40f57b82bbdf74ull, 0x876e22b136084774ull},
+    {0x2b63a6c05fdefde8ull, 0xf35cb32db86e25fcull, 0x88ccee5432551fafull, 0x2200dd4d25b0c4afull},
+    {0x72ac261bd6e82968ull, 0x91c36c272b9306e0ull, 0x7236599982706da3ull, 0xf97d98f80a2e2ca3ull},
+    {0x85d3a79d59551aaaull, 0x87ad828517667cacull, 0x91e1922116f34de8ull, 0xeb79e570755181e8ull},
+    {0x3a7a062c930bb0aeull, 0x2f86ffdfbc2cbbd8ull, 0xee40f57b82bbdf74ull, 0x876e22b136084774ull},
+    {0x2b63a6c05fdefde8ull, 0xf35cb32db86e25fcull, 0x88ccee5432551fafull, 0x2200dd4d25b0c4afull},
+    {0x72ac261bd6e82968ull, 0x91c36c272b9306e0ull, 0x7236599982706da3ull, 0xf97d98f80a2e2ca3ull},
+    {0x1a90d867180693edull, 0x5385d052dd0140ccull, 0x9bf4574004febf0bull, 0x8a5018458f36e870ull},
+    {0xe269872bcb0a32bbull, 0x367f0d74cc42d1f2ull, 0x8500937bc957c17bull, 0xb01ec8f4a8239403ull},
+    {0xcf4a47cdcd4c8daeull, 0x343a66851a11f872ull, 0x82266045ca2ec131ull, 0x7607275056632be6ull},
+    {0x4086edf74064abcbull, 0x87ad4c7147998fdaull, 0x374af3388372218ull, 0xe248fd7700be590bull},
+    {0x1a90d867180693edull, 0x5385d052dd0140ccull, 0x9bf4574004febf0bull, 0x8a5018458f36e870ull},
+    {0xe269872bcb0a32bbull, 0x367f0d74cc42d1f2ull, 0x8500937bc957c17bull, 0xb01ec8f4a8239403ull},
+    {0xcf4a47cdcd4c8daeull, 0x343a66851a11f872ull, 0x82266045ca2ec131ull, 0x7607275056632be6ull},
+    {0x4086edf74064abcbull, 0x87ad4c7147998fdaull, 0x374af3388372218ull, 0xe248fd7700be590bull},
+    {0x9d2542e8f95c9cd7ull, 0x8571cbddbbe90481ull, 0x31a6cf1ba0ddecbaull, 0xc453c5ff0780543aull},
+    {0x93037bff1f870e89ull, 0x299d6701fb7ab8c4ull, 0xd0d8c7110c685889ull, 0x26fc97cbaab9d89ull},
+    {0xaa3a3574c2fa22b4ull, 0xeca40c8554e749e1ull, 0xd3368cc599395674ull, 0x8da165cb947974f4ull},
+    {0x21085f46adf580a1ull, 0x5f43aa2e72d1c285ull, 0xcebdcd3dfb092861ull, 0x67aff16ce8a66a61ull},
+    {0x9d2542e8f95c9cd7ull, 0x8571cbddbbe90481ull, 0x31a6cf1ba0ddecbaull, 0xc453c5ff0780543aull},
+    {0x93037bff1f870e89ull, 0x299d6701fb7ab8c4ull, 0xd0d8c7110c685889ull, 0x26fc97cbaab9d89ull},
+    {0xaa3a3574c2fa22b4ull, 0xeca40c8554e749e1ull, 0xd3368cc599395674ull, 0x8da165cb947974f4ull},
+    {0x21085f46adf580a1ull, 0x5f43aa2e72d1c285ull, 0xcebdcd3dfb092861ull, 0x67aff16ce8a66a61ull},
+    {0xc64198774c69db33ull, 0x2e258bc0222c0b74ull, 0x2ccd83f28f0854e4ull, 0x94389f9d29603e47ull},
+    {0x786471b771c496e1ull, 0xfb03126b34b974b0ull, 0xad657902fc27ccf7ull, 0x3e1211a4e14faeadull},
+    {0x1e6fe9ee657fff74ull, 0xb022778ba1ebd3dcull, 0x796166e29fa8fc86ull, 0x42a1e2e064631f34ull},
+    {0xbeae4c8ada4330c1ull, 0xf1f618a19683e5fdull, 0x420632ce83705bc1ull, 0x4553a5c83b040dc1ull},
+    {0xc64198774c69db33ull, 0x2e258bc0222c0b74ull, 0x2ccd83f28f0854e4ull, 0x94389f9d29603e47ull},
+    {0x786471b771c496e1ull, 0xfb03126b34b974b0ull, 0xad657902fc27ccf7ull, 0x3e1211a4e14faeadull},
+    {0x1e6fe9ee657fff74ull, 0xb022778ba1ebd3dcull, 0x796166e29fa8fc86ull, 0x42a1e2e064631f34ull},
+    {0xbeae4c8ada4330c1ull, 0xf1f618a19683e5fdull, 0x420632ce83705bc1ull, 0x4553a5c83b040dc1ull},
+    {0x337d84574c796f6cull, 0x3111731358f333cull, 0x64fded9a2fbe082cull, 0x55ddc36a966cf2acull},
+    {0xca525f10770fba89ull, 0xd410bc1b30e0dac4ull, 0xbe34ae9186c3b489ull, 0x258bf4a5b2eeb489ull},
+    {0x8c75cb56da2d8b4ull, 0xcd45cbb6902e43e1ull, 0x24daac9f6443fa74ull, 0x95a481d21a1e6af4ull},
+    {0x21085f46adf580a1ull, 0x5f43aa2e72d1c285ull, 0xcebdcd3dfb092861ull, 0x67aff16ce8a66a61ull},
+    {0x337d84574c796f6cull, 0x3111731358f333cull, 0x64fded9a2fbe082cull, 0x55ddc36a966cf2acull},
+    {0xca525f10770fba89ull, 0xd410bc1b30e0dac4ull, 0xbe34ae9186c3b489ull, 0x258bf4a5b2eeb489ull},
+    {0x8c75cb56da2d8b4ull, 0xcd45cbb6902e43e1ull, 0x24daac9f6443fa74ull, 0x95a481d21a1e6af4ull},
+    {0x21085f46adf580a1ull, 0x5f43aa2e72d1c285ull, 0xcebdcd3dfb092861ull, 0x67aff16ce8a66a61ull},
+    {0xad07de8b23502192ull, 0xb77088c5f4ffe3f1ull, 0x61629039288c5ebeull, 0x73e032df0772195ull},
+    {0xcb068bb6b12a5524ull, 0x822b654dc2cda2f5ull, 0xd5d095ec4f3adcb0ull, 0x6b5079d290c545beull},
+    {0x1fed7156165ba581ull, 0xe736b6f6224ab965ull, 0x8fcb72276fa26a3eull, 0x3b199d042ec7c2bbull},
+    {0x473e9663ac0b04cbull, 0xb421af07273ee1cfull, 0xac9427ddbf8152c5ull, 0x9c49abe840ab5c97ull},
+    {0xad07de8b23502192ull, 0xb77088c5f4ffe3f1ull, 0x61629039288c5ebeull, 0x73e032df0772195ull},
+    {0xcb068bb6b12a5524ull, 0x822b654dc2cda2f5ull, 0xd5d095ec4f3adcb0ull, 0x6b5079d290c545beull},
+    {0x1fed7156165ba581ull, 0xe736b6f6224ab965ull, 0x8fcb72276fa26a3eull, 0x3b199d042ec7c2bbull},
+    {0x473e9663ac0b04cbull, 0xb421af07273ee1cfull, 0xac9427ddbf8152c5ull, 0x9c49abe840ab5c97ull},
+    {0x72cf0c8af8b30828ull, 0x40fc80e382be1cull, 0x5aeb4131b4330e7bull, 0x3d58bf9967414fbull},
+    {0xa4496b6007370aecull, 0x1a49f2efafd1cabcull, 0x116befad71a49facull, 0xbeef1caf2e5202cull},
+    {0xb5c4609318594b21ull, 0x8c26d44348c39b05ull, 0x2f26fb0780bea7e1ull, 0x4f21334a853196e1ull},
+    {0x21085f46adf580a1ull, 0x5f43aa2e72d1c285ull, 0x45393b9ba554d761ull, 0x67aff16ce8a66a61ull},
+    {0x72cf0c8af8b30828ull, 0x40fc80e382be1cull, 0x5aeb4131b4330e7bull, 0x3d58bf9967414fbull},
+    {0xa4496b6007370aecull, 0x1a49f2efafd1cabcull, 0x116befad71a49facull, 0xbeef1caf2e5202cull},
+    {0xb5c4609318594b21ull, 0x8c26d44348c39b05ull, 0x2f26fb0780bea7e1ull, 0x4f21334a853196e1ull},
+    {0x21085f46adf580a1ull, 0x5f43aa2e72d1c285ull, 0x45393b9ba554d761ull, 0x67aff16ce8a66a61ull},
+    {0xff2c0e2bd100efdull, 0x9a5d6aa7d113b726ull, 0x6b29ceae9f2ea30bull, 0xe55421d8020c355eull},
+    {0x3d3bc4b835b31d58ull, 0xc97021fab740394ull, 0xbaf27df30e99d99bull, 0x81e96f44707b04d9ull},
+    {0xfc0bd61139772625ull, 0xe58e5983db55b83full, 0xfebb087524b03255ull, 0x24ab83a31467526eull},
+    {0x4204e6f8a2f5a757ull, 0x981e97b4d1167761ull, 0xadaee008377c50eaull, 0x102e591a350682dcull},
+    {0xff2c0e2bd100efdull, 0x9a5d6aa7d113b726ull, 0x6b29ceae9f2ea30bull, 0xe55421d8020c355eull},
+    {0x3d3bc4b835b31d58ull, 0xc97021fab740394ull, 0xbaf27df30e99d99bull, 0x81e96f44707b04d9ull},
+    {0xfc0bd61139772625ull, 0xe58e5983db55b83full, 0xfebb087524b03255ull, 0x24ab83a31467526eull},
+    {0x4204e6f8a2f5a757ull, 0x981e97b4d1167761ull, 0xadaee008377c50eaull, 0x102e591a350682dcull},
+    {0x1c9b633e31c0046eull, 0xd6e6dab09264ff00ull, 0x766bf6bf6d868c78ull, 0x109362de67733878ull},
+    {0x504e3c3514105127ull, 0x52a6a0fe4b97e4b6ull, 0x4c18888bc1ccfbull, 0x1aae557e6df981e6ull},
+    {0xf6d7e9b2db5bfbeeull, 0xc1e0a4387d00b97ull, 0x98d26afaa6b9ee39ull, 0x59ce6780fd977870ull},
+    {0x93e736e601a41848ull, 0xae20433437772044ull, 0x2137a28137e00dc3ull, 0xc3964b726f16843ull},
+    {0x1c9b633e31c0046eull, 0xd6e6dab09264ff00ull, 0x766bf6bf6d868c78ull, 0x109362de67733878ull},
+    {0x504e3c3514105127ull, 0x52a6a0fe4b97e4b6ull, 0x4c18888bc1ccfbull, 0x1aae557e6df981e6ull},
+    {0xf6d7e9b2db5bfbeeull, 0xc1e0a4387d00b97ull, 0x98d26afaa6b9ee39ull, 0x59ce6780fd977870ull},
+    {0x93e736e601a41848ull, 0xae20433437772044ull, 0x2137a28137e00dc3ull, 0xc3964b726f16843ull},
+    {0x3a54f87974169627ull, 0x395981f9cb4c3ddeull, 0x95e94665819a2af8ull, 0x46b9e8779690ae45ull},
+    {0x15cc56e688a53aa5ull, 0x4a95b14c439f325bull, 0x86565220c62152e3ull, 0x17d7ecb79dfe5176ull},
+    {0xa78dc0093c3d839cull, 0x236dacc9e6090b04ull, 0x21628e1a9575331ull, 0xa60536bcd38b765dull},
+    {0x1563359242d7ebf7ull, 0x23755f3c08449311ull, 0xd6fab568e5b8da87ull, 0x7c56c0fe868422ffull},
+    {0x3a54f87974169627ull, 0x395981f9cb4c3ddeull, 0x95e94665819a2af8ull, 0x46b9e8779690ae45ull},
+    {0x15cc56e688a53aa5ull, 0x4a95b14c439f325bull, 0x86565220c62152e3ull, 0x17d7ecb79dfe5176ull},
+    {0xa78dc0093c3d839cull, 0x236dacc9e6090b04ull, 0x21628e1a9575331ull, 0xa60536bcd38b765dull},
+    {0x1563359242d7ebf7ull, 0x23755f3c08449311ull, 0xd6fab568e5b8da87ull, 0x7c56c0fe868422ffull},
+    {0x74fdd8676fcf7f88ull, 0x85b9cddffbbc807cull, 0xb769d2fc6ca4079bull, 0x80a46c0866b85c1bull},
+    {0x3eaf4c87e83e96b0ull, 0x3b375f7b4a2b9d29ull, 0xf13d9bb8670ea831ull, 0xd8d5942fcb23adecull},
+    {0x6f8330f947f38825ull, 0x7722c7496e23c874ull, 0x98ff2f51b4cb067ull, 0x69e65e80100ff0ceull},
+    {0x6bc8ddff1d3f6d0dull, 0x8d989755279f9135ull, 0x49f62577d14a8521ull, 0xb70f34bcb9cb4321ull},
+    {0x74fdd8676fcf7f88ull, 0x85b9cddffbbc807cull, 0xb769d2fc6ca4079bull, 0x80a46c0866b85c1bull},
+    {0x3eaf4c87e83e96b0ull, 0x3b375f7b4a2b9d29ull, 0xf13d9bb8670ea831ull, 0xd8d5942fcb23adecull},
+    {0x6f8330f947f38825ull, 0x7722c7496e23c874ull, 0x98ff2f51b4cb067ull, 0x69e65e80100ff0ceull},
+    {0x6bc8ddff1d3f6d0dull, 0x8d989755279f9135ull, 0x49f62577d14a8521ull, 0xb70f34bcb9cb4321ull},
+    {0x2167f24ca5c1d4e2ull, 0x2967f612e5d369afull, 0x40c6ce2b1a2dc35aull, 0xf258e16900b5e3bfull},
+    {0xe16bd426c8105adaull, 0x6b823b64faa4770dull, 0xace58e8477ef2ed8ull, 0xbbf5a45e1d374995ull},
+    {0x9d40404e90734007ull, 0x3a0dbcc7d2f2fe92ull, 0xf77ee4b25e93bc12ull, 0x5566c50e51158eeeull},
+    {0x7617e844be17f3dfull, 0xf92e77ee24af38b7ull, 0x156b67e0e8faa664ull, 0x58d83021694fba8dull},
+    {0x2167f24ca5c1d4e2ull, 0x2967f612e5d369afull, 0x40c6ce2b1a2dc35aull, 0xf258e16900b5e3bfull},
+    {0xe16bd426c8105adaull, 0x6b823b64faa4770dull, 0xace58e8477ef2ed8ull, 0xbbf5a45e1d374995ull},
+    {0x9d40404e90734007ull, 0x3a0dbcc7d2f2fe92ull, 0xf77ee4b25e93bc12ull, 0x5566c50e51158eeeull},
+    {0x7617e844be17f3dfull, 0xf92e77ee24af38b7ull, 0x156b67e0e8faa664ull, 0x58d83021694fba8dull},
+    {0xfb9d9146007b5de1ull, 0x2c7207bd81412179ull, 0xfc2dd8bb51b1db65ull, 0xbff4b5bd5bcc9d65ull},
+    {0xf7ab8502c2d951dcull, 0x9a9b82aeb44b1f68ull, 0x2e824384f74b3cebull, 0x846906f6f29e4884ull},
+    {0x1727aafc30111a71ull, 0x23f0c92cc9233e81ull, 0x8cc0c427a319852dull, 0x9f987d109efadb16ull},
+    {0x9ef8f8b8ac69fb0dull, 0x8d6fb07aa7a14415ull, 0xb5153579947ce311ull, 0x3e783175420ae011ull},
+    {0xfb9d9146007b5de1ull, 0x2c7207bd81412179ull, 0xfc2dd8bb51b1db65ull, 0xbff4b5bd5bcc9d65ull},
+    {0xf7ab8502c2d951dcull, 0x9a9b82aeb44b1f68ull, 0x2e824384f74b3cebull, 0x846906f6f29e4884ull},
+    {0x1727aafc30111a71ull, 0x23f0c92cc9233e81ull, 0x8cc0c427a319852dull, 0x9f987d109efadb16ull},
+    {0x9ef8f8b8ac69fb0dull, 0x8d6fb07aa7a14415ull, 0xb5153579947ce311ull, 0x3e783175420ae011ull},
 };
 static uint64_t fnv(uint64_t h, const void *p, size_t n) {
     const unsigned char *b = p;

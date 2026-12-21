@@ -2323,19 +2323,51 @@ XF_ZQ_OPS(XF_ZQ_DECL, zq) XF_ZQ_OPS(XF_LQ_DECL, lq) XF_ZQ_OPS(XF_PZQ_DECL, 0)
 #define XF_LQ_ROW(o, t, k) {gadget_amd64_xf_lq_##o##p##t##_mr0, gadget_amd64_xf_lq_##o##p##t##_mr1, \
     gadget_amd64_xf_lq_##o##p##t##_mr2, gadget_amd64_xf_lq_##o##p##t##_mr3},
 #define XF_PZQ_ROW(o, t, k) {gadget_amd64_xf_##o##p##t##_zq_rr0, gadget_amd64_xf_##o##p##t##_zq_rr1},
+// A scalar load and a scalar op after it (math.S amd64_xf_ls_*, i386_xf_ld_*).
+extern void gadget_amd64_xm_load32z(void), gadget_vec_ld32z(void), gadget_vec_ld64z(void);
+#define XF_LS_OPS(X, k) X(add, s, k) X(sub, s, k) X(mul, s, k) X(add, d, k) X(sub, d, k) X(mul, d, k)
+#define XF_LS_DECL(o, t, k) extern void gadget_amd64_xf_ls_##o##s##t##_mr0(void), \
+    gadget_amd64_xf_ls_##o##s##t##_mr1(void), gadget_amd64_xf_ls_##o##s##t##_mr2(void), \
+    gadget_amd64_xf_ls_##o##s##t##_mr3(void), gadget_i386_xf_ld_##o##s##t##_0(void), \
+    gadget_i386_xf_ld_##o##s##t##_1(void), gadget_i386_xf_ld_##o##s##t##_2(void), \
+    gadget_i386_xf_ld_##o##s##t##_3(void);
+XF_LS_OPS(XF_LS_DECL, 0)
+#define XF_LS_ROW(o, t, k) {gadget_amd64_xf_ls_##o##s##t##_mr0, gadget_amd64_xf_ls_##o##s##t##_mr1, \
+    gadget_amd64_xf_ls_##o##s##t##_mr2, gadget_amd64_xf_ls_##o##s##t##_mr3},
+#define XF_ILD_ROW(o, t, k) {gadget_i386_xf_ld_##o##s##t##_0, gadget_i386_xf_ld_##o##s##t##_1, \
+    gadget_i386_xf_ld_##o##s##t##_2, gadget_i386_xf_ld_##o##s##t##_3},
+// The load and two ops (amd64_xf_ls2_*, i386_xf_ld2_*): [type][op pair][fw 0
+// or 2][fw3], the pair as XF_PAIR_OPS orders it.
+#define XF_LS2_DECL1(a, b, t, f, g) extern void gadget_amd64_xf_ls2_##a##b##t##_mr##f##g(void), \
+    gadget_i386_xf_ld2_##a##b##t##_##f##g(void);
+#define XF_LS2_DECL(a, b, t, k) XF_LS2_DECL1(a, b, t, 0, 0) XF_LS2_DECL1(a, b, t, 0, 1) \
+    XF_LS2_DECL1(a, b, t, 0, 2) XF_LS2_DECL1(a, b, t, 0, 3) XF_LS2_DECL1(a, b, t, 2, 0) \
+    XF_LS2_DECL1(a, b, t, 2, 1) XF_LS2_DECL1(a, b, t, 2, 2) XF_LS2_DECL1(a, b, t, 2, 3)
+XF_PAIR_OPS(XF_LS2_DECL, ss, 0) XF_PAIR_OPS(XF_LS2_DECL, sd, 0)
+#define XF_LS2_ROW(a, b, t, k) {{gadget_amd64_xf_ls2_##a##b##t##_mr00, gadget_amd64_xf_ls2_##a##b##t##_mr01, \
+    gadget_amd64_xf_ls2_##a##b##t##_mr02, gadget_amd64_xf_ls2_##a##b##t##_mr03}, \
+    {gadget_amd64_xf_ls2_##a##b##t##_mr20, gadget_amd64_xf_ls2_##a##b##t##_mr21, \
+    gadget_amd64_xf_ls2_##a##b##t##_mr22, gadget_amd64_xf_ls2_##a##b##t##_mr23}},
+#define XF_ILD2_ROW(a, b, t, k) {{gadget_i386_xf_ld2_##a##b##t##_00, gadget_i386_xf_ld2_##a##b##t##_01, \
+    gadget_i386_xf_ld2_##a##b##t##_02, gadget_i386_xf_ld2_##a##b##t##_03}, \
+    {gadget_i386_xf_ld2_##a##b##t##_20, gadget_i386_xf_ld2_##a##b##t##_21, \
+    gadget_i386_xf_ld2_##a##b##t##_22, gadget_i386_xf_ld2_##a##b##t##_23}},
 // What a gadget is to the pairing: 0-5 add sub mul ss, add sub mul sd; 6-11
-// the same ps, pd; XF_MOVQ the register MOVQ, XF_LOADQ MOVQ from memory; -1
-// anything else.
-enum { XF_MOVQ = 12, XF_LOADQ = 13 };
+// the same ps, pd; XF_MOVQ the register MOVQ, XF_LOADQ MOVQ (and MOVSD) from
+// memory, XF_LOADS MOVSS/MOVD from memory; i386's MOVSS/MOVD and MOVSD/MOVQ
+// loads XF_ILDS, XF_ILDD; -1 anything else.
+enum { XF_MOVQ = 12, XF_LOADQ = 13, XF_LOADS = 14, XF_ILDS = 15, XF_ILDD = 16,
+    XF_TRIP = 32 /* + op, + 8 on i386: a load+op that may take a third */ };
 static int xf_pair_index(void (*g)(void)) {
-    static void (*const known[14])(void) = {
+    static void (*const known[17])(void) = {
         gadget_amd64_xf_addss_r, gadget_amd64_xf_subss_r, gadget_amd64_xf_mulss_r,
         gadget_amd64_xf_addsd_r, gadget_amd64_xf_subsd_r, gadget_amd64_xf_mulsd_r,
         gadget_amd64_xf_addps_r, gadget_amd64_xf_subps_r, gadget_amd64_xf_mulps_r,
         gadget_amd64_xf_addpd_r, gadget_amd64_xf_subpd_r, gadget_amd64_xf_mulpd_r,
-        gadget_amd64_xm_movq_rr, gadget_amd64_xm_load64z,
+        gadget_amd64_xm_movq_rr, gadget_amd64_xm_load64z, gadget_amd64_xm_load32z,
+        gadget_vec_ld32z, gadget_vec_ld64z,
     };
-    for (int i = 0; i < 14; i++)
+    for (int i = 0; i < 17; i++)
         if (g == known[i])
             return i;
     return -1;
@@ -2351,15 +2383,41 @@ static bool gen_xf_pair(struct gen_state *state, void (*g)(void), unsigned word,
     static void (*const zq[6][4])(void) = {XF_ZQ_OPS(XF_ZQ_ROW, 0)};
     static void (*const lq[6][4])(void) = {XF_ZQ_OPS(XF_LQ_ROW, 0)};
     static void (*const pzq[6][2])(void) = {XF_ZQ_OPS(XF_PZQ_ROW, 0)};
+    static void (*const ls[6][4])(void) = {XF_LS_OPS(XF_LS_ROW, 0)};
+    static void (*const ild[6][4])(void) = {XF_LS_OPS(XF_ILD_ROW, 0)};
+    static void (*const ls2[2][9][2][4])(void) = {{XF_PAIR_OPS(XF_LS2_ROW, ss, 0)},
+        {XF_PAIR_OPS(XF_LS2_ROW, sd, 0)}};
+    static void (*const ild2[2][9][2][4])(void) = {{XF_PAIR_OPS(XF_ILD2_ROW, ss, 0)},
+        {XF_PAIR_OPS(XF_ILD2_ROW, sd, 0)}};
     int op = xf_pair_index(g);
-    if (op < 0 || op == XF_LOADQ || !on) {
+    if (op < 0 || op >= XF_LOADQ || !on) {
         state->xf_pair_op = 0;
         return false;
     }
     int prev = state->xf_pair_op - 1;
     unsigned long *code = state->block->code;
-    if (prev >= 0 && state->xf_pair_end == state->size) {
+    if (prev >= XF_TRIP && state->xf_pair_end == state->size && op < 6) {
+        // a load+op gadget whose op pairs with this one: the three-op form,
+        // the third's word above the second's in its last word
+        bool i386 = prev >= XF_TRIP + 8;
+        int op1 = (prev - XF_TRIP) & 7;
+        if (op1 / 3 == op / 3) {
+            unsigned long w1 = code[state->size - 1];
+            unsigned d1 = i386 ? (unsigned) ((code[state->size - 2] - CPU_OFFSET(xmm[0])) / 16)
+                    : (unsigned) ((code[state->size - 4] >> 8) & 0xf);
+            unsigned fw1 = xf_pair_fw((unsigned) w1, d1) == 2 ? 1 : 0;
+            unsigned fw3 = xf_pair_fw(word, (unsigned) (w1 >> 4) & 0xf);
+            unsigned which = (op1 % 3) * 3 + op % 3;
+            code[state->size - (i386 ? 4 : 5)] = (unsigned long)
+                    (i386 ? ild2 : ls2)[op / 3][which][fw1][fw3];
+            code[state->size - 1] = w1 | (unsigned long) word << 8;
+            state->xf_pair_op = 0;
+            return true;
+        }
+    }
+    if (prev >= 0 && prev < XF_TRIP && state->xf_pair_end == state->size) {
         void (*f)(void) = NULL;
+        int trip = 0;
         bool reg_first = false;      // the first's words are [g][word]
         if (prev < 6 && op < 6 && prev / 3 == op / 3) {
             unsigned which = (prev % 3) * 3 + op % 3;
@@ -2372,6 +2430,19 @@ static bool gen_xf_pair(struct gen_state *state, void (*g)(void), unsigned word,
                 f = rr[op / 3][which][xf_pair_fw(word, (code[state->size - 1] >> 4) & 0xf)];
                 reg_first = true;
             }
+        } else if ((prev == XF_LOADS && op < 3) || (prev == XF_LOADQ && op >= 3 && op < 6)) {
+            // amd64 [g][meta][disp][next_ip]
+            f = ls[op][xf_pair_fw(word, (code[state->size - 3] >> 8) & 0xf)];
+            code[state->size - 4] = (unsigned long) f;
+            gen(state, word);
+            trip = XF_TRIP + op;
+        } else if ((prev == XF_ILDS && op < 3) || (prev == XF_ILDD && op >= 3 && op < 6)) {
+            // i386 [g][orig_ip][xmm offset]
+            unsigned d1 = (unsigned) ((code[state->size - 1] - CPU_OFFSET(xmm[0])) / 16);
+            f = ild[op][xf_pair_fw(word, d1)];
+            code[state->size - 3] = (unsigned long) f;
+            gen(state, word);
+            trip = XF_TRIP + 8 + op;
         } else if (prev == XF_LOADQ && op >= 6 && op < 12) {
             // [g][meta][disp][next_ip]
             f = lq[op - 6][xf_pair_fw(word, (code[state->size - 3] >> 8) & 0xf)];
@@ -2390,7 +2461,8 @@ static bool gen_xf_pair(struct gen_state *state, void (*g)(void), unsigned word,
                 code[state->size - 2] = (unsigned long) f;
                 code[state->size - 1] |= (unsigned long) word << 8;
             }
-            state->xf_pair_op = 0;
+            state->xf_pair_op = trip ? trip + 1 : 0;   // a load+op may take a third
+            state->xf_pair_end = state->size;
             return true;
         }
     }
@@ -2790,9 +2862,6 @@ static inline bool gen_try_fuse_jcc(struct gen_state *state, int cond) {
 #if defined(__aarch64__)
     if (state->x86_fuse_op == 0 || state->x86_fuse_end != state->size)
         return false;
-    extern gadget_t sub_gadgets[], and_gadgets[];
-    extern gadget_t fused_cmp32_gadgets[], fused_test32_gadgets[];
-    extern gadget_t fused_cmp8_gadgets[], fused_test8_gadgets[];
     if (state->x86_fuse_op == 9) {
         // (U)COMISS/SD + jcc (math.S xf_comis_jcc): [g][word] -> [fused][word]
         int k = xf_comis_kind((void (*)(void)) state->block->code[state->size - 2], false);

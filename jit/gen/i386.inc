@@ -2303,6 +2303,8 @@ static bool gen_i386_vec_move(struct gen_state *state, void (*helper)(), enum ar
     GEN(g);
     GEN(state->orig_ip);
     GEN(off);
+    if (g == gadget_vec_ld32z || g == gadget_vec_ld64z)  // a scalar op may follow (gen_xf_pair)
+        gen_xf_pair_note_mem(state, g, i386_jit_fuse_mask() & JIT_FUSE_SSEPAIR);
     return true;
 #undef IS
 }
