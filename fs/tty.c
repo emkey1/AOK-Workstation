@@ -562,6 +562,14 @@ static bool tty_send_input_signal(struct tty *tty, char ch, sigset_t_ *queue) {
                    current != NULL ? current->pid : -1,
                    current != NULL ? current->comm : "<none>");
         }
+    } else if (sig == SIGINT_ || tty_trace_signal_enabled()) {
+        // Linux sends nothing either, and the character is not data. But a
+        // ^C that does nothing at a shell prompt is the whole of the report
+        // (#687), so say why in dmesg: no process group was ever made
+        // foreground on this terminal, or the session that held it has gone.
+        // Not an "INFO:" line, which output_line drops before dmesg sees it.
+        printk("tty %d: signal %d from input dropped: no foreground process group (session %d)\n",
+               tty->num, sig, tty->session);
     }
     return true;
 }
