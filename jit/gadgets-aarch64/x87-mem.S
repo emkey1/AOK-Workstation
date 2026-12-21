@@ -99,10 +99,16 @@ x87m_gadget \arch, \op\()_\kind
     x87m_arith \arch, \kind, \bits, \ld, divr, x87_divr
 .endm
 
-# FLD and FILD while registers may be doubles, or on past it.
+# FLD and FILD while registers may be doubles, or on past it. They arm too:
+# code that only copies has nothing else that would.
 .macro xd_fld arch, kind
     ldrb w16, [_cpu, CPU_x87_mode]
-    tbz w16, XD_ARMED, .Lxf\@
+    tbnz w16, XD_ARMED, .Lxg\@
+    tst w16, ((1 << XD_DBL) | (1 << XD_SGL))
+    b.eq .Lxf\@
+    bl x87_arm
+    cbz w0, .Lxf\@
+.Lxg\@:
     xd_stack
     xd_ldm \kind, 1, .Lxf\@
     xd_pushslot .Lxf\@

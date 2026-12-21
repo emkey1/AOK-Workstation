@@ -1209,6 +1209,7 @@ void helper_rdtsc(struct cpu_state *cpu);
             UNDEFINED; \
         gen_i386_fold_access(state, &modrm, seg_tls, xg, JIT_FUSE_X87ADDR); \
         GEN(state->orig_ip); \
+        x87_fuse_mem(state, xg); \
         break; \
     } \
     unsigned long ximm; \
@@ -1223,6 +1224,7 @@ void helper_rdtsc(struct cpu_state *cpu);
     } \
     GEN(xg); \
     GEN(x87_word(ximm, false, false, state->orig_ip)); \
+    x87_fuse_reg(state, xg, ximm); \
 } while (0)
 #else
 // An x86_64 host: no x87.S, so emu/fpu.c through the helper gadgets.

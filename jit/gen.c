@@ -1376,6 +1376,8 @@ bool gen_start(guest_addr_t addr, struct gen_state *state) {
     state->x86_fuse_end = 0; // same uninitialized-flag bug class as arm64 above
     state->x86_seg = X86_SEG_NONE;
     state->x86_fuse_op = 0;
+    state->x87_run = 0;
+    state->x87_run_end = 0;
     state->x86_fuse_start = 0;
     state->xf_pair_end = 0;
     state->xf_pair_op = 0;
@@ -2881,6 +2883,24 @@ static inline void gen_note_flag_op_fuse(struct gen_state *state, int size, int 
     state->x86_fuse_end = state->size;
 }
 
+#if defined(__aarch64__)
+static void (*x87_comi_jcc_gadget(void (*g)(void), int cond))(void) {
+    extern void gadget_x87_comi_rr(void), gadget_x87_ucomi_rr(void);
+#define X(c) extern void gadget_x87_comi_j_##c(void), gadget_x87_ucomi_j_##c(void);
+    X(c) X(z) X(cz)
+#undef X
+    bool u = g == gadget_x87_ucomi_rr;
+    if (!u && g != gadget_x87_comi_rr)
+        return NULL;
+    switch (cond) {
+    case cond_B: return u ? gadget_x87_ucomi_j_c : gadget_x87_comi_j_c;
+    case cond_E: return u ? gadget_x87_ucomi_j_z : gadget_x87_comi_j_z;
+    case cond_BE: return u ? gadget_x87_ucomi_j_cz : gadget_x87_comi_j_cz;
+    default: return NULL;       // (parity is not worth one)
+    }
+}
+#endif
+
 static inline bool gen_try_fuse_jcc(struct gen_state *state, int cond) {
 #if defined(__aarch64__)
     if (state->x86_fuse_op == 0 || state->x86_fuse_end != state->size)
@@ -2892,6 +2912,15 @@ static inline bool gen_try_fuse_jcc(struct gen_state *state, int cond) {
             return false;
         state->block->code[state->size - 2] = (unsigned long) xf_comis_jcc_gadget(k, (unsigned) cond, 1);
         return true;
+    }
+    if (state->x86_fuse_op == 11) {
+        // FCOMI + jcc (x87-chain.S x87_comi_jcc): [g][word] -> [fused][word],
+        // and the jcc is emitted behind it as ever, for when it does not run.
+        unsigned long *g = &state->block->code[state->size - 2];
+        void (*f)(void) = x87_comi_jcc_gadget((void (*)(void)) *g, cond);
+        if (f != NULL)
+            *g = (unsigned long) f;
+        return false;
     }
     extern gadget_t sub_gadgets[], and_gadgets[];
     extern gadget_t fused_cmp32_gadgets[], fused_test32_gadgets[];

@@ -119,16 +119,9 @@ x87_com_rr ucom, 0
 # true flags, in eflags and the CF/OF bytes, with none left lazy. An unmasked
 # IE still sets them (unordered) but does not pop. C1 stays as it was unless a
 # stack fault clears it, as hardware does; the SDM says it is always cleared.
-.macro x87_comi_rr name, signalling
-.gadget x87_\name\()_rr
-    x87_wait
-    xd_begin rr_\name
-    ldr w0, [_ip]
-    mov w14, w0
-    xd_st0 x12, .Lxo_rr_\name
-    xd_sti x13, w14, .Lxo_rr_\name
-    xd_ldd d0, x12, .Lxp_rr_\name
-    xd_ldd d1, x13, .Lxp_rr_\name
+# Its fast path: d0 against d1, two numbers, by the word in w0. The host's
+# flags are still the compare's after.
+.macro xd_comi_fast
     ubfx w5, w0, 6, 1               // pop, or not
     lsl w6, w5, w8
     bic w15, w15, w6
@@ -142,6 +135,18 @@ x87_com_rr ucom, 0
     cset w10, eq
     orr w9, w9, w10, lsl 6          // X87_EFL_ZF
     x87_comi_flags
+.endm
+.macro x87_comi_rr name, signalling
+.gadget x87_\name\()_rr
+    x87_wait
+    xd_begin rr_\name
+    ldr w0, [_ip]
+    mov w14, w0
+    xd_st0 x12, .Lxo_rr_\name
+    xd_sti x13, w14, .Lxo_rr_\name
+    xd_ldd d0, x12, .Lxp_rr_\name
+    xd_ldd d1, x13, .Lxp_rr_\name
+    xd_comi_fast
     gret_nomem 1
     xd_otherwise rr_\name
     bl x87_settle_c1

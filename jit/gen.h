@@ -103,6 +103,12 @@ struct gen_state {
     int xf_pair_op;
     unsigned xf_pair_fold; // i386: base + 1 when that load's address was folded into it
     bool xf_pair_mem; // that op was amd64's memory form ([g][meta][disp][next_ip][imm])
+    // i386 x87 fusion (gen/fusion.inc x87_fuse_reg): stream size right after an
+    // instruction a run can start with or go on from, what it was (enum
+    // x87_run), where the run's first gadget word is, and base + 1 if that
+    // gadget's address was folded into it. Zeroed by gen_start.
+    unsigned x87_run_end, x87_run_slot, x87_run_fold;
+    int x87_run;
     // The segment override of the i386 instruction being decoded, whose base
     // gen_addr adds. Here rather than in the decoder's locals because an
     // operand-size prefix re-enters the decoder, and assemblers put it after

@@ -2692,6 +2692,21 @@ fold_addr x87m_fbld
 fold_addr x87m_fild_i64
 fold_addr x87m_fbstp
 fold_addr x87m_fistp_i64
+# and those fused with what follows them (x87-chain.S)
+fold_addr x87m_ldmul_f32
+fold_addr x87m_ldmuladd_f32
+fold_addr x87m_muladd_f32
+fold_addr x87m_ldmulsub_f32
+fold_addr x87m_mulsub_f32
+fold_addr x87m_ldmulsubr_f32
+fold_addr x87m_mulsubr_f32
+fold_addr x87m_ldmul_f64
+fold_addr x87m_ldmuladd_f64
+fold_addr x87m_muladd_f64
+fold_addr x87m_ldmulsub_f64
+fold_addr x87m_mulsub_f64
+fold_addr x87m_ldmulsubr_f64
+fold_addr x87m_mulsubr_f64
 .pushsection_rodata
 .global.name fold_addr_table_end
 .popsection

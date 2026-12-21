@@ -5,8 +5,8 @@
 // out the inexact flag and C1 only if they are looked at. What decides which
 // way an instruction goes is what ran before it, so this runs sequences: each
 // case is 40 random instructions, made here as machine code -- arithmetic,
-// loads and stores of every kind, compares, copies, the control and status
-// words, MMX, MXCSR -- under a control word that changes now and then, over
+// loads and stores of every kind, compares and branches, copies, the control
+// and status words, MMX, MXCSR, and the runs AOK fuses (x87-chain.S) -- under a control word that changes now and then, over
 // ordinary values with a few awkward ones among them. At the end every
 // register, the tags, the status and control words, what was stored and
 // MXCSR go into a hash, and the hashes of 64 cases at a time are compared
@@ -34,22 +34,22 @@
 #define GROUP 64
 #define OPS 40
 static const uint32_t expect[CASES / GROUP] = {
-    0xb82fa4ad, 0x109f756c, 0x6050a8db, 0xd808ee23, 0x8589cc42, 0x979f9d06, 0x3703be47, 0xc9bd7891,
-    0x2d30f370, 0xdeb4edb7, 0x4e2924a3, 0xae90d3e8, 0xd4be40d6, 0xc106af3d, 0xb7837a42, 0x62b21d61,
-    0xff025ce8, 0x0ad08286, 0xc26a540c, 0x75d2164d, 0x0fe76754, 0xf3cbd3cd, 0xdb76bf8e, 0xd1a474fc,
-    0xccc928ba, 0x5b9edbf0, 0xcec767db, 0x3b503274, 0xaf27aa9c, 0x3f3e7fdf, 0xd043391f, 0x315978b5,
-    0x6c9a08a6, 0x1779b0fd, 0xba7e0bb9, 0xd79bc665, 0x37666269, 0xf41b53b7, 0xd66ea91f, 0x68b3aaaa,
-    0xd3ce4be6, 0x37bf7f65, 0xce86ba2d, 0x95477570, 0xeed28454, 0x29ced8df, 0x00995cc3, 0x157ce11c,
-    0xcde4e0c7, 0x01900a13, 0xc1cce0bf, 0x4643e01f, 0x8b96f856, 0x9db60266, 0x72c617d1, 0xa9ef2094,
-    0xf6b01a00, 0x98be1553, 0x7b3fbd99, 0x80882976, 0xa11b6530, 0x50daf7dd, 0xbcf6d9d0, 0x5b6b40d3,
-    0x7044fc67, 0x3280f6d9, 0x42beaf9b, 0xe7b5baf1, 0x89d13053, 0x665ca937, 0x8ff02a4d, 0x895b3ff2,
-    0x87e48f36, 0x5522b0d7, 0xd88949d9, 0xfc31c297, 0x8f67edd2, 0x0d46aa78, 0xecc805ea, 0xc374e4c0,
-    0xdc8047ab, 0x7c32d2c5, 0x85ff4e5d, 0xda858f9c, 0xd56f094f, 0xbdcbb8b2, 0xaa331f27, 0x31719b02,
-    0x262c453a, 0xfdd5c154, 0xc71c9268, 0x34f88b73, 0xb22732d4, 0xd285a3ba, 0x01b18d45, 0x24d6d039,
-    0x16e86edc, 0x84df42da, 0x3928ef67, 0x7e4b3a1a, 0xaf454b1c, 0xa6b6cff2, 0x28e1daee, 0x9de1fa66,
-    0x8b290e67, 0xa62fb8ab, 0x2441d393, 0x2138f3cd, 0x8c1f4a71, 0xc27b69d5, 0xf616218a, 0x8723c38c,
-    0xe0cc569c, 0x3ddaf5dc, 0xf788079d, 0x2c330fbf, 0xae843bdf, 0x2d9b167f, 0xfe9b7d68, 0x15b8ed89,
-    0x94e257ae, 0x9d6f46c3, 0xd132087d, 0xc153a189, 0x3113c669, 0x3aba0d37, 0x6aeb7bea, 0xf4080ea1,
+    0x9643fef8, 0x47174fdc, 0xa92e4869, 0xa81457cb, 0x741bbcf2, 0x6b1e74a1, 0x8036bc41, 0x645c17e8,
+    0x23452c30, 0x809b4243, 0x66cfcbc7, 0xc5cf63a9, 0xdc87bee8, 0x9806a939, 0x3cce83fe, 0xdc058fc2,
+    0xc81aaccc, 0x8d7b7d37, 0x5bf613c7, 0xe2c04fca, 0xf84d174f, 0xbc313733, 0xe9488107, 0x99a03b7c,
+    0x25a7bbe8, 0xa0e0a5d6, 0xd9f80c50, 0xc84dd3ba, 0x0e4ff6f8, 0x0461a3c1, 0x26f0953f, 0xd139cec2,
+    0x420861b3, 0xe67fd5f2, 0x1c9a7c8a, 0x7a3f6b21, 0xb672c2bb, 0x26be3986, 0x5c420a1d, 0xedb3af8c,
+    0x277edd7c, 0x2f809953, 0x8f2a4304, 0xf11e8f01, 0x55f81e2b, 0x82bb1be3, 0x04db6046, 0x818460dd,
+    0x06d9a0d0, 0x7691cff8, 0x73bd7f34, 0xb7f1f4ff, 0xb05afc66, 0x9f01b15e, 0xc1ea75fd, 0x789d00fe,
+    0x29d80fe0, 0x64c23e64, 0xf9877568, 0xee6b6a21, 0x365f3d83, 0xc5857646, 0x7e864397, 0x95c9981e,
+    0xe23256d3, 0xaa803c8a, 0x360cf3a7, 0xe8da74ca, 0x942d848d, 0x050820f0, 0xeccf412f, 0xd809caba,
+    0x0b4abe20, 0xd1ac1af6, 0x7a1bde5d, 0x4e6a12f3, 0xe0c74ea3, 0x0a5d59f8, 0x6296b057, 0x54525c2a,
+    0xba01309f, 0x405888ce, 0xbc241cf6, 0xf3bfe54f, 0x07e02f3e, 0xea8c47f6, 0xc8916331, 0xb3627584,
+    0x3c05ae2c, 0x273ebdfe, 0x66e74557, 0x6fdf4aed, 0x0dabe98d, 0xb97b12e4, 0xc515854f, 0x49b447ef,
+    0xa8179202, 0x84828b06, 0xd2fd41ef, 0xf7c9eaa2, 0x61f8f25b, 0x6ba34e29, 0xb7293d80, 0xd4edb46d,
+    0x138fddf1, 0x7c8ed956, 0x593e93fc, 0xe7c6d052, 0x4214bf21, 0xbf884014, 0x808fca14, 0x30dff404,
+    0x85ee373b, 0x780f1396, 0x08a65538, 0x0a70c0af, 0x6ef034e1, 0x933f87b1, 0xa24453cd, 0xf2722710,
+    0x5ad87cc7, 0x8847c966, 0x8509707b, 0x6b90393e, 0xf1d1993f, 0x2754094a, 0xcbb5037d, 0x09ecdbb0,
 };
 
 static uint64_t seed;
@@ -125,6 +125,30 @@ static void emit(int sse) {
     // Now and then leave the stack to over- or underflow.
     int wild = pick(60) == 0;
     if (depth < 2 && !wild) { push1(); return; }
+    if (depth > 0 && pick(5) == 0) {
+        // fld or not; fmul st, st(i) or fmul m; f{add,sub,subr}p st(j), st
+        unsigned load = pick(4), rm = pick(wild ? 8 : (unsigned) depth + (load < 3)), n = (unsigned) depth + (load < 3);
+        if (load == 0) bm(0xd9, 0, 32 + 4 * pick(4));
+        else if (load == 1) bm(0xdd, 0, 8 * pick(4));
+        else if (load == 2) { b(0xd9); b(0xc0 + pick((unsigned) depth)); }
+        if (load < 3) depth++;
+        if (load == 3 && pick(2)) bm(pick(2) ? 0xd8 : 0xdc, 1, 8 * pick(4));
+        else { b(0xd8); b(0xc8 + rm); }
+        if (pick(4) && n > 1) {
+            static const uint8_t p[3] = {0xc0, 0xe0, 0xe8};
+            b(0xde); b(p[pick(3)] + 1 + pick(n - 1)); depth--;
+        }
+        return;
+    }
+    if (depth > 0 && pick(14) == 0) {
+        // fcomi or fucomi, popping or not; jcc over an fchs
+        unsigned p = pick(2);
+        static const uint8_t cc[8] = {0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x7a, 0x7b};
+        b(p ? 0xdf : 0xdb); b((pick(2) ? 0xe8 : 0xf0) + pick(wild ? 8 : (unsigned) depth));
+        depth -= (int) p;
+        b(cc[pick(8)]); b(2); b(0xd9); b(0xe0);
+        return;
+    }
     unsigned k = pick(100), i = pick(wild ? 8 : (unsigned) depth);
     static const uint8_t ar[6] = {0, 1, 4, 5, 6, 7};
     unsigned op = ar[pick(6)];

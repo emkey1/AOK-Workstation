@@ -752,6 +752,7 @@ static const struct jit_fuse_entry i386_fuse_names[] = {
     {"vaddr", JIT_FUSE_VADDR},
     {"x87addr", JIT_FUSE_X87ADDR},
     {"x87dbl", JIT_FUSE_X87DBL},
+    {"x87pair", JIT_FUSE_X87PAIR},
 };
 static const struct jit_fuse_entry arm64_fuse_names[] = {
     {"bcond", JIT_FUSE_A64_BCOND}, {"ldst", JIT_FUSE_A64_LDST},
@@ -847,3 +848,91 @@ unsigned i386_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_I386)
 unsigned arm64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_ARM64); }
 unsigned riscv64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_RISCV64); }
 unsigned amd64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_AMD64); }
+
+#if defined(__aarch64__)
+// i386 x87 runs (x87-chain.S). Each instruction is emitted whole; when it
+// carries on the one before it, that run's first gadget word becomes the
+// fused gadget's and the rest of the stream stays.
+enum x87_run {
+    X87_RUN_NONE,
+    X87_RUN_LD32, X87_RUN_LD64, X87_RUN_LDRR,           // FLD
+    X87_RUN_LDMUL32, X87_RUN_LDMUL64, X87_RUN_LDMULRR,  // and FMUL ST(0), ST(i)
+    X87_RUN_MUL32, X87_RUN_MUL64, X87_RUN_MULRR,        // FMUL into ST(0)
+};
+extern void gadget_x87m_fld_f32(void), gadget_x87m_fld_f64(void), gadget_x87_fld_rr(void),
+       gadget_x87m_mul_f32(void), gadget_x87m_mul_f64(void), gadget_x87_mul_rr(void),
+       gadget_x87_add_rr(void), gadget_x87_sub_rr(void), gadget_x87_subr_rr(void),
+       gadget_x87_comi_rr(void), gadget_x87_ucomi_rr(void);
+extern void gadget_x87m_ldmul_f32(void), gadget_x87m_ldmul_f64(void), gadget_x87_ldmul_rr(void);
+#define X(op) extern void gadget_x87m_ldmul##op##_f32(void), gadget_x87m_ldmul##op##_f64(void), \
+    gadget_x87_ldmul##op##_rr(void), gadget_x87m_mul##op##_f32(void), gadget_x87m_mul##op##_f64(void), \
+    gadget_x87_mul##op##_rr(void);
+X(add) X(sub) X(subr)
+#undef X
+
+static void x87_run_set(struct gen_state *state, enum x87_run run, unsigned slot, unsigned fold) {
+    state->x87_run = run;
+    state->x87_run_slot = slot;
+    state->x87_run_fold = fold;
+    state->x87_run_end = state->size;
+}
+
+// After a memory form: [xg][orig_ip], or [fold_xg_<base>][disp][orig_ip].
+static void x87_fuse_mem(struct gen_state *state, void (*xg)(void)) {
+    enum x87_run run = xg == gadget_x87m_fld_f32 ? X87_RUN_LD32 : xg == gadget_x87m_fld_f64 ? X87_RUN_LD64 :
+        xg == gadget_x87m_mul_f32 ? X87_RUN_MUL32 : xg == gadget_x87m_mul_f64 ? X87_RUN_MUL64 : X87_RUN_NONE;
+    unsigned fold = state->xf_pair_fold;
+    x87_run_set(state, run, state->size - (fold ? 3 : 2), fold);
+}
+
+// After a register form, [xg][word] with word's low bits imm.
+static void x87_fuse_reg(struct gen_state *state, void (*xg)(void), unsigned long imm) {
+    unsigned long *code = state->block->code;
+    enum x87_run prev = state->x87_run_end == state->size - 2 ? state->x87_run : X87_RUN_NONE;
+    unsigned slot = state->x87_run_slot, fold = state->x87_run_fold;
+    x87_run_set(state, X87_RUN_NONE, 0, 0);
+    // Doubles are what the fused gadgets work on.
+    if ((i386_jit_fuse_mask() & (JIT_FUSE_X87PAIR | JIT_FUSE_X87DBL)) != (JIT_FUSE_X87PAIR | JIT_FUSE_X87DBL))
+        return;
+    if (xg == gadget_x87_comi_rr || xg == gadget_x87_ucomi_rr) {
+        state->x86_fuse_op = 11;        // with a jcc (gen_try_fuse_jcc)
+        state->x86_fuse_end = state->size;
+        return;
+    }
+    if (xg == gadget_x87_fld_rr) {
+        x87_run_set(state, X87_RUN_LDRR, state->size - 2, 0);
+        return;
+    }
+    unsigned s = imm & 7, d = (imm >> 3) & 7, pop = (imm >> 6) & 1;
+    void (*f)(void) = NULL;
+    enum x87_run run = X87_RUN_NONE;
+    if (xg == gadget_x87_mul_rr && d == 0 && !pop) {
+        // (squaring what was just loaded reads the register being pushed)
+        if (s != 0 && prev >= X87_RUN_LD32 && prev <= X87_RUN_LDRR) {
+            static void (*const t[3])(void) = {gadget_x87m_ldmul_f32, gadget_x87m_ldmul_f64, gadget_x87_ldmul_rr};
+            f = t[prev - X87_RUN_LD32];
+            run = X87_RUN_LDMUL32 + (prev - X87_RUN_LD32);
+        } else {
+            x87_run_set(state, X87_RUN_MULRR, state->size - 2, 0);
+            return;
+        }
+    } else if (s == 0 && d != 0 && pop && prev >= X87_RUN_LDMUL32) {
+        static void (*const t[3][6])(void) = {
+#define X(op) {gadget_x87m_ldmul##op##_f32, gadget_x87m_ldmul##op##_f64, gadget_x87_ldmul##op##_rr, \
+               gadget_x87m_mul##op##_f32, gadget_x87m_mul##op##_f64, gadget_x87_mul##op##_rr},
+            X(add) X(sub) X(subr)
+#undef X
+        };
+        int op = xg == gadget_x87_add_rr ? 0 : xg == gadget_x87_sub_rr ? 1 : xg == gadget_x87_subr_rr ? 2 : -1;
+        if (op >= 0)
+            f = t[op][prev - X87_RUN_LDMUL32];
+    }
+    if (f != NULL && fold)
+        f = i386_fold_for(f, fold - 1);
+    if (f == NULL)
+        return;
+    code[slot] = (unsigned long) f;
+    if (run != X87_RUN_NONE)
+        x87_run_set(state, run, slot, fold);
+}
+#endif
