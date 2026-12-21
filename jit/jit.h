@@ -228,11 +228,12 @@ void jit_note_shared_write(struct jit *jit, const struct pt_entry *entry);
 #define JIT_FUSE_IMUL    (1u << 11) // imul reg32, reg32 in one gadget
 #define JIT_FUSE_ADDRSI  (1u << 12) // [base+index*scale+disp] address in one gadget
 #define JIT_FUSE_CMPRR   (1u << 13) // cmp/test reg,reg + jcc in one gadget
+#define JIT_FUSE_SSEPAIR (1u << 14) // two scalar SSE add/sub/mul reg forms in one gadget
 #define JIT_FUSE_ALL (JIT_FUSE_ADDR | JIT_FUSE_MOVMR | JIT_FUSE_LEA | \
                       JIT_FUSE_ALU | JIT_FUSE_PUSHPOP | JIT_FUSE_JCC8 | \
                       JIT_FUSE_ALURR | JIT_FUSE_SHIFT | JIT_FUSE_INCDEC | \
                       JIT_FUSE_MOVI | JIT_FUSE_MOVX | JIT_FUSE_IMUL | \
-                      JIT_FUSE_ADDRSI | JIT_FUSE_CMPRR)
+                      JIT_FUSE_ADDRSI | JIT_FUSE_CMPRR | JIT_FUSE_SSEPAIR)
 
 // The arm64 and riscv64 guests get the same treatment, with their own bit
 // namespaces (the values overlap; the arch selects which table applies).
@@ -343,10 +344,11 @@ void jit_note_shared_write(struct jit *jit, const struct pt_entry *entry);
 #define JIT_FUSE_AMD64_INCDECR    (1u << 6)  // inc/dec reg specialised per register
 #define JIT_FUSE_AMD64_RESIDENT   (1u << 7)  // the register cache stays unwritten across chained branches
 #define JIT_FUSE_AMD64_RETCACHE   (1u << 8)  // ret enters the target block through jit_frame.ret_cache
+#define JIT_FUSE_AMD64_SSEPAIR    (1u << 9)  // two scalar SSE add/sub/mul reg forms in one gadget
 #define JIT_FUSE_AMD64_ALL (JIT_FUSE_AMD64_INCDEC_REG | JIT_FUSE_AMD64_DEADFLAGS | \
                             JIT_FUSE_AMD64_MOVR | JIT_FUSE_AMD64_ARITHR | JIT_FUSE_AMD64_MEMR | \
                             JIT_FUSE_AMD64_SHIFTR | JIT_FUSE_AMD64_INCDECR | JIT_FUSE_AMD64_RESIDENT | \
-                            JIT_FUSE_AMD64_RETCACHE)
+                            JIT_FUSE_AMD64_RETCACHE | JIT_FUSE_AMD64_SSEPAIR)
 
 // Live masks. Seeded on first use from the ISH_NO_*_FUSE / ISH_*_NO_FUSE
 // environment variables, whose existing semantics are unchanged (set to ANY value

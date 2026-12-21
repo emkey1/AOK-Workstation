@@ -597,8 +597,12 @@
                     (unsigned long long) insn.start_ip, insn.op2, form, reg, imm, (unsigned long long) next_ip);
             if (reg) {
                 unsigned src = amd64_modrm_rm(insn.modrm) | (insn.rex.b ? 8 : 0);
-                gen(state, (unsigned long) g[0]);
-                gen(state, (unsigned long) src | ((unsigned long) dst << 4) | ((unsigned long) imm << 8));
+                // two scalar add/sub/mul in a row: one gadget (gen.c gen_xf_pair)
+                if (has_imm || !gen_xf_pair(state, g[0], src | (dst << 4),
+                        amd64_jit_fuse_mask() & JIT_FUSE_AMD64_SSEPAIR)) {
+                    gen(state, (unsigned long) g[0]);
+                    gen(state, (unsigned long) src | ((unsigned long) dst << 4) | ((unsigned long) imm << 8));
+                }
             } else {
                 gen_amd64_flush_reg_cache(state);
                 gen_amd64_flush_rip(state);
@@ -607,6 +611,8 @@
                 gen(state, disp);
                 gen(state, (unsigned long) next_ip);
                 gen(state, (unsigned long) imm);
+                if (!has_imm)
+                    gen_xf_pair_note_mem(state, g[0], amd64_jit_fuse_mask() & JIT_FUSE_AMD64_SSEPAIR);
             }
             gen_amd64_defer_rip(state, next_ip);
             return true;

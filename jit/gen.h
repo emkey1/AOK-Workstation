@@ -93,6 +93,12 @@ struct gen_state {
     // Stream size when that CMP/TEST began, so the fusion can tell its own
     // load32_reg_<dst> from whatever came before (the reg,reg form).
     unsigned x86_fuse_start;
+    // i386 and amd64 scalar SSE pair fusion (gen.c gen_xf_pair): stream
+    // size right after a lone ADD/SUB/MUL SS/SD, and which op
+    // (1 + index into its table; 0 = none). Zeroed by gen_start.
+    unsigned xf_pair_end;
+    int xf_pair_op;
+    bool xf_pair_mem; // that op was amd64's memory form ([g][meta][disp][next_ip][imm])
     // The segment override of the i386 instruction being decoded, whose base
     // gen_addr adds. Here rather than in the decoder's locals because an
     // operand-size prefix re-enters the decoder, and assemblers put it after

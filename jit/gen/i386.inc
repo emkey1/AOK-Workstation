@@ -2017,6 +2017,9 @@ static bool gen_i386_vec_mapped(struct gen_state *state, const struct i386_vec_g
         gen_i386_gpr_in(state, r, 0);
         s_idx = 0;
     }
+    if (m->src == VK_X && m->dst == VK_X && !has_imm &&
+            gen_xf_pair(state, m->gadget, s_idx | (d << 4), i386_jit_fuse_mask() & JIT_FUSE_SSEPAIR))
+        return true;
     GEN(m->gadget);
     GEN(s_idx | ((m->dst == VK_G ? 0 : d) << 4) | word_imm);
     if (m->dst == VK_G)

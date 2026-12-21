@@ -1316,6 +1316,9 @@ bool gen_start(guest_addr_t addr, struct gen_state *state) {
     state->x86_seg = X86_SEG_NONE;
     state->x86_fuse_op = 0;
     state->x86_fuse_start = 0;
+    state->xf_pair_end = 0;
+    state->xf_pair_op = 0;
+    state->xf_pair_mem = false;
     state->capacity = JIT_BLOCK_INITIAL_CAPACITY;
     state->size = 0;
     state->ip = addr;
@@ -2207,6 +2210,96 @@ static bool amd64_addr32_is_plain_ea(struct gen_state *state, struct tlb *tlb,
     return insn->has_modrm || insn->op2 == 0x38 || insn->op2 == 0x3a;
 }
 
+#if defined(__aarch64__)
+// Scalar SSE pair fusion, for the i386 and amd64 front ends (gen/i386.inc
+// gen_i386_vec_mapped, gen/step64_2_sse.inc): two ADD/SUB/MUL SS (or SD) in a
+// row, the second a register form, become one gadget (math.S
+// amd64_xf_<op1><op2>s{s,d}_{rr,mr}<fw>) that does the first whole, stores it,
+// then the second -- the pair exactly, one dispatch fewer. In game math these
+// follow each other a quarter of the time (mulss->addss 9.6% of all i386
+// instructions, mulss->mulss 7.9%). The first is noted right after it is
+// emitted; if the second comes next with nothing in between (the position
+// check), the first's words become the fused gadget's. The first may have a
+// memory source: on i386 that is a load into xmm15 before its register form,
+// so nothing changes; amd64's memory form is one gadget, [g][meta][disp]
+// [next_ip][imm], and the fused _mr gadget keeps those words and takes the
+// second's after them. A fault in that load comes before either op has done
+// anything, at the first's rip, as unfused; neither register form can fault
+// (there is no MXCSR trap). The other order (a memory source second) is not
+// fused: its load would come before the first op, and fault at the wrong
+// instruction. A fused pair is not fused again. The variant (fw) says whether
+// the second reads the first's destination as its source (1) or destination
+// (2), so the gadget takes the result from a register.
+extern void gadget_amd64_xf_addss_r(void), gadget_amd64_xf_subss_r(void), gadget_amd64_xf_mulss_r(void),
+       gadget_amd64_xf_addsd_r(void), gadget_amd64_xf_subsd_r(void), gadget_amd64_xf_mulsd_r(void);
+#define XF_PAIR_OPS(X, t, k) X(add, add, t, k) X(add, sub, t, k) X(add, mul, t, k) X(sub, add, t, k) \
+    X(sub, sub, t, k) X(sub, mul, t, k) X(mul, add, t, k) X(mul, sub, t, k) X(mul, mul, t, k)
+#define XF_PAIR_DECL1(a, b, t, k, f) extern void gadget_amd64_xf_##a##b##t##_##k##f(void);
+#define XF_PAIR_DECL(a, b, t, k) XF_PAIR_DECL1(a, b, t, k, 0) XF_PAIR_DECL1(a, b, t, k, 1) \
+    XF_PAIR_DECL1(a, b, t, k, 2) XF_PAIR_DECL1(a, b, t, k, 3)
+XF_PAIR_OPS(XF_PAIR_DECL, ss, rr) XF_PAIR_OPS(XF_PAIR_DECL, sd, rr)
+XF_PAIR_OPS(XF_PAIR_DECL, ss, mr) XF_PAIR_OPS(XF_PAIR_DECL, sd, mr)
+#define XF_PAIR_ROW(a, b, t, k) {gadget_amd64_xf_##a##b##t##_##k##0, gadget_amd64_xf_##a##b##t##_##k##1, \
+    gadget_amd64_xf_##a##b##t##_##k##2, gadget_amd64_xf_##a##b##t##_##k##3},
+// 0-5: add sub mul ss, add sub mul sd; -1 for anything else
+static int xf_pair_index(void (*g)(void)) {
+    static void (*const single[6])(void) = {
+        gadget_amd64_xf_addss_r, gadget_amd64_xf_subss_r, gadget_amd64_xf_mulss_r,
+        gadget_amd64_xf_addsd_r, gadget_amd64_xf_subsd_r, gadget_amd64_xf_mulsd_r,
+    };
+    for (int i = 0; i < 6; i++)
+        if (g == single[i])
+            return i;
+    return -1;
+}
+// A register form, g its gadget, word [src | dst<<4]: emitted, or fused into
+// the op before it. False (nothing emitted) for an op that is not one of these.
+static bool gen_xf_pair(struct gen_state *state, void (*g)(void), unsigned word, bool on) {
+    static void (*const rr[2][9][4])(void) = {{XF_PAIR_OPS(XF_PAIR_ROW, ss, rr)}, {XF_PAIR_OPS(XF_PAIR_ROW, sd, rr)}};
+    static void (*const mr[2][9][4])(void) = {{XF_PAIR_OPS(XF_PAIR_ROW, ss, mr)}, {XF_PAIR_OPS(XF_PAIR_ROW, sd, mr)}};
+    int op = xf_pair_index(g);
+    if (op < 0 || !on) {
+        state->xf_pair_op = 0;
+        return false;
+    }
+    int prev = state->xf_pair_op - 1;
+    if (prev >= 0 && state->xf_pair_end == state->size && prev / 3 == op / 3) {
+        unsigned which = (prev % 3) * 3 + op % 3;
+        unsigned long *code = state->block->code;
+        if (state->xf_pair_mem) {
+            // [g][meta][disp][next_ip][imm]: the destination is meta 8-11
+            unsigned d1 = (code[state->size - 4] >> 8) & 0xf;
+            unsigned fw = ((word & 0xf) == d1 ? 1 : 0) | (((word >> 4) & 0xf) == d1 ? 2 : 0);
+            code[state->size - 5] = (unsigned long) mr[op / 3][which][fw];
+            gen(state, word);
+        } else {
+            unsigned long first = code[state->size - 1];
+            unsigned d1 = (first >> 4) & 0xf;
+            unsigned fw = ((word & 0xf) == d1 ? 1 : 0) | (((word >> 4) & 0xf) == d1 ? 2 : 0);
+            code[state->size - 2] = (unsigned long) rr[op / 3][which][fw];
+            code[state->size - 1] = first | ((unsigned long) word << 8);
+        }
+        state->xf_pair_op = 0;
+        return true;
+    }
+    gen(state, (unsigned long) g);
+    gen(state, word);
+    state->xf_pair_op = op + 1;
+    state->xf_pair_mem = false;
+    state->xf_pair_end = state->size;
+    return true;
+}
+// amd64's memory-source form, just emitted as [g_m][meta][disp][next_ip][imm];
+// g_reg is the same op's register gadget. Noted as a pair's possible first.
+static void gen_xf_pair_note_mem(struct gen_state *state, void (*g_reg)(void), bool on) {
+    int op = xf_pair_index(g_reg);
+    state->xf_pair_op = op >= 0 && on ? op + 1 : 0;
+    state->xf_pair_mem = true;
+    state->xf_pair_end = state->size;
+}
+
+#endif
+
 static int gen_step64(struct gen_state *state, struct tlb *tlb) {
     struct amd64_jit_insn insn;
     int8_t rel8;
@@ -2259,6 +2352,7 @@ static int gen_step64(struct gen_state *state, struct tlb *tlb) {
         (insn.address_size_prefix ? 0x10 : 0) |
         (insn.seg_prefix ? 0x20 : 0) |
         (insn.rep_mode != amd64_jit_rep_none ? 0x40 : 0);
+
 
     // The arms, tried in order until one returns; the five files run on from
     // one another. What none of them takes ends at amd64_bridge_step.

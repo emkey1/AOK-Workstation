@@ -658,6 +658,91 @@
     amd64_xf \op\()sd, arith, d, 2d, 0, f\op, 0
   .endif
 .endr
+# Two scalar ADD/SUB/MUL SS (or SD) in a row as one gadget (the i386 and amd64
+# front ends' pair fusion, jit/gen.c gen_xf_pair): the first op whole, its
+# result stored, then the second op whole -- two roundings and both ops'
+# flags, exactly the pair, one dispatch fewer. The second is a register form;
+# the first a register form (_rr: [s1 | d1<<4 | s2<<8 | d2<<12], gret 1) or
+# amd64's memory-source form (_mr: [meta][disp][next_ip][imm][s2 | d2<<4],
+# gret 5, as amd64_xf_*_m and then the second's word; a fault in its load
+# comes before either op has changed anything, at the first one's rip). On
+# i386 a memory source is a load into xmm15 and then the register form, so
+# _rr covers it.
+# When the second reads the first's destination, it takes the result from v2
+# instead of loading it back: a load of a q register just stored, in the same
+# gadget, waits on the store (dependent pairs ran 45% slower that way). fw:
+# 0 neither, 1 the source is d1, 2 the destination is d1, 3 both (the front
+# end knows which, and picks the gadget).
+
+# The second op: x8 = [s2 | d2<<4] (above bit 7 ignored), v2 = d1's new value.
+.macro xf_pair_second op, t, a, fw
+    and  x9, x8, 0xf
+    ubfx x10, x8, 4, 4
+    add  x11, _cpu, CPU_xmm
+    add  x9, x11, x9, lsl 4
+    add  x14, x11, x10, lsl 4
+.if \fw & 2
+    mov  v0.16b, v2.16b
+.else
+    ldr  q0, [x14]
+.endif
+.if \fw & 1
+    mov  v1.16b, v2.16b
+.else
+    ldr  q1, [x9]
+.endif
+    xf_body_arith \op, \t, \a, 0, 0
+    str  q2, [x14]
+.endm
+.macro amd64_xf_pair op1, op2, t, a, fw
+.gadget amd64_xf_\op1\()\op2\()s\t\()_rr\fw
+    ldr  x8, [_ip]
+    and  x9, x8, 0xf
+    ubfx x10, x8, 4, 4
+    add  x11, _cpu, CPU_xmm
+    add  x9, x11, x9, lsl 4
+    add  x14, x11, x10, lsl 4
+    ldr  q0, [x14]
+    ldr  q1, [x9]
+    xf_body_arith f\op1, \t, \a, 0, 0
+    str  q2, [x14]
+    lsr  x8, x8, 8
+    xf_pair_second f\op2, \t, \a, \fw
+    gret 1
+.endm
+.macro amd64_xf_pair_m op1, op2, t, a, fw, vb
+.gadget amd64_xf_\op1\()\op2\()s\t\()_mr\fw
+    ldr  x8, [_ip]
+    ldr  x9, [_ip, 8]
+    ubfx x10, x8, 8, 4
+    amd64_vmem_addr
+    amd64_vread_prep \vb, xf_\op1\()\op2\()s\t\()_mr\fw
+.if \vb == 8
+    ldr  d1, [x9]
+.else
+    ldr  s1, [x9]
+.endif
+    add  x14, _cpu, CPU_xmm
+    add  x14, x14, x10, lsl 4
+    ldr  q0, [x14]
+    xf_body_arith f\op1, \t, \a, 0, 0
+    str  q2, [x14]
+    ldr  x8, [_ip, 32]
+    xf_pair_second f\op2, \t, \a, \fw
+    gret 5
+    amd64_vread_bullshit \vb, xf_\op1\()\op2\()s\t\()_mr\fw
+.endm
+.irp fw, 0, 1, 2, 3
+  .irp op1, add, sub, mul
+    .irp op2, add, sub, mul
+      amd64_xf_pair \op1, \op2, s, 4s, \fw
+      amd64_xf_pair \op1, \op2, d, 2d, \fw
+      amd64_xf_pair_m \op1, \op2, s, 4s, \fw, 4
+      amd64_xf_pair_m \op1, \op2, d, 2d, \fw, 8
+    .endr
+  .endr
+.endr
+
 amd64_xf minps, minmax, s, 4s, 1, 0
 amd64_xf minpd, minmax, d, 2d, 1, 0
 amd64_xf minss, minmax, s, 4s, 0, 0
