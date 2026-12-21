@@ -36,6 +36,9 @@ struct jitprof_block {
     // [instructions consumed] triples -- the gadget-level view of the block.
     uint64_t *steps;
     uint32_t ns, caps;
+    // x86: each step's words as [n][words]...
+    uint64_t *words;
+    uint32_t nw, capw;
 };
 
 static pthread_once_t jitprof_once = PTHREAD_ONCE_INIT;
@@ -102,6 +105,35 @@ void jitprof_dump(void) {
                 fprintf(f, "%02x", b->bytes[i++]);
         }
         fputc('\n', f);
+        if (b->nw != 0) {
+            // "<abi>x <count> <addr> <gadget>+<gadget>... ...": per step, the
+            // gadgets it emitted (a word that is no gadget's address is an
+            // operand). A step with none is "-".
+            fprintf(f, "%sx %llu %#llx", names[b->abi],
+                    (unsigned long long) count, (unsigned long long) b->addr);
+            for (uint32_t i = 0; i < b->nw; ) {
+                uint64_t n = b->words[i++];
+                bool any = false;
+                fputc(' ', f);
+                for (uint64_t j = 0; j < n && i < b->nw; j++) {
+                    Dl_info info;
+                    uint64_t w = b->words[i++];
+                    if (w < 4096 || !dladdr((void *) (uintptr_t) w, &info) || info.dli_sname == NULL ||
+                            (uintptr_t) info.dli_saddr != (uintptr_t) w)
+                        continue;
+                    const char *sym = info.dli_sname;
+                    if (*sym == '_')
+                        sym++;
+                    if (strncmp(sym, "gadget_", 7) == 0)
+                        sym += 7;
+                    fprintf(f, "%s%s", any ? "+" : "", sym);
+                    any = true;
+                }
+                if (!any)
+                    fputc('-', f);
+            }
+            fputc('\n', f);
+        }
         if (b->ns == 0)
             continue;
         // "<abi>g <count> <addr> <gadget>/<words>/<instructions> ...": the
@@ -160,6 +192,22 @@ void jitprof_note_bytes(struct jitprof_block *block, const uint8_t *bytes, unsig
     block->bytes[block->nb++] = (uint8_t) len;
     memcpy(block->bytes + block->nb, bytes, len);
     block->nb += len;
+}
+
+void jitprof_note_words(struct jitprof_block *block, const unsigned long *code, unsigned n) {
+    if (block->nw + n + 1 > block->capw) {
+        uint32_t cap = block->capw ? block->capw * 2 : 128;
+        while (cap < block->nw + n + 1)
+            cap *= 2;
+        uint64_t *w = realloc(block->words, cap * sizeof(*w));
+        if (w == NULL)
+            return;
+        block->words = w;
+        block->capw = cap;
+    }
+    block->words[block->nw++] = n;
+    for (unsigned i = 0; i < n; i++)
+        block->words[block->nw++] = code[i];
 }
 
 void jitprof_note(struct jitprof_block *block, uint32_t insn) {

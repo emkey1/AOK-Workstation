@@ -451,6 +451,7 @@ int gen_step(struct gen_state *state, struct tlb *tlb) {
     state->orig_ip_extra = 0;
     // amd64 advances amd64_ip, i386 ip.
     guest_addr_t start = state->amd64 ? state->amd64_ip : state->ip;
+    unsigned step_from = state->size;
 #if defined(__aarch64__)
     int mmx_dst = gen_mmx_enter(state, tlb, start);
 #endif
@@ -478,6 +479,9 @@ int gen_step(struct gen_state *state, struct tlb *tlb) {
         uint8_t bytes[64];
         if (tlb_read(tlb, start, bytes, (unsigned) (end - start)))
             jitprof_note_bytes(state->jitprof, bytes, (unsigned) (end - start));
+        if (state->size >= step_from)
+            jitprof_note_words(state->jitprof, &state->block->code[step_from],
+                    (unsigned) (state->size - step_from));
     }
     return ret;
 }
