@@ -675,7 +675,8 @@
 # end knows which, and picks the gadget).
 
 # The second op: x8 = [s2 | d2<<4] (above bit 7 ignored), v2 = d1's new value.
-.macro xf_pair_second op, t, a, fw
+# p = 1 for a packed op.
+.macro xf_pair_second op, t, a, fw, p=0
     and  x9, x8, 0xf
     ubfx x10, x8, 4, 4
     add  x11, _cpu, CPU_xmm
@@ -691,7 +692,7 @@
 .else
     ldr  q1, [x9]
 .endif
-    xf_body_arith \op, \t, \a, 0, 0
+    xf_body_arith \op, \t, \a, \p, 0
     str  q2, [x14]
 .endm
 .macro amd64_xf_pair op1, op2, t, a, fw
@@ -732,6 +733,85 @@
     gret 5
     amd64_vread_bullshit \vb, xf_\op1\()\op2\()s\t\()_mr\fw
 .endm
+# amd64 code that works on float pairs clears the upper half with a register
+# MOVQ around each packed op (gcc: movq %xmm0,%xmm0; mulps %xmm2,%xmm0; movq
+# %xmm0,%xmm0; addps ...), so those pairs are one gadget too (gen_xf_pair):
+#  amd64_xf_zq_<op>p{s,d}_rr<fw>: MOVQ xmm, xmm (the low quadword, the high
+#    one zeroed), then the packed op: [sm | dm<<4 | s2<<8 | d2<<12], gret 1.
+#  amd64_xf_lq_<op>p{s,d}_mr<fw>: MOVQ xmm, m64 (amd64_xm_load64z), then the
+#    packed op: [meta][disp][next_ip][s2 | d2<<4], gret 4. A fault in the load
+#    comes before either has changed anything, at the MOVQ's rip.
+#  amd64_xf_<op>p{s,d}_zq_rr<z>: the packed op, then MOVQ: [s1 | d1<<4 | sm<<8
+#    | dm<<12], gret 1; z = 1 when the MOVQ reads the op's destination.
+# fw as for the scalar pairs, against the MOVQ's destination.
+.macro amd64_xf_zq op, t, a, fw
+.gadget amd64_xf_zq_\op\()p\t\()_rr\fw
+    ldr  x8, [_ip]
+    and  x9, x8, 0xf
+    ubfx x10, x8, 4, 4
+    add  x11, _cpu, CPU_xmm
+    add  x9, x11, x9, lsl 4
+    add  x14, x11, x10, lsl 4
+    ldr  d2, [x9]
+    str  q2, [x14]
+    lsr  x8, x8, 8
+    xf_pair_second f\op, \t, \a, \fw, 1
+    gret 1
+.endm
+.macro amd64_xf_lq op, t, a, fw
+.gadget amd64_xf_lq_\op\()p\t\()_mr\fw
+    ldr  x8, [_ip]
+    ldr  x9, [_ip, 8]
+    ubfx x10, x8, 8, 4
+    amd64_vmem_addr
+    amd64_vread_prep 8, xf_lq_\op\()p\t\()_mr\fw
+    ldr  d2, [x9]
+    add  x14, _cpu, CPU_xmm
+    add  x14, x14, x10, lsl 4
+    str  q2, [x14]
+    ldr  x8, [_ip, 24]
+    xf_pair_second f\op, \t, \a, \fw, 1
+    gret 4
+    amd64_vread_bullshit 8, xf_lq_\op\()p\t\()_mr\fw
+.endm
+.macro amd64_xf_pzq op, t, a, z
+.gadget amd64_xf_\op\()p\t\()_zq_rr\z
+    ldr  x8, [_ip]
+    and  x9, x8, 0xf
+    ubfx x10, x8, 4, 4
+    add  x11, _cpu, CPU_xmm
+    add  x9, x11, x9, lsl 4
+    add  x14, x11, x10, lsl 4
+    ldr  q0, [x14]
+    ldr  q1, [x9]
+    xf_body_arith f\op, \t, \a, 1, 0
+    str  q2, [x14]
+    ubfx x9, x8, 8, 4
+    ubfx x10, x8, 12, 4
+    add  x11, _cpu, CPU_xmm
+    add  x10, x11, x10, lsl 4
+.if \z
+    fmov d0, d2
+.else
+    add  x9, x11, x9, lsl 4
+    ldr  d0, [x9]
+.endif
+    str  q0, [x10]
+    gret 1
+.endm
+.irp op, add, sub, mul
+  .irp fw, 0, 1, 2, 3
+    amd64_xf_zq \op, s, 4s, \fw
+    amd64_xf_zq \op, d, 2d, \fw
+    amd64_xf_lq \op, s, 4s, \fw
+    amd64_xf_lq \op, d, 2d, \fw
+  .endr
+  .irp z, 0, 1
+    amd64_xf_pzq \op, s, 4s, \z
+    amd64_xf_pzq \op, d, 2d, \z
+  .endr
+.endr
+
 .irp fw, 0, 1, 2, 3
   .irp op1, add, sub, mul
     .irp op2, add, sub, mul

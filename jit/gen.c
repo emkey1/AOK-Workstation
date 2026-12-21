@@ -2229,7 +2229,8 @@ static bool amd64_addr32_is_plain_ea(struct gen_state *state, struct tlb *tlb,
 // fused: its load would come before the first op, and fault at the wrong
 // instruction. A fused pair is not fused again. The variant (fw) says whether
 // the second reads the first's destination as its source (1) or destination
-// (2), so the gadget takes the result from a register.
+// (2), so the gadget takes the result from a register. amd64's MOVQ and
+// packed-op pairs, below, are the same scheme.
 extern void gadget_amd64_xf_addss_r(void), gadget_amd64_xf_subss_r(void), gadget_amd64_xf_mulss_r(void),
        gadget_amd64_xf_addsd_r(void), gadget_amd64_xf_subsd_r(void), gadget_amd64_xf_mulsd_r(void);
 #define XF_PAIR_OPS(X, t, k) X(add, add, t, k) X(add, sub, t, k) X(add, mul, t, k) X(sub, add, t, k) \
@@ -2241,46 +2242,97 @@ XF_PAIR_OPS(XF_PAIR_DECL, ss, rr) XF_PAIR_OPS(XF_PAIR_DECL, sd, rr)
 XF_PAIR_OPS(XF_PAIR_DECL, ss, mr) XF_PAIR_OPS(XF_PAIR_DECL, sd, mr)
 #define XF_PAIR_ROW(a, b, t, k) {gadget_amd64_xf_##a##b##t##_##k##0, gadget_amd64_xf_##a##b##t##_##k##1, \
     gadget_amd64_xf_##a##b##t##_##k##2, gadget_amd64_xf_##a##b##t##_##k##3},
-// 0-5: add sub mul ss, add sub mul sd; -1 for anything else
+// amd64's MOVQ + packed op pairs (math.S amd64_xf_zq_*, amd64_xf_lq_*,
+// amd64_xf_*_zq_rr*): gcc clears a float pair's upper half with a register
+// MOVQ around each packed op.
+extern void gadget_amd64_xf_addps_r(void), gadget_amd64_xf_subps_r(void), gadget_amd64_xf_mulps_r(void),
+       gadget_amd64_xf_addpd_r(void), gadget_amd64_xf_subpd_r(void), gadget_amd64_xf_mulpd_r(void),
+       gadget_amd64_xm_movq_rr(void), gadget_amd64_xm_load64z(void);
+#define XF_ZQ_OPS(X, k) X(add, s, k) X(sub, s, k) X(mul, s, k) X(add, d, k) X(sub, d, k) X(mul, d, k)
+#define XF_ZQ_DECL(o, t, k) extern void gadget_amd64_xf_##k##_##o##p##t##_rr0(void), \
+    gadget_amd64_xf_##k##_##o##p##t##_rr1(void), gadget_amd64_xf_##k##_##o##p##t##_rr2(void), \
+    gadget_amd64_xf_##k##_##o##p##t##_rr3(void);
+#define XF_LQ_DECL(o, t, k) extern void gadget_amd64_xf_lq_##o##p##t##_mr0(void), \
+    gadget_amd64_xf_lq_##o##p##t##_mr1(void), gadget_amd64_xf_lq_##o##p##t##_mr2(void), \
+    gadget_amd64_xf_lq_##o##p##t##_mr3(void);
+#define XF_PZQ_DECL(o, t, k) extern void gadget_amd64_xf_##o##p##t##_zq_rr0(void), \
+    gadget_amd64_xf_##o##p##t##_zq_rr1(void);
+XF_ZQ_OPS(XF_ZQ_DECL, zq) XF_ZQ_OPS(XF_LQ_DECL, lq) XF_ZQ_OPS(XF_PZQ_DECL, 0)
+#define XF_ZQ_ROW(o, t, k) {gadget_amd64_xf_zq_##o##p##t##_rr0, gadget_amd64_xf_zq_##o##p##t##_rr1, \
+    gadget_amd64_xf_zq_##o##p##t##_rr2, gadget_amd64_xf_zq_##o##p##t##_rr3},
+#define XF_LQ_ROW(o, t, k) {gadget_amd64_xf_lq_##o##p##t##_mr0, gadget_amd64_xf_lq_##o##p##t##_mr1, \
+    gadget_amd64_xf_lq_##o##p##t##_mr2, gadget_amd64_xf_lq_##o##p##t##_mr3},
+#define XF_PZQ_ROW(o, t, k) {gadget_amd64_xf_##o##p##t##_zq_rr0, gadget_amd64_xf_##o##p##t##_zq_rr1},
+// What a gadget is to the pairing: 0-5 add sub mul ss, add sub mul sd; 6-11
+// the same ps, pd; XF_MOVQ the register MOVQ, XF_LOADQ MOVQ from memory; -1
+// anything else.
+enum { XF_MOVQ = 12, XF_LOADQ = 13 };
 static int xf_pair_index(void (*g)(void)) {
-    static void (*const single[6])(void) = {
+    static void (*const known[14])(void) = {
         gadget_amd64_xf_addss_r, gadget_amd64_xf_subss_r, gadget_amd64_xf_mulss_r,
         gadget_amd64_xf_addsd_r, gadget_amd64_xf_subsd_r, gadget_amd64_xf_mulsd_r,
+        gadget_amd64_xf_addps_r, gadget_amd64_xf_subps_r, gadget_amd64_xf_mulps_r,
+        gadget_amd64_xf_addpd_r, gadget_amd64_xf_subpd_r, gadget_amd64_xf_mulpd_r,
+        gadget_amd64_xm_movq_rr, gadget_amd64_xm_load64z,
     };
-    for (int i = 0; i < 6; i++)
-        if (g == single[i])
+    for (int i = 0; i < 14; i++)
+        if (g == known[i])
             return i;
     return -1;
+}
+static unsigned xf_pair_fw(unsigned word, unsigned d1) {
+    return ((word & 0xf) == d1 ? 1 : 0) | (((word >> 4) & 0xf) == d1 ? 2 : 0);
 }
 // A register form, g its gadget, word [src | dst<<4]: emitted, or fused into
 // the op before it. False (nothing emitted) for an op that is not one of these.
 static bool gen_xf_pair(struct gen_state *state, void (*g)(void), unsigned word, bool on) {
     static void (*const rr[2][9][4])(void) = {{XF_PAIR_OPS(XF_PAIR_ROW, ss, rr)}, {XF_PAIR_OPS(XF_PAIR_ROW, sd, rr)}};
     static void (*const mr[2][9][4])(void) = {{XF_PAIR_OPS(XF_PAIR_ROW, ss, mr)}, {XF_PAIR_OPS(XF_PAIR_ROW, sd, mr)}};
+    static void (*const zq[6][4])(void) = {XF_ZQ_OPS(XF_ZQ_ROW, 0)};
+    static void (*const lq[6][4])(void) = {XF_ZQ_OPS(XF_LQ_ROW, 0)};
+    static void (*const pzq[6][2])(void) = {XF_ZQ_OPS(XF_PZQ_ROW, 0)};
     int op = xf_pair_index(g);
-    if (op < 0 || !on) {
+    if (op < 0 || op == XF_LOADQ || !on) {
         state->xf_pair_op = 0;
         return false;
     }
     int prev = state->xf_pair_op - 1;
-    if (prev >= 0 && state->xf_pair_end == state->size && prev / 3 == op / 3) {
-        unsigned which = (prev % 3) * 3 + op % 3;
-        unsigned long *code = state->block->code;
-        if (state->xf_pair_mem) {
-            // [g][meta][disp][next_ip][imm]: the destination is meta 8-11
-            unsigned d1 = (code[state->size - 4] >> 8) & 0xf;
-            unsigned fw = ((word & 0xf) == d1 ? 1 : 0) | (((word >> 4) & 0xf) == d1 ? 2 : 0);
-            code[state->size - 5] = (unsigned long) mr[op / 3][which][fw];
+    unsigned long *code = state->block->code;
+    if (prev >= 0 && state->xf_pair_end == state->size) {
+        void (*f)(void) = NULL;
+        bool reg_first = false;      // the first's words are [g][word]
+        if (prev < 6 && op < 6 && prev / 3 == op / 3) {
+            unsigned which = (prev % 3) * 3 + op % 3;
+            if (state->xf_pair_mem) {
+                // [g][meta][disp][next_ip][imm]: the destination is meta 8-11
+                f = mr[op / 3][which][xf_pair_fw(word, (code[state->size - 4] >> 8) & 0xf)];
+                code[state->size - 5] = (unsigned long) f;
+                gen(state, word);
+            } else {
+                f = rr[op / 3][which][xf_pair_fw(word, (code[state->size - 1] >> 4) & 0xf)];
+                reg_first = true;
+            }
+        } else if (prev == XF_LOADQ && op >= 6 && op < 12) {
+            // [g][meta][disp][next_ip]
+            f = lq[op - 6][xf_pair_fw(word, (code[state->size - 3] >> 8) & 0xf)];
+            code[state->size - 4] = (unsigned long) f;
             gen(state, word);
-        } else {
-            unsigned long first = code[state->size - 1];
-            unsigned d1 = (first >> 4) & 0xf;
-            unsigned fw = ((word & 0xf) == d1 ? 1 : 0) | (((word >> 4) & 0xf) == d1 ? 2 : 0);
-            code[state->size - 2] = (unsigned long) rr[op / 3][which][fw];
-            code[state->size - 1] = first | ((unsigned long) word << 8);
+        } else if (prev == XF_MOVQ && op >= 6 && op < 12) {
+            f = zq[op - 6][xf_pair_fw(word, (code[state->size - 1] >> 4) & 0xf)];
+            reg_first = true;
+        } else if (prev >= 6 && prev < 12 && !state->xf_pair_mem && op == XF_MOVQ) {
+            f = pzq[prev - 6][(word & 0xf) == ((code[state->size - 1] >> 4) & 0xf)];
+            reg_first = true;
         }
-        state->xf_pair_op = 0;
-        return true;
+        if (f != NULL) {
+            if (reg_first) {
+                // its word takes the second's above it
+                code[state->size - 2] = (unsigned long) f;
+                code[state->size - 1] |= (unsigned long) word << 8;
+            }
+            state->xf_pair_op = 0;
+            return true;
+        }
     }
     gen(state, (unsigned long) g);
     gen(state, word);
@@ -2289,10 +2341,11 @@ static bool gen_xf_pair(struct gen_state *state, void (*g)(void), unsigned word,
     state->xf_pair_end = state->size;
     return true;
 }
-// amd64's memory-source form, just emitted as [g_m][meta][disp][next_ip][imm];
-// g_reg is the same op's register gadget. Noted as a pair's possible first.
-static void gen_xf_pair_note_mem(struct gen_state *state, void (*g_reg)(void), bool on) {
-    int op = xf_pair_index(g_reg);
+// A memory form just emitted: amd64's arithmetic [g_m][meta][disp][next_ip]
+// [imm], ident its register gadget; or MOVQ from memory [g][meta][disp]
+// [next_ip], ident gadget_amd64_xm_load64z. Noted as a pair's possible first.
+static void gen_xf_pair_note_mem(struct gen_state *state, void (*ident)(void), bool on) {
+    int op = xf_pair_index(ident);
     state->xf_pair_op = op >= 0 && on ? op + 1 : 0;
     state->xf_pair_mem = true;
     state->xf_pair_end = state->size;

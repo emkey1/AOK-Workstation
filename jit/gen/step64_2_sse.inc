@@ -869,8 +869,12 @@
                     gen_amd64_writeback_reg_cache(state);
                 else if (gpr == 2)
                     gen_amd64_flush_reg_cache(state);
-                gen(state, (unsigned long) g);
-                gen(state, packed);
+                // MOVQ xmm, xmm and a packed op: one gadget (gen.c gen_xf_pair)
+                if (g != gadget_amd64_xm_movq_rr ||
+                        !gen_xf_pair(state, g, packed, amd64_jit_fuse_mask() & JIT_FUSE_AMD64_SSEPAIR)) {
+                    gen(state, (unsigned long) g);
+                    gen(state, packed);
+                }
             } else {
                 gen_amd64_flush_reg_cache(state);
                 gen_amd64_flush_rip(state);
@@ -878,6 +882,8 @@
                 gen(state, meta);
                 gen(state, disp);
                 gen(state, (unsigned long) next_ip);
+                if (g == gadget_amd64_xm_load64z)
+                    gen_xf_pair_note_mem(state, g, amd64_jit_fuse_mask() & JIT_FUSE_AMD64_SSEPAIR);
             }
             gen_amd64_defer_rip(state, next_ip);
             return true;
