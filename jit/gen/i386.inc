@@ -1207,8 +1207,7 @@ void helper_rdtsc(struct cpu_state *cpu);
         void (*xg)(void) = x87_mem_gadget(false, op, modrm.opcode, OP_SIZE == 16); \
         if (xg == NULL) \
             UNDEFINED; \
-        g_addr(); \
-        GEN(xg); \
+        gen_i386_fold_access(state, &modrm, seg_tls, xg, JIT_FUSE_X87ADDR); \
         GEN(state->orig_ip); \
         break; \
     } \

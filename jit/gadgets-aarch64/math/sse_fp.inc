@@ -2614,6 +2614,71 @@ fold_addr vec_ldtmp128
     .endr
   .endr
 .endr
+# the x87 memory forms (x87-mem.S), the same layout: [x87m_<form>][orig_ip]
+fold_addr x87m_add_f32
+fold_addr x87m_mul_f32
+fold_addr x87m_com_f32
+fold_addr x87m_comp_f32
+fold_addr x87m_sub_f32
+fold_addr x87m_subr_f32
+fold_addr x87m_div_f32
+fold_addr x87m_divr_f32
+fold_addr x87m_add_f64
+fold_addr x87m_mul_f64
+fold_addr x87m_com_f64
+fold_addr x87m_comp_f64
+fold_addr x87m_sub_f64
+fold_addr x87m_subr_f64
+fold_addr x87m_div_f64
+fold_addr x87m_divr_f64
+fold_addr x87m_add_i16
+fold_addr x87m_mul_i16
+fold_addr x87m_com_i16
+fold_addr x87m_comp_i16
+fold_addr x87m_sub_i16
+fold_addr x87m_subr_i16
+fold_addr x87m_div_i16
+fold_addr x87m_divr_i16
+fold_addr x87m_add_i32
+fold_addr x87m_mul_i32
+fold_addr x87m_com_i32
+fold_addr x87m_comp_i32
+fold_addr x87m_sub_i32
+fold_addr x87m_subr_i32
+fold_addr x87m_div_i32
+fold_addr x87m_divr_i32
+fold_addr x87m_fld_f32
+fold_addr x87m_fst_f32
+fold_addr x87m_fstp_f32
+fold_addr x87m_fldenv32
+fold_addr x87m_fldenv16
+fold_addr x87m_fldcw
+fold_addr x87m_fnstenv32
+fold_addr x87m_fnstenv16
+fold_addr x87m_fnstcw
+fold_addr x87m_fild_i32
+fold_addr x87m_fisttp_i32
+fold_addr x87m_fist_i32
+fold_addr x87m_fistp_i32
+fold_addr x87m_fld_f80
+fold_addr x87m_fstp_f80
+fold_addr x87m_fld_f64
+fold_addr x87m_fisttp_i64
+fold_addr x87m_fst_f64
+fold_addr x87m_fstp_f64
+fold_addr x87m_frstor32
+fold_addr x87m_frstor16
+fold_addr x87m_fnsave32
+fold_addr x87m_fnsave16
+fold_addr x87m_fnstsw
+fold_addr x87m_fild_i16
+fold_addr x87m_fisttp_i16
+fold_addr x87m_fist_i16
+fold_addr x87m_fistp_i16
+fold_addr x87m_fbld
+fold_addr x87m_fild_i64
+fold_addr x87m_fbstp
+fold_addr x87m_fistp_i64
 .pushsection_rodata
 .global.name fold_addr_table_end
 .popsection

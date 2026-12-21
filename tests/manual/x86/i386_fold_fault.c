@@ -7,7 +7,8 @@
 // fault and again on restart (a load fused with the ops after it) shows up.
 // One case per folded gadget, the load fused with one and two ops, an MMX
 // source (its stash comes before the address), and a load across the page
-// boundary. Checked on an AMD Ryzen (gcc -m32).
+// boundary; and the x87 memory forms ("x87addr"), the stack's top and the
+// status word compared too. Checked on an AMD Ryzen (gcc -m32).
 #define _GNU_SOURCE
 #ifndef __x86_64__
 #pragma GCC target("sse2")
@@ -61,6 +62,29 @@ CASE(c_ld_op_op, "movss 8(%%ecx), %%xmm0\n\tmulss %%xmm1, %%xmm0\n\taddss %%xmm2
 CASE(c_ldd_op_op, "movsd 8(%%ecx), %%xmm0\n\tmulsd %%xmm1, %%xmm0\n\taddsd %%xmm0, %%xmm0")
 CASE(c_cross_ld, "movsd -12(%%ecx), %%xmm0\n\taddsd %%xmm1, %%xmm0")
 
+// x87: st(0) = the double at 64, the access at label 1, then the status word
+// to 80 and the top popped to 72.
+#define CASE87P(name, pre, body) \
+    static void name(uint32_t *st, char *base, uintptr_t *eip) { \
+        __asm__ volatile("fninit\n\tfldl 64(%0)\n\t" pre "\n\t" \
+            "call 2f\n2:\tpop %%eax\n\tlea 1f-2b(%%eax), %%eax\n\tmov %%eax, (%2)\n" \
+            "1:\t" body "\n\t" \
+            "fnstsw 80(%0)\n\tfstpl 72(%0)\n\tfninit" \
+            :: "r"(st), "c"(base), "r"(eip) : "eax", "memory"); }
+#define CASE87(name, body) CASE87P(name, "", body)
+CASE87(x_flds, "flds 8(%%ecx)")
+CASE87(x_fldl, "fldl 8(%%ecx)")
+CASE87(x_fadds, "fadds 8(%%ecx)")
+CASE87(x_fmull, "fmull 8(%%ecx)")
+CASE87(x_fdivrs, "fdivrs 8(%%ecx)")
+CASE87(x_fildl, "fildl 8(%%ecx)")
+CASE87(x_fiadds, "fiadds 8(%%ecx)")
+CASE87(x_fcompl, "fcompl 8(%%ecx)")
+CASE87(x_fsts, "fsts 8(%%ecx)")
+CASE87P(x_fstpl, "fld %%st(0)", "fstpl 8(%%ecx)")
+CASE87P(x_fistpl, "fld %%st(0)", "fistpl 8(%%ecx)")
+CASE87(x_fldt, "fldt 8(%%ecx)")
+
 typedef void case_fn(uint32_t *, char *, uintptr_t *);
 static const struct { const char *name; case_fn *fn; int store; long off; } cases[] = {
     {"movss load", c_movss_ld, 0, 0}, {"movsd load", c_movsd_ld, 0, 0},
@@ -71,6 +95,10 @@ static const struct { const char *name; case_fn *fn; int store; long off; } case
     {"paddd mm, mem", c_paddd_mm, 0, 0}, {"movss load+addss", c_ld_op, 0, 0},
     {"movss load+mulss+addss", c_ld_op_op, 0, 0}, {"movsd load+mulsd+addsd", c_ldd_op_op, 0, 0},
     {"movsd load across the page", c_cross_ld, 0, -12},
+    {"flds", x_flds, 0, 0}, {"fldl", x_fldl, 0, 0}, {"fadds", x_fadds, 0, 0},
+    {"fmull", x_fmull, 0, 0}, {"fdivrs", x_fdivrs, 0, 0}, {"fildl", x_fildl, 0, 0},
+    {"fiadds", x_fiadds, 0, 0}, {"fcompl", x_fcompl, 0, 0}, {"fsts", x_fsts, 1, 0},
+    {"fstpl", x_fstpl, 1, 0}, {"fistpl", x_fistpl, 1, 0}, {"fldt", x_fldt, 0, 0},
 };
 
 int main(void) {
@@ -89,9 +117,11 @@ int main(void) {
         // page-crossing case's access (disp -12) starts 4 bytes before it
         long adj = cases[i].off ? 16 : 0;
         char *gbase = good + PG - 8 + adj, *bbase = bad + PG - 8 + adj;
-        uint32_t ref[14], got[14];
-        for (int k = 0; k < 14; k++)
+        uint32_t ref[24], got[24];
+        for (int k = 0; k < 24; k++)
             ref[k] = 0x3f800000u + (uint32_t) (k * 0x10101u);
+        double x0 = 1.375;              // the x87 cases' st(0)
+        memcpy(&ref[16], &x0, 8);
         for (int k = 0; k < 2 * PG; k += 4) {
             uint32_t v = 0x40000000u + (uint32_t) k * 0x1001u;
             memcpy(good + k, &v, 4);

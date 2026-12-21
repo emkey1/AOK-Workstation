@@ -2984,15 +2984,15 @@ bool gen_addr(struct gen_state *state, struct modrm *modrm, bool seg_tls) {
 }
 #define g_addr() gen_addr(state, &modrm, seg_tls)
 
-// An i386 vector memory access [target][orig_ip][...] (the caller emits the
-// words after target): [fold_<target>_<base>][disp] for a base + disp
-// address (math.S fold_addr), else the address gadgets and [target].
-// xf_pair_fold says which, for gen_xf_pair.
-static void gen_i386_vec_access(struct gen_state *state, struct modrm *modrm, bool seg_tls,
-        void (*target)(void)) {
+// An i386 memory access [target][orig_ip][...] (the caller emits the words
+// after target): [fold_<target>_<base>][disp] for a base + disp address
+// (math.S fold_addr) when switch is on, else the address gadgets and
+// [target]. xf_pair_fold says which, for gen_xf_pair.
+static void gen_i386_fold_access(struct gen_state *state, struct modrm *modrm, bool seg_tls,
+        void (*target)(void), unsigned switch_bit) {
     state->xf_pair_fold = 0;
 #if defined(__aarch64__)
-    if ((i386_jit_fuse_mask() & JIT_FUSE_VADDR) && !seg_tls && modrm->type != modrm_mem_si &&
+    if ((i386_jit_fuse_mask() & switch_bit) && !seg_tls && modrm->type != modrm_mem_si &&
             modrm->base != reg_none && modrm->base < reg_count) {
         void (*f)(void) = i386_fold_for(target, (unsigned) modrm->base);
         if (f != NULL) {
@@ -3005,6 +3005,11 @@ static void gen_i386_vec_access(struct gen_state *state, struct modrm *modrm, bo
 #endif
     gen_addr(state, modrm, seg_tls);
     GEN(target);
+}
+// The vector accesses (switch vaddr)
+static void gen_i386_vec_access(struct gen_state *state, struct modrm *modrm, bool seg_tls,
+        void (*target)(void)) {
+    gen_i386_fold_access(state, modrm, seg_tls, target, JIT_FUSE_VADDR);
 }
 
 #include "jit/gen/fusion.inc"
