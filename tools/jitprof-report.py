@@ -269,7 +269,9 @@ def main():
     with open(args.profile) as f:
         for line in f:
             parts = line.split()
-            if len(parts) < 4:
+            # Only the instruction lines: "<abi>g" (arm64/riscv64 gadgets)
+            # and "<abi>x" (x86 gadgets) are other tools' views of a block.
+            if len(parts) < 4 or parts[0] not in MC_TRIPLES:
                 continue
             if parts[0] in X86_ABIS:
                 blocks[parts[0]].append((int(parts[1]), parts[3:]))
