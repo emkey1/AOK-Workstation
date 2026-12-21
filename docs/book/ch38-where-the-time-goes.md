@@ -50,7 +50,11 @@ Three readings:
 **i386 float at 7.3x is the worst case anywhere in the system**, and it is x87
 emulation — the software 80-bit arithmetic of Chapter 5. amd64's float is 3.9x
 rather than 7.3x because it uses SSE, which is most of why amd64 beats i386
-overall despite having far fewer optimizations.
+overall despite having far fewer optimizations. The table is from August 2026.
+Build 577 holds x87 registers as host doubles when a program asks for no more
+than 53 bits, as Windows programs under Wine do, and there i386 x87 is now as
+fast as i386 SSE (Section 5.8). A Linux program at the default extended
+precision, which is what this table measures, gained far less.
 
 **riscv64 ties aarch64**, which looks like a paradox and is the subject of the
 next section.
@@ -233,7 +237,8 @@ If cost is guest instruction count times a constant, there are exactly three
 ways to go faster, and every optimization in this book is one of them:
 
 **Fewer dispatches per guest instruction.** Fusion (Chapter 6). Worth 24–76%
-depending on shape, and amd64 has barely started.
+depending on shape. amd64 has the scalar SSE and compare-and-branch pairs of 577
+and little else.
 
 **Fewer guest instructions.** High-level emulation replaces a whole libc
 function with one call (Chapter 8); native programs remove the program's

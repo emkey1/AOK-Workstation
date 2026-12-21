@@ -488,8 +488,8 @@ the hardware: the Ryzen itself is one ulp off in about 2% of cases. `float80`
 in C remains what the interpreter and the x86_64-host backend run, and the
 model the gadgets were checked against.
 
-Build 577 made the gadgets faster without changing an answer. Add, subtract,
-multiply and divide take a hardware route when their operands fit a double
+Build 577 made the gadgets faster without changing an answer, in three steps.
+The first kept the 80-bit format. Add, subtract, multiply and divide take a hardware route when their operands fit a double
 (`x87_fast2` in `x87-arith.S`). An add or a multiply goes to the host's double
 unit only when its exact result is known in advance, from the operands'
 exponents and lowest set bits, to fit 53 bits: it is then exact, raises no host
@@ -507,6 +507,33 @@ every other store of the status word stores the byte too. A 3D transform in
 x87 code (#692) went from 234 to 150 ns a point on a Mac, at single precision
 from 237 to 151. `x87_kat_fast` holds the fast route to 62,208 of the Ryzen's
 answers, and `x87_top_paths` every way TOP is set without a push or a pop.
+
+The second step gave up the 80-bit format where nobody can tell. Throwaway
+builds had shown that the format was the cost, not finding TOP: with registers
+held as host doubles a game's arithmetic ran more than three times faster, and
+that is only correct if the program has asked for no more than a double's
+precision. Linux programs start at extended precision and stay there. Windows
+programs do not: Wine starts a thread at 53 bits and Direct3D 9 sets 24. So at
+those two settings a register holds a host double for as long as its value fits
+one, and C1, the status word's TOP and the exception flags are worked out only
+when something reads them. Anything awkward (a NaN, a denormal, a stack fault,
+an unmasked exception) goes the 80-bit way, for that one instruction
+(`x87-dbl.S`, whose header has the design). At extended precision the registers
+stay as they were, and that code pays 1 to 3%.
+
+The third step is Chapter 6's. A block is translated for the TOP and the tags the
+CPU has at that moment, the translator follows them through the block, and each
+gadget checks the guess in one halfword compare; a miss falls through to the
+ordinary gadgets, which are still in the stream behind it. On top of that the
+runs a compiler emits (`FLD`, `FMUL`, `FADDP`; `FXCH` and the store after it;
+`FCOMI` and its branch) are one gadget each. A run whose last instruction reads
+memory goes ahead only when the page is already in the TLB, so a fault still
+finds the instructions before it finished.
+
+`x87_held` runs 8,192 random sequences against the hardware's answers, under
+signals, and a quarter of them twice so that the translator's guesses miss. A
+million more agreed on an AMD Ryzen, an Arrow Lake, a Core i9-9980HK and the
+i386 guest.
 
 SSE and AVX had a chain of their own. Their gadgets compute on the host's
 vector unit, whose status register, FPSR, holds the guest's live MXCSR flags,

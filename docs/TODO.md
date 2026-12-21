@@ -29,6 +29,7 @@ commit is the record. The first ten were chips not started before the 556
 freeze (2026-09-25); their full text is in
 [future-release-queue.md](future-release-queue.md).
 
+- **577 is ready to release (2026-12-21): version 1.3.2, tag `builds/iSH-AOK_577` on the release-notes commit, which comes after the build bump (aeb49e47e).** Clean on the Mac gate (MBP5, all 15 passes, plus e2e on the Air) and on the A10X, each of the five roots booted. The A10X's Devuan6-riscv64 compiled the whole suite again (its compiler key had no cache entries: 1 h). Game kernel against 576, M2 medians: x87 PC=53 5.5x, PC=24 4.8x, extended 1.16x, i386 SSE 1.6x, amd64 SSE 1.3x. Left: TestFlight upload (archive on the Air from a clean clone of the tag), a Discord summary, and ssbert's M2 numbers on 577 (#692).
 - **x87 cost 1.4-2.5x scalar SSE on i386; both fixes landed 2026-12-20 for 577, now 1.1-1.2x (ssbert's benchmarks, #692; prompted by Need for Speed World). Left: what it buys NFS World.** Established: NFS World (M2 iPad, Wine plus a modified DXVK) runs races at 6-7 FPS and is CPU-bound: skipping all 732 draw calls per frame barely moved it. ssbert's matched benchmark (#692's zip; sources audited, they only read stdin, write stdout, read the clock and exit) does one 3D transform six ways. Median ns per point:
 
   | | M2 iPad (ssbert, 576) | M4 iPad (575 Debug app, same engine) | Air, `build-o2/ish` |

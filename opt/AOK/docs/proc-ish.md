@@ -238,7 +238,16 @@ commonly go together run as one gadget with one dispatch (`pair` on arm64,
 `fwd` on both, which hands a pair's first result to its second half in a host
 register rather than through the guest's register file.
 
-The newest, from 571, is `stitch` on arm64: a run of instructions that
+From 577 the i386 and amd64 guests have them for floating-point code. `ssepair`
+joins scalar SSE instructions that follow one another, and the load before
+them; `comisjcc` joins a floating-point compare and the branch after it. On i386
+only, `vaddr` and `x87addr` work out an SSE or x87 instruction's address in the
+same gadget as the access, `x87pair` joins runs of x87 instructions, and
+`x87top` finds x87 registers when code is translated. `x87dbl` holds x87
+registers as doubles while a program runs at single or double precision, on
+both guests; its switch is in `i386_jit_fuse`.
+
+From 571 there is `stitch` on arm64: a run of instructions that
 real programs execute together — the runs come from a table built by profiling
 a set of everyday workloads — runs as one stitched gadget with one dispatch,
 and with `fwd` on each step of the run can take its operand from the step

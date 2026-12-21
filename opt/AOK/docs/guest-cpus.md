@@ -61,6 +61,11 @@ Things worth knowing:
   mixes the two, or a signal handler that uses MMX, sees what real silicon shows.
 - **x87 arithmetic is exact to the hardware**, the transcendentals included
   (correctly rounded, which an AMD Ryzen itself is not in about 2% of cases).
+- **x87 is fast at single and double precision** (from 577), the settings
+  Windows programs run at: Wine starts each thread at 53 bits, and Direct3D 9
+  sets 24. Linux programs start at 64-bit extended precision, which is several
+  times slower here. For a program you build yourself, `gcc -msse2
+  -mfpmath=sse` avoids x87.
 - **None of the vector bits are set by the CLI built on an x86_64 Linux host.**
   That backend runs the interpreter, so it keeps them dark; the app, and the CLI
   on a Mac with Apple silicon, report them.
