@@ -2022,6 +2022,10 @@ static bool gen_i386_vec_mapped(struct gen_state *state, const struct i386_vec_g
         return true;
     GEN(m->gadget);
     GEN(s_idx | ((m->dst == VK_G ? 0 : d) << 4) | word_imm);
+    if (xf_comis_kind(m->gadget, false) >= 0) {
+        state->x86_fuse_op = 9;         // (u)comis + jcc (gen_try_fuse_jcc)
+        state->x86_fuse_end = state->size;
+    }
     if (m->dst == VK_G)
         gen_i386_gpr_out(state, d, 0);
     if (t != 8) {

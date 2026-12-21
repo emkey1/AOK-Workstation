@@ -122,6 +122,20 @@
     3:
 .endm
 
+# SF into %r14b, from res only while it is lazy: an eager setter ((u)comis*,
+# sahf, popf...) clears SF_RES and leaves res stale.
+.macro sf_res_or_flag
+    testl $SF_RES, CPU_flags_res(%_cpu)
+    jz 8131f
+    check_res
+    sets %r14b
+    jmp 8132f
+    8131:
+    testl $SF_FLAG, CPU_eflags(%_cpu)
+    setnz %r14b
+    8132:
+.endm
+
 .macro do_jump cond, target
     # please tell me if you know a better way
     .ifc \cond,o
@@ -141,14 +155,12 @@
     .else; .ifc \cond,p
         res_or_flag p, PF_RES, PF_FLAG, \target
     .else; .ifc \cond,sxo
-        check_res
-        sets %r14b
+        sf_res_or_flag
         xorb CPU_of(%_cpu), %r14b
         jnz \target
     .else; .ifc \cond,sxoz
-        check_res
-        jz \target
-        sets %r14b
+        res_or_flag z, ZF_RES, ZF_FLAG, \target
+        sf_res_or_flag
         xorb CPU_of(%_cpu), %r14b
         jnz \target
     .endif; .endif; .endif; .endif; .endif; .endif; .endif; .endif

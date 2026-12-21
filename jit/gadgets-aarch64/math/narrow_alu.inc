@@ -2252,6 +2252,76 @@ amd64_xf_comis ucomiss, s, 4s, fcmp
 amd64_xf_comis comisd, d, 2d, fcmpe
 amd64_xf_comis ucomisd, d, 2d, fcmp
 
+# (U)COMISS/SD and the jcc after it as one gadget (gen.c gen_amd64_try_fuse_jcc
+# and gen_try_fuse_jcc, ops 9 and 10): the compare and its EFLAGS exactly as
+# above, then the branch on the flag word still in w15 (CF bit 0, PF bit 2, ZF
+# bit 6; OF and SF are 0, so o, s and sxo are never taken and sxoz is ZF).
+# Streams: amd64 register form [g][word][taken][else]; amd64 memory form
+# [g][meta][disp][next_ip][imm][taken][else]; i386 (a memory source is a load
+# into xmm15 first) [g][word][taken][else]. Taken/else as jmp_<cond> and
+# amd64_jcc_<cond>, so the targets chain and are patched the same way.
+.macro xf_comis_branch cond, off, chain
+    .ifc \cond,c
+        tbnz w15, 0, 8121f
+    .endif
+    .ifc \cond,z
+        tbnz w15, 6, 8121f
+    .endif
+    .ifc \cond,sxoz
+        tbnz w15, 6, 8121f
+    .endif
+    .ifc \cond,cz
+        tbnz w15, 0, 8121f
+        tbnz w15, 6, 8121f
+    .endif
+    .ifc \cond,p
+        tbnz w15, 2, 8121f
+    .endif
+    ldr  _ip, [_ip, \off + 8]
+    \chain
+8121:
+    ldr  _ip, [_ip, \off]
+    \chain
+.endm
+.macro xf_comis_jcc name, t, a, cmp, cond
+    xf_frame_r \name\()_jr_\cond
+    xf_consts \t
+    xf_lanes \t, 0
+    xf_pre2 \a, 0
+    \cmp \t\()4, \t\()5
+    amd64_v_comis_flags
+    xf_comis_branch \cond, 8, amd64_chain_ip
+    xf_frame_r \name\()_ji_\cond
+    xf_consts \t
+    xf_lanes \t, 0
+    xf_pre2 \a, 0
+    \cmp \t\()4, \t\()5
+    amd64_v_comis_flags
+    xf_comis_branch \cond, 8, chain_ip
+.ifc \t,s
+    xf_frame_m \name\()_jm_\cond, 4
+.else
+    xf_frame_m \name\()_jm_\cond, 8
+.endif
+    xf_consts \t
+    xf_lanes \t, 0
+    xf_pre2 \a, 0
+    \cmp \t\()4, \t\()5
+    amd64_v_comis_flags
+    xf_comis_branch \cond, 32, amd64_chain_ip
+.ifc \t,s
+    amd64_vread_bullshit 4, xf_\name\()_jm_\cond\()_m
+.else
+    amd64_vread_bullshit 8, xf_\name\()_jm_\cond\()_m
+.endif
+.endm
+.irp cond, o, c, z, cz, s, p, sxo, sxoz
+    xf_comis_jcc comiss, s, 4s, fcmpe, \cond
+    xf_comis_jcc ucomiss, s, 4s, fcmp, \cond
+    xf_comis_jcc comisd, d, 2d, fcmpe, \cond
+    xf_comis_jcc ucomisd, d, 2d, fcmp, \cond
+.endr
+
 # movhlps (0F 12, mod==3): dst.low = src.high. movlhps (0F 16, mod==3):
 # dst.high = src.low. packed = src(0-3) | dst(4-7). gret 1.
 .gadget amd64_v_movhlps_reg

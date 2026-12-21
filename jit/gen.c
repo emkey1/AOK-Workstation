@@ -939,6 +939,45 @@ static void gen_amd64_jmp_rel(struct gen_state *state, guest_addr_t target_ip) {
 // branch ends the block; a flush emitted after it never runs on the taken
 // path) -- rewind the cmp words, emit the flush, re-emit. Runtime-safe:
 // the store-back doesn't disturb the host cache registers the cmp reads.
+#if defined(__aarch64__)
+// (U)COMISS/SD + jcc (math.S xf_comis_jcc), for both x86 front ends: the
+// compare's own gadget (0-3: comiss ucomiss comisd ucomisd), or -1.
+extern void gadget_amd64_xf_comiss_r(void), gadget_amd64_xf_ucomiss_r(void),
+       gadget_amd64_xf_comisd_r(void), gadget_amd64_xf_ucomisd_r(void),
+       gadget_amd64_xf_comiss_m(void), gadget_amd64_xf_ucomiss_m(void),
+       gadget_amd64_xf_comisd_m(void), gadget_amd64_xf_ucomisd_m(void);
+static int xf_comis_kind(void (*g)(void), bool mem) {
+    static void (*const r[4])(void) = {gadget_amd64_xf_comiss_r, gadget_amd64_xf_ucomiss_r,
+        gadget_amd64_xf_comisd_r, gadget_amd64_xf_ucomisd_r};
+    static void (*const m[4])(void) = {gadget_amd64_xf_comiss_m, gadget_amd64_xf_ucomiss_m,
+        gadget_amd64_xf_comisd_m, gadget_amd64_xf_ucomisd_m};
+    for (int i = 0; i < 4; i++)
+        if (g == (mem ? m : r)[i])
+            return i;
+    return -1;
+}
+#define XF_CJ_CONDS(X, n, f) X(n, f, o) X(n, f, c) X(n, f, z) X(n, f, cz) X(n, f, s) X(n, f, p) X(n, f, sxo) X(n, f, sxoz)
+#define XF_CJ_DECL(n, f, c) extern void gadget_amd64_xf_##n##_j##f##_##c##_r(void), \
+    gadget_amd64_xf_##n##_jm_##c##_m(void);
+#define XF_CJ_DECL_N(X, f) XF_CJ_CONDS(X, comiss, f) XF_CJ_CONDS(X, ucomiss, f) \
+    XF_CJ_CONDS(X, comisd, f) XF_CJ_CONDS(X, ucomisd, f)
+XF_CJ_DECL_N(XF_CJ_DECL, r) XF_CJ_DECL_N(XF_CJ_DECL, i)
+#define XF_CJ_ROW(n, f, c) gadget_amd64_xf_##n##_j##f##_##c##_r,
+#define XF_CJ_ROWM(n, f, c) gadget_amd64_xf_##n##_jm_##c##_m,
+// form: 0 amd64 register, 1 i386 register, 2 amd64 memory; cond as do_jump's
+static void (*xf_comis_jcc_gadget(int kind, unsigned cond, int form))(void) {
+    static void (*const t[3][4][8])(void) = {
+        {{XF_CJ_CONDS(XF_CJ_ROW, comiss, r)}, {XF_CJ_CONDS(XF_CJ_ROW, ucomiss, r)},
+         {XF_CJ_CONDS(XF_CJ_ROW, comisd, r)}, {XF_CJ_CONDS(XF_CJ_ROW, ucomisd, r)}},
+        {{XF_CJ_CONDS(XF_CJ_ROW, comiss, i)}, {XF_CJ_CONDS(XF_CJ_ROW, ucomiss, i)},
+         {XF_CJ_CONDS(XF_CJ_ROW, comisd, i)}, {XF_CJ_CONDS(XF_CJ_ROW, ucomisd, i)}},
+        {{XF_CJ_CONDS(XF_CJ_ROWM, comiss, m)}, {XF_CJ_CONDS(XF_CJ_ROWM, ucomiss, m)},
+         {XF_CJ_CONDS(XF_CJ_ROWM, comisd, m)}, {XF_CJ_CONDS(XF_CJ_ROWM, ucomisd, m)}},
+    };
+    return t[form][kind][cond & 7];
+}
+#endif
+
 static bool gen_amd64_try_fuse_jcc(struct gen_state *state, unsigned cc) {
 #if defined(__aarch64__)
     extern void gadget_amd64_fused_cmp_ri_o(void), gadget_amd64_fused_cmp_ri_c(void),
@@ -963,6 +1002,27 @@ static bool gen_amd64_try_fuse_jcc(struct gen_state *state, unsigned cc) {
     };
     if (state->x86_fuse_op < 3 || state->x86_fuse_end != state->size)
         return false;
+    if (state->x86_fuse_op == 9 || state->x86_fuse_op == 10) {
+        // (U)COMISS/SD + jcc (math.S xf_comis_jcc): the register form
+        // [g][word] (op 9) or the memory form [g][meta][disp][next_ip][imm]
+        // (op 10) becomes the fused gadget with the same words.
+        if (!(amd64_jit_fuse_mask() & JIT_FUSE_AMD64_COMISJCC))
+            return false;
+        bool mem = state->x86_fuse_op == 10;
+        unsigned nops = mem ? 4 : 1, slot = state->size - 1 - nops;
+        int k = xf_comis_kind((void (*)(void)) state->block->code[slot], mem);
+        if (k < 0)
+            return false;
+        unsigned long saved[4];
+        for (unsigned i = 0; i < nops; i++)
+            saved[i] = state->block->code[slot + 1 + i];
+        state->size = slot;
+        gen_amd64_sync_reg_cache(state, false);
+        gen(state, (unsigned long) xf_comis_jcc_gadget(k, (cc >> 1) & 7, mem ? 2 : 0));
+        for (unsigned i = 0; i < nops; i++)
+            gen(state, saved[i]);
+        return true;
+    }
     if (state->x86_fuse_op == 7 || state->x86_fuse_op == 8) {
         // test + jcc: the same for a per-register test of rax..rdi (amd64_tst,
         // op 7; amd64_tsi + imm, op 8), into math.S amd64_ftr/fti.
@@ -2730,6 +2790,17 @@ static inline bool gen_try_fuse_jcc(struct gen_state *state, int cond) {
 #if defined(__aarch64__)
     if (state->x86_fuse_op == 0 || state->x86_fuse_end != state->size)
         return false;
+    extern gadget_t sub_gadgets[], and_gadgets[];
+    extern gadget_t fused_cmp32_gadgets[], fused_test32_gadgets[];
+    extern gadget_t fused_cmp8_gadgets[], fused_test8_gadgets[];
+    if (state->x86_fuse_op == 9) {
+        // (U)COMISS/SD + jcc (math.S xf_comis_jcc): [g][word] -> [fused][word]
+        int k = xf_comis_kind((void (*)(void)) state->block->code[state->size - 2], false);
+        if (k < 0 || !(i386_jit_fuse_mask() & JIT_FUSE_COMISJCC))
+            return false;
+        state->block->code[state->size - 2] = (unsigned long) xf_comis_jcc_gadget(k, (unsigned) cond, 1);
+        return true;
+    }
     extern gadget_t sub_gadgets[], and_gadgets[];
     extern gadget_t fused_cmp32_gadgets[], fused_test32_gadgets[];
     extern gadget_t fused_cmp8_gadgets[], fused_test8_gadgets[];

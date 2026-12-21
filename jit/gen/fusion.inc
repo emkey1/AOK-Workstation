@@ -748,6 +748,7 @@ static const struct jit_fuse_entry i386_fuse_names[] = {
     {"alurr", JIT_FUSE_ALURR}, {"shift", JIT_FUSE_SHIFT}, {"incdec", JIT_FUSE_INCDEC},
     {"movimm", JIT_FUSE_MOVI}, {"movx", JIT_FUSE_MOVX}, {"imul", JIT_FUSE_IMUL},
     {"addrsi", JIT_FUSE_ADDRSI}, {"cmprr", JIT_FUSE_CMPRR}, {"ssepair", JIT_FUSE_SSEPAIR},
+    {"comisjcc", JIT_FUSE_COMISJCC},
 };
 static const struct jit_fuse_entry arm64_fuse_names[] = {
     {"bcond", JIT_FUSE_A64_BCOND}, {"ldst", JIT_FUSE_A64_LDST},
@@ -770,6 +771,7 @@ static const struct jit_fuse_entry amd64_fuse_names[] = {
     {"memr", JIT_FUSE_AMD64_MEMR}, {"shiftr", JIT_FUSE_AMD64_SHIFTR},
     {"incdecr", JIT_FUSE_AMD64_INCDECR}, {"resident", JIT_FUSE_AMD64_RESIDENT},
     {"retcache", JIT_FUSE_AMD64_RETCACHE}, {"ssepair", JIT_FUSE_AMD64_SSEPAIR},
+    {"comisjcc", JIT_FUSE_AMD64_COMISJCC},
 };
 
 static const struct jit_fuse_domain jit_fuse_domains[] = {

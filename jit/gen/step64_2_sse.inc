@@ -603,6 +603,10 @@
                     gen(state, (unsigned long) g[0]);
                     gen(state, (unsigned long) src | ((unsigned long) dst << 4) | ((unsigned long) imm << 8));
                 }
+                if (insn.op2 == 0x2e || insn.op2 == 0x2f) {
+                    state->x86_fuse_op = 9;     // (u)comis + jcc (gen_amd64_try_fuse_jcc)
+                    state->x86_fuse_end = state->size;
+                }
             } else {
                 gen_amd64_flush_reg_cache(state);
                 gen_amd64_flush_rip(state);
@@ -613,6 +617,10 @@
                 gen(state, (unsigned long) imm);
                 if (!has_imm)
                     gen_xf_pair_note_mem(state, g[0], amd64_jit_fuse_mask() & JIT_FUSE_AMD64_SSEPAIR);
+                if (insn.op2 == 0x2e || insn.op2 == 0x2f) {
+                    state->x86_fuse_op = 10;    // its memory form
+                    state->x86_fuse_end = state->size;
+                }
             }
             gen_amd64_defer_rip(state, next_ip);
             return true;

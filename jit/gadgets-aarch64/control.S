@@ -198,17 +198,41 @@
         tbz w8, 0, \target
     3:
     .else N .ifc \cond,sxo
+        /* SF from res only while it is lazy: an eager setter ((u)comis*,
+         * sahf, popf...) clears SF_RES and leaves res stale. */
+        ldr w8, [_cpu, CPU_flags_res]
+        tbz w8, 2/*SF_RES*/, 8131f
         ldr w8, [_cpu, CPU_res]
         cmp w8, 0
         cset w8, lt
+        b 8132f
+    8131:
+        ldr w8, [_cpu, CPU_eflags]
+        ubfx w8, w8, 7, 1
+    8132:
         ldrb w9, [_cpu, CPU_of]
         cmp w8, w9
         b.ne \target
     .else N .ifc \cond,sxoz
+        /* ZF and SF each from res or eflags, as z and s do */
+        ldr w8, [_cpu, CPU_flags_res]
+        tbz w8, 1/*ZF_RES*/, 8133f
+        ldr w9, [_cpu, CPU_res]
+        cbz w9, \target
+        b 8134f
+    8133:
+        ldr w9, [_cpu, CPU_eflags]
+        tbnz w9, 6, \target
+    8134:
+        tbz w8, 2/*SF_RES*/, 8135f
         ldr w8, [_cpu, CPU_res]
         cmp w8, 0
-        b.eq \target
         cset w8, lt
+        b 8136f
+    8135:
+        ldr w8, [_cpu, CPU_eflags]
+        ubfx w8, w8, 7, 1
+    8136:
         ldrb w9, [_cpu, CPU_of]
         cmp w8, w9
         b.ne \target
