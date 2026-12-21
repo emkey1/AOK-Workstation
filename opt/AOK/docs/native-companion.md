@@ -2,13 +2,13 @@
 
 A [native-mode](native-mode.md) root has no distribution, so it has no
 package manager. It can keep a second filesystem that has one: its
-**companion**, Devuan 6 arm64, installed beside it and named `Devuan`. apt
-works there, what it installs runs from there, and the
+**companion**, Devuan 6 arm64, installed beside it and named `Devuan`, or a
+Devuan arm64 filesystem you have installed already. apt works there, what it installs runs from there, and the
 [Wayland desktop](native-mode.md#a-desktop) lives there too. The booted root
 stays native.
 
 ```sh
-sudo apt install htop      # the first time, offers to install the companion
+sudo apt install htop      # the first time, offers to set up the companion
 htop                       # in a new login
 ```
 
@@ -59,9 +59,11 @@ and, as for any root entered this way, `/proc`, `/sys`, `/dev`, `/run` and
   there is not the one here.
 - **Outside `/home` and `/tmp`, files are not shared.** A program from the
   companion that writes to `/var` or `/opt` writes to the companion's.
-- **Services do not start.** The companion is never booted, so package
-  scripts are told not to start daemons (`/usr/sbin/policy-rc.d`). Run one
-  yourself, or from this root's [`/etc/rc.d`](native-mode.md).
+- **Services do not start.** Entered from the native root, the companion is
+  not booted, so package scripts are told not to start daemons
+  (`/usr/sbin/policy-rc.d`). Run one yourself, or from this root's
+  [`/etc/rc.d`](native-mode.md). If you also boot that filesystem on its own,
+  services start there as usual: the same `policy-rc.d` lets them.
 - **Space**: the Devuan base is a few hundred MB before the first package.
 
 ## AOK-Workstation's own packages
@@ -99,10 +101,18 @@ any other Devuan 6 filesystem, when run as root while that one is booted.
 `sudo apt ...` offers to do this the first time. By hand:
 
 ```sh
-sudo sh /AOK/tools/setup-companion.sh               # install and prepare
+sudo sh /AOK/tools/setup-companion.sh               # set up and prepare
 sudo sh /AOK/tools/setup-companion.sh --root NAME   # use a Devuan arm64 filesystem you have
+sudo sh /AOK/tools/setup-companion.sh --new         # install a new one, without asking
 sudo sh /AOK/tools/setup-companion.sh --user LOGIN  # give another account the companion
 ```
+
+With no companion yet and none named `Devuan`, it lists the Devuan arm64
+filesystems you have installed and asks whether to use one instead of
+downloading another. One you also boot on its own works as a companion. Its
+files stay as they are; it gets this root's accounts, AOK-Workstation's
+package source, a `sudoers` and zsh start-up files if it had none, and
+settings that apply only while it is entered from here.
 
 It is safe to run again; what is done is kept.
 

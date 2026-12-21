@@ -33,17 +33,24 @@ if ! aok_companion_root_find; then
     esac
     cat >&2 <<'NOTE'
 A native filesystem has no packages of its own. apt works in its companion:
-a Devuan filesystem installed beside this one, where packages are kept and
-run from under emulation, found by name from here. It is not installed yet
-(a download of a few hundred MB).
+a Devuan filesystem beside this one, where packages are kept and run from
+under emulation, found by name from here.
 NOTE
-    [ "$(id -u)" = 0 ] || die "Install it with: sudo sh /AOK/tools/setup-companion.sh"
-    [ -t 0 ] || die "Install it with: sh /AOK/tools/setup-companion.sh"
-    printf 'Install it now? [y/N] ' >&2
+    have=$(aok_companion_candidates)
+    if [ -n "$have" ]; then
+        printf '%s\n' "None is set up yet. A Devuan filesystem you have installed can be" \
+            "used (you are asked which next), or a new one installed." >&2
+        printf '%s\n' "$have" | while IFS= read -r r; do printf '    %s\n' "$r" >&2; done
+    else
+        printf '%s\n' "It is not installed yet (a download of a few hundred MB)." >&2
+    fi
+    [ "$(id -u)" = 0 ] || die "Set it up with: sudo sh /AOK/tools/setup-companion.sh"
+    [ -t 0 ] || die "Set it up with: sh /AOK/tools/setup-companion.sh"
+    printf 'Set it up now? [y/N] ' >&2
     IFS= read -r answer || answer=
     case "$answer" in
         y|Y|yes|Yes|YES) ;;
-        *) die "Not installed. Later: sudo sh /AOK/tools/setup-companion.sh" ;;
+        *) die "Not set up. Later: sudo sh /AOK/tools/setup-companion.sh" ;;
     esac
     sh /AOK/tools/setup-companion.sh || exit $?
     aok_companion_root_find || die "$cmd: $AOK_COMPANION_PROBLEM"

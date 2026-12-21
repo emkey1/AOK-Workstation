@@ -85,6 +85,17 @@ aok_companion_root_find() {
     AOK_COMPANION_DIR=$_aok_dir
 }
 
+# The installed filesystems that could be a companion without a download:
+# Devuan (or Debian) arm64 ones -- apt-get, and arm64's library directory --
+# one name a line. setup-companion.sh offers them before installing another.
+aok_companion_candidates() {
+    for _aok_d in "$AOK_COMPANION_ROOTS_DIR"/*; do
+        [ -x "$_aok_d/usr/bin/apt-get" ] || continue
+        [ -d "$_aok_d/usr/lib/aarch64-linux-gnu" ] || continue
+        printf '%s\n' "${_aok_d##*/}"
+    done
+}
+
 # The path of COMMAND in the companion at DIR, or nothing.
 aok_companion_which() {
     for _aok_d in $AOK_COMPANION_BIN_DIRS; do

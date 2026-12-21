@@ -215,6 +215,13 @@ case "${1:-}" in
     check foreign_libs_script_here "aok-native $O/usr/local/bin/nm_script a" "$($O/usr/local/bin/nm_script a 2>&1)"
     echo root > /proc/ish/foreign_exec
     rm -f $O/usr/local/bin/nm_script $O/usr/local/bin/nm_env
+    # setup-companion.sh offers an installed Devuan arm64 filesystem before
+    # downloading one (issue #647), and the policy-rc.d it writes tells being
+    # entered from here from being booted by whether / is pid 1's root.
+    check foreign_companion_candidate Other \
+        "$(. /AOK/tools/companion-root.sh; aok_companion_candidates)"
+    check foreign_pid1_root_inside differ \
+        "$($O/bin/sh -c 'if [ /proc/1/root/. -ef / ]; then echo same; else echo differ; fi' 2>&1)"
     umount $O/etc/hosts $O/etc/hostname 2>/dev/null
     cat /tmp/nm_hosts.saved > /etc/hosts
     if [ "$had_hostname" = 1 ]; then cat /tmp/nm_hostname.saved > /etc/hostname; else rm -f /etc/hostname; fi

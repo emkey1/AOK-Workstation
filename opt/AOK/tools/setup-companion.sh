@@ -16,10 +16,18 @@
 # `sudo apt install ...` offers to run it the first time, and
 # setup-native-wayland.sh runs it before installing a desktop.
 #
+# Which filesystem: the one already set up, else one named Devuan, else --
+# asked on a terminal -- a Devuan arm64 filesystem you have installed, else a
+# new one from the catalogue. Using one you also boot is fine: the changes
+# below only apply when it is entered from here, apart from the accounts and
+# the files it did not have (sudoers, zshrc) and AOK-Workstation's package
+# source.
+#
 # Options:
 #   --root NAME    use a Devuan arm64 filesystem that is already installed
 #                  (Filesystems, or manage-roots.sh list) instead of
 #                  installing one
+#   --new          install a new one, without asking about those
 #   --user LOGIN   give this account the companion; repeatable. The default
 #                  is every account here with a uid of 1000 or more
 #   -h, --help     this text
@@ -33,8 +41,8 @@
 #   - each account gets the same name, uid, gid, home, shell and password
 #     there, so a file in the shared /home has one owner, and sudo asks the
 #     same question;
-#   - /usr/sbin/policy-rc.d there says no to starting services, because that
-#     filesystem is never booted while this is how it is used;
+#   - /usr/sbin/policy-rc.d there says no to starting services while it is
+#     entered from another root, not booted (booted, services start as usual);
 #   - its package lists are fetched (apt-get update) if it has none.
 #
 # Safe to run again: every step is skipped where it is already done, and a
@@ -62,10 +70,12 @@ usage() { awk '/^# ------/ { n++; next } n == 1 { sub(/^# ?/, ""); print }' "$0"
 
 ROOT_NAME=
 USERS=
+NEW=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --root) [ $# -ge 2 ] || die "--root needs a name"; ROOT_NAME=$2; shift ;;
         --user) [ $# -ge 2 ] || die "--user needs a login"; USERS="$USERS $2"; shift ;;
+        --new) NEW=1 ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown argument: $1 (try --help)" ;;
     esac
@@ -82,6 +92,47 @@ EXPLICIT_ROOT=$ROOT_NAME
 W="$AOK_COMPANION_ROOTS_DIR/$ROOT_NAME"
 
 roots_now() { ls "$AOK_COMPANION_ROOTS_DIR" 2>/dev/null || true; }
+
+# Nothing set up and nothing named Devuan: a Devuan arm64 filesystem that is
+# installed already saves a download of a few hundred MB, so it is offered
+# first (issue #647). Asked only on a terminal; otherwise a new one, as before.
+if [ ! -x "$W/bin/sh" ] && [ -z "$EXPLICIT_ROOT" ] && [ "$NEW" = 0 ] \
+        && ! aok_companion_root_name > /dev/null 2>&1; then
+    have=$(aok_companion_candidates)
+    if [ -n "$have" ]; then
+        log "A Devuan arm64 filesystem is installed already"
+        n=0
+        while IFS= read -r r; do
+            n=$((n + 1))
+            note "$n) $r"
+        done <<EOF
+$have
+EOF
+        note "It can be this root's companion instead of a new download. Its own"
+        note "files stay as they are; it gets this root's accounts (same uid),"
+        note "AOK-Workstation's package source, and settings that apply only when"
+        note "it is entered from here. Booting it later works as before."
+        if [ -t 0 ]; then
+            printf '    Use which? [1-%s, n = install a new one, q = quit] (1) ' "$n"
+            IFS= read -r answer || answer=q
+            case "$answer" in
+                ''|1) pick=1 ;;
+                n|N|new) pick= ;;
+                q|Q) die "nothing was changed" ;;
+                *[!0-9]*) die "not one of the choices: $answer (nothing was changed)" ;;
+                *) [ "$answer" -le "$n" ] || die "not one of the choices: $answer (nothing was changed)"
+                   pick=$answer ;;
+            esac
+            if [ -n "$pick" ]; then
+                ROOT_NAME=$(printf '%s\n' "$have" | sed -n "${pick}p")
+                EXPLICIT_ROOT=$ROOT_NAME
+                W="$AOK_COMPANION_ROOTS_DIR/$ROOT_NAME"
+            fi
+        else
+            note "Installing a new one; to use one of these: $0 --root NAME"
+        fi
+    fi
+fi
 
 if [ ! -x "$W/bin/sh" ]; then
     [ -z "$EXPLICIT_ROOT" ] || die "no filesystem named '$ROOT_NAME' at $W (sudo sh /AOK/tools/manage-roots.sh list)"
@@ -141,14 +192,19 @@ note "its /etc/aok-binds shares this root's /home and /tmp, its hosts, hostname,
 note "resolv.conf and time zone"
 [ -s /etc/resolv.conf ] || warn "this root has no /etc/resolv.conf; package downloads will fail until it does"
 
-if [ ! -e "$W/usr/sbin/policy-rc.d" ]; then
+# Ours from before build 577 said no even when the filesystem was booted; it is
+# replaced. Anyone else's is left alone.
+if [ ! -e "$W/usr/sbin/policy-rc.d" ] || {
+        grep -q '^# Written by setup-companion.sh' "$W/usr/sbin/policy-rc.d" 2>/dev/null &&
+        ! grep -q 'proc/1/root' "$W/usr/sbin/policy-rc.d"; }; then
     printf '%s\n' '#!/bin/sh' \
-        '# Written by setup-companion.sh: this filesystem is entered from a' \
-        '# native root, not booted, so package scripts must not start services.' \
-        '# Delete this file if you boot it on its own.' \
+        '# Written by setup-companion.sh: entered from a native root rather than' \
+        '# booted, this filesystem is not where pid 1 runs, and package scripts' \
+        '# must not start services in it. Booted, they start as usual.' \
+        '[ /proc/1/root/. -ef / ] && exit 0' \
         'exit 101' > "$W/usr/sbin/policy-rc.d"
     chmod 755 "$W/usr/sbin/policy-rc.d"
-    note "package scripts will not start services there (policy-rc.d)"
+    note "package scripts will not start services there unless it is booted (policy-rc.d)"
 fi
 
 # AOK-Workstation's own packages (PSCAL), from its apt repository. Once only:
