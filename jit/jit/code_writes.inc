@@ -415,7 +415,7 @@ static bool jit_code_written(struct jit *jit, guest_addr_t ip) {
     return jit->code_writes[jit_code_write_slot(key)].seq != 0;
 }
 
-static struct jit_block *jit_block_compile(addr_t ip, struct tlb *tlb);
+static struct jit_block *jit_block_compile(addr_t ip, struct tlb *tlb, const struct cpu_state *cpu);
 static struct jit_block *jit_block_compile_amd64(guest_addr_t ip, struct tlb *tlb,
         bool *fallback_to_interp);
 
@@ -423,10 +423,10 @@ static struct jit_block *jit_block_compile_amd64(guest_addr_t ip, struct tlb *tl
 // so the decoder sees one version of it: see tlb_fetch_snapshot_begin in
 // emu/tlb.c for the torn decode this prevents. Called after
 // jit_code_write_prepare, so a store after the copy is noted as usual.
-static struct jit_block *jit_compile_consistent(guest_addr_t ip, struct tlb *tlb, bool check) {
+static struct jit_block *jit_compile_consistent(guest_addr_t ip, struct tlb *tlb, bool check, const struct cpu_state *cpu) {
     if (check)
         tlb_fetch_snapshot_begin(tlb, ip);
-    struct jit_block *block = jit_block_compile((addr_t) ip, tlb);
+    struct jit_block *block = jit_block_compile((addr_t) ip, tlb, cpu);
     if (check)
         tlb_fetch_snapshot_end();
     return block;

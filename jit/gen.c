@@ -1378,6 +1378,8 @@ bool gen_start(guest_addr_t addr, struct gen_state *state) {
     state->x86_fuse_op = 0;
     state->x87_run = 0;
     state->x87_run_end = 0;
+    state->x87_known = false;
+    state->x87_k.end = 0;
     state->x86_fuse_start = 0;
     state->xf_pair_end = 0;
     state->xf_pair_op = 0;
@@ -2901,6 +2903,9 @@ static void (*x87_comi_jcc_gadget(void (*g)(void), int cond))(void) {
 }
 #endif
 
+#if defined(__aarch64__)
+static void x87_known_comi_jcc(struct gen_state *state, int cond);
+#endif
 static inline bool gen_try_fuse_jcc(struct gen_state *state, int cond) {
 #if defined(__aarch64__)
     if (state->x86_fuse_op == 0 || state->x86_fuse_end != state->size)
@@ -2920,6 +2925,7 @@ static inline bool gen_try_fuse_jcc(struct gen_state *state, int cond) {
         void (*f)(void) = x87_comi_jcc_gadget((void (*)(void)) *g, cond);
         if (f != NULL)
             *g = (unsigned long) f;
+        x87_known_comi_jcc(state, cond);
         return false;
     }
     extern gadget_t sub_gadgets[], and_gadgets[];

@@ -280,6 +280,7 @@ x87_pop1_here
 # Arithmetic and compares with a memory operand: ST(0) op m.
 #include "x87-mem.S"
 #include "x87-chain.S"
+#include "x87-known.S"
 
 # The control and status words. FLDCW keeps the bits that exist (bit 6 reads
 # as 1) and recomputes ES.

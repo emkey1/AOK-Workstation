@@ -129,6 +129,9 @@ x87_com_rr ucom, 0
     and w8, w8, 7
     strb w15, [_cpu, CPU_x87_valid]
     strb w8, [_cpu, CPU_x87_top]
+    xd_comi_flags
+.endm
+.macro xd_comi_flags
     xd_lazy_keep w5, w6
     fcmp d0, d1
     cset w9, mi                     // X87_EFL_CF

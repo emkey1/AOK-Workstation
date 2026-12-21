@@ -1207,9 +1207,12 @@ void helper_rdtsc(struct cpu_state *cpu);
         void (*xg)(void) = x87_mem_gadget(false, op, modrm.opcode, OP_SIZE == 16); \
         if (xg == NULL) \
             UNDEFINED; \
-        gen_i386_fold_access(state, &modrm, seg_tls, xg, JIT_FUSE_X87ADDR); \
-        GEN(state->orig_ip); \
-        x87_fuse_mem(state, xg); \
+        if (!x87_known_mem(state, &modrm, seg_tls, xg)) { \
+            gen_i386_fold_access(state, &modrm, seg_tls, xg, JIT_FUSE_X87ADDR); \
+            GEN(state->orig_ip); \
+            x87_fuse_mem(state, xg); \
+        } \
+        x87_known_after(state, op, modrm.opcode, 8); \
         break; \
     } \
     unsigned long ximm; \
@@ -1222,9 +1225,12 @@ void helper_rdtsc(struct cpu_state *cpu);
         g(fstsw_ax); \
         break; \
     } \
-    GEN(xg); \
-    GEN(x87_word(ximm, false, false, state->orig_ip)); \
-    x87_fuse_reg(state, xg, ximm); \
+    if (!x87_known_reg(state, xg, ximm)) { \
+        GEN(xg); \
+        GEN(x87_word(ximm, false, false, state->orig_ip)); \
+        x87_fuse_reg(state, xg, ximm); \
+    } \
+    x87_known_after(state, op, modrm.opcode, modrm.rm_opcode); \
 } while (0)
 #else
 // An x86_64 host: no x87.S, so emu/fpu.c through the helper gadgets.

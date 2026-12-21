@@ -43,6 +43,18 @@
         fsub \r, \b, \a
         .set xc_opn, 2
     .endif
+    .ifc \op,div
+        fcmp \b, 0.0
+        b.eq \slow
+        fdiv \r, \a, \b
+        .set xc_opn, 4
+    .endif
+    .ifc \op,divr
+        fcmp \a, 0.0
+        b.eq \slow
+        fdiv \r, \b, \a
+        .set xc_opn, 5
+    .endif
     .if \sgl
         xd_inrange \r, XD_SGL_LO, XD_SGL_SPAN, \slow
         fcvt s5, \r

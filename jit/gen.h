@@ -109,6 +109,19 @@ struct gen_state {
     // gadget's address was folded into it. Zeroed by gen_start.
     unsigned x87_run_end, x87_run_slot, x87_run_fold;
     int x87_run;
+    // i386 (gen/x87_known.inc): the x87 stack as it is taken to be at this
+    // instruction, if anything is; and the run a fused gadget may go on from:
+    // the stream size where it started and ends (0 = none), the stack before
+    // it, its first gadget, address and words.
+    bool x87_known;
+    uint8_t x87_ktop, x87_kvalid;
+    struct {
+        unsigned start, end;
+        int run; // enum x87_run
+        uint8_t top, valid, src, mul;
+        unsigned fold, disp;
+        unsigned long word[2];
+    } x87_k;
     // The segment override of the i386 instruction being decoded, whose base
     // gen_addr adds. Here rather than in the decoder's locals because an
     // operand-size prefix re-enters the decoder, and assemblers put it after

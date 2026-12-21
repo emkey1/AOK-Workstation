@@ -384,8 +384,11 @@ static struct jit_block *jit_lookup_shared(struct jit *jit, guest_addr_t addr) {
     return block;
 }
 
+// i386_cpu: for an i386 block, the state it is about to run on (the JIT's own
+// copy: current->cpu is as old as the last interrupt). A hint, no more.
 static struct jit_block *jit_block_compile_common(guest_addr_t ip, struct tlb *tlb,
-        bool amd64, bool arm64, bool riscv64, bool ppc64, bool *fallback_to_interp) {
+        bool amd64, bool arm64, bool riscv64, bool ppc64, bool *fallback_to_interp,
+        const struct cpu_state *i386_cpu) {
     struct gen_state state;
     TRACE("%d %08llx --- compiling:\n", current_pid(current), (unsigned long long) ip);
     if (amd64)
@@ -409,6 +412,13 @@ static struct jit_block *jit_block_compile_common(guest_addr_t ip, struct tlb *t
     // instructions (gen.c, gen_riscv64_vector)
     if (riscv64 && current != NULL && !(current->cpu.riscv64_vtype >> 63))
         state.riscv64_vtype = current->cpu.riscv64_vtype;
+    // and the x87 stack as it is now the best guess for where it will be the
+    // next time (gen/x87_known.inc): only where registers are held as doubles
+    if (i386_cpu != NULL && (i386_cpu->x87_mode & 6) != 0) {
+        state.x87_known = true;
+        state.x87_ktop = i386_cpu->x87_top & 7;
+        state.x87_kvalid = i386_cpu->x87_valid;
+    }
     if (riscv64 && current != NULL && !riscv64_v_enabled(current))
         state.riscv64_v_off = true;
     state.oom_active = true;
@@ -487,7 +497,8 @@ static struct jit_block *jit_block_compile_common(guest_addr_t ip, struct tlb *t
 // The per-arch compile wrappers below: the parent's block if there is one,
 // else a translation.
 static struct jit_block *jit_block_inherit_or_compile(guest_addr_t ip, struct tlb *tlb,
-        unsigned arch_idx, bool amd64, bool arm64, bool riscv64, bool ppc64, bool *fallback_to_interp) {
+        unsigned arch_idx, bool amd64, bool arm64, bool riscv64, bool ppc64, bool *fallback_to_interp,
+        const struct cpu_state *i386_cpu) {
     bool timing = jit_timing_enabled();
     unsigned long long start = timing ? jit_timing_now_ns() : 0;
     struct jit_block *block = jit_inherit(tlb->mmu->jit, ip);
@@ -501,7 +512,8 @@ static struct jit_block *jit_block_inherit_or_compile(guest_addr_t ip, struct tl
             atomic_fetch_add_explicit(&jit_timing_inherited_by_arch[arch_idx], 1, memory_order_relaxed);
         jit_donate(tlb->mmu->jit, block);
     } else {
-        block = jit_block_compile_common(ip, tlb, amd64, arm64, riscv64, ppc64, fallback_to_interp);
+        block = jit_block_compile_common(ip, tlb, amd64, arm64, riscv64, ppc64, fallback_to_interp,
+                i386_cpu);
         if (block != NULL && (arm64 || riscv64 || ppc64))
             jit_donate(tlb->mmu->jit, block);
         if (block != NULL && arm64 && jit_xcache_enabled())
@@ -521,25 +533,25 @@ static struct jit_block *jit_block_inherit_or_compile(guest_addr_t ip, struct tl
 // the enabled-check itself is cheap (a static int already resolved by the
 // lazy getenv on the first call) so this couldn't itself skew the measurement
 // it's trying to take.
-static struct jit_block *jit_block_compile(addr_t ip, struct tlb *tlb) {
-    return jit_block_inherit_or_compile(ip, tlb, 0, false, false, false, false, NULL);
+static struct jit_block *jit_block_compile(addr_t ip, struct tlb *tlb, const struct cpu_state *cpu) {
+    return jit_block_inherit_or_compile(ip, tlb, 0, false, false, false, false, NULL, cpu);
 }
 
 static struct jit_block *jit_block_compile_amd64(guest_addr_t ip, struct tlb *tlb,
         bool *fallback_to_interp) {
-    return jit_block_inherit_or_compile(ip, tlb, 1, true, false, false, false, fallback_to_interp);
+    return jit_block_inherit_or_compile(ip, tlb, 1, true, false, false, false, fallback_to_interp, NULL);
 }
 
 static struct jit_block *jit_block_compile_arm64(guest_addr_t ip, struct tlb *tlb) {
-    return jit_block_inherit_or_compile(ip, tlb, 2, false, true, false, false, NULL);
+    return jit_block_inherit_or_compile(ip, tlb, 2, false, true, false, false, NULL, NULL);
 }
 
 static struct jit_block *jit_block_compile_riscv64(guest_addr_t ip, struct tlb *tlb) {
-    return jit_block_inherit_or_compile(ip, tlb, 3, false, false, true, false, NULL);
+    return jit_block_inherit_or_compile(ip, tlb, 3, false, false, true, false, NULL, NULL);
 }
 
 static struct jit_block *jit_block_compile_ppc64(guest_addr_t ip, struct tlb *tlb) {
-    return jit_block_inherit_or_compile(ip, tlb, 4, false, false, false, true, NULL);
+    return jit_block_inherit_or_compile(ip, tlb, 4, false, false, false, true, NULL, NULL);
 }
 
 static FILE *ppc64_trace_file(void) {
@@ -939,9 +951,9 @@ JIT_LOOP_INLINE bool jit_loop_checks_code_writes(enum jit_loop_guest g) {
 }
 
 JIT_LOOP_INLINE struct jit_block *jit_loop_compile(guest_addr_t ip, struct tlb *tlb,
-        bool check_code, bool *fallback_to_interp, enum jit_loop_guest g) {
+        bool check_code, bool *fallback_to_interp, enum jit_loop_guest g, const struct cpu_state *cpu) {
     switch (g) {
-    case JIT_LOOP_I386:    return jit_compile_consistent(ip, tlb, check_code);
+    case JIT_LOOP_I386:    return jit_compile_consistent(ip, tlb, check_code, cpu);
     case JIT_LOOP_ARM64:   return jit_block_compile_arm64(ip, tlb);
     case JIT_LOOP_RISCV64: return jit_block_compile_riscv64(ip, tlb);
     case JIT_LOOP_PPC64:   return jit_block_compile_ppc64(ip, tlb);
@@ -1171,7 +1183,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 }
 
                 bool fallback_to_interp = false;
-                block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g);
+                block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g, &frame->cpu);
 
                 if (block == NULL && g == JIT_LOOP_AMD64) {
                     // No OOM ladder: the amd64 engine hands the block to its
@@ -1192,7 +1204,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                         *out = 0;
                         return INT_TIMER;
                     }
-                    block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g);
+                    block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g, &frame->cpu);
                     if (block == NULL)
                         printk("JIT OOM at %#llx pid %d: flushed entire cache\n",
                                (unsigned long long) ip, current ? current->pid : -1);
@@ -1205,7 +1217,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                         *out = 0;
                         return INT_TIMER;
                     }
-                    block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g);
+                    block = jit_loop_compile(ip, tlb, check_code, &fallback_to_interp, g, &frame->cpu);
                     if (block == NULL) {
                         // Still OOM even after full flush: kill this guest task,
                         // handing the caller the state it died at (with the

@@ -237,13 +237,14 @@ void jit_note_shared_write(struct jit *jit, const struct pt_entry *entry);
 #define JIT_FUSE_X87ADDR (1u << 17) // base+disp folded into x87 memory accesses
 #define JIT_FUSE_X87DBL (1u << 18) // x87 registers held as doubles (x87-dbl.S; the amd64 guest too)
 #define JIT_FUSE_X87PAIR (1u << 19) // x87 runs in one gadget: fld fmul faddp, fcomi jcc (x87-chain.S)
+#define JIT_FUSE_X87TOP (1u << 20) // x87 registers found when the block is translated (x87-known.S)
 #define JIT_FUSE_ALL (JIT_FUSE_ADDR | JIT_FUSE_MOVMR | JIT_FUSE_LEA | \
                       JIT_FUSE_ALU | JIT_FUSE_PUSHPOP | JIT_FUSE_JCC8 | \
                       JIT_FUSE_ALURR | JIT_FUSE_SHIFT | JIT_FUSE_INCDEC | \
                       JIT_FUSE_MOVI | JIT_FUSE_MOVX | JIT_FUSE_IMUL | \
                       JIT_FUSE_ADDRSI | JIT_FUSE_CMPRR | JIT_FUSE_SSEPAIR | JIT_FUSE_COMISJCC | \
                       JIT_FUSE_VADDR | JIT_FUSE_X87ADDR | JIT_FUSE_X87DBL | \
-                      JIT_FUSE_X87PAIR)
+                      JIT_FUSE_X87PAIR | JIT_FUSE_X87TOP)
 
 // The arm64 and riscv64 guests get the same treatment, with their own bit
 // namespaces (the values overlap; the arch selects which table applies).

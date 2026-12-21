@@ -753,6 +753,7 @@ static const struct jit_fuse_entry i386_fuse_names[] = {
     {"x87addr", JIT_FUSE_X87ADDR},
     {"x87dbl", JIT_FUSE_X87DBL},
     {"x87pair", JIT_FUSE_X87PAIR},
+    {"x87top", JIT_FUSE_X87TOP},
 };
 static const struct jit_fuse_entry arm64_fuse_names[] = {
     {"bcond", JIT_FUSE_A64_BCOND}, {"ldst", JIT_FUSE_A64_LDST},
@@ -936,3 +937,5 @@ static void x87_fuse_reg(struct gen_state *state, void (*xg)(void), unsigned lon
         x87_run_set(state, run, slot, fold);
 }
 #endif
+
+#include "jit/gen/x87_known.inc"
