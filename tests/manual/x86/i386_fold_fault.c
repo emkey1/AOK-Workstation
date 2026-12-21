@@ -100,6 +100,8 @@ CASE87D(d_xstp, "fxch %%st(1)", "fstps 8(%%ecx)")
 CASE87D(d_xstpl, "fxch %%st(2)", "fstpl 8(%%ecx)")
 CASE87D(d_xadd, "fxch %%st(1)", "fadds 8(%%ecx)")
 CASE87D(d_xmul, "fxch %%st(2)", "fmuls 8(%%ecx)")
+CASE87D(d_ld2, "flds -8(%%ecx)", "flds 8(%%ecx)\n\tfaddp\n\tfaddp")
+CASE87D(d_ld2b, "lea -256(%%ecx), %%eax\n\tflds 128(%%eax)", "flds 8(%%ecx)\n\tfaddp\n\tfaddp")
 CASE87D(d_quad, "flds -8(%%ecx)\n\tfmul %%st(3), %%st\n\tfaddp", "fadds 8(%%ecx)")
 
 typedef void case_fn(uint32_t *, char *, uintptr_t *);
@@ -118,6 +120,7 @@ static const struct { const char *name; case_fn *fn; int store; long off; } case
     {"fstpl", x_fstpl, 1, 0}, {"fistpl", x_fistpl, 1, 0}, {"fldt", x_fldt, 0, 0},
     {"fxch+fsts", d_xst, 1, 0}, {"fxch+fstps", d_xstp, 1, 0}, {"fxch+fstpl", d_xstpl, 1, 0},
     {"fxch+fadds", d_xadd, 0, 0}, {"fxch+fmuls", d_xmul, 0, 0}, {"flds+fmul+faddp+fadds", d_quad, 0, 0},
+    {"flds+flds", d_ld2, 0, 0}, {"flds+flds, two bases", d_ld2b, 0, 0},
 };
 
 int main(void) {

@@ -409,9 +409,9 @@ kx_chain ldmul_rr, rr, 0, 1, 6
     add _ip, _ip, x10
     gret
 .endm
-# x9 = the host's address for _addr, which is kept; or \miss
-.macro kx_fast type, bits, miss
-    and w8, _addr, 0xfff
+# x9 = the host's address for the guest's in \w (\x), which is kept; or \miss
+.macro kx_fast type, bits, miss, w=w3, x=x3
+    and w8, \w, 0xfff
     cmp x8, (0x1000-(\bits/8))
     b.hi \miss
     .ifc \type,write
@@ -423,9 +423,9 @@ kx_chain ldmul_rr, rr, 0, 1, 6
         ldrb w9, [x9, MMU_requires_write_revalidate]
         cbnz w9, \miss
     .endif
-    and w8, _addr, 0xfffff000
-    ubfx x9, _xaddr, 12, TLB_BITS
-    eor x9, x9, _xaddr, lsr #(12 + TLB_BITS)
+    and w8, \w, 0xfffff000
+    ubfx x9, \x, 12, TLB_BITS
+    eor x9, x9, \x, lsr #(12 + TLB_BITS)
     mov w10, TLB_ENTRY_SIZE
     madd x9, x9, x10, _tlb
     .ifc \type,read
@@ -439,7 +439,7 @@ kx_chain ldmul_rr, rr, 0, 1, 6
         str w8, [_tlb, (-TLB_entries+TLB_dirty_page)]
     .endif
     ldr x10, [x9, TLB_ENTRY_data_minus_addr]
-    add x9, x10, _xaddr, uxtx
+    add x9, x10, \x, uxtx
 .endm
 
 # FXCH ST(i) (A = ST(0), B = ST(i)); FST or FSTP m
@@ -552,3 +552,61 @@ kx_xst f64, 64, x87s_x
 .Lkxw_quad:
     gret_nomem 4
     read_bullshit 32, kx_quad
+
+# FLD m32; FLD m32, each off a base register: [fold_kx_ld2_<base>_<base>]
+# [the two displacements][K][skip][the first][the second], A and B the
+# registers pushed. The prologue leaves the addresses in _addr and w14.
+.gadget kx_ld2_f32
+    kx_wait 9f
+    kx_guard 9f
+    kx_fast read, 32, 9f
+    xd_ldm f32, 1, 9f
+    dmb ishld                       // the guest's loads in order
+    kx_fast read, 32, 9f, w14, x14
+    xd_ldm f32, 7, 9f
+    kx_a x12
+    kx_b x13
+    mov x6, XD_MARK
+    str d1, [x12]
+    str x6, [x12, 8]
+    str d7, [x13]
+    str x6, [x13, 8]
+    kx_stack
+    kx_c1_0
+    kx_skip
+9:  gret_nomem 2
+
+.macro kx_ld2_one n1, r1, n2, r2
+.gadget fold_kx_ld2_\n1\()_\n2
+    ldr x14, [_ip], 8
+    add _addr, w14, \r1
+    lsr x14, x14, 32
+    add w14, w14, \r2
+    b NAME(gadget_kx_ld2_f32)
+    .pushsection_rodata
+    .quad NAME(gadget_fold_kx_ld2_\n1\()_\n2)
+    .popsection
+.endm
+.macro kx_ld2_row n1, r1
+    kx_ld2_one \n1, \r1, reg_a, eax
+    kx_ld2_one \n1, \r1, reg_c, ecx
+    kx_ld2_one \n1, \r1, reg_d, edx
+    kx_ld2_one \n1, \r1, reg_b, ebx
+    kx_ld2_one \n1, \r1, reg_sp, esp
+    kx_ld2_one \n1, \r1, reg_bp, ebp
+    kx_ld2_one \n1, \r1, reg_si, esi
+    kx_ld2_one \n1, \r1, reg_di, edi
+.endm
+# by the first's base times 8, and the second's, in modrm order
+.pushsection_rodata
+.balign 8
+.global.name kx_ld2_table
+.popsection
+kx_ld2_row reg_a, eax
+kx_ld2_row reg_c, ecx
+kx_ld2_row reg_d, edx
+kx_ld2_row reg_b, ebx
+kx_ld2_row reg_sp, esp
+kx_ld2_row reg_bp, ebp
+kx_ld2_row reg_si, esi
+kx_ld2_row reg_di, edi

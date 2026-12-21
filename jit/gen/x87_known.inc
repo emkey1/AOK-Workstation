@@ -92,6 +92,17 @@ static bool x87_known_pair_mem(struct gen_state *state, struct modrm *modrm, boo
         skip = state->size;
         gen(state, 0);
         gen(state, r.word[0]);
+    } else if (r.run == X87_RUN_LD32 && kx == gadget_kx_ld_f32 && r.fold && r.pair_n == 0 && !seg_tls &&
+               modrm->type != modrm_mem_si && (unsigned) modrm->base < 8) {
+        extern void *const kx_ld2_table[];
+        state->size = r.start;
+        gen(state, (unsigned long) kx_ld2_table[(r.fold - 1) * 8 + (unsigned) modrm->base]);
+        gen(state, r.disp | (unsigned long) (unsigned) modrm->offset << 32);
+        gen(state, (r.k & 0xffff) | (k & 0xffff0000) | (r.k >> 48) << 32 | (k >> 48) << 48);
+        skip = state->size;
+        gen(state, 0);
+        state->x87_k.pair_at = r.start;
+        state->x87_k.pair_n = state->size - r.start;
     } else {
         return false;
     }
@@ -99,9 +110,7 @@ static bool x87_known_pair_mem(struct gen_state *state, struct modrm *modrm, boo
         gen(state, was[i]);
     x87_known_one(state, modrm, seg_tls, xg, kx, k);
     // from its own word, or from the one after it for the run of three
-    state->block->code[skip] = (state->size - skip - (r.run == X87_RUN_FXCH ? 0 : 1)) * sizeof(unsigned long);
-    state->xf_pair_fold = 0;
-    state->x87_k.end = 0;
+    state->block->code[skip] = (state->size - skip - (r.run == X87_RUN_LDMULADD32 ? 1 : 0)) * sizeof(unsigned long);
     return true;
 }
 
@@ -140,16 +149,21 @@ static bool x87_known_mem(struct gen_state *state, struct modrm *modrm, bool seg
         k = t[i].kind == KX_POP ? kx_word(valid, top, valid & ~(1u << top), top + 1, top, top)
                                 : kx_word(valid, top, valid, top, top, top);
     }
-    if (x87_known_pair_mem(state, modrm, seg_tls, xg, t[i].kx, k))
-        return true;
-    x87_known_one(state, modrm, seg_tls, xg, t[i].kx, k);
+    bool paired = x87_known_pair_mem(state, modrm, seg_tls, xg, t[i].kx, k);
+    if (!paired)
+        x87_known_one(state, modrm, seg_tls, xg, t[i].kx, k);
     unsigned fold = state->xf_pair_fold;
     state->xf_pair_fold = 0;
     unsigned start = state->size - (fold ? 6 : 5);
 
     enum x87_run run = xg == gadget_x87m_fld_f32 ? X87_RUN_LD32 : xg == gadget_x87m_fld_f64 ? X87_RUN_LD64 :
         xg == gadget_x87m_mul_f32 ? X87_RUN_MUL32 : xg == gadget_x87m_mul_f64 ? X87_RUN_MUL64 : X87_RUN_NONE;
-    if (run != X87_RUN_NONE) {
+    if (paired && xg != gadget_x87m_fld_f32)
+        state->x87_k.end = 0;
+    else if (run != X87_RUN_NONE) {
+        if (!paired)
+            state->x87_k.pair_n = 0;
+        state->x87_k.k = k;
         state->x87_k.start = start;
         state->x87_k.end = state->size;
         state->x87_k.run = run;
@@ -222,6 +236,13 @@ static bool x87_known_chain(struct gen_state *state, void (*xg)(void), unsigned 
     unsigned v2 = last ? valid & ~(1u << top) : valid, t2 = last ? top + 1 : top;
     k = kx_word(r.valid, r.top, v2, t2, r.mul, top);
 
+    if (r.pair_n != 0) {
+        // the FLD before it on its own again
+        r.start -= r.pair_n;
+        unsigned long *c = &state->block->code[r.pair_at];
+        memmove(c, c + r.pair_n, (r.start - r.pair_at) * sizeof(*c));
+        r.pair_n = 0;
+    }
     state->size = r.start;
     gen(state, (unsigned long) first);
     if (r.fold)
@@ -336,6 +357,7 @@ static bool x87_known_reg(struct gen_state *state, void (*xg)(void), unsigned lo
         state->x87_k.top = (uint8_t) top;
         state->x87_k.valid = (uint8_t) valid;
         state->x87_k.src = (uint8_t) ri;
+        state->x87_k.pair_n = 0;
         state->x87_k.k = k;
         state->x87_k.mul = (uint8_t) top;
         state->x87_k.fold = 0;

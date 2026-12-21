@@ -121,6 +121,9 @@ struct gen_state {
         uint8_t top, valid, src, mul;
         unsigned fold, disp;
         unsigned long word[2], k, k2;
+        // An FLD that is the second of a fused pair: the pair's own words,
+        // taken out again if it does better as the start of a run.
+        unsigned pair_at, pair_n;
     } x87_k;
     // The segment override of the i386 instruction being decoded, whose base
     // gen_addr adds. Here rather than in the decoder's locals because an
