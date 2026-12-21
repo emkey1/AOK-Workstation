@@ -120,7 +120,7 @@ struct gen_state {
         int run; // enum x87_run
         uint8_t top, valid, src, mul;
         unsigned fold, disp;
-        unsigned long word[2];
+        unsigned long word[2], k, k2;
     } x87_k;
     // The segment override of the i386 instruction being decoded, whose base
     // gen_addr adds. Here rather than in the decoder's locals because an

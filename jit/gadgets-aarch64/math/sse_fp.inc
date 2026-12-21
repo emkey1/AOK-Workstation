@@ -2752,6 +2752,13 @@ fold_addr kx_ldmulsubr_f64
 fold_addr kx_muladd_f64
 fold_addr kx_mulsub_f64
 fold_addr kx_mulsubr_f64
+fold_addr kx_xst_f32
+fold_addr kx_xst_f64
+fold_addr kx_xadd_f32
+fold_addr kx_xsub_f32
+fold_addr kx_xsubr_f32
+fold_addr kx_xmul_f32
+fold_addr kx_ldmuladdadd_f32
 .pushsection_rodata
 .global.name fold_addr_table_end
 .popsection

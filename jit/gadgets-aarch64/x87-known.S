@@ -395,3 +395,160 @@ kx_chain ldmul_rr, rr, 0, 1, 6
     kx_chain mul\op\()_f64, f64, 64, 0, 5, \op
     kx_chain mul\op\()_rr, rr, 0, 0, 6, \op
 .endr
+
+# Two instructions the second of which has the memory operand. If that faults,
+# the first must be seen to be done, so these want the address in the TLB
+# already, and leave everything else to the gadgets one at a time:
+#
+#   [these][K][skip][the first, as above][the second, as above]
+#
+# skip: bytes from its own word to what follows the pair.
+.macro kx_skip
+    ldr x10, [_ip, 8]
+    add _ip, _ip, 8
+    add _ip, _ip, x10
+    gret
+.endm
+# x9 = the host's address for _addr, which is kept; or \miss
+.macro kx_fast type, bits, miss
+    and w8, _addr, 0xfff
+    cmp x8, (0x1000-(\bits/8))
+    b.hi \miss
+    .ifc \type,write
+        ldr x9, [_tlb, (-TLB_entries+TLB_mmu)]
+        ldr x8, [_tlb, (-TLB_entries+TLB_mem_changes)]
+        ldr x10, [x9, MMU_changes]
+        cmp x8, x10
+        b.ne \miss
+        ldrb w9, [x9, MMU_requires_write_revalidate]
+        cbnz w9, \miss
+    .endif
+    and w8, _addr, 0xfffff000
+    ubfx x9, _xaddr, 12, TLB_BITS
+    eor x9, x9, _xaddr, lsr #(12 + TLB_BITS)
+    mov w10, TLB_ENTRY_SIZE
+    madd x9, x9, x10, _tlb
+    .ifc \type,read
+        ldr w10, [x9, TLB_ENTRY_page]
+    .else
+        ldr w10, [x9, TLB_ENTRY_page_if_writable]
+    .endif
+    cmp w8, w10
+    b.ne \miss
+    .ifc \type,write
+        str w8, [_tlb, (-TLB_entries+TLB_dirty_page)]
+    .endif
+    ldr x10, [x9, TLB_ENTRY_data_minus_addr]
+    add x9, x10, _xaddr, uxtx
+.endm
+
+# FXCH ST(i) (A = ST(0), B = ST(i)); FST or FSTP m
+.macro kx_xst kind, bits, st
+.gadget kx_xst_\kind
+    kx_wait 9f
+    kx_guard 9f
+    kx_fast write, \bits, 9f
+    mov x19, x9
+    kx_a x12
+    kx_b x13
+    xd_ldd d0, x13, 9f
+    xdc_\kind 9f
+    \st
+    ldr q16, [x12]
+    ldr q17, [x13]
+    str q16, [x13]
+    str q17, [x12]
+    ldr x0, [_ip]
+    kx_stack
+    and w7, w7, 1
+    add w7, w7, XD_C1_0
+    xd_lazy w7
+    kx_skip
+9:  gret_nomem 2
+.endm
+kx_xst f32, 32, x87s_w
+kx_xst f64, 64, x87s_x
+
+# FXCH ST(i); F<op> m32
+.macro kx_xarith op
+.gadget kx_x\op\()_f32
+    kx_wait 9f
+    kx_guard 9f
+    kx_fast read, 32, 9f
+    kx_a x12
+    kx_b x13
+    xd_ldd d0, x13, 9f
+    xd_ldm f32, 1, 9f
+    tbz w16, XD_DBL, 1f
+    xc_bin \op, d2, d0, d1, 0, 9f
+    kx_xarith_end
+1:  tbz w16, XD_SGL, 9f
+    xc_bin \op, d2, d0, d1, 1, 9f
+    kx_xarith_end
+9:  gret_nomem 2
+.endm
+.macro kx_xarith_end
+    ldr q16, [x12]
+    str q16, [x13]
+    mov x6, XD_MARK
+    str d2, [x12]
+    str x6, [x12, 8]
+    kx_rec d0, d1
+    kx_skip
+.endm
+.irp op, add, sub, subr, mul
+    kx_xarith \op
+.endr
+
+# FLD m32; FMUL ST(0), ST(i); FADDP ST(1), ST(0); FADD m32: the last term of a
+# matrix by a vector. Both operands are off one base register, and the second
+# has to be in the first's page, whose translation it then uses.
+#   [this][K][K2][skip][orig_ip][the run of three][the fourth]
+# K2 as above, and in bits 32-63 the second's distance from the first.
+.macro kx_quad_end sgl
+    xc_bin mul, d2, d0, d1, \sgl, .Lkxs_quad
+    xc_bin add, d4, d3, d2, \sgl, .Lkxs_quad
+    xc_bin add, d6, d4, d7, \sgl, .Lkxs_quad
+    mov x6, XD_MARK
+    str d2, [x12]
+    str x6, [x12, 8]
+    str d6, [x11]
+    kx_rec d4, d7
+    ldr x10, [_ip, -8]
+    add _ip, _ip, x10
+    gret
+.endm
+.gadget kx_ldmuladdadd_f32
+    kx_wait .Lkxw_quad
+    add _ip, _ip, 24
+    mov x13, _xaddr
+    read_prep 32, kx_quad
+    mov x9, _xaddr
+    kx_guard .Lkxs_quad, -24
+    ldr x4, [_ip, -16]
+    and x5, x13, 0xfff
+    add x14, x5, x4, asr 32
+    cmp x5, 0xffc
+    b.hi .Lkxs_quad
+    cmp x14, 0xffc                  // (unsigned: before the page too)
+    b.hi .Lkxs_quad
+    xd_ldm f32, 1, .Lkxs_quad
+    dmb ishld                       // the guest's loads in order
+    add x9, x9, x4, asr 32
+    xd_ldm f32, 7, .Lkxs_quad
+    kx_a x14
+    kx_b x12
+    xd_ldd d0, x14, .Lkxs_quad
+    and x11, x4, 0xffff
+    add x11, _cpu, x11
+    xd_ldd d3, x11, .Lkxs_quad
+    tbz w16, XD_DBL, 1f
+    kx_quad_end 0
+1:  tbz w16, XD_SGL, .Lkxs_quad
+    kx_quad_end 1
+.Lkxs_quad:
+    mov _xaddr, x13
+    gret_nomem 1
+.Lkxw_quad:
+    gret_nomem 4
+    read_bullshit 32, kx_quad

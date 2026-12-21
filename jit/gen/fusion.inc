@@ -859,6 +859,8 @@ enum x87_run {
     X87_RUN_LD32, X87_RUN_LD64, X87_RUN_LDRR,           // FLD
     X87_RUN_LDMUL32, X87_RUN_LDMUL64, X87_RUN_LDMULRR,  // and FMUL ST(0), ST(i)
     X87_RUN_MUL32, X87_RUN_MUL64, X87_RUN_MULRR,        // FMUL into ST(0)
+    // and with a memory operand after them (x87_known.inc only)
+    X87_RUN_FXCH, X87_RUN_LDMULADD32,
 };
 extern void gadget_x87m_fld_f32(void), gadget_x87m_fld_f64(void), gadget_x87_fld_rr(void),
        gadget_x87m_mul_f32(void), gadget_x87m_mul_f64(void), gadget_x87_mul_rr(void),

@@ -84,6 +84,23 @@ CASE87(x_fsts, "fsts 8(%%ecx)")
 CASE87P(x_fstpl, "fld %%st(0)", "fstpl 8(%%ecx)")
 CASE87P(x_fistpl, "fld %%st(0)", "fistpl 8(%%ecx)")
 CASE87(x_fldt, "fldt 8(%%ecx)")
+// Two and four x87 instructions that AOK runs as one, at double precision and
+// with something inexact done first (x87-known.S): the access that faults is
+// the last, and those before it are done by then, once.
+#define CASE87D(name, pre, body) \
+    static void name(uint32_t *st, char *base, uintptr_t *eip) { \
+        __asm__ volatile("fninit\n\tpushl $0x27f\n\tfldcw (%%esp)\n\tpopl %%eax\n\t" \
+            "fldl 64(%0)\n\tfld1\n\tfdivs 4(%0)\n\tfld1\n\tfadd %%st(1), %%st\n\t" \
+            "call 2f\n2:\tpop %%eax\n\tlea 1f-2b(%%eax), %%eax\n\tmov %%eax, (%2)\n\t" \
+            pre "\n1:\t" body "\n\t" \
+            "fnstsw 80(%0)\n\tfstpl 72(%0)\n\tfstpl 84(%0)\n\tfninit" \
+            :: "r"(st), "c"(base), "r"(eip) : "eax", "memory"); }
+CASE87D(d_xst, "fxch %%st(2)", "fsts 8(%%ecx)")
+CASE87D(d_xstp, "fxch %%st(1)", "fstps 8(%%ecx)")
+CASE87D(d_xstpl, "fxch %%st(2)", "fstpl 8(%%ecx)")
+CASE87D(d_xadd, "fxch %%st(1)", "fadds 8(%%ecx)")
+CASE87D(d_xmul, "fxch %%st(2)", "fmuls 8(%%ecx)")
+CASE87D(d_quad, "flds -8(%%ecx)\n\tfmul %%st(3), %%st\n\tfaddp", "fadds 8(%%ecx)")
 
 typedef void case_fn(uint32_t *, char *, uintptr_t *);
 static const struct { const char *name; case_fn *fn; int store; long off; } cases[] = {
@@ -99,6 +116,8 @@ static const struct { const char *name; case_fn *fn; int store; long off; } case
     {"fmull", x_fmull, 0, 0}, {"fdivrs", x_fdivrs, 0, 0}, {"fildl", x_fildl, 0, 0},
     {"fiadds", x_fiadds, 0, 0}, {"fcompl", x_fcompl, 0, 0}, {"fsts", x_fsts, 1, 0},
     {"fstpl", x_fstpl, 1, 0}, {"fistpl", x_fistpl, 1, 0}, {"fldt", x_fldt, 0, 0},
+    {"fxch+fsts", d_xst, 1, 0}, {"fxch+fstps", d_xstp, 1, 0}, {"fxch+fstpl", d_xstpl, 1, 0},
+    {"fxch+fadds", d_xadd, 0, 0}, {"fxch+fmuls", d_xmul, 0, 0}, {"flds+fmul+faddp+fadds", d_quad, 0, 0},
 };
 
 int main(void) {
