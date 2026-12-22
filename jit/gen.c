@@ -874,6 +874,25 @@ __attribute__((unused)) static void gen_amd64_writeback_reg_cache(struct gen_sta
 #endif
 }
 
+// Before a gadget that reads any guest register from CPU_amd64_regs and writes
+// only dst. r8-r15 are never in the cache, so for one of those it stays loaded.
+// The gadget must leave x20-x27 alone: amd64_alu_mem/_ri/_rr, amd64_shift_mem/
+// _rr, maskmov, the masked vector moves and pcmp?str? use them, and flush.
+__attribute__((unused)) static void gen_amd64_sync_for_dst(struct gen_state *state, unsigned dst) {
+    if (dst < 8)
+        gen_amd64_flush_reg_cache(state);
+    else
+        gen_amd64_writeback_reg_cache(state);
+}
+
+// The same for one that reads and writes these registers and no others, and
+// can neither fault nor leave the block: with both in r8-r15, nothing to do.
+__attribute__((unused)) static void gen_amd64_sync_for_regs(struct gen_state *state, unsigned src,
+        unsigned dst) {
+    if (src < 8 || dst < 8)
+        gen_amd64_sync_for_dst(state, dst);
+}
+
 __attribute__((unused)) static void gen_amd64_mark_reg_cache_dirty(struct gen_state *state) {
 #if defined(__aarch64__)
     state->amd64_reg_cache_dirty = true;

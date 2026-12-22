@@ -53,7 +53,7 @@
         amd64_jit_debug("movx-mem ip=%llx op2=%02x meta=%lx disp=%lx next=%llx",
                 (unsigned long long) insn.start_ip, insn.op2, meta, disp,
                 (unsigned long long) next_ip);
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_sync_for_dst(state, (unsigned) (meta >> AMD64_JIT_MEM_REG_SHIFT) & 0xf);
         gen_amd64_flush_rip(state);
         extern void gadget_amd64_movx_mem8(void), gadget_amd64_movx_mem16(void);
         gen(state, (unsigned long) (is_byte
@@ -288,7 +288,10 @@
                     gen(state, (unsigned long) g);
                     gen(state, packed);
                 } else {
-                    gen_amd64_flush_reg_cache(state);
+                    if (kind == 2)                      // CRC32: writes a GPR
+                        gen_amd64_flush_reg_cache(state);
+                    else
+                        gen_amd64_writeback_reg_cache(state);
                     gen_amd64_flush_rip(state);
                     gen(state, (unsigned long) g);
                     gen(state, meta);
@@ -498,7 +501,10 @@
                         imm_word = imm | (insn.rex.w ? 1ul << 8 : 0);
                     else if (msize == 128)
                         meta |= AMD64_JIT_MEM_ALIGN16;
-                    gen_amd64_flush_reg_cache(state);
+                    if (strcmp_op)
+                        gen_amd64_flush_reg_cache(state);   // writes RCX
+                    else
+                        gen_amd64_writeback_reg_cache(state);
                     gen_amd64_flush_rip(state);
                     gen(state, (unsigned long) g);
                     gen(state, meta);
@@ -608,7 +614,7 @@
                     state->x86_fuse_end = state->size;
                 }
             } else {
-                gen_amd64_flush_reg_cache(state);
+                gen_amd64_writeback_reg_cache(state);
                 gen_amd64_flush_rip(state);
                 gen(state, (unsigned long) g[1]);
                 gen(state, meta);
@@ -768,13 +774,16 @@
                 case 3: packed = xm | ((unsigned long) xr << 4) | extra;               // xmm <- gpr (rm)
                         gen_amd64_writeback_reg_cache(state); break;
                 case 4: packed = xm | ((unsigned long) xr << 4);                       // gpr (reg) <- xmm
-                        gen_amd64_flush_reg_cache(state); break;
+                        gen_amd64_sync_for_dst(state, xr); break;
                 default: packed = xm | ((unsigned long) xr << 4); break;
                 }
                 gen(state, (unsigned long) gr);
                 gen(state, packed);
             } else {
-                gen_amd64_flush_reg_cache(state);
+                if (ok == 4)                               // a GPR, from memory
+                    gen_amd64_sync_for_dst(state, xr);
+                else
+                    gen_amd64_writeback_reg_cache(state);
                 gen_amd64_flush_rip(state);
                 gen(state, (unsigned long) gm);
                 gen(state, meta);
@@ -884,7 +893,7 @@
                     gen(state, packed);
                 }
             } else {
-                gen_amd64_flush_reg_cache(state);
+                gen_amd64_writeback_reg_cache(state);
                 gen_amd64_flush_rip(state);
                 gen(state, (unsigned long) g);
                 gen(state, meta);

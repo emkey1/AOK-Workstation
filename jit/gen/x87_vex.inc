@@ -1450,7 +1450,10 @@ static int gen_amd64_vex(struct gen_state *state, struct tlb *tlb, const struct 
     if (p.type == VP_FRAME && p.stage_bytes == 0 && p.gpr_stage < 0 && p.st_after == 0 && v.mem)
         return gen_amd64_ud(state);
     if (v.mem || p.gpr_stage >= 0 || p.type == VP_GPROUT || p.writes_gpr || p.type == VP_MASKED) {
-        gen_amd64_flush_reg_cache(state);
+        if (p.type == VP_GPROUT || p.writes_gpr || p.type == VP_MASKED || p.type == VP_BMI)
+            gen_amd64_flush_reg_cache(state);
+        else
+            gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
     }
     unsigned long amd64_align = p.align == 32 ? AMD64_JIT_MEM_ALIGN32 : p.align == 16 ? AMD64_JIT_MEM_ALIGN16 : 0;

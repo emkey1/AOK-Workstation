@@ -619,6 +619,7 @@ x86/amd64_sse_pair.c           run=amd64
 x86/amd64_comis_jcc.c          run=amd64
 x86/amd64_cmp_jcc.c            run=amd64
 x86/amd64_shift_zero.c         run=amd64
+x86/amd64_live_regs.c          run=amd64
 x86/amd64_vex_int.c            run=amd64
 x86/amd64_vex_float.c          run=amd64
 x86/amd64_vex_imm.c            run=amd64

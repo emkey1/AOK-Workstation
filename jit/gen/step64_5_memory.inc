@@ -483,7 +483,10 @@
             }
         }
 #endif
-        gen_amd64_flush_reg_cache(state);
+        if (is_load)
+            gen_amd64_sync_for_dst(state, (unsigned) (meta >> AMD64_JIT_MEM_REG_SHIFT) & 0xf);
+        else
+            gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
         extern void gadget_amd64_mov_load8(void), gadget_amd64_mov_load16(void),
                 gadget_amd64_mov_load32(void), gadget_amd64_mov_load64(void),
@@ -663,7 +666,7 @@
             }
         }
 #endif
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
         extern void gadget_amd64_opstore_arith32(void), gadget_amd64_opstore_arith64(void);
         gen(state, (unsigned long) (size == 64
@@ -746,7 +749,7 @@
             }
         }
 #endif
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_sync_for_dst(state, (unsigned) (meta >> AMD64_JIT_MEM_REG_SHIFT) & 0xf);
         gen_amd64_flush_rip(state);
         extern void gadget_amd64_movsxd_mem(void);
         gen(state, (unsigned long) gadget_amd64_movsxd_mem);
@@ -866,7 +869,7 @@
         state->amd64_ip = next_ip;
         amd64_jit_debug("regmem-cmp16 ip=%llx next=%llx",
                 (unsigned long long) insn.start_ip, (unsigned long long) next_ip);
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
         extern void gadget_amd64_regmem_cmp16(void);
         gen(state, (unsigned long) gadget_amd64_regmem_cmp16);
@@ -891,7 +894,7 @@
         amd64_jit_debug("cmp-memreg ip=%llx reg=%u size=%u next=%llx",
                 (unsigned long long) insn.start_ip, reg_id, size,
                 (unsigned long long) next_ip);
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
         extern void gadget_amd64_cmp_memreg32(void), gadget_amd64_cmp_memreg64(void),
                 gadget_amd64_cmp_memreg16(void);
@@ -968,7 +971,10 @@
         amd64_jit_debug("byte-alu-mem ip=%llx op=%02x grp=%u slot=%u hi=%u next=%llx",
                 (unsigned long long) insn.start_ip, insn.opcode, group, slot,
                 (unsigned) is_high, (unsigned long long) next_ip);
-        gen_amd64_flush_reg_cache(state);
+        if (g == gadget_amd64_byte_alu_regmem)
+            gen_amd64_sync_for_dst(state, slot);
+        else
+            gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
         gen(state, (unsigned long) g);
         gen(state, meta);
@@ -1111,7 +1117,7 @@
             }
         }
 #endif
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
         extern void gadget_amd64_imm_arith32(void), gadget_amd64_imm_arith64(void),
                 gadget_amd64_imm_logic32(void), gadget_amd64_imm_logic64(void),
@@ -1177,7 +1183,7 @@
             return true;
         }
 #endif
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
         extern void gadget_amd64_imm_cmp8(void);
         gen(state, (unsigned long) gadget_amd64_imm_cmp8);
@@ -1309,7 +1315,7 @@
             }
         }
 #endif
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_writeback_reg_cache(state);
         gen_amd64_flush_rip(state);
         gen(state, (unsigned long) g);
         gen(state, meta);

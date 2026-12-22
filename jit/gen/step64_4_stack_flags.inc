@@ -117,7 +117,7 @@
                 }
             }
 #endif
-            gen_amd64_flush_reg_cache(state);
+            gen_amd64_writeback_reg_cache(state);
             gen_amd64_flush_rip(state);
             extern void gadget_amd64_incdec_mem32(void), gadget_amd64_incdec_mem64(void);
             gen(state, (unsigned long) (size == 64
@@ -968,7 +968,7 @@
                 amd64_jit_debug("rotate-count ip=%llx op=%02x grp=%u rm=%u size=%u next=%llx",
                         (unsigned long long) insn.start_ip, insn.opcode, group, rm_id,
                         size, (unsigned long long) next_ip);
-                gen_amd64_flush_reg_cache(state);
+                gen_amd64_sync_for_regs(state, insn.opcode == 0xd3 ? amd64_rcx : rm_id, rm_id);
                 extern void gadget_amd64_rotate_count32(void), gadget_amd64_rotate_count64(void);
                 gen(state, (unsigned long) (size == 64
                             ? gadget_amd64_rotate_count64 : gadget_amd64_rotate_count32));
@@ -980,7 +980,7 @@
                 amd64_jit_debug("shift-count ip=%llx op=%02x grp=%u rm=%u size=%u next=%llx",
                         (unsigned long long) insn.start_ip, insn.opcode, group, rm_id,
                         size, (unsigned long long) next_ip);
-                gen_amd64_flush_reg_cache(state);
+                gen_amd64_sync_for_regs(state, insn.opcode == 0xd3 ? amd64_rcx : rm_id, rm_id);
                 extern void gadget_amd64_shift_count32(void), gadget_amd64_shift_count64(void);
                 gen(state, (unsigned long) (size == 64
                             ? gadget_amd64_shift_count64 : gadget_amd64_shift_count32));
@@ -999,7 +999,7 @@
             amd64_jit_debug("shift16-count ip=%llx op=%02x grp=%u rm=%u next=%llx",
                     (unsigned long long) insn.start_ip, insn.opcode, group, rm_id,
                     (unsigned long long) next_ip);
-            gen_amd64_flush_reg_cache(state);
+            gen_amd64_sync_for_regs(state, insn.opcode == 0xd3 ? amd64_rcx : rm_id, rm_id);
             extern void gadget_amd64_shift16(void);
             gen(state, (unsigned long) gadget_amd64_shift16);
             gen(state, p16);
@@ -1018,7 +1018,7 @@
             amd64_jit_debug("shift8-count ip=%llx op=%02x grp=%u slot=%u hi=%u next=%llx",
                     (unsigned long long) insn.start_ip, insn.opcode, group, slot,
                     (unsigned) is_high, (unsigned long long) next_ip);
-            gen_amd64_flush_reg_cache(state);
+            gen_amd64_sync_for_regs(state, insn.opcode == 0xd2 ? amd64_rcx : slot, slot);
             extern void gadget_amd64_shift8(void);
             gen(state, (unsigned long) gadget_amd64_shift8);
             gen(state, p8);
@@ -1203,7 +1203,7 @@
             return true;
         }
 #endif
-        gen_amd64_flush_reg_cache(state);
+        gen_amd64_sync_for_regs(state, src_id, dst_id);
         extern void gadget_amd64_mov16_reg_reg(void);
         extern void gadget_amd64_mov32_reg_reg(void);
         extern void gadget_amd64_mov64_reg_reg(void);
@@ -1481,7 +1481,7 @@
             amd64_jit_debug("shift16-imm ip=%llx grp=%u rm=%u imm=%llx next=%llx",
                     (unsigned long long) insn.start_ip, group, rm_id,
                     (unsigned long long) value, (unsigned long long) next_ip);
-            gen_amd64_flush_reg_cache(state);
+            gen_amd64_sync_for_regs(state, rm_id, rm_id);
             extern void gadget_amd64_shift16(void);
             gen(state, (unsigned long) gadget_amd64_shift16);
             gen(state, p16);
@@ -1499,7 +1499,7 @@
             amd64_jit_debug("shift8-imm ip=%llx grp=%u slot=%u hi=%u imm=%llx next=%llx",
                     (unsigned long long) insn.start_ip, group, slot, (unsigned) is_high,
                     (unsigned long long) value, (unsigned long long) next_ip);
-            gen_amd64_flush_reg_cache(state);
+            gen_amd64_sync_for_regs(state, slot, slot);
             extern void gadget_amd64_shift8(void);
             gen(state, (unsigned long) gadget_amd64_shift8);
             gen(state, p8);
@@ -1558,7 +1558,7 @@
                 gen_amd64_defer_rip(state, next_ip);
                 return true;
             }
-            gen_amd64_flush_reg_cache(state);
+            gen_amd64_sync_for_regs(state, rm_id, rm_id);
             gen(state, (unsigned long) (size == 64
                         ? gadget_amd64_rotate_imm64 : gadget_amd64_rotate_imm32));
             gen(state, (unsigned long) (rm_id | (group << 4) | ((value & 0xff) << 8)));
@@ -1575,7 +1575,7 @@
             amd64_jit_debug("shift-imm-hi ip=%llx rm=%u grp=%u size=%u imm=%llx next=%llx",
                     (unsigned long long) insn.start_ip, rm_id, group, size,
                     (unsigned long long) value, (unsigned long long) next_ip);
-            gen_amd64_flush_reg_cache(state);
+            gen_amd64_sync_for_regs(state, rm_id, rm_id);
             gen(state, (unsigned long) (size == 64
                         ? gadget_amd64_shift_imm64 : gadget_amd64_shift_imm32));
             gen(state, (unsigned long) (rm_id | (group << 4) | ((value & 0xff) << 8)));
