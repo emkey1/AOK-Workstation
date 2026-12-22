@@ -543,6 +543,18 @@ amd64_vwxpage_\id:
     add x9, _cpu, x9
     b    amd64_vwback_\id
 .endm
+# The tail for one that reads the operand first (see amd64_vrmw_bullshit).
+.macro amd64_srmw_bullshit size, id
+amd64_vwmiss_\id:
+    amd64_spill_low8
+    bl   amd64_vmem_write_miss
+    b    amd64_vwback_\id
+amd64_vwxpage_\id:
+    amd64_spill_low8
+    mov  x19, \size
+    bl   amd64_vmem_crosspage_rmw
+    b    amd64_vwback_\id
+.endm
 .p2align 4
 .global NAME(amd64_specmem_start)
 NAME(amd64_specmem_start):
@@ -1046,8 +1058,7 @@ amd64_r16_ri amd64_spp16, pop, 64, x, 63, 0
     ldr x8, [_ip, 8]
     str x8, [_cpu, CPU_amd64_rip]
     amd64_m16_addr \b, \hb
-    mov x0, x9
-    amd64_vread_prep (\s / 8), sim_\op\()\s\()_\b\()_\nf\()r
+    amd64_svwrite_prep (\s / 8), sim_\op\()\s\()_\b\()_\nf\()w
     ldr \R\()13, [x9]
     .if \nf
     .ifc \op, inc
@@ -1066,14 +1077,10 @@ amd64_r16_ri amd64_spp16, pop, 64, x, 63, 0
     mov x10, 1
     amd64_cached_set_addsub_flags \bits
     .endif
-    mov x10, x15
-    mov x9, x0
-    amd64_svwrite_prep (\s / 8), sim_\op\()\s\()_\b\()_\nf\()w
-    str \R\()10, [x9]
+    str \R\()15, [x9]
     amd64_svwrite_done (\s / 8), sim_\op\()\s\()_\b\()_\nf\()w
     gret 2
-    amd64_svread_bullshit (\s / 8), sim_\op\()\s\()_\b\()_\nf\()r
-    amd64_svwrite_bullshit (\s / 8), sim_\op\()\s\()_\b\()_\nf\()w
+    amd64_srmw_bullshit (\s / 8), sim_\op\()\s\()_\b\()_\nf\()w
 .endm
 .irp op, inc,dec
     amd64_r16_srcs17 amd64_sim16, \op, 32, w, 31, 0, 0, 0
@@ -1296,8 +1303,7 @@ amd64_r16_srcs17 amd64_sbi16, test, 8, w, 7, 0, 0, 0
     ldr x8, [_ip, 8]
     str x8, [_cpu, CPU_amd64_rip]
     amd64_m16_addr \b, \hb
-    mov x0, x9
-    amd64_vread_prep (\s / 8), sri_\op\()\s\()_\b\()_\nf\()r
+    amd64_svwrite_prep (\s / 8), sri_\op\()\s\()_\b\()_\nf\()w
     ldr \R\()13, [x9]
     ldr x10, [_ip, 16]
     .if \s == 32
@@ -1324,14 +1330,10 @@ amd64_r16_srcs17 amd64_sbi16, test, 8, w, 7, 0, 0, 0
     .endif
     .endif
     .endif
-    mov x10, x15
-    mov x9, x0
-    amd64_svwrite_prep (\s / 8), sri_\op\()\s\()_\b\()_\nf\()w
-    str \R\()10, [x9]
+    str \R\()15, [x9]
     amd64_svwrite_done (\s / 8), sri_\op\()\s\()_\b\()_\nf\()w
     gret 3
-    amd64_svread_bullshit (\s / 8), sri_\op\()\s\()_\b\()_\nf\()r
-    amd64_svwrite_bullshit (\s / 8), sri_\op\()\s\()_\b\()_\nf\()w
+    amd64_srmw_bullshit (\s / 8), sri_\op\()\s\()_\b\()_\nf\()w
 .endm
 .irp op, add,sub,or,and,xor
     amd64_r16_srcs17 amd64_sri16, \op, 32, w, 31, 0, 0, 0
@@ -1395,15 +1397,7 @@ amd64_r16_srcs17 amd64_sbi16, test, 8, w, 7, 0, 0, 0
     .else
     gret 3
     .endif
-amd64_vwmiss_srr_\op\()\s\()_\d\()_\b\()_\nf:
-    amd64_spill_low8
-    bl   amd64_vmem_write_miss
-    b    amd64_vwback_srr_\op\()\s\()_\d\()_\b\()_\nf
-amd64_vwxpage_srr_\op\()\s\()_\d\()_\b\()_\nf:
-    amd64_spill_low8
-    mov  x19, (\s / 8)
-    bl   amd64_vmem_crosspage_rmw
-    b    amd64_vwback_srr_\op\()\s\()_\d\()_\b\()_\nf
+    amd64_srmw_bullshit (\s / 8), srr_\op\()\s\()_\d\()_\b\()_\nf
 .endm
 .macro amd64_srr_regs op, s, R, bits, nf
     amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 0, 20

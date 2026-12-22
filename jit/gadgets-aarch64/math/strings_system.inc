@@ -1526,8 +1526,11 @@ amd64_gen_loadop_logic loadop_logic64, 8, 64
     ldr  x9, [_ip, 8]                /* disp */
     and  x10, x8, 0xfff              /* opcode|regid<<8 (survives read prep) */
     amd64_vmem_addr                  /* x9 = guest effective address */
-    mov  x0, x9                      /* x0 = guest addr (survives both preps) */
-    amd64_vread_prep \vbytes, \name\()_r   /* x9 = host read addr */
+    and  x11, x10, 0xff
+    cmp  x11, 0x38
+    b.hs 5f                          /* reads only: must not ask to write */
+    amd64_vwrite_prep \vbytes, \name\()
+6:  mov  x0, x9                      /* x0 = host address */
 .if \vbytes == 4
     ldr  w13, [x9]                   /* lhs = [mem] (old, 32-bit) */
 .else
@@ -1565,18 +1568,18 @@ amd64_gen_loadop_logic loadop_logic64, 8, 64
     amd64_cached_set_addsub_flags \sbit
     cmp  x9, 0x38                    /* CMP (>=0x38): flags only, no store */
     b.hs 3f
-    mov  x10, x15                    /* result -> x10 (survives the write prep) */
-    mov  x9, x0                      /* guest addr -> x9 */
-    amd64_vwrite_prep \vbytes, \name\()_w  /* x9 = host write addr */
+    mov  x9, x0
 .if \vbytes == 4
-    str  w10, [x9]
+    str  w15, [x9]
 .else
-    str  x10, [x9]
+    str  x15, [x9]
 .endif
-    amd64_vwrite_done \vbytes, \name\()_w
+    amd64_vwrite_done \vbytes, \name\()
 3:  gret 3
-    amd64_vread_bullshit \vbytes, \name\()_r
-    amd64_vwrite_bullshit \vbytes, \name\()_w
+5:  amd64_vread_prep \vbytes, \name\()_c
+    b    6b
+    amd64_vread_bullshit \vbytes, \name\()_c
+    amd64_vrmw_bullshit \vbytes, \name\()
 .endm
 
 amd64_gen_opstore_arith opstore_arith32, 4, 31
@@ -1598,8 +1601,11 @@ amd64_gen_opstore_arith opstore_arith64_nf, 8, 63
     ldr  x9, [_ip, 8]                /* disp */
     and  x10, x8, 0xfff              /* opcode|regid<<8 (survives read prep) */
     amd64_vmem_addr                  /* x9 = guest effective address */
-    mov  x0, x9                      /* x0 = guest addr (survives both preps) */
-    amd64_vread_prep \vbytes, \name\()_r   /* x9 = host read addr */
+    and  x11, x10, 0xff
+    cmp  x11, 0x85
+    b.eq 5f                          /* reads only: must not ask to write */
+    amd64_vwrite_prep \vbytes, \name\()
+6:  mov  x0, x9                      /* x0 = host address */
 .if \vbytes == 4
     ldr  w13, [x9]                   /* lhs = [mem] (32-bit) */
 .else
@@ -1628,18 +1634,18 @@ amd64_gen_opstore_arith opstore_arith64_nf, 8, 63
     amd64_cached_set_logic_flags x15, x11
     cmp  x9, 0x85                    /* TEST: flags only, no store */
     b.eq 4f
-    mov  x10, x15                    /* result -> x10 (survives the write prep) */
-    mov  x9, x0                      /* guest addr -> x9 */
-    amd64_vwrite_prep \vbytes, \name\()_w
+    mov  x9, x0
 .if \vbytes == 4
-    str  w10, [x9]
+    str  w15, [x9]
 .else
-    str  x10, [x9]
+    str  x15, [x9]
 .endif
-    amd64_vwrite_done \vbytes, \name\()_w
+    amd64_vwrite_done \vbytes, \name\()
 4:  gret 3
-    amd64_vread_bullshit \vbytes, \name\()_r
-    amd64_vwrite_bullshit \vbytes, \name\()_w
+5:  amd64_vread_prep \vbytes, \name\()_c
+    b    6b
+    amd64_vread_bullshit \vbytes, \name\()_c
+    amd64_vrmw_bullshit \vbytes, \name\()
 .endm
 
 amd64_gen_opstore_logic opstore_logic32, 4, 32
@@ -1663,8 +1669,8 @@ amd64_gen_opstore_logic opstore_logic64, 8, 64
     ldr  x9, [_ip, 8]                /* disp */
     ubfx x10, x8, 8, 1               /* x10 = is_dec = reg low bit (survives read prep) */
     amd64_vmem_addr                  /* x9 = guest effective address */
-    mov  x0, x9                      /* x0 = guest addr (survives both preps) */
-    amd64_vread_prep \vbytes, \name\()_r   /* x9 = host read addr */
+    amd64_vwrite_prep \vbytes, \name\()
+    mov  x0, x9                      /* x0 = host address */
 .if \vbytes == 4
     ldr  w13, [x9]                   /* lhs = [mem] (old, 32-bit) */
 .else
@@ -1696,18 +1702,15 @@ amd64_gen_opstore_logic opstore_logic64, 8, 64
     mov  x10, 1                      /* rhs = 1 (AF: lhs ^ 1 ^ result, bit 4) */
     amd64_cached_set_addsub_flags \sbit
     strb w9, [_cpu, CPU_cf]          /* restore CF: inc/dec preserve it */
-    mov  x10, x15                    /* result -> x10 (survives the write prep) */
-    mov  x9, x0                      /* guest addr -> x9 */
-    amd64_vwrite_prep \vbytes, \name\()_w  /* x9 = host write addr */
+    mov  x9, x0
 .if \vbytes == 4
-    str  w10, [x9]
+    str  w15, [x9]
 .else
-    str  x10, [x9]
+    str  x15, [x9]
 .endif
-    amd64_vwrite_done \vbytes, \name\()_w
+    amd64_vwrite_done \vbytes, \name\()
     gret 3
-    amd64_vread_bullshit \vbytes, \name\()_r
-    amd64_vwrite_bullshit \vbytes, \name\()_w
+    amd64_vrmw_bullshit \vbytes, \name\()
 .endm
 
 amd64_gen_incdec_mem incdec_mem32, 4, 31
@@ -1952,8 +1955,8 @@ amd64_gen_loadop_addc loadop_addc64, 8, 63
     ldr  x9, [_ip, 8]                /* disp */
     and  x10, x8, 0xfff              /* opcode|regid<<8 (survives read prep) */
     amd64_vmem_addr                  /* x9 = guest effective address */
-    mov  x0, x9                      /* x0 = guest addr (survives both preps) */
-    amd64_vread_prep \vbytes, \name\()_r   /* x9 = host read addr */
+    amd64_vwrite_prep \vbytes, \name\()
+    mov  x0, x9                      /* x0 = host address */
 .if \vbytes == 4
     ldr  w13, [x9]                   /* lhs = [mem] (32-bit) */
 .else
@@ -1992,18 +1995,15 @@ amd64_gen_loadop_addc loadop_addc64, 8, 63
     mov  w15, w15                    /* zero-extend 32-bit result for the flag macro */
 .endif
     amd64_cached_set_addsub_flags \sbit  /* AF from original rhs (x10), not rhs+cf */
-    mov  x10, x15                    /* result -> x10 (survives the write prep) */
-    mov  x9, x0                      /* guest addr -> x9 */
-    amd64_vwrite_prep \vbytes, \name\()_w
+    mov  x9, x0
 .if \vbytes == 4
-    str  w10, [x9]
+    str  w15, [x9]
 .else
-    str  x10, [x9]
+    str  x15, [x9]
 .endif
-    amd64_vwrite_done \vbytes, \name\()_w
+    amd64_vwrite_done \vbytes, \name\()
     gret 3
-    amd64_vread_bullshit \vbytes, \name\()_r
-    amd64_vwrite_bullshit \vbytes, \name\()_w
+    amd64_vrmw_bullshit \vbytes, \name\()
 .endm
 
 amd64_gen_opstore_addc opstore_addc32, 4, 31
@@ -2126,8 +2126,8 @@ amd64_gen_adcsbb_ri adcsbb_ri64, 8, 63
     ldr  x8, [_ip]                   /* meta */
     ldr  x9, [_ip, 8]                /* disp */
     amd64_vmem_addr                  /* x9 = guest effective address */
-    mov  x0, x9                      /* x0 = guest addr (survives both preps) */
-    amd64_vread_prep \vbytes, \name\()_r   /* x9 = host read addr */
+    amd64_vwrite_prep \vbytes, \name\()
+    mov  x0, x9                      /* x0 = host address */
 .if \vbytes == 4
     ldr  w13, [x9]                   /* lhs = [mem] (32-bit) */
 .else
@@ -2161,18 +2161,15 @@ amd64_gen_adcsbb_ri adcsbb_ri64, 8, 63
 2:
 .endif
     amd64_cached_set_addsub_flags \sbit
-    mov  x10, x15                    /* result -> x10 (survives the write prep) */
-    mov  x9, x0                      /* guest addr -> x9 */
-    amd64_vwrite_prep \vbytes, \name\()_w
+    mov  x9, x0
 .if \vbytes == 4
-    str  w10, [x9]
+    str  w15, [x9]
 .else
-    str  x10, [x9]
+    str  x15, [x9]
 .endif
-    amd64_vwrite_done \vbytes, \name\()_w
+    amd64_vwrite_done \vbytes, \name\()
     gret 5
-    amd64_vread_bullshit \vbytes, \name\()_r
-    amd64_vwrite_bullshit \vbytes, \name\()_w
+    amd64_vrmw_bullshit \vbytes, \name\()
 .endm
 
 # <alu> reg, r/m -- REGISTER destination, memory source: 0x03 add, 0x0b or,

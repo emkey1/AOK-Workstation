@@ -583,7 +583,6 @@ amd64_gen_xadd_mem xadd_mem64, 8, 64
 1:
     amd64_meta_reg_value \vb, 10     /* rhs: the register */
 2:  mov  x25, x10
-    mov  x0, x9                      /* the guest address, across the preps */
     tbnz x24, 4, 50f                 /* register destination */
     and  x8, x24, 0xf
     cmp  x8, 7
@@ -591,15 +590,14 @@ amd64_gen_xadd_mem xadd_mem64, 8, 64
     cmp  x8, 8
     b.eq 40f
     tbnz x24, 6, 60f                 /* LOCK */
-    amd64_vread_prep \vb, \name\()_r
+    amd64_vwrite_prep \vb, \name\()
+    mov  x0, x9                      /* x0 = host address */
     amd64_alu_load \vb, 13
     mov  x10, x25
     amd64_alu_op \bits
-    mov  x10, x15                    /* the result, across the write prep */
     mov  x9, x0
-    amd64_vwrite_prep \vb, \name\()_w
-    amd64_alu_store \vb, 10
-    amd64_vwrite_done \vb, \name\()_w
+    amd64_alu_store \vb, 15
+    amd64_vwrite_done \vb, \name\()
     gret 5
 40:
     amd64_vread_prep \vb, \name\()_c
@@ -671,8 +669,7 @@ amd64_gen_xadd_mem xadd_mem64, 8, 64
 79: mov  x0, x19
     b    jit_exit
 .endif
-    amd64_vread_bullshit \vb, \name\()_r
-    amd64_vwrite_bullshit \vb, \name\()_w
+    amd64_vrmw_bullshit \vb, \name\()
     amd64_vread_bullshit \vb, \name\()_c
     amd64_vread_bullshit \vb, \name\()_d
     amd64_vwrite_bullshit \vb, \name\()_l
@@ -1096,20 +1093,17 @@ amd64_gen_xchg_mem xchg_mem64, 8
     ldr  x9, [_ip, 8]
     amd64_vmem_addr
     ldr  x24, [_ip, 24]
-    mov  x0, x9
-    amd64_vread_prep \vb, \name\()_r
+    amd64_vwrite_prep \vb, \name\()
+    mov  x0, x9                      /* x0 = host address */
     amd64_alu_load \vb, 13
     amd64_shift_count \bits
     cbz  x6, 9f                      /* a masked count of 0: nothing */
     amd64_shift_core \bits
-    mov  x10, x15
     mov  x9, x0
-    amd64_vwrite_prep \vb, \name\()_w
-    amd64_alu_store \vb, 10
-    amd64_vwrite_done \vb, \name\()_w
+    amd64_alu_store \vb, 15
+    amd64_vwrite_done \vb, \name\()
 9:  gret 4
-    amd64_vread_bullshit \vb, \name\()_r
-    amd64_vwrite_bullshit \vb, \name\()_w
+    amd64_vrmw_bullshit \vb, \name\()
 .endm
 amd64_gen_shift_mem shift_mem8, 1, 8
 amd64_gen_shift_mem shift_mem16, 2, 16
@@ -1248,22 +1242,19 @@ amd64_gen_shift_rr shift_rr64, 8, 64
     ubfx x12, x24, 4, 4
     add  x14, _cpu, CPU_amd64_regs
     ldr  x25, [x14, x12, lsl 3]      /* src: x25 survives the preps */
-    mov  x0, x9
-    amd64_vread_prep \vb, \name\()_r
+    amd64_vwrite_prep \vb, \name\()
+    mov  x0, x9                      /* x0 = host address */
     amd64_alu_load \vb, 13
     amd64_dsh_count \bits
     cbz  x6, 9f                      /* a masked count of 0: nothing */
     mov  x10, x25
     amd64_dsh_mask \vb, 10
     amd64_dsh_core \bits
-    mov  x10, x15
     mov  x9, x0
-    amd64_vwrite_prep \vb, \name\()_w
-    amd64_alu_store \vb, 10
-    amd64_vwrite_done \vb, \name\()_w
+    amd64_alu_store \vb, 15
+    amd64_vwrite_done \vb, \name\()
 9:  gret 4
-    amd64_vread_bullshit \vb, \name\()_r
-    amd64_vwrite_bullshit \vb, \name\()_w
+    amd64_vrmw_bullshit \vb, \name\()
 .endm
 amd64_gen_dsh_mem dsh_mem16, 2, 16
 amd64_gen_dsh_mem dsh_mem32, 4, 32
@@ -1311,8 +1302,8 @@ amd64_gen_imm_arith imm_arith64, 8, 63
     ldr  x8, [_ip]                   /* meta */
     ldr  x9, [_ip, 8]                /* disp */
     amd64_vmem_addr                  /* x9 = guest effective address */
-    mov  x0, x9                      /* x0 = guest addr (survives both preps) */
-    amd64_vread_prep \vbytes, \name\()_r   /* x9 = host read addr */
+    amd64_vwrite_prep \vbytes, \name\()
+    mov  x0, x9                      /* x0 = host address */
 .if \vbytes == 4
     ldr  w13, [x9]                   /* lhs = [mem] (32-bit) */
 .else
@@ -1335,18 +1326,15 @@ amd64_gen_imm_arith imm_arith64, 8, 63
 .endif
     mov  x11, \ssize
     amd64_cached_set_logic_flags x15, x11
-    mov  x10, x15                    /* result -> x10 (survives the write prep) */
-    mov  x9, x0                      /* guest addr -> x9 */
-    amd64_vwrite_prep \vbytes, \name\()_w
+    mov  x9, x0
 .if \vbytes == 4
-    str  w10, [x9]
+    str  w15, [x9]
 .else
-    str  x10, [x9]
+    str  x15, [x9]
 .endif
-    amd64_vwrite_done \vbytes, \name\()_w
+    amd64_vwrite_done \vbytes, \name\()
     gret 5
-    amd64_vread_bullshit \vbytes, \name\()_r
-    amd64_vwrite_bullshit \vbytes, \name\()_w
+    amd64_vrmw_bullshit \vbytes, \name\()
 .endm
 
 amd64_gen_imm_logic imm_logic32, 4, 32

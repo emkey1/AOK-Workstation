@@ -176,3 +176,23 @@ amd64_vwxpage_\id:
     add x9, _cpu, x9
     b    amd64_vwback_\id
 .endm
+
+# A read-modify-write takes one lookup, for writing: amd64_vwrite_prep, then
+# the load and the store through x9, then amd64_vwrite_done. This is the tail
+# for that: a page-crossing operand is read into the staging buffer once both
+# of its pages are known to be writable, so whatever is going to fault does so
+# before the instruction has changed anything.
+.macro amd64_vrmw_bullshit size, id
+amd64_vwmiss_\id:
+    bl   amd64_vmem_write_miss
+    b    amd64_vwback_\id
+.if \size > 1
+amd64_vwxpage_\id:
+    mov  x19, \size
+    bl   amd64_vmem_crosspage_rmw
+    b    amd64_vwback_\id
+.else
+amd64_vwxpage_\id:
+    brk  1                           /* one byte never crosses */
+.endif
+.endm

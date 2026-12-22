@@ -274,21 +274,18 @@ amd64_gen_negnot negnot64, 8
     ldr  x8, [_ip]                   /* meta */
     ldr  x9, [_ip, 8]                /* disp */
     amd64_vmem_addr                  /* x9 = guest effective address */
-    mov  x0, x9                      /* x0 = guest addr (survives both preps) */
-    amd64_vread_prep 1, byte_imm_mem_r
+    amd64_vwrite_prep 1, byte_imm_mem
+    mov  x0, x9                      /* x0 = host address */
     ldrb w13, [x9]                   /* lhs = [mem] byte */
     ldr  x10, [_ip, 24]             /* rhs = imm8 */
     and  w10, w10, 0xff
     ldr  x8, [_ip, 32]              /* x8 = group (for amd64_byte_compute) */
     amd64_byte_compute               /* x15 = result byte + eager flags */
-    mov  x10, x15                    /* result -> x10 (survives the write prep) */
-    mov  x9, x0                      /* guest addr -> x9 */
-    amd64_vwrite_prep 1, byte_imm_mem_w
-    strb w10, [x9]
-    amd64_vwrite_done 1, byte_imm_mem_w
+    mov  x9, x0
+    strb w15, [x9]
+    amd64_vwrite_done 1, byte_imm_mem
     gret 5
-    amd64_vread_bullshit 1, byte_imm_mem_r
-    amd64_vwrite_bullshit 1, byte_imm_mem_w
+    amd64_vrmw_bullshit 1, byte_imm_mem
 
 # =====================================================================================
 # SAHF (0x9e) / LAHF (0x9f) -- AH<->flags. Neither was implemented in the amd64 engine
@@ -989,8 +986,8 @@ _gadget_array_start fused_test8
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
     amd64_vmem_addr
-    mov  x0, x9                      /* guest addr survives both preps */
-    amd64_vread_prep 1, byte_alu_memreg_r
+    amd64_vwrite_prep 1, byte_alu_memreg
+    mov  x0, x9                      /* x0 = host address */
     ldrb w13, [x9]                   /* lhs = [mem] */
     ldr  x8, [_ip, 24]
     ubfx x11, x8, 4, 4
@@ -1000,14 +997,11 @@ _gadget_array_start fused_test8
     add  x9, x9, 1
 1:  ldrb w10, [x9]                   /* rhs = register byte */
     amd64_byte_compute
-    mov  x10, x15                    /* result -> x10 (survives the write prep) */
     mov  x9, x0
-    amd64_vwrite_prep 1, byte_alu_memreg_w
-    strb w10, [x9]
-    amd64_vwrite_done 1, byte_alu_memreg_w
+    strb w15, [x9]
+    amd64_vwrite_done 1, byte_alu_memreg
     gret 4
-    amd64_vread_bullshit 1, byte_alu_memreg_r
-    amd64_vwrite_bullshit 1, byte_alu_memreg_w
+    amd64_vrmw_bullshit 1, byte_alu_memreg
 
 # BSF (0F BC) / BSR (0F BD) r, r/m, 16/32/64, and with a REP prefix TZCNT / LZCNT.
 # Body inputs: x10 = source (zero-extended to 64), x12 = dst slot, x8 bit 16
@@ -1414,7 +1408,7 @@ amd64_gen_bt_mem bt_mem64, 8
     amd64_bt_mem_index \vbytes
     tbnz x8, 0, 60f
     orr  x0, x9, x11, lsl 56         /* x0 = adjusted guest addr | bit << 56 */
-    amd64_vread_prep \vbytes, \name\()_r
+    amd64_vwrite_prep \vbytes, \name\()_w
 .if \vbytes == 2
     ldrh w13, [x9]
 .elseif \vbytes == 4
@@ -1425,21 +1419,14 @@ amd64_gen_bt_mem bt_mem64, 8
     ldr  x8, [_ip, 24]
     lsr  x11, x0, 56                 /* bit */
     amd64_bt_apply
-    amd64_set_cf_only                /* flags before the write, as imm_arith does */
-.if \vbytes == 4
-    mov  w10, w15                    /* result -> x10 (survives the write prep) */
-.else
-    mov  x10, x15
-.endif
-    and  x9, x0, 0xffffffffffffff    /* guest addr */
-    amd64_vwrite_prep \vbytes, \name\()_w
 .if \vbytes == 2
-    strh w10, [x9]
+    strh w15, [x9]
 .elseif \vbytes == 4
-    str  w10, [x9]
+    str  w15, [x9]
 .else
-    str  x10, [x9]
+    str  x15, [x9]
 .endif
+    amd64_set_cf_only
     amd64_vwrite_done \vbytes, \name\()_w
     gret 4
 60: /* LOCK */
@@ -1501,8 +1488,7 @@ amd64_gen_bt_mem bt_mem64, 8
     gret 4
 79: mov  x0, x19
     b    jit_exit
-    amd64_vread_bullshit \vbytes, \name\()_r
-    amd64_vwrite_bullshit \vbytes, \name\()_w
+    amd64_vrmw_bullshit \vbytes, \name\()_w
     amd64_vwrite_bullshit \vbytes, \name\()_l
 .endm
 amd64_gen_btx_mem btx_mem16, 2
@@ -2343,30 +2329,27 @@ amd64_xf_comis ucomisd, d, 2d, fcmp
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
     amd64_vmem_addr
-    mov  x0, x9
-    amd64_vread_prep 2, imm_arith16_r
+    amd64_vwrite_prep 2, imm_arith16
+    mov  x0, x9                      /* x0 = host address */
     ldrh w13, [x9]
     ldr  x10, [_ip, 24]
     and  w10, w10, 0xffff
     ldr  x9, [_ip, 32]
     amd64_w16_addsub
     amd64_cached_set_addsub_flags 15
-    mov  x10, x15
     mov  x9, x0
-    amd64_vwrite_prep 2, imm_arith16_w
-    strh w10, [x9]
-    amd64_vwrite_done 2, imm_arith16_w
+    strh w15, [x9]
+    amd64_vwrite_done 2, imm_arith16
     gret 5
-    amd64_vread_bullshit 2, imm_arith16_r
-    amd64_vwrite_bullshit 2, imm_arith16_w
+    amd64_vrmw_bullshit 2, imm_arith16
 
 # or/and/xor word [mem], imm (66 81/83 /1,/4,/6). gret 5.
 .gadget amd64_imm_logic16
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
     amd64_vmem_addr
-    mov  x0, x9
-    amd64_vread_prep 2, imm_logic16_r
+    amd64_vwrite_prep 2, imm_logic16
+    mov  x0, x9                      /* x0 = host address */
     ldrh w13, [x9]
     ldr  x10, [_ip, 24]
     and  w10, w10, 0xffff
@@ -2383,14 +2366,11 @@ amd64_xf_comis ucomisd, d, 2d, fcmp
 3:  and  w15, w15, 0xffff
     mov  x11, 16
     amd64_cached_set_logic_flags x15, x11
-    mov  x10, x15
     mov  x9, x0
-    amd64_vwrite_prep 2, imm_logic16_w
-    strh w10, [x9]
-    amd64_vwrite_done 2, imm_logic16_w
+    strh w15, [x9]
+    amd64_vwrite_done 2, imm_logic16
     gret 5
-    amd64_vread_bullshit 2, imm_logic16_r
-    amd64_vwrite_bullshit 2, imm_logic16_w
+    amd64_vrmw_bullshit 2, imm_logic16
 
 # CMP word [mem], r16 (66 39): lhs = memory, rhs = register. [meta][disp][next_ip][reg], gret 4.
 .gadget amd64_cmp_memreg16

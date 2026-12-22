@@ -230,20 +230,34 @@ amd64_vmem_crosspage_read:
     add x9, _cpu, x9
     ret
 
-# The read half of a page-crossing read-modify-write: the operand in
-# LOCAL_value, and its address where amd64_vmem_crosspage_write wants it. A
-# page that cannot be read is a write fault, as x86 reports it.
+# A page-crossing read-modify-write (x9 = address, x19 = size): both pages
+# resolved for writing, then the operand in LOCAL_value, and its address where
+# amd64_vmem_crosspage_write wants it. A page that cannot be written, or read,
+# is a write fault, as x86 reports it, before anything has changed.
 .global amd64_vmem_crosspage_rmw
 amd64_vmem_crosspage_rmw:
     str x9, [_cpu, LOCAL_value_addr]
     save_c
-    sub x0, _tlb, TLB_entries
-    mov x2, LOCAL_value
-    add x2, _cpu, x2
+    sub x0, _tlb, TLB_entries        /* _cpu is x1 and _tlb x2: both now */
+    mov x3, LOCAL_value
+    add x3, _cpu, x3
+    stp x9, x3, [sp, -32]!
+    stp x19, x0, [sp, 16]
     mov x1, x9
-    mov x3, x19
+    bl NAME(tlb_write_ptr_slow)
+    cbz x0, 1f
+    ldr x1, [sp]
+    add x1, x1, 0xfff
+    and x1, x1, 0xfffffffffffff000
+    ldr x0, [sp, 24]
+    bl NAME(tlb_write_ptr_slow)
+    cbz x0, 1f
+    ldp x1, x2, [sp]
+    ldr x3, [sp, 16]
+    ldr x0, [sp, 24]
     bl NAME(__tlb_read_cross_page)
-    mov x19, x0
+1:  mov x19, x0
+    add sp, sp, 32
     restore_c
     cbz x19, amd64_vmem_segfault_write
     mov x9, LOCAL_value
