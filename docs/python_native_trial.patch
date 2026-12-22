@@ -1,0 +1,150 @@
+--- a/Modules/getpath.c
++++ b/Modules/getpath.c
+@@ -781,7 +781,7 @@
+ {
+ #ifdef MS_WINDOWS
+     return winmodule_to_dict(dict, key, NULL);
+-#elif defined(__APPLE__)
++#elif defined(__APPLE__) && !defined(AOK_NATIVE)
+     char *path;
+     uint32_t pathLen = 256;
+     while (pathLen) {
+--- a/Modules/_posixsubprocess.c
++++ b/Modules/_posixsubprocess.c
+@@ -1009,6 +1009,55 @@
+ 
+ Raises: Only on an error in the parent process.
+ [clinic start generated code]*/
++
++#ifdef AOK_NATIVE
++#include <spawn.h>
++/* TRIAL: a native program cannot fork, so the child is spawned with what
++ * child_exec() would have done to it spelled as file actions. */
++static pid_t
++aok_fork_exec(char *const exec_array[], char *const argv[], char *const envp[],
++              const char *cwd, int p2cread, int c2pwrite, int errwrite,
++              int close_fds, int call_setsid, pid_t pgid, int child_umask,
++              int *keep, Py_ssize_t nkeep, int errw)
++{
++    int keepfl[64]; void *fa, *at; pid_t pid = -1; int err = ENOENT, first = 0, tmp[3] = {-1,-1,-1}, src[3] = {p2cread, c2pwrite, errwrite};
++    nlibc_posix_spawn_file_actions_init(&fa); nlibc_posix_spawnattr_init(&at);
++    for (int i = 0; i < 3; i++)
++        if (src[i] >= 0 && src[i] < 3 && src[i] != i) src[i] = tmp[i] = fcntl(src[i], F_DUPFD_CLOEXEC, 10);
++    for (int i = 0; i < 3; i++)
++        if (src[i] >= 0) nlibc_posix_spawn_file_actions_adddup2(&fa, src[i], i);
++    for (Py_ssize_t k = 0; k < nkeep; k++) { keepfl[k & 63] = fcntl(keep[k], F_GETFD); if (keep[k] != errw) fcntl(keep[k], F_SETFD, 0); }
++    if (close_fds)
++        for (int fd = 3; fd < 256; fd++) {
++            int fl = fcntl(fd, F_GETFD), k = 0;
++            if (fl < 0 || (fl & FD_CLOEXEC)) continue;
++            while (k < nkeep && keep[k] != fd) k++;
++            if (k == nkeep) nlibc_posix_spawn_file_actions_addclose(&fa, fd);
++        }
++    if (pgid >= 0 || call_setsid) {
++        nlibc_posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
++        nlibc_posix_spawnattr_setpgroup(&at, pgid >= 0 ? pgid : 0);
++    }
++    char old[4096]; int moved = 0;
++    if (cwd) { if (!getcwd(old, sizeof old) || chdir(cwd) < 0) { first = errno; goto out; } moved = 1; }
++    mode_t um = 0; if (child_umask >= 0) um = umask(child_umask);
++    char *const *env = envp ? envp : environ;
++    for (int i = 0; exec_array[i]; i++) {
++        err = nlibc_posix_spawn(&pid, exec_array[i], &fa, &at, argv, env);
++        if (err == 0) { first = 0; break; }
++        pid = -1;
++        if (err != ENOENT && err != ENOTDIR && !first) first = err;
++    }
++    if (pid < 0 && !first) first = err;
++    if (child_umask >= 0) umask(um);
++    if (moved) chdir(old);
++out:
++    for (int i = 0; i < 3; i++) if (tmp[i] >= 0) close(tmp[i]);
++    nlibc_posix_spawn_file_actions_destroy(&fa); nlibc_posix_spawnattr_destroy(&at);
++    for (Py_ssize_t k = 0; k < nkeep; k++) fcntl(keep[k], F_SETFD, keepfl[k & 63]);
++    errno = first; return pid;
++}
++#endif
+ 
+ static PyObject *
+ subprocess_fork_exec_impl(PyObject *module, PyObject *process_args,
+@@ -1264,6 +1313,11 @@
+     }
+ #endif
+ 
++#ifdef AOK_NATIVE
++    if (preexec_fn != Py_None || uid != (uid_t)-1 || gid != (gid_t)-1) { errno = ENOSYS; pid = -1; }
++    else pid = aok_fork_exec(exec_array, argv, envp, cwd, p2cread, c2pwrite, errwrite, close_fds, call_setsid, pgid_to_set, child_umask, c_fds_to_keep, fds_to_keep_len, errpipe_write);
++    if (0)
++#endif
+     pid = do_fork_exec(exec_array, argv, envp, cwd,
+                        p2cread, p2cwrite, c2pread, c2pwrite,
+                        errread, errwrite, errpipe_read, errpipe_write,
+--- a/Modules/mmapmodule.c
++++ b/Modules/mmapmodule.c
+@@ -1825,7 +1825,7 @@
+                             "mmap can't specify both access and flags, prot.");
+     switch ((access_mode)access) {
+     case ACCESS_READ:
+-        flags = MAP_SHARED;
++        flags = MAP_PRIVATE;
+         prot = PROT_READ;
+         break;
+     case ACCESS_WRITE:
+--- /dev/null
++++ b/kernel/python_glue.c
+@@ -0,0 +1,55 @@
++// TRIAL: Python as a native program, one loaded image per running instance.
++#include <dlfcn.h>
++#include <mach-o/dyld.h>
++#include <mach-o/getsect.h>
++#include <mach-o/loader.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "kernel/calls.h"
++#include "kernel/native.h"
++#include "kernel/native_io.h"
++void nlibc_flush_std(void);
++#define SLOTS 8
++static struct slot { int busy, loaded, runs; int (*main)(int, char **);
++    struct { void *addr, *copy; size_t size; } seg[4]; int nseg; } slots[SLOTS];
++static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_key_t key; static pthread_once_t once = PTHREAD_ONCE_INIT;
++static void release(void *p) { struct slot *s = p; pthread_mutex_lock(&lock); s->busy = 0; pthread_mutex_unlock(&lock); }
++static void mkkey(void) { pthread_key_create(&key, release); }
++static int load(struct slot *s, int i) {
++    const char *dir = getenv("AOK_PY_DIR"); char path[1024];
++    snprintf(path, sizeof path, "%s/python%d.bundle", dir ? dir : ".", i);
++    void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
++    if (!h) { printk("python: %s\n", dlerror()); fprintf(stderr, "python: %s\n", dlerror()); return -1; }
++    s->main = (int (*)(int, char **)) dlsym(h, "Py_BytesMain");
++    Dl_info di; dladdr((void *) s->main, &di);
++    const struct mach_header_64 *mh = di.dli_fbase; const char *p = (const char *) (mh + 1); intptr_t slide = 0;
++    for (uint32_t c = 0; c < mh->ncmds; c++, p += ((struct load_command *) p)->cmdsize)
++        if (((struct load_command *) p)->cmd == LC_SEGMENT_64) { const struct segment_command_64 *sc = (void *) p;
++            if (!strcmp(sc->segname, "__TEXT")) slide = (intptr_t) mh - sc->vmaddr; }
++    p = (const char *) (mh + 1);
++    for (uint32_t c = 0; c < mh->ncmds; c++, p += ((struct load_command *) p)->cmdsize)
++        if (((struct load_command *) p)->cmd == LC_SEGMENT_64) { const struct segment_command_64 *sc = (void *) p;
++            if (!strcmp(sc->segname, "__DATA") && s->nseg < 4) {
++                s->seg[s->nseg].addr = (void *) (sc->vmaddr + slide); s->seg[s->nseg].size = sc->vmsize;
++                s->seg[s->nseg].copy = malloc(sc->vmsize); memcpy(s->seg[s->nseg].copy, s->seg[s->nseg].addr, sc->vmsize); s->nseg++; } }
++    s->loaded = 1; return 0;
++}
++int native_python_main(int argc, char *const argv[], char *const envp[]) {
++    (void) envp; pthread_once(&once, mkkey);
++    struct slot *s = NULL; int i;
++    pthread_mutex_lock(&lock);
++    for (i = 0; i < SLOTS; i++) if (!slots[i].busy) { s = &slots[i]; s->busy = 1; break; }
++    if (s && !s->loaded && load(s, i) < 0) { s->busy = 0; s = NULL; }
++    pthread_mutex_unlock(&lock);
++    if (!s) return 126;
++    pthread_setspecific(key, s);
++    if (s->runs++ > 0)
++        for (int k = 0; k < s->nseg; k++) memcpy(s->seg[k].addr, s->seg[k].copy, s->seg[k].size);
++    int st = s->main(argc, (char **) argv);
++    nlibc_flush_std();
++    pthread_setspecific(key, NULL); release(s);
++    return st;
++}
