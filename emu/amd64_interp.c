@@ -535,6 +535,14 @@ static inline qword_t amd64_rotate_carry_value(struct cpu_state *cpu, qword_t va
     return result;
 }
 
+// A shift or rotate by zero changes no flag, but in its 32-bit register form
+// it still writes the register, and so clears the upper half (hardware).
+static inline void amd64_shift_by_zero(struct cpu_state *cpu, const struct amd64_modrm *modrm,
+        unsigned size) {
+    if (size == 32 && modrm->is_reg)
+        amd64_reg_set(cpu, modrm->rm, 32, amd64_reg_get(cpu, modrm->rm, 32));
+}
+
 static inline bool amd64_fetch(struct cpu_state *cpu, struct tlb *tlb, void *out, unsigned size) {
     guest_addr_t addr;
     tlb->fetch_denied = false;

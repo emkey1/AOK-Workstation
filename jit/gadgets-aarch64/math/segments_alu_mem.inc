@@ -539,9 +539,6 @@ amd64_gen_xadd_mem xadd_mem64, 8, 64
 .Lao_done_\@:
     tbz  x24, 24, .Lao_end_\@
     strb w26, [_cpu, CPU_cf]         /* INC/DEC: CF as it was */
-    ldr  w17, [_cpu, CPU_eflags]
-    bfi  w17, w26, 0, 1
-    str  w17, [_cpu, CPU_eflags]
 .Lao_end_\@:
 .endm
 
@@ -999,10 +996,6 @@ amd64_gen_xchg_mem xchg_mem64, 8
     amd64_cached_set_logic_flags x15, x11   /* CF OF AF 0, ZF SF PF */
     strb w5, [_cpu, CPU_cf]
     strb w12, [_cpu, CPU_of]
-    ldr  w16, [_cpu, CPU_eflags]
-    orr  w16, w16, w5
-    orr  w16, w16, w12, lsl 11
-    str  w16, [_cpu, CPU_eflags]
     b    .Lsh_done_\@
 .Lsh_rot_\@:                         /* ROL / ROR on the width */
     and  x4, x6, (\bits - 1)         /* count % bits */
@@ -1029,15 +1022,9 @@ amd64_gen_xchg_mem xchg_mem64, 8
     ubfx x16, x15, (\bits - 2), 1
     eor  x16, x16, x14
 34: strb w14, [_cpu, CPU_cf]
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1
-    orr  w17, w17, w14
     cmp  x6, 1
-    b.ne 35f
+    b.ne .Lsh_done_\@
     strb w16, [_cpu, CPU_of]
-    bic  w17, w17, (1 << 11)
-    orr  w17, w17, w16, lsl 11
-35: str  w17, [_cpu, CPU_eflags]
     b    .Lsh_done_\@
 .Lsh_rc_\@:                          /* RCL / RCR, a bit at a time */
     mov  x4, x6
@@ -1069,11 +1056,8 @@ amd64_gen_xchg_mem xchg_mem64, 8
     subs x10, x10, 1
     b.ne 4b
     strb w14, [_cpu, CPU_cf]
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1
-    orr  w17, w17, w14
     cmp  x4, 1
-    b.ne 45f
+    b.ne .Lsh_done_\@
     cmp  x7, 2
     b.ne 43f
     ubfx x16, x15, (\bits - 1), 1    /* RCL OF: MSB ^ CF */
@@ -1083,9 +1067,6 @@ amd64_gen_xchg_mem xchg_mem64, 8
     ubfx x11, x15, (\bits - 2), 1
     eor  x16, x16, x11
 44: strb w16, [_cpu, CPU_of]
-    bic  w17, w17, (1 << 11)
-    orr  w17, w17, w16, lsl 11
-45: str  w17, [_cpu, CPU_eflags]
 .Lsh_done_\@:
 .endm
 
@@ -1233,10 +1214,6 @@ amd64_gen_shift_rr shift_rr64, 8, 64
     amd64_cached_set_logic_flags x15, x11   /* CF OF AF 0, ZF SF PF */
     strb w5, [_cpu, CPU_cf]
     strb w12, [_cpu, CPU_of]
-    ldr  w16, [_cpu, CPU_eflags]
-    orr  w16, w16, w5
-    orr  w16, w16, w12, lsl 11
-    str  w16, [_cpu, CPU_eflags]
 .endm
 
 # The count: packed bit 1 = CL, else the imm8 in bits 8-15; masked. -> x6.

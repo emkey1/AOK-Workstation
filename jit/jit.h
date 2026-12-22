@@ -357,11 +357,12 @@ void jit_note_shared_write(struct jit *jit, const struct pt_entry *entry);
 #define JIT_FUSE_AMD64_RETCACHE   (1u << 8)  // ret enters the target block through jit_frame.ret_cache
 #define JIT_FUSE_AMD64_SSEPAIR    (1u << 9)  // two scalar SSE add/sub/mul reg forms in one gadget
 #define JIT_FUSE_AMD64_COMISJCC   (1u << 10) // (u)comiss/sd + jcc in one gadget
+#define JIT_FUSE_AMD64_CMPJCC    (1u << 11) // cmp/test + jcc for r8-r15, bytes and the accumulator forms too
 #define JIT_FUSE_AMD64_ALL (JIT_FUSE_AMD64_INCDEC_REG | JIT_FUSE_AMD64_DEADFLAGS | \
                             JIT_FUSE_AMD64_MOVR | JIT_FUSE_AMD64_ARITHR | JIT_FUSE_AMD64_MEMR | \
                             JIT_FUSE_AMD64_SHIFTR | JIT_FUSE_AMD64_INCDECR | JIT_FUSE_AMD64_RESIDENT | \
                             JIT_FUSE_AMD64_RETCACHE | JIT_FUSE_AMD64_SSEPAIR | \
-                            JIT_FUSE_AMD64_COMISJCC)
+                            JIT_FUSE_AMD64_COMISJCC | JIT_FUSE_AMD64_CMPJCC)
 
 // Live masks. Seeded on first use from the ISH_NO_*_FUSE / ISH_*_NO_FUSE
 // environment variables, whose existing semantics are unchanged (set to ANY value

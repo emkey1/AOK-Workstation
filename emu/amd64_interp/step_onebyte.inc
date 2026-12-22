@@ -783,10 +783,14 @@
                 return INT_GPF;
             }
             count = imm8 & (rm_size == 64 ? 0x3f : 0x1f);
+            if (modrm.reg == 6) // SAL, the other encoding of SHL
+                modrm.reg = 4;
             effective_count = (modrm.reg == 0 || modrm.reg == 1) ? count :
                 ((modrm.reg == 2 || modrm.reg == 3) ? amd64_rotate_carry_count(rm_size, count) : count);
-            if (effective_count == 0)
+            if (effective_count == 0) {
+                amd64_shift_by_zero(cpu, &modrm, rm_size);
                 break;
+            }
             if (!amd64_read_rm(cpu, tlb, &modrm, seg_prefix, rm_size, &lhs))
                 goto amd64_gpf_restore;
             switch (modrm.reg) {
@@ -1290,6 +1294,8 @@
         // rotates: a full turn (masked count a nonzero multiple of the operand
         // size) leaves the value unchanged but still updates CF/OF, so gate on
         // the masked count, not count % size.
+        if (modrm.reg == 6) // SAL, the other encoding of SHL
+            modrm.reg = 4;
         effective_count = (modrm.reg == 0 || modrm.reg == 1) ? count :
             ((modrm.reg == 2 || modrm.reg == 3) ? amd64_rotate_carry_count(rm_size, count) : count);
         bool trace_as_shift = amd64_as_alu_stderr_enabled() &&
@@ -1318,8 +1324,10 @@
                         insn_bytes[4], insn_bytes[5], insn_bytes[6], insn_bytes[7]);
             }
         }
-        if (effective_count == 0)
+        if (effective_count == 0) {
+            amd64_shift_by_zero(cpu, &modrm, rm_size);
             break;
+        }
         switch (modrm.reg) {
         case 0:
         case 1:

@@ -954,17 +954,11 @@ amd64_v3a mpsadbw, mpsadbw, 0
     cset w12, eq                         /* ZF */
     cmp  w13, 0
     cset w13, eq                         /* CF */
-    ldr  w17, [_cpu, CPU_eflags]
-    mov  w16, (1 | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 11))
-    bic  w17, w17, w16
-    orr  w17, w17, w13
-    orr  w17, w17, w12, lsl 6
-    str  w17, [_cpu, CPU_eflags]
+    lsl  w17, w12, 6
+    strb w17, [_cpu, CPU_eflags]
     strb w13, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w16, [_cpu, CPU_flags_res]
-    bic  w16, w16, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w16, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
 .endm
 .gadget amd64_s4_ptest_r
     ldr  x8, [_ip]

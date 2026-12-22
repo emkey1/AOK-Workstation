@@ -142,32 +142,33 @@
 .Lamd64_cached_mask_done_\@:
 .endm
 
+# The arithmetic flags of an amd64 gadget: CF and OF go to their bytes
+# (CPU_cf/CPU_of, nonzero = set) and nowhere else, PF AF ZF SF to EFLAGS' low
+# byte in one store. EFLAGS' own CF and OF (bits 0 and 11) are stale, as the
+# i386 gadgets leave them: every reader takes the bytes (amd64_do_jump, LAHF,
+# PUSHF, adc/sbb) or goes through collapse_flags. A writer of all four never
+# loads EFLAGS, so one flag write does not wait for the one before it; a loader
+# of them uses ldrb, since a wider load right behind the byte store cannot take
+# its value from the store buffer.
 .macro amd64_cached_set_logic_flags result, size
 .if AMD64_NF == 0
-    ldr w16, [_cpu, CPU_eflags]
-    mov w17, (1 | PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG | (1 << 11))
-    bic w16, w16, w17
     strb wzr, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w17, [_cpu, CPU_flags_res]
-    bic w17, w17, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w17, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
     cmp \result, 0
-    cset w17, eq
-    orr w16, w16, w17, lsl 6
-    and w17, w15, 0xff
-    eor w17, w17, w17, lsr 4
+    cset w16, eq
+    lsl w16, w16, 6
+    /* bit 0 of the folded low byte is the parity of bits 0-7 */
+    eor w17, w15, w15, lsr 4
     eor w17, w17, w17, lsr 2
     eor w17, w17, w17, lsr 1
     mvn w17, w17
-    and w17, w17, 1
-    orr w16, w16, w17, lsl 2
+    bfi w16, w17, 2, 1
     /* SF = bit (size - 1), without branching on the size */
     sub x17, \size, 1
     lsr x17, \result, x17
-    and w17, w17, 1
-    orr w16, w16, w17, lsl 7
-    str w16, [_cpu, CPU_eflags]
+    bfi w16, w17, 7, 1
+    strb w16, [_cpu, CPU_eflags]
 .endif
 .endm
 
@@ -228,24 +229,12 @@ def_amd64_cached_logic_reg_imm _nf
 .macro amd64_cached_set_addsub_flags sign_bit
 .if AMD64_NF == 0
     /* Branch-free: every flag is data, and the old per-flag branches
-       mispredicted on it (24% of amd64 7-Zip samples, 2026-10-04). CF/OF test
-       nonzero like the cbz they replace (some OF producers leave more than
-       bit 0). PF: bit 0 of the folded low byte is the parity of bits 0-7. */
+       mispredicted on it (24% of amd64 7-Zip samples, 2026-10-04). */
     strb w14, [_cpu, CPU_cf]
     strb w16, [_cpu, CPU_of]
-    ldr w17, [_cpu, CPU_eflags]
-    mov x12, (1 | PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG | (1 << 11))
-    bic w17, w17, w12
-    cmp w14, 0
-    cset w12, ne
-    orr w17, w17, w12
-    cmp w16, 0
-    cset w12, ne
-    orr w17, w17, w12, lsl 11
-    eor x12, x13, x10
-    eor x12, x12, x15
-    and w12, w12, AF_FLAG
-    orr w17, w17, w12
+    eor w17, w13, w10
+    eor w17, w17, w15
+    and w17, w17, AF_FLAG
     cmp x15, 0
     cset w12, eq
     orr w17, w17, w12, lsl 6
@@ -254,13 +243,10 @@ def_amd64_cached_logic_reg_imm _nf
     eor w12, w15, w15, lsr 4
     eor w12, w12, w12, lsr 2
     eor w12, w12, w12, lsr 1
-    mvn w12, w12, lsl 2
-    and w12, w12, PF_FLAG
-    orr w17, w17, w12
-    ldrb w12, [_cpu, CPU_flags_res]
-    bic w12, w12, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w12, [_cpu, CPU_flags_res]
-    str w17, [_cpu, CPU_eflags]
+    mvn w12, w12
+    bfi w17, w12, 2, 1
+    strb wzr, [_cpu, CPU_flags_res]
+    strb w17, [_cpu, CPU_eflags]
 .endif
 .endm
 
@@ -339,13 +325,6 @@ def_amd64_cached_arith_reg_imm _nf
     amd64_cached_write x9, x15, x12
     strb w16, [_cpu, CPU_cf]
     strb w16, [_cpu, CPU_of]
-    ldr w17, [_cpu, CPU_eflags]
-    mov w14, (1 | (1 << 11))
-    bic w17, w17, w14
-    cbz w16, 8003f
-    orr w17, w17, w14
-8003:
-    str w17, [_cpu, CPU_eflags]
 .endm
 
 # imul reg, rm, imm (69 id / 6B ib), reg form: dst <- rm * imm (signed)
@@ -432,30 +411,18 @@ def_amd64_cached_arith_reg_reg _nf
     /* Branch-free like amd64_cached_set_addsub_flags; AF is left clear. */
     strb w14, [_cpu, CPU_cf]
     strb w16, [_cpu, CPU_of]
-    ldr w17, [_cpu, CPU_eflags]
-    mov x12, (1 | PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG | (1 << 11))
-    bic w17, w17, w12
-    cmp w14, 0
-    cset w12, ne
-    orr w17, w17, w12
-    cmp w16, 0
-    cset w12, ne
-    orr w17, w17, w12, lsl 11
     cmp x15, 0
-    cset w12, eq
-    orr w17, w17, w12, lsl 6
+    cset w17, eq
+    lsl w17, w17, 6
     ubfx x12, x15, \sign_bit, 1
     orr w17, w17, w12, lsl 7
     eor w12, w15, w15, lsr 4
     eor w12, w12, w12, lsr 2
     eor w12, w12, w12, lsr 1
-    mvn w12, w12, lsl 2
-    and w12, w12, PF_FLAG
-    orr w17, w17, w12
-    ldrb w12, [_cpu, CPU_flags_res]
-    bic w12, w12, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w12, [_cpu, CPU_flags_res]
-    str w17, [_cpu, CPU_eflags]
+    mvn w12, w12
+    bfi w17, w12, 2, 1
+    strb wzr, [_cpu, CPU_flags_res]
+    strb w17, [_cpu, CPU_eflags]
 .endif
 .endm
 
@@ -562,8 +529,8 @@ def_amd64_cached_shift_reg_count _nf
 # interp (amd64_rotate_value + amd64_set_rotate_flags + sync/collapse). Flush style:
 # gen.c flushes the reg cache so regs[] memory is current, and this reads/writes the
 # operand straight from CPU_amd64_regs (handles r8-r15, which SHA-512 lives in). Only
-# CF and OF change -- ZF/SF/PF/AF are untouched (so only eflags bits 0 and 11 are
-# rewritten, lazy flags_res left intact); a rotate by count%size==0 changes nothing;
+# CF and OF change -- ZF/SF/PF/AF are untouched (only the CF and OF
+# bytes are written); a rotate by count%size==0 changes no flags;
 # OF is defined only for a 1-bit rotate (else left as-is). cf=x14, of=x16 match the
 # interp's amd64_set_rotate_flags exactly. Operand: rm bits 0-3, subop bit 4, imm8
 # bits 8-15. ARM `ror` gives ROR directly; ROL = ROR by (size-eff).
@@ -576,9 +543,11 @@ def_amd64_cached_shift_reg_count _nf
     ubfx x10, x8, 8, 8               /* imm count */
 .if \vbytes == 4
     and  x10, x10, 31                /* eff = count % 32 */
-    cbz  x10, 9f
     ldr  w13, [x11]
-    tbnz x8, 4, 1f
+    cbnz x10, 3f
+    str  x13, [x11]                  /* a count of 0 still writes the 32-bit */
+    b    9f                          /* register: zero-extended (hardware) */
+3:  tbnz x8, 4, 1f
     mov  w12, 32                     /* ROL32: ror by 32-eff */
     sub  w12, w12, w10
     ror  w15, w13, w12
@@ -611,15 +580,9 @@ def_amd64_cached_shift_reg_count _nf
 2:  str  x15, [x11]
 .endif
     strb w14, [_cpu, CPU_cf]
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1
-    orr  w17, w17, w14               /* eflags CF (bit 0) */
     cmp  x10, 1
-    b.ne 8f                          /* OF defined only for 1-bit rotate */
+    b.ne 9f                          /* OF defined only for 1-bit rotate */
     strb w16, [_cpu, CPU_of]
-    bic  w17, w17, (1 << 11)
-    orr  w17, w17, w16, lsl 11       /* eflags OF (bit 11) */
-8:  str  w17, [_cpu, CPU_eflags]
 9:  gret_nomem 1
 .endm
 
@@ -631,7 +594,7 @@ amd64_gen_rotate_imm rotate_imm64, 8
 # only). Mirrors cached_shift_reg_count's per-op result/CF/OF math exactly (CF = last
 # bit shifted out; OF defined only for a 1-bit shift: SHL = MSB(res)^CF, SHR =
 # MSB(src), SAR = 0) and reuses amd64_cached_set_shift_flags (cache-agnostic: writes
-# CPU_*). Shift count%size==0 -> no change. Operand: rm bits 0-3, group bits 4-7,
+# CPU_*). A count of 0 changes no flags. Operand: rm bits 0-3, group bits 4-7,
 # imm8 bits 8-15.
 .macro amd64_gen_shift_imm name, vbytes
 .gadget amd64_\name
@@ -643,9 +606,11 @@ amd64_gen_rotate_imm rotate_imm64, 8
     add  x11, x13, x11, lsl 3       /* &regs[rm] */
 .if \vbytes == 4
     and  x10, x10, 31
-    cbz  x10, 9f
     ldr  w13, [x11]
-    cmp  x9, 4
+    cbnz x10, 8f
+    str  x13, [x11]                  /* a count of 0 still writes the 32-bit */
+    b    9f                          /* register: zero-extended (hardware) */
+8:  cmp  x9, 4
     b.eq 2f
     cmp  x9, 5
     b.eq 3f
@@ -781,15 +746,9 @@ amd64_gen_shift_imm shift_imm64, 8
 2:  str  x15, [x11]
 .endif
     strb w14, [_cpu, CPU_cf]
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1
-    orr  w17, w17, w14               /* eflags CF (bit 0) */
     cmp  x10, 1
-    b.ne 8f                          /* OF defined only for 1-bit rotate */
+    b.ne 9f                          /* OF defined only for 1-bit rotate */
     strb w16, [_cpu, CPU_of]
-    bic  w17, w17, (1 << 11)
-    orr  w17, w17, w16, lsl 11       /* eflags OF (bit 11) */
-8:  str  w17, [_cpu, CPU_eflags]
 9:  gret_nomem 1
 .endm
 
@@ -799,7 +758,7 @@ amd64_gen_rotate_count rotate_count64, 8
 # SHL (/4) / SHR (/5) / SAR (/7) reg, CL (0xd3) or reg, 1 (0xd1), 32/64, flush style for
 # r8-r15 (low-8 already native via cached_shift_reg_count). Identical result/CF/OF math to
 # amd64_gen_shift_imm; only the count source differs (bit8 use_cl -> CL=regs[1] low byte,
-# otherwise literal 1). count%size==0 -> no change/no flags. Operand: rm bits0-3, group
+# otherwise literal 1). count%size==0 -> no flags. Operand: rm bits0-3, group
 # bits4-7, use_cl bit8.
 .macro amd64_gen_shift_count name, vbytes
 .gadget amd64_\name
@@ -816,9 +775,11 @@ amd64_gen_rotate_count rotate_count64, 8
 13:
 .if \vbytes == 4
     and  x10, x10, 31
-    cbz  x10, 9f
     ldr  w13, [x11]
-    cmp  x9, 4
+    cbnz x10, 8f
+    str  x13, [x11]                  /* a count of 0 still writes the 32-bit */
+    b    9f                          /* register: zero-extended (hardware) */
+8:  cmp  x9, 4
     b.eq 2f
     cmp  x9, 5
     b.eq 3f
@@ -1001,17 +962,11 @@ def_amd64_cached_logic_reg_reg _nf
     ubfx x11, x8, 4, 7
     mov x12, 0
     amd64_cached_write x10, x12, x11
-    ldr w12, [_cpu, CPU_eflags]
-    mov w13, (1 | PF_FLAG | AF_FLAG | SF_FLAG | (1 << 11))
-    bic w12, w12, w13
-    orr w12, w12, PF_FLAG
-    orr w12, w12, ZF_FLAG
+    mov w12, (PF_FLAG | ZF_FLAG)
     strb wzr, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w13, [_cpu, CPU_flags_res]
-    bic w13, w13, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w13, [_cpu, CPU_flags_res]
-    str w12, [_cpu, CPU_eflags]
+    strb wzr, [_cpu, CPU_flags_res]
+    strb w12, [_cpu, CPU_eflags]
     gret_nomem 1
 
 .gadget amd64_mov64_reg_reg
@@ -1389,14 +1344,10 @@ def_amd64_cached_logic_reg_reg _nf
     mov w15, w15
 3:
 1:
-    ldr w16, [_cpu, CPU_eflags]
-    mov w17, (1 | PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG | (1 << 11))
-    bic w16, w16, w17
+    mov w16, 0
     strb wzr, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w17, [_cpu, CPU_flags_res]
-    bic w17, w17, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w17, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
     cmp x15, 0
     cset w17, eq
     orr w16, w16, w17, lsl 6
@@ -1431,7 +1382,7 @@ def_amd64_cached_logic_reg_reg _nf
 7:
     orr w16, w16, SF_FLAG
 6:
-    str w16, [_cpu, CPU_eflags]
+    strb w16, [_cpu, CPU_eflags]
     gret_nomem 1
 
 .gadget amd64_test_reg_imm
@@ -1457,14 +1408,10 @@ def_amd64_cached_logic_reg_reg _nf
     mov w15, w15
 3:
 1:
-    ldr w16, [_cpu, CPU_eflags]
-    mov w17, (1 | PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG | (1 << 11))
-    bic w16, w16, w17
+    mov w16, 0
     strb wzr, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w17, [_cpu, CPU_flags_res]
-    bic w17, w17, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w17, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
     cmp x15, 0
     cset w17, eq
     orr w16, w16, w17, lsl 6
@@ -1499,7 +1446,7 @@ def_amd64_cached_logic_reg_reg _nf
 7:
     orr w16, w16, SF_FLAG
 6:
-    str w16, [_cpu, CPU_eflags]
+    strb w16, [_cpu, CPU_eflags]
     gret_nomem 2
 
 .gadget amd64_logic_reg_reg
@@ -1552,14 +1499,10 @@ def_amd64_cached_logic_reg_reg _nf
 6:
     str x15, [x14]
 9:
-    ldr w16, [_cpu, CPU_eflags]
-    mov w17, (1 | PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG | (1 << 11))
-    bic w16, w16, w17
+    mov w16, 0
     strb wzr, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w17, [_cpu, CPU_flags_res]
-    bic w17, w17, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w17, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
     cmp x15, 0
     cset w17, eq
     orr w16, w16, w17, lsl 6
@@ -1594,7 +1537,7 @@ def_amd64_cached_logic_reg_reg _nf
 14:
     orr w16, w16, SF_FLAG
 13:
-    str w16, [_cpu, CPU_eflags]
+    strb w16, [_cpu, CPU_eflags]
     gret_nomem 1
 
 # Flush-style ADD/SUB/CMP reg,reg (0x00-03/28-2b/38-3b), 32/64 -- the high-reg
@@ -1762,14 +1705,10 @@ def_amd64_arith_reg_imm _nf
 4:
     str x15, [x14]
 7:
-    ldr w16, [_cpu, CPU_eflags]
-    mov w17, (1 | PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG | (1 << 11))
-    bic w16, w16, w17
+    mov w16, 0
     strb wzr, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w17, [_cpu, CPU_flags_res]
-    bic w17, w17, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w17, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
     cmp x15, 0
     cset w17, eq
     orr w16, w16, w17, lsl 6
@@ -1804,7 +1743,7 @@ def_amd64_arith_reg_imm _nf
 12:
     orr w16, w16, SF_FLAG
 11:
-    str w16, [_cpu, CPU_eflags]
+    strb w16, [_cpu, CPU_eflags]
     gret_nomem 2
 
 .gadget amd64_xor_zero_reg
@@ -1825,15 +1764,9 @@ def_amd64_arith_reg_imm _nf
 2:
     str xzr, [x11]
 3:
-    ldr w12, [_cpu, CPU_eflags]
-    mov w13, (1 | PF_FLAG | AF_FLAG | SF_FLAG | (1 << 11))
-    bic w12, w12, w13
-    orr w12, w12, PF_FLAG
-    orr w12, w12, ZF_FLAG
+    mov w12, (PF_FLAG | ZF_FLAG)
     strb wzr, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w13, [_cpu, CPU_flags_res]
-    bic w13, w13, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w13, [_cpu, CPU_flags_res]
-    str w12, [_cpu, CPU_eflags]
+    strb wzr, [_cpu, CPU_flags_res]
+    strb w12, [_cpu, CPU_eflags]
     gret_nomem 1

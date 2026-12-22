@@ -1924,19 +1924,12 @@ amd64_xf_dp dppd, xf_body_dppd
     cmp  x24, n
     cset w15, lo                         /* SF */
     and  w16, w26, 1                     /* OF */
-    ldr  w17, [_cpu, CPU_eflags]
-    mov  w9, (1 | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 11))
-    bic  w17, w17, w9
-    orr  w17, w17, w13
-    orr  w17, w17, w14, lsl 6
+    lsl  w17, w14, 6
     orr  w17, w17, w15, lsl 7
-    orr  w17, w17, w16, lsl 11
-    str  w17, [_cpu, CPU_eflags]
+    strb w17, [_cpu, CPU_eflags]
     strb w13, [_cpu, CPU_cf]
     strb w16, [_cpu, CPU_of]
-    ldrb w9, [_cpu, CPU_flags_res]
-    bic  w9, w9, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w9, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
     /* ---- the output ---- */
 .if \mask
     add  x9, _cpu, CPU_xmm

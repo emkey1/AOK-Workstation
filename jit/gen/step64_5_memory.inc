@@ -103,6 +103,12 @@
                 unsigned dst_hi = d ? reg_high : rm_high;
                 unsigned src_id = d ? rm_bid : reg_bid;
                 unsigned src_hi = d ? rm_high : reg_high;
+                if (nowrite && reg_bid == rm_bid && !reg_high && !rm_high &&
+                        (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_CMPJCC)) {
+                    gen_amd64_test_imm(state, rm_bid, 8, 0xff); // test al, al
+                    gen_amd64_defer_rip(state, next_ip);
+                    return true;
+                }
                 unsigned long bpacked = (unsigned long) op |
                     ((unsigned long) dst_id << 4) | ((unsigned long) dst_hi << 8) |
                     ((unsigned long) src_id << 9) | ((unsigned long) src_hi << 13) |
@@ -137,10 +143,8 @@
                     extern void (*const amd64_tst_gadgets[])(void);
                     gen_amd64_r16_enter(state, reg_id, rm_id);
                     gen(state, (unsigned long) amd64_tst_gadgets[((size == 64) * 16 + reg_id) * 16 + rm_id]);
-                    if (amd64_jit_low8_reg(reg_id) && amd64_jit_low8_reg(rm_id)) {
-                        state->x86_fuse_op = 7; // fusable with a jcc (amd64_ftr)
-                        state->x86_fuse_end = state->size;
-                    }
+                    state->x86_fuse_op = 7; // fusable with a jcc (amd64_ftr/fti)
+                    state->x86_fuse_end = state->size;
                     gen_amd64_defer_rip(state, next_ip);
                     return true;
                 }
@@ -308,17 +312,15 @@
                 }
                 if (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_ARITHR) {
                     // cmp (add/sub took the arr gadgets above): amd64_crr, any
-                    // of the sixteen. A pair of rax..rdi stays fusable with a
-                    // directly-following jcc (gen_amd64_try_fuse_jcc, op 5).
+                    // of the sixteen, fusable with a directly-following jcc
+                    // (gen_amd64_try_fuse_jcc, op 5).
                     extern void (*const amd64_crr_gadgets[])(void);
                     unsigned l = (insn.opcode & 2) ? reg_id : rm_id;
                     unsigned r = (insn.opcode & 2) ? rm_id : reg_id;
                     gen_amd64_r16_enter(state, l, r);
                     gen(state, (unsigned long) amd64_crr_gadgets[((size == 64) * 16 + l) * 16 + r]);
-                    if (amd64_jit_low8_reg(l) && amd64_jit_low8_reg(r)) {
-                        state->x86_fuse_op = 5;
-                        state->x86_fuse_end = state->size;
-                    }
+                    state->x86_fuse_op = 5;
+                    state->x86_fuse_end = state->size;
                     gen_amd64_defer_rip(state, next_ip);
                     return true;
                 }

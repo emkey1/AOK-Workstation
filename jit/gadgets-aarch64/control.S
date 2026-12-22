@@ -156,7 +156,7 @@
 .macro check_res_or_flag resflag, flag, target, fallthrough
     ldr w8, [_cpu, CPU_flags_res]
     tbnz w8, \resflag, 2f
-    ldr w8, [_cpu, CPU_eflags]
+    ldrb w8, [_cpu, CPU_eflags]
     tbnz w8, \flag, \target
     b \fallthrough
 2:
@@ -207,7 +207,7 @@
         cset w8, lt
         b 8132f
     8131:
-        ldr w8, [_cpu, CPU_eflags]
+        ldrb w8, [_cpu, CPU_eflags]
         ubfx w8, w8, 7, 1
     8132:
         ldrb w9, [_cpu, CPU_of]
@@ -221,7 +221,7 @@
         cbz w9, \target
         b 8134f
     8133:
-        ldr w9, [_cpu, CPU_eflags]
+        ldrb w9, [_cpu, CPU_eflags]
         tbnz w9, 6, \target
     8134:
         tbz w8, 2/*SF_RES*/, 8135f
@@ -230,7 +230,7 @@
         cset w8, lt
         b 8136f
     8135:
-        ldr w8, [_cpu, CPU_eflags]
+        ldrb w8, [_cpu, CPU_eflags]
         ubfx w8, w8, 7, 1
     8136:
         ldrb w9, [_cpu, CPU_of]

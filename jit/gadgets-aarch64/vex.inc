@@ -1149,12 +1149,8 @@ vex_widen xf_cvtph2ps, 8, q2, xfb_cvtph2ps
     tst  x9, x13
     cset w17, eq
 .Lkop_flags:
-    ldr  w9, [_cpu, CPU_eflags]
-    mov  w10, (1 | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 11))
-    bic  w9, w9, w10
-    orr  w9, w9, w17
-    orr  w9, w9, w16, lsl 6
-    str  w9, [_cpu, CPU_eflags]
+    lsl  w9, w16, 6
+    strb w9, [_cpu, CPU_eflags]
     strb w17, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
     ldrb w10, [_cpu, CPU_flags_res]
@@ -1545,17 +1541,11 @@ vex_comis xf_ucomisd, d, 2d, fcmp
     cset w12, eq                         /* ZF */
     cmp  w13, 0
     cset w13, eq                         /* CF */
-    ldr  w17, [_cpu, CPU_eflags]
-    mov  w16, (1 | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 11))
-    bic  w17, w17, w16
-    orr  w17, w17, w13
-    orr  w17, w17, w12, lsl 6
-    str  w17, [_cpu, CPU_eflags]
+    lsl  w17, w12, 6
+    strb w17, [_cpu, CPU_eflags]
     strb w13, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w16, [_cpu, CPU_flags_res]
-    bic  w16, w16, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w16, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
     gret 1
 .endm
 vex_test ptest, all
@@ -2051,11 +2041,7 @@ vex_msk_amd64 8
     orr  w17, w17, (1 << 4)               /* BEXTR: AF 1, SF 0 */
     b    15f
 14: orr  w17, w17, w9, lsl 7              /* SF */
-15: ldr  w9, [_cpu, CPU_eflags]
-    mov  w10, (1 | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 11))
-    bic  w9, w9, w10
-    orr  w9, w9, w17
-    str  w9, [_cpu, CPU_eflags]
+15: strb w17, [_cpu, CPU_eflags]
     and  w10, w17, 1
     strb w10, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]

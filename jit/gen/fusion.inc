@@ -776,7 +776,7 @@ static const struct jit_fuse_entry amd64_fuse_names[] = {
     {"memr", JIT_FUSE_AMD64_MEMR}, {"shiftr", JIT_FUSE_AMD64_SHIFTR},
     {"incdecr", JIT_FUSE_AMD64_INCDECR}, {"resident", JIT_FUSE_AMD64_RESIDENT},
     {"retcache", JIT_FUSE_AMD64_RETCACHE}, {"ssepair", JIT_FUSE_AMD64_SSEPAIR},
-    {"comisjcc", JIT_FUSE_AMD64_COMISJCC},
+    {"comisjcc", JIT_FUSE_AMD64_COMISJCC}, {"cmpjcc", JIT_FUSE_AMD64_CMPJCC},
 };
 
 static const struct jit_fuse_domain jit_fuse_domains[] = {

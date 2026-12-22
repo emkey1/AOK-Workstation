@@ -1359,6 +1359,11 @@
             amd64_jit_debug("accum-imm8-direct ip=%llx op=%u value=%llx next=%llx",
                     (unsigned long long) insn.start_ip, op,
                     (unsigned long long) (value & 0xff), (unsigned long long) next_ip);
+            if (op == 7 && (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_CMPJCC)) {
+                gen_amd64_cmp_imm(state, 0, 8, value);
+                gen_amd64_defer_rip(state, next_ip);
+                return true;
+            }
             extern void gadget_amd64_byte_alu_reg_imm(void);
             gen_amd64_ensure_reg_cache(state);
             gen(state, (unsigned long) gadget_amd64_byte_alu_reg_imm);
@@ -1402,6 +1407,23 @@
                 amd64_jit_debug("accum-imm-direct ip=%llx opcode=%02x op=%u size=%u value=%llx next=%llx",
                         (unsigned long long) insn.start_ip, insn.opcode, op, size,
                         (unsigned long long) value, (unsigned long long) next_ip);
+                if (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_CMPJCC) {
+                    // The per-register gadgets the 80/81/83 forms use.
+                    extern void (*const amd64_ari_gadgets[])(void), (*const amd64_lri_gadgets[])(void);
+                    unsigned s64 = size == 64;
+                    if (op == 7) {
+                        gen_amd64_cmp_imm(state, 0, size, value);
+                    } else {
+                        gen_amd64_r16_enter(state, 0, 0);
+                        gen(state, (unsigned long) (route_logic
+                                ? amd64_lri_gadgets[((op == 1 ? 0 : op == 4 ? 1 : 2) * 2 + s64) * 16]
+                                : amd64_ari_gadgets[((op == 0 ? 0 : 1) * 2 + s64) * 16]));
+                        gen(state, value);
+                        gen_amd64_r16_wrote(state, 0);
+                    }
+                    gen_amd64_defer_rip(state, next_ip);
+                    return true;
+                }
                 extern void gadget_amd64_cached_arith_reg_imm(void);
                 extern void gadget_amd64_cached_logic_reg_imm(void);
                 gen_amd64_ensure_reg_cache(state);

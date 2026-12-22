@@ -301,7 +301,7 @@ amd64_gen_negnot negnot64, 8
 # gadgets keep CPU_eflags' sf/zf/af/pf bits and the CPU_cf byte coherent (eager), so AH
 # is (eflags & {sf,zf,af,pf}) | (CF<<0) | (1<<1). The flags themselves are unchanged.
 .gadget amd64_lahf
-    ldr  w8, [_cpu, CPU_eflags]
+    ldrb w8, [_cpu, CPU_eflags]
     mov  w12, (SF_FLAG | ZF_FLAG | AF_FLAG | PF_FLAG)   /* 0xd4 (not a valid AND imm) */
     and  w8, w8, w12
     ldrb w9, [_cpu, CPU_cf]
@@ -313,7 +313,7 @@ amd64_gen_negnot negnot64, 8
     str  x10, [_cpu, CPU_amd64_regs]
     gret_nomem 0
 
-# SAHF: load SF/ZF/AF/PF/CF from AH; OF (CPU_of + eflags bit 11) and the rest preserved.
+# SAHF: load SF/ZF/AF/PF/CF from AH; OF (CPU_of) and the rest preserved.
 # Clear flags_res so the eager bitfields stay authoritative (a prior bridged interp op
 # may have left a lazy-flag valid bit set).
 .gadget amd64_sahf
@@ -321,12 +321,9 @@ amd64_gen_negnot negnot64, 8
     ubfx w8, w10, 8, 8               /* AH */
     and  w9, w8, 1
     strb w9, [_cpu, CPU_cf]          /* eager CF = AH bit0 */
-    ldr  w11, [_cpu, CPU_eflags]
-    mov  w12, (1 | PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG)   /* 0xd5: bits 0,2,4,6,7 */
-    bic  w11, w11, w12
-    and  w8, w8, w12                 /* AH's bits {0,2,4,6,7} (CF also into eflags bit0) */
-    orr  w11, w11, w8
-    str  w11, [_cpu, CPU_eflags]
+    mov  w12, (PF_FLAG | AF_FLAG | ZF_FLAG | SF_FLAG)
+    and  w8, w8, w12
+    strb w8, [_cpu, CPU_eflags]
     strb wzr, [_cpu, CPU_flags_res]
     gret_nomem 0
 
@@ -1026,15 +1023,15 @@ _gadget_array_start fused_test8
     ldrb w11, [_cpu, CPU_flags_res]
     bic  w11, w11, ZF_RES
     strb w11, [_cpu, CPU_flags_res]
-    ldr  w17, [_cpu, CPU_eflags]
+    ldrb w17, [_cpu, CPU_eflags]
     tbnz x8, 18, .Lbs_cz_\@
     cbnz x10, .Lbs_nonzero_\@
     orr  w17, w17, ZF_FLAG
-    str  w17, [_cpu, CPU_eflags]
+    strb w17, [_cpu, CPU_eflags]
     b    .Lbs_done_\@
 .Lbs_nonzero_\@:
     bic  w17, w17, ZF_FLAG
-    str  w17, [_cpu, CPU_eflags]
+    strb w17, [_cpu, CPU_eflags]
     tbnz x8, 16, .Lbs_bsr_\@
     rbit x15, x10                    /* BSF: index of the lowest set bit */
     clz  x15, x15
@@ -1076,13 +1073,10 @@ _gadget_array_start fused_test8
     cmp  x10, 0
     cset w14, eq                     /* CF = source == 0 */
     strb w14, [_cpu, CPU_cf]
-    bic  w17, w17, 1                 /* 0x41 is not a logical immediate: two steps */
-    bic  w17, w17, ZF_FLAG
-    orr  w17, w17, w14
     cmp  x15, 0
     cset w14, eq                     /* ZF = result == 0 */
-    orr  w17, w17, w14, lsl 6
-    str  w17, [_cpu, CPU_eflags]
+    bfi  w17, w14, 6, 1
+    strb w17, [_cpu, CPU_eflags]
     b    .Lbs_store_\@
 .Lbs_done_\@:
 .endm
@@ -1147,16 +1141,9 @@ amd64_gen_bitscan_mem bitscan_mem64, 8
     strb wzr, [_cpu, CPU_of]
     cmp  x10, 0
     cset w9, eq
-    ldrb w11, [_cpu, CPU_eflags]
-    bic  w11, w11, PF_FLAG           /* not one logical immediate: bit by bit */
-    bic  w11, w11, AF_FLAG
-    bic  w11, w11, ZF_FLAG
-    bic  w11, w11, SF_FLAG
-    orr  w11, w11, w9, lsl 6
+    lsl  w11, w9, 6
     strb w11, [_cpu, CPU_eflags]
-    ldrb w11, [_cpu, CPU_flags_res]
-    bic  w11, w11, (PF_RES | ZF_RES | SF_RES | AF_OPS)
-    strb w11, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
     add  x14, _cpu, CPU_amd64_regs
     ubfx x13, x8, 8, 2
     cmp  x13, 1
@@ -1264,12 +1251,6 @@ amd64_gen_popcnt_mem popcnt_mem64, 8
     str  x15, [x14, x9, lsl 3]
     strb w16, [_cpu, CPU_cf]
     strb w16, [_cpu, CPU_of]
-    ldr  w17, [_cpu, CPU_eflags]
-    mov  w14, (1 | (1 << 11))
-    bic  w17, w17, w14
-    cbz  w16, 1f
-    orr  w17, w17, w14
-1:  str  w17, [_cpu, CPU_eflags]
 .if \use_imm
     gret 5
 .else
@@ -1289,15 +1270,11 @@ amd64_gen_imul_mem imul_imm_mem64, 8, 1
 # Flush style throughout (register cache flushed and invalidated before).
 # ===========================================================================
 
-# Set CF (and nothing else) from w14 (0/1): the CPU_cf byte the jump macro
-# reads, and bit 0 of eflags. BT/BTS/BTR/BTC define only CF; the interpreter
-# collapses the lazy flags first and leaves the rest as they were.
+# Set CF (and nothing else) from w14 (0/1): the CPU_cf byte. BT/BTS/BTR/BTC
+# define only CF; the interpreter collapses the lazy flags first and leaves the
+# rest as they were.
 .macro amd64_set_cf_only
     strb w14, [_cpu, CPU_cf]
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1
-    orr  w17, w17, w14
-    str  w17, [_cpu, CPU_eflags]
 .endm
 
 # Apply the bit op: x13 = value, x11 = bit (0..63), x8 bits 4-5 = op
@@ -1571,13 +1548,6 @@ amd64_gen_btx_mem btx_mem64, 8
     str  x15, [x14, x9, lsl 3]
     strb w16, [_cpu, CPU_cf]
     strb w16, [_cpu, CPU_of]
-    ldr  w17, [_cpu, CPU_eflags]
-    mov  w14, (1 | (1 << 11))
-    bic  w17, w17, w14
-    cbz  w16, 8003f
-    orr  w17, w17, w14
-8003:
-    str  w17, [_cpu, CPU_eflags]
 .endm
 
 # imul reg, rm (0F AF), reg form, any registers. packed(0) = dst(8-11) | src(12-15) |
@@ -1657,13 +1627,6 @@ amd64_gen_cmp_memreg cmp_memreg64, 8, 63
 .macro amd64_muldiv_flags
     strb w16, [_cpu, CPU_cf]
     strb w16, [_cpu, CPU_of]
-    ldr  w17, [_cpu, CPU_eflags]
-    mov  w14, (1 | (1 << 11))
-    bic  w17, w17, w14
-    cbz  w16, 8001f
-    orr  w17, w17, w14
-8001:
-    str  w17, [_cpu, CPU_eflags]
 .endm
 
 # The MUL/IMUL/DIV/IDIV work: x8 packed (group 4-6 | is64 8), x11 = the
@@ -2207,17 +2170,11 @@ amd64_gen_test_mem_imm test_mem_imm64, 8
     b    3f
 2:  b.ne 3f
     mov  w15, (1 << 6)                       /* equal: ZF */
-3:  ldr  w17, [_cpu, CPU_eflags]
-    mov  w16, (1 | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 11))
-    bic  w17, w17, w16
-    orr  w17, w17, w15
-    str  w17, [_cpu, CPU_eflags]
+3:  strb w15, [_cpu, CPU_eflags]
     and  w16, w15, 1
     strb w16, [_cpu, CPU_cf]
     strb wzr, [_cpu, CPU_of]
-    ldrb w16, [_cpu, CPU_flags_res]
-    bic  w16, w16, (ZF_RES | SF_RES | PF_RES | AF_OPS)
-    strb w16, [_cpu, CPU_flags_res]
+    strb wzr, [_cpu, CPU_flags_res]
 .endm
 
 # (U)COMISS/SD: lane 0, DAZ/DE as the rest, then the compare into EFLAGS:

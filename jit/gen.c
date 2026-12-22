@@ -1027,65 +1027,63 @@ static bool gen_amd64_try_fuse_jcc(struct gen_state *state, unsigned cc) {
             gen(state, saved[i]);
         return true;
     }
-    if (state->x86_fuse_op == 7 || state->x86_fuse_op == 8) {
-        // test + jcc: the same for a per-register test of rax..rdi (amd64_tst,
-        // op 7; amd64_tsi + imm, op 8), into math.S amd64_ftr/fti.
+    if (state->x86_fuse_op >= 5 && state->x86_fuse_op <= 8) {
+        // A per-register compare or test: cmp r, r (amd64_crr, op 5), cmp r,
+        // imm (amd64_cri, op 6), test r, r (amd64_tst, op 7), test r, imm
+        // (amd64_tsi, op 8). Find its table slot, then emit the gadget that
+        // does the same for the same registers and branches (math.S
+        // amd64_fcr/fch/fhc/fci/ftr/fti). Parity is never fused.
+        extern void (*const amd64_crr_gadgets[])(void), (*const amd64_cri_gadgets[])(void);
         extern void (*const amd64_tst_gadgets[])(void), (*const amd64_tsi_gadgets[])(void);
+        extern void (*const amd64_fcr_gadgets[])(void), (*const amd64_fci_gadgets[])(void);
+        extern void (*const amd64_fch_gadgets[])(void), (*const amd64_fhc_gadgets[])(void);
         extern void (*const amd64_ftr_gadgets[])(void), (*const amd64_fti_gadgets[])(void);
         unsigned c = (cc >> 1) & 7;
         if (c == 5)
             return false;
-        bool imm = state->x86_fuse_op == 8;
-        unsigned slot = state->size - 1 - (imm ? 1 : 0);
+        bool test = state->x86_fuse_op >= 7, imm = !(state->x86_fuse_op & 1);
+        void (*const *from)(void) = test ? (imm ? amd64_tsi_gadgets : amd64_tst_gadgets)
+                                         : (imm ? amd64_cri_gadgets : amd64_crr_gadgets);
+        unsigned slot = state->size - 1 - (imm ? 1 : 0), n = imm ? 48 : 512, i;
         unsigned long g = state->block->code[slot];
-        unsigned long value = imm ? state->block->code[slot + 1] : 0;
-        unsigned n = imm ? 48 : 512, i;
         for (i = 0; i < n; i++)
-            if ((unsigned long) (imm ? amd64_tsi_gadgets : amd64_tst_gadgets)[i] == g)
+            if ((unsigned long) from[i] == g)
                 break;
         if (i == n)
             return false;
-        state->size = slot;
-        gen_amd64_sync_reg_cache(state, false);
+        void (*fused)(void);
+        unsigned long word = 0; // the operand word, for the forms that take one
+        bool has_word = true, wide; // wide: a form the cmpjcc switch covers
         if (imm) {
-            unsigned s64 = i / 16 == 2, reg = i % 16;
-            gen(state, (unsigned long) amd64_fti_gadgets[(c * 2 + s64) * 8 + reg]);
-            gen(state, value);
+            unsigned si = i / 16, reg = i % 16; // si: 0 = 8 bits, 1 = 32, 2 = 64
+            fused = (test ? amd64_fti_gadgets : amd64_fci_gadgets)[(c * 3 + si) * 16 + reg];
+            word = state->block->code[slot + 1];
+            wide = si == 0 || reg >= 8;
         } else {
             unsigned s64 = i / 256, l = (i / 16) % 16, r = i % 16;
-            gen(state, (unsigned long) amd64_ftr_gadgets[(c * 2 + s64) * 64 + l * 8 + r]);
+            wide = l >= 8 || r >= 8;
+            if (!wide) {
+                fused = (test ? amd64_ftr_gadgets : amd64_fcr_gadgets)[(c * 2 + s64) * 64 + l * 8 + r];
+                has_word = false;
+            } else if (test) {
+                if (l != r)
+                    return false;
+                fused = amd64_fti_gadgets[(c * 3 + 1 + s64) * 16 + l]; // test r, -1
+                word = s64 ? ~0ul : 0xfffffffful;
+            } else {
+                unsigned mem = r >= 8 ? r : l; // the operand that is read from its slot
+                fused = r >= 8 ? amd64_fch_gadgets[(c * 2 + s64) * 16 + l]
+                               : amd64_fhc_gadgets[(c * 2 + s64) * 8 + r];
+                word = offsetof(struct cpu_state, amd64_regs) + 8ul * mem;
+            }
         }
-        return true;
-    }
-    if (state->x86_fuse_op == 5 || state->x86_fuse_op == 6) {
-        // A per-register cmp of rax..rdi (amd64_crr, op 5; amd64_cri + imm,
-        // op 6): find its table slot, then emit the fused gadget for the same
-        // registers (math.S amd64_fcr/fci). Parity is never fused.
-        extern void (*const amd64_crr_gadgets[])(void), (*const amd64_cri_gadgets[])(void);
-        extern void (*const amd64_fcr_gadgets[])(void), (*const amd64_fci_gadgets[])(void);
-        unsigned c = (cc >> 1) & 7;
-        if (c == 5)
-            return false;
-        bool imm = state->x86_fuse_op == 6;
-        unsigned slot = state->size - 1 - (imm ? 1 : 0);
-        unsigned long g = state->block->code[slot];
-        unsigned long value = imm ? state->block->code[slot + 1] : 0;
-        unsigned n = imm ? 32 : 512, i;
-        for (i = 0; i < n; i++)
-            if ((unsigned long) (imm ? amd64_cri_gadgets : amd64_crr_gadgets)[i] == g)
-                break;
-        if (i == n)
+        if (wide && !(amd64_jit_fuse_mask() & JIT_FUSE_AMD64_CMPJCC))
             return false;
         state->size = slot;
         gen_amd64_sync_reg_cache(state, false);
-        if (imm) {
-            unsigned s64 = i / 16, reg = i % 16;
-            gen(state, (unsigned long) amd64_fci_gadgets[(c * 2 + s64) * 8 + reg]);
-            gen(state, value);
-        } else {
-            unsigned s64 = i / 256, l = (i / 16) % 16, r = i % 16;
-            gen(state, (unsigned long) amd64_fcr_gadgets[(c * 2 + s64) * 64 + l * 8 + r]);
-        }
+        gen(state, (unsigned long) fused);
+        if (has_word)
+            gen(state, word);
         return true;
     }
     void (*fused)(void) = (state->x86_fuse_op == 3 ? ri : rr)[(cc >> 1) & 7];
@@ -1106,7 +1104,7 @@ static bool gen_amd64_try_fuse_jcc(struct gen_state *state, unsigned cc) {
         unsigned reg = (unsigned) ((packed >> 8) & 0xf), rm = (unsigned) ((packed >> 12) & 0xf);
         unsigned s64 = ((packed >> 16) & 0x7f) == 64, c = (cc >> 1) & 7;
         if (state->x86_fuse_op == 3) {
-            gen(state, (unsigned long) amd64_fci_gadgets[(c * 2 + s64) * 8 + rm]);
+            gen(state, (unsigned long) amd64_fci_gadgets[(c * 3 + 1 + s64) * 16 + rm]);
             gen(state, saved[1]);
         } else {
             unsigned l = (packed & 2) ? reg : rm, r = (packed & 2) ? rm : reg;
@@ -1234,10 +1232,20 @@ static void gen_amd64_test_imm(struct gen_state *state, unsigned reg, unsigned s
     gen_amd64_r16_enter(state, reg, reg);
     gen(state, (unsigned long) amd64_tsi_gadgets[si * 16 + reg]);
     gen(state, value);
-    if (si != 0 && amd64_jit_low8_reg(reg)) {
-        state->x86_fuse_op = 8; // fusable with a jcc (amd64_fti)
-        state->x86_fuse_end = state->size;
-    }
+    state->x86_fuse_op = 8; // fusable with a jcc (amd64_fti)
+    state->x86_fuse_end = state->size;
+}
+
+// cmp reg, imm: the same for math.S amd64_cri. Not for ah..bh.
+static void gen_amd64_cmp_imm(struct gen_state *state, unsigned reg, unsigned size,
+        unsigned long value) {
+    extern void (*const amd64_cri_gadgets[])(void);
+    unsigned si = size == 8 ? 0 : size == 32 ? 1 : 2;
+    gen_amd64_r16_enter(state, reg, reg);
+    gen(state, (unsigned long) amd64_cri_gadgets[si * 16 + reg]);
+    gen(state, si == 0 ? value & 0xff : value);
+    state->x86_fuse_op = 6; // fusable with a jcc (amd64_fci)
+    state->x86_fuse_end = state->size;
 }
 
 // mov r32/r64, imm into any of the sixteen registers: the movi gadgets of

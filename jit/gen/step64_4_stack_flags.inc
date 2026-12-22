@@ -1306,6 +1306,11 @@
             amd64_jit_debug("byte-alu-reg-imm-direct ip=%llx group=%u rm=%u(hi%u) value=%llx next=%llx",
                     (unsigned long long) insn.start_ip, group, byte_id, is_high,
                     (unsigned long long) value, (unsigned long long) next_ip);
+            if (group == 7 && !is_high && (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_CMPJCC)) {
+                gen_amd64_cmp_imm(state, byte_id, 8, value);
+                gen_amd64_defer_rip(state, next_ip);
+                return true;
+            }
             extern void gadget_amd64_byte_alu_reg_imm(void);
             gen_amd64_ensure_reg_cache(state);
             gen(state, (unsigned long) gadget_amd64_byte_alu_reg_imm);
@@ -1413,16 +1418,8 @@
                 return true;
             }
             if (group == 7 && (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_ARITHR)) {
-                // cmp reg, imm (add/sub took the ari gadgets above): amd64_cri,
-                // any of the sixteen; rax..rdi stays fusable with a jcc (op 6).
-                extern void (*const amd64_cri_gadgets[])(void);
-                gen_amd64_r16_enter(state, rm_id, rm_id);
-                gen(state, (unsigned long) amd64_cri_gadgets[(size == 64) * 16 + rm_id]);
-                gen(state, value);
-                if (amd64_jit_low8_reg(rm_id)) {
-                    state->x86_fuse_op = 6;
-                    state->x86_fuse_end = state->size;
-                }
+                // cmp reg, imm (add/sub took the ari gadgets above)
+                gen_amd64_cmp_imm(state, rm_id, size, value);
                 gen_amd64_defer_rip(state, next_ip);
                 return true;
             }

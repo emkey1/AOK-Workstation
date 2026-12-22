@@ -294,13 +294,9 @@
     eor w16, w16, w14
     .endif
     strb w14, [_cpu, CPU_cf]
-    ldr w17, [_cpu, CPU_eflags]
-    bfi w17, w14, 0, 1
     tbz x10, 8, 1f
     strb w16, [_cpu, CPU_of]
-    bfi w17, w16, 11, 1
-1:  str w17, [_cpu, CPU_eflags]
-    gret_nomem 1
+1:  gret_nomem 1
 .endif
 .endm
 
@@ -1761,12 +1757,29 @@ amd64_r16_rr17 amd64_lea16, 0, 64, x, 0, 0
     .endr
 .popsection
 
-# cmp r32/r64, r32/r64 and cmp r32/r64, imm per register: amd64_crr<size>_<lhs>_<rhs>
-# and amd64_cri<size>_<reg> (imm in the stream word). gen.c uses them for
-# pairs that involve r8-r15; a pair of rax..rdi keeps the generic gadget,
-# which the cmp+jcc fusion rewrites. Flags only, so no _nf twin. Tables
-# amd64_crr_gadgets[(size64 * 16 + lhs) * 16 + rhs], amd64_cri_gadgets[size64
-# * 16 + reg].
+# cmp r32/r64, r32/r64 and cmp r8/r32/r64, imm per register, any of the
+# sixteen: amd64_crr<size>_<lhs>_<rhs> and amd64_cri<size>_<reg> (imm in the
+# stream word, zero-extended for 8). Low byte only for 8 (ah..bh keep the byte
+# gadget). A jcc right behind one becomes amd64_fcr/fch/fhc/fci below. Flags
+# only, so no _nf twin. Tables amd64_crr_gadgets[(size64 * 16 + lhs) * 16 +
+# rhs], amd64_cri_gadgets[size_idx * 16 + reg], size_idx 0 = 8, 1 = 32, 2 = 64.
+# amd64_cmp_core: \R13 - \R10 -> x15 (the result, upper bits clean), w14 CF,
+# w16 OF. A byte compare is done in the top byte of a word, where the host's
+# carry and overflow are the guest's.
+.macro amd64_cmp_core s, R
+    .if \s == 8
+    uxtb w13, w13
+    lsl w15, w13, 24
+    subs w15, w15, w10, lsl 24
+    .else
+    subs \R\()15, \R\()13, \R\()10
+    .endif
+    cset w14, cc
+    cset w16, vs
+    .if \s == 8
+    lsr w15, w15, 24
+    .endif
+.endm
 .macro amd64_crr16 op, s, R, bits, nf, d, hd, sr, hs
 .gadget amd64_crr\s\()_\d\()_\sr
     amd64_r16_get \R, 13, \d, \hd
@@ -1784,14 +1797,13 @@ amd64_r16_rr17 amd64_lea16, 0, 64, x, 0, 0
     .if \s == 32
     mov w10, w10
     .endif
-    subs \R\()15, \R\()13, \R\()10
-    cset w14, cc
-    cset w16, vs
+    amd64_cmp_core \s, \R
     amd64_cached_set_addsub_flags \bits
     gret_nomem 1
 .endm
 amd64_r16_rr amd64_crr16, cmp, 32, w, 31, 0
 amd64_r16_rr amd64_crr16, cmp, 64, x, 63, 0
+amd64_r16_ri amd64_cri16, cmp, 8, w, 7, 0
 amd64_r16_ri amd64_cri16, cmp, 32, w, 31, 0
 amd64_r16_ri amd64_cri16, cmp, 64, x, 63, 0
 .macro amd64_crr_quad s, d, sr
@@ -1810,7 +1822,7 @@ amd64_r16_ri amd64_cri16, cmp, 64, x, 63, 0
         .endr
     .endr
 .global.name amd64_cri_gadgets
-    .irp s, 32,64
+    .irp s, 8,32,64
         .irp d, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
             amd64_cri_quad \s, \d
         .endr
@@ -1862,12 +1874,6 @@ amd64_r16_ri amd64_cri16, cmp, 64, x, 63, 0
     .if \nf == 0
     strb w16, [_cpu, CPU_cf]
     strb w16, [_cpu, CPU_of]
-    ldr w17, [_cpu, CPU_eflags]
-    mov w14, (1 | (1 << 11))
-    bic w17, w17, w14
-    orr w17, w17, w16
-    orr w17, w17, w16, lsl 11
-    str w17, [_cpu, CPU_eflags]
     .endif
 .ifc \op, rr
     gret_nomem
@@ -1904,36 +1910,53 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     amd64_im_table i, 1
 .popsection
 
-# cmp + jcc fused per register pair, rax..rdi (the cache; r8-r15 compares
-# take amd64_crr/cri, unfused): amd64_fcr_<cond><size>_<lhs>_<rhs> and
-# amd64_fci_<cond><size>_<reg> (imm in the stream word). The flags deposit
-# and the branch are amd64_fused_cmp_rr/ri's, without their run-time
-# register selection. Stream: [gadget]([imm])[taken][else]. Tables
-# amd64_fc{r,i}_gadgets[(cond * 2 + size64) * 64 + lhs * 8 + rhs] and
-# [(cond * 2 + size64) * 8 + reg], conditions in COND_LIST order with the
-# parity slots empty (parity is never fused).
+# cmp + jcc fused per register pair, any of the sixteen registers:
+# amd64_fcr_<cond><size>_<lhs>_<rhs>   both in rax..rdi (the cache)
+# amd64_fch_<cond><size>_<lhs>         rhs in r8-r15
+# amd64_fhc_<cond><size>_<rhs>         lhs in r8-r15, rhs in the cache
+# amd64_fci_<cond><size>_<reg>         an immediate; sizes 8, 32 and 64
+# The register in r8-r15 of fch/fhc is a stream word, its slot's offset in
+# cpu_state, which keeps the two families to one gadget per other operand.
+# Stream: [gadget]([offset] or [imm])[taken][else]. Tables
+# amd64_fcr_gadgets[(cond * 2 + size64) * 64 + lhs * 8 + rhs],
+# amd64_fch_gadgets[(cond * 2 + size64) * 16 + lhs],
+# amd64_fhc_gadgets[(cond * 2 + size64) * 8 + rhs],
+# amd64_fci_gadgets[(cond * 3 + size_idx) * 16 + reg], conditions in COND_LIST
+# order with the parity slots empty (parity is never fused).
+.macro amd64_fc_tail cond, s, R, bits, toff
+    amd64_cmp_core \s, \R
+    amd64_cached_set_addsub_flags \bits
+    amd64_fused_cc_tail \cond, \bits, \toff
+.endm
 .macro amd64_fcr8 cond, s, R, bits, d, hd, sr, hs
 .gadget amd64_fcr_\cond\()\s\()_\d\()_\sr
     mov \R\()13, \R\hd
     mov \R\()10, \R\hs
-    subs \R\()15, \R\()13, \R\()10
-    cset w14, cc
-    cset w16, vs
-    amd64_cached_set_addsub_flags \bits
-    amd64_fused_cc_tail \cond, \bits, 0
+    amd64_fc_tail \cond, \s, \R, \bits, 0
 .endm
-.macro amd64_fci8 cond, s, R, bits, d, hd
-.gadget amd64_fci_\cond\()\s\()_\d
-    mov \R\()13, \R\hd
+.macro amd64_fhc8 cond, s, R, bits, sr, hs
+.gadget amd64_fhc_\cond\()\s\()_\sr
+    ldr x9, [_ip]
+    ldr \R\()13, [_cpu, x9]
+    mov \R\()10, \R\hs
+    amd64_fc_tail \cond, \s, \R, \bits, 8
+.endm
+# \op is the condition: the amd64_r16_ri loop over the sixteen registers.
+.macro amd64_fch16 op, s, R, bits, nf, d, hd
+.gadget amd64_fch_\op\()\s\()_\d
+    ldr x9, [_ip]
+    amd64_r16_get \R, 13, \d, \hd
+    ldr \R\()10, [_cpu, x9]
+    amd64_fc_tail \op, \s, \R, \bits, 8
+.endm
+.macro amd64_fci16 op, s, R, bits, nf, d, hd
+.gadget amd64_fci_\op\()\s\()_\d
+    amd64_r16_get \R, 13, \d, \hd
     ldr x10, [_ip]
     .if \s == 32
     mov w10, w10
     .endif
-    subs \R\()15, \R\()13, \R\()10
-    cset w14, cc
-    cset w16, vs
-    amd64_cached_set_addsub_flags \bits
-    amd64_fused_cc_tail \cond, \bits, 8
+    amd64_fc_tail \op, \s, \R, \bits, 8
 .endm
 .macro amd64_fc8_srcs cond, s, R, bits, d, hd
     amd64_fcr8 \cond, \s, \R, \bits, \d, \hd, 0, 20
@@ -1944,7 +1967,7 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     amd64_fcr8 \cond, \s, \R, \bits, \d, \hd, 5, 26
     amd64_fcr8 \cond, \s, \R, \bits, \d, \hd, 6, 24
     amd64_fcr8 \cond, \s, \R, \bits, \d, \hd, 7, 25
-    amd64_fci8 \cond, \s, \R, \bits, \d, \hd
+    amd64_fhc8 \cond, \s, \R, \bits, \d, \hd
 .endm
 .macro amd64_fc8_dsts cond, s, R, bits
     amd64_fc8_srcs \cond, \s, \R, \bits, 0, 20
@@ -1959,6 +1982,11 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
 .irp cond, o,c,z,cz,s,sxo,sxoz
     amd64_fc8_dsts \cond, 32, w, 31
     amd64_fc8_dsts \cond, 64, x, 63
+    amd64_r16_ri amd64_fch16, \cond, 32, w, 31, 0
+    amd64_r16_ri amd64_fch16, \cond, 64, x, 63, 0
+    amd64_r16_ri amd64_fci16, \cond, 8, w, 7, 0
+    amd64_r16_ri amd64_fci16, \cond, 32, w, 31, 0
+    amd64_r16_ri amd64_fci16, \cond, 64, x, 63, 0
 .endr
 .macro amd64_fcr_quad cond, s, d, sr
     .ifc \cond, p
@@ -1967,12 +1995,18 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     .quad NAME(gadget_amd64_fcr_\cond\()\s\()_\d\()_\sr)
     .endif
 .endm
-.macro amd64_fci_quad cond, s, d
+# One register: the fch, fhc, fci and fti tables.
+.macro amd64_f1_quad fam, cond, s, d
     .ifc \cond, p
     .quad 0
     .else
-    .quad NAME(gadget_amd64_fci_\cond\()\s\()_\d)
+    .quad NAME(gadget_amd64_\fam\()_\cond\()\s\()_\d)
     .endif
+.endm
+.macro amd64_f1_rows16 fam, cond, s
+    .irp d, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+        amd64_f1_quad \fam, \cond, \s, \d
+    .endr
 .endm
 .macro amd64_fcr_rows cond, s
     .irp d, 0,1,2,3,4,5,6,7
@@ -1981,9 +2015,9 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
         .endr
     .endr
 .endm
-.macro amd64_fci_rows cond, s
+.macro amd64_f1_rows8 fam, cond, s
     .irp d, 0,1,2,3,4,5,6,7
-        amd64_fci_quad \cond, \s, \d
+        amd64_f1_quad \fam, \cond, \s, \d
     .endr
 .endm
 .pushsection_rodata
@@ -1992,19 +2026,30 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
         amd64_fcr_rows \cond, 32
         amd64_fcr_rows \cond, 64
     .endr
+.global.name amd64_fch_gadgets
+    .irp cond, o,c,z,cz,s,p,sxo,sxoz
+        amd64_f1_rows16 fch, \cond, 32
+        amd64_f1_rows16 fch, \cond, 64
+    .endr
+.global.name amd64_fhc_gadgets
+    .irp cond, o,c,z,cz,s,p,sxo,sxoz
+        amd64_f1_rows8 fhc, \cond, 32
+        amd64_f1_rows8 fhc, \cond, 64
+    .endr
 .global.name amd64_fci_gadgets
     .irp cond, o,c,z,cz,s,p,sxo,sxoz
-        amd64_fci_rows \cond, 32
-        amd64_fci_rows \cond, 64
+        amd64_f1_rows16 fci, \cond, 8
+        amd64_f1_rows16 fci, \cond, 32
+        amd64_f1_rows16 fci, \cond, 64
     .endr
 .popsection
 
-# test + jcc, fused, for rax..rdi: amd64_ftr_<cond><size>_<a>_<b> (test a, b)
-# and amd64_fti_<cond><size>_<reg> (test reg, imm; the imm in the first
-# stream word). The flags of the test, then the branch on its result as the
-# fused cmp gadgets do (CF = OF = 0). Tables amd64_ftr_gadgets[(cond * 2 +
-# size64) * 64 + a * 8 + b] and amd64_fti_gadgets[(cond * 2 + size64) * 8 +
-# reg], the same layout as amd64_fcr/fci, parity empty.
+# test + jcc, fused: amd64_ftr_<cond><size>_<a>_<b> (test a, b) for rax..rdi,
+# and amd64_fti_<cond><size>_<reg> (test reg, imm; the imm in the first stream
+# word) for any of the sixteen and sizes 8, 32 and 64; gen.c also uses it for
+# test r, r of one of r8-r15, with the imm all ones. The flags of the test,
+# then the branch on its result as the fused cmp gadgets do (CF = OF = 0).
+# Tables amd64_ftr_gadgets and amd64_fti_gadgets, laid out as amd64_fcr/fci.
 .macro amd64_ftr8 cond, s, R, bits, d, hd, sr, hs
 .gadget amd64_ftr_\cond\()\s\()_\d\()_\sr
     and \R\()15, \R\hd, \R\hs
@@ -2014,15 +2059,23 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     mov w16, 0
     amd64_fused_cc_tail \cond, \bits, 0
 .endm
-.macro amd64_fti8 cond, s, R, bits, d, hd
-.gadget amd64_fti_\cond\()\s\()_\d
+.macro amd64_fti16 op, s, R, bits, nf, d, hd
+.gadget amd64_fti_\op\()\s\()_\d
     ldr x10, [_ip]
+    .if \d < 8
     and \R\()15, \R\hd, \R\()10
+    .else
+    ldr \R\()13, [_cpu, CPU_amd64_regs + 8 * \d]
+    and \R\()15, \R\()13, \R\()10
+    .endif
+    .if \s == 8
+    uxtb w15, w15
+    .endif
     mov x11, \s
     amd64_cached_set_logic_flags x15, x11
     mov w14, 0
     mov w16, 0
-    amd64_fused_cc_tail \cond, \bits, 8
+    amd64_fused_cc_tail \op, \bits, 8
 .endm
 .macro amd64_ft8_srcs cond, s, R, bits, d, hd
     amd64_ftr8 \cond, \s, \R, \bits, \d, \hd, 0, 20
@@ -2033,7 +2086,6 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     amd64_ftr8 \cond, \s, \R, \bits, \d, \hd, 5, 26
     amd64_ftr8 \cond, \s, \R, \bits, \d, \hd, 6, 24
     amd64_ftr8 \cond, \s, \R, \bits, \d, \hd, 7, 25
-    amd64_fti8 \cond, \s, \R, \bits, \d, \hd
 .endm
 .macro amd64_ft8_dsts cond, s, R, bits
     amd64_ft8_srcs \cond, \s, \R, \bits, 0, 20
@@ -2048,19 +2100,15 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
 .irp cond, o,c,z,cz,s,sxo,sxoz
     amd64_ft8_dsts \cond, 32, w, 31
     amd64_ft8_dsts \cond, 64, x, 63
+    amd64_r16_ri amd64_fti16, \cond, 8, w, 7, 0
+    amd64_r16_ri amd64_fti16, \cond, 32, w, 31, 0
+    amd64_r16_ri amd64_fti16, \cond, 64, x, 63, 0
 .endr
 .macro amd64_ftr_quad cond, s, d, sr
     .ifc \cond, p
     .quad 0
     .else
     .quad NAME(gadget_amd64_ftr_\cond\()\s\()_\d\()_\sr)
-    .endif
-.endm
-.macro amd64_fti_quad cond, s, d
-    .ifc \cond, p
-    .quad 0
-    .else
-    .quad NAME(gadget_amd64_fti_\cond\()\s\()_\d)
     .endif
 .endm
 .pushsection_rodata
@@ -2076,11 +2124,9 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     .endr
 .global.name amd64_fti_gadgets
     .irp cond, o,c,z,cz,s,p,sxo,sxoz
-        .irp s, 32,64
-            .irp d, 0,1,2,3,4,5,6,7
-                amd64_fti_quad \cond, \s, \d
-            .endr
-        .endr
+        amd64_f1_rows16 fti, \cond, 8
+        amd64_f1_rows16 fti, \cond, 32
+        amd64_f1_rows16 fti, \cond, 64
     .endr
 .popsection
 
@@ -2364,27 +2410,67 @@ amd64_r16_ri amd64_xb16, bsw, 64, x, 63, 0
 # amd64_scc_<n><cond>_<reg> for the low byte of any of the sixteen, and
 # amd64_scc_<n><cond>_h<reg> for ah..bh (reg 0-3). n is empty or n (the
 # negated condition). No operand. Table amd64_scc_gadgets[cc * 20 + slot],
-# cc the x86 condition code (0-15), slot 0-15 low byte, 16-19 ah..bh.
+# cc the x86 condition code (0-15), slot 0-15 low byte, 16-19 ah..bh. The
+# condition is computed, not branched on: code uses setcc where the outcome is
+# hard to predict.
+.macro amd64_cond_value cond             /* w15 = 1 if the condition holds; clobbers w8-w10 */
+    .ifc \cond, o
+    ldrb w8, [_cpu, CPU_of]
+    cmp w8, 0
+    cset w15, ne
+    .endif
+    .ifc \cond, c
+    ldrb w8, [_cpu, CPU_cf]
+    cmp w8, 0
+    cset w15, ne
+    .endif
+    .ifc \cond, z
+    ldrb w8, [_cpu, CPU_eflags]
+    ubfx w15, w8, 6, 1
+    .endif
+    .ifc \cond, cz
+    ldrb w8, [_cpu, CPU_eflags]
+    ldrb w9, [_cpu, CPU_cf]
+    ubfx w8, w8, 6, 1
+    orr w8, w8, w9
+    cmp w8, 0
+    cset w15, ne
+    .endif
+    .ifc \cond, s
+    ldrb w8, [_cpu, CPU_eflags]
+    ubfx w15, w8, 7, 1
+    .endif
+    .ifc \cond, p
+    ldrb w8, [_cpu, CPU_eflags]
+    ubfx w15, w8, 2, 1
+    .endif
+    .ifc \cond, sxo
+    ldrb w8, [_cpu, CPU_eflags]
+    ldrb w9, [_cpu, CPU_of]
+    ubfx w8, w8, 7, 1
+    cmp w8, w9
+    cset w15, ne
+    .endif
+    .ifc \cond, sxoz
+    ldrb w8, [_cpu, CPU_eflags]
+    ldrb w9, [_cpu, CPU_of]
+    ubfx w10, w8, 6, 1
+    ubfx w8, w8, 7, 1
+    cmp w8, w9
+    ccmp w10, 0, 0, eq               /* SF == OF: ne if ZF */
+    cset w15, ne
+    .endif
+.endm
 .macro amd64_scc1 cond, n, d, hd, high
     .if \high
     .gadget amd64_scc_\n\cond\()_h\d
     .else
     .gadget amd64_scc_\n\cond\()_\d
     .endif
-    amd64_do_jump \cond, 1f
+    amd64_cond_value \cond
     .ifc \n, n
-    mov w15, 1
-    .else
-    mov w15, 0
+    eor w15, w15, 1
     .endif
-    b 2f
-1:
-    .ifc \n, n
-    mov w15, 0
-    .else
-    mov w15, 1
-    .endif
-2:
     .if \d < 8
     bfi x\hd, x15, 8 * \high, 8
     .else

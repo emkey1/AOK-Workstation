@@ -92,9 +92,9 @@
     mov  w20, w20
     mov  w21, w21
     mov  w22, w22
-1:  ldr  w8, [_cpu, CPU_eflags]
+1:  ldrb w8, [_cpu, CPU_eflags + 1]  /* DF: bit 10; not the byte the ALU writes */
     mov  x23, \vb
-    tbz  w8, 10, 2f
+    tbz  w8, 2, 2f
     neg  x23, x23
 2:  mov  x26, 256
     tst  x24, 3
@@ -920,10 +920,9 @@ amd64_str_fill:
 5:  ldrb w11, [_cpu, CPU_flags_res]  /* ZF alone (amd64_set_zf_only, below) */
     bic  w11, w11, ZF_RES
     strb w11, [_cpu, CPU_flags_res]
-    ldr  w11, [_cpu, CPU_eflags]
-    bic  w11, w11, ZF_FLAG
-    orr  w11, w11, w16, lsl 6
-    str  w11, [_cpu, CPU_eflags]
+    ldrb w11, [_cpu, CPU_eflags]
+    bfi  w11, w16, 6, 1
+    strb w11, [_cpu, CPU_eflags]
     gret 4
     amd64_vread_bullshit 2, seg_desc
 
@@ -1697,10 +1696,6 @@ amd64_gen_opstore_logic opstore_logic64, 8, 64
     mov  x10, 1                      /* rhs = 1 (AF: lhs ^ 1 ^ result, bit 4) */
     amd64_cached_set_addsub_flags \sbit
     strb w9, [_cpu, CPU_cf]          /* restore CF: inc/dec preserve it */
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1
-    orr  w17, w17, w9
-    str  w17, [_cpu, CPU_eflags]
     mov  x10, x15                    /* result -> x10 (survives the write prep) */
     mov  x9, x0                      /* guest addr -> x9 */
     amd64_vwrite_prep \vbytes, \name\()_w  /* x9 = host write addr */
@@ -1738,10 +1733,8 @@ amd64_gen_incdec_mem incdec_mem64, 8, 63
 # registers, so no 2-D table (16 regs x REX would be 256+ entries).
 #
 # Flags are the incdec_mem block verbatim, including the part that is the classic
-# emulator bug: INC/DEC set OF/SF/ZF/AF/PF but leave CF ALONE. CF is eager here
-# (the authoritative CPU_cf byte plus eflags bit 0, per the clc/stc gadgets), so
-# it is snapshotted before the add/sub flag macro and both halves are restored
-# after -- missing either half leaves a `stc; incq; jc` reading the wrong carry.
+# emulator bug: INC/DEC set OF/SF/ZF/AF/PF but leave CF ALONE. CF (the CPU_cf
+# byte) is snapshotted before the add/sub flag macro and restored after.
 #   operand 0: packed -- rm id bits 0-3, is_dec bit 8
 .macro amd64_gen_incdec_reg name, sbit, size
 .gadget amd64_\name
@@ -1775,11 +1768,7 @@ amd64_gen_incdec_mem incdec_mem64, 8, 63
     mov  x10, 1                      /* rhs = 1 (AF: lhs ^ 1 ^ result, bit 4) */
     amd64_cached_set_addsub_flags \sbit
 .if AMD64_NF == 0
-    strb w11, [_cpu, CPU_cf]         /* restore CF byte: inc/dec preserve it */
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1
-    orr  w17, w17, w11               /* and restore eflags bit 0 (the pushfq image) */
-    str  w17, [_cpu, CPU_eflags]
+    strb w11, [_cpu, CPU_cf]         /* restore CF: inc/dec preserve it */
 .endif
     mov  x11, \size                  /* the hybrid write takes its size in a register */
     amd64_write_low_or_mem x9, x15, x11
@@ -1795,36 +1784,25 @@ amd64_gen_incdec_reg incdec_reg64_nf, 63, 64
 
 # amd64 carry-flag ops: CLC (0xf8), STC (0xf9), CMC (0xf5). One byte, no operand, no
 # memory, no register -- they ONLY touch CF (interp 0xf8/f9/f5: cpu->cf + cpu->cf_bit).
-# CF is eager: the byte CPU_cf (authoritative, read by the CF macro / adc/sbb gadgets)
-# plus eflags bit0 (cf_bit, the pushfq image). Each gadget rewrites both and leaves
-# OF/ZF/SF/PF/AF untouched. Cached-style (no reg-cache flush) -- they never fault and
+# CF is the byte CPU_cf (read by the CF macro, adc/sbb and PUSHF); each gadget
+# rewrites it and leaves OF/ZF/SF/PF/AF untouched. Cached-style (no reg-cache flush) -- they never fault and
 # never read/write GPRs, so the x20-x27 cache stays live across them. x16/x17 are
 # inter-gadget scratch. No operands -> gret 0. Previously bridged: stc/clc/cmc forced an
 # interp fallback for the rest of the block, hurting bignum/multi-precision asm
 # (stc;...;adc chains).
 .gadget amd64_clc
     strb wzr, [_cpu, CPU_cf]         /* CF byte = 0 */
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1                 /* eflags bit0 = 0 */
-    str  w17, [_cpu, CPU_eflags]
     gret_nomem 0
 
 .gadget amd64_stc
     mov  w16, 1
     strb w16, [_cpu, CPU_cf]         /* CF byte = 1 */
-    ldr  w17, [_cpu, CPU_eflags]
-    orr  w17, w17, 1                 /* eflags bit0 = 1 */
-    str  w17, [_cpu, CPU_eflags]
     gret_nomem 0
 
 .gadget amd64_cmc
     ldrb w16, [_cpu, CPU_cf]
     eor  w16, w16, 1                 /* CF = !CF */
     strb w16, [_cpu, CPU_cf]
-    ldr  w17, [_cpu, CPU_eflags]
-    bic  w17, w17, 1
-    orr  w17, w17, w16               /* eflags bit0 = new CF */
-    str  w17, [_cpu, CPU_eflags]
     gret_nomem 0
 
 # amd64 MOVSXD reg64 <- [mem]32 (movslq, 0x63 with REX.W), mod!=3: sign-extend a
@@ -2572,8 +2550,7 @@ amd64_gen_cmpxchg_mem cmpxchg_mem64, 8, 64
     ldrb w11, [_cpu, CPU_flags_res]
     bic  w11, w11, ZF_RES
     strb w11, [_cpu, CPU_flags_res]
-    ldr  w11, [_cpu, CPU_eflags]
-    bic  w11, w11, ZF_FLAG
-    orr  w11, w11, w16, lsl 6
-    str  w11, [_cpu, CPU_eflags]
+    ldrb w11, [_cpu, CPU_eflags]
+    bfi  w11, w16, 6, 1
+    strb w11, [_cpu, CPU_eflags]
 .endm

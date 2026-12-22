@@ -380,8 +380,10 @@
             } else {
                 count = amd64_reg_get(cpu, amd64_rcx, 8) & (op_size == 64 ? 0x3f : 0x1f);
             }
-            if (count == 0)
+            if (count == 0) {
+                amd64_shift_by_zero(cpu, &modrm, op_size);
                 break;
+            }
             if (count > op_size)
                 count %= op_size;
             if (count == 0)
