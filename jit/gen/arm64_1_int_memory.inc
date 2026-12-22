@@ -298,7 +298,9 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
         if ((!sf && N != 0) || !arm64_decode_bitmask_imm(N, imms, immr, sf, &imm)) {
             return gen_arm64_undefined(state);
         }
-        if (opc == 3) { // ANDS: try single-gadget fusion with following B.cond
+        // Not with rn = 31: it is XZR here, and the fused gadget would read SP,
+        // the slot after x30.
+        if (opc == 3 && rn != 31) { // ANDS: try single-gadget fusion with following B.cond
             extern void *const arm64_fused_andsi64_table[14];
             extern void *const arm64_fused_andsi32_table[14];
             uint64_t taken, fallthrough;

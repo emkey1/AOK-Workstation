@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-690 C programs in `tests/manual/`, of which **641 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+691 C programs in `tests/manual/`, of which **642 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -55,6 +55,7 @@ does not say what it is for.
 | `arm64/stlr_ldar_publish.c` | yes | stlr_ldar_publish.c — LDAR/STLR cross-thread publication ordering. |
 | `arm64/vector_smoke.c` | yes | arm64 NEON smoke: compare compiler-generated vector instructions against scalar reference loops computed on the same inputs. The scalar side is... |
 | `arm64/vldst_lspec.c` | yes | SIMD/FP single-register loads and stores in their no-writeback forms -- [xn, #imm] and the unscaled [xn, #simm9] -- which the arm64 JIT runs... |
+| `arm64/zero_register.c` | yes | Register 31 read as zero, in every form that reads it so: each instruction runs once with wzr/xzr and once with a register that holds zero, and... |
 | `arm64_mops.c` | yes | FEAT_MOPS on the arm64 JIT (the mops gadget, jit/guest-arm64/control.S): the CPYF/CPY memcpy and memmove triples and the SET memset triple, which... |
 | `aslr_layout.c` | yes | exec randomizes the address space layout (ASLR). |
 | `at_absolute_path.c` | yes | "If the pathname given in pathname is absolute, then dirfd is ignored." -- openat(2), and POSIX says the same for the whole *at() family. The... |

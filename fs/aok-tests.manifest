@@ -670,6 +670,7 @@ riscv64/rcache_run.c           run=riscv64
 riscv64/riscv64_singlestep.c   run=riscv64
 singlestep_fused.c             run=arm64,riscv64
 arm64/ands_bcond_fusion.c      run=arm64
+arm64/zero_register.c          run=arm64
 arm64/cbz_tbz.c                run=arm64
 arm64/pair_fusion.c            run=arm64
 arm64/stitch_run.c             run=arm64
