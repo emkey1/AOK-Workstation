@@ -146,7 +146,7 @@
     and  w15, w15, 0xff
     mov  x11, 8
     amd64_cached_set_logic_flags x15, x11
-    gret 2
+    gret_nomem 2
 
 # NOT (0xf6 /2) / NEG (0xf6 /3) r/m8, mod==3. packed: rm_id(0-3) | is_high(4) | is_neg(5).
 # NOT: result = ~src, no flags. NEG: result = 0 - src, sub flags (lhs=0, rhs=src). gret 1.
@@ -235,7 +235,7 @@
     ubfx x13, x8, 0, 4
     mov  x10, 64
     amd64_write_low_or_mem x13, x15, x10
-    gret 1
+    gret_nomem 1
 .endm
 amd64_gen_negnot negnot32, 4
 amd64_gen_negnot negnot64, 8
@@ -311,7 +311,7 @@ amd64_gen_negnot negnot64, 8
     ldr  x10, [_cpu, CPU_amd64_regs] /* rax */
     bfi  x10, x8, 8, 8               /* AH = bits 8-15; rest of rax preserved */
     str  x10, [_cpu, CPU_amd64_regs]
-    gret 0
+    gret_nomem 0
 
 # SAHF: load SF/ZF/AF/PF/CF from AH; OF (CPU_of + eflags bit 11) and the rest preserved.
 # Clear flags_res so the eager bitfields stay authoritative (a prior bridged interp op
@@ -328,7 +328,7 @@ amd64_gen_negnot negnot64, 8
     orr  w11, w11, w8
     str  w11, [_cpu, CPU_eflags]
     strb wzr, [_cpu, CPU_flags_res]
-    gret 0
+    gret_nomem 0
 
 # =====================================================================================
 # amd64 16-bit (operand-size 0x66) integer ALU on REGISTER operands (mod==3). Previously
@@ -935,7 +935,7 @@ _gadget_array_start fused_test8
 6:  and  w15, w15, 0xff
     strb w15, [x11]
     amd64_cached_set_shift_flags 7
-9:  gret 1
+9:  gret_nomem 1
 
 # <alu> r8, r/m8 (0x02/0a/22/2a/32/3a), mod!=3: register destination, memory
 # source. Memory is read-only here, so no write prep and nothing to undo.
@@ -1100,7 +1100,7 @@ _gadget_array_start fused_test8
     tbz  x8, 19, 5f
     and  x10, x10, 0xffff            /* 16-bit source */
 5:  amd64_bitscan_body
-    gret 1
+    gret_nomem 1
 
 # Memory source. Operands: [meta][disp][next_ip][packed], packed = dst(4-7) |
 # is_bsr(16) | cz(18); the width is the gadget's (bit 17 set here). gret 4.
@@ -1182,7 +1182,7 @@ amd64_gen_bitscan_mem bitscan_mem64, 8
     b    2f
 1:  mov  w10, w10
 2:  amd64_popcnt_body
-    gret 1
+    gret_nomem 1
 
 # Memory source. Operands: [meta][disp][next_ip][packed = dst(4-7) | size(8-9)].
 # gret 4.
@@ -1354,7 +1354,7 @@ amd64_gen_imul_mem imul_imm_mem64, 8, 1
     mov  w15, w15                    /* 32-bit result zero-extends */
 6:  str  x15, [x10, x9, lsl 3]
 5:  amd64_set_cf_only
-    gret 1
+    gret_nomem 1
 
 # Memory operand. Operands: [meta][disp][next_ip][packed], packed = op(4-5) |
 # idx_is_imm(7) | idx_reg(8-11) | imm(16-23); the width is the gadget's.
@@ -1591,7 +1591,7 @@ amd64_gen_btx_mem btx_mem64, 8
     ldr  x13, [x14, x11, lsl 3]
     ldr  x10, [x14, x9, lsl 3]
     amd64_imul_any_core
-    gret 1
+    gret_nomem 1
 
 # imul reg, rm, imm (69/6B), reg form, any registers. packed(0) as above, imm(8). gret 2.
 .gadget amd64_imul_imm_any
@@ -1603,7 +1603,7 @@ amd64_gen_btx_mem btx_mem64, 8
     add  x14, _cpu, CPU_amd64_regs
     ldr  x13, [x14, x11, lsl 3]
     amd64_imul_any_core
-    gret 2
+    gret_nomem 2
 
 # CMP [mem], reg (0x39), 32/64: flags only, so the read path (a compare
 # against a read-only page must not fault as a write). lhs = memory, rhs =
@@ -2103,7 +2103,7 @@ amd64_gen_test_mem_imm test_mem_imm64, 8
     ldr  q2, [_ip, 8]
     tbl  v0.16b, {v0.16b, v1.16b}, v2.16b
     str  q0, [x10]
-    gret 3
+    gret_nomem 3
 .gadget amd64_v_tbl2_mem
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -2132,7 +2132,7 @@ amd64_gen_test_mem_imm test_mem_imm64, 8
     ldr  q2, [_ip, 8]
     tbl  v0.16b, {v1.16b}, v2.16b
     str  q0, [x10]
-    gret 3
+    gret_nomem 3
 .gadget amd64_v_tbl1_mem
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -2163,7 +2163,7 @@ amd64_gen_test_mem_imm test_mem_imm64, 8
     ldrh w13, [x12, x11, lsl 1]
     add  x14, _cpu, CPU_amd64_regs
     str  x13, [x14, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 # pinsrw xmm, r32, imm8 (66 0F C4, mod==3): the low halfword of the GPR into
 # lane imm&7. packed = src gpr(0-3) | dst xmm(4-7) | lane(8-10). gret 1.
 .gadget amd64_v_pinsrw_reg
@@ -2176,7 +2176,7 @@ amd64_gen_test_mem_imm test_mem_imm64, 8
     add  x12, _cpu, CPU_xmm
     add  x12, x12, x10, lsl 4
     strh w13, [x12, x11, lsl 1]
-    gret 1
+    gret_nomem 1
 # pinsrw xmm, m16, imm8: [meta][disp][next_ip][lane]. gret 4.
 .gadget amd64_v_pinsrw_mem
     ldr  x8, [_ip]
@@ -2229,7 +2229,7 @@ amd64_gen_test_mem_imm test_mem_imm64, 8
     xf_pre2 \a, 0
     \cmp \t\()4, \t\()5
     amd64_v_comis_flags
-    gret 1
+    gret_nomem 1
 .ifc \t,s
     xf_frame_m \name, 4
 .else
@@ -2333,7 +2333,7 @@ amd64_xf_comis ucomisd, d, 2d, fcmp
     add  x10, x11, x10, lsl 4
     ldr  x12, [x9, 8]
     str  x12, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_v_movlhps_reg
     ldr  x8, [_ip]
     and  x9, x8, 0xf
@@ -2343,7 +2343,7 @@ amd64_xf_comis ucomisd, d, 2d, fcmp
     add  x10, x11, x10, lsl 4
     ldr  x12, [x9]
     str  x12, [x10, 8]
-    gret 1
+    gret_nomem 1
 
 # ===========================================================================
 # Round 4: the 16-bit family (imm-to-mem arith/logic, CMP mem<->r16, shifts),
@@ -2521,4 +2521,4 @@ amd64_xf_comis ucomisd, d, 2d, fcmp
 6:  and  w15, w15, 0xffff
     strh w15, [x11]                  /* low 16 of the slot; upper 48 preserved */
     amd64_cached_set_shift_flags 15
-9:  gret 1
+9:  gret_nomem 1

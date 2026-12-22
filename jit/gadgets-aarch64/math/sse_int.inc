@@ -27,7 +27,7 @@
     add x10, x11, x10, lsl 4
     ldp x12, x13, [x9]
     stp x12, x13, [x10]
-    gret 1
+    gret_nomem 1
 
 # Register-register binary op over the two 64-bit lanes of an xmm:
 # cpu->xmm[dst] = cpu->xmm[dst] OP cpu->xmm[src]. 64-bit-lane integer ops
@@ -52,7 +52,7 @@
             \insn x13, x13, x15
         .endif
         stp x12, x13, [x10]
-        gret 1
+        gret_nomem 1
 .endm
 
 # 66 0F D4 paddq
@@ -79,7 +79,7 @@ amd64_v_lane64_binop pxor, eor
         ldr q1, [x9]
         \op v0.16b, v0.16b, v1.16b
         str q0, [x10]
-        gret 1
+        gret_nomem 1
 .endm
 
 # 66 0F F8 psubb: packed subtract of 16 bytes
@@ -104,7 +104,7 @@ amd64_v_neon16_binop pcmpeqb, cmeq
         ldr q1, [x9]
         \op v0.\arr, v0.\arr, v1.\arr
         str q0, [x10]
-        gret 1
+        gret_nomem 1
 .endm
 
 # 66 0F FD paddw: packed 16-bit add
@@ -147,7 +147,7 @@ amd64_v_neon_binop punpcklqdq, zip1, 2d
     ldr q1, [_ip, 8]
     tbl v0.16b, {v0.16b}, v1.16b
     str q0, [x10]
-    gret 3
+    gret_nomem 3
 
 # movd/movq xmm, r/m (66 0F 6E), reg-reg: load a 32-bit (movd) or 64-bit (movq,
 # REX.W bit 8) GPR into the low lane of xmm[dst] and ZERO the rest of the 128 bits.
@@ -175,7 +175,7 @@ amd64_v_neon_binop punpcklqdq, zip1, 2d
     orr w14, w14, w15, lsl 8
     add x13, _cpu, CPU_amd64_regs
     str x14, [x13, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 
 
 
@@ -414,7 +414,7 @@ amd64_vmem_segfault_write:
     ldr  q1, [x9]
     vi_body \kind, \op, \a16, 1
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vi_\name\()_xm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -441,7 +441,7 @@ amd64_vmem_segfault_write:
     ldr  d1, [x9]
     vi_body \kind, \op, \a8, 0
     str  d0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vi_\name\()_mm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -610,7 +610,7 @@ amd64_vi packssdw, packwd, sqxtn, -, x
     ldr  q1, [x9]
     vi38_body \kind, \op, \a16, 1
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vi_\name\()_xm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -637,7 +637,7 @@ amd64_vi packssdw, packwd, sqxtn, -, x
     ldr  d1, [x9]
     vi38_body \kind, \op, \a8, 0
     str  d0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vi_\name\()_mm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -701,7 +701,7 @@ amd64_vi38 blendvpd, blendv, -, 2d, -
     ldr  q1, [x9]
     vmovx_chain \s, \steps
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vi_\name\()_xm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -886,7 +886,7 @@ amd64_vmovx pmovzxdq, 8, z, 2d, 2s
     ldr  q1, [x9]
     v3a_body \kind, 1
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_v3a_\name\()_xm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -915,7 +915,7 @@ amd64_vmovx pmovzxdq, 8, z, 2d, 2s
     ldr  d1, [x9]
     v3a_body \kind, 0
     str  d0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_v3a_\name\()_mm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -976,7 +976,7 @@ amd64_v3a mpsadbw, mpsadbw, 0
     ldr  q0, [x10]
     ldr  q1, [x9]
     s4_ptest_body
-    gret 1
+    gret_nomem 1
 .gadget amd64_s4_ptest_m
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1013,7 +1013,7 @@ amd64_v3a mpsadbw, mpsadbw, 0
 .endif
     add  x11, _cpu, CPU_amd64_regs
     str  x13, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 .gadget amd64_s4_\name\()_m
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1064,7 +1064,7 @@ amd64_s4_pextr pextrq, 8
 .else
     str  x13, [x10, x12, lsl 3]
 .endif
-    gret 1
+    gret_nomem 1
 .gadget amd64_s4_\name\()_m
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1122,7 +1122,7 @@ amd64_s4_pinsr pinsrq, 8
     ubfx x13, x12, 6, 2
     ldr  w13, [x9, x13, lsl 2]
     s4_insertps_tail
-    gret 1
+    gret_nomem 1
 .gadget amd64_s4_insertps_m
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1188,7 +1188,7 @@ amd64_s4_pinsr pinsrq, 8
     s4_crc_soft
 .endif
     str  x13, [x11, x10, lsl 3]          /* w13: the upper half zero */
-    gret 1
+    gret_nomem 1
 .gadget amd64_s4_crc32\soft\()_m
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1359,7 +1359,7 @@ amd64_s4_crc _soft
     ldr  q0, [x9]
     vsh_body \kind, \L, \a16
     str  q0, [x9]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vsh_\name\()_xr
     ldr  x8, [_ip]
     and  x9, x8, 0xf
@@ -1371,7 +1371,7 @@ amd64_s4_crc _soft
     ldr  q0, [x9]
     vsh_body \kind, \L, \a16
     str  q0, [x9]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vsh_\name\()_xm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1395,7 +1395,7 @@ amd64_s4_crc _soft
     ldr  d0, [x9]
     vsh_body \kind, \L, \a8
     str  d0, [x9]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vsh_\name\()_mr
     ldr  x8, [_ip]
     and  x9, x8, 7
@@ -1407,7 +1407,7 @@ amd64_s4_crc _soft
     ldr  d0, [x9]
     vsh_body \kind, \L, \a8
     str  d0, [x9]
-    gret 1
+    gret_nomem 1
 .gadget amd64_vsh_\name\()_mm
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1457,7 +1457,7 @@ amd64_vsh psllq, sll, 64, 2d, 1d
 .endif
     tbl  v0.16b, {v0.16b}, v2.16b
 2:  str  q0, [x9]
-    gret 1
+    gret_nomem 1
 .balign 16
 3:  .byte 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
 .endm
@@ -1482,7 +1482,7 @@ amd64_vsh_dq pslldq, 0
     ldr  x12, [x16]
     add  x16, x11, x10, lsl 4
     str  x12, [x16]
-    gret 1
+    gret_nomem 1
 
 # mm <- m64 / zero-extended m32 (MOVQ 0F 6F, MOVD/MOVQ 0F 6E). gret 3
 .macro amd64_mmx_load name, vb
@@ -1541,7 +1541,7 @@ amd64_mmx_store store64, 8
 1:  add  x11, _cpu, CPU_fp
     add  x16, x11, x10, lsl 4
     str  x12, [x16]
-    gret 1
+    gret_nomem 1
 
 # MOVD/MOVQ r32/r64, mm (0F 7E mod 3): [mm (0-2) | gpr (4-7) | 64-bit (8)], gret 1
 .gadget amd64_mmx_to_gpr
@@ -1555,7 +1555,7 @@ amd64_mmx_store store64, 8
     mov  w12, w12                    /* a 32-bit GPR write zero-extends */
 1:  add  x11, _cpu, CPU_amd64_regs
     str  x12, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 
 # MOVQ2DQ xmm, mm (F3 0F D6): [mm (0-2) | xmm (4-7)]; MOVDQ2Q mm, xmm (F2 0F D6):
 # [xmm (0-3) | mm (4-6)]. gret 1
@@ -1569,7 +1569,7 @@ amd64_mmx_store store64, 8
     add  x11, _cpu, CPU_xmm
     add  x11, x11, x10, lsl 4
     str  q0, [x11]
-    gret 1
+    gret_nomem 1
 .gadget amd64_mmx_movdq2q
     ldr  x8, [_ip]
     and  x9, x8, 0xf
@@ -1580,7 +1580,7 @@ amd64_mmx_store store64, 8
     add  x11, _cpu, CPU_fp
     add  x16, x11, x10, lsl 4
     str  x12, [x16]
-    gret 1
+    gret_nomem 1
 
 # PMOVMSKB r32, mm (0F D7): the eight sign bits. [mm (0-2) | gpr (4-7)], gret 1
 .gadget amd64_mmx_pmovmskb
@@ -1597,7 +1597,7 @@ amd64_mmx_store store64, 8
     umov w14, v0.b[0]
     add  x11, _cpu, CPU_amd64_regs
     str  x14, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 
 # PEXTRW r32, mm, imm8 (0F C5): [mm (0-2) | gpr (4-7) | lane (8-9)], gret 1
 .gadget amd64_mmx_pextrw
@@ -1610,7 +1610,7 @@ amd64_mmx_store store64, 8
     ldrh w13, [x11, x12, lsl 1]
     add  x11, _cpu, CPU_amd64_regs
     str  x13, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 
 # PINSRW mm, r32/m16, imm8 (0F C4): reg [gpr (0-3) | mm (4-6) | lane (8-9)],
 # gret 1; mem [meta][disp][next_ip][lane], gret 4
@@ -1624,7 +1624,7 @@ amd64_mmx_store store64, 8
     add  x11, _cpu, CPU_fp
     add  x11, x11, x10, lsl 4
     strh w13, [x11, x12, lsl 1]
-    gret 1
+    gret_nomem 1
 .gadget amd64_mmx_pinsrw_mem
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1663,7 +1663,7 @@ amd64_mmx_store store64, 8
     ldr  x13, [x16]
     add  x15, x11, x10, lsl 4
     amd64_pshufw_body
-    gret 1
+    gret_nomem 1
 .gadget amd64_mmx_pshufw_mem
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]

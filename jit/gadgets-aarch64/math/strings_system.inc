@@ -1783,7 +1783,7 @@ amd64_gen_incdec_mem incdec_mem64, 8, 63
 .endif
     mov  x11, \size                  /* the hybrid write takes its size in a register */
     amd64_write_low_or_mem x9, x15, x11
-    gret 1
+    gret_nomem 1
 .endm
 
 amd64_gen_incdec_reg incdec_reg32, 31, 32
@@ -1807,7 +1807,7 @@ amd64_gen_incdec_reg incdec_reg64_nf, 63, 64
     ldr  w17, [_cpu, CPU_eflags]
     bic  w17, w17, 1                 /* eflags bit0 = 0 */
     str  w17, [_cpu, CPU_eflags]
-    gret 0
+    gret_nomem 0
 
 .gadget amd64_stc
     mov  w16, 1
@@ -1815,7 +1815,7 @@ amd64_gen_incdec_reg incdec_reg64_nf, 63, 64
     ldr  w17, [_cpu, CPU_eflags]
     orr  w17, w17, 1                 /* eflags bit0 = 1 */
     str  w17, [_cpu, CPU_eflags]
-    gret 0
+    gret_nomem 0
 
 .gadget amd64_cmc
     ldrb w16, [_cpu, CPU_cf]
@@ -1825,7 +1825,7 @@ amd64_gen_incdec_reg incdec_reg64_nf, 63, 64
     bic  w17, w17, 1
     orr  w17, w17, w16               /* eflags bit0 = new CF */
     str  w17, [_cpu, CPU_eflags]
-    gret 0
+    gret_nomem 0
 
 # amd64 MOVSXD reg64 <- [mem]32 (movslq, 0x63 with REX.W), mod!=3: sign-extend a
 # 32-bit memory operand into a 64-bit register. No flags. gen.c only routes the
@@ -2083,7 +2083,7 @@ amd64_gen_opstore_addc opstore_addc64, 8, 63
 .else
     str  x15, [x12, x9, lsl 3]
 .endif
-    gret 1
+    gret_nomem 1
 .endm
 amd64_gen_adcsbb_rr adcsbb_rr32, 4, 31
 amd64_gen_adcsbb_rr adcsbb_rr64, 8, 63
@@ -2132,7 +2132,7 @@ amd64_gen_adcsbb_rr adcsbb_rr64, 8, 63
 .else
     str  x15, [x12, x9, lsl 3]
 .endif
-    gret 2
+    gret_nomem 2
 .endm
 amd64_gen_adcsbb_ri adcsbb_ri32, 4, 31
 amd64_gen_adcsbb_ri adcsbb_ri64, 8, 63

@@ -162,7 +162,7 @@
     ldr \R\()10, [_cpu, CPU_amd64_regs + 8 * \sr]
     amd64_r16_op_into \op, \R, \d, \hd, \R\()10
     .endif
-    gret
+    gret_nomem
 .else
 .gadget amd64_arr_\op\()\s\()_\d\()_\sr
     amd64_r16_get \R, 13, \d, \hd
@@ -176,7 +176,7 @@
     cset w16, vs
     amd64_cached_set_addsub_flags \bits
     amd64_r16_put 15, \d, \hd
-    gret
+    gret_nomem
 .endif
 .endm
 # or/and/xor reg,reg
@@ -189,7 +189,7 @@
     ldr \R\()10, [_cpu, CPU_amd64_regs + 8 * \sr]
     amd64_r16_op_into \op, \R, \d, \hd, \R\()10
     .endif
-    gret
+    gret_nomem
 .else
 .gadget amd64_lrr_\op\()\s\()_\d\()_\sr
     .if \d < 8
@@ -211,7 +211,7 @@
     amd64_r16_put 15, \d, \hd
     mov x11, \s
     amd64_cached_set_logic_flags x15, x11
-    gret
+    gret_nomem
 .endif
 .endm
 # add/sub reg,imm
@@ -220,7 +220,7 @@
 .gadget amd64_ari_\op\()\s\()_\d\()_nf
     ldr x8, [_ip]
     amd64_r16_op_into \op, \R, \d, \hd, \R\()8
-    gret 1
+    gret_nomem 1
 .else
 .gadget amd64_ari_\op\()\s\()_\d
     amd64_r16_get \R, 13, \d, \hd
@@ -237,7 +237,7 @@
     cset w16, vs
     amd64_cached_set_addsub_flags \bits
     amd64_r16_put 15, \d, \hd
-    gret 1
+    gret_nomem 1
 .endif
 .endm
 # or/and/xor reg,imm
@@ -246,7 +246,7 @@
 .gadget amd64_lri_\op\()\s\()_\d\()_nf
     ldr x8, [_ip]
     amd64_r16_op_into \op, \R, \d, \hd, \R\()8
-    gret 1
+    gret_nomem 1
 .else
 .gadget amd64_lri_\op\()\s\()_\d
     ldr x13, [_ip]
@@ -259,7 +259,7 @@
     amd64_r16_put 15, \d, \hd
     mov x11, \s
     amd64_cached_set_logic_flags x15, x11
-    gret 1
+    gret_nomem 1
 .endif
 .endm
 
@@ -276,7 +276,7 @@
     amd64_r16_get \R, 13, \d, \hd
     ror \R\()15, \R\()13, \R\()10
     amd64_r16_put 15, \d, \hd
-    gret 1
+    gret_nomem 1
 .else
 .gadget amd64_roi_\op\()\s\()_\d
     ldr x10, [_ip]
@@ -300,7 +300,7 @@
     strb w16, [_cpu, CPU_of]
     bfi w17, w16, 11, 1
 1:  str w17, [_cpu, CPU_eflags]
-    gret 1
+    gret_nomem 1
 .endif
 .endm
 
@@ -1543,7 +1543,7 @@ NAME(amd64_specmem_end):
     .else
     amd64_r16_op_into sub, \R, \d, \hd, #1
     .endif
-    gret
+    gret_nomem
 .else
 .gadget amd64_idr_\op\()\s\()_\d
     amd64_r16_get \R, 13, \d, \hd
@@ -1557,7 +1557,7 @@ NAME(amd64_specmem_end):
     mov x10, 1
     amd64_cached_set_addsub_flags \bits
     amd64_r16_put 15, \d, \hd
-    gret
+    gret_nomem
 .endif
 .endm
 amd64_r16_family amd64_r16_ri, amd64_idr16, inc
@@ -1583,7 +1583,7 @@ amd64_r16_family amd64_r16_ri, amd64_idr16, dec
 .gadget amd64_shi_\op\()\s\()_\d\()_nf
     ldr x10, [_ip]
     amd64_r16_op_into \op, \R, \d, \hd, \R\()10
-    gret 1
+    gret_nomem 1
 .else
 .gadget amd64_shi_\op\()\s\()_\d
     ldr x10, [_ip]
@@ -1610,7 +1610,7 @@ amd64_r16_family amd64_r16_ri, amd64_idr16, dec
     csel w16, w16, wzr, eq
     amd64_r16_put 15, \d, \hd
     amd64_cached_set_shift_flags \bits
-    gret 1
+    gret_nomem 1
 .endif
 .endm
 amd64_r16_family amd64_r16_ri, amd64_shi16, shl
@@ -1658,7 +1658,7 @@ amd64_r16_family amd64_r16_ri, amd64_shi16, sar
     lsl x3, x8, \sc
     .endif
     .endif
-    gret
+    gret_nomem
 .endm
 .macro amd64_ea_scales op, s, R, bits, nf, b, hb, i, hi
     amd64_ea1 \b, \hb, \i, \hi, 0
@@ -1673,10 +1673,10 @@ amd64_r16_srcs amd64_ea_scales, 0, 0, x, 0, 0, 16, 0
 # gadget after it adds the disp as for an indexed operand (base 17).
 .gadget amd64_ea_fs
     ldr x3, [_cpu, CPU_tls_ptr]
-    gret
+    gret_nomem
 .gadget amd64_ea_gs
     ldr x3, [_cpu, CPU_amd64_gs_base]
-    gret
+    gret_nomem
 
 # lea r32/r64 per register: amd64_lea<size>_<dst>_<base>: dst = base + disp;
 # amd64_movi<size>_<dst>: dst = the operand (a rip-relative lea, worked out
@@ -1693,7 +1693,7 @@ amd64_r16_srcs amd64_ea_scales, 0, 0, x, 0, 0, 16, 0
     ldr \R\()8, [_ip]
     str x8, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
-    gret 1
+    gret_nomem 1
     .exitm
     .endif
     .if \b == 17
@@ -1722,7 +1722,7 @@ amd64_r16_srcs amd64_ea_scales, 0, 0, x, 0, 0, 16, 0
     str x13, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
     .endif
-    gret 1
+    gret_nomem 1
 .endm
 amd64_r16_rr17 amd64_lea16, 0, 32, w, 0, 0
 amd64_r16_rr17 amd64_lea16, 0, 64, x, 0, 0
@@ -1775,7 +1775,7 @@ amd64_r16_rr17 amd64_lea16, 0, 64, x, 0, 0
     cset w14, cc
     cset w16, vs
     amd64_cached_set_addsub_flags \bits
-    gret
+    gret_nomem
 .endm
 .macro amd64_cri16 op, s, R, bits, nf, d, hd
 .gadget amd64_cri\s\()_\d
@@ -1788,7 +1788,7 @@ amd64_r16_rr17 amd64_lea16, 0, 64, x, 0, 0
     cset w14, cc
     cset w16, vs
     amd64_cached_set_addsub_flags \bits
-    gret 1
+    gret_nomem 1
 .endm
 amd64_r16_rr amd64_crr16, cmp, 32, w, 31, 0
 amd64_r16_rr amd64_crr16, cmp, 64, x, 63, 0
@@ -1870,9 +1870,9 @@ amd64_r16_ri amd64_cri16, cmp, 64, x, 63, 0
     str w17, [_cpu, CPU_eflags]
     .endif
 .ifc \op, rr
-    gret
+    gret_nomem
 .else
-    gret 1
+    gret_nomem 1
 .endif
 .endm
 amd64_r16_family amd64_r16_rr, amd64_im16, rr
@@ -2100,7 +2100,7 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     mvn \R\()13, \R\()13
     str x13, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
-    gret
+    gret_nomem
 .else
 .if \nf
 .gadget amd64_neg\s\()_\d\()_nf
@@ -2111,7 +2111,7 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     neg \R\()13, \R\()13
     str x13, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
-    gret
+    gret_nomem
 .else
 .gadget amd64_neg\s\()_\d
     amd64_r16_get \R, 10, \d, \hd
@@ -2121,7 +2121,7 @@ amd64_r16_family amd64_r16_rr, amd64_im16, ri
     cset w16, vs
     amd64_cached_set_addsub_flags \bits
     amd64_r16_put 15, \d, \hd
-    gret
+    gret_nomem
 .endif
 .endif
 .endm
@@ -2148,7 +2148,7 @@ amd64_r16_family amd64_r16_ri, amd64_nn16, neg
     .endif
     mov x11, \s
     amd64_cached_set_logic_flags x15, x11
-    gret
+    gret_nomem
 .endm
 amd64_r16_rr amd64_tst16, test, 32, w, 31, 0
 amd64_r16_rr amd64_tst16, test, 64, x, 63, 0
@@ -2230,14 +2230,14 @@ amd64_r16_rr amd64_tst16, test, 64, x, 63, 0
     .else
     mov x3, 0
     .endif
-    gret
+    gret_nomem
 1:
     .ifc \n, n
     mov x3, 0
     .else
     mov x3, 1
     .endif
-    gret
+    gret_nomem
 .endm
 .irp cond, o,c,z,cz,s,p,sxo,sxoz
     amd64_cc1 \cond,
@@ -2264,7 +2264,7 @@ amd64_r16_rr amd64_tst16, test, 64, x, 63, 0
     str x13, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
     .endif
-    gret
+    gret_nomem
 .endm
 amd64_r16_rr amd64_csel16, csel, 32, w, 31, 0
 amd64_r16_rr amd64_csel16, csel, 64, x, 63, 0
@@ -2296,24 +2296,24 @@ amd64_r16_rr amd64_csel16, csel, 64, x, 63, 0
 .gadget amd64_sx_cbw
     sxtb w8, w20
     bfi x20, x8, 0, 16
-    gret
+    gret_nomem
 .gadget amd64_sx_cwde
     sxth w20, w20
-    gret
+    gret_nomem
 .gadget amd64_sx_cdqe
     sxtw x20, w20
-    gret
+    gret_nomem
 .gadget amd64_sx_cwd
     sxth w8, w20
     asr w8, w8, 15
     bfi x23, x8, 0, 16
-    gret
+    gret_nomem
 .gadget amd64_sx_cdq
     asr w23, w20, 31
-    gret
+    gret_nomem
 .gadget amd64_sx_cqo
     asr x23, x20, 63
-    gret
+    gret_nomem
 .pushsection_rodata
 .global.name amd64_sx_gadgets
     .quad NAME(gadget_amd64_sx_cbw), NAME(gadget_amd64_sx_cwde), NAME(gadget_amd64_sx_cdqe)
@@ -2336,7 +2336,7 @@ amd64_r16_rr amd64_csel16, csel, 64, x, 63, 0
     mov \R\()20, \R\()10
     str x8, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
-    gret
+    gret_nomem
 .else
 .gadget amd64_bsw\s\()_\d
     .if \d < 8
@@ -2346,7 +2346,7 @@ amd64_r16_rr amd64_csel16, csel, 64, x, 63, 0
     rev \R\()10, \R\()10
     str x10, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
-    gret
+    gret_nomem
 .endif
 .endm
 amd64_r16_ri amd64_xb16, xchg, 32, w, 31, 0
@@ -2392,7 +2392,7 @@ amd64_r16_ri amd64_xb16, bsw, 64, x, 63, 0
     bfi x13, x15, 0, 8
     str x13, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
-    gret
+    gret_nomem
 .endm
 .macro amd64_scc_regs cond, n
     amd64_scc1 \cond, \n, 0, 20, 0
@@ -2488,7 +2488,7 @@ amd64_r16_ri amd64_xb16, bsw, 64, x, 63, 0
     str x13, [_cpu, CPU_amd64_regs + 8 * \d]
     .endif
     .endif
-    gret
+    gret_nomem
 .endm
 .macro amd64_mxh_srcs op, s, R, bits, nf, d, hd
     amd64_mx16 \op, \s, \R, \bits, \nf, \d, \hd, 0, 20
@@ -2555,7 +2555,7 @@ amd64_r16_rr amd64_mx16, sd, 0, x, 0, 0
     .endif
     mov x11, \s
     amd64_cached_set_logic_flags x15, x11
-    gret 1
+    gret_nomem 1
 .endm
 amd64_r16_ri amd64_tsi16, test, 8, w, 7, 0
 amd64_r16_ri amd64_tsi16, test, 32, w, 31, 0

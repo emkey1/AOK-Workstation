@@ -94,7 +94,7 @@ amd64_sreg_gp:
     bfi  x14, x10, 0, 16
     mov  x10, x14
 1:  str  x10, [x13, x9, lsl 3]
-    gret 1
+    gret_nomem 1
 
 # MOV [mem], Sreg: two bytes, whatever the operand size. [meta][disp][next_ip]
 # [sreg]. gret 4.
@@ -752,9 +752,9 @@ amd64_gen_alu_mem alu_mem64, 8, 64
     str  x11, [x14, x12, lsl 3]
 9:
 .if \imm
-    gret 2
+    gret_nomem 2
 .else
-    gret 1
+    gret_nomem 1
 .endif
 .endm
 amd64_gen_alu_rr alu_ri8, 1, 8, 1
@@ -817,7 +817,7 @@ amd64_gen_alu_rr alu_rr64, 8, 64
     b.ne 1f
     amd64_rr_read \vb, 10, 12        /* src */
     amd64_rr_write \vb, 10, 4
-    gret 1
+    gret_nomem 1
 1:  ldr  x11, [x14]
 .if \vb == 1
     bfi  x11, x25, 0, 8
@@ -829,7 +829,7 @@ amd64_gen_alu_rr alu_rr64, 8, 64
     mov  x11, x25
 .endif
     str  x11, [x14]
-    gret 1
+    gret_nomem 1
 .endm
 amd64_gen_cmpxchg_rr cmpxchg_rr8, 1, 8
 amd64_gen_cmpxchg_rr cmpxchg_rr16, 2, 16
@@ -850,7 +850,7 @@ amd64_gen_cmpxchg_rr cmpxchg_rr64, 8, 64
     add  x14, _cpu, CPU_amd64_regs
     amd64_rr_write \vb, 25, 12
     amd64_rr_write \vb, 26, 4
-    gret 1
+    gret_nomem 1
 .endm
 amd64_gen_xadd_rr xadd_rr8, 1, 8
 amd64_gen_xadd_rr xadd_rr16, 2, 16
@@ -1172,7 +1172,7 @@ amd64_gen_shift_mem shift_mem64, 8, 64
     mov  x11, x15
 .endif
     str  x11, [x14, x12, lsl 3]
-9:  gret 1
+9:  gret_nomem 1
 .endm
 amd64_gen_shift_rr shift_rr8, 1, 8
 amd64_gen_shift_rr shift_rr16, 2, 16
@@ -1316,7 +1316,7 @@ amd64_gen_dsh_mem dsh_mem64, 8, 64
 .else
     str  x15, [x14, x12, lsl 3]      /* 32-bit: x15 is zero-extended already */
 .endif
-    gret 1
+    gret_nomem 1
 .endm
 amd64_gen_dsh_rr dsh_rr16, 2, 16
 amd64_gen_dsh_rr dsh_rr32, 4, 32

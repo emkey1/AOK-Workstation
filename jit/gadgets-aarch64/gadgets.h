@@ -60,6 +60,12 @@ _xaddr .req x3
 // nothing of its own to order, and a chain link is only ever loaded by a
 // branch gadget, which keeps the full gret -- so skipping the barrier here
 // changes no ordering the guest can observe.
+//
+// The amd64 guest's register-only gadgets use it too since 2026-12-22 (until
+// then every one of them ended in the full gret): 1.5x on an M6 for integer
+// code, nothing on an M2. A gadget that loads guest memory must end in gret, or
+// leave through one (a chained branch, jit_ret and back in): the register
+// gadgets after it no longer order its load for it.
 # In both grets the load and the add start from the old _ip, so _ip -- which
 # every gadget reads its operands through, and so is the one dependency chain
 # that runs the length of the stream -- is updated once a gadget. The first

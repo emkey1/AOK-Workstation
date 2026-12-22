@@ -545,7 +545,7 @@ amd64_gen_loop32 loopne32, ne
     and  x15, x15, x14
     orr  x9, x9, x15
     str  x9, [x12, x13, lsl 3]
-    gret 1
+    gret_nomem 1
 .endm
 
 .irp cond, o,c,z,cz,s,p,sxo,sxoz
@@ -598,7 +598,7 @@ amd64_gen_loop32 loopne32, ne
         b    3f
     4:  mov  w15, w15                    /* 32-bit: zero-extend */
     3:  str  x15, [x14, x12, lsl 3]
-        gret 1
+        gret_nomem 1
 .endm
 
 .irp cond, o,c,z,cz,s,p,sxo,sxoz

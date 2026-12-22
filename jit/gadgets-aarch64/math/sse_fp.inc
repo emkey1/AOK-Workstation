@@ -604,7 +604,7 @@
     xf_body_hadd \arg1, \t, \a
 .endif
     str  q2, [x14]
-    gret 1
+    gret_nomem 1
 .if \p
     xf_frame_m \name, 16
 .else
@@ -709,7 +709,7 @@
     str  q2, [x14]
     lsr  x8, x8, 8
     xf_pair_second f\op2, \t, \a, \fw
-    gret 1
+    gret_nomem 1
 .endm
 .macro amd64_xf_pair_m op1, op2, t, a, fw, vb
 .gadget amd64_xf_\op1\()\op2\()s\t\()_mr\fw
@@ -756,7 +756,7 @@
     str  q2, [x14]
     lsr  x8, x8, 8
     xf_pair_second f\op, \t, \a, \fw, 1
-    gret 1
+    gret_nomem 1
 .endm
 .macro amd64_xf_lq op, t, a, fw
 .gadget amd64_xf_lq_\op\()p\t\()_mr\fw
@@ -797,7 +797,7 @@
     ldr  d0, [x9]
 .endif
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .endm
 # A MOVSS/MOVSD load (MOVD/MOVQ from memory too: the same zero-extended
 # load) and the scalar add/sub/mul after it as one gadget, or the two scalar
@@ -1089,7 +1089,7 @@ amd64_xf hsubpd, hadd, d, 2d, 1, 1
     xf_frame_r \name
     \body
     str  q2, [x14]
-    gret 1
+    gret_nomem 1
     xf_frame_m \name, \vb
     \body
     str  q2, [x14]
@@ -1222,7 +1222,7 @@ xf_cvt cvttpd2dq, 16, xfb_cvttpd2dq
     mov  w12, w12
 .endif
     str  x12, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 .gadget amd64_xf_\name\()_m
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1272,7 +1272,7 @@ xf_cvt2gpr cvttsd2si64, d, 8, 64, 1, 2d
 1:  scvtf \t\()2, x12
 2:  mov  v0.\t[0], v2.\t[0]
     str  q0, [x14]
-    gret 1
+    gret_nomem 1
 .gadget amd64_xf_\name\()_m4
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1330,7 +1330,7 @@ xf_cvtsi cvtsi2sd, d
     add  x14, x14, x10, lsl 4
 .endif
     xf_mmxcvt_body \name
-    gret 1
+    gret_nomem 1
 .gadget amd64_xf_\name\()_m
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -1459,7 +1459,7 @@ xf_mmxcvt cvttpd2pi, 2pi, 16
     xf_frame_r \name
     xf_recip_body \rsq, \p
     str  q2, [x14]
-    gret 1
+    gret_nomem 1
     xf_frame_m \name, \vb
     xf_recip_body \rsq, \p
     str  q2, [x14]
@@ -1486,7 +1486,7 @@ xf_recip rsqrtss, 1, 0, 4
     orr  w12, w12, w13, lsl 2
     add  x11, _cpu, CPU_amd64_regs
     str  x12, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 .gadget amd64_xf_movmskpd
     ldr  x8, [_ip]
     and  x9, x8, 0xf
@@ -1500,7 +1500,7 @@ xf_recip rsqrtss, 1, 0, 4
     orr  x12, x12, x13, lsl 1
     add  x11, _cpu, CPU_amd64_regs
     str  x12, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 
 # The 64-bit halves (0F 12/13/16/17 with memory, 66 too): load into the low
 # or high quadword (the other kept), or store it. MOVSLDUP/MOVSHDUP/MOVDDUP
@@ -1556,7 +1556,7 @@ xf_half_store movhps_st, 1
     xf_frame_r \name
     xf_dup_body \kind
     str  q2, [x14]
-    gret 1
+    gret_nomem 1
     xf_frame_m \name, \vb
     xf_dup_body \kind
     str  q2, [x14]
@@ -1615,7 +1615,7 @@ xf_dup movddup, dd, 8
     xf_frame_r \name
     xf_body_round \t, \a, \p
     str  q2, [x14]
-    gret 1
+    gret_nomem 1
     xf_frame_m \name, \vb
     xf_body_round \t, \a, \p
     str  q2, [x14]
@@ -1706,7 +1706,7 @@ amd64_xf_round roundsd, d, 2d, 0, 8
     xf_frame_r \name
     \body
     str  q2, [x14]
-    gret 1
+    gret_nomem 1
     xf_frame_m \name, 16
     \body
     str  q2, [x14]
@@ -2001,9 +2001,9 @@ amd64_xf_dp dppd, xf_body_dppd
     ldr  q1, [x10]
     tbnz w12, 0, 1f
     str_body 0, \explicit, \mask
-    gret 1
+    gret_nomem 1
 1:  str_body 1, \explicit, \mask
-    gret 1
+    gret_nomem 1
 .gadget amd64_\name\()_m
     ldr  x8, [_ip]
     ldr  x9, [_ip, 8]
@@ -2043,7 +2043,7 @@ amd64_pcmpstr pcmpistri, 0, 0
     add  x10, x11, x10, lsl 4
     ldr  q0, [x9]
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .macro amd64_xm_lane_rr name, lane     /* MOVSS / MOVSD reg: the low lane only */
 .gadget amd64_xm_\name
     ldr  x8, [_ip]
@@ -2056,7 +2056,7 @@ amd64_pcmpstr pcmpistri, 0, 0
     ldr  q1, [x9]
     mov  v0.\lane[0], v1.\lane[0]
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .endm
 amd64_xm_lane_rr movss_rr, s
 amd64_xm_lane_rr movsd_rr, d
@@ -2069,7 +2069,7 @@ amd64_xm_lane_rr movsd_rr, d
     add  x10, x11, x10, lsl 4
     ldr  d0, [x9]
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_xm_from_gpr                 /* MOVD/MOVQ xmm, r32/r64: zero-extended */
     ldr  x8, [_ip]
     and  x9, x8, 0xf
@@ -2082,7 +2082,7 @@ amd64_xm_lane_rr movsd_rr, d
     add  x11, _cpu, CPU_xmm
     add  x10, x11, x10, lsl 4
     str  q0, [x10]
-    gret 1
+    gret_nomem 1
 .gadget amd64_xm_to_gpr                   /* MOVD/MOVQ r32/r64, xmm */
     ldr  x8, [_ip]
     and  x9, x8, 0xf
@@ -2094,7 +2094,7 @@ amd64_xm_lane_rr movsd_rr, d
     mov  w12, w12
 1:  add  x11, _cpu, CPU_amd64_regs
     str  x12, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 .macro amd64_xm_load name, vb            /* xmm <- m (16: whole; 4/8: zero-extended) */
 .gadget amd64_xm_\name
     ldr  x8, [_ip]
@@ -2198,7 +2198,7 @@ amd64_xm_store store32, 4
     str  x9, [x14]
     lsr  x8, x8, 32
     str  x8, [x14, 2*8]
-    gret
+    gret_nomem
 
 # RDTSCP (0F 01 F9): RDTSC, and ECX = IA32_TSC_AUX (cpu_state tsc_aux,
 # getcpu's CPU number); the upper halves zeroed. RDPID r64 (F3 0F C7 /7):
@@ -2212,13 +2212,13 @@ amd64_xm_store store32, 4
     str  x8, [x14, 2*8]
     ldr  w9, [_cpu, CPU_tsc_aux]
     str  x9, [x14, 1*8]
-    gret
+    gret_nomem
 .gadget amd64_rdpid
     ldr  x8, [_ip]
     ldr  w9, [_cpu, CPU_tsc_aux]
     add  x14, _cpu, CPU_amd64_regs
     str  x9, [x14, x8, lsl 3]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_ldmxcsr_m
     x87_settle_first

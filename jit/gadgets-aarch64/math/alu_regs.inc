@@ -178,7 +178,7 @@
     ubfx x11, x8, 8, 7
     amd64_cached_read x9, x12
     amd64_cached_write x10, x12, x11
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_hybrid_mov_reg_reg
     ldr x8, [_ip]
@@ -195,7 +195,7 @@
     and x10, x8, 0xf
     ubfx x11, x8, 4, 7
     amd64_cached_write x10, x12, x11
-    gret 2
+    gret_nomem 2
 
 .macro def_amd64_cached_logic_reg_imm sfx
 .gadget amd64_cached_logic_reg_imm\sfx
@@ -217,7 +217,7 @@
 3:  amd64_cached_mask_result x15, x11
     amd64_cached_write x10, x15, x11
     amd64_cached_set_logic_flags x15, x11
-    gret 2
+    gret_nomem 2
 
 .endm
 def_amd64_cached_logic_reg_imm
@@ -292,7 +292,7 @@ def_amd64_cached_logic_reg_imm _nf
     cmp x9, 7
     b.eq 4f
     amd64_cached_write x8, x15, x0
-4:  gret 2
+4:  gret_nomem 2
 1:  cmp x9, 0
     b.eq 5f
     subs x15, x13, x10
@@ -306,7 +306,7 @@ def_amd64_cached_logic_reg_imm _nf
     cmp x9, 7
     b.eq 7f
     amd64_cached_write x8, x15, x0
-7:  gret 2
+7:  gret_nomem 2
 .endm
 def_amd64_cached_arith_reg_imm
 .set AMD64_NF, 1
@@ -357,7 +357,7 @@ def_amd64_cached_arith_reg_imm _nf
     ubfx x12, x8, 16, 7
     amd64_cached_read x11, x13
     amd64_imul_body
-    gret 2
+    gret_nomem 2
 
 # imul reg, rm (0F AF), reg form: dst <- dst * rm (signed)
 .gadget amd64_imul_reg
@@ -368,7 +368,7 @@ def_amd64_cached_arith_reg_imm _nf
     amd64_cached_read x9, x13
     amd64_cached_read x11, x10
     amd64_imul_body
-    gret 1
+    gret_nomem 1
 
 .macro def_amd64_cached_arith_reg_reg sfx
 .gadget amd64_cached_arith_reg_reg\sfx
@@ -405,7 +405,7 @@ def_amd64_cached_arith_reg_imm _nf
     cmp x9, 0x38
     b.hs 6f
     amd64_cached_write x8, x15, x0
-6:  gret 1
+6:  gret_nomem 1
 3:  cmp x9, 0x28
     b.hs 7f
     adds x15, x13, x10
@@ -419,7 +419,7 @@ def_amd64_cached_arith_reg_imm _nf
     cmp x9, 0x38
     b.hs 9f
     amd64_cached_write x8, x15, x0
-9:  gret 1
+9:  gret_nomem 1
 
 .endm
 def_amd64_cached_arith_reg_reg
@@ -513,7 +513,7 @@ def_amd64_cached_arith_reg_reg _nf
 5:  mov w15, w15
     amd64_cached_write x8, x15, x0
     amd64_cached_set_shift_flags 31
-    gret 2
+    gret_nomem 2
 1:  and x10, x10, 0x3f
     cbz x10, 9f
     amd64_cached_read x8, x13
@@ -549,7 +549,7 @@ def_amd64_cached_arith_reg_reg _nf
 15: lsr x16, x13, 63
 13: amd64_cached_write x8, x15, x0
     amd64_cached_set_shift_flags 63
-9:  gret 2
+9:  gret_nomem 2
 .endm
 def_amd64_cached_shift_reg_count
 .set AMD64_NF, 1
@@ -620,7 +620,7 @@ def_amd64_cached_shift_reg_count _nf
     bic  w17, w17, (1 << 11)
     orr  w17, w17, w16, lsl 11       /* eflags OF (bit 11) */
 8:  str  w17, [_cpu, CPU_eflags]
-9:  gret 1
+9:  gret_nomem 1
 .endm
 
 amd64_gen_rotate_imm rotate_imm32, 4
@@ -716,7 +716,7 @@ amd64_gen_rotate_imm rotate_imm64, 8
 5:  str  x15, [x11]
     amd64_cached_set_shift_flags 63
 .endif
-9:  gret 1
+9:  gret_nomem 1
 .endm
 
 amd64_gen_shift_imm shift_imm32, 4
@@ -790,7 +790,7 @@ amd64_gen_shift_imm shift_imm64, 8
     bic  w17, w17, (1 << 11)
     orr  w17, w17, w16, lsl 11       /* eflags OF (bit 11) */
 8:  str  w17, [_cpu, CPU_eflags]
-9:  gret 1
+9:  gret_nomem 1
 .endm
 
 amd64_gen_rotate_count rotate_count32, 4
@@ -889,7 +889,7 @@ amd64_gen_rotate_count rotate_count64, 8
 5:  str  x15, [x11]
     amd64_cached_set_shift_flags 63
 .endif
-9:  gret 1
+9:  gret_nomem 1
 .endm
 
 amd64_gen_shift_count shift_count32, 4
@@ -923,7 +923,7 @@ amd64_gen_shift_count shift_count64, 8
 5:  amd64_cached_mask_result x15, x0
     amd64_cached_write x14, x15, x0
     amd64_cached_set_logic_flags x15, x0
-    gret 1
+    gret_nomem 1
 
 .endm
 def_amd64_cached_logic_reg_reg
@@ -970,7 +970,7 @@ def_amd64_cached_logic_reg_reg _nf
     and x15, x13, x14
     amd64_cached_mask_result x15, x11
     amd64_cached_set_logic_flags x15, x11
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_hybrid_test_reg_reg
     ldr x8, [_ip]
@@ -982,7 +982,7 @@ def_amd64_cached_logic_reg_reg _nf
     and x15, x13, x14
     amd64_cached_mask_result x15, x11
     amd64_cached_set_logic_flags x15, x11
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_cached_test_reg_imm
     ldr x8, [_ip]
@@ -993,7 +993,7 @@ def_amd64_cached_logic_reg_reg _nf
     and x15, x13, x10
     amd64_cached_mask_result x15, x11
     amd64_cached_set_logic_flags x15, x11
-    gret 2
+    gret_nomem 2
 
 .gadget amd64_cached_xor_zero_reg
     ldr x8, [_ip]
@@ -1012,7 +1012,7 @@ def_amd64_cached_logic_reg_reg _nf
     bic w13, w13, (ZF_RES | SF_RES | PF_RES | AF_OPS)
     strb w13, [_cpu, CPU_flags_res]
     str w12, [_cpu, CPU_eflags]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_mov64_reg_reg
     ldr x8, [_ip]
@@ -1021,7 +1021,7 @@ def_amd64_cached_logic_reg_reg _nf
     add x11, _cpu, CPU_amd64_regs
     ldr x12, [x11, x9, lsl 3]
     str x12, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_mov32_reg_reg
     ldr x8, [_ip]
@@ -1031,7 +1031,7 @@ def_amd64_cached_logic_reg_reg _nf
     add x13, x11, x9, lsl 3
     ldr w12, [x13]
     str x12, [x11, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_mov16_reg_reg
     ldr x8, [_ip]
@@ -1042,7 +1042,7 @@ def_amd64_cached_logic_reg_reg _nf
     ldrh w12, [x13]
     add x13, x11, x10, lsl 3
     strh w12, [x13]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_mov8_reg_reg
     ldr x8, [_ip]
@@ -1053,7 +1053,7 @@ def_amd64_cached_logic_reg_reg _nf
     ldrb w12, [x13]
     add x13, x11, x10, lsl 3
     strb w12, [x13]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_mov_imm_reg
     ldr x8, [_ip]
@@ -1069,13 +1069,13 @@ def_amd64_cached_logic_reg_reg _nf
     ldr x13, [x12]
     bfi x13, x9, 0, 16
     str x13, [x12]
-    gret 2
+    gret_nomem 2
 1:
     str x9, [x12]
-    gret 2
+    gret_nomem 2
 2:
     str x9, [x12]
-    gret 2
+    gret_nomem 2
 
 .gadget amd64_mov_imm8_reg
     ldr x8, [_ip]
@@ -1084,7 +1084,7 @@ def_amd64_cached_logic_reg_reg _nf
     add x11, _cpu, CPU_amd64_regs
     add x11, x11, x10, lsl 3
     strb w9, [x11]
-    gret 2
+    gret_nomem 2
 
 .gadget amd64_xchg_rax_reg
     ldr x8, [_ip]
@@ -1100,17 +1100,17 @@ def_amd64_cached_logic_reg_reg _nf
     strh w13, [x11]
     add x14, x11, x9, lsl 3
     strh w12, [x14]
-    gret 1
+    gret_nomem 1
 1:
     str x13, [x11]
     str x12, [x11, x9, lsl 3]
-    gret 1
+    gret_nomem 1
 2:
     mov w12, w12
     mov w13, w13
     str x13, [x11]
     str x12, [x11, x9, lsl 3]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_xchg_reg_reg
     ldr x8, [_ip]
@@ -1135,25 +1135,25 @@ def_amd64_cached_logic_reg_reg _nf
     ldrb w16, [x14]
     strb w16, [x13]
     strb w15, [x14]
-    gret 1
+    gret_nomem 1
 1:
     ldr x15, [x13]
     ldr x16, [x14]
     str x16, [x13]
     str x15, [x14]
-    gret 1
+    gret_nomem 1
 2:
     ldr w15, [x13]
     ldr w16, [x14]
     str x16, [x13]
     str x15, [x14]
-    gret 1
+    gret_nomem 1
 3:
     ldrh w15, [x13]
     ldrh w16, [x14]
     strh w16, [x13]
     strh w15, [x14]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_sign_extend
     ldr x8, [_ip]
@@ -1169,15 +1169,15 @@ def_amd64_cached_logic_reg_reg _nf
     b.eq 2f
     sxtb w13, w12
     strh w13, [x11]
-    gret 1
+    gret_nomem 1
 1:
     sxtw x12, w12
     str x12, [x11]
-    gret 1
+    gret_nomem 1
 2:
     sxth w12, w12
     str x12, [x11]
-    gret 1
+    gret_nomem 1
 3:
     cmp x10, 64
     b.eq 4f
@@ -1186,15 +1186,15 @@ def_amd64_cached_logic_reg_reg _nf
     sxth w13, w12
     asr w13, w13, 15
     strh w13, [x11, 16]
-    gret 1
+    gret_nomem 1
 4:
     asr x12, x12, 63
     str x12, [x11, 16]
-    gret 1
+    gret_nomem 1
 5:
     asr w12, w12, 31
     str x12, [x11, 16]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_movx_reg_reg
     ldr x8, [_ip]
@@ -1224,7 +1224,7 @@ def_amd64_cached_logic_reg_reg _nf
     mov w15, w15
 5:
     str x15, [x13, x11, lsl 3]
-    gret 1
+    gret_nomem 1
 
 # MOVZX/MOVSX between any registers, every destination width, AH..BH
 # sources. packed(0) = op2 (0-7) | src (8-11) | dst (12-15) | dst size (16-22) |
@@ -1262,7 +1262,7 @@ def_amd64_cached_logic_reg_reg _nf
     b    8f
 7:  mov  w15, w15
 8:  str  x15, [x13, x11, lsl 3]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_movsxd_reg_reg
     ldr x8, [_ip]
@@ -1275,11 +1275,11 @@ def_amd64_cached_logic_reg_reg _nf
     b.eq 1f
     ldrsh w14, [x13]
     str x14, [x12, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 1:
     ldrsw x14, [x13]
     str x14, [x12, x10, lsl 3]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_lea_reg_mem
     ldr x8, [_ip]
@@ -1312,15 +1312,15 @@ def_amd64_cached_logic_reg_reg _nf
     b.eq 5f
     add x12, x13, x10, lsl 3
     strh w9, [x12]
-    gret 3
+    gret_nomem 3
 4:
     str x9, [x13, x10, lsl 3]
-    gret 3
+    gret_nomem 3
 5:
     add x12, x13, x10, lsl 3
     mov w9, w9
     str x9, [x12]
-    gret 3
+    gret_nomem 3
 
 .gadget amd64_cached_lea_reg_mem
     ldr x8, [_ip]
@@ -1359,11 +1359,11 @@ def_amd64_cached_logic_reg_reg _nf
     b.eq 1f
     rev w12, w12
     str x12, [x11, x9, lsl 3]
-    gret 1
+    gret_nomem 1
 1:
     rev x12, x12
     str x12, [x11, x9, lsl 3]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_test_reg_reg
     ldr x8, [_ip]
@@ -1432,7 +1432,7 @@ def_amd64_cached_logic_reg_reg _nf
     orr w16, w16, SF_FLAG
 6:
     str w16, [_cpu, CPU_eflags]
-    gret 1
+    gret_nomem 1
 
 .gadget amd64_test_reg_imm
     ldr x8, [_ip]
@@ -1500,7 +1500,7 @@ def_amd64_cached_logic_reg_reg _nf
     orr w16, w16, SF_FLAG
 6:
     str w16, [_cpu, CPU_eflags]
-    gret 2
+    gret_nomem 2
 
 .gadget amd64_logic_reg_reg
     ldr x8, [_ip]
@@ -1595,7 +1595,7 @@ def_amd64_cached_logic_reg_reg _nf
     orr w16, w16, SF_FLAG
 13:
     str w16, [_cpu, CPU_eflags]
-    gret 1
+    gret_nomem 1
 
 # Flush-style ADD/SUB/CMP reg,reg (0x00-03/28-2b/38-3b), 32/64 -- the high-reg
 # sibling of cached_arith_reg_reg (which is low-8 only). SHA-512's `add r8,r9` was the
@@ -1641,7 +1641,7 @@ def_amd64_cached_logic_reg_reg _nf
     add  x12, _cpu, CPU_amd64_regs
     ubfx x13, x15, 0, 32
     str  x13, [x12, x8, lsl 3]
-8:  gret 1
+8:  gret_nomem 1
 3:  cmp  x9, 0x28
     b.hs 6f
     adds x15, x13, x10
@@ -1656,7 +1656,7 @@ def_amd64_cached_logic_reg_reg _nf
     b.hs 9f
     add  x12, _cpu, CPU_amd64_regs
     str  x15, [x12, x8, lsl 3]
-9:  gret 1
+9:  gret_nomem 1
 .endm
 def_amd64_arith_reg_reg
 .set AMD64_NF, 1
@@ -1698,7 +1698,7 @@ def_amd64_arith_reg_reg _nf
     add  x12, _cpu, CPU_amd64_regs
     ubfx x13, x15, 0, 32
     str  x13, [x12, x8, lsl 3]
-4:  gret 2
+4:  gret_nomem 2
 1:  cmp  x9, 0
     b.eq 5f
     subs x15, x13, x10
@@ -1713,7 +1713,7 @@ def_amd64_arith_reg_reg _nf
     b.eq 7f
     add  x12, _cpu, CPU_amd64_regs
     str  x15, [x12, x8, lsl 3]
-7:  gret 2
+7:  gret_nomem 2
 
 .endm
 def_amd64_arith_reg_imm
@@ -1805,7 +1805,7 @@ def_amd64_arith_reg_imm _nf
     orr w16, w16, SF_FLAG
 11:
     str w16, [_cpu, CPU_eflags]
-    gret 2
+    gret_nomem 2
 
 .gadget amd64_xor_zero_reg
     ldr x8, [_ip]
@@ -1836,4 +1836,4 @@ def_amd64_arith_reg_imm _nf
     bic w13, w13, (ZF_RES | SF_RES | PF_RES | AF_OPS)
     strb w13, [_cpu, CPU_flags_res]
     str w12, [_cpu, CPU_eflags]
-    gret 1
+    gret_nomem 1
