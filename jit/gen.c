@@ -631,7 +631,7 @@ static void amd64_flag_rw(const struct amd64_jit_insn *insn, unsigned *r, unsign
 }
 
 #if defined(__aarch64__)
-#define AMD64_SPEC_TWIN_BITS 15 // 32768 slots, > 2 x the 8284 pairs
+#define AMD64_SPEC_TWIN_BITS 15 // 32768 slots, > 2 x the 8932 pairs
 #define AMD64_SPEC_TWIN_SLOTS (1u << AMD64_SPEC_TWIN_BITS)
 static unsigned long amd64_spec_twin_full[AMD64_SPEC_TWIN_SLOTS];
 static unsigned long amd64_spec_twin_nf[AMD64_SPEC_TWIN_SLOTS];
@@ -656,6 +656,7 @@ static void amd64_spec_twin_init(void) {
     extern void (*const amd64_neg_gadgets[])(void), (*const amd64_neg_nf_gadgets[])(void);
     extern void (*const amd64_sri_gadgets[])(void), (*const amd64_sri_nf_gadgets[])(void);
     extern void (*const amd64_roi_gadgets[])(void), (*const amd64_roi_nf_gadgets[])(void);
+    extern void (*const amd64_srr_gadgets[])(void), (*const amd64_srr_nf_gadgets[])(void);
     static const struct {
         void (*const *full)(void); void (*const *nf)(void); unsigned n; unsigned writes;
     } fams[] = {
@@ -671,6 +672,7 @@ static void amd64_spec_twin_init(void) {
         {amd64_imi_gadgets, amd64_imi_nf_gadgets, 2 * 256, AMD64_FL_CF | AMD64_FL_OF},
         {amd64_neg_gadgets, amd64_neg_nf_gadgets, 2 * 16, AMD64_FL_ALL},
         {amd64_sri_gadgets, amd64_sri_nf_gadgets, 5 * 2 * 18, AMD64_FL_ALL},
+        {amd64_srr_gadgets, amd64_srr_nf_gadgets, 2 * 2 * 9 * 18, AMD64_FL_ALL},
         // OF only for a rotate by one, else left as it was -- by the _nf twin too
         {amd64_roi_gadgets, amd64_roi_nf_gadgets, 2 * 2 * 16, AMD64_FL_CF | AMD64_FL_OF},
     };
@@ -733,7 +735,7 @@ static unsigned long amd64_flags_twin(unsigned long g, unsigned *writes) {
         }
     }
     // The register-specialised arith/logic/shift/inc-dec gadgets (math.S
-    // amd64_arr/ari/lrr/lri/slo/shi/idr/sim/imr/imi/neg/sri/roi), 8284 pairs, through a hash table
+    // amd64_arr/ari/lrr/lri/slo/shi/idr/sim/imr/imi/neg/sri/srr/roi), 8932 pairs, through a hash table
     // built once.
     return amd64_spec_twin(g, writes);
 }

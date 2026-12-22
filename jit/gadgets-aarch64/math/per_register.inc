@@ -1339,6 +1339,89 @@ amd64_r16_srcs17 amd64_sbi16, test, 8, w, 7, 0, 0, 0
     amd64_r16_srcs17 amd64_sri16, \op, 64, x, 63, 0, 0, 0
     amd64_r16_srcs17 amd64_sri16, \op, 64, x, 63, 1, 0, 0
 .endr
+
+# add/sub [mem], r32/r64 (01, 29), read-modify-write on the register cache:
+# amd64_srr_<op><size>_<reg>_<base>, full and _nf, the 18 bases. reg 0-7 is
+# rax..rdi; 8 stands for any of r8-r15, whose offset in cpu_state is a third
+# operand. One lookup, for writing, serves the read too: x86 reads the operand
+# with write intent. The flags are set after the store, so one that faults
+# leaves them alone; x10 and x13 come through a page-crossing store (save_c),
+# x15 does not, hence the second add. Operands: [disp or address][insn rip],
+# and [offset] for reg 8; gret 2 or 3.
+.macro amd64_srr16 op, s, R, bits, nf, d, hd, b, hb
+.if \nf
+    .if \b == 16
+    .gadget amd64_srr_\op\()\s\()_\d\()_r_nf
+    .elseif \b == 17
+    .gadget amd64_srr_\op\()\s\()_\d\()_x_nf
+    .else
+    .gadget amd64_srr_\op\()\s\()_\d\()_\b\()_nf
+    .endif
+.else
+    .if \b == 16
+    .gadget amd64_srr_\op\()\s\()_\d\()_r
+    .elseif \b == 17
+    .gadget amd64_srr_\op\()\s\()_\d\()_x
+    .else
+    .gadget amd64_srr_\op\()\s\()_\d\()_\b
+    .endif
+.endif
+    ldr x8, [_ip, 8]
+    str x8, [_cpu, CPU_amd64_rip]
+    amd64_m16_addr \b, \hb
+    amd64_svwrite_prep (\s / 8), srr_\op\()\s\()_\d\()_\b\()_\nf
+    ldr \R\()13, [x9]
+    .if \d < 8
+    mov \R\()10, \R\hd
+    .else
+    ldr x10, [_ip, 16]
+    ldr \R\()10, [_cpu, x10]
+    .endif
+    \op \R\()15, \R\()13, \R\()10
+    str \R\()15, [x9]
+    amd64_svwrite_done (\s / 8), srr_\op\()\s\()_\d\()_\b\()_\nf
+    .if \nf == 0
+    \op\()s \R\()15, \R\()13, \R\()10
+    .ifc \op, add
+    cset w14, cs
+    .else
+    cset w14, cc
+    .endif
+    cset w16, vs
+    amd64_cached_set_addsub_flags \bits
+    .endif
+    .if \d < 8
+    gret 2
+    .else
+    gret 3
+    .endif
+amd64_vwmiss_srr_\op\()\s\()_\d\()_\b\()_\nf:
+    amd64_spill_low8
+    bl   amd64_vmem_write_miss
+    b    amd64_vwback_srr_\op\()\s\()_\d\()_\b\()_\nf
+amd64_vwxpage_srr_\op\()\s\()_\d\()_\b\()_\nf:
+    amd64_spill_low8
+    mov  x19, (\s / 8)
+    bl   amd64_vmem_crosspage_rmw
+    b    amd64_vwback_srr_\op\()\s\()_\d\()_\b\()_\nf
+.endm
+.macro amd64_srr_regs op, s, R, bits, nf
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 0, 20
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 1, 22
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 2, 23
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 3, 21
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 4, 27
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 5, 26
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 6, 24
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 7, 25
+    amd64_r16_srcs17 amd64_srr16, \op, \s, \R, \bits, \nf, 8, 0
+.endm
+.irp op, add,sub
+    amd64_srr_regs \op, 32, w, 31, 0
+    amd64_srr_regs \op, 32, w, 31, 1
+    amd64_srr_regs \op, 64, x, 63, 0
+    amd64_srr_regs \op, 64, x, 63, 1
+.endr
 .global NAME(amd64_specmem_end)
 NAME(amd64_specmem_end):
 # Tables: amd64_smem_gadgets[((st * 2 + size64) * 16 + reg) * 18 + base]
@@ -1346,24 +1429,24 @@ NAME(amd64_specmem_end):
 # dst) * 18 + base], amd64_smx_gadgets[(kind * 16 + reg) * 18 + base] (kinds
 # st16 zx16 ld16 st8 zx8 ld8 sx32) and amd64_scb_gadgets[(op * 16 + reg) * 18 +
 # base] (cmpmr cmprm test); base 16 = rip-relative, 17 = indexed.
-.macro amd64_slo_quad op, s, d, b, nf
+.macro amd64_slo_quad fam, op, s, d, b, nf
     .if \b == 16
         .if \nf
-        .quad NAME(gadget_amd64_slo_\op\()\s\()_\d\()_r_nf)
+        .quad NAME(gadget_amd64_\fam\()_\op\()\s\()_\d\()_r_nf)
         .else
-        .quad NAME(gadget_amd64_slo_\op\()\s\()_\d\()_r)
+        .quad NAME(gadget_amd64_\fam\()_\op\()\s\()_\d\()_r)
         .endif
     .elseif \b == 17
         .if \nf
-        .quad NAME(gadget_amd64_slo_\op\()\s\()_\d\()_x_nf)
+        .quad NAME(gadget_amd64_\fam\()_\op\()\s\()_\d\()_x_nf)
         .else
-        .quad NAME(gadget_amd64_slo_\op\()\s\()_\d\()_x)
+        .quad NAME(gadget_amd64_\fam\()_\op\()\s\()_\d\()_x)
         .endif
     .else
         .if \nf
-        .quad NAME(gadget_amd64_slo_\op\()\s\()_\d\()_\b\()_nf)
+        .quad NAME(gadget_amd64_\fam\()_\op\()\s\()_\d\()_\b\()_nf)
         .else
-        .quad NAME(gadget_amd64_slo_\op\()\s\()_\d\()_\b)
+        .quad NAME(gadget_amd64_\fam\()_\op\()\s\()_\d\()_\b)
         .endif
     .endif
 .endm
@@ -1385,9 +1468,9 @@ NAME(amd64_specmem_end):
     .quad NAME(gadget_amd64_\pre\()\s\()_\d\()_\b)
     .endif
 .endm
-.macro amd64_slo_row op, s, d, nf
+.macro amd64_slo_row_of fam, op, s, d, nf
     .irp b, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17
-        amd64_slo_quad \op, \s, \d, \b, \nf
+        amd64_slo_quad \fam, \op, \s, \d, \b, \nf
     .endr
 .endm
 .macro amd64_smem_ops st
@@ -1400,7 +1483,7 @@ NAME(amd64_specmem_end):
 .macro amd64_slo_ops op, nf
     .irp s, 32,64
         .irp d, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
-            amd64_slo_row \op, \s, \d, \nf
+            amd64_slo_row_of slo, \op, \s, \d, \nf
         .endr
     .endr
 .endm
@@ -2684,6 +2767,13 @@ amd64_r16_ri amd64_tsi16, test, 64, x, 63, 0
 # Tables amd64_ssi_gadgets[size_index * 18 + base] (sizes 8 16 32 64) and
 # amd64_sri{,_nf}_gadgets[(op * 2 + size64) * 18 + base] (ops add sub or and
 # xor).
+.macro amd64_srr_rows op, nf
+    .irp s, 32,64
+        .irp d, 0,1,2,3,4,5,6,7,8
+            amd64_slo_row_of srr, \op, \s, \d, \nf
+        .endr
+    .endr
+.endm
 .pushsection_rodata
 .global.name amd64_ssi_gadgets
     .irp sz, 8,16,32,64
@@ -2699,4 +2789,11 @@ amd64_r16_ri amd64_tsi16, test, 64, x, 63, 0
         amd64_b18_row sri_\op, 32, 1
         amd64_b18_row sri_\op, 64, 1
     .endr
+# amd64_srr{,_nf}_gadgets[((op * 2 + size64) * 9 + reg) * 18 + base]
+.global.name amd64_srr_gadgets
+    amd64_srr_rows add, 0
+    amd64_srr_rows sub, 0
+.global.name amd64_srr_nf_gadgets
+    amd64_srr_rows add, 1
+    amd64_srr_rows sub, 1
 .popsection

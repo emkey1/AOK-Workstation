@@ -230,6 +230,26 @@ amd64_vmem_crosspage_read:
     add x9, _cpu, x9
     ret
 
+# The read half of a page-crossing read-modify-write: the operand in
+# LOCAL_value, and its address where amd64_vmem_crosspage_write wants it. A
+# page that cannot be read is a write fault, as x86 reports it.
+.global amd64_vmem_crosspage_rmw
+amd64_vmem_crosspage_rmw:
+    str x9, [_cpu, LOCAL_value_addr]
+    save_c
+    sub x0, _tlb, TLB_entries
+    mov x2, LOCAL_value
+    add x2, _cpu, x2
+    mov x1, x9
+    mov x3, x19
+    bl NAME(__tlb_read_cross_page)
+    mov x19, x0
+    restore_c
+    cbz x19, amd64_vmem_segfault_write
+    mov x9, LOCAL_value
+    add x9, _cpu, x9
+    ret
+
 .global amd64_vmem_segfault_read
 amd64_vmem_segfault_read:
     ldr x8, [_tlb, (-TLB_entries+TLB_segfault_addr)]

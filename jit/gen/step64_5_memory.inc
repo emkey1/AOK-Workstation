@@ -664,6 +664,25 @@
                 gen_amd64_defer_rip(state, next_ip);
                 return true;
             }
+        } else {
+            // add/sub [mem], reg on the register cache (math.S amd64_srr).
+            unsigned sreg = amd64_modrm_reg(insn.modrm) | (insn.rex.r ? 8 : 0);
+            unsigned slot;
+            unsigned long word;
+            if ((amd64_jit_fuse_mask() & JIT_FUSE_AMD64_MEMR) &&
+                    gen_amd64_m16_operand(state, &insn, meta, disp, next_ip, &slot, &word)) {
+                extern void (*const amd64_srr_gadgets[])(void);
+                unsigned op = insn.opcode == 0x29;
+                state->amd64_deferred_rip_valid = false; // the gadget publishes the rip
+                gen(state, (unsigned long) amd64_srr_gadgets[((op * 2 + (size == 64)) * 9 +
+                        (sreg < 8 ? sreg : 8)) * 18 + slot]);
+                gen(state, word);
+                gen(state, (unsigned long) insn.start_ip);
+                if (sreg >= 8)
+                    gen(state, offsetof(struct cpu_state, amd64_regs) + 8 * sreg);
+                gen_amd64_defer_rip(state, next_ip);
+                return true;
+            }
         }
 #endif
         gen_amd64_writeback_reg_cache(state);
