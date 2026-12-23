@@ -49,6 +49,12 @@
 @property (nonatomic) NSInteger desktopWindowCascadeIndex;
 @property (nonatomic, weak) ISHWorkspaceContainedWindowView *dashboardWindow;
 @property (nonatomic, weak) ISHWorkspaceContainedWindowView *dockWindow;
+// The Layout Manager was open when the Wayland Desktop came up, and comes back
+// when it is left.
+@property (nonatomic) BOOL dashboardHiddenForWaylandDesktop;
+// The Desktop last shown other than the Wayland Desktop: where windows opened
+// from the Wayland Desktop go. Read it through -windowedDesktopIndex.
+@property (nonatomic) NSInteger lastWindowedDesktopIndex;
 @property (nonatomic) BOOL didEvaluateStartupMemoryWarning;
 @property (nonatomic, strong) UIView *startupMemoryWarningOverlayView;
 @property (nonatomic, strong) UISwitch *startupMemoryWarningDisableSwitch;
@@ -110,6 +116,16 @@
 - (void)postDesktopsDidChange;
 - (void)applyDesktopVisibility;
 - (void)assignRestoredWindow:(ISHWorkspaceContainedWindowView *)windowView toDesktopFromDescriptor:(NSDictionary<NSString *, id> *)descriptor;
+// The Wayland Desktop: a Desktop that is one Wayland window and nothing else, no
+// frame, Dock or applet over it. At most one, as only one Wayland session runs.
+- (nullable ISHWorkspaceContainedWindowView *)waylandDesktopWindow;
+- (BOOL)showsWaylandDesktop;
+- (NSInteger)windowedDesktopIndex;
+- (void)leaveWaylandDesktop;
+- (void)openWaylandDesktop;
+- (void)moveWaylandDesktopToWindow;
+- (nullable ISHWorkspaceContainedWindowView *)waylandWindowFillingDesktop:(BOOL)fillsDesktop atDesktopIndex:(NSInteger)index;
+- (void)applyDesktopChromeVisibility;
 - (void)hideDesktopToast;
 - (void)showDesktopToastWithText:(NSString *)text holdFor:(NSTimeInterval)holdFor;
 @end
@@ -278,6 +294,10 @@ static NSString *const ISHWorkspaceToolDisplayIdentifier = @"display";
 @property (nonatomic) BOOL titleBarDoubleTapZoomEnabled;
 @property (nonatomic) BOOL zoomedToFullscreen;
 @property (nonatomic) CGRect restoreFrameBeforeZoom;
+// The window is its whole Desktop (the Wayland Desktop): the size of the desktop
+// surface, with no title bar, border, corners or shadow, and nothing to drag.
+@property (nonatomic) BOOL fillsDesktop;
+@property (nonatomic, strong) NSLayoutConstraint *titleBarHeightConstraint;
 @property (nonatomic) CGSize minimumSize;
 @property (nonatomic) CGSize maximumSize;
 

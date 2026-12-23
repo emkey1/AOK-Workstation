@@ -229,7 +229,8 @@ static void ISHWorkspaceForgetHiddenSession(UISceneSession *session) {
 
 // The Wayland windows hand their session over (parked, not ended) and close;
 // the full-screen display takes the session over, or starts one. This
-// Workspace stays alive, to come back to.
+// Workspace stays alive, to come back to -- and so does the Wayland Desktop,
+// which takes the session back when the Workspace is shown again.
 - (void)showWaylandFullScreen {
     for (UIView *view in [self.desktopWindows copy]) {
         if (![view isKindOfClass:ISHWorkspaceContainedWindowView.class])
@@ -239,6 +240,8 @@ static void ISHWorkspaceForgetHiddenSession(UISceneSession *session) {
         if (![content isKindOfClass:DisplayViewController.class])
             continue;
         [(DisplayViewController *) content parkSession];
+        if (windowView.fillsDesktop)
+            continue;
         if (windowView.closeHandler != nil)
             windowView.closeHandler();
     }

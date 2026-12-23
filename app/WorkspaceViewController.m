@@ -428,6 +428,8 @@ static BOOL ISHWorkspaceLowMemoryWarningShownThisLaunch = NO;
         }];
         _lockedDesktopIndices = shifted;
     }
+    if (self.lastWindowedDesktopIndex > indexToRemove)
+        self.lastWindowedDesktopIndex -= 1;
     if (indexToRemove < (NSInteger) _desktopNames.count)
         [_desktopNames removeObjectAtIndex:(NSUInteger) indexToRemove];
     ISHWorkspaceTrimDesktopNames(_desktopNames);
@@ -541,12 +543,13 @@ static BOOL ISHWorkspaceLowMemoryWarningShownThisLaunch = NO;
 }
 
 - (void)applyWorkspaceDesktopBackground {
-    self.modernMenuPip.hidden = !ISHWorkspaceUsesModernStyle();
     // Modern hides the dock and the standalone Layout Manager — replaced by the root menu
     // and the Workspaces applet (which now carries Save/Restore).
-    self.dockWindow.hidden = ISHWorkspaceUsesModernStyle();
-    if (ISHWorkspaceUsesModernStyle())
+    if (ISHWorkspaceUsesModernStyle()) {
         self.dashboardWindow.hidden = YES;
+        self.dashboardHiddenForWaylandDesktop = NO;
+    }
+    [self applyDesktopChromeVisibility];
     if (ISHWorkspaceUsesModernStyle()) {
         // Modern: a calm flat desktop that follows the user's light/dark choice,
         // so the whole canvas changes — not just the window frames.
@@ -762,6 +765,16 @@ static BOOL ISHWorkspaceLowMemoryWarningShownThisLaunch = NO;
     }
 }
 
+// The Wayland Desktop is the screen while it shows, so the status bar and the
+// home indicator are its to hide, as they are in full-screen Wayland.
+- (nullable UIViewController *)childViewControllerForStatusBarHidden {
+    return [self showsWaylandDesktop] ? [self contentViewControllerForDesktopWindow:[self waylandDesktopWindow]] : nil;
+}
+
+- (nullable UIViewController *)childViewControllerForHomeIndicatorAutoHidden {
+    return [self childViewControllerForStatusBarHidden];
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self applyCurrentThemeWallpaperIfNeededForced:NO];
@@ -933,7 +946,10 @@ static BOOL ISHWorkspaceLowMemoryWarningShownThisLaunch = NO;
             // and restarting took the else below and opened the defaults. The
             // snapshot had been written correctly every time and never once read.
             [self restoreWorkspaceDesktops];
+            NSInteger restoredDesktopIndex = self.activeDesktopIndex;
             [self ensureDefaultLLMChatWindowOpenIfNeeded];
+            // The chat opens away from the Wayland Desktop; go back to it.
+            [self switchToDesktopIndex:restoredDesktopIndex];
         } else {
         [self ensureDefaultWorkspaceUtilitiesOpen];
         // Honor a saved arrangement: don't force the LLM chat back open if it was closed before
@@ -1172,6 +1188,12 @@ static BOOL ISHWorkspaceLowMemoryWarningShownThisLaunch = NO;
 }
 
 - (void)openWorkspaceToolWithIdentifier:(NSString *)toolIdentifier {
+    if ([toolIdentifier isEqualToString:ISHWorkspaceToolDisplayIdentifier] && [self waylandDesktopWindow] != nil) {
+        [self openWaylandDesktop];
+        return;
+    }
+    // An applet already open is brought up, not made, so it needs this here.
+    [self leaveWaylandDesktop];
     // The Desktops applet manages in-app Desktops, available on every device (incl. iPhone).
     if ([toolIdentifier isEqualToString:ISHWorkspaceToolWorkspacesIdentifier]) {
         ISHWorkspaceContainedWindowView *existingWindow = [self desktopWindowForToolIdentifier:toolIdentifier];
@@ -1197,7 +1219,12 @@ static BOOL ISHWorkspaceLowMemoryWarningShownThisLaunch = NO;
     if (toolIdentifier.length == 0)
         return;
     ISHWorkspaceContainedWindowView *existingWindow = [self desktopWindowForToolIdentifier:toolIdentifier];
+    if (existingWindow.fillsDesktop) {
+        [self openWaylandDesktop];   // go to it; it is not summoned from there
+        return;
+    }
     if (existingWindow != nil) {
+        [self leaveWaylandDesktop];
         // Summon the existing tool to the current Desktop and reveal it (it may have been on
         // another Desktop, i.e. hidden) instead of spawning a duplicate.
         existingWindow.workspaceDesktopIndex = self.activeDesktopIndex;

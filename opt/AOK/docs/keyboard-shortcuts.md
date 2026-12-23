@@ -30,9 +30,10 @@ Two exceptions:
 - In a text view you are **editing** (MotePad, a prompt), ⌘← and ⌘→ move to the
   start and end of the line instead, as they do in every iPad text editor. ⌃⌥←
   and ⌃⌥→ still switch desktops there.
-- Inside a **Wayland desktop** window, ⌃⌥ with an arrow or a digit goes to the
-  Linux desktop and switches *its* desktops (see below). Outside it, the same
-  keys switch Workspace's. One habit, two levels.
+- Inside a **Wayland desktop**, in a window or on its own Desktop, ⌃⌥ with an
+  arrow or a digit goes to the Linux desktop and switches *its* desktops (see
+  below). Outside it, the same keys switch Workspace's; ⌘← and ⌘→ do so from
+  either. One habit, two levels.
 
 In a Settings, Filesystems or Diagnostics window, ⌘+ and ⌘- scale that page's
 text. Shown full screen instead — on an iPhone, or an iPad outside Workspace —

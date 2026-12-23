@@ -11,13 +11,15 @@ Two things put Workspace windows back, and neither had a test:
                layout filed beside the image: the same terminals, the same
                tabs, the scrollback, and each tab attached to the SAME live
                shell it had (its $$ is unchanged).
+  wayland      The Wayland Desktop: nothing else on it, the other Desktops as
+               they were, its session kept through every move, and a relaunch.
 
 It drives the app through app/WorkspaceTestHooks.m, which is inert unless the
 app is launched with ISH_WORKSPACE_TEST=1 -- this script does that.
 
 Usage:
   tests/workspace/restore_test.py --app <path to iSH-AOK.app> [--rootfs <alpine aarch64 minirootfs tarball>]
-                                  [--only arrangement|suspend] [--keep]
+                                  [--only arrangement|suspend|gpu|wayland] [--wayland-root <dir>] [--keep]
 
 Build the app first (see the simulator recipe in docs or the memory notes):
   xcodebuild -project iSH-AOK.xcodeproj -scheme iSH-AOK \\
@@ -73,7 +75,8 @@ class Failures:
 
 
 class Sim:
-    def __init__(self, app, rootfs):
+    def __init__(self, app, rootfs, wayland=None):
+        self.wayland = wayland
         self.app = app
         self.rootfs = rootfs
         self.udid = None
@@ -119,7 +122,12 @@ class Sim:
         if not os.path.isdir(os.path.join(root, "data")):
             os.makedirs(os.path.dirname(root), exist_ok=True)
             run(os.path.join(REPO, "build", "tools", "fakefsify"), self.rootfs, root)
-        self.defaults("write", "Default Root", "-string", ROOT_NAME)
+        name = ROOT_NAME
+        if self.wayland:
+            name = ROOT_NAME + "-wayland"
+            if not os.path.isdir(os.path.join(group_dir, "roots", name)):
+                run("cp", "-Rc", os.path.abspath(self.wayland), os.path.join(group_dir, "roots", name))
+        self.defaults("write", "Default Root", "-string", name)
         self.defaults("write", "Suspend To Disk", "-bool", "YES")
 
     def forget_sessions(self):
@@ -413,19 +421,159 @@ def test_gpu(sim, f):
         f.check(False, "the holder is still running after the save")
 
 
+def test_wayland(sim, f):
+    # The Wayland Desktop: one Desktop that is Wayland and nothing else, the
+    # others as they were. With --wayland-root the session itself is followed
+    # too: it has to be the same labwc from start to finish.
+    for style in ("Classic", "Modern"):
+        print("wayland: a Desktop that is only Wayland, in the %s style" % style)
+        sim.forget_sessions()
+        sim.defaults("write", "Workspace Style", "-int", str(("Classic", "Modern").index(style)))
+        sim.launch()
+        sim.enter_workspace()
+        sim.command("open-terminal")
+        shell = sim.terminals(sim.wait_for_terminals(1))[-1]["id"]
+        sim.command("tool", "clock")
+        before = sim.dump()
+        furniture = ("dockWindow", "modernMenuPip")
+        f.check([before[k] for k in furniture] == [style == "Classic", style == "Modern"],
+                "the Dock or the menu button, by style")
+
+        def display(d):
+            found = [w for w in d["windows"] if w.get("tool") == "display"]
+            return found[0] if len(found) == 1 else {}
+
+        def only_wayland(d, what):
+            shown = [w.get("tool") or w["kind"] for w in d["windows"] if not w["hidden"]]
+            f.check(shown == ["display"] and display(d).get("fillsDesktop") and
+                    not any(d[k] for k in furniture + ("dashboardWindow",)),
+                    "%s: Wayland and nothing else (%s)" % (what, shown))
+
+        def as_before(d, what, count):
+            f.check(d["activeDesktop"] == 0 and all(d[k] == before[k] for k in furniture + ("dashboardWindow",)) and
+                    {w["id"] for w in before["windows"] if not w["hidden"]} <= {w["id"] for w in d["windows"] if not w["hidden"]} and
+                    display(d).get("hidden", True) and d["desktopCount"] == count,
+                    "%s: Desktop 1 as it was" % what)
+
+        def labwc():
+            if not sim.wayland:
+                return None
+            probe = "LABWC-%d=" % sim.seq
+            sim.command("type", shell, 0, "echo %s$(pgrep -x labwc | tr '\\\\n' ,)\\r" % probe)
+            holder = []
+
+            def answered():
+                contents = [w for w in sim.terminals(sim.dump()) if w["id"] == shell][0]["tabs"][0]["contents"]
+                holder[:] = [l for l in contents.splitlines() if l.startswith(probe)]
+                return holder
+            sim.wait(answered, 30, "the terminal to name labwc")
+            return holder[-1][len(probe):].strip()
+
+        def same_session(what):
+            if session:
+                now = labwc()
+                f.check(now == session, "%s: labwc %s (%s)" % (what, session, now))
+
+        # A ready file left by the last session would answer for this one.
+        if sim.wayland:
+            sim.command("type", shell, 0, "rm -f /tmp/ish-display.ready\\r")
+        sim.command("wayland-desktop")
+        d = sim.dump()
+        f.check(d["activeDesktop"] == 1 and d["desktopCount"] == 2, "it is a Desktop of its own, and showing")
+        only_wayland(d, "opened")
+        session = None
+        if sim.wayland:
+            # Ready, not merely started: where the GPU will not do (the
+            # simulator's), start-wayland.sh tries labwc on it first and then
+            # starts it again, so the first labwc is not the session.
+            ready = os.path.join(sim.group_dir, "roots", ROOT_NAME + "-wayland", "data", "tmp", "ish-display.ready")
+            sim.wait(lambda: os.path.exists(ready), 120, "the Wayland session")
+            session = labwc()
+
+        sim.command("switch", 0)
+        as_before(sim.dump(), "switched away", 2)
+        sim.command("tool", "display")
+        only_wayland(sim.dump(), "opening Wayland goes to it")
+        sim.command("tool", "clock")
+        as_before(sim.dump(), "an applet opened from it", 2)
+        sim.command("wayland-desktop")
+        sim.command("open-terminal")
+        d = sim.dump()
+        as_before(d, "a terminal opened from it", 2)
+        f.check(len(sim.terminals(d)) == 2 and all(w["desktop"] == 0 for w in sim.terminals(d)),
+                "and that terminal is on Desktop 1")
+        same_session("the same session throughout")
+
+        # On touch alone the on-screen keyboard comes up, and the menu button,
+        # the way out, has to stay above it.
+        if session:
+            sim.command("wayland-desktop")
+            sim.command("no-hardware-keyboard")
+            sim.command("display-menu")
+            try:
+                sim.command("tap", "Show Keyboard")
+            except RuntimeError:  # up already, so the menu has Hide Keyboard
+                sim.command("tap", "Cancel")
+            time.sleep(2)
+            w = display(sim.dump())
+            f.check(w["menuButtonBottom"] <= w["keyboardTop"] and w["keyboardTop"] < w["height"] - 100,
+                    "the menu button is above the keyboard (%s, %s)" % (w["menuButtonBottom"], w["keyboardTop"]))
+
+        # Full screen and back: the Desktop waits, and takes the session again.
+        sim.command("wayland-desktop")
+        sim.command("wayland-full-screen")
+        time.sleep(3)
+        sim.command("display-menu")
+        sim.wait(lambda: sim.command("tap", "Open Workspace") is not None, 30, "the full-screen display's menu")
+        time.sleep(3)
+        d = sim.dump()
+        f.check(d["activeDesktop"] == 1 and d["desktopCount"] == 2, "back from full screen to its own Desktop")
+        only_wayland(d, "after full screen")
+        same_session("and the same session")
+
+        sim.command("wayland-desktop")
+        sim.command("wayland-window")
+        d = sim.dump()
+        w = display(d)
+        f.check(d["desktopCount"] == 1 and w and not w["fillsDesktop"] and not w["hidden"] and w["desktop"] == 0,
+                "back in a window on Desktop 1, its Desktop gone")
+        same_session("with its session")
+
+        sim.command("wayland-desktop")
+        d = sim.dump()
+        f.check(d["desktopCount"] == 2 and d["activeDesktop"] == 1, "and on its own Desktop again")
+        only_wayland(d, "from a window")
+        sim.command("save-arrangement")
+        sim.command("restore-arrangement")
+        only_wayland(sim.dump(), "restored in place")
+        same_session("still its session")
+        sim.launch()
+        sim.enter_workspace()
+        sim.wait(lambda: display(sim.dump()), 60, "the Wayland Desktop after a relaunch")
+        time.sleep(2)
+        d = sim.dump()
+        f.check(d["activeDesktop"] == 1 and d["desktopCount"] == 2, "the next launch opens on it")
+        only_wayland(d, "after a relaunch")
+        sim.command("switch", 0)
+        d = sim.dump()
+        f.check(all(d[k] == before[k] for k in furniture + ("dashboardWindow",)), "with the Dock or menu button on Desktop 1")
+    sim.defaults("delete", "Workspace Style")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", required=True)
     parser.add_argument("--rootfs", default=os.path.join(REPO, "alpine-minirootfs-3.24.2-aarch64.tar.xz"))
-    parser.add_argument("--only", choices=("arrangement", "suspend", "gpu"))
+    parser.add_argument("--only", choices=("arrangement", "suspend", "gpu", "wayland"))
+    parser.add_argument("--wayland-root", help="a root with the Wayland desktop installed, for the wayland test; copied")
     parser.add_argument("--keep", action="store_true", help="leave the app running at the end")
     args = parser.parse_args()
 
-    sim = Sim(os.path.abspath(args.app), os.path.abspath(args.rootfs))
+    sim = Sim(os.path.abspath(args.app), os.path.abspath(args.rootfs), args.wayland_root)
     sim.ensure_device()
     sim.install()
     f = Failures()
-    tests = {"arrangement": test_arrangement, "suspend": test_suspend, "gpu": test_gpu}
+    tests = {"arrangement": test_arrangement, "suspend": test_suspend, "gpu": test_gpu, "wayland": test_wayland}
     for name, test in tests.items():
         if args.only and args.only != name:
             continue

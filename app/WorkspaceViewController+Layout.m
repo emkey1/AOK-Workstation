@@ -49,6 +49,8 @@ static NSString *const ISHWorkspaceSavedLayoutKindDashboard = @"dashboard";
 static NSString *const ISHWorkspaceSavedLayoutKindDock = @"dock";
 static NSString *const ISHWorkspaceSavedLayoutKindTool = @"tool";
 static NSString *const ISHWorkspaceSavedLayoutKindTerminal = @"terminal";
+// On the Wayland tool's entry when it is a whole Desktop rather than a window.
+static NSString *const ISHWorkspaceSavedLayoutFillsDesktopKey = @"fillsDesktop";
 
 @implementation WorkspaceViewController (Layout)
 
@@ -124,7 +126,7 @@ static NSString *const ISHWorkspaceSavedLayoutKindTerminal = @"terminal";
         return @{
             @"kind": ISHWorkspaceSavedLayoutKindDashboard,
             @"frame": frameDescriptor,
-            @"hidden": @(self.dashboardWindow.hidden),
+            @"hidden": @(self.dashboardWindow.hidden && !self.dashboardHiddenForWaylandDesktop),
         };
     }
 
@@ -132,7 +134,8 @@ static NSString *const ISHWorkspaceSavedLayoutKindTerminal = @"terminal";
         return @{
             @"kind": ISHWorkspaceSavedLayoutKindDock,
             @"frame": frameDescriptor,
-            @"hidden": @(self.dockWindow.hidden),
+            // As its style has it; the Wayland Desktop hides it only while it shows.
+            @"hidden": @(ISHWorkspaceUsesModernStyle()),
             @"pinned": @(self.dockWindow.pinnedToBottomCenter),
         };
     }
@@ -172,6 +175,8 @@ static NSString *const ISHWorkspaceSavedLayoutKindTerminal = @"terminal";
             @"toolIdentifier": windowView.workspaceToolIdentifier,
             @"desktopIndex": @(windowView.workspaceDesktopIndex),
         } mutableCopy];
+        if (windowView.fillsDesktop)
+            descriptor[ISHWorkspaceSavedLayoutFillsDesktopKey] = @YES;
         // Applet-provided content state (current directory, open file) rides
         // along in the layout descriptor so the window comes back showing
         // what it showed, not just where it was.
@@ -195,6 +200,13 @@ static NSString *const ISHWorkspaceSavedLayoutKindTerminal = @"terminal";
     return nil;
 }
 
+// The Wayland window the way it was saved, in a window or as a whole Desktop. One
+// already open the other way is changed over, its session with it.
+- (nullable ISHWorkspaceContainedWindowView *)waylandWindowForSavedDescriptor:(NSDictionary<NSString *, id> *)descriptor {
+    return [self waylandWindowFillingDesktop:[descriptor[ISHWorkspaceSavedLayoutFillsDesktopKey] boolValue]
+                              atDesktopIndex:MAX((NSInteger) 0, [descriptor[@"desktopIndex"] integerValue])];
+}
+
 - (void)closeAllRestorableDesktopWindows {
     for (ISHWorkspaceContainedWindowView *windowView in self.desktopWindows.copy) {
         if (windowView == self.dashboardWindow || windowView == self.dockWindow)
@@ -211,6 +223,7 @@ static NSString *const ISHWorkspaceSavedLayoutKindTerminal = @"terminal";
         : self.dashboardWindow.preferredSize;
     [self applySavedFrameDescriptor:frameDescriptor toWindow:self.dashboardWindow fallbackSize:fallbackSize];
     self.dashboardWindow.hidden = [descriptor[@"hidden"] boolValue];
+    self.dashboardHiddenForWaylandDesktop = NO;
 }
 
 - (void)applySavedDockDescriptor:(NSDictionary<NSString *, id> *)descriptor {
@@ -592,6 +605,8 @@ static NSString *ISHWorkspaceDesktopNamesSignature(NSArray<NSString *> *names) {
             name = @"terminal";
         if (name.length == 0)
             continue;
+        if (windowView.fillsDesktop)
+            name = [name stringByAppendingString:@"-desktop"];
         [parts addObject:[NSString stringWithFormat:@"%@@%ld", name,
                                                     (long) windowView.workspaceDesktopIndex]];
     }
@@ -631,6 +646,8 @@ static NSString *ISHWorkspaceDesktopNamesSignature(NSArray<NSString *> *names) {
             name = @"terminal";
         if (name.length == 0)
             continue;
+        if ([descriptor[ISHWorkspaceSavedLayoutFillsDesktopKey] boolValue])
+            name = [name stringByAppendingString:@"-desktop"];
         [parts addObject:[NSString stringWithFormat:@"%@@%ld", name,
                                                     (long) [descriptor[@"desktopIndex"] integerValue]]];
     }
@@ -738,7 +755,9 @@ static NSString *ISHWorkspaceDesktopNamesSignature(NSArray<NSString *> *names) {
         if (toolIdentifier.length == 0 || [wanted containsObject:toolIdentifier])
             continue;   // an older layout can name the same applet twice
         [wanted addObject:toolIdentifier];
-        ISHWorkspaceContainedWindowView *windowView = [self desktopWindowForToolIdentifier:toolIdentifier];
+        ISHWorkspaceContainedWindowView *windowView = [toolIdentifier isEqualToString:ISHWorkspaceToolDisplayIdentifier]
+            ? [self waylandWindowForSavedDescriptor:descriptor]
+            : [self desktopWindowForToolIdentifier:toolIdentifier];
         if (windowView == nil)
             windowView = [self openWorkspaceToolWindowWithIdentifier:toolIdentifier];
         if (windowView == nil)
@@ -926,7 +945,9 @@ static NSString *ISHWorkspaceDesktopNamesSignature(NSArray<NSString *> *names) {
             // any saved copies on later Desktops.
             if ([self isGlobalToolIdentifier:toolIdentifier] && [self desktopWindowForToolIdentifier:toolIdentifier] != nil)
                 continue;
-            ISHWorkspaceContainedWindowView *windowView = [self openWorkspaceToolWindowWithIdentifier:toolIdentifier];
+            ISHWorkspaceContainedWindowView *windowView = [toolIdentifier isEqualToString:ISHWorkspaceToolDisplayIdentifier]
+                ? [self waylandWindowForSavedDescriptor:descriptor]
+                : [self openWorkspaceToolWindowWithIdentifier:toolIdentifier];
             if (windowView != nil)
                 [windowsByDescriptor setObject:windowView forKey:descriptor];
             [self applySavedFrameDescriptor:frameDescriptor
@@ -1039,6 +1060,10 @@ static NSString *ISHWorkspaceDesktopNamesSignature(NSArray<NSString *> *names) {
             [self.desktopSurfaceView bringSubviewToFront:windowView];
     }
 
+    // Before the Desktop below is shown: opening a window leaves the Wayland
+    // Desktop, which may be the one.
+    [self ensureDefaultWorkspaceUtilitiesOpen];
+
     // The Desktop that was showing -- after the windows, because switching
     // decides which of them are visible.
     if (desktopsDescriptor != nil) {
@@ -1048,7 +1073,6 @@ static NSString *ISHWorkspaceDesktopNamesSignature(NSArray<NSString *> *names) {
     }
 
     [self applyDesktopVisibility];
-    [self ensureDefaultWorkspaceUtilitiesOpen];
     [self refreshWorkspaceStatus];
     [self applyCompactSizingToOpenWorkspaceToolWindows];
 }

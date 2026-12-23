@@ -22,8 +22,9 @@ NS_ASSUME_NONNULL_BEGIN
 // view on the external screen renders the same framebuffer.
 @interface DisplayViewController : WorkspaceThemedToolViewController <ISHExternalDisplayContent>
 
-// YES when this controller IS the scene's root (the "Wayland Display" startup
-// mode) rather than an applet window inside the Workspace. Adds the same
+// YES when this controller has the whole screen: as the scene's root (the
+// "Wayland Display" startup mode), or as the Workspace's Wayland Desktop (then
+// workspaceHostViewController is set). NO in a Workspace window. Adds the same
 // lower-right menu pip the Workspace desktop has (Open Workspace / Settings /
 // Reconnect) -- without it a broken Wayland stack would leave no way back to
 // Settings or a terminal -- and extends the display surface to the physical

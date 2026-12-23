@@ -7,6 +7,8 @@
 //  the indicator and toast.
 //
 
+#import <GameController/GameController.h>
+#import "DisplayViewController.h"
 #import "WorkspaceInternal.h"
 
 @implementation WorkspaceViewController (Desktops)
@@ -46,20 +48,156 @@
 
 - (void)applyDesktopVisibility {
     [self collapseGlobalToolDuplicates];
+    BOOL wayland = [self showsWaylandDesktop];
     for (UIView *view in self.desktopWindows) {
         if (![view isKindOfClass:ISHWorkspaceContainedWindowView.class])
             continue;
         ISHWorkspaceContainedWindowView *windowView = (ISHWorkspaceContainedWindowView *) view;
         if (windowView == self.dockWindow || windowView == self.dashboardWindow)
             continue;
-        // Global chrome appears on every Desktop, brought to front so it isn't covered.
+        // Global chrome appears on every Desktop, brought to front so it isn't covered
+        // -- but not on the Wayland Desktop, which has nothing on it but Wayland.
         if ([self isGlobalToolIdentifier:windowView.workspaceToolIdentifier]) {
-            windowView.hidden = NO;
+            windowView.hidden = wayland;
             [self.desktopSurfaceView bringSubviewToFront:windowView];
             continue;
         }
         windowView.hidden = (windowView.workspaceDesktopIndex != self.activeDesktopIndex);
     }
+    if (wayland)
+        [self.desktopSurfaceView bringSubviewToFront:[self waylandDesktopWindow]];
+    [self applyDesktopChromeVisibility];
+}
+
+// The Dock and the Modern menu button follow the style, and the Layout Manager
+// what the person left it as -- except on the Wayland Desktop, which has none
+// of them. (Its own menu button carries the Workspace's menu there.)
+- (void)applyDesktopChromeVisibility {
+    BOOL wayland = [self showsWaylandDesktop];
+    BOOL modern = ISHWorkspaceUsesModernStyle();
+    self.modernMenuPip.hidden = wayland || !modern;
+    self.dockWindow.hidden = wayland || modern;
+    if (wayland && self.dashboardWindow != nil && !self.dashboardWindow.hidden) {
+        self.dashboardWindow.hidden = YES;
+        self.dashboardHiddenForWaylandDesktop = YES;
+    } else if (!wayland && self.dashboardHiddenForWaylandDesktop) {
+        self.dashboardWindow.hidden = NO;
+        self.dashboardHiddenForWaylandDesktop = NO;
+    }
+    [self setNeedsStatusBarAppearanceUpdate];
+    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+}
+
+#pragma mark - The Wayland Desktop
+
+- (ISHWorkspaceContainedWindowView *)waylandDesktopWindow {
+    for (UIView *view in self.desktopWindows) {
+        if ([view isKindOfClass:ISHWorkspaceContainedWindowView.class] &&
+                ((ISHWorkspaceContainedWindowView *) view).fillsDesktop)
+            return (ISHWorkspaceContainedWindowView *) view;
+    }
+    return nil;
+}
+
+- (BOOL)showsWaylandDesktop {
+    ISHWorkspaceContainedWindowView *windowView = [self waylandDesktopWindow];
+    return windowView != nil && windowView.workspaceDesktopIndex == self.activeDesktopIndex;
+}
+
+// The Desktop with windows to go to from the Wayland Desktop: the one last
+// shown, else the first there is.
+- (NSInteger)windowedDesktopIndex {
+    ISHWorkspaceContainedWindowView *wayland = [self waylandDesktopWindow];
+    NSInteger waylandIndex = wayland != nil ? wayland.workspaceDesktopIndex : -1;
+    if (self.lastWindowedDesktopIndex != waylandIndex && self.lastWindowedDesktopIndex < self.desktopCount)
+        return self.lastWindowedDesktopIndex;
+    for (NSInteger index = 0; index < self.desktopCount; index++) {
+        if (index != waylandIndex)
+            return index;
+    }
+    self.desktopCount += 1;
+    return self.desktopCount - 1;
+}
+
+- (void)leaveWaylandDesktop {
+    if ([self showsWaylandDesktop])
+        [self switchToDesktopIndex:[self windowedDesktopIndex]];
+}
+
+// The Wayland window, as a whole Desktop or as a window, on the given Desktop.
+// One open the other way round is closed and its session handed over, so the
+// programs in it carry on.
+- (ISHWorkspaceContainedWindowView *)waylandWindowFillingDesktop:(BOOL)fillsDesktop atDesktopIndex:(NSInteger)index {
+    ISHWorkspaceContainedWindowView *windowView = [self desktopWindowForToolIdentifier:ISHWorkspaceToolDisplayIdentifier];
+    if (windowView != nil && windowView.fillsDesktop != fillsDesktop) {
+        UIViewController *content = [self contentViewControllerForDesktopWindow:windowView];
+        if ([content isKindOfClass:DisplayViewController.class])
+            [(DisplayViewController *) content parkSession];
+        if (windowView.closeHandler != nil)
+            windowView.closeHandler();
+        windowView = nil;
+    }
+    if (windowView == nil && !fillsDesktop) {
+        windowView = [self openWorkspaceToolWindowWithIdentifier:ISHWorkspaceToolDisplayIdentifier];
+    } else if (windowView == nil) {
+        DisplayViewController *display = [DisplayViewController new];
+        display.standaloneMode = YES;
+        windowView = [self createDesktopWindowWithTitle:@"Wayland"
+                                          preferredSize:self.desktopSurfaceView.bounds.size
+                                       showsCloseButton:NO];
+        windowView.workspaceToolIdentifier = ISHWorkspaceToolDisplayIdentifier;
+        windowView.fillsDesktop = YES;
+        windowView.workspaceDesktopIndex = index;
+        [self clampDesktopWindowToVisibleBounds:windowView];
+        [self attachViewController:display toDesktopWindow:windowView];
+    }
+    windowView.workspaceDesktopIndex = index;
+    if (index + 1 > self.desktopCount)
+        self.desktopCount = index + 1;
+    return windowView;
+}
+
+// Goes to the Wayland Desktop, making it first if there is none.
+- (void)openWaylandDesktop {
+    ISHWorkspaceContainedWindowView *windowView = [self waylandDesktopWindow];
+    if (windowView == nil) {
+        NSInteger index = self.desktopCount;
+        windowView = [self waylandWindowFillingDesktop:YES atDesktopIndex:index];
+        [self setName:@"Wayland" forDesktopAtIndex:index];
+    }
+    [self switchToDesktopIndex:windowView.workspaceDesktopIndex];
+}
+
+// Back to a window, on the Desktop last shown, with the session still running;
+// the Desktop it had goes, unless it was locked.
+- (void)moveWaylandDesktopToWindow {
+    ISHWorkspaceContainedWindowView *windowView = [self waylandDesktopWindow];
+    if (windowView == nil)
+        return;
+    NSInteger waylandIndex = windowView.workspaceDesktopIndex;
+    [self leaveWaylandDesktop];
+    windowView = [self waylandWindowFillingDesktop:NO atDesktopIndex:self.activeDesktopIndex];
+    [self removeDesktopAtIndex:waylandIndex];
+    [self applyDesktopVisibility];
+    [windowView bringWindowToFront];
+}
+
+// The keyboard goes where the screen went. Hidden windows keep first responder,
+// so without this what is typed on the Wayland Desktop reached a terminal on
+// another one, and the other way round.
+- (void)moveKeyboardForWaylandDesktop {
+    if ([self showsWaylandDesktop]) {
+        [self.view endEditing:YES];
+        [[self waylandDesktopWindow] bringWindowToFront];
+        if ([self workspaceFirstResponder] == nil)
+            [self becomeFirstResponder];
+        return;
+    }
+    [self becomeFirstResponder];
+    // With a hardware keyboard, straight to a terminal. Without one that would
+    // only raise the on-screen keyboard.
+    if (GCKeyboard.coalescedKeyboard != nil)
+        [[self frontmostDesktopTerminalWindow].hostedTerminalViewController focusTerminal];
 }
 
 // Put a restored window back on its saved Desktop, growing the Desktop count to fit.
@@ -84,8 +222,13 @@
     index = MAX((NSInteger)0, MIN(index, self.desktopCount - 1));
     if (index == self.activeDesktopIndex)
         return;
+    BOOL wasWayland = [self showsWaylandDesktop];
+    if (!wasWayland)
+        self.lastWindowedDesktopIndex = self.activeDesktopIndex;
     self.activeDesktopIndex = index;
     [self applyDesktopVisibility];
+    if (wasWayland != [self showsWaylandDesktop])
+        [self moveKeyboardForWaylandDesktop];
     [self showDesktopIndicator];
     [self postDesktopsDidChange];
 }

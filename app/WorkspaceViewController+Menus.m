@@ -670,6 +670,17 @@ static NSString *ISHWorkspaceLauncherTerminalRoleForCommand(NSString *command) {
             [self showWaylandFullScreen];
         });
     }];
+    // The same, but with the Workspace still there: Wayland is one Desktop and
+    // the rest keep their windows. Not offered while that Desktop is showing.
+    if (![self showsWaylandDesktop]) {
+        [sheet addActionWithTitle:NSLocalizedString(@"Wayland on Its Own Desktop", @"workspace menu item: Wayland as a whole Desktop, beside the Desktops with windows")
+                            style:UIAlertActionStyleDefault
+                          handler:^(__unused UIAlertAction *action) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self openWaylandDesktop];
+            });
+        }];
+    }
     [sheet addActionWithTitle:NSLocalizedString(@"Save Session", @"workspace menu item")
                         style:UIAlertActionStyleDefault
                       handler:^(__unused UIAlertAction *action) {

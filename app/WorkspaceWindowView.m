@@ -128,6 +128,9 @@ static const CGFloat ISHWorkspaceWindowTitleSideInset = 34.0;
     self.resizeHandleBottomConstraint =
         [self.resizeHandleView.bottomAnchor constraintEqualToAnchor:self.panelView.bottomAnchor constant:-12];
 
+    self.titleBarHeightConstraint =
+        [self.titleBarView.heightAnchor constraintEqualToConstant:ISHWorkspaceWindowTitleBarHeight];
+
     [NSLayoutConstraint activateConstraints:@[
         [self.panelView.topAnchor constraintEqualToAnchor:self.topAnchor],
         [self.panelView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
@@ -137,7 +140,7 @@ static const CGFloat ISHWorkspaceWindowTitleSideInset = 34.0;
         [self.titleBarView.topAnchor constraintEqualToAnchor:self.panelView.topAnchor],
         [self.titleBarView.leadingAnchor constraintEqualToAnchor:self.panelView.leadingAnchor],
         [self.titleBarView.trailingAnchor constraintEqualToAnchor:self.panelView.trailingAnchor],
-        [self.titleBarView.heightAnchor constraintEqualToConstant:ISHWorkspaceWindowTitleBarHeight],
+        self.titleBarHeightConstraint,
 
         [self.closeButton.leadingAnchor constraintEqualToAnchor:self.titleBarView.leadingAnchor constant:ISHWorkspaceWindowButtonInset],
         [self.closeButton.centerYAnchor constraintEqualToAnchor:self.titleBarView.centerYAnchor],
@@ -223,6 +226,8 @@ static const CGFloat ISHWorkspaceWindowTitleSideInset = 34.0;
         ? [(theme[@"focusRing"] ?: theme[@"accent"]) colorWithAlphaComponent:0.92]
         : [(theme[@"focusRing"] ?: theme[@"accentAlt"]) colorWithAlphaComponent:0.55];
     self.layer.shadowColor = [theme[@"backgroundTop"] colorWithAlphaComponent:0.55].CGColor;
+    if (self.fillsDesktop)
+        self.panelView.layer.borderWidth = 0.0;
 }
 
 - (void)applyModernWorkspaceChromeTheme:(NSDictionary<NSString *, UIColor *> *)theme active:(BOOL)active {
@@ -266,6 +271,8 @@ static const CGFloat ISHWorkspaceWindowTitleSideInset = 34.0;
 
     // Neutral flat elevation in both appearances.
     self.layer.shadowColor = UIColor.blackColor.CGColor;
+    if (self.fillsDesktop)
+        self.panelView.layer.borderWidth = 0.0;
 }
 
 - (void)layoutSubviews {
@@ -317,6 +324,22 @@ static const CGFloat ISHWorkspaceWindowTitleSideInset = 34.0;
     _resizable = resizable;
     self.resizeHandleView.hidden = !resizable;
     self.resizeHandleView.alpha = resizable ? 1.0 : 0.0;
+}
+
+- (void)setFillsDesktop:(BOOL)fillsDesktop {
+    _fillsDesktop = fillsDesktop;
+    CGFloat cornerRadius = fillsDesktop ? 0.0 : ISHWorkspaceWindowCornerRadius;
+    self.layer.cornerRadius = cornerRadius;
+    self.panelView.layer.cornerRadius = cornerRadius;
+    self.panelView.layer.borderWidth = fillsDesktop ? 0.0 : 1.0;
+    self.layer.shadowOpacity = fillsDesktop ? 0.0 : 0.18;
+    self.titleBarView.hidden = fillsDesktop;
+    self.titleBarHeightConstraint.constant = fillsDesktop ? 0.0 : ISHWorkspaceWindowTitleBarHeight;
+    self.draggable = !fillsDesktop;
+    if (fillsDesktop) {
+        self.resizable = NO;
+        self.minimumSize = CGSizeZero;
+    }
 }
 
 - (void)setResizeHandleAtTopRight:(BOOL)resizeHandleAtTopRight {

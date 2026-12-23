@@ -720,6 +720,10 @@ NSString *ISHWorkspaceToolIdentifierForViewController(UIViewController *viewCont
 }
 
 - (CGRect)clampedDesktopFrame:(CGRect)frame forWindow:(ISHWorkspaceContainedWindowView *)windowView {
+    if (windowView.fillsDesktop) {
+        CGRect surface = self.desktopSurfaceView.bounds;
+        return CGRectIsEmpty(surface) ? frame : surface;
+    }
     // Enforce the window's own min/max content size first (e.g. the Music player
     // locks its width); a no-op for windows that leave these at 0.
     CGSize minSize = windowView.minimumSize;
@@ -775,6 +779,13 @@ NSString *ISHWorkspaceToolIdentifierForViewController(UIViewController *viewCont
 - (void)clampDesktopWindowToVisibleBounds:(ISHWorkspaceContainedWindowView *)windowView {
     if (windowView.superview == nil || CGRectIsEmpty(windowView.bounds))
         return;
+    if (windowView.fillsDesktop) {
+        // Its Desktop's size, whatever that becomes; never a frame to go back to.
+        windowView.frame = [self clampedDesktopFrame:windowView.frame forWindow:windowView];
+        windowView.frameBeforeBoundsClamp = CGRectNull;
+        windowView.didApplyInitialFrame = YES;
+        return;
+    }
 
     // If a previous pass shrank/moved this window for a smaller surface (rotation to
     // portrait, or the portrait-sized snapshot layout iOS runs while the app is
@@ -961,6 +972,9 @@ NSString *ISHWorkspaceToolIdentifierForViewController(UIViewController *viewCont
                                                     preferredSize:(CGSize)preferredSize
                                                  showsCloseButton:(BOOL)showsCloseButton
                                            appliesInitialPlacement:(BOOL)appliesInitialPlacement {
+    // The Wayland Desktop holds no other window: one opened there (from its menu,
+    // or by a program running in it) opens on the Desktop it was reached from.
+    [self leaveWaylandDesktop];
     ISHWorkspaceContainedWindowView *windowView = [[ISHWorkspaceContainedWindowView alloc] initWithTitle:title
                                                                                          showsCloseButton:showsCloseButton];
     windowView.preferredSize = preferredSize;
@@ -1122,6 +1136,9 @@ UIView *ISHWorkspaceFindFirstResponder(UIView *view) {
 }
 
 - (ISHWorkspaceContainedWindowView *)openWorkspaceToolWindowWithIdentifier:(NSString *)toolIdentifier {
+    // A second Wayland window would only be refused a session.
+    if ([toolIdentifier isEqualToString:ISHWorkspaceToolDisplayIdentifier] && [self waylandDesktopWindow] != nil)
+        return [self waylandDesktopWindow];
     // Global tools (Desktops/Launcher) are singletons shared by every Desktop — reuse the one
     // window instead of creating a second with its own separate state.
     if ([self isGlobalToolIdentifier:toolIdentifier]) {
@@ -1243,6 +1260,7 @@ UIView *ISHWorkspaceFindFirstResponder(UIView *view) {
 
 - (void)openDashboardWindow:(id)sender {
     if (self.dashboardWindow != nil) {
+        [self leaveWaylandDesktop];
         self.dashboardWindow.hidden = NO;
         [self focusDesktopWindow:self.dashboardWindow];
     }
@@ -1332,6 +1350,10 @@ UIView *ISHWorkspaceFindFirstResponder(UIView *view) {
 - (void)focusDesktopWindow:(ISHWorkspaceContainedWindowView *)windowView {
     if (windowView == nil)
         return;
+    if (windowView.fillsDesktop)
+        [self switchToDesktopIndex:windowView.workspaceDesktopIndex];
+    else
+        [self leaveWaylandDesktop];
     [self.desktopSurfaceView bringSubviewToFront:windowView];
     if (windowView.hostedTerminalViewController != nil)
         [windowView.hostedTerminalViewController focusTerminal];

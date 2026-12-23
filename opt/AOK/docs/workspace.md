@@ -216,6 +216,23 @@ over, and **Wayland Full Screen** in the Workspace corner menu does the reverse.
 If you change **Open Everything as Default User**, the view offers to restart the session
 as the right user.
 
+### Wayland on its own Desktop
+
+From build 578 Wayland can also be one of the Workspace's Desktops: the whole
+screen, with no window frame, Dock or applet over it, while the other Desktops
+keep their windows. Choose **Wayland on Its Own Desktop** in the Workspace menu
+or in the Wayland window's **···** menu, or **Wayland** beside **New Desktop** in
+the Desktops applet. A session already running in a window moves there as it is.
+
+It is a Desktop like the others: ⌘← and ⌘→, a two-finger swipe and the
+Desktops applet all reach it and leave it, its programs keep running while you
+are elsewhere, and a saved arrangement brings it back. Its menu, the round **≡**
+button in the lower-right corner or the **···** in the strip along the top, goes
+to the Desktop you came from, switches to any other, and opens the Workspace's
+own menu; **Show in a Window** there turns it back into a window. **Maximize
+Screen Space** hides the strip and the status bar, for Wayland edge to edge. An applet or a terminal opened from it opens on the Desktop you came
+from. There is one Wayland session, so there is one such Desktop.
+
 A finger on the desktop is the pointer: where you touch is where it goes, and
 the touch is the left button. Two fingers dragged together scroll what is
 under the first, the content following them, and a trackpad's two-finger

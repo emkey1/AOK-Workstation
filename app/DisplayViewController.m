@@ -223,6 +223,19 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
 @interface DisplayViewController () <DisplayRFBClientDelegate, WorkspaceFocusable>
 @end
 
+// The Workspace's own, for the menu when it hosts this view.
+@interface WorkspaceViewController (DisplayMenu)
+@property (nonatomic, readonly) NSInteger desktopCount;
+- (NSString *)nameForDesktopAtIndex:(NSInteger)index;
+- (NSInteger)windowedDesktopIndex;
+- (nullable UIView *)waylandDesktopWindow;
+- (void)leaveWaylandDesktop;
+- (void)openWaylandDesktop;
+- (void)moveWaylandDesktopToWindow;
+- (void)presentDesktopSwitchMenuFromView:(UIView *)sourceView sourceRect:(CGRect)sourceRect;
+- (void)presentDesktopRootMenuFromView:(UIView *)sourceView sourceRect:(CGRect)sourceRect;
+@end
+
 @implementation DisplayViewController {
     UIView *_toolbarCard;
     UILabel *_statusLabel;
@@ -230,6 +243,9 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
     UIButton *_pasteButton;
     UIButton *_reconnectButton;
     UIButton *_menuButton;
+    // This view's session went to full screen (-parkSession), and the view
+    // stayed: it takes the session back, or starts one, when next shown.
+    BOOL _handedSessionOver;
     UIButton *_Nullable _menuPip; // standalone mode only
     NSLayoutConstraint *_Nullable _menuPipBottomConstraint;
     // Standalone mode only: DisplayRFBView's accessory key strip, hosted
@@ -239,6 +255,7 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
     // hardware keyboard is attached and the user asked to hide extra keys.
     UIView *_Nullable _accessoryStrip;
     NSLayoutConstraint *_Nullable _accessoryStripZeroHeightConstraint;
+    NSLayoutConstraint *_Nullable _accessoryStripFollowsKeysConstraint; // its height when shown
     // Hardware-keyboard notifications waiting out their burst, and when the
     // last forced resign/become ran (-_updateAccessoryPresentationMode).
     BOOL _keyboardChangeSettling;
@@ -558,11 +575,15 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
             // the keys that keyboard lacks.
             stripBottomAnchor = self.view.bottomAnchor;
         }
-        // Priority 999 on the strip-height-defining link: the required
-        // zero-height override (hidden case, see -_updateAccessoryPresentationMode)
-        // must be able to win without an unsatisfiable-constraint conflict.
+        // Priority 999 on the strip-height-defining link, so the zero-height
+        // override cannot conflict with it as the two change over. Only one is
+        // ever left active (-_updateAccessoryPresentationMode): with both, the
+        // collapsed strip still held its bottom, and the keyboard guide with
+        // it, up at the hidden keys, and the menu button stayed there, under
+        // the software keyboard.
         NSLayoutConstraint *stripTopFollowsStack = [strip.topAnchor constraintEqualToAnchor:stack.topAnchor constant:-6.0];
         stripTopFollowsStack.priority = UILayoutPriorityRequired - 1;
+        _accessoryStripFollowsKeysConstraint = stripTopFollowsStack;
         _accessoryStripZeroHeightConstraint = [strip.heightAnchor constraintEqualToConstant:0.0];
         [NSLayoutConstraint activateConstraints:@[
             [strip.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
@@ -630,6 +651,7 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
     if (stripHidden != _accessoryStrip.hidden || _accessoryStripZeroHeightConstraint.active != stripHidden) {
         _accessoryStrip.hidden = stripHidden;
         _accessoryStripZeroHeightConstraint.active = stripHidden;
+        _accessoryStripFollowsKeysConstraint.active = !stripHidden;
         [self.view setNeedsLayout];
     }
     // Switching hosting modes is a bigger change than reloadInputViews is
@@ -698,7 +720,9 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
 // the view's real top edge. Ctrl+Alt+Del/Paste move to the pip's menu (see
 // -menuPipTapped:) so they stay reachable with the toolbar hidden.
 - (void)_updateMaximizeScreenSpaceLayout {
-    BOOL maximize = UserPreferences.shared.maximizeScreenSpace;
+    // Not while the session has failed: the strip is what says why, and has
+    // Reconnect. Without it a failure was an empty screen.
+    BOOL maximize = UserPreferences.shared.maximizeScreenSpace && _state != DisplayConnectionStateFailed;
     _toolbarCard.hidden = maximize;
     _displayViewTopToToolbarConstraint.active = !maximize;
     _displayViewTopToViewConstraint.active = maximize;
@@ -711,13 +735,14 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if (!_startedOnce) {
+    if (!_startedOnce || _handedSessionOver) {
         _startedOnce = YES;
+        _handedSessionOver = NO;
         [self startGuestSession];
     }
     // The standalone display is a scene's own; inside a Workspace window the
     // Workspace asks iOS 27 for the external display instead.
-    if (self.standaloneMode)
+    if (self.standaloneMode && self.workspaceHostViewController == nil)
         ISHRegisterExternalDisplayAccessory(self);
 }
 
@@ -921,6 +946,7 @@ static void DisplayParkSession(Terminal *terminal, int pid, NSString *_Nullable 
     _rfbClientConnected = NO;
     _displayView.rfbClient = nil;
     DisplayParkSession(_sessionTerminal, _sessionPid, _sessionAccount);
+    _handedSessionOver = YES;
     _sessionTerminal = nil;
     _sessionPid = 0;
     _state = DisplayConnectionStateIdle;
@@ -968,6 +994,7 @@ static void DisplayParkSession(Terminal *terminal, int pid, NSString *_Nullable 
     }
     _reconnectButton.hidden = YES;
     _state = DisplayConnectionStateStartingGuestSession;
+    [self _updateMaximizeForState];
     _statusLabel.text = NSLocalizedString(@"Starting Wayland session…", @"Wayland display status text");
     _readyPollDeadline = nil;
 
@@ -1196,6 +1223,7 @@ static void DisplayParkSession(Terminal *terminal, int pid, NSString *_Nullable 
         if (!reasonShowing)
             strongSelf->_statusLabel.text = NSLocalizedString(@"Wayland session ended", @"Wayland display status text");
         strongSelf->_reconnectButton.hidden = NO;
+        [strongSelf _updateMaximizeForState];
         // A session that exits before ever reaching Connected means
         // start-wayland.sh die()d (or never ran). This exit notification
         // usually beats pollForReadyFile's .error read (not always: on an
@@ -1280,7 +1308,13 @@ static void DisplayParkSession(Terminal *terminal, int pid, NSString *_Nullable 
         strongSelf->_statusLabel.text = message;
         strongSelf->_statusLabel.numberOfLines = 0;
         strongSelf->_reconnectButton.hidden = NO;
+        [strongSelf _updateMaximizeForState];
     });
+}
+
+- (void)_updateMaximizeForState {
+    if (self.standaloneMode)
+        [self _updateMaximizeScreenSpaceLayout];
 }
 
 - (void)reconnect:(nullable id)sender {
@@ -1292,6 +1326,7 @@ static void DisplayParkSession(Terminal *terminal, int pid, NSString *_Nullable 
     _statusLabel.numberOfLines = 1;
     _reconnectButton.hidden = YES;
     _state = DisplayConnectionStateIdle;
+    [self _updateMaximizeForState];
 
     if (!hadActiveSession) {
         [self startGuestSession];
@@ -1406,9 +1441,50 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
     [sheet presentFromViewController:self sourceView:sender sourceRect:sender.bounds];
 }
 
+// On the Workspace's Wayland Desktop the menu button stands where the
+// Workspace's own does, so what that one is for comes first: the way to the
+// other Desktops, the Workspace's menu, and back to a window.
+- (void)addWorkspaceDesktopActionsToSheet:(ISHActionSheet *)sheet fromView:(UIButton *)sender {
+    __weak WorkspaceViewController *weakWorkspace = self.workspaceHostViewController;
+    NSInteger previousDesktop = [weakWorkspace windowedDesktopIndex];
+    [sheet addActionWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Go to %@", @"Wayland display menu action; %@ is a Workspace Desktop's name"),
+                                  [weakWorkspace nameForDesktopAtIndex:previousDesktop]]
+                        style:UIAlertActionStyleDefault
+                      handler:^(__unused UIAlertAction *action) {
+        [weakWorkspace leaveWaylandDesktop];
+    }];
+    if (weakWorkspace.desktopCount > 2) {
+        [sheet addActionWithTitle:NSLocalizedString(@"Switch Desktop…", @"Wayland display menu action: lists the Workspace's Desktops")
+                            style:UIAlertActionStyleDefault
+                          handler:^(__unused UIAlertAction *action) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakWorkspace presentDesktopSwitchMenuFromView:sender sourceRect:sender.bounds];
+            });
+        }];
+    }
+    [sheet addActionWithTitle:NSLocalizedString(@"Workspace Menu…", @"Wayland display menu action: opens the Workspace's own menu")
+                        style:UIAlertActionStyleDefault
+                      handler:^(__unused UIAlertAction *action) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakWorkspace presentDesktopRootMenuFromView:sender sourceRect:sender.bounds];
+        });
+    }];
+    [sheet addActionWithTitle:NSLocalizedString(@"Show in a Window", @"Wayland display menu action: from a whole Desktop back to a Workspace window")
+                        style:UIAlertActionStyleDefault
+                      handler:^(__unused UIAlertAction *action) {
+        // After the sheet is gone: this view goes with its window.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakWorkspace moveWaylandDesktopToWindow];
+        });
+    }];
+}
+
 - (void)menuPipTapped:(UIButton *)sender {
     ISHActionSheet *sheet = [ISHActionSheet actionSheetWithTitle:NSLocalizedString(@"Wayland Display", @"Action sheet title for the Wayland display menu") message:nil];
     __weak typeof(self) weakSelf = self;
+    WorkspaceViewController *workspace = self.workspaceHostViewController;
+    if (self.standaloneMode && workspace != nil)
+        [self addWorkspaceDesktopActionsToSheet:sheet fromView:sender];
     [sheet addActionWithTitle:NSLocalizedString(@"Send Ctrl+Alt+Del", @"Wayland display menu action")
                         style:UIAlertActionStyleDefault
                       handler:^(__unused UIAlertAction *action) {
@@ -1548,11 +1624,25 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
                       handler:^(__unused UIAlertAction *action) {
         [weakSelf _presentDesktopAppearanceMenuFromView:sender];
     }];
-    [sheet addActionWithTitle:NSLocalizedString(@"Open Workspace…", @"Wayland display menu action")
-                        style:UIAlertActionStyleDefault
-                      handler:^(__unused UIAlertAction *action) {
-        [weakSelf switchToWorkspace:sender];
-    }];
+    if (workspace == nil) {
+        [sheet addActionWithTitle:NSLocalizedString(@"Open Workspace…", @"Wayland display menu action")
+                            style:UIAlertActionStyleDefault
+                          handler:^(__unused UIAlertAction *action) {
+            [weakSelf switchToWorkspace:sender];
+        }];
+    } else if (!self.standaloneMode) {
+        // In a Workspace window there is no Workspace to open: that item parked
+        // the session for a new view that never came, and left this one blank.
+        __weak WorkspaceViewController *weakWorkspace = workspace;
+        [sheet addActionWithTitle:NSLocalizedString(@"Wayland on Its Own Desktop", @"workspace menu item: Wayland as a whole Desktop, beside the Desktops with windows")
+                            style:UIAlertActionStyleDefault
+                          handler:^(__unused UIAlertAction *action) {
+            // After the sheet is gone: this view goes with its window.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakWorkspace openWaylandDesktop];
+            });
+        }];
+    }
     [sheet addActionWithTitle:NSLocalizedString(@"Settings", @"Wayland display menu action")
                         style:UIAlertActionStyleDefault
                       handler:^(__unused UIAlertAction *action) {
@@ -1683,6 +1773,9 @@ static NSString *const DisplayWorkspaceAttachNoticeHiddenKey = @"DisplayWorkspac
     dispatch_async(dispatch_get_main_queue(), ^{
         [workspace openOrFocusWorkspaceToolIdentifier:@"display"];
     });
+    // Back on the Wayland Desktop it left, there is no window to point out.
+    if ([workspace waylandDesktopWindow] != nil)
+        return;
     if ([NSUserDefaults.standardUserDefaults boolForKey:DisplayWorkspaceAttachNoticeHiddenKey])
         return;
     // After the cross-fade (ISHWindowTransitionToRoot, 0.3 s), so it lands on

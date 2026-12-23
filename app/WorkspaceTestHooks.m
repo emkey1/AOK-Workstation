@@ -29,6 +29,11 @@
 //    desktops <n>                 have n Desktops
 //    assign <id> <desktop>        move a window to a Desktop (from 0)
 //    switch <desktop>             show a Desktop
+//    wayland-desktop              the root menu's Wayland on Its Own Desktop
+//    wayland-window               that Desktop's menu's Show in a Window
+//    tool <identifier>            open or bring forward an applet
+//    no-hardware-keyboard         from here on, as with none attached (the
+//                                 simulator reports the Mac's)
 //    save-arrangement             the Desktops applet's Save
 //    restore-arrangement          the Desktops applet's Restore
 //    save-session                 Save Session (the guest keeps running)
@@ -69,6 +74,7 @@
 #import <UIKit/UIKit.h>
 #import <notify.h>
 #import <objc/message.h>
+#import <GameController/GameController.h>
 #import <objc/runtime.h>
 #import "WorkspaceTestHooks.h"
 #import "WorkspaceViewController.h"
@@ -114,6 +120,10 @@
 - (void)saveWorkspaceDesktops;
 - (void)restoreWorkspaceDesktops;
 - (void)saveSessionFromRootMenu;
+- (void)openWaylandDesktop;
+- (void)moveWaylandDesktopToWindow;
+- (nullable UIViewController *)contentViewControllerForDesktopWindow:(UIView *)windowView;
+- (void)openOrFocusWorkspaceToolIdentifier:(NSString *)toolIdentifier;
 @end
 
 // The LLM chat screen's, implemented in LLMChatViewController.m.
@@ -211,6 +221,11 @@ static void ISHWorkspaceTestDump(NSString *seq) {
     }
     result[@"desktopCount"] = @(workspace.desktopCount);
     result[@"activeDesktop"] = @(workspace.activeDesktopIndex);
+    // The furniture every Desktop but the Wayland one has.
+    for (NSString *key in @[@"dockWindow", @"dashboardWindow", @"modernMenuPip"]) {
+        UIView *view = [workspace valueForKey:key];
+        result[key] = @(view != nil && !view.hidden);
+    }
     NSMutableArray *windows = [NSMutableArray array];
     dispatch_group_t contents = dispatch_group_create();
     for (UIView *windowView in ISHWorkspaceTestWindows(workspace)) {
@@ -218,6 +233,7 @@ static void ISHWorkspaceTestDump(NSString *seq) {
             @"id": objc_getAssociatedObject(windowView, ISHWorkspaceTestIdKey),
             @"hidden": @(windowView.hidden),
             @"desktop": [windowView valueForKey:@"workspaceDesktopIndex"] ?: @0,
+            @"fillsDesktop": [windowView valueForKey:@"fillsDesktop"] ?: @NO,
         } mutableCopy];
         NSDictionary *frame = [workspace normalizedFrameDescriptorForFrame:windowView.frame];
         if (frame != nil)
@@ -225,6 +241,14 @@ static void ISHWorkspaceTestDump(NSString *seq) {
         NSString *tool = [windowView valueForKey:@"workspaceToolIdentifier"];
         if (tool.length > 0)
             window[@"tool"] = tool;
+        // Where the Wayland Desktop's menu button is, and the keyboard's top.
+        if ([tool isEqualToString:@"display"] && [[windowView valueForKey:@"fillsDesktop"] boolValue]) {
+            UIViewController *display = [workspace contentViewControllerForDesktopWindow:windowView];
+            UIView *button = [display valueForKey:@"_menuPip"];
+            window[@"height"] = @(CGRectGetHeight(display.view.bounds));
+            window[@"menuButtonBottom"] = @(CGRectGetMaxY(button.frame));
+            window[@"keyboardTop"] = @(CGRectGetMinY(display.view.keyboardLayoutGuide.layoutFrame));
+        }
         if ([windowView valueForKey:@"hostedTerminalViewController"] != nil) {
             window[@"kind"] = @"terminal";
             id tabsController = [workspace terminalTabsForWindow:windowView];
@@ -683,6 +707,28 @@ static void ISHWorkspaceTestRun(NSString *line) {
     if ([verb isEqualToString:@"desktops"] && args.count == 1) {
         workspace.desktopCount = MAX(1, args[0].integerValue);
         [workspace applyDesktopVisibility];
+        answer(YES, nil);
+        return;
+    }
+    if ([verb isEqualToString:@"wayland-desktop"]) {
+        [workspace openWaylandDesktop];
+        answer(YES, nil);
+        return;
+    }
+    if ([verb isEqualToString:@"no-hardware-keyboard"]) {
+        method_setImplementation(class_getClassMethod(GCKeyboard.class, @selector(coalescedKeyboard)),
+                                 imp_implementationWithBlock(^GCKeyboard *(__unused id cls) { return nil; }));
+        [NSNotificationCenter.defaultCenter postNotificationName:GCKeyboardDidDisconnectNotification object:nil];
+        answer(YES, nil);
+        return;
+    }
+    if ([verb isEqualToString:@"wayland-window"]) {
+        [workspace moveWaylandDesktopToWindow];
+        answer(YES, nil);
+        return;
+    }
+    if ([verb isEqualToString:@"tool"] && args.count == 1) {
+        [workspace openOrFocusWorkspaceToolIdentifier:args[0]];
         answer(YES, nil);
         return;
     }

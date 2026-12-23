@@ -436,7 +436,20 @@ static NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceSceneDescriptors(UIW
     for (NSInteger i = 0; i < count; i++) {
         [_rowsStack addArrangedSubview:[self desktopRowForIndex:i active:(i == active) removable:(count > 1)]];
     }
-    [_rowsStack addArrangedSubview:[self workspacesActionButtonWithTitle:NSLocalizedString(@"New Desktop", @"Desktops tool button") action:@selector(addDesktopFromApplet:)]];
+    UIButton *newDesktop = [self workspacesActionButtonWithTitle:NSLocalizedString(@"New Desktop", @"Desktops tool button") action:@selector(addDesktopFromApplet:)];
+    if ([host waylandDesktopWindow] != nil) {
+        [_rowsStack addArrangedSubview:newDesktop];
+    } else {
+        // Beside it, the other kind of Desktop: Wayland and nothing else. There
+        // is one Wayland session, so once there is one the list has its row.
+        UIButton *waylandDesktop = [self workspacesActionButtonWithTitle:@"Wayland" action:@selector(addWaylandDesktopFromApplet:)];
+        waylandDesktop.accessibilityLabel = NSLocalizedString(@"Wayland on Its Own Desktop", @"workspace menu item: Wayland as a whole Desktop, beside the Desktops with windows");
+        UIStackView *newRow = [[UIStackView alloc] initWithArrangedSubviews:@[newDesktop, waylandDesktop]];
+        newRow.axis = UILayoutConstraintAxisHorizontal;
+        newRow.spacing = 6;
+        newRow.distribution = UIStackViewDistributionFillProportionally;
+        [_rowsStack addArrangedSubview:newRow];
+    }
 
     // Size the window to the Desktop count. Deferred so it runs after the host's initial
     // placement, which would otherwise restore a stale frame.
@@ -590,6 +603,11 @@ static NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceSceneDescriptors(UIW
 - (void)addDesktopFromApplet:(id)sender {
     (void) sender;
     [self.workspaceHostViewController createNewDesktop];
+}
+
+- (void)addWaylandDesktopFromApplet:(id)sender {
+    (void) sender;
+    [self.workspaceHostViewController openWaylandDesktop];
 }
 
 - (void)removeDesktopFromApplet:(UIButton *)sender {
