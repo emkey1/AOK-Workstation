@@ -421,12 +421,6 @@ static bool ckpt_tmpfs_mounted_at(const char *point) {
 // directory UNDERNEATH it would write the session's pid files, lock files and
 // sockets into the rootfs -- where they would survive the next boot and tell
 // every daemon it is already running. A tmpfs has to come back a tmpfs.
-// The tmpfses this restore mounted itself, so a restore that fails later can
-// take them down again (ckpt_restore_unwind). Ones that were already there are
-// not listed: they were this boot's, not the image's.
-static char *ckpt_restore_mounted[CKPT_TMPFS_MAX_MOUNTS];
-static unsigned ckpt_restore_mounted_n;
-
 static bool ckpt_tmpfs_remount(const char *point, const char *source,
         const char *info, int flags) {
     if (ckpt_tmpfs_mounted_at(point))
@@ -462,8 +456,7 @@ static bool ckpt_tmpfs_remount(const char *point, const char *source,
                "contents will be written to the rootfs instead\n", point, -err);
         return false;
     }
-    if (ckpt_restore_mounted_n < CKPT_TMPFS_MAX_MOUNTS)
-        ckpt_restore_mounted[ckpt_restore_mounted_n++] = strdup(point);
+    ckpt_restore_mounted_add(point);
     return true;
 }
 

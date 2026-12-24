@@ -102,7 +102,7 @@
 #include "util/sync.h"
 
 #define CKPT_MAGIC "AOKCKPT"
-#define CKPT_VERSION 24  // 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
+#define CKPT_VERSION 25  // 25: the mounts a program made, and a chroot is still one after a restore; 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
                          // 5: ckpt_map.kind, reservations saved as reservations
 // How long the freezer waits for a task to reach a syscall boundary.
 //
@@ -268,6 +268,8 @@ struct ckpt_header {
     // How many tmpfs mounts are described between this header and the first
     // task record. See the tmpfs contents section below.
     uint32_t n_tmpfs;
+    // How many struct ckpt_mount come before those: every other mount.
+    uint32_t n_mounts;
     // How many epoll registrations follow the last task record.
     uint32_t n_epoll_regs;
     // How many struct ckpt_backing_rec follow the tmpfs contents.
@@ -699,6 +701,8 @@ static uint64_t ckpt_fingerprint(void) {
 #include "kernel/checkpoint/freezer.inc"
 
 #include "kernel/checkpoint/save.inc"
+
+#include "kernel/checkpoint/save_mounts.inc"
 
 #include "kernel/checkpoint/save_tmpfs.inc"
 

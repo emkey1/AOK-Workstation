@@ -273,12 +273,16 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
                                          &n_group_signals)) < 0)
         goto out;
 
+    // Through the binds, unlike every other path in the image: these two are
+    // opened last, when the binds are back (ckpt_restore_dirs), and a chroot
+    // into a bind sees what is mounted below the bind's point, not below the
+    // directory it shows.
     char cwd[MAX_PATH + 1] = "/", root[MAX_PATH + 1] = "/";
     lock(&task->fs->lock, 0);
     if (task->fs->pwd != NULL)
-        generic_getpath_backing(task->fs->pwd, cwd);
+        generic_getpath(task->fs->pwd, cwd);
     if (task->fs->root != NULL)
-        generic_getpath_backing(task->fs->root, root);
+        generic_getpath(task->fs->root, root);
     mode_t_ umask = task->fs->umask;
     unlock(&task->fs->lock);
     // Only where the address space is recorded. A native program's counts: its
@@ -1169,6 +1173,13 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
 
     // Before the tasks, because their descriptors name these paths and the
     // reopen on the far side needs the tree to already be there.
+    if (w.err == 0) {
+        int merr = ckpt_mounts_save(&w, &h.n_mounts);
+        if (merr < 0) {
+            ckpt_refuse("could not write the list of mounts (%d)", -merr);
+            err = merr;
+        }
+    }
     if (err == 0 && w.err == 0) {
         int terr = ckpt_tmpfs_save(&w, snap.tasks[0], &h.n_tmpfs);
         if (terr < 0) {

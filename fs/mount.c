@@ -660,3 +660,5 @@ static void mount_list_insert(struct mount *mount) {
 #include "fs/mount/mount_call.inc"
 
 #include "fs/mount/new_api.inc"
+
+#include "fs/mount/saved.inc"

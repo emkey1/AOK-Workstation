@@ -419,6 +419,79 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
     return 0;
 }
 
+// A task's root and working directory, kept until every task is built: whatever
+// else is reopened, by a task sharing them too, is by paths from the machine's
+// own root.
+static int ckpt_note_dirs(struct ckpt_restore_state *st, const char *root, const char *cwd) {
+    struct ckpt_dirs *grown = realloc(st->dirs, (st->dirs_count + 1) * sizeof(*grown));
+    if (grown == NULL)
+        return _ENOMEM;
+    st->dirs = grown;
+    struct ckpt_dirs *d = &st->dirs[st->dirs_count];
+    *d = (struct ckpt_dirs) {.task = current, .root = strdup(root), .cwd = strdup(cwd)};
+    st->dirs_count++;
+    return d->root == NULL || d->cwd == NULL ? _ENOMEM : 0;
+}
+
+// They were entered when the task could: it is not asked again.
+static struct fd *ckpt_open_dir(const char *path) {
+    struct task *t = current;
+    uid_t_ uid = t->euid, fsuid = t->fsuid;
+    __typeof__(t->cap_effective) caps;
+    memcpy(caps, t->cap_effective, sizeof(caps));
+    t->euid = t->fsuid = 0;
+    memset(t->cap_effective, 0xff, sizeof(caps));
+    struct fd *fd = generic_open_realroot(path, O_RDONLY_ | O_DIRECTORY_, 0);
+    t->euid = uid;
+    t->fsuid = fsuid;
+    memcpy(t->cap_effective, caps, sizeof(caps));
+    return fd;
+}
+
+// Put every task back in the root it was in, then in its working directory
+// (looked up from there: a mount may be visible from that root alone).
+//
+// One whose root is gone is not let go in this one, which it may have been
+// kept out of: it is killed as it starts, and the session goes on without it.
+static int ckpt_restore_dirs(struct ckpt_restore_state *st, struct task **built, unsigned nbuilt) {
+    int err = 0;
+    struct task *saved = current;
+    for (uint32_t i = 0; i < st->dirs_count && err == 0; i++) {
+        struct ckpt_dirs *d = &st->dirs[i];
+        struct fs_info *fs = d->task->fs;
+        current = d->task;
+        if (d->root[0] == '/' && d->root[1] != '\0') {
+            struct fd *root = ckpt_open_dir(d->root);
+            if (IS_ERR(root)) {
+                char why[160];
+                snprintf(why, sizeof(why), "its root %.80s is not there any more (%d)",
+                         d->root, (int) -PTR_ERR(root));
+                printk("WARNING: checkpoint: pid %d: %s\n", d->task->pid, why);
+                ckpt_note_restore((uint32_t) d->task->pid, 0, why);
+                if (d->task == built[0]) {
+                    ckpt_refuse("pid %d: %s", d->task->pid, why);
+                    err = (int) PTR_ERR(root);
+                }
+                for (unsigned j = 1; j < nbuilt && err == 0; j++)
+                    if (built[j]->fs == fs)
+                        deliver_signal(built[j], SIGKILL_, SIGINFO_NIL);
+                continue;
+            }
+            lock(&fs->lock, 0);
+            struct fd *old = fs->root;
+            fs->root = root;
+            unlock(&fs->lock);
+            fd_close(old);
+        }
+        struct fd *pwd = d->cwd[0] == '/' ? ckpt_open_dir(d->cwd) : ERR_PTR(_ENOENT);
+        // Gone: at its root, as before, which is this one only for a task
+        // that was never in another.
+        fs_chdir(fs, IS_ERR(pwd) ? fd_retain(fs->root) : pwd);
+    }
+    current = saved;
+    return err;
+}
+
 static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
         const struct ckpt_task *rec, struct ckpt_restore_state *st, struct fd **exe_memfd) {
     int err;
@@ -901,11 +974,8 @@ identity:
         lock(&current->fs->lock, 0);
         current->fs->umask = rec->umask;
         unlock(&current->fs->lock);
-        if (cwd[0] == '/') {
-            struct fd *pwd = generic_open(cwd, O_RDONLY_, 0);
-            if (!IS_ERR(pwd))
-                fs_chdir(current->fs, pwd);
-        }
+        if ((err = ckpt_note_dirs(st, root, cwd)) < 0)
+            return err;
     }
 
     if (rec->native)
@@ -1297,7 +1367,7 @@ static void ckpt_restore_unwind(struct task **built, unsigned nbuilt,
     }
     ckpt_restore_mounted_n = 0;
     printk("checkpoint: undid the failed restore: %u processes taken apart, "
-           "%u killed, %u tmpfs unmounted\n", destroyed, killed, unmounted);
+           "%u killed, %u mounts undone\n", destroyed, killed, unmounted);
 }
 
 static int ckpt_restore_locked(const char *host_path) {
@@ -1321,6 +1391,7 @@ static int ckpt_restore_locked(const char *host_path) {
     // What the restore builds as it goes: the shared standard streams, the
     // descriptor identity table, and the pipes. See ckpt_restore_task.
     struct ckpt_restore_state st = {0};
+    struct ckpt_mounts mounts_in = {0};
     uint32_t restoring_pid = 0;     // for a failure that gave no reason
     // Each refusal says why. They used to return -22 and nothing else, and the
     // app logged "session NOT restored: -22 (no reason recorded)" for what was
@@ -1408,8 +1479,14 @@ static int ckpt_restore_locked(const char *host_path) {
     // The tmpfs trees, before anything reads a task record: a restored
     // descriptor on /run/... is reopened by path, and a socket rebuilt by
     // sock_ckpt_rebuild binds a name whose directory has to exist.
+    // The other mounts around them (ckpt_mounts_put_back says why twice).
+    if ((err = ckpt_mounts_read(f, h.n_mounts, &mounts_in)) < 0)
+        goto out;
+    ckpt_mounts_await(&mounts_in);
+    ckpt_mounts_put_back(&mounts_in, false);
     if ((err = ckpt_tmpfs_restore(f, h.n_tmpfs)) < 0)
         goto out;
+    ckpt_mounts_put_back(&mounts_in, true);
     // Then what the tasks share: some of it is files in those trees.
     if ((err = ckpt_restore_backings(f, h.n_backings, &st)) < 0)
         goto out;
@@ -1600,6 +1677,9 @@ static int ckpt_restore_locked(const char *host_path) {
     if ((err = ckpt_restore_epoll_regs(f, &h, &st)) < 0)
         goto out;
     ckpt_restore_pidfds(&st);
+    // Last, with nothing left to open by a path from the machine's root.
+    if ((err = ckpt_restore_dirs(&st, built, nbuilt)) < 0)
+        goto out;
 
     // Every task exists and is complete; now let them go. The freezer's own
     // parking lot does the releasing, so a restored task and a checkpointed
@@ -1737,6 +1817,12 @@ out:
     for (uint32_t i = 0; i < st.timers_count; i++)
         free(st.timers[i].posix);
     free(st.timers);
+    for (uint32_t i = 0; i < st.dirs_count; i++) {
+        free(st.dirs[i].root);
+        free(st.dirs[i].cwd);
+    }
+    free(st.dirs);
+    mounts_saved_free(mounts_in.saved, mounts_in.count);
     if (err < 0 && (nbuilt > 0 || ckpt_restore_mounted_n > 0))
         ckpt_restore_unwind(built, nbuilt, current);
     else

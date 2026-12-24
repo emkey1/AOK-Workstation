@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-697 C programs in `tests/manual/`, of which **647 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+699 C programs in `tests/manual/`, of which **648 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -76,6 +76,7 @@ does not say what it is for.
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |
 | `checkpoint_past_eof.c` | — | checkpoint_past_eof.c -- a file mapping longer than its file, across a checkpoint. Driven by checkpoint_past_eof.sh: it needs... |
 | `checkpoint_pty_owner.c` | — | checkpoint_pty_owner.c -- a pty the guest made, owned by a user, across a checkpoint. Driven by checkpoint_pty_owner.sh. |
+| `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore: binds, a /proc or tmpfs mounted in a chroot, and each process's own root and working directory. Run by... |
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
 | `checkpoint_seccomp/witness.c` | — | The process checkpoint_seccomp.sh saves and restores: sandboxed with a seccomp filter (getppid -> EPERM) that a second thread shares, and... |
 | `checkpoint_shared.c` | — | Memory that two mappings share is still shared after a checkpoint and a restore, and a file with no name left still has its contents. Run by... |
@@ -249,6 +250,7 @@ does not say what it is for.
 | `mount_lazy_detached.c` | yes | A lazily unmounted mount is still what a cwd or a dirfd inside it reaches. |
 | `mount_propagation.c` | yes | Mount propagation: shared, slave, private and unbindable mounts. |
 | `mount_stdev.c` | yes | st_dev semantics for virtual filesystem mounts (tmpfs, proc, binds). |
+| `mount_unused_again.c` | yes | A filesystem can be unmounted once nothing in it is open any more, whatever was done with it before, and not while something still is. |
 | `mountinfo_epollet.c` | yes | /proc/self/mountinfo must generate an epoll EPOLLIN\|EPOLLET edge on every mount-table change -- the exact contract libmount's kernel mount monitor... |
 | `mountinfo_tree.c` | yes | /proc/self/mountinfo's mount IDs and parent IDs must form a tree. |
 | `mounts_list_race.c` | yes | Reading the mount table while the mount table changes. |

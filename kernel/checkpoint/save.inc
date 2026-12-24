@@ -308,13 +308,12 @@ static uint64_t ckpt_tty_identity(int type, int num) {
 
 // One descriptor, classified. Returns the kind, or 0 with a refusal recorded.
 //
-// Every path this file records -- descriptors, cwd, root, exe -- is
-// generic_getpath_backing's, not generic_getpath's. The restore reopens by
-// path in a fresh boot, and the only mounts it puts back are the boot's own
-// and the tmpfses in the image; a bind the guest made is not among them. So a
-// descriptor opened through /tmp/bp-dst has to be recorded as the /tmp/bp-src
-// that holds it, which the restore can reach, not as the bind path Linux
-// would print for it, which on restore is an empty mount-point directory.
+// Every descriptor's path here, and the executable's, is
+// generic_getpath_backing's, not generic_getpath's: the restore reopens it from
+// the machine's own root, where a bind made for one root's tasks alone (struct
+// mount's scope) shows something else, and a bind may not have come back. So a
+// descriptor opened through /tmp/bp-dst is recorded as the /tmp/bp-src that
+// holds it, which the restore can reach.
 // The GPU's render node, or the Wayland view's input queue: descriptors whose
 // other side lives in the app (Vulkan contexts, blobs, the presenter) and so
 // cannot go into an image. `path` gets the node's path when there is one.

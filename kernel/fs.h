@@ -456,6 +456,26 @@ int mount_bind_file(const char *source, const char *point);
 // /AOK/roots/<name>, and seen from the booted root they made
 // `rm -rf /AOK/roots/<name>` delete the booted root's own home directories.
 int mount_set_scope(const char *point, const char *root);
+// The mounts of the machine's own tree as a saved session describes them, in
+// the order they were made (fs/mount/saved.inc). Every string is allocated and
+// none is NULL.
+enum { MOUNT_SAVED_TYPE, MOUNT_SAVED_POINT, MOUNT_SAVED_SOURCE, MOUNT_SAVED_SHOWN, MOUNT_SAVED_INFO,
+    MOUNT_SAVED_ORIGIN, MOUNT_SAVED_PREFIX, MOUNT_SAVED_SCOPE, MOUNT_SAVED_STRINGS };
+enum mount_saved_kind {
+    MOUNT_SAVED_FS = 1, // a filesystem a program mounted
+    MOUNT_SAVED_BIND,   // a bind: PREFIX on the filesystem mounted at ORIGIN
+    MOUNT_SAVED_AWAIT,  // the boot's own, which the session was using
+};
+struct mount_saved {
+    uint32_t kind;
+    int32_t flags;
+    char *str[MOUNT_SAVED_STRINGS];
+};
+int mounts_saved(struct mount_saved **out, size_t *count_out);
+void mounts_saved_free(struct mount_saved *saved, size_t count);
+// Make one again: 1 when it was made, 0 when something is mounted there
+// already, _ENODEV when what it needs is not mounted (yet).
+int mount_put_back(const struct mount_saved *saved);
 // A directory, opened as chdir() and chroot() open one (search permission).
 struct fd *fs_open_dir(const char *path);
 

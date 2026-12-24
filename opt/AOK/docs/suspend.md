@@ -90,6 +90,12 @@ same session, the same foreground job and the same line settings. In the app
 that means the window you resume into is your session, not a new shell beside
 it. Your hostname, your background jobs and your job table are all still there.
 
+What you mounted is mounted again, and a program you ran in a `chroot` is still
+in it: a root prepared with its own `/proc` and `/dev` works as it did. (Up to
+build 577 those mounts were gone, and the program came back outside its root.)
+If its directory was deleted in the meantime, that program is ended and the
+rest of the session goes on. A FUSE mount does not come back.
+
 The system consoles are re-attached the same way, each to its own: a getty on
 `tty3` comes back on `tty3`, not alongside everything else on the console.
 

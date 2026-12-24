@@ -8,6 +8,9 @@
 // and be current.
 // What the restore has built so far, shared by every task in the image.
 struct ckpt_restore_state {
+    // Each task's root and working directory (ckpt_restore_dirs).
+    struct ckpt_dirs { struct task *task; char *root, *cwd; } *dirs;
+    uint32_t dirs_count;
     // The native program the task being restored right now is, if it is one.
     // Read by the caller once ckpt_restore_task returns, so it can dispatch
     // the program rather than start a guest thread.
