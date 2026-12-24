@@ -522,10 +522,14 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
                 return _EINVAL;
             addr -= PGOFFSET(addr);
         }
-        if (!guest_abi_range_valid(current->abi, addr, len))
+        bool fits = guest_abi_range_valid(current->abi, addr, len);
+        if (fixed && !fits)
             return _ENOMEM;
         page = PAGE(addr);
-        if (low32 && addr + len > MMAP_32BIT_END) {
+        if (!fits) {
+            // a hint past the end of the address space is no hint
+            addr = 0;
+        } else if (low32 && addr + len > MMAP_32BIT_END) {
             // a hint MAP_32BIT cannot honour: placed in its range instead
             addr = 0;
         } else if (!fixed && !pt_is_hole(current->mem, page, pages)) {
@@ -991,7 +995,11 @@ int_t sys_munmap_guest(guest_addr_t addr, qword_t len) {
         return _EINVAL;
     if (len == 0)
         return _EINVAL;
-    
+    // Outside the address space, wholly or in part, is not a hole but a
+    // mistake (measured on 6.12): nothing is unmapped.
+    if (!guest_abi_range_valid(current->abi, addr, len))
+        return _EINVAL;
+
     // Dropping the last reference to a mapped file's descriptor runs its
     // ->close, which may block on a guest process. That does not happen here:
     // pt_unmap parks such closes and mem_write_unlock_with_pokes runs them

@@ -115,7 +115,11 @@ static inline qword_t guest_abi_user_addr_max(enum guest_abi abi) {
         return (qword_t) 1 << 47;
     case GUEST_ABI_I386:
     default:
-        return (qword_t) 1 << 32;
+        // IA32_PAGE_OFFSET, where a 32-bit program's memory ends on a 64-bit
+        // Linux: two pages short of 4 GiB. It was 4 GiB here, so a program
+        // that reserves all there is got a range whose end is 2^32, which is 0
+        // in a pointer; Wine 11 does that, and aborted as it started.
+        return (qword_t) 0xffffe000;
     }
 }
 
@@ -198,7 +202,7 @@ static inline struct guest_vm_layout guest_abi_vm_layout(enum guest_abi abi) {
     default:
         return (struct guest_vm_layout) {
             .abi = GUEST_ABI_I386,
-            .page_limit = (page_t) 1 << 20,
+            .page_limit = (page_t) (guest_abi_user_addr_max(GUEST_ABI_I386) >> PAGE_BITS),
             .mmap_floor = (page_t) 0x40000,
             .mmap_ceiling = (page_t) 0xf7ffe,
             .user_addr_max = guest_abi_user_addr_max(abi),

@@ -106,6 +106,10 @@ static void task_mem_read_unlock(struct task_mem_read_handle *handle) {
 }
 
 static bool user_range_valid_mem(struct task *task, struct mem *mem, guest_addr_t addr, size_t count) {
+    // Nothing to copy is never a fault for a 32-bit program, whatever the
+    // address: Linux holds it to the 64-bit limit, which it cannot exceed.
+    if (count == 0 && task->abi == GUEST_ABI_I386)
+        return true;
     if (!guest_abi_range_valid(task->abi, addr, count))
         return false;
     if (count == 0)
