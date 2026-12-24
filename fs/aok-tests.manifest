@@ -378,6 +378,7 @@ mountinfo_tree.c               run
 mount_bind_id.c                run root
 mount_bind_getpath.c           run root
 mount_bind_busy.c              run root
+mount_unused_again.c           run root
 chroot_dotdot.c                run root
 proc_link_chroot_escape.c      run root
 proc_net_socket_ids.c          run

@@ -2573,7 +2573,7 @@ static struct fd *sysfs_open(struct mount *mount, const char *path, int UNUSED(f
     struct fd *fd = fd_create(&sysfs_fdops);
     if (fd == NULL)
         return ERR_PTR(_ENOMEM);
-    mount_retain(mount);
+    // The caller's reference on the mount becomes this descriptor's (generic_open).
     fd->mount = mount;
     fd->type = sysfs_node_mode(node) & S_IFMT;
     fd->sysfs.node = sysfs_encode_node(node);

@@ -1527,7 +1527,7 @@ static struct fd *aokfs_open(struct mount *mount, const char *path, int UNUSED(f
     struct fd *fd = fd_create(&aokfs_fdops);
     if (fd == NULL)
         return ERR_PTR(_ENOMEM);
-    mount_retain(mount);
+    // The caller's reference on the mount becomes this descriptor's (generic_open).
     fd->mount = mount;
     fd->type = aokfs_node_mode(node) & S_IFMT;
     fd->fs_data = aokfs_encode_node(node);
@@ -1536,6 +1536,7 @@ static struct fd *aokfs_open(struct mount *mount, const char *path, int UNUSED(f
     if (aokfs_node_is_bundled_file(node)) {
         fd->real_fd = aokfs_open_backing_file(mount, node);
         if (fd->real_fd < 0) {
+            fd->mount = NULL; // still the caller's to release
             fd_close(fd);
             return ERR_PTR(_ENOENT);
         }
