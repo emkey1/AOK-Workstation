@@ -184,7 +184,7 @@ the next version.
 ## What's New in 1.3.2 (4000 characters)
 
 Written 2026-12-24 for build 578, the build 1.3.2 is to ship with. It covers 574
-to 578: everything since 1.3.1 (573). **Not sent**; show it to the user first.
+to 578: everything since 1.3.1 (573). **Sent 2026-12-24**, after the user read it.
 Plain ASCII, for the reason given under 1.3.1.
 
 Left out, because each needs a distribution or a guest architecture the listing
