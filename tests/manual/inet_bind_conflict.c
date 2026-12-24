@@ -140,8 +140,13 @@ static int free_port_errno;
 // A port nothing holds: asked of the kernel, on both families, then let go.
 // Other suites run beside this one on the same host and share its ports, so
 // a fixed range would collide with them.
+//
+// Darwin hands out ports in order, so a run of ports some other program holds
+// on IPv6 is met one after another: 84 in a row on an M4 iPad, where 50 tries
+// lost one pair whenever the walk went through it.
+#define FREE_PORT_TRIES 2000
 static int free_port(int type) {
-    for (int tries = 0; tries < 50; tries++) {
+    for (int tries = 0; tries < FREE_PORT_TRIES; tries++) {
         int s = socket(AF_INET, type, 0);
         struct sockaddr_in sin;
         memset(&sin, 0, sizeof(sin));
@@ -184,7 +189,7 @@ static char run_pair(int type, const struct addr *first, int fra, int frp, int f
     *err = 0;
     int port = free_port(type);
     if (port < 0) {
-        printf("  no free port in 50 tries: last %s, %s\n", free_port_step, strerror(free_port_errno));
+        printf("  no free port in %d tries: last %s, %s\n", FREE_PORT_TRIES, free_port_step, strerror(free_port_errno));
         return '!';
     }
     int v = make_socket(first, type, fra, frp);
