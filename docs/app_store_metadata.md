@@ -181,6 +181,37 @@ of the description's last line, from before the repository was renamed on
 `emkey1/emkey1.github.io` forwards the old Pages paths. Enter these forms with
 the next version.
 
+## What's New in 1.3.2 (4000 characters)
+
+Written 2026-12-24 for build 578, the build 1.3.2 is to ship with. It covers 574
+to 578: everything since 1.3.1 (573). **Not sent**; show it to the user first.
+Plain ASCII, for the reason given under 1.3.1.
+
+Left out, because each needs a distribution or a guest architecture the listing
+does not mention: the Wayland desktop and its Workspace Desktop, the on-screen
+gamepad and tilt steering, the GPU fixes, Wine and /dev/ntsync, the faster x86
+programs, Firefox, `apt` in native mode, and halt and shutdown under sysvinit.
+
+```
+Thank you for using AOK-Workstation. New in this update:
+
+- Notifications from the shell: /AOK/tools/notify.sh "make finished" posts an iOS notification, with no JSON to write. Options add a title, sound, delay, repeat, link, image and buttons.
+- Resuming a session brings back more: programs that share memory still share it, folders you mounted are mounted again, and a program running in a chroot stays in it.
+- Saved sessions take less space when programs hold memory they have not used.
+- Many system calls now follow the Linux kernel's own rules more closely.
+
+Fixed:
+- The System Console no longer stops taking typing after some launches.
+- iOS should no longer close the app in the background while a file is being renamed or deleted.
+- A folder mounted from Files can be written by your own user, not only root, and git works there.
+- ping gets its replies.
+- In sh, exec replaces the shell and keeps its process ID, so pid files and supervisors follow the right program.
+- Output left behind by a program that was stopped no longer turns up in the next one's.
+- Reading a file in /AOK from a shell script no longer waits for ever.
+
+Sessions suspended by 1.3.1 won't restore; the app starts fresh.
+```
+
 ## What's New in 1.3.1 (4000 characters)
 
 Redrafted 2026-12-12 for 573, which replaces 572 as 1.3.1's build, so it
