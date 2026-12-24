@@ -489,7 +489,7 @@ static NSData *ISHForwardDnsQuery(const uint8_t *query, size_t length, NSArray<N
                 __strong typeof(weakSelf) self = weakSelf;
                 if (self == nil)
                     return;
-                const char *status = "unknown";
+                const char *status;
                 switch (nw_path_get_status(path)) {
                     case nw_path_status_satisfied:
                         status = "satisfied";
@@ -503,9 +503,12 @@ static NSData *ISHForwardDnsQuery(const uint8_t *query, size_t length, NSArray<N
                     case nw_path_status_invalid:
                         status = "invalid";
                         break;
+                    default:
+                        status = "unknown";
+                        break;
                 }
                 [ISHDiagnosticsStore recordBreadcrumb:@"dns.pathUpdate"
-                                              details:@{@"status": [NSString stringWithUTF8String:status] ?: @"unknown"}];
+                                              details:@{@"status": @(status)}];
                 [self scheduleDnsRefresh:@"nwpath"];
             });
             nw_path_monitor_set_queue(self.pathMonitor, self.pathMonitorQueue);

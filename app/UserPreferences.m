@@ -1585,7 +1585,7 @@ static NSArray<NSString *> *ISHDefaultBootCommand(void) {
             return @"UNDERLINE";
         default:
             NSAssert(NO, @"Invalid cursor style");
-            return nil;
+            return @"BLOCK";
     }
 }
 
