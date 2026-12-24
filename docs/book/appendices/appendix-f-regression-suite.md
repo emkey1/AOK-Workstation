@@ -73,10 +73,10 @@ does not say what it is for.
 | `checkpoint_fpenv/witness.c` | — | checkpoint_fpenv/witness.c -- see tests/manual/checkpoint_fpenv.sh. Sets a rounding mode and raises a flag, reports them, sleeps through the save,... |
 | `checkpoint_freeze_restart.c` | — | checkpoint_freeze_restart.c -- a checkpoint freeze must be invisible to a task blocked in a syscall. Driven by checkpoint_freeze_restart.sh, which... |
 | `checkpoint_lazy_reservation.c` | yes | checkpoint_lazy_reservation.c -- reserved address space across a checkpoint. |
+| `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore; run by checkpoint_mounts.sh. Every check is made twice, before the save (so what is expected... |
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |
 | `checkpoint_past_eof.c` | — | checkpoint_past_eof.c -- a file mapping longer than its file, across a checkpoint. Driven by checkpoint_past_eof.sh: it needs... |
 | `checkpoint_pty_owner.c` | — | checkpoint_pty_owner.c -- a pty the guest made, owned by a user, across a checkpoint. Driven by checkpoint_pty_owner.sh. |
-| `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore: binds, a /proc or tmpfs mounted in a chroot, and each process's own root and working directory. Run by... |
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
 | `checkpoint_seccomp/witness.c` | — | The process checkpoint_seccomp.sh saves and restores: sandboxed with a seccomp filter (getppid -> EPERM) that a second thread shares, and... |
 | `checkpoint_shared.c` | — | Memory that two mappings share is still shared after a checkpoint and a restore, and a file with no name left still has its contents. Run by... |

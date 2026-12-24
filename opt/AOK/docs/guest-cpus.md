@@ -66,6 +66,10 @@ Things worth knowing:
   sets 24. Linux programs start at 64-bit extended precision, which is several
   times slower here. For a program you build yourself, `gcc -msse2
   -mfpmath=sse` avoids x87.
+- **`/dev/ntsync` is there** (from 578), on every guest: Linux's device for the
+  semaphores, mutexes and events of Windows programs. Wine 10.15 and later uses
+  it by itself, and one signal and wait takes about 5 us instead of more than
+  1000 through wineserver. An older Wine works as before, without it.
 - **None of the vector bits are set by the CLI built on an x86_64 Linux host.**
   That backend runs the interpreter, so it keeps them dark; the app, and the CLI
   on a Mac with Apple silicon, report them.

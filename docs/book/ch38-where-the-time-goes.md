@@ -234,16 +234,25 @@ everything in Parts III and IV starts to.
 ## 38.9 What the model tells you to do
 
 If cost is guest instruction count times a constant, there are exactly three
-ways to go faster, and every optimization in this book is one of them:
+ways to shrink that product, and a fourth that lowers the constant:
 
 **Fewer dispatches per guest instruction.** Fusion (Chapter 6). Worth 24–76%
-depending on shape. amd64 has the scalar SSE and compare-and-branch pairs of 577
-and little else.
+depending on shape. amd64 has the scalar SSE and floating-point
+compare-and-branch pairs of 577, the integer compare-and-branch of 578 for all
+sixteen registers, and little else.
 
 **Fewer guest instructions.** High-level emulation replaces a whole libc
 function with one call (Chapter 8); native programs remove the program's
 instruction stream entirely (Part V); accelerators remove a library's
 (Chapter 33).
+
+**Less waiting between the dispatches that remain.** The host runs several
+gadgets at once unless something makes them take turns. In 578 amd64 lost two
+such things: a memory barrier after gadgets that read no guest memory, and a
+load of the flags word in every gadget that was about to overwrite it. On an M6
+the first took an integer kernel from 62.9 to 42.2 ns a step, and the second,
+with the compare-and-branch above, from 41.6 to 34.3. On an M2 the first gave
+nothing: what a barrier costs depends on the core.
 
 **Fewer exits from translated code.** Block chaining and the return caches
 (Chapter 6), and the per-syscall scratch zeroing above, which made each exit

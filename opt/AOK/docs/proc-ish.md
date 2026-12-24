@@ -247,6 +247,9 @@ same gadget as the access, `x87pair` joins runs of x87 instructions, and
 registers as doubles while a program runs at single or double precision, on
 both guests; its switch is in `i386_jit_fuse`.
 
+From 578 amd64 has `cmpjcc`, which joins an integer compare or test and the
+branch after it, whichever registers they use.
+
 From 571 there is `stitch` on arm64: a run of instructions that
 real programs execute together — the runs come from a table built by profiling
 a set of everyday workloads — runs as one stitched gadget with one dispatch,

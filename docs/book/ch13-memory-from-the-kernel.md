@@ -463,6 +463,22 @@ destination, which is what makes it dangerous and why it requires
 `MREMAP_MAYMOVE` to be set alongside it — the API forces the caller to
 acknowledge that a move can happen before letting them name where.
 
+### A private mapping still follows its file
+
+`MAP_PRIVATE` sounds like a copy, and on Darwin it is one: a snapshot, which
+never shows a later `write()` or a store through somebody's shared mapping. On
+Linux the page is the file's own until this process writes to it, and only then
+becomes private. Until 578 AOK handed the guest Darwin's version. Nothing
+noticed until Wine 11, whose clients read the wineserver's session objects
+through a private mapping: they never found an object made after they had mapped
+it, no window could be made, and first-time setup restarted itself for ever.
+
+Now the host maps the file's own pages read-only and the guest's entries start
+out copy-on-write, so the first store copies the page exactly as it does after a
+`fork`. Host pages are 16 KiB and guest pages 4, so neighbouring copies share one
+host page, each in its own quarter, and a program's data segments cost no more
+than before. `tests/manual/mmap_private_follows_file.c` passes on real Linux too.
+
 ## 13.11 `madvise`: advice, and the parts that are not advice
 
 Most of `madvise` is genuinely advisory and can be honestly implemented as a
