@@ -1003,6 +1003,16 @@ void helper_aad(struct cpu_state *cpu, uint32_t base);
 #define POPF_32() gg(popf32, state->orig_ip)
 #define POPF_16() gg(popf16, state->orig_ip)
 #endif
+// iret (CF), which Wine's 32-bit ntdll leaves a system call with. The frame
+// decides where execution goes, so the block ends here.
+#define IRET(z) glue(IRET_, z)()
+#if defined(__aarch64__)
+#define IRET_32() gg(iret32, state->orig_ip); end_block = true
+#define IRET_16() gg(iret16, state->orig_ip); end_block = true
+#else
+#define IRET_32() UNDEFINED
+#define IRET_16() UNDEFINED
+#endif
 #define SAHF g(sahf)
 #define LAHF g(lahf)
 #define CMC g(cmc)

@@ -744,6 +744,55 @@ do_popf 32, , 0x24
 do_popf 16, h, 0
 .purgem do_popf
 
+# IRET (CF): IRETD, and IRETW with 0x66. From 32-bit user mode it is a return
+# to the same privilege that pops three slots of the operand size -- EIP, CS,
+# EFLAGS -- and not ESP and SS, as the 64-bit form does. Measured on camd
+# (tests/manual/x86/i386_iret.c): NT set is #GP(0) before the frame is looked
+# at; all three slots are read, EFLAGS first, before anything changes, so a
+# fault leaves ESP; then CS's low word must be 0x23, else #GP with its index
+# and TI (0x33 would leave 32-bit mode, which a 32-bit task cannot do here);
+# and EFLAGS goes in under POPF's rule. IRETW's EIP is the word, zero-extended.
+# x0 and x11-x13 are what a read's slow path preserves. [orig_ip]
+.macro do_iret size, s, mask_hi
+    .gadget iret\size
+        ldr w8, [_cpu, CPU_eflags]
+        mov w10, 0
+        tbnz w8, 14, 3f
+        add _addr, esp, 2*(\size/8)
+        read_prep \size, iret\size\()_fl
+        ldr\s w11, [_xaddr]
+        add _addr, esp, (\size/8)
+        read_prep \size, iret\size\()_cs
+        ldrh w12, [_xaddr]
+        mov _addr, esp
+        read_prep \size, iret\size\()_ip
+        ldr\s _tmp, [_xaddr]
+        mov w10, w12
+        cmp w12, 0x23
+        b.ne 3f
+        movz w9, 0x4dd5
+        movk w9, \mask_hi, lsl 16
+        and w11, w11, w9
+        ldr w10, [_cpu, CPU_eflags]
+        bic w10, w10, w9
+        orr w10, w10, w11
+        str w10, [_cpu, CPU_eflags]
+        add esp, esp, 3*(\size/8)
+        i386_expand_flags
+        tbnz w10, 8, 2f
+        i386_indir_chain
+2:      mov eip, _tmp                    /* TF: single-step from the target */
+        mov _tmp, INT_TIMER
+        b jit_exit
+3:      b i386_sreg_gp
+        read_bullshit \size, iret\size\()_fl
+        read_bullshit \size, iret\size\()_cs
+        read_bullshit \size, iret\size\()_ip
+.endm
+do_iret 32, , 0x24
+do_iret 16, h, 0
+.purgem do_iret
+
 .gadget sahf
     ubfx w8, eax, 8, 8
     strb w8, [_cpu, CPU_eflags]

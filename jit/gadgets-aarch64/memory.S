@@ -649,6 +649,7 @@ NAME(si_gadgets):
     str  x14, [_cpu, CPU_tls_ptr]
 .Ldone\@:
 .endm
+.global i386_sreg_gp
 i386_sreg_gp:
     str  xzr, [_cpu, CPU_segfault_addr]
     strb wzr, [_cpu, CPU_segfault_was_write]

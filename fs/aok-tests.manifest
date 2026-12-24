@@ -59,6 +59,7 @@ native_signal_write_eintr.sh
 x86/avx32_smoke.c              run=i386
 x86/bcd_adjust.c               run=i386
 x86/i386_segment_regs.c        run=i386
+x86/i386_iret.c                run=i386
 x86/i386_address_limit.c       run=i386
 x86/i386_push16.c              run=i386
 x86/i386_old_sigaction.c       run=i386

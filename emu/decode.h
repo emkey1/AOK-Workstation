@@ -1576,6 +1576,8 @@ restart:
                    INT(INT_BREAKPOINT); break;
         case 0xcd: TRACEI("int imm8\t");
                    READIMM8; SOFT_INT((uint8_t) imm); break;
+        case 0xcf: TRACEI("iret");
+                   IRET(oz); break;
 
         case 0xc6: TRACEI("mov imm8, modrm8");
                    READMODRM; READIMM8; MOV(imm, modrm_val,8); break;
