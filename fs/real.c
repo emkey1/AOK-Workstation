@@ -1371,10 +1371,30 @@ int host_fd_mmap(int host_fd, struct mem *mem, page_t start, pages_t pages, off_
     off_t real_offset = (offset / real_page_size) * real_page_size;
     off_t correction = offset - real_offset;
     size_t map_len = (pages * PAGE_SIZE) + correction;
-    char *memory = mmap(NULL, map_len, try_prot, mmap_flags, host_fd, real_offset);
+    char *memory = MAP_FAILED;
+    int guest_prot = prot;
+#if __APPLE__
+    // A private mapping shows what others write to the file until the guest
+    // writes the page itself: Linux maps the page cache, and copies a page on
+    // the first store to it. Darwin's MAP_PRIVATE is a snapshot instead -- a
+    // store through a shared mapping, or a write(), never appears in it -- so
+    // Wine's clients, which read the wineserver's session objects through a
+    // private mapping of its file, never saw one made after they mapped it.
+    // So the host maps the file's own pages, read-only, and the guest's entries
+    // are copy-on-write from the start: whatever writes one, now or after an
+    // mprotect, copies it (mem_break_cow_group), as after a fork. A file the
+    // host will not map shared keeps the snapshot.
+    if (flags & MMAP_PRIVATE) {
+        memory = mmap(NULL, map_len, PROT_READ, MAP_SHARED, host_fd, real_offset);
+        if (memory != MAP_FAILED)
+            guest_prot |= P_COW;
+    }
+#endif
+    if (memory == MAP_FAILED)
+        memory = mmap(NULL, map_len, try_prot, mmap_flags, host_fd, real_offset);
     if (memory == MAP_FAILED && try_prot != mmap_prot)
         memory = mmap(NULL, map_len, mmap_prot, mmap_flags, host_fd, real_offset);
-    int err = pt_map(mem, start, pages, memory, correction, prot);
+    int err = pt_map(mem, start, pages, memory, correction, guest_prot);
     if (err < 0) {
         // pt_map takes ownership of `memory` only when it succeeds, and every
         // one of its error returns happens before it publishes a single entry

@@ -650,6 +650,12 @@ struct data {
     // symbol-table attach, which would run libc's memcpy straight past a
     // breakpoint planted at its entry) has to ask this first.
     bool copied;
+    // A copy of a file's page: which of the host page's guest-page slots have
+    // ever held one, a bit each (mem_break_cow_group puts a neighbour's copy in
+    // a free one). Never cleared, so a slot whose page has since been moved or
+    // unmapped is not handed out twice. 0 for everything else. Changed under
+    // the write lock of the one address space whose entries are not P_COW.
+    uint8_t copy_slots;
 
     // jit/hle.c memoizes here whether this mapping is a libc it can attach
     // to, and which parsed module it is. Resolving that costs a path lookup

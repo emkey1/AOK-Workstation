@@ -1461,6 +1461,8 @@ int pt_map_nothing(struct mem *mem, page_t start, pages_t pages, unsigned flags)
     return err;
 }
 
+static int pt_alias(struct mem *mem, page_t old_start, page_t new_start, pages_t pages);
+
 // Alias a range at a second address: same backing, same offsets, both live.
 // This is pt_move without the unmap of the source -- which is exactly what
 // mremap's old_len == 0 form asks for, and Linux allows only for a shared
@@ -1477,7 +1479,13 @@ int pt_dup(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) {
     for (page_t page = old_start; page < old_start + pages; page++)
         if (mem_pt(mem, page) == NULL)
             return _EFAULT;
+    return pt_alias(mem, old_start, new_start, pages);
+}
 
+// pt_dup once the range is known to be free. A copy-on-write break uses it to
+// put a page back where one just was (mem_copy_beside_neighbour), which can be
+// inside the brk reservation, where a new mapping may not go.
+static int pt_alias(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) {
     pages_t mapped = 0;
     struct data_owner_run run = {};
     for (; mapped < pages; mapped++) {

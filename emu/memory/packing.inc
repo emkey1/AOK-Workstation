@@ -150,6 +150,62 @@ bool mem_host_copy(void *dst, const void *src, size_t size) {
     return host_copy_guarded(dst, src, size);
 }
 
+// Copy a private file page into the host page a neighbour of it was copied to,
+// if one was: 0 when it is done, 1 when there is no such place, or a negative
+// errno with nothing changed. Caller as for mem_break_cow_group.
+//
+// The neighbour is one of the up to three guest pages that share `page`'s
+// host-page group. Its entry not being P_COW is what makes its memory this
+// address space's alone: a fork marks every private entry on both sides. The
+// slot is the page's position in the group, and data->copy_slots says whether
+// it has ever been used.
+static int mem_copy_beside_neighbour(struct mem *mem, page_t page) {
+    pages_t group = mem_host_page_group();
+    page_t base = mem_host_page_group_start(page, group);
+    struct pt_entry *entry = mem_pt(mem, page);
+    if (group > 8)
+        return 1; // copy_slots is a byte
+    size_t slot_offset = (size_t) (page - base) << PAGE_BITS;
+    uint8_t slot = (uint8_t) (1u << (page - base));
+    size_t file_offset = data_file_offset(entry->data, entry->offset);
+    page_t neighbour;
+    struct data *home = NULL;
+    for (neighbour = base; neighbour < base + group; neighbour++) {
+        struct pt_entry *e = neighbour == page ? NULL : mem_pt(mem, neighbour);
+        if (e == NULL || (e->flags & (P_COW | P_ANONYMOUS | P_SHARED)) ||
+                e->data->copy_slots == 0 || (e->data->copy_slots & slot) ||
+                e->data->fd != entry->data->fd || e->data->name != entry->data->name ||
+                data_file_offset(e->data, slot_offset) != file_offset)
+            continue;
+        home = e->data;
+        break;
+    }
+    if (home == NULL)
+        return 1;
+    if (!mem_host_copy((char *) home->data + slot_offset,
+                (char *) entry->data->data + entry->offset, PAGE_SIZE))
+        return _EIO;
+    unsigned flags = entry->flags & ~P_COW;
+    bool resident = mem_page_is_touched(entry);
+    uint8_t locked = entry->locked;
+    home->copy_slots |= slot;
+    // The neighbour's memory gains an entry the way an alias does, which keeps
+    // the ownership records at their five sites (ownership.inc); only which
+    // page of it the entry shows, and that page's own flags, differ.
+    pt_unmap(mem, page, 1);
+    int err = pt_alias(mem, neighbour, page, 1);
+    if (err < 0) // its leaf was there a moment ago, and leaves are immortal
+        die("copy of page %llx beside its neighbour: %d", (unsigned long long) page, err);
+    entry = mem_pt(mem, page);
+    entry->offset = slot_offset;
+    entry->flags = flags;
+    if (resident)
+        mem_pt_touch(mem, entry);
+    if (locked != entry->locked)
+        mem_pt_set_lock(mem, entry, locked);
+    return 0;
+}
+
 // Break copy-on-write for `page`, and for every guest page sharing its host
 // page that is eligible for the identical break. Returns 0, or a negative errno
 // with nothing changed: _EIO when a page to copy cannot be read, which is a
@@ -169,6 +225,12 @@ bool mem_host_copy(void *dst, const void *src, size_t size) {
 // flags, so the page stays exactly as writable as it was: the check is
 // bypassed for the one access, not relaxed. It is always a group of one, and
 // a PROT_NONE page with no memory behind it yet is copied from zeroes.
+//
+// A private FILE page is copied alone, into its own quarter of a host page, and
+// the copies of its neighbours go in the other quarters as they are made
+// (mem_copy_beside_neighbour). Every writable page of a private file mapping
+// is copied on its first store (host_fd_mmap), so a host page each would cost
+// a program's data segments four times their size.
 static int mem_break_cow_group(struct mem *mem, page_t page, bool forced) {
     struct pt_entry *entry = mem_pt(mem, page);
     if (entry == NULL || (entry->data->data == NULL && !forced))
@@ -227,6 +289,18 @@ static int mem_break_cow_group(struct mem *mem, page_t page, bool forced) {
     pages_t pages = (pages_t) (last - first + 1);
     size_t bytes = (size_t) pages * PAGE_SIZE;
 
+    // Where in the new memory the first page goes: a file page's quarter.
+    size_t copy_offset = 0;
+    if (!forced && mem_page_packing_enabled() && !(flags & P_ANONYMOUS) &&
+            entry->data->fd != NULL) {
+        int err = mem_copy_beside_neighbour(mem, page);
+        if (err <= 0)
+            return err;
+        copy_offset = (size_t) (page - mem_host_page_group_start(page,
+                    mem_host_page_group())) << PAGE_BITS;
+        bytes = real_page_size;
+    }
+
     void *copy = mmap(NULL, bytes, PROT_READ | PROT_WRITE,
             MAP_PRIVATE | MAP_ANONYMOUS, 0, 0);
     if (copy == MAP_FAILED)
@@ -258,7 +332,7 @@ static int mem_break_cow_group(struct mem *mem, page_t page, bool forced) {
     size_t file_offset = fd != NULL ? data_file_offset(first_pt->data, first_pt->offset) : 0;
     for (page_t p = first; p <= last; p++) {
         struct pt_entry *src = mem_pt(mem, p);
-        char *to = (char *) copy + ((size_t) (p - first) << PAGE_BITS);
+        char *to = (char *) copy + copy_offset + ((size_t) (p - first) << PAGE_BITS);
         char *from = src->data->data == NULL ? NULL :
                 (char *) src->data->data + src->offset;
         // A file page past the end of its file cannot be read: Linux answers
@@ -287,7 +361,7 @@ static int mem_break_cow_group(struct mem *mem, page_t page, bool forced) {
     // mapping held on it.
     if (fd != NULL)
         fd_retain(fd);
-    int err = pt_map(mem, first, pages, copy, 0, flags & ~P_COW);
+    int err = pt_map(mem, first, pages, copy, copy_offset, flags & ~P_COW);
     if (err < 0) {
         // pt_map maps nothing when it fails, so the copy is still ours to
         // release, and the pages it was for are all still copy-on-write.
@@ -302,6 +376,11 @@ static int mem_break_cow_group(struct mem *mem, page_t page, bool forced) {
     if (fd != NULL) {
         copied->fd = fd;
         copied->file_offset = file_offset;
+        if (bytes == real_page_size && pages == 1) {
+            // All of the host page is this mapping's, for the neighbours.
+            copied->size = bytes;
+            copied->copy_slots = (uint8_t) (1u << (copy_offset >> PAGE_BITS));
+        }
     }
     for (page_t p = first; p <= last && p - first < 64; p++) {
         if (resident & ((uint64_t) 1 << (p - first)))

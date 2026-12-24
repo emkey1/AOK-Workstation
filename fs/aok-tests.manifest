@@ -493,6 +493,7 @@ cgroup2_rmdir.c                run root
 cgroup2_live.c                 run root
 unix_peercred_before_accept.c  run
 mmap_truncate_sigbus.c         run
+mmap_private_follows_file.c    run
 null_page_fault.c              run
 null_call_siginfo.c            run
 lseek_errno_window.c           run
