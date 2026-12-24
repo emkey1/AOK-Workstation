@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-695 C programs in `tests/manual/`, of which **646 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+696 C programs in `tests/manual/`, of which **647 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -188,6 +188,7 @@ does not say what it is for.
 | `guestprof/ctl_inflate.c` | — | POSITIVE CONTROL 1 for the guest profiler: burn essentially all of the guest's time inside libz's inflate, so a profiler that is working must... |
 | `guestprof/ctl_syscall.c` | — | POSITIVE CONTROL 2: a tight loop in a syscall that cannot be served from userspace, so the profiler must put the samples OUTSIDE guest code.... |
 | `hardlink_proc_path.c` | yes | hardlink_proc_path.c -- a file with several hard links is named by the link it was opened through: /proc/self/fd/N for an open, /proc/self/exe for... |
+| `heap_reserve_by_address.c` | yes | A program may map any free address, the room the heap will grow into included, and the heap then stops at what is there. AOK sets aside 1 GB for... |
 | `hello-clib.c` | — | Hello, world through printf: the smallest program that uses the C library. |
 | `hello.c` | — | compile with cc -m32 -nostdlib |
 | `host_fd_limit.c` | yes | A guest may open as many files as its own limit allows, whatever soft limit the host started the emulator with. |

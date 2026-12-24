@@ -141,7 +141,10 @@ struct mem {
     // exec.c for future brk growth (arm64/riscv64 dynamic-PIE headroom) —
     // tracked as a plain range, NOT real page-table entries, so reserving it
     // is O(1) and a fork() has nothing extra to walk/copy. pt_is_hole/
-    // pt_find_hole treat it as occupied; sys_brk_guest claims prefixes of it
+    // pt_find_hole treat it as occupied, so nothing AOK places lands in it. A
+    // program that ASKS for an address in it gets it (pt_is_unmapped), as on
+    // Linux, where the heap's room is only room nobody has taken yet; the heap
+    // then stops at what is there. sys_brk_guest claims prefixes of it
     // by mapping real pages and advancing brk_reserve_start. Empty iff
     // brk_reserve_start >= brk_reserve_end (the initial all-zero state
     // qualifies, so no separate "has a reservation" flag is needed).
@@ -834,7 +837,10 @@ static inline unsigned mem_lazy_lock_marks(uint8_t lock) {
             ((lock & PT_LOCKONFAULT) ? MEM_LAZY_LOCKONFAULT : 0);
 }
 
+// Whether AOK may place something here: nothing mapped, and not the heap's room.
 bool pt_is_hole(struct mem *mem, page_t start, pages_t pages);
+// Whether anything is mapped here. The question for an address the guest named.
+bool pt_is_unmapped(struct mem *mem, page_t start, pages_t pages);
 // How many pages from `start`, at most `pages`, are mapped or reserved before
 // the first hole. mprotect changes that many; see sys_mprotect_guest.
 pages_t pt_mapped_prefix(struct mem *mem, page_t start, pages_t pages);

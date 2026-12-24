@@ -1474,7 +1474,7 @@ int pt_dup(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) {
     if (!mem_page_range_valid(mem, old_start, pages) ||
             !mem_page_range_valid(mem, new_start, pages))
         return _ENOMEM;
-    if (!pt_is_hole(mem, new_start, pages))
+    if (!pt_is_unmapped(mem, new_start, pages))
         return _ENOMEM;
     for (page_t page = old_start; page < old_start + pages; page++)
         if (mem_pt(mem, page) == NULL)
@@ -1545,7 +1545,7 @@ int pt_move(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) 
     if (!mem_page_range_valid(mem, old_start, pages) ||
             !mem_page_range_valid(mem, new_start, pages))
         return _ENOMEM;
-    if (!pt_is_hole(mem, new_start, pages))
+    if (!pt_is_unmapped(mem, new_start, pages))
         return _ENOMEM;
     if (!mem_range_is_mapped(mem, old_start, pages))
         return _EFAULT;

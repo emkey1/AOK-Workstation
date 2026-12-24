@@ -714,15 +714,18 @@ page_t pt_find_hole_in(struct mem *mem, pages_t size, page_t lo, page_t hi) {
     return BAD_PAGE;
 }
 
-bool pt_is_hole(struct mem *mem, page_t start, pages_t pages) {
+bool pt_is_unmapped(struct mem *mem, page_t start, pages_t pages) {
     if (!mem_page_range_valid(mem, start, pages))
         return false;
     if (mem_lazy_overlaps(mem, start, start + pages))
         return false;
-    if (overlaps_brk_reservation(mem, start, start + pages))
-        return false;
     page_t mapped = mem_next_mapped_page(mem, start);
     return mapped == BAD_PAGE || mapped >= start + pages;
+}
+
+bool pt_is_hole(struct mem *mem, page_t start, pages_t pages) {
+    return !overlaps_brk_reservation(mem, start, start + pages) &&
+        pt_is_unmapped(mem, start, pages);
 }
 
 pages_t pt_mapped_prefix(struct mem *mem, page_t start, pages_t pages) {

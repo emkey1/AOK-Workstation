@@ -336,7 +336,7 @@ static guest_addr_t shm_region_attach(struct mm *mm, struct shm_segment *segment
     }
     if (attach_addr != 0) {
         page = PAGE(attach_addr);
-        if (!pt_is_hole(&mm->mem, page, segment->pages)) {
+        if (!pt_is_unmapped(&mm->mem, page, segment->pages)) {
             write_unlock(&mm->mem.lock);
             munmap(mapping, segment->alloc_size);
             return (guest_addr_t) _EINVAL;

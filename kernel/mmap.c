@@ -532,10 +532,10 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
         } else if (low32 && addr + len > MMAP_32BIT_END) {
             // a hint MAP_32BIT cannot honour: placed in its range instead
             addr = 0;
-        } else if (!fixed && !pt_is_hole(current->mem, page, pages)) {
+        } else if (!fixed && !pt_is_unmapped(current->mem, page, pages)) {
             // hint region is occupied -> let the kernel place it anywhere
             addr = 0;
-        } else if ((flags & MMAP_FIXED_NOREPLACE) && !pt_is_hole(current->mem, page, pages)) {
+        } else if ((flags & MMAP_FIXED_NOREPLACE) && !pt_is_unmapped(current->mem, page, pages)) {
             // MAP_FIXED_NOREPLACE must fail rather than clobber or relocate
             return _EEXIST;
         }
@@ -1392,7 +1392,7 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
 
     page_t extra_start = PAGE(addr) + old_pages;
     pages_t extra_pages = new_pages - old_pages;
-    bool extra_is_hole = pt_is_hole(current->mem, extra_start, extra_pages);
+    bool extra_is_hole = pt_is_unmapped(current->mem, extra_start, extra_pages);
     if (extra_is_hole) {
         int err = is_file
                 ? mremap_map_file_extra(current->mem, extra_start, extra_pages, backing_fd, extra_file_offset, pt_flags, lock)
@@ -2538,12 +2538,13 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk) {
             pages_t claim_size = size;
             if (start + size > reserve_end)
                 claim_size = reserve_end - start;
-            // The part past the reservation is asked about first: a break
-            // that cannot move leaves nothing behind, and claiming the
-            // reserved part before finding the rest taken left those pages
-            // mapped past a break that had not moved.
-            if (claim_size < size &&
-                    !pt_is_hole(&mm->mem, start + claim_size, size - claim_size)) {
+            // All of it is asked about first, the reserved part too: a
+            // program may have mapped something there by address, and the
+            // heap must stop at it, not replace it. A break that cannot move
+            // leaves nothing behind; claiming the reserved part before
+            // finding the rest taken left those pages mapped past a break
+            // that had not moved.
+            if (!pt_is_unmapped(&mm->mem, start, size)) {
                 expand_failed = true;
                 goto out;
             }
