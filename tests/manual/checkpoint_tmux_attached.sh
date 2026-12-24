@@ -32,7 +32,7 @@
 set -e
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 ISH=${ISH:-$REPO/build/ish}
-ROOT=${1:-$REPO/build/archarm64-test}
+ROOT=${1:-$REPO/build/devuan-arm64-test}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/aok-tmux-attached.XXXXXX")
 IMG=$WORK/img
 trap 'kill -9 $(cat "$WORK/pid" 2>/dev/null) 2>/dev/null || true; rm -rf "$WORK"' EXIT
@@ -64,7 +64,7 @@ a=$(clock); sleep 3; b=$(clock)
 echo "CLOCK $a $b"
 tmux -L outer send-keys -t o q
 sleep 3
-echo "KTOP-LEFT $(ps -eo comm | grep -c '^ktop$')"
+echo "KTOP-LEFT $(cat /proc/[0-9]*/comm 2>/dev/null | grep -c '^ktop$')"
 tmux -L outer send-keys -t o C-b d
 sleep 3
 ( tmux -L inner list-clients > /tmp/lc.out 2>&1; tmux -L inner ls > /tmp/ls.out 2>&1;

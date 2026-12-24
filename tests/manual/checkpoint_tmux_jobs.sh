@@ -29,7 +29,7 @@
 set -e
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 ISH=${ISH:-$REPO/build/ish}
-ROOT=${1:-$REPO/build/archarm64-test}
+ROOT=${1:-$REPO/build/devuan-arm64-test}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/aok-tmux-jobs.XXXXXX")
 IMG=$WORK/img
 # `|| true`: under set -e a failing kill (the guest already gone) ends the trap
@@ -57,7 +57,12 @@ report() {
     sh=$(tmux display -p -t t:0.$p '#{pane_pid}')
     echo "$1 pane$p shell=$sh tpgid=$(awk '{print $8}' /proc/$sh/stat)"
   done
-  ps -eo pid,pgid,tty,stat,comm | awk -v w="$1" '$5 ~ /^(watch|ktop|zsh|-zsh)$/ {print w, "ps", $0}'
+  # From /proc, as pid, pgid, tty, state and name: BusyBox's ps never marks the
+  # foreground group with a +, and SmallCLUE's has other columns.
+  for d in /proc/[0-9]*; do cat "$d/stat" 2>/dev/null; done | awk -v w="$1" '
+    {c = $2; gsub(/[()]/, "", c)}
+    c ~ /^(watch|ktop|zsh|-zsh)$/ {
+      print w, "ps", $1, $5, ($7 == 0 ? "?" : $7), $3 ($5 == $8 ? "+" : ""), c}'
 }
 report BEFORE
 echo suspend > /proc/ish/checkpoint
@@ -70,7 +75,7 @@ for p in 0 1; do
 done
 tmux send-keys -t t:0.1 q
 sleep 3
-echo "KTOP-LEFT $(ps -eo comm | grep -c '^ktop$')"
+echo "KTOP-LEFT $(cat /proc/[0-9]*/comm 2>/dev/null | grep -c '^ktop$')"
 tmux send-keys -t t:0.1 'echo PANE1-$((7*6))' Enter
 tmux send-keys -t t:0.0 C-c
 sleep 2
