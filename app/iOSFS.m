@@ -197,6 +197,11 @@ static int iosfs_mount(struct mount *mount) {
         mount->fs = &iosfs_unsafe;
     }
 
+    // iOS records one owner for everything in the folder, the app's own uid,
+    // and lets nobody change it. Without this only root and uid 501 could
+    // write here, and any other user who made a file could not open it again.
+    mount->flags |= MOUNT_ISH_SHARED_;
+
     if (!mount_from_bookmarks) {
         NSData *bookmark = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:nil];
         NSString *path = [NSString stringWithCString:mount->point encoding:BOOKMARK_PATH_ENCODING];

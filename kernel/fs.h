@@ -192,9 +192,10 @@ ssize_t generic_write(struct fd *fd, const void *buf, size_t size);
 // iSH-internal mount flag, NOT part of the guest mount(2) ABI. fs/mount.c's
 // sys_mount masks incoming guest flags to MS_FLAGS before calling do_mount(),
 // so a guest process can never set or clear this bit; only native do_mount()
-// callers (see app/AppDelegate.m, and main.c's ISH_REAL_MNT_SHARED) do. Marks
-// a realfs mount whose backing directory is a single app-owned host area
-// shared by every guest uid (e.g. /AOK/persist, /AOK/roots) rather than a real
+// callers (app/AppDelegate+Boot.m, and main.c's ISH_REAL_MNT_SHARED) and the
+// ios filesystem's own mount (app/iOSFS.m) do. Marks a realfs mount whose
+// backing directory is a single app-owned host area shared by every guest uid
+// (/AOK/persist, /AOK/roots, a folder from Files) rather than a real
 // multi-user filesystem: every file in it is owned, at the host, by the app's
 // own uid whichever guest uid made it, and the host can record no other
 // owner. realfs reports such a file as owned by whoever asks, and takes a

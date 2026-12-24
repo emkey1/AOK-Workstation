@@ -115,6 +115,10 @@ The picker needs an app window to appear in: with none open the mount fails with
 `EAGAIN`, and `dmesg` says why. A mount comes back by itself on the next launch,
 until you unmount it.
 
+- **Every user owns the files.** iOS records one owner for everything in the
+  folder and lets nobody change it, so whichever user asks is shown as the owner
+  and has an owner's access, as in `/AOK/persist`. `chown` to anyone else is
+  refused. Up to build 577 only root and a user numbered 501 could write there.
 - **Walking a tree is cheap.** `stat`, `readlink` and listing a directory go
   straight to the host. In the simulator, `find` over 10,000 files takes about
   half a second, the same as on a root filesystem.
