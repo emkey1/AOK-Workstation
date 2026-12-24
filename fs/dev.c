@@ -158,12 +158,28 @@ struct dev_ops aokswap_dev = {
     .fd.ioctl = aokswap_ioctl,
 };
 
+// Major 10 is many unrelated devices, told apart by minor.
+static int misc_open(int major, int minor, struct fd *fd) {
+    struct dev_ops *dev;
+    switch (minor) {
+        case DEV_FUSE_MINOR: dev = &fuse_dev; break;
+        case DEV_NTSYNC_MINOR: dev = &ntsync_dev; break;
+        default: return _ENXIO;
+    }
+    fd->ops = &dev->fd;
+    return dev->open(major, minor, fd);
+}
+
+static struct dev_ops misc_dev = {
+    .open = misc_open,
+};
+
 struct dev_ops *block_devs[256] = {
     [AOKSWAP_MAJOR] = &aokswap_dev,
 };
 struct dev_ops *char_devs[256] = {
     [MEM_MAJOR] = &mem_dev,
-    [MISC_MAJOR] = &fuse_dev,
+    [MISC_MAJOR] = &misc_dev,
     [TTY_CONSOLE_MAJOR] = &tty_dev,
     [TTY_ALTERNATE_MAJOR] = &tty_dev,
     [TTY_PSEUDO_MASTER_MAJOR] = &tty_dev,
@@ -199,6 +215,7 @@ const struct dev_node_spec dev_standard_nodes[] = {
     {.name = "tty7",    .mode = 0666, .major = TTY_CONSOLE_MAJOR, .minor = 7},
     {.name = "rtc0",    .mode = 0666, .major = DEV_RTC_MAJOR, .minor = DEV_RTC_MINOR},
     {.name = "fuse",    .mode = 0666, .major = MISC_MAJOR, .minor = DEV_FUSE_MINOR},
+    {.name = "ntsync",  .mode = 0666, .major = MISC_MAJOR, .minor = DEV_NTSYNC_MINOR},
     // 0660 and not 0666: a Linux swap block device is brw-rw---- root:disk
     // (verified against /dev/loop1). dev_node_spec carries no uid/gid so this
     // lands root:root, which is as close as AOK can say -- there is no disk

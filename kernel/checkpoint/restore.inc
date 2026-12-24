@@ -82,6 +82,10 @@ struct ckpt_restore_state {
     // a copy (memfd_ckpt_new).
     struct { uint64_t ident; struct fd *fd; } *memfds;
     uint32_t memfd_count, memfd_cap;
+    // /dev/ntsync instances by the image's name for them, one reference each
+    // (ckpt_ntsync_dev).
+    struct { uint64_t ident; struct ntsync_dev *dev; } *ntsyncs;
+    uint32_t ntsync_count, ntsync_cap;
     // Named FIFOs: the buffers already put back (one FIFO can be open through
     // several descriptors, each of which carried its bytes), and write-only
     // ends opened read-write until every task exists (ckpt_restore_fifos).
@@ -531,6 +535,29 @@ static struct fd *ckpt_memfd_restore(struct ckpt_restore_state *st, const char *
     return memfd;
 }
 
+// The /dev/ntsync instance the image called `ident`, made when its device or
+// the first of its objects is met. The caller borrows it.
+static struct ntsync_dev *ckpt_ntsync_dev(struct ckpt_restore_state *st, uint64_t ident) {
+    for (uint32_t i = 0; i < st->ntsync_count; i++)
+        if (st->ntsyncs[i].ident == ident)
+            return st->ntsyncs[i].dev;
+    if (st->ntsync_count == st->ntsync_cap) {
+        uint32_t cap = st->ntsync_cap ? st->ntsync_cap * 2 : 4;
+        void *n = realloc(st->ntsyncs, cap * sizeof(*st->ntsyncs));
+        if (n == NULL)
+            return NULL;
+        st->ntsyncs = n;
+        st->ntsync_cap = cap;
+    }
+    struct ntsync_dev *dev = ntsync_ckpt_dev_new();
+    if (dev == NULL)
+        return NULL;
+    st->ntsyncs[st->ntsync_count].ident = ident;
+    st->ntsyncs[st->ntsync_count].dev = dev;
+    st->ntsync_count++;
+    return dev;
+}
+
 static struct fd *ckpt_rebuild_anon(struct ckpt_restore_state *st,
         const struct ckpt_fd *cf, const char *payload) {
     size_t len = (size_t) cf->offset;
@@ -543,6 +570,14 @@ static struct fd *ckpt_rebuild_anon(struct ckpt_restore_state *st,
             return ERR_PTR(_EINVAL);
         memcpy(&d, payload, sizeof(d));
         return eventfd_ckpt_new(d.val, d.semaphore != 0);
+    }
+    case CKPT_FD_NTSYNC: {
+        struct ntsync_ckpt d;
+        if (len != sizeof(d))
+            return ERR_PTR(_EINVAL);
+        memcpy(&d, payload, sizeof(d));
+        struct ntsync_dev *dev = ckpt_ntsync_dev(st, d.dev);
+        return dev == NULL ? ERR_PTR(_ENOMEM) : ntsync_ckpt_new(dev, &d);
     }
     case CKPT_FD_SIGNALFD: {
         uint64_t mask;
@@ -598,7 +633,8 @@ static struct fd *ckpt_rebuild_anon(struct ckpt_restore_state *st,
 }
 
 static bool ckpt_kind_is_anon(uint32_t kind) {
-    return (kind >= CKPT_FD_EPOLL && kind <= CKPT_FD_MEMFD) || kind == CKPT_FD_NSFS;
+    return (kind >= CKPT_FD_EPOLL && kind <= CKPT_FD_MEMFD) || kind == CKPT_FD_NSFS ||
+            kind == CKPT_FD_NTSYNC;
 }
 
 // The epoll registrations, once every descriptor in the image exists. One

@@ -424,6 +424,9 @@ static void BootRepairCoreNodes(void) {
     EnsureCharacterDevice("/dev/random", S_IFCHR|0666, dev_make(MEM_MAJOR, DEV_RANDOM_MINOR));
     EnsureCharacterDevice("/dev/urandom", S_IFCHR|0666, dev_make(MEM_MAJOR, DEV_URANDOM_MINOR));
     EnsureCharacterDevice("/dev/fuse", S_IFCHR|0666, dev_make(MISC_MAJOR, DEV_FUSE_MINOR));
+    // Windows' waits and events for Wine (kernel/ntsync.c). Wine looks for the
+    // node each time it starts, and goes the slow way without it.
+    EnsureCharacterDevice("/dev/ntsync", S_IFCHR|0666, dev_make(MISC_MAJOR, DEV_NTSYNC_MINOR));
     // The virtual gamepad (fs/input.c), which the Display's on-screen pad
     // feeds. Registered here, before anything in the guest can look, so it is
     // there from boot as a plugged-in controller is: nothing in the guest

@@ -56,6 +56,7 @@ kernel_src = files(
     'seccomp.c',
     'aio.c',
     'eventfd.c',
+    'ntsync.c',
     'pidfd.c',
     'inotify.c',
     'ipc.c',

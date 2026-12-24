@@ -22,6 +22,9 @@
 #define MISC_MAJOR 10
 // /dev/fuse
 #define DEV_FUSE_MINOR 229
+// /dev/ntsync. Linux gives it whichever dynamic misc minor is free, so nothing
+// can depend on the number; 63 is where those began.
+#define DEV_NTSYNC_MINOR 63
 
 // --- tty devices ---
 // /dev/ttyX where X is minor

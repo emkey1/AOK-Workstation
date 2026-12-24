@@ -32,6 +32,8 @@ static int ckpt_describe_fd(struct ckpt_saved_fd *s) {
         s->offset = terminal != NULL
                 ? ckpt_tty_identity(terminal->type, terminal->num) : 0;
     }
+    if (s->kind == CKPT_FD_NTSYNC_DEV)
+        s->offset = ntsync_ckpt_dev_ident(s->fd);
     if (s->kind == CKPT_FD_PIPE) {
         // Only the READ end carries the contents: the bytes are in the
         // pipe once, and taking them from both ends would double them.

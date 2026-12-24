@@ -45,6 +45,29 @@ int epoll_ckpt_add(struct fd *ep, struct fd *target, int32_t guest_fd,
 bool eventfd_fd_is(struct fd *fd);
 struct fd *eventfd_ckpt_new(uint64_t val, bool semaphore);
 
+// ---- ntsync (kernel/ntsync.c) ----------------------------------------------
+//
+// An open of /dev/ntsync is an instance, and its objects are descriptors that
+// belong to it, possibly after the device's own is closed. Both name the
+// instance by `ident`: the restore makes one instance for each it meets,
+// reopens the device by path and joins it to that, and makes each object anew
+// inside it.
+struct ntsync_dev;
+struct ntsync_ckpt {
+    uint64_t dev;           // the instance's ident
+    uint32_t type;          // enum ntsync_type
+    uint32_t state[2];      // count, max; owner, count; or manual, signaled
+    uint32_t ownerdead;
+};
+bool ntsync_dev_fd_is(struct fd *fd);
+bool ntsync_obj_fd_is(struct fd *fd);
+uint64_t ntsync_ckpt_dev_ident(struct fd *fd);
+void ntsync_ckpt_describe(struct fd *fd, struct ntsync_ckpt *out);
+struct ntsync_dev *ntsync_ckpt_dev_new(void);
+void ntsync_ckpt_dev_release(struct ntsync_dev *dev);
+void ntsync_ckpt_dev_join(struct fd *fd, struct ntsync_dev *dev);
+struct fd *ntsync_ckpt_new(struct ntsync_dev *dev, const struct ntsync_ckpt *d);
+
 // ---- signalfd -------------------------------------------------------------
 bool signalfd_fd_is(struct fd *fd);
 uint64_t signalfd_ckpt_mask(struct fd *fd);

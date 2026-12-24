@@ -697,3 +697,4 @@ riscv64/riscv64_rvv_gadgets.c  run=riscv64
 riscv64/riscv64_rvv_ctrl.c     run=riscv64
 riscv64/riscv64_fp_rules.c     run=riscv64
 riscv64/riscv64_amo_align.c    run=riscv64
+ntsync_objects.c               run

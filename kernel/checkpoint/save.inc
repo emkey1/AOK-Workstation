@@ -402,6 +402,8 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
         return CKPT_FD_PIDFD;
     if (memfd_fd_is(fd))
         return CKPT_FD_MEMFD;
+    if (ntsync_obj_fd_is(fd))
+        return CKPT_FD_NTSYNC;
     // A namespace fd. atop's logging daemon keeps one open (fd 5, from
     // /proc/1/ns/...), and with no rule every suspend on a root running it
     // was refused: "fd 5 is a special file on unknown with no restore rule".
@@ -485,7 +487,7 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
     // /dev/null as a console gave a backgrounded `sleep &` a tty for stdin,
     // which is the opposite of what putting it on /dev/null was for.
     if (S_ISCHR(fd->type) && generic_getpath_backing(fd, path) >= 0 && path[0] == '/')
-        return CKPT_FD_CHR;
+        return ntsync_dev_fd_is(fd) ? CKPT_FD_NTSYNC_DEV : CKPT_FD_CHR;
     // A pipe. AOK's pipes are HOST pipes with a struct fd over each end
     // (fs/pipe.c), so what has to travel is the pairing, the direction and
     // whatever bytes are still in flight -- not the object, which cannot

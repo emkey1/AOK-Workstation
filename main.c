@@ -348,6 +348,7 @@ static void setup_host_mounts(void) {
     ensure_dev_node("/dev/tty", TTY_ALTERNATE_MAJOR, DEV_TTY_MINOR);
     ensure_dev_node("/dev/ptmx", TTY_ALTERNATE_MAJOR, DEV_PTMX_MINOR);
     ensure_dev_node("/dev/fuse", MISC_MAJOR, DEV_FUSE_MINOR);
+    ensure_dev_node("/dev/ntsync", MISC_MAJOR, DEV_NTSYNC_MINOR);
     // The GPU render node (fs/virtgpu.c), when the renderer is built in:
     // crw-rw-rw- as a Linux render node, which any user may open.
     if (virtgpu_available()) {

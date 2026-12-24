@@ -18,6 +18,12 @@
 // the exec, so the executable is its only holder (runc's), and the memfd also
 // kept open as fd 50, which must come back as the same file.
 //
+// ntsync: /dev/ntsync and its objects (kernel/ntsync.c), each with its state,
+// still one instance: they are waited for together, through a descriptor of
+// the device opened before the checkpoint. A child is asleep in a wait across
+// it, on an event it shares, and is woken by its parent afterwards. And
+// ntsync-orphan: an object whose device's descriptor was closed.
+//
 // memfd-shared: a second description of the same memfd, opened read-only
 // through /proc/self/fd, comes back as a description of the SAME memfd -- a
 // write through the first is read through the second -- each at its own
@@ -34,6 +40,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
@@ -43,9 +50,38 @@
 #include <poll.h>
 #include <errno.h>
 #include <sched.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
+
+struct nt_pair { uint32_t a, b; };
+struct nt_wait {
+    uint64_t timeout, objs;
+    uint32_t count, index, flags, owner, alert, pad;
+};
+#define NT_CREATE_SEM   _IOW('N', 0x80, struct nt_pair)
+#define NT_WAIT_ANY     _IOWR('N', 0x82, struct nt_wait)
+#define NT_WAIT_ALL     _IOWR('N', 0x83, struct nt_wait)
+#define NT_CREATE_MUTEX _IOW('N', 0x84, struct nt_pair)
+#define NT_MUTEX_KILL   _IOW('N', 0x86, uint32_t)
+#define NT_CREATE_EVENT _IOW('N', 0x87, struct nt_pair)
+#define NT_EVENT_SET    _IOR('N', 0x88, uint32_t)
+#define NT_SEM_READ     _IOR('N', 0x8b, struct nt_pair)
+#define NT_MUTEX_READ   _IOR('N', 0x8c, struct nt_pair)
+#define NT_EVENT_READ   _IOR('N', 0x8d, struct nt_pair)
+
+static int nt_make(int dev, unsigned long cmd, uint32_t a, uint32_t b) {
+    struct nt_pair p = {a, b};
+    return ioctl(dev, cmd, &p);
+}
+static int nt_wait(int dev, unsigned long cmd, const int *objs, uint32_t n, uint64_t timeout,
+        uint32_t *index) {
+    struct nt_wait w = {.timeout = timeout, .objs = (uintptr_t) objs, .count = n, .owner = 7};
+    int r = ioctl(dev, cmd, &w);
+    *index = w.index;
+    return r;
+}
 
 static void check(const char *what, int ok, const char *detail) {
     printf("%s %s%s%s\n", ok ? "OK" : "FAIL", what, detail[0] ? ": " : "", detail);
@@ -163,6 +199,29 @@ int main(int argc, char **argv) {
     int nspid = open("/proc/self/ns/pid", O_RDONLY);
     int nsuts = open("/proc/self/ns/uts", O_RDONLY);
 
+    // ntsync. The child sleeps with a deadline two minutes off, which the
+    // restored clocks have to keep.
+    int nt = open("/dev/ntsync", O_RDONLY);
+    int nsem = nt_make(nt, NT_CREATE_SEM, 3, 9);
+    int nmut = nt_make(nt, NT_CREATE_MUTEX, 55, 2);
+    uint32_t dead = 55;
+    ioctl(nmut, NT_MUTEX_KILL, &dead);
+    int nev = nt_make(nt, NT_CREATE_EVENT, 1, 1);
+    int nshared = nt_make(nt, NT_CREATE_EVENT, 0, 0);
+    int nt2 = open("/dev/ntsync", O_RDONLY);
+    int norphan = nt_make(nt2, NT_CREATE_SEM, 5, 6);
+    close(nt2);
+    pid_t nchild = fork();
+    if (nchild == 0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint32_t index;
+        int r = nt_wait(nt, NT_WAIT_ANY, &nshared, 1,
+                        (uint64_t) (ts.tv_sec + 120) * 1000000000ull, &index);
+        _exit(r == 0 && index == 0 ? 9 : 10);
+    }
+    usleep(200000);
+
     // Everything is set up: say so. The harness checkpoints the moment this
     // file exists (ISH_CHECKPOINT_AFTER=@...) rather than a fixed time after
     // the CLI started, which on a slow boot was before this ran at all. The
@@ -184,6 +243,33 @@ int main(int argc, char **argv) {
     ssize_t r = read(efd, &got, sizeof(got));
     snprintf(d, sizeof(d), "read=%zd value=%llu", r, (unsigned long long) got);
     check("eventfd", r == 8 && got == 41, d);
+
+    // ntsync: the state of each, then all of them at once through the device.
+    struct nt_pair s = {0}, m = {1, 1}, e = {0};
+    int r1 = ioctl(nsem, NT_SEM_READ, &s);
+    int r2 = ioctl(nmut, NT_MUTEX_READ, &m), e2 = errno;
+    int r3 = ioctl(nev, NT_EVENT_READ, &e);
+    uint32_t index = 99;
+    int all[3] = {nsem, nmut, nev};
+    int r4 = nt_wait(nt, NT_WAIT_ALL, all, 3, 0, &index), e4 = errno;
+    snprintf(d, sizeof(d), "sem %d %u/%u mutex %d(%d) %u/%u event %d %u/%u all %d(%d) index %u",
+             r1, s.a, s.b, r2, e2, m.a, m.b, r3, e.a, e.b, r4, e4, index);
+    check("ntsync", r1 == 0 && s.a == 3 && s.b == 9 && r2 < 0 && e2 == EOWNERDEAD &&
+          m.a == 0 && m.b == 0 && r3 == 0 && e.a == 1 && e.b == 1 &&
+          r4 < 0 && e4 == EOWNERDEAD && index == 0, d);
+    int nst = 0;
+    pid_t nearly = waitpid(nchild, &nst, WNOHANG);
+    uint32_t prev = 99;
+    ioctl(nshared, NT_EVENT_SET, &prev);
+    pid_t late = waitpid(nchild, &nst, 0);
+    snprintf(d, sizeof(d), "early=%d late=%d status=%#x prev=%u", (int) nearly, (int) late, nst, prev);
+    check("ntsync-wait", nearly == 0 && late == nchild && WIFEXITED(nst) &&
+          WEXITSTATUS(nst) == 9 && prev == 0, d);
+    s = (struct nt_pair) {0};
+    r1 = ioctl(norphan, NT_SEM_READ, &s);
+    r2 = nt_wait(nt, NT_WAIT_ANY, &norphan, 1, 0, &index), e2 = errno;
+    snprintf(d, sizeof(d), "read=%d %u/%u, through another instance %d(%d)", r1, s.a, s.b, r2, e2);
+    check("ntsync-orphan", r1 == 0 && s.a == 5 && s.b == 6 && r2 < 0 && e2 == EINVAL, d);
 
     // signalfd: the mask, by receiving the signal it names.
     kill(getpid(), SIGUSR2);

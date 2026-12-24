@@ -128,6 +128,7 @@
 #define _EREMOTEIO    -121 /* Remote I/O error */
 #define _EDQUOT       -122 /* Quota exceeded */
 #define _ECANCELED    -125 /* Operation Canceled */
+#define _EOWNERDEAD   -130 /* Owner died */
 
 
 int err_map(int err);

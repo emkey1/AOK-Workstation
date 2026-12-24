@@ -126,7 +126,7 @@ regular file sitting at that path, quietly accumulating every byte anything ever
 writes to it. `setup_host_mounts()` in [main.c](../../main.c) repairs the
 standard set at every boot, and reading that function is a good way to see the
 shape of the problem: `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
-`/dev/tty`, `/dev/ptmx`, `/dev/fuse`, `/dev/kmsg`, `/dev/tty0`, `/dev/tty1`,
+`/dev/tty`, `/dev/ptmx`, `/dev/fuse`, `/dev/ntsync`, `/dev/kmsg`, `/dev/tty0`, `/dev/tty1`,
 `/dev/console`, the `/dev/fd` symlinks that bash process substitution needs, a
 `/dev/pts` to mount devpts on, and a `/dev/shm` with mode 1777 because
 `wlroots` could not allocate a keymap without it. Each of those lines is a

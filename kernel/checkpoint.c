@@ -155,8 +155,14 @@ enum ckpt_fd_kind {
     // A namespace fd (an open /proc/<pid>/ns/* link): which kind, a uint32
     // CLONE_NEW* after the record. Rebuilt on the system's namespace of that
     // kind -- the only one there is, except for a private UTS or IPC
-    // namespace, which is refused. Last, so no older kind is renumbered.
+    // namespace, which is refused.
     CKPT_FD_NSFS,
+    // /dev/ntsync, reopened by its path and joined to its instance (`offset`
+    // says which), and one of that instance's objects, rebuilt from the
+    // struct ntsync_ckpt after the record. Last, so no older kind is
+    // renumbered.
+    CKPT_FD_NTSYNC_DEV,
+    CKPT_FD_NTSYNC,
 };
 
 // Which KIND of terminal a process's standard streams were on. The two are
@@ -223,6 +229,8 @@ static const char *ckpt_kind_name(uint32_t kind) {
         case CKPT_FD_MEMFD: return "memfd";
         case CKPT_FD_FIFO: return "fifo";
         case CKPT_FD_NSFS: return "nsfs";
+        case CKPT_FD_NTSYNC_DEV: return "ntdev";
+        case CKPT_FD_NTSYNC: return "ntobj";
         default: return "?";
     }
 }

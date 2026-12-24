@@ -387,7 +387,18 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
     }
     if (cf.kind == CKPT_FD_FILE && fd->ops->lseek != NULL)
         fd->ops->lseek(fd, (off_t_) cf.offset, LSEEK_SET);
-    fd->offset = cf.offset;
+    if (cf.kind == CKPT_FD_NTSYNC_DEV) {
+        // Its instance, not a new one: its objects are waited for through it.
+        struct ntsync_dev *dev = ckpt_ntsync_dev(st, cf.offset);
+        if (dev == NULL) {
+            fd_close(fd);
+            return _ENOMEM;
+        }
+        if (ntsync_dev_fd_is(fd))
+            ntsync_ckpt_dev_join(fd, dev);
+    } else {
+        fd->offset = cf.offset;
+    }
     if ((err = ckpt_id_put(st, cf.id, fd)) < 0)
         return err;
     // A fresh task's table holds three descriptors; the image may name
@@ -1664,6 +1675,9 @@ out:
     for (uint32_t i = 0; i < st.memfd_count; i++)
         fd_close(st.memfds[i].fd);
     free(st.memfds);
+    for (uint32_t i = 0; i < st.ntsync_count; i++)
+        ntsync_ckpt_dev_release(st.ntsyncs[i].dev);
+    free(st.ntsyncs);
     free(st.by_id);
     free(st.pipes);
     free(st.sets);

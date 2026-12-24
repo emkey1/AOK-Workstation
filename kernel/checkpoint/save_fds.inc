@@ -35,6 +35,13 @@ static int ckpt_describe_anon(struct ckpt_saved_fd *s) {
         blob = ckpt_memdup(&d, len);
         break;
     }
+    case CKPT_FD_NTSYNC: {
+        struct ntsync_ckpt d;
+        ntsync_ckpt_describe(s->fd, &d);
+        len = sizeof(d);
+        blob = ckpt_memdup(&d, len);
+        break;
+    }
     case CKPT_FD_SIGNALFD: {
         uint64_t mask = signalfd_ckpt_mask(s->fd);
         len = sizeof(mask);
