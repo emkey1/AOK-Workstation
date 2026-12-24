@@ -43,6 +43,8 @@ struct real_poll_event {
 };
 static void *rpe_data(struct real_poll_event *rpe);
 static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd);
+// The host will not repeat this event while its cause lasts.
+static bool rpe_said_once(struct real_poll_event *rpe);
 // `precise`: the timeout is the guest's own deadline rather than one of
 // poll_wait's caps, and is worth waking on time for.
 static int real_poll_wait(struct real_poll *real, struct real_poll_event *events, int max,
@@ -53,6 +55,7 @@ static int real_poll_collect(struct real_poll *real, struct real_poll_event *eve
         bool *more);
 static inline bool poll_fd_has_host_wait(struct poll_fd *pollfd);
 static int poll_sync_host_locked(struct poll *poll, struct fd *fd);
+static bool poll_collect_host_locked(struct poll *poll_, bool level_too);
 static void poll_fd_free(struct poll_fd *poll_fd);
 
 
@@ -231,6 +234,7 @@ static void poll_fd_note_event_locked(struct poll_fd *poll_fd, int events) {
     int interest = poll_fd->types & ~(POLL_EDGETRIGGERED | POLL_ONESHOT | POLL_EXCLUSIVE);
     if ((poll_fd->types & POLL_EDGETRIGGERED) && (events & (interest | POLL_HUP | POLL_ERR)))
         poll_fd->triggered_types = 0;
+    poll_fd->look = true;
 }
 
 // *refused (when asked): the caller had no room for a report that was due.
@@ -308,8 +312,68 @@ static int poll_deliver_ready_locked(struct poll *poll_, struct poll_fd *poll_fd
     return res;
 }
 
-static int poll_scan_ready_locked(struct poll *poll_, poll_callback_t callback, void *context) {
-    poll_drain_host_locked(poll_);
+// How long a quiet level-triggered host registration may go without a look.
+#define POLL_FULL_LOOK_NS (100 * 1000 * 1000ull)
+
+static bool poll_fd_quiet(struct poll_fd *poll_fd) {
+    if (!poll_fd->host_level || poll_fd->look || poll_fd->host_events != 0)
+        return false;
+    // Its error queue is a second host socket (sock_poll), which nothing
+    // watches: only a look finds an error there.
+    struct fd *fd = poll_fd->fd;
+    return !(fd->ops == &socket_fdops && fd->socket.ipv6_recverr);
+}
+
+// Whether this scan may skip the quiet registrations. A look at a host file is
+// a host poll() -- two system calls, and about 5us for an idle pipe on Darwin
+// -- and a wait scans twice, so a set of N files cost 2N looks for every
+// event. wineserver keeps three descriptors for every thread of every Windows
+// program: ssbert's trace of it under a game had 1.1ms of CPU in each
+// epoll_wait, 98% of all its system time.
+//
+// The host already knows which files are ready. A level-triggered watch is
+// returned by every collection for as long as the file is ready, so one that
+// was quiet when last looked at, and that the host does not name now, still
+// is: one system call answers for all of them.
+//
+// What the host does not say -- a connection AOK itself has given up on
+// (conn_dead), or a transition Darwin misses -- was found by looking, so every
+// file still gets a look when 100ms have passed since the last time, on the
+// first scan after a suspension, and when a host wait runs out (`full`). A
+// wait that starts after a pause therefore looks at everything, as before;
+// only a loop that waits many times in 100ms skips.
+static bool poll_may_skip_quiet_locked(struct poll *poll_, bool full) {
+    bool level = false, quiet = false;
+    struct poll_fd *poll_fd;
+    list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
+        if (!poll_fd->host_level)
+            continue;
+        level = true;
+        if (poll_fd_quiet(poll_fd)) {
+            quiet = true;
+            break;
+        }
+    }
+    if (!level)
+        return false;
+    struct timespec ts = timespec_now(CLOCK_MONOTONIC);
+    uint64_t now = (uint64_t) ts.tv_sec * 1000000000 + (uint64_t) ts.tv_nsec;
+    unsigned gen = atomic_load_explicit(&poll_host_resume_gen, memory_order_relaxed);
+    if (!full && quiet && poll_->host_resume_seen == gen &&
+            now - poll_->full_look_ns < POLL_FULL_LOOK_NS)
+        return true;
+    poll_->full_look_ns = now;
+    return false;
+}
+
+// `full`: look at every registration, whatever the host says of it.
+static int poll_scan_ready_locked(struct poll *poll_, poll_callback_t callback, void *context,
+                                  bool full) {
+    bool skip_quiet = poll_may_skip_quiet_locked(poll_, full);
+    // More ready files than one collection takes: some may not have been
+    // named, so this scan looks for itself.
+    if (!poll_collect_host_locked(poll_, skip_quiet))
+        skip_quiet = false;
     int res = 0;
     struct poll_fd *poll_fd, *tmp;
     list_for_each_entry_safe(&poll_->poll_fds, poll_fd, tmp, fds) {
@@ -324,11 +388,14 @@ static int poll_scan_ready_locked(struct poll *poll_, poll_callback_t callback, 
         // by this look, and then its event, still queued, by the next wait.
         if (poll_fd->host_edges && poll_fd->host_events == 0)
             continue;
+        if (skip_quiet && poll_fd_quiet(poll_fd))
+            continue;
         int raw_poll_types = poll_fd->host_events;
         if (fd->ops->poll)
             raw_poll_types |= fd->ops->poll(fd);
         int poll_types = raw_poll_types;
         poll_types &= poll_fd->types | POLL_HUP | POLL_ERR | POLL_NVAL;
+        poll_fd->look = poll_types != 0;
         if (poll_wait_trace_enabled()) {
             char path[MAX_PATH];
             path[0] = '\0';
@@ -380,6 +447,7 @@ struct poll *poll_create(void) {
     list_init(&poll->poll_fds);
     list_init(&poll->pollfd_freelist);
     poll->owner_fd = NULL;
+    poll->full_look_ns = 0;
     poll->host_resume_seen = atomic_load_explicit(&poll_host_resume_gen, memory_order_relaxed);
     lock_init(&poll->lock, "poll_create\0");
     return poll;
@@ -421,6 +489,7 @@ static struct poll_fd *poll_find_fd(struct poll *poll, struct fd *fd, fd_t guest
 static int poll_sync_host_locked(struct poll *poll, struct fd *fd) {
     int types = 0;
     bool all_edge_triggered = true;
+    bool all_level_triggered = true;
     struct poll_fd *canonical = NULL, *poll_fd;
     list_for_each_entry(&poll->poll_fds, poll_fd, fds) {
         if (poll_fd->fd != fd || !poll_fd_has_host_wait(poll_fd))
@@ -439,6 +508,10 @@ static int poll_sync_host_locked(struct poll *poll, struct fd *fd) {
             types |= POLL_HUP;
         if (!(poll_fd->types & POLL_EDGETRIGGERED))
             all_edge_triggered = false;
+        // Nothing on the host watches for POLL_PRI (real_poll_update), so a
+        // registration that wants it hears of it only from a look.
+        if (poll_fd->types & (POLL_EDGETRIGGERED | POLL_PRI))
+            all_level_triggered = false;
     }
     if (canonical == NULL)
         return real_poll_update(&poll->real, fd->real_fd, 0, NULL);
@@ -451,11 +524,15 @@ static int poll_sync_host_locked(struct poll *poll, struct fd *fd) {
     // Anything else -- a device, a mix of level- and edge-triggered
     // registrations, whose host watch is level-triggered -- keeps the scan's
     // look at the file.
-    bool host_edges = all_edge_triggered &&
-        (S_ISSOCK(fd->stat.mode) || S_ISFIFO(fd->stat.mode));
+    bool reliable = S_ISSOCK(fd->stat.mode) || S_ISFIFO(fd->stat.mode);
     list_for_each_entry(&poll->poll_fds, poll_fd, fds) {
-        if (poll_fd->fd == fd && poll_fd_has_host_wait(poll_fd))
-            poll_fd->host_edges = host_edges;
+        if (poll_fd->fd != fd || !poll_fd_has_host_wait(poll_fd))
+            continue;
+        poll_fd->host_once = all_edge_triggered;
+        poll_fd->host_edges = reliable && all_edge_triggered;
+        poll_fd->host_level = reliable && all_level_triggered;
+        // The watch is being programmed afresh.
+        poll_fd->look = true;
     }
     return real_poll_update(&poll->real, fd->real_fd, types, canonical);
 }
@@ -489,7 +566,17 @@ static struct poll_fd *poll_find_ptr(struct poll *poll, struct poll_fd *candidat
 // scan as well, which adds them to what the file's own poll reports -- the
 // host can know of an end of file a fresh look does not show (see the
 // delivery after the host wait in poll_wait).
-static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_event *event) {
+//
+// `collected`: taken by a collection before a scan rather than by the wait
+// itself. From a level-triggered watch that only means the file wants a look,
+// and the look decides, as it did when every scan looked at every file: the
+// host says it again for as long as it is true. It is not news either, so an
+// edge-triggered registration sharing the watch (a dup'd descriptor) must not
+// take it for an event, or it reports the same data at every wait. An event
+// the host says once (a filter armed for the hangup alone, see
+// real_poll_update) is kept like the wait's.
+static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_event *event,
+                                        bool collected) {
     struct poll_fd *candidate = rpe_data(event);
     struct poll_fd *owner = poll_find_ptr(poll_, candidate);
     // The notify pipe (no udata), and a watch of a registration since removed.
@@ -500,6 +587,10 @@ static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_eve
     list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
         if (poll_fd->fd != owner->fd)
             continue;
+        if (collected && !poll_fd->host_once && !rpe_said_once(event)) {
+            poll_fd->look = true;
+            continue;
+        }
         poll_fd_note_event_locked(poll_fd, host_events);
         poll_fd->host_events |= host_events;
     }
@@ -520,11 +611,13 @@ static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_eve
 // trusts the edge, as Go's and tokio's do. Now such a registration reports
 // only events collected here or by the host wait, each of them once.
 //
-// Only a poll with such a watch needs it; every other poll, and every
-// poll(2) and select(2), pays nothing.
+// A poll with such a watch needs it, and so does a scan that will skip the
+// level-triggered registrations the host does not name (`level_too`, see
+// poll_may_skip_quiet_locked); any other poll pays nothing. False when the
+// host may have had more to say than was collected.
 static void poll_fd_recheck_locked(struct poll_fd *poll_fd);
 
-void poll_drain_host_locked(struct poll *poll_) {
+static bool poll_collect_host_locked(struct poll *poll_, bool level_too) {
     bool edge_watched = false;
     struct poll_fd *poll_fd;
     list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
@@ -533,8 +626,6 @@ void poll_drain_host_locked(struct poll *poll_) {
             break;
         }
     }
-    if (!edge_watched)
-        return;
     // Back from a suspension: look once at every host-edge registration,
     // since the host may have changed a socket there without an event -- see
     // poll_note_host_resume.
@@ -546,6 +637,8 @@ void poll_drain_host_locked(struct poll *poll_) {
                 poll_fd_recheck_locked(poll_fd);
         }
     }
+    if (!edge_watched && !level_too)
+        return true;
     // A level-triggered watch in the same poll is returned by every
     // collection for as long as it stays ready, so "until the host has
     // nothing" is not a way to stop: bound the rounds instead.
@@ -554,10 +647,15 @@ void poll_drain_host_locked(struct poll *poll_) {
         bool more = false;
         int n = real_poll_collect(&poll_->real, e, sizeof(e) / sizeof(e[0]), &more);
         for (int i = 0; i < n; i++)
-            poll_note_host_event_locked(poll_, &e[i]);
+            poll_note_host_event_locked(poll_, &e[i], true);
         if (!more)
-            break;
+            return true;
     }
+    return false;
+}
+
+void poll_drain_host_locked(struct poll *poll_) {
+    poll_collect_host_locked(poll_, false);
 }
 
 // Arming an edge-triggered registration (ADD, or MOD, which re-arms it) is an
@@ -683,7 +781,10 @@ int poll_add_fd(struct poll *poll, struct fd *fd, fd_t guest_fd, int types, unio
     poll_fd->info = info;
     poll_fd->triggered_types = 0;
     poll_fd->host_events = 0;
+    poll_fd->host_once = false;
     poll_fd->host_edges = false;
+    poll_fd->host_level = false;
+    poll_fd->look = true;
     poll_fd->disarmed = false;
 
     list_add(&fd->poll_fds, &poll_fd->polls);
@@ -1008,7 +1109,7 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
     while (true) {
         // check if any fds are ready
         struct poll_fd *poll_fd;
-        res += poll_scan_ready_locked(poll_, callback, context);
+        res += poll_scan_ready_locked(poll_, callback, context, false);
         if (res > 0)
             break;
 
@@ -1254,7 +1355,7 @@ poll_wait_done:
             // Re-probe once before timing out. The host wait backend can miss
             // a transition even when a direct readiness probe already says the
             // fd is ready.
-            res += poll_scan_ready_locked(poll_, callback, context);
+            res += poll_scan_ready_locked(poll_, callback, context, true);
             // If nothing is ready but a guest signal slipped in while we were
             // blocked, the wait was interrupted, not idle: return EINTR rather
             // than a 0 (timeout). The notify-pipe wake normally tears us out
@@ -1375,9 +1476,9 @@ poll_wait_done:
                            fd != NULL ? (void *) fd->ops : NULL);
                 }
             }
-            poll_note_host_event_locked(poll_, &e[i]);
+            poll_note_host_event_locked(poll_, &e[i], false);
         }
-        res += poll_scan_ready_locked(poll_, callback, context);
+        res += poll_scan_ready_locked(poll_, callback, context, false);
 
         while (poll_->notify_pipe[0] != -1) {
             char byte;
@@ -1440,13 +1541,31 @@ void poll_destroy(struct poll *poll) {
     struct poll_fd *poll_fd;
     struct poll_fd *tmp;
 
-    list_for_each_entry_safe(&poll->poll_fds, poll_fd, tmp, fds) {
-        lock(&poll_fd->fd->poll_lock, 0);
+    // Nobody can add to this poll any more, but a watched file can still be
+    // closed under it, by another process that held the last reference
+    // (poll_cleanup_fd), or be woken (poll_wakeup). Both come here through the
+    // file: its poll_lock, then this poll's lock. The walk took neither side
+    // of that, so a process exiting as another closed the epoll fd had the
+    // poll freed under its cleanup, and AOK crashed. So take the poll's lock,
+    // and the file's only if it is free; whoever has it wants this lock next,
+    // so let them finish. With the lock held and the list empty, nobody is
+    // left who can reach the poll: they get to it only through an entry.
+    lock(&poll->lock, 0);
+    while (!list_empty(&poll->poll_fds)) {
+        poll_fd = list_first_entry(&poll->poll_fds, struct poll_fd, fds);
+        struct fd *fd = poll_fd->fd;
+        if (trylock(&fd->poll_lock) != 0) {
+            unlock(&poll->lock);
+            sched_yield();
+            lock(&poll->lock, 0);
+            continue;
+        }
         list_remove(&poll_fd->polls);
         list_remove(&poll_fd->fds);
-        unlock(&poll_fd->fd->poll_lock);
+        unlock(&fd->poll_lock);
         free(poll_fd);
     }
+    unlock(&poll->lock);
 
     list_for_each_entry_safe(&poll->pollfd_freelist, poll_fd, tmp, fds) {
         list_remove(&poll_fd->fds);
@@ -1502,6 +1621,11 @@ static void *rpe_data(struct real_poll_event *rpe) {
 }
 static int rpe_events(struct real_poll_event *rpe, struct poll_fd *UNUSED(pfd)) {
     return rpe->real.events;
+}
+// Only an EPOLLET watch is not repeated, and epoll does not say which that was:
+// poll_fd.host_once does.
+static bool rpe_said_once(struct real_poll_event *UNUSED(rpe)) {
+    return false;
 }
 
 #elif HAVE_KQUEUE
@@ -1693,6 +1817,10 @@ static int real_poll_collect(struct real_poll *real, struct real_poll_event *eve
 
 static void *rpe_data(struct real_poll_event *rpe) {
     return rpe->real.udata;
+}
+
+static bool rpe_said_once(struct real_poll_event *rpe) {
+    return (rpe->real.flags & EV_CLEAR) != 0;
 }
 
 static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd) {

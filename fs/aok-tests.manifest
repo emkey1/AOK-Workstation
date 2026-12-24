@@ -351,6 +351,8 @@ epoll_eloop.c                  run
 epoll_exclusive.c              run
 epoll_dup_add.c                run
 epoll_edge_triggered.c         run
+epoll_quiet_set.c              run
+epoll_close_race.c             run
 ptrace_exit_kill.c             run
 ptrace_tracee_exit.c           run
 ptrace_strace_startup.c        run

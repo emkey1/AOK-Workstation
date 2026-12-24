@@ -32,6 +32,10 @@ struct poll {
     // host-edge registrations after a suspension.
     unsigned host_resume_seen;
 
+    // When a scan last looked at every level-triggered host registration, on
+    // the monotonic clock in ns; 0 for never. See poll_scan_ready_locked.
+    uint64_t full_look_ns;
+
     // When this poll belongs to an epoll FD (kernel/epoll.c), the owning
     // struct fd -- so a wakeup on a member can cascade to whoever is
     // polling the epoll fd itself (epoll-inside-epoll, e.g. systemd's
@@ -70,12 +74,24 @@ struct poll_fd {
     // (poll_note_host_event_locked). The scan adds them to what it finds and
     // clears them once they are reported.
     int host_events;
+    // The host watch is edge-triggered, every registration of the file here
+    // being EPOLLET: an event is said once. Kept by poll_sync_host_locked.
+    bool host_once;
     // The host reports this file's events edge-triggered (EV_CLEAR, which
     // every registration of it here being EPOLLET arms) and reliably -- a
     // socket, a pipe or a FIFO. Such a registration reports only an event
     // collected from the host, never a readiness a scan happens to see:
     // see poll_drain_host_locked. Kept by poll_sync_host_locked.
     bool host_edges;
+    // The host watches this file level-triggered (every registration of it
+    // here is) and reliably -- again a socket, a pipe or a FIFO. A scan may
+    // then leave it alone while it is quiet, and take the host's word for
+    // that: see poll_scan_ready_locked. Kept by poll_sync_host_locked.
+    bool host_level;
+    // For a host_level registration: something may have changed since a scan
+    // last looked at the file and found nothing to report. Set by arming, by
+    // any event, and by every look that does find something.
+    bool look;
     // An EPOLLONESHOT registration that has reported, waiting for
     // EPOLL_CTL_MOD. It reports nothing until then, a hangup included.
     bool disarmed;
@@ -156,8 +172,8 @@ int poll_wait(struct poll *poll, poll_callback_t callback, void *context, struct
 // watches, noting each event against its registrations (fs/poll.c). Caller
 // holds poll->lock.
 void poll_drain_host_locked(struct poll *poll);
-// does not lock the poll because lock ordering, you must ensure no other
-// thread will add or remove fds from this poll
+// You must ensure no other thread will add fds to this poll or wait on it. A
+// watched file closed or woken by another thread meanwhile is fine.
 void poll_destroy(struct poll *poll);
 
 // for fd_close
