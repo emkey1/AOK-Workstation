@@ -16,15 +16,17 @@
 // (refcount == size / PAGE_SIZE) is only right for a mapping that never forked
 // AND never had a page unmapped out of it, because refcount counts page-table
 // ENTRIES with no record of whose they are. So each struct data carries the
-// owners itself, maintained at the FIVE and only five sites where refcount
-// changes -- pt_map, pt_unmap_always_unlocked, pt_dup, pt_move and
-// pt_copy_on_write. That the list is complete is not an assumption: section 2.5
+// owners itself, maintained at the SIX and only six sites where refcount
+// changes -- pt_map, pt_unmap_always_unlocked, pt_alias, pt_move,
+// pt_copy_on_write and pt_share. That the list is complete is not an assumption: section 2.5
 // re-derived it three times independently, over every write to
 // data::refcount and every assignment of a pt_entry's data field in the tree,
 // and closed the back doors (there is no structural copy of entries anywhere,
 // mm_copy's whole-struct copy is repaired by mem_init's fresh pgdir_root
 // before the child is reachable, and mem_set_page_limit only runs on an empty
-// mem). A sixth site would silently break this; there must not be one.
+// mem). pt_share came later, for a restored session's shared memory, and keeps
+// the records as pt_copy_on_write does. A site that did not would silently
+// break this; there must not be one.
 //
 // TWO RULES make the two-slots-plus-overflow encoding exact rather than merely
 // conservative, and both were found by attacking the original design:

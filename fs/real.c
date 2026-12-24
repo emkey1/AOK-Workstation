@@ -1373,6 +1373,8 @@ int host_fd_mmap(int host_fd, struct mem *mem, page_t start, pages_t pages, off_
     size_t map_len = (pages * PAGE_SIZE) + correction;
     char *memory = MAP_FAILED;
     int guest_prot = prot;
+    // The host mapping is the file's own pages, whichever kind the guest's is.
+    bool maps_file = (mmap_flags & MAP_SHARED) != 0;
 #if __APPLE__
     // A private mapping shows what others write to the file until the guest
     // writes the page itself: Linux maps the page cache, and copies a page on
@@ -1386,8 +1388,10 @@ int host_fd_mmap(int host_fd, struct mem *mem, page_t start, pages_t pages, off_
     // host will not map shared keeps the snapshot.
     if (flags & MMAP_PRIVATE) {
         memory = mmap(NULL, map_len, PROT_READ, MAP_SHARED, host_fd, real_offset);
-        if (memory != MAP_FAILED)
+        if (memory != MAP_FAILED) {
             guest_prot |= P_COW;
+            maps_file = true;
+        }
     }
 #endif
     if (memory == MAP_FAILED)
@@ -1413,7 +1417,7 @@ int host_fd_mmap(int host_fd, struct mem *mem, page_t start, pages_t pages, off_
     struct pt_entry *pt = mem_pt(mem, start);
     struct stat real_stat;
     if (err != 0 || pt == NULL || pt->data == NULL ||
-            ((prot & P_WRITE) && !(mmap_flags & MAP_SHARED)) ||
+            ((prot & P_WRITE) && !maps_file) ||
             fstat(host_fd, &real_stat) != 0)
         return err;
     // Never-writable file-backed mappings can't be COW-broken or otherwise
@@ -1429,8 +1433,9 @@ int host_fd_mmap(int host_fd, struct mem *mem, page_t start, pages_t pages, off_
                 real_stat.st_dev, real_stat.st_ino, real_offset, pt->data->size);
     // What this mapping IS, so another mapping of the same file can be found
     // from it: a W^X JIT writes code through one and runs it through the other
-    // (jit_note_code_write).
-    if (mmap_flags & MAP_SHARED) {
+    // (jit_note_code_write). And a private mapping that follows its file, so a
+    // saved session can make it follow the file again (kernel/checkpoint).
+    if (maps_file) {
         pt->data->host_file_known = true;
         pt->data->host_dev = (uint64_t) real_stat.st_dev;
         pt->data->host_ino = (uint64_t) real_stat.st_ino;

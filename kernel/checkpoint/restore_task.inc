@@ -352,7 +352,16 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
         return 0;
     }
 
-    struct fd *fd = generic_open(path, ckpt_reopen_flags(cf.flags), 0);
+    struct fd *fd;
+    if (cf.kind == CKPT_FD_DELETED) {
+        if (cf.pipe_inode >= st->n_backings ||
+                st->backings[cf.pipe_inode].kind != CKPT_BACK_DELETED)
+            return _EINVAL;
+        fd = generic_open_realroot(st->backings[cf.pipe_inode].path,
+                                   ckpt_reopen_flags(cf.flags), 0);
+    } else {
+        fd = generic_open(path, ckpt_reopen_flags(cf.flags), 0);
+    }
     if (IS_ERR(fd)) {
         // A descriptor that cannot be reopened DEGRADES. It does not take
         // the session with it.
@@ -385,7 +394,7 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
             return err;
         }
     }
-    if (cf.kind == CKPT_FD_FILE && fd->ops->lseek != NULL)
+    if ((cf.kind == CKPT_FD_FILE || cf.kind == CKPT_FD_DELETED) && fd->ops->lseek != NULL)
         fd->ops->lseek(fd, (off_t_) cf.offset, LSEEK_SET);
     if (cf.kind == CKPT_FD_NTSYNC_DEV) {
         // Its instance, not a new one: its objects are waited for through it.
@@ -629,6 +638,24 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
                 return err;
             continue;
         }
+        if (m.kind == CKPT_MAP_BACKED || m.kind == CKPT_MAP_EMPTY) {
+            write_lock(&mem->lock);
+            if (m.kind == CKPT_MAP_BACKED) {
+                err = ckpt_map_backing(st, mem, &m, rec->pid);
+            } else {
+                // Reserved when it is big enough to be worth a slot, as a
+                // fresh mmap decides it.
+                err = pt_unmap_always(mem, start_page, (pages_t) m.pages) < 0 ? _EINVAL : 0;
+                if (err == 0 && !mem_lazy_reserve(mem, start_page, (pages_t) m.pages,
+                                                  m.flags & ~(P_ANONYMOUS | P_COW)))
+                    err = pt_map(mem, start_page, (pages_t) m.pages, NULL, 0,
+                                 (m.flags & ~P_COW) | P_ANONYMOUS);
+            }
+            write_unlock(&mem->lock);
+            if (err < 0)
+                return err;
+            continue;
+        }
         if (m.kind != CKPT_MAP_PAGES)
             return _EINVAL;
         write_lock(&mem->lock);
@@ -644,7 +671,12 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
         write_unlock(&mem->lock);
         if (err < 0)
             return err;
+        uint64_t present = 0;
         for (uint64_t pg = 0; pg < m.pages; pg++) {
+            if (pg % CKPT_PAGE_GROUP == 0 && (err = rd(f, &present, sizeof(present))) < 0)
+                return err;
+            if (!(present >> pg % CKPT_PAGE_GROUP & 1))
+                continue;   // zeroes, which it already is
             guest_addr_t addr = ((guest_addr_t) (start_page + pg)) << PAGE_BITS;
             write_lock(&mem->lock);
             char *dst = mem_ptr(mem, addr, MEM_WRITE);
@@ -661,6 +693,14 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
             return err;
     }
 
+    for (uint32_t i = 0; i < rec->n_shm_regions; i++) {
+        struct shm_ckpt_region r;
+        if ((err = rd(f, &r, sizeof(r))) < 0 || (err = shm_ckpt_region_new(mm, &r)) < 0)
+            return err;
+    }
+
+    mem->brk_reserve_start = (page_t) rec->brk_reserve_start;
+    mem->brk_reserve_end = (page_t) rec->brk_reserve_end;
     mm->brk = rec->brk;
     mm->start_brk = rec->start_brk;
     mm->vdso = rec->vdso;
@@ -1370,6 +1410,9 @@ static int ckpt_restore_locked(const char *host_path) {
     // sock_ckpt_rebuild binds a name whose directory has to exist.
     if ((err = ckpt_tmpfs_restore(f, h.n_tmpfs)) < 0)
         goto out;
+    // Then what the tasks share: some of it is files in those trees.
+    if ((err = ckpt_restore_backings(f, h.n_backings, &st)) < 0)
+        goto out;
 
     built = calloc(h.n_tasks, sizeof(*built));
     if (built == NULL) { err = _ENOMEM; goto out; }
@@ -1672,6 +1715,7 @@ out:
         fd_close(st.pipes[i].rd);
         fd_close(st.pipes[i].wr);
     }
+    ckpt_backings_done(&st, err < 0);
     for (uint32_t i = 0; i < st.memfd_count; i++)
         fd_close(st.memfds[i].fd);
     free(st.memfds);

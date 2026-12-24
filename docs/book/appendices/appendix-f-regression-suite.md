@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-696 C programs in `tests/manual/`, of which **647 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+697 C programs in `tests/manual/`, of which **647 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -78,6 +78,7 @@ does not say what it is for.
 | `checkpoint_pty_owner.c` | — | checkpoint_pty_owner.c -- a pty the guest made, owned by a user, across a checkpoint. Driven by checkpoint_pty_owner.sh. |
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
 | `checkpoint_seccomp/witness.c` | — | The process checkpoint_seccomp.sh saves and restores: sandboxed with a seccomp filter (getppid -> EPERM) that a second thread shares, and... |
+| `checkpoint_shared.c` | — | Memory that two mappings share is still shared after a checkpoint and a restore, and a file with no name left still has its contents. Run by... |
 | `checkpoint_sockpair.c` | — | checkpoint_sockpair.c -- local sockets across a checkpoint, the way udevd and dbus-daemon hold them. Driven by checkpoint_sockpair.sh, which sets... |
 | `checkpoint_threads.c` | — | checkpoint_threads.c -- a multi-threaded process across a checkpoint. Driven by checkpoint_threads.sh. |
 | `checkpoint_timers.c` | — | checkpoint_timers.c -- timers, pending signals and interrupted sleeps across a checkpoint. Driven by checkpoint_timers.sh. |

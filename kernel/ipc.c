@@ -677,6 +677,147 @@ void shm_ns_teardown(struct ipc_namespace *ns) {
     unlock(&ns->shm_lock);
 }
 
+// ---- checkpoint (kernel/sysvipc.h) -----------------------------------------
+//
+// Everything else is stopped while these run, so an id found stays found.
+
+bool shm_ckpt_nth(unsigned n, struct shm_ckpt *out, uintptr_t *shared_key) {
+    struct ipc_namespace *ns = &init_ipc_ns;
+    bool found = false;
+    lock(&ns->shm_lock, 0);
+    struct shm_segment *s;
+    list_for_each_entry(&ns->shm_segments, s, shm_segments) {
+        if (n-- != 0)
+            continue;
+        *out = (struct shm_ckpt) {
+            .id = s->id, .key = s->key, .size = s->size, .mode = s->mode,
+            .uid = s->uid, .gid = s->gid, .cuid = s->cuid, .cgid = s->cgid,
+            .cpid = s->cpid, .lpid = s->lpid,
+            .atime = s->atime, .dtime = s->dtime, .ctime = s->ctime,
+            .removed = s->removed,
+        };
+        *shared_key = (uintptr_t) s;
+        found = true;
+        break;
+    }
+    unlock(&ns->shm_lock);
+    return found;
+}
+
+uint64_t shm_ckpt_length(const struct shm_ckpt *s) {
+    return (uint64_t) PAGE_ROUND_UP(s->size) * PAGE_SIZE;
+}
+
+static struct shm_segment *shm_ckpt_find(int id) {
+    struct ipc_namespace *ns = &init_ipc_ns;
+    lock(&ns->shm_lock, 0);
+    struct shm_segment *s = shm_segment_find_by_id(ns, id);
+    unlock(&ns->shm_lock);
+    return s;
+}
+
+ssize_t shm_ckpt_io(int id, void *buf, size_t len, uint64_t off, bool write) {
+    struct shm_segment *s = shm_ckpt_find(id);
+    if (s == NULL)
+        return _EINVAL;
+    ssize_t n = write ? pwrite(s->fd, buf, len, (off_t) off)
+                      : pread(s->fd, buf, len, (off_t) off);
+    return n < 0 ? errno_map() : n;
+}
+
+int shm_ckpt_new(const struct shm_ckpt *c) {
+    if (c->size == 0 || c->size > SIZE_MAX / 2)
+        return _EINVAL;
+    struct ipc_namespace *ns = &init_ipc_ns;
+    struct shm_segment *segment = calloc(1, sizeof(*segment));
+    if (segment == NULL)
+        return _ENOMEM;
+    size_t length = (size_t) shm_ckpt_length(c);
+    int fd = shm_backing_create(length);
+    if (fd < 0) {
+        int err = errno_map();
+        free(segment);
+        return err;
+    }
+    *segment = (struct shm_segment) {
+        .key = c->key, .ns = ns, .id = c->id,
+        .size = (size_t) c->size, .alloc_size = length,
+        .pages = PAGE_ROUND_UP(c->size), .fd = fd,
+        .mode = (mode_t_) c->mode, .uid = c->uid, .gid = c->gid,
+        .cuid = c->cuid, .cgid = c->cgid, .cpid = c->cpid, .lpid = c->lpid,
+        .atime = (time_t_) c->atime, .dtime = (time_t_) c->dtime,
+        .ctime = (time_t_) c->ctime, .removed = c->removed != 0,
+    };
+    list_init(&segment->shm_segments);
+    lock(&ns->shm_lock, 0);
+    list_add_tail(&ns->shm_segments, &segment->shm_segments);
+    if (ns->shm_next_id <= c->id)
+        ns->shm_next_id = c->id + 1;
+    ipc_ns_hold(ns);
+    unlock(&ns->shm_lock);
+    return 0;
+}
+
+int shm_ckpt_map(int id, struct mem *mem, page_t start, pages_t pages,
+        uint64_t offset, unsigned flags) {
+    struct shm_segment *s = shm_ckpt_find(id);
+    if (s == NULL || offset > s->alloc_size ||
+            (uint64_t) pages * PAGE_SIZE > s->alloc_size - offset)
+        return _EINVAL;
+    // From the segment's start, as shmat maps it, so that a page's offset is
+    // its place in the segment (mem_shared_page_id).
+    size_t length = (size_t) offset + (size_t) pages * PAGE_SIZE;
+    void *mapping = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, 0);
+    int err = pt_map(mem, start, pages, mapping, (size_t) offset, flags);
+    if (err < 0) {
+        if (mapping != MAP_FAILED)
+            munmap(mapping, length);
+        return err;
+    }
+    mem_pt(mem, start)->data->shared_key = (uintptr_t) s;
+    return 0;
+}
+
+unsigned shm_ckpt_regions(struct mm *mm, struct shm_ckpt_region *out, unsigned max) {
+    unsigned n = 0;
+    struct shm_region *region;
+    list_for_each_entry(&mm->shm_regions, region, mm_regions) {
+        // Another namespace's segments do not travel, and its mappings come
+        // back as memory of their own.
+        if (region->segment->ns != &init_ipc_ns)
+            continue;
+        if (n < max)
+            out[n] = (struct shm_ckpt_region) {
+                .addr = region->addr, .pages = region->pages,
+                .id = region->segment->id,
+            };
+        n++;
+    }
+    return n;
+}
+
+int shm_ckpt_region_new(struct mm *mm, const struct shm_ckpt_region *r) {
+    struct shm_segment *s = shm_ckpt_find(r->id);
+    if (s == NULL)
+        return _EINVAL;
+    struct shm_region *region = malloc(sizeof(*region));
+    if (region == NULL)
+        return _ENOMEM;
+    *region = (struct shm_region) {
+        .segment = s, .addr = (guest_addr_t) r->addr, .pages = (pages_t) r->pages,
+    };
+    list_init(&region->mm_regions);
+    list_add_tail(&mm->shm_regions, &region->mm_regions);
+    lock(&s->ns->shm_lock, 0);
+    s->nattch++;
+    unlock(&s->ns->shm_lock);
+    return 0;
+}
+
+void shm_ckpt_discard(void) {
+    shm_ns_teardown(&init_ipc_ns);
+}
+
 void ipc_mm_init(struct mm *mm) {
     list_init(&mm->shm_regions);
 }

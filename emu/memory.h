@@ -572,7 +572,7 @@ struct data {
 
     // One byte per host frame (16 KiB on Apple silicon, so four guest pages)
     // of `size`: how many page-table entries, across every address space,
-    // point into that frame. Maintained at the same five sites as refcount.
+    // point into that frame. Maintained at the same six sites as refcount.
     //
     // Frame membership is by DATA OFFSET, not by guest adjacency: pt_move
     // copies `offset` verbatim, so after a partial mremap the four entries
@@ -609,8 +609,9 @@ struct data {
     _Atomic uint32_t *frame_slot;
 
     uintptr_t shared_key;
-    // The host file a MAP_SHARED file mapping maps, and the file offset
-    // `data` starts at. Set by host_fd_mmap, which makes every such mapping
+    // The host file whose own pages this maps -- a MAP_SHARED file mapping, or
+    // a private one that follows its file until a page is written -- and the
+    // file offset `data` starts at. Set by host_fd_mmap, which makes every such mapping
     // (realfs, fakefs, tmpfs, memfd, FUSE). Two mappings of one file are two
     // host mappings and two struct datas, through one descriptor or two, and
     // this is what says they are the same memory: see mem_shared_page_id.
@@ -845,6 +846,11 @@ bool pt_is_unmapped(struct mem *mem, page_t start, pages_t pages);
 // the first hole. mprotect changes that many; see sys_mprotect_guest.
 pages_t pt_mapped_prefix(struct mem *mem, page_t start, pages_t pages);
 page_t pt_find_hole(struct mem *mem, pages_t size);
+// Point `pages` entries of dst at the pages src has at src_start, with `flags`:
+// shared memory, given to another address space. Both locked for writing, and
+// dst running nothing. 0, _EFAULT for a page src does not have, or _ENOMEM.
+int pt_share(struct mem *src, page_t src_start, struct mem *dst, page_t dst_start,
+        pages_t pages, unsigned flags);
 // The lowest hole of `size` pages within [lo, hi), or BAD_PAGE: MAP_32BIT's
 // search (kernel/mmap.c).
 page_t pt_find_hole_in(struct mem *mem, pages_t size, page_t lo, page_t hi);

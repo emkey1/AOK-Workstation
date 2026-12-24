@@ -43,17 +43,19 @@
 //     carries the build's own fingerprint and a mismatch is refused rather
 //     than reinterpreted.
 //
-// WHAT IT DOES NOT REFUSE BUT DOES NOT PRESERVE: a mapping's NAME. Every
-// mapping comes back as anonymous memory holding the bytes that were in it,
-// which is semantically exact for a private mapping (a file-backed private
-// page that has been written is already a private copy, and one that has not
-// is identical to the file) and wrong only for /proc/<pid>/maps, which will
-// call the text segment anonymous. A MAP_SHARED file mapping is not exact and
-// is refused. A page past the end of its file is not exact either: the guest
+// WHAT IT DOES NOT REFUSE BUT DOES NOT PRESERVE: a private mapping's NAME. It
+// comes back as anonymous memory holding the bytes that were in it, which is
+// semantically exact (a file-backed private page that has been written is
+// already a private copy, and one that has not is identical to the file) and
+// wrong only for /proc/<pid>/maps, which will call the text segment anonymous.
+// Shared memory, and a private mapping of a file something can still write,
+// come back as mappings of the same thing: kernel/checkpoint/backing.inc. A
+// page past the end of its file is not exact: the guest
 // could not read it (SIGBUS), and a restore brings it back as zeroes -- see
-// ckpt_host_page_readable for why the save cannot read it either.
+// ckpt_host_page_readable for why the save cannot read it either. SysV
+// semaphores and message queues do not travel at all.
 //
-// THE FORMAT is a header, then one task record, then its mappings, then its
+// THE FORMAT is a header, the tmpfs contents, the shared memory, then one task record, then its mappings, then its
 // descriptors. No compression: kernel/zswap.c already compresses guest frames
 // and is the right place to do it, but wiring the pool into a file written
 // once and read once is phase 1's job, and an uncompressed image is the thing
@@ -71,6 +73,7 @@
 #include <unistd.h>
 
 #include "kernel/ipc_ns.h"
+#include "kernel/sysvipc.h"
 #include "kernel/mnt_ns.h"
 #include "fs/proc.h"
 #include "kernel/calls.h"
@@ -99,7 +102,7 @@
 #include "util/sync.h"
 
 #define CKPT_MAGIC "AOKCKPT"
-#define CKPT_VERSION 23  // 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
+#define CKPT_VERSION 24  // 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
                          // 5: ckpt_map.kind, reservations saved as reservations
 // How long the freezer waits for a task to reach a syscall boundary.
 //
@@ -163,6 +166,9 @@ enum ckpt_fd_kind {
     // renumbered.
     CKPT_FD_NTSYNC_DEV,
     CKPT_FD_NTSYNC,
+    // A regular file whose name is gone: a file, opened from the one the
+    // restore made again. `pipe_inode` says which (kernel/checkpoint/backing.inc).
+    CKPT_FD_DELETED,
 };
 
 // Which KIND of terminal a process's standard streams were on. The two are
@@ -231,6 +237,7 @@ static const char *ckpt_kind_name(uint32_t kind) {
         case CKPT_FD_NSFS: return "nsfs";
         case CKPT_FD_NTSYNC_DEV: return "ntdev";
         case CKPT_FD_NTSYNC: return "ntobj";
+        case CKPT_FD_DELETED: return "gone";
         default: return "?";
     }
 }
@@ -263,7 +270,8 @@ struct ckpt_header {
     uint32_t n_tmpfs;
     // How many epoll registrations follow the last task record.
     uint32_t n_epoll_regs;
-    uint32_t reserved2;
+    // How many struct ckpt_backing_rec follow the tmpfs contents.
+    uint32_t n_backings;
     // The guest's clocks at the freeze, and the host's wall clock with them
     // (struct guest_clock_reading). Without them a restored machine's clocks
     // restarted at zero, and every absolute CLOCK_MONOTONIC deadline in the
@@ -342,6 +350,10 @@ struct ckpt_task {
     uint64_t altstack, altstack_size;
     uint64_t clear_tid;
     uint64_t brk, start_brk, vdso, stack_start;
+    // The room set aside for the heap (struct mem's brk_reserve_start).
+    uint64_t brk_reserve_start, brk_reserve_end;
+    // SysV attachments, each a struct shm_ckpt_region after the maps.
+    uint32_t n_shm_regions;
     uint64_t argv_start, argv_end, env_start, env_end, auxv_start, auxv_end;
     uint32_t n_sigactions;
     uint32_t cwd_len, root_len;
@@ -469,7 +481,15 @@ struct ckpt_map {
     uint64_t pages;
     uint32_t flags;    // P_*; for CKPT_MAP_RESERVED, struct mem_lazy_map's
     uint32_t kind;     // enum ckpt_map_kind. Was `reserved`, always 0, in v4.
+    // CKPT_MAP_BACKED: which backing, where in it the first page is, and how
+    // the mapping's own descriptor was open (CKPT_BACK_READ, _WRITE).
+    uint32_t backing, access;
+    uint64_t offset;
 };
+
+// How a file behind a mapping was open.
+#define CKPT_BACK_READ 1u
+#define CKPT_BACK_WRITE 2u
 
 // What follows a map record. A lazy anonymous reservation (emu/memory.h,
 // struct mem_lazy_map) is address space the guest has mapped with no page-table
@@ -483,9 +503,15 @@ struct ckpt_map {
 // the image -- 537 MB for one committed page in a 512 MB heap -- so a
 // reservation travels as a range, with no bytes, and is reserved again.
 enum ckpt_map_kind {
-    CKPT_MAP_PAGES = 0,       // `pages` pages of bytes follow
+    // The pages' bytes follow, in groups of CKPT_PAGE_GROUP pages: a uint64 with
+    // a bit set for each page of the group that is not all zeroes, then those
+    // pages. A page left out costs nothing here or when it is restored.
+    CKPT_MAP_PAGES = 0,
     CKPT_MAP_RESERVED = 1,    // nothing follows
+    CKPT_MAP_BACKED = 2,      // nothing follows: kernel/checkpoint/backing.inc
+    CKPT_MAP_EMPTY = 3,       // entries with no memory behind them; nothing follows
 };
+#define CKPT_PAGE_GROUP 64
 
 struct ckpt_fd {
     uint32_t fd;
@@ -678,9 +704,13 @@ static uint64_t ckpt_fingerprint(void) {
 
 #include "kernel/checkpoint/save_fds.inc"
 
+#include "kernel/checkpoint/backing.inc"
+
 #include "kernel/checkpoint/save_task.inc"
 
 #include "kernel/checkpoint/restore.inc"
+
+#include "kernel/checkpoint/restore_backing.inc"
 
 #include "kernel/checkpoint/restore_ttys.inc"
 

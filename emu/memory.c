@@ -1097,7 +1097,7 @@ int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t of
         }
     }
 
-    // Ownership site 1 of 5. Before the publication loop, not inside it: `data`
+    // Ownership site 1 of 6. Before the publication loop, not inside it: `data`
     // is still a local nothing else can reach, so this needs no lock (see
     // data_owner_init), and the loop below cannot fail -- every allocation this
     // function can fail on is already done.
@@ -1366,7 +1366,7 @@ static int pt_unmap_always_unlocked(struct mem *mem, page_t start, pages_t pages
     if (!mem_page_range_valid(mem, start, pages))
         return -1;
     page_t end = start + pages;
-    // Ownership site 2 of 5, coalesced -- see struct data_owner_run. The
+    // Ownership site 2 of 6, coalesced -- see struct data_owner_run. The
     // refcount decrements are coalesced with it, and must be: see
     // data_unmap_run_settle.
     struct data_owner_run run = {};
@@ -1500,7 +1500,7 @@ static int pt_alias(struct mem *mem, page_t old_start, page_t new_start, pages_t
             return _ENOMEM;
         }
         src->data->refcount++;
-        // Ownership site 3 of 5. Same mem, so this only ever bumps the existing
+        // Ownership site 3 of 6. Same mem, so this only ever bumps the existing
         // slot -- but it is a real second entry against the same frame, which is
         // exactly the aliasing frame_refs exists to see. Without it, a data
         // aliased twice inside ONE address space still reads as exclusive, and
@@ -1588,7 +1588,7 @@ int pt_move(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) 
             return _ENOMEM;
         }
         src->data->refcount++;
-        // Ownership site 4 of 5. The matching release comes from the pt_unmap
+        // Ownership site 4 of 6. The matching release comes from the pt_unmap
         // of the source below, or from the pt_unmap_always on the failure path.
         // Coalesced -- see struct data_owner_run.
         data_owner_run_add(&run, mem, src->data, src->offset, +1);
@@ -1844,6 +1844,46 @@ int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags) {
     return 0;
 }
 
+int pt_share(struct mem *src, page_t src_start, struct mem *dst, page_t dst_start,
+        pages_t pages, unsigned flags) {
+    if (!mem_page_range_valid(src, src_start, pages) ||
+            !mem_page_range_valid(dst, dst_start, pages))
+        return _ENOMEM;
+    for (pages_t i = 0; i < pages; i++)
+        if (mem_pt(src, src_start + i) == NULL)
+            return _EFAULT;
+    if (pt_unmap_always(dst, dst_start, pages) < 0)
+        return _ENOMEM;
+    struct data_owner_run run = {};
+    for (pages_t i = 0; i < pages; i++) {
+        struct pt_entry *from = mem_pt(src, src_start + i);
+        struct pt_entry *to = mem_pt_new(dst, dst_start + i);
+        if (to == NULL) {
+            // As in pt_alias: settled first, so that the unmap can release it.
+            data_owner_run_flush(&run, dst, +1);
+            pt_unmap_always(dst, dst_start, i);
+            return _ENOMEM;
+        }
+        from->data->refcount++;
+        // Ownership site 6 of 6, and like the fork's it can add a second address
+        // space.
+        data_owner_run_add(&run, dst, from->data, from->offset, +1);
+        to->data = from->data;
+        to->offset = from->offset;
+        to->flags = flags;
+        atomic_store_explicit(&to->swap_state,
+                atomic_load_explicit(&from->swap_state, memory_order_acquire),
+                memory_order_release);
+        mem_entries_published(dst, flags, 1);
+        mem_pt_occupy(dst, dst_start + i);
+    }
+    data_owner_run_flush(&run, dst, +1);
+    mem_note_vm_peak(dst);
+    mem_changed(dst);
+    mem_pt_occupancy_verify(dst);
+    return 0;
+}
+
 int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t pages) {
     // fork's COW pass walks real entries, so materialise any overlapping reservation first rather than
     // teaching this path about them. Iterates reservations, never pages.
@@ -1896,9 +1936,9 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
         if (!(entry->flags & P_SHARED))
             entry->flags |= P_COW;
         entry->data->refcount++;
-        // Ownership site 5 of 5, and the only one that ever adds a SECOND
-        // address space to a struct data -- section 2.5 re-derived that this is
-        // the sole cross-mem entry point. Everything the pager refuses to evict
+        // Ownership site 5 of 6, and with pt_share the only one that adds a SECOND
+        // address space to a struct data -- section 2.5 re-derived that this was
+        // the sole cross-mem entry point before that one. Everything the pager refuses to evict
         // because it is shared becomes shared here.
         //
         // Coalesced -- see struct data_owner_run, which also says why

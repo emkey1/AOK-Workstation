@@ -2,6 +2,7 @@
 #define KERNEL_SYSVIPC_H
 
 #include "misc.h"
+#include "emu/mmu.h"
 
 // Linux's ipcperms(): shm, sem and msg all store uid/gid/cuid/cgid/mode and
 // all three ignored them entirely, so any uid could read, write and destroy
@@ -11,6 +12,45 @@ bool ipc_access_ok(uid_t_ uid, uid_t_ gid, uid_t_ cuid, uid_t_ cgid,
                    mode_t_ mode, int want);
 // IPC_RMID / IPC_SET: only the owner, the creator, or CAP_SYS_ADMIN.
 bool ipc_owner_ok(uid_t_ uid, uid_t_ cuid);
+
+// Shared memory segments across a checkpoint (kernel/checkpoint/backing.inc):
+// the initial namespace's. Another namespace's do not travel, and what is
+// attached of them comes back as memory of its own. The
+// contents are read and written through shm_ckpt_io; an attachment is a mapping
+// in the image and a region, which is what shmdt and nattch go by.
+struct mm;
+struct mem;
+struct shm_ckpt {
+    int32_t id;
+    uint32_t key;
+    uint64_t size;
+    uint32_t mode, uid, gid, cuid, cgid;
+    int32_t cpid, lpid;
+    int64_t atime, dtime, ctime;
+    uint32_t removed;
+    uint32_t reserved;
+};
+struct shm_ckpt_region {
+    uint64_t addr, pages;
+    int32_t id;
+    uint32_t reserved;
+};
+// The nth segment, oldest first, and what struct data's shared_key says for a
+// mapping of it. False past the last.
+bool shm_ckpt_nth(unsigned n, struct shm_ckpt *out, uintptr_t *shared_key);
+// Its page-rounded length.
+uint64_t shm_ckpt_length(const struct shm_ckpt *s);
+ssize_t shm_ckpt_io(int id, void *buf, size_t len, uint64_t off, bool write);
+int shm_ckpt_new(const struct shm_ckpt *s);
+// Pages of the segment from `offset`, mapped with these P_* flags. mem locked
+// for writing.
+int shm_ckpt_map(int id, struct mem *mem, page_t start, pages_t pages,
+        uint64_t offset, unsigned flags);
+// Fills at most `max` and returns how many there are.
+unsigned shm_ckpt_regions(struct mm *mm, struct shm_ckpt_region *out, unsigned max);
+int shm_ckpt_region_new(struct mm *mm, const struct shm_ckpt_region *r);
+// Every segment in the initial namespace removed, for a restore that failed.
+void shm_ckpt_discard(void);
 
 // Guest-ABI SysV ipc64_perm layouts, shared by shm (kernel/ipc.c) and
 // message queues (kernel/sysvmsg.c). The "amd64" layout is the common

@@ -128,6 +128,9 @@ bool memfd_fd_is(struct fd *fd);
 char *memfd_ckpt_describe(struct fd *fd, size_t *len, uint64_t max_contents);
 // Its contents' size, or UINT64_MAX if it cannot be read.
 uint64_t memfd_ckpt_size(struct fd *fd);
+struct mem;
+int memfd_ckpt_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t pages,
+        off_t offset, int prot, int flags);
 bool memfd_ckpt_ident(const char *blob, size_t len, uint64_t *ident);
 struct fd *memfd_ckpt_new(const char *blob, size_t len, struct fd *same);
 

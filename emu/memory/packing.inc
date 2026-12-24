@@ -190,7 +190,7 @@ static int mem_copy_beside_neighbour(struct mem *mem, page_t page) {
     uint8_t locked = entry->locked;
     home->copy_slots |= slot;
     // The neighbour's memory gains an entry the way an alias does, which keeps
-    // the ownership records at their five sites (ownership.inc); only which
+    // the ownership records at their six sites (ownership.inc); only which
     // page of it the entry shows, and that page's own flags, differ.
     pt_unmap(mem, page, 1);
     int err = pt_alias(mem, neighbour, page, 1);

@@ -13,7 +13,26 @@ struct ckpt_writer {
     // initialised with zeroes is one with no pipe, not one on fds 0 and 1.
     bool probe_open;
     int probe[2];
+    // kernel/checkpoint/backing.inc: what is behind shared mappings, the host
+    // files something in the image can write, and the last struct data asked
+    // about. `gathering` while the backings may still be added to.
+    struct ckpt_backing *backings;
+    uint32_t n_backings, backing_cap;
+    struct { uint64_t dev, ino; } *live;
+    uint32_t n_live, live_cap;
+    bool gathering;
+    const struct data *last_data;
+    bool last_shared;
+    int last_backing;
 };
+
+// How one page travels: its map's kind, and for CKPT_MAP_BACKED where it is.
+struct ckpt_page_src {
+    uint32_t kind;
+    uint32_t backing;
+    uint64_t offset;
+};
+static struct ckpt_page_src ckpt_page_src_of(struct ckpt_writer *w, const struct pt_entry *e);
 
 static void wr(struct ckpt_writer *w, const void *p, size_t n) {
     if (w->err != 0 || n == 0)
@@ -77,6 +96,10 @@ static int ckpt_host_page_readable(struct ckpt_writer *w, const void *p) {
         n = read(w->probe[0], &byte, 1);
     while (n < 0 && errno == EINTR);
     return n == 1 ? 1 : _EIO;
+}
+
+static bool ckpt_all_zero(const char *p, size_t n) {
+    return n == 0 || (p[0] == 0 && memcmp(p, p + 1, n - 1) == 0);
 }
 
 static void ckpt_writer_close_probe(struct ckpt_writer *w) {
@@ -221,6 +244,7 @@ struct ckpt_saved_fd {
     uint64_t offset;
     uint32_t id;
     bool first;              // this record describes the object, not a ref to it
+    uint32_t backing;        // CKPT_FD_DELETED: which one it is a descriptor of
     char *pipe_bytes;        // CKPT_FD_PIPE read end: what was still in it
     uint64_t pipe_len;
     struct sock_ckpt_desc sock;   // CKPT_FD_SOCKET: how to build it again
@@ -536,8 +560,10 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
 // Walk the address space and hand each contiguous run of like-flagged mapped
 // pages to `emit`. Contiguity is by FLAGS as well as by address: restoring a
 // run means one pt_map_nothing, and pt_map_nothing takes one flag word.
-static int ckpt_for_each_map(struct mem *mem,
-        int (*emit)(void *ctx, page_t start, pages_t pages, unsigned flags),
+// So is contiguity in what the pages are pages of: a run is one struct ckpt_map.
+static int ckpt_for_each_map(struct ckpt_writer *w, struct mem *mem,
+        int (*emit)(void *ctx, page_t start, pages_t pages, unsigned flags,
+                    const struct ckpt_page_src *src),
         void *ctx) {
     // mem_next_page, not page++, and that distinction is the difference
     // between finishing and not. An arm64 guest's page_limit is the top of a
@@ -553,9 +579,15 @@ static int ckpt_for_each_map(struct mem *mem,
             break;
         page_t start = page;
         unsigned flags = mem_pt(mem, page)->flags;
+        struct ckpt_page_src src = ckpt_page_src_of(w, mem_pt(mem, page));
         while (page < mem->page_limit) {
             struct pt_entry *e = mem_pt(mem, page);
             if (e == NULL || e->flags != flags)
+                break;
+            struct ckpt_page_src here = ckpt_page_src_of(w, e);
+            if (here.kind != src.kind || here.backing != src.backing ||
+                    (src.kind == CKPT_MAP_BACKED &&
+                     here.offset != src.offset + ((uint64_t) (page - start) << PAGE_BITS)))
                 break;
             page++;
             // A run has to stop at the end of a leaf as well: past it the
@@ -564,7 +596,7 @@ static int ckpt_for_each_map(struct mem *mem,
             if (page < mem->page_limit && mem_pt(mem, page) == NULL)
                 break;
         }
-        int err = emit(ctx, start, page - start, flags);
+        int err = emit(ctx, start, page - start, flags, &src);
         if (err < 0)
             return err;
     }
@@ -592,10 +624,11 @@ static int ckpt_for_each_reservation(struct mem *mem,
 
 struct ckpt_count_ctx { uint32_t maps; uint64_t pages; };
 static int ckpt_count_map(void *vctx, page_t UNUSED(start), pages_t pages,
-        unsigned UNUSED(flags)) {
+        unsigned UNUSED(flags), const struct ckpt_page_src *src) {
     struct ckpt_count_ctx *c = vctx;
     c->maps++;
-    c->pages += pages;
+    if (src->kind == CKPT_MAP_PAGES)
+        c->pages += pages;
     return 0;
 }
 
@@ -613,6 +646,8 @@ struct ckpt_emit_ctx {
     // that share it (ckpt_host_page_readable). 0 before the first question.
     uintptr_t probed_page;
     bool probed_readable;
+    // The group being gathered: CKPT_PAGE_GROUP pages.
+    char *group;
 };
 
 static int ckpt_emit_reservation(void *vctx, page_t start, pages_t pages, unsigned flags) {
@@ -629,16 +664,31 @@ static int ckpt_emit_reservation(void *vctx, page_t start, pages_t pages, unsign
     return c->w->err;
 }
 
-static int ckpt_emit_map(void *vctx, page_t start, pages_t pages, unsigned flags) {
+static int ckpt_emit_map(void *vctx, page_t start, pages_t pages, unsigned flags,
+        const struct ckpt_page_src *src) {
     struct ckpt_emit_ctx *c = vctx;
     struct ckpt_map m = {
         .start = (uint64_t) start << PAGE_BITS,
         .pages = pages,
         .flags = flags,
-        .kind = CKPT_MAP_PAGES,
+        .kind = src->kind,
+        .backing = src->backing,
+        .offset = src->offset,
     };
+    if (src->kind == CKPT_MAP_BACKED) {
+        const struct fd *fd = mem_pt(c->mem, start)->data->fd;
+        m.access = fd != NULL && (fd->flags & O_ACCMODE_) == O_RDWR_
+                ? CKPT_BACK_WRITE : CKPT_BACK_READ;
+        CKPT_TRACE("  save map %#llx +%llu pages flags %#x: backing %u from %#llx\n",
+                   (unsigned long long) m.start, (unsigned long long) pages, flags,
+                   m.backing, (unsigned long long) m.offset);
+    }
     wr(c->w, &m, sizeof(m));
+    if (src->kind != CKPT_MAP_PAGES)
+        return c->w->err;
     pages_t past_eof = 0;
+    unsigned in_group = 0, kept = 0;
+    uint64_t present = 0;
     for (pages_t i = 0; i < pages && c->w->err == 0; i++) {
         guest_addr_t addr = ((guest_addr_t) (start + i)) << PAGE_BITS;
         // MEM_READ, so a page the pager has evicted is faulted back in rather
@@ -670,20 +720,24 @@ static int ckpt_emit_map(void *vctx, page_t start, pages_t pages, unsigned flags
                 past_eof++;
             }
         }
-        if (p == NULL) {
-            // A PROT_NONE guard page is mapped and unreadable, and that is
-            // normal rather than an error -- a stack guard, or the gap
-            // pthreads leaves. Write zeroes; the flags travel separately and
-            // put the protection back.
-            //
-            // So is a file page with no file behind it. The guest cannot read
-            // it either (it would take SIGBUS), and a restored mapping is
-            // anonymous memory, so it comes back as zeroes -- which is what
-            // Linux writes for such a page in a core dump.
-            static const char zero[PAGE_SIZE];
-            wr(c->w, zero, PAGE_SIZE);
-        } else {
-            wr(c->w, p, PAGE_SIZE);
+        // A PROT_NONE guard page is mapped and unreadable, and that is
+        // normal rather than an error -- a stack guard, or the gap
+        // pthreads leaves. It comes back as zeroes; the flags travel
+        // separately and put the protection back.
+        //
+        // So is a file page with no file behind it. The guest cannot read
+        // it either (it would take SIGBUS), and a restored mapping is
+        // anonymous memory, so it comes back as zeroes -- which is what
+        // Linux writes for such a page in a core dump.
+        if (p != NULL && !ckpt_all_zero(p, PAGE_SIZE)) {
+            memcpy(c->group + (size_t) kept++ * PAGE_SIZE, p, PAGE_SIZE);
+            present |= (uint64_t) 1 << in_group;
+        }
+        if (++in_group == CKPT_PAGE_GROUP || i + 1 == pages) {
+            wr(c->w, &present, sizeof(present));
+            wr(c->w, c->group, (size_t) kept * PAGE_SIZE);
+            in_group = kept = 0;
+            present = 0;
         }
     }
     if (past_eof != 0)

@@ -236,6 +236,12 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
             s->kind = CKPT_FD_REF;
         } else if ((ret = ckpt_describe_fd(s)) < 0) {
             goto out;
+        } else if (s->kind == CKPT_FD_FILE) {
+            int backing = ckpt_file_backing(w, s->fd, true);
+            if (backing >= 0) {
+                s->kind = CKPT_FD_DELETED;
+                s->backing = (uint32_t) backing;
+            }
         }
 
         ckpt_note_terminal(s, h, &tty);
@@ -433,9 +439,12 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         struct mm *mm = task->mm;
         mem = task->mem;
         read_lock(&mem->lock);
-        ckpt_for_each_map(mem, ckpt_count_map, &counts);
+        ckpt_for_each_map(w, mem, ckpt_count_map, &counts);
         ckpt_for_each_reservation(mem, ckpt_count_reservation, &counts);
         rec.n_maps = counts.maps;
+        rec.n_shm_regions = shm_ckpt_regions(mm, NULL, 0);
+        rec.brk_reserve_start = mem->brk_reserve_start;
+        rec.brk_reserve_end = mem->brk_reserve_end;
         rec.brk = mm->brk; rec.start_brk = mm->start_brk;
         rec.vdso = mm->vdso; rec.stack_start = mm->stack_start;
         rec.argv_start = mm->argv_start; rec.argv_end = mm->argv_end;
@@ -535,11 +544,24 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         unlock(&task->group->lock);
 
         if (mem != NULL) {
-            struct ckpt_emit_ctx emit = { .w = w, .mem = mem };
-            ckpt_for_each_map(mem, ckpt_emit_map, &emit);
+            struct ckpt_emit_ctx emit = {
+                .w = w, .mem = mem, .group = malloc(CKPT_PAGE_GROUP * PAGE_SIZE),
+            };
+            if (emit.group == NULL)
+                w->err = _ENOMEM;
+            ckpt_for_each_map(w, mem, ckpt_emit_map, &emit);
             ckpt_for_each_reservation(mem, ckpt_emit_reservation, &emit);
+            free(emit.group);
             read_unlock(&mem->lock);
             mem = NULL;
+            struct shm_ckpt_region *regions = calloc(rec.n_shm_regions + 1, sizeof(*regions));
+            if (regions == NULL) {
+                w->err = _ENOMEM;
+            } else {
+                shm_ckpt_regions(task->mm, regions, rec.n_shm_regions);
+                wr(w, regions, rec.n_shm_regions * sizeof(*regions));
+            }
+            free(regions);
             *pages_out += counts.pages;
         }
     }
@@ -557,7 +579,8 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
             .offset = s->offset,
             .path_len = (uint32_t) strlen(s->path),
             .id = s->id,
-            .pipe_inode = s->kind == CKPT_FD_PIPE ? s->fd->stat.inode : 0,
+            .pipe_inode = s->kind == CKPT_FD_PIPE ? s->fd->stat.inode :
+                          s->kind == CKPT_FD_DELETED ? s->backing : 0,
             .pipe_write_end = s->kind == CKPT_FD_PIPE &&
                     (s->fd->flags & O_WRONLY_) ? 1 : 0,
         };
@@ -1154,6 +1177,9 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
         }
     }
 
+    if (err == 0 && w.err == 0)
+        ckpt_save_backings(&w, snap.tasks, snap.count, &h.n_backings);
+
     uint64_t pages = 0;
     // One id space for the whole image, so a descriptor two processes share is
     // described once and referenced from the other.
@@ -1185,6 +1211,7 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
     if (fclose(f) != 0 && err == 0)
         err = errno_map();
     ckpt_writer_close_probe(&w);
+    ckpt_free_backings(&w);
 
     // The image is only as good as what actually reached the disk, and until
     // now nothing confirmed that it had. Every error path above reports a

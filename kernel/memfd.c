@@ -198,6 +198,8 @@ static off_t_ memfd_lseek(struct fd *fd, off_t_ off, int whence) {
     return fd->offset;
 }
 
+static int memfd_map_sealed(struct fd *fd, struct mem *mem, page_t start, pages_t pages,
+        off_t offset, int prot, int flags, int seals);
 static int memfd_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t pages, off_t offset, int prot, int flags) {
     struct memfd_state *state = memfd_state_get(fd);
     // Linux's mmap access checks: the description must be readable for any
@@ -222,6 +224,14 @@ static int memfd_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t page
     if ((flags & MMAP_SHARED) && (prot & P_WRITE) &&
             (seals & (F_SEAL_WRITE_ | F_SEAL_FUTURE_WRITE_)))
         return _EPERM;
+    return memfd_map_sealed(fd, mem, start, pages, offset, prot, flags, seals);
+}
+
+// The mapping, once it is allowed: `seals` is what the memfd had when it was
+// made, which for one a restore makes again is not what the memfd has now.
+static int memfd_map_sealed(struct fd *fd, struct mem *mem, page_t start, pages_t pages,
+        off_t offset, int prot, int flags, int seals) {
+    struct memfd_state *state = memfd_state_get(fd);
     int err = host_fd_mmap(state->host_fd, mem, start, pages, offset, prot, flags);
     if (err < 0)
         return err;
@@ -478,6 +488,19 @@ int_t sys_memfd_create_guest(guest_addr_t name_addr, uint_t flags) {
 
 bool memfd_fd_is(struct fd *fd) {
     return fd != NULL && fd->ops == &memfd_ops;
+}
+
+// A writable shared mapping was made before any seal against writing -- F_SEAL_
+// FUTURE_WRITE leaves it be -- so it is made again as if there were none.
+int memfd_ckpt_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t pages,
+        off_t offset, int prot, int flags) {
+    struct memfd_state *state = memfd_state_get(fd);
+    lock(&state->lock, 0);
+    int seals = state->seals;
+    unlock(&state->lock);
+    if ((flags & MMAP_SHARED) && (prot & P_WRITE))
+        seals = 0;
+    return memfd_map_sealed(fd, mem, start, pages, offset, prot, flags, seals);
 }
 
 uint64_t memfd_ckpt_size(struct fd *fd) {

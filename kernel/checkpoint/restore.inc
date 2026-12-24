@@ -82,6 +82,14 @@ struct ckpt_restore_state {
     // a copy (memfd_ckpt_new).
     struct { uint64_t ident; struct fd *fd; } *memfds;
     uint32_t memfd_count, memfd_cap;
+    // What shared mappings are mappings of (restore_backing.inc). Memory with
+    // no file is held in an address space of its own, nobody's, until every
+    // mapping of it has been made.
+    struct ckpt_restored_backing *backings;
+    uint32_t n_backings;
+    struct mem *holder;
+    page_t holder_next, holder_limit;
+    bool shm_restored;
     // /dev/ntsync instances by the image's name for them, one reference each
     // (ckpt_ntsync_dev).
     struct { uint64_t ident; struct ntsync_dev *dev; } *ntsyncs;

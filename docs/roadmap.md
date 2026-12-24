@@ -366,6 +366,8 @@ it. What exists now:
   `checkpoint_anonfd.sh`, `checkpoint_fifo.sh`, `checkpoint_sockpair.sh`,
   `checkpoint_threads.sh`, `checkpoint_clock.sh`, `checkpoint_timers.sh`,
   `checkpoint_overlap.sh` and `checkpoint_root_identity.sh` cover the rules above,
+  `checkpoint_shared.sh` that memory several mappings share is still shared and
+  a deleted file keeps its contents,
   `suspend_script.sh` what `suspend.sh` reports, and `suspend_stays.sh` that a
   suspend the guest asks for stops every task at the image -- and can do it
   without ending the process, which is how the app has to.
