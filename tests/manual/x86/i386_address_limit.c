@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -42,7 +43,20 @@ static long place(uint32_t at, uint32_t len, int flags) {
     return p == A(at);
 }
 
+// With address randomization off (randomize_va_space 0, as in the app) the
+// stack ends at the last page there is, and this maps over that. So first start
+// again under 100 KB of environment, which puts the stack in use below it.
+static void move_stack(char **argv) {
+    static char pad[100 << 10];
+    if (getenv("AOK_STACK_PAD") != NULL)
+        return;
+    memset(pad, 'x', sizeof(pad) - 1);
+    setenv("AOK_STACK_PAD", pad, 1);
+    execv("/proc/self/exe", argv);
+}
+
 int main(int argc, char **argv) {
+    move_stack(argv);
     test_init(argc, argv);
     IS(place(0xffffd000, 0x1000, MAP_FIXED), 1, 0);
     IS(place(0xffffd000, 0x1000, MAP_FIXED_NOREPLACE), 1, 0);
