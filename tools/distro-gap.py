@@ -73,12 +73,13 @@ def run_aok(args):
         subprocess.run([args.fakefsify, args.tar, root], check=True)
         say('aok', 'imported')
     # This network's resolver, as Docker gives its side: what the archive
-    # brings is its build machine's.
+    # brings is its build machine's. And an archive exported from a container
+    # says that it is one still, which systemd believes.
     with open('/etc/resolv.conf') as f:
         servers = [line.split()[1] for line in f if line.startswith('nameserver')]
     with open(CHECK, 'rb') as script:
         subprocess.run([args.ish, '-f', root, '/bin/sh', '-c',
-                        'mkdir -p /root; rm -f /etc/resolv.conf; '
+                        'mkdir -p /root; rm -f /etc/resolv.conf /.dockerenv; '
                         'for s in %s; do echo nameserver $s; done > /etc/resolv.conf; '
                         'cat > /root/distro-check.sh' % ' '.join(map(shlex.quote, servers))],
                        stdin=script, stderr=subprocess.DEVNULL, check=True)
@@ -102,16 +103,20 @@ def aok_part(args, part, root):
     end = ''
     if part == 'boot':
         script = BOOT.replace('; sync;', '; ' + missing + '; sync;')
+        # A guest's ports are this Mac's, which may have an sshd on 22.
+        script = 'd=/etc/ssh/sshd_config.d; [ ! -d $d ] || echo Port 20022 > $d/distro-gap.conf; ' + script
     else:
         script = 'sh /root/distro-check.sh %s > /root/distro-check.%s 2>/root/distro-check.err; ' % (part, part) + missing
     with open(os.path.join(args.out, 'aok.%s.log' % part), 'wb') as log:
-        proc = subprocess.Popen(ish + ['/bin/sh', '-c', script], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        # A silent input that stays open: at its end AOK hangs the console up.
+        proc = subprocess.Popen(ish + ['/bin/sh', '-c', script], stdin=subprocess.PIPE, stdout=log, stderr=log)
         try:
             proc.wait(args.limit)
         except subprocess.TimeoutExpired:
             end = 'still running after %d s' % args.limit
             proc.kill()
             proc.wait()
+        proc.stdin.close()
     for name in (part, 'missing-' + part):
         got = subprocess.run(ish + ['/bin/sh', '-c', 'cat /root/distro-check.%s' % name],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
@@ -215,7 +220,9 @@ def tree(args, side):
 
 def compare(args):
     aok, linux = results(args, 'aok'), results(args, 'linux')
-    checks = {k for k in aok.keys() | linux.keys() if k[0] != 'names'}
+    # Docker mounts these files into a container, and systemd lists the mounts.
+    docker = {('unit', 'etc-%s.mount' % name) for name in ('hostname', 'hosts', 'resolv.conf')}
+    checks = {k for k in aok.keys() | linux.keys() if k[0] != 'names'} - docker
 
     def verdict(found, key):
         return found.get(key, ('absent', ''))

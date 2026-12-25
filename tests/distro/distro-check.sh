@@ -192,6 +192,13 @@ packages() {
 
 # --- boot ------------------------------------------------------------------
 boot() {
+    # This was started by the shell that then becomes the init, and systemd is
+    # called "init" until it has set itself up.
+    n=0
+    while [ $n -lt 20 ]; do
+        case $(cat /proc/1/comm) in sh | dash | bash | busybox) ;; systemd) break ;; *) have systemctl || break ;; esac
+        sleep 1; n=$((n + 1))
+    done
     if have systemctl && [ "$(cat /proc/1/comm)" = systemd ]; then
         n=0
         while :; do

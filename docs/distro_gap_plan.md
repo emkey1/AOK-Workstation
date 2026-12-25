@@ -1,8 +1,9 @@
 # Finding kernel gaps with other distributions
 
 A plan, 2026-12-25. **Steps 1 and 2 are done** (2026-12-25): `/proc/ish/missing`
-and `tools/distro-gap.py`. No unsupported distribution has been run yet, and the
-script's systemd checks have not run anywhere yet, since no root here has it.
+and `tools/distro-gap.py`. **The first unsupported root has run too:** Debian 13
+amd64 with systemd 257, built on camd from Docker's `debian:trixie` ("What
+Debian with systemd found"). Step 3's downloads have not been made.
 
 **The idea.** AOK-Workstation supports Devuan and Alpine, and tests on them. Both
 avoid systemd, and neither is quick to use new kernel features. Other
@@ -26,7 +27,7 @@ From reading the source and the systemd documentation, before any run:
 | No overlayfs | Docker and Podman, by default |
 | No Landlock | pacman's download sandbox (`fix-pacman.sh` works around it) |
 | No `io_uring` or `bpf` | mostly optional; programs fall back |
-| `systemctl poweroff` left the guest running, seen once (docs/TODO.md) | every systemd distribution |
+| `systemctl poweroff` left the guest running, seen once (docs/TODO.md); Debian 13 powered off every time | every systemd distribution |
 
 ## What the script found on Devuan
 
@@ -45,6 +46,31 @@ These have not been compared with Linux in the same root.
 
 Planted faults were all caught: a kernel whose `flock` grants every lock, and a
 root with a wrong mode, a wrong owner and a file missing.
+
+## What Debian with systemd found
+
+Debian 13 amd64, systemd 257, against Linux 6.12: 130 checks and units pass on
+both, no file differs, 13 gaps are left. Three faults were fixed on the way:
+
+| Fault | What it did |
+| --- | --- |
+| The guest's standard streams were the host's own descriptors. An init closes them, the next files the guest opened took the numbers 0 to 2, and AOK's console went on reading and writing them | the command-line AOK crashed, or stopped on a ^C it "read" out of a library, in about half the boots; Devuan's did it too. The app does not start this way |
+| Mounting devtmpfs on `/dev` reported success and mounted nothing | systemd could not give any service its credentials: journald, resolved, sysctl, sysusers, tmpfiles and udev's loader all failed, 11 units here. Any systemd that is not told it is in a container makes the same call |
+| `umount` of a filesystem with another mounted in it succeeded, and left that one at a point that named nothing | Linux says EBUSY |
+
+What is left, in the order worth doing:
+
+| Gap | Who meets it | Label |
+| --- | --- | --- |
+| root keeps every privilege after its capabilities are dropped: `CapabilityBoundingSet=CAP_CHOWN` can still mount. `superuser()` is "euid 0" | every sandboxed service: it runs, and is not confined | Wrong |
+| a device on a read-only filesystem cannot be opened for writing (EROFS): `> /dev/null` fails once `/` is read-only | Devuan's halt script, any read-only root | Wrong |
+| AddressSanitizer programs do not start | developers | Wrong |
+| `ip addr show lo`: loopback is called `lo0` | scripts | Wrong |
+| `sched_setattr` | any unit with `CPUSchedulingPolicy=` fails (e2scrub_reap does) | Missing, needed |
+| `setfacl` on the root filesystem | logind's device rules, backups | Missing, needed |
+| `memory.max`, `cgroup.freeze`: the controllers are listed and their files are not there | `MemoryMax=` is not kept, `systemctl freeze` | Missing |
+| overlayfs, fanotify, `unshare -C` and `-T` | containers, udev in future | Missing |
+| `/sys/fs/fuse/connections`, hugetlbfs, `add_key`, `open_tree`, `bpf`, `clone3` | systemd falls back or skips the unit | Missing, harmless |
 
 ## How a failure is judged
 
@@ -105,7 +131,7 @@ One script, the same for every distribution and for real Linux:
    for users, `opt/AOK/docs/proc-ish.md`).
 2. **Write the script and prove it. Done.** `tests/distro/distro-check.sh` runs
    in the root; `tools/distro-gap.py` runs it on both sides and writes the
-   report, in about 40 seconds:
+   report, in about 50 seconds:
    `tools/distro-gap.py all --tar ROOT.tar.xz --out build/distro/NAME --host camd`
 3. **First three:** Debian, Ubuntu, Fedora. Label the differences, fix the
    "Wrong" ones, queue the rest. **Stop here and decide** whether the yield
