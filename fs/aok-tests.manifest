@@ -340,6 +340,7 @@ swap_roundtrip.c               run root
 zswap_roundtrip.c              run root
 zswap_fork_cow.c               run root
 zram_idle_reclaim.c            run
+zram_refill.c                  run root
 ptrace_thread_follow.c         run
 ptrace_detach_survives.c       run
 ptrace_eventmsg.c              run

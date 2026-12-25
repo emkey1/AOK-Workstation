@@ -305,6 +305,7 @@ void zswap_get_stats(struct zswap_stats *out) {
         struct zpool_stats ps;
         zpool_get_stats(zswap_pool, &ps);
         out->pool_bytes = ps.pool_bytes;
+        out->full = ps.full;
         out->stored_bytes = ps.stored_bytes;
         out->objects = ps.objects;
         // LIVE original bytes, derived from the live object count, because

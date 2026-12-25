@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-714 C programs in `tests/manual/`, of which **661 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+715 C programs in `tests/manual/`, of which **662 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -728,6 +728,7 @@ does not say what it is for.
 | `x_stale_locks.c` | yes | x_stale_locks -- runs /AOK/tests/x_stale_locks.sh, which checks that start-wayland.sh clears X display locks earlier sessions left in /tmp, so... |
 | `xattr_ops.c` | yes | xattr_ops.c -- the extended-attribute calls: setxattr, getxattr, listxattr and removexattr, with their l* and f* forms. |
 | `zram_idle_reclaim.c` | yes | Compressed memory must fill its pool WITHOUT waiting for memory pressure. |
+| `zram_refill.c` | yes | A compressed pool that has been full must work again once it is empty. |
 | `zswap_fork_cow.c` | yes | A compressed frame shared by a fork must stay private to each side. |
 | `zswap_roundtrip.c` | yes | A frame that goes out through the COMPRESSED tier must come back byte-for-byte, and the test must fail if it never went through it. |
 

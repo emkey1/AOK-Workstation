@@ -57,7 +57,11 @@ struct zpool_stats {
     uint64_t loads;
     uint64_t frees;
     uint64_t store_failures;  // pool full, or object too large
-    uint64_t slabs;
+    uint64_t slabs;           // held now, empty ones kept for reuse included
+    // A store was refused for want of room and nothing has been freed since.
+    // Not the same as pool_bytes at the cap: slabs with space in them count
+    // there in full.
+    bool full;
 };
 
 // `max_bytes` caps the slab memory the pool will allocate; a store that would
@@ -81,7 +85,8 @@ bool zpool_load(struct zpool *pool, zpool_handle_t handle,
                 void *out, size_t out_size, size_t *size_out);
 
 // Release. Freeing ZPOOL_HANDLE_NONE is a no-op, so a caller tearing down a
-// page table does not need to check first.
+// page table does not need to check first. Memory goes back to the host as slabs
+// empty, but for a few kept for reuse.
 void zpool_free(struct zpool *pool, zpool_handle_t handle);
 
 void zpool_get_stats(struct zpool *pool, struct zpool_stats *out);

@@ -1109,12 +1109,16 @@ static bool swap_kswapd_should_reclaim(void) {
     // and nothing moves. Cheap to check, and essential now that there is no
     // watermark keeping kswapd asleep.
     //
+    // Full is a refused store with nothing freed since, not pool_bytes at the
+    // cap. That stays there while any slab has a frame in it, room or no room,
+    // and it held kswapd off for the rest of the launch.
+    //
     // Read outside swap_lock: zswap has its own lock, and the pool figures are
     // a hint either way -- a pass that races a free simply tries again in
     // 500 ms.
     struct zswap_stats z;
     zswap_get_stats(&z);
-    if (z.enabled && z.max_bytes > 0 && z.pool_bytes >= z.max_bytes)
+    if (z.enabled && z.full)
         return false;
     return true;
 }

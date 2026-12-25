@@ -188,12 +188,136 @@ static void test_mixed(void) {
     zpool_destroy(p);
 }
 
+// Memory must go back once its objects do. A pool that keeps every slab holds
+// its high-water mark in RAM for the life of the app, which is the RAM it exists
+// to save.
+static void test_shrinks(void) {
+    struct zpool *p = zpool_create(0, OBJ);
+    enum { N = 2000 };
+    static zpool_handle_t h[N];
+    uint8_t buf[OBJ], out[OBJ];
+    fill(buf, sizeof buf, 11);
+    for (int i = 0; i < N; i++)
+        h[i] = zpool_store(p, buf, 9000);       // one to a slab
+    struct zpool_stats st;
+    zpool_get_stats(p, &st);
+    check(st.slabs == N && st.pool_bytes == (uint64_t) N * OBJ, "one slab each");
+
+    for (int i = 0; i < N; i += 2)
+        zpool_free(p, h[i]);
+    zpool_get_stats(p, &st);
+    check(st.pool_bytes < (uint64_t) N * OBJ * 6 / 10, "half freed, most of that half returned");
+    size_t got;
+    for (int i = 0; i < N; i++) {
+        bool live = zpool_load(p, h[i], out, sizeof out, &got);
+        check(live == (i % 2 == 1), "a handle whose slab went is refused, a live one is not");
+        if (live)
+            check(got == 9000 && memcmp(buf, out, got) == 0, "survivor's content");
+    }
+    zpool_free(p, h[0]);                        // stale: must not touch anything
+    zpool_get_stats(p, &st);
+    check(st.objects == N / 2, "a stale free is ignored");
+
+    for (int i = 1; i < N; i += 2)
+        zpool_free(p, h[i]);
+    zpool_get_stats(p, &st);
+    check(st.objects == 0 && st.stored_bytes == 0, "all freed");
+    check(st.pool_bytes <= 2 * 1024 * 1024, "an empty pool keeps next to nothing");
+    check(st.pool_bytes == st.slabs * OBJ, "bytes and slabs agree");
+    zpool_destroy(p);
+}
+
+// At the cap, room freed by one size must be usable by another, and `full` must
+// say whether a store has just been refused, not where pool_bytes stands.
+static void test_full(void) {
+    enum { SLABS = 200 };
+    struct zpool *p = zpool_create((uint64_t) SLABS * OBJ, OBJ);
+    static zpool_handle_t h[SLABS];
+    uint8_t buf[OBJ];
+    fill(buf, sizeof buf, 5);
+    struct zpool_stats st;
+    for (int i = 0; i < SLABS; i++)
+        h[i] = zpool_store(p, buf, 12000);
+    zpool_get_stats(p, &st);
+    check(st.pool_bytes == (uint64_t) SLABS * OBJ && !st.full, "at the cap, nothing refused yet");
+    check(zpool_store(p, buf, 100) == ZPOOL_HANDLE_NONE, "no room for another class");
+    zpool_get_stats(p, &st);
+    check(st.full, "full once refused");
+    zpool_free(p, h[0]);
+    zpool_get_stats(p, &st);
+    check(!st.full, "not full once something is freed");
+    zpool_handle_t small = zpool_store(p, buf, 100);
+    check(small != ZPOOL_HANDLE_NONE, "another class took the freed slab");
+    check(zpool_store(p, buf, OBJ) == ZPOOL_HANDLE_NONE, "too large");
+    zpool_get_stats(p, &st);
+    check(!st.full, "refused for size is not full");
+    check(st.pool_bytes <= (uint64_t) SLABS * OBJ, "still within the cap");
+    zpool_destroy(p);
+}
+
+// Random stores and frees across every class against a model, swinging between
+// nearly empty and nearly full so slabs come, go and change class.
+static void test_churn(void) {
+    struct zpool *p = zpool_create(512 * OBJ, OBJ);
+    enum { N = 4000 };
+    static zpool_handle_t h[N];
+    static uint16_t sz[N];
+    static unsigned seed[N];
+    memset(h, 0, sizeof h);
+    uint8_t in[OBJ], out[OBJ];
+    unsigned r = 12345;
+    uint64_t live = 0, bytes = 0;
+    struct zpool_stats st;
+    for (int step = 0; step < 400000; step++) {
+        r = r * 1664525u + 1013904223u;
+        int i = (int) ((r >> 8) % N);
+        bool filling = (step / 20000) % 2 == 0;
+        size_t got = 0;
+        if (h[i] != ZPOOL_HANDLE_NONE && (!filling || (r & 7) == 0)) {
+            fill(in, sz[i], seed[i]);
+            if (!zpool_load(p, h[i], out, sizeof out, &got) || got != sz[i] ||
+                    memcmp(in, out, got) != 0) {
+                check(false, "churn content");
+                break;
+            }
+            zpool_free(p, h[i]);
+            h[i] = ZPOOL_HANDLE_NONE;
+            live--;
+            bytes -= sz[i];
+        } else if (h[i] == ZPOOL_HANDLE_NONE && filling) {
+            sz[i] = (uint16_t) (1 + (r >> 5) % (OBJ - 1));
+            seed[i] = r;
+            fill(in, sz[i], r);
+            h[i] = zpool_store(p, in, sz[i]);
+            if (h[i] != ZPOOL_HANDLE_NONE) {
+                live++;
+                bytes += sz[i];
+            }
+        }
+        if (step % 1000 == 0) {
+            zpool_get_stats(p, &st);
+            check(st.objects == live && st.stored_bytes == bytes, "churn accounting");
+            check(st.pool_bytes == st.slabs * OBJ && st.pool_bytes <= 512 * OBJ &&
+                  st.pool_bytes >= bytes, "churn pool size");
+        }
+    }
+    for (int i = 0; i < N; i++)
+        zpool_free(p, h[i]);
+    zpool_get_stats(p, &st);
+    check(st.objects == 0 && st.stored_bytes == 0, "churn: all freed");
+    check(st.pool_bytes <= 2 * 1024 * 1024, "churn: memory returned");
+    zpool_destroy(p);
+}
+
 int main(void) {
     test_roundtrip();
     test_rejects();
     test_reuse();
     test_cap();
     test_mixed();
+    test_shrinks();
+    test_full();
+    test_churn();
     if (failures != 0) {
         printf("zpool: FAIL failures=%d\n", failures);
         return 1;

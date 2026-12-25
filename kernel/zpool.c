@@ -24,21 +24,37 @@
 // table, and a zeroed page-table entry reads as ZPOOL_HANDLE_NONE. The +1 on
 // the slab index is what makes an all-zero handle mean "nothing", so that
 // sentinel does not cost a real slab.
+//
+// GIVING MEMORY BACK. A slab whose last entry goes belongs to no class any
+// more: it waits on a short list of empty slabs that any class may take, and
+// past ZPOOL_EMPTY_KEEP of those its memory goes back to the host. Its index is
+// kept for the next slab, so the table never outgrows the most slabs the pool
+// has held at once. Slabs were once kept for good, and a pool that had filled
+// stayed full, and resident, with nothing in it.
+//
+// Slabs are mapped rather than malloc'd because the point is phys_footprint:
+// munmap takes the pages out of it at once, and free() promises nothing.
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "kernel/zpool.h"
 
 struct zpool_slab {
-    uint8_t *mem;
+    uint8_t *mem;             // NULL once given back; the index awaits reuse
     uint16_t class_index;     // 0-based: entry size is (class_index+1)*GRANULE
     uint16_t entries;
     uint16_t used;
     uint16_t free_head;       // entry index, or ZPOOL_NO_ENTRY
-    uint32_t next_partial;    // slab index + 1, or 0
+    // Links in whichever list the slab is on: its class's partial list, the
+    // empty list, or (next only) the unused indices. Slab index + 1, or 0.
+    uint32_t next, prev;
 };
 
 #define ZPOOL_NO_ENTRY 0xFFFF
+// Empty slabs kept mapped, so that a pool working near a steady size does not
+// map and unmap one per frame. 1 MiB at a 16 KiB frame.
+#define ZPOOL_EMPTY_KEEP 64
 
 struct zpool {
     struct zpool_slab *slabs;
@@ -48,6 +64,9 @@ struct zpool {
     uint32_t slab_capacity;
     // Head of each class's partial-slab list: slab index + 1, or 0.
     uint32_t partial[ZPOOL_CLASSES];
+    uint32_t empty;           // mapped slabs with nothing in them
+    uint32_t empty_count;
+    uint32_t unused;          // indices whose slab was given back
     uint64_t max_bytes;
     struct zpool_stats stats;
 };
@@ -80,18 +99,41 @@ void zpool_destroy(struct zpool *pool) {
     if (pool == NULL)
         return;
     for (uint32_t i = 0; i < pool->slab_count; i++)
-        free(pool->slabs[i].mem);
+        if (pool->slabs[i].mem != NULL)
+            munmap(pool->slabs[i].mem, pool->object_max);
     free(pool->slabs);
     free(pool);
 }
 
-// Add a slab for `class_index` and return its index, or UINT32_MAX.
-static uint32_t slab_new(struct zpool *pool, uint16_t class_index) {
-    if (pool->max_bytes != 0 &&
-            pool->stats.pool_bytes + pool->object_max > pool->max_bytes)
-        return UINT32_MAX;
+static void list_push(struct zpool *pool, uint32_t *head, uint32_t idx) {
+    struct zpool_slab *slab = &pool->slabs[idx];
+    slab->prev = 0;
+    slab->next = *head;
+    if (*head != 0)
+        pool->slabs[*head - 1].prev = idx + 1;
+    *head = idx + 1;
+}
 
-    if (pool->slab_count == pool->slab_capacity) {
+static void list_remove(struct zpool *pool, uint32_t *head, uint32_t idx) {
+    struct zpool_slab *slab = &pool->slabs[idx];
+    if (slab->prev != 0)
+        pool->slabs[slab->prev - 1].next = slab->next;
+    else
+        *head = slab->next;
+    if (slab->next != 0)
+        pool->slabs[slab->next - 1].prev = slab->prev;
+    slab->next = slab->prev = 0;
+}
+
+// Map a slab that belongs to no class yet and return its index, or UINT32_MAX.
+static uint32_t slab_map(struct zpool *pool) {
+    if (pool->max_bytes != 0 &&
+            pool->stats.pool_bytes + pool->object_max > pool->max_bytes) {
+        pool->stats.full = true;
+        return UINT32_MAX;
+    }
+
+    if (pool->unused == 0 && pool->slab_count == pool->slab_capacity) {
         uint32_t want = pool->slab_capacity == 0 ? 16 : pool->slab_capacity * 2;
         struct zpool_slab *grown = realloc(pool->slabs, (size_t) want * sizeof *grown);
         if (grown == NULL)
@@ -100,19 +142,55 @@ static uint32_t slab_new(struct zpool *pool, uint16_t class_index) {
         pool->slab_capacity = want;
     }
 
-    uint8_t *mem = malloc(pool->object_max);
-    if (mem == NULL)
+    uint8_t *mem = mmap(NULL, pool->object_max, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED)
         return UINT32_MAX;
 
-    uint32_t idx = pool->slab_count++;
+    uint32_t idx;
+    if (pool->unused != 0) {
+        idx = pool->unused - 1;
+        pool->unused = pool->slabs[idx].next;
+    } else {
+        idx = pool->slab_count++;
+    }
+    pool->slabs[idx] = (struct zpool_slab) { .mem = mem };
+    pool->stats.pool_bytes += pool->object_max;
+    pool->stats.slabs++;
+    return idx;
+}
+
+// Give an empty slab's memory back. `entries` goes to 0 with it, which is what
+// makes handle_decode refuse a handle that still names this index.
+static void slab_unmap(struct zpool *pool, uint32_t idx) {
     struct zpool_slab *slab = &pool->slabs[idx];
-    slab->mem = mem;
+    munmap(slab->mem, pool->object_max);
+    *slab = (struct zpool_slab) { .next = pool->unused };
+    pool->unused = idx + 1;
+    pool->stats.pool_bytes -= pool->object_max;
+    pool->stats.slabs--;
+}
+
+// Cut a slab for `class_index`, an empty one if there is one, and return its
+// index, or UINT32_MAX.
+static uint32_t slab_new(struct zpool *pool, uint16_t class_index) {
+    uint32_t idx;
+    if (pool->empty != 0) {
+        idx = pool->empty - 1;
+        list_remove(pool, &pool->empty, idx);
+        pool->empty_count--;
+    } else {
+        idx = slab_map(pool);
+        if (idx == UINT32_MAX)
+            return UINT32_MAX;
+    }
+
+    struct zpool_slab *slab = &pool->slabs[idx];
     slab->class_index = class_index;
     slab->entries = (uint16_t) (pool->object_max / class_entry_size(class_index));
     slab->used = 0;
     slab->free_head = 0;
-    slab->next_partial = pool->partial[class_index];
-    pool->partial[class_index] = idx + 1;
+    list_push(pool, &pool->partial[class_index], idx);
 
     // Thread the free list through the entries themselves: each free entry
     // holds the index of the next one. Every class is at least GRANULE bytes,
@@ -121,25 +199,7 @@ static uint32_t slab_new(struct zpool *pool, uint16_t class_index) {
         uint16_t next = (uint16_t) (e + 1 == slab->entries ? ZPOOL_NO_ENTRY : e + 1);
         memcpy(entry_ptr(slab, e), &next, sizeof next);
     }
-
-    pool->stats.pool_bytes += pool->object_max;
-    pool->stats.slabs++;
     return idx;
-}
-
-// Drop a slab from its class's partial list. Called when it fills.
-static void partial_remove(struct zpool *pool, uint32_t idx) {
-    struct zpool_slab *slab = &pool->slabs[idx];
-    uint32_t *link = &pool->partial[slab->class_index];
-    while (*link != 0) {
-        uint32_t cur = *link - 1;
-        if (cur == idx) {
-            *link = pool->slabs[cur].next_partial;
-            pool->slabs[cur].next_partial = 0;
-            return;
-        }
-        link = &pool->slabs[cur].next_partial;
-    }
 }
 
 zpool_handle_t zpool_store(struct zpool *pool, const void *data, size_t size) {
@@ -170,7 +230,7 @@ zpool_handle_t zpool_store(struct zpool *pool, const void *data, size_t size) {
     slab->free_head = next;
     slab->used++;
     if (slab->free_head == ZPOOL_NO_ENTRY)
-        partial_remove(pool, idx);
+        list_remove(pool, &pool->partial[class_index], idx);
 
     memcpy(entry_ptr(slab, entry), data, size);
 
@@ -230,18 +290,29 @@ void zpool_free(struct zpool *pool, zpool_handle_t handle) {
     if (!handle_decode(pool, handle, &slab, &entry, &size))
         return;
 
+    uint32_t idx = (uint32_t) (slab - pool->slabs);
+    uint32_t *partial = &pool->partial[slab->class_index];
     bool was_full = slab->free_head == ZPOOL_NO_ENTRY;
     memcpy(entry_ptr(slab, entry), &slab->free_head, sizeof slab->free_head);
     slab->free_head = entry;
     slab->used--;
-    if (was_full) {
-        // Back onto its class's partial list, so the space is reused. Without
-        // this a pool that fills and then empties would keep allocating new
-        // slabs and never shrink in practice.
-        slab->next_partial = pool->partial[slab->class_index];
-        pool->partial[slab->class_index] = (uint32_t) (slab - pool->slabs) + 1;
+    if (slab->used == 0) {
+        // Nothing left in it, so any class may have it next.
+        if (!was_full)
+            list_remove(pool, partial, idx);
+        slab->entries = 0;
+        if (pool->empty_count < ZPOOL_EMPTY_KEEP) {
+            list_push(pool, &pool->empty, idx);
+            pool->empty_count++;
+        } else {
+            slab_unmap(pool, idx);
+        }
+    } else if (was_full) {
+        // Back onto its class's partial list, so the space is reused.
+        list_push(pool, partial, idx);
     }
 
+    pool->stats.full = false;
     pool->stats.objects--;
     pool->stats.stored_bytes -= size;
     pool->stats.frees++;

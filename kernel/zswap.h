@@ -82,6 +82,7 @@ struct zswap_stats {
     bool enabled;
     uint64_t max_bytes;
     uint64_t pool_bytes;        // what the pool occupies
+    bool full;                  // refused a frame for want of room, none freed since
     uint64_t stored_bytes;      // compressed bytes live in it
     uint64_t original_bytes;    // what those frames occupied before
     uint64_t objects;

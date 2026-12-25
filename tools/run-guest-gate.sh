@@ -147,7 +147,7 @@ CONFIGS="zram zswap memguard features"
 config_tests() {
     case "$1" in
         # A pool and NO file, so nothing can reach flash.
-        zram)     echo zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim ;;
+        zram)     echo zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim,zram_refill ;;
         # The compressed tier in front of a real swap file.
         zswap)    echo swap_roundtrip,zswap_roundtrip,zswap_fork_cow ;;
         # The growth guard only exists when there is a budget to be near the end of.
