@@ -773,15 +773,15 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     struct mount *mount = find_mount_and_trim_path_seen(path, &mflags, &seen_id, &seen_root, bind);
     if (mount == NULL)
         return ERR_PTR(_ENOENT);
-    // Refusing the write-mode open is what Linux does for a read-only mount,
-    // and it is sufficient: an fd that cannot be opened for writing cannot be
-    // written through. O_TRUNC counts as a modification even with O_RDONLY,
-    // for the same reason it needs write permission.
-    if (mount_flags_readonly(mflags) &&
-            ((flags & (O_WRONLY_ | O_RDWR_ | O_CREAT_ | O_TRUNC_)) != 0)) {
-        mount_release(mount);
-        return ERR_PTR(_EROFS);
-    }
+    // A read-only mount refuses the write-mode open, and that is sufficient: an
+    // fd that cannot be opened for writing cannot be written through. But it
+    // is asked once the file is known, below, because what it refuses is
+    // changing the FILESYSTEM. This used to be decided here from the flags
+    // alone, and with / read-only `echo x > /dev/null` was EROFS (Devuan's halt
+    // script, after it remounts /), and so were an O_CREAT that finds its file
+    // there (EEXIST with O_EXCL, or simply opened) and a missing file opened
+    // for writing (ENOENT).
+    bool readonly = mount_flags_readonly(mflags);
 
     bool created = false;
 
@@ -801,7 +801,13 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     // or otherwise mutate an existing file as a side effect of open.
     err = mount->fs->stat(mount, path, &stat);
     if (err < 0) {
-        if ((flags & O_CREAT_) && err == _ENOENT) {
+        if ((flags & O_CREAT_) && err == _ENOENT && readonly) {
+            // Before the parent's permissions, as in Linux's lookup_open.
+            if (!fs_blocks)
+                unlock(&inodes_lock);
+            mount_release(mount);
+            return ERR_PTR(_EROFS);
+        } else if ((flags & O_CREAT_) && err == _ENOENT) {
             // The target does not exist, so O_CREAT is really about to create
             // a new directory entry: this is the point (unlike the "target
             // already exists" branch below) where Linux requires write+exec
@@ -910,6 +916,22 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
             }
             mount_release(mount);
             return ERR_PTR(_ELOOP);
+        }
+        // On a read-only mount, writing a regular file. A device, FIFO or
+        // socket is only named by the filesystem, and what is written to one
+        // goes somewhere else (Linux's sb_permission and do_dentry_open both
+        // leave them out); a directory is EISDIR, below. O_TRUNC counts as a
+        // modification even with O_RDONLY, for the same reason it needs write
+        // permission.
+        if (readonly && !(flags & O_PATH_)) {
+            if (S_ISREG(stat.mode) && (flags & (O_WRONLY_ | O_RDWR_ | O_TRUNC_))) {
+                if (!fs_blocks)
+                    unlock(&inodes_lock);
+                mount_release(mount);
+                return ERR_PTR(_EROFS);
+            }
+            // The file is there: nothing for the backend to create.
+            flags &= ~O_CREAT_;
         }
         // O_PATH ignores the access mode: Linux performs no read/write
         // permission check for O_PATH opens (the fd can't do I/O anyway).
