@@ -439,33 +439,14 @@ static struct fd *open_fd_from_actual_fd(int fd_no) {
     return fd;
 }
 
-int create_piped_stdio(void) {
-    if (!(current->files->files[0] = open_fd_from_actual_fd(STDIN_FILENO))) {
-        return -1;
-    }
-    if (!(current->files->files[1] = open_fd_from_actual_fd(STDOUT_FILENO))) {
-        return -1;
-    }
-    if (!(current->files->files[2] = open_fd_from_actual_fd(STDERR_FILENO))) {
-        return -1;
-    }
-    // Marked here and not in open_fd_from_actual_fd, which also wraps the
-    // pipes and /dev/null a captured guest command is given: those are not
-    // the host's standard streams, and a checkpoint must not re-attach them
-    // as if they were.
-    for (int i = 0; i < 3; i++)
-        current->files->files[i]->host_stdio = (uint8_t) (i + 1);
-    return 0;
-}
-
-// A checkpoint restore re-attaches a saved guest's standard streams to
-// whatever THIS run was handed. It wraps a copy rather than the host's own
-// descriptor because nothing in the image decides when that may be closed:
-// the restore lets go of its references once every task is built, and when
-// that was the last one, closing the host's own 0, 1 and 2 handed their
-// numbers to the next fakefs opens -- every later write to "stdout" landed in
-// a guest file. Marked like create_piped_stdio's, so the resumed session's
-// standard streams still say what they are when it is saved again.
+// The host's standard stream `stream`, as the guest's. It wraps a copy rather
+// than the host's own descriptor because the guest may close its last reference
+// at any time, as systemd does when it starts, and a checkpoint restore does
+// once every task is built. Closing the host's own 0, 1 and 2 hands their
+// numbers to the next files the guest opens, while AOK goes on using them for
+// the console (fs/tty-real.c): what was written to the console landed in one
+// guest file, and another was read as if typed there. Marked, so that a
+// checkpoint knows which of the host's streams each one is.
 struct fd *open_host_stdio_copy(int stream) {
     if (stream < 0 || stream > 2)
         return NULL;
@@ -479,6 +460,16 @@ struct fd *open_host_stdio_copy(int stream) {
     }
     fd->host_stdio = (uint8_t) (stream + 1);
     return fd;
+}
+
+int create_piped_stdio(void) {
+    for (int i = 0; i < 3; i++) {
+        current->files->files[i] = open_host_stdio_copy(i);
+        // A stream the host started AOK without is closed in the guest too.
+        if (current->files->files[i] == NULL && fcntl(i, F_GETFD) >= 0)
+            return -1;
+    }
+    return 0;
 }
 
 static long ish_monotonic_ms_since(const struct timespec *start) {
