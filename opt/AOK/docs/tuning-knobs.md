@@ -211,8 +211,10 @@ less room, so it can only ever make the guest more conservative, never less.
 
 ## `ISH_GUEST_SWAP_MB`
 
-Turns simulated swap on at launch with this many MB of backing store, and is
-the only way to reach it outside the app's Settings.
+Turns simulated swap on at launch with this many MB of backing store. It is the
+only way to do that on the command-line build, which has no Settings. In the app,
+root can also change the settings themselves: see
+[swap.md](swap.md#from-the-guest).
 
 Swap is **off by default and stays off** unless someone asks for it: paging
 guest memory writes to the device's flash and takes container space, so it is

@@ -131,6 +131,23 @@ launch that also sets `ISH_GUEST_SWAP_MB`:
 ISH_GUEST_SWAP_MB=512 ISH_GUEST_ZSWAP_MB=128 ./ish -f build/alpine /bin/sh
 ```
 
+## From the guest
+
+In the app, root can change the same settings from a shell. They apply the next
+time AOK-Workstation starts, as they do from Settings:
+
+```sh
+echo true > /proc/ish/defaults/enable_swap
+echo 512 > /proc/ish/defaults/swap_size_mb
+echo true > /proc/ish/defaults/enable_compressed_memory
+echo 256 > /proc/ish/defaults/compressed_memory_size_mb
+```
+
+A size over the limit (16384 for swap, a quarter of the device's RAM for
+compressed memory) is refused with an I/O error, and the old value stays. Any
+whole number of MB up to the limit is accepted, not only the sizes Settings
+lists. `rm` on an entry puts it back to its default.
+
 ## Seeing what it is doing
 
 The guest sees swap the way it sees anything else:

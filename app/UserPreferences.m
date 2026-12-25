@@ -382,6 +382,8 @@ void amd64_jit_preference_set(bool enabled) {
             @"enable_swap": kPreferenceEnableSwapKey,
             @"swap_size_mb": kPreferenceSwapSizeMBKey,
             @"enable_swap_external": kPreferenceEnableSwapOnExternalKey,
+            @"enable_compressed_memory": kPreferenceEnableCompressedMemoryKey,
+            @"compressed_memory_size_mb": kPreferenceCompressedMemorySizeMBKey,
             @"caps_lock_mapping": kPreferenceCapsLockMappingKey,
             @"option_mapping": kPreferenceOptionMappingKey,
             @"backtick_mapping_escape": kPreferenceBacktickEscapeKey,
