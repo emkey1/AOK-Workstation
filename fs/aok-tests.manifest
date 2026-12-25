@@ -448,6 +448,7 @@ fcntl_getfl_flags.c            run
 fuse_basic.c                   run root
 fuse_userns.c                  run
 fuse_fsopen.c                  run root
+fuse_init_flags.c              run root
 fuse_threaded_daemon.c         run root
 native_stdio_lock.c            run
 native_dead_stream.c           run
@@ -502,6 +503,9 @@ cgroup2_rmdir.c                run root
 cgroup2_live.c                 run root
 cgroup_freeze_kill.c           run root
 cgroup_memory.c                run root
+overlayfs.c                    run root
+rename_flags.c                 run
+opath_symlink_change.c         run
 unix_peercred_before_accept.c  run
 mmap_truncate_sigbus.c         run
 mmap_private_follows_file.c    run

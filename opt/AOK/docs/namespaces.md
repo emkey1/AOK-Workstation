@@ -46,8 +46,8 @@ for either, which is how `bwrap --unshare-all` and systemd know to skip them.
 
 - **Root in a user namespace is root of that namespace only.** It may change
   ids among the ones its maps cover, `chroot`, set the namespace's hostname,
-  and mount `tmpfs`, `proc`, `sysfs`, `devpts` and FUSE in a mount namespace
-  it owns. Mounts it inherited are locked: it cannot unmount them or make a
+  and mount `tmpfs`, `proc`, `sysfs`, `devpts`, FUSE and `overlay` in a mount
+  namespace it owns. Mounts it inherited are locked: it cannot unmount them or make a
   read-only one writable. Anything the machine itself guards — device nodes,
   sysctls, other people's files — stays refused. Where AOK is unsure, it
   refuses more than Linux would rather than less.

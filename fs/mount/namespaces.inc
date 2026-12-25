@@ -56,12 +56,13 @@ static bool mount_sb_admin(const struct mount *mount) {
 // and the kernel's own state, and FUSE, whose files are whatever a daemon of
 // the caller's own says (fs/fuse.c speaks to it in the caller's user
 // namespace, and lets no one else in without allow_other, and then only that
-// namespace). Never one that is a window onto storage -- that is how a
+// namespace). And overlays, which are made of directories the caller can reach
+// (fs/overlay.c, ovl_mounter_may_change). Never one that is a window onto storage -- that is how a
 // sandbox would mount its way to files it was not given.
 static bool fs_type_unprivileged_ok(const char *type) {
     return strcmp(type, "tmpfs") == 0 || strcmp(type, "proc") == 0 ||
         strcmp(type, "sysfs") == 0 || strcmp(type, "devpts") == 0 ||
-        strcmp(type, "fuse") == 0;
+        strcmp(type, "fuse") == 0 || strcmp(type, "overlay") == 0;
 }
 
 bool mnt_ns_has_point(const struct mnt_namespace *ns, const char *point) {

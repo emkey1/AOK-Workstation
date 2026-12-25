@@ -111,7 +111,7 @@ int fd_close(struct fd *fd) {
         // Emitted before ops->close, while the path can still be resolved,
         // and behind inotify_has_instances() because generic_getpath is a
         // SQLite lookup on fakefs and this runs on every close in the system.
-        if (inotify_has_instances() && fd->mount != NULL &&
+        if (inotify_has_instances() && fd->mount != NULL && !fd->internal &&
                 fd->mount->fs != &procfs && !S_ISSOCK(fd->type)) {
             char path[MAX_PATH];
             if (generic_getpath(fd, path) == 0) {
@@ -661,7 +661,6 @@ int fd_getflags(struct fd *fd) {
     return flags & ~(O_CREAT_ | O_EXCL_ | O_NOCTTY_ | O_TRUNC_ | O_CLOEXEC_);
 }
 
-#define FD_ALLOWED_FLAGS (O_APPEND_ | O_NONBLOCK_)
 int fd_setflags(struct fd *fd, int flags) {
     if (fd->ops->setflags)
         return fd->ops->setflags(fd, flags);

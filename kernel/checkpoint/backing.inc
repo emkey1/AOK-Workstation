@@ -77,7 +77,7 @@ static bool ckpt_fd_is_plain_file(struct fd *fd) {
     if (fd == NULL || !S_ISREG(fd->type) || fd->mount == NULL || fd->host_stdio != 0 ||
             (fd->flags & O_PATH_))
         return false;
-    return fd->mount->fs == &tmpfs || ckpt_fd_has_host_file(fd);
+    return fd->mount->fs == &tmpfs || fd->mount->fs == &overlayfs || ckpt_fd_has_host_file(fd);
 }
 
 static bool ckpt_file_is_live(const struct ckpt_writer *w, uint64_t dev, uint64_t ino) {

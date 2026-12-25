@@ -24,7 +24,7 @@ From reading the source and the systemd documentation, before any run:
 | We report kernel **5.10**. That is the oldest systemd accepts, and it marks anything below 5.14 "old-kernel" | every systemd distribution; the next rise leaves us below the minimum |
 | `fanotify` answers ENOSYS | udev; systemd 263 says it will become mandatory |
 | cgroup2 has no `cgroup.kill` or `cgroup.freeze` (fixed 2026-12-25), and lists cpu, io, memory (fixed) and pids controllers without any of their files | systemd, container tools |
-| No overlayfs | Docker and Podman, by default |
+| No overlayfs (fixed 2026-12-25) | Docker and Podman, by default |
 | No Landlock | pacman's download sandbox (`fix-pacman.sh` works around it) |
 | No `io_uring` or `bpf` | mostly optional; programs fall back |
 | `systemctl poweroff` left the guest running, seen once (docs/TODO.md); Debian 13 powered off every time | every systemd distribution |
@@ -37,7 +37,7 @@ gaps too. 39 checks pass on both AOK and Linux 6.12; these do not:
 | Gap | Label |
 | --- | --- |
 | Programs built with AddressSanitizer stopped as they started, on arm64 and amd64 (fixed, see below) | Wrong |
-| overlayfs; `unshare -C` and `-T` (cgroup and time namespaces); `cgroup.freeze` and `cgroup.kill` (both fixed) | Missing |
+| overlayfs (fixed); `unshare -C` and `-T` (cgroup and time namespaces); `cgroup.freeze` and `cgroup.kill` (both fixed) | Missing |
 
 On the fuller test roots, by itself, it also found: `fanotify`; `chattr` and
 `lsattr` ("Not a tty"); `chrt -p` on Alpine (`sched_getattr`, fixed); and the
@@ -64,12 +64,13 @@ both, no file differs, 11 gaps were left, the last two rows here among them. Fix
 | Loopback was called `lo0`, the Mac's name for it, and an interface had no `ifindex` under `/sys/class/net` | `ip addr show lo` and anything that binds to `lo` failed: no such device |
 | There were no POSIX ACLs: `setfacl` said "Operation not supported" | logind's device rules, systemd-tmpfiles' `a+` lines, backups that carry them. The root filesystem, tmpfs and `/dev` now keep and enforce them |
 | `memory.max`, `cgroup.freeze` and `cgroup.kill` had no files, though the memory controller was listed | `MemoryMax=` was not kept, and `systemctl freeze` failed. What is still absent is in docs/TODO.md |
+| There was no overlayfs, and a FUSE daemon was offered no features | container tools had nowhere to put their layers; fuse-overlayfs, their other way, ended as it started, and then on its first delete |
 
 What is left, in the order worth doing:
 
 | Gap | Who meets it | Label |
 | --- | --- | --- |
-| overlayfs, fanotify, `unshare -C` and `-T` | containers, udev in future | Missing |
+| fanotify, `unshare -C` and `-T` | containers, udev in future | Missing |
 | `/sys/fs/fuse/connections`, hugetlbfs, `add_key`, `open_tree`, `bpf`, `clone3` | systemd falls back or skips the unit | Missing, harmless |
 
 ## How a failure is judged

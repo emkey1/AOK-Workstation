@@ -14,6 +14,9 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if !defined(__APPLE__)
+#include <sys/syscall.h>
+#endif
 
 #include "util/wait_spin.h"
 #include "debug.h"
@@ -1555,11 +1558,23 @@ int realfs_rmdir(struct mount *mount, const char *path) {
     return 0;
 }
 
-int realfs_rename(struct mount *mount, const char *src, const char *dst) {
+// The host's rename that swaps two names, or a plain one.
+static int realfs_renameat(int src_dir, const char *src, int dst_dir, const char *dst, bool swap) {
+    if (!swap)
+        return renameat(src_dir, src, dst_dir, dst);
+#if defined(__APPLE__)
+    return renameatx_np(src_dir, src, dst_dir, dst, RENAME_SWAP);
+#else
+    return (int) syscall(SYS_renameat2, src_dir, src, dst_dir, dst, 1 << 1 /* RENAME_EXCHANGE */);
+#endif
+}
+
+static int realfs_rename_how(struct mount *mount, const char *src, const char *dst, bool swap) {
     int err;
 #if REALFS_NOFOLLOW_ANY
     if (realfs_nofollow_any()->renameatx_np) {
-        err = renameatx_np(mount->root_fd, fix_path(src), mount->root_fd, fix_path(dst), RENAME_NOFOLLOW_ANY);
+        err = renameatx_np(mount->root_fd, fix_path(src), mount->root_fd, fix_path(dst),
+                RENAME_NOFOLLOW_ANY | (swap ? RENAME_SWAP : 0));
     } else
 #endif
     {
@@ -1570,7 +1585,7 @@ int realfs_rename(struct mount *mount, const char *src, const char *dst) {
         int src_dir = realfs_parent_at(mount, fix_path(src), &src_name, &src_owned);
         int dst_dir = src_dir < 0 ? -1 : realfs_parent_at(mount, fix_path(dst), &dst_name, &dst_owned);
         if (dst_dir >= 0)
-            err = renameat(src_dir, src_name, dst_dir, dst_name);
+            err = realfs_renameat(src_dir, src_name, dst_dir, dst_name, swap);
         if (dst_dir >= 0)
             realfs_parent_done(dst_dir, dst_owned);
         if (src_dir >= 0)
@@ -1586,6 +1601,16 @@ int realfs_rename(struct mount *mount, const char *src, const char *dst) {
     realfs_trace_path_stat("rename-src", mount, src);
     realfs_trace_path_stat("rename-dst", mount, dst);
     return err;
+}
+
+int realfs_rename(struct mount *mount, const char *src, const char *dst) {
+    return realfs_rename_how(mount, src, dst, false);
+}
+
+int realfs_exchange(struct mount *mount, const char *a, const char *b) {
+    int err = realfs_rename_how(mount, a, b, true);
+    // A volume that cannot (exFAT) is a filesystem without it.
+    return err == _EOPNOTSUPP ? _EINVAL : err;
 }
 
 int realfs_symlink(struct mount *mount, const char *target, const char *link) {
@@ -1935,6 +1960,7 @@ const struct fs_ops realfs = {
     .unlink = realfs_unlink,
     .rmdir = realfs_rmdir,
     .rename = realfs_rename,
+    .exchange = realfs_exchange,
     .symlink = realfs_symlink,
     .mknod = realfs_mknod,
 

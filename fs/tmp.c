@@ -186,6 +186,11 @@ static struct tmp_inode *tmp_inode_new(mode_t_ mode, struct tmpfs_sb *sb) {
     node->stat.nlink = S_ISDIR(mode) ? 2 : 1;
     node->stat.uid = current->euid;
     node->stat.gid = current->egid;
+    // Only what is written to had a time: a new directory, symlink or node was
+    // from 1970.
+    struct timespec now = timespec_now(CLOCK_REALTIME);
+    node->stat.atime = node->stat.mtime = node->stat.ctime = now.tv_sec;
+    node->stat.atime_nsec = node->stat.mtime_nsec = node->stat.ctime_nsec = now.tv_nsec;
     node->file_data = NULL; // also clears the ->fifo union slot for S_IFIFO
     node->host_fd = -1;
     node->xattrs = NULL;
@@ -1261,6 +1266,65 @@ out:
     unlock(&lo->lock);
     tmp_dirent_release(dst_parent);
     tmp_dirent_release(src_parent);
+    return err;
+}
+
+// Moves `dirent` to `parent` as `name`: the relocation in tmpfs_rename, for one
+// half of an exchange. Both parents locked.
+static void tmpfs_put_dirent(struct tmp_dirent *dirent, struct tmp_dirent *parent, const char *name) {
+    struct tmp_dirent *old_parent = dirent->parent;
+    list_remove(&dirent->dir);
+    strncpy(dirent->name, name, sizeof(dirent->name) - 1);
+    dirent->name[sizeof(dirent->name) - 1] = '\0';
+    if (old_parent != parent) {
+        dirent->parent = tmp_dirent_retain(parent);
+        if (S_ISDIR(dirent->inode->stat.mode)) {
+            old_parent->inode->stat.nlink--;
+            parent->inode->stat.nlink++;
+        }
+        tmp_dirent_release(old_parent);
+    }
+    dirent->index = parent->next_index++;
+    list_add_tail(&parent->children, &dirent->dir);
+    tmpfs_update_ctime(dirent->inode);
+    tmpfs_update_mtime_and_ctime(parent->inode);
+}
+
+// generic_renameat has seen to it that both exist and neither holds the other,
+// and inodes_lock keeps that so.
+static int tmpfs_exchange(struct mount *mount, const char *a, const char *b) {
+    const char *a_name, *b_name;
+    struct tmp_dirent *a_parent = tmpfs_lookup_parent(mount, a, &a_name);
+    if (a_parent == NULL || IS_ERR(a_parent))
+        return a_parent == NULL ? _EBUSY : (int) PTR_ERR(a_parent);
+    struct tmp_dirent *b_parent = tmpfs_lookup_parent(mount, b, &b_name);
+    if (b_parent == NULL || IS_ERR(b_parent)) {
+        tmp_dirent_release(a_parent);
+        return b_parent == NULL ? _EBUSY : (int) PTR_ERR(b_parent);
+    }
+    struct tmp_dirent *lo = a_parent < b_parent ? a_parent : b_parent;
+    struct tmp_dirent *hi = a_parent < b_parent ? b_parent : a_parent;
+    lock(&lo->lock, 0);
+    if (lo != hi)
+        lock(&hi->lock, 0);
+    int err = 0;
+    struct tmp_dirent *a_dirent = tmpfs_dir_lookup(a_parent, a_name);
+    struct tmp_dirent *b_dirent = tmpfs_dir_lookup(b_parent, b_name);
+    if (IS_ERR(a_dirent) || IS_ERR(b_dirent)) {
+        err = (int) (IS_ERR(a_dirent) ? PTR_ERR(a_dirent) : PTR_ERR(b_dirent));
+    } else {
+        tmpfs_put_dirent(a_dirent, b_parent, b_name);
+        tmpfs_put_dirent(b_dirent, a_parent, a_name);
+    }
+    if (!IS_ERR(a_dirent))
+        tmp_dirent_release(a_dirent);
+    if (!IS_ERR(b_dirent))
+        tmp_dirent_release(b_dirent);
+    if (lo != hi)
+        unlock(&hi->lock);
+    unlock(&lo->lock);
+    tmp_dirent_release(b_parent);
+    tmp_dirent_release(a_parent);
     return err;
 }
 
@@ -2383,6 +2447,8 @@ const struct fs_ops tmpfs = {
     .unlink = tmpfs_unlink,
     .rmdir = tmpfs_rmdir,
     .rename = tmpfs_rename,
+    .exchange = tmpfs_exchange,
+    .leaves_whiteouts = true,
     .fstat = tmpfs_fstat,
     .setattr = tmpfs_setattr,
     .fsetattr = tmpfs_fsetattr,
@@ -2411,6 +2477,8 @@ const struct fs_ops devtmpfs = {
     .unlink = tmpfs_unlink,
     .rmdir = tmpfs_rmdir,
     .rename = tmpfs_rename,
+    .exchange = tmpfs_exchange,
+    .leaves_whiteouts = true,
     .fstat = tmpfs_fstat,
     .setattr = tmpfs_setattr,
     .fsetattr = tmpfs_fsetattr,

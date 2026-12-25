@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 #include "kernel/calls.h"
 #include "kernel/fs.h"
+#include "fs/overlay.h"
 #include "fs/path.h"
 #include "fs/real.h"
 #include "fs/dev.h"
@@ -28,6 +29,7 @@ static const struct fs_ops *filesystems[MAX_FILESYSTEMS] = {
     &fakefs,
     &fusefs,
     &mqueuefs,
+    &overlayfs,
 };
 
 // Filesystem by registered name. fsopen has always done this inline; native
@@ -226,14 +228,18 @@ void mount_retain(struct mount *mount) {
 static void mount_destroy(struct mount *mount);
 static void mount_leave_group_locked(struct mount *mount);
 
-void mount_release(struct mount *mount) {
-    lock(&mounts_lock, 0);
+void mount_release_locked(struct mount *mount) {
     mount->refcount--;
     // The last user of a lazily-unmounted mount finishes the unmount. Nothing
     // else can be about to take a reference: it has not been reachable through
     // the mount table since the umount2 call.
     if (mount->lazy_umount && mount->refcount == 0)
         mount_destroy(mount);
+}
+
+void mount_release(struct mount *mount) {
+    lock(&mounts_lock, 0);
+    mount_release_locked(mount);
     unlock(&mounts_lock);
 }
 
@@ -425,6 +431,11 @@ dev_t_ mount_dev(struct mount *mount) {
     // mount_statfs (kernel/fs.c) for why this deref needs no lock.
     if (mount->bind_origin != NULL)
         mount = mount->bind_origin;
+    // One that may block has no device of its own, and must not be asked under
+    // mounts_lock, which the caller holds: a FUSE daemon that looks up a path
+    // waits for that lock, and the answer waits for the daemon.
+    if (mount->fs->may_block)
+        return mount->fake_dev;
     struct statbuf stat = {};
     if (mount->fs->stat != NULL && mount->fs->stat(mount, "", &stat) >= 0 && stat.dev != 0)
         return stat.dev;

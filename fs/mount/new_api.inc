@@ -138,6 +138,12 @@ static const char *const fsopt_fuse[] = {
     "allow_other", "max_read", "blksize", NULL,
 };
 
+static const char *const fsopt_overlay[] = {
+    "lowerdir", "lowerdir+", "upperdir", "workdir", "default_permissions",
+    "redirect_dir", "index", "uuid", "nfs_export", "userxattr", "xino",
+    "metacopy", "verity", "volatile", NULL,
+};
+
 static const struct {
     const char *fs;
     const char *const *names;
@@ -150,6 +156,7 @@ static const struct {
     {"cgroup2", fsopt_cgroup2},
     {"cgroup", fsopt_cgroup},
     {"fuse", fsopt_fuse},
+    {"overlay", fsopt_overlay},
 };
 
 static bool fsopt_listed(const char *const *names, const char *key) {
@@ -213,6 +220,20 @@ dword_t sys_fsconfig_guest(fd_t f, dword_t cmd, guest_addr_t key_addr, guest_add
                 snprintf(data->source, sizeof(data->source), "%s", value);
                 return 0;
             }
+            if (data->fs == &overlayfs && cmd == FSCONFIG_SET_STRING_) {
+                // A directory is looked for as it is named (a list of them,
+                // lowerdir, only at the end).
+                if (strcmp(key, "lowerdir+") == 0 || strcmp(key, "upperdir") == 0 || strcmp(key, "workdir") == 0) {
+                    struct statbuf stat;
+                    int err = strchr(value, '\\') != NULL ? 0 : generic_statat(AT_PWD, value, &stat, true);
+                    if (err < 0)
+                        return err;
+                }
+                char escaped[2 * sizeof(value)];
+                if (!overlay_escape_option(key, value, escaped, sizeof(escaped)))
+                    return _EINVAL;
+                return fscontext_add_option(data, key, escaped);
+            }
             // Everything else reaches the filesystem the way mount(2)'s option
             // string does, at FSCONFIG_CMD_CREATE or _RECONFIGURE. These were
             // accepted and dropped: `mount -t tmpfs -o size=5m` -- which
@@ -252,6 +273,12 @@ dword_t sys_fsconfig_guest(fd_t f, dword_t cmd, guest_addr_t key_addr, guest_add
             // No directory to make: MOUNT_STAGING_DIR is on no filesystem
             // (kernel/fs.h). This used to mkdir a 0700 /.ish-fsmount in the
             // guest's root, which failed on a read-only one.
+            // (Looks up paths, so before the lock.)
+            if (data->fs == &overlayfs) {
+                int prepared = overlay_prepare(data->options, false);
+                if (prepared < 0)
+                    return prepared;
+            }
             lock(&mounts_lock, 0);
             // With no "source", Linux's /proc/mounts says "none".
             int err = do_mount(data->fs, data->source[0] != '\0' ? data->source : "none",
@@ -265,6 +292,7 @@ dword_t sys_fsconfig_guest(fd_t f, dword_t cmd, guest_addr_t key_addr, guest_add
                 }
             }
             unlock(&mounts_lock);
+            overlay_prepare_drop();
             if (err < 0)
                 return err;
             data->created = true;
@@ -288,7 +316,9 @@ dword_t sys_fsconfig_guest(fd_t f, dword_t cmd, guest_addr_t key_addr, guest_add
                         found = true;
                         break;
                     }
-                    if (mount->fs->remount != NULL && data->options[0] != '\0')
+                    if (mount->fs == &overlayfs && !data->readonly && !overlay_is_writable(mount))
+                        err = _EROFS;
+                    else if (mount->fs->remount != NULL && data->options[0] != '\0')
                         err = mount->fs->remount(mount, data->options);
                     if (err == 0)
                         mount->flags = (mount->flags & ~MS_READONLY_) |

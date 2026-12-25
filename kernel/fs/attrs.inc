@@ -9,11 +9,11 @@ static bool utime_nsec_valid(struct timespec ts) {
 
 static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timespec atime, struct timespec mtime, dword_t flags) {
     // Linux's do_utimensat validates before touching anything: only
-    // AT_SYMLINK_NOFOLLOW is a legal flag, and each tv_nsec must be in range
+    // AT_SYMLINK_NOFOLLOW and AT_EMPTY_PATH are legal flags, and each tv_nsec must be in range
     // or one of the two sentinels. The older utime/utimes/futimesat entry
     // points all pass flags == 0 and microsecond-derived nanoseconds, so this
     // is a no-op for them.
-    if (flags & ~(dword_t) AT_SYMLINK_NOFOLLOW_)
+    if (flags & ~(dword_t) (AT_SYMLINK_NOFOLLOW_ | AT_EMPTY_PATH_))
         return _EINVAL;
     if (!utime_nsec_valid(atime) || !utime_nsec_valid(mtime))
         return _EINVAL;
@@ -46,6 +46,13 @@ static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timesp
     // way to say it by handle.
     if (path_addr == 0 && at != AT_PWD && (at->flags & O_PATH_))
         return _EBADF;
+    bool by_handle = path_addr != 0 && path[0] == '\0' && (flags & AT_EMPTY_PATH_);
+    if (by_handle && at == AT_PWD) {
+        strcpy(path, ".");
+        by_handle = false;
+    }
+    if (by_handle)
+        path_addr = flags = 0; // the descriptor's own file, below
 
     // Fill an omitted timestamp in from the file's current one. The mount ops
     // below take both values or neither, so "leave this one alone" has to be
@@ -114,6 +121,8 @@ static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timesp
             return _EFAULT;
         if (flags != 0)
             return _EINVAL;
+        if (fd_is_opath_link(at))
+            return opath_link_utime(at, atime, mtime);
         if (at->mount != NULL && at->mount->fs->futime != NULL)
             return at->mount->fs->futime(at, atime, mtime);
         // No fd-direct support on this fs: fall back to resolving the fd's
@@ -316,6 +325,8 @@ dword_t sys_utime(addr_t path_addr, addr_t times_addr) {
 }
 
 static int generic_fsetattr(struct fd *fd, struct attr attr) {
+    if (fd_is_opath_link(fd))
+        return opath_link_setattr(fd, attr);
     if (fd->mount->fs->fsetattr == NULL)
         return _EPERM;
     struct statbuf stat = {};

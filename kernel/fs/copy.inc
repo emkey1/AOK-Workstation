@@ -134,6 +134,8 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
             if (nr < 0) { err = (int) nr; break; }
             if (nr == 0) break; // EOF on the input
             io_account_read(in_fd, nr);
+            if (total == 0 && (uint64_t) nr == count && S_ISFIFO(in_fd->type))
+                fuse_dev_spliced(out_fd, buf, (size_t) nr);
             // Drain the whole chunk: a pipe/socket output can take it in
             // several short writes. Anything that still can't be written must
             // be "given back" to the input by rewinding its position, or those
@@ -325,7 +327,9 @@ dword_t sys_splice_guest(fd_t in_fd, guest_addr_t in_off_addr, fd_t out_fd, gues
 // vmsplice(2): move an iovec into a pipe, or out of one. Linux does it by
 // mapping the caller's pages into the pipe buffer, which is what makes it
 // worth having; the observable result is that the bytes are in the pipe (or in
-// the iovec), and that is what this does. SPLICE_F_GIFT is the caller offering
+// the iovec), and that is what this does. A caller that changes those pages
+// before the pipe is read sees the difference; the one known to, libfuse, is
+// dealt with where its replies arrive (fuse_dev_spliced). SPLICE_F_GIFT is the caller offering
 // its pages, which is meaningless without the mapping and is ignored -- Linux
 // ignores it too unless the pages are page-aligned.
 static dword_t do_vmsplice(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dword_t flags,

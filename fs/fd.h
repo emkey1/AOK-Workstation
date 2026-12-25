@@ -588,6 +588,11 @@ struct fd {
     // it while it still names the same inode. At the end, for the same reason
     // as mnt_id.
     char *fake_open_path;
+    // An open file of an overlay (fs/overlay.c). At the end, as mnt_id.
+    struct ovl_file *ovl;
+    // A layer's file, held by such an open file: no one's descriptor, so its
+    // close is no event.
+    bool internal;
 };
 
 // Whether a positioned write (an fd_ops pwrite) goes to end of file. Linux
@@ -615,6 +620,8 @@ struct fd *fd_retain_if_live(struct fd *fd);
 int fd_close(struct fd *fd);
 
 int fd_getflags(struct fd *fd);
+// What F_SETFL may change.
+#define FD_ALLOWED_FLAGS (O_APPEND_ | O_NONBLOCK_)
 int fd_setflags(struct fd *fd, int flags);
 
 #define NAME_MAX 255

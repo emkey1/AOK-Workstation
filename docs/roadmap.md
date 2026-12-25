@@ -373,6 +373,8 @@ it. What exists now:
   session made come back and a process in a chroot is still in it,
   `checkpoint_cgroup.sh` that cgroups come back with their limits, counts and
   members, and frozen ones still frozen,
+  `checkpoint_overlay.sh` that an overlay comes back mounted, with what was open
+  in it,
   `suspend_script.sh` what `suspend.sh` reports, and `suspend_stays.sh` that a
   suspend the guest asks for stops every task at the image -- and can do it
   without ending the process, which is how the app has to.

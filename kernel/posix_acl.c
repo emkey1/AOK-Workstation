@@ -124,7 +124,8 @@ bool posix_acl_create(struct posix_acl *acl, int count, mode_t_ *mode) {
 }
 
 bool mount_keeps_acls(struct mount *mount) {
-    return mount != NULL && (mount->fs == &fakefs || mount->fs == &tmpfs || mount->fs == &devtmpfs);
+    return mount != NULL && (mount->fs == &fakefs || mount->fs == &tmpfs ||
+        mount->fs == &devtmpfs || mount->fs == &overlayfs);
 }
 
 static int acl_check(const struct posix_acl *acl, int count, const struct statbuf *stat, int check) {

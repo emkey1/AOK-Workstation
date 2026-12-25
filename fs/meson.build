@@ -51,6 +51,7 @@ fs_src = files(
     'pty.c',
     'tmp.c',
     'fuse.c',
+    'overlay.c',
     'virtgpu.c',
     'input.c',
 

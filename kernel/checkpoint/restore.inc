@@ -699,7 +699,9 @@ static void ckpt_restore_pidfds(struct ckpt_restore_state *st) {
 
 static struct fifo_file *ckpt_fd_fifo(struct fd *fd) {
     struct fifo_file *fifo = tmpfs_fd_fifo(fd);
-    return fifo != NULL ? fifo : fakefs_fd_fifo(fd);
+    if (fifo == NULL)
+        fifo = fakefs_fd_fifo(fd);
+    return fifo != NULL ? fifo : overlay_fd_fifo(fd);
 }
 
 // A named FIFO, reopened by path. Never blocking to do it: a FIFO open waits

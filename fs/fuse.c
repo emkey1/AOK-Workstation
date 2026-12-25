@@ -54,6 +54,7 @@
 #include "fs/real.h"
 #include "kernel/errno.h"
 #include "kernel/fs.h"
+#include "kernel/posix_acl.h"
 #include "kernel/task.h"
 #include "kernel/pid_ns.h"
 #include "kernel/user_ns.h"
@@ -98,6 +99,7 @@
 #define FUSE_FSYNCDIR 30
 #define FUSE_CREATE 35
 #define FUSE_INTERRUPT 36
+#define FUSE_RENAME2 45
 #define FUSE_LSEEK 46
 #define FUSE_DESTROY 38
 
@@ -110,6 +112,18 @@
 #define FATTR_FH (1 << 6)
 
 #define FUSE_GETATTR_FH (1 << 0)
+
+// FUSE_INIT flags. What is not offered here a daemon may not ask for: libfuse
+// ends the session of one that does.
+#define FUSE_DONT_MASK (1 << 6)
+
+// What a daemon can say unasked (fuse_dev_notify).
+#define FUSE_NOTIFY_POLL 1
+#define FUSE_NOTIFY_INVAL_INODE 2
+#define FUSE_NOTIFY_INVAL_ENTRY 3
+#define FUSE_NOTIFY_STORE 4
+#define FUSE_NOTIFY_RETRIEVE 5
+#define FUSE_NOTIFY_DELETE 6
 
 struct fuse_in_header {
     uint32_t len;
@@ -235,6 +249,36 @@ struct fuse_setattr_in {
     uint32_t unused5;
 };
 
+struct fuse_notify_poll {
+    uint64_t kh;
+};
+
+struct fuse_notify_inode {
+    uint64_t nodeid;
+    int64_t off;
+    int64_t len;
+};
+
+struct fuse_notify_entry {
+    uint64_t parent;
+    uint32_t namelen;
+    uint32_t flags;
+};
+
+struct fuse_notify_delete {
+    uint64_t parent;
+    uint64_t child;
+    uint32_t namelen;
+    uint32_t padding;
+};
+
+struct fuse_notify_store {
+    uint64_t nodeid;
+    uint64_t offset;
+    uint32_t size;
+    uint32_t padding;
+};
+
 struct fuse_open_in {
     uint32_t flags;
     uint32_t open_flags;
@@ -312,6 +356,12 @@ struct fuse_mknod_in {
 
 struct fuse_rename_in {
     uint64_t newdir;
+};
+
+struct fuse_rename2_in {
+    uint64_t newdir;
+    uint32_t flags;
+    uint32_t padding;
 };
 
 struct fuse_link_in {
@@ -399,10 +449,12 @@ struct fuse_conn {
     bool initialized;   // the FUSE_INIT reply has arrived
     bool dead;          // daemon fd closed, INIT refused, or unmounted
     uint32_t max_write; // from the daemon's init reply
+    bool dont_mask;     // the daemon applies the umask itself (FUSE_DONT_MASK)
     // The daemon answered ENOSYS to FUSE_LSEEK, so do not ask again. Linux
     // keeps the same latch (fc->no_lseek) for the same reason: one refusal
     // is a property of the daemon, not of the call.
     bool no_lseek;
+    bool no_flush;      // likewise FUSE_FLUSH (fc->no_flush)
     // A dying task's bounded wait expired on this connection, so the daemon
     // is not answering. Exit closes every descriptor a process holds, and
     // paying the bound again for each of them would make a wedged mount cost
@@ -558,6 +610,34 @@ static bool fuse_opcode_no_reply(uint32_t opcode) {
 // reply: on success the reply body is left in *out/*out_len (caller frees;
 // pass NULL to discard) and the daemon's error comes back as the negative
 // return. Without `wait`, the request is fire-and-forget.
+// The umask of a request that creates something. The daemon is always told it,
+// and one that said it applies it (a default ACL can stand in for it) gets the
+// mode as the program gave it, with what the umask took put back. Called once
+// the handshake has said which.
+static void fuse_put_umask(struct fuse_conn *conn, uint32_t opcode, char *arg) {
+    uint32_t *mode, *umask;
+    if (opcode == FUSE_CREATE) {
+        struct fuse_create_in *in = (struct fuse_create_in *) arg;
+        mode = &in->mode;
+        umask = &in->umask;
+    } else if (opcode == FUSE_MKDIR) {
+        struct fuse_mkdir_in *in = (struct fuse_mkdir_in *) arg;
+        mode = &in->mode;
+        umask = &in->umask;
+    } else if (opcode == FUSE_MKNOD) {
+        struct fuse_mknod_in *in = (struct fuse_mknod_in *) arg;
+        mode = &in->mode;
+        umask = &in->umask;
+    } else {
+        return;
+    }
+    if (current == NULL || current->fs == NULL)
+        return;
+    *umask = current->fs->umask;
+    if (conn->dont_mask)
+        *mode |= posix_acl_umasked;
+}
+
 static int fuse_conn_call(struct fuse_conn *conn, uint32_t opcode, uint64_t nodeid,
         const void *arg1, size_t len1, const void *arg2, size_t len2,
         void **out, size_t *out_len, bool wait) {
@@ -648,6 +728,7 @@ static int fuse_conn_call(struct fuse_conn *conn, uint32_t opcode, uint64_t node
         fuse_req_free(req);
         return _ENOTCONN;
     }
+    fuse_put_umask(conn, opcode, req->in + sizeof(*hdr));
     req->unique = ++conn->next_unique;
     hdr->unique = req->unique;
     list_add_tail(&conn->pending, &req->queue);
@@ -764,7 +845,82 @@ static void fuse_conn_handle_init(struct fuse_conn *conn, struct fuse_req *req) 
     conn->max_write = init.max_write >= 4096 ? init.max_write : 4096;
     if (conn->max_write > FUSE_MAX_TRANSFER)
         conn->max_write = FUSE_MAX_TRANSFER;
+    conn->dont_mask = (init.flags & FUSE_DONT_MASK) != 0;
     conn->initialized = true;
+}
+
+// A message the daemon sends unasked: `unique` is 0 and the error field has the
+// code. They are about what the kernel caches, and AOK caches only the contents
+// of mapped files: names and attributes are asked for each time. So most say
+// nothing new here, but have to be taken: fuse-overlayfs sends them after
+// every unlink and does not survive a refusal.
+static int fuse_dev_notify(struct fuse_conn *conn, int code, const char *body, size_t len) {
+    switch (code) {
+        case FUSE_NOTIFY_POLL:
+            return len == sizeof(struct fuse_notify_poll) ? 0 : _EINVAL;
+        case FUSE_NOTIFY_INVAL_INODE: {
+            struct fuse_notify_inode inode;
+            if (len != sizeof(inode))
+                return _EINVAL;
+            memcpy(&inode, body, sizeof(inode));
+            // A file mapped from now on is read anew. One that is mapped
+            // already keeps what it has, and so does one mapped for writing,
+            // whose stores the daemon has not seen.
+            struct fuse_cache *cache;
+            lock(&conn->lock, 0);
+            list_for_each_entry(&conn->caches, cache, node) {
+                if (cache->nodeid == inode.nodeid && !atomic_load(&cache->writable)) {
+                    list_remove(&cache->node);
+                    list_init(&cache->node);
+                    break;
+                }
+            }
+            unlock(&conn->lock);
+            return 0;
+        }
+        case FUSE_NOTIFY_INVAL_ENTRY: {
+            struct fuse_notify_entry entry;
+            if (len < sizeof(entry))
+                return _EINVAL;
+            memcpy(&entry, body, sizeof(entry));
+            return len == sizeof(entry) + (size_t) entry.namelen + 1 ? 0 : _EINVAL;
+        }
+        case FUSE_NOTIFY_DELETE: {
+            struct fuse_notify_delete del;
+            if (len < sizeof(del))
+                return _EINVAL;
+            memcpy(&del, body, sizeof(del));
+            return len == sizeof(del) + (size_t) del.namelen + 1 ? 0 : _EINVAL;
+        }
+        case FUSE_NOTIFY_STORE: {
+            struct fuse_notify_store store;
+            if (len < sizeof(store))
+                return _EINVAL;
+            memcpy(&store, body, sizeof(store));
+            return len == sizeof(store) + (size_t) store.size ? 0 : _EINVAL;
+        }
+        case FUSE_NOTIFY_RETRIEVE:
+            // Asks for cached contents. Linux's answer for a file it has none of.
+            return _ENOENT;
+        default:
+            return _EINVAL;
+    }
+}
+
+// A whole reply on its way from a pipe to /dev/fuse. libfuse puts the header in
+// the pipe with vmsplice before it knows how much it will read from the file,
+// and corrects the length afterwards in its own memory, which on Linux is what
+// the pipe holds. Here the pipe has the bytes as they were (do_vmsplice), so
+// the length is taken from what the daemon asks to have moved.
+void fuse_dev_spliced(struct fd *fd, void *buf, size_t size) {
+    struct fuse_out_header hdr;
+    if (fd->ops != &fuse_dev.fd || size < sizeof(hdr))
+        return;
+    memcpy(&hdr, buf, sizeof(hdr));
+    if (hdr.len > size) {
+        hdr.len = (uint32_t) size;
+        memcpy(buf, &hdr, sizeof(hdr));
+    }
 }
 
 static ssize_t fuse_dev_write(struct fd *fd, const void *buf, size_t bufsize) {
@@ -775,6 +931,10 @@ static ssize_t fuse_dev_write(struct fd *fd, const void *buf, size_t bufsize) {
     memcpy(&hdr, buf, sizeof(hdr));
     if (hdr.len != bufsize)
         return _EINVAL;
+    if (hdr.unique == 0) {
+        int err = fuse_dev_notify(conn, hdr.error, (const char *) buf + sizeof(hdr), bufsize - sizeof(hdr));
+        return err < 0 ? err : (ssize_t) bufsize;
+    }
     if (hdr.error > 0 || hdr.error < -4095)
         return _EINVAL;
     if (hdr.error != 0 && bufsize != sizeof(hdr))
@@ -1008,7 +1168,7 @@ static int fusefs_mount(struct mount *mount) {
         .major = FUSE_KERNEL_VERSION,
         .minor = FUSE_KERNEL_MINOR_VERSION,
         .max_readahead = FUSE_MAX_TRANSFER,
-        .flags = 0,
+        .flags = FUSE_DONT_MASK,
     };
     // Fire-and-collect: the daemon can only read this after mount(2) returns,
     // so the reply is parsed by the device write path and the first real
@@ -1254,13 +1414,11 @@ static uint32_t fuse_open_flags(int flags) {
     return (uint32_t) (flags & (O_ACCMODE_ | O_APPEND_ | O_NONBLOCK_));
 }
 
-static ssize_t fuse_fd_do_read(struct fd *fd, void *buf, size_t bufsize, uint64_t off) {
+static ssize_t fuse_fd_read_once(struct fd *fd, void *buf, size_t bufsize, uint64_t off) {
     struct fuse_file *file = fd->data;
     struct fuse_conn *conn = fuse_mount_conn(fd->mount);
     if (conn == NULL)
         return _ENOTCONN;
-    if (bufsize > FUSE_MAX_TRANSFER)
-        bufsize = FUSE_MAX_TRANSFER;
     struct fuse_read_in in = {
         .fh = file->fh,
         .offset = off,
@@ -1280,13 +1438,29 @@ static ssize_t fuse_fd_do_read(struct fd *fd, void *buf, size_t bufsize, uint64_
     return (ssize_t) out_len;
 }
 
-static ssize_t fuse_fd_do_write(struct fd *fd, const void *buf, size_t bufsize, uint64_t off) {
+// A read or write larger than one request takes several. A file's is not short
+// for that: programs do not expect it of a regular file. One that fails after
+// some were answered reports those.
+static ssize_t fuse_fd_do_read(struct fd *fd, void *buf, size_t bufsize, uint64_t off) {
+    size_t done = 0;
+    for (;;) {
+        size_t want = bufsize - done;
+        if (want > FUSE_MAX_TRANSFER)
+            want = FUSE_MAX_TRANSFER;
+        ssize_t n = fuse_fd_read_once(fd, (char *) buf + done, want, off + done);
+        if (n < 0)
+            return done > 0 ? (ssize_t) done : n;
+        done += (size_t) n;
+        if ((size_t) n < want || done == bufsize)
+            return (ssize_t) done;
+    }
+}
+
+static ssize_t fuse_fd_write_once(struct fd *fd, const void *buf, size_t bufsize, uint64_t off) {
     struct fuse_file *file = fd->data;
     struct fuse_conn *conn = fuse_mount_conn(fd->mount);
     if (conn == NULL)
         return _ENOTCONN;
-    if (bufsize > conn->max_write)
-        bufsize = conn->max_write;
     struct fuse_write_in in = {
         .fh = file->fh,
         .offset = off,
@@ -1307,6 +1481,26 @@ static ssize_t fuse_fd_do_write(struct fd *fd, const void *buf, size_t bufsize, 
     if (written < 0 || (size_t) written > bufsize)
         return _EIO;
     return written;
+}
+
+static ssize_t fuse_fd_do_write(struct fd *fd, const void *buf, size_t bufsize, uint64_t off) {
+    struct fuse_conn *conn = fuse_mount_conn(fd->mount);
+    if (conn == NULL)
+        return _ENOTCONN;
+    size_t done = 0;
+    for (;;) {
+        // Settled: the file was opened by a request that waited for the
+        // handshake.
+        size_t want = bufsize - done;
+        if (want > conn->max_write)
+            want = conn->max_write;
+        ssize_t n = fuse_fd_write_once(fd, (const char *) buf + done, want, off + done);
+        if (n < 0)
+            return done > 0 ? (ssize_t) done : n;
+        done += (size_t) n;
+        if ((size_t) n < want || done == bufsize)
+            return (ssize_t) done;
+    }
 }
 
 // The end of the file as the daemon reports it, or `fallback` when it cannot.
@@ -1964,13 +2158,19 @@ static int fusefs_close(struct fd *fd) {
             err = wb;
     }
     if (conn != NULL && file->fh_valid) {
-        if (!file->is_dir) {
+        if (!file->is_dir && !conn->no_flush) {
             // FLUSH is how a daemon reports close-time write errors (sshfs);
             // wait for it, interruptibly. RELEASE is fire-and-forget so a
-            // wedged daemon can never make close hang.
+            // wedged daemon can never make close hang. A daemon with nothing to
+            // do at a close has no FLUSH at all, and libfuse answers ENOSYS for
+            // it: not an error of this close, and not worth asking again.
             struct fuse_flush_in flush = {.fh = file->fh};
             int ferr = fuse_conn_call(conn, FUSE_FLUSH, file->nodeid, &flush,
                     sizeof(flush), NULL, 0, NULL, NULL, true);
+            if (ferr == _ENOSYS) {
+                conn->no_flush = true;
+                ferr = 0;
+            }
             if (ferr < 0 && err == 0)
                 err = ferr;
         }
@@ -2312,9 +2512,16 @@ static ssize_t fusefs_readlink(struct mount *mount, const char *path, char *buf,
     if (conn == NULL)
         return conn_err;
     uint64_t nodeid;
-    int err = fuse_resolve(conn, path, &nodeid, NULL);
+    struct fuse_wire_attr attr;
+    int err = fuse_resolve(conn, path, &nodeid, path[0] != '\0' ? &attr : NULL);
     if (err < 0)
         return err;
+    // Every walk asks this of every name it meets. The lookup has just said
+    // what the file is, so only a symlink is asked for its text.
+    if (path[0] == '\0' || !S_ISLNK(attr.mode)) {
+        fuse_forget(conn, nodeid);
+        return _EINVAL;
+    }
     void *out = NULL;
     size_t out_len = 0;
     err = fuse_conn_call(conn, FUSE_READLINK, nodeid, NULL, 0, NULL, 0,
@@ -2329,6 +2536,18 @@ static ssize_t fusefs_readlink(struct mount *mount, const char *path, char *buf,
     return (ssize_t) out_len;
 }
 
+// Holds the file `name` is while an operation takes that name away: Linux has
+// always looked it up first. fuse-overlayfs frees what it keeps of a file with
+// no lookups left as soon as the name goes, and then goes on using it.
+static int fuse_hold(struct fuse_conn *conn, uint64_t dir, const char *name, uint64_t *held) {
+    struct fuse_entry_out entry;
+    *held = 0;
+    int err = fuse_lookup(conn, dir, name, &entry);
+    if (err >= 0)
+        *held = entry.nodeid;
+    return err;
+}
+
 // The shared shape of every parent-directory + name operation.
 static int fuse_dirop(struct mount *mount, uint32_t opcode, const char *path,
         const void *arg, size_t arg_len) {
@@ -2341,10 +2560,19 @@ static int fuse_dirop(struct mount *mount, uint32_t opcode, const char *path,
     int err = fuse_resolve_parent(conn, path, &dir, &name);
     if (err < 0)
         return err;
+    uint64_t victim = 0;
+    if (opcode == FUSE_UNLINK || opcode == FUSE_RMDIR) {
+        err = fuse_hold(conn, dir, name, &victim);
+        if (err < 0) {
+            fuse_forget(conn, dir);
+            return err;
+        }
+    }
     void *out = NULL;
     size_t out_len = 0;
     err = fuse_conn_call(conn, opcode, dir, arg, arg_len,
             name, strlen(name) + 1, &out, &out_len, true);
+    fuse_forget(conn, victim);
     // MKDIR, MKNOD and LINK all answer with a fuse_entry_out, and that entry
     // is a lookup reference of its own. Nothing here keeps the new node, so
     // it is dropped immediately -- otherwise every directory or device the
@@ -2374,7 +2602,7 @@ static int fusefs_mknod(struct mount *mount, const char *path, mode_t_ mode, dev
     return fuse_dirop(mount, FUSE_MKNOD, path, &in, sizeof(in));
 }
 
-static int fusefs_rename(struct mount *mount, const char *src, const char *dst) {
+static int fuse_rename(struct mount *mount, const char *src, const char *dst, uint32_t flags) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
@@ -2389,7 +2617,8 @@ static int fusefs_rename(struct mount *mount, const char *src, const char *dst) 
         fuse_forget(conn, src_dir);
         return err;
     }
-    // Body: fuse_rename_in, then oldname NUL newname NUL.
+    // Body: fuse_rename_in or, for one with flags, fuse_rename2_in; then oldname
+    // NUL newname NUL.
     size_t src_len = strlen(src_name) + 1;
     size_t dst_len = strlen(dst_name) + 1;
     char names[2 * (NAME_MAX + 1)];
@@ -2401,13 +2630,42 @@ static int fusefs_rename(struct mount *mount, const char *src, const char *dst) 
     memcpy(names, src_name, src_len);
     memcpy(names + src_len, dst_name, dst_len);
     struct fuse_rename_in in = {.newdir = dst_dir};
+    struct fuse_rename2_in in2 = {.newdir = dst_dir, .flags = flags};
+    uint64_t moved, replaced = 0;
+    err = fuse_hold(conn, src_dir, src_name, &moved);
+    if (err >= 0) {
+        err = fuse_hold(conn, dst_dir, dst_name, &replaced);
+        if (err == _ENOENT)
+            err = 0;
+    }
+    if (err < 0) {
+        fuse_forget(conn, moved);
+        fuse_forget(conn, src_dir);
+        fuse_forget(conn, dst_dir);
+        return err;
+    }
     void *out = NULL;
-    err = fuse_conn_call(conn, FUSE_RENAME, src_dir, &in, sizeof(in),
-            names, src_len + dst_len, &out, NULL, true);
+    if (flags != 0)
+        err = fuse_conn_call(conn, FUSE_RENAME2, src_dir, &in2, sizeof(in2),
+                names, src_len + dst_len, &out, NULL, true);
+    else
+        err = fuse_conn_call(conn, FUSE_RENAME, src_dir, &in, sizeof(in),
+                names, src_len + dst_len, &out, NULL, true);
     free(out);
+    fuse_forget(conn, moved);
+    fuse_forget(conn, replaced);
     fuse_forget(conn, src_dir);
     fuse_forget(conn, dst_dir);
     return err;
+}
+
+static int fusefs_rename(struct mount *mount, const char *src, const char *dst) {
+    return fuse_rename(mount, src, dst, 0);
+}
+
+static int fusefs_exchange(struct mount *mount, const char *a, const char *b) {
+    int err = fuse_rename(mount, a, b, RENAME_EXCHANGE_);
+    return err == _ENOSYS ? _EINVAL : err;
 }
 
 static int fusefs_symlink(struct mount *mount, const char *target, const char *link) {
@@ -2511,6 +2769,7 @@ const struct fs_ops fusefs = {
     .unlink = fusefs_unlink,
     .rmdir = fusefs_rmdir,
     .rename = fusefs_rename,
+    .exchange = fusefs_exchange,
     .symlink = fusefs_symlink,
     .mknod = fusefs_mknod,
     .mkdir = fusefs_mkdir,

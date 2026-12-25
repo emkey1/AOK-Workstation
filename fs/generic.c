@@ -213,6 +213,31 @@ static bool procfd_resolve(struct fd *at, const char *path_raw, struct fd **fd_o
     return false; // too many hops -- treat like ELOOP by just not matching
 }
 
+// Is `path`, a /proc/<pid>/fd/N in procfs, the link to a descriptor that holds
+// a symlink (O_PATH | O_NOFOLLOW)? The walk that follows it is then at its end:
+// it jumps to that symlink and does not follow it in turn. (Reading the link's
+// text has already asked whether the caller may look at the process.)
+bool procfd_holds_symlink(const char *path) {
+    int pid = 0, fd_no = 0;
+    bool exe = false;
+    if (!procfd_parse(path, &pid, &fd_no, &exe) || exe)
+        return false;
+    struct task *task = pid_get_task_ref(pid);
+    if (task == NULL)
+        return false;
+    struct fdtable *files = procfd_task_files_retain(task);
+    bool holds = false;
+    if (files != NULL) {
+        lock(&files->lock, 0);
+        struct fd *fd = fdtable_get(files, fd_no);
+        holds = fd_is_opath_link(fd) && S_ISLNK(fd->type);
+        unlock(&files->lock);
+        fdtable_release(files);
+    }
+    task_ref_cnt_mod(task, -1);
+    return holds;
+}
+
 // O_PATH through a magic link: a handle on the file the link holds. Linux's
 // walk jumps to that file (nd_jump_link); walking the link's text instead
 // reached nothing for a memfd, and for an unlinked file whatever had taken its
@@ -228,6 +253,18 @@ static bool procfd_resolve(struct fd *at, const char *path_raw, struct fd **fd_o
 // an eventfd's anon inode, and the removed directory.
 static struct fd *opath_held_fd_create(struct fd *target, int flags);
 static struct fd *procfd_open_path(struct fd *fd, int flags) {
+    if (fd_is_opath_link(fd) && S_ISLNK(fd->type)) {
+        if (flags & O_DIRECTORY_)
+            return ERR_PTR(_ENOTDIR);
+        struct fd *link = opath_link_fd_create(fd->opath_link.mount, fd->opath_link.path);
+        if (link == NULL)
+            return ERR_PTR(_ENOMEM);
+        mount_retain(link->opath_link.mount);
+        link->flags = flags & O_PATH_FLAGS_ & ~O_CLOEXEC_;
+        link->mnt_id = fd->mnt_id;
+        link->mnt_root = fd->mnt_root;
+        return link;
+    }
     if (fd->mount == NULL || fd->mount->fs == &procfs)
         return NULL;
     if ((flags & O_DIRECTORY_) && !S_ISDIR(fd->type))
@@ -272,6 +309,11 @@ static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) 
         struct fd *target = fd_retain(fd_opath_held_target(fd));
         fd_close(fd);
         fd = target;
+    }
+    // Nor does a symlink, which the walk lands on and does not follow.
+    if (!(flags & O_PATH_) && fd_is_opath_link(fd) && S_ISLNK(fd->type)) {
+        fd_close(fd);
+        return ERR_PTR(_ELOOP);
     }
     // A socket does not open through /proc: sock_no_open, ENXIO (6.12). The
     // description itself was handed back.
@@ -1660,7 +1702,63 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
     return err;
 }
 
+// The part of a rename that is the filesystem's, with both names judged:
+// under inodes_lock unless the filesystem may block. *done stays false when
+// both are one file already, which is no change to tell anyone of.
+static int rename_in_mount(struct mount *mount, const char *src, const char *dst, int flags, bool *is_dir, bool *dst_is_dir, bool *done) {
+    const struct fs_ops *fs = mount->fs;
+    struct statbuf stat, dst_stat;
+    int err = fs->stat(mount, src, &stat);
+    bool have_src = err >= 0;
+    bool have_dst = fs->stat(mount, dst, &dst_stat) >= 0;
+    if ((flags & RENAME_NOREPLACE_) && have_dst)
+        return have_src ? _EEXIST : err;
+    // Without flags the filesystem says what is wrong with a missing source.
+    if (flags & (RENAME_EXCHANGE_ | RENAME_WHITEOUT_)) {
+        if (!have_src)
+            return err;
+        if ((flags & RENAME_EXCHANGE_) && !have_dst)
+            return _ENOENT;
+        if ((flags & RENAME_EXCHANGE_) ? fs->exchange == NULL : !fs->leaves_whiteouts)
+            return _EINVAL;
+        if (have_dst && stat.dev == dst_stat.dev && stat.inode == dst_stat.inode)
+            return 0;
+    }
+    if (have_src) {
+        *is_dir = S_ISDIR(stat.mode);
+        // Rename removes the source entry from its parent, and replaces the
+        // destination if it exists, so sticky applies to both.
+        if ((err = sticky_check(mount, src, &stat)) < 0)
+            return err;
+    }
+    if (have_dst) {
+        *dst_is_dir = S_ISDIR(dst_stat.mode);
+        if ((err = sticky_check(mount, dst, &dst_stat)) < 0)
+            return err;
+    }
+    if (flags & RENAME_EXCHANGE_) {
+        size_t src_len = strlen(src), dst_len = strlen(dst);
+        if ((strncmp(dst, src, src_len) == 0 && dst[src_len] == '/') ||
+                (strncmp(src, dst, dst_len) == 0 && src[dst_len] == '/'))
+            return _EINVAL;
+        err = fs->exchange(mount, src, dst);
+    } else {
+        err = fs->rename(mount, src, dst);
+        if (err >= 0 && (flags & RENAME_WHITEOUT_)) {
+            err = fs->mknod(mount, src, S_IFCHR, 0);
+            if (err < 0 && !have_dst)
+                fs->rename(mount, dst, src);
+        }
+    }
+    *done = err >= 0;
+    return err;
+}
+
 int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, const char *dst_raw, int flags) {
+    if (flags & ~(RENAME_NOREPLACE_ | RENAME_EXCHANGE_ | RENAME_WHITEOUT_))
+        return _EINVAL;
+    if ((flags & RENAME_EXCHANGE_) && (flags & (RENAME_NOREPLACE_ | RENAME_WHITEOUT_)))
+        return _EINVAL;
     // Linux answers EBUSY when either operand ends in "." or "..", rather than
     // the create family's EEXIST. Same ordering point: do_renameat2() runs
     // filename_parentat() on BOTH operands before it looks at either one's
@@ -1674,10 +1772,6 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
             walk = path_parent_walk(dst_at, dst_raw);
         return walk < 0 ? walk : _EBUSY;
     }
-    // RENAME_NOREPLACE is implemented; RENAME_EXCHANGE/WHITEOUT and any unknown
-    // flag are rejected with EINVAL (Linux's response for unsupported flags).
-    if (flags & ~RENAME_NOREPLACE_)
-        return _EINVAL;
     // A trailing slash on EITHER name asks for a directory, and do_renameat2()
     // spends both of them on the SOURCE's type:
     //
@@ -1718,7 +1812,14 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
         if ((flags & RENAME_NOREPLACE_) &&
                 path_lookup_final(dst_at, dst_raw, &dst_stat) >= 0)
             return _EEXIST;
-        if (!S_ISDIR(src_stat.mode))
+        // An exchange asks each name for its own slash only.
+        if (flags & RENAME_EXCHANGE_) {
+            if ((err = path_lookup_final(dst_at, dst_raw, &dst_stat)) < 0)
+                return err;
+            if (!S_ISDIR(dst_stat.mode) && path_trailing_slash(dst_raw))
+                return _ENOTDIR;
+        }
+        if (!S_ISDIR(src_stat.mode) && (path_trailing_slash(src_raw) || !(flags & RENAME_EXCHANGE_)))
             return _ENOTDIR;
     }
     char src[MAX_PATH];
@@ -1736,7 +1837,7 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
     err = path_normalize(dst_at, dst_raw, dst, N_SYMLINK_NOFOLLOW | N_PARENT_ONLY | N_PARENT_DIR_WRITE);
     if (err < 0)
         return err;
-    if (contains_mount_point(src))
+    if (contains_mount_point(src) || ((flags & RENAME_EXCHANGE_) && contains_mount_point(dst)))
         return _EBUSY;
     char guest_src[MAX_PATH], guest_dst[MAX_PATH]; // pre-trim paths for inotify
     strcpy(guest_src, src);
@@ -1763,36 +1864,22 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
     bool fs_blocks = mount->fs->may_block; // see generic_openat
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
-    bool is_dir = false;
+    bool is_dir = false, dst_is_dir = false, done = false;
     if (mount != dst_mount)
         err = _EXDEV;
     else if (mount->fs->rename == NULL)
         err = _EPERM;
-    else {
-        struct statbuf stat;
-        if ((flags & RENAME_NOREPLACE_) && mount->fs->stat(mount, dst, &stat) >= 0) {
-            err = _EEXIST;
-        } else {
-            err = 0;
-            // Rename removes the source entry from its parent, and replaces
-            // the destination if it exists, so sticky applies to both.
-            if (mount->fs->stat(mount, src, &stat) >= 0) {
-                is_dir = S_ISDIR(stat.mode);
-                err = sticky_check(mount, src, &stat);
-            }
-            struct statbuf dst_stat;
-            if (err >= 0 && mount->fs->stat(mount, dst, &dst_stat) >= 0)
-                err = sticky_check(mount, dst, &dst_stat);
-            if (err >= 0)
-                err = mount->fs->rename(mount, src, dst);
-        }
-    }
+    else
+        err = rename_in_mount(mount, src, dst, flags, &is_dir, &dst_is_dir, &done);
     if (!fs_blocks)
         unlock(&inodes_lock);
     mount_release(mount);
     mount_release(dst_mount);
-    if (err >= 0)
+    if (done) {
         inotify_notify_move(guest_src, guest_dst, is_dir);
+        if (flags & RENAME_EXCHANGE_)
+            inotify_notify_move(guest_dst, guest_src, dst_is_dir);
+    }
     return err;
 }
 
@@ -1845,7 +1932,9 @@ int generic_mknodat(struct fd *at, const char *path_raw, mode_t_ mode, dev_t_ de
         int walk = path_parent_walk(at, path_raw);
         return walk < 0 ? walk : _EEXIST;
     }
-    if (!current_capable(CAP_MKNOD_) && (S_ISBLK(mode) || S_ISCHR(mode)))
+    // A whiteout is no device, so making one takes no privilege (Linux 5.8).
+    bool whiteout = S_ISCHR(mode) && dev == 0;
+    if (!current_capable(CAP_MKNOD_) && !whiteout && (S_ISBLK(mode) || S_ISCHR(mode)))
         return _EPERM;
 
     char path[MAX_PATH];
@@ -1891,6 +1980,39 @@ int generic_setattrat_force(struct fd *at, const char *path_raw, struct attr att
     return generic_setattrat_checked(at, path_raw, attr, follow_links, false);
 }
 
+static int setattr_in_mount(struct mount *mount, const char *path, struct attr attr, bool check) {
+    struct statbuf stat = {};
+    int err = mount->fs->stat(mount, path, &stat);
+    // A symlink's mode and size are not for changing, whichever way it was
+    // reached.
+    if (err >= 0 && S_ISLNK(stat.mode) && (attr.type == attr_mode || attr.type == attr_size))
+        return attr.type == attr_mode ? _EOPNOTSUPP : _EINVAL;
+    if (err >= 0 && check)
+        err = setattr_check(&stat, &attr, mount, path, NULL);
+    if (err < 0)
+        return err;
+    if (mount->fs->setattr == NULL)
+        return _EPERM;
+    return mount->fs->setattr(mount, path, attr);
+}
+
+// fchownat(fd, "", ..., AT_EMPTY_PATH) and the like on an O_PATH symlink fd.
+int opath_link_setattr(struct fd *fd, struct attr attr) {
+    struct mount *mount = fd->opath_link.mount;
+    if (mount_flags_readonly(mount->flags))
+        return _EROFS;
+    return setattr_in_mount(mount, fd->opath_link.path, attr, true);
+}
+
+int opath_link_utime(struct fd *fd, struct timespec atime, struct timespec mtime) {
+    struct mount *mount = fd->opath_link.mount;
+    if (mount_flags_readonly(mount->flags))
+        return _EROFS;
+    if (mount->fs->utime == NULL)
+        return _EPERM;
+    return mount->fs->utime(mount, fd->opath_link.path, atime, mtime, false);
+}
+
 static int generic_setattrat_checked(struct fd *at, const char *path_raw, struct attr attr,
         bool follow_links, bool check) {
     char path[MAX_PATH];
@@ -1907,17 +2029,7 @@ static int generic_setattrat_checked(struct fd *at, const char *path_raw, struct
         mount_release(mount);
         return _EROFS;
     }
-    struct statbuf stat = {};
-    err = mount->fs->stat(mount, path, &stat);
-    if (err >= 0 && check)
-        err = setattr_check(&stat, &attr, mount, path, NULL);
-    if (err < 0) {
-        mount_release(mount);
-        return err;
-    }
-    err = _EPERM;
-    if (mount->fs->setattr)
-        err = mount->fs->setattr(mount, path, attr);
+    err = setattr_in_mount(mount, path, attr, check);
     mount_release(mount);
     if (err >= 0) {
         if (attr.type == attr_size)
@@ -1995,7 +2107,8 @@ int generic_utime(struct fd *at, const char *path_raw, struct timespec atime, st
     }
     err = _EPERM;
     if (mount->fs->utime)
-        err = mount->fs->utime(mount, path, atime, mtime, follow_links);
+        // Followed already, as far as it is to be.
+        err = mount->fs->utime(mount, path, atime, mtime, false);
     mount_release(mount);
     return err;
 }

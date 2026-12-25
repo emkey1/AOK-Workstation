@@ -42,6 +42,7 @@
 #include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
 #include "fs/fd.h"
+#include "fs/overlay.h"
 #include "fs/path.h"
 
 // security.capability's on-disk layouts (linux/capability.h). Little-endian
@@ -74,6 +75,8 @@ const struct xattr_ops *xattr_ops_for_mount(struct mount *mount) {
     // cgroup2 -- systemd tags delegated cgroups with trusted.delegate).
     if (mount->fs == &tmpfs || mount->fs == &devtmpfs || mount->fs == &cgroup2fs)
         return &tmpfs_xattr_ops;
+    if (mount->fs == &overlayfs)
+        return &overlay_xattr_ops;
     return NULL;
 }
 

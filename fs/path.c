@@ -217,6 +217,9 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                     if (flags & (N_IN_ROOT | N_BENEATH | N_NO_XDEV))
                         return _EXDEV;
                 }
+                bool jumped = magic && procfd_holds_symlink(possible_symlink);
+                if (jumped && (*p != '\0' || *(p - 1) == '/'))
+                    return _ENOTDIR;
                 // Linux's MAXSYMLINKS. Five was low enough that ordinary
                 // /etc/alternatives-style chains hit ELOOP: `levels` counts
                 // every link followed across the whole resolution, including
@@ -324,6 +327,8 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                 int next_flags = flags & ~N_DETACHED_OK;
                 if (magic || (!absolute_target && in_staging))
                     next_flags |= N_DETACHED_OK;
+                if (jumped)
+                    next_flags = (next_flags & ~N_SYMLINK_FOLLOW) | N_SYMLINK_NOFOLLOW;
                 return __path_normalize(root_path, next_at_path, expanded_path, out, next_flags, levels + 1);
             }
 

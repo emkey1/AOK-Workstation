@@ -691,6 +691,28 @@ static int fakefs_rename(struct mount *mount, const char *src, const char *dst) 
     return 0;
 }
 
+static int fakefs_exchange(struct mount *mount, const char *a, const char *b) {
+    struct fakefs_db *fs = fakefs_db_thread(&mount->fakefs);
+    host_path_t host_a, host_b;
+    int err = fakefs_host_path(a, host_a);
+    if (err >= 0)
+        err = fakefs_host_path(b, host_b);
+    if (err < 0)
+        return err;
+    db_begin_write(fs); // see fakefs_rename
+    err = realfs_exchange(mount, host_a, host_b);
+    if (err < 0) {
+        db_rollback(fs);
+        return err;
+    }
+    // By way of a name no path has: they all begin with a slash.
+    path_rename(fs, a, "exchange");
+    path_rename(fs, b, a);
+    path_rename(fs, "exchange", b);
+    db_commit(fs);
+    return 0;
+}
+
 static int fakefs_symlink(struct mount *mount, const char *target, const char *link) {
     struct fakefs_db *fs = fakefs_db_thread(&mount->fakefs);
     host_path_t host_link;
@@ -1285,6 +1307,8 @@ const struct fs_ops fakefs = {
     .link = fakefs_link,
     .unlink = fakefs_unlink,
     .rename = fakefs_rename,
+    .exchange = fakefs_exchange,
+    .leaves_whiteouts = true,
     .symlink = fakefs_symlink,
     .mknod = fakefs_mknod,
 

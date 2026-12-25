@@ -58,12 +58,15 @@ int mounts_saved(struct mount_saved **out, size_t *count_out) {
         struct mount_saved *s = &saved[n++];
         s->flags = mount->flags;
         s->kind = boots ? MOUNT_SAVED_AWAIT : origin != NULL ? MOUNT_SAVED_BIND : MOUNT_SAVED_FS;
+        // An overlay's options name directories, perhaps from a directory or a
+        // root of the caller's.
+        char *options = origin == NULL && mount->fs == &overlayfs ? overlay_saved_options(mount) : NULL;
         const char *str[MOUNT_SAVED_STRINGS] = {
             [MOUNT_SAVED_TYPE] = mount->fs->name,
             [MOUNT_SAVED_POINT] = mount->point,
             [MOUNT_SAVED_SOURCE] = mount->source,
             [MOUNT_SAVED_SHOWN] = mount->display_source,
-            [MOUNT_SAVED_INFO] = mount->info,
+            [MOUNT_SAVED_INFO] = options != NULL ? options : mount->info,
             [MOUNT_SAVED_ORIGIN] = origin != NULL ? origin->point : NULL,
             [MOUNT_SAVED_PREFIX] = mount->bind_prefix,
             [MOUNT_SAVED_SCOPE] = mount->scope,
@@ -71,6 +74,7 @@ int mounts_saved(struct mount_saved **out, size_t *count_out) {
         for (unsigned j = 0; j < MOUNT_SAVED_STRINGS; j++)
             if ((s->str[j] = strdup(str[j] != NULL ? str[j] : "")) == NULL)
                 err = _ENOMEM;
+        free(options);
     }
     unlock(&mounts_lock);
     free(listed);
@@ -160,9 +164,12 @@ int mount_put_back(const struct mount_saved *s) {
         const struct fs_ops *fs = fs_lookup(s->str[MOUNT_SAVED_TYPE]);
         if (fs == NULL || fs == &fusefs)
             return _ENODEV;
+        if (fs == &overlayfs && (err = overlay_prepare(s->str[MOUNT_SAVED_INFO], true)) < 0)
+            return err;
         lock(&mounts_lock, 0);
         err = do_mount(fs, s->str[MOUNT_SAVED_SOURCE], point, s->str[MOUNT_SAVED_INFO], s->flags);
         unlock(&mounts_lock);
+        overlay_prepare_drop();
         if (err >= 0 && s->str[MOUNT_SAVED_SHOWN][0] != '\0')
             mount_set_display_source(point, s->str[MOUNT_SAVED_SHOWN]);
     }

@@ -304,7 +304,31 @@ degrade to best-effort values; tmpfs is the same lesson learned in the same way.
 **In a system with no isolation, an assert is a decision to destroy the user's
 session.** The bar for one is correspondingly higher.
 
-## 18.7 Terminals
+## 18.7 overlayfs, a filesystem made of other filesystems
+
+An overlay shows several directory trees as one: read-only lower ones, and an
+upper one that takes every change. It is how a container starts from an image
+without copying it. `fs/overlay.c` keeps no data of its own; every operation
+becomes operations on the layers, through the same `fs_ops` the kernel uses for
+any mount, so a layer can be on fakefs, tmpfs or another overlay.
+
+What it writes into the upper directory is Linux's format: a removed file is a
+character device 0:0, a directory that hides the ones below has
+`trusted.overlay.opaque`. An upper directory made on Linux mounts here, and the
+other way round.
+
+The interesting part is copying up. The first change to a lower file copies it
+to the upper directory, by way of the work directory and a rename, so nobody
+sees half a file. A descriptor that was opened for reading before that has to follow:
+its next read comes from the copy, as on Linux, or two programs with the same
+file open would see two files.
+
+Two rules came from the probes and not from the documentation. A lower file
+that was unlinked while open cannot be changed any more, because there is no
+name to copy it to, and Linux's error for that is `EEXIST`. And the mount a
+layer lives on can be unmounted under the overlay, which goes on working.
+
+## 18.8 Terminals
 
 The tty layer is the largest synthetic filesystem in the tree by behaviour if
 not by line count, because a terminal is not a file at all — it is a state
@@ -340,7 +364,7 @@ hung up and a fresh open of the same terminal gets a working one. Modelled as a
 sticky flag, a hung-up console stayed dead forever — which is exactly what a
 system console with no login prompt and no way to get one looks like.
 
-## 18.8 The common thread
+## 18.9 The common thread
 
 Every filesystem in this chapter is a *report* rather than a store. What it
 contains is a claim about the state of the system, and the reader is a program

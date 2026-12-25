@@ -91,6 +91,7 @@ int dev_open(int major, int minor, int type, struct fd *fd);
 
 extern struct dev_ops null_dev;
 extern struct dev_ops fuse_dev; // fs/fuse.c
+void fuse_dev_spliced(struct fd *fd, void *buf, size_t size);
 extern struct dev_ops ntsync_dev; // kernel/ntsync.c
 extern struct dev_ops evdev_dev; // fs/input.c
 

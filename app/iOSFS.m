@@ -653,6 +653,7 @@ const struct fs_ops iosfs_unsafe = {
     .unlink = realfs_unlink,
     .rmdir = realfs_rmdir,
     .rename = realfs_rename,
+    .exchange = realfs_exchange,
     .symlink = realfs_symlink,
     .mknod = realfs_mknod,
 

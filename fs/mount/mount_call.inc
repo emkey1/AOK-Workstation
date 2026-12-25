@@ -503,6 +503,11 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
     if (strcmp(type, "devtmpfs") == 0 && !(flags & (MS_MOVE_ | MS_REMOUNT_)) &&
             devtmpfs_target_is_populated(point))
         return devtmpfs_mount_over_populated(point, flags);
+    if (strcmp(type, "overlay") == 0 && !(flags & (MS_MOVE_ | MS_REMOUNT_))) {
+        int err = overlay_prepare(data, false);
+        if (err < 0)
+            return err;
+    }
 
     lock(&mounts_lock, 0);
     if (flags & MS_MOVE_) {
@@ -600,6 +605,12 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
                     unlock(&mounts_lock);
                     return _EPERM;
                 }
+                // Nothing to write to.
+                if (mount_sb(mount)->fs == &overlayfs && !(flags & (MS_BIND_ | MS_READONLY_)) &&
+                        !overlay_is_writable(mount_sb(mount))) {
+                    unlock(&mounts_lock);
+                    return _EROFS;
+                }
                 if (mount->fs->remount != NULL && !(flags & MS_BIND_)) {
                     struct mount *sb = mount->bind_origin != NULL ? mount->bind_origin : mount;
                     int err = sb->fs->remount(sb, data);
@@ -669,6 +680,7 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
         mount_propagate_at_locked(point, false);
     }
     unlock(&mounts_lock);
+    overlay_prepare_drop();
     if (err >= 0)
         proc_mountinfo_notify_changed();
     return err;
@@ -786,7 +798,7 @@ struct fscontext_data {
     // What fsconfig set, as mount(2)'s option string: "size=5m,mode=1777".
     // Until FSCONFIG_CMD_CREATE these are the new filesystem's options; after
     // it, what the next FSCONFIG_CMD_RECONFIGURE applies.
-    char options[1024];
+    char options[MAX_PATH];
     // The "source" parameter, the first column of /proc/mounts.
     char source[256];
     // The mount CREATE made, by its ID: move_mount changes its point, and

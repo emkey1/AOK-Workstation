@@ -33,6 +33,40 @@ The operation set is the familiar one: `LOOKUP`, `GETATTR`, `SETATTR`,
 `READLINK`, `SYMLINK`, `MKNOD`, `MKDIR`, `UNLINK`, `RMDIR`, `RENAME`, `LINK`,
 `OPEN`, `READ`, `WRITE`, and the rest.
 
+The conversation starts with `FUSE_INIT`, where the kernel lists the features it
+has and the daemon answers with those it wants. Until 579 AOK's list was empty,
+which looked modest and was a trap: libfuse ends the session of a daemon that
+asks for something not on the list. fuse-overlayfs asks for `FUSE_DONT_MASK`
+without looking, and so it died as it started. That one is offered now, and the
+umask it is about is sent with every request that creates something.
+
+Starting was only the first of it. Running the real fuse-overlayfs found seven
+more places where the kernel's half of the protocol, or something beside it, was
+not what a daemon written against Linux expects:
+
+- it tells the kernel what to drop after each delete, and AOK refused notices;
+- it has no `FLUSH`, and `close` passed its `ENOSYS` on to the program;
+- it deletes with `renameat2`'s `RENAME_WHITEOUT`, which was `EINVAL`;
+- it frees a file whose name goes while nothing holds a lookup on it, and then
+  uses it. Linux always holds one through `UNLINK`, `RMDIR` and `RENAME`;
+- libfuse puts a reply's header in a pipe with `vmsplice`, then corrects the
+  length in its own memory. On Linux the pipe holds that memory. AOK's holds a
+  copy, so a short read's reply said it was longer than it was and was refused;
+- `/proc/self/mountinfo` asked each filesystem for its device number with the
+  mount table locked. The daemon was looking up a path, which takes that lock;
+- it changes a symlink's owner through `/proc/self/fd/N`, and AOK followed the
+  symlink and changed the file.
+
+None is in FUSE's documentation, and a small daemon written to test AOK met none
+of them. Four belong to the kernel around FUSE rather than to FUSE.
+`tests/manual/fuse_init_flags.c`, `rename_flags.c` and `opath_symlink_change.c`
+hold them, and pass on Linux.
+
+One is left. AOK looks each name up again for every call and lets go of it at
+once (20.3). That is allowed, but no daemon meets it on Linux, and fuse-overlayfs
+both reads a directory again for each name and can lose track of a file in one
+it has read. `docs/TODO.md` has it.
+
 ## 20.2 The privilege that was already spent
 
 On Linux, mounting is privileged, and FUSE's whole reason for existing is to let

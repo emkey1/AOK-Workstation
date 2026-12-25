@@ -78,6 +78,8 @@ static int ckpt_describe_anon(struct ckpt_saved_fd *s) {
         if (fifo == NULL)
             fifo = fakefs_fd_fifo(s->fd);
         if (fifo == NULL)
+            fifo = overlay_fd_fifo(s->fd);
+        if (fifo == NULL)
             return 0;
         blob = fifo_file_peek(fifo, &len);
         if (blob == NULL)

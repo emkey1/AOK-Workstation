@@ -306,6 +306,24 @@ need. Only a process in a mount namespace of its own (`unshare -m`, a
 bubblewrap sandbox, a systemd service with private mounts) is spared it — see
 [namespaces.md](namespaces.md).
 
+## Overlay mounts: try something without changing the original
+
+An overlay shows directories you only read, with one on top that takes every
+change (after build 578). As root:
+
+```sh
+mkdir -p /tmp/o/changes /tmp/o/work /tmp/o/view
+mount -t overlay overlay -o lowerdir=/etc,upperdir=/tmp/o/changes,workdir=/tmp/o/work /tmp/o/view
+echo hello > /tmp/o/view/motd      # /etc/motd is as it was; the new one is in /tmp/o/changes
+umount /tmp/o/view
+```
+
+`changes` and `work` have to be on the same filesystem. Several read-only
+directories are given with colons between them, the top one first. What is
+written is in Linux's own format, so an upper directory can move between the
+two. A bound Mac or iOS folder can be read through an overlay, but cannot be
+the one that takes the changes. An overlay comes back after a suspend.
+
 ## The time zone: following the device
 
 A root arrives with a time zone of its own. Devuan's `/etc/localtime` names

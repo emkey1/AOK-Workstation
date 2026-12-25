@@ -147,6 +147,7 @@ int generic_fstat(struct fd *fd, struct statbuf *stat);
 // pointee's real attributes via generic_fstat rather than chasing its
 // descriptive (non-path) readlink target. False if path isn't such an
 // entry (result untouched, caller falls through to normal resolution).
+bool procfd_holds_symlink(const char *path);
 bool procfd_statat(struct fd *at, const char *path, struct statbuf *stat, int *err_out);
 // Same, for a /proc/PID/ns/* nsfs magic link. systemd's namespace-support
 // probe is access() on one of these, so a miss here disables namespace setup
@@ -339,6 +340,11 @@ struct mount {
     int shared_id;
     int master_id;
     bool unbindable;
+
+    // How many of `refcount` are overlays that have a layer here (fs/overlay.c).
+    // Linux gives each a mount of its own to keep, so they do not make this one
+    // busy: it is unmounted, and lives on for them.
+    unsigned layered;
 };
 extern lock_t mounts_lock;
 
@@ -390,6 +396,7 @@ const char *mount_listed_point(const struct mount *mount);
 struct mount *mount_find(char *path);
 void mount_retain(struct mount *mount);
 void mount_release(struct mount *mount);
+void mount_release_locked(struct mount *mount); // for a caller holding mounts_lock
 // statfs for a mount, filling in the filesystem's magic and following a bind
 // to the mount that actually backs it. Every statfs(2)/fstatfs(2) variant goes
 // through this; call it rather than mount->fs->statfs, which is wrong for a
@@ -432,6 +439,8 @@ struct fd *fd_opath_held_target(struct fd *fd);
 struct fd *opath_link_fd_create(struct mount *mount, const char *path);
 int opath_link_fstat(struct fd *fd, struct statbuf *stat);
 struct mount *opath_link_get_mount(struct fd *fd);
+int opath_link_setattr(struct fd *fd, struct attr attr);
+int opath_link_utime(struct fd *fd, struct timespec atime, struct timespec mtime);
 ssize_t opath_link_readlink(struct fd *fd, char *buf, size_t bufsize);
 
 // The name to report for a mount in /proc/mounts and /proc/self/mountinfo.
@@ -579,6 +588,10 @@ struct fs_ops {
     // has the ring that made it one).
     bool may_block;
 
+    // renameat2 may leave a whiteout, a character device 0:0, where the file was
+    // (RENAME_WHITEOUT): what an overlay's upper directory has for a deleted one.
+    bool leaves_whiteouts;
+
     int (*mount)(struct mount *mount);
     int (*umount)(struct mount *mount);
     // Optional. Called when an existing mount moves from old_point to
@@ -603,6 +616,9 @@ struct fs_ops {
     int (*unlink)(struct mount *mount, const char *path);
     int (*rmdir)(struct mount *mount, const char *path);
     int (*rename)(struct mount *mount, const char *src, const char *dst);
+    // Two names that exist, each neither the other nor inside it, change places
+    // in one step (renameat2's RENAME_EXCHANGE). _EINVAL if not present.
+    int (*exchange)(struct mount *mount, const char *a, const char *b);
     int (*symlink)(struct mount *mount, const char *target, const char *link);
     int (*mknod)(struct mount *mount, const char *path, mode_t_ mode, dev_t_ dev);
     int (*mkdir)(struct mount *mount, const char *path, mode_t_ mode);
@@ -722,6 +738,7 @@ extern const struct fs_ops cgroupfs;
 extern const struct fs_ops cgroup2fs;
 extern const struct fs_ops fusefs;
 extern const struct fs_ops mqueuefs;
+extern const struct fs_ops overlayfs;
 void fs_register(const struct fs_ops *fs);
 const struct fs_ops *fs_lookup(const char *name); // by registered name, NULL if unknown
 char* get_filesystems(void); // For /proc/filesystems

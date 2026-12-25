@@ -93,6 +93,7 @@
 #include "kernel/seccomp.h"
 #include "kernel/uts.h"
 #include "fs/fd.h"
+#include "fs/overlay.h"
 #include "fs/path.h"
 #include "fs/tty.h"
 #include "fs/sock_ckpt.h"

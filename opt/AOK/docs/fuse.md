@@ -58,6 +58,14 @@ gids and pids as that namespace has them.
 
 ## Things worth knowing
 
+- **A daemon can take over the umask** (after build 578). `FUSE_CAP_DONT_MASK` is
+  offered, and every request that creates something carries the caller's umask.
+  It is the only optional feature offered; splicing is libfuse's own. Before
+  that, a daemon that asked for it, fuse-overlayfs among them, ended at once.
+- **fuse-overlayfs works, with two limits** (after build 578). It is slow in
+  large directories, and `rm -rf` of a directory that was copied and then moved
+  can stop at "Directory not empty". For layers, use the kernel's own overlay
+  instead, `mount -t overlay` ([namespaces](namespaces.md)): it has neither.
 - **Programs stored on a FUSE mount run.** `mmap` works — private mappings,
   shared read-only mappings, and shared writable ones, which is what the ELF
   loader needs. A store through a writable shared mapping reaches the daemon

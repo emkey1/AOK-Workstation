@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-715 C programs in `tests/manual/`, of which **662 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+720 C programs in `tests/manual/`, of which **666 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -80,6 +80,7 @@ does not say what it is for.
 | `checkpoint_lazy_reservation.c` | yes | checkpoint_lazy_reservation.c -- reserved address space across a checkpoint. |
 | `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore; run by checkpoint_mounts.sh. Every check is made twice, before the save (so what is expected... |
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |
+| `checkpoint_overlay.c` | — | What checkpoint_overlay.sh saves and restores: an overlay, and a program using it. Its directory (argv[1]) is on the root or on a tmpfs, and the... |
 | `checkpoint_past_eof.c` | — | checkpoint_past_eof.c -- a file mapping longer than its file, across a checkpoint. Driven by checkpoint_past_eof.sh: it needs... |
 | `checkpoint_pty_owner.c` | — | checkpoint_pty_owner.c -- a pty the guest made, owned by a user, across a checkpoint. Driven by checkpoint_pty_owner.sh. |
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
@@ -177,6 +178,7 @@ does not say what it is for.
 | `ftruncate_fd_mode.c` | yes | ftruncate(2) takes its permission from the DESCRIPTOR, not from the inode's mode bits. Linux's do_sys_ftruncate checks only FMODE_WRITE, and... |
 | `fuse_basic.c` | yes | fuse_basic.c — self-checking regression lock for AOK-Workstation's FUSE support (fs/fuse.c): the /dev/fuse device, the "fuse" filesystem type, and... |
 | `fuse_fsopen.c` | yes | fuse_fsopen.c -- a FUSE filesystem mounted with the new mount API: fsopen, fsconfig (fd, rootmode, user_id, group_id, CREATE), fsmount,... |
+| `fuse_init_flags.c` | yes | What a FUSE daemon is offered and told, and what it may leave out or say unasked: FUSE_DONT_MASK, the umask, reads and writes larger than one... |
 | `fuse_threaded_daemon.c` | yes | fuse_threaded_daemon.c — the FUSE daemon is a THREAD of the process using the mount, rather than a separate process. |
 | `fuse_userns.c` | yes | FUSE in a user namespace: a sandbox's root may mount a filesystem served by its own daemon, and the conversation is in the sandbox's terms. |
 | `futex_core.c` | yes | FUTEX_WAIT and FUTEX_WAKE: EAGAIN on a changed word, timeouts, single and counted wakes, FUTEX_WAKE_OP, and signals interrupting a wait with and... |
@@ -303,10 +305,12 @@ does not say what it is for.
 | `opath_fd_calls.c` | yes | opath_fd_calls.c -- what an O_PATH descriptor is good for. It names a place and is not an open file: Linux lets it be closed, duplicated, stat'd,... |
 | `opath_open_flags.c` | yes | What an O_PATH open keeps of the flags it is given, and what fcntl answers on the descriptor it makes. |
 | `opath_proc_nameless.c` | yes | opath_proc_nameless.c -- O_PATH through /proc/self/fd/N on what has no name to reopen by: a pipe, a socket, an eventfd, a directory removed while... |
+| `opath_symlink_change.c` | yes | Changing a symlink through a descriptor that holds it (O_PATH \| O_NOFOLLOW): by its /proc/self/fd link, and with AT_EMPTY_PATH. |
 | `opath_symlink_pidfd_wait.c` | yes | O_PATH symlink fds + waitid(P_PIDFD): the systemd >= 260 boot layer after statx_mnt_id_timerfd. |
 | `open_tmpfile.c` | yes | O_TMPFILE: create an unnamed file on the filesystem holding a directory. |
 | `openat2_resolve.c` | yes | openat2's RESOLVE_* constraints. |
 | `orphan_pgrp_wait.c` | yes | Two things about who can be waited for, and who resumes a stopped job. |
+| `overlayfs.c` | yes | overlayfs: reading through layers, copying up, whiteouts, renames, mounting. |
 | `pdeath_signal.c` | yes | pdeath_signal.c -- PR_SET_PDEATHSIG: the signal a process asked for when its parent dies is sent when Linux sends it, and forgotten when Linux... |
 | `pidfd_clone.c` | yes | pidfd functional behavior (issue #423 Tier 1b): CLONE_PIDFD, pidfd_open, and pidfd_send_signal (kernel/pidfd.c, kernel/fork.c). Complements... |
 | `pidfd_epoll_deadlock.c` | yes | AB-BA deadlock between an epoll_wait scan over a pidfd and a task exiting. |
@@ -377,6 +381,7 @@ does not say what it is for.
 | `realfs_long_name.c` | yes | A host directory entry whose name is longer than 255 bytes must be listed whole, exactly once, and be usable by the name it was listed under. |
 | `realfs_shared_owner.c` | yes | The owner a guest user sees on a shared realfs mount (/AOK/persist, /AOK/roots), and what it may do there. |
 | `recvmmsg_timeout.c` | yes | recvmmsg(2)'s timeout, and when it stops waiting for more messages. |
+| `rename_flags.c` | yes | renameat2's RENAME_EXCHANGE, RENAME_WHITEOUT and RENAME_NOREPLACE, in /tmp and, as root, on a tmpfs. |
 | `reparent_to_sibling_thread.c` | yes | reparent_to_sibling_thread.c -- a child handed to another thread of the same process has not changed parents, so nobody is told that it did. |
 | `reparent_zombie_disposition.c` | yes | reparent_zombie_disposition.c -- a zombie handed to a new parent is announced to it as its own exit would have been: a new parent whose SIGCHLD is... |
 | `reparent_zombie_notify.c` | yes | A zombie handed to a new parent has to be announced to that new parent. |
