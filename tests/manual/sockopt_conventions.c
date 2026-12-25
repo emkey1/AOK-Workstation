@@ -91,15 +91,9 @@ static long read_sysctl(const char *path, long dflt) {
     return v;
 }
 
-// Each system names its own loopback: "lo" on Linux, "lo0" on Darwin -- and
-// the AOK guest presents the HOST's interface list, so it is "lo0" there.
 // Asking for a name the system does not have is correctly ENODEV.
 static const char *loopback_name(void) {
-    if (if_nametoindex("lo") != 0)
-        return "lo";
-    if (if_nametoindex("lo0") != 0)
-        return "lo0";
-    return NULL;
+    return if_nametoindex("lo") != 0 ? "lo" : NULL;
 }
 
 int main(int argc, char **argv) {

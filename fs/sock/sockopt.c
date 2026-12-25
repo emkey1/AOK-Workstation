@@ -81,7 +81,7 @@ static int setsockopt_bindtodevice(struct fd *sock, char *value, dword_t value_l
 
     unsigned index = 0;
     if (name[0] != '\0') {
-        index = if_nametoindex(name);
+        index = host_ifindex_by_name(name);
         // A name that matches no interface is ENODEV, not EINVAL: the
         // request was well formed, the device just is not there.
         if (index == 0)
@@ -419,13 +419,13 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     // SO_BINDTODEVICE: send and receive only through the named interface.
     // setsockopt refused it with ENOPROTOOPT while getsockopt reported success
     // with an empty name, so a program that bound to an interface and then
-    // checked was told the bind had happened when it never did. `ping -I lo0`
+    // checked was told the bind had happened when it never did. `ping -I lo`
     // failed outright with "can't bind to interface".
     //
     // Darwin spells it IP_BOUND_IF / IPV6_BOUND_IF and takes an interface
     // INDEX, so the name is resolved here. The guest sees the host's own
-    // interface names (lo0, en0, ...), so no translation is needed beyond
-    // that. An empty name unbinds, which is how Linux clears it.
+    // interface names except the loopback's (host_ifindex_by_name). An empty
+    // name unbinds, which is how Linux clears it.
     // A socket of a private network namespace (kernel/net_ns.h) has "lo" to
     // be bound to and no group to join: none of this reaches the host's
     // interfaces.

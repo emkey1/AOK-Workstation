@@ -81,16 +81,18 @@ the wrong behaviour.
 success with an empty name.
 
 So a program that bound a socket to an interface and then checked was told the
-bind had happened, when it never could. `ping -I lo0 127.0.0.1` failed outright
-with "can't bind to interface" — the witness this was found by.
+bind had happened, when it never could. `ping -I` failed outright with "can't
+bind to interface" — the witness this was found by.
 
 The implementation is a good example of what a careful translation looks like,
 because three separate small decisions all had to be right:
 
 - The name is resolved with `if_nametoindex` to Darwin's `IP_BOUND_IF` /
-  `IPV6_BOUND_IF`. The guest sees the host's own interface names, so nothing
-  else needs translating — a simplification worth noticing, and one AOK gets for
-  free by not virtualizing the network.
+  `IPV6_BOUND_IF`. The guest sees the host's own interface names, a
+  simplification AOK gets for free by not virtualizing the network, with one
+  exception: the loopback, "lo0" on Darwin, is "lo" to a guest, because scripts
+  and programs ask for it by that name. `fs/net_route.c` has the one place that
+  renames it, in both directions.
 - A name matching no interface is `ENODEV`, not `EINVAL`. "The request was well
   formed, the device is not there" — the errno carries which of those two it
   was.
@@ -229,10 +231,10 @@ never noticed; glibc asks them in order, so every lookup on Devuan sat out a
 5-second timeout first, and `sshd` came up 67 seconds after boot.
 
 `fs/net_route.c` and the `/proc/net` files report interfaces, addresses and
-routes, built from the host's own interface list. Because the guest sees the
-host's interface names unchanged, `en0` in the guest is `en0` on the device,
-which keeps `SO_BINDTODEVICE`, `ping -I`, and everything that reads
-`/sys/class/net` (Chapter 18) consistent without a translation table. Those
+routes, built from the host's own interface list. `en0` in the guest is `en0`
+on the device; only the loopback is renamed, to Linux's `lo`, at the one place
+every reader gets the list from, which keeps `SO_BINDTODEVICE`, `ping -I`, and
+everything that reads `/sys/class/net` (Chapter 18) consistent. Those
 links are the host's, so `ip link add` there is `EOPNOTSUPP`; inside a private
 network namespace the links are AOK's own — `lo`, and the veth pairs and dummy
 links of `fs/net_vif.c` — and the same files list those instead.

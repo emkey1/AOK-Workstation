@@ -1732,9 +1732,8 @@ int nlibc_getifaddrs(struct ifaddrs **ifap) {
         *ifap = &entries[0].ifa;
         return 0;
     }
-    // The real one: this file is built with NATIVE_LIBC_NO_REDIRECT, so the
-    // name is not the macro that brought us here.
-    return getifaddrs(ifap);
+    // The host's own list, with the loopback called "lo" (fs/net_route.h).
+    return host_ifaddrs_get(ifap);
 }
 unsigned int nlibc_if_nametoindex(const char *name) {
     if (name == NULL) {
@@ -1753,7 +1752,7 @@ unsigned int nlibc_if_nametoindex(const char *name) {
         errno = ENXIO;
         return 0;
     }
-    return if_nametoindex(name);
+    return host_ifindex_by_name(name);
 }
 void nlibc_freeifaddrs(struct ifaddrs *ifa) {
     if (ifa != NULL)

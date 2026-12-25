@@ -31,6 +31,7 @@
 #include <unistd.h>
 #include <utmpx.h>
 
+#include "fs/net_route.h"
 #include "fs/net_vif.h"
 #include "kernel/net_ns.h"
 #include "kernel/user_ns.h"

@@ -1523,6 +1523,10 @@ enum sysfs_node_kind {
     sysfs_net_operstate,
     sysfs_net_carrier,
     sysfs_net_type,
+    sysfs_net_ifindex,
+    sysfs_net_iflink,
+    sysfs_net_tx_queue_len,
+    sysfs_net_uevent,
     sysfs_net_statistics,
     sysfs_net_rx_bytes,
     sysfs_net_rx_packets,
@@ -1820,6 +1824,10 @@ static const struct sysfs_node_desc sysfs_node_descs[] = {
     {sysfs_net_operstate, sysfs_net_dir, "operstate", SYSFS_REG},
     {sysfs_net_carrier, sysfs_net_dir, "carrier", SYSFS_REG},
     {sysfs_net_type, sysfs_net_dir, "type", SYSFS_REG},
+    {sysfs_net_ifindex, sysfs_net_dir, "ifindex", SYSFS_REG},
+    {sysfs_net_iflink, sysfs_net_dir, "iflink", SYSFS_REG},
+    {sysfs_net_tx_queue_len, sysfs_net_dir, "tx_queue_len", SYSFS_REG},
+    {sysfs_net_uevent, sysfs_net_dir, "uevent", SYSFS_REG},
     {sysfs_net_statistics, sysfs_net_dir, "statistics", SYSFS_DIR},
 
     {sysfs_net_rx_bytes, sysfs_net_statistics, "rx_bytes", SYSFS_REG},
@@ -2382,6 +2390,10 @@ static size_t sysfs_file_data(struct sysfs_node node, char *buf, size_t bufsize)
         case sysfs_net_operstate:
         case sysfs_net_carrier:
         case sysfs_net_type:
+        case sysfs_net_ifindex:
+        case sysfs_net_iflink:
+        case sysfs_net_tx_queue_len:
+        case sysfs_net_uevent:
         case sysfs_net_rx_bytes:
         case sysfs_net_rx_packets:
         case sysfs_net_rx_errors:
@@ -2549,6 +2561,16 @@ static size_t sysfs_net_file_data(struct sysfs_node node, char *buf, size_t bufs
             // ARPHRD_LOOPBACK / ARPHRD_ETHER. Taken from IFF_LOOPBACK rather
             // than if_data's ifi_type, whose numbering is BSD's IFT_*.
             return snprintf(buf, bufsize, "%d\n", (iface.flags & 0x8) ? 772 : 1);
+        case sysfs_net_ifindex:
+            return snprintf(buf, bufsize, "%u\n", iface.index);
+        case sysfs_net_iflink:
+            // What it sits on: itself, or a veth's other end.
+            return snprintf(buf, bufsize, "%u\n", iface.peer_index != 0 ? iface.peer_index : iface.index);
+        case sysfs_net_tx_queue_len:
+            // What RTM_NEWLINK and SIOCGIFTXQLEN say too (fs/sock).
+            return snprintf(buf, bufsize, "1000\n");
+        case sysfs_net_uevent:
+            return snprintf(buf, bufsize, "INTERFACE=%s\nIFINDEX=%u\n", iface.name, iface.index);
 
         case sysfs_net_rx_bytes:   value = iface.rx_bytes;   break;
         case sysfs_net_rx_packets: value = iface.rx_packets; break;

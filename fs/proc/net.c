@@ -70,6 +70,7 @@ static int net_iface_snapshot_(struct net_iface_stats *out, int max, bool recent
         if (out != NULL && max >= 1) {
             memset(&out[0], 0, sizeof(out[0]));
             strcpy(out[0].name, "lo");
+            out[0].index = 1;           // NET_NS_LO_INDEX (fs/sock)
             out[0].flags = IFF_LOOPBACK | (atomic_load(&net_ns->lo_up) ? IFF_UP | IFF_RUNNING : 0);
             out[0].mtu = 65536;
             out[0].has_mac = true;      // all zero, as a loopback's is
@@ -83,6 +84,8 @@ static int net_iface_snapshot_(struct net_iface_stats *out, int max, bool recent
             snprintf(iface->name, sizeof(iface->name), "%s", vifs[i].name);
             iface->flags = IFF_BROADCAST | (vifs[i].kind == NET_VIF_DUMMY ? IFF_NOARP : IFF_MULTICAST) |
                 (vifs[i].up ? IFF_UP : 0) | (vifs[i].lower_up ? IFF_RUNNING : 0);
+            iface->index = (unsigned) vifs[i].index;
+            iface->peer_index = vifs[i].kind == NET_VIF_VETH ? (unsigned) vifs[i].peer_index : 0;
             iface->mtu = vifs[i].mtu;
             memcpy(iface->mac, vifs[i].mac, sizeof(iface->mac));
             iface->has_mac = true;
@@ -107,7 +110,7 @@ int net_iface_snapshot_recent(struct net_iface_stats *out, int max) {
 
 static int net_iface_host_list(struct net_iface_stats *out, int max) {
     struct ifaddrs *addrs;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return 0;
     // Darwin hands the MTU over in if_data; Linux's rtnl_link_stats has no such
     // field, and reporting 0 for /sys/class/net/<iface>/mtu is a wrong answer
@@ -158,12 +161,14 @@ static int net_iface_host_list(struct net_iface_stats *out, int max) {
         // point was already shimmed by name, but this one is a struct shape.
 #if defined(__APPLE__)
         const struct sockaddr_dl *dl = (const struct sockaddr_dl *) cursor->ifa_addr;
+        iface->index = dl->sdl_index;
         if (dl->sdl_alen == sizeof(iface->mac)) {
             memcpy(iface->mac, LLADDR(dl), sizeof(iface->mac));
             iface->has_mac = true;
         }
 #else
         const struct sockaddr_ll *ll = (const struct sockaddr_ll *) cursor->ifa_addr;
+        iface->index = (unsigned) ll->sll_ifindex;
         if (ll->sll_halen == sizeof(iface->mac)) {
             memcpy(iface->mac, ll->sll_addr, sizeof(iface->mac));
             iface->has_mac = true;
@@ -251,7 +256,7 @@ static int proc_show_if_inet6(struct proc_entry * UNUSED(entry), struct proc_dat
         return 0;
     }
     struct ifaddrs *addrs;
-    bool success = (getifaddrs(&addrs) == 0);
+    bool success = (host_ifaddrs_get(&addrs) == 0);
     if (success) {
         for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
             if (cursor->ifa_name == NULL || cursor->ifa_addr == NULL)
@@ -285,7 +290,7 @@ static int proc_show_if_inet6(struct proc_entry * UNUSED(entry), struct proc_dat
             else
                 scope = 0x00;
 
-            unsigned ifindex = if_nametoindex(cursor->ifa_name);
+            unsigned ifindex = host_ifindex_by_name(cursor->ifa_name);
 
             char addr_hex[33];
             for (int i = 0; i < 16; i++)

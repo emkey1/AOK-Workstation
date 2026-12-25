@@ -231,14 +231,7 @@ int main(int argc, char **argv) {
         // and then checked was told the bind had happened when it never did.
         // `ping -I <iface>` failed outright with "can't bind to interface".
         //
-        // The loopback interface is not called the same thing everywhere --
-        // "lo" on Linux, "lo0" on Darwin, which the guest sees through -- so
-        // it is discovered rather than assumed.
-        const char *dev = NULL;
-        static const char *candidates[] = { "lo", "lo0" };
-        for (unsigned i = 0; i < 2 && dev == NULL; i++)
-            if (if_nametoindex(candidates[i]) != 0)
-                dev = candidates[i];
+        const char *dev = if_nametoindex("lo") != 0 ? "lo" : NULL;
         if (dev == NULL) {
             test_logf("  (no loopback interface found; skipping SO_BINDTODEVICE)\n");
         } else {

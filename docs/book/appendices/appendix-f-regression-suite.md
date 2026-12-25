@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-708 C programs in `tests/manual/`, of which **657 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+709 C programs in `tests/manual/`, of which **658 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -209,6 +209,7 @@ does not say what it is for.
 | `inotify_fionread.c` | yes | FIONREAD on an inotify descriptor. |
 | `inotify_mask_queue.c` | yes | inotify flags that were accepted and ignored, and a queue with no limit. |
 | `inotify_mount_paths.c` | yes | inotify_mount_paths.c — regression lock for inotify event delivery on NON-ROOT mounts, and for bind() of a unix socket raising IN_CREATE. |
+| `interface_names.c` | yes | The loopback interface is "lo", whichever way a program asks. |
 | `iovec_abi_marshal.c` | yes | iovec ABI marshaling: readv/writev/preadv/pwritev/process_vm_readv all funnel through kernel/user.c's user_read_iovecs_abi() to decode the guest's... |
 | `ipc_namespace.c` | yes | ipc_namespace.c -- IPC namespaces (unshare and clone with CLONE_NEWIPC), and the rest of unshare(2)'s flag rules. |
 | `itimer_prof_rate.c` | yes | ITIMER_PROF and ITIMER_VIRTUAL fire once per interval of the process's CPU time -- at the rate asked for, not a fraction of it. |

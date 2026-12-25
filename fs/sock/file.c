@@ -8,26 +8,18 @@ static int sock_ifreq_name_from_index(struct ifreq_ *ifreq) {
     unsigned ifindex = (unsigned) ifreq->ifr_ifru.ifindex;
     if (ifindex == 0)
         return _ENODEV;
-    struct if_nameindex *list = if_nameindex();
-    if (list == NULL)
-        return _EIO;
-    int err = _ENODEV;
-    for (struct if_nameindex *entry = list; entry->if_index != 0 || entry->if_name != NULL; entry++) {
-        if (entry->if_index != ifindex || entry->if_name == NULL)
-            continue;
-        memset(ifreq->ifr_name, 0, sizeof(ifreq->ifr_name));
-        strncpy(ifreq->ifr_name, entry->if_name, sizeof(ifreq->ifr_name) - 1);
-        err = 0;
-        break;
-    }
-    if_freenameindex(list);
-    return err;
+    char name[IF_NAMESIZE];
+    if (host_ifname_by_index(ifindex, name) == NULL)
+        return _ENODEV;
+    memset(ifreq->ifr_name, 0, sizeof(ifreq->ifr_name));
+    strncpy(ifreq->ifr_name, name, sizeof(ifreq->ifr_name) - 1);
+    return 0;
 }
 
 static int sock_ifreq_index_from_name(struct ifreq_ *ifreq) {
     if (ifreq->ifr_name[0] == '\0')
         return _ENODEV;
-    unsigned ifindex = if_nametoindex(ifreq->ifr_name);
+    unsigned ifindex = host_ifindex_by_name(ifreq->ifr_name);
     if (ifindex == 0)
         return _ENODEV;
     ifreq->ifr_ifru.ifindex = (int32_t) ifindex;
@@ -38,7 +30,7 @@ static int sock_ifreq_flags_from_name(struct ifreq_ *ifreq) {
     if (ifreq->ifr_name[0] == '\0')
         return _ENODEV;
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
     int err = _ENODEV;
     for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
@@ -57,7 +49,7 @@ static int sock_ifreq_flags_from_name(struct ifreq_ *ifreq) {
 static int sock_ifreq_txqlen_from_name(struct ifreq_ *ifreq) {
     if (ifreq->ifr_name[0] == '\0')
         return _ENODEV;
-    if (if_nametoindex(ifreq->ifr_name) == 0)
+    if (host_ifindex_by_name(ifreq->ifr_name) == 0)
         return _ENODEV;
     // iSH does not model per-interface queueing. BusyBox's `ip addr` always
     // probes SIOCGIFTXQLEN rather than reading the IFLA_TXQLEN we already put
@@ -72,7 +64,7 @@ static int sock_ifreq_mtu_from_name(struct ifreq_ *ifreq) {
     if (ifreq->ifr_name[0] == '\0')
         return _ENODEV;
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
     int err = _ENODEV;
     int32_t mtu = 1500;
@@ -101,7 +93,7 @@ static int sock_ifreq_mtu_from_name(struct ifreq_ *ifreq) {
 static int sock_ifreq_metric_from_name(struct ifreq_ *ifreq) {
     if (ifreq->ifr_name[0] == '\0')
         return _ENODEV;
-    if (if_nametoindex(ifreq->ifr_name) == 0)
+    if (host_ifindex_by_name(ifreq->ifr_name) == 0)
         return _ENODEV;
     // iSH does not model per-route metrics; 0 is the Linux default net-tools/
     // busybox ifconfig display when a device has none configured.
@@ -113,7 +105,7 @@ static int sock_ifreq_hwaddr_from_name(struct ifreq_ *ifreq) {
     if (ifreq->ifr_name[0] == '\0')
         return _ENODEV;
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
     int err = _ENODEV;
     bool is_loopback = false;
@@ -170,7 +162,7 @@ static int sock_ifreq_addr_field_from_name(struct ifreq_ *ifreq, enum sock_ifreq
     if (ifreq->ifr_name[0] == '\0')
         return _ENODEV;
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
     bool device_found = false;
     bool inet_found = false;
@@ -226,7 +218,7 @@ static int sock_ifconf(void *arg) {
     guest_addr_t guest_buf = is_64bit ? ifconf64->guest_buf : ifconf32->guest_buf;
 
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
 
     // As Linux dev_ifconf(): a NULL ifc_buf is a size query and ifc_len is

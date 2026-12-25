@@ -16,7 +16,7 @@ int netlink_append_attr_raw(char *buf, size_t cap, size_t *len_io, uint16_t type
 }
 
 struct netlink_link_info {
-    uint32_t index;     // 0: ask if_nametoindex
+    uint32_t index;     // 0: ask host_ifindex_by_name
     uint32_t mtu;
     uint32_t txqlen;
     uint8_t operstate;
@@ -46,7 +46,7 @@ static uint32_t netlink_ifindex_in(const struct ifaddrs *addrs, const char *name
 #else
     (void) addrs;
 #endif
-    return if_nametoindex(name);
+    return host_ifindex_by_name(name);
 }
 
 static void netlink_fill_link_info(const struct ifaddrs *addrs, const struct ifaddrs *cursor,
@@ -232,10 +232,8 @@ static int netlink_build_link_payload(char *payload, size_t cap, size_t *payload
     memset(payload, 0, cap);
     struct ifinfomsg_ *msg = (struct ifinfomsg_ *) payload;
     msg->ifi_family = AF_UNSPEC;
-    msg->ifi_type = (strcmp(ifname, "lo0") == 0 || strcmp(ifname, "lo") == 0)
-        ? ARPHRD_LOOPBACK_
-        : ARPHRD_ETHER_;
-    msg->ifi_index = (int32_t) (info->index != 0 ? info->index : if_nametoindex(ifname));
+    msg->ifi_type = (ifflags & IFF_LOOPBACK) ? ARPHRD_LOOPBACK_ : ARPHRD_ETHER_;
+    msg->ifi_index = (int32_t) (info->index != 0 ? info->index : host_ifindex_by_name(ifname));
     msg->ifi_flags = netlink_linux_if_flags(ifflags);
     msg->ifi_change = 0xffffffffu;
 
@@ -294,7 +292,7 @@ static int netlink_append_route_link(struct fd *sock, const struct nlmsghdr_ *re
 static int netlink_append_route_links(struct fd *sock, const struct nlmsghdr_ *req_hdr,
         const void *payload, size_t payload_len) {
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
 
     // Linux does NOT filter a link dump by the request's ifi_family: the
@@ -365,7 +363,7 @@ static int netlink_append_route_link_get(struct fd *sock, const struct nlmsghdr_
     }
 
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
     // The first entry for a name, as the dump uses.
     const struct ifaddrs *match = NULL;
@@ -373,7 +371,7 @@ static int netlink_append_route_link_get(struct fd *sock, const struct nlmsghdr_
         if (cursor->ifa_name == NULL)
             continue;
         if (name != NULL ? netlink_attr_streq(name, cursor->ifa_name)
-                : (int32_t) if_nametoindex(cursor->ifa_name) == req->ifi_index) {
+                : (int32_t) host_ifindex_by_name(cursor->ifa_name) == req->ifi_index) {
             match = cursor;
             break;
         }
@@ -494,7 +492,7 @@ static int netlink_append_route_addr(struct fd *sock, const struct nlmsghdr_ *re
 static int netlink_append_route_addrs(struct fd *sock, const struct nlmsghdr_ *req_hdr,
         const void *payload, size_t payload_len) {
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
 
     uint8_t family = netlink_route_request_family(payload, payload_len);
@@ -683,7 +681,7 @@ struct netlink_watch_snapshot {
 static void netlink_watch_capture(struct netlink_watch_snapshot *snap) {
     memset(snap, 0, sizeof(*snap));
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return;
     for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
         if (cursor->ifa_name == NULL)
@@ -1663,7 +1661,7 @@ int netlink_handle_route_request(struct fd *sock, const struct nlmsghdr_ *hdr,
         if (linkinfo != NULL && req->ifi_index == 0 &&
                 netlink_attr_find(linkinfo + 1, linkinfo->nla_len - sizeof(*linkinfo), IFLA_INFO_KIND_NET_NS_) != NULL &&
                 net_ns_attr_name(netlink_attr_find(attrs, attrs_len, IFLA_IFNAME_), name, sizeof(name)) &&
-                (name[0] == '\0' || if_nametoindex(name) == 0))
+                (name[0] == '\0' || host_ifindex_by_name(name) == 0))
             return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EOPNOTSUPP);
     }
     switch (hdr->nlmsg_type) {

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #if defined(__APPLE__)
+#include <net/if_dl.h>
 #include <net/if_var.h>
 #include <sys/sysctl.h>
 #if __has_include(<net/route.h>)
@@ -70,6 +71,60 @@ struct route_iface_info {
 
 static bool route_name_has_prefix(const char *name, const char *prefix) {
     return strncmp(name, prefix, strlen(prefix)) == 0;
+}
+
+#if defined(__APPLE__)
+#define HOST_LOOPBACK_NAME "lo0"
+#define GUEST_LOOPBACK_NAME "lo"
+#endif
+
+int host_ifaddrs_get(struct ifaddrs **list) {
+    if (getifaddrs(list) != 0)
+        return -1;
+#if defined(HOST_LOOPBACK_NAME)
+    // In place: the names are in the block getifaddrs allocated, and this one
+    // gets shorter.
+    for (struct ifaddrs *entry = *list; entry != NULL; entry = entry->ifa_next) {
+        if (entry->ifa_name == NULL)
+            continue;
+        if (strcmp(entry->ifa_name, HOST_LOOPBACK_NAME) == 0)
+            strcpy(entry->ifa_name, GUEST_LOOPBACK_NAME);
+        // A link address carries the name too, ahead of the hardware address,
+        // which a loopback does not have.
+        if (entry->ifa_addr == NULL || entry->ifa_addr->sa_family != AF_LINK)
+            continue;
+        struct sockaddr_dl *dl = (struct sockaddr_dl *) entry->ifa_addr;
+        size_t host_len = strlen(HOST_LOOPBACK_NAME), guest_len = strlen(GUEST_LOOPBACK_NAME);
+        if (dl->sdl_nlen == host_len && dl->sdl_alen == 0 &&
+                memcmp(dl->sdl_data, HOST_LOOPBACK_NAME, host_len) == 0) {
+            memset(dl->sdl_data, 0, host_len);
+            memcpy(dl->sdl_data, GUEST_LOOPBACK_NAME, guest_len);
+            dl->sdl_nlen = (u_char) guest_len;
+        }
+    }
+#endif
+    return 0;
+}
+
+unsigned host_ifindex_by_name(const char *name) {
+#if defined(HOST_LOOPBACK_NAME)
+    if (strcmp(name, GUEST_LOOPBACK_NAME) == 0) {
+        name = HOST_LOOPBACK_NAME;
+    } else if (strcmp(name, HOST_LOOPBACK_NAME) == 0) {
+        errno = ENXIO;
+        return 0;
+    }
+#endif
+    return if_nametoindex(name);
+}
+
+char *host_ifname_by_index(unsigned index, char *name) {
+    char *found = if_indextoname(index, name);
+#if defined(HOST_LOOPBACK_NAME)
+    if (found != NULL && strcmp(found, HOST_LOOPBACK_NAME) == 0)
+        strcpy(found, GUEST_LOOPBACK_NAME);
+#endif
+    return found;
 }
 
 static bool route_name_hidden(const char *name) {
@@ -298,7 +353,7 @@ static size_t host_default_gateways_collect(struct host_default_gateway *out, si
                 (flags & (HOST_ROUTE_PROC_FLAG_UP | HOST_ROUTE_PROC_FLAG_GATEWAY)) !=
                 (HOST_ROUTE_PROC_FLAG_UP | HOST_ROUTE_PROC_FLAG_GATEWAY))
             continue;
-        uint32_t ifindex = if_nametoindex(ifname);
+        uint32_t ifindex = host_ifindex_by_name(ifname);
         if (ifindex == 0)
             continue;
         out[count].ifindex = ifindex;
@@ -343,7 +398,7 @@ int host_route_table_collect(struct host_route_table *table) {
     memset(table, 0, sizeof(*table));
 
     struct ifaddrs *addrs = NULL;
-    if (getifaddrs(&addrs) != 0)
+    if (host_ifaddrs_get(&addrs) != 0)
         return -1;
 
     struct host_default_gateway gateways[HOST_DEFAULT_GATEWAYS_MAX];
@@ -369,7 +424,7 @@ int host_route_table_collect(struct host_route_table *table) {
                 mtu = stats->ifi_mtu;
             }
             if (route_iface_upsert(&ifinfos, &ifinfos_count, cursor->ifa_name,
-                    cursor->ifa_flags, mtu, if_nametoindex(cursor->ifa_name)) < 0) {
+                    cursor->ifa_flags, mtu, host_ifindex_by_name(cursor->ifa_name)) < 0) {
                 free(ifinfos);
                 freeifaddrs(addrs);
                 host_route_table_free(table);
@@ -391,7 +446,7 @@ int host_route_table_collect(struct host_route_table *table) {
         struct route_iface_info *ifinfo = route_iface_find(ifinfos, ifinfos_count, cursor->ifa_name);
         unsigned flags = ifinfo != NULL ? ifinfo->flags : cursor->ifa_flags;
         uint32_t mtu = ifinfo != NULL ? ifinfo->mtu : 0;
-        uint32_t ifindex = ifinfo != NULL && ifinfo->ifindex != 0 ? ifinfo->ifindex : if_nametoindex(cursor->ifa_name);
+        uint32_t ifindex = ifinfo != NULL && ifinfo->ifindex != 0 ? ifinfo->ifindex : host_ifindex_by_name(cursor->ifa_name);
 
         struct sockaddr_in *addr_in = (struct sockaddr_in *) cursor->ifa_addr;
         struct sockaddr_in *mask_in = (struct sockaddr_in *) cursor->ifa_netmask;

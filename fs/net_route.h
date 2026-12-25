@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <net/if.h>
 
+struct ifaddrs;
+
 #define HOST_ROUTE_PROC_FLAG_UP 0x0001
 #define HOST_ROUTE_PROC_FLAG_GATEWAY 0x0002
 #define HOST_ROUTE_PROC_FLAG_HOST 0x0004
@@ -16,6 +18,18 @@
 
 #define HOST_ROUTE_PROTOCOL_KERNEL 2
 #define HOST_ROUTE_PROTOCOL_BOOT 3
+
+// The host's network interfaces by the names a guest knows them by. They are
+// the host's own names except for the loopback, which is "lo" on every Linux
+// and "lo0" on Darwin: scripts and programs ask for "lo" by name. Everything
+// that shows a guest an interface name, or takes one from it, goes through
+// these, so no guest sees or can use "lo0". Indexes are the host's.
+//
+// getifaddrs, for freeifaddrs to free.
+int host_ifaddrs_get(struct ifaddrs **list);
+// if_nametoindex and if_indextoname (`name` holds IF_NAMESIZE).
+unsigned host_ifindex_by_name(const char *name);
+char *host_ifname_by_index(unsigned index, char *name);
 
 struct host_route_entry {
     char ifname[IFNAMSIZ];

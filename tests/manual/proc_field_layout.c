@@ -72,15 +72,8 @@ static void fail(const char *fmt, ...) {
     failures_total++;
 }
 
-// True for the loopback device under either spelling: "lo" on Linux, "lo0"
-// on Darwin, whose names AOK reports verbatim from getifaddrs().
 static int is_loopback_name(const char *name) {
-    if (strncmp(name, "lo", 2) != 0)
-        return 0;
-    for (const char *p = name + 2; *p != '\0'; p++)
-        if (!isdigit((unsigned char) *p))
-            return 0;
-    return 1;
+    return strcmp(name, "lo") == 0;
 }
 
 static void check_sysfs_net_agrees(const char *lo_name, unsigned long long procfs_rx);

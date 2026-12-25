@@ -13,6 +13,8 @@ struct net_iface_stats {
     uint64_t rx_bytes, rx_packets, rx_errors, rx_dropped, multicast;
     uint64_t tx_bytes, tx_packets, tx_errors, tx_dropped, collisions;
     uint64_t mtu;
+    unsigned int index;
+    unsigned int peer_index; // a veth's other end, or 0
     unsigned int flags;     // IFF_* as the host reports them
     unsigned char mac[6];
     bool has_mac;

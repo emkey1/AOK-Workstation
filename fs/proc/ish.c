@@ -1,6 +1,7 @@
 #include "fs/proc.h"
 #include "fs/proc/ish.h"
 #include "fs/proc/net.h"
+#include "fs/net_route.h"
 #include "jit/jit.h"
 #include "jit/arm64_mops.h"
 #include "kernel/foreign_exec.h"
@@ -1959,7 +1960,7 @@ static int proc_ish_show_ips(struct proc_entry *UNUSED(entry), struct proc_data 
     proc_printf(buf, "Iface        IP                                         Broadcast/Multicast    Family    Flags\n");
 
     struct ifaddrs *addrs;
-    int ret = getifaddrs(&addrs);
+    int ret = host_ifaddrs_get(&addrs);
     if (ret != 0) {
         return -1; // Or another form of error reporting
     }

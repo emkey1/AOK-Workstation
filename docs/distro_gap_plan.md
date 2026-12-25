@@ -40,8 +40,8 @@ gaps too. 39 checks pass on both AOK and Linux 6.12; these do not:
 | overlayfs; `unshare -C` and `-T` (cgroup and time namespaces); `cgroup.freeze` and `cgroup.kill` | Missing |
 
 On the fuller test roots, by itself, it also found: `fanotify`; `chattr` and
-`lsattr` ("Not a tty"); `chrt -p` on Alpine (`sched_getattr`); and the loopback
-interface being called `lo0`, as the Mac calls it, so that `ip addr show lo` fails.
+`lsattr` ("Not a tty"); `chrt -p` on Alpine (`sched_getattr`, fixed); and the
+loopback interface being called `lo0`, as the Mac calls it (fixed).
 These have not been compared with Linux in the same root.
 
 Planted faults were all caught: a kernel whose `flock` grants every lock, and a
@@ -61,12 +61,12 @@ both, no file differs, 11 gaps are left. Fixed so far:
 | A device on a read-only filesystem could not be opened for writing | `> /dev/null` failed once `/` was read-only: Devuan's halt script, any read-only root |
 | `sched_setattr` and `sched_getattr` were missing, and root was refused the realtime policies | any unit with `CPUSchedulingPolicy=` failed (e2scrub_reap did), and `chrt -p` in BusyBox |
 | A 64-bit program's stack was just under 4 GiB, arm64's address space was a bit short, `CLONE_UNTRACED` was refused, and a large mapping used in places, or held over a fork, got page tables for all of it | programs built with AddressSanitizer, LeakSanitizer or (arm64) ThreadSanitizer did not start; past that, the first two took gigabytes of host memory a second at a fork, ThreadSanitizer at its first thread |
+| Loopback was called `lo0`, the Mac's name for it, and an interface had no `ifindex` under `/sys/class/net` | `ip addr show lo` and anything that binds to `lo` failed: no such device |
 
 What is left, in the order worth doing:
 
 | Gap | Who meets it | Label |
 | --- | --- | --- |
-| `ip addr show lo`: loopback is called `lo0` | scripts | Wrong |
 | `setfacl` on the root filesystem | logind's device rules, backups | Missing, needed |
 | `memory.max`, `cgroup.freeze`: the controllers are listed and their files are not there | `MemoryMax=` is not kept, `systemctl freeze` | Missing |
 | overlayfs, fanotify, `unshare -C` and `-T` | containers, udev in future | Missing |
