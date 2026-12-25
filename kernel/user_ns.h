@@ -44,7 +44,8 @@ struct proc_data;
 // simply refused here, which is the safe direction to be wrong in.
 //
 // The initial namespace is `task->user_ns == NULL`, as with mount namespaces:
-// its maps are the identity and its rules are the ones AOK has always had.
+// its maps are the identity, and a capability held there is held over the
+// machine. Root holds what its effective set says, there as here.
 
 #define USER_NS_OVERFLOW_ID 65534u
 #define USER_NS_INVALID_ID ((uid_t_) -1)

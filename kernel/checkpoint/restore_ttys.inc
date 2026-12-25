@@ -145,25 +145,8 @@ static int ckpt_restore_tty_record(struct ckpt_restore_state *st,
 }
 
 // The ids a pending descriptor is reopened under: root's, as every restored
-// descriptor is (see ckpt_restore_task), and then its holder's own again.
-struct ckpt_ids { uid_t_ uid, euid, suid, fsuid, gid, egid, sgid, fsgid; };
-
-static struct ckpt_ids ckpt_ids_become_root(void) {
-    struct ckpt_ids ids = {
-        current->uid, current->euid, current->suid, current->fsuid,
-        current->gid, current->egid, current->sgid, current->fsgid,
-    };
-    current->uid = current->euid = current->suid = current->fsuid = 0;
-    current->gid = current->egid = current->sgid = current->fsgid = 0;
-    return ids;
-}
-
-static void ckpt_ids_restore(struct ckpt_ids ids) {
-    current->uid = ids.uid; current->euid = ids.euid;
-    current->suid = ids.suid; current->fsuid = ids.fsuid;
-    current->gid = ids.gid; current->egid = ids.egid;
-    current->sgid = ids.sgid; current->fsgid = ids.fsgid;
-}
+// descriptor is (see ckpt_restore_task), and then its holder's own again:
+// cred_override_root and cred_override_end (kernel/task.h).
 
 // `fd` into every descriptor that waited for head's description: the head's
 // own, and each CKPT_FD_REF to it. The caller's reference is given up.
@@ -196,11 +179,11 @@ static void ckpt_restore_pending_pty_slave(struct ckpt_restore_state *st,
         snprintf(pts, sizeof(pts), "/dev/pts/%d", mapped);
         struct task *saved = current;
         current = head->task;
-        struct ckpt_ids ids = ckpt_ids_become_root();
+        struct cred_override saved_creds = cred_override_root();
         // O_NOCTTY: every session has its terminal by now (ckpt_join_terminal),
         // and a descriptor coming back must not make this one the holder's.
         fd = generic_open(pts, ckpt_reopen_flags((uint32_t) head->flags) | O_NOCTTY_, 0);
-        ckpt_ids_restore(ids);
+        cred_override_end(&saved_creds);
         if (IS_ERR(fd)) {
             CKPT_TRACE("  pid %d fd %u: %s could not be opened again (%d)\n",
                        head->task->pid, head->fd, pts, (int) PTR_ERR(fd));
@@ -236,7 +219,7 @@ static void ckpt_restore_pending_ttys(struct ckpt_restore_state *st) {
         struct ckpt_stdio_set *target = ckpt_set_for_pts(st, head->num, head->sid);
         struct task *saved = current;
         current = head->task;
-        struct ckpt_ids ids = ckpt_ids_become_root();
+        struct cred_override saved_creds = cred_override_root();
         struct fd *fd = target != NULL
                 ? ckpt_tty_description(target, head->id, head->flags) : NULL;
         bool opened_here = fd != NULL && fd != target->stdio[0];
@@ -250,7 +233,7 @@ static void ckpt_restore_pending_ttys(struct ckpt_restore_state *st) {
             CKPT_TRACE("  pid %d fd %u: pts %d did not come back; /dev/null\n",
                        head->task->pid, head->fd, head->num);
         }
-        ckpt_ids_restore(ids);
+        cred_override_end(&saved_creds);
         if (opened_here)
             fd_open_creds_stamp(fd);
         current = saved;

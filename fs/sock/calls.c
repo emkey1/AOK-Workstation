@@ -150,6 +150,15 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
     if (real_type < 0)
         return _EPROTONOSUPPORT;
 
+    // A raw socket needs CAP_NET_RAW over the network namespace it is made in,
+    // asked after the type and protocol are known to be good (Linux's
+    // inet_create). Nothing asked in the machine's own, and the host does not
+    // mind, so any user could open one. ping needs none: an ICMP datagram
+    // socket is anyone's.
+    if ((type & SOCKET_TYPE_MASK) == SOCK_RAW_ && (domain == AF_INET_ || domain == AF_INET6_) &&
+            !ns_capable(current_net_ns() != NULL ? current_net_ns()->user_ns : NULL, CAP_NET_RAW_))
+        return _EPERM;
+
     // this hack makes mtr work
     if (type == SOCK_RAW_ && protocol == IPPROTO_RAW)
         protocol = IPPROTO_ICMP;
@@ -170,8 +179,6 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
     if (net_icmp && plain_type == SOCK_DGRAM_)
         return _EACCES;
     if (net_icmp && plain_type == SOCK_RAW_) {
-        if (!ns_capable(current_net_ns()->user_ns, CAP_NET_RAW_))
-            return _EPERM;
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) < 0)
             return errno_map();

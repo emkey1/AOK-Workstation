@@ -12,6 +12,7 @@
 #include "fs/dev.h"
 #include "kernel/inotify.h"
 #include "kernel/task.h"
+#include "kernel/user_ns.h"
 #include "kernel/errno.h"
 
 // The caller holds a reference on the task, so never a plain lock: see
@@ -1535,7 +1536,7 @@ int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, co
 // own the directory, or are privileged. Without this a world-writable /tmp is
 // not safe -- any user can delete anyone else's files.
 static int sticky_check(struct mount *mount, const char *path, struct statbuf *entry_stat) {
-    if (superuser())
+    if (capable_wrt_inode(entry_stat, CAP_FOWNER_))
         return 0;
     // Derive the parent from the already mount-trimmed path; the entry and its
     // parent are necessarily on the same mount.
@@ -1813,7 +1814,7 @@ int generic_mknodat(struct fd *at, const char *path_raw, mode_t_ mode, dev_t_ de
         int walk = path_parent_walk(at, path_raw);
         return walk < 0 ? walk : _EEXIST;
     }
-    if (!superuser() && (S_ISBLK(mode) || S_ISCHR(mode)))
+    if (!current_capable(CAP_MKNOD_) && (S_ISBLK(mode) || S_ISCHR(mode)))
         return _EPERM;
 
     char path[MAX_PATH];

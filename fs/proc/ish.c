@@ -191,7 +191,7 @@ static int proc_ish_show_swap(struct proc_entry *UNUSED(entry), struct proc_data
 static int proc_ish_update_swap(struct proc_entry *UNUSED(entry), struct proc_data *data) {
     if (!swap_guest_control_allowed())
         return _EPERM;
-    if (!superuser())
+    if (!current_capable(CAP_SYS_ADMIN_))
         return _EPERM;
     if (data->size == 0 || data->size > 32)
         return _EINVAL;
@@ -422,7 +422,7 @@ static bool checkpoint_guest_control_allowed(void) {
 
 static int proc_ish_update_checkpoint(struct proc_entry *UNUSED(entry),
         struct proc_data *data) {
-    if (!superuser())
+    if (!current_capable(CAP_SYS_ADMIN_))
         return _EPERM;
     if (data->size == 0 || data->size >= PATH_MAX)
         return _EINVAL;
@@ -753,7 +753,7 @@ static int proc_ish_show_mem_compress(struct proc_entry *UNUSED(entry), struct p
 }
 
 static int proc_ish_update_mem_compress(struct proc_entry *UNUSED(entry), struct proc_data *data) {
-    if (!superuser())
+    if (!current_capable(CAP_SYS_ADMIN_))
         return _EPERM;
     if (!memcomp_available())
         return _ENOSYS;
@@ -862,7 +862,7 @@ static int proc_ish_show_snapshot(struct proc_entry *UNUSED(entry), struct proc_
 static int proc_ish_update_snapshot(struct proc_entry *UNUSED(entry), struct proc_data *data) {
     if (!snapshot_guest_control_allowed())
         return _EPERM;
-    if (!superuser())
+    if (!current_capable(CAP_SYS_ADMIN_))
         return _EPERM;
     if (data->size == 0 || data->size > sizeof(snapshot_last_name) - 1)
         return _EINVAL;
@@ -975,7 +975,7 @@ static int proc_ish_update_swap_evict(struct proc_entry *UNUSED(entry), struct p
     // installed app.
     if (!swap_guest_control_allowed())
         return _EPERM;
-    if (!superuser())
+    if (!current_capable(CAP_SYS_ADMIN_))
         return _EPERM;
     if (data->size == 0 || data->size > 32)
         return _EINVAL;
@@ -1623,7 +1623,7 @@ static int proc_ish_show_jit_fault(struct proc_entry *UNUSED(e), struct proc_dat
 }
 
 static int proc_ish_update_jit_fault(struct proc_entry *UNUSED(e), struct proc_data *d) {
-    if (!superuser())
+    if (!current_capable(CAP_SYS_ADMIN_))
         return _EPERM;
     size_t n = d->size;
     while (n > 0 && (d->data[n - 1] == '\n' || d->data[n - 1] == ' '))
@@ -1651,7 +1651,7 @@ static int proc_ish_show_input(struct proc_entry *UNUSED(e), struct proc_data *b
 }
 
 static int proc_ish_update_input(struct proc_entry *UNUSED(e), struct proc_data *d) {
-    if (!superuser())
+    if (!current_capable(CAP_SYS_ADMIN_))
         return _EPERM;
     char line[64];
     size_t n = d->size < sizeof(line) - 1 ? d->size : sizeof(line) - 1;

@@ -229,7 +229,7 @@ struct rlimit_ init_rlimits[16] = {
 };
 
 static int kill_task(struct task *task, dword_t sig) {
-    if (!superuser() &&
+    if (!current_capable(CAP_KILL_) &&
             current->uid != task->uid &&
             current->uid != task->suid &&
             current->euid != task->uid &&

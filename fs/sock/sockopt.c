@@ -114,6 +114,11 @@ static int setsockopt_bindtodevice(struct fd *sock, char *value, dword_t value_l
     return 0;
 }
 
+// A capability over the network namespace `sock` is in.
+static bool sock_net_capable(struct fd *sock, unsigned cap) {
+    return ns_capable(sock->socket.net_ns != NULL ? sock->socket.net_ns->user_ns : NULL, cap);
+}
+
 // The SOL_SOCKET options Darwin has no knob for, remembered (see the caller).
 static int setsockopt_kept_socket(struct fd *sock, dword_t option, char *value, dword_t value_len) {
     if (value_len < sizeof(dword_t))
@@ -121,20 +126,22 @@ static int setsockopt_kept_socket(struct fd *sock, dword_t option, char *value, 
     dword_t v = *(dword_t *) value;
     switch (option) {
         case SO_PRIORITY_:
-            // Linux: 0..6 unprivileged, above that needs CAP_NET_ADMIN.
-            if (v > 6 && !superuser())
+            // Linux: 0..6 unprivileged, above that needs CAP_NET_RAW or
+            // CAP_NET_ADMIN over the socket's network namespace.
+            if (v > 6 && !sock_net_capable(sock, CAP_NET_RAW_) &&
+                    !sock_net_capable(sock, CAP_NET_ADMIN_))
                 return _EPERM;
             sock->socket.so_priority = v;
             break;
         case SO_MARK_:
-            // Routing marks are CAP_NET_ADMIN on Linux, and EPERM is what
-            // a caller checks for -- never EINVAL.
-            if (!superuser())
+            // The same two for a routing mark, and EPERM is what a caller
+            // checks for -- never EINVAL.
+            if (!sock_net_capable(sock, CAP_NET_RAW_) && !sock_net_capable(sock, CAP_NET_ADMIN_))
                 return _EPERM;
             sock->socket.so_mark = v;
             break;
         case SO_BUSY_POLL_:
-            if (!superuser() && v != 0)
+            if (!current_capable(CAP_NET_ADMIN_) && v != 0)
                 return _EPERM;
             sock->socket.so_busy_poll = v;
             break;
@@ -169,7 +176,7 @@ static int setsockopt_buffer_size(struct fd *sock, dword_t option, char *value, 
         return _EINVAL;
     bool force = option == SO_RCVBUFFORCE_ || option == SO_SNDBUFFORCE_;
     bool rcv = option == SO_RCVBUF_ || option == SO_RCVBUFFORCE_;
-    if (force && !superuser())
+    if (force && !current_capable(CAP_NET_ADMIN_))
         return _EPERM;
     uint32_t v = *(dword_t *) value;
     if (v > (uint32_t) INT32_MAX / 2)
@@ -571,13 +578,13 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             if (value_len < sizeof(dword_t))
                 return _EINVAL;
             // The rules every socket's buffers follow (above): the FORCE
-            // forms are the superuser's, the plain ones stop at rmem_max and
+            // forms take CAP_NET_ADMIN, the plain ones stop at rmem_max and
             // wmem_max, and there is a floor. The receive figure is a real
             // limit here -- netlink_reply_admit_locked -- so a request for
             // two gigabytes must not be taken at its word.
             bool force = option == SO_RCVBUFFORCE_ || option == SO_SNDBUFFORCE_;
             bool rcv = option == SO_RCVBUF_ || option == SO_RCVBUFFORCE_;
-            if (force && !superuser())
+            if (force && !current_capable(CAP_NET_ADMIN_))
                 return _EPERM;
             uint32_t requested = *(dword_t *) value;
             if (requested > (uint32_t) INT32_MAX / 2)

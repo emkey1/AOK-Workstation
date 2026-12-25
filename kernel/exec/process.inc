@@ -242,8 +242,8 @@ static void exec_setid_plan(struct exec_setid *plan, bool setuid, uid_t_ owner,
     // of one of its supplementary groups: untraced it runs with that egid;
     // traced -- PTRACE_TRACEME, a parent's SEIZE or ATTACH, or a fork the
     // tracer followed -- with egid 1000; traced and detached again before the
-    // exec, with the group's. CAP_SYS_PTRACE and CAP_SETUID are asked as
-    // current_capable asks everything, so root counts as holding both.
+    // exec, with the group's. Root holds CAP_SYS_PTRACE and CAP_SETUID
+    // unless it dropped them.
     //
     // "Gained" is against the caller's own permitted set: under no_new_privs a
     // caller already holding a file's capabilities keeps them (measured).

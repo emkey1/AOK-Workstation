@@ -537,6 +537,9 @@ timerfd_settime_readiness.c    run
 opath_symlink_pidfd_wait.c     run
 pidfd_self_exit_deadlock.c     run
 prctl_capbset_drop.c           run
+root_capabilities.c            run root
+sched_attr.c                   run
+readonly_open.c                run root
 oom_score_adj.c                run root
 sysv_ipc.c                     run
 shm_rmid_attach.c              run

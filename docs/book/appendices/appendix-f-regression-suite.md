@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-702 C programs in `tests/manual/`, of which **651 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+705 C programs in `tests/manual/`, of which **654 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -364,6 +364,7 @@ does not say what it is for.
 | `pty_line_discipline.c` | yes | Covers a set of related pty/tty line-discipline gaps (the first three from issue #423 Tier 3): 1. ECHOKE vs plain ECHOK on VKILL -- and the fact... |
 | `pwritev2_flags.c` | yes | pwritev2(2) honours its flags. |
 | `random_seed.c` | yes | random_seed.c — self-checking regression lock for the /dev/{u,}random seeding ioctls and the /proc/sys/kernel/random pool files. |
+| `readonly_open.c` | yes | What a read-only filesystem refuses to open. Writing a regular file and making a new one are EROFS; a device, a FIFO and a socket are only named... |
 | `realfs_long_name.c` | yes | A host directory entry whose name is longer than 255 bytes must be listed whole, exactly once, and be usable by the name it was listed under. |
 | `realfs_shared_owner.c` | yes | The owner a guest user sees on a shared realfs mount (/AOK/persist, /AOK/roots), and what it may do there. |
 | `recvmmsg_timeout.c` | yes | recvmmsg(2)'s timeout, and when it stops waiting for more messages. |
@@ -392,8 +393,10 @@ does not say what it is for.
 | `riscv64/riscv64_singlestep.c` | yes | riscv64_singlestep: PTRACE_SINGLESTEP must execute exactly one guest instruction and stop, not run the tracee to completion. |
 | `riscv64_ldst_pair.c` | yes | Back-to-back 64-bit loads or stores off one base run as ONE gadget on the riscv64 JIT (gen_riscv64_try_pair): the ldp/stp RV64 lacks. What must... |
 | `rlimit_enforce.c` | yes | Resource limits are enforced, not just stored. |
+| `root_capabilities.c` | yes | Root is what its capabilities are. A capability root drops -- from its effective set with capset, or for good with the bounding set and an exec --... |
 | `rseq_register.c` | yes | rseq_register.c -- restartable sequences (rseq(2)). |
 | `rusage_monotonic.c` | yes | rusage_monotonic -- a process's own CPU total must never go backward. |
+| `sched_attr.c` | yes | sched_setattr and sched_getattr, which were ENOSYS: busybox's chrt -p asks with nothing else, and systemd sets CPUSchedulingPolicy= with them. And... |
 | `scm_credentials_rules.c` | yes | scm_credentials_rules.c -- who may send SCM_CREDENTIALS on a unix socket, and which pid a unix socket credential reports. |
 | `scm_creds_real_ids.c` | yes | scm_creds_real_ids.c -- which of a process's ids a reader is told. A process has three user ids and three group ids, and the two ways a unix... |
 | `scm_creds_sent_values.c` | yes | scm_creds_sent_values.c -- a sender may say who a message is from: an SCM_CREDENTIALS control message carries a pid, uid and gid of its choosing,... |

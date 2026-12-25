@@ -431,6 +431,14 @@ size_t sys_syslog(int_t type, addr_t buf_addr, int_t len) {
 }
 
 size_t sys_syslog_guest(int_t type, guest_addr_t buf_addr, int_t len) {
+    // Linux's check_syslog_permissions with dmesg_restrict off: anyone may
+    // read the whole log and ask its size. Everything else takes messages from
+    // other readers or changes something, and needs CAP_SYSLOG (or
+    // CAP_SYS_ADMIN, from before there was one). Nothing was asked, so any
+    // user could clear the log.
+    if (type != SYSLOG_ACTION_READ_ALL_ && type != SYSLOG_ACTION_SIZE_BUFFER_ &&
+            !current_capable(CAP_SYSLOG_) && !current_capable(CAP_SYS_ADMIN_))
+        return (size_t) _EPERM;
     struct syslog_copy copy = { .buf = NULL, .len = 0 };
     lock(&log_lock, 0);
     size_t retval = do_syslog(type, buf_addr, len, &copy);

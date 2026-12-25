@@ -51,9 +51,10 @@ bool ipc_access_ok(uid_t_ uid, uid_t_ gid, uid_t_ cuid, uid_t_ cgid,
                    mode_t_ mode, int want) {
     if (current == NULL)
         return false;
-    // Over the user namespace the caller's IPC namespace was made in: root
-    // of a sandbox has it for the sandbox's own objects, and for no others.
-    if (ns_capable(ipc_ns_current()->user_ns, CAP_SYS_ADMIN_))
+    // CAP_IPC_OWNER, over the user namespace the caller's IPC namespace was
+    // made in: root of a sandbox has it for the sandbox's own objects, and for
+    // no others.
+    if (ns_capable(ipc_ns_current()->user_ns, CAP_IPC_OWNER_))
         return true;
     // Owner bits if we own it, else group bits if we are in its group, else
     // other bits -- and the chosen class is final, exactly as on Linux. A

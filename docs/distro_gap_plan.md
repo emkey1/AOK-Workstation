@@ -49,24 +49,24 @@ root with a wrong mode, a wrong owner and a file missing.
 
 ## What Debian with systemd found
 
-Debian 13 amd64, systemd 257, against Linux 6.12: 130 checks and units pass on
-both, no file differs, 13 gaps are left. Three faults were fixed on the way:
+Debian 13 amd64, systemd 257, against Linux 6.12: 131 checks and units pass on
+both, no file differs, 12 gaps are left. Fixed so far:
 
 | Fault | What it did |
 | --- | --- |
 | The guest's standard streams were the host's own descriptors. An init closes them, the next files the guest opened took the numbers 0 to 2, and AOK's console went on reading and writing them | the command-line AOK crashed, or stopped on a ^C it "read" out of a library, in about half the boots; Devuan's did it too. The app does not start this way |
 | Mounting devtmpfs on `/dev` reported success and mounted nothing | systemd could not give any service its credentials: journald, resolved, sysctl, sysusers, tmpfiles and udev's loader all failed, 11 units here. Any systemd that is not told it is in a container makes the same call |
 | `umount` of a filesystem with another mounted in it succeeded, and left that one at a point that named nothing | Linux says EBUSY |
+| Root kept every privilege after its capabilities were dropped: every check took uid 0 for all of them | a service with `CapabilityBoundingSet=` was confined by nothing, and `setpriv` was a no-op for root |
+| A device on a read-only filesystem could not be opened for writing | `> /dev/null` failed once `/` was read-only: Devuan's halt script, any read-only root |
+| `sched_setattr` and `sched_getattr` were missing, and root was refused the realtime policies | any unit with `CPUSchedulingPolicy=` failed (e2scrub_reap did), and `chrt -p` in BusyBox |
 
 What is left, in the order worth doing:
 
 | Gap | Who meets it | Label |
 | --- | --- | --- |
-| root keeps every privilege after its capabilities are dropped: `CapabilityBoundingSet=CAP_CHOWN` can still mount. `superuser()` is "euid 0" | every sandboxed service: it runs, and is not confined | Wrong |
-| a device on a read-only filesystem cannot be opened for writing (EROFS): `> /dev/null` fails once `/` is read-only | Devuan's halt script, any read-only root | Wrong |
 | AddressSanitizer programs do not start | developers | Wrong |
 | `ip addr show lo`: loopback is called `lo0` | scripts | Wrong |
-| `sched_setattr` | any unit with `CPUSchedulingPolicy=` fails (e2scrub_reap does) | Missing, needed |
 | `setfacl` on the root filesystem | logind's device rules, backups | Missing, needed |
 | `memory.max`, `cgroup.freeze`: the controllers are listed and their files are not there | `MemoryMax=` is not kept, `systemctl freeze` | Missing |
 | overlayfs, fanotify, `unshare -C` and `-T` | containers, udev in future | Missing |

@@ -25,23 +25,14 @@ bool current_in_group(uid_t_ gid) {
 }
 
 int access_check(struct statbuf *stat, int check) {
-    // fsuid, not euid. Every permission decision below is made against fsuid,
-    // and so is Linux's -- the override has to agree with them or it is
-    // overriding a different question than the one being asked.
+    // The override is a capability, never a uid: root has it until it drops
+    // it. The filesystem uid moves it (setfsuid, and access(2), which asks as
+    // the REAL uid so that a setuid-root program can find out "could the user
+    // who ran me read this?": cred_override_real).
     //
-    // access(2) is where the difference shows: it deliberately swaps fsuid to
-    // the REAL uid so a setuid-root program can ask "could the user who ran me
-    // read this?". Consulting euid there answered yes for everything, which is
-    // the opposite of what the caller wanted to know and exactly the check
-    // setuid programs use before opening a file on the user's behalf.
-    //
-    // In a user namespace the override is a capability held there, and
-    // reaches only files whose owner and group that namespace maps
-    // (kernel/user_ns.h) -- and, as here, only while fsuid is its root.
-    bool override = current != NULL && (current->user_ns == NULL
-            ? current->fsuid == 0
-            : current->fsuid == task_root_kuid(current) && capable_wrt_inode(stat, CAP_DAC_OVERRIDE_));
-    if (override) {
+    // In a user namespace it is held there, and reaches only files whose owner
+    // and group that namespace maps (kernel/user_ns.h).
+    if (capable_wrt_inode(stat, CAP_DAC_OVERRIDE_)) {
         // Linux's generic_permission(): CAP_DAC_OVERRIDE does not conjure
         // execute permission out of nothing. Root may read or write anything,
         // but X_OK on a regular file still needs at least one execute bit --
@@ -56,6 +47,10 @@ int access_check(struct statbuf *stat, int check) {
         return 0;
     }
     if (check == 0) return 0;
+    // CAP_DAC_READ_SEARCH: read any file, and list or search any directory.
+    if ((S_ISDIR(stat->mode) ? !(check & AC_W) : check == AC_R) &&
+            capable_wrt_inode(stat, CAP_DAC_READ_SEARCH_))
+        return 0;
     // Align check with the correct bits in mode
     if (current->fsuid == stat->uid) {
         check <<= 6;
@@ -209,10 +204,7 @@ static dword_t sys_faccessat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ m
         return err;
     }
 
-    uid_t_ uid_tmp = current->fsuid;
-    uid_t_ gid_tmp = current->fsgid;
-    current->fsuid = current->uid;
-    current->fsgid = current->gid;
+    struct cred_override saved = cred_override_real();
     int err;
     if (stat_flags != 0) {
         struct statbuf stat = {};
@@ -238,8 +230,7 @@ static dword_t sys_faccessat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ m
                     current->pid, current->comm, current->abi, at_f, path, mode, flags, err);
         }
     }
-    current->fsuid = uid_tmp;
-    current->fsgid = gid_tmp;
+    cred_override_end(&saved);
     return err;
 }
 

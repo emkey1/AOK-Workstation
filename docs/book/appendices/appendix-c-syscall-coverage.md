@@ -13,9 +13,9 @@ so a NULL check passes — editing it changes nothing.
 
 | table | entries | implemented | native dispatch | stubs |
 |---|--:|--:|--:|--:|
-| i386 | 381 | 348 | 0 | 33 |
-| amd64 | 336 | 301 | 3 | 32 |
-| arm64 / riscv64 | 324 | 252 | 4 | 68 |
+| i386 | 382 | 350 | 0 | 32 |
+| amd64 | 338 | 303 | 3 | 32 |
+| arm64 / riscv64 | 324 | 254 | 4 | 66 |
 
 riscv64 shares arm64's table: both are asm-generic ABIs with identical
 numbering (Chapter 7).
@@ -302,7 +302,8 @@ numbering (Chapter 7).
 | 346 | `sys_setns` | implemented |  |
 | 347 | `sys_process_vm_readv` | implemented |  |
 | 349 | `sys_kcmp` | implemented |  |
-| 352 | `syscall_stub` | stub | returns ENOSYS, logged |
+| 351 | `sys_sched_setattr` | implemented |  |
+| 352 | `sys_sched_getattr` | implemented |  |
 | 353 | `sys_renameat2` | implemented |  |
 | 354 | `sys_seccomp` | implemented |  |
 | 355 | `sys_getrandom` | implemented |  |
@@ -688,6 +689,8 @@ numbering (Chapter 7).
 | 309 | `sys_getcpu` | native dispatch | dispatched natively (full-width pointers) |
 | 310 | `sys_process_vm_readv` | implemented |  |
 | 312 | `sys_kcmp` | implemented |  |
+| 314 | `sys_sched_setattr` | implemented |  |
+| 315 | `sys_sched_getattr` | implemented |  |
 | 316 | `sys_renameat2` | implemented |  |
 | 317 | `sys_seccomp` | implemented | really handle_amd64_native_memory_syscall |
 | 318 | `sys_getrandom` | implemented |  |
@@ -1011,8 +1014,8 @@ numbering (Chapter 7).
 | 271 | `syscall_stub` | stub | returns ENOSYS, logged |
 | 272 | `sys_kcmp` | implemented |  |
 | 273 | `syscall_stub` | stub | returns ENOSYS, logged |
-| 274 | `syscall_stub` | stub | returns ENOSYS, logged |
-| 275 | `syscall_stub` | stub | returns ENOSYS, logged |
+| 274 | `sys_sched_setattr` | implemented |  |
+| 275 | `sys_sched_getattr` | implemented |  |
 | 276 | `sys_renameat2` | implemented |  |
 | 277 | `sys_seccomp` | implemented | really handle_asm_generic_native_syscall |
 | 278 | `sys_getrandom` | implemented |  |

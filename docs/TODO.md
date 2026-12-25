@@ -29,11 +29,9 @@ commit is the record. The first ten were chips not started before the 556
 freeze (2026-09-25); their full text is in
 [future-release-queue.md](future-release-queue.md).
 
-- **Other distributions as a gap finder: Debian 13 with systemd has run (2026-12-25).** [distro_gap_plan.md](distro_gap_plan.md), steps 1 and 2 and a first root: `/proc/ish/missing` counts the calls answered ENOSYS, by program, and `tools/distro-gap.py` runs the same checks in a root under AOK and on Linux and lists the differences. 130 pass on both and 13 differ; the plan has the list in order. Devuan and Alpine stay the only supported roots. Next step: step 3, Debian 14, Ubuntu 26.10 and Fedora 45, after asking for the downloads.
-- **Root is not confined by its capabilities (found again 2026-12-25 by tools/distro-gap.py).** `superuser()` (kernel/getset.c) is "euid 0 in the initial user namespace", and `current_capable()` is true for it whatever its effective set holds, so `setpriv --bounding-set=-all mount ...` works, and a systemd service with `CapabilityBoundingSet=` runs with everything. Linux refuses. Next step: make `current_capable(cap)` ask the effective set, which root has in full unless it was dropped, and go through the callers of `superuser()` naming the capability each one means.
-- **A device on a read-only filesystem cannot be written (2026-12-25).** `mount -o remount,ro /; echo x > /dev/null` is EROFS here; Linux refuses only regular files, directories and links on a read-only filesystem, and a device, FIFO or socket opens. Devuan's halt script prints the error after it makes `/` read-only. Next step: the EROFS checks in fs/generic.c's open path look at the file's type first.
+- **Other distributions as a gap finder: Debian 13 with systemd has run (2026-12-25).** [distro_gap_plan.md](distro_gap_plan.md), steps 1 and 2 and a first root: `/proc/ish/missing` counts the calls answered ENOSYS, by program, and `tools/distro-gap.py` runs the same checks in a root under AOK and on Linux and lists the differences. 131 pass on both and 12 differ, after six faults it found were fixed; the plan has the list in order. Devuan and Alpine stay the only supported roots. Next step: step 3, Debian 14, Ubuntu 26.10 and Fedora 45, after asking for the downloads.
 - **AddressSanitizer programs do not start (found 2026-12-25 by tools/distro-gap.py).** `gcc -fsanitize=address` of an empty main, Devuan 6. amd64: "Shadow memory range interleaves with an existing memory mapping"; the shadow is 0x7fff7000 to 0x10007fff8000 and AOK's main stack is inside it, at 0xea198000. arm64: "failed to allocate 0xfffffffe1c000000", a size that comes out negative because ASan works out the address space from the stack's address, which is low there too. On Linux it starts (amd64, camd; arm64 not checked). Next step: put a 64-bit guest's main stack near the top of its address space, as Linux does, and check what in AOK relies on it being below 4 GB (the legacy argument path takes 32-bit pointers); then see what ASan wants next.
-- **Small kernel gaps from the same run (2026-12-25).** `lsattr`/`chattr` get ENOTTY from FS_IOC_GETFLAGS, which ext4 answers; `sched_getattr`/`sched_setattr` are ENOSYS, which busybox's `chrt -p` cannot do without; `cgroup.freeze`, `cgroup.kill`, fanotify and overlayfs are absent; and the shared network calls loopback `lo0`, so `ip addr show lo` says there is no such device (a private network namespace has `lo`).
+- **Small kernel gaps from the same run (2026-12-25).** `lsattr`/`chattr` get ENOTTY from FS_IOC_GETFLAGS, which ext4 answers; `cgroup.freeze`, `cgroup.kill`, fanotify and overlayfs are absent; i386's 16-bit `setresuid`, `setresgid`, `setreuid`, `setregid`, `setfsuid` and `setfsgid` (164, 170, 70, 71, 138, 139) are ENOSYS, where programs use the 32-bit ones; and the shared network calls loopback `lo0`, so `ip addr show lo` says there is no such device (a private network namespace has `lo`).
 - **578 is released (2026-12-24): version 1.3.2, tag `builds/iSH-AOK_578` on d36c7ba66, and the build meant for the App Store's 1.3.2.** GitHub: the release workflow got a Mac runner and published it, pruning 572 and 573. App Store Connect: uploaded with fastlane pilot from a clean clone of the tag, attached to a new 1.3.2 version (manual release) with its What's New text; the maintainer submits it for review. Clean on the Mac gate, e2e, and the M4 iPad with each of the five roots booted.
 - **577 is released (2026-12-21): version 1.3.2, tag `builds/iSH-AOK_577` on e158a80e3. TestFlight: uploaded with fastlane pilot from a clean clone of the tag, VALID the same evening. GitHub: the release workflow never got a Mac runner, so the sideloading IPA was built on the Air with the workflow's steps and published with `gh release create`; 572's release kept (the maintainer's choice), so six numbered releases are up until the next prune.** Clean on the Mac gate (MBP5, all 15 passes, plus e2e on the Air) and on the A10X, each of the five roots booted. The A10X's Devuan6-riscv64 compiled the whole suite again (its compiler key had no cache entries: 1 h). Game kernel against 576, M2 medians: x87 PC=53 5.5x, PC=24 4.8x, extended 1.16x, i386 SSE 1.6x, amd64 SSE 1.3x. Left: ssbert's M2 numbers on 577 (#692).
 - **x87 cost 1.4-2.5x scalar SSE on i386; both fixes landed 2026-12-20 for 577, now 1.1-1.2x (ssbert's benchmarks, #692; prompted by Need for Speed World). Left: what it buys NFS World.** Established: NFS World (M2 iPad, Wine plus a modified DXVK) runs races at 6-7 FPS and is CPU-bound: skipping all 732 draw calls per frame barely moved it. ssbert's matched benchmark (#692's zip; sources audited, they only read stdin, write stdout, read the clock and exit) does one 3D transform six ways. Median ns per point:
@@ -1668,27 +1666,9 @@ rows actually added, so the two styles cannot drift apart again -- the same
 bug will recur the next time a button is added to one branch and not the
 other.
 
-### An effective uid of 0 counts as every capability, whatever the effective set says
+### Two gaps in the exec rules for set-id programs
 
-`current_capable()` (kernel/getset.c) is `superuser() || <the bit in
-cap_effective>`, and `superuser()` is an effective uid of 0. Linux asks the
-effective set alone. The one place a test shows it is
-`tests/manual/exec_setid_unsafe.sh`, row R7. Root drops `CAP_SYS_PTRACE` and
-`CAP_SETUID` from its effective set, calls `PTRACE_TRACEME`, and execs a
-binary that is set-user-ID to uid 1000:
-
-- **Linux** refuses the new uid, since the tracer could not have attached and
-  the caller cannot set ids itself. The image runs as 0/0/0/0.
-- **AOK** runs it as 0/1000/1000/1000.
-
-That is the only one of the test's 51 rows that differs.
-
-Every privileged syscall asks the same function, so the fix is tree-wide. Each
-`current_capable()` and `superuser()` caller needs checking against what Linux
-asks there, and the capability tests need re-running as root with a reduced
-effective set, which none of them do today.
-
-Two more gaps in the same exec rules, neither with a test:
+Neither has a test:
 - **Shared filesystem context:** Linux's third unsafe-exec condition, a
   `CLONE_FS` shared with a process outside this one, is not modelled.
 - **`#!` interpreters:** Linux honours an interpreter's own set-id bits, and

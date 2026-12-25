@@ -1202,7 +1202,7 @@ static int netlink_handle_generic_request(struct fd *sock, const struct nlmsghdr
         // The kernel registers taskstats ops with GENL_ADMIN_PERM
         // (CAP_NET_ADMIN) since CVE-2011-2494; genl_rcv_msg fails them with
         // EPERM for unprivileged callers.
-        if (!superuser() || !netlink_opener_capable(NULL, CAP_NET_ADMIN_))
+        if (!current_capable(CAP_NET_ADMIN_) || !netlink_opener_capable(NULL, CAP_NET_ADMIN_))
             return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EPERM);
         if (genl->cmd != TASKSTATS_CMD_GET_)
             return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EOPNOTSUPP);
@@ -1312,10 +1312,10 @@ static int netlink_handle_audit_request(struct fd *sock, const struct nlmsghdr_ 
                 return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EINVAL);
             break;
     }
-    // Control needs CAP_AUDIT_CONTROL, user messages CAP_AUDIT_WRITE;
-    // approximate both as euid==0 (same policy as the taskstats handler),
-    // of the sender and of the socket's opener.
-    if (!superuser() || !netlink_opener_capable(NULL, user_msg ? 29 /* CAP_AUDIT_WRITE */ : 30 /* CAP_AUDIT_CONTROL */))
+    // Control needs CAP_AUDIT_CONTROL, user messages CAP_AUDIT_WRITE, of the
+    // sender and of the socket's opener.
+    unsigned audit_cap = user_msg ? CAP_AUDIT_WRITE_ : CAP_AUDIT_CONTROL_;
+    if (!current_capable(audit_cap) || !netlink_opener_capable(NULL, audit_cap))
         return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EPERM);
 
     int err = 0;

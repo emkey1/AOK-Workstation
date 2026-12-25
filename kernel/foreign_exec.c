@@ -289,16 +289,12 @@ static void bind_into_root(const char *root) {
     // The mount points may need making -- /AOK is not in a distribution's
     // tarball -- and the program's user may not be allowed to make them in a
     // root-owned tree. The kernel is doing this, not the program, so the
-    // directories are made, and the root's list read, with the filesystem
-    // identity of root.
-    uid_t_ fsuid = current->fsuid, fsgid = current->fsgid;
-    current->fsuid = 0;
-    current->fsgid = 0;
+    // directories are made, and the root's list read, as root.
+    struct cred_override saved = cred_override_root();
     for (size_t i = 0; i < sizeof(root_binds) / sizeof(root_binds[0]); i++)
         bind_one(root, root_binds[i]);
     bind_requested(root);
-    current->fsuid = fsuid;
-    current->fsgid = fsgid;
+    cred_override_end(&saved);
 }
 
 // The library directories of the root at ROOT, as its loader would search

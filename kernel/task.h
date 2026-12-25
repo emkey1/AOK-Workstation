@@ -1371,9 +1371,12 @@ bool machine_is_halted(void);
 struct pid_namespace;
 noreturn void reboot_pid_ns(struct pid_namespace *ns);
 
-// Root over the machine: euid 0 in the initial user namespace. A task in a
-// user namespace of its own is never this, whatever its ids -- there it has
-// the capabilities ns_capable() finds (kernel/user_ns.h), and nothing else.
+// euid 0 in the initial user namespace: WHO the caller is, not what it may do.
+// Privilege is a capability, asked with current_capable() below: root holds
+// them all until it drops some, and one it dropped is gone. This is for the
+// few things Linux gives to uid 0 by its id alone, which are the files of
+// /proc/sys (its sysctl permissions look at the owner's mode bits and at no
+// capability). A task in a user namespace of its own is never this.
 #define superuser() (current != NULL && current->euid == 0 && current->user_ns == NULL)
 
 #define CAP_NET_ADMIN_ 12
@@ -1396,24 +1399,48 @@ noreturn void reboot_pid_ns(struct pid_namespace *ns);
 #define SECBIT_NO_CAP_AMBIENT_RAISE_ 0x40
 #define SECBITS_LOCKS_ 0xaa
 #define SECBITS_ALL_ 0xff
+#define CAP_LINUX_IMMUTABLE_ 9
 #define CAP_NET_RAW_     13
+#define CAP_IPC_OWNER_   15
 #define CAP_IPC_LOCK_    14
 #define CAP_SYS_CHROOT_  18
 #define CAP_SYS_PACCT_   20
 #define CAP_SYS_PTRACE_  19
 #define CAP_NET_BIND_SERVICE_ 10
 #define CAP_SYS_ADMIN_   21
+#define CAP_SYS_BOOT_    22
 #define CAP_SYS_NICE_    23
 #define CAP_SYS_RESOURCE_ 24
+#define CAP_MKNOD_       27
+#define CAP_AUDIT_WRITE_ 29
+#define CAP_AUDIT_CONTROL_ 30
 #define CAP_SETFCAP_     31
+#define CAP_MAC_OVERRIDE_ 32
+#define CAP_SYSLOG_      34
 #define CAP_WAKE_ALARM_  35
 
 // The equivalent of Linux's capable(): true if the caller holds `cap` in its
-// effective set, or is root. Privileged syscalls gate on this rather than on
-// superuser() alone, so a process given a capability without uid 0 behaves the
-// way it would on Linux. Implemented in kernel/getset.c, next to the capset
-// machinery that maintains the sets.
+// effective set, in the initial user namespace. Its uid does not come into it:
+// a process given a capability without uid 0 has it, and root that dropped one
+// (systemd's CapabilityBoundingSet=, setpriv, a container runtime) has not. It
+// used to be true for euid 0 whatever the set held, so none of those confined
+// anything. Implemented in kernel/getset.c, next to the capset machinery that
+// maintains the sets.
 bool current_capable(unsigned cap);
+
+// The filesystem identity access(2) asks with: the real ids, and the
+// capabilities the real uid would have. And root's, for work the kernel does
+// in the calling task's name but not on its authority (binding /AOK into a
+// foreign root, reopening a restored process's descriptors). Both hand back
+// what to put in place again with cred_override_end. Only the calling task's
+// own fields are touched. Implemented in kernel/getset.c.
+struct cred_override {
+    uid_t_ uid, euid, suid, fsuid, gid, egid, sgid, fsgid;
+    dword_t cap_effective[2];
+};
+struct cred_override cred_override_real(void);
+struct cred_override cred_override_root(void);
+void cred_override_end(const struct cred_override *saved);
 
 // What Linux's commit_creds compares to decide that a change of the caller's
 // own credentials forgets its parent-death signal (PR_SET_PDEATHSIG): the

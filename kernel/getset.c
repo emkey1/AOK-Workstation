@@ -51,11 +51,51 @@ static bool current_has_cap(uint_t cap) {
 }
 
 // Shared with the privileged syscalls elsewhere in the tree; see task.h.
-// A capability over the machine: held only in the initial user namespace
-// (superuser() says the same of euid 0). What a task holds in a namespace of
-// its own is asked with ns_capable() below.
+// A capability over the machine: held only in the initial user namespace. What
+// a task holds in a namespace of its own is asked with ns_capable() below.
 bool current_capable(unsigned cap) {
-    return superuser() || (current != NULL && current->user_ns == NULL && current_has_cap(cap));
+    return current != NULL && current->user_ns == NULL && current_has_cap(cap);
+}
+
+static struct cred_override cred_override_begin(void) {
+    return (struct cred_override) {
+        current->uid, current->euid, current->suid, current->fsuid,
+        current->gid, current->egid, current->sgid, current->fsgid,
+        {current->cap_effective[0], current->cap_effective[1]},
+    };
+}
+
+// Linux's access_override_creds: the real uid's capabilities are all its
+// permitted ones if it is root and none if it is not, unless
+// SECBIT_NO_SETUID_FIXUP says uids and capabilities are not to be connected.
+struct cred_override cred_override_real(void) {
+    struct cred_override saved = cred_override_begin();
+    current->fsuid = current->uid;
+    current->fsgid = current->gid;
+    if (!(current->securebits & SECBIT_NO_SETUID_FIXUP_)) {
+        bool root = current->uid == task_root_kuid(current);
+        current->cap_effective[0] = root ? current->cap_permitted[0] : 0;
+        current->cap_effective[1] = root ? current->cap_permitted[1] : 0;
+    }
+    return saved;
+}
+
+struct cred_override cred_override_root(void) {
+    struct cred_override saved = cred_override_begin();
+    current->uid = current->euid = current->suid = current->fsuid = 0;
+    current->gid = current->egid = current->sgid = current->fsgid = 0;
+    current->cap_effective[0] = CAP_FULL_LOW_;
+    current->cap_effective[1] = CAP_FULL_HIGH_;
+    return saved;
+}
+
+void cred_override_end(const struct cred_override *saved) {
+    current->uid = saved->uid; current->euid = saved->euid;
+    current->suid = saved->suid; current->fsuid = saved->fsuid;
+    current->gid = saved->gid; current->egid = saved->egid;
+    current->sgid = saved->sgid; current->fsgid = saved->fsgid;
+    current->cap_effective[0] = saved->cap_effective[0];
+    current->cap_effective[1] = saved->cap_effective[1];
 }
 
 // ---- User namespaces (kernel/user_ns.h) ------------------------------------
@@ -142,8 +182,7 @@ uid_t_ task_root_kuid(struct task *task) {
     return user_ns_make_kuid(task->user_ns, 0);
 }
 
-// Linux's cap_capable, with the initial namespace's own rule (euid 0 holds
-// everything there) left as it is.
+// Linux's cap_capable.
 bool ns_capable(struct user_namespace *target, unsigned cap) {
     if (current == NULL || cap >= 64)
         return false;
@@ -151,7 +190,7 @@ bool ns_capable(struct user_namespace *target, unsigned cap) {
     unsigned my_level = mine != NULL ? mine->level : 0;
     for (struct user_namespace *ns = target;; ns = ns->parent) {
         if (ns == mine)
-            return mine == NULL ? current_capable(cap) : current_has_cap(cap);
+            return current_has_cap(cap);
         // Not in it and not above it: in a sibling, or below.
         if (ns == NULL || ns->level <= my_level)
             return false;
@@ -175,7 +214,7 @@ bool fd_ns_capable(struct fd *fd, struct user_namespace *target, unsigned cap) {
     unsigned my_level = fd->open_creds.user_ns_level;
     for (struct user_namespace *ns = target;; ns = ns->parent) {
         if ((ns != NULL ? ns->inode : 0) == mine)
-            return mine == 0 ? (fd->open_creds.euid == 0 || has_cap) : has_cap;
+            return has_cap;
         if (ns == NULL || ns->level <= my_level)
             return false;
         if ((ns->parent != NULL ? ns->parent->inode : 0) == mine && ns->owner == fd->open_creds.euid)
@@ -572,6 +611,29 @@ static void cap_emulate_setxuid(uid_t_ old_ruid, uid_t_ old_euid, uid_t_ old_sui
     }
 }
 
+// The capabilities that go with the filesystem uid (Linux's CAP_FS_SET).
+static const dword_t cap_fs_set[2] = {
+    1u << CAP_CHOWN_ | 1u << CAP_DAC_OVERRIDE_ | 1u << CAP_DAC_READ_SEARCH_ | 1u << CAP_FOWNER_ |
+        1u << CAP_FSETID_ | 1u << CAP_LINUX_IMMUTABLE_ | 1u << CAP_MKNOD_,
+    1u << (CAP_MAC_OVERRIDE_ - 32),
+};
+
+// setfsuid's part of Linux's cap_task_fix_setuid: a filesystem uid that stops
+// being root's takes those out of the effective set, and one that becomes
+// root's puts back the permitted ones. It is how a file server that is root
+// acts as the user it is serving (rpc.mountd, unfs3).
+static void cap_emulate_setfsuid(uid_t_ old_fsuid) {
+    if (current->securebits & SECBIT_NO_SETUID_FIXUP_)
+        return;
+    const uid_t_ root = task_root_kuid(current);
+    for (int i = 0; i < 2; i++) {
+        if (old_fsuid == root && current->fsuid != root)
+            current->cap_effective[i] &= ~cap_fs_set[i];
+        else if (old_fsuid != root && current->fsuid == root)
+            current->cap_effective[i] |= cap_fs_set[i] & current->cap_permitted[i];
+    }
+}
+
 pid_t_ sys_getpid(void) {
     STRACE("getpid()");
     return current_pid_shown(current->tgid);
@@ -739,7 +801,9 @@ uid_t_ sys_setfsuid(uid_t_ uid) {
     if (current_can_setuids() || uid == current->uid || uid == current->euid || uid == current->suid) {
         struct cred_change change;
         cred_change_begin(&change);
+        uid_t_ old_fsuid = current->fsuid;
         current->fsuid = uid;
+        cap_emulate_setfsuid(old_fsuid);
         cred_change_commit(&change);
     }
     return old;
@@ -986,32 +1050,24 @@ int_t sys_capset_guest(guest_addr_t header_addr, guest_addr_t data_addr) {
         new_inheritable[1] = data[1].inheritable;
     }
 
-    // Linux allows an unprivileged task to drop capabilities it already has
-    // and to toggle effective bits within its permitted set. The old
-    // superuser-only gate breaks helpers like ping that reduce their
-    // capability set after a uid transition.
-    if (!superuser()) {
-        if (!cap_words_subset(new_permitted, current->cap_permitted, count))
-            return _EPERM;
-        // Linux permits raising inheritable bits from the PERMITTED set too
-        // (pI' must be a subset of pI | pP, not of pI alone): systemd's
-        // keep_capability() after enforce_user's setresuid re-asserts a cap
-        // in all three of effective/permitted/inheritable, and the cap is
-        // in permitted (kept across the uid switch via SECBIT_KEEP_CAPS)
-        // but typically NOT in the pre-existing inheritable set.
-        dword_t inheritable_limit[2] = {
-            current->cap_inheritable[0] | current->cap_permitted[0],
-            current->cap_inheritable[1] | current->cap_permitted[1],
-        };
-        if (!cap_words_subset(new_inheritable, inheritable_limit, count))
-            return _EPERM;
-        if (!cap_words_subset(new_effective, new_permitted, count))
-            return _EPERM;
-        if (!cap_words_subset(new_effective, current->cap_permitted, count))
-            return _EPERM;
-    }
-
-    if (!cap_words_subset(new_effective, new_permitted, count))
+    // Linux's cap_capset. Any task may drop what it has and turn effective bits
+    // on and off within its permitted set; helpers like ping do, after a uid
+    // transition. No task adds to its permitted set, root included: that is
+    // what makes a capability root dropped stay dropped. Root used to be let
+    // past all of this.
+    //
+    // Inheritable bits may be raised from the PERMITTED set too (pI' within
+    // pI | pP, not pI alone): systemd's keep_capability() after enforce_user's
+    // setresuid re-asserts a cap in all three of effective/permitted/
+    // inheritable, and the cap is in permitted (kept across the uid switch via
+    // SECBIT_KEEP_CAPS) but typically NOT in the pre-existing inheritable set.
+    // CAP_SETPCAP may raise any the bounding set still has.
+    dword_t inheritable_limit[2] = {
+        current->cap_inheritable[0] | current->cap_permitted[0],
+        current->cap_inheritable[1] | current->cap_permitted[1],
+    };
+    if (!cap_words_subset(new_inheritable, inheritable_limit, count) &&
+            !ns_capable(current_user_ns(), CAP_SETPCAP_))
         return _EPERM;
     // Nobody -- root included -- puts a capability back into the inheritable
     // set once the bounding set has dropped it (Linux's "no new pI
@@ -1021,6 +1077,9 @@ int_t sys_capset_guest(guest_addr_t header_addr, guest_addr_t data_addr) {
         current->cap_inheritable[1] | current->cap_bounding[1],
     };
     if (!cap_words_subset(new_inheritable, inheritable_ceiling, count))
+        return _EPERM;
+    if (!cap_words_subset(new_permitted, current->cap_permitted, count) ||
+            !cap_words_subset(new_effective, new_permitted, count))
         return _EPERM;
 
     struct cred_change change;

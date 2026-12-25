@@ -16,13 +16,10 @@
 # so that one is now a no-op kept for older builds -- and the N rows were
 # recorded before the probe printed its pdeath field.
 #
-# One is a known gap and does not fail the run: R7. AOK's current_capable()
-# counts an effective uid of 0 as holding every capability, whatever the
-# effective set says, so root that has dropped CAP_SETUID from it is not
-# downgraded as Linux downgrades it.
-#
 # Needs gcc in the root. Measured 2026-09-23 on devuan-amd64-test: 19 of 51
-# rows matched before the fix, 50 after.
+# rows matched before the fix, 50 after. The last, R7 -- root that has dropped
+# CAP_SETUID is downgraded like anyone else -- came on 2026-12-25, when a
+# capability root dropped began to count as gone.
 set -e
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 ISH=${ISH:-$REPO/build/ish}
@@ -58,7 +55,7 @@ case $(cat "$WORK/out-status" 2>/dev/null) in
 esac
 
 cat "$WORK/out-nosudo" "$WORK/out-user" "$WORK/out-root" > "$WORK/aok.txt"
-awk -v known=R7 '
+awk '
     function norm(line, label) {
         gsub(/[ \t]+/, " ", line)
         gsub(/3fffffffff/, "1ffffffffff", line)
@@ -71,10 +68,9 @@ awk -v known=R7 '
         for (k in want) {
             total++
             if (got[k] == want[k]) { same++; continue }
-            if (k == known) { gap++; continue }
             printf("  FAIL %s\n    linux: %s\n    aok:   %s\n", k, want[k], (k in got) ? got[k] : "(missing)")
             bad++
         }
-        printf("exec_setid_unsafe: %d of %d rows as Linux, %d known gap, %d wrong\n", same, total, gap, bad)
+        printf("exec_setid_unsafe: %d of %d rows as Linux, %d wrong\n", same, total, bad)
         exit bad != 0
     }' "$SRC/linux-6.12.txt" "$WORK/aok.txt" && echo "exec_setid_unsafe: PASS" || { echo "exec_setid_unsafe: FAIL"; exit 1; }

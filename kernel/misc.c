@@ -476,7 +476,10 @@ int_t sys_keyctl(dword_t cmd, dword_t arg2, dword_t arg3, dword_t arg4, dword_t 
 
 int_t sys_reboot(int_t magic, int_t magic2, int_t cmd) {
     STRACE("reboot(%#x, %d, %d)", magic, magic2, cmd);
-    if (!superuser())
+    // Over the user namespace the caller's pid namespace belongs to: from in a
+    // pid namespace it is that namespace this stops.
+    struct pid_namespace *pid_ns = current_pid_ns();
+    if (!ns_capable(pid_ns != NULL ? pid_ns->user_ns : NULL, CAP_SYS_BOOT_))
         return _EPERM;
     if (magic != (int) REBOOT_MAGIC1 ||
             (magic2 != REBOOT_MAGIC2 &&

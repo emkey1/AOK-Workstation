@@ -83,7 +83,7 @@ static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timesp
     // Linux (setattr_prepare): setting EXPLICIT times requires ownership or
     // CAP_FOWNER, and is EPERM otherwise; setting them to "now" requires
     // ownership OR write permission, and is EACCES otherwise. Both measured.
-    if (!(current != NULL && current->fsuid == 0 && current->user_ns == NULL)) {
+    if (!current_capable(CAP_FOWNER_)) {
         struct statbuf owner = {};
         int owner_err;
         if (path_addr == 0)
@@ -93,7 +93,7 @@ static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timesp
                     (flags & AT_SYMLINK_NOFOLLOW_) ? AT_SYMLINK_NOFOLLOW_ : 0);
         if (owner_err < 0)
             return owner_err;
-        if (current->fsuid != owner.uid) {
+        if (current->fsuid != owner.uid && !capable_wrt_inode(&owner, CAP_FOWNER_)) {
             if (!times_are_now)
                 return _EPERM;
             int perm_err = access_check(&owner, AC_W);

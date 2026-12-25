@@ -435,16 +435,9 @@ static int ckpt_note_dirs(struct ckpt_restore_state *st, const char *root, const
 
 // They were entered when the task could: it is not asked again.
 static struct fd *ckpt_open_dir(const char *path) {
-    struct task *t = current;
-    uid_t_ uid = t->euid, fsuid = t->fsuid;
-    __typeof__(t->cap_effective) caps;
-    memcpy(caps, t->cap_effective, sizeof(caps));
-    t->euid = t->fsuid = 0;
-    memset(t->cap_effective, 0xff, sizeof(caps));
+    struct cred_override saved = cred_override_root();
     struct fd *fd = generic_open_realroot(path, O_RDONLY_ | O_DIRECTORY_, 0);
-    t->euid = uid;
-    t->fsuid = fsuid;
-    memcpy(t->cap_effective, caps, sizeof(caps));
+    cred_override_end(&saved);
     return fd;
 }
 
@@ -882,8 +875,8 @@ descriptors:
     // re-establishes it; it does not re-decide it. Root for the reopens, then
     // the task's own credentials at `identity:`, where every descriptor this
     // task opened is re-stamped with them (fd_open_creds_stamp).
-    current->uid = current->euid = current->suid = current->fsuid = 0;
-    current->gid = current->egid = current->sgid = current->fsgid = 0;
+    // Nothing is put back from this one: `identity:` sets every field of it.
+    (void) cred_override_root();
 
     for (uint32_t i = 0; i < rec->n_fds; i++) {
         if ((err = ckpt_restore_fd(f, rec, st, files, set, named, &failed_fd, &failed_kind,

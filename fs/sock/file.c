@@ -953,7 +953,7 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
         // does (no /proc/<pid>/ns/net -- see fs/proc/pid.c for why systemd
         // needs that), so proc_ns_open finds no "net" and this is EINVAL.
         // lsns sees no ns/net either and does not ask.
-        if (!superuser())
+        if (!ns_capable(fd->socket.net_ns != NULL ? fd->socket.net_ns->user_ns : NULL, CAP_NET_ADMIN_))
             return _EPERM;
         struct fd *ns = proc_ns_open(current->pid, "net");
         if (ns == NULL || (IS_ERR(ns) && PTR_ERR(ns) == _ENOENT))

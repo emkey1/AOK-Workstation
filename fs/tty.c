@@ -251,7 +251,7 @@ int tty_open(struct tty *tty, struct fd *fd) {
     lock(&tty->lock, 0);
     bool excl = tty->excl;
     unlock(&tty->lock);
-    if (excl && !superuser())
+    if (excl && !current_capable(CAP_SYS_ADMIN_))
         return _EBUSY;
 
     fd->tty = tty;
@@ -1317,7 +1317,7 @@ static int tiocsctty(struct tty *tty, int force) {
     }
 
     if (tty->session) {
-        if (force == 1 && superuser()) {
+        if (force == 1 && current_capable(CAP_SYS_ADMIN_)) {
             // steal it
             struct pid *pid = pid_get_global(tty->session);
             struct tgroup *tgroup;
