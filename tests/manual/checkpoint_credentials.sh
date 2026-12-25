@@ -10,6 +10,7 @@
 #   - root's capabilities, for a uid-1000 shell as much as for init: a restore
 #     was a privilege escalation (measured: CapEff 0 before, 3fffffffff after);
 #   - root's supplementary groups, which are none: the shell lost its own.
+# And its scheduling policy with the realtime priority that goes with it.
 # The witness is an unprivileged shell -- su to the root's first account with a
 # uid of 1000 or more -- which starts with no capabilities and its own groups.
 # It is saved from outside mid-loop and reports the same things before and
@@ -28,7 +29,8 @@ show() {
     arch=$(/AOK/native/ktop -b -n 1 2>/dev/null | awk -v p=$$ '$1 == p { for (i = 1; i <= NF; i++) if ($i ~ /^(arm64|x86_64|x86|riscv64|\?)$/) { print $i; exit } }')
     cap=$(awk '/^CapEff/ {print $2}' /proc/$$/status)
     groups=$(awk '/^Groups/ {$1 = ""; print}' /proc/$$/status | tr -s ' ' | sed 's/^ //')
-    echo "$1 uid=$(id -u) exe=$exe arch=${arch:-none} cap=$cap groups=[$groups]"
+    sched=$(awk '{print $41 ":" $40}' /proc/$$/stat)
+    echo "$1 uid=$(id -u) exe=$exe arch=${arch:-none} cap=$cap groups=[$groups] sched=$sched"
 }
 show BEFORE
 i=0; while [ $i -lt 6 ]; do sleep 1; i=$((i+1)); done
@@ -39,7 +41,7 @@ ISH_REAL_MNT=$WORK "$ISH" -f "$ROOT" /bin/sh -c 'cp /realmnt/witness.sh /tmp/wit
 user=$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1; exit }' "$ROOT/data/etc/passwd" 2>/dev/null)
 [ -n "$user" ] || { echo "checkpoint_credentials: SKIP (no account with uid >= 1000 in $ROOT)"; exit 0; }
 ISH_CHECKPOINT_AFTER="3:$IMG" "$ISH" -f "$ROOT" /bin/sh -c \
-    "su -s /bin/sh $user -c /tmp/witness.sh" < /dev/null > "$WORK/save.out" 2>&1 || true
+    "chrt -r 9 su -s /bin/sh $user -c /tmp/witness.sh" < /dev/null > "$WORK/save.out" 2>&1 || true
 [ -s "$IMG" ] || { echo "FAIL: no image written"; cat "$WORK/save.out"; exit 1; }
 ISH_RESTORE="$IMG" "$ISH" -f "$ROOT" < /dev/null > "$WORK/restore.out" 2>&1 &
 pid=$!
@@ -56,6 +58,7 @@ f() { echo "  FAIL    | $*"; fail=1; }
 [ -n "$after" ] || f "the restored process did not finish"
 case $before in *"exe=none"*|*"arch=?"*|*"arch=none"*) f "the witness itself is broken before any restore: $before";; esac
 case $before in *"cap=0000000000000000"*) ;; *) f "an unprivileged shell should start with no capabilities: $before";; esac
+case $before in *"sched=2:9") ;; *) f "the shell should be under SCHED_RR at 9: $before";; esac
 [ "$after" = "$before" ] || f "the restored process is not what was saved: [$before] -> [$after]"
 [ $fail -eq 0 ] || { echo "FAIL"; exit 1; }
-echo "PASS: a restored process keeps its executable, its capabilities and its groups"
+echo "PASS: a restored process keeps its executable, its capabilities, its groups and its scheduling policy"

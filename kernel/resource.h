@@ -134,6 +134,13 @@ int_t sys_sched_getparam(pid_t_ pid, addr_t param_addr);
 int_t sys_sched_getparam_guest(pid_t_ pid, guest_addr_t param_addr);
 int_t sys_sched_setparam(pid_t_ pid, addr_t param_addr);
 int_t sys_sched_setparam_guest(pid_t_ pid, guest_addr_t param_addr);
+int_t sys_sched_setattr(pid_t_ pid, addr_t attr_addr, dword_t flags);
+int_t sys_sched_setattr_guest(pid_t_ pid, guest_addr_t attr_addr, dword_t flags);
+int_t sys_sched_getattr(pid_t_ pid, addr_t attr_addr, dword_t size, dword_t flags);
+int_t sys_sched_getattr_guest(pid_t_ pid, guest_addr_t attr_addr, dword_t size, dword_t flags);
+// A new task's policy, priority and nice value where its parent's say
+// SCHED_RESET_ON_FORK: ordinary ones, and the flag gone.
+void sched_reset_for_child(struct task *task);
 int_t sys_sched_getscheduler(pid_t_ UNUSED(pid));
 int_t sys_sched_setscheduler(pid_t_ UNUSED(pid), int_t policy, addr_t param_addr);
 int_t sys_sched_setscheduler_guest(pid_t_ pid, int_t policy, guest_addr_t param_addr);

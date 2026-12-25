@@ -860,6 +860,8 @@ int_t sys_getpriority(int_t which, pid_t_ who) {
     return 20 - best;
 }
 
+static bool sched_nice_allowed(struct task *task, int_t nice);
+
 int_t sys_setpriority(int_t which, pid_t_ who, int_t prio) {
     STRACE("setpriority(%d, %d, %d)", which, who, prio);
     if (!prio_which_valid(which))
@@ -885,9 +887,10 @@ int_t sys_setpriority(int_t which, pid_t_ who, int_t prio) {
             err = _EPERM;
             continue;
         }
-        // Raising priority -- lowering the nice value -- needs CAP_SYS_NICE.
+        // Raising priority -- lowering the nice value -- needs CAP_SYS_NICE,
+        // or an RLIMIT_NICE that covers it.
         // Linux answers EACCES here, not EPERM.
-        if (!privileged && prio < task->nice) {
+        if (!privileged && prio < task->nice && !sched_nice_allowed(task, prio)) {
             err = _EACCES;
             continue;
         }
@@ -899,36 +902,48 @@ int_t sys_setpriority(int_t which, pid_t_ who, int_t prio) {
     return err;
 }
 
-// realtime scheduling stubs
-int_t sys_sched_getparam(pid_t_ pid, addr_t param_addr) {
-    return sys_sched_getparam_guest(pid, param_addr);
-}
-
-int_t sys_sched_getparam_guest(pid_t_ pid, guest_addr_t param_addr) {
-    if (pid != 0) {
-        struct task *task = pid_get_task_ref(pid);
-        if (task == NULL)
-            return _ESRCH;
-        task_ref_cnt_mod(task, -1);
-    }
-    // iSH only supports SCHED_OTHER (priority 0)
-    int_t sched_priority = 0;
-    if (user_put(param_addr, sched_priority))
-        return _EFAULT;
-    return 0;
-}
 #define SCHED_OTHER_ 0
 #define SCHED_FIFO_  1
 #define SCHED_RR_    2
 #define SCHED_BATCH_ 3
 #define SCHED_IDLE_  5
+#define SCHED_DEADLINE_ 6
 #define SCHED_RESET_ON_FORK_ 0x40000000
+
+// struct sched_attr, sched_setattr's and sched_getattr's. The first 48 bytes
+// are its first version, and the two util fields its second.
+struct sched_attr_ {
+    dword_t size;
+    dword_t policy;
+    qword_t flags;
+    sdword_t nice;
+    dword_t priority;
+    qword_t runtime, deadline, period;
+    dword_t util_min, util_max;
+};
+#define SCHED_ATTR_SIZE_VER0_ 48
+#define SCHED_ATTR_SIZE_VER1_ 56
+static_assert(sizeof(struct sched_attr_) == SCHED_ATTR_SIZE_VER1_, "sched_attr layout");
+
+#define SCHED_FLAG_RESET_ON_FORK_ 0x01
+#define SCHED_FLAG_KEEP_POLICY_   0x08
+#define SCHED_FLAG_KEEP_PARAMS_   0x10
+#define SCHED_FLAG_UTIL_CLAMP_    0x60
+#define SCHED_FLAG_ALL_           0x7f
+
+static bool sched_policy_realtime(int_t policy) {
+    return policy == SCHED_FIFO_ || policy == SCHED_RR_;
+}
 
 // Resolve a pid argument the way the sched_* calls take one: 0 means the
 // caller. Returns a task with a reference taken (release with
 // task_ref_cnt_mod(-1)), or NULL with *err set.
 static struct task *sched_task_for(pid_t_ pid, int_t *err) {
     *err = 0;
+    if (pid < 0) {
+        *err = _EINVAL;
+        return NULL;
+    }
     if (pid == 0 || pid == current->pid) {
         task_ref_cnt_mod(current, 1);
         return current;
@@ -943,29 +958,259 @@ static struct task *sched_task_for(pid_t_ pid, int_t *err) {
     return task;
 }
 
+// Linux's is_nice_reduction: may a task whose RLIMIT_NICE is this have this
+// niceness without privilege? The limit is 20 - nice, 40 for -20 to 1 for 19.
+static bool sched_nice_allowed(struct task *task, int_t nice) {
+    struct rlimit_ limit;
+    return rlimit_get(task, RLIMIT_NICE_, &limit) >= 0 && (rlim_t_) (20 - nice) <= limit.cur;
+}
+
+// Linux's user_check_sched_setscheduler: does the change need CAP_SYS_NICE?
+static bool sched_change_privileged(struct task *task, int_t policy, bool reset_on_fork,
+        const struct sched_attr_ *attr) {
+    int_t old = task->sched_policy & ~SCHED_RESET_ON_FORK_;
+    if ((policy == SCHED_OTHER_ || policy == SCHED_BATCH_) &&
+            attr->nice < task->nice && !sched_nice_allowed(task, attr->nice))
+        return true;
+    if (sched_policy_realtime(policy)) {
+        struct rlimit_ limit;
+        if (rlimit_get(task, RLIMIT_RTPRIO_, &limit) < 0)
+            limit.cur = 0;
+        if (policy != old && limit.cur == 0)
+            return true;
+        if ((int_t) attr->priority > task->sched_rt_priority && attr->priority > limit.cur)
+            return true;
+    }
+    if (policy == SCHED_DEADLINE_)
+        return true;
+    // SCHED_IDLE counts as below nice 19, so leaving it is a raise -- measured:
+    // SCHED_IDLE then SCHED_BATCH is EPERM.
+    if (old == SCHED_IDLE_ && policy != SCHED_IDLE_ && !sched_nice_allowed(task, task->nice))
+        return true;
+    if (current->euid != task->euid && current->euid != task->uid)
+        return true;
+    return (task->sched_policy & SCHED_RESET_ON_FORK_) && !reset_on_fork;
+}
+
+// Linux's __checkparam_dl: the runtime at least 1 us, within the deadline,
+// that within the period, and the top bit of neither set.
+static bool sched_deadline_params_ok(const struct sched_attr_ *attr) {
+    qword_t period = attr->period != 0 ? attr->period : attr->deadline;
+    return attr->deadline != 0 && attr->runtime >= 1024 &&
+        !(attr->deadline >> 63) && !(period >> 63) &&
+        period >= attr->deadline && attr->deadline >= attr->runtime;
+}
+
+// Linux's __sched_setscheduler, for all three calls that set a policy.
+// `policy` is -1 to keep the one the task has.
+//
+// AOK runs every task on a host thread and does not schedule them itself, so a
+// policy is recorded rather than acted on, as a nice value is. Recording it is
+// still the point: SCHED_BATCH and SCHED_IDLE were once refused outright with
+// EINVAL, so `chrt -b`, `chrt -i`, background indexers demoting themselves and
+// anything setting SCHED_RESET_ON_FORK (pipewire clients, the chromium
+// sandbox) got a hard failure from a call Linux always accepts.
+//
+// The realtime policies are recorded for whoever Linux would give them to:
+// CAP_SYS_NICE, or RLIMIT_RTPRIO, which is 0 for everyone until something
+// raises it. They used to be EPERM for root too, because nothing here can
+// preempt and accepting one promises a latency AOK cannot keep. But root is
+// never refused on Linux, so nothing that asks as root handles it: a systemd
+// service with CPUSchedulingPolicy=rr did not start at all. A program with no
+// privilege asks and is refused, as there, and goes on without.
+//
+// SCHED_DEADLINE is different: Linux promises the time or refuses, by admission
+// control. AOK has none to promise, and EBUSY is that refusal.
+static int_t sched_set(struct task *task, int_t policy, const struct sched_attr_ *attr) {
+    bool reset_on_fork;
+    if (policy < 0) {
+        reset_on_fork = (task->sched_policy & SCHED_RESET_ON_FORK_) != 0;
+        policy = task->sched_policy & ~SCHED_RESET_ON_FORK_;
+    } else {
+        reset_on_fork = (attr->flags & SCHED_FLAG_RESET_ON_FORK_) != 0;
+        if (policy > SCHED_DEADLINE_ || policy == 4)
+            return _EINVAL;
+    }
+    if (attr->flags & ~(qword_t) SCHED_FLAG_ALL_)
+        return _EINVAL;
+    // A non-realtime policy takes priority 0 and nothing else; a realtime one
+    // takes 1..99. Measured on Linux 6.12: SCHED_BATCH with priority 1 is
+    // EINVAL, SCHED_FIFO with priority 0 is EINVAL.
+    if (attr->priority > 99 || (policy == SCHED_DEADLINE_ && !sched_deadline_params_ok(attr)) ||
+            sched_policy_realtime(policy) != (attr->priority != 0))
+        return _EINVAL;
+    if (sched_change_privileged(task, policy, reset_on_fork, attr) &&
+            !current_capable(CAP_SYS_NICE_))
+        return _EPERM;
+    // No utilization clamping, as on a kernel built without CONFIG_UCLAMP_TASK
+    // (Debian's is).
+    if (attr->flags & SCHED_FLAG_UTIL_CLAMP_)
+        return _EOPNOTSUPP;
+    if (policy == SCHED_DEADLINE_)
+        return _EBUSY;
+    // Keeping the parameters keeps the policy as well: Linux's __setscheduler
+    // sets the two together or not at all (measured on 6.12).
+    if (attr->flags & SCHED_FLAG_KEEP_PARAMS_)
+        policy = task->sched_policy & ~SCHED_RESET_ON_FORK_;
+    task->sched_policy = policy | (reset_on_fork ? SCHED_RESET_ON_FORK_ : 0);
+    if (!(attr->flags & SCHED_FLAG_KEEP_PARAMS_)) {
+        task->sched_rt_priority = (int_t) attr->priority;
+        if (policy == SCHED_OTHER_ || policy == SCHED_BATCH_)
+            task->nice = attr->nice;
+    }
+    return 0;
+}
+
+// See kernel/resource.h: Linux's sched_fork.
+void sched_reset_for_child(struct task *task) {
+    if (!(task->sched_policy & SCHED_RESET_ON_FORK_))
+        return;
+    task->sched_policy &= ~SCHED_RESET_ON_FORK_;
+    if (sched_policy_realtime(task->sched_policy)) {
+        task->sched_policy = SCHED_OTHER_;
+        task->sched_rt_priority = 0;
+        task->nice = 0;
+    } else if (task->nice < 0) {
+        task->nice = 0;
+    }
+}
+
+int_t sys_sched_setattr(pid_t_ pid, addr_t attr_addr, dword_t flags) {
+    return sys_sched_setattr_guest(pid, attr_addr, flags);
+}
+
+// Linux's sched_copy_attr. A caller built for a longer struct than this one is
+// taken if what is past the end is zero, and otherwise told E2BIG with the
+// length this kernel knows written into its `size`.
+static int_t sched_attr_read(guest_addr_t attr_addr, struct sched_attr_ *attr) {
+    dword_t size;
+    *attr = (struct sched_attr_) {};
+    if (user_get(attr_addr, size))
+        return _EFAULT;
+    if (size == 0)
+        size = SCHED_ATTR_SIZE_VER0_;
+    bool too_big = size < SCHED_ATTR_SIZE_VER0_ || size > PAGE_SIZE;
+    for (dword_t at = sizeof(*attr); !too_big && at < size; at++) {
+        byte_t extra;
+        if (user_get(attr_addr + at, extra))
+            return _EFAULT;
+        too_big = extra != 0;
+    }
+    if (too_big) {
+        size = sizeof(*attr);
+        // The answer is E2BIG whether or not this can be written.
+        if (user_put(attr_addr, size))
+            return _E2BIG;
+        return _E2BIG;
+    }
+    if (user_read(attr_addr, attr, size < sizeof(*attr) ? size : sizeof(*attr)))
+        return _EFAULT;
+    if ((attr->flags & SCHED_FLAG_UTIL_CLAMP_) && size < SCHED_ATTR_SIZE_VER1_)
+        return _EINVAL;
+    if (attr->nice < -20)
+        attr->nice = -20;
+    if (attr->nice > 19)
+        attr->nice = 19;
+    return 0;
+}
+
+int_t sys_sched_setattr_guest(pid_t_ pid, guest_addr_t attr_addr, dword_t flags) {
+    STRACE("sched_setattr(%d, %#llx, %#x)", pid, (unsigned long long) attr_addr, flags);
+    if (attr_addr == 0 || pid < 0 || flags != 0)
+        return _EINVAL;
+    struct sched_attr_ attr;
+    int_t err = sched_attr_read(attr_addr, &attr);
+    if (err < 0)
+        return err;
+    if ((int_t) attr.policy < 0)
+        return _EINVAL;
+    struct task *task = sched_task_for(pid, &err);
+    if (task == NULL)
+        return err;
+    if (attr.flags & SCHED_FLAG_KEEP_PARAMS_) {
+        attr.nice = task->nice;
+        attr.priority = (dword_t) task->sched_rt_priority;
+    }
+    err = sched_set(task, attr.flags & SCHED_FLAG_KEEP_POLICY_ ? -1 : (int_t) attr.policy, &attr);
+    task_ref_cnt_mod(task, -1);
+    return err;
+}
+
+int_t sys_sched_getattr(pid_t_ pid, addr_t attr_addr, dword_t size, dword_t flags) {
+    return sys_sched_getattr_guest(pid, attr_addr, size, flags);
+}
+
+int_t sys_sched_getattr_guest(pid_t_ pid, guest_addr_t attr_addr, dword_t size, dword_t flags) {
+    STRACE("sched_getattr(%d, %#llx, %u, %#x)", pid, (unsigned long long) attr_addr, size, flags);
+    if (attr_addr == 0 || pid < 0 || size > PAGE_SIZE || size < SCHED_ATTR_SIZE_VER0_ || flags != 0)
+        return _EINVAL;
+    int_t err;
+    struct task *task = sched_task_for(pid, &err);
+    if (task == NULL)
+        return err;
+    struct sched_attr_ attr = {
+        .size = size < sizeof(attr) ? size : sizeof(attr),
+        .policy = (dword_t) (task->sched_policy & ~SCHED_RESET_ON_FORK_),
+        .flags = task->sched_policy & SCHED_RESET_ON_FORK_ ? SCHED_FLAG_RESET_ON_FORK_ : 0,
+    };
+    // One or the other: a realtime task's nice is not reported.
+    if (sched_policy_realtime((int_t) attr.policy))
+        attr.priority = (dword_t) task->sched_rt_priority;
+    else
+        attr.nice = task->nice;
+    task_ref_cnt_mod(task, -1);
+    if (user_write(attr_addr, &attr, attr.size))
+        return _EFAULT;
+    return 0;
+}
+
+int_t sys_sched_getparam(pid_t_ pid, addr_t param_addr) {
+    return sys_sched_getparam_guest(pid, param_addr);
+}
+
+int_t sys_sched_getparam_guest(pid_t_ pid, guest_addr_t param_addr) {
+    int_t err;
+    if (param_addr == 0)
+        return _EINVAL;
+    struct task *task = sched_task_for(pid, &err);
+    if (task == NULL)
+        return err;
+    int_t sched_priority = task->sched_rt_priority;
+    task_ref_cnt_mod(task, -1);
+    if (user_put(param_addr, sched_priority))
+        return _EFAULT;
+    return 0;
+}
+
+// sched_setscheduler and sched_setparam (Linux's do_sched_setscheduler): a
+// negative pid or no pointer, then the copy, then the lookup, and only then
+// what the policy makes of the priority. The nice value stays as it is.
+static int_t sched_set_legacy(pid_t_ pid, int_t policy, guest_addr_t param_addr) {
+    if (param_addr == 0 || pid < 0)
+        return _EINVAL;
+    int_t sched_priority;
+    if (user_get(param_addr, sched_priority))
+        return _EFAULT;
+    int_t err;
+    struct task *task = sched_task_for(pid, &err);
+    if (task == NULL)
+        return err;
+    struct sched_attr_ attr = {.nice = task->nice, .priority = (dword_t) sched_priority};
+    if (policy >= 0 && (policy & SCHED_RESET_ON_FORK_)) {
+        attr.flags |= SCHED_FLAG_RESET_ON_FORK_;
+        policy &= ~SCHED_RESET_ON_FORK_;
+    }
+    err = sched_set(task, policy, &attr);
+    task_ref_cnt_mod(task, -1);
+    return err;
+}
+
 int_t sys_sched_setparam(pid_t_ pid, addr_t param_addr) {
     return sys_sched_setparam_guest(pid, param_addr);
 }
 
 int_t sys_sched_setparam_guest(pid_t_ pid, guest_addr_t param_addr) {
-    // Linux's do_sched_setparam order: a negative pid, then the copy, then the
-    // lookup -- and only then the priority the policy refuses.
-    if (pid < 0)
-        return _EINVAL;
-    int_t sched_priority;
-    if (user_get(param_addr, sched_priority))
-        return _EFAULT;
-    if (pid != 0) {
-        struct task *task = pid_get_task_ref(pid);
-        if (task == NULL)
-            return _ESRCH;
-        task_ref_cnt_mod(task, -1);
-    }
-    // iSH only supports SCHED_OTHER (policy 0), and Linux returns EINVAL for
-    // any non-zero priority on SCHED_OTHER tasks.
-    if (sched_priority != 0)
-        return _EINVAL;
-    return 0;
+    return sched_set_legacy(pid, -1, param_addr);
 }
 
 int_t sys_sched_rr_get_interval(pid_t_ pid, addr_t tp_addr) {
@@ -1007,68 +1252,11 @@ int_t sys_sched_setscheduler(pid_t_ pid, int_t policy, addr_t param_addr) {
     return sys_sched_setscheduler_guest(pid, policy, param_addr);
 }
 
-// AOK runs every task on a host thread and does not schedule them itself, so a
-// policy is recorded rather than acted on. Recording it is still the point:
-// SCHED_BATCH and SCHED_IDLE were refused outright with EINVAL, so `chrt -b`,
-// `chrt -i`, background indexers demoting themselves and anything setting
-// SCHED_RESET_ON_FORK (pipewire clients, the chromium sandbox) got a hard
-// failure from a call Linux always accepts from an unprivileged process.
-//
-// The realtime policies stay refused, with EPERM rather than EINVAL. Nothing
-// here can preempt, so accepting SCHED_FIFO would be a promise of latency AOK
-// cannot keep -- and EPERM is what an unprivileged process gets on Linux
-// anyway, so it is a state callers already handle.
 int_t sys_sched_setscheduler_guest(pid_t_ pid, int_t policy, guest_addr_t param_addr) {
     STRACE("sched_setscheduler(%d, %#x)", pid, policy);
-    int_t sched_priority;
-    if (user_get(param_addr, sched_priority))
-        return _EFAULT;
-
-    int_t base = policy & ~SCHED_RESET_ON_FORK_;
-    bool realtime;
-    switch (base) {
-        case SCHED_OTHER_:
-        case SCHED_BATCH_:
-        case SCHED_IDLE_:
-            realtime = false;
-            break;
-        case SCHED_FIFO_:
-        case SCHED_RR_:
-            realtime = true;
-            break;
-        default:
-            return _EINVAL;
-    }
-
-    // A non-realtime policy takes priority 0 and nothing else; a realtime one
-    // takes 1..99. Measured on Linux 6.12: SCHED_BATCH with priority 1 is
-    // EINVAL, SCHED_FIFO with priority 0 is EINVAL.
-    if (!realtime && sched_priority != 0)
+    if (policy < 0)
         return _EINVAL;
-    if (realtime && (sched_priority < 1 || sched_priority > 99))
-        return _EINVAL;
-    if (realtime)
-        return _EPERM;
-
-    int_t err;
-    struct task *task = sched_task_for(pid, &err);
-    if (task == NULL)
-        return err;
-    if (task != current && !current_capable(CAP_SYS_NICE_) &&
-            task->uid != current->uid && task->uid != current->euid) {
-        task_ref_cnt_mod(task, -1);
-        return _EPERM;
-    }
-    // Leaving SCHED_IDLE for anything else is a priority increase, so it needs
-    // CAP_SYS_NICE -- measured: SCHED_IDLE then SCHED_BATCH is EPERM.
-    if ((task->sched_policy & ~SCHED_RESET_ON_FORK_) == SCHED_IDLE_ &&
-            base != SCHED_IDLE_ && !current_capable(CAP_SYS_NICE_)) {
-        task_ref_cnt_mod(task, -1);
-        return _EPERM;
-    }
-    task->sched_policy = policy;
-    task_ref_cnt_mod(task, -1);
-    return 0;
+    return sched_set_legacy(pid, policy, param_addr);
 }
 
 // A constant table on Linux -- it says what the policy's range IS, not what
@@ -1078,7 +1266,7 @@ int_t sys_sched_setscheduler_guest(pid_t_ pid, int_t policy, guest_addr_t param_
 int_t sys_sched_get_priority_max(int_t policy) {
     STRACE("sched_get_priority_max(%d)", policy);
     switch (policy) {
-        case SCHED_OTHER_: case SCHED_BATCH_: case SCHED_IDLE_: return 0;
+        case SCHED_OTHER_: case SCHED_BATCH_: case SCHED_IDLE_: case SCHED_DEADLINE_: return 0;
         case SCHED_FIFO_: case SCHED_RR_: return 99;
         default: return _EINVAL;
     }
@@ -1087,7 +1275,7 @@ int_t sys_sched_get_priority_max(int_t policy) {
 int_t sys_sched_get_priority_min(int_t policy) {
     STRACE("sched_get_priority_min(%d)", policy);
     switch (policy) {
-        case SCHED_OTHER_: case SCHED_BATCH_: case SCHED_IDLE_: return 0;
+        case SCHED_OTHER_: case SCHED_BATCH_: case SCHED_IDLE_: case SCHED_DEADLINE_: return 0;
         case SCHED_FIFO_: case SCHED_RR_: return 1;
         default: return _EINVAL;
     }

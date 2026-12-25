@@ -110,6 +110,7 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
     // fresh login looked fine -- which is exactly why it presented as a
     // device-only bug that would not reproduce.
     task->maxrss_kb = 0;
+    sched_reset_for_child(task);
 
     // The rest of the same ledger, missed when maxrss was fixed. `*task =
     // *parent` above hands a child its parent's LIFETIME resource counters,

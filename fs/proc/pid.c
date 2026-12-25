@@ -453,8 +453,10 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     proc_printf(buf, "%llu ", cutime_ticks); // children user time
     proc_printf(buf, "%llu ", cstime_ticks); // children system time
 
-    proc_printf(buf, "%ld ", 20l); // priority (not adjustable)
-    proc_printf(buf, "%ld ", 0l); // nice (also not adjustable)
+    // priority and nice. 20 + nice under an ordinary policy, -1 - rt_priority
+    // under a realtime one.
+    proc_printf(buf, "%d ", task->sched_rt_priority != 0 ? -1 - task->sched_rt_priority : 20 + task->nice);
+    proc_printf(buf, "%d ", task->nice);
     proc_printf(buf, "%ld ", thread_count);
     proc_printf(buf, "%ld ", 0l); // itimer value (deprecated, always 0)
     proc_printf(buf, "%llu ", (unsigned long long) start_time_ticks); // starttime
@@ -495,8 +497,8 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     // htop and similar procfs consumers expect the modern trailing fields too.
     // We don't track most of these yet, but the record still needs to be
     // complete and correctly tokenized.
-    proc_printf(buf, "%u ", 0u); // rt_priority
-    proc_printf(buf, "%u ", 0u); // policy
+    proc_printf(buf, "%d ", task->sched_rt_priority); // rt_priority
+    proc_printf(buf, "%d ", task->sched_policy & 0xff); // policy, without its reset-on-fork flag
     proc_printf(buf, "%llu ", 0ull); // delayacct_blkio_ticks
     proc_printf(buf, "%lu ", 0ul); // guest_time
     proc_printf(buf, "%ld ", 0l); // cguest_time

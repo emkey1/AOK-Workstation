@@ -277,6 +277,8 @@ struct task {
     // Policy with the SCHED_RESET_ON_FORK flag still in it, which is exactly
     // what sched_getscheduler returns.
     int_t sched_policy;
+    // 1..99 under SCHED_FIFO and SCHED_RR, 0 under every other policy.
+    int_t sched_rt_priority;
 
     // What the credentials WILL be after the exec currently in progress, and
     // whether it is a privileged (setuid/setgid) one. __do_execve fills these

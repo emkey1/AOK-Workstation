@@ -313,7 +313,7 @@ static void check_sched_and_domainname(void) {
         errno = 0;
         long r = syscall(SYS_sched_setparam, 0, &param);
         check("raw SYS_sched_setparam priority 0", r, 0);
-        // AOK is SCHED_OTHER-only, and Linux rejects a non-zero priority there.
+        // This process is SCHED_OTHER, which takes no priority but 0.
         param = 1;
         errno = 0;
         r = syscall(SYS_sched_setparam, 0, &param);

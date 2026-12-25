@@ -432,6 +432,14 @@ static bool amd64_native_process_and_at(struct cpu_state *cpu, qword_t syscall_n
         amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_sched_rr_get_interval_guest(
                 (pid_t_) raw_args[0], raw_args[1]));
         return true;
+    case 314:
+        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_sched_setattr_guest(
+                (pid_t_) raw_args[0], raw_args[1], (dword_t) raw_args[2]));
+        return true;
+    case 315:
+        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_sched_getattr_guest(
+                (pid_t_) raw_args[0], raw_args[1], (dword_t) raw_args[2], (dword_t) raw_args[3]));
+        return true;
     case 144:
         amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_sched_setscheduler_guest(
                 (pid_t_) raw_args[0], (int_t) raw_args[1], raw_args[2]));

@@ -359,6 +359,8 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 452: result = (dword_t) sys_fchmodat2_guest((fd_t) raw_args[0], raw_args[1], (dword_t) raw_args[2], (dword_t) raw_args[3]); break; // fchmodat2 (tar)
     case 118: result = (dword_t) sys_sched_setparam_guest((pid_t_) raw_args[0], raw_args[1]); break; // sched_setparam
     case 121: result = (dword_t) sys_sched_getparam_guest((pid_t_) raw_args[0], raw_args[1]); break; // sched_getparam
+    case 274: result = (dword_t) sys_sched_setattr_guest((pid_t_) raw_args[0], raw_args[1], (dword_t) raw_args[2]); break; // sched_setattr
+    case 275: result = (dword_t) sys_sched_getattr_guest((pid_t_) raw_args[0], raw_args[1], (dword_t) raw_args[2], (dword_t) raw_args[3]); break; // sched_getattr
     case 127: result = (dword_t) sys_sched_rr_get_interval_guest((pid_t_) raw_args[0], raw_args[1]); break; // sched_rr_get_interval
     case 162: result = (dword_t) sys_setdomainname_guest(raw_args[0], (dword_t) raw_args[1]); break; // setdomainname
     case 171: result = (dword_t) sys_adjtimex_guest(raw_args[0]); break; // adjtimex
@@ -422,7 +424,7 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 217: case 218:
     case 234: case 238: case 239: case 241: case 262:
     case 263: case 271: case 273:
-    case 274: case 275: case 280: case 282:
+    case 280: case 282:
     case 288: case 289: case 290: case 294:
     case 425: case 426: case 427:
     case 449: // futex_waitv

@@ -960,7 +960,9 @@ identity:
     current->exit_signal = rec->exit_signal;
     current->pdeath_signal = rec->pdeath_signal;
     current->nice = rec->nice;
-    current->sched_policy = rec->sched_policy;
+    current->sched_policy = rec->sched_policy & ~CKPT_SCHED_RT_PRIORITY_MASK;
+    current->sched_rt_priority = (rec->sched_policy & CKPT_SCHED_RT_PRIORITY_MASK) >>
+            CKPT_SCHED_RT_PRIORITY_SHIFT;
     current->robust_list = rec->robust_list;
     current->did_exec = rec->did_exec != 0;
 

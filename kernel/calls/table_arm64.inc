@@ -398,8 +398,8 @@ static syscall_t arm64_syscall_table[470] = {
     [271] = (syscall_t) syscall_stub, // process_vm_writev
     [272] = (syscall_t) sys_kcmp,
     [273] = (syscall_t) syscall_stub, // finit_module
-    [274] = (syscall_t) syscall_stub, // sched_setattr
-    [275] = (syscall_t) syscall_stub, // sched_getattr
+    [274] = (syscall_t) sys_sched_setattr,
+    [275] = (syscall_t) sys_sched_getattr,
     [277] = (syscall_t) sys_seccomp, // really handle_asm_generic_native_syscall
     // bpf: systemd probes this at unit-start time for cgroup BPF device/IP
     // accounting programs and explicitly falls back (logging its own

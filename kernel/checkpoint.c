@@ -307,7 +307,12 @@ struct ckpt_task {
     // child was getting -- it exited cleanly, sent nothing, and its parent's
     // wait() never returned. The rest travel with it for the same reason:
     // nothing else puts them back.
-    int32_t exit_signal, pdeath_signal, nice, sched_policy;
+    int32_t exit_signal, pdeath_signal, nice;
+    // The policy, its SCHED_RESET_ON_FORK flag (bit 30), and since 579 the
+    // realtime priority in bits 8 to 15, which no policy or flag uses.
+#define CKPT_SCHED_RT_PRIORITY_SHIFT 8
+#define CKPT_SCHED_RT_PRIORITY_MASK 0xff00
+    int32_t sched_policy;
     uint64_t robust_list;
     uint32_t did_exec;
     // The terminal this process's standard streams were on: enum ckpt_tty_kind,
