@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-720 C programs in `tests/manual/`, of which **666 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+721 C programs in `tests/manual/`, of which **667 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -179,6 +179,7 @@ does not say what it is for.
 | `fuse_basic.c` | yes | fuse_basic.c — self-checking regression lock for AOK-Workstation's FUSE support (fs/fuse.c): the /dev/fuse device, the "fuse" filesystem type, and... |
 | `fuse_fsopen.c` | yes | fuse_fsopen.c -- a FUSE filesystem mounted with the new mount API: fsopen, fsconfig (fd, rootmode, user_id, group_id, CREATE), fsmount,... |
 | `fuse_init_flags.c` | yes | What a FUSE daemon is offered and told, and what it may leave out or say unasked: FUSE_DONT_MASK, the umask, reads and writes larger than one... |
+| `fuse_names.c` | yes | What the kernel remembers of a FUSE mount's files between calls: that it holds on to what it has looked up, believes a name and its attributes for... |
 | `fuse_threaded_daemon.c` | yes | fuse_threaded_daemon.c — the FUSE daemon is a THREAD of the process using the mount, rather than a separate process. |
 | `fuse_userns.c` | yes | FUSE in a user namespace: a sandbox's root may mount a filesystem served by its own daemon, and the conversation is in the sandbox's terms. |
 | `futex_core.c` | yes | FUTEX_WAIT and FUTEX_WAKE: EAGAIN on a changed word, timeouts, single and counted wakes, FUTEX_WAKE_OP, and signals interrupting a wait with and... |

@@ -36,9 +36,8 @@ freeze (2026-09-25); their full text is in
 - **A large shared anonymous mapping still costs page tables for all of it at a fork (2026-12-25).** A private one is carried to the child as the reservation it is (`mem_lazy_fork`); a shared one has to be the same pages in both, so fork gives it entries first, about 16.6 MB per GiB. No program is known to hold a terabyte of that. Next step, if one turns up: one struct data for the whole reservation, which both address spaces materialise from.
 - **Small kernel gaps from the same run (2026-12-25).** `lsattr`/`chattr` get ENOTTY from FS_IOC_GETFLAGS, which ext4 answers; fanotify is absent, and i386's 16-bit `setresuid`, `setresgid`, `setreuid`, `setregid`, `setfsuid` and `setfsgid` (164, 170, 70, 71, 138, 139) are ENOSYS, where programs use the 32-bit ones. Also a comment in SmallCLUE's `net_snapshot.c` (netLinuxName) still says AOK keeps the host's `lo0`.
 - **What overlayfs still lacks (2026-12-25).** It is in (fs/overlay.c, tests/manual/overlayfs.c and checkpoint_overlay.sh), with Linux's layout on disk, so layers can move between the two. Accepted and without effect: `index`, `metacopy`, `nfs_export`, `xino`, `volatile`, `fsync`. A bound Mac or iOS folder can be a lower layer, not the upper one. Seen while comparing, and true of every AOK filesystem: O_TMPFILE is EOPNOTSUPP on an overlay, `trusted.*` attributes on a symlink are refused, and `mount -o remount,ro` succeeds while a file is open for writing, where Linux says EBUSY. Next step: the remount.
-- **fuse-overlayfs runs, but slowly, and `rm -rf` can leave directories behind: FUSE needs to keep names (2026-12-25).** Debian's 1.14 now starts, copies up, deletes, renames, runs programs from the mount and unmounts, as root, as an ordinary user and in a user namespace (tests/manual/fuse_init_flags.c, rename_flags.c and opath_symlink_change.c hold what it took). AOK looks every name up again for every call and sends FORGET at once, where Linux keeps names. Two results, both measured with that package: (1) *wrong:* it loses a file it has been told to forget if it has read that file's directory, so `cp -a s n/; mv n n2; rm -rf n2` says "Directory not empty" (LOOKUP of n2/s/d2 answers ENOENT; Linux 6.8 with the same binary removes it); (2) *slow:* it reads a whole directory again for each name looked up in it, 200 ms for one `stat` in a 513-entry /usr/bin, and gcc in a chroot on the mount does not finish in a minute. Next step: the cache described under "FUSE has no attribute cache" below, holding each lookup until the entry is dropped.
 - **FUSE has no extended attributes (2026-12-25).** fs/fuse.c sends no GETXATTR, SETXATTR, LISTXATTR or REMOVEXATTR, so an attribute or ACL on a FUSE mount is refused. Next step: the four requests, with ENOSYS remembered as for FLUSH.
-- **What cgroup2 still lacks (2026-12-25).** `cgroup.freeze`, `cgroup.kill`, `memory.max` and `memory.swap.max` are real now (kernel/cgroup.c, tests/manual/cgroup_freeze_kill.c and cgroup_memory.c). Absent: `memory.high`, `memory.low` and `memory.min`, `cgroup.max.*`, `pids.max`, the pressure files, every cpu and io file, threaded cgroups, `clone3`'s CLONE_INTO_CGROUP. Not charged to `memory.max`: pages of files, files on a tmpfs, and what native programs allocate. `memory.peak` is the most that was seen, not the most there was. A timed futex wait, `sigtimedwait`, `semtimedop` or SO_RCVTIMEO wait starts its timeout again after a freeze.
+- **What cgroup2 still lacks (2026-12-25).** `cgroup.freeze`, `cgroup.kill`, `memory.max` and `memory.swap.max` are real now (kernel/cgroup.c, tests/manual/cgroup_freeze_kill.c and cgroup_memory.c). Absent: `memory.high`, `memory.low` and `memory.min`, `cgroup.max.*`, `pids.max`, the pressure files, every cpu and io file, threaded cgroups, `clone3`'s CLONE_INTO_CGROUP. Not charged to `memory.max`: pages of files, files on a tmpfs, and what native programs allocate. `memory.peak` is the most that was seen, not the most there was. A timed futex wait, `sigtimedwait`, `semtimedop` or SO_RCVTIMEO wait starts its timeout again after a freeze. Rogue sent a patch against b97ce2fae with several of these (2026-12-25, `aok-kcl`, read and not run): `pids.max` is the part to start from. In the rest, `pids.events` lacks the "max " Linux prints, `cpu.max` refuses a quota without a period, `memory.high` sleeps a fixed 2 s in the host where the freezer cannot reach it, /proc/pressure is always 0, and the cpu and io limits are stored and not enforced. Its overlayfs marks deletions the way container images do, not as Linux's overlayfs does, so ours stays.
 - **578 is released (2026-12-24): version 1.3.2, tag `builds/iSH-AOK_578` on d36c7ba66, and the build meant for the App Store's 1.3.2.** GitHub: the release workflow got a Mac runner and published it, pruning 572 and 573. App Store Connect: uploaded with fastlane pilot from a clean clone of the tag, attached to a new 1.3.2 version (manual release) with its What's New text; the maintainer submits it for review. Clean on the Mac gate, e2e, and the M4 iPad with each of the five roots booted.
 - **577 is released (2026-12-21): version 1.3.2, tag `builds/iSH-AOK_577` on e158a80e3. TestFlight: uploaded with fastlane pilot from a clean clone of the tag, VALID the same evening. GitHub: the release workflow never got a Mac runner, so the sideloading IPA was built on the Air with the workflow's steps and published with `gh release create`; 572's release kept (the maintainer's choice), so six numbered releases are up until the next prune.** Clean on the Mac gate (MBP5, all 15 passes, plus e2e on the Air) and on the A10X, each of the five roots booted. The A10X's Devuan6-riscv64 compiled the whole suite again (its compiler key had no cache entries: 1 h). Game kernel against 576, M2 medians: x87 PC=53 5.5x, PC=24 4.8x, extended 1.16x, i386 SSE 1.6x, amd64 SSE 1.3x. Left: ssbert's M2 numbers on 577 (#692).
 - **x87 cost 1.4-2.5x scalar SSE on i386; both fixes landed 2026-12-20 for 577, now 1.1-1.2x (ssbert's benchmarks, #692; prompted by Need for Speed World). Left: what it buys NFS World.** Established: NFS World (M2 iPad, Wine plus a modified DXVK) runs races at 6-7 FPS and is CPU-bound: skipping all 732 draw calls per frame barely moved it. ssbert's matched benchmark (#692's zip; sources audited, they only read stdin, write stdout, read the clock and exit) does one 3D transform six ways. Median ns per point:
@@ -433,51 +432,29 @@ is the first time the path has been exercised. Removing `S01atop` restores
 boot and sshd. Implementing the `netatop` family is NOT the fix -- a guest
 that blocks forever on a family a real kernel also refuses is the bug.
 
-### FUSE has no attribute cache, and three absences follow from it
+### FUSE keeps names and attributes; what is still asked for too often
 
-Measured against Devuan (Linux 6.12) on 2026-09-01, when mmap, FUSE_FORGET and
-FUSE_INTERRUPT were added (`fs/fuse.c`, `tests/manual/fuse_basic.c`).
+Names and attributes are kept for as long as the daemon says since 2026-12-25
+(`fs/fuse/names.inc`, `tests/manual/fuse_names.c`). Left:
 
-AOK's VFS is path-based, so every FUSE operation walks from the root nodeid
-with one `LOOKUP` per component and forgets each node behind it. There is no
-dentry cache and no attribute cache. Three things follow, and all three are
-currently absences rather than half-implementations:
-
-- **`readdirplus` would cost more than it saves.** It returns each entry's
-  attributes with its name, which is what makes `ls -l` one request instead of
-  N. With nowhere to keep them the attributes would be fetched and dropped,
-  while every entry it returned would still be a reference to forget. Nothing
-  to do here until there is a cache.
-- **A path five components deep is six requests.** Same cause. The design note
-  in `fs/fuse.c` argues the trade was right to make first, and it was, but the
-  measured cost is real on a deep tree.
-- **A name that does not exist costs nine requests, not one.** Measured
-  2026-09-17 with the daemon in `tests/manual/blocked_wait_state.c`: one
-  `stat` of a missing name in the mount root sent READLINK and GETATTR of the
-  root, the LOOKUP, then READLINK, GETATTR, READLINK and GETATTR of the root
-  again and the LOOKUP twice more. Linux 6.12 (camd, as root) sent the one
-  LOOKUP. (The READLINKs are gone since 2026-12-25: only a symlink is asked.)
-  Separable from the cache: the walk being repeated after a failed lookup. The repeat is also what kept a poke's spurious EINTR on a
-  FUSE request from reaching the guest before `wait_for_blocked` (the daemon
-  still got the FUSE_INTERRUPT), so find out what it is for before removing
-  it.
+- **`readdirplus`.** It returns each entry's attributes with its name, which is
+  what makes `ls -l` one request instead of one per entry. There is somewhere to
+  keep them now. Next step: ask for it on the first read of a directory, as
+  Linux's adaptive mode does, and take each entry in with `fuse_name_enter`.
+- **A name that does not exist is looked up three times, not once.** One
+  `stat` of one sent nine requests before; Linux sends one. The walk is repeated
+  after a failed lookup, and ENOENT is not remembered, on Linux either.
+  The repeat is also what kept a poke's spurious EINTR on a FUSE request from
+  reaching the guest before `wait_for_blocked`, so find out what it is for before
+  removing it.
 - **A mapping and `read()` are coherent only at sync points.** `mmap` is backed
   by a per-nodeid host stand-in for the page cache (see the chapter), while
   `read`/`write` go straight to the daemon. Linux's page cache makes the two
   coherent continuously. Routing reads through the stand-in would change
-  behaviour for daemons that return different bytes on each read, so it needs
-  the same cache design rather than a local patch.
+  behaviour for daemons that return different bytes on each read.
 
-The one change behind all three is a real dentry/attribute cache with FUSE's
-`entry_valid`/`attr_valid` timeouts honoured -- which also means owning node
-lifetimes across a boundary where the other side may crash. The reference
-accounting that makes that safe now exists and is asserted by the test (no node
-is ever forgotten more times than it was handed out), so the groundwork is
-there; the cache is not.
-
-One other absence is unrelated to this and is simply not worth it: **splice**
-on `/dev/fuse` (the transfers are not copy-bound). (The **`fsopen()`-based
-mount API** works since 2026-10-09: tests/manual/fuse_fsopen.c.)
+One absence is simply not worth it: **splice** on `/dev/fuse` (the transfers are
+not copy-bound).
 
 ### Darwin compresses our memory already, and it buys us nothing
 

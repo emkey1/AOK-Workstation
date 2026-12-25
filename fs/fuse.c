@@ -6,14 +6,12 @@
 // and answers with a write.
 //
 // AOK's VFS is path-based while the FUSE protocol is nodeid-based, so each
-// operation resolves its path with a FUSE_LOOKUP walk from the root node.
-// Nodeids are not cached between operations, but the references they carry
-// are returned: FUSE_FORGET is sent for every node the walk passes through,
-// under one rule -- whoever asked for a nodeid owns the reference and forgets
-// it AFTER the operation that names it, never before. Having no node cache,
-// AOK forgets promptly rather than in bulk, so a daemon sees far more FORGETs
-// than a real kernel sends for the same work. Both are legal; what matters is
-// that no node is ever forgotten more times than it was handed out.
+// operation walks its path from the root node, one name at a time. What the
+// daemon has said of a name is kept for as long as it said to, and the file it
+// stands for is held until the name is dropped, as Linux does: see
+// fs/fuse/names.inc. Whoever uses a node holds it, and lets go AFTER the
+// request that names it, never before; no node is ever forgotten more times
+// than it was handed out.
 //
 // Every request wait is interruptible; an interrupted (or fire-and-forget)
 // request is marked abandoned and freed by whichever side touches it last.
@@ -39,12 +37,10 @@
 // still queued is simply dropped -- and FUSE_LSEEK is asked before falling
 // back to "the whole file is data" for SEEK_DATA/SEEK_HOLE.
 //
-// Not modeled: readdirplus (it needs an attribute cache to be worth having)
-// and splice. The fsopen()-based mount API works: fsmount() hands back a
-// handle on the mount without asking the daemon (fs/mount.c), since a daemon
-// mounts first and serves after (tests/manual/fuse_fsopen.c). FUSE_INIT negotiates flags = 0
-// and discards the daemon's reply flags, so a daemon is never told AOK
-// supports something it does not. See docs/book/ch20-fuse.md.
+// Not modeled: readdirplus and splice. The fsopen()-based mount API works:
+// fsmount() hands back a handle on the mount without asking the daemon
+// (fs/mount.c), since a daemon mounts first and serves after
+// (tests/manual/fuse_fsopen.c). See docs/book/ch20-fuse.md.
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -438,6 +434,44 @@ struct fuse_cache {
     atomic_bool writable;
 };
 
+// What is known of the files and names of a mount (fs/fuse/names.inc).
+#define FUSE_NAME_BUCKETS 4096
+#define FUSE_NAMES_MAX 16384
+
+struct fuse_node {
+    struct fuse_node *hash_next;
+    uint64_t nodeid;
+    uint64_t nlookup;       // times the daemon has handed it out
+    unsigned refs;          // names it has, names in it, and uses
+    struct list children;   // names in it
+    struct fuse_node *work; // on a list of nodes to prune or to forget
+    bool pruning;
+    struct fuse_wire_attr attr;
+    uint64_t attr_until, attr_epoch;
+};
+
+struct fuse_name {
+    struct fuse_name *hash_next;
+    struct list siblings;   // parent->children
+    struct list lru;        // least recently used first
+    struct fuse_node *parent;
+    struct fuse_node *node; // NULL: the daemon said there is no such file
+    uint64_t until, epoch;
+    uint32_t hash;
+    char name[];
+};
+
+struct fuse_names {
+    lock_t lock;            // everything here, and in its nodes and names
+    struct fuse_node *nodes[FUSE_NAME_BUCKETS];
+    struct fuse_name *names[FUSE_NAME_BUCKETS];
+    struct fuse_node root;
+    struct list lru;
+    unsigned count;
+    uint64_t epoch;         // what was learnt in an earlier one is asked again
+    uint64_t names_seq, attrs_seq;
+};
+
 struct fuse_conn {
     atomic_uint refcount;
     lock_t lock;        // protects everything below
@@ -481,6 +515,8 @@ struct fuse_conn {
     uid_t_ user_id;
     uid_t_ group_id;
     bool allow_other;
+
+    struct fuse_names names;
 };
 
 struct fuse_req {
@@ -522,6 +558,8 @@ static void fuse_cache_free(struct fuse_cache *cache) {
     free(cache);
 }
 
+static void fuse_names_free(struct fuse_names *names);
+
 static void fuse_conn_release(struct fuse_conn *conn) {
     if (--conn->refcount > 0)
         return;
@@ -545,6 +583,7 @@ static void fuse_conn_release(struct fuse_conn *conn) {
         list_remove(&cache->node);
         fuse_cache_free(cache);
     }
+    fuse_names_free(&conn->names);
     cond_destroy(&conn->cond);
     user_ns_release(conn->user_ns);
     pid_ns_release(conn->pid_ns);
@@ -779,6 +818,10 @@ static int fuse_conn_call(struct fuse_conn *conn, uint32_t opcode, uint64_t node
     return err;
 }
 
+// -- names and nodes --
+
+#include "fs/fuse/names.inc"
+
 // -- /dev/fuse --
 
 static void fuse_interrupt(struct fuse_conn *conn, uint64_t unique) {
@@ -849,11 +892,31 @@ static void fuse_conn_handle_init(struct fuse_conn *conn, struct fuse_req *req) 
     conn->initialized = true;
 }
 
+// The daemon says a name is no longer what it was, or is gone.
+static int fuse_notify_gone(struct fuse_conn *conn, uint64_t parent, uint64_t child,
+        const char *name, uint32_t namelen, size_t len) {
+    char copy[NAME_MAX + 1];
+    if (namelen > NAME_MAX)
+        return _ENAMETOOLONG;
+    if (len != (size_t) namelen + 1)
+        return _EINVAL;
+    memcpy(copy, name, namelen);
+    copy[namelen] = '\0';
+    lock(&conn->names.lock, 0);
+    struct fuse_node *dir = fuse_node_find(&conn->names, parent);
+    if (dir != NULL)
+        dir->refs++;
+    unlock(&conn->names.lock);
+    if (dir == NULL)
+        return _ENOENT;
+    bool known = fuse_name_gone(conn, dir, copy, child, false);
+    fuse_node_put(conn, dir);
+    return known ? 0 : _ENOENT;
+}
+
 // A message the daemon sends unasked: `unique` is 0 and the error field has the
-// code. They are about what the kernel caches, and AOK caches only the contents
-// of mapped files: names and attributes are asked for each time. So most say
-// nothing new here, but have to be taken: fuse-overlayfs sends them after
-// every unlink and does not survive a refusal.
+// code. They are about what the kernel has cached: names, attributes and, here,
+// the contents of mapped files. ENOENT says there was nothing of the kind.
 static int fuse_dev_notify(struct fuse_conn *conn, int code, const char *body, size_t len) {
     switch (code) {
         case FUSE_NOTIFY_POLL:
@@ -863,6 +926,17 @@ static int fuse_dev_notify(struct fuse_conn *conn, int code, const char *body, s
             if (len != sizeof(inode))
                 return _EINVAL;
             memcpy(&inode, body, sizeof(inode));
+            lock(&conn->names.lock, 0);
+            struct fuse_node *node = fuse_node_find(&conn->names, inode.nodeid);
+            conn->names.attrs_seq++;
+            if (node != NULL)
+                node->attr_until = 0;
+            unlock(&conn->names.lock);
+            if (node == NULL)
+                return _ENOENT;
+            // A negative offset is about the attributes alone.
+            if (inode.off < 0)
+                return 0;
             // A file mapped from now on is read anew. One that is mapped
             // already keeps what it has, and so does one mapped for writing,
             // whose stores the daemon has not seen.
@@ -883,21 +957,25 @@ static int fuse_dev_notify(struct fuse_conn *conn, int code, const char *body, s
             if (len < sizeof(entry))
                 return _EINVAL;
             memcpy(&entry, body, sizeof(entry));
-            return len == sizeof(entry) + (size_t) entry.namelen + 1 ? 0 : _EINVAL;
+            return fuse_notify_gone(conn, entry.parent, 0, body + sizeof(entry), entry.namelen, len - sizeof(entry));
         }
         case FUSE_NOTIFY_DELETE: {
             struct fuse_notify_delete del;
             if (len < sizeof(del))
                 return _EINVAL;
             memcpy(&del, body, sizeof(del));
-            return len == sizeof(del) + (size_t) del.namelen + 1 ? 0 : _EINVAL;
+            return fuse_notify_gone(conn, del.parent, del.child, body + sizeof(del), del.namelen, len - sizeof(del));
         }
         case FUSE_NOTIFY_STORE: {
             struct fuse_notify_store store;
             if (len < sizeof(store))
                 return _EINVAL;
             memcpy(&store, body, sizeof(store));
-            return len == sizeof(store) + (size_t) store.size ? 0 : _EINVAL;
+            if (len != sizeof(store) + (size_t) store.size)
+                return _EINVAL;
+            // The contents are not kept, but it may have grown the file.
+            fuse_names_expire(conn);
+            return 0;
         }
         case FUSE_NOTIFY_RETRIEVE:
             // Asks for cached contents. Linux's answer for a file it has none of.
@@ -977,8 +1055,9 @@ static ssize_t fuse_dev_write(struct fd *fd, const void *buf, size_t bufsize) {
         return (ssize_t) bufsize;
     }
     if (req->abandoned) {
-        fuse_req_free(req);
         unlock(&conn->lock);
+        fuse_answered_late(conn, req);
+        fuse_req_free(req);
         return (ssize_t) bufsize;
     }
     req->answered = true;
@@ -1025,6 +1104,7 @@ static int fuse_dev_open_fd(int major, int minor, struct fd *fd) {
     list_init(&conn->pending);
     list_init(&conn->processing);
     list_init(&conn->caches);
+    fuse_names_init(&conn->names);
     conn->max_write = FUSE_MAX_TRANSFER;
     conn->dev_fd = fd;
     // Whoever opens the device names the user namespace the connection
@@ -1218,145 +1298,62 @@ static void fuse_attr_to_statbuf(struct fuse_conn *conn, const struct fuse_wire_
     stat->ctime_nsec = attr->ctimensec;
 }
 
-static int fuse_getattr(struct fuse_conn *conn, uint64_t nodeid, bool fh_valid,
-        uint64_t fh, struct fuse_wire_attr *attr_out) {
-    struct fuse_getattr_in in = {
-        .getattr_flags = fh_valid ? FUSE_GETATTR_FH : 0,
-        .fh = fh,
-    };
-    void *out = NULL;
-    size_t out_len = 0;
-    int err = fuse_conn_call(conn, FUSE_GETATTR, nodeid, &in, sizeof(in),
-            NULL, 0, &out, &out_len, true);
-    if (err < 0)
-        return err;
-    if (out_len < sizeof(struct fuse_attr_out)) {
-        free(out);
-        return _EIO;
-    }
-    *attr_out = ((struct fuse_attr_out *) out)->attr;
-    free(out);
-    return 0;
-}
-
-// One FUSE_LOOKUP step: parent nodeid + name -> child entry.
-static int fuse_lookup(struct fuse_conn *conn, uint64_t parent, const char *name,
-        struct fuse_entry_out *entry_out) {
-    void *out = NULL;
-    size_t out_len = 0;
-    int err = fuse_conn_call(conn, FUSE_LOOKUP, parent, name, strlen(name) + 1,
-            NULL, 0, &out, &out_len, true);
-    if (err < 0)
-        return err;
-    if (out_len < sizeof(struct fuse_entry_out)) {
-        free(out);
-        return _EIO;
-    }
-    *entry_out = *(struct fuse_entry_out *) out;
-    free(out);
-    if (entry_out->nodeid == 0)
-        return _ENOENT; // a cached-negative entry: same answer as an error
-    return 0;
-}
-
-// Drop ONE of the daemon's lookup references on a node.
-//
-// Every FUSE_LOOKUP, and every entry returned by CREATE/MKDIR/MKNOD/SYMLINK/
-// LINK, increments a per-node lookup count in the daemon. FORGET is the only
-// thing that decrements it. AOK never sent one, so every path AOK ever walked
-// left the daemon holding a reference that could not be released -- a
-// filesystem doing bookkeeping on those counts (which is what the count is
-// FOR) could never free a node, however long ago the guest stopped caring.
-//
-// This is not the nodeid cache the design deliberately does not have. Caching
-// would mean OWNING a nodeid across operations and getting the lifetime right
-// against a daemon that may crash. This just balances the books: each
-// reference AOK takes, AOK drops, within the operation that took it. The
-// lifetime is one operation long, which is short enough to reason about
-// completely.
-//
-// Fire-and-forget by protocol -- there is no reply, and none is waited for, so
-// this never blocks and never deadlocks. The root nodeid is never looked up
-// (every walk STARTS there), so it is never forgotten.
-static void fuse_forget(struct fuse_conn *conn, uint64_t nodeid) {
-    if (conn == NULL || nodeid == 0 || nodeid == FUSE_ROOT_ID)
-        return;
-    struct fuse_forget_in in = {.nlookup = 1};
-    fuse_conn_call(conn, FUSE_FORGET, nodeid, &in, sizeof(in), NULL, 0,
-            NULL, NULL, false);
-}
-
-// Resolve a mount-relative path ("" or "/a/b") to its nodeid by walking
-// FUSE_LOOKUP component by component from the root. attr_out (optional)
-// receives the final node's attributes.
+// Resolve a mount-relative path ("" or "/a/b") to its node, the caller's to put
+// after the operation that names it, by walking it from the root. attr_out
+// (optional) receives the node's attributes.
 static int fuse_resolve(struct fuse_conn *conn, const char *path,
-        uint64_t *nodeid_out, struct fuse_wire_attr *attr_out) {
-    uint64_t nodeid = FUSE_ROOT_ID;
-    bool have_attr = false;
-    struct fuse_entry_out entry;
-    const char *p = path;
+        struct fuse_node **node_out, struct fuse_wire_attr *attr_out) {
+    // What is remembered does not outlive the daemon.
+    lock(&conn->lock, 0);
+    bool dead = conn->dead;
+    unlock(&conn->lock);
+    if (dead)
+        return _ENOTCONN;
+    lock(&conn->names.lock, 0);
+    struct fuse_node *node = &conn->names.root;
+    node->refs++;
+    unlock(&conn->names.lock);
     char name[NAME_MAX + 1];
+    const char *p = path + strspn(path, "/");
+    if (*p == '\0' && attr_out != NULL) {
+        int err = fuse_node_attr(conn, node, false, 0, attr_out);
+        if (err < 0) {
+            fuse_node_put(conn, node);
+            return err;
+        }
+    }
     while (*p != '\0') {
-        while (*p == '/')
-            p++;
-        if (*p == '\0')
-            break;
         size_t n = strcspn(p, "/");
         if (n > NAME_MAX) {
-            // Same as the failed-lookup path below: the walk stops, so the
-            // node we were standing on is ours to drop.
-            fuse_forget(conn, nodeid);
+            fuse_node_put(conn, node);
             return _ENAMETOOLONG;
         }
         memcpy(name, p, n);
         name[n] = '\0';
         p += n;
-        int err = fuse_lookup(conn, nodeid, name, &entry);
-        if (err < 0) {
-            // The walk stops here; the parent we were standing on is ours to
-            // drop. (A negative lookup takes no reference of its own.)
-            fuse_forget(conn, nodeid);
+        p += strspn(p, "/");
+        struct fuse_node *child;
+        int err = fuse_step(conn, node, name, &child, *p == '\0' ? attr_out : NULL);
+        fuse_node_put(conn, node);
+        if (err < 0)
             return err;
-        }
-        // We have the child, so the parent's reference has done its job.
-        fuse_forget(conn, nodeid);
-        nodeid = entry.nodeid;
-        have_attr = true;
+        node = child;
     }
-    if (attr_out != NULL) {
-        if (have_attr) {
-            *attr_out = entry.attr;
-        } else {
-            int err = fuse_getattr(conn, nodeid, false, 0, attr_out);
-            if (err < 0) {
-                fuse_forget(conn, nodeid);
-                return err;
-            }
-        }
-    }
-    // A caller that asked for the nodeid OWNS the reference and must
-    // fuse_forget() it when done -- after the operation that names it, never
-    // before, or the daemon may free the node out from under that operation.
-    // A caller that did not ask cannot drop it, so drop it here.
-    if (nodeid_out != NULL)
-        *nodeid_out = nodeid;
-    else
-        fuse_forget(conn, nodeid);
+    *node_out = node;
     return 0;
 }
 
-// Resolve a path's parent directory nodeid and point name_out at the final
+// Resolve a path's parent directory and point name_out at the final
 // component (inside `path`, which must outlive the use).
 static int fuse_resolve_parent(struct fuse_conn *conn, const char *path,
-        uint64_t *dir_out, const char **name_out) {
+        struct fuse_node **dir_out, const char **name_out) {
     const char *last = strrchr(path, '/');
     if (last == NULL) {
         // "" or a bare name: the parent is the root
-        *dir_out = FUSE_ROOT_ID;
-        *name_out = path;
         if (path[0] == '\0')
             return _EINVAL; // the root has no parent to mutate
-        return 0;
+        *name_out = path;
+        return fuse_resolve(conn, "", dir_out, NULL);
     }
     const char *name = last + 1;
     if (name[0] == '\0')
@@ -1374,22 +1371,45 @@ static int fuse_resolve_parent(struct fuse_conn *conn, const char *path,
     return 0;
 }
 
-static int fusefs_stat(struct mount *mount, const char *path, struct statbuf *stat) {
+// ESTALE says that what was remembered of the path led somewhere that is gone.
+// Linux walks it once more then, asking about every name (LOOKUP_REVAL).
+static bool fuse_is_stale(struct mount *mount, intptr_t err) {
+    struct fuse_conn *conn = fuse_mount_conn(mount);
+    if (err != _ESTALE || conn == NULL)
+        return false;
+    fuse_names_expire(conn);
+    return true;
+}
+#define FUSE_STALE_RETRY(mount, call) ({ \
+    __typeof__(call) _res = (call); \
+    if (fuse_is_stale(mount, (intptr_t) _res)) \
+        _res = (call); \
+    _res; \
+})
+
+static int fuse_stat(struct mount *mount, const char *path, struct statbuf *stat) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
         return conn_err;
+    struct fuse_node *node;
     struct fuse_wire_attr attr;
-    int err = fuse_resolve(conn, path, NULL, &attr);
+    int err = fuse_resolve(conn, path, &node, &attr);
     if (err < 0)
         return err;
+    fuse_node_put(conn, node);
     fuse_attr_to_statbuf(conn, &attr, stat);
     return 0;
+}
+
+static int fusefs_stat(struct mount *mount, const char *path, struct statbuf *stat) {
+    return FUSE_STALE_RETRY(mount, fuse_stat(mount, path, stat));
 }
 
 // -- fuse file fds --
 
 struct fuse_file {
+    struct fuse_node *node; // held
     uint64_t nodeid;
     uint64_t fh;
     bool fh_valid;
@@ -1435,6 +1455,7 @@ static ssize_t fuse_fd_read_once(struct fd *fd, void *buf, size_t bufsize, uint6
     if (out_len > 0)
         memcpy(buf, out, out_len);
     free(out);
+    fuse_attrs_read(conn, file->node);
     return (ssize_t) out_len;
 }
 
@@ -1470,6 +1491,7 @@ static ssize_t fuse_fd_write_once(struct fd *fd, const void *buf, size_t bufsize
     size_t out_len = 0;
     int err = fuse_conn_call(conn, FUSE_WRITE, file->nodeid, &in, sizeof(in),
             buf, bufsize, &out, &out_len, true);
+    fuse_attrs_changed(conn, file->node);
     if (err < 0)
         return err;
     if (out_len < sizeof(struct fuse_write_out)) {
@@ -1509,7 +1531,7 @@ static uint64_t fuse_fd_end_offset(struct fd *fd, uint64_t fallback) {
     struct fuse_conn *conn = fuse_mount_conn(fd->mount);
     struct fuse_wire_attr attr;
     if (conn != NULL &&
-            fuse_getattr(conn, file->nodeid, file->fh_valid, file->fh, &attr) == 0)
+            fuse_getattr(conn, file->node, file->fh_valid, file->fh, &attr) == 0)
         return attr.size;
     return fallback;
 }
@@ -1564,7 +1586,7 @@ static off_t_ fusefs_fd_lseek(struct fd *fd, off_t_ off, int whence) {
             if (conn == NULL)
                 return _ENOTCONN;
             struct fuse_wire_attr attr;
-            int err = fuse_getattr(conn, file->nodeid, file->fh_valid, file->fh, &attr);
+            int err = fuse_getattr(conn, file->node, file->fh_valid, file->fh, &attr);
             if (err < 0)
                 return err;
             base = (off_t_) attr.size;
@@ -1622,7 +1644,7 @@ static off_t_ fusefs_fd_lseek(struct fd *fd, off_t_ off, int whence) {
             // all, and the sparse-copy paths in cp, tar and rsync act on that
             // difference.
             struct fuse_wire_attr attr;
-            int err = fuse_getattr(conn, file->nodeid, file->fh_valid, file->fh, &attr);
+            int err = fuse_getattr(conn, file->node, file->fh_valid, file->fh, &attr);
             if (err < 0)
                 return err;
             if ((uint64_t) off >= attr.size)
@@ -1772,7 +1794,7 @@ static struct fuse_cache *fuse_cache_get(struct fd *fd, int *err_out) {
     // build a cache, and the loser throws its own away rather than leaving
     // two views of the same file in existence.
     struct fuse_wire_attr attr;
-    int err = fuse_getattr(conn, file->nodeid, file->fh_valid, file->fh, &attr);
+    int err = fuse_getattr(conn, file->node, file->fh_valid, file->fh, &attr);
     if (err < 0) {
         *err_out = err;
         return NULL;
@@ -2082,6 +2104,7 @@ static int fusefs_fd_readdir(struct fd *fd, struct dir_entry *entry) {
             res = err;
             goto out;
         }
+        fuse_attrs_read(conn, file->node);
         free(file->dirbuf);
         file->dirbuf = out;
         file->dirbuf_len = out_len;
@@ -2181,10 +2204,10 @@ static int fusefs_close(struct fd *fd) {
         fuse_conn_call(conn, file->is_dir ? FUSE_RELEASEDIR : FUSE_RELEASE,
                 file->nodeid, &release, sizeof(release), NULL, 0, NULL, NULL, false);
     }
-    // The reference fusefs_open kept, dropped last: the RELEASE queued above
-    // still names this node, and FORGET goes behind it on the same queue.
+    // Last: the RELEASE queued above still names this node, and a FORGET goes
+    // behind it on the same queue.
     if (conn != NULL)
-        fuse_forget(conn, file->nodeid);
+        fuse_node_put(conn, file->node);
     fuse_cache_put(conn, file->cache);
     free(file->path);
     free(file->dirbuf);
@@ -2199,24 +2222,39 @@ static int fusefs_fstat(struct fd *fd, struct statbuf *stat) {
     if (conn == NULL)
         return _ENOTCONN;
     struct fuse_wire_attr attr;
-    int err = fuse_getattr(conn, file->nodeid, file->fh_valid, file->fh, &attr);
+    int err = fuse_node_attr(conn, file->node, file->fh_valid, file->fh, &attr);
     if (err < 0)
         return err;
     fuse_attr_to_statbuf(conn, &attr, stat);
     return 0;
 }
 
-static int fuse_setattr_common(struct fuse_conn *conn, uint64_t nodeid,
+static int fuse_setattr_common(struct fuse_conn *conn, struct fuse_node *node,
         const struct fuse_setattr_in *in) {
+    struct fuse_seq seq = fuse_seq_now(conn);
     void *out = NULL;
     size_t out_len = 0;
-    int err = fuse_conn_call(conn, FUSE_SETATTR, nodeid, in, sizeof(*in),
+    int err = fuse_conn_call(conn, FUSE_SETATTR, node->nodeid, in, sizeof(*in),
             NULL, 0, &out, &out_len, true);
+    struct fuse_attr_out got = {0};
+    if (err >= 0 && out_len >= sizeof(got))
+        got = *(struct fuse_attr_out *) out;
     free(out);
+    // The answer has the attributes as they are now.
+    uint64_t until = fuse_until(got.attr_valid, got.attr_valid_nsec);
+    lock(&conn->names.lock, 0);
+    if (seq.attrs != conn->names.attrs_seq)
+        until = 0;
+    conn->names.attrs_seq++;
+    if (until != 0)
+        node->attr = got.attr;
+    node->attr_until = until;
+    node->attr_epoch = conn->names.epoch;
+    unlock(&conn->names.lock);
     return err;
 }
 
-static int fuse_setattr_from_attr(struct fuse_conn *conn, uint64_t nodeid,
+static int fuse_setattr_from_attr(struct fuse_conn *conn, struct fuse_node *node,
         bool fh_valid, uint64_t fh, struct attr attr) {
     struct fuse_setattr_in in = {0};
     if (fh_valid) {
@@ -2247,21 +2285,25 @@ static int fuse_setattr_from_attr(struct fuse_conn *conn, uint64_t nodeid,
         default:
             return _EINVAL;
     }
-    return fuse_setattr_common(conn, nodeid, &in);
+    return fuse_setattr_common(conn, node, &in);
 }
 
-static int fusefs_setattr(struct mount *mount, const char *path, struct attr attr) {
+static int fuse_setattr(struct mount *mount, const char *path, struct attr attr) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
         return conn_err;
-    uint64_t nodeid;
-    int err = fuse_resolve(conn, path, &nodeid, NULL);
+    struct fuse_node *node;
+    int err = fuse_resolve(conn, path, &node, NULL);
     if (err < 0)
         return err;
-    err = fuse_setattr_from_attr(conn, nodeid, false, 0, attr);
-    fuse_forget(conn, nodeid);   // after the operation that names it
+    err = fuse_setattr_from_attr(conn, node, false, 0, attr);
+    fuse_node_put(conn, node);
     return err;
+}
+
+static int fusefs_setattr(struct mount *mount, const char *path, struct attr attr) {
+    return FUSE_STALE_RETRY(mount, fuse_setattr(mount, path, attr));
 }
 
 static int fusefs_fsetattr(struct fd *fd, struct attr attr) {
@@ -2269,7 +2311,7 @@ static int fusefs_fsetattr(struct fd *fd, struct attr attr) {
     struct fuse_conn *conn = fuse_mount_conn(fd->mount);
     if (conn == NULL)
         return _ENOTCONN;
-    return fuse_setattr_from_attr(conn, file->nodeid, file->fh_valid, file->fh, attr);
+    return fuse_setattr_from_attr(conn, file->node, file->fh_valid, file->fh, attr);
 }
 
 static struct fuse_setattr_in fuse_setattr_times(struct timespec atime, struct timespec mtime) {
@@ -2282,21 +2324,26 @@ static struct fuse_setattr_in fuse_setattr_times(struct timespec atime, struct t
     };
 }
 
-static int fusefs_utime(struct mount *mount, const char *path,
-        struct timespec atime, struct timespec mtime, bool follow_links) {
-    (void) follow_links; // path resolution already followed what it should
+static int fuse_utime(struct mount *mount, const char *path,
+        struct timespec atime, struct timespec mtime) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
         return conn_err;
-    uint64_t nodeid;
-    int err = fuse_resolve(conn, path, &nodeid, NULL);
+    struct fuse_node *node;
+    int err = fuse_resolve(conn, path, &node, NULL);
     if (err < 0)
         return err;
     struct fuse_setattr_in in = fuse_setattr_times(atime, mtime);
-    err = fuse_setattr_common(conn, nodeid, &in);
-    fuse_forget(conn, nodeid);
+    err = fuse_setattr_common(conn, node, &in);
+    fuse_node_put(conn, node);
     return err;
+}
+
+static int fusefs_utime(struct mount *mount, const char *path,
+        struct timespec atime, struct timespec mtime, bool follow_links) {
+    (void) follow_links; // path resolution already followed what it should
+    return FUSE_STALE_RETRY(mount, fuse_utime(mount, path, atime, mtime));
 }
 
 // Without this, futimens() of a file falls back to resolving "." against it,
@@ -2311,7 +2358,7 @@ static int fusefs_futime(struct fd *fd, struct timespec atime, struct timespec m
         in.valid |= FATTR_FH;
         in.fh = file->fh;
     }
-    return fuse_setattr_common(conn, file->nodeid, &in);
+    return fuse_setattr_common(conn, file->node, &in);
 }
 
 static int fusefs_getpath(struct fd *fd, char *buf) {
@@ -2356,93 +2403,99 @@ int fuse_fd_msync_writeback(struct fd *fd) {
     return fuse_cache_writeback(fd);
 }
 
-static struct fd *fusefs_open(struct mount *mount, const char *path, int flags, int mode) {
+// Creates `name` in `dir` and opens it: *node is the caller's to put.
+static int fuse_create(struct fuse_conn *conn, struct fuse_node *dir, const char *name,
+        int flags, int mode, struct fuse_node **node, uint64_t *fh, bool *fh_valid) {
+    struct fuse_seq seq = fuse_seq_now(conn);
+    struct fuse_create_in in = {
+        .flags = fuse_open_flags(flags),
+        .mode = (uint32_t) ((mode & 07777) | S_IFREG),
+    };
+    void *out = NULL;
+    size_t out_len = 0;
+    size_t want = sizeof(struct fuse_entry_out) + sizeof(struct fuse_open_out);
+    int err = fuse_conn_call(conn, FUSE_CREATE, dir->nodeid, &in, sizeof(in),
+            name, strlen(name) + 1, &out, &out_len, true);
+    bool opened = err != _ENOSYS;
+    if (!opened) {
+        // Old daemons without CREATE: MKNOD, and the caller sends an OPEN.
+        struct fuse_mknod_in mk = {.mode = in.mode};
+        want = sizeof(struct fuse_entry_out);
+        err = fuse_conn_call(conn, FUSE_MKNOD, dir->nodeid, &mk, sizeof(mk),
+                name, strlen(name) + 1, &out, &out_len, true);
+    }
+    if (err < 0) {
+        fuse_name_gone(conn, dir, name, 0, true);
+        return err;
+    }
+    if (out_len < want) {
+        free(out);
+        return _EIO;
+    }
+    struct fuse_entry_out *entry = out;
+    err = entry->nodeid == 0 ? _EIO : fuse_name_enter(conn, dir, name, entry, seq, node);
+    if (opened) {
+        *fh = ((struct fuse_open_out *) (entry + 1))->fh;
+        *fh_valid = err >= 0;
+        if (err < 0) {
+            struct fuse_release_in release = {.fh = *fh};
+            fuse_conn_call(conn, FUSE_RELEASE, entry->nodeid, &release, sizeof(release),
+                    NULL, 0, NULL, NULL, false);
+        }
+    }
+    if (err < 0)
+        fuse_forget(conn, entry->nodeid, 1);
+    free(out);
+    fuse_attrs_changed(conn, dir);
+    return err;
+}
+
+static struct fd *fuse_open(struct mount *mount, const char *path, int flags, int mode) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
         return ERR_PTR(conn_err);
 
-    struct fuse_wire_attr attr;
-    uint64_t nodeid = 0;
-    bool created = false;
+    struct fuse_node *node = NULL;
     uint64_t fh = 0;
     bool fh_valid = false;
 
-    int err = fuse_resolve(conn, path, &nodeid, &attr);
-    if (err == _ENOENT && (flags & O_CREAT_)) {
-        uint64_t dir;
+    int err;
+    if ((flags & O_CREAT_) && path[strspn(path, "/")] != '\0') {
+        struct fuse_node *dir;
         const char *name;
         err = fuse_resolve_parent(conn, path, &dir, &name);
         if (err < 0)
             return ERR_PTR(err);
-        struct fuse_create_in in = {
-            .flags = fuse_open_flags(flags),
-            .mode = (uint32_t) ((mode & 07777) | S_IFREG),
-        };
-        void *out = NULL;
-        size_t out_len = 0;
-        err = fuse_conn_call(conn, FUSE_CREATE, dir, &in, sizeof(in),
-                name, strlen(name) + 1, &out, &out_len, true);
-        if (err == 0) {
-            if (out_len < sizeof(struct fuse_entry_out) + sizeof(struct fuse_open_out)) {
-                free(out);
-                fuse_forget(conn, dir);
-                return ERR_PTR(_EIO);
-            }
-            struct fuse_entry_out *entry = out;
-            struct fuse_open_out *open_out =
-                (struct fuse_open_out *) ((char *) out + sizeof(*entry));
-            nodeid = entry->nodeid;
-            attr = entry->attr;
-            fh = open_out->fh;
-            fh_valid = true;
-            created = true;
-            free(out);
-            fuse_forget(conn, dir);
-        } else if (err == _ENOSYS) {
-            // Old daemons without CREATE: MKNOD then fall through to OPEN.
-            struct fuse_mknod_in mk = {
-                .mode = (uint32_t) ((mode & 07777) | S_IFREG),
-            };
-            void *mkout = NULL;
-            size_t mkout_len = 0;
-            err = fuse_conn_call(conn, FUSE_MKNOD, dir, &mk, sizeof(mk),
-                    name, strlen(name) + 1, &mkout, &mkout_len, true);
-            // MKNOD's entry is a reference too, and this path throws it away
-            // and resolves the path again for a fresh one.
-            if (err >= 0 && mkout != NULL && mkout_len >= sizeof(struct fuse_entry_out))
-                fuse_forget(conn, ((struct fuse_entry_out *) mkout)->nodeid);
-            free(mkout);
-            fuse_forget(conn, dir);
-            if (err < 0)
-                return ERR_PTR(err);
-            err = fuse_resolve(conn, path, &nodeid, &attr);
-            if (err < 0)
-                return ERR_PTR(err);
-        } else {
-            fuse_forget(conn, dir);
-            return ERR_PTR(err);
+        err = fuse_step(conn, dir, name, &node, NULL);
+        if (err == _ENOENT) {
+            err = fuse_create(conn, dir, name, flags, mode, &node, &fh, &fh_valid);
+        } else if (err == 0 && (flags & O_EXCL_)) {
+            fuse_node_put(conn, node);
+            err = _EEXIST;
         }
-    } else if (err == 0 && (flags & O_CREAT_) && (flags & O_EXCL_)) {
-        fuse_forget(conn, nodeid);
-        return ERR_PTR(_EEXIST);
-    } else if (err < 0) {
-        // fuse_resolve dropped everything it took before failing.
-        return ERR_PTR(err);
+        fuse_node_put(conn, dir);
+    } else if ((flags & O_CREAT_) && (flags & O_EXCL_)) {
+        err = _EEXIST; // the root
+    } else {
+        err = fuse_resolve(conn, path, &node, NULL);
     }
+    if (err < 0)
+        return ERR_PTR(err);
 
-    bool is_dir = S_ISDIR(attr.mode);
-    if (!fh_valid && (is_dir || S_ISREG(attr.mode) || S_ISLNK(attr.mode))) {
+    uint32_t type = fuse_node_type(conn, node);
+    bool is_dir = S_ISDIR(type);
+    if (!fh_valid && (is_dir || S_ISREG(type) || S_ISLNK(type))) {
         // Devices and FIFOs get their real ops from dev_open/fifo machinery in
         // generic_openat; asking the daemon to open them would be wrong.
-        if (S_ISREG(attr.mode) && (flags & O_TRUNC_) &&
+        if (S_ISREG(type) && (flags & O_TRUNC_) &&
                 (flags & O_ACCMODE_) != O_RDONLY_) {
             // No FUSE_ATOMIC_O_TRUNC was negotiated, so truncate up front and
             // strip the flag, like Linux does in that mode.
             struct fuse_setattr_in trunc = {.valid = FATTR_SIZE, .size = 0};
-            err = fuse_setattr_common(conn, nodeid, &trunc);
+            err = fuse_setattr_common(conn, node, &trunc);
             if (err < 0) {
-                fuse_forget(conn, nodeid);
+                fuse_node_put(conn, node);
                 return ERR_PTR(err);
             }
         }
@@ -2451,12 +2504,12 @@ static struct fd *fusefs_open(struct mount *mount, const char *path, int flags, 
         };
         void *out = NULL;
         size_t out_len = 0;
-        err = fuse_conn_call(conn, is_dir ? FUSE_OPENDIR : FUSE_OPEN, nodeid,
+        err = fuse_conn_call(conn, is_dir ? FUSE_OPENDIR : FUSE_OPEN, node->nodeid,
                 &in, sizeof(in), NULL, 0, &out, &out_len, true);
         if (err == 0) {
             if (out_len < sizeof(struct fuse_open_out)) {
                 free(out);
-                fuse_forget(conn, nodeid);
+                fuse_node_put(conn, node);
                 return ERR_PTR(_EIO);
             }
             fh = ((struct fuse_open_out *) out)->fh;
@@ -2467,11 +2520,10 @@ static struct fd *fusefs_open(struct mount *mount, const char *path, int flags, 
             fh = 0;
             fh_valid = true;
         } else {
-            fuse_forget(conn, nodeid);
+            fuse_node_put(conn, node);
             return ERR_PTR(err);
         }
     }
-    (void) created;
 
     struct fuse_file *file = calloc(1, sizeof(*file));
     if (file == NULL)
@@ -2481,7 +2533,8 @@ static struct fd *fusefs_open(struct mount *mount, const char *path, int flags, 
         free(file);
         goto err_release;
     }
-    file->nodeid = nodeid;
+    file->node = node;
+    file->nodeid = node->nodeid;
     file->fh = fh;
     file->fh_valid = fh_valid;
     file->is_dir = is_dir;
@@ -2498,35 +2551,39 @@ static struct fd *fusefs_open(struct mount *mount, const char *path, int flags, 
 err_release:
     if (fh_valid) {
         struct fuse_release_in release = {.fh = fh};
-        fuse_conn_call(conn, is_dir ? FUSE_RELEASEDIR : FUSE_RELEASE, nodeid,
+        fuse_conn_call(conn, is_dir ? FUSE_RELEASEDIR : FUSE_RELEASE, node->nodeid,
                 &release, sizeof(release), NULL, 0, NULL, NULL, false);
     }
     // Queued behind the RELEASE above, which still names the node.
-    fuse_forget(conn, nodeid);
+    fuse_node_put(conn, node);
     return ERR_PTR(_ENOMEM);
 }
 
-static ssize_t fusefs_readlink(struct mount *mount, const char *path, char *buf, size_t bufsize) {
+static struct fd *fusefs_open(struct mount *mount, const char *path, int flags, int mode) {
+    return FUSE_STALE_RETRY(mount, fuse_open(mount, path, flags, mode));
+}
+
+static ssize_t fuse_readlink(struct mount *mount, const char *path, char *buf, size_t bufsize) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
         return conn_err;
-    uint64_t nodeid;
-    struct fuse_wire_attr attr;
-    int err = fuse_resolve(conn, path, &nodeid, path[0] != '\0' ? &attr : NULL);
+    struct fuse_node *node;
+    int err = fuse_resolve(conn, path, &node, NULL);
     if (err < 0)
         return err;
-    // Every walk asks this of every name it meets. The lookup has just said
-    // what the file is, so only a symlink is asked for its text.
-    if (path[0] == '\0' || !S_ISLNK(attr.mode)) {
-        fuse_forget(conn, nodeid);
+    // Every walk asks this of every name it meets, and only a symlink has a
+    // text to ask the daemon for.
+    if (!S_ISLNK(fuse_node_type(conn, node))) {
+        fuse_node_put(conn, node);
         return _EINVAL;
     }
     void *out = NULL;
     size_t out_len = 0;
-    err = fuse_conn_call(conn, FUSE_READLINK, nodeid, NULL, 0, NULL, 0,
+    err = fuse_conn_call(conn, FUSE_READLINK, node->nodeid, NULL, 0, NULL, 0,
             &out, &out_len, true);
-    fuse_forget(conn, nodeid);
+    fuse_attrs_read(conn, node);
+    fuse_node_put(conn, node);
     if (err < 0)
         return err;
     if (out_len > bufsize)
@@ -2536,52 +2593,72 @@ static ssize_t fusefs_readlink(struct mount *mount, const char *path, char *buf,
     return (ssize_t) out_len;
 }
 
-// Holds the file `name` is while an operation takes that name away: Linux has
-// always looked it up first. fuse-overlayfs frees what it keeps of a file with
-// no lookups left as soon as the name goes, and then goes on using it.
-static int fuse_hold(struct fuse_conn *conn, uint64_t dir, const char *name, uint64_t *held) {
-    struct fuse_entry_out entry;
-    *held = 0;
-    int err = fuse_lookup(conn, dir, name, &entry);
-    if (err >= 0)
-        *held = entry.nodeid;
-    return err;
+static ssize_t fusefs_readlink(struct mount *mount, const char *path, char *buf, size_t bufsize) {
+    return FUSE_STALE_RETRY(mount, fuse_readlink(mount, path, buf, bufsize));
 }
 
 // The shared shape of every parent-directory + name operation.
-static int fuse_dirop(struct mount *mount, uint32_t opcode, const char *path,
-        const void *arg, size_t arg_len) {
+static int fuse_dirop_once(struct mount *mount, uint32_t opcode, const char *path,
+        const void *arg, size_t arg_len, const char *target) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
         return conn_err;
-    uint64_t dir;
+    struct fuse_node *dir;
     const char *name;
     int err = fuse_resolve_parent(conn, path, &dir, &name);
     if (err < 0)
         return err;
-    uint64_t victim = 0;
-    if (opcode == FUSE_UNLINK || opcode == FUSE_RMDIR) {
-        err = fuse_hold(conn, dir, name, &victim);
+    // The file is held while its name is taken away: Linux has always looked it
+    // up first. fuse-overlayfs frees what it keeps of a file with no lookups
+    // left as soon as the name goes, and then goes on using it.
+    bool removes = opcode == FUSE_UNLINK || opcode == FUSE_RMDIR;
+    struct fuse_node *victim = NULL;
+    if (removes) {
+        err = fuse_step(conn, dir, name, &victim, NULL);
         if (err < 0) {
-            fuse_forget(conn, dir);
+            fuse_node_put(conn, dir);
             return err;
         }
     }
+    struct fuse_seq seq = fuse_seq_now(conn);
     void *out = NULL;
     size_t out_len = 0;
-    err = fuse_conn_call(conn, opcode, dir, arg, arg_len,
-            name, strlen(name) + 1, &out, &out_len, true);
-    fuse_forget(conn, victim);
-    // MKDIR, MKNOD and LINK all answer with a fuse_entry_out, and that entry
-    // is a lookup reference of its own. Nothing here keeps the new node, so
-    // it is dropped immediately -- otherwise every directory or device the
-    // guest ever created left the daemon a reference forever.
-    if (err >= 0 && out != NULL && out_len >= sizeof(struct fuse_entry_out))
-        fuse_forget(conn, ((struct fuse_entry_out *) out)->nodeid);
+    // A symlink's body is its name and then what it says; the rest have their
+    // argument and then the name.
+    if (target != NULL)
+        err = fuse_conn_call(conn, opcode, dir->nodeid, name, strlen(name) + 1,
+                target, strlen(target) + 1, &out, &out_len, true);
+    else
+        err = fuse_conn_call(conn, opcode, dir->nodeid, arg, arg_len,
+                name, strlen(name) + 1, &out, &out_len, true);
+    if (err < 0 || removes) {
+        fuse_name_gone(conn, dir, name, 0, err < 0);
+        if (victim != NULL)
+            fuse_attrs_changed(conn, victim); // it may have other names
+    } else {
+        // What was made comes back as a LOOKUP would have it.
+        struct fuse_entry_out *entry = out;
+        struct fuse_node *made = NULL;
+        if (out_len < sizeof(*entry) || entry->nodeid == 0) {
+            err = _EIO;
+        } else {
+            err = fuse_name_enter(conn, dir, name, entry, seq, &made);
+            if (err < 0)
+                fuse_forget(conn, entry->nodeid, 1);
+        }
+        fuse_node_put(conn, made);
+        fuse_attrs_changed(conn, dir);
+    }
     free(out);
-    fuse_forget(conn, dir);
+    fuse_node_put(conn, victim);
+    fuse_node_put(conn, dir);
     return err;
+}
+
+static int fuse_dirop(struct mount *mount, uint32_t opcode, const char *path,
+        const void *arg, size_t arg_len) {
+    return FUSE_STALE_RETRY(mount, fuse_dirop_once(mount, opcode, path, arg, arg_len, NULL));
 }
 
 static int fusefs_unlink(struct mount *mount, const char *path) {
@@ -2602,19 +2679,19 @@ static int fusefs_mknod(struct mount *mount, const char *path, mode_t_ mode, dev
     return fuse_dirop(mount, FUSE_MKNOD, path, &in, sizeof(in));
 }
 
-static int fuse_rename(struct mount *mount, const char *src, const char *dst, uint32_t flags) {
+static int fuse_rename_once(struct mount *mount, const char *src, const char *dst, uint32_t flags) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
         return conn_err;
-    uint64_t src_dir, dst_dir;
+    struct fuse_node *src_dir, *dst_dir;
     const char *src_name, *dst_name;
     int err = fuse_resolve_parent(conn, src, &src_dir, &src_name);
     if (err < 0)
         return err;
     err = fuse_resolve_parent(conn, dst, &dst_dir, &dst_name);
     if (err < 0) {
-        fuse_forget(conn, src_dir);
+        fuse_node_put(conn, src_dir);
         return err;
     }
     // Body: fuse_rename_in or, for one with flags, fuse_rename2_in; then oldname
@@ -2622,41 +2699,50 @@ static int fuse_rename(struct mount *mount, const char *src, const char *dst, ui
     size_t src_len = strlen(src_name) + 1;
     size_t dst_len = strlen(dst_name) + 1;
     char names[2 * (NAME_MAX + 1)];
-    if (src_len + dst_len > sizeof(names)) {
-        fuse_forget(conn, src_dir);
-        fuse_forget(conn, dst_dir);
-        return _ENAMETOOLONG;
+    struct fuse_node *moved = NULL, *replaced = NULL;
+    if (src_len > NAME_MAX + 1 || dst_len > NAME_MAX + 1) {
+        err = _ENAMETOOLONG;
+        goto out;
     }
     memcpy(names, src_name, src_len);
     memcpy(names + src_len, dst_name, dst_len);
-    struct fuse_rename_in in = {.newdir = dst_dir};
-    struct fuse_rename2_in in2 = {.newdir = dst_dir, .flags = flags};
-    uint64_t moved, replaced = 0;
-    err = fuse_hold(conn, src_dir, src_name, &moved);
-    if (err >= 0) {
-        err = fuse_hold(conn, dst_dir, dst_name, &replaced);
-        if (err == _ENOENT)
-            err = 0;
-    }
-    if (err < 0) {
-        fuse_forget(conn, moved);
-        fuse_forget(conn, src_dir);
-        fuse_forget(conn, dst_dir);
-        return err;
-    }
-    void *out = NULL;
+    // Both files are held across it, as for an unlink.
+    err = fuse_step(conn, src_dir, src_name, &moved, NULL);
+    if (err < 0)
+        goto out;
+    err = fuse_step(conn, dst_dir, dst_name, &replaced, NULL);
+    if (err < 0 && err != _ENOENT)
+        goto out;
+    err = 0;
+    if (moved == replaced)
+        goto out; // two names of one file: nothing to do (vfs_rename)
+    struct fuse_rename_in in = {.newdir = dst_dir->nodeid};
+    struct fuse_rename2_in in2 = {.newdir = dst_dir->nodeid, .flags = flags};
     if (flags != 0)
-        err = fuse_conn_call(conn, FUSE_RENAME2, src_dir, &in2, sizeof(in2),
-                names, src_len + dst_len, &out, NULL, true);
+        err = fuse_conn_call(conn, FUSE_RENAME2, src_dir->nodeid, &in2, sizeof(in2),
+                names, src_len + dst_len, NULL, NULL, true);
     else
-        err = fuse_conn_call(conn, FUSE_RENAME, src_dir, &in, sizeof(in),
-                names, src_len + dst_len, &out, NULL, true);
-    free(out);
-    fuse_forget(conn, moved);
-    fuse_forget(conn, replaced);
-    fuse_forget(conn, src_dir);
-    fuse_forget(conn, dst_dir);
+        err = fuse_conn_call(conn, FUSE_RENAME, src_dir->nodeid, &in, sizeof(in),
+                names, src_len + dst_len, NULL, NULL, true);
+    if (err < 0) {
+        fuse_name_gone(conn, src_dir, src_name, 0, true);
+        fuse_name_gone(conn, dst_dir, dst_name, 0, true);
+    } else {
+        fuse_name_moved(conn, src_dir, src_name, dst_dir, dst_name, flags & RENAME_EXCHANGE_);
+        fuse_attrs_changed(conn, moved);
+        if (replaced != NULL)
+            fuse_attrs_changed(conn, replaced); // it may have other names
+    }
+out:
+    fuse_node_put(conn, moved);
+    fuse_node_put(conn, replaced);
+    fuse_node_put(conn, src_dir);
+    fuse_node_put(conn, dst_dir);
     return err;
+}
+
+static int fuse_rename(struct mount *mount, const char *src, const char *dst, uint32_t flags) {
+    return FUSE_STALE_RETRY(mount, fuse_rename_once(mount, src, dst, flags));
 }
 
 static int fusefs_rename(struct mount *mount, const char *src, const char *dst) {
@@ -2669,52 +2755,26 @@ static int fusefs_exchange(struct mount *mount, const char *a, const char *b) {
 }
 
 static int fusefs_symlink(struct mount *mount, const char *target, const char *link) {
+    return FUSE_STALE_RETRY(mount, fuse_dirop_once(mount, FUSE_SYMLINK, link, NULL, 0, target));
+}
+
+static int fuse_link(struct mount *mount, const char *src, const char *dst) {
     int conn_err;
     struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
     if (conn == NULL)
         return conn_err;
-    uint64_t dir;
-    const char *name;
-    int err = fuse_resolve_parent(conn, link, &dir, &name);
+    struct fuse_node *file;
+    int err = fuse_resolve(conn, src, &file, NULL);
     if (err < 0)
         return err;
-    // Body: linkname NUL target NUL (name first, per the protocol).
-    size_t name_len = strlen(name) + 1;
-    size_t target_len = strlen(target) + 1;
-    char *body = malloc(name_len + target_len);
-    if (body == NULL) {
-        fuse_forget(conn, dir);
-        return _ENOMEM;
-    }
-    memcpy(body, name, name_len);
-    memcpy(body + name_len, target, target_len);
-    void *out = NULL;
-    size_t out_len = 0;
-    err = fuse_conn_call(conn, FUSE_SYMLINK, dir, body, name_len + target_len,
-            NULL, 0, &out, &out_len, true);
-    free(body);
-    if (err >= 0 && out != NULL && out_len >= sizeof(struct fuse_entry_out))
-        fuse_forget(conn, ((struct fuse_entry_out *) out)->nodeid);
-    free(out);
-    fuse_forget(conn, dir);
+    struct fuse_link_in in = {.oldnodeid = file->nodeid};
+    err = fuse_dirop_once(mount, FUSE_LINK, dst, &in, sizeof(in), NULL);
+    fuse_node_put(conn, file);
     return err;
 }
 
 static int fusefs_link(struct mount *mount, const char *src, const char *dst) {
-    int conn_err;
-    struct fuse_conn *conn = fuse_mount_conn_for_current(mount, &conn_err);
-    if (conn == NULL)
-        return conn_err;
-    uint64_t src_node;
-    int err = fuse_resolve(conn, src, &src_node, NULL);
-    if (err < 0)
-        return err;
-    struct fuse_link_in in = {.oldnodeid = src_node};
-    // fuse_dirop resolves dst's parent and issues the LINK, so src_node is
-    // still named by an in-flight request until it returns.
-    err = fuse_dirop(mount, FUSE_LINK, dst, &in, sizeof(in));
-    fuse_forget(conn, src_node);
-    return err;
+    return FUSE_STALE_RETRY(mount, fuse_link(mount, src, dst));
 }
 
 static int fusefs_statfs(struct mount *mount, struct statfsbuf *stat) {

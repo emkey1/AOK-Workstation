@@ -392,20 +392,18 @@ carries, switched on in Settings → sshd.
 
 ## 41.6 FUSE, stated as absences — and one that stopped being one
 
-`fs/fuse.c`'s header comment names two things not modeled: `readdirplus`,
-which needs an attribute cache to be worth having, and splice. `FUSE_INIT`
-offers the daemon no optional features at all, so a daemon is never told AOK
-supports something it does not. Missing *visibly*, which Chapter 40 explains is
-the whole difference between an unfinished feature and a capability lie.
+`fs/fuse.c`'s header comment names two things not modeled: `readdirplus` and
+splice. `FUSE_INIT` offers the daemon one optional feature, `FUSE_DONT_MASK`, so
+a daemon is never told AOK supports something it does not. Missing *visibly*,
+which Chapter 40 explains is the whole difference between an unfinished feature
+and a capability lie. Extended attributes are missing too: a FUSE mount refuses
+them.
 
-The missing cache has costs that are not absences, and `docs/TODO.md` measures
-them: every operation walks from the root with one `LOOKUP` per component, so a
-path five deep is six requests; a `stat` of a name that does not exist sent
-**nine** requests against Linux 6.12's one; and a mapping and `read()` agree
-only at sync points, where Linux's page cache keeps them coherent all the time.
-One change — a real dentry and attribute cache honouring FUSE's timeouts — is
-behind all of them, and the reference accounting it needs is already asserted
-by the test.
+One thing is not an absence, and `docs/TODO.md` has it: a mapping and `read()`
+agree only at sync points, where Linux's page cache keeps them coherent all the
+time. This section used to add that nothing was remembered between calls, so a
+path five deep was six requests. Since 579 names and attributes are kept for as
+long as the daemon says (Chapter 20).
 
 The header used to name a third absence, the `fsopen()`-based mount API, and it
 had stopped being one without anyone noticing. The new mount API arrived for

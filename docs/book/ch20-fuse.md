@@ -62,10 +62,11 @@ of them. Four belong to the kernel around FUSE rather than to FUSE.
 `tests/manual/fuse_init_flags.c`, `rename_flags.c` and `opath_symlink_change.c`
 hold them, and pass on Linux.
 
-One is left. AOK looks each name up again for every call and lets go of it at
-once (20.3). That is allowed, but no daemon meets it on Linux, and fuse-overlayfs
-both reads a directory again for each name and can lose track of a file in one
-it has read. `docs/TODO.md` has it.
+The last one was not in any single request. AOK looked each name up again for
+every call and let go of it at once, which the protocol allows and no daemon
+meets on Linux. fuse-overlayfs read a whole directory again for each name in it,
+and lost track of files in one it had read, so that `rm -rf` of a directory
+copied and then moved left some of it behind. Section 20.3 is what replaced it.
 
 ## 20.2 The privilege that was already spent
 
@@ -120,39 +121,47 @@ carries a string, and `path_normalize` (Chapter 16) resolves it. The FUSE
 protocol is **nodeid-based**: the daemon hands out opaque 64-bit node
 identifiers, and subsequent operations name a node rather than a path.
 
-AOK bridges that in the simplest way available. Every operation resolves its
-path with a `FUSE_LOOKUP` walk from the root node, component by component.
-Nodeids are not cached between operations.
+AOK first bridged that in the simplest way available: every operation walked its
+path from the root, one `FUSE_LOOKUP` per component, and kept nothing. That made
+node lifetimes trivial, at the price of six requests for a path five components
+deep. It turned out to have another price. What a lookup hands back is a
+*reference*, which the daemon counts and `FUSE_FORGET` returns, and a daemon may
+free what it keeps of a file when the count reaches zero. Linux holds a file for
+as long as it is in its cache, so daemons are written, and tested, against a
+kernel that holds on. One that lets go at once is legal and unlike anything they
+have met.
 
-That is a real cost — an operation on a path five components deep is six
-requests to the daemon rather than one — but it keeps node lifetimes trivial,
-which matters because the other side of this boundary is arbitrary guest
-software that may crash.
+So since 579 `fs/fuse/names.inc` keeps what Linux keeps, in two records. A
+`fuse_node` is a file: its nodeid, how often the daemon has handed it out, its
+attributes. A `fuse_name` is one name of one, filed under the *node* of the
+directory it is in rather than by path, so renaming a directory takes all that is
+known below it along. A node is held by its names, by the names in it, and by
+whoever is using it; the last of those to go sends one `FORGET` for the whole
+count.
 
-What a lookup creates, though, is a *reference*. Every nodeid the daemon hands
-back carries a lookup count it is entitled to see returned, and AOK returns it:
-`FUSE_FORGET` is sent for every node the resolver passes through, under one
-rule stated at the top of `fuse_resolve`.
+**How long to believe it is the daemon's to say.** Every entry comes with two
+times, one for the name and one for the attributes. A name past its time is asked
+about again, and held meanwhile: a daemon that says zero has every call asked, as
+before, but no longer loses the file in between.
 
-> A caller that asked for the nodeid owns the reference and must forget it when
-> done — after the operation that names it, never before.
+**No lock is held over a request**, because of the next section. Linux keeps the
+directory locked while it looks a name up or changes one, so an answer cannot be
+overtaken. Here it can: a `LOOKUP` answered before an `UNLINK` may be taken in
+after it, and a daemon that says "for ever" would make that wrong for ever. The
+changes are counted. Whoever asks notes the count first, and an answer that finds
+it moved on is used once and not believed again. The same goes for a call that
+was interrupted while the daemon worked on it: when its answer does come,
+whatever it handed out is given back, and if it changed anything, all that is
+known is asked about afresh.
 
-The ordering half of that rule is the part worth stating twice. `FORGET` goes
-on the same queue as the request that used the node, behind it, so a daemon
-never sees a node forgotten while an operation on it is still outstanding. In
-`fusefs_close` that means the `RELEASE` is queued first and the `FORGET` after
-it, on a node the daemon is still holding open.
+The ordering rule from before still holds: whoever uses a node lets go after the
+request that names it, never before. `FORGET` goes on the same queue, behind it,
+so a daemon never sees a node forgotten while an operation on it is outstanding.
+In `fusefs_close` that means the `RELEASE` is queued first.
 
-Without this, a long-lived mount leaks daemon memory in exact proportion to how
-much of the tree the guest has walked — which for something like `sshfs` over a
-large remote tree is unbounded. It was one of the two things this chapter used
-to list as absent.
-
-Because AOK has no node cache, it forgets *promptly* rather than in bulk: the
-regression test measures 67 `FORGET`s for a session where Linux sends 2. Both
-are protocol-legal — a daemon must cope with whatever counts arrive — and the
-test asserts the property that actually matters, which is that no node is ever
-forgotten more times than it was handed out. Over-forgetting is a daemon
+`tests/manual/fuse_names.c` checks all this on Linux and on AOK: what is asked
+again and what is not, the daemon's notices, `ESTALE`, two names of one file, and
+that every reference comes back exactly once. Over-forgetting is a daemon
 use-after-free; under-forgetting is only a leak.
 
 ## 20.4 `may_block`, and the classic FUSE deadlock
@@ -385,24 +394,17 @@ known gaps, and both were silent failures rather than honest refusals:
 What is still absent, and visibly so:
 
 - **`readdirplus`**, which returns each entry's attributes alongside its name
-  and would collapse `ls -l`'s per-entry `LOOKUP`+`GETATTR` into one request.
-  It is absent for a reason worth stating rather than an oversight: AOK has no
-  attribute cache, so the attributes would arrive and be thrown away
-  immediately, while every entry `READDIRPLUS` returns is a *reference* that
-  then has to be forgotten. It would cost more than it saves until there is
-  somewhere to put the answers. That is the same missing cache Section 20.3's
-  per-component walk is paying for, and it is the one change that would make
-  several of these numbers better at once.
+  and would collapse `ls -l`'s `LOOKUP` per entry into one request. Until 579
+  there was nowhere to keep the answers; now there is, and it has not been done.
 - **splice**, which avoids a copy on the `/dev/fuse` transfer. The transfers
   here are not copy-bound.
 - The mapping and ordinary `read`/`write` are coherent at the sync points
   above, not continuously: `read()` goes to the daemon rather than through the
   cache. Linux's page cache makes the two coherent at all times.
 
-None of those is hidden behind a plausible-looking success. `FUSE_INIT` sends
-`flags = 0` and discards the daemon's reply flags, so a daemon is never told
-AOK supports a capability it does not — the absences are negotiated away rather
-than left to be discovered. That is the capability-lie discipline of Chapter 40
+None of those is hidden behind a plausible-looking success. `FUSE_INIT` offers a
+daemon `FUSE_DONT_MASK` and nothing else, so it is never told AOK supports a
+capability it does not. That is the capability-lie discipline of Chapter 40
 applied to an unfinished feature: the missing pieces are missing visibly.
 
 ## 20.7 How it was tested, and why that is the interesting part

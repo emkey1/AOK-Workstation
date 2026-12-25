@@ -62,10 +62,9 @@ gids and pids as that namespace has them.
   offered, and every request that creates something carries the caller's umask.
   It is the only optional feature offered; splicing is libfuse's own. Before
   that, a daemon that asked for it, fuse-overlayfs among them, ended at once.
-- **fuse-overlayfs works, with two limits** (after build 578). It is slow in
-  large directories, and `rm -rf` of a directory that was copied and then moved
-  can stop at "Directory not empty". For layers, use the kernel's own overlay
-  instead, `mount -t overlay` ([namespaces](namespaces.md)): it has neither.
+- **fuse-overlayfs works** (after build 578). For layers, the kernel's own
+  overlay is faster and needs no daemon: `mount -t overlay`
+  ([namespaces](namespaces.md)).
 - **Programs stored on a FUSE mount run.** `mmap` works — private mappings,
   shared read-only mappings, and shared writable ones, which is what the ELF
   loader needs. A store through a writable shared mapping reaches the daemon
@@ -93,14 +92,14 @@ gids and pids as that namespace has them.
   `ENOTCONN` too, until you unmount it — the same behaviour Linux gives you.
   Unmounting makes the daemon's next read return `ENODEV`, which is how
   libfuse's event loop knows to exit.
-- **Paths are walked, not cached — but references are returned.** AOK's VFS is
-  path-based, so each operation performs a `FUSE_LOOKUP` walk from the root
-  nodeid rather than reusing a cached one, and sends `FUSE_FORGET` for each
-  node as it finishes with it. Because there is no node cache, forgets arrive
-  promptly and in far greater number than a real kernel's — a session that
-  sends Linux two may send several dozen here. That is legal, and a daemon that
-  keeps an honest lookup count per node will not notice; one that assumes
-  `FORGET` arrives only in bulk at unmount will.
+- **Names and attributes are kept for as long as you say** (after build 578).
+  `entry_timeout` and `attr_timeout` work as on Linux, and
+  `fuse_lowlevel_notify_inval_entry`, `_inval_inode` and `_delete` take back
+  what was said. A file stays looked up while AOK remembers a name of it, and
+  `FORGET` comes when it is dropped: when the file is deleted, or once more than
+  16,384 names are known. Up to 578 every call walked its path from the root and
+  forgot each node at once, so a daemon that is slow to look a name up is much
+  faster now.
 - **Interrupts reach the daemon.** `FUSE_INTERRUPT` is sent for a request the
   daemon has already read, naming it, so a daemon that implements interrupts
   can abandon expensive work when the caller is signalled. A request still
@@ -118,10 +117,7 @@ gids and pids as that namespace has them.
   serves after, and before 558 that is exactly where such a daemon hung.
 - **`readdirplus` and splice are not wired up.** libfuse falls back cleanly on
   both; no daemon needs changing. `FUSE_INIT` negotiates neither, so a daemon
-  is never told a capability is present when it is not. `readdirplus` is the one with real
-  performance on the table, and it waits on an attribute cache: without
-  somewhere to keep the attributes it returns, they would be fetched and
-  discarded while each entry still had to be forgotten.
+  is never told a capability is present when it is not.
 
 ## When something is wrong
 
