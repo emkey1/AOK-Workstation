@@ -52,16 +52,21 @@ run() {
 # A symlink is used for anything pointing into the payload so the package works
 # when a rootfs is moved (hard links across /AOK fail EXDEV anyway).
 install_file() {
-    # $1 = source in $here, $2 = destination relative to $root, $3 = mode
+    # $1 = source (relative to $here or absolute), $2 = destination relative to
+    # $root, $3 = mode
     src=$1; dst=$2; mode=$3
-    [ -f "$here/$src" ] || return 0
+    case $src in
+        /*) src_path=$src ;;
+        *)  src_path=$here/$src ;;
+    esac
+    [ -f "$src_path" ] || return 0
     target="$root/$dst"
-    if [ -f "$target" ] && [ "$target" -nt "$here/$src" ]; then
+    if [ -f "$target" ] && [ "$target" -nt "$src_path" ]; then
         # Never replace a file the user may have edited after installation.
         say "ok: kept $dst (newer than payload)"
         return 0
     fi
-    if [ -f "$target" ] && cmp -s "$target" "$here/$src"; then
+    if [ -f "$target" ] && cmp -s "$target" "$src_path"; then
         say "ok: $dst"
         return 0
     fi
@@ -69,8 +74,8 @@ install_file() {
         [ -f "$target.bak" ] || run cp -p "$target" "$target.bak"
     fi
     run mkdir -p "$(dirname "$target")"
-    run install -m "$mode" "$here/$src" "$target"
-    say "set: $dst"
+    run install -m "$mode" "$src_path" "$target"
+    note "$dst"
 }
 
 install_link() {
@@ -136,10 +141,23 @@ install_file aok-compat-mount        "$payload/aok-compat-mount"       755
 install_file detect.sh               "$payload/detect.sh"              644
 install_file systemd/aok-compat.service etc/systemd/system/aok-compat.service 644
 install_file openrc/aok-compat       etc/init.d/aok-compat             755
-if [ "$shim" -eq 1 ] && [ -f "$here/lib/libaokcompat.so" ]; then
-    install_file lib/libaokcompat.so "$payload/lib/libaokcompat.so"    755
+# Prebuilt per-(libc,arch) fallback binaries under /AOK/bundled, as in
+# start-wayland.sh; fall back to locally built payload when absent.
+bundled=${AOK_COMPAT_BUNDLED:-/AOK/bundled}
+case $(aok_guest_arch) in
+    aarch64|x86_64|i386|riscv64) bundle_target="$(aok_guest_libc)-$(aok_guest_arch)" ;;
+    *) bundle_target= ;;
+esac
+if [ "$shim" -eq 1 ]; then
+    if [ -n "$bundle_target" ] && [ -f "$bundled/$bundle_target/libaokcompat.so" ]; then
+        install_file "$bundled/$bundle_target/libaokcompat.so" "$payload/lib/libaokcompat.so" 755
+    elif [ -f "$here/lib/libaokcompat.so" ]; then
+        install_file lib/libaokcompat.so "$payload/lib/libaokcompat.so"    755
+    fi
 fi
-if [ -f "$here/lib/aok-overlayfs" ]; then
+if [ -n "$bundle_target" ] && [ -f "$bundled/$bundle_target/aok-overlayfs" ]; then
+    install_file "$bundled/$bundle_target/aok-overlayfs" "$payload/aok-overlayfs" 755
+elif [ -f "$here/lib/aok-overlayfs" ]; then
     install_file lib/aok-overlayfs   "$payload/aok-overlayfs"          755
 fi
 

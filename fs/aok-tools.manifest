@@ -59,6 +59,8 @@ crypto/ish_provider.c
 crypto/README.md
 aok-compat/README.md
 aok-compat/install.sh
+aok-compat/build-shim.sh
+aok-compat/build-bundled-shims.sh
 aok-compat/aok-compat 0555
 aok-compat/aok-compat-cgroup2 0555
 aok-compat/aok-compat-mount 0555

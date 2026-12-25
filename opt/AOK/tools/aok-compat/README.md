@@ -112,7 +112,10 @@ Fallback path for unpatched kernels: `aok-overlayfs` speaks raw FUSE 7.31
 to AOK's `/dev/fuse` with no libfuse dependency; `libaokcompat.so` redirects
 `mount(2)` of type `overlay` to it and cleans up the daemon on `umount2`.
 When `/dev/fuse` or the daemon is missing it fails with `EOPNOTSUPP`, never
-silently pretending the mount succeeded.
+silently pretending the mount succeeded. Prebuilt per-(libc,arch) binaries
+for all 8 guest targets are committed under `opt/AOK/bundled/{glibc,musl}-<arch>/`
+and listed in `fs/aok-bundled.manifest`; `install.sh` selects them
+automatically and `tools/build-bundled.sh` rebuilds them.
 
 ## Verification
 

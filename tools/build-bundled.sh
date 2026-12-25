@@ -66,7 +66,8 @@ shims='set -e
 command -v cc >/dev/null 2>&1 || { if command -v apk >/dev/null; then apk add -q build-base; else DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends gcc libc6-dev; fi; }
 sh /AOK/tools/wayland/build-release-guard.sh /tmp/aok-bundled
 sh /AOK/tools/pixman/build-shim.sh /tmp/aok-bundled
-for f in libish-wl-release-guard.so libish-pixman.so; do
+sh /AOK/tools/aok-compat/build-shim.sh /tmp/aok-bundled
+for f in libish-wl-release-guard.so libish-pixman.so libaokcompat.so aok-overlayfs; do
     strip --strip-unneeded /tmp/aok-bundled/$f 2>/dev/null || true
     cp /tmp/aok-bundled/$f /realmnt/$f
 done
@@ -81,6 +82,12 @@ cross() {
         "$top/opt/AOK/tools/wayland/ish_wl_release_guard.c" -ldl -lpthread
     zig cc -target "$2" -O2 -fPIC -shared -s -o "$OUT/$1/libish-pixman.so" \
         "$top/opt/AOK/tools/pixman/ish_pixman_shim.c" -ldl -lpthread
+    zig cc -target "$2" -O2 -std=gnu11 -fPIC -shared -s -o "$OUT/$1/libaokcompat.so" \
+        "$top/opt/AOK/tools/aok-compat/lib/compat_shim.c" \
+        "$top/opt/AOK/tools/aok-compat/lib/overlay_opts.c" -ldl
+    zig cc -target "$2" -O2 -std=gnu11 -s -o "$OUT/$1/aok-overlayfs" \
+        "$top/opt/AOK/tools/aok-compat/lib/aok-overlayfs.c" \
+        "$top/opt/AOK/tools/aok-compat/lib/overlay_opts.c"
 }
 
 panel='set -e
