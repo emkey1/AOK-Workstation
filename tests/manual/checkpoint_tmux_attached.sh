@@ -45,6 +45,10 @@ done
 [ $have -eq 1 ] || { echo "checkpoint_tmux_attached: SKIP (no tmux in $ROOT)"; exit 0; }
 
 cat > "$WORK/launch.sh" <<'L'
+# A folder of this run's own, for the sockets and the files below: in the
+# root's /tmp two runs at once took each other's server away, and a file an
+# earlier run left there could answer for this one.
+export TMUX_TMPDIR=$(mktemp -d /tmp/ck-tmux.XXXXXX)
 export SHELL=/AOK/native/zsh
 tmux -L inner new-session -d -s t -x 80 -y 24 >/dev/null 2>&1
 tmux -L inner split-window -t t >/dev/null 2>&1      # ktop's pane is active
@@ -67,12 +71,13 @@ sleep 3
 echo "KTOP-LEFT $(cat /proc/[0-9]*/comm 2>/dev/null | grep -c '^ktop$')"
 tmux -L outer send-keys -t o C-b d
 sleep 3
-( tmux -L inner list-clients > /tmp/lc.out 2>&1; tmux -L inner ls > /tmp/ls.out 2>&1;
-  echo done > /tmp/inner.done ) &
-( tmux -L outer ls > /tmp/lo.out 2>&1; echo done > /tmp/outer.done ) &
+( tmux -L inner list-clients > $TMUX_TMPDIR/lc.out 2>&1; tmux -L inner ls > $TMUX_TMPDIR/ls.out 2>&1;
+  echo done > $TMUX_TMPDIR/inner.done ) &
+( tmux -L outer ls > $TMUX_TMPDIR/lo.out 2>&1; echo done > $TMUX_TMPDIR/outer.done ) &
 sleep 4
-[ -e /tmp/inner.done ] && echo "INNER answered clients=$(grep -c . /tmp/lc.out)" || echo "INNER wedged"
-[ -e /tmp/outer.done ] && echo "OUTER answered" || echo "OUTER wedged"
+[ -e $TMUX_TMPDIR/inner.done ] && echo "INNER answered clients=$(grep -c . $TMUX_TMPDIR/lc.out)" || echo "INNER wedged"
+[ -e $TMUX_TMPDIR/outer.done ] && echo "OUTER answered" || echo "OUTER wedged"
+rm -rf "${TMUX_TMPDIR:?}"
 echo DONE
 kill -9 1
 L
@@ -102,6 +107,7 @@ grep -qx 'OUTER answered' "$WORK/out2" || f "the outer server wedged when its pa
 
 # ---- attached on a session terminal ---------------------------------------
 cat > "$WORK/launch2.sh" <<'L'
+export TMUX_TMPDIR=$(mktemp -d /tmp/ck-tmux.XXXXXX)
 export SHELL=/AOK/native/zsh
 export TERM=xterm-256color
 tmux -L w new-session -d -s t -x 80 -y 24 >/dev/null 2>&1
@@ -128,6 +134,7 @@ report() {
   kill -CHLD "$(tmux -L w display -p '#{pid}')"
   sleep 1
   echo "AFTER answered=$(tmux -L w ls 2>/dev/null | grep -c '^t:')"
+  rm -rf "${TMUX_TMPDIR:?}"
   echo WDONE
   sleep 1
   kill -9 1

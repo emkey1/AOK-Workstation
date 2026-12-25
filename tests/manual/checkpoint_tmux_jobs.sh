@@ -44,6 +44,10 @@ done
 [ $have -eq 1 ] || { echo "checkpoint_tmux_jobs: SKIP (no tmux in $ROOT)"; exit 0; }
 
 cat > "$WORK/launch.sh" <<'L'
+# A folder of this run's own, for the sockets and the files below: in the
+# root's /tmp two runs at once took each other's server away, and a file an
+# earlier run left there could answer for this one.
+export TMUX_TMPDIR=$(mktemp -d /tmp/ck-tmux.XXXXXX)
 export SHELL=/AOK/native/zsh
 tmux new-session -d -s t -x 80 -y 24 >/dev/null 2>&1
 tmux split-window -t t >/dev/null 2>&1
@@ -91,9 +95,10 @@ done
 # server whose signal pipe blocks.
 kill -CHLD "$(tmux display -p '#{pid}')"
 sleep 1
-( tmux ls > /tmp/ls.out 2>&1; echo done > /tmp/ls.done ) &
+( tmux ls > $TMUX_TMPDIR/ls.out 2>&1; echo done > $TMUX_TMPDIR/ls.done ) &
 sleep 4
-if [ -e /tmp/ls.done ]; then echo "SERVER answered"; else echo "SERVER wedged"; fi
+if [ -e $TMUX_TMPDIR/ls.done ]; then echo "SERVER answered"; else echo "SERVER wedged"; fi
+rm -rf "${TMUX_TMPDIR:?}"
 echo DONE
 kill -9 1
 L

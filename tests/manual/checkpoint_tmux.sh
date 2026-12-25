@@ -48,6 +48,9 @@ done
 PANE
 
 cat > "$WORK/launch1.sh" <<'L1'
+# A socket of this run's own: two runs at once in one root took each other's
+# server away.
+export TMUX_TMPDIR=$(mktemp -d /tmp/ck-tmux.XXXXXX)
 tmux new-session -d -s t "sh /realmnt/pane.sh" >/dev/null 2>&1
 sleep 3
 # Everything reported on STDOUT, nothing through /realmnt: the image is saved
@@ -56,7 +59,9 @@ echo "before: $(tmux capture-pane -p -t t 2>/dev/null | grep -c tick-)"
 echo suspend > /proc/ish/checkpoint
 sleep 5
 echo "ls: $(tmux ls 2>&1)"
-echo "last: $(tmux capture-pane -p -t t 2>/dev/null | grep tick- | tail -1)"
+last=$(tmux capture-pane -p -t t 2>/dev/null | grep tick- | tail -1)
+rm -rf "${TMUX_TMPDIR:?}"
+echo "last: $last"
 kill -9 1
 L1
 
