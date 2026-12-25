@@ -76,6 +76,18 @@ default ACL. Permission checks ask for it only where it could change the answer
 (someone other than the owner, on a root where any file has one), and the rules
 themselves are in `kernel/posix_acl.c`.
 
+A deleted file that something still holds open has a `stats` row and no `paths`
+row. So has one left behind by a session that ended with such a file open, and
+a mount clears those out. The two look the same, and until after 578 every mount
+cleared both, including the Files extension's mount of the root a guest was
+running on: the record of the guest's open file, its owner, mode and attributes,
+was gone.
+SQLite can tell them apart. In WAL mode every open connection holds a shared
+lock on the database file, so `fake_db_forget_orphans` asks for the exclusive one
+and does nothing if it is refused; the next mount will do. That takes no lock of
+our own, which matters because iOS kills a suspended app that holds one
+(17.5). `fs/fake-orphans-test.c` fails on the old behaviour.
+
 ## 17.2 Names that the host will not keep
 
 The second problem is names. APFS is case-insensitive and
@@ -308,6 +320,7 @@ this project is what the platform forbids.
 [fs/fake-path.h](../../fs/fake-path.h), [fs/fake-rebuild.c](../../fs/fake-rebuild.c),
 [fs/fake-migrate.c](../../fs/fake-migrate.c),
 [fs/fake-inode-reuse-test.c](../../fs/fake-inode-reuse-test.c),
+[fs/fake-orphans-test.c](../../fs/fake-orphans-test.c),
 [fs/fake-lockstats.h](../../fs/fake-lockstats.h),
 [tools/fakefsify.c](../../tools/fakefsify.c), [kernel/fs.c](../../kernel/fs.c)
 (`fd_copy_range`), `app/SuspendGuard.m` (the suspension gate),

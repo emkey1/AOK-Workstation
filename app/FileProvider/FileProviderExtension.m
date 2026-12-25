@@ -264,6 +264,9 @@ static void ISHFileProviderCloseDatabase(struct fakefs_db *db) {
         }
     }
 
+    // A guest's root is the guest's to clean up. This one has no other user.
+    if (isPersist)
+        fake_db_forget_orphans(metaURL.fileSystemRepresentation);
     int err = fake_db_init(&_storage.db, metaURL.fileSystemRepresentation, _storage.root_fd);
     if (err < 0) {
         NSLog(@"error opening root: %d", err);

@@ -1044,6 +1044,12 @@ if not meson.is_cross_build()
         include_directories: includes, link_with: libfakefs)
     test('fakefs_inode_reuse', fakefs_inode_reuse_test)
 
+    # A second mount of a root, the Files extension's for one, leaves alone what
+    # the first one has open and deleted. See the test's header.
+    fakefs_orphans_test = executable('fakefs_orphans_test', ['fs/fake-orphans-test.c'],
+        include_directories: includes, link_with: libfakefs)
+    test('fakefs_orphans', fakefs_orphans_test)
+
     # A fakefs write holds no SQLite lock across its host call, and the
     # suspension quiesce knows it. See the test's header.
     fakefs_write_lock_test = executable('fakefs_write_lock_test', ['fs/fake-write-lock-test.c'],

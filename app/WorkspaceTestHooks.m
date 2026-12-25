@@ -34,6 +34,12 @@
 //    tool <identifier>            open or bring forward an applet
 //    no-hardware-keyboard         from here on, as with none attached (the
 //                                 simulator reports the Mac's)
+//    files-read <root> <inode> <name>
+//                                 read a file of a filesystem as the Files app
+//                                 does, through the File Provider extension,
+//                                 which mounts the filesystem for it; answers
+//                                 with its size. (Here and not by driving the
+//                                 Files app, which opens where it was left.)
 //    save-arrangement             the Desktops applet's Save
 //    restore-arrangement          the Desktops applet's Restore
 //    save-session                 Save Session (the guest keeps running)
@@ -72,6 +78,7 @@
 //
 
 #import <UIKit/UIKit.h>
+#import <FileProvider/FileProvider.h>
 #import <notify.h>
 #import <objc/message.h>
 #import <GameController/GameController.h>
@@ -496,6 +503,29 @@ static void ISHWorkspaceTestRun(NSString *line) {
             [titles addObject:action.title ?: @""];
         answer(NO, alert == nil ? @"no alert on screen"
                                 : [@"no such button; have: " stringByAppendingString:[titles componentsJoinedByString:@" | "]]);
+        return;
+    }
+    if ([verb isEqualToString:@"files-read"] && args.count >= 3) {
+        // As the extension names it: URLForItemWithPersistentIdentifier: there,
+        // in the domain's folder (Roots.m).
+        NSString *item = [NSString stringWithFormat:@"iSH-AOK/%@+%@/%@", args[0], args[1],
+                          [[args subarrayWithRange:NSMakeRange(2, args.count - 2)] componentsJoinedByString:@" "]];
+        NSURL *url = [NSFileProviderManager.defaultManager.documentStorageURL URLByAppendingPathComponent:item];
+        // Off the main thread: it waits for the extension.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            __block NSData *data;
+            __block NSError *readError;
+            NSError *error;
+            [[[NSFileCoordinator alloc] initWithFilePresenter:nil]
+                coordinateReadingItemAtURL:url options:0 error:&error byAccessor:^(NSURL *readable) {
+                NSError *failure;
+                data = [NSData dataWithContentsOfURL:readable options:0 error:&failure];
+                readError = failure;
+            }];
+            error = error ?: readError;
+            ISHWorkspaceTestWriteResult(seq, @{@"ok": @(data != nil), @"size": @(data.length),
+                                               @"error": error.localizedDescription ?: @""});
+        });
         return;
     }
     if ([verb isEqualToString:@"add-user"]) {

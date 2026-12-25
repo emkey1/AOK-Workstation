@@ -118,6 +118,15 @@ void fake_db_close_conn(struct fakefs_db *conn);
     FAKEFS_UNLOCK(fs);                                                        \
 } while (0)
 
+// Drops the stats and attributes of files that have no name left, which a
+// session that ended with some of them open leaves behind. While anyone has the
+// database open they are not left behind but in use, by a guest that deleted a
+// file and still holds it, so then nothing is done, and false returned; the next
+// mount will find them. Call before fake_db_init, with no transaction open.
+//
+// Not part of fake_db_init because that is how the Files extension mounts a
+// root, usually one a guest is running on.
+bool fake_db_forget_orphans(const char *db_path);
 int fake_db_init(struct fakefs_db *fs, const char *db_path, int root_fd);
 int fake_db_deinit(struct fakefs_db *fs);
 void fake_db_finalize_statements(struct fakefs_db *fs);

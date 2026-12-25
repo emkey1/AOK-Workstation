@@ -1104,6 +1104,7 @@ static int fakefs_mount(struct mount *mount) {
     if (err < 0)
         return err;
 
+    fake_db_forget_orphans(db_path);
     err = fake_db_init(&mount->fakefs, db_path, mount->root_fd);
     if (err < 0)
         return err;

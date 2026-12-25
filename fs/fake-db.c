@@ -718,6 +718,32 @@ void fake_db_close_conn(struct fakefs_db *conn) {
     conn->db = NULL;
 }
 
+// See fake-db.h. A connection of its own, because taking the lock depends on
+// being the first thing it does: in exclusive locking mode the first access
+// asks for the database file's exclusive lock, and in WAL mode every open
+// connection, in any process, holds that file's shared lock for as long as it
+// is open. SQLite counts the connections of this process too.
+bool fake_db_forget_orphans(const char *db_path) {
+    sqlite3 *db;
+    bool alone = false;
+    if (sqlite3_open_v2(db_path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK) {
+        // The close leaves the log for the mount that follows, which reads it
+        // either way: a checkpoint here would be an fsync more at every boot.
+        sqlite3_db_config(db, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, NULL);
+        sqlite3_busy_timeout(db, 0);
+        // Fails, and is then left to the next mount, if anyone else has it, or
+        // if the schema is too old to have these tables (the mount migrates it).
+        alone = sqlite3_exec(db,
+                "pragma locking_mode=exclusive;"
+                "begin immediate;"
+                "delete from stats where not exists (select 1 from paths where inode = stats.inode);"
+                "delete from xattrs where not exists (select 1 from paths where inode = xattrs.inode);"
+                "commit", NULL, NULL, NULL) == SQLITE_OK;
+    }
+    sqlite3_close(db);
+    return alone;
+}
+
 int fake_db_init(struct fakefs_db *fs, const char *db_path, int root_fd) {
     // Reads ISH_FAKEFS_LOCKSTATS once, before this mount can serve any
     // transaction -- and from here rather than main.c so the app build gets
@@ -781,20 +807,6 @@ int fake_db_init(struct fakefs_db *fs, const char *db_path, int root_fd) {
     // save current inode
     statement = db_prepare(fs, "update meta set db_inode = ?");
     sqlite3_bind_int64(statement, 1, (int64_t) db_inode);
-    db_check_error(fs);
-    sqlite3_step(statement);
-    db_check_error(fs);
-    sqlite3_finalize(statement);
-
-    // delete orphaned stats
-    statement = db_prepare(fs, "delete from stats where not exists (select 1 from paths where inode = stats.inode)");
-    db_check_error(fs);
-    sqlite3_step(statement);
-    db_check_error(fs);
-    sqlite3_finalize(statement);
-
-    // ...and the attributes of the files they described
-    statement = db_prepare(fs, "delete from xattrs where not exists (select 1 from paths where inode = xattrs.inode)");
     db_check_error(fs);
     sqlite3_step(statement);
     db_check_error(fs);
