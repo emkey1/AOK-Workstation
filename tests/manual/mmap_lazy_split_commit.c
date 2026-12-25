@@ -56,10 +56,11 @@
 #include "test_common.h"
 
 #define MB (1024UL * 1024)
-// Above MEM_LAZY_SPLIT_LIMIT (32) whatever else the process has reserved.
-#define FILL_REGIONS 40
-// Far more one-page commits than the split limit allows splits.
-#define SPLIT_COMMITS 120
+// Above MEM_LAZY_SPLIT_LIMIT (768) whatever else the process has reserved.
+#define FILL_REGIONS 800
+// More one-page commits than the split limit allows splits.
+#define SPLIT_COMMITS 1000
+#define SPLIT_STRIDE (512 * 1024UL)
 
 static void check(int cond, const char *fmt, ...) {
     va_list ap;
@@ -118,6 +119,19 @@ static long vm_rss_kb(void) {
     buf[n] = '\0';
     char *line = strstr(buf, "VmRSS:");
     return line != NULL ? strtol(line + 6, NULL, 10) : -1;
+}
+
+// The memory in the page tables: Linux's page-table pages, AOK's entries.
+static long vm_pte_kb(void) {
+    FILE *f = fopen("/proc/self/status", "r");
+    char line[256];
+    long kb = -1;
+    while (f != NULL && fgets(line, sizeof(line), f) != NULL)
+        if (sscanf(line, "VmPTE: %ld", &kb) == 1)
+            break;
+    if (f != NULL)
+        fclose(f);
+    return kb;
 }
 
 static int rss_is_entries;  // set once an eager commit has moved VmRSS
@@ -618,9 +632,9 @@ static void maps_and_smaps_agree(void) {
 }
 
 // Splits must not take the slots later large mappings need. A PROT_NONE heap
-// takes one-page commits 4M apart, each strictly inside what is left of it, so
-// each splits the rest, until a split is refused and the rest is materialised,
-// which moves VmRSS. Large mappings made after that must still be reservations.
+// takes one-page commits 512K apart, each strictly inside what is left of it, so
+// each splits the rest, until a split is refused and part of the rest is
+// materialised. Large mappings made after that must still be reservations.
 // When splits could take every slot, the table was full at that point: the
 // refused split freed one slot, the next mapping took it back, and the one
 // after that was mapped eagerly, paying the host memory a reservation saves.
@@ -634,7 +648,7 @@ static void splits_do_not_starve(void) {
     long before = vm_rss_kb(), after = before;
     for (int i = 1; i <= SPLIT_COMMITS; i++) {
         long prev = vm_rss_kb();
-        if (!commit(heap + (size_t) i * 4 * MB, 4096, PROT_READ | PROT_WRITE)) {
+        if (!commit(heap + (size_t) i * SPLIT_STRIDE, 4096, PROT_READ | PROT_WRITE)) {
             check(0, "no starvation: commit %d", i);
             break;
         }
@@ -653,16 +667,17 @@ static void splits_do_not_starve(void) {
               "no starvation: %d commits split the heap before one was refused", splits);
     }
     int last = refused_at != 0 ? refused_at : SPLIT_COMMITS;
-    check_rw("no starvation: first commit", heap + 4 * MB, 4096);
+    check_rw("no starvation: first commit", heap + SPLIT_STRIDE, 4096);
     if (last > 1)
-        check_rw("no starvation: last commit", heap + (size_t) last * 4 * MB, 4096);
-    check_fault("no starvation: PROT_NONE between commits", heap + 6 * MB, SEGV_ACCERR);
+        check_rw("no starvation: last commit", heap + (size_t) last * SPLIT_STRIDE, 4096);
+    check_fault("no starvation: PROT_NONE between commits", heap + SPLIT_STRIDE * 3 / 2, SEGV_ACCERR);
     check_fault("no starvation: PROT_NONE past the last commit",
-                heap + (size_t) last * 4 * MB + 4096, SEGV_ACCERR);
+                heap + (size_t) last * SPLIT_STRIDE + 4096, SEGV_ACCERR);
 
     enum { LATER = 8 };
     char *later[LATER];
     int made = 0;
+    long pte = vm_pte_kb();
     before = vm_rss_kb();
     for (; made < LATER; made++) {
         later[made] = mmap(NULL, 64 * MB, PROT_READ | PROT_WRITE,
@@ -672,6 +687,8 @@ static void splits_do_not_starve(void) {
     }
     after = vm_rss_kb();
     check(made == LATER, "no starvation: %d later 64M mappings made (%d)", LATER, made);
+    pte = vm_pte_kb() - pte;
+    check(pte < 1024, "no starvation: the later mappings, untouched, cost %ld kB of page tables", pte);
     if (rss_is_entries)
         check(after - before < (long) (16 * MB / 1024),
               "no starvation: %d later 64M mappings stayed reservations (VmRSS %ld -> %ld kB)",
@@ -696,7 +713,7 @@ static void at_split_limit(void) {
             break;
     }
     if (n < FILL_REGIONS) {
-        // An address space too small for ~2.7 GB of reservations, i.e. a
+        // An address space too small for ~50 GB of reservations, i.e. a
         // 32-bit guest: not a defect, and the rest of the test still ran.
         printf("mmap_lazy_split_commit: note: split-limit cases skipped (reserved %d of %d)\n",
                n, FILL_REGIONS);

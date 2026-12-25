@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-705 C programs in `tests/manual/`, of which **654 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+708 C programs in `tests/manual/`, of which **657 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -21,6 +21,7 @@ does not say what it is for.
 | `accept_kill.c` | yes | A task blocked in accept(2) on a listening socket with no incoming connection must die promptly on a fatal signal. Under AOK it could survive kill... |
 | `accept_rcvtimeo.c` | yes | Linux accept(2) honors the listening socket's SO_RCVTIMEO: a blocking accept4() on a listener with a receive timeout returns EAGAIN when the... |
 | `acct_records.c` | yes | acct_records.c -- BSD process accounting: acct(2) and the records it writes. |
+| `address_layout.c` | yes | Where a 64-bit program's memory is laid out, as Linux lays it out. |
 | `aes_gcm_accel.c` | yes | AES-256-GCM through the AOK-Workstation crypto accelerator syscall (ISH_SYS_AEAD, alg 2 -- kernel/ish_accel.c + kernel/ish_accel_aes.c). |
 | `aio_basic.c` | yes | Linux native AIO (the io_* family), which AOK-Workstation stubbed to ENOSYS until MariaDB dereferenced the nullptr that came back and crash-looped... |
 | `aio_threads.c` | yes | AIO under concurrency, which is the way MariaDB uses it: many threads sharing one context, and a teardown that can land while they are still... |
@@ -90,6 +91,7 @@ does not say what it is for.
 | `clock_boot_origin.c` | yes | clock_boot_origin -- the guest's boot-relative clocks measure time since the GUEST booted, and absolute deadlines on them still mean what they say. |
 | `clone_error_cleanup.c` | yes | clone_error_cleanup.c — regression for the clone() error-path session/pgroup corruption (issue #423 Tier 2). |
 | `clone_pidfd_efault.c` | yes | clone_pidfd_efault.c -- clone(CLONE_PIDFD) with nowhere to put the descriptor. Linux fails the call with EFAULT and leaves nothing behind: no... |
+| `clone_untraced.c` | yes | clone with CLONE_UNTRACED, and which event a tracer gets for which clone. |
 | `concurrent_dir_futex.c` | yes | Two read-modify-writes that were not atomic against other threads. |
 | `concurrent_exec_tlb.c` | yes | concurrent_exec_tlb.c — regression for the stale-TLB use-after-free on execve (issue #469: arm64 cargo/rustc SIGILL at pc 0, host SIGSEGV). |
 | `connect_refused_adjacent.c` | yes | A TCP connect to a loopback port nobody listens on is ECONNREFUSED, the first time as every time. |
@@ -149,6 +151,7 @@ does not say what it is for.
 | `fifo_open_creat_deadlock.c` | yes | Regression test: open(O_WRONLY\|O_CREAT) of an EXISTING FIFO racing the reader's open(O_RDONLY) must not deadlock the whole filesystem. |
 | `file_caps_exec.c` | yes | file_caps_exec.c -- file capabilities (security.capability) take effect at exec, the way Linux's cap_bprm_creds_from_file applies them. |
 | `file_perms.c` | yes | Ownership and sticky-bit enforcement on metadata changes and deletions. |
+| `fork_reservation.c` | yes | fork of a process with a large, mostly untouched mapping. |
 | `fork_tgroup_reset.c` | yes | A forked child's process-wide resource ledger starts at zero. |
 | `forkexec.c` | — | fork, exec the command given in the child, wait for it in the parent: the smallest fork, exec and wait round trip. |
 | `fp_env.c` | yes | fp_env.c -- the floating-point environment: rounding modes and exception flags, and their survival across a thread, fork and a signal handler. |

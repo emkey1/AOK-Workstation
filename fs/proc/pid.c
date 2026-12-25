@@ -135,7 +135,7 @@ static struct fs_info *proc_task_fs_retain(struct task *task) {
     return fs;
 }
 
-static int proc_pid_copy_user_range(struct task *task, struct mem *mem, addr_t start,
+static int proc_pid_copy_user_range(struct task *task, struct mem *mem, guest_addr_t start,
                                     size_t size, struct proc_data *buf) {
     if (mem == NULL || size == 0)
         return 0;
@@ -665,7 +665,7 @@ static int proc_pid_auxv_show(struct proc_entry *entry, struct proc_data *buf) {
     // task is ref-pinned by proc_get_task() above and dropped by proc_put_task() below
     int err = 0;
     struct mm *mm = NULL;
-    addr_t start = 0;
+    guest_addr_t start = 0;
     size_t size = 0;
     if (!task_lock_unless_exiting(task)) {
         proc_put_task(task);

@@ -186,9 +186,9 @@ static int mem_lazy_map_pages(struct mem *mem, page_t start, pages_t pages, unsi
 // two seconds under the address-space write lock, with every guest thread
 // stopped. OpenCode's server sat at a 2.2 GB footprint for it.
 //
-// Bounded by MEM_LAZY_MAX, never by the page count: this is called from fork's
-// COW pass with the WHOLE address space, and a per-page scan there took a
-// one-second compile to 216 seconds.
+// Bounded by MEM_LAZY_MAX, never by the page count: fork called this with the
+// WHOLE address space, and a per-page scan there took a one-second compile to
+// 216 seconds.
 static void mem_lazy_materialize_only(struct mem *mem, page_t start, page_t end) {
     for (unsigned i = 0; i < mem->lazy_count; i++) {
         struct mem_lazy_map *l = &mem->lazy[i];
@@ -231,6 +231,35 @@ static void mem_lazy_materialize_only(struct mem *mem, page_t start, page_t end)
 
 void mem_lazy_materialize_range(struct mem *mem, page_t start, page_t end) {
     mem_lazy_materialize_only(mem, start, end);
+}
+
+// The reservations of [start, end) for a fork's child, whose table is empty.
+//
+// Nobody has written to a private one, so the child gets the same reservation:
+// zero pages in both, each to be materialised in its own address space. Fork
+// used to materialise them all and share the entries, which made it cost what
+// the reservation did. AddressSanitizer's shadow on amd64 is 15 TiB: its
+// programs took 8 GB of host memory in the first second of a fork and never
+// came back from it.
+//
+// A SHARED one has to be the same pages in both, so those are materialised
+// first, and the caller's pass over the entries shares them.
+//
+// A child of fork holds no locks (see locked_pages in mem_init), so the lock
+// marks stay behind.
+static bool mem_lazy_fork(struct mem *src, struct mem *dst, page_t start, page_t end) {
+    for (unsigned i = 0; i < src->lazy_count; i++) {
+        struct mem_lazy_map *l = &src->lazy[i];
+        page_t s = l->start > start ? l->start : start;
+        page_t e = l->end < end ? l->end : end;
+        if (s >= e)
+            continue;
+        if (l->flags & P_SHARED)
+            mem_lazy_materialize_only(src, s, e);
+        else if (!mem_lazy_add(dst, s, e, l->flags & ~MEM_LAZY_LOCK_MARKS))
+            return false;
+    }
+    return true;
 }
 
 void mem_lazy_join(struct mem *mem, page_t page) {

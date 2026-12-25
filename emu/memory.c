@@ -600,8 +600,8 @@ static page_t mem_next_unmapped_page(struct mem *mem, page_t page) {
 // present and writable, so the frames simply land IN the neighbouring mapping
 // and quietly destroy it.
 //
-// On a 64-bit guest that costs nothing, because the stack is the lowest thing
-// in a mostly empty address space. On i386 the address space is 4 GiB and
+// On a 64-bit guest that costs nothing: exec leaves at least 128 MiB of
+// nothing below the stack (guest_vm_layout_64). On i386 the address space is 4 GiB and
 // crowded: the stack starts just under 0xffffe000 and musl's thread block sits
 // around 0xf7ffc000, ~134 MiB below. gnulib's "checking for working
 // sigaltstack" probe recurses without bound to provoke a stack overflow, and
@@ -625,9 +625,9 @@ static page_t next_mapped_page_with_reservation(struct mem *mem, page_t page);
 // expand_downwards() refuses anything under mmap_min_addr, and anything more
 // than RLIMIT_STACK below the stack. iSH had no bound at all -- any unmapped
 // page whose next mapped neighbour *anywhere* above it happened to be
-// growsdown was mapped on demand. That is catastrophic in the 64-bit guest
-// layouts, where the stack (~4 GiB) is the LOWEST mapping in the address space
-// and the executable and every library sit far above it (0x7fff_....): every
+// growsdown was mapped on demand. That was catastrophic in the 64-bit guest
+// layouts, where the stack was then (at ~4 GiB) the LOWEST mapping in the
+// address space, with the executable and every library far above it: every
 // address below the stack -- the whole NULL page included -- silently
 // allocated zero-filled memory instead of faulting. A guest NULL dereference
 // read zeros and a guest NULL store SUCCEEDED, so instead of an immediate,
@@ -742,13 +742,12 @@ void mem_init(struct mem *mem) {
     mem->mmap_floor = MEM_DEFAULT_MMAP_FLOOR;
     mem->mmap_ceiling = MEM_DEFAULT_MMAP_CEILING;
     // MUST be cleared here. mm_copy does `*new_mm = *mm` -- a whole-struct
-    // copy -- and then calls this on the child, so without it the child
-    // inherits the parent's reservations. pt_copy_on_write has meanwhile
-    // materialised those same ranges into real COW entries, leaving the child
-    // with a range that is both mapped AND reserved: a later fault
-    // re-materialises over the copied pages with the reservation's original
-    // flags. That broke every fork-heavy workload -- the e2e suite's gcc step
-    // first.
+    // copy -- and then calls this on the child, so without it the child starts
+    // with the parent's reservations. pt_copy_on_write gives it the ones it is
+    // to have (mem_lazy_fork) and real entries for the shared ones, and a
+    // range that is both mapped AND reserved is re-materialised over the
+    // copied pages by a later fault. That broke every fork-heavy workload --
+    // the e2e suite's gcc step first.
     memset(mem->lazy, 0, sizeof(mem->lazy));
     mem->lazy_count = 0;
     // Same mm_copy reason as mem->lazy: a child would otherwise start its first
@@ -857,7 +856,8 @@ void mem_destroy(struct mem *mem) {
 #if ENGINE_JIT
     jit_free(mem->mmu.jit);
 #endif
-    for (size_t root = 0; root < MEM_PGDIR_ROOT_SIZE; root++) {
+    for (page_t root = mem_next_chunk_root(mem, 0); root < MEM_PGDIR_ROOT_SIZE;
+            root = mem_next_chunk_root(mem, root + 1)) {
         struct pt_directory_chunk *chunk =
             atomic_load_explicit(&mem->pgdir_root[root], memory_order_acquire);
         if (chunk == NULL)
@@ -1885,11 +1885,9 @@ int pt_share(struct mem *src, page_t src_start, struct mem *dst, page_t dst_star
 }
 
 int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t pages) {
-    // fork's COW pass walks real entries, so materialise any overlapping reservation first rather than
-    // teaching this path about them. Iterates reservations, never pages.
-    mem_lazy_materialize_range(src, start, start + pages);
-
     if (!mem_page_range_valid(src, start, pages) || !mem_page_range_valid(dst, start, pages))
+        return -1;
+    if (!mem_lazy_fork(src, dst, start, start + pages))
         return -1;
     page_t end = start + pages;
     // dst is the freshly mem_init'd child of a not-yet-started fork(): its

@@ -89,9 +89,40 @@ struct guest_vm_layout {
     page_t mmap_floor;
     page_t mmap_ceiling;
     qword_t user_addr_max;
-    page_t stack_page;
-    guest_addr_t stack_pointer;
+    page_t stack_page;            // the stack's first page, before it is moved
+    guest_addr_t stack_pointer;   // and the end of that page
+    unsigned stack_rnd_bits;      // how far exec may move it down, in pages
 };
+
+// The least Linux leaves between the stack's lowest possible top and the
+// highest mapping (mmap_base's MIN_GAP), 128 MiB. A larger RLIMIT_STACK leaves
+// more: exec_stack_gap (kernel/exec/load.inc).
+#define GUEST_STACK_GAP_MIN_PAGES ((page_t) 0x8000)
+
+// The layout of a 64-bit guest whose memory ends at `top` (a page number), as
+// Linux lays one out: the stack at the very top, moved down at random by exec,
+// and mappings placed from below it downwards. `stack_rnd_bits` is the
+// architecture's STACK_RND_MASK.
+//
+// The stack was just under 4 GiB here, on every 64-bit guest, from the days
+// when most system calls took their pointers through 32-bit arguments. They
+// have all been full width for a long time, and programs work out the size of
+// their address space from where the stack is: AddressSanitizer keeps its
+// shadow of all of memory right across that place on amd64, and on arm64 found
+// a 32-bit address space and gave up.
+static inline struct guest_vm_layout guest_vm_layout_64(enum guest_abi abi, page_t page_limit,
+        page_t top, unsigned stack_rnd_bits) {
+    return (struct guest_vm_layout) {
+        .abi = abi,
+        .page_limit = page_limit,
+        .mmap_floor = (page_t) 0x1000,
+        .mmap_ceiling = top - ((page_t) 1 << stack_rnd_bits) - GUEST_STACK_GAP_MIN_PAGES,
+        .user_addr_max = (qword_t) page_limit << PAGE_BITS,
+        .stack_page = top - 1,
+        .stack_pointer = (guest_addr_t) top << PAGE_BITS,
+        .stack_rnd_bits = stack_rnd_bits,
+    };
+}
 
 // Scalar accessor for the one field the hot address-validation path needs.
 // guest_abi_vm_layout() below returns a ~40-byte struct by value, which the
@@ -102,7 +133,10 @@ struct guest_vm_layout {
 static inline qword_t guest_abi_user_addr_max(enum guest_abi abi) {
     switch (abi) {
     case GUEST_ABI_AMD64:
-        return (qword_t) 1 << 47;
+        // Linux keeps the last page of the canonical half back (TASK_SIZE_MAX):
+        // a system call instruction ending it would return to an address that
+        // is not canonical.
+        return ((qword_t) 1 << 47) - 0x1000;
     case GUEST_ABI_ARM64:
         return (qword_t) 1 << 48;
     case GUEST_ABI_RISCV64:
@@ -124,90 +158,29 @@ static inline qword_t guest_abi_user_addr_max(enum guest_abi abi) {
 }
 
 static inline struct guest_vm_layout guest_abi_vm_layout(enum guest_abi abi) {
+    page_t end = (page_t) (guest_abi_user_addr_max(abi) >> PAGE_BITS);
     switch (abi) {
     case GUEST_ABI_AMD64:
-        return (struct guest_vm_layout) {
-            .abi = abi,
-            // 128 TiB canonical user range for 4 KiB guest pages.
-            .page_limit = (page_t) 1 << 35,
-            // Let amd64 mappings use the full internal 47-bit guest window.
-            // Keep the initial exec stack low for now because most syscall
-            // pointer marshalling is still 32-bit.
-            .mmap_floor = (page_t) 0x1000,
-            .mmap_ceiling = ((page_t) 1 << 35) - 0x2000,
-            .user_addr_max = guest_abi_user_addr_max(abi),
-            .stack_page = (page_t) 0xffffe,
-            .stack_pointer = 0xfffff000u,
-        };
+        return guest_vm_layout_64(abi, end, end, 22);
     case GUEST_ABI_ARM64:
-        return (struct guest_vm_layout) {
-            .abi = abi,
-            // 256 TiB canonical user range (48-bit VA) for 4 KiB guest pages.
-            .page_limit = (page_t) 1 << 36,
-            // REVERSED from this field's original patch-2 value (top of the
-            // 48-bit space) once patch 4 (syscall table) made the conflict
-            // concrete: kernel/calls.c's syscall_t is `dword_t(*)(dword_t x5)`
-            // — a 64-bit guest pointer argument gets silently truncated to 32
-            // bits unless that specific syscall number has a hand-written
-            // qword_t-safe dispatch case (the amd64 path builds these
-            // one-by-one; see handle_syscall_interrupt's special-casing
-            // around sys_open_guest/sys_write_guest/etc). amd64's own
-            // mmap_floor/stack comment already states this exact rule ("keep
-            // the initial exec stack low... because most syscall pointer
-            // marshalling is still 32-bit") — arm64 needs the same discipline
-            // for the same reason, not an exemption from it. The V8
-            // CodeRange-collision rationale from patch 2 is deferred along
-            // with V8/Node support generally (see aarch64_guest_plan.md's
-            // Non-Goals) until the qword_t-safe dispatch exists for whatever
-            // syscalls a real V8 needs; PIE binaries already get dynamic
-            // placement via find_hole_for_elf() regardless of this bias
-            // (kernel/exec.c), so this doesn't reopen that collision.
-            .mmap_floor = (page_t) 0x1000,
-            // Same mmap window scale as amd64 (128 TiB), not i386's much
-            // smaller one — arm64 is a 64-bit ABI, it's only the *stack*
-            // placement that's deliberately kept low here, matching amd64's
-            // own rationale, not the whole address space.
-            .mmap_ceiling = ((page_t) 1 << 35) - 0x2000,
-            .user_addr_max = guest_abi_user_addr_max(abi),
-            .stack_page = (page_t) 0xffffe,
-            .stack_pointer = 0xfffff000u,
-        };
+        // 256 TiB. The whole of it: ThreadSanitizer knows the 39, 42 and
+        // 48-bit layouts Linux has and no other.
+        return guest_vm_layout_64(abi, end, end, 18);
     case GUEST_ABI_RISCV64:
-        return (struct guest_vm_layout) {
-            .abi = abi,
-            // 256 GiB user range (Sv39, 38-bit user VA) in 4 KiB guest pages.
-            .page_limit = (page_t) 1 << 26,
-            // Same discipline as amd64/arm64 above: full mmap window inside
-            // the ABI's VA limit, but the initial exec stack kept low
-            // because most syscall pointer marshalling is still 32-bit.
-            .mmap_floor = (page_t) 0x1000,
-            .mmap_ceiling = ((page_t) 1 << 26) - 0x2000,
-            .user_addr_max = guest_abi_user_addr_max(abi),
-            .stack_page = (page_t) 0xffffe,
-            .stack_pointer = 0xfffff000u,
-        };
+        return guest_vm_layout_64(abi, end, end, 18);
     case GUEST_ABI_PPC64:
-        return (struct guest_vm_layout) {
-            .abi = abi,
-            // 128 TiB (47-bit VA) in 4 KiB guest pages, amd64's window, with
-            // the initial stack kept low for the same reason as the others.
-            .page_limit = (page_t) 1 << 35,
-            .mmap_floor = (page_t) 0x1000,
-            .mmap_ceiling = ((page_t) 1 << 35) - 0x2000,
-            .user_addr_max = guest_abi_user_addr_max(abi),
-            .stack_page = (page_t) 0xffffe,
-            .stack_pointer = 0xfffff000u,
-        };
+        return guest_vm_layout_64(abi, end, end, 18);
     case GUEST_ABI_I386:
     default:
         return (struct guest_vm_layout) {
             .abi = GUEST_ABI_I386,
-            .page_limit = (page_t) (guest_abi_user_addr_max(GUEST_ABI_I386) >> PAGE_BITS),
+            .page_limit = end,
             .mmap_floor = (page_t) 0x40000,
             .mmap_ceiling = (page_t) 0xf7ffe,
             .user_addr_max = guest_abi_user_addr_max(abi),
             .stack_page = (page_t) 0xffffd,
             .stack_pointer = 0xffffe000u,
+            .stack_rnd_bits = 11,
         };
     }
 }

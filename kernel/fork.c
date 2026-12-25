@@ -55,7 +55,10 @@
 #define IMPLEMENTED_FLAGS (CLONE_VM_|CLONE_FILES_|CLONE_FS_|CLONE_SIGHAND_|CLONE_SYSVSEM_|CLONE_VFORK_|CLONE_THREAD_|\
         CLONE_SETTLS_|CLONE_CHILD_SETTID_|CLONE_PARENT_SETTID_|CLONE_CHILD_CLEARTID_|CLONE_DETACHED_|CLONE_PARENT_|\
         CLONE_PIDFD_|CLONE_IO_|CLONE_NEWUTS_|CLONE_NEWIPC_|CLONE_NEWNS_|CLONE_NEWUSER_|CLONE_NEWPID_|\
-        CLONE_NEWNET_)
+        CLONE_NEWNET_|CLONE_UNTRACED_)
+// CLONE_UNTRACED keeps the child from a tracer that follows children (below);
+// with no tracer there is nothing for it to do. LeakSanitizer starts the
+// process that inspects its caller with it.
 // The remaining namespace flags are recognized but never implemented (no
 // mount/user/pid/cgroup/net namespaces; UTS and IPC are real, see kernel/uts.h
 // and kernel/ipc_ns.h).
@@ -652,7 +655,6 @@ static void clone_flag_names(dword_t flags, char *buf, size_t bufsize) {
         {CLONE_PTRACE_, "CLONE_PTRACE"},
         {CLONE_PARENT_, "CLONE_PARENT"},
         {CLONE_NEWNS_, "CLONE_NEWNS"},
-        {CLONE_UNTRACED_, "CLONE_UNTRACED"},
         {CLONE_NEWCGROUP_, "CLONE_NEWCGROUP"},
         {CLONE_NEWUTS_, "CLONE_NEWUTS"},
         {CLONE_NEWIPC_, "CLONE_NEWIPC"},
@@ -880,20 +882,19 @@ static dword_t sys_clone_common_(dword_t flags, guest_addr_t stack, guest_addr_t
     bool trace_child = false;
     int ptrace_event = 0;
     if (current->ptrace.traced && !(flags & CLONE_UNTRACED_)) {
-        dword_t trace_option = 0;
-        if (flags & CLONE_VFORK_)
+        // A fork is what ends with SIGCHLD; everything else that is not a
+        // vfork is a clone, thread or not (Linux's kernel_clone).
+        dword_t trace_option;
+        if (flags & CLONE_VFORK_) {
             trace_option = PTRACE_O_TRACEVFORK_;
-        else if (flags & CLONE_THREAD_)
-            trace_option = PTRACE_O_TRACECLONE_;
-        else
-            trace_option = PTRACE_O_TRACEFORK_;
-
-        if (flags & CLONE_VFORK_)
             ptrace_event = PTRACE_EVENT_VFORK_;
-        else if (flags & CLONE_THREAD_)
+        } else if ((flags & CSIGNAL_) != SIGCHLD_) {
+            trace_option = PTRACE_O_TRACECLONE_;
             ptrace_event = PTRACE_EVENT_CLONE_;
-        else
+        } else {
+            trace_option = PTRACE_O_TRACEFORK_;
             ptrace_event = PTRACE_EVENT_FORK_;
+        }
 
         if (current->ptrace.options & trace_option)
             trace_child = ptrace_attach_fork_child(task, current);

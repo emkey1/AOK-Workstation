@@ -941,10 +941,13 @@ struct guest_iovec_ *user_read_iovecs_abi(struct task *task, enum guest_abi abi,
             base = i386_iov[i].base;
             len = i386_iov[i].len;
         }
-        if (!guest_abi_addr_valid(abi, base) || len > SIZE_MAX) {
+        // By the task's address space. `abi` is the layout of the struct, which
+        // is amd64's for every 64-bit guest, and arm64's memory goes on past
+        // the end of amd64's.
+        if (!guest_abi_addr_valid(task->abi, base)) {
             free(raw_iov);
             free(iov);
-            return ERR_PTR(_EINVAL);
+            return ERR_PTR(_EFAULT);
         }
         iov[i] = (struct guest_iovec_) {
             .base = base,

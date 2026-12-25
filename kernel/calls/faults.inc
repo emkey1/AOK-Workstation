@@ -339,7 +339,7 @@ static bool guest_fault_reported(int sig) {
     // because the signal is blocked is no handler -- the fault kills.
     struct sighand *sighand = current->sighand;
     lock(&sighand->lock, 0);
-    addr_t handler = sighand->action[sig].handler;
+    guest_addr_t handler = sighand->action[sig].handler;
     unlock(&sighand->lock);
     bool handled = handler != SIG_DFL_ && handler != SIG_IGN_ && !sigset_has(current->blocked, sig);
     if (handled || current->ptrace.traced)
@@ -1116,8 +1116,8 @@ static void dump_amd64_hlt_tls_state(const struct cpu_state *cpu) {
     qword_t fs_base = cpu->tls_ptr;
     qword_t fs_self = 0;
     qword_t fs_dtv = 0;
-    int self_fault = fs_base == 0 ? 1 : user_get((addr_t) fs_base, fs_self);
-    int dtv_fault = fs_base == 0 ? 1 : user_get((addr_t) (fs_base + 8), fs_dtv);
+    int self_fault = fs_base == 0 ? 1 : user_get(fs_base, fs_self);
+    int dtv_fault = fs_base == 0 ? 1 : user_get(fs_base + 8, fs_dtv);
 
     printk("amd64 hlt tls: fsbase=%#llx rax=%#llx rbp=%#llx fs:[0]=",
            (unsigned long long) fs_base,

@@ -87,12 +87,20 @@ struct mem_lazy_map {
 // 4 MiB into a 4 GiB PROT_NONE heap, then an untouched 32 GiB mmap, held 544 MB
 // of host memory, against 77 MB without splits and 24 MB with this limit.
 //
-// With the limit, once all MEM_LAZY_MAX slots are in use, at least 32 of the
-// live reservations were made after the last split (or other change that adds
-// slots: a move, an mlock or munlock), so the old 32-slot table would have been
-// full too: a split never turns a mapping eager that would otherwise have
-// stayed lazy. A refused split materialises the range and the smaller side of
-// the reservation that holds it, never more than the old code did.
+// With the limit, once all MEM_LAZY_MAX slots are in use, the last
+// MEM_LAZY_MAX - MEM_LAZY_SPLIT_LIMIT of the live reservations were made after
+// the last split (or other change that adds slots: a move, an mlock or
+// munlock), so splits always leave that many to new mappings. A refused split
+// materialises the range and the smaller side of the reservation that holds
+// it.
+//
+// Which is as large as the reservation makes it, so the limit has to be out of
+// reach of ordinary programs. It was 32 of 64 slots, and ThreadSanitizer, whose
+// shadow is terabytes touched in places, passed it with one thread: the first
+// refusal built entries for 226 GiB and the next for 480, gigabytes of host
+// memory a second. Slots are cheap beside that. The table is 24 KiB of each
+// address space, and it is searched, as far as lazy_count, only where a page
+// has no entry or a mapping changes.
 //
 // Rejected alternatives. Keeping a few slots free for new reservations only
 // moves the cliff: the mapping after those few goes eager where the old table
@@ -102,8 +110,8 @@ struct mem_lazy_map {
 // to make room would have to run on the growth fast path, beside sibling
 // threads under the read lock, where clearing a reservation leaves its pages
 // briefly neither reserved nor mapped under a sibling that is reading them.
-#define MEM_LAZY_MAX 64
-#define MEM_LAZY_SPLIT_LIMIT 32
+#define MEM_LAZY_MAX 1024
+#define MEM_LAZY_SPLIT_LIMIT 768
 // Below this the eager path is kept: ordinary programs touch 36-72% of what
 // they map (measured: bash 36%, python3 52%, gcc 72%) over mappings of a few
 // MB, where per-page faulting would cost more than the batch loop, and their
@@ -129,7 +137,7 @@ struct mem {
     // Set-only bitmap (one bit per pgdir_root entry) of which roots have a
     // chunk. Page-table chunks are never freed until mem_destroy, so this only
     // ever gains bits. The page-table walks bit-scan it to skip empty roots in
-    // bulk instead of linearly probing the (32 KiB) pgdir_root array -- once
+    // bulk instead of linearly probing the (64 KiB) pgdir_root array -- once
     // the dominant pt_find_hole cost on a large/sparse amd64 address space.
     // Below it, each chunk and leaf carries occupancy bitmaps of its own (the
     // "occupancy bitmaps" comment in emu/memory.c).
@@ -326,7 +334,8 @@ static inline void mem_read_unlock_quiesce_aware(struct mem *mem) {
 #define MEM_PTDIR_SIZE (1 << MEM_PTDIR_BITS)
 #define MEM_PGDIR_MID_BITS 13
 #define MEM_PGDIR_MID_SIZE (1 << MEM_PGDIR_MID_BITS)
-#define MEM_PGDIR_ROOT_BITS 12
+// 13 for arm64's 48-bit addresses; 12 reached 47.
+#define MEM_PGDIR_ROOT_BITS 13
 #define MEM_PGDIR_ROOT_SIZE (1 << MEM_PGDIR_ROOT_BITS)
 #define MEM_MAX_PAGE_LIMIT ((page_t) 1 << (MEM_PTDIR_BITS + MEM_PGDIR_MID_BITS + MEM_PGDIR_ROOT_BITS))
 

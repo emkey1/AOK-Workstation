@@ -126,6 +126,25 @@ int main(int argc, char **argv) {
     check(a[20 * GB] == 42 && a[20 * GB + 3 * MB] == 43, "the touched bytes read back");
     check(a[10 * GB] == 0 && a[RESERVE - 1] == 0, "untouched pages below and above read zero");
 
+    // 1b. And in many places, 512 MiB apart, as ThreadSanitizer touches its
+    // shadow. Each touch splits the reservation, and with 32 pieces in use AOK
+    // refused the next and built entries for everything between two touches.
+    base = vm_pte_kb();
+    char *s = reserve();
+    check(s != NULL, "reserve for the scattered touches");
+    if (s != NULL) {
+        for (size_t i = 1; i < 60; i++)
+            s[i * (RESERVE / 64)] = (char) i;
+        used = vm_pte_kb() - base;
+        check(used < LIMIT_KB, "59 scattered touches cost %ld kB of page tables (limit %ld)",
+              used, LIMIT_KB);
+        int wrong = 0;
+        for (size_t i = 1; i < 60; i++)
+            wrong += s[i * (RESERVE / 64)] != (char) i || s[i * (RESERVE / 64) - 1] != 0;
+        check(wrong == 0, "%d of the scattered bytes read back wrong", wrong);
+        munmap(s, RESERVE);
+    }
+
     // 2. mprotect near the top, as JavaScriptCore does, and one strictly
     // inside. Neither may build entries for the reservation.
     char *b = reserve();

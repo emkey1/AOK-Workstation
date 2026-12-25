@@ -276,7 +276,7 @@ static void amd64_tracked_proc_trace_exit(qword_t syscall_num, const qword_t raw
     case 61: { // wait4
         if ((sqword_t) result > 0 && raw_args[1] != 0) {
             int status;
-            if (!user_get((addr_t) raw_args[1], status)) {
+            if (!user_get(raw_args[1], status)) {
                 char decoded[64];
                 amd64_decode_wait_status(status, decoded, sizeof(decoded));
                 printk("tracked wait4: pid=%d tgid=%d abi=%d comm=%s child=%#llx %s\n",

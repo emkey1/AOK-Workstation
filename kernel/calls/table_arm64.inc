@@ -19,10 +19,9 @@
 // sys_openat, etc.) and the `_amd64`-suffixed 64-bit-stat/time variants,
 // which are named for amd64 but implement the Linux 64-bit ABI shape
 // generically, not anything x86-specific; there was nothing to adapt
-// there, just direct reuse (see kernel/abi.h's arm64 vm_layout fix for why
-// this reuse is safe: the arm64 stack/heap are now kept low like amd64's,
-// so these functions' addr_t/dword_t-narrow argument marshalling doesn't
-// truncate real guest pointers).
+// there, just direct reuse. A call that takes a guest pointer is reached
+// through handle_asm_generic_native_syscall, full width; the entry here is
+// marshalled through dwords, and no guest pointer fits one.
 static dword_t sys_riscv_hwprobe(void) {
     return _ENOSYS; // probe fails cleanly; callers use fallback paths
 }

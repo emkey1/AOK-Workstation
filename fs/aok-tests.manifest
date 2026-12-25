@@ -229,6 +229,9 @@ seccomp_filter.c               run
 rlimit_enforce.c               run
 nx_enforce.c                   run
 aslr_layout.c                  run
+address_layout.c               run
+clone_untraced.c               run
+fork_reservation.c             run
 jit_cache_switch.c             run root
 sigchld_disposition.c          run
 proc_conformance.c             run

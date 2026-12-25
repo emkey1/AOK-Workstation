@@ -688,9 +688,8 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
     mem_locked = true;
     // The mmap base first: everything placed below without an address -- the
     // loader, a dynamic PIE, the vDSO or sigpage -- is placed from it.
-    if (aslr.mmap_shift != 0)
-        mem_set_mmap_window(save->mem, save->mem->mmap_floor,
-                save->mem->mmap_ceiling - aslr.mmap_shift);
+    mem_set_mmap_window(save->mem, save->mem->mmap_floor,
+            save->mem->mmap_ceiling - aslr.mmap_shift - exec_stack_gap(header.abi));
 
     save->mm->exefile = fd_retain(fd);
 
@@ -717,13 +716,14 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
                 // caps the heap at the ~32 MiB gap to the page limit (2^47);
                 // brk-hungry programs like git then fail to expand the heap.
                 bias = 0x555555554000 + ((guest_addr_t) aslr.pie_shift << PAGE_BITS);
+            else if (interp_name && header.abi == GUEST_ABI_ARM64)
+                // Two thirds of the way up, likewise (ELF_ET_DYN_BASE). It was
+                // placed among the libraries while the address space was one
+                // bit short of Linux's.
+                bias = 0xaaaaaaaaa000 + ((guest_addr_t) aslr.pie_shift << PAGE_BITS);
             else {
-                // arm64/riscv64 PIE binaries fall through to here
-                // intentionally: dynamic placement, not a fixed low bias.
-                // See the GUEST_ABI_ARM64 case in guest_abi_vm_layout()
-                // (kernel/abi.h) for why — avoids the V8 CodeRange
-                // collision that OpenMinis' ish-arm64 fork hit with a
-                // fixed low bias.
+                // riscv64 and ppc64 PIE binaries, and a static PIE or a
+                // loader run by itself: placed among the mappings.
                 // 1 GiB of brk headroom above the image (see the helper).
                 brk_headroom_pages = 0x40000000 >> PAGE_BITS;
                 // ...plus room for the heap's random start, so the full

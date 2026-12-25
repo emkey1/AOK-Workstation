@@ -36,7 +36,7 @@ gaps too. 39 checks pass on both AOK and Linux 6.12; these do not:
 
 | Gap | Label |
 | --- | --- |
-| Programs built with AddressSanitizer stop as they start, on arm64 and amd64: the main stack lies where ASan maps its shadow | Wrong |
+| Programs built with AddressSanitizer stopped as they started, on arm64 and amd64 (fixed, see below) | Wrong |
 | overlayfs; `unshare -C` and `-T` (cgroup and time namespaces); `cgroup.freeze` and `cgroup.kill` | Missing |
 
 On the fuller test roots, by itself, it also found: `fanotify`; `chattr` and
@@ -49,8 +49,8 @@ root with a wrong mode, a wrong owner and a file missing.
 
 ## What Debian with systemd found
 
-Debian 13 amd64, systemd 257, against Linux 6.12: 131 checks and units pass on
-both, no file differs, 12 gaps are left. Fixed so far:
+Debian 13 amd64, systemd 257, against Linux 6.12: 132 checks and units pass on
+both, no file differs, 11 gaps are left. Fixed so far:
 
 | Fault | What it did |
 | --- | --- |
@@ -60,12 +60,12 @@ both, no file differs, 12 gaps are left. Fixed so far:
 | Root kept every privilege after its capabilities were dropped: every check took uid 0 for all of them | a service with `CapabilityBoundingSet=` was confined by nothing, and `setpriv` was a no-op for root |
 | A device on a read-only filesystem could not be opened for writing | `> /dev/null` failed once `/` was read-only: Devuan's halt script, any read-only root |
 | `sched_setattr` and `sched_getattr` were missing, and root was refused the realtime policies | any unit with `CPUSchedulingPolicy=` failed (e2scrub_reap did), and `chrt -p` in BusyBox |
+| A 64-bit program's stack was just under 4 GiB, arm64's address space was a bit short, `CLONE_UNTRACED` was refused, and a large mapping used in places, or held over a fork, got page tables for all of it | programs built with AddressSanitizer, LeakSanitizer or (arm64) ThreadSanitizer did not start; past that, the first two took gigabytes of host memory a second at a fork, ThreadSanitizer at its first thread |
 
 What is left, in the order worth doing:
 
 | Gap | Who meets it | Label |
 | --- | --- | --- |
-| AddressSanitizer programs do not start | developers | Wrong |
 | `ip addr show lo`: loopback is called `lo0` | scripts | Wrong |
 | `setfacl` on the root filesystem | logind's device rules, backups | Missing, needed |
 | `memory.max`, `cgroup.freeze`: the controllers are listed and their files are not there | `MemoryMax=` is not kept, `systemctl freeze` | Missing |

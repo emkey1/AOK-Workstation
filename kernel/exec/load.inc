@@ -189,16 +189,17 @@ static int read_prg_headers(struct fd *fd, struct elf_info header, struct elf_pr
 // arch_randomize_brk), within what the emulated address space holds:
 //
 //                    i386          amd64 / arm64       riscv64 (Sv39)
-//   mmap base        8 bits        28 bits (1 TiB)     18 bits (1 GiB)
-//   PIE base         8 bits        28 bits / mmap      mmap
+//   mmap base        8 bits        28 / 18 bits        18 bits (1 GiB)
+//   PIE base         8 bits        28 / 18 bits        mmap
 //   heap start       32 MiB        1 GiB               1 GiB
-//   stack top        8 MiB         1 GiB, below 4 GiB  1 GiB, below 4 GiB
+//   stack top        8 MiB         16 GiB / 1 GiB      1 GiB
 //   stack in-page    up to 4 KiB, 16-byte aligned, everywhere
 //
-// The mmap base moves the loader, the libraries, the vDSO or sigpage, a
-// dynamic arm64/riscv64 PIE and every mapping made without an address. The
-// 64-bit stack stays below 4 GiB where exec has always put it (see
-// guest_abi_vm_layout), so it moves less than Linux's 16 GiB.
+// These are Linux's defaults. arm64's mmap base moved by 28 bits here once, and
+// ThreadSanitizer, which on arm64 looks for libraries in the top 4 GiB alone,
+// does not start under that. The mmap base moves the loader, the libraries,
+// the vDSO or sigpage, a dynamic riscv64 PIE and every mapping made without an
+// address.
 //
 // Off for a process with ADDR_NO_RANDOMIZE (setarch -R; gdb sets it by
 // default), which a set-id exec clears first, and per randomize_va_space.
@@ -252,10 +253,11 @@ static void exec_aslr_plan(struct exec_aslr *a, enum guest_abi abi, dword_t pers
     if (va_space < 1 || (personality & ADDR_NO_RANDOMIZE_))
         return;
     bool is_64bit = guest_abi_is_64bit(abi);
-    unsigned mmap_bits = !is_64bit ? 8 : abi == GUEST_ABI_RISCV64 ? 18 : 28;
+    unsigned mmap_bits = !is_64bit ? 8 :
+            abi == GUEST_ABI_RISCV64 || abi == GUEST_ABI_ARM64 ? 18 : 28;
     a->mmap_shift = aslr_pages(mmap_bits);
     a->pie_shift = aslr_pages(mmap_bits);
-    a->stack_shift = aslr_pages(is_64bit ? 18 : 11);
+    a->stack_shift = aslr_pages(guest_abi_vm_layout(abi).stack_rnd_bits);
     uint32_t off = 0;
     get_random((char *) &off, sizeof(off));
     a->stack_offset = off & (PAGE_SIZE - 1) & ~0xfu;
@@ -265,6 +267,21 @@ static void exec_aslr_plan(struct exec_aslr *a, enum guest_abi abi, dword_t pers
         if (a->brk_shift >= a->brk_room)
             a->brk_shift = a->brk_room - 1;
     }
+}
+
+// How much further below the stack than the layout already has it mappings
+// start, for an RLIMIT_STACK that needs more room than the least gap: Linux's
+// mmap_base, for the 64-bit guests. Unlimited there means the old layout,
+// mappings going up from the middle; here it is as much as a sixth of the
+// address space, which is where a finite limit stops counting too.
+static pages_t exec_stack_gap(enum guest_abi abi) {
+    if (!guest_abi_is_64bit(abi))
+        return 0;
+    rlim_t_ limit = rlimit(RLIMIT_STACK_);
+    pages_t most = (guest_abi_user_addr_max(abi) >> PAGE_BITS) / 6;
+    pages_t want = limit == RLIM_INFINITY_ || (limit >> PAGE_BITS) > most ? most :
+            (pages_t) (limit >> PAGE_BITS) + 256;   // and stack_guard_gap
+    return want > GUEST_STACK_GAP_MIN_PAGES ? want - GUEST_STACK_GAP_MIN_PAGES : 0;
 }
 
 // The page a 64-bit guest's signal handler returns through: the kernel's

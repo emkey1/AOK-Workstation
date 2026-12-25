@@ -5,7 +5,7 @@
 // unmapped page whenever the next mapped page ANYWHERE above it is growsdown.
 // Linux's expand_downwards() bounds that two ways -- never below mmap_min_addr
 // (65536), and never more than RLIMIT_STACK below the stack -- but AOK had no
-// bound at all. In every 64-bit guest layout the stack (~4 GiB) is the LOWEST
+// bound at all. In every 64-bit guest layout the stack (~4 GiB) was the LOWEST
 // mapping in the address space, with the executable and all libraries far
 // above it at 0x7fff_...., so *every* address below the stack, the whole NULL
 // page included, silently allocated zero-filled memory instead of faulting: a

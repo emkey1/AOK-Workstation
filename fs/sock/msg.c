@@ -173,8 +173,10 @@ static size_t guest_mmsghdr_len_offset(enum guest_abi abi) {
     return abi == GUEST_ABI_AMD64 ? offsetof(struct amd64_mmsghdr_, len) : offsetof(struct i386_mmsghdr_, len);
 }
 
-static bool guest_msghdr_addr_valid(enum guest_abi abi, qword_t addr) {
-    return guest_abi_addr_valid(abi, addr);
+// By the caller's address space, not by the layout of its msghdr, which is
+// amd64's for every 64-bit guest.
+static bool guest_msghdr_addr_valid(qword_t addr) {
+    return guest_abi_addr_valid(current->abi, addr);
 }
 
 static int read_guest_msghdr(guest_addr_t msghdr_addr, enum guest_abi abi, struct guest_msghdr_marshaled *msg) {
@@ -182,10 +184,11 @@ static int read_guest_msghdr(guest_addr_t msghdr_addr, enum guest_abi abi, struc
         struct amd64_msghdr_ raw;
         if (user_read(msghdr_addr, &raw, sizeof(raw)))
             return _EFAULT;
-        if (!guest_msghdr_addr_valid(abi, raw.msg_name) ||
-                !guest_msghdr_addr_valid(abi, raw.msg_iov) ||
-                !guest_msghdr_addr_valid(abi, raw.msg_control) ||
-                raw.msg_namelen > UINT32_MAX ||
+        if (!guest_msghdr_addr_valid(raw.msg_name) ||
+                !guest_msghdr_addr_valid(raw.msg_iov) ||
+                !guest_msghdr_addr_valid(raw.msg_control))
+            return _EFAULT;
+        if (raw.msg_namelen > UINT32_MAX ||
                 raw.msg_iovlen > UINT32_MAX ||
                 raw.msg_controllen > UINT32_MAX)
             return _EINVAL;
