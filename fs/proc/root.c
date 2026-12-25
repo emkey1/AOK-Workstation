@@ -8,6 +8,7 @@
 #endif
 #include "kernel/pid_ns.h"
 #include "kernel/calls.h"
+#include "kernel/cgroup.h"
 #include "kernel/task.h"
 #include "kernel/fs.h"
 #include "kernel/swap.h"
@@ -986,6 +987,26 @@ static int proc_show_sysvipc_shm(struct proc_entry *UNUSED(entry), struct proc_d
     return 0;
 }
 
+// /proc/pressure/{cpu,io,memory}: the PSI files systemd-oomd and earlyoom
+// open at startup. cpu has "some" only; memory and io have "some" and "full",
+// as Linux writes them. AOK's actual stalls are counted by kernel/cgroup.c.
+static int proc_show_pressure_some(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    uint64_t us = cgroup_psi_total_ns() / 1000;
+    proc_printf(buf, "some avg10=0.00 avg60=0.00 avg300=0.00 total=%" PRIu64 "\n", us);
+    return 0;
+}
+static int proc_show_pressure_full(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    proc_printf(buf, "some avg10=0.00 avg60=0.00 avg300=0.00 total=%" PRIu64 "\n",
+            cgroup_psi_total_ns() / 1000);
+    proc_printf(buf, "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+    return 0;
+}
+static struct proc_children proc_pressure_children = PROC_CHILDREN({
+    {"cpu", .show = proc_show_pressure_some},
+    {"io", .show = proc_show_pressure_full},
+    {"memory", .show = proc_show_pressure_full},
+});
+
 static struct proc_children proc_sysvipc_children = PROC_CHILDREN({
     {"msg", .show = proc_show_sysvipc_msg},
     {"sem", .show = proc_show_sysvipc_sem},
@@ -1324,6 +1345,7 @@ struct proc_dir_entry proc_root_entries[] = {
     {"net", S_IFDIR, .children = &proc_net_children},
     {"modules", .show = proc_show_modules},
     {"partitions", .show = proc_show_partitions},
+    {"pressure", S_IFDIR, .children = &proc_pressure_children},
     {"self", S_IFLNK, .readlink = proc_readlink_self},
     {"stat", .show = proc_show_stat},
     {"swaps", .show = proc_show_swaps},

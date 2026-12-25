@@ -213,6 +213,18 @@ static int cgroup_setup(const char *name) {
     shared = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     snprintf(base, sizeof(base), "%s/%s.%d", mnt, name, (int) getpid());
     check(mkdir(base, 0755) == 0 && mkdir(in_base("me"), 0755) == 0, "make the test's cgroups");
+    // Enable the controllers at the mount's root (offers files to `base`) and
+    // in `base` (offers files to `me`), as Linux requires.
+    static const char *const ctls[] = { "cpu", "io", "memory", "pids", NULL };
+    for (unsigned i = 0; ctls[i] != NULL; i++) {
+        char plus[32];
+        snprintf(plus, sizeof(plus), "+%s", ctls[i]);
+        char rootctl[PATH_MAX];
+        snprintf(rootctl, sizeof(rootctl), "%s/cgroup.subtree_control", mnt);
+        int fd = open(rootctl, O_WRONLY);
+        if (fd >= 0) { (void) write(fd, plus, strlen(plus)); close(fd); }
+        (void) put("cgroup.subtree_control", plus);
+    }
     check(put("me/cgroup.procs", "0") == 0, "go into one");
     return 1;
 }

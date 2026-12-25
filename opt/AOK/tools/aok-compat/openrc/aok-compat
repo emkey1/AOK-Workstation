@@ -1,0 +1,9 @@
+#!/sbin/openrc-run
+# OpenRC init for the AOK kernel compatibility layer.
+description="AOK kernel compatibility layer (cgroup2 bootstrap)"
+command=/usr/local/lib/aok-compat/aok-compat-cgroup2
+command_user=root
+depend() {
+    before sysfs devfs
+    need mountall
+}

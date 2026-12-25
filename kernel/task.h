@@ -834,6 +834,10 @@ struct task {
     // initial one. Owns a reference; handed on by copy_task alone.
     struct net_namespace *net_ns;
 
+    // The cgroup namespace this task is in (kernel/cgroup_ns.h), NULL for the
+    // initial one. Owns a reference; handed on by copy_task alone.
+    struct cgroup_namespace *cgroup_ns;
+
     // Split LOCK operations (emu/tlb.c, x86_lock_split_begin): when this
     // thread last did one, monotonic nanoseconds (0: never), read by its
     // siblings; that it is to stand aside for a quantum at its next exit

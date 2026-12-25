@@ -133,6 +133,10 @@ static const char *const fsopt_cgroup[] = {
     "freezer", "net_cls", "net_prio", "blkio", "perf_event", "hugetlb",
     "pids", "rdma", "misc", NULL,
 };
+static const char *const fsopt_overlay[] = {
+    "lowerdir", "upperdir", "workdir", "default_permissions", "index",
+    "metacopy", "xattr", "uuid", "volatile", "nodirsync", "userxattr", NULL,
+};
 static const char *const fsopt_fuse[] = {
     "fd", "rootmode", "user_id", "group_id", "default_permissions",
     "allow_other", "max_read", "blksize", NULL,
@@ -155,6 +159,7 @@ static const struct {
     {"devpts", fsopt_devpts},
     {"cgroup2", fsopt_cgroup2},
     {"cgroup", fsopt_cgroup},
+    {"overlay", fsopt_overlay},
     {"fuse", fsopt_fuse},
     {"overlay", fsopt_overlay},
 };

@@ -1,0 +1,102 @@
+#!/bin/sh
+# aok-compat: front end to the AOK kernel compatibility layer installed in a rootfs.
+# Usage: aok-compat status|doctor|setup-cgroup2|mount-overlay|shim on|off
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    _link=$(readlink "$self")
+    case $_link in
+        /*) self=$_link ;;
+        *) self=$(dirname -- "$self")/$_link ;;
+    esac
+done
+here=$(CDPATH='' cd -- "$(dirname -- "$self")" && pwd)
+. "$here/detect.sh"
+PROFILE_D=/etc/profile.d
+[ -f "$here/config" ] && . "$here/config"
+
+do_status() {
+    echo "aok: $(aok_is_present && echo yes || echo no) ($(aok_version))"
+    echo "arch: $(aok_guest_arch)  libc: $(aok_guest_libc)"
+    echo "overlay: $(aok_kernel_has_overlay && echo native || echo absent)"
+    if cg=$(aok_cgroup2_base); then
+        echo "cgroup2: $cg"
+        for f in pids.max pids.current cpu.max cpu.weight io.weight memory.max memory.high memory.pressure cgroup.freeze cgroup.kill; do
+            printf '  %-22s %s\n' "$f" "$( [ -f "$cg/$f" ] && echo present || echo missing )"
+        done
+    else
+        echo "cgroup2: not mounted"
+    fi
+    echo "profile.d shim: $(grep -q AOK_COMPAT_SHIM "$PROFILE_D/30-aok-compat.sh" 2>/dev/null && echo on || echo off)"
+}
+
+do_doctor() {
+    rc=0
+    aok_is_present || { echo "note: not running under AOK (installing into an offline rootfs?)"; }
+    if ! aok_kernel_has_overlay; then
+        echo "MISSING: native overlayfs in kernel"
+        [ -x "$here/aok-overlayfs" ] && [ -c /dev/fuse ] && echo "  fallback: FUSE overlay daemon available" || \
+            { echo "  fix: apply kernel/apply.sh to AOK-Workstation source and rebuild"; rc=1; }
+    else
+        echo "ok: native overlayfs"
+    fi
+    if ! cg=$(aok_cgroup2_base); then
+        echo "MISSING: cgroup2 mount at /sys/fs/cgroup"
+        echo "  fix: aok-compat setup-cgroup2"
+        rc=1
+    else
+        printf 'ok: cgroup2 at %s\n' "$cg"
+        for f in pids.max cpu.max cpu.weight io.weight memory.high memory.pressure; do
+            if [ ! -f "$cg/$f" ] && [ ! -f "$cg/init.scope/$f" ]; then
+                echo "MISSING: $f (kernel patch needed)"
+                rc=1
+            fi
+        done
+        [ "$rc" -eq 0 ] && echo "ok: all controller files"
+    fi
+    [ -f /proc/pressure/memory ] && echo "ok: /proc/pressure/memory" || \
+        { echo "MISSING: /proc/pressure/memory"; rc=1; }
+    return $rc
+}
+
+do_shim() {
+    marker='# >>> aok-compat:preload >>>'
+    endmark='# <<< aok-compat:preload <<<'
+    snippet="$PROFILE_D/30-aok-compat.sh"
+    case ${1:-} in
+        on)
+            mkdir -p "$(dirname "$snippet")"
+            if [ -f "$snippet" ] && grep -q "$marker" "$snippet"; then
+                echo "ok: shim already enabled"
+                return 0
+            fi
+            cp "$snippet" "$snippet.bak" 2>/dev/null || :
+            cat >>"$snippet" <<EOF
+$marker
+export LD_PRELOAD="$here/lib/libaokcompat.so\${LD_PRELOAD:+:\$LD_PRELOAD}"
+$endmark
+EOF
+            echo "set: enabled LD_PRELOAD shim for login shells"
+            ;;
+        off)
+            if [ -f "$snippet" ] && grep -q "$marker" "$snippet"; then
+                awk -v m="$marker" -v e="$endmark" '
+                    $0 == m {skip=1; next} $0 == e {skip=0; next} !skip {print}
+                ' "$snippet" >"$snippet.new" && mv "$snippet.new" "$snippet"
+                echo "set: disabled LD_PRELOAD shim"
+            else
+                echo "ok: shim already disabled"
+            fi
+            ;;
+        *) echo "usage: aok-compat shim on|off" >&2; return 2 ;;
+    esac
+}
+
+case ${1:-status} in
+    status) do_status ;;
+    doctor) do_doctor ;;
+    setup-cgroup2) shift; exec "$here/aok-compat-cgroup2" "$@" ;;
+    mount-overlay) shift; exec "$here/aok-compat-mount" "$@" ;;
+    shim) shift; do_shim "${1:-}" ;;
+    *) echo "usage: aok-compat status|doctor|setup-cgroup2|mount-overlay|shim on|off" >&2; exit 2 ;;
+esac
