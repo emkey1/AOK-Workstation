@@ -14,6 +14,7 @@
 #include "fs/fake-snapshot.h"
 #include "kernel/checkpoint.h"
 #include "kernel/memcomp.h"
+#include "kernel/missing_calls.h"
 #include "kernel/zswap.h"
 #include "fs/poll.h"
 #include "fs/input.h"
@@ -1573,6 +1574,17 @@ static int proc_ish_update_fault_reports(struct proc_entry *UNUSED(e), struct pr
     return 0;
 }
 
+// /proc/ish/missing: the system calls programs made that AOK does not have
+// (kernel/missing_calls.c). Writing anything forgets them.
+static int proc_ish_show_missing(struct proc_entry *UNUSED(e), struct proc_data *buf) {
+    missing_calls_show(buf);
+    return 0;
+}
+static int proc_ish_update_missing(struct proc_entry *UNUSED(e), struct proc_data *UNUSED(d)) {
+    missing_calls_clear();
+    return 0;
+}
+
 // /proc/ish/jit_timing: time spent translating guest code into gadget blocks.
 // Write 1 to zero the counters and start counting, 0 to stop; read for the
 // totals so far, across every process. Counting costs two clock reads per
@@ -2528,6 +2540,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"ips", .show = proc_ish_show_ips},
     {"languages", .show = proc_ish_show_languages},
     {"mem_guard", .show = proc_ish_show_mem_guard},
+    {"missing", S_IFREG | 0644, .show = proc_ish_show_missing, .update = proc_ish_update_missing},
     {"mem_release_probe", S_IFREG | 0644, .show = proc_ish_show_mem_release_probe, .update = proc_ish_update_mem_release_probe},
     {"roots", S_IFREG | 0644, .show = proc_ish_show_roots, .update = proc_ish_update_roots},
     {"swap", S_IFREG | 0644, .show = proc_ish_show_swap, .update = proc_ish_update_swap},

@@ -42,6 +42,7 @@ inventory, generated from `fs/proc/ish.c`.
 - `/proc/ish/mem_compress` (file)
 - `/proc/ish/mem_guard` (file)
 - `/proc/ish/mem_release_probe` (file)
+- `/proc/ish/missing` (file)
 - `/proc/ish/riscv64_jit_fuse` (file)
 - `/proc/ish/roots` (file)
 - `/proc/ish/snapshot` (file)

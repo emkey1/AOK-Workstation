@@ -22,9 +22,10 @@ Three ways a generator is run:
   runs where that is present and says it was skipped where it is not.
 
 Not checked, because they cannot be re-made from what is here:
-kernel/ppc64_syscalls.h and kernel/ppc64_termios.h (Linux's uapi headers and
-a powerpc cross toolchain), jit/hle-table.inc (made inside a glibc guest),
-and app/Licences.json, which has its own check (check-licences.py).
+kernel/syscall_names.h, kernel/ppc64_syscalls.h and kernel/ppc64_termios.h
+(Linux's uapi headers, and for the last a powerpc cross toolchain),
+jit/hle-table.inc (made inside a glibc guest), and app/Licences.json, which
+has its own check (check-licences.py).
 
 Usage: tools/check-generated.py [-v] [NAME...]   (NAME: a substring of the
 checked-in path, to run some of them)

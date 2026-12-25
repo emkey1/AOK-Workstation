@@ -21,6 +21,7 @@ cat /proc/ish/arch           # every process's guest architecture, one line each
 cat /proc/ish/host_ports     # Mach port usage -- a leak diagnostic
 cat /proc/ish/host_fds       # the host descriptors behind the guest's open files, and the host's limit
 cat /proc/ish/fault_reports  # which program faults dmesg reports: unhandled (default), all, none
+cat /proc/ish/missing        # system calls programs made that AOK does not have
 cat /proc/ish/host_vm        # where the app's own memory is -- GPU included
 cat /proc/ish/hle            # 1 when libc calls are run as host code
 ```
@@ -100,6 +101,33 @@ echo unhandled > /proc/ish/fault_reports  # back to the default
 
 `none` silences them all. The second line of the file counts the reports the
 limit has dropped. For the CLI, `ISH_FAULT_REPORTS=all` sets it from the start.
+
+## What a program asked for and AOK does not have
+
+A program that makes a system call AOK lacks is told so (`ENOSYS`), and most
+programs then do without. `missing` lists those calls, so that a program which
+misbehaves quietly can be explained:
+
+```sh
+cat /proc/ish/missing
+# arm64 444 landlock_create_ruleset 2 pacman
+# arm64 262 fanotify_init 1 systemd-udevd
+```
+
+Each line is the architecture, the call's number and name, how many times it
+was made, and the program. `native` in place of an architecture is a program
+that runs as host code. A line here is not a fault by itself: libraries try
+some of these calls in every program and expect to be refused. To see what one
+program asks for, forget the rest first:
+
+```sh
+echo clear > /proc/ish/missing   # as root
+the-program
+cat /proc/ish/missing
+```
+
+It holds 512 lines, then counts what it had no room for as `untracked`. If you
+report a program that does not work, this file is worth sending with it.
 
 ## Battery, heat and the time zone
 

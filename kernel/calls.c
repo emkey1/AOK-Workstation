@@ -5,6 +5,7 @@
 #include "app/DiagnosticsBridge.h"
 #include "jit/jit.h"
 #include "kernel/calls.h"
+#include "kernel/missing_calls.h"
 #include "kernel/ppc64_syscalls.h"
 #include "kernel/rseq.h"
 #include "kernel/seccomp.h"
@@ -911,6 +912,8 @@ sqword_t syscall_dispatch_native(qword_t syscall_num, const qword_t raw_args[6])
         }
     }
 
+    if (unlikely(result == _ENOSYS) && !seccomp_exempt(syscall_num))
+        missing_call_note(MISSING_NATIVE, syscall_num);
     STRACE(" = 0x%llx\n", (unsigned long long) result);
     return result;
 }
@@ -1291,6 +1294,47 @@ static enum seccomp_verdict seccomp_check_guest_syscall(struct cpu_state *cpu,
     return v;
 }
 
+// What the call just dispatched left as its answer, with an errno negative.
+static sqword_t syscall_result_read(const struct cpu_state *cpu, enum guest_abi abi) {
+    switch (abi) {
+        case GUEST_ABI_AMD64: return (sqword_t) cpu->amd64_regs[amd64_rax];
+        case GUEST_ABI_ARM64: return (sqword_t) cpu->arm64_regs[arm64_x0];
+        case GUEST_ABI_RISCV64: return (sqword_t) cpu->riscv64_regs[riscv64_a0];
+        case GUEST_ABI_PPC64: return (sqword_t) ppc64_syscall_result_read(cpu);
+        default: return (sdword_t) cpu->eax;
+    }
+}
+
+// Whether the call returns to where a signal interrupted, so that what is in
+// the result register afterwards is the interrupted code's.
+static bool syscall_is_sigreturn(enum guest_abi numbering, qword_t syscall_num) {
+    switch (numbering) {
+        case GUEST_ABI_AMD64: return syscall_num == 15;
+        case GUEST_ABI_ARM64:
+        case GUEST_ABI_RISCV64: return syscall_num == 139;
+        default: return syscall_num == 119 || syscall_num == 173;
+    }
+}
+
+// For /proc/ish/missing (kernel/missing_calls.c).
+static void note_missing_syscall(const struct cpu_state *cpu,
+        const struct syscall_abi_dispatch *dispatch, qword_t syscall_num) {
+    // A tracer skips a call by making its number -1.
+    if ((sdword_t) syscall_num == -1 || syscall_is_sigreturn(dispatch->numbering, syscall_num))
+        return;
+    switch (dispatch->abi) {
+        case GUEST_ABI_AMD64: missing_call_note(MISSING_AMD64, syscall_num); break;
+        case GUEST_ABI_ARM64: missing_call_note(MISSING_ARM64, syscall_num); break;
+        case GUEST_ABI_RISCV64: missing_call_note(MISSING_RISCV64, syscall_num); break;
+        // Its own number, not the amd64 one that serves it.
+        case GUEST_ABI_PPC64: missing_call_note(MISSING_PPC64, cpu->ppc64_gpr[0]); break;
+        default: missing_call_note(MISSING_I386, syscall_num); break;
+    }
+}
+
+static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_dispatch *dispatch,
+        qword_t syscall_num);
+
 void handle_syscall_interrupt(struct cpu_state *cpu) {
     // A pending restart ends here. Its cancellation (receive_signal) only means
     // anything between the rewind and the syscall instruction running again,
@@ -1322,7 +1366,6 @@ void handle_syscall_interrupt(struct cpu_state *cpu) {
     }
 
     qword_t raw_args[6];
-    dword_t args[6];
     qword_t syscall_num = dispatch->syscall_number(cpu);
     if (unlikely(guestprof_on))
         guestprof_state_syscall((unsigned long) syscall_num);
@@ -1382,6 +1425,21 @@ void handle_syscall_interrupt(struct cpu_state *cpu) {
             ptrace_syscall_stop(cpu);
         return;
     }
+
+    // Every way of answering a call is in run_guest_syscall, so one look at
+    // the result finds each ENOSYS. On arm64, riscv64 and ppc64 the result
+    // register is also the first argument's, and a call that writes no result
+    // (a restart) leaves it: one that held -ENOSYS already says nothing.
+    sqword_t before = syscall_result_read(cpu, dispatch->abi);
+    run_guest_syscall(cpu, dispatch, syscall_num);
+    if (unlikely(syscall_result_read(cpu, dispatch->abi) == _ENOSYS) && before != _ENOSYS)
+        note_missing_syscall(cpu, dispatch, syscall_num);
+}
+
+static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_dispatch *dispatch,
+        qword_t syscall_num) {
+    qword_t raw_args[6];
+    dword_t args[6];
     if (syscall_num >= dispatch->num_syscalls) {
         // ENOSYS, not SIGSYS. Linux answers an unknown syscall number with
         // -ENOSYS and nothing else -- SIGSYS is seccomp's, and a kernel does

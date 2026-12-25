@@ -71,6 +71,7 @@ kernel_src = files(
     'rseq.c',
     'ipc_ns.c',
     'mqueue.c',
+    'missing_calls.c',
 ) + [
     # Generated: the vDSO images vdso.c embeds, the SmallCLUE version for
     # native_root.c, and native_syscall.c's syscall numbers. They produce no

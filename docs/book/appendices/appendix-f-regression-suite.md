@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-699 C programs in `tests/manual/`, of which **648 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+702 C programs in `tests/manual/`, of which **651 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -106,6 +106,7 @@ does not say what it is for.
 | `devtmpfs_mount.c` | yes | devtmpfs_mount.c — regression lock for mounting devtmpfs. |
 | `dir_tmpfs.c` | yes | Directory records, a faulting read, and two things tmpfs could not do. |
 | `dirfd_position.c` | yes | A directory's position is a cookie, and lseek has to report it. |
+| `epoll_close_race.c` | yes | epoll_close_race: one process closes an epoll descriptor while another exits holding the last reference to files that epoll set watches. |
 | `epoll_ctl_race.c` | — | Concurrent epoll_ctl on one epoll instance, the Go netpoller's pattern: many threads each ADD a socket, then DEL it, as fast as they can, while... |
 | `epoll_data_layout.c` | yes | epoll_event guest-ABI layout: epoll_data must round-trip epoll_ctl -> epoll_wait bit-exact (kernel/epoll.c). Linux packs struct epoll_event (12... |
 | `epoll_dup_add.c` | yes | epoll_dup_add: Linux keys epoll membership by the (fd number, open file description) pair, so dup'd fds -- stdout and stderr are typically dups of... |
@@ -116,6 +117,7 @@ does not say what it is for.
 | `epoll_mod_wake.c` | yes | epoll_mod_wake: arming an already-ready emulated fd (eventfd) via EPOLL_CTL_MOD must wake a thread already blocked in epoll_wait on that set. AOK... |
 | `epoll_nested.c` | yes | Epoll-inside-epoll readiness, the exact topology systemd boots with: sd-event's epoll registers libmount's mount-monitor epoll fd (level-triggered... |
 | `epoll_oneshot_rearm.c` | yes | epoll_oneshot_rearm: after an EPOLLONESHOT event is delivered, the fd must stay REGISTERED in the epoll so EPOLL_CTL_MOD can re-arm it (Linux... |
+| `epoll_quiet_set.c` | yes | epoll_quiet_set: an epoll set of many quiet files and one busy one, which is what wineserver, a web server and every event loop with idle... |
 | `evdev_gamepad.c` | yes | The virtual gamepad as an evdev device: /dev/input/event0 (13:64) and its /sys/class/input description, as a game finds and reads it. |
 | `eventfd_interrupt.c` | yes | A signal interrupting a blocked eventfd read or poll: EINTR without SA_RESTART, the read restarted with it, on the main thread and on a waiter thread. |
 | `exec_cred_ids.c` | yes | exec_cred_ids.c -- what an exec leaves in the saved and filesystem ids, and in AT_SECURE, set-id file or not. |
@@ -226,6 +228,7 @@ does not say what it is for.
 | `memfd_mmap.c` | yes | memfd_create + mmap: anonymous memory-backed files. |
 | `memfd_seal_maps.c` | yes | memfd_seal_maps.c -- a memfd's seals hold against mappings, and a mapping that may not write may not punch either. Linux: once F_SEAL_WRITE or... |
 | `meminfo_scaling.c` | yes | Reading /proc/meminfo must not cost more because something big is mapped, and its Shmem, AnonPages and Mapped lines must come back to where they... |
+| `missing_calls.c` | yes | /proc/ish/missing counts the system calls AOK answered with ENOSYS, by architecture, call and program. |
 | `mlock_accounting.c` | yes | mlock(2) as the process can see it: VmLck in /proc/self/status, Locked and "lo" in smaps, and the region boundaries in maps -- and the lock... |
 | `mm_huge_ranges.c` | yes | mm_huge_ranges.c -- mincore, madvise, process_madvise and msync over ranges far larger than anything resident. Reserving address space costs... |
 | `mmap_conventions.c` | yes | Memory-mapping calls that answered without looking. |

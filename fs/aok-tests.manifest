@@ -410,6 +410,7 @@ scm_rights_stress.c            run
 scm_rights_bad_fd.c            run
 host_fd_limit.c                run
 fault_report_policy.c          run root
+missing_calls.c                run root
 scm_rights_pidfd.c             run
 fs_conformance.c               run
 process_conformance.c          run
