@@ -1,6 +1,8 @@
 # Finding kernel gaps with other distributions
 
-A plan, 2026-12-25. Nothing in it has been run yet.
+A plan, 2026-12-25. **Steps 1 and 2 are done** (2026-12-25): `/proc/ish/missing`
+and `tools/distro-gap.py`. No unsupported distribution has been run yet, and the
+script's systemd checks have not run anywhere yet, since no root here has it.
 
 **The idea.** AOK-Workstation supports Devuan and Alpine, and tests on them. Both
 avoid systemd, and neither is quick to use new kernel features. Other
@@ -26,12 +28,31 @@ From reading the source and the systemd documentation, before any run:
 | No `io_uring` or `bpf` | mostly optional; programs fall back |
 | `systemctl poweroff` left the guest running, seen once (docs/TODO.md) | every systemd distribution |
 
+## What the script found on Devuan
+
+Step 2 was only to prove the script, on Devuan 6 amd64, but a supported root has
+gaps too. 39 checks pass on both AOK and Linux 6.12; these do not:
+
+| Gap | Label |
+| --- | --- |
+| Programs built with AddressSanitizer stop as they start, on arm64 and amd64: the main stack lies where ASan maps its shadow | Wrong |
+| overlayfs; `unshare -C` and `-T` (cgroup and time namespaces); `cgroup.freeze` and `cgroup.kill` | Missing |
+
+On the fuller test roots, by itself, it also found: `fanotify`; `chattr` and
+`lsattr` ("Not a tty"); `chrt -p` on Alpine (`sched_getattr`); and the loopback
+interface being called `lo0`, as the Mac calls it, so that `ip addr show lo` fails.
+These have not been compared with Linux in the same root.
+
+Planted faults were all caught: a kernel whose `flock` grants every lock, and a
+root with a wrong mode, a wrong owner and a file missing.
+
 ## How a failure is judged
 
 The same tarball runs on real Linux, with the same checks, and the two results
 are compared line by line. A failure that real Linux shares is dropped.
 
-- amd64: camd, in Docker with systemd as process 1 (Linux 6.12).
+- amd64: camd, in Docker with the root's own init as process 1 (Linux 6.12). The
+  container is not privileged, because camd runs other services.
 - arm64: a Linux VM on a Mac (colima).
 
 Each difference that is left gets one label:
@@ -79,12 +100,13 @@ One script, the same for every distribution and for real Linux:
 
 ## Steps
 
-1. **Make AOK report what it lacks.** Today most unanswered calls are silent, so
-   a program that falls back leaves no trace. Add `/proc/ish/missing`: each
-   unanswered call, which program made it, how often. It also helps with
-   ordinary bug reports.
-2. **Write the script and prove it.** Run it on Devuan and on real Linux first.
-   It must pass there, and must catch a fault planted on purpose.
+1. **Make AOK report what it lacks. Done.** `/proc/ish/missing` has each
+   unanswered call, which program made it and how often (`kernel/missing_calls.c`;
+   for users, `opt/AOK/docs/proc-ish.md`).
+2. **Write the script and prove it. Done.** `tests/distro/distro-check.sh` runs
+   in the root; `tools/distro-gap.py` runs it on both sides and writes the
+   report, in about 40 seconds:
+   `tools/distro-gap.py all --tar ROOT.tar.xz --out build/distro/NAME --host camd`
 3. **First three:** Debian, Ubuntu, Fedora. Label the differences, fix the
    "Wrong" ones, queue the rest. **Stop here and decide** whether the yield
    justifies the others.
