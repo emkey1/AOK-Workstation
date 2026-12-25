@@ -782,7 +782,7 @@ dword_t sys_move_mount_guest(fd_t from_dfd, guest_addr_t from_path_addr, fd_t to
 
     // The same rule sys_mount_guest applies to devtmpfs, or this API would be
     // a way around it: a devtmpfs must not be moved on top of a /dev that is
-    // already populated. Leave the mount detached and repair in place instead.
+    // already populated. Leave the mount detached and mount /dev in place.
     //
     // A caller doing this for real still holds the fsmount fd (that is how
     // the API works), and that fd holds a reference, so the staged mount goes
@@ -790,14 +790,18 @@ dword_t sys_move_mount_guest(fd_t from_dfd, guest_addr_t from_path_addr, fd_t to
     // it is torn down, where a plain umount could only have answered EBUSY
     // and left it there for good.
     if (mount_fs_at(from_point) == &devtmpfs && devtmpfs_target_is_populated(to_point)) {
+        int flags = 0;
         lock(&mounts_lock, 0);
         struct mount *staged = mount_at_point_locked(from_point);
-        if (staged != NULL && staged->detached)
-            mount_remove_lazy(staged);
+        if (staged != NULL) {
+            flags = staged->flags;
+            if (staged->detached)
+                mount_remove_lazy(staged);
+        }
         unlock(&mounts_lock);
-        devtmpfs_repair_nodes(to_point);
+        err = devtmpfs_mount_over_populated(to_point, flags);
         proc_mountinfo_notify_changed();
-        return 0;
+        return err;
     }
 
     err = mount_relocate(from_point, to_point);

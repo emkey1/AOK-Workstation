@@ -13,10 +13,10 @@
 // devtmpfs is now a real filesystem (tmpfs that publishes AOK's device nodes
 // at mount time, the way the real one mirrors the kernel's device model),
 // with one deliberate exception: mounting it over a /dev that is ALREADY
-// populated stays a no-op, because AOK's main /dev holds live state (POSIX
-// shared memory under /dev/shm, the devpts mount, whatever the user put
-// there) that a fresh mount cannot carry over. That case repairs any missing
-// nodes in place instead.
+// populated mounts that same directory in place, because AOK's main /dev holds
+// live state (POSIX shared memory under /dev/shm, the devpts mount, whatever
+// the user put there) that a fresh mount cannot carry over. That case repairs
+// any missing nodes too.
 //
 // Asserted here:
 //   - /proc/filesystems lists devtmpfs (init scripts gate on this before
@@ -26,8 +26,10 @@
 //   - the mount is recorded: it shows in /proc/mounts, and umount undoes it
 //   - mode= is honored on the mount root
 //   - fsopen("devtmpfs") resolves instead of failing ENODEV
-//   - [AOK] a mount over an already-populated /dev is a no-op that preserves
-//     the existing contents, and repairs missing nodes in place
+//   - [AOK] a mount over an already-populated /dev preserves the existing
+//     contents and repairs missing nodes in place, and is a mount point all
+//     the same: listed as devtmpfs, and its propagation can be set, which
+//     systemd does to /dev before it gives any service its credentials
 //   - [AOK] a directory holding a regular-file stand-in at "null" does NOT
 //     count as populated, so it gets a real mount
 //
@@ -239,12 +241,26 @@ int main(int argc, char **argv) {
         return finish_suite("devtmpfs_mount");
     }
     write_file("live/MARKER", "keepme");
+    // What is mounted below keeps showing, as /dev/pts must.
+    mkdir("live/below", 0755);
+    is_ok("live.below", mount("below", "live/below", "tmpfs", 0, NULL));
+    write_file("live/below/INNER", "inner");
     is_ok("live.mount", mount("devtmpfs", "live", "devtmpfs", 0, NULL));
     check("live.marker_survives", file_has("live/MARKER", "keepme"));
     char live_abs[128];
     snprintf(live_abs, sizeof live_abs, "%s/live", base);
-    check("live.not_mounted_over", !file_mentions("/proc/mounts", live_abs));
-    // ...and the no-op still repairs what the directory was missing, which is
+    char live_line[160];
+    snprintf(live_line, sizeof live_line, "devtmpfs %s devtmpfs rw", live_abs);
+    check("live.listed", file_mentions("/proc/mounts", live_line));
+    check("live.below_survives", file_has("live/below/INNER", "inner"));
+    is_ok("live.propagation", mount(NULL, "live", NULL, MS_REC | MS_SLAVE, NULL));
+    check("live.busy_below", umount("live") == -1 && errno == EBUSY);
+    is_ok("live.umount_below", umount("live/below"));
+    is_ok("live.again", mount("devtmpfs", "live", "devtmpfs", 0, NULL));
+    is_ok("live.umount", umount("live"));
+    check("live.mounted_once", !file_mentions("/proc/mounts", live_abs));
+    check("live.marker_after", file_has("live/MARKER", "keepme"));
+    // ...and it still repairs what the directory was missing, which is
     // the half that helps a partially-populated chroot /dev.
     check("live.repaired_null", is_chr("live/null", 1, 3));
     write_file("live/null", "discard me");
@@ -273,7 +289,8 @@ int main(int argc, char **argv) {
                     MOVE_MOUNT_F_EMPTY_PATH);
             is_ok("move_mount.accepted", r);
             check("move_mount.marker_survives", file_has("live/MARKER", "keepme"));
-            check("move_mount.not_mounted_over", !file_mentions("/proc/mounts", live_abs));
+            check("move_mount.listed", file_mentions("/proc/mounts", live_line));
+            is_ok("move_mount.umount", umount("live"));
             close(mfd);
             // Known deviation, asserted as a deviation so it can't drift
             // unnoticed: the rejected mount stays parked at its private

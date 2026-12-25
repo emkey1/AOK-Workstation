@@ -796,6 +796,10 @@ static int do_umount_flags(const char *point, bool lazy) {
     // in when the mount above it is unmounted (Linux's MNT_LOCKED).
     if (mount->locked && guest_umount)
         return _EINVAL;
+    // Nor from over what is mounted in it, which would be left at a point that
+    // names nothing.
+    if (guest_umount && !lazy && mount_has_submounts_locked(mount))
+        return _EBUSY;
     // Under a shared mount: the same mount under each of its peers and
     // slaves goes too (Linux's propagate_umount). They go as one: each copy
     // is a bind of the original and holds it, so every one of them would

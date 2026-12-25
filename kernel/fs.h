@@ -438,6 +438,14 @@ static inline const char *mount_display_source(struct mount *mount) {
 // /proc/self/mountinfo, leaving mount->source (the host path the filesystem
 // code opens) alone. Takes mounts_lock, so call it without the lock held.
 int mount_set_display_source(const char *point, const char *display_source);
+// Is this AOK's own /dev, which a guest mounted devtmpfs on? It is a bind of
+// the directory on itself (devtmpfs_mount_over_populated in fs/mount.c), told
+// apart by the name it is given, which every copy of a mount and a saved
+// session carry already. The listings show it as the devtmpfs it stands for.
+static inline bool mount_is_devtmpfs_in_place(const struct mount *mount) {
+    return mount->bind_origin != NULL && mount->display_source != NULL &&
+        strcmp(mount->display_source, "devtmpfs") == 0;
+}
 
 // True if a filesystem is mounted at exactly `point` ("/" accepted for the
 // root). Takes mounts_lock, so call it without the lock held.

@@ -30,10 +30,14 @@ bool mount_param_flag(const char *info, const char *flag) {
 // with an empty-but-for-our-nodes tmpfs would hide all of that to publish
 // device nodes that are, by definition, already present.
 //
-// So: if the target already holds real device nodes, keep the mount a no-op
-// (the behavior that has been shipping since e1b56bf9, when rejecting it with
-// EINVAL was found to freeze systemd's boot outright) and merely repair any
-// missing nodes in place. Otherwise -- an empty /dev, or one holding the
+// So: if the target already holds real device nodes, the directory itself is
+// what gets mounted there: a bind of it on itself, with any missing node
+// repaired (devtmpfs_mount_over_populated). Everything in it stays, and it is
+// a mount point, as /dev always is on Linux. Succeeding without mounting
+// anything, as this did before, was not enough: systemd sets the propagation
+// of /dev before it gives a service its credentials, that is EINVAL on a
+// directory that is not a mount point, and journald, sysctl, sysusers and
+// tmpfiles all failed to start. Otherwise -- an empty /dev, or one holding the
 // regular-file stand-ins a Docker-exported tarball ships instead of real
 // nodes -- do a real mount, which is the case that was silently broken:
 // mounting devtmpfs there used to "succeed" and leave the directory empty.
@@ -94,6 +98,27 @@ static void devtmpfs_repair_nodes(const char *point) {
 // recursive propagation change (mount --make-rprivate) is still accepted as a
 // no-op, but the bind path does act on it (bind_replicate_submounts).
 #define MS_IGNORED (MS_SYNCHRONOUS_|MS_MANDLOCK_|MS_DIRSYNC_|MS_NOSYMFOLLOW_|MS_REC_|MS_POSIXACL_|MS_I_VERSION_|MS_KERNMOUNT_|MS_LAZYTIME_)
+
+static int do_bind_mount(const char *norm_source, const char *point, const char *info, int flags);
+
+// See devtmpfs_target_is_populated. `flags` are those of the mount(2) call or of the fsmount().
+static int devtmpfs_mount_over_populated(const char *point, int flags) {
+    devtmpfs_repair_nodes(point);
+    // Mounted already, by an earlier call or by whoever made this root's /dev.
+    if (mount_exists_at_point(point))
+        return 0;
+    int err = do_bind_mount(point, point, "", flags & MS_FLAGS);
+    if (err < 0)
+        return err;
+    mount_set_display_source(point, "devtmpfs");
+    // Unlike a mount that shows something else, this one covers nothing: what
+    // is mounted below (/dev/pts, /dev/shm) is below it now.
+    lock(&mounts_lock, 0);
+    mount_propagate_at_locked(point, false);
+    unlock(&mounts_lock);
+    proc_mountinfo_notify_changed();
+    return 0;
+}
 
 // Create a bind mount at `point` aliasing the already-normalized guest path
 // `norm_source`. The bind carries no backing of its own: it shares the source's
@@ -476,10 +501,8 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
     // mount_find() and takes mounts_lock (it isn't recursive). MS_MOVE/MS_REMOUNT
     // name an existing mount rather than creating one, so they skip this.
     if (strcmp(type, "devtmpfs") == 0 && !(flags & (MS_MOVE_ | MS_REMOUNT_)) &&
-            devtmpfs_target_is_populated(point)) {
-        devtmpfs_repair_nodes(point);
-        return 0;
-    }
+            devtmpfs_target_is_populated(point))
+        return devtmpfs_mount_over_populated(point, flags);
 
     lock(&mounts_lock, 0);
     if (flags & MS_MOVE_) {

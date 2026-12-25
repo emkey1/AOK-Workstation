@@ -1075,6 +1075,10 @@ static bool proc_mount_point_in_root(const char *point, const char *root, char *
     return true;
 }
 
+static const char *mount_fs_name(const struct mount *mount) {
+    return mount_is_devtmpfs_in_place(mount) ? "devtmpfs" : mount->fs->name;
+}
+
 int proc_show_mounts(struct proc_entry *entry, struct proc_data *buf) {
     char root_path[MAX_PATH + 1];
     int err = proc_mounts_root(entry, root_path);
@@ -1112,7 +1116,7 @@ int proc_show_mounts(struct proc_entry *entry, struct proc_data *buf) {
         proc_print_escaped(buf, source[0] == '\0' ? "/" : source);
         proc_printf(buf, " ");
         proc_print_escaped(buf, point);
-        proc_printf(buf, " %s ", mount->fs->name);
+        proc_printf(buf, " %s ", mount_fs_name(mount));
         bool at_start = true;
         proc_printf_comma(buf, &at_start, "%s", mount->flags & MS_READONLY_ ? "ro" : "rw");
         if (mount->flags & MS_NOSUID_)
@@ -1251,7 +1255,8 @@ int proc_show_mountinfo(struct proc_entry *entry, struct proc_data *buf) {
         // -- bind_prefix, which do_bind_mount already resolved through any
         // bind the source was itself reached by, so a bind of a bind names
         // the same directory. Linux: "229 39 254:3 /bp-src /tmp/bp-dst".
-        const char *root = mount->bind_origin != NULL ? mount->bind_prefix : "/";
+        const char *root = mount->bind_origin != NULL && !mount_is_devtmpfs_in_place(mount) ?
+            mount->bind_prefix : "/";
         proc_print_escaped(buf, root[0] == '\0' ? "/" : root);
         proc_printf(buf, " ");
         proc_print_escaped(buf, point);
@@ -1270,7 +1275,7 @@ int proc_show_mountinfo(struct proc_entry *entry, struct proc_data *buf) {
             proc_printf(buf, " master:%d", mount->master_id);
         if (mount->unbindable)
             proc_printf(buf, " unbindable");
-        proc_printf(buf, " - %s ", mount->fs->name);
+        proc_printf(buf, " - %s ", mount_fs_name(mount));
         const char *source = mount_display_source(mount);
         proc_print_escaped(buf, source[0] == '\0' ? "/" : source);
         proc_printf(buf, " %s", mount->flags & MS_READONLY_ ? "ro" : "rw");
