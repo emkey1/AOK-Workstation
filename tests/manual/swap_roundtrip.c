@@ -49,16 +49,15 @@
 //
 //     ISH_GUEST_SWAP_MB=256 ./build/ish -f <root> /AOK/tests/swap_roundtrip
 //
-// ON AN INSTALLED APP THIS TEST SKIPS, and that is correct rather than a gap in
-// the gate. /proc/ish/swap_evict is gated on swap_guest_control, which
-// kernel/swap.c sets only on the ISH_GUEST_SWAP_MB branch -- the CLI and Xcode
-// path -- and never on the Settings branch an App Store install takes. The
-// comment on the handler gives the reason: forcing another process's memory out
-// to storage would let any guest root process spend the user's flash write
-// budget on any pid it liked. So a device run reports SKIP with EPERM, and the
-// round trip has to be exercised from a CLI or Xcode launch. Verified on both:
-// SKIP with `Operation not permitted` on an M4 iPad Pro with swap on, PASS from
-// the CLI.
+// IN AN APP OPENED FROM THE HOME SCREEN THIS TEST SKIPS. /proc/ish/swap_evict is
+// gated on swap_guest_control, which kernel/swap.c sets only for a launch with
+// ISH_GUEST_SWAP_MB in its environment. The comment on the handler gives the
+// reason: forcing another process's memory out to storage would let any guest root
+// process spend the user's flash write budget on any pid it liked. On a device,
+// launch the app with the variable, as tools/run-guest-gate.sh --device-id does:
+//
+//     xcrun devicectl device process launch --device <id> --terminate-existing \
+//         --environment-variables '{"ISH_GUEST_SWAP_MB":"256"}' app.ish.iSH-AOK
 
 #define _GNU_SOURCE
 
@@ -201,12 +200,12 @@ int main(int argc, char **argv) {
         // Nothing was paged out, so reading the region back would prove
         // nothing. A pass here would be a lie -- see the header.
         if (evict_err == EPERM) {
-            // The expected answer on an installed app -- see the header. Say so
+            // The expected answer without the variable -- see the header. Say so
             // explicitly, because "nothing was evicted" in a device gate log
             // otherwise reads as a broken pager.
             printf("swap_roundtrip: SKIP (/proc/ish/swap_evict is EPERM: the "
-                   "forced-eviction control is a CLI/Xcode-only development "
-                   "gate, not reachable from an installed app)\n");
+                   "forced-eviction control needs a launch with "
+                   "ISH_GUEST_SWAP_MB set)\n");
         } else {
             printf("swap_roundtrip: SKIP (nothing was evicted in %d sweeps%s; "
                    "bytes_written stayed at %llu, so the round trip was never "

@@ -30,7 +30,13 @@
 #   tools/run-guest-gate.sh --only arm64    # one root, by name
 #   tools/run-guest-gate.sh --parallel      # run the local legs at once
 #   tools/run-guest-gate.sh --unpriv        # add an UNPRIVILEGED leg (see below)
-#   tools/run-guest-gate.sh --device m4pt   # also run it on a device over ssh
+#   tools/run-guest-gate.sh --only config   # just the opt-in passes, on every root
+#   tools/run-guest-gate.sh --device m4pt --device-id <udid> [--device-root <name>]
+#                                           # also run it on a device: over ssh, and
+#                                           # relaunched over the cable for the opt-in
+#                                           # passes. The root is the one to boot, and
+#                                           # the default one is back up at the end.
+#   tools/run-guest-gate.sh --only device --device ...      # that leg alone
 #   tools/run-guest-gate.sh --only native   # just the native-mode leg
 #
 # The native leg (native mode, docs/native_mode_plan.md) runs in a root built
@@ -72,6 +78,8 @@ UNPRIV=0
 ONLY=
 DEVICE=
 DEVICE_PORT=${GATE_DEVICE_PORT:-1022}
+DEVICE_ID=${GATE_DEVICE_ID:-}
+DEVICE_ROOT=${GATE_DEVICE_ROOT:-}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -80,8 +88,10 @@ while [ $# -gt 0 ]; do
         --unpriv|--unprivileged) UNPRIV=1 ;;
         --only)    shift; ONLY=${1:-} ;;
         --device)  shift; DEVICE=${1:-} ;;
+        --device-id) shift; DEVICE_ID=${1:-} ;;
+        --device-root) shift; DEVICE_ROOT=${1:-} ;;
         --port)    shift; DEVICE_PORT=${1:-1022} ;;
-        -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,/^set -u/p' "$0" | sed '$d'; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -99,7 +109,7 @@ legs_run=0
 # Is this leg wanted, and does its root exist?
 leg_wanted() {
     [ -d "$2" ] || return 1
-    if [ -n "$ONLY" ] && [ "$ONLY" != "$1" ]; then return 1; fi
+    if [ -n "$ONLY" ] && [ "$ONLY" != "$1" ] && [ "$ONLY" != config ]; then return 1; fi
     return 0
 }
 
@@ -111,29 +121,143 @@ leg_run() {
     echo $? > "$LOGDIR/$1.rc"
 }
 
-# A run of just the tests that need the emulator started a particular way.
+# Runs of just the tests that need the emulator started a particular way.
 #
-# Eight tests used to skip in EVERY gate run, and all eight for the same reason:
-# the feature each covers is opt-in, and the gate started the emulator without
-# it. That is not a skip to tolerate -- it is the gate quietly declining to test
-# swap, compressed memory, the crypto and pixman accelerators, the memory guard
-# and cross-device rename, while reporting a clean sweep. A skip is an untested
-# claim wearing a pass's clothes.
+# Ten tests skip in a plain suite run, all for the same reason: the feature each
+# covers is off by default. That is not a skip to tolerate -- it is the gate quietly
+# declining to test swap, compressed memory, the accelerators, the memory guard and
+# cross-device rename, while reporting a clean sweep. A skip is an untested claim
+# wearing a pass's clothes.
+#
+# On EVERY root, and on the device (the maintainer's rule, 2026-12-24). These ran in
+# one root until then, on the argument that the features are the kernel's and not an
+# architecture's; the frame that is evicted under a JIT, and the syscall the
+# accelerators add, are both.
 #
 # They cannot share one environment. swap_roundtrip needs a swap FILE and
-# zram_idle_reclaim needs there to be none, and both knobs are read once when
-# the emulator boots -- so a per-test env inside the runner could not work even
-# in principle. Each configuration is its own short run of only the tests it
+# zram_idle_reclaim needs there to be none, and both knobs are read once when the
+# emulator boots. So each configuration is its own short run of only the tests it
 # makes runnable.
+#
+# The memory budget is pinned rather than inherited. On a Mac the CLI's budget is
+# whatever the host has, which makes "is the guard engaged" and "is there room to go
+# cold" depend on what else is running; the compression tests need a known headroom
+# to sit in, and mem_guard_small_growth needs the guard armed at all.
+CONFIGS="zram zswap memguard features"
+config_tests() {
+    case "$1" in
+        # A pool and NO file, so nothing can reach flash.
+        zram)     echo zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim ;;
+        # The compressed tier in front of a real swap file.
+        zswap)    echo swap_roundtrip,zswap_roundtrip,zswap_fork_cow ;;
+        # The growth guard only exists when there is a budget to be near the end of.
+        memguard) echo mem_guard_small_growth ;;
+        # A second fakefs mount, so rename across devices is really across; the two
+        # accelerators; and a shared realfs mount, mounted the way the app mounts
+        # /AOK/persist, which the CLI does not have.
+        features) echo mount_cross_dev,aes_gcm_accel,pixman_accel,pixman_shim,realfs_shared_owner ;;
+    esac
+}
+config_env() {
+    case "${2:-}$1" in
+        zram)     echo "ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=1200 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
+        zswap)    echo "ISH_GUEST_SWAP_MB=256 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=1200 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
+        memguard) echo "ISH_GUEST_MEM_BUDGET_MB=512 ISH_GUEST_MEM_HEADROOM_MB=256" ;;
+        # "config_env <c> device". The app holds about 1.1 GB before the guest does
+        # anything (an M4 iPad, 2026-12-25), so under the budgets above it starts with
+        # the guard on, or too near it, and with the first of them its sshd never came
+        # up. Swap is named each time: left out, the device's own Settings decide.
+        devicezram)     echo "ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=2600 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
+        devicezswap)    echo "ISH_GUEST_SWAP_MB=256 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=2600 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
+        devicememguard) echo "ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=0 ISH_GUEST_MEM_BUDGET_MB=2048 ISH_GUEST_MEM_HEADROOM_MB=256" ;;
+    esac
+}
+
+# leg_run_configs <leg> <root>: every configuration, in logs named config-<c>-<leg>.
+#
 # NOTE the variable names. POSIX sh functions have no locals, so `name=$1` here
 # would clobber the `name` its caller is still using -- which it did, turning
 # config-zram into config-config-zram and reading a log that does not exist.
-leg_run_config() {
-    _cfg_log=$1; _cfg_root=$2; _cfg_only=$3; shift 3
-    env "$@" "$ISH" -f "$_cfg_root" /bin/sh -c \
-        "$cfg_guest_env /AOK/tests/setup-regressions.sh --run --only $_cfg_only 2>&1" \
-        > "$LOGDIR/$_cfg_log.log" 2>&1
-    echo $? > "$LOGDIR/$_cfg_log.rc"
+leg_run_configs() {
+    # The second root is made for this leg out of nothing, so that no two legs, and
+    # no suite, have the same one open.
+    _cfg_second=$LOGDIR/second-$1
+    _cfg_shared=$LOGDIR/realmnt-$1
+    rm -rf "${_cfg_second:?}"
+    mkdir -p "$_cfg_shared"
+    tar -cf "$LOGDIR/empty-$1.tar" -T /dev/null
+    "$REPO/build/tools/fakefsify" "$LOGDIR/empty-$1.tar" "$_cfg_second" ||
+        echo "no second root: build/tools/fakefsify is missing or failed -- run a BARE 'ninja -C build' once"
+    for _cfg in $CONFIGS; do
+        _cfg_guest=
+        # The guest does not inherit the host's environment: this one is told where
+        # the shared mount is on its command line.
+        [ "$_cfg" = features ] && _cfg_guest=REALFS_SHARED=/realmnt
+        (
+            if [ "$_cfg" = features ]; then
+                export ISH_FAKE_MNT2="$_cfg_second" ISH_CRYPTO_ACCEL=1 ISH_PIX_ACCEL=1 \
+                    ISH_REAL_MNT="$_cfg_shared" ISH_REAL_MNT_SHARED=1
+            fi
+            # shellcheck disable=SC2046 # one word per variable, on purpose
+            exec env $(config_env "$_cfg") "$ISH" -f "$2" /bin/sh -c \
+                "$_cfg_guest /AOK/tests/setup-regressions.sh --run --only $(config_tests "$_cfg") 2>&1"
+        ) > "$LOGDIR/config-$_cfg-$1.log" 2>&1
+        echo $? > "$LOGDIR/config-$_cfg-$1.rc"
+    done
+}
+
+# The names of the tests a log says were skipped, one line each. The runner prints
+# two SKIP lines a test, its own and the test's.
+skipped_in() {
+    grep -hoE '^[a-z0-9_]+: SKIP' "$1" 2>/dev/null | cut -d: -f1 | sort -u
+}
+
+# ---- no test may end the run un-run -----------------------------------------
+#
+# A skip is counted as a failure, unless the same leg's own configuration passes ran
+# the test.
+#
+# THE RULE IS NOT "PASSED SOMEWHERE", and the first version was, which is worth
+# recording because it looked right and had a hole. Judged that way, bcd_adjust
+# slipped through: it skipped on both amd64 legs with "BCD adjusts are invalid
+# in 64-bit mode" and passed on i386, so "passed somewhere" was satisfied while
+# the test had never run on amd64 at all. The second version took a configuration
+# pass on ONE root as an excuse for every other, which is the same hole.
+#
+# The remedy for a name appearing below is one of two, never a third: give it an
+# environment in the configuration passes, or take it off the list (the manifest's
+# run=ARCHES) where it cannot run. A test that must not run is not a test.
+#
+# The unprivileged leg is a deliberately reduced environment whose whole point is
+# that some tests cannot run, so its skips are not counted.
+#
+# leg_check_skips <leg> [tests that cannot run there]
+leg_check_skips() {
+    skipped_in "$LOGDIR/$1.log" > "$LOGDIR/.skipped"
+    cat "$LOGDIR"/config-*-"$1".log 2>/dev/null | grep -oE '^[a-z0-9_]+: PASS' |
+        cut -d: -f1 | sort -u > "$LOGDIR/.covered"
+    for t in $(comm -23 "$LOGDIR/.skipped" "$LOGDIR/.covered"); do
+        why=$(grep -hoE "^$t: SKIP.*" "$LOGDIR/$1.log" | head -1)
+        case " ${2:-} " in
+            *" $t "*) echo "  $1: cannot run here: $why"; continue ;;
+        esac
+        echo "  $1: NEVER RAN -- a skip is not a pass: $why"
+        fail_total=$((fail_total + 1))
+    done
+}
+
+# Score a leg's configuration passes. A test skipped in the pass made for it is a
+# failure whatever ran elsewhere.
+leg_report_configs() {
+    for _cfg in $CONFIGS; do
+        [ -f "$LOGDIR/config-$_cfg-$1.log" ] || continue
+        leg_report "config-$_cfg-$1"
+        for t in $(skipped_in "$LOGDIR/config-$_cfg-$1.log"); do
+            echo "  config-$_cfg-$1: SKIPPED in the pass made for it:"
+            grep -hoE "^$t: SKIP.*" "$LOGDIR/config-$_cfg-$1.log" | head -1 | sed 's/^/    /'
+            fail_total=$((fail_total + 1))
+        done
+    done
 }
 
 # Score a finished leg from its log. Separated from leg_run so it is identical
@@ -146,7 +270,7 @@ leg_report() {
     # never really ran -- count it as a failure rather than a clean sweep.
     p=$(grep -cE '^[a-z0-9_]+: PASS$' "$log")
     f=$(grep -cE '^[a-z0-9_]+: FAIL' "$log")
-    s=$(grep -cE ': SKIP' "$log")
+    s=$(skipped_in "$log" | grep -c .)
     # A leg with no passes AND no failures never really ran -- but only if it
     # had no SKIPS either. A pass whose one test skipped did run; calling that
     # a build failure both misnames it and counts one problem twice, since the
@@ -280,12 +404,22 @@ leg_run_native() {
     echo 0 > "$LOGDIR/native.rc"
 }
 
-# One leg, start to finish, the way it has always worked.
+# One leg, start to finish: the suite, then the opt-in passes on the same root.
+# --only config wants the passes alone.
+leg_all() {
+    [ "$ONLY" = config ] || leg_run "$1" "$2"
+    leg_run_configs "$1" "$2"
+}
+leg_score() {
+    [ "$ONLY" = config ] || leg_report "$1"
+    leg_report_configs "$1"
+    [ "$ONLY" = config ] || leg_check_skips "$1"
+}
 run_leg() {
     leg_wanted "$1" "$2" || return 0
     printf '########## %s ##########\n' "$1"
-    leg_run "$1" "$2"
-    leg_report "$1"
+    leg_all "$1" "$2"
+    leg_score "$1"
 }
 
 echo "logs: $LOGDIR"
@@ -309,13 +443,14 @@ if [ "$PARALLEL" -eq 1 ]; then
         root=$(leg_root "$name")
         leg_wanted "$name" "$root" || continue
         printf '########## %s (started) ##########\n' "$name"
-        leg_run "$name" "$root" &
+        leg_all "$name" "$root" > "$LOGDIR/$name.err" 2>&1 &
         started="$started $name"
     done
     wait
     for name in $started; do
         printf '########## %s ##########\n' "$name"
-        leg_report "$name"
+        cat "$LOGDIR/$name.err"
+        leg_score "$name"
     done
 else
 
@@ -337,62 +472,6 @@ run_leg devuan-arm64 "$REPO/build/devuan-arm64-test"
 # could see it. Same toolchain requirement as the leg above.
 run_leg devuan-amd64 "$REPO/build/devuan-amd64-test"
 
-fi
-
-# ---- configuration passes ---------------------------------------------------
-#
-# Run on one root only: every feature here is kernel-level and architecture
-# independent, so a second architecture would re-run the same code paths for no
-# extra coverage and a lot of extra minutes. The glibc root is the one chosen,
-# for the same reason the unprivileged leg uses it.
-#
-# The memory budget is pinned rather than inherited. On a Mac the CLI's budget
-# is whatever the host has, which makes "is the guard engaged" and "is there
-# room to go cold" depend on what else is running; the compression tests need a
-# known headroom to sit in, and mem_guard_small_growth needs the guard armed at
-# all.
-config_root=$REPO/build/devuan-arm64-test
-[ -d "$config_root" ] || config_root=$REPO/build/alpine-arm64-test
-config_mnt2=$REPO/build/alpine-i386-test
-# Variables for the GUEST's environment, before the runner: the guest does not
-# inherit the host's, which the arguments after run_config's second set.
-cfg_guest_env=
-
-run_config() {
-    _rc_name=$1; _rc_only=$2; shift 2
-    printf '########## config: %s ##########\n' "$_rc_name"
-    leg_run_config "config-$_rc_name" "$config_root" "$_rc_only" "$@"
-    leg_report "config-$_rc_name"
-}
-
-if [ -d "$config_root" ] && { [ -z "$ONLY" ] || [ "$ONLY" = config ]; }; then
-    # zram: a pool and NO file, so nothing can reach flash.
-    run_config zram zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim \
-        ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=128 \
-        ISH_GUEST_MEM_BUDGET_MB=1200 ISH_GUEST_MEM_HEADROOM_MB=100
-    # zswap: the compressed tier in front of a real swap file.
-    run_config zswap swap_roundtrip,zswap_roundtrip,zswap_fork_cow \
-        ISH_GUEST_SWAP_MB=256 ISH_GUEST_ZSWAP_MB=128 \
-        ISH_GUEST_MEM_BUDGET_MB=1200 ISH_GUEST_MEM_HEADROOM_MB=100
-    # The growth guard only exists when there is a budget to be near the end of.
-    run_config memguard mem_guard_small_growth \
-        ISH_GUEST_MEM_BUDGET_MB=512 ISH_GUEST_MEM_HEADROOM_MB=256
-    # A genuine second fakefs mount, so rename across devices is really across.
-    if [ -d "$config_mnt2" ]; then
-        run_config crossdev mount_cross_dev ISH_FAKE_MNT2="$config_mnt2"
-    else
-        echo "  config-crossdev: NOT RUN (no second root at $config_mnt2)"
-        fail_total=$((fail_total + 1))
-    fi
-    run_config crypto aes_gcm_accel ISH_CRYPTO_ACCEL=1
-    run_config pixman pixman_accel,pixman_shim ISH_PIX_ACCEL=1
-    # A shared realfs mount, mounted the way the app mounts /AOK/persist: the
-    # CLI has no /AOK/persist, so realfs_shared_owner is told where this one is.
-    mkdir -p "$LOGDIR/realmnt"
-    cfg_guest_env=REALFS_SHARED=/realmnt
-    run_config realfs realfs_shared_owner \
-        ISH_REAL_MNT="$LOGDIR/realmnt" ISH_REAL_MNT_SHARED=1
-    cfg_guest_env=
 fi
 
 # The unprivileged leg, on the glibc root: it is the one whose /tmp and user
@@ -421,24 +500,104 @@ if [ -z "$ONLY" ] || [ "$ONLY" = native ]; then
     fi
 fi
 
-if [ -n "$DEVICE" ]; then
+# ---- the device -------------------------------------------------------------
+#
+# Under sudo, so every test actually runs: the ones needing privilege skip
+# otherwise. An unprivileged device run is worth doing too and is now clean
+# (the five tests that used to FAIL rather than skip were fixed in 554, one
+# of them a real socket-ownership bug) -- but it exercises strictly less, so
+# the gate's device leg takes the root path.
+#
+# The opt-in passes need the app launched with their variables, which only the Mac
+# at the other end of the cable can do. What the CLI's `features` pass turns on, a
+# device has already: another root under /AOK/roots, /AOK/persist, and the
+# accelerators, which are Settings (/proc/ish/defaults/enable_crypto_accel and
+# enable_pix_accel). One that is off is a skip, and so a failure.
+device_ssh() {
+    ssh -n -o BatchMode=yes -o ConnectTimeout=5 -p "$DEVICE_PORT" "$DEVICE" "$@"
+}
+
+# device_launch [VAR=value...]: start the app afresh, and wait for its sshd.
+device_launch() {
+    _dev_env='"ISH_SESSION_RESUME":"fresh"'
+    for _dev_var in "$@"; do
+        _dev_env="$_dev_env,\"${_dev_var%%=*}\":\"${_dev_var#*=}\""
+    done
+    xcrun devicectl device process launch --device "$DEVICE_ID" --terminate-existing \
+        --environment-variables "{$_dev_env}" app.ish.iSH-AOK > "$LOGDIR/device-launch.txt" 2>&1 ||
+        { cat "$LOGDIR/device-launch.txt"; return 1; }
+    _dev_n=0
+    until device_ssh true 2>/dev/null; do
+        _dev_n=$((_dev_n + 1))
+        [ "$_dev_n" -lt 30 ] || { echo "the device's sshd did not answer after the launch"; return 1; }
+        sleep 2
+    done
+}
+
+# device_run <log name> [tests]: detached on the device, so that a dropped link costs
+# a poll and not the run; setsid and not nohup, whose ignored SIGHUP the tests of
+# hangups inherit.
+device_run() {
+    _dev_only=
+    [ -n "${2:-}" ] && _dev_only="--only $2"
+    _dev_log=/var/tmp/aok-gate-$1.log
+    device_ssh "sudo -n sh -c 'rm -f $_dev_log; setsid sh -c \"/AOK/tests/setup-regressions.sh --run $_dev_only > $_dev_log 2>&1; echo GATE-EXIT \\\$? >> $_dev_log\" < /dev/null > /dev/null 2>&1 &'" ||
+        { echo 1 > "$LOGDIR/$1.rc"; : > "$LOGDIR/$1.log"; return; }
+    _dev_n=0
+    until device_ssh "sudo -n tail -n 1 $_dev_log" 2>/dev/null | grep -q '^GATE-EXIT'; do
+        _dev_n=$((_dev_n + 1))
+        [ "$_dev_n" -lt 1080 ] || break     # an hour and a half
+        sleep 5
+    done
+    device_ssh "sudo -n cat $_dev_log" > "$LOGDIR/$1.log" 2>&1
+    sed -n 's/^GATE-EXIT //p' "$LOGDIR/$1.log" | grep . > "$LOGDIR/$1.rc" || echo 1 > "$LOGDIR/$1.rc"
+}
+
+if [ -n "$DEVICE" ] && { [ -z "$ONLY" ] || [ "$ONLY" = device ]; }; then
     printf '########## device: %s ##########\n' "$DEVICE"
-    # Under sudo, so every test actually runs: the ones needing privilege skip
-    # otherwise. An unprivileged device run is worth doing too and is now clean
-    # (the five tests that used to FAIL rather than skip were fixed in 554, one
-    # of them a real socket-ownership bug) -- but it exercises strictly less, so
-    # the gate's device leg takes the root path.
-    ssh -p "$DEVICE_PORT" "$DEVICE" \
-        'sudo sh -c "/AOK/tests/setup-regressions.sh --run"' \
-        > "$LOGDIR/device.log" 2>&1
-    rc=$?
-    p=$(grep -cE '^[a-z0-9_]+: PASS$' "$LOGDIR/device.log")
-    f=$(grep -cE '^[a-z0-9_]+: FAIL' "$LOGDIR/device.log")
-    s=$(grep -cE ': SKIP' "$LOGDIR/device.log")
-    echo "  device  PASS=$p FAIL=$f SKIP=$s  (rc=$rc)"
-    [ "$f" -gt 0 ] && grep -E '^[a-z0-9_]+: FAIL' "$LOGDIR/device.log"
-    fail_total=$((fail_total + f))
-    legs_run=$((legs_run + 1))
+    dev_root=
+    [ -n "$DEVICE_ROOT" ] && dev_root=ISH_BOOT_ROOT=$DEVICE_ROOT
+    dev_up=1
+    # shellcheck disable=SC2086 # nothing, or one word
+    [ -z "$DEVICE_ID" ] || device_launch $dev_root || dev_up=0
+    if [ "$dev_up" -eq 1 ]; then
+        # A device that dims and locks stops the app under the tests.
+        dimming=$(device_ssh 'cat /proc/ish/defaults/disable_dimming')
+        device_ssh 'echo true | sudo -n tee /proc/ish/defaults/disable_dimming' > /dev/null
+        device_run device
+        if [ -n "$DEVICE_ID" ]; then
+            for cfg in $CONFIGS; do
+                [ "$cfg" = features ] && continue
+                # shellcheck disable=SC2046,SC2086 # one word per variable
+                if device_launch $dev_root $(config_env "$cfg" device); then
+                    device_run "config-$cfg-device" "$(config_tests "$cfg")"
+                else
+                    fail_total=$((fail_total + 1))
+                fi
+            done
+        else
+            echo "  device: no --device-id, so no opt-in passes: their tests count as never run"
+        fi
+        case "$dimming" in
+            true|false)
+                # A pass whose launch failed leaves nothing to ssh to.
+                # shellcheck disable=SC2086 # nothing, or one word
+                [ -z "$DEVICE_ID" ] || device_launch $dev_root
+                device_ssh "echo $dimming | sudo -n tee /proc/ish/defaults/disable_dimming" > /dev/null ||
+                    { echo "  device: disable_dimming was not put back to $dimming"; fail_total=$((fail_total + 1)); } ;;
+        esac
+        leg_report device
+        leg_report_configs device
+        # iOS kills an app that branches to 0 before any handler of its runs, so
+        # what this test checks cannot happen there (its header).
+        leg_check_skips device jit_null_dispatch
+        # Back on the root the owner uses.
+        [ -z "$DEVICE_ID" ] || xcrun devicectl device process launch --device "$DEVICE_ID" \
+            --terminate-existing --environment-variables '{"ISH_SESSION_RESUME":"fresh"}' \
+            app.ish.iSH-AOK > /dev/null 2>&1
+    else
+        fail_total=$((fail_total + 1))
+    fi
 fi
 
 # The gadget objects, read for a vector register held across a call that can
@@ -480,67 +639,9 @@ if [ "$RUN_E2E" -eq 1 ] && [ -z "$ONLY" ]; then
     legs_run=$((legs_run + 1))
 fi
 
-# ---- no test may end the run un-run -----------------------------------------
-#
-# A skip is an untested claim wearing a pass's clothes, so the gate counts one
-# as a failure.
-#
-# THE RULE IS NOT "PASSED SOMEWHERE", and the first version was, which is worth
-# recording because it looked right and had a hole. Judged that way, bcd_adjust
-# slipped through: it skipped on both amd64 legs with "BCD adjusts are invalid
-# in 64-bit mode" and passed on i386, so "passed somewhere" was satisfied while
-# the test had never run on amd64 at all. Coverage on one architecture is not
-# coverage on another.
-#
-# So a skip in an ARCHITECTURE leg is excused only by a pass in a CONFIGURATION
-# pass -- those exist precisely to enable a feature the base run leaves off, and
-# they run the same code on the same guest. A skip excused by a different
-# architecture is not excused.
-#
-# The unprivileged and device legs are deliberately reduced environments whose
-# whole point is that some tests cannot run, so their skips are not counted
-# here; the arch legs already cover those tests with privilege.
-#
-# The remedy for a name appearing below is one of two, never a third: give it an
-# environment in the configuration passes, or take it off the list for the
-# architecture where it cannot run. A test that must not run is not a test.
-if [ -z "$ONLY" ] || [ "$ONLY" = config ]; then
-    : > "$LOGDIR/.skipped"
-    for name in $LEG_NAMES; do
-        [ -f "$LOGDIR/$name.log" ] || continue
-        grep -hoE '^[a-z0-9_]+: SKIP' "$LOGDIR/$name.log" | cut -d: -f1 >> "$LOGDIR/.skipped"
-    done
-    sort -u -o "$LOGDIR/.skipped" "$LOGDIR/.skipped"
-    : > "$LOGDIR/.covered"
-    for log in "$LOGDIR"/config-*.log; do
-        [ -f "$log" ] || continue
-        grep -hoE '^[a-z0-9_]+: PASS' "$log" | cut -d: -f1 >> "$LOGDIR/.covered"
-    done
-    sort -u -o "$LOGDIR/.covered" "$LOGDIR/.covered"
-    never_ran=$(comm -23 "$LOGDIR/.skipped" "$LOGDIR/.covered")
-    if [ -n "$never_ran" ]; then
-        echo
-        echo "TESTS THAT NEVER RAN -- a skip is not a pass:"
-        for t in $never_ran; do
-            echo "  $t"
-            grep -hoE "^$t: SKIP.*" "$LOGDIR"/*.log | head -1 | sed 's/^/      /'
-            fail_total=$((fail_total + 1))
-        done
-        echo "  Either give it an environment in the configuration passes, or"
-        echo "  drop it from the list for the arch where it cannot run --"
-        echo "  a test that must not run is not a test."
-    fi
-fi
-
-if [ -n "$ONLY" ] && [ "$ONLY" != config ]; then
-    # Say so rather than let a partial run read as a clean one. The
-    # configuration passes do not run under --only <leg>, so the tests they
-    # exist to enable would all be skipping, and failing the run for that would
-    # punish the user for asking a narrower question.
+if [ -n "$ONLY" ]; then
     echo
-    echo "note: --only $ONLY, so the configuration passes did not run and the"
-    echo "      \"no test may be skipped\" check was not applied. Run the full"
-    echo "      gate before believing a clean result."
+    echo "note: --only $ONLY. Run the full gate before believing a clean result."
 fi
 
 echo

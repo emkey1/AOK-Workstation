@@ -147,8 +147,8 @@ static int swap_writes_in_flight;
 // unreachable from an installed app.
 static _Atomic bool swap_fail_reads;
 
-// Set at startup when ISH_GUEST_SWAP_MB was present, which is the CLI and
-// Xcode-scheme path. See swap_guest_control_allowed().
+// Set at startup when ISH_GUEST_SWAP_MB was present, which is the CLI and a
+// developer's launch of the app (devicectl, or an Xcode scheme). See swap_guest_control_allowed().
 static _Atomic bool swap_guest_control;
 
 // The app's Settings, remembered even when they arrive before swap_startup().
@@ -1495,7 +1495,13 @@ static void swap_start_ram_only(unsigned pool_mb) {
 }
 
 void swap_startup(void) {
-    if (atomic_load_explicit(&swap_pref_seen, memory_order_acquire)) {
+    // The launch's own answer first. The app records its Settings before every
+    // boot, so asking those first left the variable unread in the app, however
+    // it was launched: a device could never run the swap tests. Only a developer's
+    // launch can carry a variable (devicectl, or an Xcode scheme).
+    const char *mb = getenv("ISH_GUEST_SWAP_MB");
+    bool launch_says = mb != NULL && mb[0] != '\0';
+    if (!launch_says && atomic_load_explicit(&swap_pref_seen, memory_order_acquire)) {
         if (!atomic_load_explicit(&swap_pref_enabled, memory_order_relaxed)) {
             // Swap off. Compressed memory can still run on its own, with no
             // file and nothing ever written to storage -- which is the
@@ -1538,10 +1544,10 @@ void swap_startup(void) {
             zswap_startup();    // only once there is an area for it to front
         return;
     }
-    // The CLI and Xcode-scheme path. Nothing on this branch is reachable from
-    // an App Store install, where the preference above is the only way in.
-    const char *mb = getenv("ISH_GUEST_SWAP_MB");
-    if (mb == NULL || mb[0] == '\0')
+    // The CLI's path, and a developer's launch of the app. Nothing on this branch
+    // is reachable from the Home Screen, where the preference above is the only
+    // way in.
+    if (!launch_says)
         return;
     // The launch offered guest control, so /proc/ish/swap becomes writable for
     // root. Set even when the size below turns out to be 0 or garbage: what it
@@ -1561,13 +1567,17 @@ void swap_startup(void) {
     // and it wins because a developer who set it meant it.
     const char *zmb = getenv("ISH_GUEST_ZSWAP_MB");
     if (zmb != NULL && zmb[0] != '\0') {
-        long z = strtol(zmb, NULL, 10);
+        char *end;
+        long z = strtol(zmb, &end, 10);
         // Recorded rather than applied, so there is exactly one place the tier
         // is brought up -- and it is after swap_enable below, because a pool
         // with no area in front of it has nothing to front. Same reason the
         // size is recorded as a preference just below.
-        if (z > 0)
-            zswap_set_preference(true, (unsigned) z);
+        //
+        // 0 is off, whatever Settings says, as ISH_GUEST_SWAP_MB=0 is. It was
+        // ignored, so an app with the tier on in Settings kept it.
+        if (*end == '\0' && z >= 0)
+            zswap_set_preference(z > 0, (unsigned) z);
     }
     const char *budget = getenv("ISH_GUEST_SWAP_WRITE_BUDGET_MB");
     if (budget != NULL && budget[0] != '\0') {

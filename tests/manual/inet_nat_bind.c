@@ -60,18 +60,28 @@ static void check_name(const char *label, int s, const char *want_addr, int want
     test_logf("  %-46s %s:%d\n", label, buf, ntohs(sin.sin_port));
 }
 
-// Ports are picked high and per-pid-ish to avoid colliding with a real
-// listener on the host or a concurrent suite run.
-#define P1 19311
-#define P2 19412
-#define P3 19413
+// Ports the host has free now. Every guest on a machine shares the host's, and the
+// fixed numbers this used were taken when two suites ran side by side: it skipped.
+static int free_port(void) {
+    int e, s = bind_at("127.0.0.1", 0, 0, &e);
+    struct sockaddr_in sin;
+    socklen_t len = sizeof sin;
+    int port = s >= 0 && getsockname(s, (struct sockaddr *) &sin, &len) == 0 ?
+        ntohs(sin.sin_port) : 0;
+    if (s >= 0)
+        close(s);
+    return port;
+}
 
 int main(int argc, char **argv) {
     test_init(argc, argv);
     alarm(test_watchdog_secs(60));
     int e;
 
-    int a = bind_at("127.0.0.1", P1, 0, &e);
+    int P1, P2 = free_port(), P3 = free_port(), a, tries = 0;
+    do
+        a = bind_at("127.0.0.1", P1 = free_port(), 0, &e);
+    while (a < 0 && ++tries < 20);
     if (a < 0) {
         printf("inet_nat_bind: SKIP (cannot bind 127.0.0.1:%d: %s)\n", P1, strerror(e));
         return 0;

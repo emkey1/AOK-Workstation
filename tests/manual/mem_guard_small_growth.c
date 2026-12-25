@@ -29,8 +29,12 @@
 //     ISH_GUEST_MEM_BUDGET_MB=512 ISH_GUEST_MEM_HEADROOM_MB=256 \
 //         ./build/ish -f <root> /AOK/tests/mem_guard_small_growth
 //
-// with a hog holding a few hundred MB, or just let this test's own allocation
-// below push the footprint over the floor, which on those numbers it does.
+// The test takes the footprint past the floor itself, by as much as
+// /proc/ish/mem_guard says is left. The app on a device needs a larger budget:
+// it holds about 1.1 GB before the guest does anything. Swap and compressed memory
+// must both be off (ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=0 on a device, whose
+// Settings may have them on): with either, a mapping makes room before it is
+// refused, and it is refused only when there is none left to make.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <sys/mman.h>
@@ -43,9 +47,30 @@
 // Comfortably over it, and over any headroom a phone has. This one SHOULD be
 // refused: a test that only proved small allocations succeed would also pass
 // against a guard that had been removed entirely.
-#define LARGE_GROWTH (3ull * 1024 * 1024 * 1024)
-// Touched to push the app's footprint past the floor so the guard engages.
-#define HOG_MB 400
+// A 32-bit guest gets 1 GiB: 3 never fits there, with a guard or without one.
+#define LARGE_GROWTH ((sizeof(void *) == 4 ? 1ull : 3ull) * 1024 * 1024 * 1024)
+// The most this will touch to push the footprint past the floor. More than that
+// to go means nobody set a budget, and a test should not eat a machine's memory
+// to find out.
+#define HOG_MAX_MB 1536
+// The guard's smallest exemption, so that no step is itself refused.
+#define HOG_STEP_MB 2
+// How far past the reported distance to go: the app's own use moves meanwhile.
+#define HOG_SLACK_MB 256
+
+// A "  name    123 MB" line of /proc/ish/mem_guard, or -1.
+static long guard_mb(const char *name) {
+    FILE *f = fopen("/proc/ish/mem_guard", "r");
+    if (f == NULL)
+        return -1;
+    char line[256], word[32];
+    long value, found = -1;
+    while (found < 0 && fgets(line, sizeof(line), f) != NULL)
+        if (sscanf(line, " %31s %ld MB", word, &value) == 2 && strcmp(word, name) == 0)
+            found = value;
+    fclose(f);
+    return found;
+}
 
 static int guard_is_engaged(void) {
     FILE *f = fopen("/proc/ish/mem_guard", "r");
@@ -65,57 +90,80 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0)
         test_verbose = 1;
 
-    // Take the footprint up so the guard has something to refuse. Freed before
-    // the assertions would be wrong: the guard has to be ENGAGED while they run,
-    // which is the whole point -- the first attempt at this test let the hog
-    // exit first, and then it passed against the broken code too.
-    size_t n = (size_t) HOG_MB * 1024 * 1024;
-    char *hog = malloc(n);
-    if (hog == NULL) {
-        printf("mem_guard_small_growth: SKIP (could not allocate %d MB to engage the guard)\n",
-               HOG_MB);
+    // Take the footprint up so the guard has something to refuse, and hold it
+    // until the end: the guard has to be ENGAGED while the assertions run, which
+    // is the whole point -- the first attempt at this test let the hog exit
+    // first, and then it passed against the broken code too.
+    long floor_mb = guard_mb("floor"), headroom_mb = guard_mb("headroom");
+    long limit = headroom_mb - floor_mb + HOG_SLACK_MB;
+    if (floor_mb <= 0 || headroom_mb < 0 || limit > HOG_MAX_MB) {
+        printf("mem_guard_small_growth: SKIP (no floor within reach: headroom %ld MB, floor "
+               "%ld MB; needs ISH_GUEST_MEM_BUDGET_MB and ISH_GUEST_MEM_HEADROOM_MB -- see "
+               "the header)\n", headroom_mb, floor_mb);
         return 0;
     }
-    for (size_t i = 0; i < n; i += 4096)
-        hog[i] = 1;
+    long held = 0;
+    int engaged = 0, wrongly_allowed = 0, refused = 0;
+    // Engaging the guard is not the end of it: the app's own use moves by tens of
+    // MB, and the footprint can be back under the mark a moment later. So a large
+    // mapping that was allowed counts against the guard only if the guard was
+    // engaged after it as well as before, and otherwise the footprint goes on up.
+    while (!refused && wrongly_allowed < 3 && failures_total == 0 && held < limit) {
+        if (!guard_is_engaged()) {
+            char *hog = mmap(NULL, (size_t) HOG_STEP_MB * 1024 * 1024, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (hog == MAP_FAILED) {
+                printf("FAIL: a %d MiB mapping was refused (%s)\n", HOG_STEP_MB, strerror(errno));
+                failures_total++;
+                break;
+            }
+            for (size_t i = 0; i < (size_t) HOG_STEP_MB * 1024 * 1024; i += 4096)
+                hog[i] = 1;
+            held += HOG_STEP_MB;
+            continue;
+        }
+        engaged++;
 
-    if (!guard_is_engaged()) {
-        printf("mem_guard_small_growth: SKIP (guard not engaged; needs "
-               "ISH_GUEST_MEM_BUDGET_MB and ISH_GUEST_MEM_HEADROOM_MB -- see the header)\n");
-        free(hog);
-        return 0;
-    }
-
-    errno = 0;
-    void *small = mmap(NULL, SMALL_GROWTH, PROT_READ | PROT_WRITE,
-                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (small == MAP_FAILED) {
-        printf("FAIL: a %d MiB mapping was refused while the guard was engaged (%s); "
-               "a guest that cannot get this cannot start a process\n",
-               SMALL_GROWTH / (1024 * 1024), strerror(errno));
-        failures_total++;
-    } else {
+        errno = 0;
+        void *small = mmap(NULL, SMALL_GROWTH, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (small == MAP_FAILED) {
+            printf("FAIL: a %d MiB mapping was refused while the guard was engaged (%s); "
+                   "a guest that cannot get this cannot start a process\n",
+                   SMALL_GROWTH / (1024 * 1024), strerror(errno));
+            failures_total++;
+            break;
+        }
         // Touch it: a reservation that faults on first use would be the same
         // failure wearing a success.
         memset(small, 1, SMALL_GROWTH);
-        if (test_verbose)
-            printf("small growth allowed and writable while the guard was engaged\n");
         munmap(small, SMALL_GROWTH);
-    }
 
-    errno = 0;
-    void *large = mmap(NULL, LARGE_GROWTH, PROT_READ | PROT_WRITE,
-                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (large != MAP_FAILED) {
+        int before = guard_is_engaged();
+        errno = 0;
+        void *large = mmap(NULL, LARGE_GROWTH, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (large == MAP_FAILED) {
+            refused = 1;
+            if (test_verbose)
+                printf("large growth refused, as it must be (%s)\n", strerror(errno));
+        } else {
+            wrongly_allowed += before && guard_is_engaged();
+            munmap(large, LARGE_GROWTH);
+        }
+    }
+    if (test_verbose)
+        printf("held %ld MB (headroom was %ld, floor %ld), guard engaged %d times\n",
+               held, headroom_mb, floor_mb, engaged);
+    if (wrongly_allowed >= 3) {
         printf("FAIL: a %llu GiB mapping was allowed while the guard was engaged; "
                "the guard is not refusing anything\n",
                (unsigned long long) (LARGE_GROWTH / (1024 * 1024 * 1024)));
         failures_total++;
-        munmap(large, LARGE_GROWTH);
-    } else if (test_verbose) {
-        printf("large growth refused, as it must be (%s)\n", strerror(errno));
+    } else if (!refused && failures_total == 0) {
+        printf("mem_guard_small_growth: SKIP (the guard did not stay engaged: held %ld MB, "
+               "headroom %ld MB, floor %ld MB)\n", held, guard_mb("headroom"), floor_mb);
+        return 0;
     }
-
-    free(hog);
     return finish_suite("mem_guard_small_growth");
 }

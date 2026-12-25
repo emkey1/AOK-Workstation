@@ -335,9 +335,9 @@ pthread_sync.c                 run
 ptrace_group_stop.c            run
 ptrace_group_stop_report.c     run
 ptrace_trap_siginfo.c          run
-swap_roundtrip.c               run
-zswap_roundtrip.c              run
-zswap_fork_cow.c               run
+swap_roundtrip.c               run root
+zswap_roundtrip.c              run root
+zswap_fork_cow.c               run root
 zram_idle_reclaim.c            run
 ptrace_thread_follow.c         run
 ptrace_detach_survives.c       run
@@ -494,7 +494,7 @@ tmpfs_statfs.c                 run
 tmpfs_append.c                 run
 memfd_mmap.c                   run
 mount_stdev.c                  run
-mount_cross_dev.c              run
+mount_cross_dev.c              run root
 mount_fake_long_source.c       run root
 cgroup2_rmdir.c                run root
 cgroup2_live.c                 run root

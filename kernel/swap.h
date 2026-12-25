@@ -81,9 +81,10 @@ int swap_enable_fd(int host_fd, uint64_t bytes);
 void swap_disable(void);
 
 // Called once at guest boot, after preferences are readable. Consults, in
-// order: swap_set_preference() if the app has already called it, then
-// ISH_GUEST_SWAP_MB for the CLI and Xcode runs. Turns nothing on unless one of
-// them says a size, which is the default.
+// order: ISH_GUEST_SWAP_MB, for the CLI and for a launch of the app with it in the
+// environment (devicectl, Xcode), then swap_set_preference(), which the app calls
+// before every boot. Turns nothing on unless one of them says a size, which is the
+// default.
 void swap_startup(void);
 
 // The Settings toggle and size field, as the app's KVO observers see them.
@@ -114,8 +115,8 @@ int swap_take_unused_external_fd(void);
 // user's flash and eats container space, so turning it on is the user's
 // decision in Settings and not something a guest process -- even guest root --
 // can do on their behalf. It becomes true only when the launch itself offered
-// guest control by setting ISH_GUEST_SWAP_MB, which is the CLI and Xcode-scheme
-// path and is not reachable from an installed app.
+// guest control by setting ISH_GUEST_SWAP_MB: the CLI, or a developer's launch of
+// the app over devicectl or from Xcode. A launch from the Home Screen cannot.
 //
 // It exists because the alternative was a swapoff nothing could test. Every
 // other way of exercising swap_disable() from the CLI meant either shipping a

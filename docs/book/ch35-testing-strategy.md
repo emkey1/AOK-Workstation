@@ -48,6 +48,16 @@ hardware, because a 32-bit ABI difference is invisible on the other three
 musl guests and a glibc-only or a device-only regression is invisible
 everywhere else. Section 37.4 has it.
 
+A release run may not skip a test. Ten of them cover something that is off by
+default (swap, compressed memory, the memory guard, the accelerators, a second
+mount), and in a plain run each says SKIP and the run says clean. So
+`tools/run-guest-gate.sh` starts every root four more times, each with some of
+those features on, and counts a test that no run on that root got to as a
+failure. A pass on another root does not excuse it: that was the rule before 579,
+and it left the swap tests run on one guest architecture and never on a device.
+A device needs the app launched with the variables, so its leg takes the device's
+id (`--device-id`) as well as its ssh name, and relaunches the app over the cable.
+
 The JVM is in that list for a specific reason: it is the most demanding ordinary
 program available. It threads heavily, maps aggressively, and uses `exec` and
 signals in combinations nothing else does — so it functions as a

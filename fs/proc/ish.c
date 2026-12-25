@@ -164,7 +164,7 @@ static size_t swap_last_pre_mapped_pages, swap_last_pre_resident_pages;
 // /proc/ish/swap -- the backing store, from kernel/swap.c.
 //
 // Writable only on a launch that offered guest control, which means the CLI or
-// an Xcode scheme with ISH_GUEST_SWAP_MB set, and never an installed app: on a
+// a developer's launch with ISH_GUEST_SWAP_MB set, and never the Home Screen's: on a
 // device, turning swap on is a Settings decision (section 3.13) and not
 // something a guest process can do to the user's flash. What the write is for
 // is testing swapoff, which nothing else in the tree can reach.

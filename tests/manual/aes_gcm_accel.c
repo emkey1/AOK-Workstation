@@ -21,8 +21,8 @@
 // with EMSGSIZE rather than being truncated; and a bad guest pointer faults
 // instead of crashing the emulator.
 //
-// SKIPs when the accelerator is off or unavailable (x86 guests, where the
-// syscall raises SIGSYS by design, and any host without AES instructions).
+// SKIPs when the accelerator is off or unavailable (a host without AES
+// instructions). It runs on every guest architecture.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdint.h>

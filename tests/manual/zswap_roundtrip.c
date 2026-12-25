@@ -30,8 +30,8 @@
 //     ISH_GUEST_SWAP_MB=256 ISH_GUEST_ZSWAP_MB=128 \
 //         ./build/ish -f <root> /AOK/tests/zswap_roundtrip
 //
-// On an installed app it SKIPs, for the same reason swap_roundtrip does: the
-// forced-eviction control is a CLI/Xcode development gate.
+// In an app opened from the Home Screen it SKIPs, for the same reason
+// swap_roundtrip does, and that test's header says how to launch one where it runs.
 //
 // TWO CONFIGURATIONS ARE WORTH RUNNING, and this test passes in both by
 // asserting nothing about how many frames were declined:
@@ -173,7 +173,8 @@ int main(int argc, char **argv) {
     if (stores_after <= stores_before) {
         if (evict_err == EPERM) {
             printf("zswap_roundtrip: SKIP (/proc/ish/swap_evict is EPERM: the "
-                   "forced-eviction control is a CLI/Xcode-only gate)\n");
+                   "forced-eviction control needs a launch with "
+                   "ISH_GUEST_SWAP_MB set)\n");
         } else {
             // NOT a pass. Reading the region back would verify nothing, because
             // nothing went through the tier -- which is precisely the hole this
