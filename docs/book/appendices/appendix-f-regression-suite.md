@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-710 C programs in `tests/manual/`, of which **659 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+714 C programs in `tests/manual/`, of which **661 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -67,13 +67,16 @@ does not say what it is for.
 | `cat.c` | — | A minimal cat: a file named on the command line, or stdin, copied to stdout through stdio. |
 | `cgroup2_live.c` | yes | cgroup2's cgroup.procs, cgroup.threads and cgroup.events describe the live process table, and cgroup.events raises IN_MODIFY when it changes. |
 | `cgroup2_rmdir.c` | yes | An empty cgroup must be removable with rmdir(2). |
+| `cgroup_freeze_kill.c` | yes | cgroup.freeze and cgroup.kill, and what cgroup2 allows and refuses. |
+| `cgroup_memory.c` | yes | memory.max and the files that go with it. |
 | `checkpoint_anonfd.c` | — | checkpoint_anonfd.c -- descriptors with no file behind them, across a checkpoint. Driven by checkpoint_anonfd.sh. |
+| `checkpoint_cgroup.c` | — | What checkpoint_cgroup.sh saves and restores: cgroups, who is in them, and what they are doing to them. |
 | `checkpoint_clock.c` | — | checkpoint_clock.c -- the guest's clocks across a checkpoint. Driven by checkpoint_clock.sh. |
 | `checkpoint_failed_restore.c` | — | checkpoint_failed_restore.c -- helper for checkpoint_failed_restore.sh. lsn listen PORT bind 127.0.0.1:PORT, listen, and sleep (a daemon) lsn... |
 | `checkpoint_fifo.c` | — | checkpoint_fifo.c -- named FIFOs across a checkpoint. Driven by checkpoint_fifo.sh, which runs it with a tmpfs on /run, as on device. |
+| `checkpoint_forking.c` | — | checkpoint_forking.c -- helper for checkpoint_forking.sh: threads and processes made as fast as they can be, so that a save's freeze meets some... |
 | `checkpoint_fpenv/witness.c` | — | checkpoint_fpenv/witness.c -- see tests/manual/checkpoint_fpenv.sh. Sets a rounding mode and raises a flag, reports them, sleeps through the save,... |
 | `checkpoint_freeze_restart.c` | — | checkpoint_freeze_restart.c -- a checkpoint freeze must be invisible to a task blocked in a syscall. Driven by checkpoint_freeze_restart.sh, which... |
-| `checkpoint_forking.c` | — | checkpoint_forking.c -- helper for checkpoint_forking.sh: threads and processes made as fast as they can be, so that a save's freeze meets some half... |
 | `checkpoint_lazy_reservation.c` | yes | checkpoint_lazy_reservation.c -- reserved address space across a checkpoint. |
 | `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore; run by checkpoint_mounts.sh. Every check is made twice, before the save (so what is expected... |
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |

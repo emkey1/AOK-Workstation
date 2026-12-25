@@ -10,6 +10,7 @@
 
 #include "kernel/swap.h"
 #include "kernel/zswap.h"
+#include "kernel/cgroup.h"
 #include "fs/devices.h"
 #include "fs/dev.h"
 #include "kernel/fs.h"
@@ -990,7 +991,7 @@ int swap_slot_read(uint32_t slot, void *buf, size_t len) {
 #define SWAP_RECLAIM_MIN_BYTES (4ull * 1024 * 1024)
 #define SWAP_RECLAIM_MAX_BYTES (32ull * 1024 * 1024)
 
-long swap_direct_reclaim(struct mem *mem, uint64_t want_bytes) {
+long swap_direct_reclaim(struct task *task, struct mem *mem, uint64_t want_bytes) {
     // Off is the default, and in it this is one relaxed atomic load on the
     // guest's mmap path and nothing else.
     if (!swap_enabled() || mem == NULL)
@@ -999,6 +1000,11 @@ long swap_direct_reclaim(struct mem *mem, uint64_t want_bytes) {
         want_bytes = SWAP_RECLAIM_MIN_BYTES;
     if (want_bytes > SWAP_RECLAIM_MAX_BYTES)
         want_bytes = SWAP_RECLAIM_MAX_BYTES;
+    uint64_t room = cgroup_swap_room(task);
+    if (want_bytes > room)
+        want_bytes = room;
+    if (want_bytes == 0)
+        return 0;
     long released = swap_evict_bytes(mem, want_bytes);
     if (released > 0)
         atomic_fetch_add_explicit(&swap_stat_direct_bytes, (uint64_t) released,
@@ -1363,7 +1369,9 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
                 continue;
             }
             seen[seen_count++] = mm;
-            long released = swap_evict_bytes(&mm->mem, SWAP_KSWAPD_SLICE_BYTES);
+            uint64_t room = cgroup_swap_room(task);
+            long released = room == 0 ? 0 : swap_evict_bytes(&mm->mem,
+                    room < SWAP_KSWAPD_SLICE_BYTES ? room : SWAP_KSWAPD_SLICE_BYTES);
             mem_ref_cnt_mod(&mm->mem, -1);
             if (released > 0)
                 got += (uint64_t) released;

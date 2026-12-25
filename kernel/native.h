@@ -249,6 +249,9 @@ void native_checkpoint(void);
 // translated guest code, which has no such place. Callers use it to avoid
 // manufacturing an interruption whose handler is not going to run.
 bool native_delivery_deferred(void);
+// The half of that a fatal signal waits for: this thread is inside stdio, and
+// ending it here would leave a stream locked for good (native_checkpoint).
+bool native_exit_deferred(void);
 
 struct task;
 // Drops a record that will never run, for a task torn down between exec and

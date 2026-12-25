@@ -477,6 +477,14 @@ struct fd {
             struct tmp_dirent *dir_pos;
             // readdir phase: 0 = emit ".", 1 = emit "..", 2 = children (dir_pos)
             unsigned dots_pos;
+            // An interface file of a cgroup2 mount (fs/tmp/cgroup2.inc): what
+            // the last read from the start was given, which event count that
+            // was at, for poll, and the list every open one is on.
+            bool text_read;
+            char *text;
+            size_t text_len;
+            _Atomic unsigned event_seen;
+            struct list cgroup_link;
         } tmpfs;
         struct {
             // The node, packed by fs/proc/root.c's sysfs_encode_node.

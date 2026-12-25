@@ -12,6 +12,7 @@
 #include "kernel/errno.h"
 #include "kernel/fs.h"
 #include "kernel/posix_acl.h"
+#include "kernel/cgroup.h"
 #include "kernel/xattr.h"
 #include "fs/path.h"
 #include "kernel/inotify.h"
@@ -72,6 +73,10 @@ struct tmp_inode {
     int host_fd;
     // Extended attributes (tmpfs_xattr_ops), in name order. Locked by `lock`.
     struct tmp_xattr *xattrs;
+    // On a cgroup2 mount (fs/tmp/cgroup2.inc): a directory's cgroup, and which
+    // of its interface files a file is.
+    struct cgroup *cgroup;
+    const struct cgroup_file *cgroup_file;
 };
 
 struct tmp_xattr {
@@ -184,6 +189,8 @@ static struct tmp_inode *tmp_inode_new(mode_t_ mode, struct tmpfs_sb *sb) {
     node->file_data = NULL; // also clears the ->fifo union slot for S_IFIFO
     node->host_fd = -1;
     node->xattrs = NULL;
+    node->cgroup = NULL;
+    node->cgroup_file = NULL;
     if (S_ISREG(mode)) {
         node->file_data = malloc(0);
         if (node->file_data == NULL) {
@@ -324,6 +331,7 @@ static void tmp_inode_cleanup(struct tmp_inode *inode) {
         free(x->name);
         free(x);
     }
+    cgroup_release(inode->cgroup);
     free(inode);
 }
 
@@ -453,86 +461,6 @@ static int tmpfs_dir_lookup_existence(struct tmp_dirent *dir, const char *name) 
         return PTR_ERR(dirent);
     tmp_dirent_release(dirent);
     return _EEXIST;
-}
-
-static int tmpfs_init_regular_file(struct tmp_inode *inode, const char *contents) {
-    // An invariant today rather than a guest-reachable case: the one caller
-    // builds the inode with tmp_inode_new(S_IFREG | mode) immediately above,
-    // and every mode it passes is a compile-time constant with no type bits.
-    // Refused rather than asserted all the same, for the reason tmpfs_write
-    // gives at length -- an assert on this predicate turns one odd inode into
-    // an abort for every guest in the app, and that is not a hypothetical
-    // here: it is what reached users through mknod. Closing the source of
-    // typeless inodes was the fix; declining to abort is the belt to it.
-    if (!S_ISREG(inode->stat.mode))
-        return _EINVAL;
-    if (contents == NULL || contents[0] == '\0')
-        return 0;
-
-    size_t len = strlen(contents);
-    void *new_data = realloc(inode->file_data, len);
-    if (new_data == NULL)
-        return _ENOMEM;
-    inode->file_data = new_data;
-    memcpy(inode->file_data, contents, len);
-    inode->stat.size = len;
-    tmpfs_update_mtime_and_ctime(inode);
-    return 0;
-}
-
-static int tmpfs_add_file(struct tmp_dirent *dir, const char *name, mode_t_ mode, const char *contents) {
-    int err = tmpfs_dir_lookup_existence(dir, name);
-    if (err == _EEXIST)
-        return 0;
-    if (err < 0)
-        return err;
-
-    struct tmp_inode *inode = tmp_inode_new(S_IFREG | mode, dir->inode->sb);
-    if (inode == NULL)
-        return _ENOMEM;
-
-    err = tmpfs_init_regular_file(inode, contents);
-    if (err == 0)
-        err = tmpfs_dir_link(dir, name, inode, NULL);
-    tmp_inode_release(inode);
-    return err;
-}
-
-// The interface files cgroup2 puts inside every directory it creates. One
-// table, because two places have to agree about the exact set: the populate
-// path below creates them, and rmdir has to recognize a directory holding
-// nothing else as empty. Spelling the list twice is how they drift.
-static const struct {
-    const char *name;
-    mode_t_ mode;
-    const char *contents;
-} cgroup2_interface_files[] = {
-    {"cgroup.procs", 0644, ""},
-    {"cgroup.threads", 0644, ""},
-    {"cgroup.controllers", 0444, "cpu io memory pids\n"},
-    {"cgroup.subtree_control", 0644, ""},
-    {"cgroup.events", 0444, "populated 1\nfrozen 0\n"},
-    {"cgroup.stat", 0444, "nr_descendants 0\nnr_dying_descendants 0\n"},
-    {"cgroup.type", 0444, "domain\n"},
-};
-#define CGROUP2_INTERFACE_FILE_COUNT \
-    (sizeof(cgroup2_interface_files) / sizeof(cgroup2_interface_files[0]))
-
-static bool cgroup2_is_interface_file(const char *name) {
-    for (unsigned i = 0; i < CGROUP2_INTERFACE_FILE_COUNT; i++)
-        if (strcmp(name, cgroup2_interface_files[i].name) == 0)
-            return true;
-    return false;
-}
-
-static int tmpfs_populate_cgroup2_dir(struct tmp_dirent *dir) {
-    for (unsigned i = 0; i < CGROUP2_INTERFACE_FILE_COUNT; i++) {
-        int err = tmpfs_add_file(dir, cgroup2_interface_files[i].name,
-                cgroup2_interface_files[i].mode, cgroup2_interface_files[i].contents);
-        if (err < 0)
-            return err;
-    }
-    return 0;
 }
 
 // ============================
@@ -801,28 +729,7 @@ static int tmpfs_file_resize(struct tmp_inode *file, size_t size) {
     return 0;
 }
 
-// True if this directory holds nothing but the interface files cgroup2 itself
-// put there, i.e. it is an empty cgroup as far as the guest is concerned.
-// Caller holds dirent->lock.
-static bool cgroup2_dir_is_empty(struct tmp_dirent *dirent) {
-    struct tmp_dirent *child;
-    list_for_each_entry(&dirent->children, child, dir) {
-        if (!cgroup2_is_interface_file(child->name))
-            return false;
-    }
-    return true;
-}
-
-// `prune_cgroup_interface` is set only by rmdir on a cgroup2 mount. Every
-// cgroup2 directory is born holding the interface files, so on a plain
-// list_empty test EVERY cgroup looks non-empty and rmdir(2) always answers
-// ENOTEMPTY -- where Linux removes an empty cgroup happily. systemd deletes
-// cgroups with rmdir and nothing else, so nothing it created was ever cleaned
-// up: on an Arch guest every cgroup leaked for the life of the boot, and even
-// `rmdir` by hand could not clear one. The interface files are ours, not the
-// guest's, so they are removed along with the directory that owns them.
-static int tmpfs_dir_unlink(struct tmp_dirent *parent, const char *name, bool remove_dir,
-        bool prune_cgroup_interface) {
+static int tmpfs_dir_unlink(struct tmp_dirent *parent, const char *name, bool remove_dir) {
     struct tmp_dirent *dirent = tmpfs_dir_lookup(parent, name);
     if (IS_ERR(dirent))
         return PTR_ERR(dirent);
@@ -832,21 +739,10 @@ static int tmpfs_dir_unlink(struct tmp_dirent *parent, const char *name, bool re
     if (S_ISDIR(dirent->inode->stat.mode)) {
         if (!remove_dir)
             err = _EISDIR;
-        else if (!list_empty(&dirent->children) &&
-                !(prune_cgroup_interface && cgroup2_dir_is_empty(dirent)))
+        else if (!list_empty(&dirent->children))
             err = _ENOTEMPTY;
     } else if (remove_dir) {
         err = _ENOTDIR;
-    }
-    if (err == 0 && remove_dir && prune_cgroup_interface) {
-        // Drop the interface files first so the directory really is empty
-        // before it goes, keeping the tree's own invariants intact.
-        struct tmp_dirent *child, *tmp;
-        list_for_each_entry_safe(&dirent->children, child, tmp, dir) {
-            list_remove(&child->dir);
-            child->inode->stat.nlink--;
-            tmp_dirent_release(child);
-        }
     }
     unlock(&dirent->lock);
     if (err < 0) {
@@ -878,6 +774,8 @@ static int tmpfs_dir_unlink(struct tmp_dirent *parent, const char *name, bool re
 // ========================
 
 extern const struct fd_ops tmpfs_fdops;
+
+#include "fs/tmp/cgroup2.inc"
 
 static uint64_t tmpfs_pages_of_u64(uint64_t bytes) {
     return bytes / TMPFS_BLOCK_SIZE + (bytes % TMPFS_BLOCK_SIZE != 0);
@@ -955,6 +853,8 @@ static int tmpfs_limit_option(const char *opt, size_t len, uint64_t *max_pages) 
 }
 
 static int tmpfs_mount(struct mount *mount) {
+    if (tmpfs_is_cgroup2_mount(mount))
+        return cgroup2_mount(mount);
     // Linux tmpfs honors mode=/uid=/gid= mount options on its root inode
     // (mm/shmem.c shmem_parse_one). They matter beyond cosmetics:
     // systemd-user-runtime-dir mounts /run/user/<uid> as tmpfs with
@@ -1026,13 +926,6 @@ static int tmpfs_mount(struct mount *mount) {
     root->parent = NULL;
 
     mount->data = root;
-    if (tmpfs_is_cgroup2_mount(mount)) {
-        lock(&root->lock, 0);
-        int err = tmpfs_populate_cgroup2_dir(root);
-        unlock(&root->lock);
-        if (err < 0)
-            return err;
-    }
     if (tmpfs_is_devtmpfs_mount(mount)) {
         lock(&root->lock, 0);
         int err = tmpfs_populate_devtmpfs_root(root);
@@ -1060,6 +953,8 @@ static void tmpfs_free_tree(struct tmp_dirent *dirent) {
 }
 
 static int tmpfs_umount(struct mount *mount) {
+    if (tmpfs_is_cgroup2_mount(mount))
+        return cgroup2_umount(mount);
     struct tmp_dirent *root = mount->data;
     if (root != NULL) {
         struct tmpfs_sb *sb = root->inode != NULL ? root->inode->sb : NULL;
@@ -1094,7 +989,10 @@ static struct fd *tmpfs_open(struct mount *mount, const char *path, int flags, i
             goto out_creat;
         }
 
-        if (dirent == ERR_PTR(_ENOENT)) {
+        // A cgroup has the files it has.
+        if (dirent == ERR_PTR(_ENOENT) && tmpfs_is_cgroup2_mount(mount)) {
+            dirent = ERR_PTR(_EACCES);
+        } else if (dirent == ERR_PTR(_ENOENT)) {
             struct tmp_inode *inode = tmp_inode_new_in(parent->inode, S_IFREG | mode);
             if (inode == NULL) {
                 err = _ENOMEM;
@@ -1126,13 +1024,15 @@ out_creat:
         return ERR_PTR(_ENOMEM);
     }
     fd->tmpfs.dirent = dirent;
+    cgroup2_fd_opened(fd);
 
     // O_TRUNC was silently ignored (realfs/fakefs get it from the host
     // open(2); tmpfs never implemented it), so open(path, O_TRUNC) and
     // procfd magic-link reopens with O_TRUNC left the old contents in
     // place. Linux truncates a regular file on O_TRUNC regardless of the
     // access mode.
-    if ((flags & O_TRUNC_) && S_ISREG(dirent->inode->stat.mode)) {
+    if ((flags & O_TRUNC_) && S_ISREG(dirent->inode->stat.mode) &&
+            dirent->inode->cgroup_file == NULL) {
         struct tmp_inode *inode = dirent->inode;
         lock(&inode->lock, 0);
         int terr = tmpfs_file_resize(inode, 0);
@@ -1197,7 +1097,7 @@ static int tmpfs_unlink(struct mount *mount, const char *path) {
     if (parent == NULL)
         return _EPERM;
     lock(&parent->lock, 0);
-    int err = tmpfs_dir_unlink(parent, filename, false, false);
+    int err = tmpfs_dir_unlink(parent, filename, false);
     unlock(&parent->lock);
     tmp_dirent_release(parent);
     return err;
@@ -1211,7 +1111,7 @@ static int tmpfs_rmdir(struct mount *mount, const char *path) {
     if (parent == NULL)
         return _EBUSY;
     lock(&parent->lock, 0);
-    int err = tmpfs_dir_unlink(parent, filename, true, tmpfs_is_cgroup2_mount(mount));
+    int err = tmpfs_dir_unlink(parent, filename, true);
     unlock(&parent->lock);
     tmp_dirent_release(parent);
     return err;
@@ -1387,7 +1287,7 @@ static int tmpfs_apply_attr(struct tmp_inode *inode, struct attr attr) {
         case attr_size:
             if (S_ISDIR(inode->stat.mode))
                 err = _EISDIR;
-            else
+            else if (inode->cgroup_file == NULL)
                 err = tmpfs_file_resize(inode, attr.size);
             break;
         default:
@@ -1434,6 +1334,7 @@ static struct fd *tmpfs_reopen(struct fd *fd, int UNUSED(flags)) {
     reopened->tmpfs.dirent = fd->tmpfs.dirent;
     reopened->tmpfs.dir_pos = NULL;
     reopened->tmpfs.dots_pos = 0;
+    cgroup2_fd_opened(reopened);
     return reopened;
 }
 
@@ -1442,6 +1343,8 @@ static int tmpfs_close(struct fd *fd) {
     struct tmp_inode *inode = fd->tmpfs.dirent->inode;
     if (S_ISFIFO(inode->stat.mode) && inode->fifo != NULL)
         fifo_file_close(inode->fifo, fd);
+    cgroup2_fd_closed(fd);
+    tmpfs_fd_seekdir(fd, NULL);
     tmp_dirent_release(fd->tmpfs.dirent);
     fd->tmpfs.dirent = NULL;
     return 0;
@@ -1462,13 +1365,20 @@ static int tmpfs_mkdir(struct mount *mount, const char *path, mode_t_ mode) {
     err = _ENOMEM;
     if (inode == NULL)
         goto out;
+    if (tmpfs_is_cgroup2_mount(mount)) {
+        err = cgroup2_new_dir(parent, filename, inode);
+        if (err < 0) {
+            tmp_inode_release(inode);
+            goto out;
+        }
+    }
 
     struct tmp_dirent *new_dirent = NULL;
     err = tmpfs_dir_link(parent, filename, inode, &new_dirent);
     if (err == 0) {
         if (tmpfs_is_cgroup2_mount(mount)) {
             lock(&new_dirent->lock, 0);
-            err = tmpfs_populate_cgroup2_dir(new_dirent);
+            err = cgroup2_sync_files(new_dirent);
             unlock(&new_dirent->lock);
         }
         parent->inode->stat.nlink++; // the new subdir's ".." link
@@ -1690,8 +1600,6 @@ static bool tmpfs_fd_writable(struct fd *fd) {
     return (fd->flags & O_ACCMODE_) != O_RDONLY_;
 }
 
-static void tmpfs_cgroup2_refresh(struct fd *fd, off_t off);
-
 static ssize_t tmpfs_read(struct fd *fd, void *buf, size_t bufsize) {
     ssize_t res;
     struct tmp_inode *inode = tmpfs_fd_inode(fd);
@@ -1699,7 +1607,12 @@ static ssize_t tmpfs_read(struct fd *fd, void *buf, size_t bufsize) {
         return fifo_file_read(inode->fifo, fd, buf, bufsize);
     if (!tmpfs_fd_readable(fd))
         return _EBADF;
-    tmpfs_cgroup2_refresh(fd, fd->offset);
+    if (inode->cgroup_file != NULL) {
+        res = cgroup2_read(fd, buf, bufsize, fd->offset);
+        if (res > 0)
+            fd->offset += res;
+        return res;
+    }
     lock(&inode->lock, 0);
     res = _EISDIR;
     if (S_ISDIR(inode->stat.mode))
@@ -1764,7 +1677,8 @@ static ssize_t tmpfs_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) 
         return _EBADF;
     if (off < 0)
         return _EINVAL;
-    tmpfs_cgroup2_refresh(fd, off);
+    if (inode->cgroup_file != NULL)
+        return cgroup2_read(fd, buf, bufsize, (size_t) off);
     lock(&inode->lock, 0);
     res = _EISDIR;
     if (S_ISDIR(inode->stat.mode))
@@ -1792,8 +1706,6 @@ out:
     return res;
 }
 
-static void tmpfs_cgroup2_note_procs_write(struct fd *fd, const void *buf, size_t bufsize);
-
 // Positional write, mirroring tmpfs_write minus the fd->offset update.
 static ssize_t tmpfs_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t off) {
     ssize_t res;
@@ -1804,6 +1716,8 @@ static ssize_t tmpfs_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_
         return _EBADF;
     if (off < 0)
         return _EINVAL;
+    if (inode->cgroup_file != NULL)
+        return cgroup2_write(fd, buf, bufsize);
     lock(&inode->lock, 0);
     res = _EISDIR;
     if (S_ISDIR(inode->stat.mode))
@@ -1869,228 +1783,7 @@ static ssize_t tmpfs_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_
     res = (ssize_t) bufsize;
 out:
     unlock(&inode->lock);
-    if (res >= 0)
-        tmpfs_cgroup2_note_procs_write(fd, buf, bufsize);
     return res;
-}
-
-// ---- cgroup2: live membership ----
-//
-// The hierarchy is a tmpfs, but three of its interface files describe the
-// process table, not stored bytes, and are rendered from it on every read at
-// offset 0 (Linux's seq_file regenerates the same way): cgroup.procs (the
-// tgids of live processes in the cgroup), cgroup.threads (their live tids),
-// and cgroup.events ("populated" is 1 while a live process is in the cgroup
-// or a descendant). A process is live while it has a thread that has not
-// exited -- a zombie is out of its cgroup, as on Linux, whose cgroup_exit runs
-// in do_exit before the parent hears of it.
-//
-// All three were stored files. cgroup.events said "populated 1" forever and
-// cgroup.procs kept every pid ever written, so systemd never saw a unit's
-// cgroup empty: a failed oneshot (Arch's modprobe@*.service, systemd-sysctl)
-// sat in stop-sigterm until TimeoutStopSec, 90 s each, holding the boot, and
-// the SIGTERM sweep went to stale pids that could by then be anyone's.
-// systemd learns of emptiness through inotify IN_MODIFY on cgroup.events, so
-// every membership change also raises that event (cgroup2_note_membership_change).
-
-static bool cgroup2_is_live_file(const char *name) {
-    return strcmp(name, "cgroup.procs") == 0 || strcmp(name, "cgroup.threads") == 0 ||
-        strcmp(name, "cgroup.events") == 0;
-}
-
-// The cgroup directory of a cgroup2 interface file, hierarchy-relative ("/"
-// for the root). The mount root is the hierarchy root.
-static int cgroup2_dir_of(struct fd *fd, char *path) {
-    int err = tmpfs_getpath(fd, path);
-    if (err < 0)
-        return err;
-    char *slash = strrchr(path, '/');
-    if (slash == NULL)
-        return _EINVAL;
-    *slash = '\0';
-    if (path[0] == '\0')
-        strcpy(path, "/");
-    return 0;
-}
-
-static const char *cgroup2_group_path(struct tgroup *group) {
-    return group->cgroup_path != NULL ? group->cgroup_path : "/";
-}
-
-// True if `member` is `cg` or below it.
-static bool cgroup2_path_within(const char *member, const char *cg) {
-    if (strcmp(cg, "/") == 0)
-        return true;
-    size_t len = strlen(cg);
-    return strncmp(member, cg, len) == 0 && (member[len] == '\0' || member[len] == '/');
-}
-
-struct cgroup2_text {
-    char *buf;
-    size_t len, cap;
-};
-
-static void cgroup2_text_add(struct cgroup2_text *t, const char *fmt, ...) {
-    char item[64];
-    va_list args;
-    va_start(args, fmt);
-    int n = vsnprintf(item, sizeof(item), fmt, args);
-    va_end(args);
-    if (n <= 0)
-        return;
-    if (t->len + n > t->cap) {
-        size_t cap = t->cap ? t->cap * 2 : 256;
-        while (cap < t->len + n)
-            cap *= 2;
-        char *buf = realloc(t->buf, cap);
-        if (buf == NULL)
-            return;
-        t->buf = buf;
-        t->cap = cap;
-    }
-    memcpy(t->buf + t->len, item, n);
-    t->len += n;
-}
-
-// Renders one live interface file of cgroup `cg`. Caller frees t->buf.
-static void cgroup2_render(const char *cg, const char *name, struct cgroup2_text *t) {
-    bool procs = strcmp(name, "cgroup.procs") == 0;
-    bool threads = strcmp(name, "cgroup.threads") == 0;
-    bool populated = false;
-    complex_lockt(&pids_lock, 0);
-    struct pid *pid;
-    list_for_each_entry(&alive_pids_list, pid, alive) {
-        struct task *task = pid->task;
-        if (task == NULL || task->group == NULL || task->group->leader != task)
-            continue;
-        struct tgroup *group = task->group;
-        if (list_empty(&group->threads))
-            continue; // every thread has exited: a zombie, out of its cgroup
-        const char *path = cgroup2_group_path(group);
-        if (procs || threads) {
-            if (strcmp(path, cg) != 0)
-                continue;
-            // By the reader's pid namespace's numbers, and only what it
-            // has a number for (Linux lists the rest as 0).
-            if (procs) {
-                if (current_pid_shown(task->pid) != 0)
-                    cgroup2_text_add(t, "%d\n", current_pid_shown(task->pid));
-            } else {
-                struct task *thread;
-                list_for_each_entry(&group->threads, thread, group_links)
-                    if (current_pid_shown(thread->pid) != 0)
-                        cgroup2_text_add(t, "%d\n", current_pid_shown(thread->pid));
-            }
-        } else if (cgroup2_path_within(path, cg)) {
-            populated = true;
-            break;
-        }
-    }
-    unlock(&pids_lock);
-    if (!procs && !threads)
-        cgroup2_text_add(t, "populated %d\nfrozen 0\n", populated ? 1 : 0);
-}
-
-// Called by tmpfs_read/tmpfs_pread before they take inode->lock (the render
-// takes pids_lock, which must not nest inside it).
-static void tmpfs_cgroup2_refresh(struct fd *fd, off_t off) {
-    if (off != 0 || !tmpfs_is_cgroup2_mount(fd->mount))
-        return;
-    if (!cgroup2_is_live_file(fd->tmpfs.dirent->name))
-        return;
-    char cg[MAX_PATH];
-    if (cgroup2_dir_of(fd, cg) < 0)
-        return;
-    struct cgroup2_text t = {};
-    cgroup2_render(cg, fd->tmpfs.dirent->name, &t);
-    struct tmp_inode *inode = tmpfs_fd_inode(fd);
-    lock(&inode->lock, 0);
-    if (inode->host_fd < 0) {
-        free(inode->file_data);
-        inode->file_data = t.buf;
-        inode->stat.size = t.len;
-        t.buf = NULL;
-    }
-    unlock(&inode->lock);
-    free(t.buf);
-}
-
-// IN_MODIFY on cgroup.events of `cg` and each of its ancestors, in every
-// cgroup2 mount. Takes mounts_lock and the inotify locks: call with nothing
-// held.
-void cgroup2_note_membership_change(const char *cg) {
-    if (cg == NULL || !inotify_has_instances())
-        return;
-    char *points[8];
-    int npoints = 0;
-    lock(&mounts_lock, 0);
-    struct mount *mount;
-    list_for_each_entry(&mounts, mount, mounts) {
-        if (mount->fs == &cgroup2fs && npoints < (int) array_size(points))
-            points[npoints++] = strdup(mount->point);
-    }
-    unlock(&mounts_lock);
-    for (int i = 0; i < npoints; i++) {
-        if (points[i] == NULL)
-            continue;
-        char dir[MAX_PATH];
-        snprintf(dir, sizeof(dir), "%s", strcmp(cg, "/") == 0 ? "" : cg);
-        for (;;) {
-            char path[MAX_PATH];
-            if (snprintf(path, sizeof(path), "%s%s/cgroup.events", points[i], dir) < (int) sizeof(path))
-                inotify_notify_modify(path);
-            if (dir[0] == '\0')
-                break;
-            *strrchr(dir, '/') = '\0';
-        }
-        free(points[i]);
-    }
-}
-
-// A pid written to a cgroup2 hierarchy's cgroup.procs moves that process
-// into the cgroup. The write is stored like any tmpfs write (reads render the
-// live list instead, above); this records the membership on the process's
-// tgroup, which is what the renderer and /proc/<pid>/cgroup read. systemd
-// --user depends on that: it derives its own delegated subtree from
-// /proc/self/cgroup, and the previously hardcoded "0::/" made it try to
-// create init.scope at the hierarchy ROOT -- EACCES for a non-root user
-// manager, so every user@ start died with "Failed to allocate manager
-// object: Permission denied". Pid 0 is the writer, as on Linux.
-static void tmpfs_cgroup2_note_procs_write(struct fd *fd, const void *buf, size_t bufsize) {
-    if (!tmpfs_is_cgroup2_mount(fd->mount))
-        return;
-    if (strcmp(fd->tmpfs.dirent->name, "cgroup.procs") != 0)
-        return;
-    char num[24];
-    if (bufsize == 0 || bufsize >= sizeof(num))
-        return;
-    memcpy(num, buf, bufsize);
-    num[bufsize] = '\0';
-    char *end;
-    long value = strtol(num, &end, 10);
-    if (end == num || value < 0)
-        return;
-    pid_t_ pid = value == 0 ? current->tgid : (pid_t_) value;
-    char path[MAX_PATH];
-    if (cgroup2_dir_of(fd, path) < 0)
-        return;
-
-    char *old_path = NULL;
-    complex_lockt(&pids_lock, 0);
-    struct task *task = pid_get_task(pid);
-    if (task != NULL && task->group != NULL) {
-        lock(&task->group->lock, 0);
-        old_path = strdup(cgroup2_group_path(task->group));
-        free(task->group->cgroup_path);
-        task->group->cgroup_path = strdup(path);
-        unlock(&task->group->lock);
-    }
-    unlock(&pids_lock);
-    if (old_path != NULL) {
-        cgroup2_note_membership_change(old_path);
-        cgroup2_note_membership_change(path);
-        free(old_path);
-    }
 }
 
 static ssize_t tmpfs_write(struct fd *fd, const void *buf, size_t bufsize) {
@@ -2100,6 +1793,12 @@ static ssize_t tmpfs_write(struct fd *fd, const void *buf, size_t bufsize) {
         return fifo_file_write(inode->fifo, fd, buf, bufsize);
     if (!tmpfs_fd_writable(fd))
         return _EBADF;
+    if (inode->cgroup_file != NULL) {
+        res = cgroup2_write(fd, buf, bufsize);
+        if (res > 0)
+            fd->offset += res;
+        return res;
+    }
     lock(&inode->lock, 0);
     res = _EISDIR;
     if (S_ISDIR(inode->stat.mode))
@@ -2189,10 +1888,6 @@ static ssize_t tmpfs_write(struct fd *fd, const void *buf, size_t bufsize) {
 
 out:
     unlock(&inode->lock);
-    // After dropping inode->lock: the hook takes pids_lock, which must not
-    // nest inside it.
-    if (res >= 0)
-        tmpfs_cgroup2_note_procs_write(fd, buf, bufsize);
     return res;
 }
 
@@ -2760,8 +2455,8 @@ const struct fs_ops cgroup2fs = {
     .open = tmpfs_open,
     .close = tmpfs_close,
     .stat = tmpfs_stat,
-    .unlink = tmpfs_unlink,
-    .rmdir = tmpfs_rmdir,
+    .unlink = cgroup2_unlink,
+    .rmdir = cgroup2_rmdir,
     .fstat = tmpfs_fstat,
     .setattr = tmpfs_setattr,
     .fsetattr = tmpfs_fsetattr,
@@ -2769,23 +2464,21 @@ const struct fs_ops cgroup2fs = {
     .futime = tmpfs_futime,
     .getpath = tmpfs_getpath,
     .mkdir = tmpfs_mkdir,
-    .link = tmpfs_link,
-    .mknod = tmpfs_mknod,
-    .symlink = tmpfs_symlink,
-    .readlink = tmpfs_readlink,
 };
 
 static int tmpfs_poll(struct fd *fd) {
     struct tmp_inode *inode = tmpfs_fd_inode(fd);
     if (S_ISFIFO(inode->stat.mode))
         return fifo_file_poll(inode->fifo, fd);
+    if (inode->cgroup_file != NULL)
+        return cgroup2_poll(fd);
     return POLL_READ | POLL_WRITE;
 }
 
 static int tmpfs_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t pages, off_t offset, int prot, int flags) {
     struct tmp_inode *inode = tmpfs_fd_inode(fd);
     // Linux (verified): mmap of a tmpfs directory or FIFO fails with ENODEV.
-    if (!S_ISREG(inode->stat.mode))
+    if (!S_ISREG(inode->stat.mode) || inode->cgroup_file != NULL)
         return _ENODEV;
     // Linux mmap access checks (verified): the fd must be readable for any
     // mapping, and MAP_SHARED + PROT_WRITE additionally needs it writable.

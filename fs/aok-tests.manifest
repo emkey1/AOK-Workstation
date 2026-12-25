@@ -32,6 +32,7 @@
 README.txt
 x86/atomic_common.h
 test_common.h
+cgroup_common.h
 x86/priv_gp.expected.h
 x86/sse_align_gp.expected.h
 vfork_exec_stale_jit_peer.c
@@ -498,6 +499,8 @@ mount_cross_dev.c              run root
 mount_fake_long_source.c       run root
 cgroup2_rmdir.c                run root
 cgroup2_live.c                 run root
+cgroup_freeze_kill.c           run root
+cgroup_memory.c                run root
 unix_peercred_before_accept.c  run
 mmap_truncate_sigbus.c         run
 mmap_private_follows_file.c    run

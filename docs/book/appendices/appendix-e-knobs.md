@@ -42,6 +42,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_CHECKPOINT_LOSE_WAKES` | `kernel/signal/queue.inc` |
 | `ISH_CHECKPOINT_OVERLAP` | `main.c` |
 | `ISH_CHECKPOINT_TEST_FAIL_PID` | `kernel/checkpoint/restore_task.inc` |
+| `ISH_CHECKPOINT_TEST_PAUSE` | `kernel/checkpoint/freezer.inc` |
 | `ISH_CLI_PTY` | `main.c` |
 | `ISH_CRYPTO_ACCEL` | `main.c` |
 | `ISH_DEBUG_CLONE_FAIL_DELAY_US` | `kernel/fork.c` |

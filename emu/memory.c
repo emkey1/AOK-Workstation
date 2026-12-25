@@ -22,6 +22,7 @@
 #include "emu/tlb.h"
 #include "jit/jit.h"
 #include "kernel/task.h"
+#include "kernel/cgroup.h"
 #include "kernel/swap.h"
 #include "fs/fd.h"
 #include "fs/mmap_cache.h"
@@ -761,6 +762,8 @@ void mem_init(struct mem *mem) {
     atomic_init(&mem->rss_pages, 0);
     atomic_init(&mem->vm_hwm, 0);
     atomic_init(&mem->rss_hwm, 0);
+    atomic_init(&mem->anon_pages, 0);
+    atomic_init(&mem->anon_hwm, 0);
     // ...and a fork's child holds no locks at all: Linux clears VM_LOCKED on
     // every VMA it copies (MEASURED: the child's VmLck is 0 and its copy of a
     // locked mapping has no "lo"). pt_copy_on_write gives the child unlocked
@@ -1620,6 +1623,8 @@ int pt_move(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) 
         if (src->accessed & PT_TOUCHED) {
             __atomic_fetch_or(&dst->accessed, PT_TOUCHED, __ATOMIC_RELAXED);
             atomic_fetch_add_explicit(&mem->rss_pages, 1, memory_order_relaxed);
+            if (mem_pt_is_anon(dst))
+                atomic_fetch_add_explicit(&mem->anon_pages, 1, memory_order_relaxed);
         }
         if (src->locked)
             mem_pt_set_lock(mem, dst, src->locked);
@@ -1966,6 +1971,8 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
         if (entry->accessed & PT_TOUCHED) {
             __atomic_fetch_or(&dst_entry->accessed, PT_TOUCHED, __ATOMIC_RELAXED);
             atomic_fetch_add_explicit(&dst->rss_pages, 1, memory_order_relaxed);
+            if (mem_pt_is_anon(dst_entry))
+                atomic_fetch_add_explicit(&dst->anon_pages, 1, memory_order_relaxed);
         }
         // The child inherits the swap state, because it inherits the frame. If
         // it did not, the child would read a PROT_NONE frame as resident and
@@ -1984,6 +1991,7 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
     // The child's peaks start at what it was given, not at the parent's.
     mem_note_vm_peak(dst);
     mem_hwm_raise(&dst->rss_hwm, mem_rss_pages_now(dst));
+    mem_hwm_raise(&dst->anon_hwm, mem_anon_pages_now(dst));
     mem_changed(src);
     mem_changed(dst);
     mem_pt_occupancy_verify(src);

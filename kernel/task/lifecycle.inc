@@ -389,7 +389,7 @@ static void task_free_final(struct task *task) {
         // address, and this address space is on its way out.
         aio_discard_tgroup(task->group);
         cond_destroy(&task->group->child_exit);
-        free(task->group->cgroup_path);
+        cgroup_release(task->group->cgroup);
         free(task->group);
         task->group = NULL;
     }

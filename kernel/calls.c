@@ -17,6 +17,7 @@
 #include "emu/vec.h"
 #include "kernel/signal.h"
 #include "kernel/task.h"
+#include "kernel/cgroup.h"
 #include "fs/devices.h"
 #include "fs/tty.h"
 #include "util/sync.h"
@@ -242,7 +243,10 @@ static bool syscall_result_should_restart(dword_t *resultp) {
     if (r == _EINTR && checkpoint_freeze_pending()) {
         if (current != NULL) {
             current->restart_nohand_pending = false;
-            current->restart_sys_pending = false;
+            // cgroup.freeze is not the whole machine's: a signal sent while
+            // its processes are frozen is taken when they go on, and then the
+            // call it would have interrupted is interrupted.
+            current->restart_sys_pending = cgroup_freeze_wanted();
         }
         *resultp = (dword_t) _ERESTART;
         return true;
@@ -1549,7 +1553,8 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
                 current->restart_nohand_pending =
                     (sqword_t) result == (sqword_t) (sdword_t) _ERESTART_NOHAND;
                 current->restart_sys_pending =
-                    (sqword_t) result == (sqword_t) (sdword_t) _ERESTART;
+                    (sqword_t) result == (sqword_t) (sdword_t) _ERESTART ||
+                    (freeze_restart && cgroup_freeze_wanted());
             }
             prepare_syscall_restart(cpu, dispatch, syscall_num, raw_args[0]);
             if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
@@ -1746,6 +1751,10 @@ void handle_interrupt(int interrupt) {
             sys_exit(interrupt);
             break;
     }
+    // Memory it was given since the last time counts against its cgroup's
+    // memory.max. Nothing is held here, and before the signals, one of which may
+    // be the SIGKILL this sends.
+    cgroup_mem_check();
     // A PTRACE_EVENT_STOP the tracer is owed -- PTRACE_INTERRUPT's -- is taken
     // before any signal, as Linux's get_signal takes JOBCTL_TRAP_STOP, and
     // whatever the mask. A lockless look when nothing is owed.

@@ -92,8 +92,8 @@ int main(int argc, char **argv) {
     check(mkdir(path, 0755) == 0, "recreate the cgroup");
     snprintf(child, sizeof(child), "%s/inner", path);
     check(mkdir(child, 0755) == 0, "create a child cgroup");
-    check(rmdir(path) != 0 && errno == ENOTEMPTY,
-            "rmdir a cgroup holding a child cgroup returns ENOTEMPTY");
+    check(rmdir(path) != 0 && errno == EBUSY,
+            "rmdir a cgroup holding a child cgroup returns EBUSY");
     check(rmdir(child) == 0, "the child removes");
     check(rmdir(path) == 0, "and then the parent does too");
 

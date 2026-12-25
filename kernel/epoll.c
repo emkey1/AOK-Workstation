@@ -228,7 +228,7 @@ int_t sys_epoll_ctl_guest(fd_t epoll_f, int_t op, fd_t f, guest_addr_t event_add
         // and over-permits a handful of procfs entries rather than breaking
         // the ones that matter.
         bool synthetic_fs = fd->mount != NULL &&
-            (fd->mount->fs == &procfs || fd->mount->fs == &sysfs);
+            (fd->mount->fs == &procfs || fd->mount->fs == &sysfs || fd->mount->fs == &cgroup2fs);
         //
         // And a file whose fd_ops says Linux has no poll for it (epoll_refuses):
         // a namespace file, an fsopen context.

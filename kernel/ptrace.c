@@ -8,6 +8,7 @@
 #include "emu/i386_sreg.h"
 #include "emu/xsave.h"
 #include "task.h"
+#include "kernel/cgroup.h"
 #include <string.h>
 
 static struct task *ptrace_tracer(struct task *task) {
@@ -1679,6 +1680,7 @@ static void ptrace_stop_common(int sig, const struct siginfo_ *info, bool syscal
         task_ref_cnt_mod(tracer, -1);
     }
 
+    cgroup_task_quiet();
     lock(&current->ptrace.lock, 0);
     TASK_MAY_BLOCK {
         // SIGKILL is checked before each wait as well as after each wakeup: one
@@ -1697,6 +1699,7 @@ static void ptrace_stop_common(int sig, const struct siginfo_ *info, bool syscal
         }
     }
     unlock(&current->ptrace.lock);
+    cgroup_task_active();
 }
 
 // A signal-delivery-stop: `info` describes a signal the task was taking.

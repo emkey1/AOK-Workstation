@@ -64,6 +64,8 @@ struct ckpt_xattr {
     uint32_t name_len, value_len;
 };
 #define CKPT_XATTRS_MAX (16ull << 20)
+// And of the cgroup hierarchy, which is not a mount's to save (cgroup2_ckpt_save).
+#define CKPT_CGROUPS_MAX (64ull << 20)
 
 // All of a file's, packed, or NULL for none.
 static char *ckpt_xattrs_pack(const char *abs, uint64_t *len_out) {

@@ -820,6 +820,10 @@ bool native_delivery_deferred(void) {
     return nlibc_delivery_deferred();
 }
 
+bool native_exit_deferred(void) {
+    return nlibc_stdio_defer_fatal();
+}
+
 void native_checkpoint(void) {
     if (current == NULL)
         return;

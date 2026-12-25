@@ -1196,6 +1196,19 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
         }
     }
     if (err == 0 && w.err == 0) {
+        char *cgroups;
+        size_t size;
+        int cerr = cgroup2_ckpt_save(&cgroups, &size);
+        if (cerr < 0) {
+            ckpt_refuse("could not write the cgroups (%d)", -cerr);
+            err = cerr;
+        } else {
+            wr(&w, cgroups, size);
+            h.cgroups_size = size;
+            free(cgroups);
+        }
+    }
+    if (err == 0 && w.err == 0) {
         int terr = ckpt_tmpfs_save(&w, snap.tasks[0], &h.n_tmpfs);
         if (terr < 0) {
             ckpt_refuse("could not write the tmpfs contents (%d)", -terr);

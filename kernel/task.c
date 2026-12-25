@@ -12,6 +12,7 @@
 #include "kernel/calls.h"
 #include "kernel/native.h"
 #include "kernel/task.h"
+#include "kernel/cgroup.h"
 #include "kernel/seccomp.h"
 #include "kernel/checkpoint.h"
 #include "kernel/hostinfo.h"

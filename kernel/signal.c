@@ -14,6 +14,8 @@
 #include "kernel/signal.h"
 #include "kernel/time.h"
 #include "kernel/task.h"
+#include "kernel/cgroup.h"
+#include "kernel/checkpoint.h"
 #include "kernel/vdso.h"
 #include "emu/interrupt.h"
 #include "emu/memory.h"
@@ -575,6 +577,7 @@ void group_stop_wait(void) {
     if (!group->stopped)
         return;
 
+    cgroup_task_quiet();
     while (group->stopped) {
         if (current->ptrace.traced) {
             // PTRACE_LISTEN: the tracer has already been shown this group-stop
@@ -633,6 +636,7 @@ void group_stop_wait(void) {
     // reported to the tracer.
     if (__atomic_load_n(&current->ptrace.listening, __ATOMIC_ACQUIRE))
         ptrace_listen_end();
+    cgroup_task_active();
 
     // We were stopped and have just been resumed. If SIGCONT flagged a
     // reportable continue, wake a parent blocked in wait4/waitid(WCONTINUED)

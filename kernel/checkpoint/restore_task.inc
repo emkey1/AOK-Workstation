@@ -1382,7 +1382,9 @@ static int ckpt_restore_locked(const char *host_path) {
     // clocks if the image cannot be restored.
     extern time_t boot_time;
     time_t boot_before_restore = boot_time;
-    bool clocks_resumed = false;
+    bool clocks_resumed = false, cgroups_made = false;
+    struct cgroup_member *members = NULL;
+    unsigned n_members = 0;
     // What the restore builds as it goes: the shared standard streams, the
     // descriptor identity table, and the pipes. See ckpt_restore_task.
     struct ckpt_restore_state st = {0};
@@ -1479,6 +1481,21 @@ static int ckpt_restore_locked(const char *host_path) {
         goto out;
     ckpt_mounts_await(&mounts_in);
     ckpt_mounts_put_back(&mounts_in, false);
+    // The cgroups, which a descriptor or a working directory can be on.
+    if (h.cgroups_size > CKPT_CGROUPS_MAX) {
+        err = _EINVAL;
+        goto out;
+    }
+    if (h.cgroups_size != 0) {
+        char *cgroups = malloc((size_t) h.cgroups_size);
+        err = cgroups == NULL ? _ENOMEM : rd(f, cgroups, (size_t) h.cgroups_size);
+        cgroups_made = true;
+        if (err == 0)
+            err = cgroup2_ckpt_restore(cgroups, (size_t) h.cgroups_size, &members, &n_members);
+        free(cgroups);
+        if (err < 0)
+            goto out;
+    }
     if ((err = ckpt_tmpfs_restore(f, h.n_tmpfs)) < 0)
         goto out;
     ckpt_mounts_put_back(&mounts_in, true);
@@ -1675,6 +1692,13 @@ static int ckpt_restore_locked(const char *host_path) {
     // Last, with nothing left to open by a path from the machine's root.
     if ((err = ckpt_restore_dirs(&st, built, nbuilt)) < 0)
         goto out;
+    // Everyone back in their cgroups, before any of them runs: one of a frozen
+    // cgroup stops where it would have been stopped.
+    for (unsigned i = 0; i < n_members; i++) {
+        struct task *task = ckpt_built(built, nbuilt, (uint32_t) members[i].pid);
+        if (task != NULL && task->group != NULL)
+            cgroup_restore_member(task->group, members[i].cgroup);
+    }
 
     // Every task exists and is complete; now let them go. The freezer's own
     // parking lot does the releasing, so a restored task and a checkpointed
@@ -1818,6 +1842,9 @@ out:
     }
     free(st.dirs);
     mounts_saved_free(mounts_in.saved, mounts_in.count);
+    for (unsigned i = 0; i < n_members; i++)
+        cgroup_release(members[i].cgroup);
+    free(members);
     if (err < 0 && (nbuilt > 0 || ckpt_restore_mounted_n > 0))
         ckpt_restore_unwind(built, nbuilt, current);
     else
@@ -1826,6 +1853,10 @@ out:
     ckpt_restore_mounted_n = 0;
     // A restore that failed must not leave the image's clocks behind for the
     // fresh boot that follows it, which would start with the image's uptime.
+    if (err < 0 && cgroups_made) {
+        cgroup_restore_member(current->group, cgroup_root);
+        cgroup2_ckpt_forget();
+    }
     if (err < 0 && clocks_resumed) {
         guest_clock_restart(boot_before_restore);
         if (nbuilt > 0 && built[0] == current)

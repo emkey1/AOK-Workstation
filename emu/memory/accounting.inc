@@ -65,6 +65,13 @@ static inline void mem_entry_cleared(struct mem *mem, unsigned flags) {
             memory_order_relaxed);
 }
 
+// Memory a cgroup is charged for (struct mem's anon_pages). Fixed for as long as
+// the entry has its data: P_ANONYMOUS never changes on a live entry, and
+// `copied` is set before a copy's pages are first touched.
+static inline bool mem_pt_is_anon(const struct pt_entry *entry) {
+    return (entry->flags & P_ANONYMOUS) || entry->data->copied;
+}
+
 // The first access to a mapped page since it was mapped: into the resident set.
 static inline void mem_pt_touch(struct mem *mem, struct pt_entry *entry) {
     if (entry->accessed & PT_TOUCHED)
@@ -73,14 +80,22 @@ static inline void mem_pt_touch(struct mem *mem, struct pt_entry *entry) {
         return;     // another thread got here first and counted it
     size_t rss = atomic_fetch_add_explicit(&mem->rss_pages, 1, memory_order_relaxed) + 1;
     mem_hwm_raise(&mem->rss_hwm, rss);
+    if (mem_pt_is_anon(entry)) {
+        size_t anon = atomic_fetch_add_explicit(&mem->anon_pages, 1, memory_order_relaxed) + 1;
+        mem_hwm_raise(&mem->anon_hwm, anon);
+        cgroup_mem_charged();
+    }
 }
 
 // ...and out of it: unmapped, or its bytes sent to swap.
 static inline void mem_pt_untouch(struct mem *mem, struct pt_entry *entry) {
     if ((entry->accessed & PT_TOUCHED) &&
             (__atomic_fetch_and(&entry->accessed, (uint8_t) ~PT_TOUCHED, __ATOMIC_RELAXED) &
-             PT_TOUCHED))
+             PT_TOUCHED)) {
         atomic_fetch_sub_explicit(&mem->rss_pages, 1, memory_order_relaxed);
+        if (mem_pt_is_anon(entry))
+            atomic_fetch_sub_explicit(&mem->anon_pages, 1, memory_order_relaxed);
+    }
 }
 
 // Brought into memory without the guest touching it: mlock and mlockall
@@ -109,6 +124,18 @@ size_t mem_rss_pages_now(struct mem *mem) {
     if (mem == NULL)
         return 0;
     return atomic_load_explicit(&mem->rss_pages, memory_order_relaxed);
+}
+
+size_t mem_anon_pages_now(struct mem *mem) {
+    return mem == NULL ? 0 : atomic_load_explicit(&mem->anon_pages, memory_order_relaxed);
+}
+
+size_t mem_anon_pages_peak(struct mem *mem) {
+    if (mem == NULL)
+        return 0;
+    size_t now = mem_anon_pages_now(mem);
+    size_t hwm = atomic_load_explicit(&mem->anon_hwm, memory_order_relaxed);
+    return hwm > now ? hwm : now;
 }
 
 size_t mem_rss_pages_peak(struct mem *mem) {
@@ -400,6 +427,23 @@ void mem_walk_resident_pages(struct mem *mem, mem_page_visitor_t cb, void *ctx) 
     }
 }
 
+// The same walk for a cgroup's charge: the pages anon_pages counts, whatever
+// their protection, as nothing here reads them. An untouched page is not there,
+// and an evicted one left the resident set as it went.
+void mem_walk_charged_pages(struct mem *mem, mem_page_visitor_t cb, void *ctx) {
+    if (mem == NULL || mem_anon_pages_now(mem) == 0)
+        return;
+    for (page_t page = mem_next_mapped_page(mem, 0); page != BAD_PAGE && page < mem->page_limit;
+            page = mem_next_mapped_page(mem, page + 1)) {
+        struct pt_entry *entry = mem_pt_raw(mem, page);
+        struct data *data = entry != NULL ? entry->data : NULL;
+        if (data == NULL || data->data == NULL || !mem_page_is_touched(entry))
+            continue;
+        if ((entry->flags & P_ANONYMOUS) || data->copied)
+            cb((const char *) data->data + entry->offset, ctx);
+    }
+}
+
 size_t mem_mapped_page_count(struct mem *mem) {
     return mem_page_count_walk(mem, false);
 }
@@ -571,4 +615,13 @@ void mem_vm_pages(struct mem *mem, size_t *total, size_t *data) {
 // mean anything more precise than that.
 size_t mem_resident_page_count(struct mem *mem) {
     return mem_page_count_walk(mem, true);
+}
+
+// The pages whose frames the pager has taken. Two lock-free walks at two
+// instants; a mapping made between them must not wrap the difference into
+// sixteen exabytes of swap.
+size_t mem_swapped_page_count(struct mem *mem) {
+    size_t mapped = mem_mapped_page_count(mem);
+    size_t resident = mem_resident_page_count(mem);
+    return resident < mapped ? mapped - resident : 0;
 }

@@ -1,6 +1,7 @@
 #include "debug.h"
 #include "kernel/net_ns.h"
 #include "kernel/task.h"
+#include "kernel/cgroup.h"
 #include "fs/fd.h"
 #include "fs/tty.h"
 #include "kernel/calls.h"
@@ -75,12 +76,9 @@ static struct tgroup *tgroup_copy(struct tgroup *old_group) {
         return NULL;
     *group = *old_group;
     list_init(&group->threads);
-    // The shallow copy above aliased the parent's heap-allocated cgroup
-    // path; give the child its own copy so neither free poisons the other
-    // (fork keeps cgroup membership on Linux, so copying the value is
-    // right).
-    if (old_group->cgroup_path != NULL)
-        group->cgroup_path = strdup(old_group->cgroup_path);
+    // The parent's reference, not the child's: it joins the cgroup its parent
+    // is in by then, in copy_task's last hold of pids_lock.
+    group->cgroup = NULL;
     if (group->tty) {
         lock(&group->tty->lock, 0);
         group->tty->refcount++;
@@ -185,6 +183,7 @@ static int copy_task(struct task *task, dword_t flags, guest_addr_t stack, guest
     }
 
     int err;
+    uint64_t cgroup_kills = cgroup_fork_begin();
     struct mm *mm = task->mm;
     if (flags & CLONE_VM_) {
         mm_retain(mm);
@@ -387,8 +386,13 @@ static int copy_task(struct task *task, dword_t flags, guest_addr_t stack, guest
     if (current->no_new_privs)
         task->no_new_privs = true;
     list_add(&task->group->threads, &task->group_links);
+    // Its cgroup, as it is now. One killed since the fork began (cgroup.kill)
+    // did not see this process to kill it.
+    bool cgroup_killed = cgroup_fork_locked(old_group, new_group, task, cgroup_kills);
     unlock(&old_group->lock);
     unlock(&pids_lock);
+    if (cgroup_killed)
+        send_signal_to_process(task, SIGKILL_, SIGINFO_NIL);
 
     if (flags & CLONE_SETTLS_) {
         if (task->abi == GUEST_ABI_AMD64) {
@@ -1002,6 +1006,9 @@ static dword_t sys_clone_common_(dword_t flags, guest_addr_t stack, guest_addr_t
         // resumed without, the parent stopped at once, returned from vfork
         // before the child had finished, and died of SIGSEGV on the stack they
         // shared. Linux 6.12 reported no stop until the child had exited.
+        // It runs nothing meanwhile, so a frozen cgroup's parent of a vfork
+        // child counts as frozen here, as on Linux.
+        cgroup_task_quiet();
         bool fatal = false;
         lock(&vfork->lock, 0);
         while (!vfork->done) {
@@ -1026,6 +1033,7 @@ static dword_t sys_clone_common_(dword_t flags, guest_addr_t stack, guest_addr_t
             wait_for_ignore_signals(&vfork->cond, &vfork->lock, NULL);
         }
         unlock(&vfork->lock);
+        cgroup_task_active();
 
         // Deliberately NOT clearing task->vfork: that is the only handle the
         // child has on this struct, and on the fatal path above the child is

@@ -12,6 +12,7 @@ struct wait_interruption {
 };
 
 static bool wake_waiting_task(struct task *task, const struct wait_interruption *interruption) {
+    checkpoint_lot_poke(task);
     pthread_mutex_lock(&task->waiting_cond_lock.m);
     task->waiting_cond_lock.owner = pthread_self();
 

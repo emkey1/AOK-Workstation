@@ -78,55 +78,43 @@ void checkpoint_task_born(struct task *task) {
     atomic_store_explicit(&task->ckpt_freeze_wanted,
                           atomic_load_explicit(&ckpt_freeze_active, memory_order_acquire) != 0,
                           memory_order_release);
+    cgroup_task_born(task);
 }
 
 bool checkpoint_freeze_pending(void) {
-    if (atomic_load_explicit(&ckpt_freeze_active, memory_order_relaxed) == 0)
+    // Not `asked` below by itself: a thaw takes ckpt_freeze_active down first.
+    bool saving = atomic_load_explicit(&ckpt_freeze_active, memory_order_relaxed) != 0;
+    if (!saving && atomic_load_explicit(&cgroup_freezes, memory_order_relaxed) == 0)
         return false;
     // A program describing itself FOR the freeze is doing the freeze's work,
     // and every wait that asks this question would otherwise end early on its
     // behalf -- and the shim re-issues an interrupted call, so the description
     // spins and never finishes, and the task never parks.
-    if (ckpt_dumping)
+    if (ckpt_dumping || current == NULL)
         return false;
-    return current != NULL &&
-        atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire);
+    bool asked = saving && atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire);
+    return asked || cgroup_freeze_wanted();
 }
 
-void checkpoint_park_if_frozen(void) {
-    if (atomic_load_explicit(&ckpt_freeze_active, memory_order_relaxed) == 0)
-        return;
-    if (current == NULL ||
-            !atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire))
-        return;
-
-    // No missed wakeup: the flag is re-checked under the mutex the thawer
-    // signals with, the same shape as emu/memory.c's quiesce parking lot.
+// The lot is where cgroup.freeze holds a task too (kernel/cgroup.c), which can
+// last for days: a save can find the task in it, and signals go on reaching it.
+void checkpoint_lot_lock(void) {
     pthread_mutex_lock(&ckpt_park_lock);
-    atomic_store_explicit(&current->ckpt_frozen, true, memory_order_release);
-    pthread_cond_broadcast(&ckpt_park_cond);
-    while (atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire))
-        pthread_cond_wait(&ckpt_park_cond, &ckpt_park_lock);
-    checkpoint_test_pause("wake");
-    atomic_store_explicit(&current->ckpt_frozen, false, memory_order_release);
-    pthread_mutex_unlock(&ckpt_park_lock);
+}
 
-    // Leave the freeze's wake behind. task_wake_for_freeze marks
-    // wait_interrupted on every task, and ckpt_freeze_all marks it again, every
-    // 2ms, on whichever task it finds not yet parked -- including one whose
-    // wait already returned and is on its way here. Nothing consumes the mark
-    // but the next wait_for, which returns EINTR on it before looking at
-    // anything else. So the call re-executed after the thaw failed with an
-    // EINTR no signal and no freeze stood behind: of 43 tasks parked for one
-    // checkpoint, 31 still carried the mark when they left this lot, and
-    // semop, msgrcv, flock and rt_sigsuspend each failed with EINTR in one run
-    // or another, on arm64 as well as amd64.
-    //
-    // Safe to drop, because no wait is in progress here -- a task parks at
-    // the top of its loop, a native program at a syscall checkpoint -- and
-    // nothing real is lost with it: a signal sent during the freeze is still
-    // in the pending set, which every wait checks as well.
-    __atomic_store_n(&current->wait_interrupted, false, __ATOMIC_RELEASE);
+void checkpoint_lot_unlock(void) {
+    pthread_cond_broadcast(&ckpt_park_cond);
+    pthread_mutex_unlock(&ckpt_park_lock);
+}
+
+void checkpoint_lot_poke(struct task *task) {
+    // Whatever was sent is on its queue by now, and a task says it is parked
+    // before it looks at its queue: one of the two sees the other.
+    if (!atomic_load(&task->cgroup_parked))
+        return;
+    checkpoint_lot_lock();
+    task->cgroup_poke = true;
+    checkpoint_lot_unlock();
 }
 
 void (*checkpoint_suspended_hook)(const char *host_path) = NULL;
@@ -192,46 +180,156 @@ static void ckpt_native_describe(const struct native_program *prog) {
     ckpt_dumping = false;
 }
 
-void checkpoint_native_park(void) {
-    // Already describing itself: neither dump again nor park. Parking here
-    // would stop the program halfway through producing the very state the
-    // freeze is waiting for.
-    if (ckpt_dumping)
-        return;
-
-    if (atomic_load_explicit(&ckpt_freeze_active, memory_order_relaxed) == 0)
-        return;
-    if (current == NULL ||
-            !atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire))
-        return;
-
-    // DESCRIBE YOURSELF FIRST, on this thread, because this is the only thread
-    // the program's state exists on -- everything a native shell holds is
-    // __thread (tools/dash-tls-rewrite.py and its bash/zsh predecessors). The
-    // writer runs on the checkpointing task's thread and could not reach any
-    // of it.
-    //
-    // A program with no ckpt_dump leaves this NULL, and ckpt_check_scope has
-    // already refused on its behalf -- so reaching here with nothing is the
-    // freeze that was allowed to start, not a silent loss.
-    // Never during a restore: see ckpt_restoring. The task still parks below,
-    // which is all the restore actually wants from it.
+// The program that has to describe itself before a save can have `current`, if it
+// is running one that can.
+//
+// DESCRIBE YOURSELF FIRST, on this thread, because this is the only thread
+// the program's state exists on -- everything a native shell holds is
+// __thread (tools/dash-tls-rewrite.py and its bash/zsh predecessors). The
+// writer runs on the checkpointing task's thread and could not reach any
+// of it.
+//
+// A program with no ckpt_dump leaves its state NULL, and ckpt_check_scope has
+// already refused on its behalf -- so reaching the lot with nothing is the
+// freeze that was allowed to start, not a silent loss.
+// Never during a restore: see ckpt_restoring. The task still parks,
+// which is all the restore actually wants from it.
+static const struct native_program *ckpt_describer(void) {
     const struct native_program *prog = native_program_running(current);
     if (atomic_load_explicit(&ckpt_restoring, memory_order_acquire) == 0 &&
             prog != NULL && prog->ckpt_dump != NULL &&
             // A stand-in comes back as its wait, so its program's state would
             // never be read -- and after a restore this thread is not running
             // that program at all, so there is no state here to describe.
-            current->native_standin_child == 0) {
-        ckpt_native_describe(prog);
-        CKPT_TRACE("native park: pid %d described itself in %zu bytes, "
-                   "%d descriptors placed\n",
-                   current->pid, current->ckpt_native_state != NULL
-                   ? strlen(current->ckpt_native_state) : 0,
-                   current->ckpt_native_nfds);
-    }
+            current->native_standin_child == 0)
+        return prog;
+    return NULL;
+}
 
-    checkpoint_park_if_frozen();
+// What a task frozen by its cgroup still answers, as on Linux: its tracer, and a
+// signal that ends it. Any other waits for the thaw. False when it has to leave
+// the lot for that: a native program inside stdio, whose lock it would take with
+// it (native_checkpoint).
+static bool ckpt_lot_service(bool native) {
+    ptrace_trap_stop_if_pending();
+    if (!signal_ends_frozen())
+        return true;
+    if (native && native_exit_deferred())
+        return false;
+    receive_signals();
+    return true;
+}
+
+// The lot: wait here while a save, a restore or the task's cgroup wants it to.
+static void ckpt_park(bool native) {
+    bool by_cgroup = false;
+    // No missed wakeup: the flags are re-checked under the mutex the thawer
+    // signals with, the same shape as emu/memory.c's quiesce parking lot.
+    pthread_mutex_lock(&ckpt_park_lock);
+    for (;;) {
+        bool save = atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire);
+        bool cgroup = cgroup_freeze_wanted();
+        if (!save && !cgroup)
+            break;
+        if (cgroup && !by_cgroup) {
+            // Something sent before this said so is looked for once, below.
+            by_cgroup = true;
+            current->cgroup_poke = true;
+            atomic_store(&current->cgroup_parked, true);
+        }
+        // Set once it holds still for a save. A thaw clears it, along with the
+        // description, so a second save does not take the first one's for its
+        // own. A task its cgroup holds is already where a save wants it, unless
+        // it has yet to describe itself.
+        bool frozen = atomic_load_explicit(&current->ckpt_frozen, memory_order_relaxed);
+        const struct native_program *describer = native && !frozen ? ckpt_describer() : NULL;
+        if (save && describer != NULL) {
+            pthread_mutex_unlock(&ckpt_park_lock);
+            ckpt_native_describe(describer);
+            CKPT_TRACE("native park: pid %d described itself in %zu bytes, "
+                       "%d descriptors placed\n",
+                       current->pid, current->ckpt_native_state != NULL
+                       ? strlen(current->ckpt_native_state) : 0,
+                       current->ckpt_native_nfds);
+            pthread_mutex_lock(&ckpt_park_lock);
+            if (!atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire))
+                continue;
+        } else if (!save) {
+            if (current->cgroup_poke) {
+                current->cgroup_poke = false;
+                atomic_store_explicit(&current->ckpt_frozen, false, memory_order_release);
+                pthread_mutex_unlock(&ckpt_park_lock);
+                bool stay = ckpt_lot_service(native);
+                if (stay)
+                    cgroup_task_quiet();
+                pthread_mutex_lock(&ckpt_park_lock);
+                if (!stay)
+                    break;
+                continue;
+            }
+        }
+        if (!frozen && (save || describer == NULL)) {
+            atomic_store_explicit(&current->ckpt_frozen, true, memory_order_release);
+            pthread_cond_broadcast(&ckpt_park_cond);
+        }
+        // Asleep, to anything that asks, when it is its cgroup that holds it.
+        if (cgroup)
+            task_may_block_start();
+        pthread_cond_wait(&ckpt_park_cond, &ckpt_park_lock);
+        if (cgroup)
+            task_may_block_end();
+    }
+    checkpoint_test_pause("wake");
+    atomic_store_explicit(&current->ckpt_frozen, false, memory_order_release);
+    // With the decision to go, and so before another freeze can ask.
+    atomic_store(&current->cgroup_quiet, false);
+    atomic_store(&current->cgroup_parked, false);
+    pthread_mutex_unlock(&ckpt_park_lock);
+
+    // Leave the freeze's wake behind. task_wake_for_freeze marks
+    // wait_interrupted on every task, and ckpt_freeze_all marks it again, every
+    // 2ms, on whichever task it finds not yet parked -- including one whose
+    // wait already returned and is on its way here. Nothing consumes the mark
+    // but the next wait_for, which returns EINTR on it before looking at
+    // anything else. So the call re-executed after the thaw failed with an
+    // EINTR no signal and no freeze stood behind: of 43 tasks parked for one
+    // checkpoint, 31 still carried the mark when they left this lot, and
+    // semop, msgrcv, flock and rt_sigsuspend each failed with EINTR in one run
+    // or another, on arm64 as well as amd64.
+    //
+    // Safe to drop, because no wait is in progress here -- a task parks at
+    // the top of its loop, a native program at a syscall checkpoint -- and
+    // nothing real is lost with it: a signal sent during the freeze is still
+    // in the pending set, which every wait checks as well.
+    __atomic_store_n(&current->wait_interrupted, false, __ATOMIC_RELEASE);
+}
+
+// Is there anything to go into the lot for? Asked at the top of every task's
+// loop. One that was stopped or in a vfork wait when its cgroup froze, and got
+// here after the thaw, still says it is quiet, and is about not to be.
+static bool ckpt_park_wanted(void) {
+    if (atomic_load_explicit(&ckpt_freeze_active, memory_order_relaxed) != 0 && current != NULL &&
+            atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire))
+        return true;
+    if (cgroup_freeze_wanted())
+        return true;
+    if (current != NULL &&
+            unlikely(atomic_load_explicit(&current->cgroup_quiet, memory_order_relaxed)))
+        cgroup_task_active();
+    return false;
+}
+
+void checkpoint_park_if_frozen(void) {
+    if (ckpt_park_wanted())
+        ckpt_park(false);
+}
+
+void checkpoint_native_park(void) {
+    // Already describing itself: neither dump again nor park. Parking here
+    // would stop the program halfway through producing the very state the
+    // freeze is waiting for.
+    if (!ckpt_dumping && ckpt_park_wanted())
+        ckpt_park(true);
 }
 
 // Let everyone go: after a save or a restore, and after a freeze that gave up.
@@ -277,6 +375,9 @@ static void ckpt_thaw_all(void) {
         // asked (ckpt_native_describe).
         if (atomic_load_explicit(&t->ckpt_frozen, memory_order_acquire))
             ckpt_native_forget(t);
+        // A task its cgroup holds stays in the lot, and says again there that it
+        // is ready for a save, or that it has to describe itself for one.
+        atomic_store_explicit(&t->ckpt_frozen, false, memory_order_release);
         atomic_store_explicit(&t->ckpt_freeze_wanted, false, memory_order_release);
     }
     pthread_cond_broadcast(&ckpt_park_cond);
@@ -323,6 +424,9 @@ static struct task *ckpt_find_running(bool *gpu) {
             stuck = t;
         }
     }
+    // Those their cgroups hold are in the lot already, asleep.
+    if (stuck != NULL)
+        pthread_cond_broadcast(&ckpt_park_cond);
     pthread_mutex_unlock(&ckpt_park_lock);
     unlock(&pids_lock);
     return stuck;

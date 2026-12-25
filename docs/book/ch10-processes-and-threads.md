@@ -366,15 +366,45 @@ much as its real one:
 > `init.scope` at the hierarchy root (EACCES for uid != 0), killing every
 > `user@` start with "Failed to allocate manager object".
 
-There is no cgroup implementation behind that string: no controllers, no
-limits, no accounting. What there is, is a correct answer to each question
-systemd asks. Membership is one of them, and its answers have to be live:
-`cgroup.procs`, `cgroup.threads` and `cgroup.events` are rendered from the
-process table on every read (`fs/tmp.c`), and a process that exits or moves
-raises `IN_MODIFY` on `cgroup.events` up its cgroup's ancestry. Until October
+For a long time there was no cgroup implementation behind that string, only a
+correct answer to each question systemd asks. Membership is one of them, and its
+answers have to be live: `cgroup.procs`, `cgroup.threads` and `cgroup.events`
+are rendered from the process table on every read, and a process that exits or
+moves raises `IN_MODIFY` on `cgroup.events` up its cgroup's ancestry. Until October
 2026 they were stored files. `cgroup.events` said `populated 1` forever, so
 systemd never saw a unit's cgroup empty, and every failed one-shot service on an
 Arch boot waited out its 90-second stop timeout.
+
+Since December 2026 there is a real hierarchy (`kernel/cgroup.c`), one for the
+whole machine however often cgroup2 is mounted, and three of its files act.
+
+- **`cgroup.kill`** sends SIGKILL to every process in the cgroup and below it.
+  One that is in the middle of a fork is no way out: the fork looks at the
+  cgroup's kill count before the child is let go.
+- **`cgroup.freeze`** parks every task at the place a checkpoint parks it
+  (`kernel/checkpoint/freezer.inc`), so the two share one loop and one set of
+  rules about what a parked task may hold. `cgroup.events` says `frozen 1` when the last of them
+  has stopped. SIGKILL, and a signal whose default is to end the process, still
+  get through; a handler waits for the thaw. A system call that was waiting goes
+  on where it was. The exceptions start their timeout again: a futex wait,
+  `sigtimedwait`, `semtimedop` and a socket's receive timeout.
+- **`memory.max`** is a limit on the anonymous memory the cgroup's processes
+  have used and still hold, pages that several of them share counted once. A
+  process over it first has pages put in swap, as far as `memory.swap.max` lets
+  it, and then the largest process is killed, by Linux's rule (`oom_score_adj`
+  and `memory.oom.group` included) and with Linux's line in `dmesg`.
+
+The charge is worked out when somebody asks rather than kept as a running total.
+Each address space already counts its own pages, and a total would have to
+follow every fork, move and exit. The faulting thread counts down to its next
+look at the limit, and the closer the cgroup is to the limit the sooner that
+comes, so a cgroup may go over by a few pages, or by what one system call wrote.
+
+What is not charged is as important to know. The pages of files are not, nor
+files on a tmpfs, nor what a program under `/AOK/native` allocates, because that
+is host memory. There is no `memory.high`, no `cgroup.max.*` or `pids.max`, no
+pressure files, and the cpu, io and pids controllers are still only names that
+systemd is glad to see.
 
 ## 10.10 Reporting faithfully what you do not implement
 

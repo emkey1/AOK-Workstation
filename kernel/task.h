@@ -220,6 +220,22 @@ struct task {
     // exiting simply never answers, which the freezer's timeout covers.
     _Atomic bool ckpt_freeze_wanted;
     _Atomic bool ckpt_frozen;
+    // What its cgroup asks of it (kernel/cgroup.c), set under pids_lock. To
+    // stop at the same place, for cgroup.freeze...
+    _Atomic bool cgroup_freeze;
+    // ...and whether it has: true while it runs no guest code -- in the parking
+    // lot, stopped, or waiting for its vfork child -- by its own thread.
+    _Atomic bool cgroup_quiet;
+    // In the lot, where a signal has to find it: SIGKILL ends a frozen task.
+    // Then `poke` says something was sent since it last looked, and is guarded
+    // by the lot's own lock.
+    _Atomic bool cgroup_parked;
+    bool cgroup_poke;
+    // A memory.max applies to it: how many more pages until it looks at how
+    // much is left, and whether it is due to.
+    _Atomic bool cgroup_charged;
+    _Atomic int cgroup_charge_left;
+    bool cgroup_mem_look;
     // Inside a call into the GPU renderer (fs/virtgpu.c), which may block on
     // the host where no poke reaches it: in the background the app closes
     // MoltenVK's GPU gate, a Venus ring thread waits there, and an execbuffer
@@ -941,21 +957,18 @@ struct posix_timer {
 };
 
 // struct thread_group is way too long to type comfortably
+struct cgroup;
 struct tgroup {
     struct list threads; // locked by pids_lock
     struct task *leader; // immutable
     struct rusage_ rusage;
 
-    // cgroup2 membership path relative to the hierarchy root ("/foo/bar"),
-    // recorded when this process's pid is written to a cgroup.procs file on
-    // a cgroup2 mount (fs/tmp.c); NULL means the root cgroup. Reported by
-    // /proc/<pid>/cgroup. systemd --user derives its own delegated subtree
-    // from /proc/self/cgroup -- the hardcoded "0::/" made it try to create
-    // init.scope at the HIERARCHY root (EACCES for uid != 0), killing every
-    // user@ start with "Failed to allocate manager object". Heap-allocated;
-    // tgroup_copy strdups it, task_free_final frees it. Locked by
-    // group->lock.
-    char *cgroup_path;
+    // The cgroup this process is in (kernel/cgroup.h), a reference; NULL means
+    // the root. Reported by /proc/<pid>/cgroup, which systemd --user derives
+    // its own delegated subtree from. Locked by pids_lock. Set when its pid is
+    // written to a cgroup.procs, and by fork, in copy_task's last hold of
+    // pids_lock; dropped by task_free_final.
+    struct cgroup *cgroup;
     // I/O counters of threads that already exited, rolled up in exit.c so a
     // process's /proc/<pid>/io totals survive its threads. Locked by pids_lock.
     struct task_io_counters io_dead;

@@ -289,8 +289,9 @@ being refused at open.
 
 ## 18.6 tmpfs, and an assert that could end the world
 
-`fs/tmp.c` is an in-memory filesystem, and it is also where cgroup2 mounts are
-handled well enough for systemd to accept them (Chapter 10's `cgroup_path`).
+`fs/tmp.c` is an in-memory filesystem, and it is also what cgroup2 is made of:
+the directories are tmpfs directories, all mounts show the same ones, and the
+files in them are rendered and acted on by `kernel/cgroup.c` (Chapter 10).
 
 The thing worth recording about it is a class of bug rather than an instance:
 tmpfs had asserts that could abort the whole application. In a normal kernel an

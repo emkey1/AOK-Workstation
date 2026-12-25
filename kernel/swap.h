@@ -10,6 +10,7 @@
 // swap_direct_reclaim's prototype declares a type scoped to that prototype, and
 // the definition in swap.c then has a conflicting one.
 struct mem;
+struct task;
 
 // ---------------------------------------------------------------------------
 // The simulated-swap backing store: the file, the slot table, and the switch.
@@ -163,7 +164,7 @@ int swap_slot_read(uint32_t slot, void *buf, size_t len);
 // would stall the caller for one to two seconds. So it reclaims a bounded slice
 // and lets the allocation retry, which is the shape Linux's direct reclaim has
 // for the same reason.
-long swap_direct_reclaim(struct mem *mem, uint64_t want_bytes);
+long swap_direct_reclaim(struct task *task, struct mem *mem, uint64_t want_bytes);
 
 // swapon(2)/swapoff(2). Narrower than Linux by design: the area is the user's
 // Settings decision, so the guest gets the same gate /proc/ish/swap uses and

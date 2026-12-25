@@ -132,8 +132,9 @@ int main(int argc, char **argv) {
     FILE *f = fopen(cgline, "r");
     char line[256] = "";
     if (f != NULL) {
-        if (fgets(line, sizeof(line), f) == NULL)
-            line[0] = '\0';
+        // After the cgroup1 hierarchies, on a machine that has those too.
+        while (fgets(line, sizeof(line), f) != NULL && strncmp(line, "0::", 3) != 0)
+            ;
         fclose(f);
     }
     check(strstr(line, "0::/probe/sub") != NULL, "/proc/<child>/cgroup says 0::/probe/sub");

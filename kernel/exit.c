@@ -17,6 +17,7 @@
 #include "kernel/futex.h"
 #include "kernel/ptrace.h"
 #include "kernel/task.h"
+#include "kernel/cgroup.h"
 #include "util/sync.h"
 #include "fs/fd.h"
 #include "fs/devices.h"
@@ -1001,6 +1002,7 @@ noreturn void do_exit(struct task *task, int status) {
     // forever, since the fd table close that would drop it is itself gated
     // behind those same waits. See pidfd_close_self_refs for the full story.
     pidfd_close_self_refs(task);
+    cgroup_mem_exit(task);
 
     lock(&task->general_lock, 0);
 
@@ -1230,12 +1232,13 @@ noreturn void do_exit(struct task *task, int status) {
 
     bool group_dead = exit_tgroup(task);
     // A process leaving a cgroup other than the root changes that cgroup's
-    // "populated" (fs/tmp.c renders it from the live threads, which
-    // exit_tgroup just updated); the inotify event that tells systemd goes out
-    // below, once no lock is held.
-    char *cgroup_left = NULL;
-    if (group_dead && task->group->cgroup_path != NULL && strcmp(task->group->cgroup_path, "/") != 0)
-        cgroup_left = strdup(task->group->cgroup_path);
+    // "populated", which counts the live threads exit_tgroup just updated, and
+    // a thread that was all that kept it from being frozen changes that. The
+    // event that tells systemd goes out below, once no lock is held.
+    struct cgroup *cgroup_left = NULL;
+    if (task->group->cgroup != NULL &&
+            (group_dead || atomic_load_explicit(&cgroup_freezes, memory_order_relaxed) != 0))
+        cgroup_left = cgroup_of_group(task->group);
 
     // Process accounting is captured here, under the locks, and WRITTEN far
     // below once they are gone: the record has to be taken while the task is
@@ -1362,8 +1365,8 @@ noreturn void do_exit(struct task *task, int status) {
         unlock(&pids_lock);
     }
     if (cgroup_left != NULL) {
-        cgroup2_note_membership_change(cgroup_left);
-        free(cgroup_left);
+        cgroup_note_exit(cgroup_left);
+        cgroup_release(cgroup_left);
     }
     if (taskstats_pending)
         netlink_taskstats_exit_broadcast();

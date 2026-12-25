@@ -133,6 +133,14 @@ void checkpoint_test_pause(const char *where);
 // asked to describe itself, because its state exists on this thread and
 // nowhere else.
 void checkpoint_native_park(void);
+// The parking place itself, for kernel/cgroup.c, whose cgroup.freeze holds tasks
+// in it too. Under the lock, a task there does not change its mind about staying;
+// unlocking has everyone in it look again at what is asked of them. A leaf lock:
+// nothing is taken under it.
+void checkpoint_lot_lock(void);
+void checkpoint_lot_unlock(void);
+// Something was sent to `task`: have it look, if its cgroup holds it there.
+void checkpoint_lot_poke(struct task *task);
 
 void checkpoint_set_session(const char *host_path);
 

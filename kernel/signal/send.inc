@@ -203,6 +203,26 @@ static bool signal_passed_over(struct sighand *sighand, int sig) {
         signal_action(sighand, sig) == SIGNAL_IGNORE;
 }
 
+// Whether something waiting for `current` ends it though its cgroup is frozen:
+// SIGKILL, or a signal whose default action is to terminate, which Linux turns
+// into a SIGKILL as it is sent (complete_signal) -- but not for a traced task,
+// whose tracer sees it first, nor one that dumps core, which waits for the thaw.
+bool signal_ends_frozen(void) {
+    const sigset_t_ dumps_core = sig_mask(SIGQUIT_) | sig_mask(SIGILL_) | sig_mask(SIGTRAP_) |
+        sig_mask(SIGABRT_) | sig_mask(SIGFPE_) | sig_mask(SIGSEGV_) | sig_mask(SIGBUS_) |
+        sig_mask(SIGSYS_) | sig_mask(SIGXCPU_) | sig_mask(SIGXFSZ_);
+    struct sighand *sighand = current->sighand;
+    bool ends = false;
+    lock(&sighand->lock, 0);
+    sigset_t_ pending = (current->pending | task_group_pending(current)) & ~current->blocked;
+    for (int sig = 1; sig < NUM_SIGS && !ends; sig++)
+        ends = sigset_has(pending, sig) && (sig == SIGKILL_ ||
+                (!sigset_has(dumps_core, sig) && !current->ptrace.traced &&
+                 signal_action(sighand, sig) == SIGNAL_KILL));
+    unlock(&sighand->lock);
+    return ends;
+}
+
 // The signal whose delivery decides whether an interrupted syscall restarts,
 // or NULL: the one receive_signals will take first, in the order Linux takes
 // them (signal_next_deliverable_locked). Call with sighand->lock held.

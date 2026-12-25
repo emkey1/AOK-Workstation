@@ -371,6 +371,8 @@ it. What exists now:
   `checkpoint_shared.sh` that memory several mappings share is still shared and
   a deleted file keeps its contents, `checkpoint_mounts.sh` that the mounts a
   session made come back and a process in a chroot is still in it,
+  `checkpoint_cgroup.sh` that cgroups come back with their limits, counts and
+  members, and frozen ones still frozen,
   `suspend_script.sh` what `suspend.sh` reports, and `suspend_stays.sh` that a
   suspend the guest asks for stops every task at the image -- and can do it
   without ending the process, which is how the app has to.

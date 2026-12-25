@@ -247,6 +247,11 @@ struct mem {
     _Atomic size_t rss_pages;    // of those, the ones with PT_TOUCHED
     _Atomic size_t vm_hwm;       // most vm_entries + reserved pages seen
     _Atomic size_t rss_hwm;      // most rss_pages seen
+    // Of rss_pages, the ones a cgroup is charged for (kernel/cgroup.c):
+    // anonymous memory, shared or not, and this process's own copies of a
+    // private file mapping's pages. Moved with rss_pages, by the same rule.
+    _Atomic size_t anon_pages;
+    _Atomic size_t anon_hwm;
     // Of vm_entries, the ones with pt_entry::locked set: VmLck, less the
     // reservations mlock marked (mem_locked_page_count adds those). Kept by
     // mem_pt_set_lock, the one place the byte changes on a live entry, and by
@@ -450,6 +455,12 @@ size_t mem_mapped_page_count(struct mem *mem);
 size_t mem_vm_pages_now(struct mem *mem);
 size_t mem_vm_pages_peak(struct mem *mem);
 size_t mem_rss_pages_now(struct mem *mem);
+//   mem_anon_pages_now   the part of it that is anonymous memory
+size_t mem_anon_pages_now(struct mem *mem);
+size_t mem_anon_pages_peak(struct mem *mem);
+// Call `cb` for each of those pages, with an address that is the same for every
+// mapping of the same memory. The bytes are not to be read.
+void mem_walk_charged_pages(struct mem *mem, mem_page_visitor_t cb, void *ctx);
 size_t mem_rss_pages_peak(struct mem *mem);
 // Of the page-table entries (not reservations), how many are of each
 // mem_page_class: what /proc/meminfo sums over address spaces. A counter read,
@@ -484,6 +495,7 @@ void mem_vm_pages_range_ex(struct mem *mem, page_t start, page_t end,
 // precisely so that a frame a forked sibling faulted back is not counted as
 // absent. See the definition, and why the over-report is what blocks MemTotal.
 size_t mem_resident_page_count(struct mem *mem);
+size_t mem_swapped_page_count(struct mem *mem);
 // Is this page's data really out on storage? Asks the FRAME, which owns the
 // slot, not the entry's conservative swap_state hint -- so it agrees with
 // mem_resident_page_count by construction. For callers that walk entries

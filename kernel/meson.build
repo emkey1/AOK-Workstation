@@ -44,7 +44,7 @@ kernel_src = files(
     'time.c',
     'binfmt_misc.c',
     'mmap.c',
-    'memcomp.c', 'zpool.c', 'zswap.c', 'swap.c',
+    'memcomp.c', 'zpool.c', 'zswap.c', 'swap.c', 'cgroup.c',
     'uname.c',
     'tls.c',
     'futex.c',

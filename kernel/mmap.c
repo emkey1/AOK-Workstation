@@ -729,7 +729,7 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
     // reclaim takes the address-space barrier itself and pt_alloc_lock is not
     // recursive. A no-op returning 0 when swap is off, which is the default.
     if (host_mem_headroom_low())
-        swap_direct_reclaim(current->mem, len);
+        swap_direct_reclaim(current, current->mem, len);
     if (mem_growth_refused(len)) {
         // This guard fires silently otherwise -- from the guest's point of
         // view every mmap() in the whole app just starts failing with a
@@ -1152,7 +1152,7 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
     // the same attempt to make room first. Before the barrier below, because
     // reclaim takes it.
     if (new_pages > old_pages && host_mem_headroom_low()) {
-        swap_direct_reclaim(current->mem,
+        swap_direct_reclaim(current, current->mem,
                 (uint64_t) (new_pages - old_pages) << PAGE_BITS);
         if (mem_growth_refused((uint64_t) (new_pages - old_pages) << PAGE_BITS))
             return _ENOMEM;
@@ -2476,7 +2476,7 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk) {
     // and it only happens at all when the app is already within its headroom
     // floor of the jetsam limit. A no-op when swap is off, which is the default.
     if (host_mem_headroom_low() && new_brk > mm->brk)
-        swap_direct_reclaim(&mm->mem, new_brk - mm->brk);
+        swap_direct_reclaim(current, &mm->mem, new_brk - mm->brk);
 
     const struct vm_limits lim = vm_limits_now();
     // The heap is read-write, and executable only under READ_IMPLIES_EXEC
@@ -2748,7 +2748,7 @@ void mem_fault_backpressure(void) {
     bool reclaimed = false;
     if (now_ms - last >= FAULT_BACKPRESSURE_MIN_INTERVAL_MS) {
         atomic_store_explicit(&last_reclaim_ms, now_ms, memory_order_relaxed);
-        freed = swap_direct_reclaim(current->mem, FAULT_BACKPRESSURE_WANT_BYTES);
+        freed = swap_direct_reclaim(current, current->mem, FAULT_BACKPRESSURE_WANT_BYTES);
         reclaimed = true;
     }
 

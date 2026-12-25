@@ -23,6 +23,7 @@
 #include "kernel/vdso.h"
 #include "platform/platform.h"
 #include "kernel/swap.h"
+#include "kernel/cgroup.h"
 #include "kernel/seccomp.h"
 #include "util/sync.h"
 
@@ -259,13 +260,8 @@ static struct proc_mem_usage proc_mem_usage(struct mem *mem) {
     u.rss = mem_rss_pages_now(mem);
     u.rss_peak = mem_rss_pages_peak(mem);
     u.pte_bytes = mem_page_table_bytes(mem);
-    if (swap_enabled()) {
-        // Two lock-free walks at two instants; a mapping made between them
-        // must not wrap the difference into sixteen exabytes of swap.
-        size_t mapped = mem_mapped_page_count(mem);
-        size_t resident = mem_resident_page_count(mem);
-        u.swap = resident < mapped ? mapped - resident : 0;
-    }
+    if (swap_enabled())
+        u.swap = mem_swapped_page_count(mem);
     return u;
 }
 
@@ -1078,14 +1074,7 @@ static int proc_pid_cgroup_show(struct proc_entry *entry, struct proc_data *buf)
     char v2_path[MAX_PATH] = "/";
     struct task *task = proc_get_task(entry);
     if (task != NULL) {
-        if (task->group != NULL) {
-            lock(&task->group->lock, 0);
-            if (task->group->cgroup_path != NULL) {
-                strncpy(v2_path, task->group->cgroup_path, sizeof(v2_path) - 1);
-                v2_path[sizeof(v2_path) - 1] = '\0';
-            }
-            unlock(&task->group->lock);
-        }
+        cgroup_path_of_task(task, v2_path, sizeof(v2_path));
         proc_put_task(task);
     }
     proc_printf(buf, "0::%s\n", v2_path);
