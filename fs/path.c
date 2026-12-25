@@ -341,15 +341,14 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                 bool traversing = *p != '\0';
                 struct statbuf stat;
                 int err = mount->fs->stat(mount, possible_symlink, &stat);
+                int search_err = err >= 0 && traversing && S_ISDIR(stat.mode) ?
+                        access_check_file(&stat, AC_X, mount, possible_symlink, NULL) : 0;
                 mount_release(mount);
                 if (err >= 0) {
                     if (!S_ISDIR(stat.mode))
                         return _ENOTDIR;
-                    if (traversing) {
-                        err = access_check(&stat, AC_X);
-                        if (err < 0)
-                            return err;
-                    }
+                    if (search_err < 0)
+                        return search_err;
                 } else if (*p != '\0') {
                     // A non-final component must exist and be a directory. Don't
                     // silently skip a missing one, or a following ".." would pop
@@ -539,7 +538,7 @@ int path_normalize(struct fd *at, const char *path, char *out, int flags) {
                 // looking at permissions rather than at the fd it passed.
                 if (!S_ISDIR(at_stat.mode))
                     return _ENOTDIR;
-                int perm_err = descends ? access_check(&at_stat, AC_X) : 0;
+                int perm_err = descends ? access_check_file(&at_stat, AC_X, at->mount, NULL, at) : 0;
                 if (perm_err < 0)
                     return perm_err;
             }
@@ -664,10 +663,10 @@ int path_normalize(struct fd *at, const char *path, char *out, int flags) {
             return _ENOENT;
         struct statbuf stat;
         int stat_err = mount->fs->stat(mount, parent, &stat);
+        int access_err = stat_err < 0 ? 0 : access_check_file(&stat, AC_W | AC_X, mount, parent, NULL);
         mount_release(mount);
         if (stat_err < 0)
             return stat_err;
-        int access_err = access_check(&stat, AC_W | AC_X);
         if (access_err < 0) {
             if (flags & (N_CREATE_EEXIST_FIRST | N_REMOVE_ENOENT_FIRST)) {
             // Linux looks the final component up BEFORE checking whether the

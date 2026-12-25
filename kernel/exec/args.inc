@@ -402,7 +402,7 @@ static struct fd *open_exec(struct fd *at, const char *name, int flags, struct s
     // The CALLER's execute permission, not anybody's. access_check keeps
     // Linux's rule that even root needs at least one execute bit on a
     // non-directory, which is what the old test got right by accident.
-    err = access_check(stat, AC_X);
+    err = access_check_at(stat, AC_X, at, name, !(flags & AT_SYMLINK_NOFOLLOW_));
     if (err < 0)
         return ERR_PTR(err);
 

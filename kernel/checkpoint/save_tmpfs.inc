@@ -46,14 +46,101 @@ struct ckpt_tmpfs_mount {
 };
 
 struct ckpt_tmpfs_entry {
-    uint32_t path_len;       // relative to the mount point, no leading slash
+    uint32_t path_len;       // relative to the mount point, no leading slash;
+                             // 0 is the mount point's own directory
     uint32_t mode;           // st_mode, type bits included
     uint32_t uid, gid;
     uint64_t rdev;
     uint64_t data_len;       // regular file: contents. symlink: target. else 0
     int64_t atime, mtime;
     uint32_t atime_nsec, mtime_nsec;
+    uint64_t xattr_len;      // after the data: struct ckpt_xattr, name, value
 };
+
+// An extended attribute, ACLs among them. They have to travel: the group bits
+// of a mode are the ACL's mask, so a file that came back with its mode and
+// without its ACL would grant its group what only the ACL's users had.
+struct ckpt_xattr {
+    uint32_t name_len, value_len;
+};
+#define CKPT_XATTRS_MAX (16ull << 20)
+
+// All of a file's, packed, or NULL for none.
+static char *ckpt_xattrs_pack(const char *abs, uint64_t *len_out) {
+    *len_out = 0;
+    struct fd *fd = NULL;
+    struct mount *mount = NULL;
+    char path[MAX_PATH], guest_path[MAX_PATH];
+    int flags;
+    struct statbuf stat;
+    if (generic_xattr_lookup(AT_PWD, abs, false, &fd, &mount, path, &flags, guest_path, &stat) < 0)
+        return NULL;
+    const struct xattr_ops *ops = xattr_ops_for_mount(mount);
+    char *names = NULL, *out = NULL;
+    size_t used = 0;
+    ssize_t names_len = ops == NULL ? 0 : ops->list(mount, path, NULL, NULL, 0);
+    if (names_len > 0 && (names = malloc((size_t) names_len)) != NULL)
+        names_len = ops->list(mount, path, NULL, names, (size_t) names_len);
+    for (ssize_t i = 0; names != NULL && i < names_len; i += (ssize_t) strlen(names + i) + 1) {
+        struct ckpt_xattr x = {.name_len = (uint32_t) strlen(names + i)};
+        ssize_t size = ops->get(mount, path, NULL, names + i, NULL, 0);
+        if (size < 0)
+            continue;
+        size_t need = used + sizeof(x) + x.name_len + (size_t) size;
+        char *more = need > CKPT_XATTRS_MAX ? NULL : realloc(out, need);
+        if (more == NULL) {
+            printk("WARNING: checkpoint: %s: leaving out attribute %s\n", abs, names + i);
+            continue;
+        }
+        out = more;
+        if (size > 0)
+            size = ops->get(mount, path, NULL, names + i, out + used + sizeof(x) + x.name_len, (size_t) size);
+        if (size < 0)
+            continue;
+        x.value_len = (uint32_t) size;
+        memcpy(out + used, &x, sizeof(x));
+        memcpy(out + used + sizeof(x), names + i, x.name_len);
+        used += sizeof(x) + x.name_len + (size_t) size;
+    }
+    free(names);
+    mount_release(mount);
+    *len_out = used;
+    return out;
+}
+
+// Puts them back as they were stored, past every check a guest's own calls
+// get, in place of any the file was just made with (its directory's default
+// ACL, already restored, gave it some).
+static void ckpt_xattrs_unpack(const char *abs, const char *packed, uint64_t len) {
+    struct fd *fd = NULL;
+    struct mount *mount = NULL;
+    char path[MAX_PATH], guest_path[MAX_PATH];
+    int flags;
+    struct statbuf stat;
+    if (generic_xattr_lookup(AT_PWD, abs, false, &fd, &mount, path, &flags, guest_path, &stat) < 0)
+        return;
+    const struct xattr_ops *ops = xattr_ops_for_mount(mount);
+    if (ops != NULL && ops->set_acl != NULL) {
+        ops->set_acl(mount, path, NULL, XATTR_NAME_ACL_ACCESS_, NULL, 0, -1, false);
+        ops->set_acl(mount, path, NULL, XATTR_NAME_ACL_DEFAULT_, NULL, 0, -1, false);
+    }
+    for (uint64_t at = 0; ops != NULL && len - at >= sizeof(struct ckpt_xattr);) {
+        struct ckpt_xattr x;
+        memcpy(&x, packed + at, sizeof(x));
+        at += sizeof(x);
+        char name[XATTR_NAME_MAX_ + 1];
+        if (x.name_len > XATTR_NAME_MAX_ || x.value_len > XATTR_SIZE_MAX_ ||
+                (uint64_t) x.name_len + x.value_len > len - at)
+            break;
+        memcpy(name, packed + at, x.name_len);
+        name[x.name_len] = '\0';
+        int err = ops->set(mount, path, NULL, name, packed + at + x.name_len, x.value_len, 0);
+        if (err < 0)
+            printk("WARNING: checkpoint: could not restore %s on %s (%d)\n", name, abs, -err);
+        at += x.name_len + x.value_len;
+    }
+    mount_release(mount);
+}
 
 struct ckpt_tmpfs_ctx {
     struct ckpt_writer *w;
@@ -81,10 +168,14 @@ static void ckpt_tmpfs_emit(struct ckpt_tmpfs_ctx *c, const char *abs,
         .atime = st->atime, .atime_nsec = st->atime_nsec,
         .mtime = st->mtime, .mtime_nsec = st->mtime_nsec,
     };
+    char *xattrs = ckpt_xattrs_pack(abs, &e.xattr_len);
     wr(c->w, &e, sizeof(e));
     wr(c->w, rel, e.path_len);
     if (data_len > 0)
         wr(c->w, data, (size_t) data_len);
+    if (e.xattr_len > 0)
+        wr(c->w, xattrs, (size_t) e.xattr_len);
+    free(xattrs);
     c->n_entries++;
 }
 
@@ -159,8 +250,12 @@ static int ckpt_tmpfs_walk(struct ckpt_tmpfs_ctx *c, char *path, size_t len,
         fd_close(dir);
         return 0;
     }
-    if (depth == 0)
+    if (depth == 0) {
         c->walked_ok = true;
+        struct statbuf st;
+        if (generic_statat(AT_PWD, path, &st, AT_SYMLINK_NOFOLLOW_) >= 0)
+            ckpt_tmpfs_emit(c, path, &st, NULL, 0);
+    }
     if (dir->ops->readdir_begin != NULL)
         dir->ops->readdir_begin(dir);
 
@@ -357,7 +452,7 @@ static int ckpt_tmpfs_save(struct ckpt_writer *w, struct task *as,
 // over: a restore that drops a single file is worth far more than one that
 // refuses the whole session over it.
 static void ckpt_tmpfs_put(const char *abs, const struct ckpt_tmpfs_entry *e,
-        const char *data) {
+        const char *data, const char *xattrs) {
     mode_t_ perm = e->mode & 07777;
     int err = 0;
     if (S_ISDIR(e->mode)) {
@@ -393,9 +488,14 @@ static void ckpt_tmpfs_put(const char *abs, const struct ckpt_tmpfs_entry *e,
         printk("WARNING: checkpoint: could not restore %s (%d)\n", abs, -err);
         return;
     }
-    // Ownership before times, because a chown is what resets them.
+    // Ownership before times, because a chown is what resets them. The mode
+    // again after the attributes: what the file was made with came through its
+    // directory's default ACL, if that has one.
     generic_setattrat(AT_PWD, abs, make_attr(uid, e->uid), false);
     generic_setattrat(AT_PWD, abs, make_attr(gid, e->gid), false);
+    ckpt_xattrs_unpack(abs, xattrs, e->xattr_len);
+    if (!S_ISLNK(e->mode))
+        generic_setattrat(AT_PWD, abs, make_attr(mode, perm), false);
     struct timespec atime = { .tv_sec = e->atime, .tv_nsec = e->atime_nsec };
     struct timespec mtime = { .tv_sec = e->mtime, .tv_nsec = e->mtime_nsec };
     generic_utime(AT_PWD, abs, atime, mtime, false);
@@ -498,8 +598,8 @@ static int ckpt_tmpfs_restore(FILE *f, uint32_t n_mounts) {
             struct ckpt_tmpfs_entry e;
             if ((err = rd(f, &e, sizeof(e))) < 0)
                 return err;
-            if (e.path_len == 0 || e.path_len > MAX_PATH ||
-                    e.data_len > CKPT_TMPFS_MAX_FILE)
+            if (e.path_len > MAX_PATH || (e.path_len == 0 && !S_ISDIR(e.mode)) ||
+                    e.data_len > CKPT_TMPFS_MAX_FILE || e.xattr_len > CKPT_XATTRS_MAX)
                 return _EINVAL;
             char rel[MAX_PATH + 1];
             if ((err = rd(f, rel, e.path_len)) < 0)
@@ -518,10 +618,24 @@ static int ckpt_tmpfs_restore(FILE *f, uint32_t n_mounts) {
                     return err;
                 }
             }
+            char *xattrs = NULL;
+            if (e.xattr_len > 0) {
+                xattrs = malloc((size_t) e.xattr_len);
+                err = xattrs == NULL ? _ENOMEM : rd(f, xattrs, (size_t) e.xattr_len);
+                if (err < 0) {
+                    free(xattrs);
+                    free(data);
+                    return err;
+                }
+            }
             char abs[MAX_PATH + 1];
-            snprintf(abs, sizeof(abs), "%s/%s", prefix, rel);
+            if (e.path_len == 0)
+                snprintf(abs, sizeof(abs), "%s", point);
+            else
+                snprintf(abs, sizeof(abs), "%s/%s", prefix, rel);
             if (mh.walked_ok)
-                ckpt_tmpfs_put(abs, &e, data);
+                ckpt_tmpfs_put(abs, &e, data, xattrs);
+            free(xattrs);
             free(data);
             restored++;
         }

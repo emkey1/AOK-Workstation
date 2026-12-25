@@ -145,19 +145,15 @@ This is not a missing feature with a ticket. The absence runs through the design
 possible, and on a single-user device the isolation being traded away was
 protecting nobody.
 
-**The other half of containment is capabilities, and there the gap is
-diagnosed rather than architectural.** Extended attributes and file
-capabilities landed in 556 — `setcap cap_net_bind_service+ep` lets uid 1000
-bind port 80, taking effect at exec as it does on Linux. But
-`current_capable()` is `superuser() || <the bit in cap_effective>`, so an
-effective uid of 0 still counts as *every* capability whatever its effective
-set says. A root process that drops capabilities to confine itself — which is
-what `capsh --drop` and systemd's `CapabilityBoundingSet=` are for — is not
-confined. `tests/manual/exec_setid_unsafe.sh` sees it in exactly one of its 51
-rows: root drops `CAP_SYS_PTRACE` and `CAP_SETUID`, calls `PTRACE_TRACEME`, and
-execs a program set-user-ID to 1000; Linux refuses the new uid, AOK grants it.
-Every privileged syscall asks the same function, so the fix is tree-wide, and
-none of the capability tests yet run as root with a reduced effective set.
+**The other half of containment is capabilities, and that half is closed.**
+Extended attributes and file capabilities landed in 556 — `setcap
+cap_net_bind_service+ep` lets uid 1000 bind port 80, taking effect at exec as it
+does on Linux. Until after 578, though, an effective uid of 0 still counted as
+*every* capability whatever its effective set said, so a root process that
+dropped some to confine itself, which is what `capsh --drop` and systemd's
+`CapabilityBoundingSet=` are for, was not confined. Now root is what its
+capabilities are. POSIX ACLs followed (`setfacl`): Chapter 17 says where they
+are kept.
 
 ## 41.2 Closed in 556: `PROT_EXEC` was diagnosed, then fixed
 

@@ -67,6 +67,15 @@ whose mode says `S_IFCHR` and whose `rdev` says 1:3 — no host file is involved
 all. A setuid binary is a mode with `S_ISUID` in it, and it means exactly as much
 as AOK decides it means (Chapter 15). Ownership is a number in a column.
 
+Extended attributes have a table of their own, `xattrs`, keyed by inode and
+name, and POSIX ACLs are two names in it. An ACL is only half an attribute: the
+group bits of the mode are its mask, so a file seen with one and without the
+other grants the wrong people the wrong things, and both therefore change in one
+transaction, in `setfacl`, in `chmod` and at a create in a directory with a
+default ACL. Permission checks ask for it only where it could change the answer
+(someone other than the owner, on a root where any file has one), and the rules
+themselves are in `kernel/posix_acl.c`.
+
 ## 17.2 Names that the host will not keep
 
 The second problem is names. APFS is case-insensitive and

@@ -68,6 +68,7 @@ kernel_src = files(
     'fs.c',
     'fs_info.c',
     'xattr.c',
+    'posix_acl.c',
     'rseq.c',
     'ipc_ns.c',
     'mqueue.c',

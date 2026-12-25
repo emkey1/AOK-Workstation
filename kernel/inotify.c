@@ -508,19 +508,17 @@ int_t sys_inotify_add_watch_guest(fd_t fd_no, guest_addr_t pathname_addr, uint_t
             return _ENOENT;
         err = mount->fs->stat(mount, path, &stat);
         mnt = mount->id;
+        // Watching an inode requires the same read permission open(2) needs --
+        // Linux's inotify_find_inode() does path_permission(MAY_READ). Without it
+        // an unprivileged process installed a watch on a directory it could not
+        // open and harvested the filenames inside from the events, which carry the
+        // child name. The stat above already has the mode/uid/gid.
+        if (err >= 0)
+            err = access_check_file(&stat, AC_R, mount, path, NULL);
         mount_release(mount);
         if (err < 0)
             return err;
     }
-
-    // Watching an inode requires the same read permission open(2) needs --
-    // Linux's inotify_find_inode() does path_permission(MAY_READ). Without it
-    // an unprivileged process installed a watch on a directory it could not
-    // open and harvested the filenames inside from the events, which carry the
-    // child name. The stat above already has the mode/uid/gid.
-    err = access_check(&stat, AC_R);
-    if (err < 0)
-        return err;
     // IN_ONLYDIR: a directory or nothing, which is how a program watches a
     // path without racing whatever replaces it.
     if ((mask & IN_ONLYDIR_) && !S_ISDIR(stat.mode))

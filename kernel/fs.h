@@ -170,8 +170,13 @@ ssize_t generic_readlinkat_shown(struct fd *at, const char *path, char *buf, siz
 int generic_mkdirat(struct fd *at, const char *path, mode_t_ mode);
 
 int access_check(struct statbuf *stat, int check);
+// The same for a file that may have an ACL: it is `fd`, or `path` on `mount`.
+// access_check goes by the mode bits alone, and is for what has only those.
+int access_check_file(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd);
+// ...and for one known by the name it was stat'ed with (fs/generic.c).
+int access_check_at(struct statbuf *stat, int check, struct fd *at, const char *path, bool follow);
 // May change *attr: an allowed chmod can still lose its S_ISGID bit.
-int setattr_check(struct statbuf *stat, struct attr *attr);
+int setattr_check(struct statbuf *stat, struct attr *attr, struct mount *mount, const char *path, struct fd *fd);
 // Linux's in_group_p(): gid is the caller's fsgid or one of its supplementary
 // groups.
 bool current_in_group(uid_t_ gid);
@@ -650,6 +655,13 @@ struct xattr_ops {
             char *list, size_t size);
     int (*remove)(struct mount *mount, const char *path, struct fd *fd,
             const char *name);
+    // An ACL (kernel/posix_acl.h) and the permission bits that go with it, as
+    // one change: `value` NULL removes it, which is no error if there is none.
+    // `perm` below zero leaves the mode alone; otherwise it replaces the
+    // permission bits, and S_ISGID goes too with drop_setgid. NULL for a
+    // filesystem that keeps no ACLs.
+    int (*set_acl)(struct mount *mount, const char *path, struct fd *fd,
+            const char *name, const void *value, size_t size, int perm, bool drop_setgid);
 };
 extern const struct xattr_ops fakefs_xattr_ops;
 extern const struct xattr_ops tmpfs_xattr_ops;

@@ -12,6 +12,7 @@
 #include "kernel/ppc64_termios.h"
 #include "kernel/inotify.h"
 #include "kernel/random.h"
+#include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
 #include "fs/fd.h"
 #include "fs/inode.h"
@@ -355,6 +356,7 @@ static dword_t sys_mkdirat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ mod
     // too (verified: mkdir 02755 gives 0755).
     mode &= 0777 | S_ISVTX_;
     int err = generic_mkdirat(at, path, mode);
+    posix_acl_umasked = 0;
     return err;
 }
 

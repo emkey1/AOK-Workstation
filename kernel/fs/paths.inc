@@ -2,11 +2,15 @@
 // Not compiled on its own: the parts share the file's static state and
 // helpers, which one translation unit keeps private and inlinable.
 
+// The umask comes off the mode here, and what it took is left for the
+// filesystem, which creates with a directory's default ACL instead where there
+// is one (kernel/posix_acl.h). The caller clears that once it has created.
 static void apply_umask(mode_t_ *mode) {
     struct fs_info *fs = current->fs;
     lock(&fs->lock, 0);
-    *mode &= ~fs->umask;
+    posix_acl_umasked = *mode & fs->umask;
     unlock(&fs->lock);
+    *mode &= ~posix_acl_umasked;
 }
 
 // Linux's in_group_p(): the group class applies if the file's group is the
@@ -25,6 +29,10 @@ bool current_in_group(uid_t_ gid) {
 }
 
 int access_check(struct statbuf *stat, int check) {
+    return access_check_file(stat, check, NULL, NULL, NULL);
+}
+
+int access_check_file(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd) {
     // The override is a capability, never a uid: root has it until it drops
     // it. The filesystem uid moves it (setfsuid, and access(2), which asks as
     // the REAL uid so that a setuid-root program can find out "could the user
@@ -54,6 +62,14 @@ int access_check(struct statbuf *stat, int check) {
     // Align check with the correct bits in mode
     if (current->fsuid == stat->uid) {
         check <<= 6;
+    } else if ((stat->mode & 070) && mount != NULL) {
+        // An ACL says it for everyone but the owner. With no group bits set it
+        // is not asked, as on Linux: they are its mask, and grant nothing.
+        int err = posix_acl_permission(mount, path, fd, stat, check);
+        if (err != _EAGAIN)
+            return err;
+        if (current_in_group(stat->gid))
+            check <<= 3;
     } else if (current_in_group(stat->gid)) {
         check <<= 3;
     }
@@ -77,7 +93,7 @@ int access_check(struct statbuf *stat, int check) {
 //
 // Takes the attr by pointer because a chmod can be ALLOWED and still changed:
 // see the S_ISGID rule in the mode arm.
-int setattr_check(struct statbuf *stat, struct attr *attr) {
+int setattr_check(struct statbuf *stat, struct attr *attr, struct mount *mount, const char *path, struct fd *fd) {
     switch (attr->type) {
         case attr_mode:
             // Linux's inode_owner_or_capable(): the owner, or CAP_FOWNER.
@@ -132,7 +148,7 @@ int setattr_check(struct statbuf *stat, struct attr *attr) {
                 return 0;
             return _EPERM;
         case attr_size:
-            return access_check(stat, AC_W);
+            return access_check_file(stat, AC_W, mount, path, fd);
     }
     return 0;
 }
@@ -186,7 +202,7 @@ static dword_t sys_faccessat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ m
             }
             if (err < 0)
                 return err;
-            err = access_check(&stat, mode);
+            err = access_check_at(&stat, mode, at, path, !(flags & AT_SYMLINK_NOFOLLOW_));
             if (trace_dpkg) {
                 fprintf(stderr,
                         "ish-dpkgstat:faccessat pid=%d comm=%s abi=%d at=%d path=%s mode=%#x flags=%#x phase=check result=%d dev=%llu ino=%llu\n",
@@ -215,7 +231,7 @@ static dword_t sys_faccessat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ m
                     current->pid, current->comm, current->abi, at_f, path, mode, flags, err);
         }
         if (err >= 0)
-            err = access_check(&stat, mode);
+            err = access_check_at(&stat, mode, at, path, !(flags & AT_SYMLINK_NOFOLLOW_));
         if (trace_dpkg) {
             fprintf(stderr,
                     "ish-dpkgstat:faccessat pid=%d comm=%s abi=%d at=%d path=%s mode=%#x flags=%#x phase=check result=%d dev=%llu ino=%llu\n",
@@ -282,17 +298,18 @@ static fd_t sys_openat_norm(fd_t at_f, guest_addr_t path_addr, dword_t flags, mo
         flags &= O_PATH_FLAGS_;
     else if (task_is_64bit(current))
         flags |= O_LARGEFILE_; // force_o_largefile(); not on O_PATH, as on Linux
-    if (flags & O_CREAT_)
-        apply_umask(&mode);
 
     // RESOLVE_IN_ROOT starts every path at the dirfd, absolute ones included.
     struct fd *at = (extra_norm & N_IN_ROOT) ? at_fd(at_f) : at_fd_for_path(at_f, path);
     if (at == NULL)
         return _EBADF;
     struct fd *fd;
+    if (flags & O_CREAT_)
+        apply_umask(&mode);
     TASK_MAY_BLOCK {
         fd = generic_openat_norm(at, path, flags, mode, extra_norm);
     }
+    posix_acl_umasked = 0;
     // SA_RESTART: open() is restartable, which matters for the one open that
     // blocks -- a FIFO waiting to rendezvous with its opposite end.
     if (IS_ERR(fd) && PTR_ERR(fd) == _EINTR && signal_should_restart_syscall())
@@ -727,11 +744,12 @@ static dword_t sys_mknodat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ mod
             if (!S_ISDIR(mode) && !S_ISLNK(mode))
                 return _EINVAL;
     }
-    apply_umask(&mode);
     struct fd *at = at_fd_for_path(at_f, path);
     if (at == NULL)
         return _EBADF;
+    apply_umask(&mode);
     int err = generic_mknodat(at, path, mode, dev);
+    posix_acl_umasked = 0;
     return err;
 }
 

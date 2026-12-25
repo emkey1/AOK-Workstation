@@ -50,7 +50,7 @@ root with a wrong mode, a wrong owner and a file missing.
 ## What Debian with systemd found
 
 Debian 13 amd64, systemd 257, against Linux 6.12: 132 checks and units pass on
-both, no file differs, 11 gaps are left. Fixed so far:
+both, no file differs, 11 gaps were left, the last two rows here among them. Fixed so far:
 
 | Fault | What it did |
 | --- | --- |
@@ -62,12 +62,12 @@ both, no file differs, 11 gaps are left. Fixed so far:
 | `sched_setattr` and `sched_getattr` were missing, and root was refused the realtime policies | any unit with `CPUSchedulingPolicy=` failed (e2scrub_reap did), and `chrt -p` in BusyBox |
 | A 64-bit program's stack was just under 4 GiB, arm64's address space was a bit short, `CLONE_UNTRACED` was refused, and a large mapping used in places, or held over a fork, got page tables for all of it | programs built with AddressSanitizer, LeakSanitizer or (arm64) ThreadSanitizer did not start; past that, the first two took gigabytes of host memory a second at a fork, ThreadSanitizer at its first thread |
 | Loopback was called `lo0`, the Mac's name for it, and an interface had no `ifindex` under `/sys/class/net` | `ip addr show lo` and anything that binds to `lo` failed: no such device |
+| There were no POSIX ACLs: `setfacl` said "Operation not supported" | logind's device rules, systemd-tmpfiles' `a+` lines, backups that carry them. The root filesystem, tmpfs and `/dev` now keep and enforce them |
 
 What is left, in the order worth doing:
 
 | Gap | Who meets it | Label |
 | --- | --- | --- |
-| `setfacl` on the root filesystem | logind's device rules, backups | Missing, needed |
 | `memory.max`, `cgroup.freeze`: the controllers are listed and their files are not there | `MemoryMax=` is not kept, `systemctl freeze` | Missing |
 | overlayfs, fanotify, `unshare -C` and `-T` | containers, udev in future | Missing |
 | `/sys/fs/fuse/connections`, hugetlbfs, `add_key`, `open_tree`, `bpf`, `clone3` | systemd falls back or skips the unit | Missing, harmless |

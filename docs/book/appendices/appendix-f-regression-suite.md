@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-709 C programs in `tests/manual/`, of which **658 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+710 C programs in `tests/manual/`, of which **659 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -319,6 +319,7 @@ does not say what it is for.
 | `poll_pipe_ends.c` | yes | What poll says about a pipe or FIFO once the other end has gone. |
 | `poll_rdhup_bounds.c` | yes | What poll and epoll report, and what they will accept being asked. |
 | `poll_shutwr_dgram.c` | yes | What a socket reports when the host says "hung up" and Linux does not. |
+| `posix_acl.c` | yes | posix_acl.c -- POSIX access control lists: what setfacl and getfacl do. |
 | `posix_timer_exec.c` | yes | POSIX timers (timer_create) do not survive execve. |
 | `posix_timer_fork.c` | yes | posix_timer_fork.c — POSIX timers (timer_create) must NOT be inherited across fork(). AOK's tgroup_copy shallow-copied the parent's posix_timers[]... |
 | `prctl_capbset_drop.c` | yes | prctl(PR_CAPBSET_DROP) was entirely unimplemented -- fell through to the default EINVAL case. Real-world trigger: systemd's per-unit... |

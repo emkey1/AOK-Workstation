@@ -19,6 +19,7 @@
 #include "fs/tty.h"
 #include "fs/fifo.h"
 #include "kernel/fs.h"
+#include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
 #define ISH_INTERNAL
 #include "fs/fake.h"
@@ -358,6 +359,91 @@ static void fakefs_inherit_group(struct fakefs_db *fs, const char *path,
         *mode &= ~S_ISGID;
 }
 
+// ---------------------------------------------------------------- POSIX ACLs
+//
+// Kept with the other attributes, and always changed in the transaction that
+// changes the mode with them, so that no reader finds one without the other:
+// where there is an ACL, the group bits of the mode are its mask, and without
+// it they would be the owning group's.
+
+// An inode's ACL, malloc'd, or NULL for none. Inside the caller's transaction.
+static struct posix_acl *fakefs_inode_acl(struct fakefs_db *fs, inode_t inode, const char *name, size_t *size) {
+    if (!atomic_load(&fakefs_db_shared(fs)->xattr_acls_seen))
+        return NULL;
+    ssize_t len = inode_xattr_get(fs, inode, name, NULL, 0);
+    if (len <= 0)
+        return NULL;
+    struct posix_acl *acl = malloc((size_t) len);
+    if (acl == NULL)
+        return NULL;
+    len = inode_xattr_get(fs, inode, name, acl, (size_t) len);
+    if (len <= 0 || posix_acl_valid(acl, posix_acl_count((size_t) len)) < 0) {
+        free(acl);
+        return NULL;
+    }
+    *size = (size_t) len;
+    return acl;
+}
+
+// chmod of a file with an ACL changes the ACL with it.
+static void fakefs_acl_chmod(struct fakefs_db *fs, inode_t inode, mode_t_ mode) {
+    size_t size;
+    struct posix_acl *acl = fakefs_inode_acl(fs, inode, XATTR_NAME_ACL_ACCESS_, &size);
+    if (acl == NULL)
+        return;
+    posix_acl_chmod(acl, posix_acl_count(size), mode);
+    inode_xattr_put(fs, inode, XATTR_NAME_ACL_ACCESS_, acl, size);
+    free(acl);
+}
+
+// What a file about to be made at `path` takes from its directory's default
+// ACL, if it has one: its mode, narrowed here instead of by the umask, and
+// ACLs, which fakefs_acl_give stores once the inode is there.
+struct fakefs_new_acls {
+    struct posix_acl *access, *dflt;
+    size_t size;
+};
+
+static void fakefs_acl_inherit(struct fakefs_db *fs, const char *path, uint32_t *mode, struct fakefs_new_acls *new) {
+    *new = (struct fakefs_new_acls) {};
+    const char *slash = strrchr(path, '/');
+    if (slash == NULL || S_ISLNK(*mode) || !atomic_load(&fakefs_db_shared(fs)->xattr_acls_seen))
+        return;
+    char parent[MAX_PATH];
+    size_t len = (size_t) (slash - path);
+    if (len >= sizeof(parent))
+        return;
+    memcpy(parent, path, len);
+    parent[len] = '\0';
+    inode_t inode = path_get_inode(fs, parent);
+    if (inode == 0)
+        return;
+    struct posix_acl *acl = fakefs_inode_acl(fs, inode, XATTR_NAME_ACL_DEFAULT_, &new->size);
+    if (acl == NULL)
+        return;
+    if (S_ISDIR(*mode)) {
+        new->dflt = malloc(new->size);
+        if (new->dflt != NULL)
+            memcpy(new->dflt, acl, new->size);
+    }
+    mode_t_ made = (mode_t_) *mode | posix_acl_umasked;
+    if (posix_acl_create(acl, posix_acl_count(new->size), &made))
+        new->access = acl;
+    else
+        free(acl);
+    *mode = made;
+}
+
+// Stores them if `inode` is not 0, and frees them either way.
+static void fakefs_acl_give(struct fakefs_db *fs, inode_t inode, struct fakefs_new_acls *new) {
+    if (inode != 0 && new->access != NULL)
+        inode_xattr_put(fs, inode, XATTR_NAME_ACL_ACCESS_, new->access, new->size);
+    if (inode != 0 && new->dflt != NULL)
+        inode_xattr_put(fs, inode, XATTR_NAME_ACL_DEFAULT_, new->dflt, new->size);
+    free(new->access);
+    free(new->dflt);
+}
+
 static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, int mode) {
     if (fakefs_initctl_info(path, NULL, NULL))
         return fakefs_open_initctl(path, flags);
@@ -430,8 +516,12 @@ retry:
         ishstat.gid = current->egid;
         fakefs_inherit_group(fs, path, &ishstat.mode, &ishstat.gid);
         ishstat.rdev = 0;
-        if (fd->fake_inode == 0)
+        if (fd->fake_inode == 0) {
+            struct fakefs_new_acls acls;
+            fakefs_acl_inherit(fs, path, &ishstat.mode, &acls);
             fd->fake_inode = path_create(fs, path, &ishstat);
+            fakefs_acl_give(fs, fd->fake_inode, &acls);
+        }
     }
     db_commit(fs);
     if (fd->fake_inode == 0) {
@@ -676,7 +766,11 @@ static int fakefs_mknod(struct mount *mount, const char *path, mode_t_ mode, dev
     stat.rdev = 0;
     if (S_ISBLK(mode) || S_ISCHR(mode))
         stat.rdev = dev;
-    if (path_create(fs, path, &stat) == 0) {
+    struct fakefs_new_acls acls;
+    fakefs_acl_inherit(fs, path, &stat.mode, &acls);
+    inode_t inode = path_create(fs, path, &stat);
+    fakefs_acl_give(fs, inode, &acls);
+    if (inode == 0) {
         // No metadata means no file, so take the host entry back out rather
         // than leave one the guest can see but never describe.
         db_rollback(fs);
@@ -793,6 +887,8 @@ static int fakefs_setattr(struct mount *mount, const char *path, struct attr att
     }
     fake_stat_setattr(&ishstat, attr);
     inode_write_stat(fs, inode, &ishstat);
+    if (attr.type == attr_mode)
+        fakefs_acl_chmod(fs, inode, attr.mode);
     db_commit(fs);
     host_path_t host_path;
     if (fakefs_host_path(path, host_path) == 0)
@@ -825,6 +921,8 @@ static int fakefs_fsetattr(struct fd *fd, struct attr attr) {
     }
     fake_stat_setattr(&ishstat, attr);
     inode_write_stat(fs, fd->fake_inode, &ishstat);
+    if (attr.type == attr_mode)
+        fakefs_acl_chmod(fs, fd->fake_inode, attr.mode);
     db_commit(fs);
     fakefs_touch_ctime_fd(fd);
     return 0;
@@ -848,7 +946,11 @@ static int fakefs_mkdir(struct mount *mount, const char *path, mode_t_ mode) {
     ishstat.gid = current->egid;
     fakefs_inherit_group(fs, path, &ishstat.mode, &ishstat.gid);
     ishstat.rdev = 0;
-    if (path_create(fs, path, &ishstat) == 0) {
+    struct fakefs_new_acls acls;
+    fakefs_acl_inherit(fs, path, &ishstat.mode, &acls);
+    inode_t inode = path_create(fs, path, &ishstat);
+    fakefs_acl_give(fs, inode, &acls);
+    if (inode == 0) {
         // See fakefs_mknod: a host entry with no metadata row behind it is
         // worse than a failed mkdir.
         db_rollback(fs);
@@ -1068,6 +1170,8 @@ static ssize_t fakefs_getxattr(struct mount *mount, const char *path, struct fd 
     if (strcmp(name, "security.capability") == 0 &&
             !atomic_load(&fakefs_db_shared(fs)->xattr_caps_seen))
         return _ENODATA;
+    if (posix_acl_name(name) && !atomic_load(&fakefs_db_shared(fs)->xattr_acls_seen))
+        return _ENODATA;
     db_begin_read(fs);
     inode_t inode = fakefs_xattr_inode(fs, path, fd);
     ssize_t res = inode == 0 ? _ENOENT : inode_xattr_get(fs, inode, name, value, size);
@@ -1128,7 +1232,34 @@ static int fakefs_removexattr(struct mount *mount, const char *path, struct fd *
     return err;
 }
 
+static int fakefs_set_acl(struct mount *mount, const char *path, struct fd *fd,
+        const char *name, const void *value, size_t size, int perm, bool drop_setgid) {
+    struct fakefs_db *fs = fakefs_db_thread(&mount->fakefs);
+    db_begin_write(fs);
+    inode_t inode = fakefs_xattr_inode(fs, path, fd);
+    int err = inode == 0 ? _ENOENT : 0;
+    if (err == 0 && value != NULL)
+        err = inode_xattr_put(fs, inode, name, value, size);
+    else if (err == 0)
+        inode_xattr_remove(fs, inode, name);
+    struct ish_stat ishstat;
+    if (err == 0 && perm >= 0 && inode_read_stat(fs, inode, &ishstat)) {
+        ishstat.mode = (ishstat.mode & ~0777u) | (uint32_t) perm;
+        if (drop_setgid)
+            ishstat.mode &= ~(uint32_t) S_ISGID;
+        inode_write_stat(fs, inode, &ishstat);
+    }
+    if (err < 0)
+        db_rollback(fs);
+    else
+        db_commit(fs);
+    if (err == 0)
+        fakefs_xattr_touch_ctime(mount, path, fd);
+    return err;
+}
+
 const struct xattr_ops fakefs_xattr_ops = {
+    .set_acl = fakefs_set_acl,
     .get = fakefs_getxattr,
     .set = fakefs_setxattr,
     .list = fakefs_listxattr,

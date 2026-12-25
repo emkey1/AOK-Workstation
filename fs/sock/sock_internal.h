@@ -34,6 +34,7 @@
 #include "kernel/checkpoint.h"
 #include "kernel/native.h"
 #include "kernel/inotify.h"
+#include "kernel/posix_acl.h"
 #include "kernel/task.h"
 #include "fs/fd.h"
 #include "fs/inode.h"

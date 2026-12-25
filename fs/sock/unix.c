@@ -50,6 +50,8 @@ int unix_socket_get(const char *path_raw, struct fd *bind_fd, uint32_t *socket_i
             mode_t_ mode = 0777;
             struct fs_info *fs = current->fs;
             lock(&fs->lock, 0);
+            // In a directory with a default ACL too: bind(2) takes the umask
+            // off before the filesystem is asked, as Linux's does.
             mode &= ~fs->umask;
             unlock(&fs->lock);
             err = mount->fs->mknod(mount, path, S_IFSOCK | mode, 0);
@@ -90,7 +92,7 @@ int unix_socket_get(const char *path_raw, struct fd *bind_fd, uint32_t *socket_i
     // open to the whole guest. Only bind is exempt -- it is creating the
     // socket, not reaching one that already exists.
     if (bind_fd == NULL) {
-        err = access_check(&stat, AC_W);
+        err = access_check_file(&stat, AC_W, mount, path, NULL);
         if (err < 0)
             goto out;
     }

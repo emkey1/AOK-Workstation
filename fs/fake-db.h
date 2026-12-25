@@ -53,6 +53,9 @@ struct fakefs_db {
     // skipped. Set at mount from the table and whenever one is written; never
     // cleared. On the primary; see fakefs_db_shared.
     _Atomic bool xattr_caps_seen;
+    // The same for POSIX ACLs, which every permission check on a file that is
+    // not the caller's asks about, and every create about its directory.
+    _Atomic bool xattr_acls_seen;
     // Serializes writers. Every pooled connection carries the same mutex
     // pointer as the mount's primary, so the write path is unchanged.
     sqlite3_mutex *lock;

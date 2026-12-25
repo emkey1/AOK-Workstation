@@ -115,5 +115,36 @@ else
     fi
 fi
 
+# Attributes and ACLs. The group bits of a file with an ACL are the ACL's mask:
+# one that came back with the mode alone would be its group's to write.
+ACL=/var/tmp/aok-ckpt-acl
+if ISH_REAL_MNT="$REPO/tests/manual" "$ISH" -f "$ROOT" $SH -c "gcc -w -o $ACL /realmnt/posix_acl.c" >/dev/null 2>&1; then
+    ACLPROG='
+mount -t tmpfs tmpfs /run || exit 1
+echo x > /run/shared; mkdir /run/sub; echo y > /run/plain; chmod 644 /run/plain
+ACLTOOL --give /run/shared && ACLTOOL --give /run/sub && ACLTOOL --give /run || echo "could not set"
+echo z > /run/sub/made; chmod 640 /run/sub/made
+echo save IMAGE > /proc/ish/checkpoint
+echo "A-shared $(ACLTOOL --show /run/shared)"
+echo "A-plain $(ACLTOOL --show /run/plain)"
+echo "A-sub $(ACLTOOL --show /run/sub)"
+echo "A-made $(ACLTOOL --show /run/sub/made)"
+echo "A-run $(ACLTOOL --show /run | cut -d" " -f3,4)"
+'
+    rm -f "$IMG"
+    acl_saved=$(ISH_GUEST_CHECKPOINT=1 "$ISH" -f "$ROOT" $SH -c "$(printf '%s' "$ACLPROG" | sed "s|IMAGE|$IMG|; s|ACLTOOL|$ACL|g")" 2>&1 | grep '^A-' || true)
+    acl_back=$(ISH_RESTORE="$IMG" "$ISH" -f "$ROOT" 2>&1 | grep '^A-' || true)
+    echo "$acl_back" | sed 's/^/  acl     | /'
+    if [ "$(echo "$acl_back" | wc -l)" -eq 5 ] && [ "$acl_back" = "$acl_saved" ] &&
+            echo "$acl_back" | grep -qx 'A-shared access 1 default -61 note kept mode 660'; then
+        echo "  ok      | attributes and ACLs came back"
+    else
+        echo "  FAIL    | attributes or ACLs differ; saved:"; echo "$acl_saved"
+        fail=1
+    fi
+else
+    echo "  skip    | no compiler in this root: attributes and ACLs not checked"
+fi
+
 [ $fail -eq 0 ] || { echo "FAIL: /run did not come back intact"; exit 1; }
 echo "PASS: the tmpfs came back on both save paths"

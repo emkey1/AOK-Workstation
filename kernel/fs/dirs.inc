@@ -164,7 +164,7 @@ static struct fd *open_dir(const char *path) {
     // Checked here against the stat we already have, so the open below is only
     // asked for the descriptor. A directory nobody may search still fails: the
     // check is real, just the right one.
-    err = access_check(&stat, AC_X);
+    err = access_check_at(&stat, AC_X, AT_PWD, path, true);
     if (err < 0)
         return ERR_PTR(err);
 

@@ -353,7 +353,7 @@ static int __do_execve_body(const struct exec_file *exe, struct exec_args argv, 
         comm_from = comm_path;
     }
     // would_dump(), with the caller's credentials as they are now.
-    bool unreadable = access_check(&stat, AC_R) < 0;
+    bool unreadable = access_check_file(&stat, AC_R, fd->mount, NULL, fd) < 0;
 
     // A native program replaces this image with compiled-in host code, so it
     // is asked about before any loader gets the file. Anything else comes back

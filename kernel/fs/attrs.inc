@@ -96,7 +96,8 @@ static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timesp
         if (current->fsuid != owner.uid && !capable_wrt_inode(&owner, CAP_FOWNER_)) {
             if (!times_are_now)
                 return _EPERM;
-            int perm_err = access_check(&owner, AC_W);
+            int perm_err = path_addr == 0 ? access_check_file(&owner, AC_W, at->mount, NULL, at) :
+                    access_check_at(&owner, AC_W, at, path, !(flags & AT_SYMLINK_NOFOLLOW_));
             if (perm_err < 0)
                 return perm_err;
         }
@@ -341,7 +342,7 @@ static int generic_fsetattr(struct fd *fd, struct attr attr) {
         if (accmode != O_WRONLY_ && accmode != O_RDWR_)
             return _EINVAL;
     } else {
-        err = setattr_check(&stat, &attr);
+        err = setattr_check(&stat, &attr, fd->mount, NULL, fd);
         if (err < 0)
             return err;
     }

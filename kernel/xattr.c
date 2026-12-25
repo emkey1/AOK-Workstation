@@ -27,8 +27,9 @@
 // EOPNOTSUPP, and a pipe answers as any non-file does without its filesystem
 // being asked.
 //
-// system.* is POSIX ACLs, which AOK does not keep: every system.* name is
-// EOPNOTSUPP, which is what a filesystem mounted noacl answers.
+// system.* is POSIX ACLs (kernel/posix_acl.h), which go their own way from step
+// 3: the owner's or CAP_FOWNER's to change and anyone's to read, on the
+// filesystems that keep them. Any other system.* name is EOPNOTSUPP.
 
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +39,7 @@
 #include "kernel/fs.h"
 #include "kernel/inotify.h"
 #include "kernel/task.h"
+#include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
 #include "fs/fd.h"
 #include "fs/path.h"
@@ -180,7 +182,7 @@ static int xattr_permission(const struct xattr_target *t, const char *name, bool
             return _EPERM;
     }
     struct statbuf stat = t->stat;
-    return access_check(&stat, write ? AC_W : AC_R);
+    return access_check_file(&stat, write ? AC_W : AC_R, target_mount(t), target_path(t), t->fd);
 }
 
 static bool caps_valid_header(const void *value, size_t size) {
@@ -284,7 +286,90 @@ static void xattr_changed(const struct xattr_target *t) {
         inotify_notify_attrib(t->guest_path);
 }
 
+// ------------------------------------------------------------ POSIX ACLs
+
+// An ACL's ids, from the caller's user namespace to the kernel's or back. One
+// the kernel has no id for makes the ACL invalid; one the caller has no name
+// for is shown as no id.
+static int acl_convert_ids(struct posix_acl *acl, int count, bool to_kernel) {
+    for (int i = 0; i < count; i++) {
+        struct posix_acl_entry *e = &acl->entries[i];
+        if (e->tag == ACL_USER_)
+            e->id = to_kernel ? current_make_kuid(e->id) : user_ns_from_kuid(current_user_ns(), e->id);
+        else if (e->tag == ACL_GROUP_)
+            e->id = to_kernel ? current_make_kgid(e->id) : user_ns_from_kgid(current_user_ns(), e->id);
+        else
+            e->id = ACL_UNDEFINED_ID_;
+        if (to_kernel && (e->tag == ACL_USER_ || e->tag == ACL_GROUP_) && e->id == USER_NS_INVALID_ID)
+            return _EINVAL;
+    }
+    return 0;
+}
+
+static ssize_t acl_get(const struct xattr_target *t, const char *name, void *value, size_t size) {
+    if (!mount_keeps_acls(target_mount(t)) || S_ISLNK(t->stat.mode))
+        return _EOPNOTSUPP;
+    const struct xattr_ops *ops = xattr_ops_for_mount(target_mount(t));
+    ssize_t len = ops->get(target_mount(t), target_path(t), t->fd, name, value, size);
+    if (len > 0 && size != 0)
+        acl_convert_ids(value, posix_acl_count((size_t) len), false);
+    return len;
+}
+
+// vfs_set_acl and vfs_remove_acl. `value` is converted in place; a `size` of 0
+// removes.
+static int acl_set(struct xattr_target *t, const char *name, void *value, size_t size) {
+    struct posix_acl *acl = NULL;
+    int count = 0;
+    if (size != 0) {
+        acl = value;
+        if (size < sizeof(*acl))
+            return _EINVAL;
+        if (acl->version != POSIX_ACL_VERSION_)
+            return _EOPNOTSUPP;
+        count = posix_acl_count(size);
+        if (count < 0)
+            return _EINVAL;
+        // A header and nothing after it is no ACL.
+        if (count == 0)
+            acl = NULL;
+        else if (acl_convert_ids(acl, count, true) < 0)
+            return _EINVAL;
+    }
+    if (!mount_keeps_acls(target_mount(t)) || S_ISLNK(t->stat.mode))
+        return _EOPNOTSUPP;
+    bool access = strcmp(name, XATTR_NAME_ACL_ACCESS_) == 0;
+    if (!access && !S_ISDIR(t->stat.mode))
+        return acl != NULL ? _EACCES : 0;
+    if (current->fsuid != t->stat.uid && !capable_wrt_inode(&t->stat, CAP_FOWNER_))
+        return _EPERM;
+    int perm = -1;
+    bool drop_setgid = false;
+    if (acl != NULL) {
+        int err = posix_acl_valid(acl, count);
+        if (err < 0)
+            return err;
+        if (access) {
+            // It sets the mode too, and one that is no more than a mode is
+            // not kept (posix_acl_update_mode).
+            mode_t_ mode;
+            if (posix_acl_equiv_mode(acl, count, &mode))
+                acl = NULL;
+            perm = mode;
+            drop_setgid = !current_in_group(t->stat.gid) && !capable_wrt_inode(&t->stat, CAP_FSETID_);
+        }
+    }
+    const struct xattr_ops *ops = xattr_ops_for_mount(target_mount(t));
+    int err = ops->set_acl(target_mount(t), target_path(t), t->fd, name,
+            acl, acl != NULL ? size : 0, perm, drop_setgid);
+    if (err >= 0)
+        xattr_changed(t);
+    return err;
+}
+
 static ssize_t do_getxattr(struct xattr_target *t, const char *name, void *value, size_t size) {
+    if (posix_acl_name(name))
+        return acl_get(t, name, value, size);
     int err = xattr_permission(t, name, false);
     if (err < 0)
         return err;
@@ -305,6 +390,9 @@ static int do_setxattr(struct xattr_target *t, const char *name, void *value, si
         int flags) {
     if (t->mount_flags & MS_READONLY_)
         return _EROFS;
+    // XATTR_CREATE and XATTR_REPLACE are not asked of an ACL.
+    if (posix_acl_name(name))
+        return acl_set(t, name, value, size);
     int err = xattr_permission(t, name, true);
     if (err < 0)
         return err;
@@ -408,6 +496,8 @@ static ssize_t do_listxattr(struct xattr_target *t, char *list, size_t size) {
 static int do_removexattr(struct xattr_target *t, const char *name) {
     if (t->mount_flags & MS_READONLY_)
         return _EROFS;
+    if (posix_acl_name(name))
+        return acl_set(t, name, NULL, 0);
     int err = xattr_permission(t, name, true);
     if (err < 0)
         return err;

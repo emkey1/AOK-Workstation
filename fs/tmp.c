@@ -11,6 +11,7 @@
 #include "kernel/task.h"
 #include "kernel/errno.h"
 #include "kernel/fs.h"
+#include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
 #include "fs/path.h"
 #include "kernel/inotify.h"
@@ -199,7 +200,105 @@ static struct tmp_inode *tmp_inode_new(mode_t_ mode, struct tmpfs_sb *sb) {
     return node;
 }
 
+static struct tmp_xattr **tmpfs_xattr_find(struct tmp_inode *inode, const char *name) {
+    struct tmp_xattr **link = &inode->xattrs;
+    while (*link != NULL && strcmp((*link)->name, name) < 0)
+        link = &(*link)->next;
+    return link;
+}
+
+static struct tmp_xattr *tmp_xattr_new(const char *name, const void *value, size_t size) {
+    struct tmp_xattr *x = malloc(sizeof(struct tmp_xattr) + size);
+    if (x == NULL)
+        return NULL;
+    x->name = strdup(name);
+    if (x->name == NULL) {
+        free(x);
+        return NULL;
+    }
+    x->size = size;
+    if (size != 0)
+        memcpy(x->value, value, size);
+    return x;
+}
+
+// Takes `name` off the inode, if it is there. Under its lock.
+static bool tmpfs_xattr_drop(struct tmp_inode *inode, const char *name) {
+    struct tmp_xattr **link = tmpfs_xattr_find(inode, name);
+    struct tmp_xattr *old = *link;
+    if (old == NULL || strcmp(old->name, name) != 0)
+        return false;
+    *link = old->next;
+    free(old->name);
+    free(old);
+    return true;
+}
+
+// Puts `x` on it, in place of any of that name. Under its lock.
+static void tmpfs_xattr_place(struct tmp_inode *inode, struct tmp_xattr *x) {
+    tmpfs_xattr_drop(inode, x->name);
+    struct tmp_xattr **link = tmpfs_xattr_find(inode, x->name);
+    x->next = *link;
+    *link = x;
+}
+
 DEFINE_REFCOUNT_STATIC(tmp_inode)
+
+// A new inode for a file made in `parent`, with what it takes from there: in a
+// set-group-ID directory the directory's group, which a directory passes on
+// with the bit; and from a default ACL its mode, instead of the umask, and
+// ACLs. (fakefs_inherit_group and fakefs_acl_inherit are the same rules.)
+static struct tmp_inode *tmp_inode_new_in(struct tmp_inode *parent, mode_t_ mode) {
+    lock(&parent->lock, 0);
+    mode_t_ parent_mode = parent->stat.mode;
+    uid_t_ parent_gid = parent->stat.gid;
+    struct tmp_xattr *acl = NULL, *dflt = NULL;
+    struct tmp_xattr *x = *tmpfs_xattr_find(parent, XATTR_NAME_ACL_DEFAULT_);
+    bool failed = false;
+    if (x != NULL && strcmp(x->name, XATTR_NAME_ACL_DEFAULT_) == 0 && !S_ISLNK(mode)) {
+        acl = tmp_xattr_new(XATTR_NAME_ACL_ACCESS_, x->value, x->size);
+        if (S_ISDIR(mode))
+            dflt = tmp_xattr_new(XATTR_NAME_ACL_DEFAULT_, x->value, x->size);
+        failed = acl == NULL || (S_ISDIR(mode) && dflt == NULL);
+    }
+    unlock(&parent->lock);
+
+    bool keep = false;
+    if (acl != NULL) {
+        mode |= posix_acl_umasked;
+        keep = posix_acl_create((struct posix_acl *) acl->value, posix_acl_count(acl->size), &mode);
+    }
+    bool shared = (parent_mode & S_ISGID) != 0;
+    if (shared) {
+        if (S_ISDIR(mode))
+            mode |= S_ISGID;
+        else if ((mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP) &&
+                !current_in_group(parent_gid) && !current_capable(CAP_FSETID_))
+            mode &= ~S_ISGID;
+    }
+    struct tmp_inode *inode = failed ? NULL : tmp_inode_new(mode, parent->sb);
+    if (inode != NULL) {
+        if (shared)
+            inode->stat.gid = parent_gid;
+        if (keep) {
+            tmpfs_xattr_place(inode, acl);
+            acl = NULL;
+        }
+        if (dflt != NULL) {
+            tmpfs_xattr_place(inode, dflt);
+            dflt = NULL;
+        }
+    }
+    if (acl != NULL) {
+        free(acl->name);
+        free(acl);
+    }
+    if (dflt != NULL) {
+        free(dflt->name);
+        free(dflt);
+    }
+    return inode;
+}
 
 static void tmp_inode_cleanup(struct tmp_inode *inode) {
     if (inode->sb != NULL) {
@@ -996,7 +1095,7 @@ static struct fd *tmpfs_open(struct mount *mount, const char *path, int flags, i
         }
 
         if (dirent == ERR_PTR(_ENOENT)) {
-            struct tmp_inode *inode = tmp_inode_new(S_IFREG | mode, parent->inode->sb);
+            struct tmp_inode *inode = tmp_inode_new_in(parent->inode, S_IFREG | mode);
             if (inode == NULL) {
                 err = _ENOMEM;
                 goto out_creat;
@@ -1279,6 +1378,10 @@ static int tmpfs_apply_attr(struct tmp_inode *inode, struct attr attr) {
             break;
         case attr_mode:
             inode->stat.mode = (inode->stat.mode & S_IFMT) | (attr.mode & ~S_IFMT);
+            // Its ACL says the same.
+            struct tmp_xattr *x = *tmpfs_xattr_find(inode, XATTR_NAME_ACL_ACCESS_);
+            if (x != NULL && strcmp(x->name, XATTR_NAME_ACL_ACCESS_) == 0)
+                posix_acl_chmod((struct posix_acl *) x->value, posix_acl_count(x->size), attr.mode);
             tmpfs_update_ctime(inode);
             break;
         case attr_size:
@@ -1355,7 +1458,7 @@ static int tmpfs_mkdir(struct mount *mount, const char *path, mode_t_ mode) {
     if (err < 0)
         goto out;
 
-    struct tmp_inode *inode = tmp_inode_new(S_IFDIR | mode, parent->inode->sb);
+    struct tmp_inode *inode = tmp_inode_new_in(parent->inode, S_IFDIR | mode);
     err = _ENOMEM;
     if (inode == NULL)
         goto out;
@@ -1440,7 +1543,7 @@ static int tmpfs_mknod(struct mount *mount, const char *path, mode_t_ mode, dev_
     if (err < 0)
         goto out;
 
-    struct tmp_inode *inode = tmp_inode_new(mode, parent->inode->sb);
+    struct tmp_inode *inode = tmp_inode_new_in(parent->inode, mode);
     err = _ENOMEM;
     if (inode == NULL)
         goto out;
@@ -1469,7 +1572,7 @@ static int tmpfs_symlink(struct mount *mount, const char *target, const char *li
     if (err < 0)
         goto out;
 
-    struct tmp_inode *inode = tmp_inode_new(S_IFLNK | 0777, parent->inode->sb);
+    struct tmp_inode *inode = tmp_inode_new_in(parent->inode, S_IFLNK | 0777);
     err = _ENOMEM;
     if (inode == NULL)
         goto out;
@@ -2433,13 +2536,6 @@ static struct tmp_inode *tmpfs_xattr_inode(struct mount *mount, const char *path
     return dirent->inode;
 }
 
-static struct tmp_xattr **tmpfs_xattr_find(struct tmp_inode *inode, const char *name) {
-    struct tmp_xattr **link = &inode->xattrs;
-    while (*link != NULL && strcmp((*link)->name, name) < 0)
-        link = &(*link)->next;
-    return link;
-}
-
 static ssize_t tmpfs_getxattr(struct mount *mount, const char *path, struct fd *fd,
         const char *name, void *value, size_t size) {
     struct tmp_dirent *dirent;
@@ -2472,18 +2568,11 @@ static int tmpfs_setxattr(struct mount *mount, const char *path, struct fd *fd,
     if (IS_ERR(inode))
         return PTR_ERR(inode);
     // Built before the lock is taken; nothing can fail once it is.
-    struct tmp_xattr *fresh = malloc(sizeof(struct tmp_xattr) + size);
-    char *fresh_name = strdup(name);
+    struct tmp_xattr *fresh = tmp_xattr_new(name, value, size);
     int err = 0;
-    if (fresh == NULL || fresh_name == NULL) {
-        free(fresh);
-        free(fresh_name);
+    if (fresh == NULL) {
         err = _ENOMEM;
     } else {
-        fresh->name = fresh_name;
-        fresh->size = size;
-        if (size != 0)
-            memcpy(fresh->value, value, size);
         lock(&inode->lock, 0);
         struct tmp_xattr **link = tmpfs_xattr_find(inode, name);
         bool exists = *link != NULL && strcmp((*link)->name, name) == 0;
@@ -2492,16 +2581,7 @@ static int tmpfs_setxattr(struct mount *mount, const char *path, struct fd *fd,
         else if ((flags & XATTR_REPLACE_) && !exists)
             err = _ENODATA;
         if (err == 0) {
-            if (exists) {
-                struct tmp_xattr *old = *link;
-                fresh->next = old->next;
-                *link = fresh;
-                free(old->name);
-                free(old);
-            } else {
-                fresh->next = *link;
-                *link = fresh;
-            }
+            tmpfs_xattr_place(inode, fresh);
             tmpfs_update_ctime(inode);
         }
         unlock(&inode->lock);
@@ -2548,13 +2628,8 @@ static int tmpfs_removexattr(struct mount *mount, const char *path, struct fd *f
     if (IS_ERR(inode))
         return PTR_ERR(inode);
     lock(&inode->lock, 0);
-    struct tmp_xattr **link = tmpfs_xattr_find(inode, name);
     int err = _ENODATA;
-    if (*link != NULL && strcmp((*link)->name, name) == 0) {
-        struct tmp_xattr *old = *link;
-        *link = old->next;
-        free(old->name);
-        free(old);
+    if (tmpfs_xattr_drop(inode, name)) {
         tmpfs_update_ctime(inode);
         err = 0;
     }
@@ -2564,7 +2639,37 @@ static int tmpfs_removexattr(struct mount *mount, const char *path, struct fd *f
     return err;
 }
 
+static int tmpfs_set_acl(struct mount *mount, const char *path, struct fd *fd,
+        const char *name, const void *value, size_t size, int perm, bool drop_setgid) {
+    if (!mount_keeps_acls(mount))
+        return _EOPNOTSUPP;     // cgroup2 has attributes and no ACLs
+    struct tmp_dirent *dirent;
+    struct tmp_inode *inode = tmpfs_xattr_inode(mount, path, fd, &dirent);
+    if (IS_ERR(inode))
+        return PTR_ERR(inode);
+    struct tmp_xattr *fresh = value != NULL ? tmp_xattr_new(name, value, size) : NULL;
+    int err = value != NULL && fresh == NULL ? _ENOMEM : 0;
+    if (err == 0) {
+        lock(&inode->lock, 0);
+        if (fresh != NULL)
+            tmpfs_xattr_place(inode, fresh);
+        else
+            tmpfs_xattr_drop(inode, name);
+        if (perm >= 0) {
+            inode->stat.mode = (inode->stat.mode & ~0777) | (mode_t_) perm;
+            if (drop_setgid)
+                inode->stat.mode &= ~S_ISGID;
+        }
+        tmpfs_update_ctime(inode);
+        unlock(&inode->lock);
+    }
+    if (dirent != NULL)
+        tmp_dirent_release(dirent);
+    return err;
+}
+
 const struct xattr_ops tmpfs_xattr_ops = {
+    .set_acl = tmpfs_set_acl,
     .get = tmpfs_getxattr,
     .set = tmpfs_setxattr,
     .list = tmpfs_listxattr,

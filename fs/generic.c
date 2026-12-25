@@ -11,6 +11,7 @@
 #include "fs/proc.h"
 #include "fs/dev.h"
 #include "kernel/inotify.h"
+#include "kernel/posix_acl.h"
 #include "kernel/task.h"
 #include "kernel/user_ns.h"
 #include "kernel/errno.h"
@@ -834,7 +835,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
                 struct statbuf parent_stat;
                 int perr = mount->fs->stat(mount, parent, &parent_stat);
                 if (perr >= 0)
-                    perr = access_check(&parent_stat, AC_W | AC_X);
+                    perr = access_check_file(&parent_stat, AC_W | AC_X, mount, parent, NULL);
                 if (perr < 0) {
                     if (!fs_blocks)
                         unlock(&inodes_lock);
@@ -953,7 +954,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
             // meaningless on other types, which is Linux's rule too.
             if ((flags & O_TRUNC_) && S_ISREG(stat.mode))
                 accmode |= AC_W;
-            err = access_check(&stat, accmode);
+            err = access_check_file(&stat, accmode, mount, path, NULL);
             if (err < 0) {
                 if (!fs_blocks)
                     unlock(&inodes_lock);
@@ -1293,7 +1294,7 @@ struct fd *generic_reopen_pathless(struct fd *fd, int flags, bool check_access) 
             accmode = AC_W;
         if (flags & O_TRUNC_)
             accmode |= AC_W;
-        err = access_check(&stat, accmode);
+        err = access_check_file(&stat, accmode, fd->mount, NULL, fd);
         if (err < 0)
             return ERR_PTR(err);
     }
@@ -1449,7 +1450,7 @@ int generic_accessat(struct fd *dirfd, const char *path_raw, int mode) {
     struct statbuf ns_stat;
     int ns_err;
     if (procns_statat(dirfd, path_raw, &ns_stat, &ns_err))
-        return ns_err < 0 ? ns_err : access_check(&ns_stat, mode);
+        return ns_err < 0 ? ns_err : access_check_at(&ns_stat, mode, dirfd, path_raw, true);
 
     char path[MAX_PATH];
     int err = path_normalize(dirfd, path_raw, path, N_SYMLINK_FOLLOW);
@@ -1461,10 +1462,40 @@ int generic_accessat(struct fd *dirfd, const char *path_raw, int mode) {
         return _ENOENT;
     struct statbuf stat = {};
     err = mount->fs->stat(mount, path, &stat);
+    if (err >= 0)
+        err = access_check_file(&stat, mode, mount, path, NULL);
     mount_release(mount);
+    return err;
+}
+
+int access_check_at(struct statbuf *stat, int check, struct fd *at, const char *path, bool follow) {
+    // Only where an ACL could change the answer is the file looked for again.
+    if (current->fsuid == stat->uid || !(stat->mode & 070) ||
+            capable_wrt_inode(stat, CAP_DAC_OVERRIDE_))
+        return access_check(stat, check);
+    // AT_EMPTY_PATH: the descriptor is the file, except for the working
+    // directory's, which has a name to go by.
+    if (path[0] == '\0') {
+        if (at != AT_PWD)
+            return access_check_file(stat, check, at->mount, NULL, at);
+        path = ".";
+    }
+    struct fd *fd = NULL;
+    struct mount *mount = NULL;
+    char mount_path[MAX_PATH], guest_path[MAX_PATH];
+    int mount_flags;
+    struct statbuf again;
+    int err = generic_xattr_lookup(at, path, follow, &fd, &mount, mount_path, &mount_flags, guest_path, &again);
     if (err < 0)
         return err;
-    return access_check(&stat, mode);
+    if (fd != NULL) {
+        err = access_check_file(&again, check, fd->mount, NULL, fd);
+        fd_close(fd);
+    } else {
+        err = access_check_file(&again, check, mount, mount_path, NULL);
+        mount_release(mount);
+    }
+    return err;
 }
 
 int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, const char *dst_raw, int src_norm) {
@@ -1879,7 +1910,7 @@ static int generic_setattrat_checked(struct fd *at, const char *path_raw, struct
     struct statbuf stat = {};
     err = mount->fs->stat(mount, path, &stat);
     if (err >= 0 && check)
-        err = setattr_check(&stat, &attr);
+        err = setattr_check(&stat, &attr, mount, path, NULL);
     if (err < 0) {
         mount_release(mount);
         return err;
