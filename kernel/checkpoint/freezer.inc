@@ -53,6 +53,33 @@ static bool ckpt_task_is_leaving(struct task *t) {
 // checkpoint_native_park, which sets it.
 static __thread bool ckpt_dumping;
 
+// ISH_CHECKPOINT_TEST_PAUSE=<birth|wake>:<microseconds>: stop for that long at a
+// point where a freeze can arrive at the wrong moment, a few instructions wide
+// otherwise. tests/manual/checkpoint_forking.sh is the only thing that sets it.
+void checkpoint_test_pause(const char *where) {
+    static _Atomic int known;   // 0 not looked, 1 off, 2 on
+    int state = atomic_load_explicit(&known, memory_order_relaxed);
+    if (state == 1)
+        return;
+    const char *knob = getenv("ISH_CHECKPOINT_TEST_PAUSE");
+    atomic_store_explicit(&known, knob == NULL ? 1 : 2, memory_order_relaxed);
+    size_t len = strlen(where);
+    if (knob != NULL && strncmp(knob, where, len) == 0 && knob[len] == ':')
+        usleep((useconds_t) atoi(knob + len + 1));
+}
+
+// A task being listed, with pids_lock held. What the parent was asked and answered is
+// not the child's: a copied ckpt_frozen said a child was parked before it had a
+// thread. While a freeze is on, though, it is asked from birth: the app opens
+// terminals from threads no freeze stops.
+void checkpoint_task_born(struct task *task) {
+    atomic_store_explicit(&task->ckpt_frozen, false, memory_order_relaxed);
+    atomic_store_explicit(&task->ckpt_in_gpu_call, false, memory_order_relaxed);
+    atomic_store_explicit(&task->ckpt_freeze_wanted,
+                          atomic_load_explicit(&ckpt_freeze_active, memory_order_acquire) != 0,
+                          memory_order_release);
+}
+
 bool checkpoint_freeze_pending(void) {
     if (atomic_load_explicit(&ckpt_freeze_active, memory_order_relaxed) == 0)
         return false;
@@ -80,6 +107,7 @@ void checkpoint_park_if_frozen(void) {
     pthread_cond_broadcast(&ckpt_park_cond);
     while (atomic_load_explicit(&current->ckpt_freeze_wanted, memory_order_acquire))
         pthread_cond_wait(&ckpt_park_cond, &ckpt_park_lock);
+    checkpoint_test_pause("wake");
     atomic_store_explicit(&current->ckpt_frozen, false, memory_order_release);
     pthread_mutex_unlock(&ckpt_park_lock);
 
@@ -133,10 +161,23 @@ static _Noreturn void ckpt_park_for_good(void) {
 // stack and nothing else can see it. Declared above checkpoint_freeze_pending,
 // which reads it too.
 
+// Consumed, whichever way the save went: both describe a moment that has
+// passed, and left behind the next checkpoint would write them again.
+static void ckpt_native_forget(struct task *task) {
+    free(task->ckpt_native_state);
+    task->ckpt_native_state = NULL;
+    free(task->ckpt_native_fds);
+    task->ckpt_native_fds = NULL;
+    task->ckpt_native_nfds = 0;
+}
+
 // A native program describing itself, on its own thread: its state, and where
 // its descriptors belong (struct native_program's ckpt_dump and ckpt_fds).
 // Both are the task's until ckpt_native_forget.
 static void ckpt_native_describe(const struct native_program *prog) {
+    // A description is only ever this freeze's. One made for a freeze that gave
+    // up before this thread reached the lot is still here.
+    ckpt_native_forget(current);
     ckpt_dumping = true;
     current->ckpt_native_state = prog->ckpt_dump();
     if (prog->ckpt_fds != NULL) {
@@ -149,16 +190,6 @@ static void ckpt_native_describe(const struct native_program *prog) {
         }
     }
     ckpt_dumping = false;
-}
-
-// Consumed, whichever way the save went: both describe a moment that has
-// passed, and left behind the next checkpoint would write them again.
-static void ckpt_native_forget(struct task *task) {
-    free(task->ckpt_native_state);
-    task->ckpt_native_state = NULL;
-    free(task->ckpt_native_fds);
-    task->ckpt_native_fds = NULL;
-    task->ckpt_native_nfds = 0;
 }
 
 void checkpoint_native_park(void) {
@@ -191,8 +222,7 @@ void checkpoint_native_park(void) {
             // A stand-in comes back as its wait, so its program's state would
             // never be read -- and after a restore this thread is not running
             // that program at all, so there is no state here to describe.
-            current->native_standin_child == 0 &&
-            current->ckpt_native_state == NULL) {
+            current->native_standin_child == 0) {
         ckpt_native_describe(prog);
         CKPT_TRACE("native park: pid %d described itself in %zu bytes, "
                    "%d descriptors placed\n",
@@ -202,6 +232,100 @@ void checkpoint_native_park(void) {
     }
 
     checkpoint_park_if_frozen();
+}
+
+// Let everyone go: after a save or a restore, and after a freeze that gave up.
+//
+// `active` goes down first, and every flag after it, under pids_lock. A task made
+// meanwhile takes its flag from `active` in the same hold of pids_lock that lists
+// it (checkpoint_task_born), so either it is on the list here and is released, or it
+// was born asking nothing. A flag this missed would park its task with nobody left
+// to wake it.
+static void ckpt_thaw_all(void) {
+    atomic_fetch_sub_explicit(&ckpt_freeze_active, 1, memory_order_acq_rel);
+    complex_lockt(&pids_lock, 0);
+    pthread_mutex_lock(&ckpt_park_lock);
+    struct pid *entry;
+    list_for_each_entry(&alive_pids_list, entry, alive) {
+        struct task *t = entry->task;
+        if (t == NULL)
+            continue;
+        // And drop what each native program said about itself.
+        //
+        // checkpoint_native_park fills this in per task, on that task's own
+        // thread, and used to do it only when it was empty, so a program
+        // described itself ONCE. Nothing cleared it: the guest-initiated path frees
+        // only `current`'s copy, and the app's external save frees none at
+        // all. So every native that parked kept its first description
+        // forever, and the SECOND save of a session wrote the state from
+        // the FIRST one -- a restored shell then came back holding a
+        // snapshot of itself from a suspend ago.
+        //
+        // Reported as: resume a session, open more windows, suspend again,
+        // and the next resume has nothing. A shell restored from a stale,
+        // mismatched state exits on startup, and a workspace window whose
+        // session ends closes itself, so the windows vanish rather than
+        // arriving wrong.
+        //
+        // The guest path already had the rule right -- a description is
+        // of a moment that has passed (ckpt_native_forget) -- it simply
+        // could not reach the other tasks. Here it can: this is where every
+        // parked task is released, on every path, success or refusal.
+        //
+        // Only where the thread is in the lot, so that it cannot be writing it.
+        // One the freeze gave up on may be; it starts afresh the next time it is
+        // asked (ckpt_native_describe).
+        if (atomic_load_explicit(&t->ckpt_frozen, memory_order_acquire))
+            ckpt_native_forget(t);
+        atomic_store_explicit(&t->ckpt_freeze_wanted, false, memory_order_release);
+    }
+    pthread_cond_broadcast(&ckpt_park_cond);
+    pthread_mutex_unlock(&ckpt_park_lock);
+    unlock(&pids_lock);
+}
+
+// Ask every task but this one to park, and find one that has not: NULL once nothing
+// is running, otherwise that task, with a reference for the caller to drop.
+//
+// All in one hold of pids_lock, which a clone needs to list its child. A snapshot
+// taken first and then waited on does not do: a clone under way as it was taken
+// listed its child afterwards, that child was never asked, and it ran on through the
+// save, which found it and refused. Here, everyone listed being parked means there
+// is nobody left to make another.
+//
+// The flags are set under ckpt_park_lock as well. A task leaving the lot after the
+// last thaw has made up its mind to go before it clears ckpt_frozen, and holds that
+// lock across the two; without it, a save starting just then took the old
+// ckpt_frozen for an answer to its own request.
+static struct task *ckpt_find_running(bool *gpu) {
+    struct task *stuck = NULL;
+    *gpu = false;
+    complex_lockt(&pids_lock, 0);
+    pthread_mutex_lock(&ckpt_park_lock);
+    struct pid *entry;
+    list_for_each_entry(&alive_pids_list, entry, alive) {
+        struct task *t = entry->task;
+        if (t == NULL || t == current || ckpt_task_is_leaving(t))
+            continue;
+        atomic_store_explicit(&t->ckpt_freeze_wanted, true, memory_order_release);
+        if (atomic_load_explicit(&t->ckpt_frozen, memory_order_acquire))
+            continue;
+        // Blocked in the GPU renderer, where no poke reaches (task.h,
+        // ckpt_in_gpu_call). It holds the render node, so the save leaves
+        // its process out or refuses, and checks after the leave-out that
+        // every task it keeps did park.
+        if (atomic_load_explicit(&t->ckpt_in_gpu_call, memory_order_acquire)) {
+            *gpu = true;
+            continue;
+        }
+        if (stuck == NULL) {
+            task_ref_cnt_mod(t, 1);
+            stuck = t;
+        }
+    }
+    pthread_mutex_unlock(&ckpt_park_lock);
+    unlock(&pids_lock);
+    return stuck;
 }
 
 // Ask every task but this one to reach a boundary and stop there.
@@ -230,47 +354,29 @@ static void ckpt_trace_host_backtrace(struct task *t) {
 }
 
 static int ckpt_freeze_all(unsigned timeout_ms, char *blame, size_t blame_size) {
-    struct task_snapshot snap = {0};
-    if (task_snapshot_collect(&snap, false) < 0)
-        return _EAGAIN;
-
     atomic_fetch_add_explicit(&ckpt_freeze_active, 1, memory_order_acq_rel);
-    for (unsigned i = 0; i < snap.count; i++) {
-        struct task *t = snap.tasks[i];
-        if (t == current)
-            continue;
-        atomic_store_explicit(&t->ckpt_freeze_wanted, true, memory_order_release);
-    }
     // Woken only AFTER every flag is set. A task woken while a sibling's flag
     // was still clear could run on, block again in something the freezer has
     // already passed, and never be asked a second time.
-    for (unsigned i = 0; i < snap.count; i++) {
-        struct task *t = snap.tasks[i];
-        if (t != current)
-            task_wake_for_freeze(t);
+    bool gpu;
+    struct task *stuck = ckpt_find_running(&gpu);
+    struct task_snapshot snap = {0};
+    if (stuck != NULL) {
+        task_ref_cnt_mod(stuck, -1);
+        // Without the memory for it, the passes below wake them one by one.
+        if (task_snapshot_collect(&snap, false) == 0) {
+            for (unsigned i = 0; i < snap.count; i++)
+                if (snap.tasks[i] != current)
+                    task_wake_for_freeze(snap.tasks[i]);
+            // Not held while waiting: a clone that fails waits for the
+            // references to its child, and would never have reached the lot.
+            task_snapshot_release(&snap);
+        }
     }
 
     int err = 0;
-    struct task *stuck = NULL;
     for (unsigned spins = 0; ; spins++) {
-        stuck = NULL;
-        for (unsigned i = 0; i < snap.count; i++) {
-            struct task *t = snap.tasks[i];
-            if (t == current)
-                continue;
-            if (ckpt_task_is_leaving(t))
-                continue;   // see ckpt_task_is_leaving
-            // Blocked in the GPU renderer, where no poke reaches (task.h,
-            // ckpt_in_gpu_call). It holds the render node, so the save leaves
-            // its process out or refuses, and checks after the leave-out that
-            // every task it keeps did park.
-            if (atomic_load_explicit(&t->ckpt_in_gpu_call, memory_order_acquire))
-                continue;
-            if (!atomic_load_explicit(&t->ckpt_frozen, memory_order_acquire)) {
-                stuck = t;
-                break;
-            }
-        }
+        stuck = ckpt_find_running(&gpu);
         if (stuck == NULL)
             break;
         if (spins * 2 >= timeout_ms) {
@@ -282,13 +388,14 @@ static int ckpt_freeze_all(unsigned timeout_ms, char *blame, size_t blame_size) 
         // and a freeze that gives up because of a single dropped poke would
         // be a flake rather than a limit.
         task_wake_for_freeze(stuck);
+        task_ref_cnt_mod(stuck, -1);
         struct timespec ts = { .tv_sec = 0, .tv_nsec = 2 * 1000 * 1000 };
         nanosleep(&ts, NULL);
     }
 
     // Say which tasks went through unparked: without it a save that worked
     // cannot tell whether a GPU call was there to be passed at all.
-    if (err == 0) {
+    if (err == 0 && gpu && task_snapshot_collect(&snap, false) == 0) {
         for (unsigned i = 0; i < snap.count; i++) {
             struct task *t = snap.tasks[i];
             if (t != current && !ckpt_task_is_leaving(t) &&
@@ -297,8 +404,9 @@ static int ckpt_freeze_all(unsigned timeout_ms, char *blame, size_t blame_size) 
                 printk("checkpoint: pid %d (%s) is blocked in a GPU call; not waited for\n",
                        t->pid, t->comm);
         }
+        task_snapshot_release(&snap);
     }
-    if (err != 0 && stuck != NULL && blame != NULL) {
+    if (err != 0 && blame != NULL) {
         // WHICH syscall, when there is a guest register file to read it from.
         // The pid alone is not enough to act on: every untaught blocking path
         // looks identical from here, and the fix for each is in a different
@@ -320,54 +428,8 @@ static int ckpt_freeze_all(unsigned timeout_ms, char *blame, size_t blame_size) 
         }
     }
     if (err != 0) {
-        for (unsigned i = 0; i < snap.count; i++)
-            atomic_store_explicit(&snap.tasks[i]->ckpt_freeze_wanted, false,
-                                  memory_order_release);
-        pthread_mutex_lock(&ckpt_park_lock);
-        pthread_cond_broadcast(&ckpt_park_cond);
-        pthread_mutex_unlock(&ckpt_park_lock);
-        atomic_fetch_sub_explicit(&ckpt_freeze_active, 1, memory_order_acq_rel);
+        task_ref_cnt_mod(stuck, -1);
+        ckpt_thaw_all();
     }
-    task_snapshot_release(&snap);
     return err;
-}
-
-static void ckpt_thaw_all(void) {
-    struct task_snapshot snap = {0};
-    if (task_snapshot_collect(&snap, false) == 0) {
-        for (unsigned i = 0; i < snap.count; i++) {
-            atomic_store_explicit(&snap.tasks[i]->ckpt_freeze_wanted, false,
-                                  memory_order_release);
-            // And drop what each native program said about itself.
-            //
-            // checkpoint_native_park fills this in per task, on that task's own
-            // thread, and it is guarded by `== NULL` so a program describes
-            // itself ONCE. Nothing cleared it: the guest-initiated path frees
-            // only `current`'s copy, and the app's external save frees none at
-            // all. So every native that parked kept its first description
-            // forever, and the SECOND save of a session wrote the state from
-            // the FIRST one -- a restored shell then came back holding a
-            // snapshot of itself from a suspend ago.
-            //
-            // Reported as: resume a session, open more windows, suspend again,
-            // and the next resume has nothing. A shell restored from a stale,
-            // mismatched state exits on startup, and a workspace window whose
-            // session ends closes itself, so the windows vanish rather than
-            // arriving wrong.
-            //
-            // The guest path already had the rule right -- a description is
-            // of a moment that has passed (ckpt_native_forget) -- it simply
-            // could not reach the other tasks. Here it can: this is where every
-            // parked task is released, on every path, success or refusal.
-            //
-            // Before the broadcast below, so the owning threads are still
-            // parked and none of them can be reading it.
-            ckpt_native_forget(snap.tasks[i]);
-        }
-        task_snapshot_release(&snap);
-    }
-    pthread_mutex_lock(&ckpt_park_lock);
-    pthread_cond_broadcast(&ckpt_park_cond);
-    pthread_mutex_unlock(&ckpt_park_lock);
-    atomic_fetch_sub_explicit(&ckpt_freeze_active, 1, memory_order_acq_rel);
 }

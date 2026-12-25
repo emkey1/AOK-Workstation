@@ -1094,13 +1094,27 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
         if (t == current || t->zombie || ckpt_task_departed(t) ||
                 atomic_load_explicit(&t->ckpt_frozen, memory_order_acquire))
             continue;
+        // Not a GPU call, or no longer one: it was asked to park like everyone
+        // else, and is on its way. A terminal the app opened since the freeze.
+        for (int ms = 0; ms < CKPT_LATE_TIMEOUT_MS &&
+                !atomic_load_explicit(&t->ckpt_in_gpu_call, memory_order_acquire) &&
+                !atomic_load_explicit(&t->ckpt_frozen, memory_order_acquire); ms += 2) {
+            task_wake_for_freeze(t);
+            usleep(2000);
+        }
+        if (atomic_load_explicit(&t->ckpt_frozen, memory_order_acquire))
+            continue;
+        bool gpu = atomic_load_explicit(&t->ckpt_in_gpu_call, memory_order_acquire);
         pid_t_ pid = t->pid;
         char comm[sizeof(t->comm)];
         memcpy(comm, t->comm, sizeof(comm));
         task_snapshot_release(&snap);
         ckpt_thaw_all();
-        ckpt_refuse("a Wayland desktop or GPU program is running (pid %d, %s, is in "
-                    "a GPU call); close it, then suspend", pid, comm);
+        if (gpu)
+            ckpt_refuse("a Wayland desktop or GPU program is running (pid %d, %s, is in "
+                        "a GPU call); close it, then suspend", pid, comm);
+        else
+            ckpt_refuse("pid %d (%s) was still starting; try again", pid, comm);
         return _EBUSY;
     }
     ckpt_order_tasks(snap.tasks, snap.count);

@@ -122,6 +122,11 @@ extern void (*checkpoint_suspended_hook)(const char *host_path);
 bool checkpoint_freeze_pending(void);
 // Called at the top of task_run_current's loop, with no lock held.
 void checkpoint_park_if_frozen(void);
+struct task;
+// A new task, as it is listed (kernel/task/lifecycle.inc).
+void checkpoint_task_born(struct task *task);
+// A test's delay at a named point; nothing without ISH_CHECKPOINT_TEST_PAUSE.
+void checkpoint_test_pause(const char *where);
 // The same, for a NATIVE program, from its parking place in
 // native_checkpoint(). It never reaches task_run_current's loop -- it is a C
 // function on a host thread -- so this is where it stops, and where it is

@@ -366,6 +366,8 @@ it. What exists now:
   `checkpoint_anonfd.sh`, `checkpoint_fifo.sh`, `checkpoint_sockpair.sh`,
   `checkpoint_threads.sh`, `checkpoint_clock.sh`, `checkpoint_timers.sh`,
   `checkpoint_overlap.sh` and `checkpoint_root_identity.sh` cover the rules above,
+  `checkpoint_forking.sh` that a save is not refused over a program that is making
+  threads and processes as it starts,
   `checkpoint_shared.sh` that memory several mappings share is still shared and
   a deleted file keeps its contents, `checkpoint_mounts.sh` that the mounts a
   session made come back and a process in a chroot is still in it,

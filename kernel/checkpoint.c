@@ -117,6 +117,8 @@
 // beside it -- and short enough that a genuinely stuck task is reported
 // rather than waited for.
 #define CKPT_FREEZE_TIMEOUT_MS 5000
+// And how long the save gives a task that was made after the freeze.
+#define CKPT_LATE_TIMEOUT_MS 1000
 
 // Kinds of descriptor this version knows how to bring back. Anything else is a
 // refusal naming the fd number and the filesystem it came from, because "the
@@ -824,8 +826,7 @@ void checkpoint_run_pending(void) {
     // its own thread. Reached from native_checkpoint(), which is the only
     // place a native program comes back through.
     const struct native_program *self = native_program_running(current);
-    if (self != NULL && self->ckpt_dump != NULL &&
-            current->ckpt_native_state == NULL)
+    if (self != NULL && self->ckpt_dump != NULL)
         ckpt_native_describe(self);
 
     // A suspend leaves every OTHER task frozen (CKPT_SAVE_AND_HALT), the same

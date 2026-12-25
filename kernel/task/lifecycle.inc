@@ -265,6 +265,7 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
     atomic_store_explicit(&task->reference.count, 0, memory_order_relaxed);
     task->reference.ready_to_be_freed = false;
 
+    checkpoint_test_pause("birth");
     complex_lockt(&pids_lock, 0);
     if (want_pid != 0) {
         // A CHOSEN pid, for a restore (kernel/checkpoint.c). Refused rather
@@ -297,6 +298,7 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
     list_init(&pid->session);
     list_init(&pid->pgroup);
     task->pid = pid->id;
+    checkpoint_task_born(task);
 
     pid->task = task;
     list_add(&alive_pids_list, &pid->alive);
