@@ -155,6 +155,22 @@ static int ovl_parse(const char *info, struct overlay_data *o) {
 // mount syscall BEFORE mounts_lock is taken, so path_normalize is safe here.
 // Returns 0 or an error; `data` is updated in place when it fits in `cap`.
 int overlay_normalize_options(char *data, size_t cap) {
+    // cwd via GETPATH_SHOWN: inside a private mount namespace, cwd's mount
+    // point is under MOUNT_STAGING_DIR, which is not a guest-visible path.
+    char cwd[MAX_PATH] = "/";
+    if (current != NULL && current->fs != NULL && current->fs->pwd != NULL) {
+        bool unreachable = false;
+        if (generic_getpath_shown(current->fs->pwd, cwd, &unreachable) == 0 && !unreachable) {
+            size_t staging = mount_staging_point_len(cwd, strlen(cwd));
+            if (staging != 0) {
+                memmove(cwd, cwd + staging, strlen(cwd + staging) + 1);
+                if (cwd[0] == '\0')
+                    strcpy(cwd, "/");
+            }
+        } else {
+            strcpy(cwd, "/");
+        }
+    }
     char out[MAX_PATH * 2];
     const char *p = data;
     size_t at = 0;
@@ -179,10 +195,25 @@ int overlay_normalize_options(char *data, size_t cap) {
                 if (colon != NULL)
                     *colon = '\0';
                 char resolved[MAX_PATH];
-                int err = path_normalize(AT_PWD, q, resolved, N_SYMLINK_FOLLOW);
+                char joined[MAX_PATH];
+                if (q[0] == '/')
+                    snprintf(joined, sizeof(joined), "%s", q);
+                else
+                    snprintf(joined, sizeof(joined), "%s/%s", cwd, q);
+                int err = path_normalize(AT_PWD, joined, resolved, N_SYMLINK_FOLLOW);
                 if (err < 0) {
                     free(list);
                     return err;
+                }
+                // path_normalize returns the internal normalized path, which
+                // in a private mount namespace carries MOUNT_STAGING_DIR.
+                // Store the guest-visible absolute path; backend generic_*
+                // calls will add the prefix back when they resolve it.
+                size_t staging = mount_staging_point_len(resolved, strlen(resolved));
+                if (staging != 0) {
+                    memmove(resolved, resolved + staging, strlen(resolved + staging) + 1);
+                    if (resolved[0] == '\0')
+                        strcpy(resolved, "/");
                 }
                 if (at + (first ? 0 : 1) + strlen(resolved) >= sizeof(out)) {
                     free(list);
@@ -787,10 +818,10 @@ static int overlayfs_fstat(struct fd *fd, struct statbuf *stat) {
 }
 
 static int overlayfs_getpath(struct fd *fd, char *buf) {
+    // getpath_common prepends fd->mount->point; return the mount-relative path.
     struct overlay_fd_data *d = ovl_fd_data(fd);
-    int n = snprintf(buf, MAX_PATH + 1, "%s%s%s", fd->mount->point,
-            d->relpath[0] != '\0' ? "/" : "", d->relpath);
-    return n < 0 || n > MAX_PATH ? _ENAMETOOLONG : 0;
+    snprintf(buf, MAX_PATH + 1, "%s", d->relpath);
+    return 0;
 }
 
 static int overlayfs_close(struct fd *fd) {

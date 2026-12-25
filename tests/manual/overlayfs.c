@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,6 +95,32 @@ int main(void) {
             "upper has a whiteout or removed the file");
 
     if (umount2(merged, 0) < 0) perror("umount2");
+
+    // Relative option paths in a private mount namespace (distro-check.sh's
+    // mount-overlay probe): path_normalize prefixes MOUNT_STAGING_DIR inside
+    // such a namespace, so the layer paths must be stored guest-visible.
+    if (unshare(CLONE_NEWNS) == 0) {
+        char nsdir[300];
+        snprintf(nsdir, sizeof(nsdir), "%s/ns", base);
+        if (mkdir(nsdir, 0755) == 0 && mount("tmpfs", nsdir, "tmpfs", 0, NULL) == 0 &&
+                chdir(nsdir) == 0) {
+            const char *sub[4] = {"l2", "u2", "w2", "o2"};
+            for (unsigned i = 0; i < 4; i++)
+                if (mkdir(sub[i], 0755) < 0) { perror(sub[i]); failures++; }
+            write_file("l2/f", "ns\n");
+            check(mount("overlay", "o2", "overlay", 0,
+                        "lowerdir=l2,upperdir=u2,workdir=w2") == 0,
+                    "relative overlay options in a private mount namespace: %s", strerror(errno));
+            char *s2 = read_file("o2/f");
+            check(s2 != NULL && strcmp(s2, "ns\n") == 0, "namespaced merged file: %s", s2 ? s2 : "NULL");
+            umount2("o2", 0);
+            umount2(nsdir, 0);
+        } else {
+            perror("private mount namespace setup");
+            failures++;
+        }
+    }
+
     // Bad options: missing lowerdir, upperdir without workdir.
     check(mount("overlay", merged, "overlay", 0, "upperdir=" "x") < 0 && errno == EINVAL,
             "missing lowerdir -> EINVAL");

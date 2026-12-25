@@ -137,8 +137,16 @@ cgroup_memory      rc=1   (1 pre-existing failure also present on unpatched AOK:
                           "nor when read(2) is what uses it")
 ```
 
-`/sbin/mount.overlay` and `aok-compat doctor` / `setup-cgroup2` were also
-verified inside the guest after `install.sh`.
+`aok-compat doctor` / `setup-cgroup2` were also verified inside the guest after
+`install.sh`.
+
+Distro sweep on Debian 13 (trixie) arm64 with util-linux 2.41.5
+(`distro-check.sh one kernel`): `unshare-cgroup`, `mount-overlay`, `cgroup-freeze`
+and all other checks whose tools were installed pass; `unshare-time` fails
+(time namespaces intentionally absent). That sweep found and fixed two
+overlayfs bugs: `overlayfs_getpath` doubled the mount point (breaking the
+new mount API's `move_mount`), and relative option paths in a private mount
+namespace were stored with AOK's internal `MOUNT_STAGING_DIR` prefix.
 
 ```sh
 cd rootfs && make test       # option parser + installer scenario tests
