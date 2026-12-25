@@ -118,11 +118,12 @@ int main(void) {
     write_str(procs, "0"); // parent back to root
     snprintf(procs, sizeof(procs), "%s/cgroup.procs", cg);
     write_str(procs, "0"); // self into inner
-    int pfd[2];
-    if (pipe(pfd) < 0) { perror("pipe"); return 1; }
+    int pfd[2], ready[2];
+    if (pipe(pfd) < 0 || pipe(ready) < 0) { perror("pipe"); return 1; }
     pid_t ns_child = fork();
     if (ns_child == 0) {
         close(pfd[1]);
+        close(ready[0]);
         if (unshare(CLONE_NEWCGROUP) < 0) {
             failures++;
             fprintf(stderr, "FAIL: unshare(CLONE_NEWCGROUP): %s\n", strerror(errno));
@@ -159,11 +160,19 @@ int main(void) {
         check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "child inherits cgroup namespace");
         umount(mnt2);
         rmdir(mnt2);
+        char go = 1;
+        (void) write(ready[1], &go, 1); // tell parent the namespace is ready
+        close(ready[1]);
+        // Stay alive until the parent has joined this namespace via setns.
         char sync;
         (void) read(pfd[0], &sync, 1);
         exit(failures != 0);
     }
     close(pfd[0]);
+    close(ready[1]);
+    char ready_byte;
+    (void) read(ready[0], &ready_byte, 1);
+    close(ready[0]);
     // setns() from the initial namespace into ns_child's cgroup namespace.
     char nspath[128];
     snprintf(nspath, sizeof(nspath), "/proc/%d/ns/cgroup", ns_child);

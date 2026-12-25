@@ -33,6 +33,9 @@ int cgroup_remove(struct cgroup *cg);
 const char *cgroup_path(const struct cgroup *cg);
 struct cgroup *cgroup_parent(const struct cgroup *cg);
 bool cgroup_is_dead(const struct cgroup *cg);
+bool cgroup_is_threaded(const struct cgroup *cg);
+// Per-thread cgroup, falling back to the process's domain cgroup.
+struct cgroup *cgroup_of_task(struct task *task);
 
 // ---- interface files ----
 struct cgroup_file;
@@ -58,7 +61,9 @@ unsigned cgroup_file_event_seq(const struct cgroup_file *file, struct cgroup *cg
 // cgroup.procs. The process `text` names, and the cgroup it is in now
 // (a reference), then the move.
 int cgroup_move_parse(char *text, pid_t_ *pid, struct cgroup **from);
+int cgroup_threads_parse(char *text, pid_t_ *pid, struct cgroup **from);
 int cgroup_move(pid_t_ pid, struct cgroup *to);
+int cgroup_threads_move(pid_t_ pid, struct cgroup *to);
 // The nearest cgroup both are in or below.
 struct cgroup *cgroup_common_ancestor(struct cgroup *a, struct cgroup *b);
 
@@ -131,6 +136,7 @@ int cgroup2_procs_write_permission(struct cgroup *from, struct cgroup *to);
 struct cgroup_saved {
     uint8_t subtree_control;
     uint8_t freeze;
+    uint8_t threaded;
     uint8_t oom_group;
     uint64_t mem_max, swap_max; // pages, UINT64_MAX for none
     uint64_t mem_peak;

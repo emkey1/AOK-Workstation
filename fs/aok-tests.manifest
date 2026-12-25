@@ -510,6 +510,7 @@ opath_symlink_change.c         run
 cgroup_pids.c                  run root
 cgroup_controllers.c           run root
 cgroup_ns.c                    run root
+cgroup_threaded.c              run root
 unix_peercred_before_accept.c  run
 mmap_truncate_sigbus.c         run
 mmap_private_follows_file.c    run

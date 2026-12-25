@@ -62,18 +62,23 @@ container runtimes:
   `/proc/<pid>/ns/cgroup`, `setns`, `/proc/<pid>/cgroup` relativized to the
   reader's namespace root, and cgroup2 mounts inside a namespace showing that
   cgroup as `/` (`kernel/cgroup_ns.c`, `fs/tmp/cgroup2.inc`).
+- **Threaded cgroups**: `cgroup.type=threaded` / `domain threaded`, forced
+  threaded descendants, per-thread cgroup membership via `cgroup.threads`
+  (`cgroup_threads_move`), domain controllers refused in threaded subtrees,
+  `cgroup.procs` refused for threaded cgroups, per-thread freezer, memory
+  and pids accounting (`kernel/cgroup.c`, `kernel/task.h`, `fs/tmp/cgroup2.inc`).
+
 - **`clone3(CLONE_INTO_CGROUP)`**: `cgroupfd` resolution, delegation
   permission check on the common ancestor's `cgroup.procs`, `pids.max`
   enforcement on the target hierarchy, and child placement in `copy_task`.
 - Checkpoint save/restore of all new fields (`CKPT_VERSION 28`).
-- Regression tests: `tests/manual/{overlayfs,cgroup_pids,cgroup_controllers,cgroup_ns}.c`
+- Regression tests: `tests/manual/{overlayfs,cgroup_pids,cgroup_controllers,cgroup_ns,cgroup_threaded}.c`
   registered in `fs/aok-tests.manifest`.
 
 **Honest limits** (AOK's host-driven scheduler has no CPU throttling or block
 layer): `cpu.max`, `cpu.weight` and `io.max` store and report Linux's syntax
 and values but are not enforced; `memory.low` acts only as OOM victim
-protection because AOK has no page reclaim. Threaded cgroups and time
-namespaces remain absent.
+protection because AOK has no page reclaim. Time namespaces remain absent.
 
 ## Rootfs layer — what it installs
 
@@ -120,6 +125,8 @@ cgroup_pids        rc=0   (pids.max/current/peak/events, EAGAIN on fork)
 cgroup_controllers rc=0   (all new controller + PSI files)
 cgroup_ns          rc=0   (unshare -C, ns/cgroup, setns, relative cgroup path,
                           namespaced cgroup2 mount, clone3 CLONE_INTO_CGROUP)
+cgroup_threaded    rc=0   (cgroup.type=threaded, domain threaded, cgroup.threads,
+                          refusal rules, per-thread membership)
 cgroup2_live       rc=0
 cgroup2_rmdir      rc=0
 cgroup_freeze_kill rc=0

@@ -244,14 +244,16 @@ static ssize_t cgroup2_read(struct fd *fd, void *buf, size_t bufsize, size_t off
     return (ssize_t) bufsize;
 }
 
-// cgroup.procs. Only root moves a process anywhere: anyone else also has to be
-// able to write the cgroup.procs of the nearest cgroup above both its old place
-// and its new one, so that nobody takes a process out of what was delegated to
-// them, or into it from outside.
+// cgroup.procs and cgroup.threads. Only root moves a process anywhere: anyone
+// else also has to be able to write the cgroup.procs of the nearest cgroup
+// above both its old place and its new one, so that nobody takes a process out
+// of what was delegated to them, or into it from outside.
 static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text) {
     struct cgroup *to = cgroup2_file_cgroup(dirent), *from;
     pid_t_ pid;
-    int err = cgroup_move_parse(text, &pid, &from);
+    bool threads = strcmp(dirent->name, "cgroup.threads") == 0;
+    int err = threads ? cgroup_threads_parse(text, &pid, &from) :
+        cgroup_move_parse(text, &pid, &from);
     if (err < 0)
         return err;
     struct cgroup *common = cgroup_common_ancestor(from, to);
@@ -259,7 +261,7 @@ static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text) {
     while (cgroup2_dir_cgroup(dir) != common)
         dir = dir->parent;
     lock(&dir->lock, 0);
-    struct tmp_dirent *procs = tmpfs_dir_lookup(dir, dirent->name);
+    struct tmp_dirent *procs = tmpfs_dir_lookup(dir, "cgroup.procs");
     unlock(&dir->lock);
     if (IS_ERR(procs)) {
         err = _ENODEV;
@@ -271,7 +273,7 @@ static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text) {
         tmp_dirent_release(procs);
     }
     if (err == 0)
-        err = cgroup_move(pid, to);
+        err = threads ? cgroup_threads_move(pid, to) : cgroup_move(pid, to);
     cgroup_release(from);
     return err;
 }
@@ -293,8 +295,8 @@ static ssize_t cgroup2_write(struct fd *fd, const void *buf, size_t bufsize) {
         return _ENOMEM;
     memcpy(text, buf, bufsize);
     text[bufsize] = '\0';
-    int err = cgroup_file_is_procs(file) ? cgroup2_write_procs(dirent, text) :
-        cgroup_file_write(file, cg, text);
+    int err = cgroup_file_is_procs(file) || strcmp(cgroup_file_name(file), "cgroup.threads") == 0 ?
+        cgroup2_write_procs(dirent, text) : cgroup_file_write(file, cg, text);
     free(text);
     if (err < 0)
         return err;
