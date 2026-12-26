@@ -819,6 +819,11 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
                 (pid_t_) raw_args[0], raw_args[1], (dword_t) raw_args[2], raw_args[3],
                 (dword_t) raw_args[4], (dword_t) raw_args[5]));
         return true;
+    case 311:
+        amd64_syscall_result_dword(cpu, sys_process_vm_writev_guest(
+                (pid_t_) raw_args[0], raw_args[1], (dword_t) raw_args[2], raw_args[3],
+                (dword_t) raw_args[4], (dword_t) raw_args[5]));
+        return true;
     case 72:
         amd64_syscall_result_dword(cpu, sys_fcntl_amd64_guest(
                 (fd_t) raw_args[0], (dword_t) raw_args[1], raw_args[2]));
@@ -1045,6 +1050,85 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
                 (fd_t) raw_args[0], raw_args[1], (dword_t) raw_args[2], raw_args[3],
                 raw_args[4]));
         return true;
+    case 428: // open_tree(dfd, path, flags)
+        amd64_syscall_result_dword(cpu, sys_open_tree_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2]));
+        return true;
+    case 433: // fspick(dfd, path, flags)
+        amd64_syscall_result_dword(cpu, sys_fspick_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2]));
+        return true;
+    case 449: // futex_waitv(waiters, nr, flags, timeout, clockid)
+    {
+        dword_t result = sys_futex_waitv_guest(raw_args[0], (dword_t) raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], (dword_t) raw_args[4]);
+        if (syscall_result_should_restart(&result))
+            prepare_syscall_restart(cpu, &amd64_syscall_dispatch, syscall_num, raw_args[0]);
+        else
+            amd64_syscall_result_dword(cpu, result);
+        return true;
+    }
+    case 451: // cachestat(fd, range, cstat, flags)
+        amd64_syscall_result_dword(cpu, sys_cachestat_guest((fd_t) raw_args[0], raw_args[1],
+                raw_args[2], (dword_t) raw_args[3]));
+        return true;
+    case 454: // futex_wake(uaddr, mask, nr, flags)
+        amd64_syscall_result_dword(cpu, sys_futex_wake2_guest(raw_args[0], raw_args[1],
+                (sdword_t) raw_args[2], (dword_t) raw_args[3]));
+        return true;
+    case 455: // futex_wait(uaddr, val, mask, flags, timeout, clockid)
+    {
+        dword_t result = sys_futex_wait2_guest(raw_args[0], raw_args[1], raw_args[2],
+                (dword_t) raw_args[3], raw_args[4], (dword_t) raw_args[5]);
+        if (syscall_result_should_restart(&result))
+            prepare_syscall_restart(cpu, &amd64_syscall_dispatch, syscall_num, raw_args[0]);
+        else
+            amd64_syscall_result_dword(cpu, result);
+        return true;
+    }
+    case 456: // futex_requeue(waiters, flags, nr_wake, nr_requeue)
+        amd64_syscall_result_dword(cpu, sys_futex_requeue_guest(raw_args[0],
+                (dword_t) raw_args[1], (sdword_t) raw_args[2], (sdword_t) raw_args[3]));
+        return true;
+    case 457: // statmount(req, buf, bufsize, flags)
+        amd64_syscall_result_dword(cpu, sys_statmount_guest(raw_args[0], raw_args[1],
+                raw_args[2], (dword_t) raw_args[3]));
+        return true;
+    case 458: // listmount(req, ids, nr_ids, flags)
+        amd64_syscall_result_dword(cpu, sys_listmount_guest(raw_args[0], raw_args[1],
+                raw_args[2], (dword_t) raw_args[3]));
+        return true;
+    case 462: // mseal(start, len, flags)
+        amd64_syscall_result_dword(cpu, sys_mseal_guest(raw_args[0], raw_args[1], raw_args[2]));
+        return true;
+    case 463: // setxattrat(dfd, path, at_flags, name, args, size)
+        amd64_syscall_result_dword(cpu, sys_setxattrat_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], raw_args[4], raw_args[5]));
+        return true;
+    case 464: // getxattrat(dfd, path, at_flags, name, args, size)
+        amd64_syscall_result_dword(cpu, sys_getxattrat_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], raw_args[4], raw_args[5]));
+        return true;
+    case 465: // listxattrat(dfd, path, at_flags, list, size)
+        amd64_syscall_result_dword(cpu, sys_listxattrat_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], raw_args[4]));
+        return true;
+    case 466: // removexattrat(dfd, path, at_flags, name)
+        amd64_syscall_result_dword(cpu, sys_removexattrat_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3]));
+        return true;
+    case 467: // open_tree_attr(dfd, path, flags, attr, size)
+        amd64_syscall_result_dword(cpu, sys_open_tree_attr_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], raw_args[4]));
+        return true;
+    case 468: // file_getattr(dfd, path, attr, size, at_flags)
+        amd64_syscall_result_dword(cpu, sys_file_getattr_guest((fd_t) raw_args[0], raw_args[1],
+                raw_args[2], raw_args[3], (dword_t) raw_args[4]));
+        return true;
+    case 469: // file_setattr(dfd, path, attr, size, at_flags)
+        amd64_syscall_result_dword(cpu, sys_file_setattr_guest((fd_t) raw_args[0], raw_args[1],
+                raw_args[2], raw_args[3], (dword_t) raw_args[4]));
+        return true;
 
     // The io_* family, for the same reason again, and here it is unavoidable
     // rather than merely typical: an aio_context_t IS the address of the
@@ -1064,6 +1148,15 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
         amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_io_getevents_guest(
                 raw_args[0], (sqword_t) raw_args[1], (sqword_t) raw_args[2],
                 raw_args[3], raw_args[4]));
+        return true;
+    case 333: // io_pgetevents(ctx, min_nr, nr, events, timeout, sig)
+        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_io_pgetevents_guest(
+                raw_args[0], (sqword_t) raw_args[1], (sqword_t) raw_args[2],
+                raw_args[3], raw_args[4], raw_args[5]));
+        return true;
+    case 221: // fadvise64(fd, offset, len, advice)
+        amd64_syscall_result_dword(cpu, sys_fadvise((fd_t) raw_args[0], (sqword_t) raw_args[1],
+                (sqword_t) raw_args[2], (dword_t) raw_args[3]));
         return true;
     case 209: // io_submit(ctx, nr, iocbpp)
         amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_io_submit_guest(

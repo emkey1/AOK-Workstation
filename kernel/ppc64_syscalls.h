@@ -4,7 +4,7 @@
 #ifndef KERNEL_PPC64_SYSCALLS_H
 #define KERNEL_PPC64_SYSCALLS_H
 
-#define PPC64_SYSCALL_COUNT 463
+#define PPC64_SYSCALL_COUNT 470
 
 static const short ppc64_syscall_amd64[PPC64_SYSCALL_COUNT] = {
     [0] = 219 + 1, // restart_syscall
@@ -376,6 +376,13 @@ static const short ppc64_syscall_amd64[PPC64_SYSCALL_COUNT] = {
     [460] = 460 + 1, // lsm_set_self_attr
     [461] = 461 + 1, // lsm_list_modules
     [462] = 462 + 1, // mseal
+    [463] = 463 + 1, // setxattrat
+    [464] = 464 + 1, // getxattrat
+    [465] = 465 + 1, // listxattrat
+    [466] = 466 + 1, // removexattrat
+    [467] = 467 + 1, // open_tree_attr
+    [468] = 468 + 1, // file_getattr
+    [469] = 469 + 1, // file_setattr
 };
 
 #endif

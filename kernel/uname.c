@@ -38,9 +38,9 @@ const char *uname_version = "AOK-Workstation";
 // auxv, which readers take from getauxval with a fallback for 0, and SIGSEGV
 // for a frame that overruns its altstack -- where 5.10 writes the frame past
 // the altstack's bottom over whatever lies below, which no program can rely
-// on and an AVX-512 frame (~3.5 KB, over MINSIGSTKSZ) makes reachable. The
-// next release up would promise mount_setattr (5.12) and futex_waitv (5.16),
-// which are not.
+// on and an AVX-512 frame (~3.5 KB, over MINSIGSTKSZ) makes reachable. What
+// 5.14 and before promise and AOK lacks is Landlock (5.13), quotactl_fd and
+// memfd_secret (5.14).
 //
 // 5.10.0 rather than a later 5.10.y, as Debian's 5.10 kernels spell it; libuv
 // turns io_uring on from 5.10.186, and should not go probing for it here.
@@ -171,6 +171,24 @@ void do_uname(struct uname *uts) {
 
 dword_t sys_uname(addr_t uts_addr) {
     return sys_uname_guest(uts_addr);
+}
+
+// i386's two earlier ones: the same five strings, without the domain name, and
+// in the first of them cut to eight characters each.
+dword_t sys_olduname(addr_t uts_addr) {
+    struct uname uts;
+    do_uname(&uts);
+    return user_write(uts_addr, &uts, offsetof(struct uname, domain)) ? _EFAULT : 0;
+}
+
+dword_t sys_oldolduname(addr_t uts_addr) {
+    struct uname uts;
+    do_uname(&uts);
+    const char *from[5] = {uts.system, uts.hostname, uts.release, uts.version, uts.arch};
+    char out[5][9] = {};
+    for (int i = 0; i < 5; i++)
+        memcpy(out[i], from[i], strnlen(from[i], sizeof(out[i]) - 1));
+    return user_put(uts_addr, out) ? _EFAULT : 0;
 }
 
 dword_t sys_uname_guest(guest_addr_t uts_addr) {

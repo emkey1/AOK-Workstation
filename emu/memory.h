@@ -132,6 +132,11 @@ enum mem_page_class {
     MEM_PAGE_CLASSES,
 };
 
+// A range mseal(2) sealed: see emu/memory/seal.inc.
+struct mem_sealed {
+    page_t start, end;
+};
+
 struct mem {
     _Atomic(struct pt_directory_chunk *) *pgdir_root;
     // Set-only bitmap (one bit per pgdir_root entry) of which roots have a
@@ -198,6 +203,9 @@ struct mem {
     // struct mem_lazy_map's comment for the invariant and when one splits.
     struct mem_lazy_map lazy[MEM_LAZY_MAX];
     unsigned lazy_count;
+    // What mseal() sealed, sorted (emu/memory/seal.inc).
+    struct mem_sealed *sealed;
+    unsigned sealed_count;
     _Atomic int quiesce_requested;
     // Parking lot for quiesce waiters (mem_quiesce_park/mem_quiesce_wake_parked,
     // memory.c). Leaf lock: nothing else is ever taken under it.
@@ -416,6 +424,13 @@ bool mem_lazy_lock_range_needed(struct mem *mem, page_t start, page_t end, uint8
 // not PROT_NONE, as Linux populates the mappings it can. An unlock clears the
 // marks. Needs the write lock, and maps when populating.
 void mem_lazy_lock_all(struct mem *mem, uint8_t lock, bool populate);
+// Sealed memory, mseal(2): whether any of a range is, how much of it comes
+// before the first page that is, and sealing one, which the caller has found
+// mapped throughout. A fork's child has its parent's.
+bool mem_range_sealed(const struct mem *mem, page_t start, pages_t pages);
+pages_t mem_unsealed_prefix(const struct mem *mem, page_t start, pages_t pages);
+int mem_seal(struct mem *mem, page_t start, pages_t pages);
+int mem_copy_seals(struct mem *dst, const struct mem *src);
 // Drop reservation coverage of [start, end) without mapping, splitting a
 // reservation that strictly contains it. False, with nothing changed, when that
 // split is refused (MEM_LAZY_SPLIT_LIMIT).

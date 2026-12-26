@@ -437,6 +437,12 @@ static int shmdt_internal(struct mm *mm, guest_addr_t addr, pid_t_ lpid, bool fr
     list_for_each_entry_safe(&mm->shm_regions, region, tmp, mm_regions) {
         if (region->addr != addr)
             continue;
+        // Sealed (mseal), it stays attached while the address space lives, and
+        // Linux's shmdt does not say so.
+        if (!from_release && mem_range_sealed(&mm->mem, PAGE(region->addr), region->pages)) {
+            write_unlock(&mm->mem.lock);
+            return 0;
+        }
         pt_unmap_always(&mm->mem, PAGE(region->addr), region->pages);
         list_remove(&region->mm_regions);
         struct shm_segment *segment = region->segment;

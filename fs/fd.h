@@ -593,6 +593,10 @@ struct fd {
     // A layer's file, held by such an open file: no one's descriptor, so its
     // close is no event.
     bool internal;
+    // The mount tree fsmount() or open_tree(OPEN_TREE_CLONE) made for this
+    // descriptor, by the ID of its top, or 0. Closing it takes the tree apart if
+    // nothing has placed it (mount_tree_dissolve). At the end, as mnt_id.
+    int owned_mount;
 };
 
 // Whether a positioned write (an fd_ops pwrite) goes to end of file. Linux

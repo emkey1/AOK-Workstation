@@ -722,6 +722,15 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
                 return err;
             continue;
         }
+        if (m.kind == CKPT_MAP_SEALED) {
+            write_lock(&mem->lock);
+            err = pt_mapped_prefix(mem, start_page, (pages_t) m.pages) == (pages_t) m.pages
+                    ? mem_seal(mem, start_page, (pages_t) m.pages) : _EINVAL;
+            write_unlock(&mem->lock);
+            if (err < 0)
+                return err;
+            continue;
+        }
         if (m.kind != CKPT_MAP_PAGES)
             return _EINVAL;
         write_lock(&mem->lock);

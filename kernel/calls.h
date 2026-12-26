@@ -43,6 +43,12 @@ int must_check user_read_task_mem(struct task *task, struct mem *mem, guest_addr
 // it exactly as protected as it was (MEM_WRITE_PTRACE, emu/memory.c).
 int must_check user_read_task_ptrace(struct task *task, guest_addr_t addr, void *buf, size_t count);
 int must_check user_read_task_ptrace_mem(struct task *task, struct mem *mem, guest_addr_t addr, void *buf, size_t count);
+// Linux's copy_struct_from_user, with the two checks its callers make first: a
+// struct of `size` bytes in the guest, of which the first `known` are read into
+// buf (zeroed past `size`). Shorter than `min`, the first version of the
+// struct, is EINVAL; longer than a page E2BIG, and so is anything but zeros
+// past what is known here. kernel/user.c.
+int must_check user_read_struct(guest_addr_t addr, void *buf, size_t known, size_t min, qword_t size);
 int must_check user_write_task_mem(struct task *task, struct mem *mem, guest_addr_t addr, const void *buf, size_t count);
 int must_check user_write_task(struct task *task, guest_addr_t addr, const void *buf, size_t count);
 int must_check user_write_task_ptrace(struct task *task, guest_addr_t addr, const void *buf, size_t count);
@@ -90,6 +96,10 @@ bool exit_watch_end(const struct exit_watch_ticket *ticket, int *status_out);
 dword_t sys_waitid(int_t idtype, pid_t_ id, addr_t info_addr, int_t options);
 dword_t sys_waitid_guest(int_t idtype, pid_t_ id, guest_addr_t info_addr, int_t options);
 dword_t sys_waitpid(pid_t_ pid, addr_t status_addr, dword_t options);
+dword_t sys_process_vm_writev(pid_t_ pid, addr_t local_iov_addr, dword_t liovcnt,
+                              addr_t remote_iov_addr, dword_t riovcnt, dword_t flags);
+dword_t sys_process_vm_writev_guest(pid_t_ pid, guest_addr_t local_iov_addr, dword_t liovcnt,
+                                    guest_addr_t remote_iov_addr, dword_t riovcnt, dword_t flags);
 dword_t sys_process_vm_readv(pid_t_ pid, addr_t local_iov_addr, dword_t liovcnt,
                              addr_t remote_iov_addr, dword_t riovcnt, dword_t flags);
 dword_t sys_process_vm_readv_guest(pid_t_ pid, guest_addr_t local_iov_addr, dword_t liovcnt,
@@ -480,6 +490,51 @@ dword_t sys_flistxattr_guest(fd_t fd, guest_addr_t list_addr, qword_t size);
 dword_t sys_removexattr_guest(guest_addr_t path_addr, guest_addr_t name_addr);
 dword_t sys_lremovexattr_guest(guest_addr_t path_addr, guest_addr_t name_addr);
 dword_t sys_fremovexattr_guest(fd_t fd, guest_addr_t name_addr);
+// fs/mount/open_tree.inc, fs/mount/statmount.inc
+fd_t sys_open_tree(fd_t dfd, addr_t path_addr, dword_t flags);
+fd_t sys_open_tree_attr(fd_t dfd, addr_t path_addr, dword_t flags, addr_t attr_addr, dword_t size);
+fd_t sys_fspick(fd_t dfd, addr_t path_addr, dword_t flags);
+dword_t sys_statmount(addr_t req, addr_t buf, dword_t buf_size, dword_t flags);
+dword_t sys_listmount(addr_t req, addr_t ids, dword_t count, dword_t flags);
+fd_t sys_open_tree_guest(fd_t dfd, guest_addr_t path_addr, dword_t flags);
+fd_t sys_open_tree_attr_guest(fd_t dfd, guest_addr_t path_addr, dword_t flags, guest_addr_t attr_addr, qword_t size);
+fd_t sys_fspick_guest(fd_t dfd, guest_addr_t path_addr, dword_t flags);
+dword_t sys_statmount_guest(guest_addr_t req_addr, guest_addr_t buf_addr, qword_t buf_size, dword_t flags);
+dword_t sys_listmount_guest(guest_addr_t req_addr, guest_addr_t ids_addr, qword_t count, dword_t flags);
+// kernel/xattr/at.inc
+dword_t sys_setxattrat(fd_t dfd, addr_t path, dword_t at_flags, addr_t name, addr_t args, dword_t args_size);
+dword_t sys_getxattrat(fd_t dfd, addr_t path, dword_t at_flags, addr_t name, addr_t args, dword_t args_size);
+dword_t sys_listxattrat(fd_t dfd, addr_t path, dword_t at_flags, addr_t list, dword_t size);
+dword_t sys_removexattrat(fd_t dfd, addr_t path, dword_t at_flags, addr_t name);
+dword_t sys_setxattrat_guest(fd_t dfd, guest_addr_t path_addr, dword_t at_flags, guest_addr_t name_addr, guest_addr_t args_addr, qword_t args_size);
+dword_t sys_getxattrat_guest(fd_t dfd, guest_addr_t path_addr, dword_t at_flags, guest_addr_t name_addr, guest_addr_t args_addr, qword_t args_size);
+dword_t sys_listxattrat_guest(fd_t dfd, guest_addr_t path_addr, dword_t at_flags, guest_addr_t list_addr, qword_t size);
+dword_t sys_removexattrat_guest(fd_t dfd, guest_addr_t path_addr, dword_t at_flags, guest_addr_t name_addr);
+// kernel/xattr/file_flags.inc. file_flags_ioctl answers the ioctls that read
+// and set a file's flags, and is false for any other.
+#define FS_IOC_FSGETXATTR_ 0x801c581f
+#define FS_IOC_FSSETXATTR_ 0x401c5820
+bool file_flags_ioctl(struct fd *fd, dword_t cmd, guest_addr_t arg, int *res);
+dword_t sys_file_getattr(fd_t dfd, addr_t path, addr_t attr, dword_t size, dword_t at_flags);
+dword_t sys_file_setattr(fd_t dfd, addr_t path, addr_t attr, dword_t size, dword_t at_flags);
+dword_t sys_file_getattr_guest(fd_t dfd, guest_addr_t path_addr, guest_addr_t attr_addr, qword_t size, dword_t at_flags);
+dword_t sys_file_setattr_guest(fd_t dfd, guest_addr_t path_addr, guest_addr_t attr_addr, qword_t size, dword_t at_flags);
+// kernel/fs/cachestat.inc
+dword_t sys_cachestat(fd_t f, addr_t range, addr_t stat, dword_t flags);
+dword_t sys_cachestat_guest(fd_t f, guest_addr_t range_addr, guest_addr_t stat_addr, dword_t flags);
+// kernel/futex/futex2.inc
+dword_t sys_futex_wait2(addr_t uaddr, dword_t val, dword_t mask, dword_t flags, addr_t timeout, dword_t clockid);
+dword_t sys_futex_wake2(addr_t uaddr, dword_t mask, sdword_t nr, dword_t flags);
+dword_t sys_futex_requeue(addr_t waiters, dword_t flags, sdword_t nr_wake, sdword_t nr_requeue);
+dword_t sys_futex_waitv(addr_t waiters, dword_t count, dword_t flags, addr_t timeout, dword_t clockid);
+dword_t sys_futex_wait2_guest(guest_addr_t uaddr, qword_t val, qword_t mask, dword_t flags, guest_addr_t timeout_addr, dword_t clockid);
+dword_t sys_futex_wake2_guest(guest_addr_t uaddr, qword_t mask, sdword_t nr, dword_t flags);
+dword_t sys_futex_requeue_guest(guest_addr_t waiters_addr, dword_t flags, sdword_t nr_wake, sdword_t nr_requeue);
+dword_t sys_futex_waitv_guest(guest_addr_t waiters_addr, dword_t count, dword_t flags, guest_addr_t timeout_addr, dword_t clockid);
+// kernel/mmap.c, kernel/pidfd.c
+dword_t sys_mseal(addr_t addr, dword_t len, dword_t flags);
+dword_t sys_mseal_guest(guest_addr_t addr, qword_t len, qword_t flags);
+dword_t sys_process_mrelease(fd_t pidfd, dword_t flags);
 
 // process information
 pid_t_ sys_getpid(void);
@@ -489,15 +544,48 @@ pid_t_ sys_getpgid(pid_t_ pid);
 dword_t sys_setpgid(pid_t_ pid, pid_t_ pgid);
 pid_t_ sys_getpgrp(void);
 uid_t_ sys_getuid32(void);
-uid_t_ sys_getuid(void);
+// i386's 16-bit ids (kernel/getset/ids16.inc). id_to16 is one as they show it.
+word_t id_to16(uid_t_ id);
+dword_t sys_getuid16(void);
+dword_t sys_geteuid16(void);
+dword_t sys_getgid16(void);
+dword_t sys_getegid16(void);
+int_t sys_setuid16(dword_t uid);
+int_t sys_setgid16(dword_t gid);
+int_t sys_setreuid16(dword_t ruid, dword_t euid);
+int_t sys_setregid16(dword_t rgid, dword_t egid);
+dword_t sys_setresuid16(dword_t ruid, dword_t euid, dword_t suid);
+dword_t sys_setresgid16(dword_t rgid, dword_t egid, dword_t sgid);
+uid_t_ sys_setfsuid16(dword_t uid);
+uid_t_ sys_setfsgid16(dword_t gid);
+int_t sys_getresuid16(addr_t ruid_addr, addr_t euid_addr, addr_t suid_addr);
+int_t sys_getresgid16(addr_t rgid_addr, addr_t egid_addr, addr_t sgid_addr);
+int_t sys_getgroups16(dword_t size, addr_t list);
+int_t sys_setgroups16(dword_t size, addr_t list);
+dword_t sys_chown16(addr_t path_addr, dword_t owner, dword_t group);
+dword_t sys_lchown16(addr_t path_addr, dword_t owner, dword_t group);
+dword_t sys_fchown16(fd_t f, dword_t owner, dword_t group);
+// Its other first calls, each beside the call that replaced it.
+dword_t sys_oldstat(addr_t path_addr, addr_t statbuf_addr);
+dword_t sys_oldlstat(addr_t path_addr, addr_t statbuf_addr);
+dword_t sys_oldfstat(fd_t f, addr_t statbuf_addr);
+dword_t sys_ustat(dword_t dev, addr_t buf_addr);
+dword_t sys_oldumount(addr_t target_addr);
+dword_t sys_olduname(addr_t uts_addr);
+dword_t sys_oldolduname(addr_t uts_addr);
+dword_t sys_old_select(addr_t args_addr);
+int_t sys_old_readdir(fd_t f, addr_t dirent, dword_t count);
+int_t sys_semtimedop_time64(int_t semid, addr_t sops_addr, dword_t nsops, addr_t timeout_addr);
+
+dword_t sys_fadvise(fd_t f, sqword_t offset, sqword_t len, dword_t advice);
+dword_t sys_fadvise64(fd_t f, dword_t off_low, dword_t off_high, dword_t len, dword_t advice);
+dword_t sys_fadvise64_64(fd_t f, dword_t off_low, dword_t off_high, dword_t len_low, dword_t len_high,
+        dword_t advice);
 int_t sys_setuid(uid_t uid);
 uid_t_ sys_geteuid32(void);
-uid_t_ sys_geteuid(void);
 int_t sys_setgid(uid_t gid);
 uid_t_ sys_getgid32(void);
-uid_t_ sys_getgid(void);
 uid_t_ sys_getegid32(void);
-uid_t_ sys_getegid(void);
 dword_t sys_setresuid(uid_t_ ruid, uid_t_ euid, uid_t_ suid);
 dword_t sys_setresgid(uid_t_ rgid, uid_t_ egid, uid_t_ sgid);
 int_t sys_setreuid(uid_t_ ruid, uid_t_ euid);

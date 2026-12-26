@@ -18,6 +18,9 @@ int_t sys_io_destroy_guest(guest_addr_t ctx_id);
 int_t sys_io_submit_guest(guest_addr_t ctx_id, sqword_t nr, guest_addr_t iocbpp);
 int_t sys_io_getevents_guest(guest_addr_t ctx_id, sqword_t min_nr, sqword_t nr,
                              guest_addr_t events_addr, guest_addr_t timeout_addr);
+int_t sys_io_pgetevents_guest(guest_addr_t ctx_id, sqword_t min_nr, sqword_t nr,
+                              guest_addr_t events_addr, guest_addr_t timeout_addr,
+                              guest_addr_t sig_addr);
 int_t sys_io_cancel_guest(guest_addr_t ctx_id, guest_addr_t iocb_addr,
                           guest_addr_t result_addr);
 
@@ -28,6 +31,10 @@ int_t sys_io_destroy(addr_t ctx_id);
 int_t sys_io_submit(addr_t ctx_id, sdword_t nr, addr_t iocbpp);
 int_t sys_io_getevents(addr_t ctx_id, sdword_t min_nr, sdword_t nr,
                        addr_t events_addr, addr_t timeout_addr);
+int_t sys_io_pgetevents(addr_t ctx_id, sdword_t min_nr, sdword_t nr,
+                        addr_t events_addr, addr_t timeout_addr, addr_t sig_addr);
+int_t sys_io_pgetevents_time64(addr_t ctx_id, sdword_t min_nr, sdword_t nr,
+                               addr_t events_addr, addr_t timeout_addr, addr_t sig_addr);
 int_t sys_io_cancel(addr_t ctx_id, addr_t iocb_addr, addr_t result_addr);
 
 // Every context belonging to this thread group, released. Called from

@@ -251,3 +251,38 @@ int_t sys_getdents_amd64_guest(fd_t f, guest_addr_t dirents, dword_t count) {
 int_t sys_getdents64_guest(fd_t f, guest_addr_t dirents, dword_t count) {
     return sys_getdents_common(f, dirents, count, fill_dirent_64);
 }
+
+// i386's first readdir(2), 89: one entry a call, whatever count says. Answers 1,
+// or 0 at the end.
+int_t sys_old_readdir(fd_t f, addr_t dirent, dword_t UNUSED(count)) {
+    STRACE("readdir(%d, %#x)", f, dirent);
+    struct fd *fd = f_get_io(f);
+    if (fd == NULL)
+        return _EBADF;
+    if (!S_ISDIR(fd->type) || fd->ops->readdir == NULL)
+        return _ENOTDIR;
+
+    lock(&fd->dir_pos_lock, 0);
+    if (fd->ops->readdir_begin)
+        fd->ops->readdir_begin(fd);
+    unsigned long at = fd_telldir(fd);
+    struct dir_entry entry = {.type = DT_UNKNOWN};
+    int err = fd->ops->readdir(fd, &entry);
+    if (err > 0) {
+        size_t name_len = strlen(entry.name);
+        // (Where this entry is, not where the next one is, unlike getdents.)
+        struct linux_dirent_ head = {
+            .inode = (dword_t) entry.inode, .offset = (dword_t) at, .reclen = (word_t) name_len,
+        };
+        err = 1;
+        if (user_put(dirent, head) ||
+                user_write(dirent + sizeof(head), entry.name, name_len + 1)) {
+            fd_seekdir(fd, at);
+            err = _EFAULT;
+        }
+    }
+    if (fd->ops->readdir_end)
+        fd->ops->readdir_end(fd);
+    unlock(&fd->dir_pos_lock);
+    return err;
+}

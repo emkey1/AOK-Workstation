@@ -64,6 +64,7 @@ does not say what it is for.
 | `bind_conflict_families.c` | yes | bind_conflict_families.c -- two sockets asking for one TCP port on one address: which of them Linux refuses with EADDRINUSE, across the address... |
 | `blocked_wait_state.c` | yes | blocked_wait_state -- a task blocked in epoll_wait, msgrcv, msgsnd, semop, semtimedop, io_getevents or a FUSE request is asleep, as Linux says it is. |
 | `brk_mremap_edges.c` | yes | brk_mremap_edges.c -- the edges of brk, munmap and mremap: what stays mapped when the break comes down to the middle of a page, and what a call... |
+| `call_edges.c` | yes | Answers of older calls that were wrong in AOK, each found by asking Linux 6.18 the same thing: the time select leaves, ids over 65535, statvfs's flags. |
 | `cat.c` | — | A minimal cat: a file named on the command line, or stdin, copied to stdout through stdio. |
 | `cgroup2_live.c` | yes | cgroup2's cgroup.procs, cgroup.threads and cgroup.events describe the live process table, and cgroup.events raises IN_MODIFY when it changes. |
 | `cgroup2_rmdir.c` | yes | An empty cgroup must be removable with rmdir(2). |
@@ -85,6 +86,7 @@ does not say what it is for.
 | `checkpoint_past_eof.c` | — | checkpoint_past_eof.c -- a file mapping longer than its file, across a checkpoint. Driven by checkpoint_past_eof.sh: it needs... |
 | `checkpoint_pty_owner.c` | — | checkpoint_pty_owner.c -- a pty the guest made, owned by a user, across a checkpoint. Driven by checkpoint_pty_owner.sh. |
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
+| `checkpoint_sealed.c` | — | checkpoint_sealed.c -- sealed memory (mseal) across a checkpoint. Driven by checkpoint_sealed.sh. |
 | `checkpoint_seccomp/witness.c` | — | The process checkpoint_seccomp.sh saves and restores: sandboxed with a seccomp filter (getppid -> EPERM) that a second thread shares, and... |
 | `checkpoint_shared.c` | — | Memory that two mappings share is still shared after a checkpoint and a restore, and a file with no name left still has its contents. Run by... |
 | `checkpoint_sockpair.c` | — | checkpoint_sockpair.c -- local sockets across a checkpoint, the way udevd and dbus-daemon hold them. Driven by checkpoint_sockpair.sh, which sets... |
@@ -156,6 +158,7 @@ does not say what it is for.
 | `fibbonaci.c` | — | Recursive Fibonacci of the number given: a small CPU-bound workload for timing the JIT. |
 | `fifo_open_creat_deadlock.c` | yes | Regression test: open(O_WRONLY\|O_CREAT) of an EXISTING FIFO racing the reader's open(O_RDONLY) must not deadlock the whole filesystem. |
 | `file_caps_exec.c` | yes | file_caps_exec.c -- file capabilities (security.capability) take effect at exec, the way Linux's cap_bprm_creds_from_file applies them. |
+| `file_flags.c` | yes | A file's flags, as lsattr and chattr use them: file_getattr and file_setattr, and the ioctls. |
 | `file_perms.c` | yes | Ownership and sticky-bit enforcement on metadata changes and deletions. |
 | `fork_reservation.c` | yes | fork of a process with a large, mostly untouched mapping. |
 | `fork_tgroup_reset.c` | yes | A forked child's process-wide resource ledger starts at zero. |
@@ -184,6 +187,7 @@ does not say what it is for.
 | `fuse_threaded_daemon.c` | yes | fuse_threaded_daemon.c — the FUSE daemon is a THREAD of the process using the mount, rather than a separate process. |
 | `fuse_userns.c` | yes | FUSE in a user namespace: a sandbox's root may mount a filesystem served by its own daemon, and the conversation is in the sandbox's terms. |
 | `fuse_xattr.c` | yes | Extended attributes and POSIX ACLs on a FUSE mount: which calls reach the daemon and as what, what the kernel decides without it, and that ACLs... |
+| `futex2_calls.c` | yes | futex_waitv, futex_wake, futex_wait and futex_requeue: the futex calls that name each word's size, and can wait for several at once. |
 | `futex_core.c` | yes | FUTEX_WAIT and FUTEX_WAKE: EAGAIN on a changed word, timeouts, single and counted wakes, FUTEX_WAKE_OP, and signals interrupting a wait with and... |
 | `futex_pi.c` | yes | PI futexes: FUTEX_LOCK_PI, LOCK_PI2, TRYLOCK_PI and UNLOCK_PI, by raw syscall (so musl runs it too), and glibc's PTHREAD_PRIO_INHERIT mutexes on... |
 | `futex_robust_requeue.c` | yes | Three futex defects, one of which disabled an entire POSIX feature. |
@@ -264,8 +268,10 @@ does not say what it is for.
 | `mount_flag_perms.c` | yes | What the per-mount flags MEAN, and lazy unmount. |
 | `mount_flags.c` | yes | mount_flags.c — self-checking regression lock for the mount(2) flag work. Asserts the behavior AOK now implements: |
 | `mount_lazy_detached.c` | yes | A lazily unmounted mount is still what a cwd or a dirfd inside it reaches. |
+| `mount_list_calls.c` | yes | statmount and listmount: a mount's details by its unique id, and the ids of the mounts below one. |
 | `mount_propagation.c` | yes | Mount propagation: shared, slave, private and unbindable mounts. |
 | `mount_stdev.c` | yes | st_dev semantics for virtual filesystem mounts (tmpfs, proc, binds). |
+| `mount_tree_calls.c` | yes | open_tree, open_tree_attr and fspick, with move_mount: take a mount, or a copy of one that is nowhere yet, by descriptor, and put it somewhere. |
 | `mount_unused_again.c` | yes | A filesystem can be unmounted once nothing in it is open any more, whatever was done with it before, and not while something still is. |
 | `mountinfo_epollet.c` | yes | /proc/self/mountinfo must generate an epoll EPOLLIN\|EPOLLET edge on every mount-table change -- the exact contract libmount's kernel mount monitor... |
 | `mountinfo_tree.c` | yes | /proc/self/mountinfo's mount IDs and parent IDs must form a tree. |
@@ -358,6 +364,7 @@ does not say what it is for.
 | `proc_uptime_clock.c` | yes | proc_uptime_clock -- /proc/uptime runs on a monotonic clock with sub-second resolution, and agrees with btime and sysinfo(2). |
 | `process_conformance.c` | yes | process_conformance.c — self-checking regression lock for process/thread lifecycle Linux-conformance fixes found by the differential harness... |
 | `process_lifecycle.c` | yes | fork and exec bookkeeping: exit and signal statuses, WNOHANG, the signal mask a child inherits, and which handlers, ignores, masks, argv and... |
+| `process_mem_calls.c` | yes | process_vm_writev, process_mrelease, mseal and cachestat, and what posix_fadvise refuses. |
 | `procfd_reopen.c` | yes | /proc/<pid>/fd/N "magic link" opens must honor the CALLER's open flags, like Linux: opening /proc/self/fd/N is a fresh open of the target file... |
 | `pthread_sync.c` | yes | pthread synchronisation: pthread_once, a mutex handed between threads, timed lock and condition-variable timeouts, condvar signal, and readers... |
 | `ptrace_attach.c` | yes | PTRACE_ATTACH -- what gdb uses to attach to an already-running process. |
@@ -664,6 +671,7 @@ does not say what it is for.
 | `x86/i386_futimesat.c` | yes | i386's futimesat(2), system call 299: utimes with a directory fd. |
 | `x86/i386_iret.c` | yes | IRET on i386: IRETD (CF) and IRETW (66 CF) from user mode, a return to the same privilege. The i386 engine had neither, so both were SIGILL, and... |
 | `x86/i386_mxcsr.c` | yes | i386_mxcsr.c -- amd64_mxcsr.c built -m32, the division SSE's (divss, not the x87 gcc -m32 would use). LDMXCSR / STMXCSR (0F AE /2 /3): a reserved... |
+| `x86/i386_old_calls.c` | yes | i386's old system calls: the ones Linux replaced and still answers, for programs built long ago. |
 | `x86/i386_old_sigaction.c` | yes | i386's original sigaction(2), system call 67, and its struct old_sigaction: {handler, 32-bit mask, flags, restorer}, the mask before the flags. |
 | `x86/i386_pcmpstr.c` | yes | Generated by tools/gen-amd64-pcmpstr-test.py --i386 -- do not edit. |
 | `x86/i386_push16.c` | yes | i386_push16 -- the 0x66 operand-size prefix makes the stack instructions move two bytes: PUSH and POP of a register, an immediate or memory,... |
@@ -735,6 +743,7 @@ does not say what it is for.
 | `x86_unaligned_lock.c` | yes | LOCK-prefixed instructions on operands that are not naturally aligned. x86 makes them atomic at any alignment, against every other access to those... |
 | `x_stale_locks.c` | yes | x_stale_locks -- runs /AOK/tests/x_stale_locks.sh, which checks that start-wayland.sh clears X display locks earlier sessions left in /tmp, so... |
 | `xattr_ops.c` | yes | xattr_ops.c -- the extended-attribute calls: setxattr, getxattr, listxattr and removexattr, with their l* and f* forms. |
+| `xattrat_calls.c` | yes | setxattrat, getxattrat, listxattrat and removexattrat: extended attributes of a path under a directory descriptor, or of the descriptor. |
 | `zram_idle_reclaim.c` | yes | Compressed memory must fill its pool WITHOUT waiting for memory pressure. |
 | `zram_refill.c` | yes | A compressed pool that has been full must work again once it is empty. |
 | `zswap_fork_cow.c` | yes | A compressed frame shared by a fork must stay private to each side. |

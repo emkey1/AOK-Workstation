@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include "kernel/user_ns.h"
 #include "kernel/calls.h"
@@ -14,6 +15,7 @@
 #include "kernel/random.h"
 #include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
+#include "kernel/anonfd_ckpt.h"
 #include "fs/fd.h"
 #include "fs/fuse.h"
 #include "fs/inode.h"
@@ -406,3 +408,5 @@ dword_t sys_syncfs(fd_t f) {
 }
 
 #include "kernel/fs/copy.inc"
+
+#include "kernel/fs/cachestat.inc"

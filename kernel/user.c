@@ -779,6 +779,27 @@ int user_write_task_ptrace(struct task *task, guest_addr_t addr, const void *buf
     return res;
 }
 
+int user_read_struct(guest_addr_t addr, void *buf, size_t known, size_t min, qword_t size) {
+    if (size > PAGE_SIZE)
+        return _E2BIG;
+    if (size < min)
+        return _EINVAL;
+    memset(buf, 0, known);
+    if (user_read(addr, buf, size < known ? (size_t) size : known))
+        return _EFAULT;
+    char tail[256];
+    for (qword_t at = known; at < size; ) {
+        size_t n = size - at < sizeof(tail) ? (size_t) (size - at) : sizeof(tail);
+        if (user_read(addr + at, tail, n))
+            return _EFAULT;
+        for (size_t i = 0; i < n; i++)
+            if (tail[i] != 0)
+                return _E2BIG;
+        at += n;
+    }
+    return 0;
+}
+
 int user_write(guest_addr_t addr, const void *buf, size_t count) {
     return user_write_task(current, addr, buf, count);
 }
@@ -958,21 +979,21 @@ struct guest_iovec_ *user_read_iovecs_abi(struct task *task, enum guest_abi abi,
     return iov;
 }
 
-dword_t sys_process_vm_readv_guest(pid_t_ pid, guest_addr_t local_iov_addr, dword_t liovcnt,
-                             guest_addr_t remote_iov_addr, dword_t riovcnt, dword_t flags) {
+// process_vm_readv(2) and process_vm_writev(2): copy between this process's
+// memory and another's, from one list of places to the other until either runs
+// out. What may be read or written is what ptrace may attach to, and what each
+// side's own protections allow: a write to a page the other process may not
+// write is EFAULT, unlike a debugger's poke.
+static dword_t process_vm_rw(pid_t_ pid, guest_addr_t local_iov_addr, dword_t liovcnt,
+        guest_addr_t remote_iov_addr, dword_t riovcnt, dword_t flags, bool write) {
     if (flags != 0)
         return _EINVAL;
 
     struct task *task = pid_get_task_ref(pid);
     if (task == NULL)
         return _ESRCH;
-    if (task != current && task->parent != current && current->parent != task) {
-        task_ref_cnt_mod(task, -1);
-        return _EPERM;
-    }
-    // Being a parent or child is a relationship, not permission. Without this
-    // an unprivileged child read its privileged parent's entire address space
-    // -- the relationship test above was the only gate.
+    // Being a parent or child was asked for too, which Linux does not do: root
+    // could not read a process it had not started.
     if (!current_may_access_task_mem(task)) {
         task_ref_cnt_mod(task, -1);
         return _EPERM;
@@ -1015,14 +1036,18 @@ dword_t sys_process_vm_readv_guest(pid_t_ pid, guest_addr_t local_iov_addr, dwor
         char buf[4096];
         size_t done = 0;
         while (done < chunk) {
-            size_t step = chunk - done;
-            if (step > sizeof(buf))
-                step = sizeof(buf);
+            guest_addr_t local = local_iov[local_index].base + local_off + done;
+            guest_addr_t remote = remote_iov[remote_index].base + remote_off + done;
+            // Never across a page of the other process's: what precedes the
+            // page that faults is copied and counted.
+            size_t step = PAGE_SIZE - PGOFFSET(remote);
+            if (step > chunk - done)
+                step = chunk - done;
             // A fault ends the call with what was copied before it. The
             // reference goes too: kept, it would hold the target's exit in
             // do_exit's wait for other references, for good.
-            if (user_read_task(task, remote_iov[remote_index].base + remote_off + done, buf, step) ||
-                    user_write(local_iov[local_index].base + local_off + done, buf, step)) {
+            if (write ? user_read(local, buf, step) || user_write_task(task, remote, buf, step)
+                      : user_read_task(task, remote, buf, step) || user_write(local, buf, step)) {
                 free(local_iov);
                 free(remote_iov);
                 task_ref_cnt_mod(task, -1);
@@ -1040,6 +1065,25 @@ dword_t sys_process_vm_readv_guest(pid_t_ pid, guest_addr_t local_iov_addr, dwor
     free(remote_iov);
     task_ref_cnt_mod(task, -1);
     return total;
+}
+
+dword_t sys_process_vm_readv_guest(pid_t_ pid, guest_addr_t local_iov_addr, dword_t liovcnt,
+                             guest_addr_t remote_iov_addr, dword_t riovcnt, dword_t flags) {
+    STRACE("process_vm_readv(%d, %#llx, %u, %#llx, %u, %#x)", pid, (unsigned long long) local_iov_addr,
+            liovcnt, (unsigned long long) remote_iov_addr, riovcnt, flags);
+    return process_vm_rw(pid, local_iov_addr, liovcnt, remote_iov_addr, riovcnt, flags, false);
+}
+
+dword_t sys_process_vm_writev_guest(pid_t_ pid, guest_addr_t local_iov_addr, dword_t liovcnt,
+                             guest_addr_t remote_iov_addr, dword_t riovcnt, dword_t flags) {
+    STRACE("process_vm_writev(%d, %#llx, %u, %#llx, %u, %#x)", pid, (unsigned long long) local_iov_addr,
+            liovcnt, (unsigned long long) remote_iov_addr, riovcnt, flags);
+    return process_vm_rw(pid, local_iov_addr, liovcnt, remote_iov_addr, riovcnt, flags, true);
+}
+
+dword_t sys_process_vm_writev(pid_t_ pid, addr_t local_iov_addr, dword_t liovcnt,
+                             addr_t remote_iov_addr, dword_t riovcnt, dword_t flags) {
+    return sys_process_vm_writev_guest(pid, local_iov_addr, liovcnt, remote_iov_addr, riovcnt, flags);
 }
 
 dword_t sys_process_vm_readv(pid_t_ pid, addr_t local_iov_addr, dword_t liovcnt,

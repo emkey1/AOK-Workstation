@@ -446,7 +446,7 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         read_lock(&mem->lock);
         ckpt_for_each_map(w, mem, ckpt_count_map, &counts);
         ckpt_for_each_reservation(mem, ckpt_count_reservation, &counts);
-        rec.n_maps = counts.maps;
+        rec.n_maps = counts.maps + mem->sealed_count;
         rec.n_shm_regions = shm_ckpt_regions(mm, NULL, 0);
         rec.brk_reserve_start = mem->brk_reserve_start;
         rec.brk_reserve_end = mem->brk_reserve_end;
@@ -556,6 +556,14 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
                 w->err = _ENOMEM;
             ckpt_for_each_map(w, mem, ckpt_emit_map, &emit);
             ckpt_for_each_reservation(mem, ckpt_emit_reservation, &emit);
+            for (unsigned i = 0; i < mem->sealed_count; i++) {
+                struct ckpt_map m = {
+                    .start = (uint64_t) mem->sealed[i].start << PAGE_BITS,
+                    .pages = mem->sealed[i].end - mem->sealed[i].start,
+                    .kind = CKPT_MAP_SEALED,
+                };
+                wr(w, &m, sizeof(m));
+            }
             free(emit.group);
             read_unlock(&mem->lock);
             mem = NULL;

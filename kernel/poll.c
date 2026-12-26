@@ -7,6 +7,7 @@
 #include <netinet/tcp.h>
 #endif
 #include "debug.h"
+#include "kernel/personality.h"
 #include "kernel/fs.h"
 #include "kernel/time.h"
 #include "fs/devices.h"
@@ -226,6 +227,29 @@ static int read_ppoll_timeout(enum guest_abi abi, guest_addr_t timeout_addr, str
     return 0;
 }
 
+// select, pselect6 and ppoll leave the time that was left in the caller's
+// timeout, whatever they answer. A loop that waits again with the same one, after
+// a signal or for the rest of what it is reading, counts on that to end. Not for
+// a wait of no time at all, nor under STICKY_TIMEOUTS, and a timeout that cannot
+// be written is no error (Linux's poll_select_finish).
+static dword_t timeout_left(dword_t result, enum guest_abi abi, bool timeval, guest_addr_t addr,
+        const struct timespec *asked, struct timespec start) {
+    if (addr == 0 || (asked->tv_sec == 0 && asked->tv_nsec == 0) ||
+            (current->group->personality & STICKY_TIMEOUTS_))
+        return result;
+    struct timespec left = timespec_subtract(*asked,
+            timespec_subtract(timespec_now(CLOCK_MONOTONIC), start));
+    if (!timespec_positive(left))
+        left = (struct timespec) {0};
+    if (timeval) {
+        struct timeval tv = {.tv_sec = left.tv_sec, .tv_usec = (suseconds_t) (left.tv_nsec / 1000)};
+        (void) write_guest_timeval_abi(abi, addr, &tv);
+    } else {
+        (void) write_guest_timespec_abi(abi, addr, &left);
+    }
+    return result;
+}
+
 static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_addr_t writefds_addr,
         guest_addr_t exceptfds_addr, const struct timespec *timeout_ts_ptr) {
     // nfds is entirely the guest's, and everything below is sized from it on
@@ -241,6 +265,10 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
     lock(&current->files->lock, 0);
     fd_t max_fds = (fd_t) current->files->size;
     unlock(&current->files->lock);
+    // (Linux's table has at least 64 slots, so a descriptor below that which is
+    // not open is EBADF, not one past the end.)
+    if (max_fds < 64)
+        max_fds = 64;
     if (nfds > max_fds)
         nfds = max_fds;
 
@@ -429,6 +457,7 @@ out:
 
 static dword_t select_timed(enum guest_abi abi, fd_t nfds, guest_addr_t readfds_addr,
         guest_addr_t writefds_addr, guest_addr_t exceptfds_addr, guest_addr_t timeout_addr) {
+    struct timespec start = timespec_now(CLOCK_MONOTONIC);
     struct timespec timeout_ts = {};
     const struct timespec *timeout_ts_ptr = NULL;
     if (timeout_addr != 0) {
@@ -437,11 +466,23 @@ static dword_t select_timed(enum guest_abi abi, fd_t nfds, guest_addr_t readfds_
             return err;
         timeout_ts_ptr = &timeout_ts;
     }
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
+    return timeout_left(sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr),
+            abi, true, timeout_addr, &timeout_ts, start);
 }
 
 dword_t sys_select(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr) {
     return select_timed(GUEST_ABI_I386, nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_addr);
+}
+
+// i386's first select(2), 82: one argument, which points at the five.
+dword_t sys_old_select(addr_t args_addr) {
+    struct {
+        sdword_t nfds;
+        addr_t readfds, writefds, exceptfds, timeout;
+    } args;
+    if (user_get(args_addr, args))
+        return _EFAULT;
+    return sys_select(args.nfds, args.readfds, args.writefds, args.exceptfds, args.timeout);
 }
 
 dword_t sys_select_amd64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr) {
@@ -674,6 +715,7 @@ dword_t sys_pselect(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t
             return _EFAULT;
     }
     sigset_t_ mask;
+    struct timespec start = timespec_now(CLOCK_MONOTONIC);
     struct timespec timeout_ts = {};
     const struct timespec *timeout_ts_ptr = NULL;
 
@@ -695,7 +737,8 @@ dword_t sys_pselect(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t
     // Keep the temporary mask installed until interrupt-exit signal delivery
     // runs. That path knows how to restore saved_mask after deciding whether
     // the pending signal should interrupt the wait.
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
+    return timeout_left(sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr),
+            GUEST_ABI_I386, false, timeout_addr, &timeout_ts, start);
 }
 
 dword_t sys_pselect_amd64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr, addr_t timeout_addr, addr_t sigmask_addr) {
@@ -713,6 +756,7 @@ dword_t sys_pselect_amd64_guest(fd_t nfds, guest_addr_t readfds_addr, guest_addr
             return _EFAULT;
     }
     sigset_t_ mask;
+    struct timespec start = timespec_now(CLOCK_MONOTONIC);
     struct timespec timeout_ts = {};
     const struct timespec *timeout_ts_ptr = NULL;
 
@@ -731,7 +775,8 @@ dword_t sys_pselect_amd64_guest(fd_t nfds, guest_addr_t readfds_addr, guest_addr
         sigmask_set_temp(mask);
     }
 
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
+    return timeout_left(sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr),
+            GUEST_ABI_AMD64, false, timeout_addr, &timeout_ts, start);
 }
 
 dword_t sys_pselect_time64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr, addr_t exceptfds_addr,
@@ -745,6 +790,7 @@ dword_t sys_pselect_time64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr,
             return _EFAULT;
     }
     sigset_t_ mask;
+    struct timespec start = timespec_now(CLOCK_MONOTONIC);
     struct timespec timeout_ts = {};
     const struct timespec *timeout_ts_ptr = NULL;
 
@@ -769,11 +815,13 @@ dword_t sys_pselect_time64(fd_t nfds, addr_t readfds_addr, addr_t writefds_addr,
 
     // See sys_pselect(): receive_signals() restores the saved mask after it
     // handles any signal that interrupted the wait.
-    return sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr);
+    return timeout_left(sys_select_common(nfds, readfds_addr, writefds_addr, exceptfds_addr, timeout_ts_ptr),
+            GUEST_ABI_AMD64, false, timeout_addr, &timeout_ts, start);
 }
 
 static dword_t ppoll_timed(enum guest_abi abi, guest_addr_t fds, dword_t nfds, guest_addr_t timeout_addr,
         guest_addr_t sigmask_addr, dword_t sigsetsize) {
+    struct timespec start = timespec_now(CLOCK_MONOTONIC);
     struct timespec timeout_timespec = {};
     const struct timespec *timeout_ptr = NULL;
     int timeout_ms = -1;
@@ -795,7 +843,8 @@ static dword_t ppoll_timed(enum guest_abi abi, guest_addr_t fds, dword_t nfds, g
 
     // Leave restoration to receive_signals() so an interrupting signal is
     // observed against the temporary mask instead of the restored one.
-    return sys_poll_common(fds, nfds, timeout_ptr, timeout_ms);
+    return timeout_left(sys_poll_common(fds, nfds, timeout_ptr, timeout_ms),
+            abi, false, timeout_addr, &timeout_timespec, start);
 }
 
 dword_t sys_ppoll(addr_t fds, dword_t nfds, addr_t timeout_addr, addr_t sigmask_addr, dword_t sigsetsize) {

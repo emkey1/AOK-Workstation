@@ -169,9 +169,9 @@ static int do_bind_mount(const char *norm_source, const char *point, const char 
     bind->point = strdup(point);
     bind->point_len = strlen(point);
     bind->source = strdup(norm_source);
-    // A bind reports the guest path it was bound from, which is source; it must
-    // NOT alias the origin's display_source, or umounting the bind would free
-    // the name out from under the origin (`mount --bind / /mnt/x`).
+    // A bind reports its origin's name (mount_display_source), but must NOT alias
+    // it here, or umounting the bind would free the name out from under the
+    // origin (`mount --bind / /mnt/x`).
     bind->display_source = NULL;
     bind->info = strdup(info);
     bind->bind_prefix = strdup(src);
@@ -223,7 +223,11 @@ static int do_bind_mount(const char *norm_source, const char *point, const char 
 // The flags the mount holding `path` is locked with (kernel/fs.h): a bind of
 // anything on it carries them, and they stay locked on the bind, or binding
 // a read-only mount somewhere else would be the way to write to it.
-static int mount_locked_flags_at(const char *path) {
+// The settings the mount has, `settings`, go with a bind too, locked or not: a
+// bind of a mount that is read-only and nosuid is read-only and nosuid (Linux's
+// clone_mnt), until a remount says otherwise.
+static int mount_locked_flags_at(const char *path, int *settings) {
+    *settings = 0;
     char copy[MAX_PATH];
     if (strlen(path) >= sizeof(copy))
         return 0;
@@ -232,6 +236,7 @@ static int mount_locked_flags_at(const char *path) {
     if (mount == NULL)
         return 0;
     int locked_flags = mount->locked_flags;
+    *settings = mount->flags & MS_FLAGS;
     mount_release(mount);
     return locked_flags;
 }
@@ -275,7 +280,7 @@ static void bind_replicate_submounts(const char *norm_source, const char *point,
     size_t count = 0, cap = 0;
     char **subs = NULL;
     // Each copy is locked as the mount it is a copy of is, flags included.
-    struct { bool locked; int flags; } *locks = NULL;
+    struct { bool locked; int flags, settings; } *locks = NULL;
     lock(&mounts_lock, 0);
     struct mount *mount;
     list_for_each_entry(&mounts, mount, mounts) {
@@ -301,6 +306,7 @@ static void bind_replicate_submounts(const char *norm_source, const char *point,
             break;
         locks[count].locked = mount->locked;
         locks[count].flags = mount->locked_flags;
+        locks[count].settings = mount->flags & MS_FLAGS;
         count++;
     }
     unlock(&mounts_lock);
@@ -309,7 +315,8 @@ static void bind_replicate_submounts(const char *norm_source, const char *point,
         char sub_point[MAX_PATH];
         int n = snprintf(sub_point, sizeof(sub_point), "%s%s", point, subs[i] + src_len);
         if (n > 0 && (size_t) n < sizeof(sub_point) &&
-                do_bind_mount(subs[i], sub_point, info, flags | locks[i].flags) >= 0 &&
+                do_bind_mount(subs[i], sub_point, info,
+                        flags | locks[i].settings | locks[i].flags) >= 0 &&
                 (locks[i].locked || locks[i].flags != 0))
             mount_set_lock_at(sub_point, locks[i].locked, locks[i].flags);
         free(subs[i]);
@@ -340,7 +347,9 @@ static int mount_bind_same_kind(const char *source, const char *point, bool want
         return err;
     if ((err = path_normalize(AT_PWD, point, norm_point, N_SYMLINK_FOLLOW)) < 0)
         return err;
-    err = do_bind_mount(norm_source, norm_point, "", 0);
+    int settings;
+    int locked = mount_locked_flags_at(norm_source, &settings);
+    err = do_bind_mount(norm_source, norm_point, "", settings | locked);
     if (err >= 0) {
         lock(&mounts_lock, 0);
         mount_propagate_at_locked(norm_point, false);
@@ -467,8 +476,9 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
             return _ENOTDIR;
         if (!(flags & MS_REC_) && mount_locked_below(op_source))
             return _EINVAL;
-        int inherited = mount_locked_flags_at(op_source);
-        err = do_bind_mount(op_source, point, data, (flags & MS_FLAGS) | inherited);
+        int settings;
+        int inherited = mount_locked_flags_at(op_source, &settings);
+        err = do_bind_mount(op_source, point, data, (flags & MS_FLAGS) | settings | inherited);
         if (err >= 0) {
             if (inherited != 0)
                 mount_set_lock_at(point, false, inherited);
@@ -690,12 +700,16 @@ dword_t sys_mount(addr_t source_addr, addr_t point_addr, addr_t type_addr, dword
     return sys_mount_guest(source_addr, point_addr, type_addr, flags, data_addr);
 }
 
+#define MNT_FORCE_ 1
+#define MNT_EXPIRE_ 4
 #define UMOUNT_NOFOLLOW_ 8
 
 dword_t sys_umount2_guest(guest_addr_t target_addr, dword_t flags) {
     // Linux requires CAP_SYS_ADMIN for every door into the mount table.
     // The app's own boot-time mounts go through do_mount() directly and are
     // unaffected; this gate is only on the guest syscall path.
+    if (flags & ~(MNT_FORCE_ | MNT_DETACH_ | MNT_EXPIRE_ | UMOUNT_NOFOLLOW_))
+        return _EINVAL;
     if (!current_may_mount())
         return _EPERM;
     char target_raw[MAX_PATH];
@@ -715,11 +729,20 @@ dword_t sys_umount2_guest(guest_addr_t target_addr, dword_t flags) {
     unlock(&mounts_lock);
     if (err >= 0)
         proc_mountinfo_notify_changed();
+    // Nothing is mounted there; is there such a file at all?
+    struct statbuf stat;
+    if (err == _EINVAL && generic_statat(AT_PWD, target_raw, &stat, AT_SYMLINK_NOFOLLOW_) == _ENOENT)
+        return _ENOENT;
     return err;
 }
 
 dword_t sys_umount2(addr_t target_addr, dword_t flags) {
     return sys_umount2_guest(target_addr, flags);
+}
+
+// i386's first umount, which took no flags.
+dword_t sys_oldumount(addr_t target_addr) {
+    return sys_umount2_guest(target_addr, 0);
 }
 
 // pivot_root(new_root, put_old): see mnt_ns_pivot_root.
@@ -785,7 +808,9 @@ static struct mount *mount_at_point_locked(const char *point);
 struct fscontext_data {
     const struct fs_ops *fs;
     bool created;
+    bool mounted;           // fsmount() has handed it out, or fspick() found it so
     bool readonly;
+    bool readonly_asked;    // "ro" or "rw" was ever set
     // binfmt_misc is not a mount in AOK's table -- the directory already exists
     // in procfs and "mounting" it brings `register` and `status` into being
     // (fs/proc/sys.c). It still has to be reachable through the NEW mount API,

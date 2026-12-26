@@ -40,7 +40,7 @@ gaps too. 39 checks pass on both AOK and Linux 6.12; these do not:
 | overlayfs (fixed); `unshare -C` and `-T` (cgroup and time namespaces); `cgroup.freeze` and `cgroup.kill` (both fixed) | Missing |
 
 On the fuller test roots, by itself, it also found: `fanotify`; `chattr` and
-`lsattr` ("Not a tty"); `chrt -p` on Alpine (`sched_getattr`, fixed); and the
+`lsattr` ("Not a tty"; `lsattr` fixed, `chattr +i` is refused); `chrt -p` on Alpine (`sched_getattr`, fixed); and the
 loopback interface being called `lo0`, as the Mac calls it (fixed).
 These have not been compared with Linux in the same root.
 
@@ -72,7 +72,7 @@ What is left, in the order worth doing:
 | Gap | Who meets it | Label |
 | --- | --- | --- |
 | fanotify, `unshare -C` and `-T` | containers, udev in future | Missing |
-| `/sys/fs/fuse/connections`, hugetlbfs, `add_key`, `open_tree`, `bpf`, `clone3` | systemd falls back or skips the unit | Missing, harmless |
+| `/sys/fs/fuse/connections`, hugetlbfs, `add_key`, `bpf`, `clone3` | systemd falls back or skips the unit | Missing, harmless (`open_tree` was here; fixed) |
 
 ## How a failure is judged
 

@@ -249,7 +249,8 @@ void mount_release(struct mount *mount) {
 // hands its bookmark to the main queue), and gives the reference back.
 static void mount_notify_relocated(struct mount *mount, const char *old_point,
         const char *new_point) {
-    if (mount->fs->relocated != NULL)
+    // (A bind has nothing of its own for its filesystem to follow.)
+    if (mount->fs->relocated != NULL && mount->bind_origin == NULL)
         mount->fs->relocated(mount, old_point, new_point);
     mount_release(mount);
 }
@@ -671,5 +672,9 @@ static void mount_list_insert(struct mount *mount) {
 #include "fs/mount/mount_call.inc"
 
 #include "fs/mount/new_api.inc"
+
+#include "fs/mount/open_tree.inc"
+
+#include "fs/mount/statmount.inc"
 
 #include "fs/mount/saved.inc"

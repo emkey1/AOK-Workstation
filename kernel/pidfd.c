@@ -364,3 +364,31 @@ void pidfd_ckpt_bind(struct fd *fd, struct task *task) {
     list_add(&task->pidfds, &data->pidfd_link);
     unlock(&pids_lock);
 }
+
+// process_mrelease(2): take back the memory of a process that has been killed,
+// for a memory manager that cannot wait for it to be scheduled. AOK's exit
+// frees the address space whatever the process was doing, so there is nothing
+// to hurry; this is the answers. A process nobody has killed is EINVAL, and one
+// with no memory left ESRCH.
+dword_t sys_process_mrelease(fd_t pidfd, dword_t flags) {
+    STRACE("process_mrelease(%d, %#x)", pidfd, flags);
+    if (flags != 0)
+        return _EINVAL;
+    int err;
+    struct task *task = pidfd_task_ref(pidfd, &err);
+    if (task == NULL)
+        return err;
+    err = _EINVAL;
+    if (task->zombie) {
+        err = _ESRCH;
+    } else if (task->exiting || task->group->doing_group_exit) {
+        err = 0;
+    } else if (task->sighand != NULL) {
+        lock(&task->sighand->lock, 0);
+        if ((task->pending | task_group_pending(task)) & sig_mask(SIGKILL_))
+            err = 0;
+        unlock(&task->sighand->lock);
+    }
+    task_ref_cnt_mod(task, -1);
+    return err;
+}

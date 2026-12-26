@@ -55,7 +55,6 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 162: // sync
     case 186: // gettid
     case 187: // readahead stubbed
-    case 221: // fadvise64 stubbed (advisory; args ignored)
     case 253: // inotify_init
     case 303: // name_to_handle_at (EOPNOTSUPP stub; args ignored, and its
     case 304: // open_by_handle_at  pointer args are 64-bit guest addresses)
@@ -67,11 +66,9 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 425: // io_uring_setup    (ENOSYS stub; callers use ordinary syscalls)
     case 426: // io_uring_enter
     case 427: // io_uring_register
-    case 428: // open_tree   (silent ENOSYS stub; args ignored, so skip full-width arg validation)
     // move_mount/fsopen/fsconfig/fsmount (429-432) are now real implementations
     // (fs/mount.c) taking genuine pointer args -- removed from this 0-arg
     // group so the default full-width classification below validates them.
-    case 433: // fspick
     // Same reasoning: silent ENOSYS stubs whose args are never read, several
     // of which take real 64-bit guest pointers (mount_setattr's uattr,
     // landlock's ruleset/rule attr, cachestat's range/result structs) that
@@ -82,24 +79,12 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 445: // landlock_add_rule
     case 446: // landlock_restrict_self
     case 447: // memfd_secret
-    case 448: // process_mrelease
-    case 449: // futex_waitv
     case 450: // set_mempolicy_home_node
-    case 451: // cachestat
     case 453: // map_shadow_stack
     // 454-462: see arm64's matching comment -- same 0-arg treatment.
-    case 454: // futex_wake
-    case 455: // futex_wait
-    case 456: // futex_requeue
-    case 457: // statmount
-    case 458: // listmount
     case 459: // lsm_get_self_attr
     case 460: // lsm_set_self_attr
     case 461: // lsm_list_modules
-    case 462: // mseal
-    // 463-469: xattrat family / open_tree_attr / file_[gs]etattr silent
-    // stubs -- path/name/args pointers are full 64-bit guest addresses.
-    case 463: case 464: case 465: case 466: case 467: case 468: case 469:
         return 0;
     case 3:   // close
     case 12:  // brk
@@ -194,6 +179,7 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 435: // clone3
     case 319: // memfd_create
     case 434: // pidfd_open(pid, flags)
+    case 448: // process_mrelease(pidfd, flags)
         return 2;
     case 0:   // read
     case 1:   // write
@@ -364,8 +350,6 @@ static unsigned arm64_syscall_legacy_arg_count(qword_t syscall_num) {
     // implementations (fs/mount.c) taking genuine pointer args -- removed
     // from this 0-arg group so the default full-width classification below
     // validates them.
-    case 428: // open_tree
-    case 433: // fspick
     // Same reasoning: silent ENOSYS stubs (arm64_syscall_table) that never
     // read their args, several of which take real 64-bit guest pointers
     // (mount_setattr's uattr, landlock's ruleset/rule attr, cachestat's
@@ -377,25 +361,13 @@ static unsigned arm64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 445: // landlock_add_rule
     case 446: // landlock_restrict_self
     case 447: // memfd_secret
-    case 448: // process_mrelease
     case 450: // set_mempolicy_home_node
-    case 451: // cachestat
     case 453: // map_shadow_stack
     // 454-462: next batch of post-6.x syscalls (see arm64_syscall_table's
     // matching comment) -- same 0-arg treatment for the same reason.
-    case 454: // futex_wake
-    case 455: // futex_wait
-    case 456: // futex_requeue
-    case 457: // statmount
-    case 458: // listmount
     case 459: // lsm_get_self_attr
     case 460: // lsm_set_self_attr
     case 461: // lsm_list_modules
-    case 462: // mseal
-    // 463-469: xattrat family / open_tree_attr / file_[gs]etattr silent
-    // stubs -- path/name/args pointers are full 64-bit guest addresses
-    // (getxattrat/464 is the one Arch useradd's skel copy actually probes).
-    case 463: case 464: case 465: case 466: case 467: case 468: case 469:
         return 0;
     case 20:  // epoll_create1
     case 23:  // dup
@@ -444,6 +416,7 @@ static unsigned arm64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 201: // listen
     case 210: // shutdown
     case 434: // pidfd_open(pid, flags)
+    case 448: // process_mrelease(pidfd, flags)
     case 430: // fsopen(fsname, flags) -- real implementation (fs/mount.c); must
               // classify its true arg count, not fall to the default(6) below,
               // or an unused upper register full of caller garbage SIGSYS's
@@ -566,6 +539,7 @@ static bool syscall_legacy_args_are_scalars(enum guest_abi abi, qword_t syscall_
         case 424: // pidfd_send_signal (the siginfo pointer is never dereferenced)
         case 432: // fsmount
         case 434: // pidfd_open
+        case 448: // process_mrelease
         case 436: // close_range
             return true;
         }
@@ -651,6 +625,7 @@ static bool syscall_legacy_args_are_scalars(enum guest_abi abi, qword_t syscall_
         case 424: // pidfd_send_signal (siginfo pointer never dereferenced)
         case 432: // fsmount
         case 434: // pidfd_open
+        case 448: // process_mrelease
             return true;
         }
         return false;

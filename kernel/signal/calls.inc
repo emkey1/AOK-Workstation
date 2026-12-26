@@ -33,7 +33,9 @@ void sighand_release(struct sighand *sighand) {
 }
 
 static int do_sigaction(int sig, const struct sigaction_ *action, struct sigaction_ *oldaction) {
-    if (sig >= NUM_SIGS)
+    // (Below 1 as well: a number from the guest with its top bit set is a
+    // negative one here, and would be a slot in front of the table.)
+    if (sig < 1 || sig >= NUM_SIGS)
         return _EINVAL;
     if (!signal_is_blockable(sig))
         return _EINVAL;
@@ -145,6 +147,30 @@ dword_t sys_sigaction(dword_t signum, addr_t action_addr, addr_t oldaction_addr)
             return _EFAULT;
     }
     return 0;
+}
+
+// signal(2), 48: the handler as Unix first had it, gone after one signal and with
+// nothing held back while it runs.
+dword_t sys_signal(dword_t signum, addr_t handler) {
+    STRACE("signal(%d, %#x)", signum, handler);
+    struct sigaction_ action = {.handler = handler, .flags = SA_RESETHAND_ | SA_NODEFER_};
+    struct sigaction_ old = {};
+    int err = do_sigaction(signum, &action, &old);
+    return err < 0 ? (dword_t) err : (dword_t) old.handler;
+}
+
+// sgetmask (68) and ssetmask (69): the blocked signals as a word. Setting them
+// unblocks every signal that has no bit in it.
+dword_t sys_sgetmask(void) {
+    return (dword_t) current->blocked;
+}
+
+dword_t sys_ssetmask(dword_t mask) {
+    STRACE("ssetmask(%#x)", mask);
+    dword_t old = (dword_t) current->blocked;
+    sigmask_set_blocked(mask);
+    signal_group_handoff();
+    return old;
 }
 
 // Call with sighand->lock held, and signal_group_handoff() once it is dropped
@@ -271,15 +297,26 @@ int_t sys_rt_sigpending(addr_t set_addr) {
     return sys_rt_sigpending_guest(set_addr);
 }
 
-int_t sys_rt_sigpending_guest(guest_addr_t set_addr) {
-    STRACE("rt_sigpending(%#llx)", (unsigned long long) set_addr);
+static sigset_t_ sigpending_now(void) {
     // as defined by the standard. Includes the shared (process-directed)
     // queue: sigpending(2) is specified as the union of the thread's own and
     // the process's pending sets.
-    sigset_t_ pending = (current->pending | current->sighand->pending) & current->blocked;
+    return (current->pending | current->sighand->pending) & current->blocked;
+}
+
+int_t sys_rt_sigpending_guest(guest_addr_t set_addr) {
+    STRACE("rt_sigpending(%#llx)", (unsigned long long) set_addr);
+    sigset_t_ pending = sigpending_now();
     if (user_put(set_addr, pending))
         return _EFAULT;
     return 0;
+}
+
+// i386's first sigpending(2), 73, whose set is one word.
+int_t sys_sigpending(addr_t set_addr) {
+    STRACE("sigpending(%#x)", set_addr);
+    dword_t pending = (dword_t) sigpending_now();
+    return user_put(set_addr, pending) ? _EFAULT : 0;
 }
 
 static bool is_on_altstack(guest_addr_t sp, struct task *task) {

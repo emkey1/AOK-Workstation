@@ -75,6 +75,56 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 442: // mount_setattr(dfd, path, flags, uattr, usize)
         result = (dword_t) sys_mount_setattr_guest((fd_t) raw_args[0], raw_args[1],
                 (dword_t) raw_args[2], raw_args[3], raw_args[4]); break;
+    case 428: // open_tree(dfd, path, flags)
+        result = (dword_t) sys_open_tree_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2]); break;
+    case 433: // fspick(dfd, path, flags)
+        result = (dword_t) sys_fspick_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2]); break;
+    case 449: // futex_waitv(waiters, nr, flags, timeout, clockid)
+        result = (dword_t) sys_futex_waitv_guest(raw_args[0], (dword_t) raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], (dword_t) raw_args[4]); break;
+    case 451: // cachestat(fd, range, cstat, flags)
+        result = (dword_t) sys_cachestat_guest((fd_t) raw_args[0], raw_args[1], raw_args[2],
+                (dword_t) raw_args[3]); break;
+    case 454: // futex_wake(uaddr, mask, nr, flags)
+        result = (dword_t) sys_futex_wake2_guest(raw_args[0], raw_args[1],
+                (sdword_t) raw_args[2], (dword_t) raw_args[3]); break;
+    case 455: // futex_wait(uaddr, val, mask, flags, timeout, clockid)
+        result = (dword_t) sys_futex_wait2_guest(raw_args[0], raw_args[1], raw_args[2],
+                (dword_t) raw_args[3], raw_args[4], (dword_t) raw_args[5]); break;
+    case 456: // futex_requeue(waiters, flags, nr_wake, nr_requeue)
+        result = (dword_t) sys_futex_requeue_guest(raw_args[0], (dword_t) raw_args[1],
+                (sdword_t) raw_args[2], (sdword_t) raw_args[3]); break;
+    case 457: // statmount(req, buf, bufsize, flags)
+        result = (dword_t) sys_statmount_guest(raw_args[0], raw_args[1], raw_args[2],
+                (dword_t) raw_args[3]); break;
+    case 458: // listmount(req, ids, nr_ids, flags)
+        result = (dword_t) sys_listmount_guest(raw_args[0], raw_args[1], raw_args[2],
+                (dword_t) raw_args[3]); break;
+    case 462: // mseal(start, len, flags)
+        result = (dword_t) sys_mseal_guest(raw_args[0], raw_args[1], raw_args[2]); break;
+    case 463: // setxattrat(dfd, path, at_flags, name, args, size)
+        result = (dword_t) sys_setxattrat_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], raw_args[4], raw_args[5]); break;
+    case 464: // getxattrat(dfd, path, at_flags, name, args, size)
+        result = (dword_t) sys_getxattrat_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], raw_args[4], raw_args[5]); break;
+    case 465: // listxattrat(dfd, path, at_flags, list, size)
+        result = (dword_t) sys_listxattrat_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], raw_args[4]); break;
+    case 466: // removexattrat(dfd, path, at_flags, name)
+        result = (dword_t) sys_removexattrat_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3]); break;
+    case 467: // open_tree_attr(dfd, path, flags, attr, size)
+        result = (dword_t) sys_open_tree_attr_guest((fd_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3], raw_args[4]); break;
+    case 468: // file_getattr(dfd, path, attr, size, at_flags)
+        result = (dword_t) sys_file_getattr_guest((fd_t) raw_args[0], raw_args[1], raw_args[2],
+                raw_args[3], (dword_t) raw_args[4]); break;
+    case 469: // file_setattr(dfd, path, attr, size, at_flags)
+        result = (dword_t) sys_file_setattr_guest((fd_t) raw_args[0], raw_args[1], raw_args[2],
+                raw_args[3], (dword_t) raw_args[4]); break;
 
     // The io_* family. An aio_context_t is the address of the context's ring
     // page, so arg 0 is a full 64-bit guest address on every call after
@@ -342,7 +392,8 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 191: result = (dword_t) sys_semctl_guest((int_t) raw_args[0], (int_t) raw_args[1], (int_t) raw_args[2], raw_args[3]); break; // semctl (union semun in register)
     case 192: result = (dword_t) sys_semtimedop_guest((int_t) raw_args[0], raw_args[1], (uint_t) raw_args[2], raw_args[3]); break; // semtimedop
     case 193: result = (dword_t) sys_semop_guest((int_t) raw_args[0], raw_args[1], (uint_t) raw_args[2]); break; // semop
-    case 223: result = 0; break; // fadvise64: advisory, ignored (64-bit off/len args)
+    case 223: result = sys_fadvise((fd_t) raw_args[0], (sqword_t) raw_args[1], (sqword_t) raw_args[2], (dword_t) raw_args[3]); break; // fadvise64
+    case 292: result = (dword_t) sys_io_pgetevents_guest(raw_args[0], (sqword_t) raw_args[1], (sqword_t) raw_args[2], raw_args[3], raw_args[4], raw_args[5]); break; // io_pgetevents
     // -- OpenMinis-parity sweep (see the table comment) --
     // real implementations
     case 69: result = (dword_t) sys_preadv_guest((fd_t) raw_args[0], raw_args[1], (dword_t) raw_args[2], (off_t_) raw_args[3]); break; // preadv (arm64: 64-bit offset in single register)
@@ -353,6 +404,7 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 240: result = (dword_t) sys_rt_tgsigqueueinfo_guest((pid_t_) raw_args[0], (pid_t_) raw_args[1], (dword_t) raw_args[2], raw_args[3]); break; // rt_tgsigqueueinfo
     case 266: result = (dword_t) sys_clock_adjtime_amd64_guest((dword_t) raw_args[0], raw_args[1]); break; // clock_adjtime (EPERM inside)
     case 270: result = (dword_t) sys_process_vm_readv_guest((pid_t_) raw_args[0], raw_args[1], (dword_t) raw_args[2], raw_args[3], (dword_t) raw_args[4], (dword_t) raw_args[5]); break; // process_vm_readv
+    case 271: result = (dword_t) sys_process_vm_writev_guest((pid_t_) raw_args[0], raw_args[1], (dword_t) raw_args[2], raw_args[3], (dword_t) raw_args[4], (dword_t) raw_args[5]); break; // process_vm_writev
     case 279: result = (dword_t) sys_memfd_create_guest(raw_args[0], (uint_t) raw_args[1]); break; // memfd_create (was a silent stub)
     case 283: result = (dword_t) sys_membarrier((dword_t) raw_args[0], (dword_t) raw_args[1], 0); break; // membarrier (2-arg base ABI; 3rd reg is caller garbage)
     case 293: result = (dword_t) sys_rseq_guest(raw_args[0], (dword_t) raw_args[1], (dword_t) raw_args[2], (dword_t) raw_args[3]); break; // rseq
@@ -423,11 +475,10 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     // entry looked wired and did nothing.
     case 217: case 218:
     case 234: case 238: case 239: case 241: case 262:
-    case 263: case 271: case 273:
+    case 263: case 273:
     case 280: case 282:
     case 288: case 289: case 290: case 294:
     case 425: case 426: case 427:
-    case 449: // futex_waitv
         result = _ENOSYS; break;
     case 268: result = (dword_t) sys_setns((fd_t) raw_args[0], (dword_t) raw_args[1]); break; // setns
     case 438: result = (dword_t) sys_pidfd_getfd((fd_t) raw_args[0], (fd_t) raw_args[1], (dword_t) raw_args[2]); break; // pidfd_getfd

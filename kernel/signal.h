@@ -488,6 +488,10 @@ dword_t sys_rt_sigprocmask_guest(dword_t how, guest_addr_t set, guest_addr_t old
 dword_t sys_sigprocmask(dword_t how, addr_t set_addr, addr_t oldset_addr);
 dword_t sys_sigprocmask_guest(dword_t how, guest_addr_t set_addr, guest_addr_t oldset_addr);
 int_t sys_rt_sigpending(addr_t set_addr);
+int_t sys_sigpending(addr_t set_addr);
+dword_t sys_signal(dword_t signum, addr_t handler);
+dword_t sys_sgetmask(void);
+dword_t sys_ssetmask(dword_t mask);
 int_t sys_rt_sigpending_guest(guest_addr_t set_addr);
 
 static inline sigset_t_ sig_mask(int sig) {

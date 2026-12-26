@@ -1150,6 +1150,10 @@ static dword_t sys_ioctl_common(fd_t f, dword_t cmd, guest_addr_t arg) {
             return 0;
     }
     
+    int flags_res;
+    if (file_flags_ioctl(fd, cmd, arg, &flags_res))
+        return flags_res;
+
     dword_t res = 0;
     TASK_MAY_BLOCK {
         res = fd_ioctl(fd, cmd, arg);

@@ -112,6 +112,8 @@ struct futex {
 struct futex_wait {
     uint64_t magic;
     cond_t cond;
+    cond_t *wake;        // what a waker signals: `cond`, or for one of
+                         // futex_waitv's entries the first entry's
     struct futex *futex; // The futex on which the thread is waiting
     pthread_t thread;    // The thread that is waiting
     dword_t bitset;      // Match mask for FUTEX_WAIT_BITSET / WAKE_BITSET
@@ -121,6 +123,7 @@ struct futex_wait {
     // leaves pi_queue) once FUTEX_UNLOCK_PI has made it the owner.
     dword_t tid;
     bool pi_owned;
+    struct futex_key key; // futex_waitv only
 };
 
 // 0 = off, 1 = put the waiter on the heap, 2 = DECOY: do the same allocation
@@ -553,6 +556,7 @@ static int futex_wait_masked(guest_addr_t uaddr, dword_t op, dword_t val, struct
             .magic = FUTEX_WAIT_MAGIC,
             .cond = COND_INITIALIZER,
         };
+        w->wake = &w->cond;
         w->futex = futex;
         w->thread = pthread_self();
         w->bitset = bitset;
@@ -815,7 +819,7 @@ static int futex_wakelike(int op, guest_addr_t uaddr, dword_t wake_max, dword_t 
             list_remove(&wait->queue);
             continue;
         }
-        notify(&wait->cond);
+        notify(wait->wake);
         list_remove(&wait->queue);
         woken++;
     }
@@ -980,7 +984,7 @@ static int futex_wake_op(guest_addr_t uaddr, dword_t op_flags, dword_t wake_max,
             list_remove(&wait->queue);
             continue;
         }
-        notify(&wait->cond);
+        notify(wait->wake);
         list_remove(&wait->queue);
         woken++;
     }
@@ -1004,7 +1008,7 @@ static int futex_wake_op(guest_addr_t uaddr, dword_t op_flags, dword_t wake_max,
                 list_remove(&wait->queue);
                 continue;
             }
-            notify(&wait->cond);
+            notify(wait->wake);
             list_remove(&wait->queue);
             woken2++;
         }
@@ -1060,7 +1064,7 @@ static int futex_cmp_requeue(guest_addr_t uaddr1, dword_t op, dword_t val, guest
                 list_remove(&wait->queue);
                 continue;
             }
-            notify(&wait->cond);
+            notify(wait->wake);
             list_remove(&wait->queue);
             woken++;
         }
@@ -1578,6 +1582,8 @@ dword_t sys_futex(addr_t uaddr, dword_t op, dword_t val, addr_t timeout_or_val2,
 dword_t sys_futex_time64(addr_t uaddr, dword_t op, dword_t val, addr_t timeout_or_val2, addr_t uaddr2, dword_t val3) {
     return sys_futex_common(uaddr, op, val, timeout_or_val2, uaddr2, val3, true);
 }
+
+#include "kernel/futex/futex2.inc"
 
 // Linux's ROBUST_LIST_LIMIT: a corrupt or hostile list must not walk forever.
 #define ROBUST_LIST_LIMIT 2048

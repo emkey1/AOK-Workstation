@@ -284,7 +284,7 @@ static syscall_t arm64_syscall_table[470] = {
     [178] = (syscall_t) sys_gettid,
     [179] = (syscall_t) sys_sysinfo,
     // Socket syscalls: aarch64 has no socketcall() multiplexer, unlike i386
-    [223] = (syscall_t) syscall_success_stub, // fadvise64 (advisory; ignored)
+    [223] = (syscall_t) sys_fadvise64, // dispatched natively
     // SysV shm (aarch64 direct syscalls; i386 only has ipc(2)). All four
     // dispatch natively (full-width); entries needed to pass the NULL check.
     [194] = (syscall_t) sys_shmget,
@@ -394,7 +394,7 @@ static syscall_t arm64_syscall_table[470] = {
     [267] = (syscall_t) sys_syncfs,
     [268] = (syscall_t) sys_setns,
     [270] = (syscall_t) syscall_stub_silent, // process_vm_readv
-    [271] = (syscall_t) syscall_stub, // process_vm_writev
+    [271] = (syscall_t) sys_process_vm_writev,
     [272] = (syscall_t) sys_kcmp,
     [273] = (syscall_t) syscall_stub, // finit_module
     [274] = (syscall_t) sys_sched_setattr,
@@ -413,7 +413,7 @@ static syscall_t arm64_syscall_table[470] = {
     [288] = (syscall_t) syscall_stub, // pkey_mprotect
     [289] = (syscall_t) syscall_stub, // pkey_alloc
     [290] = (syscall_t) syscall_stub, // pkey_free
-    // rseq (293) and kexec_file_load (294) are covered by the [292 ... 423]
+    // rseq (293) and kexec_file_load (294) are covered by the [293 ... 423]
     // silent-stub range below; not listed individually (it would re-init them).
     // pidfd/io_uring/process_madvise: handle_asm_generic_native_syscall already
     // returns a clean ENOSYS for every one of these (its "clean ENOSYS" case
@@ -429,12 +429,12 @@ static syscall_t arm64_syscall_table[470] = {
     [425] = (syscall_t) syscall_stub_silent, // io_uring_setup
     [426] = (syscall_t) syscall_stub_silent, // io_uring_enter
     [427] = (syscall_t) syscall_stub_silent, // io_uring_register
-    [428] = (syscall_t) syscall_stub_silent, // open_tree (new mount API; util-linux falls back to mount(2) on ENOSYS)
+    [428] = (syscall_t) sys_open_tree,
     [429] = (syscall_t) sys_move_mount,
     [430] = (syscall_t) sys_fsopen,
     [431] = (syscall_t) sys_fsconfig,
     [432] = (syscall_t) sys_fsmount,
-    [433] = (syscall_t) syscall_stub_silent, // fspick
+    [433] = (syscall_t) sys_fspick,
     [434] = (syscall_t) sys_pidfd_open,
     [438] = (syscall_t) sys_pidfd_getfd,
     [440] = (syscall_t) sys_process_madvise, // 64-bit ABIs dispatch it natively
@@ -487,9 +487,10 @@ static syscall_t arm64_syscall_table[470] = {
     [283] = (syscall_t) syscall_stub_silent, // membarrier
     [285] = (syscall_t) sys_copy_file_range,
     [291] = (syscall_t) sys_statx_amd64,
+    [292] = (syscall_t) sys_io_pgetevents, // dispatched natively
     // Linux 5.x+ syscalls — mostly stubbed, letting glibc/musl fall back to
     // older ABI paths, matching this file's existing amd64 table policy.
-    [292 ... 423] = (syscall_t) syscall_stub_silent,
+    [293 ... 423] = (syscall_t) syscall_stub_silent,
     // 424-434 (io_uring_*, pidfd_*, new-mount-API) are set individually above;
     // no [425 ... 427] range here -- it would redundantly re-init those slots.
     [435] = (syscall_t) sys_clone3,
@@ -497,7 +498,7 @@ static syscall_t arm64_syscall_table[470] = {
     [437] = (syscall_t) sys_openat2,
     [439] = (syscall_t) sys_faccessat, // faccessat2 reuses sys_faccessat, matches i386/amd64 tables
     [441] = (syscall_t) sys_epoll_pwait2,
-    [449] = (syscall_t) syscall_stub_silent, // futex_waitv (native ENOSYS; glibc/musl fall back to plain FUTEX_WAIT)
+    [449] = (syscall_t) sys_futex_waitv,
     // 442-448, 450, 451, 453: real modern syscalls (mount_setattr, quotactl_fd,
     // landlock_*, memfd_secret, process_mrelease, set_mempolicy_home_node,
     // cachestat, map_shadow_stack) with no table entry at all -- falling
@@ -513,35 +514,35 @@ static syscall_t arm64_syscall_table[470] = {
     [445] = (syscall_t) syscall_stub_silent, // landlock_add_rule
     [446] = (syscall_t) syscall_stub_silent, // landlock_restrict_self
     [447] = (syscall_t) syscall_stub_silent, // memfd_secret
-    [448] = (syscall_t) syscall_stub_silent, // process_mrelease
+    [448] = (syscall_t) sys_process_mrelease,
     [450] = (syscall_t) syscall_stub_silent, // set_mempolicy_home_node
-    [451] = (syscall_t) syscall_stub_silent, // cachestat
+    [451] = (syscall_t) sys_cachestat,
     [453] = (syscall_t) syscall_stub_silent, // map_shadow_stack
     // 454-462: next batch of post-6.x syscalls (futex2 family, mount API
     // introspection, LSM self-attr API, memory sealing). Same treatment as
     // 442-453 above -- silent ENOSYS stubs with 0-arg classifier entries
     // below, not the "way out of table bounds" SIGSYS path (observed:
     // stress-ng's landlock/security probes hit mseal/462 this way).
-    [454] = (syscall_t) syscall_stub_silent, // futex_wake
-    [455] = (syscall_t) syscall_stub_silent, // futex_wait
-    [456] = (syscall_t) syscall_stub_silent, // futex_requeue
-    [457] = (syscall_t) syscall_stub_silent, // statmount
-    [458] = (syscall_t) syscall_stub_silent, // listmount
+    [454] = (syscall_t) sys_futex_wake2,
+    [455] = (syscall_t) sys_futex_wait2,
+    [456] = (syscall_t) sys_futex_requeue,
+    [457] = (syscall_t) sys_statmount,
+    [458] = (syscall_t) sys_listmount,
     [459] = (syscall_t) syscall_stub_silent, // lsm_get_self_attr
     [460] = (syscall_t) syscall_stub_silent, // lsm_set_self_attr
     [461] = (syscall_t) syscall_stub_silent, // lsm_list_modules
-    [462] = (syscall_t) syscall_stub_silent, // mseal
+    [462] = (syscall_t) sys_mseal,
     // 463-469: see the i386 table's matching comment (xattrat family,
     // open_tree_attr, file_getattr/file_setattr). This is the table that
     // took the observed hit: Arch aarch64 useradd -m probing getxattrat/464
     // fell off the old [463] bound into the SIGSYS "missing syscall" path.
     // 0-arg classifier entries below as usual for this ABI (riscv64 shares
     // both this table and the classifier).
-    [463] = (syscall_t) syscall_stub_silent, // setxattrat
-    [464] = (syscall_t) syscall_stub_silent, // getxattrat
-    [465] = (syscall_t) syscall_stub_silent, // listxattrat
-    [466] = (syscall_t) syscall_stub_silent, // removexattrat
-    [467] = (syscall_t) syscall_stub_silent, // open_tree_attr
-    [468] = (syscall_t) syscall_stub_silent, // file_getattr
-    [469] = (syscall_t) syscall_stub_silent, // file_setattr
+    [463] = (syscall_t) sys_setxattrat,
+    [464] = (syscall_t) sys_getxattrat,
+    [465] = (syscall_t) sys_listxattrat,
+    [466] = (syscall_t) sys_removexattrat,
+    [467] = (syscall_t) sys_open_tree_attr,
+    [468] = (syscall_t) sys_file_getattr,
+    [469] = (syscall_t) sys_file_setattr,
 };

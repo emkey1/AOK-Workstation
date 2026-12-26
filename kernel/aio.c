@@ -485,8 +485,8 @@ int_t sys_io_submit_guest(guest_addr_t ctx_id, sqword_t nr, guest_addr_t iocbpp)
 
 // --------------------------------------------------------------- getevents
 
-int_t sys_io_getevents_guest(guest_addr_t ctx_id, sqword_t min_nr, sqword_t nr,
-                       guest_addr_t events_addr, guest_addr_t timeout_addr) {
+static int_t io_getevents(enum guest_abi timeout_abi, guest_addr_t ctx_id, sqword_t min_nr,
+        sqword_t nr, guest_addr_t events_addr, guest_addr_t timeout_addr) {
     STRACE("io_getevents(%#llx, %lld, %lld, %#llx, %#llx)",
            (unsigned long long) ctx_id, (long long) min_nr, (long long) nr,
            (unsigned long long) events_addr, (unsigned long long) timeout_addr);
@@ -504,7 +504,7 @@ int_t sys_io_getevents_guest(guest_addr_t ctx_id, sqword_t min_nr, sqword_t nr,
         // sub-second timeout became "no timeout at all" and io_getevents
         // returned immediately instead of waiting. A caller polling an
         // otherwise-idle context with a 500ms budget got a busy loop.
-        if (read_guest_timespec_abi(current->abi, timeout_addr, &timeout_mem)) {
+        if (read_guest_timespec_abi(timeout_abi, timeout_addr, &timeout_mem)) {
             aio_ctx_put(ctx);
             return _EFAULT;
         }
@@ -556,6 +556,49 @@ int_t sys_io_getevents_guest(guest_addr_t ctx_id, sqword_t min_nr, sqword_t nr,
     return (int_t) copied;
 }
 
+int_t sys_io_getevents_guest(guest_addr_t ctx_id, sqword_t min_nr, sqword_t nr,
+                       guest_addr_t events_addr, guest_addr_t timeout_addr) {
+    return io_getevents(current->abi, ctx_id, min_nr, nr, events_addr, timeout_addr);
+}
+
+// io_pgetevents(2) is io_getevents with a signal mask for the wait, given as
+// pselect's is: a pointer to the mask's address and size.
+static int_t io_pgetevents(enum guest_abi timeout_abi, guest_addr_t ctx_id, sqword_t min_nr,
+        sqword_t nr, guest_addr_t events_addr, guest_addr_t timeout_addr, guest_addr_t sig_addr) {
+    struct timespec timeout;
+    if (timeout_addr != 0 && read_guest_timespec_abi(timeout_abi, timeout_addr, &timeout))
+        return _EFAULT;
+    qword_t mask_addr = 0, mask_size = 0;
+    if (sig_addr != 0 && guest_abi_is_64bit(current->abi)) {
+        qword_t sig[2];
+        if (user_get(sig_addr, sig))
+            return _EFAULT;
+        mask_addr = sig[0], mask_size = sig[1];
+    } else if (sig_addr != 0) {
+        dword_t sig[2];
+        if (user_get(sig_addr, sig))
+            return _EFAULT;
+        mask_addr = sig[0], mask_size = sig[1];
+    }
+    if (mask_addr != 0) {
+        sigset_t_ mask;
+        if (mask_size != sizeof(mask))
+            return _EINVAL;
+        if (user_get(mask_addr, mask))
+            return _EFAULT;
+        // (receive_signals puts the old one back, once it has seen what
+        // interrupted the wait.)
+        sigmask_set_temp(mask);
+    }
+    return signal_restart_or_eintr_nohand(
+            io_getevents(timeout_abi, ctx_id, min_nr, nr, events_addr, timeout_addr));
+}
+
+int_t sys_io_pgetevents_guest(guest_addr_t ctx_id, sqword_t min_nr, sqword_t nr,
+        guest_addr_t events_addr, guest_addr_t timeout_addr, guest_addr_t sig_addr) {
+    return io_pgetevents(current->abi, ctx_id, min_nr, nr, events_addr, timeout_addr, sig_addr);
+}
+
 int_t sys_io_cancel_guest(guest_addr_t ctx_id, guest_addr_t iocb_addr,
                     guest_addr_t result_addr) {
     STRACE("io_cancel(%#llx, %#llx, %#llx)", (unsigned long long) ctx_id,
@@ -591,6 +634,14 @@ int_t sys_io_submit(addr_t ctx_id, sdword_t nr, addr_t iocbpp) {
 int_t sys_io_getevents(addr_t ctx_id, sdword_t min_nr, sdword_t nr,
                        addr_t events_addr, addr_t timeout_addr) {
     return sys_io_getevents_guest(ctx_id, min_nr, nr, events_addr, timeout_addr);
+}
+int_t sys_io_pgetevents(addr_t ctx_id, sdword_t min_nr, sdword_t nr,
+                        addr_t events_addr, addr_t timeout_addr, addr_t sig_addr) {
+    return sys_io_pgetevents_guest(ctx_id, min_nr, nr, events_addr, timeout_addr, sig_addr);
+}
+int_t sys_io_pgetevents_time64(addr_t ctx_id, sdword_t min_nr, sdword_t nr,
+                               addr_t events_addr, addr_t timeout_addr, addr_t sig_addr) {
+    return io_pgetevents(GUEST_ABI_AMD64, ctx_id, min_nr, nr, events_addr, timeout_addr, sig_addr);
 }
 int_t sys_io_cancel(addr_t ctx_id, addr_t iocb_addr, addr_t result_addr) {
     return sys_io_cancel_guest(ctx_id, iocb_addr, result_addr);

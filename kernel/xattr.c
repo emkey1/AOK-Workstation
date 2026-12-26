@@ -153,10 +153,10 @@ static int target_from_fd(struct xattr_target *t, struct fd *fd) {
     return generic_fstat(fd, &t->stat);
 }
 
-static int target_from_path(struct xattr_target *t, const char *path, bool follow) {
+static int target_from_path(struct xattr_target *t, struct fd *at, const char *path, bool follow) {
     target_init(t);
     struct fd *fd = NULL;
-    int err = generic_xattr_lookup(AT_PWD, path, follow, &fd, &t->mount, t->path,
+    int err = generic_xattr_lookup(at, path, follow, &fd, &t->mount, t->path,
             &t->mount_flags, t->guest_path, &t->stat);
     if (err < 0)
         return err;
@@ -623,7 +623,7 @@ static dword_t sys_setxattr_path(guest_addr_t path_addr, guest_addr_t name_addr,
     STRACE("%ssetxattr(\"%s\", \"%s\", %#llx, %llu, %#x)", follow ? "" : "l", path, name,
             (unsigned long long) value_addr, (unsigned long long) size, flags);
     struct xattr_target t;
-    err = target_from_path(&t, path, follow);
+    err = target_from_path(&t, AT_PWD, path, follow);
     if (err >= 0)
         err = (int) setxattr_common(&t, name, value, size, (int) flags);
     target_release(&t);
@@ -692,7 +692,7 @@ static dword_t sys_getxattr_path(guest_addr_t path_addr, guest_addr_t name_addr,
     if (err < 0)
         return err;
     struct xattr_target t;
-    err = target_from_path(&t, path, follow);
+    err = target_from_path(&t, AT_PWD, path, follow);
     if (err < 0) {
         target_release(&t);
         return err;
@@ -761,7 +761,7 @@ static dword_t sys_listxattr_path(guest_addr_t path_addr, guest_addr_t list_addr
     STRACE("%slistxattr(\"%s\", %#llx, %llu)", follow ? "" : "l", path,
             (unsigned long long) list_addr, (unsigned long long) size);
     struct xattr_target t;
-    err = target_from_path(&t, path, follow);
+    err = target_from_path(&t, AT_PWD, path, follow);
     dword_t res = err < 0 ? (dword_t) err : listxattr_common(&t, list_addr, size);
     target_release(&t);
     return res;
@@ -799,7 +799,7 @@ static dword_t sys_removexattr_path(guest_addr_t path_addr, guest_addr_t name_ad
         return err;
     STRACE("%sremovexattr(\"%s\", \"%s\")", follow ? "" : "l", path, name);
     struct xattr_target t;
-    err = target_from_path(&t, path, follow);
+    err = target_from_path(&t, AT_PWD, path, follow);
     if (err >= 0)
         err = do_removexattr(&t, name);
     target_release(&t);
@@ -868,6 +868,10 @@ dword_t sys_lremovexattr(addr_t path, addr_t name) {
 dword_t sys_fremovexattr(fd_t fd, addr_t name) {
     return sys_fremovexattr_guest(fd, name);
 }
+
+#include "kernel/xattr/at.inc"
+
+#include "kernel/xattr/file_flags.inc"
 
 // ------------------------------------------------- exec and killpriv
 

@@ -27,6 +27,7 @@
 #define STATX_BLOCKS_      0x00000400U
 #define STATX_BASIC_STATS_ 0x000007ffU
 #define STATX_MNT_ID_ 0x00001000U
+#define STATX_MNT_ID_UNIQUE_ 0x4000
 
 #define AT_STATX_SYNC_TYPE_     0x6000
 
@@ -213,8 +214,6 @@ static int stat_convert_newstat(struct statbuf stat, struct newstat *out) {
     if (stat.dev > UINT32_MAX ||
             stat.mode > UINT16_MAX ||
             stat.nlink > UINT16_MAX ||
-            current_uid_shown(stat.uid) > UINT16_MAX ||
-            current_gid_shown(stat.gid) > UINT16_MAX ||
             stat.rdev > UINT32_MAX ||
             stat.size > UINT32_MAX ||
             stat.blksize > UINT32_MAX ||
@@ -230,8 +229,8 @@ static int stat_convert_newstat(struct statbuf stat, struct newstat *out) {
     newstat.ino = (dword_t) stat.inode;
     newstat.mode = stat.mode;
     newstat.nlink = stat.nlink;
-    newstat.uid = current_uid_shown(stat.uid);
-    newstat.gid = current_gid_shown(stat.gid);
+    newstat.uid = id_to16(current_uid_shown(stat.uid));
+    newstat.gid = id_to16(current_gid_shown(stat.gid));
     newstat.rdev = stat.rdev;
     newstat.size = stat.size;
     newstat.blksize = stat.blksize;
@@ -677,8 +676,10 @@ static dword_t sys_statx_guest_abi(fd_t at_f, guest_addr_t path_addr, dword_t fl
     // turned into -EUNATCH ("Protocol driver not attached"), which killed
     // every chase()-based open (system.conf, os-release, machine-id) during
     // Arch aarch64 boot. Report the same id mountinfo shows.
-    statx.stx_mask |= STATX_MNT_ID_;
-    statx.stx_mnt_id = (qword_t) mnt_id;
+    // One that is asked for the unique ID gets that instead (statmount(2)).
+    bool unique_id = (mask & STATX_MNT_ID_UNIQUE_) != 0;
+    statx.stx_mask |= unique_id ? STATX_MNT_ID_UNIQUE_ : STATX_MNT_ID_;
+    statx.stx_mnt_id = (qword_t) mnt_id + (unique_id ? MOUNT_ID_UNIQUE_BASE : 0);
     // Modern userspace (systemd's fd_is_mount_point()/path_is_mount_point())
     // determines mount-root-ness from this attribute bit instead of walking
     // /proc/self/mountinfo; leaving it unset made statx() on /proc, /sys, and
@@ -708,4 +709,58 @@ dword_t sys_statx_amd64_guest(fd_t at_f, guest_addr_t path_addr, dword_t flags, 
 
 dword_t sys_statx(fd_t at_f, addr_t path_addr, dword_t flags, dword_t mask, addr_t statxbuf_addr) {
     return sys_statx_guest(at_f, path_addr, flags, mask, statxbuf_addr);
+}
+
+// i386's first stat calls (18, 28 and 84), from before Linux 2.0. A device
+// number is a byte of each half, and an inode number that does not fit loses its
+// top half, as in stat_convert_newstat above.
+static word_t old_dev(qword_t dev) {
+    return (word_t) (dev_major((dev_t_) dev) << 8 | dev_minor((dev_t_) dev));
+}
+
+static dword_t put_oldstat(const struct statbuf *stat, addr_t statbuf_addr) {
+    if (stat->nlink > UINT16_MAX || stat->size > INT32_MAX)
+        return _EOVERFLOW;
+    struct oldstat out = {
+        .dev = old_dev(stat->dev),
+        .ino = (word_t) stat->inode,
+        .mode = (word_t) stat->mode,
+        .nlink = (word_t) stat->nlink,
+        .uid = id_to16(current_uid_shown(stat->uid)),
+        .gid = id_to16(current_gid_shown(stat->gid)),
+        .rdev = old_dev(stat->rdev),
+        .size = (uint_t) stat->size,
+        .atime = (uint_t) stat->atime,
+        .mtime = (uint_t) stat->mtime,
+        .ctime = (uint_t) stat->ctime,
+    };
+    return user_put(statbuf_addr, out) ? _EFAULT : 0;
+}
+
+static dword_t oldstat_path(addr_t path_addr, addr_t statbuf_addr, int flags) {
+    char path[MAX_PATH];
+    struct fd *at;
+    int err = stat_path_begin(AT_FDCWD_, path_addr, flags, path, &at);
+    if (err != 0)
+        return err;
+    STRACE("oldstat(\"%s\", %#x, %#x)", path, statbuf_addr, flags);
+    struct statbuf stat = {};
+    err = generic_statat(at, path, &stat, flags);
+    return err < 0 ? (dword_t) err : put_oldstat(&stat, statbuf_addr);
+}
+
+dword_t sys_oldstat(addr_t path_addr, addr_t statbuf_addr) {
+    return oldstat_path(path_addr, statbuf_addr, 0);
+}
+dword_t sys_oldlstat(addr_t path_addr, addr_t statbuf_addr) {
+    return oldstat_path(path_addr, statbuf_addr, AT_SYMLINK_NOFOLLOW_);
+}
+dword_t sys_oldfstat(fd_t f, addr_t statbuf_addr) {
+    STRACE("oldfstat(%d, %#x)", f, statbuf_addr);
+    struct fd *fd = f_get(f);
+    if (fd == NULL)
+        return _EBADF;
+    struct statbuf stat = {};
+    int err = generic_fstat(fd, &stat);
+    return err < 0 ? (dword_t) err : put_oldstat(&stat, statbuf_addr);
 }

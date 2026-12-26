@@ -110,13 +110,13 @@ static syscall_t amd64_syscall_table[470] = {
     [99] = (syscall_t) sys_sysinfo,
     [100] = (syscall_t) sys_times,
     [101] = (syscall_t) sys_ptrace,
-    [102] = (syscall_t) sys_getuid,
+    [102] = (syscall_t) sys_getuid32,
     [103] = (syscall_t) sys_syslog,
-    [104] = (syscall_t) sys_getgid,
+    [104] = (syscall_t) sys_getgid32,
     [105] = (syscall_t) sys_setuid,
     [106] = (syscall_t) sys_setgid,
-    [107] = (syscall_t) sys_geteuid,
-    [108] = (syscall_t) sys_getegid,
+    [107] = (syscall_t) sys_geteuid32,
+    [108] = (syscall_t) sys_getegid32,
     [109] = (syscall_t) sys_setpgid,
     [110] = (syscall_t) sys_getppid,
     [111] = (syscall_t) sys_getpgrp,
@@ -205,7 +205,7 @@ static syscall_t amd64_syscall_table[470] = {
     [213] = (syscall_t) sys_epoll_create0,
     [217] = (syscall_t) sys_getdents64,
     [218] = (syscall_t) sys_set_tid_address,
-    [221] = (syscall_t) syscall_success_stub, // fadvise64 (advisory; ignored)
+    [221] = (syscall_t) sys_fadvise64, // dispatched natively
     [222] = (syscall_t) sys_timer_create_amd64,
     // amd64 struct itimerspec uses 64-bit fields == the time64 layout; use the
     // 64-bit settime/gettime so the value isn't read/written as 32-bit.
@@ -297,6 +297,7 @@ static syscall_t amd64_syscall_table[470] = {
     [308] = (syscall_t) sys_setns,
     [309] = (syscall_t) sys_getcpu, // dispatched natively (full-width pointers)
     [310] = (syscall_t) sys_process_vm_readv,
+    [311] = (syscall_t) sys_process_vm_writev,
     [312] = (syscall_t) sys_kcmp,
     [314] = (syscall_t) sys_sched_setattr,
     [315] = (syscall_t) sys_sched_getattr,
@@ -310,6 +311,7 @@ static syscall_t amd64_syscall_table[470] = {
     [327] = (syscall_t) sys_preadv2_amd64,
     [328] = (syscall_t) sys_pwritev2_amd64,
     [332] = (syscall_t) sys_statx_amd64,
+    [333] = (syscall_t) sys_io_pgetevents, // dispatched natively
     [334] = (syscall_t) sys_rseq,
     // 403-423 are i386's *_time64 calls. x86_64 has no system calls
     // there (its time_t was always 64-bit) and Linux answers ENOSYS.
@@ -317,12 +319,12 @@ static syscall_t amd64_syscall_table[470] = {
     [425] = (syscall_t) syscall_stub_silent, // io_uring_setup
     [426] = (syscall_t) syscall_stub_silent, // io_uring_enter
     [427] = (syscall_t) syscall_stub_silent, // io_uring_register
-    [428] = (syscall_t) syscall_stub_silent, // open_tree (new mount API; util-linux falls back to mount(2) on ENOSYS)
+    [428] = (syscall_t) sys_open_tree,
     [429] = (syscall_t) sys_move_mount,
     [430] = (syscall_t) sys_fsopen,
     [431] = (syscall_t) sys_fsconfig,
     [432] = (syscall_t) sys_fsmount,
-    [433] = (syscall_t) syscall_stub_silent, // fspick
+    [433] = (syscall_t) sys_fspick,
     [434] = (syscall_t) sys_pidfd_open,
     [435] = (syscall_t) sys_clone3,
     [436] = (syscall_t) sys_close_range,
@@ -344,31 +346,31 @@ static syscall_t amd64_syscall_table[470] = {
     [445] = (syscall_t) syscall_stub_silent, // landlock_add_rule
     [446] = (syscall_t) syscall_stub_silent, // landlock_restrict_self
     [447] = (syscall_t) syscall_stub_silent, // memfd_secret
-    [448] = (syscall_t) syscall_stub_silent, // process_mrelease
-    [449] = (syscall_t) syscall_stub_silent, // futex_waitv
+    [448] = (syscall_t) sys_process_mrelease,
+    [449] = (syscall_t) sys_futex_waitv,
     [450] = (syscall_t) syscall_stub_silent, // set_mempolicy_home_node
-    [451] = (syscall_t) syscall_stub_silent, // cachestat
+    [451] = (syscall_t) sys_cachestat,
     [452] = (syscall_t) sys_fchmodat2,
     [453] = (syscall_t) syscall_stub_silent, // map_shadow_stack
     // 454-462: see arm64_syscall_table's matching comment (futex2 family,
     // mount API introspection, LSM self-attr API, memory sealing).
-    [454] = (syscall_t) syscall_stub_silent, // futex_wake
-    [455] = (syscall_t) syscall_stub_silent, // futex_wait
-    [456] = (syscall_t) syscall_stub_silent, // futex_requeue
-    [457] = (syscall_t) syscall_stub_silent, // statmount
-    [458] = (syscall_t) syscall_stub_silent, // listmount
+    [454] = (syscall_t) sys_futex_wake2,
+    [455] = (syscall_t) sys_futex_wait2,
+    [456] = (syscall_t) sys_futex_requeue,
+    [457] = (syscall_t) sys_statmount,
+    [458] = (syscall_t) sys_listmount,
     [459] = (syscall_t) syscall_stub_silent, // lsm_get_self_attr
     [460] = (syscall_t) syscall_stub_silent, // lsm_set_self_attr
     [461] = (syscall_t) syscall_stub_silent, // lsm_list_modules
-    [462] = (syscall_t) syscall_stub_silent, // mseal
+    [462] = (syscall_t) sys_mseal,
     // 463-469: see the i386 table's matching comment (xattrat family,
     // open_tree_attr, file_getattr/file_setattr). 0-arg classifier entries
     // below as usual for this ABI.
-    [463] = (syscall_t) syscall_stub_silent, // setxattrat
-    [464] = (syscall_t) syscall_stub_silent, // getxattrat
-    [465] = (syscall_t) syscall_stub_silent, // listxattrat
-    [466] = (syscall_t) syscall_stub_silent, // removexattrat
-    [467] = (syscall_t) syscall_stub_silent, // open_tree_attr
-    [468] = (syscall_t) syscall_stub_silent, // file_getattr
-    [469] = (syscall_t) syscall_stub_silent, // file_setattr
+    [463] = (syscall_t) sys_setxattrat,
+    [464] = (syscall_t) sys_getxattrat,
+    [465] = (syscall_t) sys_listxattrat,
+    [466] = (syscall_t) sys_removexattrat,
+    [467] = (syscall_t) sys_open_tree_attr,
+    [468] = (syscall_t) sys_file_getattr,
+    [469] = (syscall_t) sys_file_setattr,
 };

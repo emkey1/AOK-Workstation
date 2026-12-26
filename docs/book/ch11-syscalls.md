@@ -134,9 +134,9 @@ statement about the caller:
   are deliberately absent.
 - **`syscall_stub_silent`** returns `ENOSYS` without logging, and the entries
   using it carry their justification: `io_uring_setup`, `io_uring_enter`,
-  `io_uring_register` ("so liburing/cmake fall back to epoll"), `open_tree`,
-  `fspick`,
-  `pidfd_getfd`, `process_madvise`.
+  `io_uring_register` ("so liburing/cmake fall back to epoll"),
+  `pidfd_getfd`, `process_madvise`. (`open_tree` and `fspick` were here until
+  December 2026, when both were written.)
 
 The silent set is the interesting one. Those are calls that well-written modern
 software probes on startup and handles the absence of. Logging them would

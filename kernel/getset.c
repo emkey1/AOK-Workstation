@@ -677,18 +677,10 @@ dword_t sys_getuid32(void) {
     STRACE("getuid32()");
     return current_uid_shown(current->uid);
 }
-dword_t sys_getuid(void) {
-    STRACE("getuid()");
-    return current_uid_shown(current->uid) & 0xffff;
-}
 
 dword_t sys_geteuid32(void) {
     STRACE("geteuid32()");
     return current_uid_shown(current->euid);
-}
-dword_t sys_geteuid(void) {
-    STRACE("geteuid()");
-    return current_uid_shown(current->euid) & 0xffff;
 }
 
 int_t sys_setuid(uid_t_ uid) {
@@ -813,18 +805,10 @@ dword_t sys_getgid32(void) {
     STRACE("getgid32()");
     return current_gid_shown(current->gid);
 }
-dword_t sys_getgid(void) {
-    STRACE("getgid()");
-    return current_gid_shown(current->gid) & 0xffff;
-}
 
 dword_t sys_getegid32(void) {
     STRACE("getegid32()");
     return current_gid_shown(current->egid);
-}
-dword_t sys_getegid(void) {
-    STRACE("getegid()");
-    return current_gid_shown(current->egid) & 0xffff;
 }
 
 int_t sys_setgid(uid_t_ gid) {
@@ -927,6 +911,8 @@ int_t sys_getgroups(dword_t size, addr_t list) {
 
 int_t sys_getgroups_guest(dword_t size, guest_addr_t list) {
     STRACE("getgroups(%d, %#x)", size, list);
+    if ((int_t) size < 0)
+        return _EINVAL;
     if (size == 0)
         return current->ngroups;
     if (size < current->ngroups)
@@ -952,15 +938,45 @@ int_t sys_setgroups(dword_t size, addr_t list) {
     return sys_setgroups_guest(size, list);
 }
 
-int_t sys_setgroups_guest(dword_t size, guest_addr_t list) {
-    STRACE("setgroups(%d, %#x)", size, list);
+// May the caller set `size` groups at all?
+static int setgroups_check(dword_t size) {
     // In a user namespace, only once its gid map is written and setgroups
     // has not been denied there (/proc/<pid>/setgroups): dropping a group
     // is otherwise a way past a file's group-deny bits.
     if (!current_can_setgids() || !user_ns_may_setgroups(current_user_ns()))
         return _EPERM;
-    if (size > MAX_GROUPS)
-        return _EINVAL;
+    return size > MAX_GROUPS ? _EINVAL : 0;
+}
+
+static int compare_ids(const void *a, const void *b) {
+    uid_t_ x = *(const uid_t_ *) a, y = *(const uid_t_ *) b;
+    return (x > y) - (x < y);
+}
+
+// Take `groups`, as the caller names them and allocated by it.
+static int setgroups_take(dword_t size, uid_t_ *groups) {
+    for (unsigned i = 0; i < size; i++) {
+        STRACE(" %d", groups[i]);
+        groups[i] = current_make_kgid(groups[i]);
+        if (groups[i] == USER_NS_INVALID_ID) {
+            free(groups);
+            return _EINVAL;
+        }
+    }
+    // In order, as Linux keeps them and getgroups shows them.
+    if (size > 1)
+        qsort(groups, size, sizeof(*groups), compare_ids);
+    free(current->groups);
+    current->groups = groups;
+    current->ngroups = size;
+    return 0;
+}
+
+int_t sys_setgroups_guest(dword_t size, guest_addr_t list) {
+    STRACE("setgroups(%d, %#x)", size, list);
+    int err = setgroups_check(size);
+    if (err < 0)
+        return err;
     // Built to the side and swapped in, so a faulting list leaves the current
     // group set intact rather than half-overwritten.
     uid_t_ *groups = NULL;
@@ -973,19 +989,10 @@ int_t sys_setgroups_guest(dword_t size, guest_addr_t list) {
             return _EFAULT;
         }
     }
-    for (unsigned i = 0; i < size; i++) {
-        STRACE(" %d", groups[i]);
-        groups[i] = current_make_kgid(groups[i]);
-        if (groups[i] == USER_NS_INVALID_ID) {
-            free(groups);
-            return _EINVAL;
-        }
-    }
-    free(current->groups);
-    current->groups = groups;
-    current->ngroups = size;
-    return 0;
+    return setgroups_take(size, groups);
 }
+
+#include "kernel/getset/ids16.inc"
 
 // this does not really work
 int_t sys_capget(addr_t header_addr, addr_t data_addr) {

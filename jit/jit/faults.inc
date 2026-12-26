@@ -374,8 +374,10 @@ static void jit_install_host_fault_sigaction(void) {
 // plus the one-time process-wide sigaction. Called once per JIT pthread. The
 // altstack is a thread-local array so it is reclaimed automatically at thread
 // exit (no per-thread malloc leak across churny fork/exec/thread workloads).
+// Aligned as a stack is: AddressSanitizer stops on one that is not, and where a
+// char array lands depends on what other thread-local variables there are.
 static void jit_install_host_fault_signal_handler(void) {
-    static __thread char alt_stack[128 * 1024];
+    static __thread _Alignas(16) char alt_stack[128 * 1024];
     stack_t ss = {0};
     ss.ss_sp = alt_stack;
     ss.ss_size = sizeof(alt_stack);

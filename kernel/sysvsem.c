@@ -349,18 +349,27 @@ int_t sys_semop_guest(int_t semid, guest_addr_t sops_addr, uint_t nsops) {
 // took, or forever. That is the one thing the call exists to avoid -- every
 // user of it is a program that has decided it would rather give up than hang,
 // and it was given the hang anyway, with no way to tell.
-int_t sys_semtimedop_guest(int_t semid, guest_addr_t sops_addr, uint_t nsops,
-                           guest_addr_t timeout_addr) {
+static int_t semtimedop(enum guest_abi abi, int_t semid, guest_addr_t sops_addr, uint_t nsops,
+                        guest_addr_t timeout_addr) {
     if (timeout_addr == 0)
         return semop_common(semid, sops_addr, nsops, NULL);
 
     struct timespec timeout;
-    if (read_guest_timespec_abi(current->abi, timeout_addr, &timeout))
+    if (read_guest_timespec_abi(abi, timeout_addr, &timeout))
         return _EFAULT;
     if (timeout.tv_sec < 0 || timeout.tv_nsec < 0 || timeout.tv_nsec >= 1000000000)
         return _EINVAL;
     struct timespec deadline = timespec_add(timespec_now(CLOCK_MONOTONIC), timeout);
     return semop_common(semid, sops_addr, nsops, &deadline);
+}
+
+int_t sys_semtimedop_guest(int_t semid, guest_addr_t sops_addr, uint_t nsops,
+                           guest_addr_t timeout_addr) {
+    return semtimedop(current->abi, semid, sops_addr, nsops, timeout_addr);
+}
+
+int_t sys_semtimedop_time64(int_t semid, addr_t sops_addr, dword_t nsops, addr_t timeout_addr) {
+    return semtimedop(GUEST_ABI_AMD64, semid, sops_addr, nsops, timeout_addr);
 }
 
 struct semid64_ds_i386_ {

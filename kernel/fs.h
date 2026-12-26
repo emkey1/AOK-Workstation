@@ -416,6 +416,15 @@ struct mount_info {
 int mount_snapshot(struct mount_info **out, size_t *count_out);
 // A mount's ID, as mountinfo and statx report it; see fs/mount.c.
 int mount_id(struct mount *mount);
+// The ID STATX_MNT_ID_UNIQUE, statmount(2) and listmount(2) know a mount by is
+// its ID plus this. As on Linux no such ID is one that mountinfo could print.
+#define MOUNT_ID_UNIQUE_BASE (1ull << 31)
+// As mountinfo has them (fs/proc/root.c): a mount's point as it is from a
+// root, false for one outside it, in a MAX_PATH + 1 buffer; its filesystem's
+// name; and what it is mounted on, for which the caller holds mounts_lock.
+bool proc_mount_point_in_root(const char *point, const char *root, char *out);
+const char *mount_fs_name(const struct mount *mount);
+int proc_mountinfo_parent_id(struct mount *target);
 // Rewrite an origin-relative path to its full path through `bind`, a bind
 // mount of `origin` the caller holds a reference on. A lazily unmounted bind
 // has no path: with `detached` NULL that is false, and otherwise the path is
@@ -437,14 +446,25 @@ bool fd_is_opath_link(struct fd *fd);
 bool fd_is_opath_held(struct fd *fd);
 struct fd *fd_opath_held_target(struct fd *fd);
 struct fd *opath_link_fd_create(struct mount *mount, const char *path);
+// An O_PATH descriptor on what `fd` is open on, whatever that is; `flags` are
+// what F_GETFL then says. As an O_PATH open of /proc/self/fd/N makes one.
+struct fd *generic_opath_of(struct fd *fd, int flags);
+// Take apart the mount tree whose top has this ID, if nothing has placed it.
+// fs/mount/tree.inc.
+void mount_tree_dissolve(int id);
 int opath_link_fstat(struct fd *fd, struct statbuf *stat);
 struct mount *opath_link_get_mount(struct fd *fd);
 int opath_link_setattr(struct fd *fd, struct attr attr);
 int opath_link_utime(struct fd *fd, struct timespec atime, struct timespec mtime);
 ssize_t opath_link_readlink(struct fd *fd, char *buf, size_t bufsize);
 
-// The name to report for a mount in /proc/mounts and /proc/self/mountinfo.
+// The name to report for a mount in /proc/mounts and /proc/self/mountinfo. A bind
+// is a mount of the same filesystem as what it was made from, so it reports that
+// one's, as on Linux; which directory of it the bind shows is mountinfo's root
+// field. (Not for a /dev of our own, which has a name although it is a bind.)
 static inline const char *mount_display_source(struct mount *mount) {
+    if (mount->bind_origin != NULL && mount->display_source == NULL)
+        mount = mount->bind_origin;
     return mount->display_source != NULL ? mount->display_source : mount->source;
 }
 

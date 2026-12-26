@@ -290,6 +290,18 @@ static struct fd *procfd_open_path(struct fd *fd, int flags) {
     return reopened;
 }
 
+// See kernel/fs.h.
+struct fd *generic_opath_of(struct fd *fd, int flags) {
+    if (fd->mount == NULL && !fd_is_opath_link(fd))
+        return opath_held_fd_create(fd_retain(fd_is_opath_held(fd) ? fd->opath_held.target : fd), flags);
+    struct fd *handle = procfd_open_path(fd, flags);
+    if (handle != NULL)
+        return handle;
+    char path[MAX_PATH];
+    int err = generic_getpath(fd, path);
+    return err < 0 ? ERR_PTR(err) : generic_open_realroot(path, flags, 0);
+}
+
 static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) {
     // O_NOFOLLOW must fail the open with ELOOP and O_PATH|O_NOFOLLOW must
     // open the magic symlink itself; both operate on the link, not the

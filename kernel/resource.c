@@ -1217,7 +1217,9 @@ int_t sys_sched_rr_get_interval(pid_t_ pid, addr_t tp_addr) {
     return sys_sched_rr_get_interval_guest(pid, tp_addr);
 }
 
-int_t sys_sched_rr_get_interval_guest(pid_t_ pid, guest_addr_t tp_addr) {
+static int_t sched_rr_get_interval(enum guest_abi abi, pid_t_ pid, guest_addr_t tp_addr) {
+    if (pid < 0)
+        return _EINVAL;
     if (pid != 0) {
         struct task *task = pid_get_task_ref(pid);
         if (task == NULL)
@@ -1225,7 +1227,7 @@ int_t sys_sched_rr_get_interval_guest(pid_t_ pid, guest_addr_t tp_addr) {
         task_ref_cnt_mod(task, -1);
     }
     // Default RR quantum is 100ms (same as Linux SCHED_RR default)
-    if (guest_abi_is_64bit(current->abi)) {
+    if (guest_abi_is_64bit(abi)) {
         struct timespec64_ tp = { .sec = 0, .nsec = 100000000 };
         if (user_put(tp_addr, tp))
             return _EFAULT;
@@ -1234,6 +1236,33 @@ int_t sys_sched_rr_get_interval_guest(pid_t_ pid, guest_addr_t tp_addr) {
         if (user_put(tp_addr, tp))
             return _EFAULT;
     }
+    return 0;
+}
+
+int_t sys_sched_rr_get_interval_guest(pid_t_ pid, guest_addr_t tp_addr) {
+    return sched_rr_get_interval(current->abi, pid, tp_addr);
+}
+
+int_t sys_sched_rr_get_interval_time64(pid_t_ pid, addr_t tp_addr) {
+    return sched_rr_get_interval(GUEST_ABI_AMD64, pid, tp_addr);
+}
+
+// nice(2), which i386 has as a call of its own. It answers 0, not the new value,
+// and refuses with EPERM where setpriority says EACCES.
+int_t sys_nice(int_t increment) {
+    STRACE("nice(%d)", increment);
+    if (increment > 40)
+        increment = 40;
+    if (increment < -40)
+        increment = -40;
+    int_t nice = current->nice + increment;
+    if (nice > 19)
+        nice = 19;
+    if (nice < -20)
+        nice = -20;
+    if (increment < 0 && !current_capable(CAP_SYS_NICE_) && !sched_nice_allowed(current, nice))
+        return _EPERM;
+    current->nice = nice;
     return 0;
 }
 

@@ -143,6 +143,8 @@ int fd_close(struct fd *fd) {
             mount_release(fd->mount);
         if (fd->bind_mount)
             mount_release(fd->bind_mount);
+        if (fd->owned_mount != 0)
+            mount_tree_dissolve(fd->owned_mount);
         free(fd);
 //        fd = NULL; // KLUGE?
     }

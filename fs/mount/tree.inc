@@ -119,6 +119,35 @@ static bool mount_point_below(const char *point, const char *top, size_t top_len
     return strncmp(point, top, top_len) == 0 && point[top_len] == '/';
 }
 
+// A mount nothing has placed yet: what fsmount() made, or part of a tree
+// open_tree() cloned. (Detached for neither of the other two reasons.)
+static bool mount_is_unplaced(const struct mount *mount) {
+    return mount->detached && mount->covered_by == 0 && !mount->lazy_umount;
+}
+// ...and the top of it, which is at the staging point itself.
+static bool mount_is_unplaced_top(const struct mount *mount) {
+    return mount_is_unplaced(mount) &&
+        mount_staging_point_len(mount->point, mount->point_len) == mount->point_len;
+}
+
+// Is `mount` mounted below `point`, a place in `top`? Caller holds mounts_lock.
+static bool mount_below_locked(const struct mount *mount, const struct mount *top,
+        const char *point, size_t len) {
+    if (mount == top || !mount_point_below(mount->point, point, len) ||
+            !mount_points_same_tree(mount->point, mount->point_len, point, len))
+        return false;
+    return mount_is_unplaced(top) ? mount_is_unplaced(mount) :
+        !mount->detached && !mount->lazy_umount;
+}
+
+static struct mount *mount_by_id_locked(int id) {
+    struct mount *mount;
+    list_for_each_entry(&mounts, mount, mounts)
+        if (id > 0 && mount->id == id)
+            return mount;
+    return NULL;
+}
+
 static int mount_subtree_collect_locked(const struct mount *top, const char *old_point,
         const char *new_point, struct mount_subtree *tree) {
     *tree = (struct mount_subtree) {};
@@ -126,8 +155,7 @@ static int mount_subtree_collect_locked(const struct mount *top, const char *old
     struct mount *mount;
     size_t n = 0;
     list_for_each_entry(&mounts, mount, mounts)
-        if (mount != top && !mount->detached && !mount->lazy_umount &&
-                mount_point_below(mount->point, old_point, old_len))
+        if (mount_below_locked(mount, top, old_point, old_len))
             n++;
     if (n == 0)
         return 0;
@@ -138,8 +166,7 @@ static int mount_subtree_collect_locked(const struct mount *top, const char *old
         return _ENOMEM;
     }
     list_for_each_entry(&mounts, mount, mounts) {
-        if (mount == top || mount->detached || mount->lazy_umount ||
-                !mount_point_below(mount->point, old_point, old_len))
+        if (!mount_below_locked(mount, top, old_point, old_len))
             continue;
         const char *rest = mount->point + old_len;
         size_t len = new_len + strlen(rest);
@@ -729,6 +756,36 @@ static bool mount_detach_below(const char *point) {
         }
     }
     return any;
+}
+
+// Take apart a tree nothing placed, whose descriptor has been closed: what
+// fsmount() or open_tree() made. Each mount goes as a lazy unmount takes one,
+// so what is open in it goes on working. Caller holds mounts_lock.
+static void mount_tree_dissolve_locked(struct mount *top) {
+    if (!mount_is_unplaced_top(top))
+        return;
+    bool again = true;
+    while (again) {
+        again = false;
+        struct mount *below;
+        list_for_each_entry(&mounts, below, mounts) {
+            if (!mount_below_locked(below, top, top->point, top->point_len))
+                continue;
+            mount_detach_one(below);
+            again = true;
+            break;
+        }
+    }
+    mount_detach_one(top);
+}
+
+// The same for the mount with this ID, if it is still there and unplaced.
+void mount_tree_dissolve(int id) {
+    lock(&mounts_lock, 0);
+    struct mount *top = mount_by_id_locked(id);
+    if (top != NULL)
+        mount_tree_dissolve_locked(top);
+    unlock(&mounts_lock);
 }
 
 // umount2(MNT_DETACH) -- `umount -l`. The point of a lazy unmount is that it

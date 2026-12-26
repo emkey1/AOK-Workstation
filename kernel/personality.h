@@ -13,6 +13,8 @@
 // privileged program -- READ_IMPLIES_EXEC, ADDR_NO_RANDOMIZE,
 // ADDR_COMPAT_LAYOUT, MMAP_PAGE_ZERO -- or its caller could hand it an
 // executable heap or a predictable layout.
+// select and ppoll leave the caller's timeout as it was (kernel/poll.c).
+#define STICKY_TIMEOUTS_ 0x4000000
 #define PER_CLEAR_ON_SETID_ 0x0740000
 
 // /proc/sys/kernel/randomize_va_space: 0 lays every process out the same way

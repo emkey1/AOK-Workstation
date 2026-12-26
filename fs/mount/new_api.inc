@@ -3,7 +3,11 @@
 // helpers, which one translation unit keeps private and inlinable.
 
 static int fscontext_close(struct fd *fd) {
-    free(fd->data);
+    struct fscontext_data *data = fd->data;
+    // Made, and never asked for by fsmount: nothing else can reach it.
+    if (data->created && !data->mounted && data->mount_id != 0)
+        mount_tree_dissolve(data->mount_id);
+    free(data);
     return 0;
 }
 
@@ -214,6 +218,7 @@ dword_t sys_fsconfig_guest(fd_t f, dword_t cmd, guest_addr_t key_addr, guest_add
             }
             if (strcmp(key, "ro") == 0 || strcmp(key, "rw") == 0) {
                 data->readonly = key[1] == 'o';
+                data->readonly_asked = true;
                 return 0;
             }
             if (strcmp(key, "source") == 0) {
@@ -298,6 +303,7 @@ dword_t sys_fsconfig_guest(fd_t f, dword_t cmd, guest_addr_t key_addr, guest_add
             data->created = true;
             // Consumed: what is set from here on is for a reconfigure.
             data->options[0] = '\0';
+            data->readonly = false;
             proc_mountinfo_notify_changed();
             return 0;
         }
@@ -305,35 +311,35 @@ dword_t sys_fsconfig_guest(fd_t f, dword_t cmd, guest_addr_t key_addr, guest_add
             if (!data->created)
                 return _EINVAL;
             lock(&mounts_lock, 0);
-            struct mount *mount;
-            bool found = false;
+            struct mount *mount = mount_by_id_locked(data->mount_id);
+            // The filesystem is that of what a bind is a bind of.
+            struct mount *sb = mount == NULL ? NULL : mount_fs_origin(mount);
+            // Read-only or not is changed only once somebody has said which;
+            // but what was said is for one reconfigure, and saying nothing
+            // after that means writable (measured on Linux 6.18).
+            int flags = 0;
+            if (mount != NULL)
+                flags = !data->readonly_asked ? mount->flags :
+                    (mount->flags & ~MS_READONLY_) | (data->readonly ? MS_READONLY_ : 0);
             int err = 0;
-            list_for_each_entry(&mounts, mount, mounts) {
-                if (mount->id == data->mount_id) {
-                    // (The context may have been handed to someone else.)
-                    if (!mount_sb_admin(mount)) {
-                        err = _EPERM;
-                        found = true;
-                        break;
-                    }
-                    if (mount->fs == &overlayfs && !data->readonly && !overlay_is_writable(mount))
-                        err = _EROFS;
-                    else if (mount->fs->remount != NULL && data->options[0] != '\0')
-                        err = mount->fs->remount(mount, data->options);
-                    if (err == 0)
-                        mount->flags = (mount->flags & ~MS_READONLY_) |
-                            (data->readonly ? MS_READONLY_ : 0);
-                    found = true;
-                    break;
-                }
-            }
+            if (mount == NULL)
+                err = _EINVAL;
+            // (The context may have been handed to someone else.)
+            else if (!mount_sb_admin(mount) || (mount->locked_flags & ~flags & MS_READONLY_))
+                err = _EPERM;
+            else if (sb->fs == &overlayfs && !(flags & MS_READONLY_) && !overlay_is_writable(sb))
+                err = _EROFS;
+            else if (sb->fs->remount != NULL && data->options[0] != '\0')
+                err = sb->fs->remount(sb, data->options);
+            if (err == 0)
+                mount->flags = flags;
             unlock(&mounts_lock);
             if (err < 0)
                 return err;
             data->options[0] = '\0';
-            if (found)
-                proc_mountinfo_notify_changed();
-            return found ? 0 : _EINVAL;
+            data->readonly = false;
+            proc_mountinfo_notify_changed();
+            return 0;
         }
         default:
             return 0; // lenient: unrecognized cmd accepted as a no-op
@@ -401,6 +407,9 @@ fd_t sys_fsmount_guest(fd_t f, dword_t flags, dword_t attr_flags) {
     struct fscontext_data *data = fd->data;
     if (!data->created)
         return _EINVAL;
+    // One mount for each context, and none for a filesystem fspick() found.
+    if (data->mounted)
+        return _EBUSY;
 
     if (data->binfmt_misc) {
         // There is no staged mount to hand back: fsconfig(CREATE) above already
@@ -436,6 +445,10 @@ fd_t sys_fsmount_guest(fd_t f, dword_t flags, dword_t attr_flags) {
         }
         handle->type = S_IFDIR;
         handle->flags = O_PATH_;
+        handle->mnt_id = data->mount_id;
+        handle->mnt_root = true;
+        handle->owned_mount = data->mount_id;
+        data->mounted = true;
         return f_install(handle, O_CLOEXEC_);
     }
     unlock(&mounts_lock);
@@ -449,11 +462,92 @@ fd_t sys_fsmount_guest(fd_t f, dword_t flags, dword_t attr_flags) {
             O_RDONLY_ | O_DIRECTORY_ | O_CLOEXEC_, 0, N_REALROOT | N_DETACHED_OK);
     if (IS_ERR(dirfd))
         return PTR_ERR(dirfd);
+    dirfd->owned_mount = data->mount_id;
+    data->mounted = true;
     return f_install(dirfd, O_CLOEXEC_);
 }
 
 fd_t sys_fsmount(fd_t f, dword_t flags, dword_t attr_flags) {
     return sys_fsmount_guest(f, flags, attr_flags);
+}
+
+// ---- Naming a mount ---------------------------------------------------------
+
+// A path argument that may be empty, and then NULL as well, when the call was
+// told the descriptor is meant (AT_EMPTY_PATH, by whichever name).
+static int mount_read_path(guest_addr_t addr, bool empty_ok, char *path) {
+    path[0] = '\0';
+    if (addr == 0 && empty_ok)
+        return 0;
+    if (user_read_string(addr, path, MAX_PATH))
+        return _EFAULT;
+    return path[0] == '\0' && !empty_ok ? _ENOENT : 0;
+}
+
+// What a path, or a descriptor, names.
+struct mount_named {
+    char path[MAX_PATH];    // from the machine's root, "" for that root
+    int mnt_id;             // the mount it is on
+    bool root;              // and whether it is that mount's root
+    mode_t_ mode;
+};
+
+// fsmount's descriptor on a FUSE mount says what it is without a question to the
+// filesystem: its daemon may not serve until the mount is in place, and would
+// never answer (fuse_fsopen.c).
+static bool fuse_handle_kind(struct fd *fd, struct mount_named *out, dword_t *mode) {
+    if (!fd_is_opath_link(fd) || fd->owned_mount == 0 || !S_ISDIR(fd->type))
+        return false;
+    out->mnt_id = fd->mnt_id;
+    out->root = fd->mnt_root;
+    *mode = fd->type;
+    return true;
+}
+
+// `flags`: AT_EMPTY_PATH and AT_SYMLINK_NOFOLLOW are read.
+static int mount_name(fd_t dfd, const char *path, dword_t flags, struct mount_named *out) {
+    *out = (struct mount_named) {};
+    struct fd *at = at_fd_for_path(dfd, path);
+    if (at == NULL)
+        return _EBADF;
+    struct statbuf stat;
+    int err;
+    if (path[0] == '\0') {
+        if (!(flags & AT_EMPTY_PATH_))
+            return _ENOENT;
+        lock(&current->fs->lock, 0);
+        struct fd *fd = fd_retain(at == AT_PWD ? current->fs->pwd : at);
+        unlock(&current->fs->lock);
+        if (!fuse_handle_kind(fd, out, &stat.mode))
+            err = generic_statat_full(fd, "", &stat, AT_EMPTY_PATH_, &out->root, &out->mnt_id);
+        else
+            err = 0;
+        if (err >= 0)
+            err = generic_getpath(fd, out->path);
+        fd_close(fd);
+        if (err >= 0 && !path_is_normalized(out->path))
+            err = _EINVAL;      // a pipe, a socket: on no mount a caller may name
+    } else {
+        bool follow = !(flags & AT_SYMLINK_NOFOLLOW_);
+        err = path_normalize(at, path, out->path, follow ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW);
+        if (err >= 0) {
+            char trimmed[MAX_PATH];
+            strcpy(trimmed, out->path);
+            struct mount *mount = find_mount_and_trim_path_seen(trimmed, NULL, &out->mnt_id,
+                    &out->root, NULL);
+            if (mount == NULL)
+                return _ENOENT;
+            // (The top of a FUSE filesystem is a directory: see fuse_handle_kind.)
+            stat.mode = S_IFDIR;
+            if (!out->root || mount->fs != &fusefs || trimmed[0] != '\0')
+                err = generic_statat(at, path, &stat, follow ? 0 : AT_SYMLINK_NOFOLLOW_);
+            mount_release(mount);
+        }
+    }
+    if (err < 0)
+        return err;
+    out->mode = stat.mode;
+    return 0;
 }
 
 // ---- mount_setattr ----------------------------------------------------------
@@ -486,36 +580,29 @@ static int mount_attr_ms_flags(qword_t attr) {
     return flags;
 }
 
-dword_t sys_mount_setattr_guest(fd_t dfd, guest_addr_t path_addr, dword_t flags,
-        guest_addr_t attr_addr, guest_addr_t size) {
-    char path_raw[MAX_PATH];
-    if (user_read_string(path_addr, path_raw, sizeof(path_raw)))
-        return _EFAULT;
-    STRACE("mount_setattr(%d, \"%s\", %#x, %#llx, %llu)", dfd, path_raw, flags,
-            (unsigned long long) attr_addr, (unsigned long long) size);
-    if (flags & ~(AT_EMPTY_PATH_ | AT_RECURSIVE_ | AT_SYMLINK_NOFOLLOW_ | AT_NO_AUTOMOUNT_))
-        return _EINVAL;
-    // copy_struct_from_user: a struct shorter than the first version is
-    // EINVAL, one larger than a page E2BIG, and anything past what is known
-    // here must be zero. Between the size and the copy, may_mount().
+// What a struct mount_attr asks for.
+struct mount_change {
+    bool nothing;
+    int set, clear;     // MS_ flags
+    int propagation;    // an MS_ type, or 0
+};
+
+static int mount_change_read(guest_addr_t addr, qword_t size, struct mount_change *change) {
     struct mount_attr_ attr;
-    if (size > 4096)
+    if (size > PAGE_SIZE)
         return _E2BIG;
     if (size < sizeof(attr))
         return _EINVAL;
+    // Between the size and the copy, may_mount().
     if (!current_may_mount())
         return _EPERM;
-    if (user_read(attr_addr, &attr, sizeof(attr)))
-        return _EFAULT;
-    for (guest_addr_t offset = sizeof(attr); offset < size; offset++) {
-        char extra;
-        if (user_read(attr_addr + offset, &extra, 1))
-            return _EFAULT;
-        if (extra != 0)
-            return _E2BIG;
-    }
+    int err = user_read_struct(addr, &attr, sizeof(attr), sizeof(attr), size);
+    if (err < 0)
+        return err;
     // Nothing asked: nothing looked at, the path included.
-    if (attr.attr_set == 0 && attr.attr_clr == 0 && attr.propagation == 0)
+    *change = (struct mount_change) {
+        .nothing = attr.attr_set == 0 && attr.attr_clr == 0 && attr.propagation == 0};
+    if (change->nothing)
         return 0;
 
     const qword_t known = MOUNT_ATTR_RDONLY_ | MOUNT_ATTR_NOSUID_ | MOUNT_ATTR_NODEV_ |
@@ -548,59 +635,23 @@ dword_t sys_mount_setattr_guest(fd_t dfd, guest_addr_t path_addr, dword_t flags,
     // are none of those to name.
     if ((attr.attr_set | attr.attr_clr) & MOUNT_ATTR_IDMAP_)
         return _EINVAL;
+    change->set = set;
+    change->clear = clear;
+    change->propagation = (int) attr.propagation;
+    return 0;
+}
 
-    char point[MAX_PATH];
-    if (path_raw[0] == '\0') {
-        if (!(flags & AT_EMPTY_PATH_))
-            return _ENOENT;
-        struct fd *fd = at_fd_for_path(dfd, "");
-        if (fd == NULL)
-            return _EBADF;
-        lock(&current->fs->lock, 0);
-        if (fd == AT_PWD)
-            fd = current->fs->pwd;
-        fd_retain(fd);
-        unlock(&current->fs->lock);
-        int err = generic_getpath(fd, point);
-        fd_close(fd);
-        if (err < 0)
-            return err;
-        if (!path_is_normalized(point))
-            return _EINVAL;     // a pipe, a socket: on no mount a caller may change
-    } else {
-        struct fd *at = at_fd_for_path(dfd, path_raw);
-        if (at == NULL)
-            return _EBADF;
-        int err = path_normalize(at, path_raw, point,
-                (flags & AT_SYMLINK_NOFOLLOW_) ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW);
-        if (err < 0)
-            return err;
-        struct statbuf stat;
-        err = generic_statat(at, path_raw, &stat,
-                (flags & AT_SYMLINK_NOFOLLOW_) ? AT_SYMLINK_NOFOLLOW_ : 0);
-        if (err < 0)
-            return err;
-    }
-    if (strcmp(point, "/") == 0)
-        point[0] = '\0';
+// Change the mount with this ID, and with `recursive` what is mounted in it.
+static int mount_change_apply(int id, bool recursive, const struct mount_change *change) {
+    lock(&mounts_lock, 0);
     // check_mnt(): a mount in the caller's tree -- or in none yet, the one
     // fsmount() has made and move_mount() not placed, which is how systemd
-    // sets the flags of the /proc it is about to give a service. Not a mount
-    // of another namespace, nor one unmounted or covered.
-    bool in_tree = mnt_ns_has_point(mnt_ns_current(), point);
-
-    size_t point_len = strlen(point);
-    lock(&mounts_lock, 0);
-    // path_mounted(): the path is the root of a mount, not somewhere in one.
-    struct mount *top = NULL, *mount;
-    list_for_each_entry(&mounts, mount, mounts) {
-        if (mount->lazy_umount || mount->covered_by != 0 || strcmp(mount->point, point) != 0)
-            continue;
-        if (in_tree ? !mount->detached : mount->detached)
-            top = mount;
-        break;
-    }
-    if (top == NULL) {
+    // sets the flags of the /proc it is about to give a service, or a tree
+    // open_tree() cloned, by its top. Not a mount of another namespace, nor
+    // one unmounted or covered.
+    struct mount *top = mount_by_id_locked(id), *mount;
+    if (top == NULL || !(mount_is_unplaced_top(top) ||
+                (mount_in_view(top) && mnt_ns_has_point(mnt_ns_current(), top->point)))) {
         unlock(&mounts_lock);
         return _EINVAL;
     }
@@ -608,30 +659,46 @@ dword_t sys_mount_setattr_guest(fd_t dfd, guest_addr_t path_addr, dword_t flags,
     // and nothing changes (can_change_locked_flags).
     for (int pass = 0; pass < 2; pass++)
     list_for_each_entry(&mounts, mount, mounts) {
-        if (mount != top) {
-            if (!(flags & AT_RECURSIVE_) || mount->detached || mount->lazy_umount)
-                continue;
-            if (strncmp(mount->point, point, point_len) != 0 || mount->point[point_len] != '/')
-                continue;
-            // The whole table sorts under the initial namespace's root, the
-            // trees of the others included, and those are not below it.
-            if (!mnt_ns_has_point(mnt_ns_current(), mount->point))
-                continue;
-        }
+        if (mount != top && !(recursive && mount_below_locked(mount, top, top->point, top->point_len)))
+            continue;
         if (pass == 0) {
-            if (mount->locked_flags & clear) {
+            if (mount->locked_flags & change->clear) {
                 unlock(&mounts_lock);
                 return _EPERM;
             }
             continue;
         }
-        mount->flags = (mount->flags & ~clear) | set;
-        if (attr.propagation != 0)
-            mount_set_propagation_locked(mount, (int) attr.propagation);
+        mount->flags = (mount->flags & ~change->clear) | change->set;
+        if (change->propagation != 0)
+            mount_set_propagation_locked(mount, change->propagation);
     }
     unlock(&mounts_lock);
     proc_mountinfo_notify_changed();
     return 0;
+}
+
+dword_t sys_mount_setattr_guest(fd_t dfd, guest_addr_t path_addr, dword_t flags,
+        guest_addr_t attr_addr, guest_addr_t size) {
+    STRACE("mount_setattr(%d, %#llx, %#x, %#llx, %llu)", dfd, (unsigned long long) path_addr, flags,
+            (unsigned long long) attr_addr, (unsigned long long) size);
+    if (flags & ~(AT_EMPTY_PATH_ | AT_RECURSIVE_ | AT_SYMLINK_NOFOLLOW_ | AT_NO_AUTOMOUNT_))
+        return _EINVAL;
+    struct mount_change change;
+    int err = mount_change_read(attr_addr, size, &change);
+    if (err < 0 || change.nothing)
+        return err;
+    char path[MAX_PATH];
+    err = mount_read_path(path_addr, (flags & AT_EMPTY_PATH_) != 0, path);
+    if (err < 0)
+        return err;
+    struct mount_named named;
+    err = mount_name(dfd, path, flags, &named);
+    if (err < 0)
+        return err;
+    // path_mounted(): the path is the root of a mount, not somewhere in one.
+    if (!named.root)
+        return _EINVAL;
+    return mount_change_apply(named.mnt_id, (flags & AT_RECURSIVE_) != 0, &change);
 }
 
 dword_t sys_mount_setattr(fd_t dfd, addr_t path_addr, dword_t flags, addr_t attr_addr, dword_t size) {
@@ -649,62 +716,55 @@ static struct mount *mount_at_point_locked(const char *point) {
     return NULL;
 }
 
-// Clear the detached mark once a mount has a real mountpoint: from here on it
-// belongs in /proc/mounts and mountinfo like any other.
-static void mount_mark_attached(const char *point) {
-    lock(&mounts_lock, 0);
-    struct mount *mount = mount_at_point_locked(point);
-    if (mount != NULL)
-        mount->detached = false;
-    unlock(&mounts_lock);
-}
-
-static const struct fs_ops *mount_fs_at(const char *point) {
-    lock(&mounts_lock, 0);
-    struct mount *mount;
-    const struct fs_ops *fs = NULL;
-    list_for_each_entry(&mounts, mount, mounts) {
-        if (strcmp(mount->point, point) == 0) {
-            fs = mount->fs;
-            break;
-        }
-    }
-    unlock(&mounts_lock);
-    return fs;
-}
-
-// Relocates an existing mount's point in the mounts list -- the same
-// list-resplice logic as sys_mount's MS_MOVE handling above, factored out
-// separately (rather than shared) so this new code path can't regress the
+// Moves a mount to `to_point`, with what is mounted in it: one in the caller's
+// tree, or one that is in none yet. `keep_id` is its ID, which it keeps -- the
+// same list-resplice logic as sys_mount's MS_MOVE handling, factored out
+// separately (rather than shared) so this path can't regress the
 // already-exercised classic mount(2) MS_MOVE behavior.
-static int mount_relocate(const char *from_point, const char *to_point) {
+static int mount_relocate(int keep_id, const char *to_point) {
     lock(&mounts_lock, 0);
-    struct mount *mount, *found = NULL;
-    list_for_each_entry(&mounts, mount, mounts) {
-        // An fsmount()'s mount, not one umount -l detached: that is gone
-        // from every tree, and Linux's move_mount refuses it with EINVAL.
-        if (!mount->lazy_umount && strcmp(mount->point, from_point) == 0) {
-            found = mount;
-            break;
-        }
-    }
-    if (found == NULL) {
+    struct mount *found = mount_by_id_locked(keep_id), *mount;
+    // Not one umount -l detached: that is gone from every tree. Of a tree
+    // nothing has placed, only the top. Not one of another namespace's, nor
+    // one that is locked in place, nor the root.
+    bool unplaced = found != NULL && mount_is_unplaced(found);
+    if (found == NULL || found->lazy_umount || (unplaced ? !mount_is_unplaced_top(found) :
+                found->locked || !mnt_ns_has_point(mnt_ns_current(), mount_place(found)))) {
         unlock(&mounts_lock);
         return _EINVAL;
     }
-    // Nor out from under a shared mount (see MS_MOVE). One fsmount() made
-    // and nothing has placed yet sits on nothing.
-    struct mount *moved_from = found->detached ? NULL : mount_parent_locked(found);
-    if (moved_from != NULL && moved_from->shared_id != 0) {
+    struct mount *moved_from = unplaced ? NULL : mount_parent_locked(found);
+    // Nor out from under a shared mount (see MS_MOVE).
+    if (!unplaced && !mount_is_covered(found) &&
+            (moved_from == NULL || moved_from->shared_id != 0)) {
         unlock(&mounts_lock);
         return _EINVAL;
     }
+    char from_point[MAX_PATH];
+    snprintf(from_point, sizeof(from_point), "%s", found->point);
     // Not onto itself, nor into its own tree.
     size_t from_len = strlen(from_point);
     if (strncmp(to_point, from_point, from_len) == 0 &&
             (to_point[from_len] == '/' || to_point[from_len] == '\0')) {
         unlock(&mounts_lock);
         return _ELOOP;
+    }
+    // Under a shared mount it would be repeated, which an unbindable one
+    // may not be.
+    struct mount *onto = NULL;
+    list_for_each_entry(&mounts, mount, mounts) {
+        if (mount_in_view(mount) && strncmp(to_point, mount->point, mount->point_len) == 0 &&
+                (to_point[mount->point_len] == '/' || to_point[mount->point_len] == '\0')) {
+            onto = mount;
+            break;
+        }
+    }
+    bool unbindable = found->unbindable;
+    list_for_each_entry(&mounts, mount, mounts)
+        unbindable |= mount->unbindable && mount_below_locked(mount, found, from_point, from_len);
+    if (unbindable && onto != NULL && onto->shared_id != 0) {
+        unlock(&mounts_lock);
+        return _EINVAL;
     }
     const char *new_point = strdup(to_point);
     if (new_point == NULL) {
@@ -737,14 +797,11 @@ static int mount_relocate(const char *from_point, const char *to_point) {
             break;
     }
     list_add_before(&after->mounts, &found->mounts);
-    bool was_detached = found->detached;
+    // It has a place, and belongs in /proc/mounts and mountinfo like any other.
     found->detached = false;
     mount_cover_below_locked(found, MOUNT_COVER_ALL);
-    found->detached = was_detached;
     mount_subtree_place_locked(&tree, from_point, to_point);
-    found->detached = false;
     mount_propagate_tree_locked(found, &tree);
-    found->detached = was_detached;
     found->refcount++;  // for mount_notify_relocated
     unlock(&mounts_lock);
     mount_notify_relocated(found, from_point, to_point);
@@ -752,7 +809,15 @@ static int mount_relocate(const char *from_point, const char *to_point) {
     return 0;
 }
 
-#define MOVE_MOUNT_F_EMPTY_PATH_ 0x00000004
+#define MOVE_MOUNT_F_SYMLINKS_ 0x01
+#define MOVE_MOUNT_F_AUTOMOUNTS_ 0x02
+#define MOVE_MOUNT_F_EMPTY_PATH_ 0x04
+#define MOVE_MOUNT_T_SYMLINKS_ 0x10
+#define MOVE_MOUNT_T_AUTOMOUNTS_ 0x20
+#define MOVE_MOUNT_T_EMPTY_PATH_ 0x40
+// Not here: MOVE_MOUNT_SET_GROUP (0x100), which joins a mount to another's
+// peer group, and MOVE_MOUNT_BENEATH (0x200), which mounts under the mount on
+// top. EINVAL, as from a kernel before 5.15 and 6.5.
 
 dword_t sys_move_mount_guest(fd_t from_dfd, guest_addr_t from_path_addr, fd_t to_dfd,
         guest_addr_t to_path_addr, dword_t flags) {
@@ -761,43 +826,27 @@ dword_t sys_move_mount_guest(fd_t from_dfd, guest_addr_t from_path_addr, fd_t to
     // unaffected; this gate is only on the guest syscall path.
     if (!current_may_mount())
         return _EPERM;
-    char from_path[MAX_PATH] = "";
-    if (from_path_addr != 0 && user_read_string(from_path_addr, from_path, sizeof(from_path)))
-        return _EFAULT;
-    char to_path_raw[MAX_PATH];
-    int path_err = user_read_path(to_path_addr, to_path_raw, sizeof(to_path_raw));
-    if (path_err)
-        return path_err;
-    STRACE("move_mount(%d, \"%s\", %d, \"%s\", %#x)", from_dfd, from_path, to_dfd,
-            to_path_raw, flags);
-
-    // Only the one usage pattern real callers exercise is supported: from_dfd
-    // is a detached mount fd (from fsmount()) referenced via
-    // MOVE_MOUNT_F_EMPTY_PATH, and to_path is resolved the same dfd-less way
-    // sys_mount's point already is (classic mount(2) has no dfd concept
-    // either, so to_dfd besides AT_FDCWD was never supported there).
-    if (!(flags & MOVE_MOUNT_F_EMPTY_PATH_) || from_path[0] != '\0')
+    if (flags & ~(MOVE_MOUNT_F_SYMLINKS_ | MOVE_MOUNT_F_AUTOMOUNTS_ | MOVE_MOUNT_F_EMPTY_PATH_ |
+                MOVE_MOUNT_T_SYMLINKS_ | MOVE_MOUNT_T_AUTOMOUNTS_ | MOVE_MOUNT_T_EMPTY_PATH_))
         return _EINVAL;
-
-    struct fd *fd = f_get(from_dfd);
-    if (fd == NULL)
-        return _EBADF;
-    char from_point[MAX_PATH];
-    int err = generic_getpath(fd, from_point);
+    char from_path[MAX_PATH], to_path[MAX_PATH];
+    int err = mount_read_path(from_path_addr, (flags & MOVE_MOUNT_F_EMPTY_PATH_) != 0, from_path);
+    if (err >= 0)
+        err = mount_read_path(to_path_addr, (flags & MOVE_MOUNT_T_EMPTY_PATH_) != 0, to_path);
     if (err < 0)
         return err;
+    STRACE("move_mount(%d, \"%s\", %d, \"%s\", %#x)", from_dfd, from_path, to_dfd, to_path, flags);
 
-    struct statbuf stat;
-    err = generic_statat(AT_PWD, to_path_raw, &stat, 0);
+    // Unlike everywhere else, a symlink is followed only when asked for.
+    struct mount_named from, to;
+    err = mount_name(from_dfd, from_path, ((flags & MOVE_MOUNT_F_SYMLINKS_) ? 0 : AT_SYMLINK_NOFOLLOW_) |
+            ((flags & MOVE_MOUNT_F_EMPTY_PATH_) ? AT_EMPTY_PATH_ : 0), &from);
+    if (err >= 0)
+        err = mount_name(to_dfd, to_path, ((flags & MOVE_MOUNT_T_SYMLINKS_) ? 0 : AT_SYMLINK_NOFOLLOW_) |
+                ((flags & MOVE_MOUNT_T_EMPTY_PATH_) ? AT_EMPTY_PATH_ : 0), &to);
     if (err < 0)
         return err;
-    if (!S_ISDIR(stat.mode))
-        return _ENOTDIR;
-
-    char to_point[MAX_PATH];
-    err = path_normalize(AT_PWD, to_path_raw, to_point, N_SYMLINK_FOLLOW);
-    if (err < 0)
-        return err;
+    const char *from_point = from.path, *to_point = to.path;
 
     // binfmt_misc has already arrived: fsconfig(CMD_CREATE) brought `register`
     // and `status` into being, and there is no mount object to relocate. The
@@ -810,6 +859,12 @@ dword_t sys_move_mount_guest(fd_t from_dfd, guest_addr_t from_path_addr, fd_t to
             binfmt_misc_is_mounted())
         return 0;
 
+    // A mount, by its root; a directory on a directory, and anything else on
+    // anything else; and somewhere in the caller's tree.
+    if (!from.root || S_ISDIR(from.mode) != S_ISDIR(to.mode) ||
+            !mnt_ns_has_point(mnt_ns_current(), to_point))
+        return _EINVAL;
+
     // The same rule sys_mount_guest applies to devtmpfs, or this API would be
     // a way around it: a devtmpfs must not be moved on top of a /dev that is
     // already populated. Leave the mount detached and mount /dev in place.
@@ -819,26 +874,22 @@ dword_t sys_move_mount_guest(fd_t from_dfd, guest_addr_t from_path_addr, fd_t to
     // lazily: it stays where it is parked until the fd is closed, and then
     // it is torn down, where a plain umount could only have answered EBUSY
     // and left it there for good.
-    if (mount_fs_at(from_point) == &devtmpfs && devtmpfs_target_is_populated(to_point)) {
-        int flags = 0;
-        lock(&mounts_lock, 0);
-        struct mount *staged = mount_at_point_locked(from_point);
-        if (staged != NULL) {
-            flags = staged->flags;
-            if (staged->detached)
-                mount_remove_lazy(staged);
-        }
-        unlock(&mounts_lock);
-        err = devtmpfs_mount_over_populated(to_point, flags);
+    lock(&mounts_lock, 0);
+    struct mount *staged = mount_by_id_locked(from.mnt_id);
+    bool new_devtmpfs = staged != NULL && staged->fs == &devtmpfs && staged->bind_origin == NULL &&
+        mount_is_unplaced_top(staged);
+    int staged_flags = new_devtmpfs ? staged->flags : 0;
+    unlock(&mounts_lock);
+    if (new_devtmpfs && devtmpfs_target_is_populated(to_point)) {
+        mount_tree_dissolve(from.mnt_id);
+        err = devtmpfs_mount_over_populated(to_point, staged_flags);
         proc_mountinfo_notify_changed();
         return err;
     }
 
-    err = mount_relocate(from_point, to_point);
-    if (err >= 0) {
-        mount_mark_attached(to_point);
+    err = mount_relocate(from.mnt_id, to_point);
+    if (err >= 0)
         proc_mountinfo_notify_changed();
-    }
     return err;
 }
 

@@ -274,6 +274,8 @@ struct mm *mm_copy(struct mm *mm) {
     mem_write_lock_with_pokes(&mm->mem);
     int copy_err = pt_copy_on_write(&mm->mem, &new_mm->mem, 0, mm->mem.page_limit);
     if (copy_err == 0)
+        copy_err = mem_copy_seals(&new_mm->mem, &mm->mem);
+    if (copy_err == 0)
         ipc_mm_copy(new_mm, mm);
 #if ENGINE_JIT
     // The child's misses may copy this address space's blocks while their
@@ -549,6 +551,8 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
     qword_t mapped_addr = (qword_t) page << PAGE_BITS;
     if (!guest_abi_range_valid(current->abi, mapped_addr, len))
         return _ENOMEM;
+    if (fixed && mem_range_sealed(current->mem, page, pages))
+        return _EPERM;
     // Private and writable is data, file-backed or not (Linux's
     // is_data_mapping); a MAP_FIXED replaces what it lands on.
     if (!vm_may_expand(current->mem, lim, pages,
@@ -1005,9 +1009,13 @@ int_t sys_munmap_guest(guest_addr_t addr, qword_t len) {
     // pt_unmap parks such closes and mem_write_unlock_with_pokes runs them
     // once the lock is gone. See struct mem's deferred_fds.
     mem_write_lock_with_pokes(current->mem);
-    int err = pt_unmap_always(current->mem, PAGE(addr), PAGE_ROUND_UP(len));
+    // Any sealed page keeps the whole range mapped.
+    bool sealed = mem_range_sealed(current->mem, PAGE(addr), PAGE_ROUND_UP(len));
+    int err = sealed ? 0 : pt_unmap_always(current->mem, PAGE(addr), PAGE_ROUND_UP(len));
     mem_write_unlock_with_pokes(current->mem);
 
+    if (sealed)
+        return _EPERM;
     if (err < 0)
         return _EINVAL;
     return 0;
@@ -1168,6 +1176,10 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
         memlock = memlock_limit_now();
 
     mem_write_lock_with_pokes(current->mem);
+    if (mem_range_sealed(current->mem, PAGE(addr), old_pages != 0 ? old_pages : 1)) {
+        res = _EPERM;
+        goto out;
+    }
 
     // old_len == 0 is not a resize at all: it asks for a second mapping of the
     // same pages. Linux permits it only for a SHARED mapping, because aliasing
@@ -1217,6 +1229,10 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
         // pt_unmap, which this used, fails on a range that is not all mapped,
         // so an alias placed in unmapped space -- the usual place -- was
         // refused with ENOMEM.
+        if ((flags & MREMAP_FIXED_) && mem_range_sealed(current->mem, dest, new_pages)) {
+            res = _EPERM;
+            goto out;
+        }
         if ((flags & MREMAP_FIXED_) && pt_unmap_always(current->mem, dest, new_pages) < 0) {
             res = _EINVAL;
             goto out;
@@ -1262,6 +1278,10 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
         if (!mem_range_flags(current->mem, src_page, old_pages, &pt_flags, &backing_data,
                              &lock)) {
             res = _EFAULT;
+            goto out;
+        }
+        if (mem_range_sealed(current->mem, dest_page, new_pages)) {
+            res = _EPERM;
             goto out;
         }
         // RLIMIT_MEMLOCK (EAGAIN) and then RLIMIT_AS and RLIMIT_DATA (ENOMEM)
@@ -1574,6 +1594,11 @@ int_t sys_mprotect_guest(guest_addr_t addr, qword_t len, int_t prot) {
             stop = _EACCES;
         }
     }
+    pages_t unsealed = mem_unsealed_prefix(current->mem, start, todo);
+    if (unsealed < todo) {
+        todo = unsealed;
+        stop = _EPERM;
+    }
     // RLIMIT_DATA: making private pages writable makes them data (Linux's
     // mprotect_fixup), so a heap reserved PROT_NONE and opened up piece by
     // piece -- glibc's thread arenas -- is held to the limit too. Checked for
@@ -1604,9 +1629,42 @@ int_t sys_mprotect(addr_t addr, uint_t len, int_t prot) {
     return sys_mprotect_guest(addr, len, prot);
 }
 
+// mseal(2): the mappings of a range stay as they are for good. From then on
+// munmap, mprotect, mremap (of them or onto them) and a MAP_FIXED mapping over
+// any of them are EPERM, and so is an madvise that would throw away what a
+// read-only anonymous one holds. There is no way back but exec.
+dword_t sys_mseal_guest(guest_addr_t addr, qword_t len, qword_t flags) {
+    STRACE("mseal(%#llx, %#llx, %#llx)", (unsigned long long) addr,
+           (unsigned long long) len, (unsigned long long) flags);
+    if (flags != 0)
+        return _EINVAL;
+    if (PGOFFSET(addr) != 0)
+        return _EINVAL;
+    qword_t end = addr + ((len + PAGE_SIZE - 1) & ~(qword_t) (PAGE_SIZE - 1));
+    if ((len != 0 && end == addr) || end < addr)
+        return _EINVAL;
+    if (len == 0)
+        return 0;
+    if (!guest_abi_range_valid(current->abi, addr, end - addr))
+        return _ENOMEM;
+    page_t start = PAGE(addr);
+    pages_t pages = (pages_t) ((end - addr) >> PAGE_BITS);
+    mem_write_lock_with_pokes(current->mem);
+    // A hole anywhere and nothing is sealed.
+    int err = pt_mapped_prefix(current->mem, start, pages) == pages
+            ? mem_seal(current->mem, start, pages) : _ENOMEM;
+    mem_write_unlock_with_pokes(current->mem);
+    return err;
+}
+
+dword_t sys_mseal(addr_t addr, dword_t len, dword_t flags) {
+    return sys_mseal_guest(addr, len, flags);
+}
+
 #define MADV_DONTNEED_ 4
 #define MADV_FREE_ 8
 #define MADV_REMOVE_ 9
+#define MADV_DONTFORK_ 10
 #define MADV_WIPEONFORK_ 18
 #define MADV_KEEPONFORK_ 19
 #define MADV_COLD_ 20
@@ -1620,6 +1678,13 @@ int_t sys_mprotect(addr_t addr, uint_t len, int_t prot) {
 static bool madvise_refused_when_locked(dword_t advice) {
     return advice == MADV_DONTNEED_ || advice == MADV_FREE_ || advice == MADV_REMOVE_ ||
             advice == MADV_COLD_ || advice == MADV_PAGEOUT_;
+}
+
+// Refused with EPERM on sealed (mseal) memory the caller could not have cleared
+// by writing to it: a private mapping that is not writable.
+static bool madvise_refused_when_sealed(dword_t advice) {
+    return advice == MADV_DONTNEED_ || advice == MADV_FREE_ || advice == MADV_REMOVE_ ||
+            advice == MADV_DONTFORK_ || advice == MADV_WIPEONFORK_;
 }
 
 // Advices Linux's madvise() accepts. Linux validates the argument up front and
@@ -1703,8 +1768,17 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
     // fault in 128 MB to answer a hint.
     if (advice == MADV_WIPEONFORK_ || advice == MADV_KEEPONFORK_)
         mem_lazy_materialize_range(mem, start, end);
+    const bool seals = mem->sealed_count != 0 && madvise_refused_when_sealed(advice);
     for (page_t page = start; page < end; ) {
         struct pt_entry *pt = mem_pt(mem, page);
+        if (seals && mem_range_sealed(mem, page, 1)) {
+            struct mem_lazy_map *lazy = pt == NULL ? mem_lazy_find(mem, page) : NULL;
+            unsigned flags = pt != NULL ? pt->flags : lazy != NULL ? lazy->flags : P_WRITE;
+            if (!(flags & (P_WRITE | P_SHARED))) {
+                err = _EPERM;
+                break;
+            }
+        }
         if (pt == NULL) {
             // A lazy anonymous reservation has no page-table entry yet, but it
             // IS mapped as far as the guest is concerned -- the same reading
@@ -2579,6 +2653,9 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk) {
         if (lock != NULL)
             mem_lock_new_range(&mm->mem, start, size, lock->lock, true);
     } else if (new_brk < old_brk) {
+        if (mem_range_sealed(&mm->mem, PAGE_ROUND_UP(new_brk),
+                PAGE_ROUND_UP(old_brk) - PAGE_ROUND_UP(new_brk)))
+            goto out;
         // shrink heap: the pages wholly above the new break go. The heap's
         // pages are those below PAGE_ROUND_UP(brk) -- growing maps them that
         // way, above -- so what goes is from PAGE_ROUND_UP(new_brk), not from

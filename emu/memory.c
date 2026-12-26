@@ -751,6 +751,9 @@ void mem_init(struct mem *mem) {
     // the e2e suite's gcc step first.
     memset(mem->lazy, 0, sizeof(mem->lazy));
     mem->lazy_count = 0;
+    // mm_copy copies these for itself (mem_copy_seals).
+    mem->sealed = NULL;
+    mem->sealed_count = 0;
     // Same mm_copy reason as mem->lazy: a child would otherwise start its first
     // eviction sweep wherever the parent's had got to. Harmless, unlike the
     // reservations above, but this struct's rule is that nothing is inherited
@@ -876,6 +879,8 @@ void mem_destroy(struct mem *mem) {
     mem->pgdir_root = NULL;
     free(mem->pgdir_root_bitmap);
     mem->pgdir_root_bitmap = NULL;
+    free(mem->sealed);
+    mem->sealed = NULL;
 
     write_unlock_and_destroy(&mem->lock);
     pthread_mutex_destroy(&mem->pt_alloc_lock);
@@ -959,6 +964,8 @@ bool mem_host_addr_to_guest(struct mem *mem, void *host_addr, guest_addr_t *gues
 #include "emu/memory/mlock.inc"
 
 #include "emu/memory/lazy.inc"
+
+#include "emu/memory/seal.inc"
 
 #include "emu/memory/ownership.inc"
 

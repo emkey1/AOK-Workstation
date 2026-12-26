@@ -1055,7 +1055,7 @@ static int proc_mounts_root(struct proc_entry *entry, char *root_path) {
 // to the root. Printing every mount with its global path made a chroot's
 // listing name paths that do not exist inside it: in the device suite's
 // chroot legs a bind the test had just made never matched its own path.
-static bool proc_mount_point_in_root(const char *point, const char *root, char *out) {
+bool proc_mount_point_in_root(const char *point, const char *root, char *out) {
     if (strcmp(root, "/") == 0) {
         // Another mount namespace's tree is under a staging point
         // (kernel/mnt_ns.h), where no path from this root leads.
@@ -1075,7 +1075,7 @@ static bool proc_mount_point_in_root(const char *point, const char *root, char *
     return true;
 }
 
-static const char *mount_fs_name(const struct mount *mount) {
+const char *mount_fs_name(const struct mount *mount) {
     return mount_is_devtmpfs_in_place(mount) ? "devtmpfs" : mount->fs->name;
 }
 
@@ -1148,7 +1148,7 @@ int proc_show_mounts(struct proc_entry *entry, struct proc_data *buf) {
 // It stops at the bottom mount on the root, whose parent is MOUNT_ID_HIDDEN,
 // an ID the table never contains: what Linux shows for the root, whose parent
 // is the rootfs outside every process's root.
-static int proc_mountinfo_parent_id(struct mount *target) {
+int proc_mountinfo_parent_id(struct mount *target) {
     struct mount *mount;
     // The old root after pivot_root(".", "."): stacked over the new root,
     // which is what it is mounted on (fs/mount.c, mnt_ns_pivot_root).

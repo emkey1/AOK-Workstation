@@ -1158,8 +1158,12 @@ static void emit_pending_maps(struct proc_data *buf, struct mem_lazy_map *pendin
 // process's [stack] stays one line. The whole byte: an on-fault lock is a VMA
 // flag of its own (mlock2(MLOCK_ONFAULT) of the middle page of a locked file
 // mapping is three lines, and mlock of it one again).
-static bool maps_region_continues(const struct pt_entry *start_pt,
-                                  const struct pt_entry *pt, page_t pages) {
+static bool maps_region_continues(struct mem *mem, page_t start, page_t page,
+                                  const struct pt_entry *start_pt, const struct pt_entry *pt) {
+    const page_t pages = page - start;
+    // Sealed memory is a mapping of its own (mseal).
+    if (mem_range_sealed(mem, page, 1) != mem_range_sealed(mem, start, 1))
+        return false;
     const unsigned kind = P_RWX | P_SHARED | P_GROWSDOWN | P_ANONYMOUS;
     if ((pt->flags & kind) != (start_pt->flags & kind))
         return false;
@@ -1250,7 +1254,7 @@ static void proc_maps_dump_entry(struct proc_entry *entry, struct task *task, st
         // find the end of said region
         while (page < mem->page_limit) {
             struct pt_entry *pt = mem_pt(mem, page);
-            if (pt == NULL || !maps_region_continues(start_pt, pt, page - start))
+            if (pt == NULL || !maps_region_continues(mem, start, page, start_pt, pt))
                 break;
             page_t prev = page;
             mem_next_page(mem, &page);
@@ -1466,13 +1470,14 @@ static void proc_smaps_region(struct proc_data *buf, struct mem *mem, page_t sta
         // "lo" is VM_LOCKED and "lf" VM_LOCKONFAULT, in the places Linux's
         // flag order puts them after the ones printed here: " lo lf" when both
         // (MEASURED on 6.12, "rd wr mr mw me lo lf ac sd").
-        proc_printf(buf, "VmFlags:%s%s%s%s%s%s\n",
+        proc_printf(buf, "VmFlags:%s%s%s%s%s%s%s\n",
                 start_pt->flags & P_READ ? " rd" : "",
                 start_pt->flags & P_WRITE ? " wr" : "",
                 start_pt->flags & P_EXEC ? " ex" : "",
                 shared ? " sh" : "",
                 start_pt->locked ? " lo" : "",
-                start_pt->locked & PT_LOCKONFAULT ? " lf" : "");
+                start_pt->locked & PT_LOCKONFAULT ? " lf" : "",
+                mem_range_sealed(mem, start, 1) ? " sl" : "");
     }
 
     if (totals != NULL) {
@@ -1494,7 +1499,7 @@ static void proc_smaps_region(struct proc_data *buf, struct mem *mem, page_t sta
 // 128M mmap was in maps and missing here, and once splits stopped materialising
 // the rest of a reservation, a JVM heap with one committed page was three
 // regions in maps and one here.
-static void proc_smaps_reservation(struct proc_data *buf, const struct mem_lazy_map *l,
+static void proc_smaps_reservation(struct proc_data *buf, struct mem *mem, const struct mem_lazy_map *l,
                                    bool print_header) {
     if (!print_header)
         return;
@@ -1518,13 +1523,14 @@ static void proc_smaps_reservation(struct proc_data *buf, const struct mem_lazy_
     for (size_t i = 0; i < sizeof(zero_rows) / sizeof(zero_rows[0]); i++)
         proc_printf(buf, "%s%8d kB\n", zero_rows[i], 0);
     // Locked, but with nothing resident, so Locked above is 0 all the same.
-    proc_printf(buf, "VmFlags:%s%s%s%s%s%s\n",
+    proc_printf(buf, "VmFlags:%s%s%s%s%s%s%s\n",
             l->flags & P_READ ? " rd" : "",
             l->flags & P_WRITE ? " wr" : "",
             l->flags & P_EXEC ? " ex" : "",
             shared ? " sh" : "",
             l->flags & MEM_LAZY_LOCKED ? " lo" : "",
-            l->flags & MEM_LAZY_LOCKONFAULT ? " lf" : "");
+            l->flags & MEM_LAZY_LOCKONFAULT ? " lf" : "",
+            mem_unsealed_prefix(mem, l->start, l->end - l->start) == 0 ? " sl" : "");
 }
 
 static void proc_smaps_walk(struct proc_entry *entry, struct task *task, struct proc_data *buf, bool rollup) {
@@ -1566,7 +1572,7 @@ static void proc_smaps_walk(struct proc_entry *entry, struct task *task, struct 
 
         while (page < mem->page_limit) {
             struct pt_entry *pt = mem_pt(mem, page);
-            if (pt == NULL || !maps_region_continues(start_pt, pt, page - start))
+            if (pt == NULL || !maps_region_continues(mem, start, page, start_pt, pt))
                 break;
             // A new run where the struct data changes. Out of memory for the
             // array, the page joins the run before it: a worse estimate, not a
@@ -1623,7 +1629,7 @@ static void proc_smaps_walk(struct proc_entry *entry, struct task *task, struct 
             if (!any_region)
                 rollup_start = pending[pending_i].start;
             any_region = true;
-            proc_smaps_reservation(buf, &pending[pending_i], !rollup);
+            proc_smaps_reservation(buf, mem, &pending[pending_i], !rollup);
         }
         if (!any_region)
             rollup_start = start;
@@ -1651,7 +1657,7 @@ static void proc_smaps_walk(struct proc_entry *entry, struct task *task, struct 
             rollup_start = pending[pending_i].start;
         any_region = true;
         rollup_end = pending[pending_i].end;
-        proc_smaps_reservation(buf, &pending[pending_i], !rollup);
+        proc_smaps_reservation(buf, mem, &pending[pending_i], !rollup);
     }
     mem_read_unlock_quiesce_aware(mem);
     free(runs);
@@ -2204,12 +2210,16 @@ static ssize_t proc_ns_read(struct fd *UNUSED(fd), void *UNUSED(buf), size_t UNU
 #define NS_GET_PARENT_ 0xb702
 #define NS_GET_NSTYPE_ 0xb703
 #define NS_GET_OWNER_UID_ 0xb704
+// A mount namespace's 64-bit ID, as statmount(2) and listmount(2) take it.
+#define NS_GET_MNTNS_ID_ 0x8008b705
 
 static ssize_t proc_ns_ioctl_size(int cmd) {
-    // Only NS_GET_OWNER_UID takes a pointer; the rest carry their answer in
-    // the return value.
+    // Only NS_GET_OWNER_UID and NS_GET_MNTNS_ID take a pointer; the rest carry
+    // their answer in the return value.
     if (cmd == NS_GET_OWNER_UID_)
         return sizeof(uid_t_);
+    if ((dword_t) cmd == NS_GET_MNTNS_ID_)
+        return sizeof(qword_t);
     return 0;
 }
 
@@ -2229,6 +2239,12 @@ static int proc_ns_ioctl(struct fd *fd, int cmd, void *arg) {
     if (index >= PROC_NS_TYPES_LEN)
         return _EINVAL;
     unsigned nstype = proc_ns_types[index].nstype;
+    if ((dword_t) cmd == NS_GET_MNTNS_ID_) {
+        if (nstype != CLONE_NEWNS_)
+            return _EINVAL;
+        *(qword_t *) arg = mnt_ns_or_init(fd->nsfs.ns)->inode;
+        return 0;
+    }
     switch (cmd) {
         case NS_GET_NSTYPE_:
             return (int) nstype;

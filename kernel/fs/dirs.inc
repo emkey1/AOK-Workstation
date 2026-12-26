@@ -276,6 +276,7 @@ int mount_statfs(struct mount *mount, struct statfsbuf *stat) {
     // find_mount_and_trim_path, which already collapses a bind-of-a-bind -- and
     // the caller's reference on the bind keeps the origin's alive, so a single
     // deref needs no lock.
+    int flags = mount->flags;
     if (mount->bind_origin != NULL)
         mount = mount->bind_origin;
     int err = 0;
@@ -283,6 +284,18 @@ int mount_statfs(struct mount *mount, struct statfsbuf *stat) {
         err = mount->fs->statfs(mount, stat);
     if (stat->type == 0)
         stat->type = mount->fs->magic;
+    // What a filesystem with no size of its own says, as Linux's simple_statfs.
+    if (stat->bsize == 0)
+        stat->bsize = 4096;
+    if (stat->frsize == 0)
+        stat->frsize = stat->bsize;
+    if (stat->namelen == 0)
+        stat->namelen = MAX_NAME - 1;
+    // How it is mounted: the bind's own settings, not the origin's. statvfs(3)
+    // answers with these, and takes 0x20 (ST_VALID) as the sign that it may.
+    stat->flags = 0x20 | (flags & (MS_READONLY_ | MS_NOSUID_ | MS_NODEV_ | MS_NOEXEC_ | MS_NOATIME_ | MS_NODIRATIME_));
+    if (!(flags & (MS_NOATIME_ | MS_STRICTATIME_)))
+        stat->flags |= 0x1000; // ST_RELATIME
     return err;
 }
 
@@ -388,6 +401,34 @@ dword_t sys_statfs(addr_t path_addr, addr_t buf_addr) {
     err = statfs_mount(mount, buf_addr);
     mount_release(mount);
     return err;
+}
+
+// ustat(2): what statfs says of the filesystem on a device, given by number.
+dword_t sys_ustat(dword_t dev, addr_t buf_addr) {
+    STRACE("ustat(%#x, %#x)", dev, buf_addr);
+    struct mount *mount, *found = NULL;
+    lock(&mounts_lock, 0);
+    list_for_each_entry(&mounts, mount, mounts) {
+        if (!mount->detached && mount_dev(mount) == dev) {
+            found = mount;
+            found->refcount++; // (mount_retain takes this lock)
+            break;
+        }
+    }
+    unlock(&mounts_lock);
+    if (found == NULL)
+        return _EINVAL;
+    struct statfsbuf stat = {};
+    int err = mount_statfs(found, &stat);
+    mount_release(found);
+    if (err < 0)
+        return err;
+    struct {
+        sdword_t free;
+        dword_t inodes;
+        char name[6], pack[6];
+    } out = {.free = (sdword_t) stat.bfree, .inodes = (dword_t) stat.ffree};
+    return user_put(buf_addr, out) ? _EFAULT : 0;
 }
 
 static dword_t sys_statfs_amd64_common(guest_addr_t path_addr, guest_addr_t buf_addr) {
