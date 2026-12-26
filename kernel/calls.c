@@ -548,6 +548,7 @@ static void ppc64_syscall_args(const struct cpu_state *cpu, qword_t args[6]) {
     switch (cpu->ppc64_gpr[0]) {
         case 5: // open(path, flags, mode)
         case 262: // mq_open(name, flags, mode, attr)
+        case 323: // fanotify_init(flags, event_f_flags)
             args[1] = ppc64_open_flags_to_internal(r[1]);
             break;
         case 286: // openat(dirfd, path, flags, mode)
@@ -713,6 +714,13 @@ static dword_t internal_to_arm64_open_flags(dword_t flags) {
     if (flags & 0x04000) out |= 0x10000; // O_DIRECT
     if (flags & 0x08000) out |= 0x20000; // O_LARGEFILE
     return out;
+}
+
+// See kernel/calls.h.
+dword_t open_flags_shown(dword_t flags) {
+    if (current->abi == GUEST_ABI_ARM64)
+        return internal_to_arm64_open_flags(flags);
+    return current->abi == GUEST_ABI_PPC64 ? internal_to_ppc64_open_flags(flags) : flags;
 }
 
 // fcntl file-status commands: values are ABI-universal (fcntl.h) and defined

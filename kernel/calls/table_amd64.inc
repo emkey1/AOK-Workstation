@@ -288,9 +288,11 @@ static syscall_t amd64_syscall_table[470] = {
     // noise by another name. See arm64 [241] for why it is silent.
     [298] = (syscall_t) syscall_stub_silent, // perf_event_open
     [299] = (syscall_t) sys_recvmmsg_amd64,
+    [300] = (syscall_t) sys_fanotify_init,
+    [301] = (syscall_t) sys_fanotify_mark, // full-width in native_amd64.inc
     [302] = (syscall_t) sys_prlimit64,
-    [303] = (syscall_t) syscall_eopnotsupp_stub, // name_to_handle_at
-    [304] = (syscall_t) syscall_eopnotsupp_stub, // open_by_handle_at
+    [303] = (syscall_t) sys_name_to_handle_at,
+    [304] = (syscall_t) sys_open_by_handle_at,
     [305] = (syscall_t) sys_clock_adjtime_amd64, // clock_adjtime (EPERM; full-width read-state TODO)
     [306] = (syscall_t) sys_syncfs,
     [307] = (syscall_t) sys_sendmmsg_amd64,

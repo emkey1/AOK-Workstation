@@ -299,7 +299,7 @@ void cgroup2_file_changed(struct cgroup *cg, const char *file) {
     }
     unlock(&cgroup2_fds_lock);
 
-    if (!inotify_has_instances())
+    if (!inotify_has_instances() && !fanotify_watching())
         return;
     // Watches go by path here, so in every place the hierarchy is mounted.
     char *points[8];
@@ -316,7 +316,7 @@ void cgroup2_file_changed(struct cgroup *cg, const char *file) {
         char path[MAX_PATH];
         if (points[i] != NULL && snprintf(path, sizeof(path), "%s%s/%s", points[i],
                     strcmp(dir, "/") == 0 ? "" : dir, file) < (int) sizeof(path))
-            inotify_notify_modify(path);
+            notify_changed(path, FAN_MODIFY_);
         free(points[i]);
     }
 }

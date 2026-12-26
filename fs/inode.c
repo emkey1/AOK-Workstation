@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include "util/list.h"
 #include "kernel/fs.h"
+#include "kernel/notify.h"
 #include "fs/inode.h"
 #include "debug.h"
 
@@ -32,6 +33,7 @@ struct inode_data *inode_get_unlocked(struct mount *mount, ino_t ino) {
         inode->socket_id = 0;
         inode->socket_type = 0;
         inode->rules = 0;
+        inode->deleted = inode->is_dir = false;
         cond_init(&inode->posix_unlock);
         cond_init(&inode->flock_unlock);
         list_init(&inode->posix_locks);
@@ -79,6 +81,17 @@ void inode_release_ruled(struct inode_data *inode) {
     inode_release(inode);
 }
 
+bool inode_deleted_open(struct mount *mount, ino_t ino, bool is_dir) {
+    lock(&inodes_lock, 0);
+    struct inode_data *inode = inode_get_data(mount, ino);
+    if (inode != NULL) {
+        inode->deleted = true;
+        inode->is_dir = is_dir;
+    }
+    unlock(&inodes_lock);
+    return inode != NULL;
+}
+
 void inode_check_orphaned_unlocked(struct mount *mount, ino_t ino) {
     struct inode_data *inode = inode_get_data(mount, ino);
     if (inode == NULL)
@@ -106,6 +119,8 @@ void inode_release(struct inode_data *inode) {
         if (inode->mount->fs->inode_orphaned)
             inode->mount->fs->inode_orphaned(inode->mount, inode->number);
         unlock(&inodes_lock);
+        if (inode->deleted)
+            notify_gone(inode->mount, inode->number, inode->is_dir);
         mount_release(inode->mount);
         free(inode);
     } else {

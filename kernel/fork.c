@@ -1011,29 +1011,15 @@ static dword_t sys_clone_common_(dword_t flags, guest_addr_t stack, guest_addr_t
         // It runs nothing meanwhile, so a frozen cgroup's parent of a vfork
         // child counts as frozen here, as on Linux.
         cgroup_task_quiet();
-        bool fatal = false;
         lock(&vfork->lock, 0);
-        while (!vfork->done) {
-            lock(&current->sighand->lock, 0);
-            sigset_t_ pending = current->pending | task_group_pending(current);
-            pending &= ~current->blocked;
-            // sigset_has() asserts 1 <= sig < NUM_SIGS (64), so this covers
-            // every signal that can be represented in the mask.
-            for (int sig = 1; sig <= 63 && !fatal; sig++) {
-                if (sigset_has(pending, sig) &&
-                        signal_action(current->sighand, sig) == SIGNAL_KILL &&
-                        !signal_stops_for_tracer(current, sig))
-                    fatal = true;
-            }
-            unlock(&current->sighand->lock);
-            if (fatal)
-                break;
+        while (!vfork->done && !signal_fatal_pending()) {
             // send_signal() wakes even an ignore-signals wait, through
             // task->waiting_cond, so a signal that arrives mid-wait gets the
             // scan above re-run rather than sitting unnoticed until the child
             // finishes.
             wait_for_ignore_signals(&vfork->cond, &vfork->lock, NULL);
         }
+        bool fatal = !vfork->done;
         unlock(&vfork->lock);
         cgroup_task_active();
 

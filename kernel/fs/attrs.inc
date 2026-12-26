@@ -110,6 +110,8 @@ static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timesp
         }
     }
 
+    // One time set alone passes for what would have set it.
+    uint32_t told = omit_atime ? FAN_MODIFY_ : omit_mtime ? FAN_ACCESS_ : FAN_ATTRIB_;
     if (path_addr == 0) {
         // The futimens(fd) form: utimensat(fd, NULL, times, 0). Linux does no
         // path resolution here -- it operates on the open fd itself -- so it
@@ -121,17 +123,25 @@ static dword_t sys_utime_common(fd_t at_f, guest_addr_t path_addr, struct timesp
             return _EFAULT;
         if (flags != 0)
             return _EINVAL;
+        int err;
         if (fd_is_opath_link(at))
-            return opath_link_utime(at, atime, mtime);
-        if (at->mount != NULL && at->mount->fs->futime != NULL)
-            return at->mount->fs->futime(at, atime, mtime);
+            err = opath_link_utime(at, atime, mtime);
+        else if (at->mount != NULL && at->mount->fs->futime != NULL)
+            err = at->mount->fs->futime(at, atime, mtime);
+        else
+            err = 1;
+        if (err <= 0) {
+            if (err == 0)
+                notify_fd_changed(at, told);
+            return err;
+        }
         // No fd-direct support on this fs: fall back to resolving the fd's
         // own path (the historical behavior).
-        return generic_utime(at, ".", atime, mtime, true);
+        return generic_utime(at, ".", atime, mtime, true, told);
     }
 
     bool follow_links = flags & AT_SYMLINK_NOFOLLOW_ ? false : true;
-    return generic_utime(at, path, atime, mtime, follow_links);
+    return generic_utime(at, path, atime, mtime, follow_links, told);
 }
 
 dword_t sys_utimensat64(fd_t at_f, addr_t path_addr, addr_t times_addr, dword_t flags) {
@@ -324,7 +334,8 @@ dword_t sys_utime(addr_t path_addr, addr_t times_addr) {
     return sys_utime_guest(path_addr, times_addr);
 }
 
-static int generic_fsetattr(struct fd *fd, struct attr attr) {
+// generic_fsetattr, but for telling whoever watches.
+static int fsetattr_untold(struct fd *fd, struct attr attr) {
     if (fd_is_opath_link(fd))
         return opath_link_setattr(fd, attr);
     if (fd->mount->fs->fsetattr == NULL)
@@ -360,15 +371,13 @@ static int generic_fsetattr(struct fd *fd, struct attr attr) {
             return err;
     }
     err = fd->mount->fs->fsetattr(fd, attr);
-    if (err >= 0 && inotify_has_instances()) {
-        char path[MAX_PATH];
-        if (generic_getpath(fd, path) == 0) {
-            if (attr.type == attr_size)
-                inotify_notify_modify(path);
-            else
-                inotify_notify_attrib(path);
-        }
-    }
+    return err;
+}
+
+static int generic_fsetattr(struct fd *fd, struct attr attr) {
+    int err = fsetattr_untold(fd, attr);
+    if (err >= 0)
+        notify_fd_changed(fd, attr.type == attr_size ? FAN_MODIFY_ : FAN_ATTRIB_);
     return err;
 }
 
@@ -791,6 +800,50 @@ static int fallocate_zero_range(struct fd *fd, off_t_ offset, off_t_ len) {
     return err;
 }
 
+static int fallocate_do(struct fd *fd, dword_t mode, off_t_ offset, off_t_ len) {
+    struct statbuf statbuf;
+    int err = fd->mount->fs->fstat(fd, &statbuf);
+    if (err < 0)
+        return err;
+
+    if (mode & FALLOC_FL_PUNCH_HOLE_) {
+        // Entirely past the end: there is nothing to punch, and the size must
+        // not move. Linux returns 0.
+        if ((uint64_t) offset >= statbuf.size)
+            return 0;
+        uint64_t end = (uint64_t) offset + (uint64_t) len;
+        if (end > statbuf.size)
+            end = statbuf.size;
+        return fallocate_zero_range(fd, offset, (off_t_) (end - (uint64_t) offset));
+    }
+
+    if (mode & FALLOC_FL_ZERO_RANGE_) {
+        // Unlike a punch, this one may extend the file -- unless KEEP_SIZE.
+        uint64_t end = (uint64_t) offset + (uint64_t) len;
+        if (end > statbuf.size && !(mode & FALLOC_FL_KEEP_SIZE_)) {
+            err = fsetattr_untold(fd, make_attr(size, (off_t_) end));
+            if (err < 0)
+                return err;
+        }
+        uint64_t zero_end = end;
+        if (mode & FALLOC_FL_KEEP_SIZE_) {
+            if ((uint64_t) offset >= statbuf.size)
+                return 0;
+            if (zero_end > statbuf.size)
+                zero_end = statbuf.size;
+        }
+        return fallocate_zero_range(fd, offset, (off_t_) (zero_end - (uint64_t) offset));
+    }
+
+    // Plain allocation. AOK reserves nothing, so the only observable part is
+    // the size -- which KEEP_SIZE says to leave alone.
+    if (mode & FALLOC_FL_KEEP_SIZE_)
+        return 0;
+    if ((uint64_t) offset + (uint64_t) len > statbuf.size)
+        return fsetattr_untold(fd, make_attr(size, offset + len));
+    return 0;
+}
+
 // mode was UNUSED: every fallocate did the same thing, which is "extend the
 // file if the range runs past the end". So FALLOC_FL_PUNCH_HOLE -- whose whole
 // purpose is to zero a range -- left the old bytes in place and reported
@@ -855,45 +908,8 @@ dword_t sys_fallocate(fd_t f, dword_t mode, dword_t offset_low, dword_t offset_h
     // An allocation is a modification (Linux's file_modified).
     file_remove_privs(fd);
 
-    struct statbuf statbuf;
-    int err = fd->mount->fs->fstat(fd, &statbuf);
-    if (err < 0)
-        return err;
-
-    if (mode & FALLOC_FL_PUNCH_HOLE_) {
-        // Entirely past the end: there is nothing to punch, and the size must
-        // not move. Linux returns 0.
-        if ((uint64_t) offset >= statbuf.size)
-            return 0;
-        uint64_t end = (uint64_t) offset + (uint64_t) len;
-        if (end > statbuf.size)
-            end = statbuf.size;
-        return fallocate_zero_range(fd, offset, (off_t_) (end - (uint64_t) offset));
-    }
-
-    if (mode & FALLOC_FL_ZERO_RANGE_) {
-        // Unlike a punch, this one may extend the file -- unless KEEP_SIZE.
-        uint64_t end = (uint64_t) offset + (uint64_t) len;
-        if (end > statbuf.size && !(mode & FALLOC_FL_KEEP_SIZE_)) {
-            err = generic_fsetattr(fd, make_attr(size, (off_t_) end));
-            if (err < 0)
-                return err;
-        }
-        uint64_t zero_end = end;
-        if (mode & FALLOC_FL_KEEP_SIZE_) {
-            if ((uint64_t) offset >= statbuf.size)
-                return 0;
-            if (zero_end > statbuf.size)
-                zero_end = statbuf.size;
-        }
-        return fallocate_zero_range(fd, offset, (off_t_) (zero_end - (uint64_t) offset));
-    }
-
-    // Plain allocation. AOK reserves nothing, so the only observable part is
-    // the size -- which KEEP_SIZE says to leave alone.
-    if (mode & FALLOC_FL_KEEP_SIZE_)
-        return 0;
-    if ((uint64_t) offset + (uint64_t) len > statbuf.size)
-        return generic_fsetattr(fd, make_attr(size, offset + len));
-    return 0;
+    int err = fallocate_do(fd, mode, offset, len);
+    if (err >= 0)
+        notify_fd(fd, FAN_MODIFY_);
+    return err;
 }

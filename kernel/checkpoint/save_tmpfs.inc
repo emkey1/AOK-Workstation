@@ -506,7 +506,7 @@ static void ckpt_tmpfs_put(const char *abs, const struct ckpt_tmpfs_entry *e,
         generic_setattrat(AT_PWD, abs, make_attr(mode, perm), false);
     struct timespec atime = { .tv_sec = e->atime, .tv_nsec = e->atime_nsec };
     struct timespec mtime = { .tv_sec = e->mtime, .tv_nsec = e->mtime_nsec };
-    generic_utime(AT_PWD, abs, atime, mtime, false);
+    generic_utime(AT_PWD, abs, atime, mtime, false, 0);
     tmpfs_ckpt_set_inode(abs, e->inode);
 }
 

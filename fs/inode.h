@@ -27,6 +27,10 @@ struct inode_data {
 
     // Landlock rules on this inode (kernel/landlock.c). Under inodes_lock.
     unsigned rules;
+    // Its last name is gone while it is open, and fanotify is to hear when it
+    // goes too (inode_deleted_open). Under inodes_lock.
+    bool deleted;
+    bool is_dir;            // with `deleted`
 
     lock_t lock;
 };
@@ -48,6 +52,10 @@ void inode_release_ruled(struct inode_data *inode);
 // through the wall and shatter it into 100 deadlocks. But i need it
 extern lock_t inodes_lock;
 struct inode_data *inode_get_unlocked(struct mount *mount, ino_t inode);
+
+// This file has lost its last name. If something has it open, that is true and
+// fanotify_inode_gone is called when nothing has any more; else it is gone now.
+bool inode_deleted_open(struct mount *mount, ino_t ino, bool is_dir);
 
 // calls mount->fs->inode_orphaned if this inode is orphaned, while holding indoes_lock
 void inode_check_orphaned(struct mount *mount, ino_t ino);

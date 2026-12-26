@@ -284,6 +284,9 @@ int mount_statfs(struct mount *mount, struct statfsbuf *stat) {
         err = mount->fs->statfs(mount, stat);
     if (stat->type == 0)
         stat->type = mount->fs->magic;
+    // Which filesystem it is, and never 0: fanotify's events say it to match.
+    if (stat->fsid == 0)
+        stat->fsid = mount_dev(mount);
     // What a filesystem with no size of its own says, as Linux's simple_statfs.
     if (stat->bsize == 0)
         stat->bsize = 4096;

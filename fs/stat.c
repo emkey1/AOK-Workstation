@@ -400,6 +400,18 @@ int generic_lstat_realroot(const char *path_raw, struct statbuf *stat) {
     return stat_normalized(path, stat, NULL, NULL);
 }
 
+int mount_stat_known(struct mount *mount, const char *path, struct statbuf *stat) {
+    memset(stat, 0, sizeof(*stat));
+    if (mount->fs->stat_known != NULL && mount->fs->stat_known(mount, path, stat) == 0)
+        return 0;
+    if (!mount->fs->may_block)
+        lock(&inodes_lock, 0);
+    int err = mount->fs->stat(mount, path, stat);
+    if (!mount->fs->may_block)
+        unlock(&inodes_lock);
+    return err;
+}
+
 int generic_statat_ext(struct fd *at, const char *path_raw, struct statbuf *stat, int flags, bool *is_mount_root) {
     return generic_statat_full(at, path_raw, stat, flags, is_mount_root, NULL);
 }

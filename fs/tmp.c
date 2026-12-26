@@ -16,9 +16,12 @@
 #include "kernel/xattr.h"
 #include "fs/path.h"
 #include "kernel/inotify.h"
+#include "kernel/notify.h"
 #include "fs/fifo.h"
 #include "fs/poll.h"
 #include "fs/real.h"
+#include "fs/file_handle.h"
+#include "fs/inode.h"
 #include "fs/dev.h"
 #include "fs/devices.h"
 #include "fs/input.h"
@@ -1626,9 +1629,7 @@ static struct tmp_inode *tmpfs_fd_inode(struct fd *fd) {
     return fd->tmpfs.dirent->inode;
 }
 
-static int tmpfs_getpath(struct fd *fd, char *buf) {
-    struct tmp_dirent *dirent = fd->tmpfs.dirent;
-    struct tmp_dirent *root_dirent = fd->mount->data;
+static int tmp_dirent_path(struct tmp_dirent *dirent, struct tmp_dirent *root_dirent, char *buf) {
     char *p = buf + MAX_PATH - 1;
     *p = '\0';
     while (dirent != root_dirent) {
@@ -1642,6 +1643,34 @@ static int tmpfs_getpath(struct fd *fd, char *buf) {
     }
     memmove(buf, p, (size_t)((buf + MAX_PATH) - p));
     return 0;
+}
+
+static int tmpfs_getpath(struct fd *fd, char *buf) {
+    return tmp_dirent_path(fd->tmpfs.dirent, fd->mount->data, buf);
+}
+
+// Below `dir`, which is locked on the way down as tmpfs_dir_lookup has it.
+static int tmp_find_inode(struct tmp_dirent *dir, struct tmp_dirent *root, uint64_t ino, char *path) {
+    if (dir->inode->stat.inode == ino)
+        return tmp_dirent_path(dir, root, path);
+    int err = _ESTALE;
+    lock(&dir->lock, 0);
+    struct tmp_dirent *child;
+    list_for_each_entry(&dir->children, child, dir) {
+        if (child->inode == NULL)
+            continue;
+        err = tmp_find_inode(child, root, ino, path);
+        if (err != _ESTALE)
+            break;
+    }
+    unlock(&dir->lock);
+    return err;
+}
+int tmpfs_path_of_inode(struct mount *mount, uint64_t ino, char *path) {
+    lock(&inodes_lock, 0); // so that no rename moves what is being walked
+    int err = tmp_find_inode(mount->data, mount->data, ino, path);
+    unlock(&inodes_lock);
+    return err;
 }
 
 static int tmpfs_fstat(struct fd *fd, struct statbuf *stat) {

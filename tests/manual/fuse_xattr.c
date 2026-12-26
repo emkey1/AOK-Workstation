@@ -12,10 +12,12 @@
 #include <grp.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
 #include "test_common.h"
@@ -663,6 +665,19 @@ static int in_namespace(uint32_t flags) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
+// Somebody who listens to other files, by inotify and, where it may be had, by
+// fanotify. A FUSE daemon is asked nothing more for that.
+static void listen_elsewhere(void) {
+    static int in = -1;
+    if (in >= 0)
+        return;
+    in = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    test_check(in >= 0 && inotify_add_watch(in, "/", IN_ALL_EVENTS) > 0, "an inotify watch: %s", strerror(errno));
+    int fan = (int) syscall(SYS_fanotify_init, 3, O_RDONLY);
+    if (fan >= 0)
+        test_check(syscall(SYS_fanotify_mark, fan, 1, 0x20ull, AT_FDCWD, "/") == 0, "a fanotify mark: %s", strerror(errno));
+}
+
 int main(int argc, char **argv) {
     test_init(argc, argv);
     alarm(test_watchdog_secs(60));
@@ -683,8 +698,12 @@ int main(int argc, char **argv) {
         {"ENOSYS", refused, 0, FOREVER, 65536, 0},
         {"a small buffer", small_buffer, 0, FOREVER, 4096, 16384},
     };
-    for (unsigned i = 0; i < sizeof(sessions) / sizeof(sessions[0]); i++) {
-        printf("-- %s\n", sessions[i].name);
+    unsigned n = sizeof(sessions) / sizeof(sessions[0]);
+    for (unsigned round = 0; round < 2 * n; round++) {
+        unsigned i = round % n;
+        if (round >= n)
+            listen_elsewhere();
+        printf("-- %s%s\n", sessions[i].name, round >= n ? ", and somebody listens" : "");
         pid_t pid = start(sessions[i].flags, sessions[i].valid, sessions[i].max_write, sessions[i].bufsize);
         if (pid < 0) {
             printf("fuse_xattr: SKIP (no FUSE mount: %s)\n", strerror(errno));

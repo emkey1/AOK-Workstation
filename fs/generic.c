@@ -11,7 +11,7 @@
 #include "fs/path.h"
 #include "fs/proc.h"
 #include "fs/dev.h"
-#include "kernel/inotify.h"
+#include "kernel/notify.h"
 #include "kernel/posix_acl.h"
 #include "kernel/task.h"
 #include "kernel/user_ns.h"
@@ -303,6 +303,21 @@ struct fd *generic_opath_of(struct fd *fd, int flags) {
     return err < 0 ? ERR_PTR(err) : generic_open_realroot(path, flags, 0);
 }
 
+// Ask whoever is to be asked about a file that has just been opened. One that is
+// refused never was open, to anyone who watches.
+static int open_asked(struct fd *fd, int flags) {
+    int err = 0;
+    if (atomic_load_explicit(&fanotify_asking, memory_order_relaxed) != 0) {
+        if (flags & O_FOR_EXEC_)
+            err = fanotify_ask(fd, FAN_OPEN_EXEC_PERM_);
+        if (err >= 0)
+            err = fanotify_ask(fd, FAN_OPEN_PERM_);
+    }
+    if (err < 0)
+        fd->internal = true;
+    return err;
+}
+
 static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) {
     // O_NOFOLLOW must fail the open with ELOOP and O_PATH|O_NOFOLLOW must
     // open the magic symlink itself; both operate on the link, not the
@@ -354,8 +369,17 @@ static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) 
     // path still names the file, and otherwise -- a memfd, an unlinked file --
     // through the filesystem, which makes a description of its own for it.
     struct fd *reopened = procfd_reopen_regular(fd, flags);
-    if (reopened == NULL && fd->mount != NULL && fd->mount->fs != &procfs)
+    if (reopened == NULL && fd->mount != NULL && fd->mount->fs != &procfs) {
         reopened = generic_reopen_pathless(fd, flags, true);
+        if (reopened != NULL && !IS_ERR(reopened)) {
+            if ((err = open_asked(reopened, flags)) < 0) {
+                fd_close(reopened);
+                reopened = ERR_PTR(err);
+            } else {
+                notify_fd(reopened, FAN_OPEN_);
+            }
+        }
+    }
     if (reopened != NULL && !IS_ERR(reopened))
         landlock_opened(reopened, rights);
     // A directory, likewise a description of its own, by path. The one held
@@ -789,9 +813,9 @@ static struct fd *generic_open_tmpfile(struct fd *at, const char *path_raw, int 
 }
 
 // The open by path, from generic_openat_norm below. `*bind` receives the bind
-// mount the path is on, referenced, or NULL; generic_openat_norm gives it to
-// the descriptor, or drops it if the open failed. It is not handed over in
-// here because every failure below would then have to drop it too.
+// mount the path is on, referenced, or NULL, unless a descriptor made here has
+// been given it already; generic_openat_norm gives it to the descriptor, or
+// drops it if the open failed.
 static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int flags, int mode,
                                       int extra_norm, struct mount **bind) {
     // TODO really, really, seriously reconsider what I'm doing with the strings
@@ -1109,7 +1133,11 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     // meaningfully different flag to the host open(). A non-symlink O_PATH
     // open behaves like an ordinary open downstream (a deliberate
     // simplification: read() on it succeeds where Linux gives EBADF).
-    struct fd *fd = mount->fs->open(mount, path, flags & ~(O_PATH_ | O_FOR_EXEC_), mode);
+    // One fanotify listeners may refuse is not emptied before they are asked.
+    bool cut_later = (flags & O_TRUNC_) && !created && S_ISREG(stat.mode) && mount->fs->setattr != NULL &&
+        atomic_load_explicit(&fanotify_asking, memory_order_relaxed) != 0;
+    struct fd *fd = mount->fs->open(mount, path,
+            flags & ~(O_PATH_ | O_FOR_EXEC_ | O_NONOTIFY_ | (cut_later ? O_TRUNC_ : 0)), mode);
     if (open_may_block)
         lock(&inodes_lock, 0);
     if (IS_ERR(fd)) {
@@ -1124,6 +1152,10 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     fd->mount_flags = mflags;
     fd->mnt_id = seen_id;
     fd->mnt_root = seen_root;
+    // An open that comes to nothing after this was none, and has no close.
+    fd->internal = true;
+    fd->bind_mount = *bind;
+    *bind = NULL;
 
     err = fd->mount->fs->fstat(fd, &stat);
     if (err < 0) {
@@ -1172,6 +1204,8 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         if (err < 0 && (flags & O_PATH_) && !(flags & O_DIRECTORY_)) {
             mode_t_ node_type = fd->type;
             mount_retain(mount);
+            *bind = fd->bind_mount;
+            fd->bind_mount = NULL;
             fd_close(fd);
             struct fd *pfd = opath_link_fd_create(mount, path);
             if (pfd == NULL) {
@@ -1198,15 +1232,32 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         goto error;
     // Creation is reported before the open that caused it, as in Linux.
     if (created) {
-        inotify_notify_create(guest_path, S_ISDIR(fd->type));
+        notify_created(guest_path, S_ISDIR(fd->type));
         // Made, and then not opened, as on Linux: the two are separate rights.
         err = landlock_check_open(rights, stat.mode, flags & ~O_TRUNC_);
         if (err < 0)
             goto error;
     }
+    // The internal ones have been acted on.
+    fd->internal = (flags & O_NONOTIFY_) != 0;
     if (!(flags & O_PATH_))
         landlock_opened(fd, rights);
-    inotify_notify_open(guest_path);
+    // Asked of a listener before anything can be done with the file, and before
+    // O_TRUNC empties it.
+    err = open_asked(fd, flags);
+    // (By name, for a descriptor that only reads can empty the file too.)
+    if (err >= 0 && cut_later && (err = mount->fs->setattr(mount, path, make_attr(size, 0))) < 0)
+        fd->internal = true;
+    if (err < 0) {
+        // The call starts over if it could not wait for the answer, when the
+        // file is to be new again.
+        if (created && err == _ERESTART_NOINTR)
+            generic_unlinkat(AT_PWD, guest_path);
+        goto error;
+    }
+    notify_fd(fd, FAN_OPEN_ | (flags & O_FOR_EXEC_ ? FAN_OPEN_EXEC_ : 0));
+    if (!created && !fd->internal && S_ISREG(fd->type) && (flags & O_TRUNC_))
+        notify_changed(guest_path, FAN_MODIFY_);
     return fd;
 
 error:
@@ -1251,7 +1302,8 @@ struct fd *generic_openat_norm(struct fd *at, const char *path_raw, int flags, i
             mount_release(bind);
         return fd;
     }
-    fd->bind_mount = bind;
+    if (bind != NULL)
+        fd->bind_mount = bind;
     return fd;
 }
 
@@ -1662,11 +1714,7 @@ int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, co
     mount_release(mount);
     mount_release(dst_mount);
     if (err >= 0) {
-        // Linux reports a new link two ways: IN_ATTRIB on the inode whose link
-        // count changed, and IN_CREATE in the directory that gained the name.
-        // link() emitted neither, so a file grew a second name with no event.
-        inotify_notify_attrib(guest_src);
-        inotify_notify_create(guest_dst, false);
+        notify_linked(guest_src, guest_dst);
     }
     return err;
 }
@@ -1742,6 +1790,7 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
         mount_release(mount);
         return err;
     }
+    fanotify_going(guest_path);
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
     // Linux reports EISDIR for unlink of a directory. Enforce it here so the
@@ -1770,7 +1819,7 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
         unlock(&inodes_lock);
     mount_release(mount);
     if (err >= 0)
-        inotify_notify_delete(guest_path, false);
+        notify_deleted(guest_path, false, have_ust ? &ust : NULL);
     return err;
 }
 
@@ -1793,9 +1842,11 @@ static int rename_in_mount(struct mount *mount, const char *src, const char *dst
             return _ENOENT;
         if ((flags & RENAME_EXCHANGE_) ? fs->exchange == NULL : !fs->leaves_whiteouts)
             return _EINVAL;
-        if (have_dst && stat.dev == dst_stat.dev && stat.inode == dst_stat.inode)
-            return 0;
     }
+    // Two names of one file: nothing is done, and both stay.
+    if (have_src && have_dst && stat.dev == dst_stat.dev && stat.inode == dst_stat.inode &&
+            ((flags & RENAME_EXCHANGE_) || stat.nlink > 1 || strcmp(src, dst) == 0))
+        return 0;
     if (have_src) {
         *is_dir = S_ISDIR(stat.mode);
         // Rename removes the source entry from its parent, and replaces the
@@ -1944,6 +1995,13 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
             }
         }
     }
+    // What the new name is taken from, for whoever is watching that file.
+    struct statbuf lost;
+    bool have_lost = false;
+    if ((inotify_has_instances() || fanotify_watching()) && !(flags & RENAME_EXCHANGE_)) {
+        have_lost = mount == dst_mount && mount_stat_known(mount, dst, &lost) >= 0;
+        fanotify_going(guest_dst);
+    }
     // See the inodes_lock comment in generic_openat: serialize the
     // stat-check(s) + rename pair against a concurrent open(O_CREAT)/mkdir/
     // unlink/etc. on either path.
@@ -1962,9 +2020,10 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
     mount_release(mount);
     mount_release(dst_mount);
     if (done) {
-        inotify_notify_move(guest_src, guest_dst, is_dir);
         if (flags & RENAME_EXCHANGE_)
-            inotify_notify_move(guest_dst, guest_src, dst_is_dir);
+            notify_exchanged(guest_src, guest_dst, is_dir, dst_is_dir);
+        else
+            notify_moved(guest_src, guest_dst, is_dir, have_lost ? &lost : NULL);
     }
     return err;
 }
@@ -2011,7 +2070,7 @@ int generic_symlinkat(const char *target, struct fd *at, const char *link_raw) {
         unlock(&inodes_lock);
     mount_release(mount);
     if (err >= 0)
-        inotify_notify_create(guest_path, false);
+        notify_created(guest_path, false);
     return err;
 }
 
@@ -2060,7 +2119,7 @@ int generic_mknodat(struct fd *at, const char *path_raw, mode_t_ mode, dev_t_ de
         unlock(&inodes_lock);
     mount_release(mount);
     if (err >= 0)
-        inotify_notify_create(guest_path, false);
+        notify_created(guest_path, false);
     return err;
 }
 
@@ -2132,9 +2191,9 @@ static int generic_setattrat_checked(struct fd *at, const char *path_raw, struct
     mount_release(mount);
     if (err >= 0) {
         if (attr.type == attr_size)
-            inotify_notify_modify(guest_path);
+            notify_changed(guest_path, FAN_MODIFY_);
         else
-            inotify_notify_attrib(guest_path);
+            notify_changed(guest_path, FAN_ATTRIB_);
     }
     return err;
 }
@@ -2191,11 +2250,13 @@ int generic_setattrat_nochange(struct fd *at, const char *path_raw, bool follow_
     return err < 0 ? err : 0;
 }
 
-int generic_utime(struct fd *at, const char *path_raw, struct timespec atime, struct timespec mtime, bool follow_links) {
-    char path[MAX_PATH];
+int generic_utime(struct fd *at, const char *path_raw, struct timespec atime, struct timespec mtime, bool follow_links,
+        uint32_t told) {
+    char path[MAX_PATH], guest_path[MAX_PATH];
     int err = path_normalize(at, path_raw, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW);
     if (err < 0)
         return err;
+    strcpy(guest_path, path);
     int mflags;
     struct mount *mount = find_mount_and_trim_path_flags(path, &mflags);
     if (mount == NULL)
@@ -2209,6 +2270,8 @@ int generic_utime(struct fd *at, const char *path_raw, struct timespec atime, st
         // Followed already, as far as it is to be.
         err = mount->fs->utime(mount, path, atime, mtime, false);
     mount_release(mount);
+    if (err >= 0 && told != 0)
+        notify_changed(guest_path, told);
     return err;
 }
 
@@ -2305,7 +2368,7 @@ int generic_mkdirat(struct fd *at, const char *path_raw, mode_t_ mode) {
         unlock(&inodes_lock);
     mount_release(mount);
     if (err >= 0)
-        inotify_notify_create(guest_path, true);
+        notify_created(guest_path, true);
     return err;
 }
 
@@ -2348,10 +2411,12 @@ int generic_rmdirat(struct fd *at, const char *path_raw) {
         mount_release(mount);
         return err;
     }
+    fanotify_going(guest_path);
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
     struct statbuf dst_stat;
-    if (mount->fs->stat(mount, path, &dst_stat) >= 0) {
+    bool have_dst = mount->fs->stat(mount, path, &dst_stat) >= 0;
+    if (have_dst) {
         err = sticky_check(mount, path, &dst_stat);
         if (err < 0) {
             if (!fs_blocks)
@@ -2367,7 +2432,7 @@ int generic_rmdirat(struct fd *at, const char *path_raw) {
         unlock(&inodes_lock);
     mount_release(mount);
     if (err >= 0)
-        inotify_notify_delete(guest_path, true);
+        notify_deleted(guest_path, true, have_dst ? &dst_stat : NULL);
     return err;
 }
 

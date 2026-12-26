@@ -1481,6 +1481,39 @@ static int fusefs_stat(struct mount *mount, const char *path, struct statbuf *st
     return FUSE_STALE_RETRY(mount, fuse_stat(mount, path, stat));
 }
 
+// What Linux has in the inode. Names and attributes are kept past the time the
+// daemon gave them, only not believed.
+static int fusefs_stat_known(struct mount *mount, const char *path, struct statbuf *stat) {
+    struct fuse_conn *conn = fuse_mount_conn(mount);
+    if (conn == NULL)
+        return _ENOTCONN;
+    int err = 0;
+    char name[NAME_MAX + 1];
+    struct fuse_wire_attr attr;
+    lock(&conn->names.lock, 0);
+    struct fuse_node *node = &conn->names.root;
+    for (const char *p = path + strspn(path, "/"); *p != '\0'; p += strspn(p, "/")) {
+        size_t n = strcspn(p, "/");
+        struct fuse_name *found = NULL;
+        if (n <= NAME_MAX) {
+            memcpy(name, p, n);
+            name[n] = '\0';
+            found = fuse_name_find(&conn->names, node, name);
+        }
+        if (found == NULL || found->node == NULL) {
+            err = _ENOENT;
+            break;
+        }
+        node = found->node;
+        p += n;
+    }
+    attr = node->attr;
+    unlock(&conn->names.lock);
+    if (err == 0)
+        fuse_attr_to_statbuf(conn, &attr, stat);
+    return err;
+}
+
 // -- fuse file fds --
 
 struct fuse_file {
@@ -2916,6 +2949,7 @@ const struct fs_ops fusefs = {
     .close = fusefs_close,
 
     .stat = fusefs_stat,
+    .stat_known = fusefs_stat_known,
     .fstat = fusefs_fstat,
     .setattr = fusefs_setattr,
     .fsetattr = fusefs_fsetattr,

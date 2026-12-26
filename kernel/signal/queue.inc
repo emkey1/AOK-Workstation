@@ -619,6 +619,20 @@ bool signal_stops_for_tracer(struct task *task, int sig) {
     return task->ptrace.traced && sig != SIGKILL_ && sig != task->ptrace.deliver_sig;
 }
 
+// See kernel/signal.h.
+bool signal_fatal_pending(void) {
+    lock(&current->sighand->lock, 0);
+    sigset_t_ pending = (current->pending | task_group_pending(current)) & ~current->blocked;
+    bool fatal = false;
+    // sigset_has() asserts 1 <= sig < NUM_SIGS (64), so this covers every
+    // signal that can be represented in the mask.
+    for (int sig = 1; sig <= 63 && !fatal; sig++)
+        fatal = sigset_has(pending, sig) && signal_action(current->sighand, sig) == SIGNAL_KILL &&
+            !signal_stops_for_tracer(current, sig);
+    unlock(&current->sighand->lock);
+    return fatal;
+}
+
 // Linux's sig_ignored: "Tracers may want to know about even ignored signal
 // unless it is SIGKILL". A signal a traced task ignores -- SIG_IGN, or by
 // default like SIGCHLD, SIGCONT, SIGWINCH and SIGURG -- is queued all the same,

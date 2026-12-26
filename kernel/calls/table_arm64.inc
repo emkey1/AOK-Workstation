@@ -386,10 +386,10 @@ static syscall_t arm64_syscall_table[470] = {
     // probe repeats for as long as atop runs: reported from a device as an
     // ERROR line every few seconds.
     [241] = (syscall_t) syscall_stub_silent, // perf_event_open
-    [262] = (syscall_t) syscall_stub, // fanotify_init
-    [263] = (syscall_t) syscall_stub, // fanotify_mark
-    [264] = (syscall_t) syscall_stub_silent, // name_to_handle_at
-    [265] = (syscall_t) syscall_stub_silent, // open_by_handle_at
+    [262] = (syscall_t) sys_fanotify_init,
+    [263] = (syscall_t) sys_fanotify_mark, // full-width in native_generic.inc
+    [264] = (syscall_t) sys_name_to_handle_at,
+    [265] = (syscall_t) sys_open_by_handle_at,
     [266] = (syscall_t) syscall_stub_silent, // clock_adjtime
     [267] = (syscall_t) sys_syncfs,
     [268] = (syscall_t) sys_setns,

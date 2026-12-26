@@ -5,6 +5,7 @@
 #include "kernel/calls.h"
 #include "kernel/errno.h"
 #include "kernel/fs.h"
+#include "kernel/notify.h"
 #include "kernel/task.h"
 #include "fs/fd.h"
 
@@ -135,6 +136,9 @@ int_t sys_getdents_common(fd_t f, guest_addr_t dirents, dword_t count,
     if (!S_ISDIR(fd->type) || fd->ops->readdir == NULL)
         return _ENOTDIR;
 
+    int refused = fanotify_ask(fd, FAN_ACCESS_PERM_);
+    if (refused < 0)
+        return refused;
     dword_t orig_count = count;
 
     // One getdents at a time on this descriptor. The loop below is a
@@ -229,6 +233,8 @@ out:
     if (fd->ops->readdir_end)
         fd->ops->readdir_end(fd);
     unlock(&fd->dir_pos_lock);
+    // Whatever came of it, the end of the directory included.
+    notify_fd(fd, FAN_ACCESS_);
     return err;
 }
 
@@ -262,6 +268,9 @@ int_t sys_old_readdir(fd_t f, addr_t dirent, dword_t UNUSED(count)) {
     if (!S_ISDIR(fd->type) || fd->ops->readdir == NULL)
         return _ENOTDIR;
 
+    int refused = fanotify_ask(fd, FAN_ACCESS_PERM_);
+    if (refused < 0)
+        return refused;
     lock(&fd->dir_pos_lock, 0);
     if (fd->ops->readdir_begin)
         fd->ops->readdir_begin(fd);
@@ -284,5 +293,7 @@ int_t sys_old_readdir(fd_t f, addr_t dirent, dword_t UNUSED(count)) {
     if (fd->ops->readdir_end)
         fd->ops->readdir_end(fd);
     unlock(&fd->dir_pos_lock);
+    // Whatever came of it, the end of the directory included.
+    notify_fd(fd, FAN_ACCESS_);
     return err;
 }

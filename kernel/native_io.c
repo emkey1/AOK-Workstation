@@ -9,6 +9,7 @@
 #include "kernel/calls.h"
 #include "kernel/errno.h"
 #include "kernel/fs.h"
+#include "kernel/notify.h"
 #include "kernel/native.h"
 #include "kernel/native_io.h"
 #include "kernel/native_syscall.h"
@@ -55,7 +56,9 @@ ssize_t native_read(struct fd *fd, void *buf, size_t size) {
     if (S_ISDIR(fd->type))
         return _EISDIR;
 
-    ssize_t res;
+    ssize_t res = fanotify_ask(fd, FAN_ACCESS_PERM_);
+    if (res < 0)
+        return res;
     // Same blocking discipline the read(2) path uses: a native program runs on
     // the guest task's own thread, so a blocking read has to be visible to the
     // scheduler as that task blocking.
@@ -70,6 +73,8 @@ ssize_t native_read(struct fd *fd, void *buf, size_t size) {
             res = _EBADF;
         }
     }
+    if (res > 0)
+        notify_fd(fd, FAN_ACCESS_);
     return res;
 }
 

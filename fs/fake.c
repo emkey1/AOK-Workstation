@@ -11,6 +11,7 @@
 #include "debug.h"
 #include "kernel/errno.h"
 #include "kernel/task.h"
+#include "fs/file_handle.h"
 #include "fs/fd.h"
 #include "fs/dev.h"
 #include "fs/inode.h"
@@ -270,6 +271,27 @@ static int fakefs_getpath(struct fd *fd, char *buf) {
     if (err >= 0)
         // The host path is in escaped on-disk form.
         fake_path_from_host(buf);
+    return err;
+}
+
+int fakefs_path_of_inode(struct mount *mount, uint64_t ino, char *path) {
+    struct fakefs_db *fs = fakefs_db_thread(&mount->fakefs);
+    int err = _ESTALE;
+    FAKEFS_LOCK_READ(fs);
+    sqlite3_stmt *stmt = fs->stmt.path_from_inode;
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64) ino);
+    if (db_exec(fs, stmt)) {
+        const void *blob = sqlite3_column_blob(stmt, 0);
+        int len = sqlite3_column_bytes(stmt, 0);
+        if (len >= 0 && len < MAX_PATH) {
+            if (len > 0)
+                memcpy(path, blob, (size_t) len);
+            path[len] = '\0';
+            err = 0;
+        }
+    }
+    db_reset(fs, stmt);
+    FAKEFS_UNLOCK_READ(fs);
     return err;
 }
 

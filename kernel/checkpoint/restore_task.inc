@@ -1408,6 +1408,7 @@ static int ckpt_restore_locked(const char *host_path) {
     extern time_t boot_time;
     time_t boot_before_restore = boot_time;
     bool clocks_resumed = false, cgroups_made = false;
+    notify_pause(true);
     struct cgroup_member *members = NULL;
     unsigned n_members = 0;
     // What the restore builds as it goes: the shared standard streams, the
@@ -1726,6 +1727,7 @@ static int ckpt_restore_locked(const char *host_path) {
     }
 
     landlock_ckpt_done();
+    notify_pause(false);
     // Every task exists and is complete; now let them go. The freezer's own
     // parking lot does the releasing, so a restored task and a checkpointed
     // one wait in exactly the same place.
@@ -1824,6 +1826,7 @@ out:
     // now holds for itself.
     seccomp_ckpt_import_done();
     landlock_ckpt_done();
+    notify_pause(false);
     // The restore's own references; each task holds its own.
     for (uint32_t i = 0; i < st.set_count; i++)
         for (unsigned j = 0; j < 3; j++)

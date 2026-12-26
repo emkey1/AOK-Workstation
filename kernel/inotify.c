@@ -2,6 +2,8 @@
 #include "kernel/calls.h"
 #include "kernel/fs.h"
 #include "kernel/inotify.h"
+#include "kernel/notify.h"
+#include "fs/inode.h"
 #include "fs/path.h"
 #include "fs/poll.h"
 #include "kernel/anonfd_ckpt.h"
@@ -80,6 +82,7 @@ static lock_t inotify_instances_lock = LOCK_INITIALIZER;
 // costs an atomic load instead of a mutex round trip. Only ever written under
 // inotify_instances_lock, so it cannot disagree with the list.
 static _Atomic unsigned inotify_instance_count = 0;
+static _Atomic bool inotify_paused;
 
 static struct inotify_state *inotify_state_get(struct fd *fd) {
     return fd->data;
@@ -116,20 +119,18 @@ static int inotify_lookup_fd(fd_t fd_no, struct fd **fd_out) {
 // have got the last two wrong. Hard links are still separate files here: a
 // path does not say which names share an inode.
 //
+// A file can lose the name it is watched by and live on, open or by another
+// link. Its watch is kept as "?<inode>" then (inotify_nameless), which is no
+// path, and hears what is done through a descriptor and that the file is gone.
+//
 // A mount's ID is never reused, so a watch on a mount that is gone matches
 // nothing again. `path` is a MAX_PATH buffer; takes mounts_lock.
 static bool inotify_resolve(const char *guest_path, int *mnt, char *path) {
-    if (strlen(guest_path) >= MAX_PATH || !path_is_normalized(guest_path))
-        return false;
-    strcpy(path, guest_path);
-    struct mount *mount = find_mount_and_trim_path(path);
+    struct mount *mount = notify_resolve(guest_path, path);
     if (mount == NULL)
         return false;
     *mnt = mount->id;
     mount_release(mount);
-    // generic_getpath spells the root "/", which is "" on its mount.
-    if (strcmp(path, "/") == 0)
-        path[0] = '\0';
     return true;
 }
 
@@ -140,6 +141,10 @@ static struct inotify_watch *inotify_find_watch(struct inotify_state *state, int
             return watch;
     }
     return NULL;
+}
+
+static void inotify_nameless(uint64_t ino, char *path) {
+    snprintf(path, MAX_PATH, "?%llu", (unsigned long long) ino);
 }
 
 static struct inotify_watch *inotify_find_watch_by_wd(struct inotify_state *state, int_t wd) {
@@ -185,6 +190,15 @@ static bool inotify_parent_and_name(const char *path, char *parent, const char *
 
 static int inotify_queue_event_locked(struct fd *fd, int_t wd, dword_t mask, dword_t cookie, const char *name) {
     struct inotify_state *state = inotify_state_get(fd);
+
+    // The same as the last one, and that not read yet, is one event (Linux's
+    // inotify_merge): a file written in many pieces is modified once.
+    if (!list_empty(&state->events)) {
+        struct inotify_event_node *last = list_entry(state->events.prev, struct inotify_event_node, list);
+        if (!(mask & IN_IGNORED_) && last->event.wd == wd && last->event.mask == mask &&
+                strcmp(last->name != NULL ? last->name : "", name != NULL ? name : "") == 0)
+            return 0;
+    }
 
     // At the cap, drop this event and append IN_Q_OVERFLOW exactly once --
     // Linux's behaviour, and the only honest thing to do: the reader cannot be
@@ -250,7 +264,7 @@ static bool inotify_notify_exact_locked(struct inotify_state *state, int mnt, co
     struct inotify_watch *watch = inotify_find_watch(state, mnt, path);
     if (watch == NULL)
         return false;
-    if ((watch->mask & mask) == 0)
+    if ((watch->mask & mask & ~IN_ISDIR_) == 0)
         return false;
     return inotify_deliver_locked(state, watch, mask, cookie, NULL);
 }
@@ -264,7 +278,7 @@ static bool inotify_notify_parent_locked(struct inotify_state *state, int mnt, c
     struct inotify_watch *watch = inotify_find_watch(state, mnt, parent);
     if (watch == NULL)
         return false;
-    if ((watch->mask & mask) == 0)
+    if ((watch->mask & mask & ~IN_ISDIR_) == 0)
         return false;
     return inotify_deliver_locked(state, watch, mask, cookie, name);
 }
@@ -353,39 +367,39 @@ static bool inotify_emit_exact_and_parent_cb(struct inotify_state *state, void *
     return wake;
 }
 
-// A rename never crosses mounts (EXDEV), so both names are on `mnt`.
-struct inotify_move_event {
-    int mnt;
-    const char *old_path;
-    const char *new_path;
-    dword_t old_mask;
-    dword_t new_mask;
-    dword_t self_mask;
-    dword_t cookie;
-};
+// A watch's end: its file is gone.
+static bool inotify_retire_locked(struct inotify_state *state, int mnt, const char *path) {
+    bool wake = inotify_notify_exact_locked(state, mnt, path, IN_DELETE_SELF_, 0);
+    struct inotify_watch *watch = inotify_find_watch(state, mnt, path);
+    if (watch == NULL)
+        return wake;
+    int_t wd = watch->wd;
+    list_remove(&watch->list);
+    free(watch->path);
+    free(watch);
+    // IN_IGNORED is delivered whether or not the watch asked for it. Watchers
+    // go by it to know the wd is dead; without it they hold a stale wd forever
+    // and never re-arm on a recreated file, which is the usual "editor saved
+    // the file and my watcher went deaf" shape.
+    return inotify_queue_event_locked(state->fd, wd, IN_IGNORED_, 0, NULL) == 0 || wake;
+}
 
-// Watches are keyed by path on a mount here, where Linux keys them by inode.
-// Renaming the watched file itself is handled below by rewriting its path -- but a
-// rename of an ANCESTOR directory moves the inode just as surely, and left
-// every watch underneath naming a path that no longer exists, silently deaf
-// from then on. Editors and build tools rename directories routinely.
-//
-// So carry the subtree: rewrite the prefix of every watch living under the
-// renamed directory. No event is emitted for them, matching Linux, where those
-// inodes have not changed -- only the path by which they are reached has.
-static void inotify_move_subtree_locked(struct inotify_state *state, int mnt,
-        const char *old_path, const char *new_path) {
-    size_t old_len = strlen(old_path);
-    if (old_len == 0)
+// Watches are keyed by path on a mount here, where Linux keys them by inode. A
+// rename of a watched file, or of a directory it is anywhere under, moves the
+// inode, and left the watch naming a path that no longer exists, silently deaf
+// from then on. Editors and build tools rename directories routinely. So every
+// watch on `from` or under it is rewritten.
+static void inotify_carry_locked(struct inotify_state *state, int mnt, const char *from, const char *to) {
+    size_t from_len = strlen(from);
+    if (from_len == 0)
         return;
     struct inotify_watch *watch;
     list_for_each_entry(&state->watches, watch, list) {
-        if (watch->path == NULL || watch->mnt != mnt)
-            continue;
-        if (strncmp(watch->path, old_path, old_len) != 0 || watch->path[old_len] != '/')
+        if (watch->mnt != mnt || strncmp(watch->path, from, from_len) != 0 ||
+                (watch->path[from_len] != '/' && watch->path[from_len] != '\0'))
             continue;
         char rebuilt[MAX_PATH];
-        int n = snprintf(rebuilt, sizeof(rebuilt), "%s%s", new_path, watch->path + old_len);
+        int n = snprintf(rebuilt, sizeof(rebuilt), "%s%s", to, watch->path + from_len);
         if (n < 0 || (size_t) n >= sizeof(rebuilt))
             continue;   // would truncate: leave it rather than corrupt it
         char *copy = strdup(rebuilt);
@@ -396,31 +410,64 @@ static void inotify_move_subtree_locked(struct inotify_state *state, int mnt,
     }
 }
 
+// The file at `path` has one name fewer, or, a directory, none.
+struct inotify_unlink_event {
+    int mnt;
+    const char *path;
+    uint64_t ino;
+    bool is_dir;
+    bool lives; // it has another, or is open
+};
+
+static bool inotify_unlinked_locked(struct inotify_state *state, const struct inotify_unlink_event *event) {
+    char nameless[MAX_PATH];
+    inotify_nameless(event->ino, nameless);
+    bool wake = false;
+    if (!event->is_dir) {
+        // Its link count has changed.
+        wake |= inotify_notify_exact_locked(state, event->mnt, event->path, IN_ATTRIB_, 0);
+        wake |= inotify_notify_exact_locked(state, event->mnt, nameless, IN_ATTRIB_, 0);
+    }
+    if (event->lives) {
+        inotify_carry_locked(state, event->mnt, event->path, nameless);
+        return wake;
+    }
+    wake |= inotify_retire_locked(state, event->mnt, event->path);
+    wake |= inotify_retire_locked(state, event->mnt, nameless);
+    return wake;
+}
+
+// A rename never crosses mounts (EXDEV), so both names are on `mnt`.
+struct inotify_move_event {
+    int mnt;
+    const char *old_path;
+    const char *new_path;
+    bool is_dir;
+    dword_t cookie;
+    enum inotify_exchange exchange;
+    const struct inotify_unlink_event *lost;
+};
+
+// Where what the new name was of waits for the other half of an exchange.
+#define INOTIFY_ASIDE "!"
+
 static bool inotify_emit_move_cb(struct inotify_state *state, void *ctx) {
     struct inotify_move_event *event = ctx;
-    bool wake = false;
-    wake |= inotify_notify_parent_locked(state, event->mnt, event->old_path, event->old_mask,
+    dword_t is_dir = event->is_dir ? IN_ISDIR_ : 0;
+    bool wake = inotify_notify_parent_locked(state, event->mnt, event->old_path, IN_MOVED_FROM_ | is_dir,
             event->cookie);
-    wake |= inotify_notify_parent_locked(state, event->mnt, event->new_path, event->new_mask,
+    wake |= inotify_notify_parent_locked(state, event->mnt, event->new_path, IN_MOVED_TO_ | is_dir,
             event->cookie);
-    inotify_move_subtree_locked(state, event->mnt, event->old_path, event->new_path);
-    struct inotify_watch *watch = inotify_find_watch(state, event->mnt, event->old_path);
-    if (watch == NULL)
-        return wake;
-    // The watch follows the file whether or not it asked to be told: it was
-    // left on the old name unless it wanted IN_MOVE_SELF, deaf from then on.
-    char *new_path = strdup(event->new_path);
-    if (new_path == NULL)
-        return wake;
-    free(watch->path);
-    watch->path = new_path;
-    if ((watch->mask & event->self_mask) == 0)
-        return wake;
+    if (event->lost != NULL)
+        wake |= inotify_unlinked_locked(state, event->lost);
+    if (event->exchange == INOTIFY_EXCHANGE_FIRST)
+        inotify_carry_locked(state, event->mnt, event->new_path, INOTIFY_ASIDE);
+    inotify_carry_locked(state, event->mnt,
+            event->exchange == INOTIFY_EXCHANGE_SECOND ? INOTIFY_ASIDE : event->old_path, event->new_path);
     // Cookie 0: the cookie exists to pair IN_MOVED_FROM with IN_MOVED_TO, and
     // inotify(7) gives IN_MOVE_SELF none. Verified against Linux 6.12, which
     // reports 0 here where AOK was passing the rename's cookie through.
-    wake |= inotify_queue_event_locked(state->fd, watch->wd, event->self_mask, 0, NULL) == 0;
-    return wake;
+    return inotify_notify_exact_locked(state, event->mnt, event->new_path, IN_MOVE_SELF_, 0) || wake;
 }
 
 int_t sys_inotify_init1(int_t flags) {
@@ -761,14 +808,19 @@ static struct fd_ops inotify_fdops = {
 };
 
 bool inotify_has_instances(void) {
-    return atomic_load_explicit(&inotify_instance_count, memory_order_relaxed) != 0;
+    return atomic_load_explicit(&inotify_instance_count, memory_order_relaxed) != 0 &&
+        !atomic_load_explicit(&inotify_paused, memory_order_relaxed);
+}
+
+void inotify_pause(bool pause) {
+    atomic_store_explicit(&inotify_paused, pause, memory_order_relaxed);
 }
 
 // Resolve an event's path for delivery (inotify_resolve), into `buf`. Only
 // when someone could be told: most callers do not check, and this is a walk
 // of the mount table under mounts_lock.
 static bool inotify_event_path(const char *path, int *mnt, char *buf) {
-    if (path == NULL || path[0] != '/' || !inotify_has_instances())
+    if (!inotify_has_instances())
         return false;
     return inotify_resolve(path, mnt, buf);
 }
@@ -781,75 +833,85 @@ static void inotify_emit(const char *path, dword_t mask,
         inotify_for_each_instance(cb, &event);
 }
 
-void inotify_notify_open(const char *path) {
-    inotify_emit(path, IN_OPEN_, inotify_emit_exact_and_parent_cb);
+// Linux says of a directory that it is one in every event, and to a watch on it
+// as well as to one on its parent.
+void inotify_path(const char *path, dword_t mask) {
+    struct statbuf stat;
+    char on_mount[MAX_PATH];
+    if (!inotify_has_instances())
+        return;
+    struct mount *mount = notify_resolve(path, on_mount);
+    if (mount == NULL)
+        return;
+    if (mount_stat_known(mount, on_mount, &stat) >= 0 && S_ISDIR(stat.mode))
+        mask |= IN_ISDIR_;
+    mount_release(mount);
+    inotify_emit(path, mask, inotify_emit_exact_and_parent_cb);
 }
 
-void inotify_notify_modify(const char *path) {
-    inotify_emit(path, IN_MODIFY_, inotify_emit_exact_and_parent_cb);
+// The path costs a database lookup on fakefs, and this is every read, write,
+// open and close: it is asked for only with an instance to tell. What a program
+// reads in /proc is no news to one.
+void inotify_fd(struct fd *fd, dword_t mask) {
+    if (!inotify_has_instances() || fd->mount == NULL || S_ISSOCK(fd->type) || fd->internal ||
+            (fd->flags & O_PATH_) || ((mask & (IN_ACCESS_ | IN_MODIFY_)) && fd->mount->fs == &procfs))
+        return;
+    char path[MAX_PATH];
+    if (generic_getpath(fd, path) < 0)
+        return;
+    if (S_ISDIR(fd->type))
+        mask |= IN_ISDIR_;
+    // With its name gone, another file may have it.
+    bool deleted = fd->inode != NULL && fd->inode->deleted;
+    inotify_emit(path, mask, deleted ? inotify_emit_parent_cb : inotify_emit_exact_and_parent_cb);
+    if (fd->inode != NULL) {
+        inotify_nameless(fd->inode->number, path);
+        struct inotify_path_event event = {.mnt = fd->mount->id, .path = path, .mask = mask};
+        inotify_for_each_instance(inotify_emit_exact_cb, &event);
+    }
 }
 
-void inotify_notify_attrib(const char *path) {
-    inotify_emit(path, IN_ATTRIB_, inotify_emit_exact_and_parent_cb);
-}
-
-void inotify_notify_create(const char *path, bool is_dir) {
+void inotify_created(const char *path, bool is_dir) {
     inotify_emit(path, IN_CREATE_ | (is_dir ? IN_ISDIR_ : 0), inotify_emit_parent_cb);
 }
 
-// A watch on a file that has just been deleted is dead: Linux reports
-// IN_ATTRIB for the link-count change, then IN_DELETE_SELF, then retires the
-// watch with IN_IGNORED. Watchers use IN_IGNORED to know the wd is gone and
-// stop tracking it; without it they hold a stale wd forever and never re-arm
-// on a recreated file, which is the usual "editor saved the file and my
-// watcher went deaf" shape.
-static bool inotify_emit_ignored_cb(struct inotify_state *state, void *ctx) {
-    struct inotify_path_event *event = ctx;
-    struct inotify_watch *watch = inotify_find_watch(state, event->mnt, event->path);
-    if (watch == NULL)
-        return false;
-    int_t wd = watch->wd;
-    list_remove(&watch->list);
-    free(watch->path);
-    free(watch);
-    // IN_IGNORED is delivered whether or not the watch asked for it.
-    return inotify_queue_event_locked(state->fd, wd, IN_IGNORED_, 0, NULL) == 0;
+// Linux reports a new link two ways: IN_ATTRIB on the inode whose link count
+// changed, and IN_CREATE in the directory that gained the name.
+void inotify_linked(const char *old_path, const char *new_path) {
+    inotify_emit(old_path, IN_ATTRIB_, inotify_emit_exact_cb);
+    inotify_created(new_path, false);
 }
 
-void inotify_notify_delete(const char *path, bool is_dir) {
+static bool inotify_emit_unlink_cb(struct inotify_state *state, void *ctx) {
+    struct inotify_unlink_event *event = ctx;
+    bool wake = inotify_unlinked_locked(state, event);
+    return inotify_notify_parent_locked(state, event->mnt, event->path,
+            IN_DELETE_ | (event->is_dir ? IN_ISDIR_ : 0), 0) || wake;
+}
+
+void inotify_deleted(const char *path, bool is_dir, uint64_t ino, bool lives) {
     char buf[MAX_PATH];
-    int mnt;
-    if (!inotify_event_path(path, &mnt, buf))
+    struct inotify_unlink_event event = {.path = buf, .ino = ino, .is_dir = is_dir, .lives = lives};
+    if (inotify_event_path(path, &event.mnt, buf))
+        inotify_for_each_instance(inotify_emit_unlink_cb, &event);
+}
+
+static bool inotify_emit_gone_cb(struct inotify_state *state, void *ctx) {
+    struct inotify_path_event *event = ctx;
+    return inotify_retire_locked(state, event->mnt, event->path);
+}
+
+void inotify_gone(int mnt, uint64_t ino) {
+    if (!inotify_has_instances())
         return;
-    struct inotify_path_event parent = {
-        .mnt = mnt,
-        .path = buf,
-        .mask = IN_DELETE_ | (is_dir ? IN_ISDIR_ : 0),
-    };
-    struct inotify_path_event attrib = {.mnt = mnt, .path = buf, .mask = IN_ATTRIB_};
-    struct inotify_path_event exact = {.mnt = mnt, .path = buf, .mask = IN_DELETE_SELF_};
-    struct inotify_path_event ignored = {.mnt = mnt, .path = buf, .mask = IN_IGNORED_};
-    inotify_for_each_instance(inotify_emit_parent_cb, &parent);
-    inotify_for_each_instance(inotify_emit_exact_cb, &attrib);
-    inotify_for_each_instance(inotify_emit_exact_cb, &exact);
-    inotify_for_each_instance(inotify_emit_ignored_cb, &ignored);
+    char path[MAX_PATH];
+    inotify_nameless(ino, path);
+    struct inotify_path_event event = {.mnt = mnt, .path = path};
+    inotify_for_each_instance(inotify_emit_gone_cb, &event);
 }
 
-// close(2) on a descriptor that was open for writing is IN_CLOSE_WRITE, and
-// IN_CLOSE_NOWRITE otherwise. This is the single most-used inotify event
-// there is -- `inotifywait -e close_write`, entr, and every build watcher key
-// on it to mean "the writer finished, the file is now consistent" -- and AOK
-// emitted neither, so those tools simply never fired.
-void inotify_notify_close(const char *path, bool was_writable) {
-    inotify_emit(path, was_writable ? IN_CLOSE_WRITE_ : IN_CLOSE_NOWRITE_,
-            inotify_emit_exact_and_parent_cb);
-}
-
-void inotify_notify_access(const char *path) {
-    inotify_emit(path, IN_ACCESS_, inotify_emit_exact_and_parent_cb);
-}
-
-void inotify_notify_move(const char *old_path, const char *new_path, bool is_dir) {
+void inotify_moved(const char *old_path, const char *new_path, bool is_dir, enum inotify_exchange exchange,
+        const struct statbuf *lost, bool lost_lives) {
     char old_buf[MAX_PATH], new_buf[MAX_PATH];
     int old_mnt, new_mnt;
     if (new_path == NULL || new_path[0] != '/' ||
@@ -857,14 +919,19 @@ void inotify_notify_move(const char *old_path, const char *new_path, bool is_dir
             !inotify_resolve(new_path, &new_mnt, new_buf) || old_mnt != new_mnt)
         return;
     static _Atomic dword_t next_cookie = 1;
+    struct inotify_unlink_event unlinked = {.mnt = new_mnt, .path = new_buf, .lives = lost_lives};
+    if (lost != NULL) {
+        unlinked.ino = lost->inode;
+        unlinked.is_dir = S_ISDIR(lost->mode);
+    }
     struct inotify_move_event event = {
         .mnt = old_mnt,
         .old_path = old_buf,
         .new_path = new_buf,
-        .old_mask = IN_MOVED_FROM_ | (is_dir ? IN_ISDIR_ : 0),
-        .new_mask = IN_MOVED_TO_ | (is_dir ? IN_ISDIR_ : 0),
-        .self_mask = IN_MOVE_SELF_,
+        .is_dir = is_dir,
         .cookie = next_cookie++,
+        .exchange = exchange,
+        .lost = lost != NULL ? &unlinked : NULL,
     };
     inotify_for_each_instance(inotify_emit_move_cb, &event);
 }
@@ -907,7 +974,8 @@ char *inotify_ckpt_describe(struct fd *fd, size_t *len) {
     list_for_each_entry(&state->watches, w, list) {
         char guest[MAX_PATH];
         strcpy(guest, w->path);
-        if (mount_path_by_id(w->mnt, guest)) {
+        // One whose file has no name has none to be found by afterwards.
+        if (guest[0] != '?' && mount_path_by_id(w->mnt, guest)) {
             paths[i] = strdup(guest);
             if (paths[i] == NULL)
                 b.failed = true;

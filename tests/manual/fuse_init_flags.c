@@ -80,10 +80,12 @@ static void answer_spliced(int dev, uint64_t unique, const void *body, size_t le
     if (pipe(p) < 0 || vmsplice(p[1], &iov, 1, 0) != sizeof(h) || write(p[1], body, len) != (ssize_t) len)
         _exit(4);
     h.len = (uint32_t) (sizeof(h) + len);
-    if (splice(p[0], NULL, dev, NULL, h.len, 0) == (ssize_t) h.len)
-        seen->spliced++;
-    else
+    // Counted first: whoever asked goes on before splice returns.
+    seen->spliced++;
+    if (splice(p[0], NULL, dev, NULL, h.len, 0) != (ssize_t) h.len) {
+        seen->spliced--;
         answer(dev, unique, -EIO, NULL, 0);
+    }
     close(p[0]);
     close(p[1]);
 }

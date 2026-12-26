@@ -69,7 +69,7 @@ int unix_socket_get(const char *path_raw, struct fd *bind_fd, uint32_t *socket_i
             // connected, never triggered dbus-broker's socket activation,
             // and ran nameless forever -- every D-Bus call to them ate the
             // full 25s/120s method-call timeout.
-            inotify_notify_create(guest_path, false);
+            notify_created(guest_path, false);
             err = mount->fs->stat(mount, path, &stat);
             if (err < 0)
                 goto out;

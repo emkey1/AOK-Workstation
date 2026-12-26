@@ -9,6 +9,7 @@ fs_src = files(
     'stat.c',
     'dir.c',
     'generic.c',
+    'file_handle.c',
     'path.c',
     'net_route.c',
     'real.c',

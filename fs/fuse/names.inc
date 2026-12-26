@@ -55,6 +55,7 @@ static void fuse_names_init(struct fuse_names *names) {
     names->root.nodeid = FUSE_ROOT_ID;
     names->root.refs = 1; // never looked up, never forgotten
     names->root.attr.mode = S_IFDIR;
+    names->root.attr.ino = FUSE_ROOT_ID;
 }
 
 // One that nothing refers to. The static analyzer cannot follow the count, and
@@ -433,6 +434,13 @@ static void fuse_names_expire(struct fuse_conn *conn) {
     unlock(&conn->names.lock);
 }
 
+// A file lost a name. How many are left is asked again by whoever stats it; this
+// is for who may not ask (fusefs_stat_known).
+static void fuse_link_gone(struct fuse_node *node) {
+    if (node != NULL && node->attr.nlink > 0)
+        node->attr.nlink--;
+}
+
 // `name` in `dir` was taken away, or, with `failed`, may not be what was
 // thought. `child`, unless 0, is the file it has to be. False if there was no
 // such name.
@@ -451,8 +459,10 @@ static bool fuse_name_gone(struct fuse_conn *conn, struct fuse_node *dir, const 
         n->node->attr_until = 0;
     if (n != NULL && failed)
         n->until = 0;
-    else if (n != NULL)
+    else if (n != NULL) {
+        fuse_link_gone(n->node);
         fuse_name_drop(names, n, &dead);
+    }
     unlock(&names->lock);
     fuse_forget_dead(conn, dead);
     return n != NULL;
@@ -496,8 +506,11 @@ static void fuse_name_moved(struct fuse_conn *conn, struct fuse_node *src_dir, c
         if (a != NULL)
             fuse_name_remove(names, a, &dead);
         b = fuse_name_find(names, dst_dir, dst);
-        if (b != NULL)
+        if (b != NULL) {
+            if (b->node != node)
+                fuse_link_gone(b->node);
             fuse_name_drop(names, b, &dead);
+        }
         if (node != NULL) {
             if (moved != NULL) {
                 fuse_name_insert(names, moved, dst_dir, node);

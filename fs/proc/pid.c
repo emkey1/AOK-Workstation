@@ -20,6 +20,7 @@
 #include "fs/tty.h"
 #include "fs/poll.h"
 #include "kernel/fs.h"
+#include "kernel/fanotify.h"
 #include "kernel/vdso.h"
 #include "platform/platform.h"
 #include "kernel/swap.h"
@@ -1911,6 +1912,8 @@ static int proc_pid_fdinfo_show(struct proc_entry *entry, struct proc_data *buf)
     pid_t_ pidfd_pid = fd_pidfd_pid(fd);
     if (pidfd_pid != -1)
         proc_printf(buf, "Pid:\t%d\n", current_pid_shown(pidfd_pid));
+    if (fanotify_fd_is(fd))
+        fanotify_show_fdinfo(fd, buf);
     fd_close(fd);
     proc_put_task(task);
     return 0;

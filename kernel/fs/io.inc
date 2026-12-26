@@ -31,7 +31,9 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size, bool *decides_re
     if (S_ISDIR(fd->type))
         return _EISDIR;
 
-    ssize_t res;
+    ssize_t res = fanotify_ask(fd, FAN_ACCESS_PERM_);
+    if (res < 0)
+        return res;
     uint64_t delay_start = io_delay_start(fd);
     if (fd->ops->read) {
         res = fd->ops->read(fd, buf, size);
@@ -46,25 +48,18 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size, bool *decides_re
     io_delay_end(delay_start);
 
     if (res >= 0) {
-        // The path is only needed by the trace modes below, and computing it
+        // The path is only needed by the trace mode below, and computing it
         // is anything but free: on fakefs, generic_getpath is a SQLite
         // lookup, and paying that on EVERY read made bulk I/O (e.g. nix
         // unpacking a channel tarball) run at syscall-trace speed while
         // looking like a hang at 100% CPU.
-        // IN_ACCESS joins the same gate: an inotify instance that could
-        // receive it is the other consumer that makes the path worth
-        // computing. procfs is excluded like the write side -- its reads are
-        // constant and never interesting to a watcher.
-        bool notify_access = res > 0 && inotify_has_instances() &&
-            (fd->mount == NULL || fd->mount->fs != &procfs);
-        if (amd64_as_source_trace_enabled() || notify_access) {
+        if (amd64_as_source_trace_enabled()) {
             char path[MAX_PATH];
-            if (generic_getpath(fd, path) == 0) {
-                if (notify_access)
-                    inotify_notify_access(path);
+            if (generic_getpath(fd, path) == 0)
                 amd64_as_source_trace_read(fd_no, path, buf, (size_t) res);
-            }
         }
+        if (res > 0)
+            notify_fd(fd, FAN_ACCESS_);
         STRACE(" -> %zd bytes", res);
     }
     io_account_read(fd, res);
@@ -265,19 +260,8 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size, bool *decides_r
     }
     io_delay_end(delay_start);
     io_account_write(fd, res);
-    if (res > 0) {
-        if (fd->mount != NULL && fd->mount->fs == &procfs)
-            return res;
-        // Only pay for the path (a SQLite lookup on fakefs) when there is a
-        // consumer: an inotify instance that could receive IN_MODIFY. See the
-        // matching gate in sys_read_buf.
-        if (inotify_has_instances()) {
-            char path[MAX_PATH];
-            if (generic_getpath(fd, path) == 0) {
-                inotify_notify_modify(path);
-            }
-        }
-    }
+    if (res > 0)
+        notify_fd(fd, FAN_MODIFY_);
     return res;
 }
 
@@ -521,6 +505,8 @@ static dword_t sys_preadv_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t io
         res = _EBADF;
         goto out;
     }
+    if ((res = fanotify_ask(fd, FAN_ACCESS_PERM_)) < 0)
+        goto out;
     task_may_block_start();
     lock(&fd->lock, 0);
     uint64_t delay_start = io_delay_start(fd);
@@ -540,6 +526,7 @@ static dword_t sys_preadv_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t io
     task_may_block_end();
     io_account_read(fd, res);
     if (res > 0) {
+        notify_fd(fd, FAN_ACCESS_);
         size_t remaining = (size_t) res;
         size_t offset = 0;
         for (unsigned i = 0; i < iovec_count && remaining > 0; i++) {
@@ -632,6 +619,8 @@ static dword_t sys_pwritev_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t i
     unlock(&fd->lock);
     task_may_block_end();
     io_account_write(fd, res);
+    if (res > 0)
+        notify_fd(fd, FAN_MODIFY_);
 out:
     if (buf != stack_buf)
         free(buf);
@@ -812,12 +801,19 @@ dword_t sys_pread_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off)
             return _ENOMEM;
     }
 
+    ssize_t res = fanotify_ask(fd, FAN_ACCESS_PERM_);
+    if (res < 0) {
+        if (buf != stack_buf) free(buf);
+        return (dword_t) res;
+    }
     task_may_block_start();
     lock(&fd->lock, 0);
-    ssize_t res;
     uint64_t delay_start = io_delay_start(fd);
     if (fd->ops->pread) {
         res = fd->ops->pread(fd, buf, size, off);
+    } else if (fd->ops->lseek == NULL || fd->ops->read == NULL) {
+        // An eventfd, an inotify instance: there are no positions in one.
+        res = _ESPIPE;
     } else {
         off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
         if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) < 0) {
@@ -841,6 +837,8 @@ dword_t sys_pread_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off)
 out:
     unlock(&fd->lock);
     task_may_block_end();
+    if (res > 0)
+        notify_fd(fd, FAN_ACCESS_);
     // The copy-out happens AFTER fd->lock is dropped, and that is not tidiness.
     //
     // user_write takes the memory read lock, which is quiesce-aware: if a
@@ -901,6 +899,8 @@ dword_t sys_pwrite_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off
     TASK_MAY_BLOCK {
         if (fd->ops->pwrite) {
             res = fd->ops->pwrite(fd, buf, size, off);
+        } else if (fd->ops->lseek == NULL || fd->ops->write == NULL) {
+            res = _ESPIPE;
         } else {
             off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
             if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
@@ -917,6 +917,8 @@ dword_t sys_pwrite_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off
     unlock(&fd->lock);
     io_delay_end(delay_start);
     io_account_write(fd, res);
+    if (res > 0)
+        notify_fd(fd, FAN_MODIFY_);
     if (buf != stack_buf) free(buf);
     return res;
 }

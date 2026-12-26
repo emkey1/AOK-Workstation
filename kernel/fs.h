@@ -91,6 +91,9 @@ void generic_mark_deleted(struct fd *fd, char *path, size_t size);
 // lstat of a stored, already-normalized path, anchored as generic_open_realroot
 // anchors one.
 int generic_lstat_realroot(const char *path, struct statbuf *stat);
+// The number, type and link count of a file on `mount`, for telling a listener
+// of it (kernel/notify.c). A FUSE daemon must not see that anyone listens.
+int mount_stat_known(struct mount *mount, const char *path, struct statbuf *stat);
 // The descriptor's full path, through the mount it was opened on: for one
 // opened through a bind, the bind's path, as Linux's d_path gives it. This is
 // the path a lookup starts from (a cwd, a dirfd), so it is always one that
@@ -162,7 +165,9 @@ int generic_setattrat_force(struct fd *at, const char *path, struct attr attr, b
 // and reports everything the resolution finds, so this runs exactly the lookup
 // generic_setattrat runs and then changes nothing. See sys_fchownat_common.
 int generic_setattrat_nochange(struct fd *at, const char *path, bool follow_links);
-int generic_utime(struct fd *at, const char *path, struct timespec atime, struct timespec mtime, bool follow_links);
+// `told`: what whoever watches is told, as in kernel/notify.h; 0 for nothing.
+int generic_utime(struct fd *at, const char *path, struct timespec atime, struct timespec mtime, bool follow_links,
+        uint32_t told);
 ssize_t generic_readlinkat(struct fd *at, const char *path, char *buf, size_t bufsize);
 // readlink(2)'s answer, which for a /proc/<pid>/{fd/N,cwd,root,exe} link is
 // generic_getpath_shown's rather than the walkable one generic_readlinkat
@@ -438,6 +443,8 @@ bool mount_path_through_bind(struct mount *bind, const struct mount *origin, cha
 // false if there is no such mount any more, or it is detached. Takes
 // mounts_lock. See fs/mount.c.
 bool mount_path_by_id(int id, char *path);
+// That mount, with a reference, or NULL. Takes mounts_lock.
+struct mount *mount_by_id(int id);
 // The st_dev files on this mount report, i.e. mountinfo's device field; asks
 // the filesystem rather than assuming, since only backing-less filesystems use
 // mount->fake_dev. Follows a bind to its origin. See fs/mount.c.
@@ -551,6 +558,9 @@ bool mount_param_flag(const char *info, const char *flag);
 #define O_NOACCESS_CHECK_ (1 << 30)
 // Internal too: the open is an exec's, of a program or of what runs it.
 #define O_FOR_EXEC_ (1 << 29)
+// And one nobody is told of, whose descriptor's use nobody is either: made to
+// be what fanotify hands a program with an event (Linux's FMODE_NONOTIFY).
+#define O_NONOTIFY_ (1 << 28)
 #define O_RDONLY_ 0
 #define O_WRONLY_ (1 << 0)
 #define O_RDWR_ (1 << 1)
@@ -659,6 +669,10 @@ struct fs_ops {
 
     int (*stat)(struct mount *mount, const char *path, struct statbuf *stat); // required
     int (*fstat)(struct fd *fd, struct statbuf *stat); // required
+    // Optional, for a filesystem whose stat asks somebody else: what is
+    // remembered of a file, asking nobody. Good for its number, type and link
+    // count. Not 0: use stat. See mount_stat_known.
+    int (*stat_known)(struct mount *mount, const char *path, struct statbuf *stat);
     int (*setattr)(struct mount *mount, const char *path, struct attr attr);
     int (*fsetattr)(struct fd *fd, struct attr attr);
     int (*utime)(struct mount *mount, const char *path, struct timespec atime, struct timespec mtime, bool follow_links);

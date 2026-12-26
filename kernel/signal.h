@@ -428,6 +428,9 @@ int signal_action(struct sighand *sighand, int sig);
 // it, suppress it, or deliver something else. (PTRACE_INTERRUPT is no signal at
 // all: see ptrace.trap_stop and task_trap_stop_pending.)
 bool signal_stops_for_tracer(struct task *task, int sig);
+// Is `current` about to be ended by a signal, so that a wait only that may cut
+// short (Linux's TASK_KILLABLE) is to end? Not by one a tracer sees first.
+bool signal_fatal_pending(void);
 bool signal_ends_frozen(void);
 void deliver_signal_with_sighand(struct task *task, struct sighand *sighand, int sig, struct siginfo_ info);
 struct tgroup;

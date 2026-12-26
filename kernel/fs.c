@@ -11,7 +11,7 @@
 #include "kernel/task.h"
 #include "kernel/fs.h"
 #include "kernel/ppc64_termios.h"
-#include "kernel/inotify.h"
+#include "kernel/notify.h"
 #include "kernel/random.h"
 #include "kernel/posix_acl.h"
 #include "kernel/xattr.h"

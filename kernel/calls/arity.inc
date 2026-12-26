@@ -14,6 +14,7 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
               // calls (glibc's syscall() varargs leaves rdx untouched), and
               // sys_membarrier ignores flags+cpuid anyway. Over-counting to 3 made the
               // marshaller validate the garbage rdx and SIGSYS syslog-ng.
+    case 300: // fanotify_init
         return 2;
     // The io_* family (206-210) is absent on purpose: it is dispatched
     // natively in handle_amd64_native_memory_syscall and never reaches this
@@ -55,9 +56,8 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 162: // sync
     case 186: // gettid
     case 187: // readahead stubbed
+    case 301: // fanotify_mark: full-width, in handle_amd64_native_generic
     case 253: // inotify_init
-    case 303: // name_to_handle_at (EOPNOTSUPP stub; args ignored, and its
-    case 304: // open_by_handle_at  pointer args are 64-bit guest addresses)
     case 317: // seccomp: handled with full-width args by
               // handle_amd64_native_memory_syscall before this is consulted;
               // 0-arg here so nothing ever marshals its pointer

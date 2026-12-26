@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -462,6 +463,19 @@ static void told(void) {
     test_check_eq("and lets it go", left(slow2), 0);
 }
 
+// Somebody who listens to other files, by inotify and, where it may be had, by
+// fanotify. A FUSE daemon is asked nothing more for that.
+static void listen_elsewhere(void) {
+    static int in = -1;
+    if (in >= 0)
+        return;
+    in = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    test_check(in >= 0 && inotify_add_watch(in, "/", IN_ALL_EVENTS) > 0, "an inotify watch: %s", strerror(errno));
+    int fan = (int) syscall(SYS_fanotify_init, 3, O_RDONLY);
+    if (fan >= 0)
+        test_check(syscall(SYS_fanotify_mark, fan, 1, 0x20ull, AT_FDCWD, "/") == 0, "a fanotify mark: %s", strerror(errno));
+}
+
 int main(int argc, char **argv) {
     test_init(argc, argv);
     alarm(test_watchdog_secs(60));
@@ -479,6 +493,11 @@ int main(int argc, char **argv) {
 
     pid = start(FOREVER, 0);
     told();
+    stop(pid);
+
+    listen_elsewhere();
+    pid = start(FOREVER, 0);
+    believed();
     stop(pid);
 
     // More names than are kept: some go, none is given back twice.

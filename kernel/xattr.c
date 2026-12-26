@@ -37,7 +37,7 @@
 #include "kernel/user_ns.h"
 #include "kernel/calls.h"
 #include "kernel/fs.h"
-#include "kernel/inotify.h"
+#include "kernel/notify.h"
 #include "kernel/task.h"
 #include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
@@ -322,7 +322,7 @@ ssize_t xattr_caps_to_ns(struct user_namespace *ns, void *value, size_t len) {
 
 static void xattr_changed(const struct xattr_target *t) {
     if (t->guest_path[0] != '\0')
-        inotify_notify_attrib(t->guest_path);
+        notify_changed(t->guest_path, FAN_ATTRIB_);
 }
 
 // ------------------------------------------------------------ POSIX ACLs

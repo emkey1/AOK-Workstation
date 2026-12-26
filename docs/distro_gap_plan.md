@@ -22,7 +22,7 @@ From reading the source and the systemd documentation, before any run:
 | Gap | Who asks for it |
 | --- | --- |
 | We report kernel **5.10**. That is the oldest systemd accepts, and it marks anything below 5.14 "old-kernel" | every systemd distribution; the next rise leaves us below the minimum |
-| `fanotify` answers ENOSYS | udev; systemd 263 says it will become mandatory |
+| `fanotify` answered ENOSYS (in since 2026-12-26) | udev; systemd 263 says it will become mandatory |
 | cgroup2 has no `cgroup.kill` or `cgroup.freeze` (fixed 2026-12-25), and lists cpu, io, memory (fixed) and pids (fixed 2026-12-26) controllers without any of their files | systemd, container tools |
 | No overlayfs (fixed 2026-12-25) | Docker and Podman, by default |
 | No Landlock (fixed 2026-12-26) | pacman's download sandbox (`fix-pacman.sh` works around it) |
@@ -71,7 +71,8 @@ What is left, in the order worth doing:
 
 | Gap | Who meets it | Label |
 | --- | --- | --- |
-| fanotify, `unshare -C` and `-T` | containers, udev in future | Missing |
+| fanotify | udev in future | In since 2026-12-26 |
+| `unshare -C` and `-T` | containers | Missing |
 | `/sys/fs/fuse/connections`, hugetlbfs, `add_key`, `bpf`, `clone3` | systemd falls back or skips the unit | Missing, harmless (`open_tree` was here; fixed) |
 
 ## How a failure is judged

@@ -5,6 +5,7 @@
 #endif
 #include <inttypes.h>
 #include "kernel/calls.h"
+#include "kernel/fanotify.h"
 #include "kernel/inotify.h"
 #include "kernel/random.h"
 #include "kernel/task.h"
@@ -424,12 +425,44 @@ static bool proc_sys_fs_mqueue_readdir(struct proc_entry *UNUSED(entry), unsigne
     (*index)++;
     return true;
 }
+// fs.fanotify.*: the limits kernel/fanotify.c keeps to.
+static int sys_show_fanotify_max_queued(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    proc_printf(buf, "%d\n", FANOTIFY_MAX_QUEUED_EVENTS);
+    return 0;
+}
+
+static int sys_show_fanotify_max_groups(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    proc_printf(buf, "%d\n", FANOTIFY_MAX_USER_GROUPS);
+    return 0;
+}
+
+static int sys_show_fanotify_max_marks(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    proc_printf(buf, "%d\n", FANOTIFY_MAX_USER_MARKS);
+    return 0;
+}
+
+static struct proc_dir_entry proc_sys_fs_fanotify_entries[] = {
+    {"max_queued_events", S_IFREG | 0644, .show = sys_show_fanotify_max_queued},
+    {"max_user_groups", S_IFREG | 0644, .show = sys_show_fanotify_max_groups},
+    {"max_user_marks", S_IFREG | 0644, .show = sys_show_fanotify_max_marks},
+};
+
+static bool proc_sys_fs_fanotify_readdir(struct proc_entry *UNUSED(entry), unsigned long *index,
+        struct proc_entry *next_entry) {
+    if (*index >= sizeof(proc_sys_fs_fanotify_entries) / sizeof(proc_sys_fs_fanotify_entries[0]))
+        return false;
+    *next_entry = (struct proc_entry) {.meta = &proc_sys_fs_fanotify_entries[*index], .index = *index};
+    (*index)++;
+    return true;
+}
+
 static struct proc_dir_entry proc_sys_fs_mqueue_entry = {NULL, S_IFREG | 0644,
     .getname = proc_sys_fs_mqueue_getname, .show = proc_sys_fs_mqueue_show,
     .update = proc_sys_fs_mqueue_update};
 
 static struct proc_dir_entry proc_sys_fs_entries[] = {
     {"binfmt_misc", S_IFDIR, .readdir = proc_binfmt_misc_readdir},
+    {"fanotify", S_IFDIR, .readdir = proc_sys_fs_fanotify_readdir},
     {"inotify", S_IFDIR, .readdir = proc_sys_fs_inotify_readdir},
     {"mqueue", S_IFDIR, .readdir = proc_sys_fs_mqueue_readdir},
     {"file-max", S_IFREG | 0644, .show = sys_show_fs_file_max, .update = sys_update_fs_file_max},

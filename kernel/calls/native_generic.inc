@@ -438,10 +438,20 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     // pointers -- vhangup came back EFAULT on riscv64, and sync handed
     // getcpu whatever its argument registers held.
     case 168: result = sys_getcpu_guest(raw_args[0], raw_args[1], raw_args[2]); break; // getcpu
-    // EOPNOTSUPP probes (amd64 parity: elogind/systemd fall back)
-    case 264: // name_to_handle_at
-    case 265: // open_by_handle_at
-        result = _EOPNOTSUPP; break;
+    case 262: // fanotify_init(flags, event_f_flags)
+        result = (dword_t) sys_fanotify_init((dword_t) raw_args[0],
+                current->abi == GUEST_ABI_ARM64 ? arm64_open_flags_to_internal(raw_args[1])
+                                                : (dword_t) raw_args[1]); break;
+    case 263: // fanotify_mark(fd, flags, mask, dfd, path)
+        result = (dword_t) sys_fanotify_mark_guest((fd_t) raw_args[0], (dword_t) raw_args[1],
+                raw_args[2], (fd_t) raw_args[3], raw_args[4]); break;
+    case 264: // name_to_handle_at(dfd, path, handle, mnt_id, flags)
+        result = sys_name_to_handle_at_guest((fd_t) raw_args[0], raw_args[1], raw_args[2],
+                raw_args[3], (dword_t) raw_args[4]); break;
+    case 265: // open_by_handle_at(mountfd, handle, flags)
+        result = (dword_t) sys_open_by_handle_at_guest((fd_t) raw_args[0], raw_args[1],
+                current->abi == GUEST_ABI_ARM64 ? arm64_open_flags_to_internal(raw_args[2])
+                                                : (dword_t) raw_args[2]); break;
     case 277: // seccomp(op, flags, args): args is a full-width pointer
         result = (dword_t) sys_seccomp_guest((uint_t) raw_args[0], (uint_t) raw_args[1],
                 raw_args[2]); break;
@@ -483,8 +493,8 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     // enough: this native list runs first and answered for them, so the table
     // entry looked wired and did nothing.
     case 217: case 218:
-    case 234: case 238: case 239: case 241: case 262:
-    case 263: case 273:
+    case 234: case 238: case 239: case 241:
+    case 273:
     case 280: case 282:
     case 288: case 289: case 290: case 294:
     case 425: case 426: case 427:

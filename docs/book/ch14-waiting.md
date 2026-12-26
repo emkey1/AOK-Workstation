@@ -267,6 +267,29 @@ That is the honest-signal principle again, and inotify is where Linux itself
 applies it: when you cannot deliver the truth, deliver an accurate statement
 that the truth is missing.
 
+**`fanotify`** (`kernel/fanotify.c`, December 2026) is a filesystem you can poll.
+A mark can be on one file, on a mount, or on everything of a filesystem, and an
+event brings an open descriptor of the file rather than a name. Two things about
+it are not like the others here:
+
+- A queue holds 16384 events, each with a file held open on Linux. An app gets
+  far fewer descriptors than that from its host. So an event here keeps the
+  file's inode number and the name it had, and opens it when the event is read, or
+  just before the file's last name goes. A reader cannot tell the difference, and
+  a reader that stalls costs memory and not descriptors.
+- A listener may be asked for permission. The program that opens the file then
+  waits, not for an event but for somebody's *decision*, and the one it waits for may
+  be stopped, killed, or saved to disk with it. A listener that goes away means
+  yes. A checkpoint sends the waiting program back to the start of its call, so
+  that after a restore the question is asked again of a listener that is there to
+  answer. And while a restore opens the files that were open, nobody is asked:
+  the first version waited there for a listener that had not been started yet.
+
+Both, and inotify, hear of a change from one place (`kernel/notify.c`), called
+where the change is made. When each system call told inotify itself, some
+forgot: `pread`, `sendfile`, truncating by `open`, and setting a file's times
+were never told.
+
 ## 14.5 The older primitives
 
 **SysV semaphores and message queues** are implemented rather than delegated,
@@ -440,6 +463,7 @@ spends most of its time on threads that are asleep when they should not be.
 [kernel/poll.c](../../kernel/poll.c), [fs/poll.c](../../fs/poll.c),
 [kernel/epoll.c](../../kernel/epoll.c), [kernel/eventfd.c](../../kernel/eventfd.c),
 [kernel/pidfd.c](../../kernel/pidfd.c), [kernel/inotify.c](../../kernel/inotify.c),
+[kernel/fanotify.c](../../kernel/fanotify.c), [kernel/notify.c](../../kernel/notify.c),
 [kernel/aio.c](../../kernel/aio.c), [kernel/sysvsem.c](../../kernel/sysvsem.c),
 [kernel/sysvmsg.c](../../kernel/sysvmsg.c), [kernel/time.c](../../kernel/time.c),
 [kernel/signal.c](../../kernel/signal.c) (`signalfd_wakeup_task`),

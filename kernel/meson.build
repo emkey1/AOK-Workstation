@@ -60,6 +60,8 @@ kernel_src = files(
     'ntsync.c',
     'pidfd.c',
     'inotify.c',
+    'fanotify.c',
+    'notify.c',
     'ipc.c',
     'sysvmsg.c',
     'sysvsem.c',

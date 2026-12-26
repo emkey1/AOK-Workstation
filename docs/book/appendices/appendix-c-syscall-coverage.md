@@ -13,9 +13,9 @@ so a NULL check passes — editing it changes nothing.
 
 | table | entries | implemented | native dispatch | stubs |
 |---|--:|--:|--:|--:|
-| i386 | 382 | 350 | 0 | 32 |
-| amd64 | 338 | 303 | 3 | 32 |
-| arm64 / riscv64 | 324 | 254 | 4 | 66 |
+| i386 | 415 | 404 | 0 | 11 |
+| amd64 | 342 | 325 | 6 | 11 |
+| arm64 / riscv64 | 325 | 278 | 7 | 40 |
 
 riscv64 shares arm64's table: both are asm-generic ABIs with identical
 numbering (Chapter 7).
@@ -39,17 +39,22 @@ numbering (Chapter 7).
 | 13 | `sys_time` | implemented |  |
 | 14 | `sys_mknod` | implemented |  |
 | 15 | `sys_chmod` | implemented |  |
+| 16 | `sys_lchown16` | implemented |  |
+| 18 | `sys_oldstat` | implemented |  |
 | 19 | `sys_lseek` | implemented |  |
 | 20 | `sys_getpid` | implemented |  |
 | 21 | `sys_mount` | implemented |  |
-| 23 | `sys_setuid` | implemented |  |
-| 24 | `sys_getuid` | implemented |  |
+| 22 | `sys_oldumount` | implemented |  |
+| 23 | `sys_setuid16` | implemented |  |
+| 24 | `sys_getuid16` | implemented |  |
 | 25 | `sys_stime` | implemented |  |
 | 26 | `sys_ptrace` | implemented |  |
 | 27 | `sys_alarm` | implemented |  |
+| 28 | `sys_oldfstat` | implemented |  |
 | 29 | `sys_pause` | implemented |  |
 | 30 | `sys_utime` | implemented |  |
 | 33 | `sys_access` | implemented |  |
+| 34 | `sys_nice` | implemented |  |
 | 36 | `syscall_success_stub` | implemented | sync |
 | 37 | `sys_kill` | implemented |  |
 | 38 | `sys_rename` | implemented |  |
@@ -59,39 +64,51 @@ numbering (Chapter 7).
 | 42 | `sys_pipe` | implemented |  |
 | 43 | `sys_times` | implemented |  |
 | 45 | `sys_brk` | implemented |  |
-| 46 | `sys_setgid` | implemented |  |
-| 47 | `sys_getgid` | implemented |  |
-| 49 | `sys_geteuid` | implemented |  |
-| 50 | `sys_getegid` | implemented |  |
+| 46 | `sys_setgid16` | implemented |  |
+| 47 | `sys_getgid16` | implemented |  |
+| 48 | `sys_signal` | implemented |  |
+| 49 | `sys_geteuid16` | implemented |  |
+| 50 | `sys_getegid16` | implemented |  |
 | 51 | `sys_acct` | implemented |  |
 | 52 | `sys_umount2` | implemented |  |
 | 54 | `sys_ioctl` | implemented |  |
 | 55 | `sys_fcntl32` | implemented |  |
 | 57 | `sys_setpgid` | implemented |  |
+| 59 | `sys_oldolduname` | implemented |  |
 | 60 | `sys_umask` | implemented |  |
 | 61 | `sys_chroot` | implemented |  |
+| 62 | `sys_ustat` | implemented |  |
 | 63 | `sys_dup2` | implemented |  |
 | 64 | `sys_getppid` | implemented |  |
 | 65 | `sys_getpgrp` | implemented |  |
 | 66 | `sys_setsid` | implemented |  |
 | 67 | `sys_sigaction` | implemented |  |
+| 68 | `sys_sgetmask` | implemented |  |
+| 69 | `sys_ssetmask` | implemented |  |
+| 70 | `sys_setreuid16` | implemented |  |
+| 71 | `sys_setregid16` | implemented |  |
+| 73 | `sys_sigpending` | implemented |  |
 | 74 | `sys_sethostname` | implemented |  |
 | 75 | `sys_setrlimit32` | implemented |  |
 | 76 | `sys_old_getrlimit32` | implemented |  |
 | 77 | `sys_getrusage` | implemented |  |
 | 78 | `sys_gettimeofday` | implemented |  |
 | 79 | `sys_settimeofday` | implemented |  |
-| 80 | `sys_getgroups` | implemented |  |
-| 81 | `sys_setgroups` | implemented |  |
+| 80 | `sys_getgroups16` | implemented |  |
+| 81 | `sys_setgroups16` | implemented |  |
+| 82 | `sys_old_select` | implemented |  |
 | 83 | `sys_symlink` | implemented |  |
+| 84 | `sys_oldlstat` | implemented |  |
 | 85 | `sys_readlink` | implemented |  |
 | 87 | `sys_swapon` | implemented |  |
 | 88 | `sys_reboot` | implemented |  |
+| 89 | `sys_old_readdir` | implemented |  |
 | 90 | `sys_mmap` | implemented |  |
 | 91 | `sys_munmap` | implemented |  |
 | 92 | `sys_truncate` | implemented |  |
 | 93 | `sys_ftruncate` | implemented |  |
 | 94 | `sys_fchmod` | implemented |  |
+| 95 | `sys_fchown16` | implemented |  |
 | 96 | `sys_getpriority` | implemented |  |
 | 97 | `sys_setpriority` | implemented |  |
 | 99 | `sys_statfs` | implemented |  |
@@ -103,6 +120,7 @@ numbering (Chapter 7).
 | 106 | `sys_stat` | implemented |  |
 | 107 | `sys_lstat` | implemented |  |
 | 108 | `sys_fstat` | implemented |  |
+| 109 | `sys_olduname` | implemented |  |
 | 111 | `syscall_success_stub` | implemented | vhangup (tty-cleanup no-op) |
 | 114 | `sys_wait4` | implemented |  |
 | 115 | `sys_swapoff` | implemented |  |
@@ -119,6 +137,8 @@ numbering (Chapter 7).
 | 132 | `sys_getpgid` | implemented |  |
 | 133 | `sys_fchdir` | implemented |  |
 | 136 | `sys_personality` | implemented |  |
+| 138 | `sys_setfsuid16` | implemented |  |
+| 139 | `sys_setfsgid16` | implemented |  |
 | 140 | `sys__llseek` | implemented |  |
 | 141 | `sys_getdents` | implemented |  |
 | 142 | `sys_select` | implemented |  |
@@ -142,7 +162,11 @@ numbering (Chapter 7).
 | 161 | `sys_sched_rr_get_interval` | implemented |  |
 | 162 | `sys_nanosleep` | implemented |  |
 | 163 | `sys_mremap` | implemented |  |
+| 164 | `sys_setresuid16` | implemented |  |
+| 165 | `sys_getresuid16` | implemented |  |
 | 168 | `sys_poll` | implemented |  |
+| 170 | `sys_setresgid16` | implemented |  |
+| 171 | `sys_getresgid16` | implemented |  |
 | 172 | `sys_prctl` | implemented |  |
 | 173 | `sys_rt_sigreturn` | implemented |  |
 | 174 | `sys_rt_sigaction` | implemented |  |
@@ -153,6 +177,7 @@ numbering (Chapter 7).
 | 179 | `sys_rt_sigsuspend` | implemented |  |
 | 180 | `sys_pread_off_pair` | implemented |  |
 | 181 | `sys_pwrite_off_pair` | implemented |  |
+| 182 | `sys_chown16` | implemented |  |
 | 183 | `sys_getcwd` | implemented |  |
 | 184 | `sys_capget` | implemented |  |
 | 185 | `sys_capset` | implemented |  |
@@ -216,6 +241,7 @@ numbering (Chapter 7).
 | 247 | `sys_io_getevents` | implemented |  |
 | 248 | `sys_io_submit` | implemented |  |
 | 249 | `sys_io_cancel` | implemented |  |
+| 250 | `sys_fadvise64` | implemented |  |
 | 252 | `sys_exit_group` | implemented |  |
 | 254 | `sys_epoll_create0` | implemented |  |
 | 255 | `sys_epoll_ctl` | implemented |  |
@@ -234,7 +260,7 @@ numbering (Chapter 7).
 | 269 | `sys_fstatfs64` | implemented |  |
 | 270 | `sys_tgkill` | implemented |  |
 | 271 | `sys_utimes` | implemented |  |
-| 272 | `syscall_success_stub` | implemented |  |
+| 272 | `sys_fadvise64_64` | implemented |  |
 | 274 | `sys_mbind` | implemented |  |
 | 275 | `sys_get_mempolicy` | implemented |  |
 | 276 | `sys_set_mempolicy` | implemented |  |
@@ -293,14 +319,17 @@ numbering (Chapter 7).
 | 335 | `sys_rt_tgsigqueueinfo` | implemented |  |
 | 336 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 337 | `sys_recvmmsg` | implemented |  |
+| 338 | `sys_fanotify_init` | implemented |  |
+| 339 | `sys_fanotify_mark` | implemented |  |
 | 340 | `sys_prlimit64` | implemented |  |
-| 341 | `syscall_eopnotsupp_stub` | implemented | name_to_handle_at |
-| 342 | `syscall_eopnotsupp_stub` | implemented | open_by_handle_at |
+| 341 | `sys_name_to_handle_at` | implemented |  |
+| 342 | `sys_open_by_handle_at` | implemented |  |
 | 343 | `sys_clock_adjtime` | implemented | clock_adjtime (EPERM: iSH can't slew the iOS clock) |
 | 344 | `sys_syncfs` | implemented |  |
 | 345 | `sys_sendmmsg` | implemented |  |
 | 346 | `sys_setns` | implemented |  |
 | 347 | `sys_process_vm_readv` | implemented |  |
+| 348 | `sys_process_vm_writev` | implemented |  |
 | 349 | `sys_kcmp` | implemented |  |
 | 351 | `sys_sched_setattr` | implemented |  |
 | 352 | `sys_sched_getattr` | implemented |  |
@@ -331,6 +360,7 @@ numbering (Chapter 7).
 | 379 | `sys_pwritev2_i386` | implemented |  |
 | 383 | `sys_statx` | implemented |  |
 | 384 | `sys_arch_prctl` | implemented |  |
+| 385 | `sys_io_pgetevents` | implemented |  |
 | 386 | `sys_rseq` | implemented |  |
 | 392 | `sys_semtimedop` | implemented |  |
 | 393 | `sys_semget` | implemented |  |
@@ -355,21 +385,24 @@ numbering (Chapter 7).
 | 412 | `sys_utimensat64` | implemented | utimensat_time64 |
 | 413 | `sys_pselect_time64` | implemented | pselect6_time64 |
 | 414 | `sys_ppoll_time64` | implemented |  |
+| 416 | `sys_io_pgetevents_time64` | implemented |  |
 | 417 | `sys_recvmmsg_time64` | implemented | recvmmsg_time64 |
 | 418 | `sys_mq_timedsend_time64` | implemented |  |
 | 419 | `sys_mq_timedreceive_time64` | implemented |  |
+| 420 | `sys_semtimedop_time64` | implemented |  |
 | 421 | `sys_rt_sigtimedwait_time64` | implemented | rt_sigtimedwait_time64 |
 | 422 | `sys_futex_time64` | implemented | futex_time64 |
+| 423 | `sys_sched_rr_get_interval_time64` | implemented |  |
 | 424 | `sys_pidfd_send_signal` | implemented |  |
 | 425 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 426 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 427 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 428 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 428 | `sys_open_tree` | implemented |  |
 | 429 | `sys_move_mount` | implemented |  |
 | 430 | `sys_fsopen` | implemented |  |
 | 431 | `sys_fsconfig` | implemented |  |
 | 432 | `sys_fsmount` | implemented |  |
-| 433 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 433 | `sys_fspick` | implemented |  |
 | 434 | `sys_pidfd_open` | implemented |  |
 | 435 | `sys_clone3` | implemented | clone3 |
 | 436 | `sys_close_range` | implemented |  |
@@ -380,32 +413,32 @@ numbering (Chapter 7).
 | 441 | `sys_epoll_pwait2` | implemented | epoll_pwait2 |
 | 442 | `sys_mount_setattr` | implemented |  |
 | 443 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 444 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 445 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 446 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 444 | `sys_landlock_create_ruleset32` | implemented |  |
+| 445 | `sys_landlock_add_rule32` | implemented |  |
+| 446 | `sys_landlock_restrict_self` | implemented |  |
 | 447 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 448 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 449 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 448 | `sys_process_mrelease` | implemented |  |
+| 449 | `sys_futex_waitv` | implemented |  |
 | 450 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 451 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 451 | `sys_cachestat` | implemented |  |
 | 452 | `sys_fchmodat2` | implemented |  |
 | 453 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 454 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 455 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 456 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 457 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 458 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 454 | `sys_futex_wake2` | implemented |  |
+| 455 | `sys_futex_wait2` | implemented |  |
+| 456 | `sys_futex_requeue` | implemented |  |
+| 457 | `sys_statmount` | implemented |  |
+| 458 | `sys_listmount` | implemented |  |
 | 459 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 460 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 461 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 462 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 463 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 464 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 465 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 466 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 467 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 468 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 469 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 462 | `sys_mseal` | implemented |  |
+| 463 | `sys_setxattrat` | implemented |  |
+| 464 | `sys_getxattrat` | implemented |  |
+| 465 | `sys_listxattrat` | implemented |  |
+| 466 | `sys_removexattrat` | implemented |  |
+| 467 | `sys_open_tree_attr` | implemented |  |
+| 468 | `sys_file_getattr` | implemented |  |
+| 469 | `sys_file_setattr` | implemented |  |
 
 ## amd64
 
@@ -513,13 +546,13 @@ numbering (Chapter 7).
 | 99 | `sys_sysinfo` | implemented |  |
 | 100 | `sys_times` | implemented |  |
 | 101 | `sys_ptrace` | implemented |  |
-| 102 | `sys_getuid` | implemented |  |
+| 102 | `sys_getuid32` | implemented |  |
 | 103 | `sys_syslog` | implemented |  |
-| 104 | `sys_getgid` | implemented |  |
+| 104 | `sys_getgid32` | implemented |  |
 | 105 | `sys_setuid` | implemented |  |
 | 106 | `sys_setgid` | implemented |  |
-| 107 | `sys_geteuid` | implemented |  |
-| 108 | `sys_getegid` | implemented |  |
+| 107 | `sys_geteuid32` | implemented |  |
+| 108 | `sys_getegid32` | implemented |  |
 | 109 | `sys_setpgid` | implemented |  |
 | 110 | `sys_getppid` | implemented |  |
 | 111 | `sys_getpgrp` | implemented |  |
@@ -606,7 +639,7 @@ numbering (Chapter 7).
 | 217 | `sys_getdents64` | implemented |  |
 | 218 | `sys_set_tid_address` | implemented |  |
 | 220 | `sys_semtimedop` | implemented |  |
-| 221 | `syscall_success_stub` | implemented | fadvise64 (advisory; ignored) |
+| 221 | `sys_fadvise64` | native dispatch | dispatched natively |
 | 222 | `sys_timer_create_amd64` | implemented |  |
 | 223 | `sys_timer_settime64` | implemented |  |
 | 224 | `sys_timer_gettime64` | implemented |  |
@@ -679,15 +712,18 @@ numbering (Chapter 7).
 | 297 | `sys_rt_tgsigqueueinfo` | implemented |  |
 | 298 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 299 | `sys_recvmmsg_amd64` | implemented |  |
+| 300 | `sys_fanotify_init` | implemented |  |
+| 301 | `sys_fanotify_mark` | native dispatch | full-width in native_amd64.inc |
 | 302 | `sys_prlimit64` | implemented |  |
-| 303 | `syscall_eopnotsupp_stub` | implemented | name_to_handle_at |
-| 304 | `syscall_eopnotsupp_stub` | implemented | open_by_handle_at |
+| 303 | `sys_name_to_handle_at` | implemented |  |
+| 304 | `sys_open_by_handle_at` | implemented |  |
 | 305 | `sys_clock_adjtime_amd64` | native dispatch | clock_adjtime (EPERM; full-width read-state TODO) |
 | 306 | `sys_syncfs` | implemented |  |
 | 307 | `sys_sendmmsg_amd64` | implemented |  |
 | 308 | `sys_setns` | implemented |  |
 | 309 | `sys_getcpu` | native dispatch | dispatched natively (full-width pointers) |
 | 310 | `sys_process_vm_readv` | implemented |  |
+| 311 | `sys_process_vm_writev` | implemented |  |
 | 312 | `sys_kcmp` | implemented |  |
 | 314 | `sys_sched_setattr` | implemented |  |
 | 315 | `sys_sched_getattr` | implemented |  |
@@ -702,17 +738,18 @@ numbering (Chapter 7).
 | 327 | `sys_preadv2_amd64` | implemented |  |
 | 328 | `sys_pwritev2_amd64` | implemented |  |
 | 332 | `sys_statx_amd64` | implemented |  |
+| 333 | `sys_io_pgetevents` | native dispatch | dispatched natively |
 | 334 | `sys_rseq` | implemented |  |
 | 424 | `sys_pidfd_send_signal` | implemented |  |
 | 425 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 426 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 427 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 428 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 428 | `sys_open_tree` | implemented |  |
 | 429 | `sys_move_mount` | implemented |  |
 | 430 | `sys_fsopen` | implemented |  |
 | 431 | `sys_fsconfig` | implemented |  |
 | 432 | `sys_fsmount` | implemented |  |
-| 433 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 433 | `sys_fspick` | implemented |  |
 | 434 | `sys_pidfd_open` | implemented |  |
 | 435 | `sys_clone3` | implemented |  |
 | 436 | `sys_close_range` | implemented |  |
@@ -723,32 +760,32 @@ numbering (Chapter 7).
 | 441 | `sys_epoll_pwait2` | implemented |  |
 | 442 | `sys_mount_setattr` | implemented |  |
 | 443 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 444 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 445 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 446 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 444 | `sys_landlock_create_ruleset` | implemented |  |
+| 445 | `sys_landlock_add_rule` | implemented |  |
+| 446 | `sys_landlock_restrict_self` | implemented |  |
 | 447 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 448 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 449 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 448 | `sys_process_mrelease` | implemented |  |
+| 449 | `sys_futex_waitv` | implemented |  |
 | 450 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 451 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 451 | `sys_cachestat` | implemented |  |
 | 452 | `sys_fchmodat2` | implemented |  |
 | 453 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 454 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 455 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 456 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 457 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 458 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 454 | `sys_futex_wake2` | implemented |  |
+| 455 | `sys_futex_wait2` | implemented |  |
+| 456 | `sys_futex_requeue` | implemented |  |
+| 457 | `sys_statmount` | implemented |  |
+| 458 | `sys_listmount` | implemented |  |
 | 459 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 460 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 461 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 462 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 463 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 464 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 465 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 466 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 467 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 468 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 469 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 462 | `sys_mseal` | implemented |  |
+| 463 | `sys_setxattrat` | implemented |  |
+| 464 | `sys_getxattrat` | implemented |  |
+| 465 | `sys_listxattrat` | implemented |  |
+| 466 | `sys_removexattrat` | implemented |  |
+| 467 | `sys_open_tree_attr` | implemented |  |
+| 468 | `sys_file_getattr` | implemented |  |
+| 469 | `sys_file_setattr` | implemented |  |
 
 ## arm64 / riscv64
 
@@ -977,7 +1014,7 @@ numbering (Chapter 7).
 | 220 | `sys_clone` | implemented |  |
 | 221 | `sys_execve` | implemented |  |
 | 222 | `sys_mmap_amd64` | implemented |  |
-| 223 | `syscall_success_stub` | implemented | fadvise64 (advisory; ignored) |
+| 223 | `sys_fadvise64` | native dispatch | dispatched natively |
 | 224 | `sys_swapon` | implemented |  |
 | 225 | `sys_swapoff` | implemented |  |
 | 226 | `sys_mprotect` | implemented |  |
@@ -1002,16 +1039,16 @@ numbering (Chapter 7).
 | 259 | `sys_riscv_flush_icache` | implemented | JIT invalidates on guest writes: no-op |
 | 260 | `sys_wait4` | implemented |  |
 | 261 | `sys_prlimit64` | implemented |  |
-| 262 | `syscall_stub` | stub | returns ENOSYS, logged |
-| 263 | `syscall_stub` | stub | returns ENOSYS, logged |
-| 264 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 265 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 262 | `sys_fanotify_init` | implemented |  |
+| 263 | `sys_fanotify_mark` | native dispatch | full-width in native_generic.inc |
+| 264 | `sys_name_to_handle_at` | implemented |  |
+| 265 | `sys_open_by_handle_at` | implemented |  |
 | 266 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 267 | `sys_syncfs` | implemented |  |
 | 268 | `sys_setns` | implemented |  |
 | 269 | `sys_sendmmsg_amd64` | implemented |  |
 | 270 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 271 | `syscall_stub` | stub | returns ENOSYS, logged |
+| 271 | `sys_process_vm_writev` | implemented |  |
 | 272 | `sys_kcmp` | implemented |  |
 | 273 | `syscall_stub` | stub | returns ENOSYS, logged |
 | 274 | `sys_sched_setattr` | implemented |  |
@@ -1032,16 +1069,17 @@ numbering (Chapter 7).
 | 289 | `syscall_stub` | stub | returns ENOSYS, logged |
 | 290 | `syscall_stub` | stub | returns ENOSYS, logged |
 | 291 | `sys_statx_amd64` | implemented |  |
+| 292 | `sys_io_pgetevents` | native dispatch | dispatched natively |
 | 424 | `sys_pidfd_send_signal` | implemented |  |
 | 425 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 426 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 427 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 428 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 428 | `sys_open_tree` | implemented |  |
 | 429 | `sys_move_mount` | implemented |  |
 | 430 | `sys_fsopen` | implemented |  |
 | 431 | `sys_fsconfig` | implemented |  |
 | 432 | `sys_fsmount` | implemented |  |
-| 433 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 433 | `sys_fspick` | implemented |  |
 | 434 | `sys_pidfd_open` | implemented |  |
 | 435 | `sys_clone3` | implemented |  |
 | 436 | `sys_close_range` | implemented |  |
@@ -1052,32 +1090,32 @@ numbering (Chapter 7).
 | 441 | `sys_epoll_pwait2` | implemented |  |
 | 442 | `sys_mount_setattr` | implemented |  |
 | 443 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 444 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 445 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 446 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 444 | `sys_landlock_create_ruleset` | implemented |  |
+| 445 | `sys_landlock_add_rule` | implemented |  |
+| 446 | `sys_landlock_restrict_self` | implemented |  |
 | 447 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 448 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 449 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 448 | `sys_process_mrelease` | implemented |  |
+| 449 | `sys_futex_waitv` | implemented |  |
 | 450 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 451 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 451 | `sys_cachestat` | implemented |  |
 | 452 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 453 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 454 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 455 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 456 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 457 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 458 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 454 | `sys_futex_wake2` | implemented |  |
+| 455 | `sys_futex_wait2` | implemented |  |
+| 456 | `sys_futex_requeue` | implemented |  |
+| 457 | `sys_statmount` | implemented |  |
+| 458 | `sys_listmount` | implemented |  |
 | 459 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 460 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 461 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 462 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 463 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 464 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 465 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 466 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 467 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 468 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 469 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 462 | `sys_mseal` | implemented |  |
+| 463 | `sys_setxattrat` | implemented |  |
+| 464 | `sys_getxattrat` | implemented |  |
+| 465 | `sys_listxattrat` | implemented |  |
+| 466 | `sys_removexattrat` | implemented |  |
+| 467 | `sys_open_tree_attr` | implemented |  |
+| 468 | `sys_file_getattr` | implemented |  |
+| 469 | `sys_file_setattr` | implemented |  |
 
 ---
 

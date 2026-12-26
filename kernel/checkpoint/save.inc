@@ -421,6 +421,8 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
         return CKPT_FD_TIMERFD;
     if (inotify_fd_is(fd))
         return CKPT_FD_INOTIFY;
+    if (fanotify_fd_is(fd))
+        return CKPT_FD_FANOTIFY;
     if (pidfd_fd_is(fd))
         return CKPT_FD_PIDFD;
     if (memfd_fd_is(fd))

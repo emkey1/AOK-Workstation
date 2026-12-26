@@ -10,6 +10,10 @@
 #include <sys/xattr.h>
 #include <sys/file.h>
 #include <sys/statvfs.h>
+#if defined(__APPLE__)
+#include <sys/mount.h>
+#include <sys/fsgetpath.h>
+#endif
 #include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -27,6 +31,7 @@
 #include "kernel/native.h"
 #include "fs/dev.h"
 #include "fs/real.h"
+#include "fs/file_handle.h"
 #include "fs/host_fifo.h"
 #include "fs/mmap_cache.h"
 #include "fs/tty.h"
@@ -1498,6 +1503,31 @@ int realfs_getpath(struct fd *fd, char *buf) {
         memmove(buf, buf + source_len, MAX_PATH - source_len);
     }
     return 0;
+}
+
+// The host names the file. One outside the mount is none of it.
+int realfs_path_of_inode(struct mount *mount, uint64_t ino, char *path) {
+#if defined(__APPLE__)
+    struct statfs host;
+    if (fstatfs(mount->root_fd, &host) < 0)
+        return _ESTALE;
+    ssize_t len = fsgetpath(path, MAX_PATH, &host.f_fsid, ino);
+    if (len <= 0)
+        return _ESTALE;
+    char root[MAX_PATH];
+    if (getpath(mount->root_fd, root) < 0)
+        return _ESTALE;
+    size_t root_len = strcmp(root, "/") == 0 ? 0 : strlen(root);
+    if (strncmp(path, root, root_len) != 0 || (path[root_len] != '/' && path[root_len] != '\0'))
+        return _ESTALE;
+    memmove(path, path + root_len, strlen(path + root_len) + 1);
+    if (strcmp(path, "/") == 0)
+        path[0] = '\0';
+    return 0;
+#else
+    (void) mount, (void) ino, (void) path;
+    return _ESTALE;
+#endif
 }
 
 int realfs_link(struct mount *mount, const char *src, const char *dst) {

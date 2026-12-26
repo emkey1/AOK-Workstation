@@ -93,6 +93,9 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
         count = MAX_RW_COUNT;
     if (count == 0)
         return 0;
+    int refused = fanotify_ask(in_fd, FAN_ACCESS_PERM_);
+    if (refused < 0)
+        return refused;
 
     size_t bufsize = count < 65536 ? (size_t) count : 65536;
     char *buf = malloc(bufsize);
@@ -174,8 +177,11 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
     }
 
     free(buf);
-    if (total > 0)
+    if (total > 0) {
+        notify_fd(in_fd, FAN_ACCESS_);
+        notify_fd(out_fd, FAN_MODIFY_);
         return total;
+    }
     return err < 0 ? (dword_t) err : 0;
 }
 

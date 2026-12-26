@@ -76,6 +76,9 @@ static int ckpt_describe_anon(struct ckpt_saved_fd *s) {
     case CKPT_FD_INOTIFY:
         blob = inotify_ckpt_describe(s->fd, &len);
         break;
+    case CKPT_FD_FANOTIFY:
+        blob = fanotify_ckpt_describe(s->fd, &len);
+        break;
     case CKPT_FD_FIFO: {
         struct fifo_file *fifo = tmpfs_fd_fifo(s->fd);
         if (fifo == NULL)

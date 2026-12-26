@@ -1058,6 +1058,18 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
         amd64_syscall_result_dword(cpu, sys_fspick_guest((fd_t) raw_args[0], raw_args[1],
                 (dword_t) raw_args[2]));
         return true;
+    case 301: // fanotify_mark(fd, flags, mask, dfd, path)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_fanotify_mark_guest((fd_t) raw_args[0],
+                (dword_t) raw_args[1], raw_args[2], (fd_t) raw_args[3], raw_args[4]));
+        return true;
+    case 303: // name_to_handle_at(dfd, path, handle, mnt_id, flags)
+        amd64_syscall_result_dword(cpu, sys_name_to_handle_at_guest((fd_t) raw_args[0], raw_args[1],
+                raw_args[2], raw_args[3], (dword_t) raw_args[4]));
+        return true;
+    case 304: // open_by_handle_at(mountfd, handle, flags)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_open_by_handle_at_guest((fd_t) raw_args[0],
+                raw_args[1], (dword_t) raw_args[2]));
+        return true;
     case 444: // landlock_create_ruleset(attr, size, flags)
         amd64_syscall_result_dword(cpu, (dword_t) sys_landlock_create_ruleset(raw_args[0],
                 raw_args[1], (dword_t) raw_args[2]));

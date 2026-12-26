@@ -33,7 +33,7 @@
 #include "kernel/calls.h"
 #include "kernel/checkpoint.h"
 #include "kernel/native.h"
-#include "kernel/inotify.h"
+#include "kernel/notify.h"
 #include "kernel/posix_acl.h"
 #include "kernel/task.h"
 #include "fs/fd.h"

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-736 C programs in `tests/manual/`, of which **676 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+740 C programs in `tests/manual/`, of which **683 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -64,7 +64,7 @@ does not say what it is for.
 | `bind_conflict_families.c` | yes | bind_conflict_families.c -- two sockets asking for one TCP port on one address: which of them Linux refuses with EADDRINUSE, across the address... |
 | `blocked_wait_state.c` | yes | blocked_wait_state -- a task blocked in epoll_wait, msgrcv, msgsnd, semop, semtimedop, io_getevents or a FUSE request is asleep, as Linux says it is. |
 | `brk_mremap_edges.c` | yes | brk_mremap_edges.c -- the edges of brk, munmap and mremap: what stays mapped when the break comes down to the middle of a page, and what a call... |
-| `call_edges.c` | yes | Answers of older calls that were wrong in AOK, each found by asking Linux 6.18 the same thing: the time select leaves, ids over 65535, statvfs's flags. |
+| `call_edges.c` | yes | Answers of older calls that were wrong in AOK, each found by asking Linux 6.18 the same thing (this passes there): |
 | `cat.c` | — | A minimal cat: a file named on the command line, or stdin, copied to stdout through stdio. |
 | `cgroup2_live.c` | yes | cgroup2's cgroup.procs, cgroup.threads and cgroup.events describe the live process table, and cgroup.events raises IN_MODIFY when it changes. |
 | `cgroup2_rmdir.c` | yes | An empty cgroup must be removable with rmdir(2). |
@@ -75,10 +75,12 @@ does not say what it is for.
 | `checkpoint_cgroup.c` | — | What checkpoint_cgroup.sh saves and restores: cgroups, who is in them, and what they are doing to them. |
 | `checkpoint_clock.c` | — | checkpoint_clock.c -- the guest's clocks across a checkpoint. Driven by checkpoint_clock.sh. |
 | `checkpoint_failed_restore.c` | — | checkpoint_failed_restore.c -- helper for checkpoint_failed_restore.sh. lsn listen PORT bind 127.0.0.1:PORT, listen, and sleep (a daemon) lsn... |
+| `checkpoint_fanotify.c` | — | checkpoint_fanotify.c -- fanotify groups across a checkpoint. Driven by checkpoint_fanotify.sh: it needs ISH_GUEST_CHECKPOINT=1, and its second... |
 | `checkpoint_fifo.c` | — | checkpoint_fifo.c -- named FIFOs across a checkpoint. Driven by checkpoint_fifo.sh, which runs it with a tmpfs on /run, as on device. |
 | `checkpoint_forking.c` | — | checkpoint_forking.c -- helper for checkpoint_forking.sh: threads and processes made as fast as they can be, so that a save's freeze meets some... |
 | `checkpoint_fpenv/witness.c` | — | checkpoint_fpenv/witness.c -- see tests/manual/checkpoint_fpenv.sh. Sets a rounding mode and raises a flag, reports them, sleeps through the save,... |
 | `checkpoint_freeze_restart.c` | — | checkpoint_freeze_restart.c -- a checkpoint freeze must be invisible to a task blocked in a syscall. Driven by checkpoint_freeze_restart.sh, which... |
+| `checkpoint_landlock.c` | — | checkpoint_landlock.c -- a Landlock sandbox across a checkpoint. Driven by checkpoint_landlock.sh: it needs ISH_GUEST_CHECKPOINT=1, and its second... |
 | `checkpoint_lazy_reservation.c` | yes | checkpoint_lazy_reservation.c -- reserved address space across a checkpoint. |
 | `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore; run by checkpoint_mounts.sh. Every check is made twice, before the save (so what is expected... |
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |
@@ -86,8 +88,7 @@ does not say what it is for.
 | `checkpoint_past_eof.c` | — | checkpoint_past_eof.c -- a file mapping longer than its file, across a checkpoint. Driven by checkpoint_past_eof.sh: it needs... |
 | `checkpoint_pty_owner.c` | — | checkpoint_pty_owner.c -- a pty the guest made, owned by a user, across a checkpoint. Driven by checkpoint_pty_owner.sh. |
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
-| `checkpoint_landlock.c` | — | checkpoint_landlock.c -- a Landlock sandbox across a checkpoint. Driven by checkpoint_landlock.sh. |
-| `checkpoint_sealed.c` | — | checkpoint_sealed.c -- sealed memory (mseal) across a checkpoint. Driven by checkpoint_sealed.sh. |
+| `checkpoint_sealed.c` | — | checkpoint_sealed.c -- sealed memory (mseal) across a checkpoint. Driven by checkpoint_sealed.sh: it needs ISH_GUEST_CHECKPOINT=1, and its second... |
 | `checkpoint_seccomp/witness.c` | — | The process checkpoint_seccomp.sh saves and restores: sandboxed with a seccomp filter (getppid -> EPERM) that a second thread shares, and... |
 | `checkpoint_shared.c` | — | Memory that two mappings share is still shared after a checkpoint and a restore, and a file with no name left still has its contents. Run by... |
 | `checkpoint_sockpair.c` | — | checkpoint_sockpair.c -- local sockets across a checkpoint, the way udevd and dbus-daemon hold them. Driven by checkpoint_sockpair.sh, which sets... |
@@ -104,7 +105,7 @@ does not say what it is for.
 | `concurrent_dir_futex.c` | yes | Two read-modify-writes that were not atomic against other threads. |
 | `concurrent_exec_tlb.c` | yes | concurrent_exec_tlb.c — regression for the stale-TLB use-after-free on execve (issue #469: arm64 cargo/rustc SIGILL at pc 0, host SIGSEGV). |
 | `connect_refused_adjacent.c` | yes | A TCP connect to a loopback port nobody listens on is ECONNREFUSED, the first time as every time. |
-| `connect_unspec.c` | yes | connect(2) with AF_UNSPEC: a socket lets go of its peer. |
+| `connect_unspec.c` | yes | connect(2) with AF_UNSPEC: a socket lets go of its peer. getaddrinfo and resolvers connect one datagram socket to one address after another this way. |
 | `copy_file_range.c` | yes | copy_file_range(): real data-copy behavior, including offset semantics. |
 | `counter_ns.c` | yes | counter_ns.c -- the guest's cycle counter: x86 RDTSC (i386: EDX:EAX; amd64: RAX/RDX, their upper halves zero), arm64 MRS CNTVCT_EL0 with... |
 | `cpu_count_agree.c` | yes | The CPU counts are shaped like Linux's: the CPUs online, and the ones this task may run on. |
@@ -149,6 +150,8 @@ does not say what it is for.
 | `fakefs_inode_alias.c` | yes | Regression test for fakefs inode aliasing, and for the unremovable entry it used to leave behind. |
 | `fakefs_type_race.c` | yes | Regression test for a fakefs metadata/host-filesystem entry-type race. |
 | `fallocate_modes.c` | yes | What fallocate's mode argument means. |
+| `fanotify_calls.c` | yes | fanotify's own two calls and its descriptor: what is refused and with which error, marks added to and taken from, what is ignored, questions asked... |
+| `fanotify_events.c` | yes | What is told of each thing that can be done to a file, by fanotify in each of its ways of telling and by inotify: every operation below is done... |
 | `fault_report_policy.c` | yes | The kernel log reports a guest fault only when the fault kills its program. |
 | `fcntl_getfl_flags.c` | yes | fcntl(F_GETFL) reports the status flags Linux reports. |
 | `fcntl_lock.c` | yes | fcntl POSIX-lock (F_SETLK/F_SETLKW/F_GETLK) marshalling + release test. |
@@ -160,7 +163,8 @@ does not say what it is for.
 | `fibbonaci.c` | — | Recursive Fibonacci of the number given: a small CPU-bound workload for timing the JIT. |
 | `fifo_open_creat_deadlock.c` | yes | Regression test: open(O_WRONLY\|O_CREAT) of an EXISTING FIFO racing the reader's open(O_RDONLY) must not deadlock the whole filesystem. |
 | `file_caps_exec.c` | yes | file_caps_exec.c -- file capabilities (security.capability) take effect at exec, the way Linux's cap_bprm_creds_from_file applies them. |
-| `file_flags.c` | yes | A file's flags, as lsattr and chattr use them: file_getattr and file_setattr, and the ioctls. |
+| `file_flags.c` | yes | A file's flags, as lsattr and chattr use them: file_getattr and file_setattr (468, 469), and the ioctls FS_IOC_GETFLAGS, SETFLAGS, FSGETXATTR,... |
+| `file_handles.c` | yes | name_to_handle_at(2) and open_by_handle_at(2): a file by its number. |
 | `file_perms.c` | yes | Ownership and sticky-bit enforcement on metadata changes and deletions. |
 | `fork_reservation.c` | yes | fork of a process with a large, mostly untouched mapping. |
 | `fork_tgroup_reset.c` | yes | A forked child's process-wide resource ledger starts at zero. |
@@ -189,7 +193,7 @@ does not say what it is for.
 | `fuse_threaded_daemon.c` | yes | fuse_threaded_daemon.c — the FUSE daemon is a THREAD of the process using the mount, rather than a separate process. |
 | `fuse_userns.c` | yes | FUSE in a user namespace: a sandbox's root may mount a filesystem served by its own daemon, and the conversation is in the sandbox's terms. |
 | `fuse_xattr.c` | yes | Extended attributes and POSIX ACLs on a FUSE mount: which calls reach the daemon and as what, what the kernel decides without it, and that ACLs... |
-| `futex2_calls.c` | yes | futex_waitv, futex_wake, futex_wait and futex_requeue: the futex calls that name each word's size, and can wait for several at once. |
+| `futex2_calls.c` | yes | futex_waitv, futex_wake, futex_wait and futex_requeue (449, 454 to 456): the futex calls that name each word's size, and can wait for several at once. |
 | `futex_core.c` | yes | FUTEX_WAIT and FUTEX_WAKE: EAGAIN on a changed word, timeouts, single and counted wakes, FUTEX_WAKE_OP, and signals interrupting a wait with and... |
 | `futex_pi.c` | yes | PI futexes: FUTEX_LOCK_PI, LOCK_PI2, TRYLOCK_PI and UNLOCK_PI, by raw syscall (so musl runs it too), and glibc's PTHREAD_PRIO_INHERIT mutexes on... |
 | `futex_robust_requeue.c` | yes | Three futex defects, one of which disabled an entire POSIX feature. |
@@ -235,9 +239,9 @@ does not say what it is for.
 | `jit_writer_starvation.c` | yes | A compute-bound thread must not stall its siblings for seconds. |
 | `kcmp.c` | yes | kcmp(2): compare whether two processes share a kernel resource. systemd uses KCMP_FILE heavily (fd-store dedup, serialization across re-exec); AOK... |
 | `keyctl_link.c` | yes | keyctl(KEYCTL_LINK, ...) must not ENOSYS: systemd-executor's setup_keyring() runs this for every service with the default KeyringMode=shared (link... |
-| `landlock_calls.c` | yes | Landlock: a program giving up rights to files, TCP ports, abstract sockets and signals for itself and what it starts. |
 | `kmsg_records.c` | yes | /dev/kmsg hands back RECORDS, not the log's raw bytes. |
 | `kmsg_stream.c` | yes | The kernel log, as the two files every syslog daemon opens. |
+| `landlock_calls.c` | yes | landlock_calls.c -- Landlock: a program giving up rights to files, TCP ports, abstract sockets and signals for itself and what it starts. Every... |
 | `looper.c` | — | An empty loop of 100 million iterations: the JIT's cost per instruction on a tight loop. |
 | `lseek_errno_window.c` | yes | A 64-bit result whose low word looks like -errno is still a result. |
 | `madvise_lazy_reservation.c` | yes | A large anonymous mapping is MAPPED even before anything touches it. |
@@ -271,10 +275,10 @@ does not say what it is for.
 | `mount_flag_perms.c` | yes | What the per-mount flags MEAN, and lazy unmount. |
 | `mount_flags.c` | yes | mount_flags.c — self-checking regression lock for the mount(2) flag work. Asserts the behavior AOK now implements: |
 | `mount_lazy_detached.c` | yes | A lazily unmounted mount is still what a cwd or a dirfd inside it reaches. |
-| `mount_list_calls.c` | yes | statmount and listmount: a mount's details by its unique id, and the ids of the mounts below one. |
+| `mount_list_calls.c` | yes | statmount and listmount (457, 458): a mount's details by its unique id, and the ids of the mounts below one. They do what reading... |
 | `mount_propagation.c` | yes | Mount propagation: shared, slave, private and unbindable mounts. |
 | `mount_stdev.c` | yes | st_dev semantics for virtual filesystem mounts (tmpfs, proc, binds). |
-| `mount_tree_calls.c` | yes | open_tree, open_tree_attr and fspick, with move_mount: take a mount, or a copy of one that is nowhere yet, by descriptor, and put it somewhere. |
+| `mount_tree_calls.c` | yes | open_tree, open_tree_attr and fspick (428, 467, 433), with move_mount: take a mount, or a copy of one that is nowhere yet, by descriptor, and put... |
 | `mount_unused_again.c` | yes | A filesystem can be unmounted once nothing in it is open any more, whatever was done with it before, and not while something still is. |
 | `mountinfo_epollet.c` | yes | /proc/self/mountinfo must generate an epoll EPOLLIN\|EPOLLET edge on every mount-table change -- the exact contract libmount's kernel mount monitor... |
 | `mountinfo_tree.c` | yes | /proc/self/mountinfo's mount IDs and parent IDs must form a tree. |
@@ -319,7 +323,7 @@ does not say what it is for.
 | `opath_proc_nameless.c` | yes | opath_proc_nameless.c -- O_PATH through /proc/self/fd/N on what has no name to reopen by: a pipe, a socket, an eventfd, a directory removed while... |
 | `opath_symlink_change.c` | yes | Changing a symlink through a descriptor that holds it (O_PATH \| O_NOFOLLOW): by its /proc/self/fd link, and with AT_EMPTY_PATH. |
 | `opath_symlink_pidfd_wait.c` | yes | O_PATH symlink fds + waitid(P_PIDFD): the systemd >= 260 boot layer after statx_mnt_id_timerfd. |
-| `open_flag_bits.c` | yes | open(2) with bits that are no flag: dropped by open and openat, refused by openat2. |
+| `open_flag_bits.c` | yes | open(2) with bits that are no flag. Linux drops them in open and openat, and openat2 refuses them. |
 | `open_tmpfile.c` | yes | O_TMPFILE: create an unnamed file on the filesystem holding a directory. |
 | `openat2_resolve.c` | yes | openat2's RESOLVE_* constraints. |
 | `orphan_pgrp_wait.c` | yes | Two things about who can be waited for, and who resumes a stopped job. |
@@ -368,7 +372,7 @@ does not say what it is for.
 | `proc_uptime_clock.c` | yes | proc_uptime_clock -- /proc/uptime runs on a monotonic clock with sub-second resolution, and agrees with btime and sysinfo(2). |
 | `process_conformance.c` | yes | process_conformance.c — self-checking regression lock for process/thread lifecycle Linux-conformance fixes found by the differential harness... |
 | `process_lifecycle.c` | yes | fork and exec bookkeeping: exit and signal statuses, WNOHANG, the signal mask a child inherits, and which handlers, ignores, masks, argv and... |
-| `process_mem_calls.c` | yes | process_vm_writev, process_mrelease, mseal and cachestat, and what posix_fadvise refuses. |
+| `process_mem_calls.c` | yes | process_vm_writev, process_mrelease, mseal and cachestat (311, 448, 462, 451 on amd64), and what posix_fadvise refuses. |
 | `procfd_reopen.c` | yes | /proc/<pid>/fd/N "magic link" opens must honor the CALLER's open flags, like Linux: opening /proc/self/fd/N is a fresh open of the target file... |
 | `pthread_sync.c` | yes | pthread synchronisation: pthread_once, a mutex handed between threads, timed lock and condition-variable timeouts, condvar signal, and readers... |
 | `ptrace_attach.c` | yes | PTRACE_ATTACH -- what gdb uses to attach to an already-running process. |
@@ -675,7 +679,7 @@ does not say what it is for.
 | `x86/i386_futimesat.c` | yes | i386's futimesat(2), system call 299: utimes with a directory fd. |
 | `x86/i386_iret.c` | yes | IRET on i386: IRETD (CF) and IRETW (66 CF) from user mode, a return to the same privilege. The i386 engine had neither, so both were SIGILL, and... |
 | `x86/i386_mxcsr.c` | yes | i386_mxcsr.c -- amd64_mxcsr.c built -m32, the division SSE's (divss, not the x87 gcc -m32 would use). LDMXCSR / STMXCSR (0F AE /2 /3): a reserved... |
-| `x86/i386_old_calls.c` | yes | i386's old system calls: the ones Linux replaced and still answers, for programs built long ago. |
+| `x86/i386_old_calls.c` | yes | i386's old system calls: the ones Linux replaced and still answers, for programs built long ago. Old statically linked binaries make them, and so... |
 | `x86/i386_old_sigaction.c` | yes | i386's original sigaction(2), system call 67, and its struct old_sigaction: {handler, 32-bit mask, flags, restorer}, the mask before the flags. |
 | `x86/i386_pcmpstr.c` | yes | Generated by tools/gen-amd64-pcmpstr-test.py --i386 -- do not edit. |
 | `x86/i386_push16.c` | yes | i386_push16 -- the 0x66 operand-size prefix makes the stack instructions move two bytes: PUSH and POP of a register, an immediate or memory,... |
@@ -747,7 +751,7 @@ does not say what it is for.
 | `x86_unaligned_lock.c` | yes | LOCK-prefixed instructions on operands that are not naturally aligned. x86 makes them atomic at any alignment, against every other access to those... |
 | `x_stale_locks.c` | yes | x_stale_locks -- runs /AOK/tests/x_stale_locks.sh, which checks that start-wayland.sh clears X display locks earlier sessions left in /tmp, so... |
 | `xattr_ops.c` | yes | xattr_ops.c -- the extended-attribute calls: setxattr, getxattr, listxattr and removexattr, with their l* and f* forms. |
-| `xattrat_calls.c` | yes | setxattrat, getxattrat, listxattrat and removexattrat: extended attributes of a path under a directory descriptor, or of the descriptor. |
+| `xattrat_calls.c` | yes | setxattrat, getxattrat, listxattrat and removexattrat, 463 to 466: extended attributes of a path under a directory descriptor, or of the descriptor. |
 | `zram_idle_reclaim.c` | yes | Compressed memory must fill its pool WITHOUT waiting for memory pressure. |
 | `zram_refill.c` | yes | A compressed pool that has been full must work again once it is empty. |
 | `zswap_fork_cow.c` | yes | A compressed frame shared by a fork must stay private to each side. |

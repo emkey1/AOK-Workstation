@@ -8,6 +8,7 @@
 #include "fs/dev.h"
 #include "fs/poll.h"
 #include "kernel/binfmt_misc.h"
+#include "kernel/fanotify.h"
 #include "kernel/mnt_ns.h"
 #include "kernel/user_ns.h"
 #include "kernel/ipc_ns.h" // ns_alloc_inum
@@ -362,6 +363,21 @@ bool mount_path_by_id(int id, char *path) {
     return done;
 }
 
+// See kernel/fs.h.
+struct mount *mount_by_id(int id) {
+    struct mount *found = NULL, *mount;
+    lock(&mounts_lock, 0);
+    list_for_each_entry(&mounts, mount, mounts) {
+        if (mount->id == id) {
+            found = mount;
+            found->refcount++;
+            break;
+        }
+    }
+    unlock(&mounts_lock);
+    return found;
+}
+
 static int mount_compare_id(const void *a, const void *b) {
     int x = (*(struct mount *const *) a)->id;
     int y = (*(struct mount *const *) b)->id;
@@ -630,6 +646,7 @@ static void mount_destroy(struct mount *mount) {
     free((void *) mount->source);
     free((void *) mount->display_source);
     free((void *) mount->point);
+    fanotify_mount_gone(mount->id);
     free(mount);
     // ...and if that was the last use of a lazily unmounted origin, finish
     // its unmount, as mount_release would have. A bind now lives as long as
