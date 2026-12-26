@@ -175,6 +175,16 @@ long pt_set_locked(struct mem *mem, page_t start, pages_t pages, uint8_t lock, b
         i++;
         if (mem_entry_is_special(pt))
             continue;
+        // Secret memory (memfd_secret) keeps the lock it was mapped with, and
+        // cannot be populated from here: mlock of it is ENOMEM, and munlock 0
+        // with nothing unlocked (MEASURED on 6.12).
+        if (mem_entry_is_secret(pt)) {
+            if (populating) {
+                populating = false;
+                unpopulated = true;
+            }
+            continue;
+        }
         if (mem_pt_set_lock(mem, pt, lock))
             changed++;
         if (populating && !(pt->flags & P_RWX)) {
@@ -205,7 +215,7 @@ long pt_set_locked_all(struct mem *mem, uint8_t lock, bool populate) {
     mem_read_lock_quiesce_aware(mem);
     for (page_t page = 0; page < mem->page_limit; ) {
         struct pt_entry *pt = mem_pt(mem, page);
-        if (pt != NULL && !mem_entry_is_special(pt)) {
+        if (pt != NULL && !mem_entry_is_special(pt) && !mem_entry_is_secret(pt)) {
             mem_pt_set_lock(mem, pt, lock);
             if (lock)
                 now_locked++;

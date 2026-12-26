@@ -175,6 +175,7 @@ static syscall_t amd64_syscall_table[470] = {
     [169] = (syscall_t) sys_reboot,
     [170] = (syscall_t) sys_sethostname,
     [171] = (syscall_t) sys_setdomainname,
+    [179] = (syscall_t) sys_quotactl,
     [186] = (syscall_t) sys_gettid,
     [187] = (syscall_t) syscall_success_stub, // readahead
     [188] = (syscall_t) sys_setxattr,
@@ -343,11 +344,11 @@ static syscall_t amd64_syscall_table[470] = {
     // the noisy-but-safe "missing syscall" ENOSYS for a real SIGSYS on
     // garbage upper argument registers (exactly what happened on arm64).
     [442] = (syscall_t) sys_mount_setattr,
-    [443] = (syscall_t) syscall_stub_silent, // quotactl_fd
+    [443] = (syscall_t) sys_quotactl_fd,
     [444] = (syscall_t) sys_landlock_create_ruleset,
     [445] = (syscall_t) sys_landlock_add_rule,
     [446] = (syscall_t) sys_landlock_restrict_self,
-    [447] = (syscall_t) syscall_stub_silent, // memfd_secret
+    [447] = (syscall_t) sys_memfd_secret,
     [448] = (syscall_t) sys_process_mrelease,
     [449] = (syscall_t) sys_futex_waitv,
     [450] = (syscall_t) syscall_stub_silent, // set_mempolicy_home_node

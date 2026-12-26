@@ -524,6 +524,26 @@ away from a shared mapping of a write-sealed memfd, so `mprotect` cannot add
 AOK refused `PROT_WRITE` only at `mmap` time; each mapping now records that it
 may never write, and `mprotect` and `madvise` both ask it.
 
+### Secret memory
+
+`memfd_secret` makes a descriptor with no `read` and no `write`: its memory is
+reached by mapping it, and only by the processes that do. Linux takes the pages
+out of the kernel's own address map. AOK cannot, because its kernel and its
+guests are one host process, so its promise is about what AOK does with the
+memory. It is anonymous host memory and never a file's, where an ordinary
+memfd's bytes are in an unlinked host file. Every page of it is locked, so the
+pager leaves it alone. `process_vm_readv`, `ptrace` and `/proc/<pid>/mem` refuse
+it, root's included. And a saved session does not carry it: the processes that
+map it are left out, or the save refuses, as Linux refuses to hibernate.
+
+Every mapping starts as one of an empty host file, so a page past the end is
+`SIGBUS` by the same route as any file's, and the part that has memory is mapped
+over with it. `ftruncate` gives the memory its one size, which may come after
+the first mapping, so each file keeps a list of its live mappings to fill in.
+`tests/manual/memfd_secret.c` holds it to Linux 6.12. Linux 6.18 no longer counts
+this memory against `RLIMIT_MEMLOCK`; the manual page and the older kernels do,
+and AOK follows those.
+
 ## 13.13 Closed this cycle: `PROT_EXEC` is now enforced
 
 Through build 555 this was the largest known hole in AOK's memory model, and the
@@ -628,6 +648,7 @@ it is running inside.
 
 *Anchors:* [kernel/mmap.c](../../kernel/mmap.c) (`mem_growth_refused`,
 `mem_fault_backpressure`), [kernel/memfd.c](../../kernel/memfd.c),
+[kernel/memfd_secret.c](../../kernel/memfd_secret.c),
 [kernel/swap.c](../../kernel/swap.c), [emu/memory.c](../../emu/memory.c)
 (`swap_evict_frame`, `swap_fault_page_locked`),
 [emu/memory.h](../../emu/memory.h), [emu/tlb.h](../../emu/tlb.h),

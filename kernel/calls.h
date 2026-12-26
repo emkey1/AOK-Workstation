@@ -15,6 +15,7 @@
 #include "kernel/ptrace.h"
 #include "kernel/aio.h"
 #include "kernel/landlock.h"
+#include "kernel/memfd_secret.h"
 #include "kernel/fanotify.h"
 
 // See kernel/calls.c: cancels a pending _ERESTART_NOHAND rewind.
@@ -280,6 +281,11 @@ struct fd;
 void memfd_mapping_released(struct fd *fd);
 int_t memfd_add_seals(struct fd *fd, uint_t arg);
 int_t memfd_get_seals(struct fd *fd);
+
+int_t sys_quotactl(dword_t cmd, addr_t special_addr, dword_t id, addr_t addr);
+int_t sys_quotactl_guest(dword_t cmd, guest_addr_t special_addr, dword_t id, guest_addr_t addr);
+int_t sys_quotactl_fd(fd_t fd, dword_t cmd, dword_t id, addr_t addr);
+int_t sys_quotactl_fd_guest(fd_t fd, dword_t cmd, dword_t id, guest_addr_t addr);
 
 // file management
 fd_t sys_open(addr_t path_addr, dword_t flags, mode_t_ mode);

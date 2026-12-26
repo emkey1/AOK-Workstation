@@ -13,9 +13,9 @@ so a NULL check passes — editing it changes nothing.
 
 | table | entries | implemented | native dispatch | stubs |
 |---|--:|--:|--:|--:|
-| i386 | 415 | 404 | 0 | 11 |
-| amd64 | 342 | 325 | 6 | 11 |
-| arm64 / riscv64 | 325 | 278 | 7 | 40 |
+| i386 | 416 | 407 | 0 | 9 |
+| amd64 | 343 | 328 | 6 | 9 |
+| arm64 / riscv64 | 325 | 281 | 7 | 37 |
 
 riscv64 shares arm64's table: both are asm-generic ABIs with identical
 numbering (Chapter 7).
@@ -134,6 +134,7 @@ numbering (Chapter 7).
 | 124 | `sys_adjtimex` | implemented | adjtimex |
 | 125 | `sys_mprotect` | implemented |  |
 | 126 | `sys_sigprocmask` | implemented |  |
+| 131 | `sys_quotactl` | implemented |  |
 | 132 | `sys_getpgid` | implemented |  |
 | 133 | `sys_fchdir` | implemented |  |
 | 136 | `sys_personality` | implemented |  |
@@ -412,11 +413,11 @@ numbering (Chapter 7).
 | 440 | `sys_process_madvise` | implemented | 64-bit ABIs dispatch it natively |
 | 441 | `sys_epoll_pwait2` | implemented | epoll_pwait2 |
 | 442 | `sys_mount_setattr` | implemented |  |
-| 443 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 443 | `sys_quotactl_fd` | implemented |  |
 | 444 | `sys_landlock_create_ruleset32` | implemented |  |
 | 445 | `sys_landlock_add_rule32` | implemented |  |
 | 446 | `sys_landlock_restrict_self` | implemented |  |
-| 447 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 447 | `sys_memfd_secret` | implemented |  |
 | 448 | `sys_process_mrelease` | implemented |  |
 | 449 | `sys_futex_waitv` | implemented |  |
 | 450 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
@@ -611,6 +612,7 @@ numbering (Chapter 7).
 | 169 | `sys_reboot` | implemented |  |
 | 170 | `sys_sethostname` | implemented |  |
 | 171 | `sys_setdomainname` | implemented |  |
+| 179 | `sys_quotactl` | implemented |  |
 | 186 | `sys_gettid` | implemented |  |
 | 187 | `syscall_success_stub` | implemented | readahead |
 | 188 | `sys_setxattr` | implemented |  |
@@ -759,11 +761,11 @@ numbering (Chapter 7).
 | 440 | `sys_process_madvise` | implemented | 64-bit ABIs dispatch it natively |
 | 441 | `sys_epoll_pwait2` | implemented |  |
 | 442 | `sys_mount_setattr` | implemented |  |
-| 443 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 443 | `sys_quotactl_fd` | implemented |  |
 | 444 | `sys_landlock_create_ruleset` | implemented |  |
 | 445 | `sys_landlock_add_rule` | implemented |  |
 | 446 | `sys_landlock_restrict_self` | implemented |  |
-| 447 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 447 | `sys_memfd_secret` | implemented |  |
 | 448 | `sys_process_mrelease` | implemented |  |
 | 449 | `sys_futex_waitv` | implemented |  |
 | 450 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
@@ -851,7 +853,7 @@ numbering (Chapter 7).
 | 57 | `sys_close` | implemented |  |
 | 58 | `syscall_success_stub` | implemented | vhangup (tty-cleanup no-op, matches i386/amd64 tables) |
 | 59 | `sys_pipe2` | implemented |  |
-| 60 | `syscall_stub` | stub | returns ENOSYS, logged |
+| 60 | `sys_quotactl` | implemented |  |
 | 61 | `sys_getdents_amd64` | implemented |  |
 | 62 | `sys_lseek_amd64` | implemented |  |
 | 63 | `sys_read` | implemented |  |
@@ -1089,11 +1091,11 @@ numbering (Chapter 7).
 | 440 | `sys_process_madvise` | implemented | 64-bit ABIs dispatch it natively |
 | 441 | `sys_epoll_pwait2` | implemented |  |
 | 442 | `sys_mount_setattr` | implemented |  |
-| 443 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 443 | `sys_quotactl_fd` | implemented |  |
 | 444 | `sys_landlock_create_ruleset` | implemented |  |
 | 445 | `sys_landlock_add_rule` | implemented |  |
 | 446 | `sys_landlock_restrict_self` | implemented |  |
-| 447 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 447 | `sys_memfd_secret` | implemented |  |
 | 448 | `sys_process_mrelease` | implemented |  |
 | 449 | `sys_futex_waitv` | implemented |  |
 | 450 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |

@@ -1046,8 +1046,9 @@ static dword_t process_vm_rw(pid_t_ pid, guest_addr_t local_iov_addr, dword_t li
             // A fault ends the call with what was copied before it. The
             // reference goes too: kept, it would hold the target's exit in
             // do_exit's wait for other references, for good.
-            if (write ? user_read(local, buf, step) || user_write_task(task, remote, buf, step)
-                      : user_read_task(task, remote, buf, step) || user_write(local, buf, step)) {
+            if (mem_range_is_secret(task->mem, remote, step) ||
+                    (write ? user_read(local, buf, step) || user_write_task(task, remote, buf, step)
+                      : user_read_task(task, remote, buf, step) || user_write(local, buf, step))) {
                 free(local_iov);
                 free(remote_iov);
                 task_ref_cnt_mod(task, -1);

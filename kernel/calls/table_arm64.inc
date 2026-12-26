@@ -303,7 +303,7 @@ static syscall_t arm64_syscall_table[470] = {
     [18] = (syscall_t) syscall_stub, // lookup_dcookie
     [41] = (syscall_t) sys_pivot_root, // (its paths go through the 64-bit switch)
     [42] = (syscall_t) syscall_stub, // nfsservctl
-    [60] = (syscall_t) syscall_stub, // quotactl
+    [60] = (syscall_t) sys_quotactl,
     [69] = (syscall_t) sys_preadv_guest, // preadv
     [70] = (syscall_t) sys_pwritev_guest, // pwritev
     [74] = (syscall_t) syscall_stub_silent, // signalfd4
@@ -499,9 +499,8 @@ static syscall_t arm64_syscall_table[470] = {
     [439] = (syscall_t) sys_faccessat, // faccessat2 reuses sys_faccessat, matches i386/amd64 tables
     [441] = (syscall_t) sys_epoll_pwait2,
     [449] = (syscall_t) sys_futex_waitv,
-    // 442-448, 450, 451, 453: real modern syscalls (mount_setattr, quotactl_fd,
-    // memfd_secret, process_mrelease, set_mempolicy_home_node,
-    // cachestat, map_shadow_stack) with no table entry at all -- falling
+    // 442-448, 450, 451, 453: real modern syscalls (set_mempolicy_home_node
+    // and map_shadow_stack are the ones still absent) with no table entry at all -- falling
     // through to the generic "missing syscall" path, which is a clean ENOSYS
     // but logs a loud ERROR per call (stress-ng's pidfd/mem stressors
     // hit these routinely). Give them explicit silent-stub slots so callers
@@ -509,11 +508,11 @@ static syscall_t arm64_syscall_table[470] = {
     // in real userspace) get it quietly, matching the rest of this table's
     // policy for post-5.x syscalls.
     [442] = (syscall_t) sys_mount_setattr,
-    [443] = (syscall_t) syscall_stub_silent, // quotactl_fd
+    [443] = (syscall_t) sys_quotactl_fd,
     [444] = (syscall_t) sys_landlock_create_ruleset,
     [445] = (syscall_t) sys_landlock_add_rule,
     [446] = (syscall_t) sys_landlock_restrict_self,
-    [447] = (syscall_t) syscall_stub_silent, // memfd_secret
+    [447] = (syscall_t) sys_memfd_secret,
     [448] = (syscall_t) sys_process_mrelease,
     [450] = (syscall_t) syscall_stub_silent, // set_mempolicy_home_node
     [451] = (syscall_t) sys_cachestat,

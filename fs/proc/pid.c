@@ -1137,7 +1137,7 @@ static void emit_pending_maps(struct proc_data *buf, struct mem_lazy_map *pendin
                 l->flags & P_READ ? 'r' : '-',
                 l->flags & P_WRITE ? 'w' : '-',
                 l->flags & P_EXEC ? 'x' : '-',
-                l->flags & P_SHARED ? '-' : 'p', 0);
+                l->flags & P_SHARED ? 's' : 'p', 0);
     }
 }
 
@@ -1303,7 +1303,7 @@ static void proc_maps_dump_entry(struct proc_entry *entry, struct task *task, st
                 start_pt->flags & P_READ ? 'r' : '-',
                 start_pt->flags & P_WRITE ? 'w' : '-',
                 start_pt->flags & P_EXEC ? 'x' : '-',
-                start_pt->flags & P_SHARED ? '-' : 'p',
+                start_pt->flags & P_SHARED ? 's' : 'p',
                 maps_region_offset(start_pt),
                 0, // inode
                 path);
@@ -1471,13 +1471,14 @@ static void proc_smaps_region(struct proc_data *buf, struct mem *mem, page_t sta
         // "lo" is VM_LOCKED and "lf" VM_LOCKONFAULT, in the places Linux's
         // flag order puts them after the ones printed here: " lo lf" when both
         // (MEASURED on 6.12, "rd wr mr mw me lo lf ac sd").
-        proc_printf(buf, "VmFlags:%s%s%s%s%s%s%s\n",
+        proc_printf(buf, "VmFlags:%s%s%s%s%s%s%s%s\n",
                 start_pt->flags & P_READ ? " rd" : "",
                 start_pt->flags & P_WRITE ? " wr" : "",
                 start_pt->flags & P_EXEC ? " ex" : "",
                 shared ? " sh" : "",
                 start_pt->locked ? " lo" : "",
                 start_pt->locked & PT_LOCKONFAULT ? " lf" : "",
+                mem_entry_is_secret(start_pt) ? " dd" : "",
                 mem_range_sealed(mem, start, 1) ? " sl" : "");
     }
 

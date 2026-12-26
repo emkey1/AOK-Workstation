@@ -1263,6 +1263,10 @@ void mem_close_deferred_fds(struct mem *mem) {
 // The last page-table entry of a mapping has gone: give the host memory back
 // and free the struct.
 static void data_destroy(struct mem *mem, struct data *data) {
+    // First, while the host range is still this mapping's: an ftruncate in
+    // another process maps the secret memory into every range it has listed.
+    if (data->secret != NULL)
+        memfd_secret_unmapped(data->secret);
     if (data->data != NULL) {
         if (mem_quarantine_freed_pages()) {
             // Debug mode: keep the range reserved and make it fault rather
@@ -2083,6 +2087,8 @@ static bool mem_entry_is_special_io(const struct pt_entry *entry) {
 }
 
 static enum mem_write_way mem_write_way(const struct pt_entry *entry, int type) {
+    if (type == MEM_WRITE_PTRACE && mem_entry_is_secret(entry))
+        return MEM_WRITE_REFUSED;
     if (entry->flags & P_WRITE)
         return (entry->flags & P_COW) ? MEM_WRITE_COPY : MEM_WRITE_IN_PLACE;
     if (type != MEM_WRITE_PTRACE || (entry->flags & P_SHARED) ||
@@ -2150,6 +2156,9 @@ static void *mem_ptr_nofault(struct mem *mem, guest_addr_t addr, int type, bool 
     // guest protections, for that one access -- as Linux's FOLL_FORCE does.
     bool forced = type == MEM_WRITE_PTRACE || type == MEM_READ_PTRACE;
     if (!forced && (entry->flags & P_RWX) == 0)
+        return NULL;
+    // Secret memory is not a debugger's to read either.
+    if (forced && mem_entry_is_secret(entry))
         return NULL;
     if (type == MEM_WRITE && !P_WRITABLE(entry->flags))
         return NULL;

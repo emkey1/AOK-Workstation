@@ -898,6 +898,8 @@ dword_t sys_fallocate(fd_t f, dword_t mode, dword_t offset_low, dword_t offset_h
         return _EISDIR;
     if (!S_ISREG(fd->type))
         return _ENODEV;
+    if (memfd_secret_fd_is(fd))
+        return _EOPNOTSUPP;
 
     // Shifting the file's contents around. Real filesystems disagree about
     // these -- ext4 and xfs implement them, most others answer EOPNOTSUPP --

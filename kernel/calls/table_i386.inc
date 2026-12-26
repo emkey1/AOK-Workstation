@@ -215,6 +215,7 @@ static syscall_t i386_syscall_table[] = {
     [124] = (syscall_t) sys_adjtimex, // adjtimex
     [125] = (syscall_t) sys_mprotect,
     [126] = (syscall_t) sys_sigprocmask,
+    [131] = (syscall_t) sys_quotactl,
     [132] = (syscall_t) sys_getpgid,
     [133] = (syscall_t) sys_fchdir,
     [136] = (syscall_t) sys_personality,
@@ -511,11 +512,11 @@ static syscall_t i386_syscall_table[] = {
     // registers are already word-sized, so a stub here can't SIGSYS the way
     // it did on arm64 before that table also got explicit arg counts.
     [442] = (syscall_t) sys_mount_setattr,
-    [443] = (syscall_t) syscall_stub_silent, // quotactl_fd
+    [443] = (syscall_t) sys_quotactl_fd,
     [444] = (syscall_t) sys_landlock_create_ruleset32,
     [445] = (syscall_t) sys_landlock_add_rule32,
     [446] = (syscall_t) sys_landlock_restrict_self,
-    [447] = (syscall_t) syscall_stub_silent, // memfd_secret
+    [447] = (syscall_t) sys_memfd_secret,
     [448] = (syscall_t) sys_process_mrelease,
     [449] = (syscall_t) sys_futex_waitv,
     [450] = (syscall_t) syscall_stub_silent, // set_mempolicy_home_node

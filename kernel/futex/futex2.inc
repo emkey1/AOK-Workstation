@@ -50,8 +50,7 @@ static int futex2_key(guest_addr_t uaddr, dword_t flags, struct futex_key *key) 
     }
     if (!(flags & FUTEX2_PRIVATE_) && futex_load(uaddr, &word))
         return _EFAULT;
-    futex_key_of(uaddr, flags & FUTEX2_PRIVATE_, key);
-    return 0;
+    return futex_key_of(uaddr, flags & FUTEX2_PRIVATE_, key);
 }
 
 // The deadline a caller gave, as the time left until it: 0 for one that has

@@ -1070,6 +1070,17 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
         amd64_syscall_result_dword(cpu, (dword_t) sys_open_by_handle_at_guest((fd_t) raw_args[0],
                 raw_args[1], (dword_t) raw_args[2]));
         return true;
+    case 179: // quotactl(cmd, special, id, addr)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_quotactl_guest((dword_t) raw_args[0],
+                raw_args[1], (dword_t) raw_args[2], raw_args[3]));
+        return true;
+    case 443: // quotactl_fd(fd, cmd, id, addr)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_quotactl_fd_guest((fd_t) raw_args[0],
+                (dword_t) raw_args[1], (dword_t) raw_args[2], raw_args[3]));
+        return true;
+    case 447: // memfd_secret(flags)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_memfd_secret((dword_t) raw_args[0]));
+        return true;
     case 444: // landlock_create_ruleset(attr, size, flags)
         amd64_syscall_result_dword(cpu, (dword_t) sys_landlock_create_ruleset(raw_args[0],
                 raw_args[1], (dword_t) raw_args[2]));

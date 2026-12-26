@@ -59,7 +59,7 @@ int checkpoint_save_external(const char *host_path);
 // writes everything EXCEPT the processes holding something that cannot be --
 // the GPU or the Wayland view's input (what stands behind those lives in the
 // app), a memfd past the size limit (wayvnc's screen buffers), a descriptor
-// with no restore rule -- together with their children and threads. They keep
+// with no restore rule, secret memory (memfd_secret) -- together with their children and threads. They keep
 // running; a resume comes back without them. Without it such a save refuses.
 #define CKPT_SAVE_LEAVE_OUT 1u
 // CKPT_SAVE_AND_HALT turns the save into a SUSPEND: once the image is whole

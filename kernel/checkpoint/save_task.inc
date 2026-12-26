@@ -838,13 +838,14 @@ static bool ckpt_task_as_killed(struct task *t) {
 
 // Whether anything a task holds would refuse the save: the GPU or the Wayland
 // view's input, a memfd too large to carry, a descriptor with no restore
-// rule, or a namespace of its own (ckpt_task_sandboxed). Asked while frozen, before anything is written. The descriptors are
-// gathered with a reference and the table lock dropped before any is asked,
+// rule, secret memory (memfd_secret), or a namespace of its own
+// (ckpt_task_sandboxed). Asked while frozen, before anything is written. The
+// descriptors are gathered with a reference and the table lock dropped before any is asked,
 // as the writer does (asking one can walk every task's table). A refusal the
 // classifier records while answering is put back: this is a question, not the
 // save.
 static bool ckpt_task_unsaveable(struct task *task) {
-    if (ckpt_task_sandboxed(task))
+    if (ckpt_task_sandboxed(task) || mem_maps_secret(task->mem))
         return true;
     struct fdtable *files = task->files;
     if (files == NULL)
@@ -1135,6 +1136,22 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
                         "a GPU call); close it, then suspend", pid, comm);
         else
             ckpt_refuse("pid %d (%s) was still starting; try again", pid, comm);
+        return _EBUSY;
+    }
+    // Secret memory is never written out, an image included -- Linux will not
+    // hibernate while there is any. A descriptor of it is refused with the
+    // descriptors; this is a mapping whose descriptor may be closed.
+    for (unsigned i = 0; i < snap.count; i++) {
+        struct task *t = snap.tasks[i];
+        if (t->zombie || ckpt_task_departed(t) || ckpt_task_as_killed(t) || !mem_maps_secret(t->mem))
+            continue;
+        pid_t_ pid = t->pid;
+        char comm[sizeof(t->comm)];
+        memcpy(comm, t->comm, sizeof(comm));
+        task_snapshot_release(&snap);
+        ckpt_thaw_all();
+        ckpt_refuse("pid %d (%s) holds secret memory (memfd_secret), which is never "
+                    "written out", pid, comm);
         return _EBUSY;
     }
     ckpt_order_tasks(snap.tasks, snap.count);

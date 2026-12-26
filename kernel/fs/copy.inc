@@ -385,7 +385,9 @@ static dword_t do_vmsplice(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dw
             size_t n = iovec[i].len;
             if (n > total_size - off)
                 n = total_size - off;
-            if (user_read(iovec[i].base, buf + off, n)) {
+            // (Linux holds on to the pages, which secret memory does not allow.)
+            if (mem_range_is_secret(current->mem, iovec[i].base, n) ||
+                    user_read(iovec[i].base, buf + off, n)) {
                 free(buf);
                 free(iovec);
                 return _EFAULT;
@@ -480,6 +482,9 @@ static dword_t do_copy_file_range(fd_t in_fd, guest_addr_t in_off_addr, fd_t out
         return _EBADF;
     if (!S_ISREG(in_f->type) || !S_ISREG(out_f->type))
         return _EINVAL;
+    // Its filesystem copies nothing, and it is never the other one's.
+    if (memfd_secret_fd_is(in_f) != memfd_secret_fd_is(out_f))
+        return _EXDEV;
     off_t_ in_off = 0, out_off = 0;
     off_t_ *in_ptr = NULL, *out_ptr = NULL;
     if (in_off_addr != 0) {

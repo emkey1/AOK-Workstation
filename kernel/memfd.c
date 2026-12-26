@@ -67,6 +67,7 @@ static struct fd_ops memfd_ops;
 
 static int memfd_fstat(struct fd *fd, struct statbuf *stat);
 static int memfd_fsetattr(struct fd *fd, struct attr attr);
+static int memfd_futime(struct fd *fd, struct timespec atime, struct timespec mtime);
 static int memfd_getpath(struct fd *fd, char *buf);
 
 static const struct fs_ops memfd_fs = {
@@ -74,6 +75,7 @@ static const struct fs_ops memfd_fs = {
     .magic = 0x4d454d46,
     .fstat = memfd_fstat,
     .fsetattr = memfd_fsetattr,
+    .futime = memfd_futime,
     .getpath = memfd_getpath,
 };
 
@@ -339,6 +341,14 @@ static int memfd_fsetattr(struct fd *fd, struct attr attr) {
     return err;
 }
 
+static int memfd_futime(struct fd *fd, struct timespec atime, struct timespec mtime) {
+    struct memfd_state *state = memfd_state_get(fd);
+    lock(&state->lock, 0);
+    statbuf_set_times(&state->stat, atime, mtime);
+    unlock(&state->lock);
+    return 0;
+}
+
 static int memfd_getpath(struct fd *fd, char *buf) {
     struct memfd_state *state = memfd_state_get(fd);
     lock(&state->lock, 0);
@@ -456,6 +466,8 @@ int_t sys_memfd_create_guest(guest_addr_t name_addr, uint_t flags) {
     state->refcount = 1;
     // Linux (verified): mode 0777 (0666 under MFD_NOEXEC_SEAL) and nlink 0.
     state->stat.inode = memfd_next_inode++;
+    struct timespec now = timespec_now(CLOCK_REALTIME);
+    statbuf_set_times(&state->stat, now, now);
     state->stat.mode = S_IFREG | ((flags & MFD_NOEXEC_SEAL_) ? 0666 : 0777);
     state->stat.uid = current->euid;
     state->stat.gid = current->egid;
@@ -638,6 +650,8 @@ struct fd *memfd_ckpt_new(const char *blob, size_t len, struct fd *same) {
     lock_init(&state->lock, "memfd_state\0");
     state->refcount = 1;
     state->stat.inode = memfd_next_inode++;
+    struct timespec now = timespec_now(CLOCK_REALTIME);
+    statbuf_set_times(&state->stat, now, now);
     state->stat.mode = mode;
     state->stat.uid = uid;
     state->stat.gid = gid;

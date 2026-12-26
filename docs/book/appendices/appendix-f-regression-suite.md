@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-741 C programs in `tests/manual/`, of which **684 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+743 C programs in `tests/manual/`, of which **686 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -251,6 +251,7 @@ does not say what it is for.
 | `memchurn.c` | — | memchurn — models musl mallocng's mmap/munmap churn in a multithreaded process, the workload that makes AOK's mem-quiesce barrier "horrific". |
 | `memfd_mmap.c` | yes | memfd_create + mmap: anonymous memory-backed files. |
 | `memfd_seal_maps.c` | yes | memfd_seal_maps.c -- a memfd's seals hold against mappings, and a mapping that may not write may not punch either. Linux: once F_SEAL_WRITE or... |
+| `memfd_secret.c` | yes | memfd_secret.c -- memory only the processes that map it can read: what the descriptor does and refuses, its one size, mappings made before and... |
 | `meminfo_scaling.c` | yes | Reading /proc/meminfo must not cost more because something big is mapped, and its Shmem, AnonPages and Mapped lines must come back to where they... |
 | `missing_calls.c` | yes | /proc/ish/missing counts the system calls AOK answered with ENOSYS, by architecture, call and program. |
 | `mlock_accounting.c` | yes | mlock(2) as the process can see it: VmLck in /proc/self/status, Locked and "lo" in smaps, and the region boundaries in maps -- and the lock... |
@@ -395,6 +396,7 @@ does not say what it is for.
 | `ptrace_trap_siginfo.c` | yes | The siginfo a SIGTRAP carries, and it is architecture-dependent. |
 | `pty_line_discipline.c` | yes | Covers a set of related pty/tty line-discipline gaps (the first three from issue #423 Tier 3): 1. ECHOKE vs plain ECHOK on VKILL -- and the fact... |
 | `pwritev2_flags.c` | yes | pwritev2(2) honours its flags. |
+| `quotactl_calls.c` | yes | quotactl_calls.c -- quotactl and quotactl_fd on filesystems that keep no quotas, which is every one in AOK: what Linux checks, in its order,... |
 | `random_seed.c` | yes | random_seed.c — self-checking regression lock for the /dev/{u,}random seeding ioctls and the /proc/sys/kernel/random pool files. |
 | `readonly_open.c` | yes | What a read-only filesystem refuses to open. Writing a regular file and making a new one are EROFS; a device, a FIFO and a socket are only named... |
 | `realfs_long_name.c` | yes | A host directory entry whose name is longer than 255 bytes must be listed whole, exactly once, and be usable by the name it was listed under. |

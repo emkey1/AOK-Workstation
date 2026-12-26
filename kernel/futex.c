@@ -212,9 +212,18 @@ static bool futex_shared_key(guest_addr_t addr, struct futex_key *key) {
 // Taken before futex_lock, as Linux takes the key before the hash bucket: it
 // can wait on this address space's lock, and nothing about the word has to
 // hold still between the two.
-static void futex_key_of(guest_addr_t addr, dword_t op, struct futex_key *key) {
-    if ((op & FUTEX_PRIVATE_FLAG_) || !futex_shared_key(addr, key))
-        *key = (struct futex_key) {FUTEX_KEY_PRIVATE, {(uintptr_t) current->mem, 0}, addr};
+//
+// EFAULT for a shared futex in secret memory (memfd_secret): naming it takes
+// hold of the page. A private one is an address, and works there.
+static int futex_key_of(guest_addr_t addr, dword_t op, struct futex_key *key) {
+    if (!(op & FUTEX_PRIVATE_FLAG_)) {
+        if (mem_range_is_secret(current->mem, addr, sizeof(dword_t)))
+            return _EFAULT;
+        if (futex_shared_key(addr, key))
+            return 0;
+    }
+    *key = (struct futex_key) {FUTEX_KEY_PRIVATE, {(uintptr_t) current->mem, 0}, addr};
+    return 0;
 }
 
 static bool futex_key_equal(const struct futex_key *a, const struct futex_key *b) {
@@ -465,7 +474,8 @@ void futex_release_restart_park(void) {
 
 static int futex_wait_masked(guest_addr_t uaddr, dword_t op, dword_t val, struct timespec *timeout, dword_t bitset) {
     struct futex_key key;
-    futex_key_of(uaddr, op, &key);
+    if (futex_key_of(uaddr, op, &key) < 0)
+        return _EFAULT;
     struct futex *futex = futex_get(&key);
     if (futex == NULL)
         return _ENOMEM; // futex_get already released futex_lock on alloc failure
@@ -787,9 +797,11 @@ static int futex_wakelike(int op, guest_addr_t uaddr, dword_t wake_max, dword_t 
         guest_addr_t requeue_addr, dword_t wake_mask) {
     bool requeue = (op & FUTEX_CMD_MASK_) == FUTEX_REQUEUE_;
     struct futex_key key, key2;
-    futex_key_of(uaddr, op, &key);
+    if (futex_key_of(uaddr, op, &key) < 0)
+        return _EFAULT;
     if (requeue)
-        futex_key_of(requeue_addr, op, &key2);
+        if (futex_key_of(requeue_addr, op, &key2) < 0)
+            return _EFAULT;
     struct futex *futex = futex_get(&key);
     if (futex == NULL)
         return 0; // alloc failure: no futex exists, so nothing is queued to wake
@@ -939,8 +951,10 @@ static int futex_wake_op(guest_addr_t uaddr, dword_t op_flags, dword_t wake_max,
     }
 
     struct futex_key key1, key2;
-    futex_key_of(uaddr, op_flags, &key1);
-    futex_key_of(uaddr2, op_flags, &key2);
+    if (futex_key_of(uaddr, op_flags, &key1) < 0)
+        return _EFAULT;
+    if (futex_key_of(uaddr2, op_flags, &key2) < 0)
+        return _EFAULT;
     struct futex *futex1 = futex_get(&key1);
     if (futex1 == NULL)
         return _ENOMEM;
@@ -1037,8 +1051,10 @@ static int futex_wake_op(guest_addr_t uaddr, dword_t op_flags, dword_t wake_max,
 static int futex_cmp_requeue(guest_addr_t uaddr1, dword_t op, dword_t val, guest_addr_t uaddr2, dword_t val2,
         dword_t val3) {
     struct futex_key key1, key2;
-    futex_key_of(uaddr1, op, &key1);
-    futex_key_of(uaddr2, op, &key2);
+    if (futex_key_of(uaddr1, op, &key1) < 0)
+        return _EFAULT;
+    if (futex_key_of(uaddr2, op, &key2) < 0)
+        return _EFAULT;
     struct futex *futex1 = futex_get(&key1);
     if (futex1 == NULL)
         return _ENOMEM;
@@ -1097,8 +1113,10 @@ void set_thread_priority(pthread_t thread, int priority) {
 static int futex_cmp_requeue_pi(guest_addr_t uaddr1, dword_t op, dword_t val, guest_addr_t uaddr2, dword_t val2,
         dword_t UNUSED(val3)) {
     struct futex_key key1, key2;
-    futex_key_of(uaddr1, op, &key1);
-    futex_key_of(uaddr2, op, &key2);
+    if (futex_key_of(uaddr1, op, &key1) < 0)
+        return _EFAULT;
+    if (futex_key_of(uaddr2, op, &key2) < 0)
+        return _EFAULT;
     struct futex *futex1 = futex_get(&key1);
     if (futex1 == NULL)
         return _ENOMEM;
@@ -1241,7 +1259,8 @@ static struct futex_wait *futex_pi_first_waiter(struct futex *futex, struct fute
 // does for a PI owner. A signal restarts the lock rather than failing it.
 static int futex_lock_pi(guest_addr_t uaddr, dword_t op, const struct timespec *timeout, bool trylock) {
     struct futex_key key;
-    futex_key_of(uaddr, op, &key);
+    if (futex_key_of(uaddr, op, &key) < 0)
+        return _EFAULT;
     // (As the task was told it, and so as its libc writes it into the lock
     // word: 1 for the init of a pid namespace. kernel/pid_ns.h.)
     dword_t tid = (dword_t) task_pid_shown(current, current->pid);
@@ -1380,7 +1399,8 @@ static int futex_lock_pi(guest_addr_t uaddr, dword_t op, const struct timespec *
 // back to 0.
 static int futex_unlock_pi(guest_addr_t uaddr, dword_t op) {
     struct futex_key key;
-    futex_key_of(uaddr, op, &key);
+    if (futex_key_of(uaddr, op, &key) < 0)
+        return _EFAULT;
     // (As the task was told it, and so as its libc writes it into the lock
     // word: 1 for the init of a pid namespace. kernel/pid_ns.h.)
     dword_t tid = (dword_t) task_pid_shown(current, current->pid);

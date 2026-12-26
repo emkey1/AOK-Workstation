@@ -70,11 +70,9 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     // (fs/mount.c) taking genuine pointer args -- removed from this 0-arg
     // group so the default full-width classification below validates them.
     // Same reasoning: silent ENOSYS stubs whose args are never read, several
-    // of which take real 64-bit guest pointers (quotactl_fd's address) that
-    // would otherwise trip the dword-fit check and SIGSYS the caller (the
+    // of which take real 64-bit guest pointers that would otherwise trip the
+    // dword-fit check and SIGSYS the caller (the
     // arm64 table hit this exact bug with process_mrelease/448).
-    case 443: // quotactl_fd
-    case 447: // memfd_secret
     case 450: // set_mempolicy_home_node
     case 453: // map_shadow_stack
     // 454-462: see arm64's matching comment -- same 0-arg treatment.
@@ -348,11 +346,9 @@ static unsigned arm64_syscall_legacy_arg_count(qword_t syscall_num) {
     // validates them.
     // Same reasoning: silent ENOSYS stubs (arm64_syscall_table) that never
     // read their args, several of which take real 64-bit guest pointers
-    // (quotactl_fd's address) that would otherwise trip the dword-fit check
+    // that would otherwise trip the dword-fit check
     // and SIGSYS the caller instead of the intended silent ENOSYS (observed:
     // stress-ng's process_mrelease (448) probe got SIGSYS'd this way).
-    case 443: // quotactl_fd
-    case 447: // memfd_secret
     case 450: // set_mempolicy_home_node
     case 453: // map_shadow_stack
     // 454-462: next batch of post-6.x syscalls (see arm64_syscall_table's

@@ -964,6 +964,15 @@ static int fd_ioctl(struct fd *fd, dword_t cmd, guest_addr_t arg) {
     ssize_t size = -1;
     if (fd->ops->ioctl_size)
         size = fd->ops->ioctl_size(cmd);
+    // What is left of a regular file past its position, which Linux answers
+    // for any filesystem's (a memfd's, whose fd_ops have no ioctl).
+    if (size < 0 && cmd == FIONREAD_ && S_ISREG(fd->type) && fd->mount != NULL) {
+        struct statbuf stat = {};
+        int err = generic_fstat(fd, &stat);
+        if (err < 0)
+            return err;
+        return user_put(arg, (dword_t) {(dword_t) (stat.size - (qword_t) fd->offset)}) ? _EFAULT : 0;
+    }
     if (size < 0)
         return _ENOTTY;
     if (size == 0)

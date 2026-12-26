@@ -668,6 +668,9 @@ struct data {
     // mprotect cannot add PROT_WRITE and MADV_REMOVE cannot punch through
     // it, while a mapping made before the seal keeps what it had.
     bool shared_no_write;
+    // Set for a mapping of secret memory (kernel/memfd_secret.c): only its own
+    // process's page tables reach it. mem_entry_is_secret asks.
+    struct secret_map *secret;
 
     // for display in /proc/pid/maps
     struct fd *fd;

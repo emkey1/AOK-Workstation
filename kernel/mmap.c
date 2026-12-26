@@ -488,6 +488,9 @@ int mm_future_lock_check(struct mm *mm, pages_t pages, uint8_t *lock) {
 struct mmap_lock {
     struct memlock_limit limit;
     uint8_t lock;
+    // Locked because it is a memfd_secret's, which every mapping of one is. It
+    // is not populated, and the limit is asked after what else can refuse it.
+    bool secret;
 };
 
 #define MMAP_32BIT_START 0x40000000ull
@@ -562,7 +565,7 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
     // A locked mapping has to fit under RLIMIT_MEMLOCK with what is locked
     // already, the pages a MAP_FIXED is about to replace included, as Linux
     // counts them (mlock_future_ok before mmap_region unmaps anything).
-    if (lock != NULL && !memlock_room(current->mem, &lock->limit, pages))
+    if (lock != NULL && !lock->secret && !memlock_room(current->mem, &lock->limit, pages))
         return _EAGAIN;
     if (flags & MMAP_SHARED)
         prot |= P_SHARED;
@@ -591,6 +594,17 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
             return _EBADF;
         if (fd->ops->mmap == NULL)
             return _ENODEV;
+        if (memfd_secret_fd_is(fd)) {
+            // Its filesystem is noexec, and a private copy would be ordinary
+            // memory. (No lock: the descriptor became one since it was asked.)
+            if (prot & P_EXEC)
+                return _EPERM;
+            if (!(flags & MMAP_SHARED))
+                return _EINVAL;
+            if (lock == NULL || !lock->secret ||
+                    !memlock_room(current->mem, &lock->limit, pages))
+                return _EAGAIN;
+        }
         if ((err = fd->ops->mmap(fd, current->mem, page, pages, offset, prot, flags)) < 0)
             return err;
         // ...but not every ->mmap produces a file-backed mapping. A PRIVATE
@@ -614,7 +628,7 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
         }
     }
     if (lock != NULL)
-        mem_lock_new_range(current->mem, page, pages, lock->lock, true);
+        mem_lock_new_range(current->mem, page, pages, lock->lock, !lock->secret);
     return mapped_addr;
 }
 
@@ -718,7 +732,9 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
     if (prot & ~P_RWX)
         return _EINVAL;
     // READ_IMPLIES_EXEC (kernel/personality.h): anything readable runs.
-    if ((prot & P_READ) && (current->group->personality & READ_IMPLIES_EXEC_))
+    bool exec_implied = (prot & P_READ) && !(prot & P_EXEC) &&
+            (current->group->personality & READ_IMPLIES_EXEC_);
+    if (exec_implied)
         prot |= P_EXEC;
     // Refuse guest memory growth when the app is close to its jetsam budget:
     // a runaway guest (e.g. a 10k-thread storm mapping a stack per thread)
@@ -763,7 +779,7 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
     // applied, so a mapping either asked to have locked was an ordinary one:
     // evictable, and in no VmLck. RLIMIT_MEMLOCK is read here, before any lock,
     // and only for a mapping that will be locked.
-    struct mmap_lock lock_buf, *lock = NULL;
+    struct mmap_lock lock_buf = {0}, *lock = NULL;
     lock_buf.lock = mmap_locks_new(current->mm, (flags & MMAP_LOCKED) != 0);
     if (lock_buf.lock != 0) {
         lock_buf.limit = memlock_limit_now();
@@ -802,6 +818,17 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
             // (not for an O_PATH descriptor, which do_mmap refuses)
             if (pfd->ops->mmap_prepare != NULL && !(pfd->flags & O_PATH_))
                 perr = pfd->ops->mmap_prepare(pfd, (off_t) offset, (size_t) len);
+            if (memfd_secret_fd_is(pfd)) {
+                // (READ_IMPLIES_EXEC passes over a file on a noexec mount.)
+                if (exec_implied)
+                    prot &= ~(dword_t) P_EXEC;
+                if (lock == NULL) {
+                    lock_buf.lock = PT_LOCKED;
+                    lock_buf.limit = memlock_limit_now();
+                    lock = &lock_buf;
+                }
+                lock_buf.secret = true;
+            }
             fd_close(pfd);
             if (perr < 0)
                 return (guest_addr_t) perr;
@@ -1066,7 +1093,7 @@ static int mremap_map_file_extra(struct mem *mem, page_t start, pages_t pages,
         e->data->file_offset = file_offset;
     }
     if (lock != 0)
-        mem_lock_new_range(mem, start, pages, lock, true);
+        mem_lock_new_range(mem, start, pages, lock, !memfd_secret_fd_is(fd));
     return 0;
 }
 
@@ -1503,6 +1530,20 @@ static pages_t mprotect_writable_prefix(struct mem *mem, page_t start, pages_t p
     return pages;
 }
 
+// Secret memory may never run (its mappings are made without Linux's
+// VM_MAYEXEC): how many pages from `start` come before any of it. Caller holds
+// the memory write lock.
+static pages_t mprotect_exec_prefix(struct mem *mem, page_t start, pages_t pages) {
+    if (!memfd_secret_in_use())
+        return pages;
+    page_t end = start + pages;
+    for (page_t page = mem_next_mapped(mem, start, end); page < end;
+            page = mem_next_mapped(mem, page + 1, end))
+        if (mem_entry_is_secret(mem_pt(mem, page)))
+            return page - start;
+    return pages;
+}
+
 #define PROT_GROWSDOWN_ 0x01000000
 #define PROT_GROWSUP_ 0x02000000
 
@@ -1561,7 +1602,9 @@ int_t sys_mprotect_guest(guest_addr_t addr, qword_t len, int_t prot) {
     if (prot & ~P_RWX)
         return _EINVAL;
     // READ_IMPLIES_EXEC, as mmap_common_guest.
-    if ((prot & P_READ) && (current->group->personality & READ_IMPLIES_EXEC_))
+    bool exec_implied = (prot & P_READ) && !(prot & P_EXEC) &&
+            (current->group->personality & READ_IMPLIES_EXEC_);
+    if (exec_implied)
         prot |= P_EXEC;
     page_t start = PAGE(addr);
     pages_t pages = PAGE_ROUND_UP(len);
@@ -1591,6 +1634,15 @@ int_t sys_mprotect_guest(guest_addr_t addr, qword_t len, int_t prot) {
         pages_t writable = mprotect_writable_prefix(current->mem, start, todo);
         if (writable < todo) {
             todo = writable;
+            stop = _EACCES;
+        }
+    }
+    if (prot & P_EXEC) {
+        pages_t may_run = mprotect_exec_prefix(current->mem, start, todo);
+        if (may_run < todo && exec_implied) {
+            prot &= ~P_EXEC;
+        } else if (may_run < todo) {
+            todo = may_run;
             stop = _EACCES;
         }
     }
@@ -2495,7 +2547,13 @@ int_t sys_msync_guest(guest_addr_t addr, qword_t len, int_t flags) {
         err = _ENOMEM;     // range extends outside the address space
     } else {
         for (page_t page = start; page < end; ) {
-            if (mem_pt(mem, page) == NULL) {
+            struct pt_entry *pt = mem_pt(mem, page);
+            // Nothing to sync it to: Linux's fsync of its file, EINVAL.
+            if ((flags & MS_SYNC_) && mem_entry_is_secret(pt)) {
+                err = _EINVAL;
+                break;
+            }
+            if (pt == NULL) {
                 // Mapped, just not materialised yet -- mincore and madvise read
                 // a lazy reservation the same way. There is nothing to write
                 // back for one either: it has never been written to.
@@ -2562,7 +2620,7 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk) {
     // RLIMIT_MEMLOCK or not at all (Linux's check_brk_limits; MEASURED on
     // 6.12: sbrk past the limit fails, and VmLck follows the break both ways).
     // Under MCL_ONFAULT too it grows on-fault locked, unpopulated.
-    struct mmap_lock lock_buf, *lock = NULL;
+    struct mmap_lock lock_buf = {0}, *lock = NULL;
     lock_buf.lock = new_brk > mm->brk ? mmap_locks_new(mm, false) : 0;
     if (lock_buf.lock != 0) {
         lock_buf.limit = memlock_limit_now();

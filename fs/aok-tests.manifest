@@ -385,6 +385,8 @@ pidfd_fdinfo_pid.c             run
 fsopen_move_mount.c            run root
 keyctl_link.c                  run
 landlock_calls.c               run
+memfd_secret.c                 run
+quotactl_calls.c               run root
 mountinfo_epollet.c            run root
 mountinfo_tree.c               run
 mount_bind_id.c                run root

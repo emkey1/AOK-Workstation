@@ -1328,11 +1328,25 @@ static bool syscall_is_sigreturn(enum guest_abi numbering, qword_t syscall_num) 
     }
 }
 
+// quotactl and quotactl_fd answer ENOSYS of a filesystem without quotas, as
+// Linux does (fs/quota.c): that is no call AOK lacks.
+static bool syscall_is_quota(enum guest_abi numbering, qword_t syscall_num) {
+    if (syscall_num == 443)
+        return true;
+    switch (numbering) {
+        case GUEST_ABI_AMD64: return syscall_num == 179;
+        case GUEST_ABI_ARM64:
+        case GUEST_ABI_RISCV64: return syscall_num == 60;
+        default: return syscall_num == 131;
+    }
+}
+
 // For /proc/ish/missing (kernel/missing_calls.c).
 static void note_missing_syscall(const struct cpu_state *cpu,
         const struct syscall_abi_dispatch *dispatch, qword_t syscall_num) {
     // A tracer skips a call by making its number -1.
-    if ((sdword_t) syscall_num == -1 || syscall_is_sigreturn(dispatch->numbering, syscall_num))
+    if ((sdword_t) syscall_num == -1 || syscall_is_sigreturn(dispatch->numbering, syscall_num) ||
+            syscall_is_quota(dispatch->numbering, syscall_num))
         return;
     switch (dispatch->abi) {
         case GUEST_ABI_AMD64: missing_call_note(MISSING_AMD64, syscall_num); break;

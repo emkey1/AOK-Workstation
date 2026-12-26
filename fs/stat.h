@@ -1,6 +1,7 @@
 #ifndef FS_STAT_H
 #define FS_STAT_H
 
+#include <time.h>
 #include "misc.h"
 
 struct statbuf {
@@ -24,6 +25,18 @@ struct statbuf {
     sqword_t ctime;
     dword_t ctime_nsec;
 };
+
+// The times of a file that exists only in memory: set to these, and changed now.
+static inline void statbuf_set_times(struct statbuf *stat, struct timespec atime, struct timespec mtime) {
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    stat->atime = atime.tv_sec;
+    stat->atime_nsec = (dword_t) atime.tv_nsec;
+    stat->mtime = mtime.tv_sec;
+    stat->mtime_nsec = (dword_t) mtime.tv_nsec;
+    stat->ctime = now.tv_sec;
+    stat->ctime_nsec = (dword_t) now.tv_nsec;
+}
 
 struct oldstat {
     word_t dev;

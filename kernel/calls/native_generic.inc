@@ -81,6 +81,14 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 433: // fspick(dfd, path, flags)
         result = (dword_t) sys_fspick_guest((fd_t) raw_args[0], raw_args[1],
                 (dword_t) raw_args[2]); break;
+    case 60: // quotactl(cmd, special, id, addr)
+        result = (dword_t) sys_quotactl_guest((dword_t) raw_args[0], raw_args[1],
+                (dword_t) raw_args[2], raw_args[3]); break;
+    case 443: // quotactl_fd(fd, cmd, id, addr)
+        result = (dword_t) sys_quotactl_fd_guest((fd_t) raw_args[0], (dword_t) raw_args[1],
+                (dword_t) raw_args[2], raw_args[3]); break;
+    case 447: // memfd_secret(flags)
+        result = (dword_t) sys_memfd_secret((dword_t) raw_args[0]); break;
     case 444: // landlock_create_ruleset(attr, size, flags)
         result = (dword_t) sys_landlock_create_ruleset(raw_args[0], raw_args[1],
                 (dword_t) raw_args[2]); break;
@@ -485,7 +493,7 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     // ENOSYS list, which is why wiring arm64_syscall_table alone changed
     // nothing: this native list runs first and answered for them.)
     case 18: case 42: // (41, pivot_root, is implemented above)
-    case 60: case 104: case 105: case 106:
+    case 104: case 105: case 106: // (60, quotactl, is implemented above)
     case 128:
     // (186-193 are the real SysV msg/sem implementations above)
     // 224/225 (swapon/swapoff) are gone from this list and implemented in

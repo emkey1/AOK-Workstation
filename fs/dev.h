@@ -50,6 +50,8 @@ static inline dev_t_ dev_fake_from_real(dev_t dev) {
 #define FAKE_DEV_MINOR_PIPEFS 3
 #define FAKE_DEV_MINOR_SOCKFS 4
 #define FAKE_DEV_MINOR_NSFS 5
+// memfd_secret's (Linux: secretmem).
+#define FAKE_DEV_MINOR_SECRETMEM 6
 #define FAKE_DEV_MINOR_DYNAMIC 15
 
 #define DEV_BLOCK 0
