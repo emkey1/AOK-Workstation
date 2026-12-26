@@ -420,6 +420,10 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
     if (!S_ISDIR(stat.mode) && !(flags & MS_BIND_) && !change_type)
         return _ENOTDIR;
 
+    err = landlock_check_mounting();
+    if (err < 0)
+        return err;
+
     char point[MAX_PATH];
     err = path_normalize(AT_PWD, point_raw, point, N_SYMLINK_FOLLOW);
     if (err < 0)
@@ -721,6 +725,11 @@ dword_t sys_umount2_guest(guest_addr_t target_addr, dword_t flags) {
             flags & UMOUNT_NOFOLLOW_ ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW);
     if (err < 0)
         return err;
+    if (landlock_limits_files()) {
+        struct statbuf there;
+        err = generic_statat(AT_PWD, target_raw, &there, AT_SYMLINK_NOFOLLOW_);
+        return err < 0 ? err : landlock_check_mounting();
+    }
 
     lock(&mounts_lock, 0);
     guest_umount = true;
@@ -771,7 +780,8 @@ dword_t sys_pivot_root_guest(guest_addr_t new_root_addr, guest_addr_t put_old_ad
         if (err < 0)
             return err;
     }
-    return mnt_ns_pivot_root(new_root, put_old);
+    int err = landlock_check_mounting();
+    return err < 0 ? err : mnt_ns_pivot_root(new_root, put_old);
 }
 
 dword_t sys_pivot_root(addr_t new_root_addr, addr_t put_old_addr) {

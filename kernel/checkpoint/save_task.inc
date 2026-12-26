@@ -303,6 +303,9 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         }
     }
 
+    size_t landlock_len;
+    void *landlock = landlock_ckpt_export(task->landlock, &landlock_len);
+
     struct ckpt_task rec = {
         .pid = task->pid,
         .ppid = task->parent != NULL ? task->parent->pid : 0,
@@ -346,6 +349,7 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         .no_new_privs = task->no_new_privs ? 1 : 0,
         .seccomp_mode = (uint32_t) __atomic_load_n(&task->seccomp_mode, __ATOMIC_ACQUIRE),
         .seccomp_nprogs = seccomp_filter_count(task->seccomp_filter),
+        .landlock_len = (uint32_t) landlock_len,
         .undumpable = atomic_load(&task->group->undumpable) ? 1 : 0,
         .personality = task->group->personality,
         .ngroups = task->ngroups,
@@ -529,6 +533,12 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         }
         free(progs);
     }
+    if (task->landlock != NULL && landlock == NULL) {
+        ckpt_refuse("pid %d: could not record its Landlock rules", task->pid);
+        w->err = _ENOMEM;
+    }
+    wr(w, landlock, landlock_len);
+    free(landlock);
 
     if (prog != NULL) {
         wr(w, prog->name, rec.native_name_len);
@@ -592,6 +602,8 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
             .offset = s->offset,
             .path_len = (uint32_t) strlen(s->path),
             .id = s->id,
+            .landlock = (s->fd->landlock_no_truncate ? CKPT_LANDLOCK_NO_TRUNCATE : 0) |
+                (s->fd->landlock_no_ioctl ? CKPT_LANDLOCK_NO_IOCTL : 0),
             .pipe_inode = s->kind == CKPT_FD_PIPE ? s->fd->stat.inode :
                           s->kind == CKPT_FD_DELETED ? s->backing : 0,
             .pipe_write_end = s->kind == CKPT_FD_PIPE &&

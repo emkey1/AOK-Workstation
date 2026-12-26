@@ -1150,6 +1150,9 @@ static dword_t sys_ioctl_common(fd_t f, dword_t cmd, guest_addr_t arg) {
             return 0;
     }
     
+    int denied = landlock_check_ioctl(fd, cmd);
+    if (denied < 0)
+        return denied;
     int flags_res;
     if (file_flags_ioctl(fd, cmd, arg, &flags_res))
         return flags_res;

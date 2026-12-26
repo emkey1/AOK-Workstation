@@ -39,8 +39,7 @@ const char *uname_version = "AOK-Workstation";
 // for a frame that overruns its altstack -- where 5.10 writes the frame past
 // the altstack's bottom over whatever lies below, which no program can rely
 // on and an AVX-512 frame (~3.5 KB, over MINSIGSTKSZ) makes reachable. What
-// 5.14 and before promise and AOK lacks is Landlock (5.13), quotactl_fd and
-// memfd_secret (5.14).
+// 5.14 and before promise and AOK lacks is quotactl_fd and memfd_secret (5.14).
 //
 // 5.10.0 rather than a later 5.10.y, as Debian's 5.10 kernels spell it; libuv
 // turns io_uring on from 5.10.186, and should not go probing for it here.

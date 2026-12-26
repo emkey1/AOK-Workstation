@@ -43,6 +43,7 @@ struct ckpt_tmpfs_mount {
     // tmpfs the guest really had is walked_ok with n_entries 0, and does get
     // mounted, because that is the state the session was in.
     uint32_t walked_ok;
+    uint64_t next_inode;     // no file here has this number, or a higher one
 };
 
 struct ckpt_tmpfs_entry {
@@ -54,6 +55,9 @@ struct ckpt_tmpfs_entry {
     uint64_t data_len;       // regular file: contents. symlink: target. else 0
     int64_t atime, mtime;
     uint32_t atime_nsec, mtime_nsec;
+    // Its inode number, which a program may remember a file by, as a Landlock
+    // rule does. 0 for one of several names of a file: they come back apart.
+    uint64_t inode;
     uint64_t xattr_len;      // after the data: struct ckpt_xattr, name, value
 };
 
@@ -166,6 +170,7 @@ static void ckpt_tmpfs_emit(struct ckpt_tmpfs_ctx *c, const char *abs,
         .uid = st->uid,
         .gid = st->gid,
         .rdev = st->rdev,
+        .inode = S_ISDIR(st->mode) || st->nlink == 1 ? st->inode : 0,
         .data_len = data_len,
         .atime = st->atime, .atime_nsec = st->atime_nsec,
         .mtime = st->mtime, .mtime_nsec = st->mtime_nsec,
@@ -437,6 +442,7 @@ static int ckpt_tmpfs_save(struct ckpt_writer *w, struct task *as,
         long end = ftell(w->f);
         mh.n_entries = c.n_entries;
         mh.walked_ok = c.walked_ok ? 1 : 0;
+        mh.next_inode = tmpfs_next_inode(0);
         if (at < 0 || end < 0 || fseek(w->f, at, SEEK_SET) != 0)
             CKPT_TMPFS_DONE(errno_map());
         wr(w, &mh, sizeof(mh));
@@ -501,6 +507,7 @@ static void ckpt_tmpfs_put(const char *abs, const struct ckpt_tmpfs_entry *e,
     struct timespec atime = { .tv_sec = e->atime, .tv_nsec = e->atime_nsec };
     struct timespec mtime = { .tv_sec = e->mtime, .tv_nsec = e->mtime_nsec };
     generic_utime(AT_PWD, abs, atime, mtime, false);
+    tmpfs_ckpt_set_inode(abs, e->inode);
 }
 
 static bool ckpt_tmpfs_mounted_at(const char *point) {
@@ -587,6 +594,7 @@ static int ckpt_tmpfs_restore(FILE *f, uint32_t n_mounts) {
         info[mh.info_len] = '\0';
         // "/" prefixed onto a relative name would give "//name".
         const char *prefix = strcmp(point, "/") == 0 ? "" : point;
+        tmpfs_next_inode(mh.next_inode);
         if (mh.walked_ok) {
             ckpt_tmpfs_remount(point, source, info, mh.flags);
         } else {

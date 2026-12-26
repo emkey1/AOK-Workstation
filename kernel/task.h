@@ -730,6 +730,11 @@ struct task {
     // native_standin_child.
     int seccomp_mode;
     struct seccomp_filter *seccomp_filter;
+    // Landlock (kernel/landlock.h): the newest layer of rules this thread is
+    // under, one reference held, or NULL. Written by the thread alone, and a
+    // layer it replaces stays alive under the new one, so another thread may
+    // follow the pointer it reads.
+    struct landlock_domain *landlock;
     // The capability bounding set (Linux's cap_bset): the most an exec may
     // take from a file's permitted capabilities (and all root gets from one),
     // and the ceiling on what capset may add to the inheritable set. A fork

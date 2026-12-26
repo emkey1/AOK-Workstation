@@ -54,7 +54,9 @@ int unix_socket_get(const char *path_raw, struct fd *bind_fd, uint32_t *socket_i
             // off before the filesystem is asked, as Linux's does.
             mode &= ~fs->umask;
             unlock(&fs->lock);
-            err = mount->fs->mknod(mount, path, S_IFSOCK | mode, 0);
+            err = landlock_check_make(guest_path, S_IFSOCK);
+            if (err >= 0)
+                err = mount->fs->mknod(mount, path, S_IFSOCK | mode, 0);
             if (err < 0)
                 goto out;
             // bind() creating the socket inode is a filesystem create like
@@ -500,6 +502,10 @@ int unix_abstract_get(const char *name, struct fd *bind_fd, uint32_t *socket_id,
         unlock(&unix_abstract_lock);
         return _ENOENT;
     }
+    if (bind_fd == NULL && !landlock_may_reach_abstract(sock->landlock)) {
+        unlock(&unix_abstract_lock);
+        return _EPERM;
+    }
 
     if (sock == NULL) {
         sock = malloc(sizeof(struct unix_abstract));
@@ -519,6 +525,7 @@ int unix_abstract_get(const char *name, struct fd *bind_fd, uint32_t *socket_id,
         sock->socket_id = unix_socket_next_id();
         sock->socket_type = 0;
         sock->net_ns = net_ns;
+        sock->landlock = landlock_retain(bind_fd->socket.landlock);
         list_add(bucket, &sock->links);
     }
 
@@ -546,13 +553,16 @@ static bool unix_socket_should_fallback_x11_path(const char *name) {
 }
 
 void unix_abstract_release(struct unix_abstract *name) {
+    struct landlock_domain *gone = NULL;
     lock(&unix_abstract_lock, 0);
     if (--name->refcount == 0) {
         list_remove(&name->links);
+        gone = name->landlock;
         free(name->name);
         free(name);
     }
     unlock(&unix_abstract_lock);
+    landlock_release(gone);
 }
 
 // ---- host paths for guest unix sockets ----

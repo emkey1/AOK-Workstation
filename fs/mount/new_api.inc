@@ -459,7 +459,7 @@ fd_t sys_fsmount_guest(fd_t f, dword_t flags, dword_t attr_flags) {
     // as the one walk that may enter it (N_DETACHED_OK): this descriptor is
     // how the caller reaches the mount at all.
     struct fd *dirfd = generic_openat_norm(AT_PWD, data->point,
-            O_RDONLY_ | O_DIRECTORY_ | O_CLOEXEC_, 0, N_REALROOT | N_DETACHED_OK);
+            O_RDONLY_ | O_DIRECTORY_ | O_CLOEXEC_ | O_NOACCESS_CHECK_, 0, N_REALROOT | N_DETACHED_OK);
     if (IS_ERR(dirfd))
         return PTR_ERR(dirfd);
     dirfd->owned_mount = data->mount_id;
@@ -845,6 +845,8 @@ dword_t sys_move_mount_guest(fd_t from_dfd, guest_addr_t from_path_addr, fd_t to
         err = mount_name(to_dfd, to_path, ((flags & MOVE_MOUNT_T_SYMLINKS_) ? 0 : AT_SYMLINK_NOFOLLOW_) |
                 ((flags & MOVE_MOUNT_T_EMPTY_PATH_) ? AT_EMPTY_PATH_ : 0), &to);
     if (err < 0)
+        return err;
+    if ((err = landlock_check_mounting()) < 0)
         return err;
     const char *from_point = from.path, *to_point = to.path;
 

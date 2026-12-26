@@ -510,9 +510,9 @@ static syscall_t i386_syscall_table[] = {
     // it did on arm64 before that table also got explicit arg counts.
     [442] = (syscall_t) sys_mount_setattr,
     [443] = (syscall_t) syscall_stub_silent, // quotactl_fd
-    [444] = (syscall_t) syscall_stub_silent, // landlock_create_ruleset
-    [445] = (syscall_t) syscall_stub_silent, // landlock_add_rule
-    [446] = (syscall_t) syscall_stub_silent, // landlock_restrict_self
+    [444] = (syscall_t) sys_landlock_create_ruleset32,
+    [445] = (syscall_t) sys_landlock_add_rule32,
+    [446] = (syscall_t) sys_landlock_restrict_self,
     [447] = (syscall_t) syscall_stub_silent, // memfd_secret
     [448] = (syscall_t) sys_process_mrelease,
     [449] = (syscall_t) sys_futex_waitv,

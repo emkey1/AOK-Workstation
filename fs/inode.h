@@ -25,12 +25,19 @@ struct inode_data {
     // unix_find_other does. 0 when nothing is bound.
     int socket_type;
 
+    // Landlock rules on this inode (kernel/landlock.c). Under inodes_lock.
+    unsigned rules;
+
     lock_t lock;
 };
 
 struct inode_data *inode_get(struct mount *mount, ino_t inode);
 void inode_retain(struct inode_data *inode);
 void inode_release(struct inode_data *inode);
+// For a rule about the inode. As inode_get, but its mount does not count as in
+// use for it: a rule keeps nothing from being unmounted.
+struct inode_data *inode_get_ruled(struct mount *mount, ino_t inode);
+void inode_release_ruled(struct inode_data *inode);
 
 // generic_open must lock out anything trying to destroy an inode between
 // opening the file and acquiring a reference to its inode. For this purpose

@@ -574,7 +574,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
         if (exec_read_at(fd, interp_name, interp_size, (off_t_) ph[i].offset) != (ssize_t) interp_size)
             goto out_free_interp;
 
-        interp_fd = generic_open(interp_name, O_RDONLY, 0);
+        interp_fd = generic_open(interp_name, O_RDONLY_ | O_FOR_EXEC_, 0);
         if (IS_ERR(interp_fd) && PTR_ERR(interp_fd) == _ENOENT)
             interp_fd = foreign_exec_interp(fd, interp_name, &foreign);
         if (IS_ERR(interp_fd)) {

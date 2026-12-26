@@ -345,6 +345,8 @@ struct mount {
     // Linux gives each a mount of its own to keep, so they do not make this one
     // busy: it is unmounted, and lives on for them.
     unsigned layered;
+    // And how many are Landlock rules' (inode_get_ruled), the same.
+    unsigned ruled;
 };
 extern lock_t mounts_lock;
 
@@ -547,6 +549,8 @@ bool mount_param_flag(const char *info, const char *flag);
 // decision that applies (see open_dir), so generic_open must not add its own.
 // Chosen above every real O_* bit so it cannot collide with a guest flag word.
 #define O_NOACCESS_CHECK_ (1 << 30)
+// Internal too: the open is an exec's, of a program or of what runs it.
+#define O_FOR_EXEC_ (1 << 29)
 #define O_RDONLY_ 0
 #define O_WRONLY_ (1 << 0)
 #define O_RDWR_ (1 << 1)
@@ -581,6 +585,10 @@ bool mount_param_flag(const char *info, const char *flag);
 // whatever the path said. The arm64 translation relocates O_DIRECTORY and
 // leaves this one alone, so the internal value is the same for both guests.
 #define O_TMPFILE_ (1 << 22)
+// Every flag a program can give (Linux's VALID_OPEN_FLAGS); the same bits on
+// every ABI, some of them in another order. open() and openat() drop the rest,
+// and openat2() refuses it.
+#define O_VALID_FLAGS_ 0x7fffc3
 
 // generic ioctls
 // On sockets 0x5411 is SIOCOUTQ (bytes queued in the send buffer); it shares
@@ -752,6 +760,8 @@ const char *aokfs_native_program_name(struct fd *fd);
 extern const struct fs_ops fakefs;
 extern const struct fs_ops devptsfs;
 extern const struct fs_ops tmpfs;
+uint64_t tmpfs_next_inode(uint64_t least);
+void tmpfs_ckpt_set_inode(const char *guest_path, uint64_t ino);
 extern const struct fs_ops devtmpfs;
 extern const struct fs_ops sysfs;
 extern const struct fs_ops cgroupfs;

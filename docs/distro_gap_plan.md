@@ -25,7 +25,7 @@ From reading the source and the systemd documentation, before any run:
 | `fanotify` answers ENOSYS | udev; systemd 263 says it will become mandatory |
 | cgroup2 has no `cgroup.kill` or `cgroup.freeze` (fixed 2026-12-25), and lists cpu, io, memory (fixed) and pids (fixed 2026-12-26) controllers without any of their files | systemd, container tools |
 | No overlayfs (fixed 2026-12-25) | Docker and Podman, by default |
-| No Landlock | pacman's download sandbox (`fix-pacman.sh` works around it) |
+| No Landlock (fixed 2026-12-26) | pacman's download sandbox (`fix-pacman.sh` works around it) |
 | No `io_uring` or `bpf` | mostly optional; programs fall back |
 | `systemctl poweroff` left the guest running, seen once (docs/TODO.md); Debian 13 powered off every time | every systemd distribution |
 

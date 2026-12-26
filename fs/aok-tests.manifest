@@ -279,6 +279,7 @@ mounts_list_race.c             run root
 sysctl_write_rules.c           run root
 fallocate_modes.c              run
 openat2_resolve.c              run
+open_flag_bits.c               run
 splice_vmsplice.c              run
 privs_syscall_misc.c           run
 timeout_and_cpu_timer.c        run
@@ -381,6 +382,7 @@ pidfd_clone.c                  run
 pidfd_fdinfo_pid.c             run
 fsopen_move_mount.c            run root
 keyctl_link.c                  run
+landlock_calls.c               run
 mountinfo_epollet.c            run root
 mountinfo_tree.c               run
 mount_bind_id.c                run root
@@ -401,6 +403,7 @@ setns_sandbox.c                run
 netns_basic.c                  run
 netns_veth.c                   run
 connect_refused_adjacent.c     run
+connect_unspec.c               run
 exec_link_by_fd.c              run root
 exec_fd_pathless.c             run root
 tmpfs_accmode.c                run root

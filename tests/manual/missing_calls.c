@@ -7,7 +7,7 @@
 // own, and reads the lines that name has afterwards:
 //
 //   a number no kernel has, three times       one line, count 3, name "?"
-//   landlock_create_ruleset, once             one line, with that name
+//   io_uring_setup, once                      one line, with that name
 //   getpid, and a call refused with EBADF     no line (the control)
 //   ENOSYS from a seccomp filter              no line: the filter said it
 //   20,000 unknown calls with a signal        20,000 exactly: rt_sigreturn can
@@ -35,7 +35,7 @@
 
 #define FILE_NAME "/proc/ish/missing"
 #define NR_UNKNOWN 5000
-#define NR_LANDLOCK 444 // the same on every architecture
+#define NR_IO_URING_SETUP 425 // the same on every architecture
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("missing_calls: " __VA_ARGS__); printf("\n"); failures++; } } while (0)
@@ -96,8 +96,8 @@ static void unknown_thrice(void) {
             _exit(1);
 }
 
-static void landlock_once(void) {
-    if (syscall(NR_LANDLOCK, 0, 0, 1) != -1 || errno != ENOSYS)
+static void io_uring_once(void) {
+    if (syscall(NR_IO_URING_SETUP, 0, 0, 1) != -1 || errno != ENOSYS)
         _exit(1);
 }
 
@@ -183,10 +183,10 @@ int main(void) {
     CHECK(lines == 1 && nr == NR_UNKNOWN && count == 3 && strcmp(name, "?") == 0,
             "an unknown call made three times: %d lines, %ld %s %lu", lines, nr, name, count);
 
-    run("mc-landlock", landlock_once);
-    lines = lines_for("mc-landlock", &nr, name, &count);
-    CHECK(lines == 1 && nr == NR_LANDLOCK && count == 1 && strcmp(name, "landlock_create_ruleset") == 0,
-            "landlock_create_ruleset: %d lines, %ld %s %lu", lines, nr, name, count);
+    run("mc-uring", io_uring_once);
+    lines = lines_for("mc-uring", &nr, name, &count);
+    CHECK(lines == 1 && nr == NR_IO_URING_SETUP && count == 1 && strcmp(name, "io_uring_setup") == 0,
+            "io_uring_setup: %d lines, %ld %s %lu", lines, nr, name, count);
 
     run("mc-answered", answered);
     lines = lines_for("mc-answered", &nr, name, &count);

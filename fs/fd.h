@@ -157,6 +157,9 @@ struct fd {
             // alive while there is a listener.
             struct inode_data *unix_name_inode;
             struct unix_abstract *unix_name_abstract;
+            // What its maker was under, for a caller that may reach only the
+            // abstract sockets of its own sandbox (kernel/landlock.h).
+            struct landlock_domain *landlock;
             uint8_t unix_name_len;
             char unix_name[108];
             struct fd *unix_peer; // locked by peer_lock, for simplicity
@@ -597,6 +600,11 @@ struct fd {
     // descriptor, by the ID of its top, or 0. Closing it takes the tree apart if
     // nothing has placed it (mount_tree_dissolve). At the end, as mnt_id.
     int owned_mount;
+    // The description was opened under Landlock rules that do not let it be
+    // truncated, or be asked a device's ioctls (kernel/landlock.c). It keeps
+    // that whoever holds it.
+    bool landlock_no_truncate;
+    bool landlock_no_ioctl;
 };
 
 // Whether a positioned write (an fd_ops pwrite) goes to end of file. Linux

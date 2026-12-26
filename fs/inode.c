@@ -31,6 +31,7 @@ struct inode_data *inode_get_unlocked(struct mount *mount, ino_t ino) {
         inode->mount = mount;
         inode->socket_id = 0;
         inode->socket_type = 0;
+        inode->rules = 0;
         cond_init(&inode->posix_unlock);
         cond_init(&inode->flock_unlock);
         list_init(&inode->posix_locks);
@@ -51,6 +52,31 @@ struct inode_data *inode_get(struct mount *mount, ino_t ino) {
     struct inode_data *data = inode_get_unlocked(mount, ino);
     unlock(&inodes_lock);
     return data;
+}
+
+// The first rule makes the inode_data's one reference on the mount a rule's, the
+// last gives it back: mount->ruled is how many of the mount's references are.
+struct inode_data *inode_get_ruled(struct mount *mount, ino_t ino) {
+    lock(&inodes_lock, 0);
+    struct inode_data *inode = inode_get_unlocked(mount, ino);
+    if (inode->rules++ == 0) {
+        lock(&mounts_lock, 0);
+        mount->ruled++;
+        unlock(&mounts_lock);
+    }
+    unlock(&inodes_lock);
+    return inode;
+}
+
+void inode_release_ruled(struct inode_data *inode) {
+    lock(&inodes_lock, 0);
+    if (--inode->rules == 0) {
+        lock(&mounts_lock, 0);
+        inode->mount->ruled--;
+        unlock(&mounts_lock);
+    }
+    unlock(&inodes_lock);
+    inode_release(inode);
 }
 
 void inode_check_orphaned_unlocked(struct mount *mount, ino_t ino) {

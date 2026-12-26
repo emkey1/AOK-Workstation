@@ -911,7 +911,7 @@ static int do_umount_flags(const char *point, bool lazy) {
 static bool mount_busy_beyond_locked(const struct mount *mount, unsigned held) {
     if (mount->refcount <= held)
         return false;
-    unsigned foreign = mount->layered;
+    unsigned foreign = mount->layered + mount->ruled;
     size_t own = mount_staging_point_len(mount->point, mount->point_len);
     struct mount *other;
     list_for_each_entry(&mounts, other, mounts) {
@@ -935,7 +935,7 @@ static int do_umount_one(struct mount *mount, bool lazy) {
     // holding it -- a descriptor, a working directory, a bind in this same
     // tree -- is EBUSY as before.
     if (mount->refcount != 0) {
-        unsigned foreign = mount->layered;
+        unsigned foreign = mount->layered + mount->ruled;
         size_t own = mount_staging_point_len(mount->point, mount->point_len);
         struct mount *other;
         list_for_each_entry(&mounts, other, mounts) {

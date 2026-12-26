@@ -157,6 +157,9 @@ static size_t tmpfs_fit_write(struct tmp_inode *inode, size_t off, size_t len) {
     return fit > off ? fit - off : 0;
 }
 
+// Every tmpfs's inode numbers come from here.
+static _Atomic ino_t next_inode = 1;
+
 static struct tmp_inode *tmp_inode_new(mode_t_ mode, struct tmpfs_sb *sb) {
     struct tmp_inode *node = malloc(sizeof(struct tmp_inode));
     if (node == NULL)
@@ -173,7 +176,6 @@ static struct tmp_inode *tmp_inode_new(mode_t_ mode, struct tmpfs_sb *sb) {
     }
 
     node->stat = (struct statbuf) {};
-    static _Atomic ino_t next_inode = 1;
     node->stat.inode = next_inode++;
 
     node->stat.mode = mode;
@@ -1092,6 +1094,32 @@ static int tmpfs_stat(struct mount *mount, const char *path, struct statbuf *sta
     unlock(&inode->lock);
     tmp_dirent_release(dirent);
     return 0;
+}
+
+// For a checkpoint: the first number nothing has been given, no lower than
+// `least` from now on.
+uint64_t tmpfs_next_inode(uint64_t least) {
+    ino_t next = next_inode;
+    while (next < least && !atomic_compare_exchange_weak(&next_inode, &next, (ino_t) least)) {}
+    return next < least ? least : next;
+}
+
+// Give a file just made the number it had. Nobody may have opened it since.
+void tmpfs_ckpt_set_inode(const char *guest_path, uint64_t ino) {
+    char path[MAX_PATH];
+    if (ino == 0 || path_normalize(AT_PWD, guest_path, path, N_SYMLINK_NOFOLLOW) < 0)
+        return;
+    struct mount *mount = find_mount_and_trim_path(path);
+    if (mount == NULL)
+        return;
+    struct tmp_dirent *dirent = mount->fs == &tmpfs ? tmpfs_lookup(mount, path) : ERR_PTR(_ENOENT);
+    if (!IS_ERR(dirent)) {
+        lock(&dirent->inode->lock, 0);
+        dirent->inode->stat.inode = (ino_t) ino;
+        unlock(&dirent->inode->lock);
+        tmp_dirent_release(dirent);
+    }
+    mount_release(mount);
 }
 
 static int tmpfs_unlink(struct mount *mount, const char *path) {

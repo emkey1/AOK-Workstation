@@ -91,6 +91,7 @@
 #include "kernel/cgroup.h"
 #include "kernel/xattr.h"
 #include "kernel/seccomp.h"
+#include "kernel/landlock.h"
 #include "kernel/uts.h"
 #include "fs/fd.h"
 #include "fs/overlay.h"
@@ -106,7 +107,7 @@
 #include "util/sync.h"
 
 #define CKPT_MAGIC "AOKCKPT"
-#define CKPT_VERSION 28  // 28: pids.max and its counts, sealed memory; 27: cgroups, and who is in them; 26: a tmpfs file's extended attributes and ACLs; 25: the mounts a program made, and a chroot is still one after a restore; 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
+#define CKPT_VERSION 29  // 29: Landlock, and the inode numbers of a tmpfs; 28: pids.max and its counts, sealed memory; 27: cgroups, and who is in them; 26: a tmpfs file's extended attributes and ACLs; 25: the mounts a program made, and a chroot is still one after a restore; 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
                          // 5: ckpt_map.kind, reservations saved as reservations
 // How long the freezer waits for a task to reach a syscall boundary.
 //
@@ -175,6 +176,8 @@ enum ckpt_fd_kind {
     // A regular file whose name is gone: a file, opened from the one the
     // restore made again. `pipe_inode` says which (kernel/checkpoint/backing.inc).
     CKPT_FD_DELETED,
+    // A Landlock ruleset, described after the record (kernel/landlock.h).
+    CKPT_FD_LANDLOCK,
 };
 
 // Which KIND of terminal a process's standard streams were on. The two are
@@ -244,6 +247,7 @@ static const char *ckpt_kind_name(uint32_t kind) {
         case CKPT_FD_NTSYNC_DEV: return "ntdev";
         case CKPT_FD_NTSYNC: return "ntobj";
         case CKPT_FD_DELETED: return "gone";
+        case CKPT_FD_LANDLOCK: return "llock";
         default: return "?";
     }
 }
@@ -471,6 +475,9 @@ struct ckpt_task {
     // instructions.
     uint32_t seccomp_mode;
     uint32_t seccomp_nprogs;
+    // Landlock (kernel/landlock.h), for the same reason: landlock_ckpt_export's
+    // block, this long, after the filters.
+    uint32_t landlock_len;
     // The process is not dumpable (struct tgroup's undumpable): a restore must
     // not open it up to its user's ptrace and /proc.
     uint32_t undumpable;
@@ -490,6 +497,7 @@ struct ckpt_seccomp_prog {
 // More filters than any path could run through (each costs at least five of
 // Linux's 32768-instruction budget): a sanity bound for a damaged image.
 #define CKPT_MAX_SECCOMP_PROGS 8192
+#define CKPT_LANDLOCK_MAX (64u << 20)
 
 struct ckpt_map {
     uint64_t start;    // guest address
@@ -531,6 +539,8 @@ enum ckpt_map_kind {
 };
 #define CKPT_PAGE_GROUP 64
 
+#define CKPT_LANDLOCK_NO_TRUNCATE 1
+#define CKPT_LANDLOCK_NO_IOCTL 2
 struct ckpt_fd {
     uint32_t fd;
     uint32_t cloexec;
@@ -548,6 +558,9 @@ struct ckpt_fd {
     // The first record for an id describes it; every later one is a
     // CKPT_FD_REF naming it.
     uint32_t id;
+    // What Landlock settled when it was opened: CKPT_LANDLOCK_*.
+    uint32_t landlock;
+    uint32_t reserved0;
     // CKPT_FD_PIPE: the inode both ends share (fs/pipe.c), so a pair held by
     // two different processes is rebuilt as ONE host pipe; and which end this
     // is. `offset` carries the number of bytes that were still in it, which

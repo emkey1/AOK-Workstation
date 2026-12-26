@@ -604,6 +604,10 @@ static struct fd *ckpt_rebuild_anon(struct ckpt_restore_state *st,
         memcpy(&d, payload, sizeof(d));
         return timerfd_ckpt_new(&d);
     }
+    case CKPT_FD_LANDLOCK: {
+        struct fd *fd = landlock_ruleset_ckpt_new(payload, len);
+        return fd == NULL ? ERR_PTR(_EINVAL) : fd;
+    }
     case CKPT_FD_INOTIFY:
         return inotify_ckpt_new(payload, len);
     case CKPT_FD_MEMFD:
@@ -645,7 +649,7 @@ static struct fd *ckpt_rebuild_anon(struct ckpt_restore_state *st,
 
 static bool ckpt_kind_is_anon(uint32_t kind) {
     return (kind >= CKPT_FD_EPOLL && kind <= CKPT_FD_MEMFD) || kind == CKPT_FD_NSFS ||
-            kind == CKPT_FD_NTSYNC;
+            kind == CKPT_FD_NTSYNC || kind == CKPT_FD_LANDLOCK;
 }
 
 // The epoll registrations, once every descriptor in the image exists. One

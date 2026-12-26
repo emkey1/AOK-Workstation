@@ -300,7 +300,7 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
     struct poll *poll = poll_create();
     if (IS_ERR(poll))
         return PTR_ERR(poll);
-    struct fd *files[nfds];
+    struct fd *files[nfds != 0 ? nfds : 1];
     memset(files, 0, sizeof(files));
     int add_err = 0;
 
@@ -542,7 +542,8 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
     // than clamping, because a pollfd array that large is a caller bug.
     if (nfds > (dword_t) rlimit(RLIMIT_NOFILE_))
         return _EINVAL;
-    struct pollfd_ polls[nfds];
+    dword_t slots = nfds != 0 ? nfds : 1;   // C has no array of none
+    struct pollfd_ polls[slots];
     if (fds != 0 || nfds != 0)
         if (user_read(fds, polls, sizeof(struct pollfd_) * nfds))
             return _EFAULT;
@@ -554,7 +555,7 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
         STRACE(" {%d, %#x}", polls[i].fd, polls[i].events);
     STRACE("...\n");
 
-    struct fd *files[nfds];
+    struct fd *files[slots];
     int add_err = 0;
     int nval_count = 0;
     for (unsigned i = 0; i < nfds; i++) {
@@ -570,7 +571,7 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
     // Convert polls array into poll_add_fd calls, merging duplicate fds'
     // event bits together. Sort by `struct fd *` identity so duplicates end
     // up adjacent -- O(n log n) instead of the previous O(n^2) all-pairs scan.
-    struct poll_merge_entry merge[nfds];
+    struct poll_merge_entry merge[slots];
     unsigned nmerge = 0;
     for (unsigned i = 0; i < nfds; i++) {
         if (polls[i].fd < 0)

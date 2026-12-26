@@ -477,6 +477,9 @@ bool task_ptrace_may_access(struct task *target, unsigned mode) {
     // any of its threads.
     if (target == current || (target->group != NULL && target->group == current->group))
         return true;
+    // Whatever the caller's privilege: a sandbox does not look out of itself.
+    if (!landlock_may_trace(target))
+        return false;
     if (current_capable(CAP_SYS_PTRACE_))
         return true;
     uid_t_ uid = (mode & PTRACE_MODE_FSCREDS_) ? current->fsuid : current->uid;

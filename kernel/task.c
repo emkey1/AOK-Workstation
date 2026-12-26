@@ -14,6 +14,7 @@
 #include "kernel/task.h"
 #include "kernel/cgroup.h"
 #include "kernel/seccomp.h"
+#include "kernel/landlock.h"
 #include "kernel/checkpoint.h"
 #include "kernel/hostinfo.h"
 #include "emu/memory.h"

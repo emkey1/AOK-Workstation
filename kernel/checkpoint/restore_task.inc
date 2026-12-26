@@ -408,6 +408,8 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
     } else {
         fd->offset = cf.offset;
     }
+    fd->landlock_no_truncate = (cf.landlock & CKPT_LANDLOCK_NO_TRUNCATE) != 0;
+    fd->landlock_no_ioctl = (cf.landlock & CKPT_LANDLOCK_NO_IOCTL) != 0;
     if ((err = ckpt_id_put(st, cf.id, fd)) < 0)
         return err;
     // A fresh task's table holds three descriptors; the image may name
@@ -578,6 +580,20 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
         if (err < 0)
             return err;
     }
+    struct landlock_domain *landlock = NULL;
+    if (rec->landlock_len > 0) {
+        void *block = rec->landlock_len <= CKPT_LANDLOCK_MAX ? malloc(rec->landlock_len) : NULL;
+        err = block == NULL ? _ENOMEM : rd(f, block, rec->landlock_len);
+        if (err == 0)
+            err = landlock_ckpt_import(block, rec->landlock_len, &landlock);
+        free(block);
+        if (err < 0) {
+            seccomp_filter_release(seccomp);
+            return err;
+        }
+    }
+    landlock_release(current->landlock);
+    current->landlock = landlock;
     seccomp_filter_release(current->seccomp_filter);
     current->seccomp_filter = seccomp;
     __atomic_store_n(&current->seccomp_mode, (int) rec->seccomp_mode, __ATOMIC_RELEASE);
@@ -1709,6 +1725,7 @@ static int ckpt_restore_locked(const char *host_path) {
             cgroup_restore_member(task->group, members[i].cgroup);
     }
 
+    landlock_ckpt_done();
     // Every task exists and is complete; now let them go. The freezer's own
     // parking lot does the releasing, so a restored task and a checkpointed
     // one wait in exactly the same place.
@@ -1806,6 +1823,7 @@ out:
     // The seccomp filters the restore shared between tasks, which each task
     // now holds for itself.
     seccomp_ckpt_import_done();
+    landlock_ckpt_done();
     // The restore's own references; each task holds its own.
     for (uint32_t i = 0; i < st.set_count; i++)
         for (unsigned j = 0; j < 3; j++)

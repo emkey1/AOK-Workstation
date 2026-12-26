@@ -81,6 +81,15 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 433: // fspick(dfd, path, flags)
         result = (dword_t) sys_fspick_guest((fd_t) raw_args[0], raw_args[1],
                 (dword_t) raw_args[2]); break;
+    case 444: // landlock_create_ruleset(attr, size, flags)
+        result = (dword_t) sys_landlock_create_ruleset(raw_args[0], raw_args[1],
+                (dword_t) raw_args[2]); break;
+    case 445: // landlock_add_rule(fd, type, attr, flags)
+        result = (dword_t) sys_landlock_add_rule((fd_t) raw_args[0], (dword_t) raw_args[1],
+                raw_args[2], (dword_t) raw_args[3]); break;
+    case 446: // landlock_restrict_self(fd, flags)
+        result = (dword_t) sys_landlock_restrict_self((fd_t) raw_args[0],
+                (dword_t) raw_args[1]); break;
     case 449: // futex_waitv(waiters, nr, flags, timeout, clockid)
         result = (dword_t) sys_futex_waitv_guest(raw_args[0], (dword_t) raw_args[1],
                 (dword_t) raw_args[2], raw_args[3], (dword_t) raw_args[4]); break;

@@ -425,6 +425,8 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
         return CKPT_FD_PIDFD;
     if (memfd_fd_is(fd))
         return CKPT_FD_MEMFD;
+    if (landlock_ruleset_fd_is(fd))
+        return CKPT_FD_LANDLOCK;
     if (ntsync_obj_fd_is(fd))
         return CKPT_FD_NTSYNC;
     // A namespace fd. atop's logging daemon keeps one open (fd 5, from

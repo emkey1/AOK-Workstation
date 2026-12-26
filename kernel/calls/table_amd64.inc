@@ -342,9 +342,9 @@ static syscall_t amd64_syscall_table[470] = {
     // garbage upper argument registers (exactly what happened on arm64).
     [442] = (syscall_t) sys_mount_setattr,
     [443] = (syscall_t) syscall_stub_silent, // quotactl_fd
-    [444] = (syscall_t) syscall_stub_silent, // landlock_create_ruleset
-    [445] = (syscall_t) syscall_stub_silent, // landlock_add_rule
-    [446] = (syscall_t) syscall_stub_silent, // landlock_restrict_self
+    [444] = (syscall_t) sys_landlock_create_ruleset,
+    [445] = (syscall_t) sys_landlock_add_rule,
+    [446] = (syscall_t) sys_landlock_restrict_self,
     [447] = (syscall_t) syscall_stub_silent, // memfd_secret
     [448] = (syscall_t) sys_process_mrelease,
     [449] = (syscall_t) sys_futex_waitv,

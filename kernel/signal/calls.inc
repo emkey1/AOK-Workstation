@@ -588,6 +588,8 @@ int_t sys_rt_sigtimedwait_time64(addr_t set_addr, addr_t info_addr, addr_t timeo
 // `fg` could not resume anything privileged, and kill_group inherited the same
 // refusal for the whole process group.
 bool may_signal_task(struct task *task, dword_t sig) {
+    if (!landlock_may_signal(task))
+        return false;
     if (current_capable(CAP_KILL_))
         return true;
     // CAP_KILL held in a user namespace reaches the tasks in that namespace.

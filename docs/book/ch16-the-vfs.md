@@ -350,7 +350,32 @@ Advisory locking also matters more here than it might elsewhere, because
 (Chapter 17). The guest's locks and the emulator's own storage engine are using
 the same primitive one layer apart.
 
-## 16.10 Why one funnel was worth it
+## 16.10 Landlock: a question about the way there
+
+A mode belongs to a file. Landlock's rules (`kernel/landlock.c`, December 2026)
+belong to directories: a program says "I keep reading below `/usr` and writing
+below this one directory", puts that in force on itself, and from then on every
+open, create, rename and removal is asked whether some directory *above* the name
+was given that right. No privilege is needed, because nothing is gained; the
+rules pass to children, and more can be added but none taken off.
+
+Linux walks up its dentries. AOK has a path, and the funnel has already made it a
+real one, so the walk is over its prefixes: each is found in the mount table and
+asked for its inode, and an inode that a rule names adds the rule's rights. That
+answers the awkward cases without code of their own. A directory that was renamed
+keeps its rule, since the rule holds the inode. A bind mount is walked from where
+it is seen, not from where its files lie.
+
+Two answers are not about the way there. The right to truncate and the right to
+use a device's ioctls are settled when a file is opened and travel with the
+descriptor, whoever it is passed to. And moving a file to another directory can
+*widen* what may be done with it, so a rename compares the rules at both ends and
+says EXDEV if the new place allows more. EXDEV because every program that moves
+files already knows what to do about it: copy, which the rules can judge.
+
+A program under no rules pays for one pointer being null.
+
+## 16.11 Why one funnel was worth it
 
 Count the fixes in this chapter that landed in `path_normalize`: the non-directory
 dirfd, the non-path dirfd, the NULL dirfd, the search-permission check, the

@@ -884,6 +884,7 @@ struct fd *sock_fd_adopt(int sock_fd, int domain, int type, int protocol) {
         return NULL;
     // The namespace of whoever is making it (kernel/net_ns.h).
     fd->socket.net_ns = net_ns_retain(current_net_ns());
+    fd->socket.landlock = landlock_retain(landlock_current());
     fd->stat.mode = S_IFSOCK | 0666;
     // A socket's inode belongs to whoever created it. adhoc_fd_create zeroes
     // the whole statbuf, so this was uid 0 -- every socket in the system

@@ -14,6 +14,7 @@
 #include "kernel/resource.h"
 #include "kernel/ptrace.h"
 #include "kernel/aio.h"
+#include "kernel/landlock.h"
 
 // See kernel/calls.c: cancels a pending _ERESTART_NOHAND rewind.
 void cancel_syscall_restart(void);

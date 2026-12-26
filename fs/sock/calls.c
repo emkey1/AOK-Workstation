@@ -107,6 +107,7 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
         sock_init_emulation_defaults(fd);
         fd->socket.netlink_port_id = netlink_next_port_id();
         fd->socket.net_ns = net_ns_retain(current_net_ns());
+        fd->socket.landlock = landlock_retain(landlock_current());
         // What the host's interfaces do is no news in a private network
         // namespace, which has none of them.
         if (fd->socket.net_ns == NULL)
@@ -393,6 +394,19 @@ static void sock_udp_reuseaddr_share(struct fd *sock) {
 #endif
 }
 
+// May a caller under Landlock rules about TCP ports use the one it names?
+static int sock_landlock_tcp(struct fd *sock, bool is_bind, guest_addr_t addr, uint_t len) {
+    if (landlock_current() == NULL || sock->socket.type != SOCK_STREAM_ ||
+            (sock->socket.domain != AF_INET_ && sock->socket.domain != AF_INET6_))
+        return 0;
+    char raw[128] = {0};
+    if (len > sizeof(raw))
+        return _EINVAL;
+    if (user_read(addr, raw, len))
+        return _EFAULT;
+    return landlock_check_tcp(sock->socket.domain, is_bind, raw, len);
+}
+
 static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t sockaddr_len) {
     STRACE("bind(%d, 0x%llx, %d)", sock_fd, (unsigned long long) sockaddr_addr, sockaddr_len);
     int_t sock_err;
@@ -408,6 +422,9 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
     // there, measured on 6.12; only a program binding a bound socket can tell.)
     if (sock->socket.domain == AF_LOCAL_ && sock->socket.unix_name_len != 0)
         return _EINVAL;
+    int denied = sock_landlock_tcp(sock, true, sockaddr_addr, sockaddr_len);
+    if (denied < 0)
+        return denied;
     struct sockaddr_max_ sockaddr;
     // For AF_LOCAL this takes the name: the socket node's inode (held in
     // socket.unix_name_inode) or the abstract entry, released when the socket
@@ -1022,6 +1039,45 @@ static bool sock_devlog_initctl_fallback(struct fd *sock, bool devlog_target, bo
 // would be the one port meant to swallow it. Nothing is, by design.
 #define SOCK_PORT0_STAND_IN 9
 
+static bool sock_can_disconnect(struct fd *sock) {
+    if (sock->socket.domain == AF_LOCAL_)
+        return sock->socket.type == SOCK_DGRAM_;
+    if (sock->socket.domain != AF_INET_ && sock->socket.domain != AF_INET6_)
+        return false;
+    if (sock->socket.type != SOCK_STREAM_)
+        return true;
+    // A TCP socket with no connection has none to break. The host cannot make a
+    // connected one usable again, which Linux does: that stays EINVAL.
+    struct sockaddr_storage peer;
+    socklen_t len = sizeof(peer);
+    return sock->socket.net_emul ? sock->socket.net_emul_dest_port == 0 :
+        getpeername(sock->real_fd, (void *) &peer, &len) < 0 && errno == ENOTCONN;
+}
+
+static int sock_disconnect(struct fd *sock) {
+    if (sock->socket.net_emul) {
+        sock->socket.net_emul_dest_port = 0;
+        return 0;
+    }
+    if (sock->socket.type == SOCK_STREAM_)
+        return 0;
+    // Darwin breaks the association first and then refuses the address, so what
+    // it answers says nothing.
+    struct sockaddr to = {.sa_family = AF_UNSPEC};
+    connect(sock->real_fd, &to, sizeof(to));
+    sock->socket.inet_port0_peer = false;
+    sock->socket.dgram_peer_set = false;
+    if (sock->socket.unix_peer != NULL) {
+        lock(&peer_lock, 0);
+        struct fd *peer = sock->socket.unix_peer;
+        if (peer != NULL)
+            peer->socket.unix_peer = NULL;
+        sock->socket.unix_peer = NULL;
+        unlock(&peer_lock);
+    }
+    return 0;
+}
+
 static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t sockaddr_len) {
     STRACE("connect(%d, 0x%llx, %d)", sock_fd, (unsigned long long) sockaddr_addr, sockaddr_len);
     int_t sock_err;
@@ -1039,6 +1095,17 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
         connect_devlog_target = guest_sockaddr_is_devlog(sockaddr_addr, sockaddr_len);
         connect_initctl_target = !connect_devlog_target &&
             guest_sockaddr_is_initctl(sockaddr_addr, sockaddr_len);
+    }
+    int denied = sock_landlock_tcp(sock, false, sockaddr_addr, sockaddr_len);
+    if (denied < 0)
+        return denied;
+    // AF_UNSPEC lets go of the peer instead.
+    uint16_t family;
+    if (sockaddr_len >= sizeof(family)) {
+        if (user_get(sockaddr_addr, family))
+            return _EFAULT;
+        if (family == AF_UNSPEC && sock_can_disconnect(sock))
+            return sock_disconnect(sock);
     }
     // A deferred bind is this connection's source address, so it has to be
     // real before we connect.

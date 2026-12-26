@@ -299,6 +299,11 @@ static fd_t sys_openat_norm(fd_t at_f, guest_addr_t path_addr, dword_t flags, mo
         return path_err;
     STRACE("openat(%d, \"%s\", 0x%x, 0x%x)", at_f, path, flags, mode);
 
+    // First of all, what is no flag. Two of those bits are AOK's own, and the
+    // open they ask for checks no permission: until December 2026 any program
+    // could set 1 << 30 and read any file.
+    flags &= O_VALID_FLAGS_;
+
     // O_PATH beats everything else (Linux's build_open_how). The open skips
     // the permission check, and kept the other flags: an unprivileged
     // open(f, O_PATH|O_WRONLY|O_TRUNC) emptied a root-owned 0644 file.
@@ -431,6 +436,8 @@ fd_t sys_openat2_guest(fd_t at_f, guest_addr_t path_addr, guest_addr_t how_addr,
     if (how.resolve & RESOLVE_NO_XDEV_)
         extra_norm |= N_NO_XDEV;
 
+    if (how.flags & ~(qword_t) O_VALID_FLAGS_)
+        return _EINVAL;
     dword_t flags = (dword_t) how.flags;
     // The struct is read here rather than at the dispatch site, so plain
     // openat's arm64 flag translation (calls.c) can't cover openat2: an

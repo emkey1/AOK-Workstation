@@ -9,6 +9,7 @@
 #include "emu/xsave.h"
 #include "task.h"
 #include "kernel/cgroup.h"
+#include "kernel/landlock.h"
 #include <string.h>
 
 static struct task *ptrace_tracer(struct task *task) {
@@ -2269,7 +2270,8 @@ dword_t sys_ptrace_guest(dword_t request, dword_t pid, guest_addr_t addr, guest_
             // decides whether a set-id program it runs keeps what it grants.
             complex_lockt(&pids_lock, 0);
             lock(&current->ptrace.lock, 0);
-            bool already = current->ptrace.traced;
+            bool already = current->ptrace.traced ||
+                !landlock_may_be_traced(current->parent, current);
             if (!already) {
                 current->ptrace.traced = true;
                 current->ptrace.tracer = current->parent;

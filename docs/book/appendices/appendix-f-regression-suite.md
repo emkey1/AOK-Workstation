@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-723 C programs in `tests/manual/`, of which **669 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+736 C programs in `tests/manual/`, of which **676 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -86,6 +86,7 @@ does not say what it is for.
 | `checkpoint_past_eof.c` | — | checkpoint_past_eof.c -- a file mapping longer than its file, across a checkpoint. Driven by checkpoint_past_eof.sh: it needs... |
 | `checkpoint_pty_owner.c` | — | checkpoint_pty_owner.c -- a pty the guest made, owned by a user, across a checkpoint. Driven by checkpoint_pty_owner.sh. |
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
+| `checkpoint_landlock.c` | — | checkpoint_landlock.c -- a Landlock sandbox across a checkpoint. Driven by checkpoint_landlock.sh. |
 | `checkpoint_sealed.c` | — | checkpoint_sealed.c -- sealed memory (mseal) across a checkpoint. Driven by checkpoint_sealed.sh. |
 | `checkpoint_seccomp/witness.c` | — | The process checkpoint_seccomp.sh saves and restores: sandboxed with a seccomp filter (getppid -> EPERM) that a second thread shares, and... |
 | `checkpoint_shared.c` | — | Memory that two mappings share is still shared after a checkpoint and a restore, and a file with no name left still has its contents. Run by... |
@@ -103,6 +104,7 @@ does not say what it is for.
 | `concurrent_dir_futex.c` | yes | Two read-modify-writes that were not atomic against other threads. |
 | `concurrent_exec_tlb.c` | yes | concurrent_exec_tlb.c — regression for the stale-TLB use-after-free on execve (issue #469: arm64 cargo/rustc SIGILL at pc 0, host SIGSEGV). |
 | `connect_refused_adjacent.c` | yes | A TCP connect to a loopback port nobody listens on is ECONNREFUSED, the first time as every time. |
+| `connect_unspec.c` | yes | connect(2) with AF_UNSPEC: a socket lets go of its peer. |
 | `copy_file_range.c` | yes | copy_file_range(): real data-copy behavior, including offset semantics. |
 | `counter_ns.c` | yes | counter_ns.c -- the guest's cycle counter: x86 RDTSC (i386: EDX:EAX; amd64: RAX/RDX, their upper halves zero), arm64 MRS CNTVCT_EL0 with... |
 | `cpu_count_agree.c` | yes | The CPU counts are shaped like Linux's: the CPUs online, and the ones this task may run on. |
@@ -233,6 +235,7 @@ does not say what it is for.
 | `jit_writer_starvation.c` | yes | A compute-bound thread must not stall its siblings for seconds. |
 | `kcmp.c` | yes | kcmp(2): compare whether two processes share a kernel resource. systemd uses KCMP_FILE heavily (fd-store dedup, serialization across re-exec); AOK... |
 | `keyctl_link.c` | yes | keyctl(KEYCTL_LINK, ...) must not ENOSYS: systemd-executor's setup_keyring() runs this for every service with the default KeyringMode=shared (link... |
+| `landlock_calls.c` | yes | Landlock: a program giving up rights to files, TCP ports, abstract sockets and signals for itself and what it starts. |
 | `kmsg_records.c` | yes | /dev/kmsg hands back RECORDS, not the log's raw bytes. |
 | `kmsg_stream.c` | yes | The kernel log, as the two files every syslog daemon opens. |
 | `looper.c` | — | An empty loop of 100 million iterations: the JIT's cost per instruction on a tight loop. |
@@ -316,6 +319,7 @@ does not say what it is for.
 | `opath_proc_nameless.c` | yes | opath_proc_nameless.c -- O_PATH through /proc/self/fd/N on what has no name to reopen by: a pipe, a socket, an eventfd, a directory removed while... |
 | `opath_symlink_change.c` | yes | Changing a symlink through a descriptor that holds it (O_PATH \| O_NOFOLLOW): by its /proc/self/fd link, and with AT_EMPTY_PATH. |
 | `opath_symlink_pidfd_wait.c` | yes | O_PATH symlink fds + waitid(P_PIDFD): the systemd >= 260 boot layer after statx_mnt_id_timerfd. |
+| `open_flag_bits.c` | yes | open(2) with bits that are no flag: dropped by open and openat, refused by openat2. |
 | `open_tmpfile.c` | yes | O_TMPFILE: create an unnamed file on the filesystem holding a directory. |
 | `openat2_resolve.c` | yes | openat2's RESOLVE_* constraints. |
 | `orphan_pgrp_wait.c` | yes | Two things about who can be waited for, and who resumes a stopped job. |

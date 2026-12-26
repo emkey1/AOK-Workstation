@@ -352,6 +352,8 @@ static int generic_fsetattr(struct fd *fd, struct attr attr) {
         int accmode = fd_getflags(fd) & O_ACCMODE_;
         if (accmode != O_WRONLY_ && accmode != O_RDWR_)
             return _EINVAL;
+        if (fd->landlock_no_truncate)
+            return _EACCES;
     } else {
         err = setattr_check(&stat, &attr, fd->mount, NULL, fd);
         if (err < 0)

@@ -70,14 +70,10 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     // (fs/mount.c) taking genuine pointer args -- removed from this 0-arg
     // group so the default full-width classification below validates them.
     // Same reasoning: silent ENOSYS stubs whose args are never read, several
-    // of which take real 64-bit guest pointers (mount_setattr's uattr,
-    // landlock's ruleset/rule attr, cachestat's range/result structs) that
+    // of which take real 64-bit guest pointers (quotactl_fd's address) that
     // would otherwise trip the dword-fit check and SIGSYS the caller (the
     // arm64 table hit this exact bug with process_mrelease/448).
     case 443: // quotactl_fd
-    case 444: // landlock_create_ruleset
-    case 445: // landlock_add_rule
-    case 446: // landlock_restrict_self
     case 447: // memfd_secret
     case 450: // set_mempolicy_home_node
     case 453: // map_shadow_stack
@@ -352,14 +348,10 @@ static unsigned arm64_syscall_legacy_arg_count(qword_t syscall_num) {
     // validates them.
     // Same reasoning: silent ENOSYS stubs (arm64_syscall_table) that never
     // read their args, several of which take real 64-bit guest pointers
-    // (mount_setattr's uattr, landlock's ruleset/rule attr, cachestat's
-    // range/result structs) that would otherwise trip the dword-fit check
+    // (quotactl_fd's address) that would otherwise trip the dword-fit check
     // and SIGSYS the caller instead of the intended silent ENOSYS (observed:
     // stress-ng's process_mrelease (448) probe got SIGSYS'd this way).
     case 443: // quotactl_fd
-    case 444: // landlock_create_ruleset
-    case 445: // landlock_add_rule
-    case 446: // landlock_restrict_self
     case 447: // memfd_secret
     case 450: // set_mempolicy_home_node
     case 453: // map_shadow_stack

@@ -3,6 +3,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "kernel/landlock.h"
 #include "kernel/fs.h"
 #include "kernel/calls.h"   // MS_READONLY_ and the other mount flags
 #include "fs/fd.h"
@@ -339,6 +340,13 @@ static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) 
         return handle;
     }
 
+    uint32_t rights;
+    err = landlock_check_reopen(fd, flags, &rights);
+    if (err < 0) {
+        fd_close(fd);
+        return ERR_PTR(err);
+    }
+
     // Linux procfd opens give regular files a fresh file position and the
     // CALLER's flags, which shell script loaders rely on when they execute
     // /proc/self/fd/N after the parent has already inspected the script FD.
@@ -348,6 +356,8 @@ static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) 
     struct fd *reopened = procfd_reopen_regular(fd, flags);
     if (reopened == NULL && fd->mount != NULL && fd->mount->fs != &procfs)
         reopened = generic_reopen_pathless(fd, flags, true);
+    if (reopened != NULL && !IS_ERR(reopened))
+        landlock_opened(reopened, rights);
     // A directory, likewise a description of its own, by path. The one held
     // can be an O_PATH handle, and reopening one of those as a directory that
     // reads is what the open is for; handed back, getdents through it was
@@ -823,6 +833,8 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     // generic_* below that notifies.
     char guest_path[MAX_PATH];
     strcpy(guest_path, path);
+    // What Landlock leaves the caller of it, asked before the lock below.
+    uint32_t rights = flags & O_PATH_ ? LANDLOCK_FS_ALL_ : landlock_rights_at(guest_path);
     int mflags;
     int seen_id;
     bool seen_root;
@@ -890,6 +902,8 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
                 int perr = mount->fs->stat(mount, parent, &parent_stat);
                 if (perr >= 0)
                     perr = access_check_file(&parent_stat, AC_W | AC_X, mount, parent, NULL);
+                if (perr >= 0 && !(rights & LANDLOCK_FS_MAKE_REG_))
+                    perr = _EACCES;
                 if (perr < 0) {
                     if (!fs_blocks)
                         unlock(&inodes_lock);
@@ -1016,6 +1030,13 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
                 return ERR_PTR(err);
             }
         }
+        err = landlock_check_open(rights, stat.mode, flags);
+        if (err < 0) {
+            if (!fs_blocks)
+                unlock(&inodes_lock);
+            mount_release(mount);
+            return ERR_PTR(err);
+        }
         // O_PATH on a socket or FIFO must not open the object itself: Linux
         // creates a pure path handle (a real open of a socket is ENXIO, and
         // a FIFO open would block on a peer -- both wrong under O_PATH).
@@ -1088,7 +1109,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     // meaningfully different flag to the host open(). A non-symlink O_PATH
     // open behaves like an ordinary open downstream (a deliberate
     // simplification: read() on it succeeds where Linux gives EBADF).
-    struct fd *fd = mount->fs->open(mount, path, flags & ~O_PATH_, mode);
+    struct fd *fd = mount->fs->open(mount, path, flags & ~(O_PATH_ | O_FOR_EXEC_), mode);
     if (open_may_block)
         lock(&inodes_lock, 0);
     if (IS_ERR(fd)) {
@@ -1176,8 +1197,15 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     if (!S_ISDIR(fd->type) && flags & O_DIRECTORY_)
         goto error;
     // Creation is reported before the open that caused it, as in Linux.
-    if (created)
+    if (created) {
         inotify_notify_create(guest_path, S_ISDIR(fd->type));
+        // Made, and then not opened, as on Linux: the two are separate rights.
+        err = landlock_check_open(rights, stat.mode, flags & ~O_TRUNC_);
+        if (err < 0)
+            goto error;
+    }
+    if (!(flags & O_PATH_))
+        landlock_opened(fd, rights);
     inotify_notify_open(guest_path);
     return fd;
 
@@ -1557,6 +1585,18 @@ int access_check_at(struct statbuf *stat, int check, struct fd *at, const char *
     return err;
 }
 
+// Landlock's answer about a name comes after whether it is there to be removed,
+// or not there to be made.
+static int landlock_refusal(int denied, struct mount *mount, const char *path, bool making) {
+    if (denied >= 0)
+        return 0;
+    struct statbuf stat;
+    int err = mount->fs->stat(mount, path, &stat);
+    if (making)
+        return err >= 0 ? _EEXIST : denied;
+    return err < 0 ? err : denied;
+}
+
 int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, const char *dst_raw, int src_norm) {
     char src[MAX_PATH];
     int err = path_normalize(src_at, src_raw, src, src_norm);
@@ -1599,6 +1639,16 @@ int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, co
     // (a mutating fs op is a real-host-op + SQLite-metadata-update pair that
     // isn't atomic against a concurrent one of these on its own).
     bool fs_blocks = mount->fs->may_block; // see generic_openat
+    struct statbuf src_stat;
+    if (mount == dst_mount && landlock_limits_files() && mount->fs->stat(mount, src, &src_stat) >= 0) {
+        err = landlock_refusal(landlock_check_refer(guest_src, &src_stat, guest_dst, NULL, false, false),
+                mount, dst, true);
+        if (err < 0) {
+            mount_release(mount);
+            mount_release(dst_mount);
+            return err;
+        }
+    }
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
     if (mount != dst_mount)
@@ -1687,6 +1737,11 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
     // interleave with another one and leave the metadata mismatched with
     // what's actually on the host filesystem.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
+    err = landlock_refusal(landlock_check_parent(guest_path, LANDLOCK_FS_REMOVE_FILE_), mount, path, false);
+    if (err < 0) {
+        mount_release(mount);
+        return err;
+    }
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
     // Linux reports EISDIR for unlink of a directory. Enforce it here so the
@@ -1875,6 +1930,20 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
         mount_release(dst_mount);
         return _EROFS;
     }
+    struct statbuf src_stat, dst_stat;
+    if (mount == dst_mount && landlock_limits_files() && mount->fs->stat(mount, src, &src_stat) >= 0) {
+        bool dst_there = mount->fs->stat(mount, dst, &dst_stat) >= 0;
+        // An exchange with nothing is ENOENT, and says so below.
+        if (dst_there || !(flags & RENAME_EXCHANGE_)) {
+            err = landlock_check_refer(guest_src, &src_stat, guest_dst, dst_there ? &dst_stat : NULL,
+                    true, (flags & RENAME_EXCHANGE_) != 0);
+            if (err < 0) {
+                mount_release(mount);
+                mount_release(dst_mount);
+                return err;
+            }
+        }
+    }
     // See the inodes_lock comment in generic_openat: serialize the
     // stat-check(s) + rename pair against a concurrent open(O_CREAT)/mkdir/
     // unlink/etc. on either path.
@@ -1928,6 +1997,11 @@ int generic_symlinkat(const char *target, struct fd *at, const char *link_raw) {
     // real-symlink-create + metadata-write pair against a concurrent
     // open(O_CREAT)/mkdir/unlink/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
+    err = landlock_refusal(landlock_check_make(guest_path, S_IFLNK), mount, link, true);
+    if (err < 0) {
+        mount_release(mount);
+        return err;
+    }
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
     err = _EPERM;
@@ -1972,6 +2046,11 @@ int generic_mknodat(struct fd *at, const char *path_raw, mode_t_ mode, dev_t_ de
     // real-mknod + metadata-write pair against a concurrent
     // open(O_CREAT)/mkdir/unlink/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
+    err = landlock_refusal(landlock_check_make(guest_path, mode), mount, path, true);
+    if (err < 0) {
+        mount_release(mount);
+        return err;
+    }
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
     err = _EPERM;
@@ -2046,7 +2125,10 @@ static int generic_setattrat_checked(struct fd *at, const char *path_raw, struct
         mount_release(mount);
         return _EROFS;
     }
-    err = setattr_in_mount(mount, path, attr, check);
+    if (check && attr.type == attr_size && !(landlock_rights_at(guest_path) & LANDLOCK_FS_TRUNCATE_))
+        err = _EACCES;
+    else
+        err = setattr_in_mount(mount, path, attr, check);
     mount_release(mount);
     if (err >= 0) {
         if (attr.type == attr_size)
@@ -2195,6 +2277,11 @@ int generic_mkdirat(struct fd *at, const char *path_raw, mode_t_ mode) {
     // exists-check + real-mkdir + metadata-write against a concurrent
     // open(O_CREAT)/unlink/mkdir/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
+    err = landlock_refusal(landlock_check_make(guest_path, S_IFDIR), mount, path, true);
+    if (err < 0) {
+        mount_release(mount);
+        return err;
+    }
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
     struct statbuf stat;
@@ -2256,6 +2343,11 @@ int generic_rmdirat(struct fd *at, const char *path_raw) {
     // real-rmdir + metadata-update against a concurrent
     // open(O_CREAT)/mkdir/unlink/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
+    err = landlock_refusal(landlock_check_parent(guest_path, LANDLOCK_FS_REMOVE_DIR_), mount, path, false);
+    if (err < 0) {
+        mount_release(mount);
+        return err;
+    }
     if (!fs_blocks)
         lock(&inodes_lock, 0); // TODO: don't do this
     struct statbuf dst_stat;

@@ -341,6 +341,10 @@ static int format_exec(struct fd *fd, const char *file, struct exec_args argv, s
 // own (exec_read_at), so the caller's position is where it left it; /proc's
 // exe link never hands this one out.
 static struct fd *open_exec_descriptor(struct fd *at, int open_flags) {
+    uint32_t rights;
+    int err = landlock_check_reopen(at, open_flags, &rights);
+    if (err < 0)
+        return ERR_PTR(err);
     struct fd *fd = generic_reopen_by_path(at, open_flags);
     if (fd != NULL)
         return fd;
@@ -409,7 +413,7 @@ static struct fd *open_exec(struct fd *at, const char *name, int flags, struct s
     // O_NOACCESS_CHECK_ because the execute check above is the one that
     // governs: an execute-only file has to load despite being unreadable,
     // which is why Linux opens it with FMODE_EXEC rather than for reading.
-    int open_flags = O_RDONLY_ | O_NOACCESS_CHECK_;
+    int open_flags = O_RDONLY_ | O_NOACCESS_CHECK_ | O_FOR_EXEC_;
     struct fd *fd;
     if (name[0] == '\0' && at != AT_PWD) {
         fd = open_exec_descriptor(at, open_flags);

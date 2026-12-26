@@ -1141,6 +1141,8 @@ static int sock_close(struct fd *fd) {
     }
     net_ns_release(fd->socket.net_ns);
     fd->socket.net_ns = NULL;
+    landlock_release(fd->socket.landlock);
+    fd->socket.landlock = NULL;
     if (fd->real_fd < 0)
         return 0;
     if (sock_is_unix_seqpacket(fd))

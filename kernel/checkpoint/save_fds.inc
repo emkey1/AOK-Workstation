@@ -70,6 +70,9 @@ static int ckpt_describe_anon(struct ckpt_saved_fd *s) {
         blob = ckpt_memdup(&kind, len);
         break;
     }
+    case CKPT_FD_LANDLOCK:
+        blob = landlock_ruleset_ckpt_describe(s->fd, &len);
+        break;
     case CKPT_FD_INOTIFY:
         blob = inotify_ckpt_describe(s->fd, &len);
         break;

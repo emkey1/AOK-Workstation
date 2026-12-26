@@ -500,19 +500,19 @@ static syscall_t arm64_syscall_table[470] = {
     [441] = (syscall_t) sys_epoll_pwait2,
     [449] = (syscall_t) sys_futex_waitv,
     // 442-448, 450, 451, 453: real modern syscalls (mount_setattr, quotactl_fd,
-    // landlock_*, memfd_secret, process_mrelease, set_mempolicy_home_node,
+    // memfd_secret, process_mrelease, set_mempolicy_home_node,
     // cachestat, map_shadow_stack) with no table entry at all -- falling
     // through to the generic "missing syscall" path, which is a clean ENOSYS
-    // but logs a loud ERROR per call (stress-ng's landlock/pidfd/mem stressors
+    // but logs a loud ERROR per call (stress-ng's pidfd/mem stressors
     // hit these routinely). Give them explicit silent-stub slots so callers
     // that already handle ENOSYS (all of the above are optional/best-effort
     // in real userspace) get it quietly, matching the rest of this table's
     // policy for post-5.x syscalls.
     [442] = (syscall_t) sys_mount_setattr,
     [443] = (syscall_t) syscall_stub_silent, // quotactl_fd
-    [444] = (syscall_t) syscall_stub_silent, // landlock_create_ruleset
-    [445] = (syscall_t) syscall_stub_silent, // landlock_add_rule
-    [446] = (syscall_t) syscall_stub_silent, // landlock_restrict_self
+    [444] = (syscall_t) sys_landlock_create_ruleset,
+    [445] = (syscall_t) sys_landlock_add_rule,
+    [446] = (syscall_t) sys_landlock_restrict_self,
     [447] = (syscall_t) syscall_stub_silent, // memfd_secret
     [448] = (syscall_t) sys_process_mrelease,
     [450] = (syscall_t) syscall_stub_silent, // set_mempolicy_home_node
@@ -522,7 +522,7 @@ static syscall_t arm64_syscall_table[470] = {
     // introspection, LSM self-attr API, memory sealing). Same treatment as
     // 442-453 above -- silent ENOSYS stubs with 0-arg classifier entries
     // below, not the "way out of table bounds" SIGSYS path (observed:
-    // stress-ng's landlock/security probes hit mseal/462 this way).
+    // stress-ng's security probes hit mseal/462 this way).
     [454] = (syscall_t) sys_futex_wake2,
     [455] = (syscall_t) sys_futex_wait2,
     [456] = (syscall_t) sys_futex_requeue,

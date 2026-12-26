@@ -1058,6 +1058,18 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
         amd64_syscall_result_dword(cpu, sys_fspick_guest((fd_t) raw_args[0], raw_args[1],
                 (dword_t) raw_args[2]));
         return true;
+    case 444: // landlock_create_ruleset(attr, size, flags)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_landlock_create_ruleset(raw_args[0],
+                raw_args[1], (dword_t) raw_args[2]));
+        return true;
+    case 445: // landlock_add_rule(fd, type, attr, flags)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_landlock_add_rule((fd_t) raw_args[0],
+                (dword_t) raw_args[1], raw_args[2], (dword_t) raw_args[3]));
+        return true;
+    case 446: // landlock_restrict_self(fd, flags)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_landlock_restrict_self((fd_t) raw_args[0],
+                (dword_t) raw_args[1]));
+        return true;
     case 449: // futex_waitv(waiters, nr, flags, timeout, clockid)
     {
         dword_t result = sys_futex_waitv_guest(raw_args[0], (dword_t) raw_args[1],

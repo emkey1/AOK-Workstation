@@ -616,6 +616,8 @@ struct unix_abstract {
     // name is found only from the namespace it was bound in. Compared, never
     // followed -- the socket bound here is what holds the namespace.
     const struct net_namespace *net_ns;
+    // What the socket bound here was made under, one reference.
+    struct landlock_domain *landlock;
     struct list links;
 };
 
