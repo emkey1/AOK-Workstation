@@ -1,0 +1,16 @@
+[Unit]
+Description=AOK kernel compatibility layer (cgroup2 bootstrap)
+Documentation=file:///usr/local/lib/aok-compat/README.md
+DefaultDependencies=no
+Before=sysinit.target local-fs.target systemd-tmpfiles-setup.service
+ConditionPathExists=/proc/ish
+ConditionPathExists=/usr/local/lib/aok-compat/aok-compat-cgroup2
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/aok-compat/aok-compat-cgroup2
+ExecStart=/usr/local/lib/aok-compat/aok-compat status
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,97 @@
+#!/bin/sh
+# mount.overlay helper for any rootfs under AOK-Workstation.
+# util-linux mount(8) invokes /sbin/mount.overlay for `mount -t overlay`;
+# container runtimes calling mount(2) directly need the native kernel patch.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    _link=$(readlink "$self")
+    case $_link in
+        /*) self=$_link ;;
+        *) self=$(dirname -- "$self")/$_link ;;
+    esac
+done
+here=$(CDPATH='' cd -- "$(dirname -- "$self")" && pwd)
+. "$here/detect.sh"
+
+prog=mount
+for p in /bin/mount /usr/bin/mount; do
+    [ -x "$p" ] && { prog=$p; break; }
+done
+
+# Inner call from this helper: go straight to mount(8) without recursion.
+if [ "${AOK_COMPAT_NATIVE:-0}" = 1 ]; then
+    exec "$prog" "$@"
+fi
+
+target=""
+opts=""
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        -o) opts=${2:-}; shift 2 ;;
+        -o*) opts=${1#-o}; shift ;;
+        -*) exec "$prog" "$@" ;;          # --bind, --move, --remount, -n, ...
+        *) target=$1; shift ;;
+    esac
+done
+
+resolve_dir() {
+    # Resolve one guest path against cwd. The caller splits on ':'.
+    case $1 in
+        /*) printf '%s' "$1" ;;
+        *) _d=$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P) || return 1
+           printf '%s' "$_d" ;;
+    esac
+}
+
+resolve_list() {
+    _out=""
+    _oldIFS=$IFS
+    IFS=:
+    for _part in $1; do
+        _r=$(resolve_dir "$_part") || return 1
+        _out=${_out:+${_out}:}${_r}
+    done
+    IFS=$_oldIFS
+    printf '%s' "$_out"
+}
+
+new_opts=""
+_found=0
+_oldIFS=$IFS
+IFS=,
+for _opt in $opts; do
+    case $_opt in
+        lowerdir=*|upperdir=*|workdir=*)
+            _key=${_opt%%=*}
+            _val=${_opt#*=}
+            _new=$(resolve_list "$_val") || { echo "mount.overlay: cannot resolve $_key=$_val" >&2; exit 1; }
+            new_opts=${new_opts:+${new_opts},}${_key}=${_new}
+            _found=1
+            ;;
+        *) new_opts=${new_opts:+${new_opts},}${_opt} ;;
+    esac
+done
+IFS=$_oldIFS
+
+if [ "$_found" -eq 0 ]; then
+    echo "mount.overlay: missing lowerdir=" >&2
+    exit 22 # EINVAL
+fi
+if [ -z "$target" ]; then
+    echo "mount.overlay: no mount target" >&2
+    exit 22
+fi
+
+if aok_kernel_has_overlay; then
+    AOK_COMPAT_NATIVE=1 exec "$prog" -t overlay -o "$new_opts" overlay "$target"
+fi
+
+# Fallback only when the FUSE daemon is installed and /dev/fuse is available.
+if [ -x "$here/aok-overlayfs" ] && [ -c /dev/fuse ]; then
+    exec "$here/aok-overlayfs" -o "$new_opts" -- "$target"
+fi
+
+echo "mount.overlay: this AOK kernel has no overlayfs and no FUSE fallback." >&2
+echo "  Apply kernel/apply.sh to the AOK-Workstation source and rebuild the app." >&2
+exit 95 # EOPNOTSUPP

@@ -1,0 +1,85 @@
+#!/bin/sh
+# Boot-time cgroup2 setup for any rootfs under AOK-Workstation.
+# Idempotent: every step prints "ok:" or "set:" and never overwrites user data.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    _link=$(readlink "$self")
+    case $_link in
+        /*) self=$_link ;;
+        *) self=$(dirname -- "$self")/$_link ;;
+    esac
+done
+here=$(CDPATH='' cd -- "$(dirname -- "$self")" && pwd)
+. "$here/detect.sh"
+
+CGROUP=${AOK_COMPAT_CGROUP2:-/sys/fs/cgroup}
+CONTROLLERS=${AOK_COMPAT_CONTROLLERS:-"cpu io memory pids"}
+change=0
+
+if ! aok_cgroup2_mounted; then
+    mkdir -p "$CGROUP"
+    if mount -t cgroup2 none "$CGROUP" 2>/dev/null; then
+        echo "set: mounted cgroup2 at $CGROUP"
+        change=1
+    else
+        echo "ERROR: cannot mount cgroup2 at $CGROUP" >&2
+        exit 1
+    fi
+else
+    echo "ok: cgroup2 already mounted at $CGROUP"
+fi
+
+for c in $CONTROLLERS; do
+    if [ -f "$CGROUP/cgroup.subtree_control" ]; then
+        if grep -qw "$c" "$CGROUP/cgroup.subtree_control" 2>/dev/null; then
+            echo "ok: controller $c enabled"
+        elif echo "+$c" > "$CGROUP/cgroup.subtree_control" 2>/dev/null; then
+            echo "set: enabled controller $c"
+            change=1
+        else
+            echo "warn: kernel refused +$c (already delegated or unavailable)"
+        fi
+    fi
+done
+
+# Systemd's standard top-level hierarchy; only create when systemd is present
+# in this root, so Alpine/OpenRC roots stay clean.
+if [ -d /etc/systemd/system ] || [ -x /usr/lib/systemd/systemd ]; then
+    for d in system.slice user.slice init.scope; do
+        if [ ! -d "$CGROUP/$d" ]; then
+            mkdir "$CGROUP/$d" 2>/dev/null && { echo "set: created $d"; change=1; } || \
+                echo "warn: could not create $d"
+        else
+            echo "ok: $d exists"
+        fi
+        for c in $CONTROLLERS; do
+            if [ -f "$CGROUP/$d/cgroup.subtree_control" ] && \
+                    ! grep -qw "$c" "$CGROUP/$d/cgroup.subtree_control" 2>/dev/null; then
+                echo "+$c" > "$CGROUP/$d/cgroup.subtree_control" 2>/dev/null && \
+                    { echo "set: enabled +$c in $d"; change=1; } || \
+                    echo "warn: could not enable +$c in $d"
+            fi
+        done
+    done
+fi
+
+# Honest capability check: the advertised controllers must have their files.
+missing=""
+for f in pids.max pids.current cpu.max cpu.weight io.weight memory.high memory.pressure cgroup.kill cgroup.freeze; do
+    if [ -f "$CGROUP/init.scope/$f" ] || [ -f "$CGROUP/$f" ]; then
+        :
+    else
+        missing="$missing $f"
+    fi
+done
+if [ -n "$missing" ]; then
+    echo "warn: kernel cgroup2 is missing:$missing"
+    echo "      apply the AOK kernel compatibility patch (kernel/apply.sh) and rebuild AOK"
+else
+    echo "ok: all cgroup2 controller files present"
+fi
+
+if [ "$change" -eq 0 ]; then
+    echo "Nothing to do -- cgroup2 is already set up."
+fi

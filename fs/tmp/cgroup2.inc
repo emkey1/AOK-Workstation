@@ -52,41 +52,82 @@ static int cgroup2_sync_files(struct tmp_dirent *dir) {
     return 0;
 }
 
-// The hierarchy's root directory, made the first time it is asked for, and root's
-// whoever asks. A reference for the caller.
-static struct tmp_dirent *cgroup2_root_get(void) {
-    static lock_t root_lock = LOCK_INITIALIZER;
-    lock(&root_lock, 0);
-    if (cgroup2_root == NULL) {
-        struct tmp_inode *inode = tmp_inode_new(S_IFDIR | 0555, NULL);
-        struct tmp_dirent *root = calloc(1, sizeof(*root));
-        if (inode != NULL && root != NULL) {
-            inode->cgroup = cgroup_retain(cgroup_root);
-            tmpfs_update_mtime_and_ctime(inode);
-            tmp_dirent_init(root);
-            root->inode = inode;
-            lock(&root->lock, 0);
-            int err = cgroup2_sync_files(root);
-            struct tmp_dirent *file;
-            list_for_each_entry(&root->children, file, dir)
-                file->inode->stat.uid = file->inode->stat.gid = 0;
-            unlock(&root->lock);
-            inode->stat.uid = inode->stat.gid = 0;
-            if (err == 0)
-                cgroup2_root = root;
+// The hierarchy's root directory, made the first time it is asked for, and
+// root's whoever asks. A reference for the caller. With a cgroup namespace,
+// the mount's root is the namespace's cgroup instead: Linux presents that
+// cgroup as "/" and everything outside it as invisible.
+struct cgroup2_ns_root {
+    struct cgroup *cg;
+    struct tmp_dirent *dirent;
+    struct cgroup2_ns_root *next;
+};
+static struct cgroup2_ns_root *cgroup2_ns_roots;
+static lock_t cgroup2_ns_lock = LOCK_INITIALIZER;
+
+static struct tmp_dirent *cgroup2_make_root(struct cgroup *cg) {
+    struct tmp_inode *inode = tmp_inode_new(S_IFDIR | 0555, NULL);
+    struct tmp_dirent *root = calloc(1, sizeof(*root));
+    if (inode != NULL && root != NULL) {
+        inode->cgroup = cgroup_retain(cg);
+        tmpfs_update_mtime_and_ctime(inode);
+        tmp_dirent_init(root);
+        root->inode = inode;
+        lock(&root->lock, 0);
+        int err = cgroup2_sync_files(root);
+        struct tmp_dirent *file;
+        list_for_each_entry(&root->children, file, dir)
+            file->inode->stat.uid = file->inode->stat.gid = 0;
+        unlock(&root->lock);
+        inode->stat.uid = inode->stat.gid = 0;
+        if (err == 0)
+            return root;
+    }
+    if (inode != NULL)
+        tmp_inode_release(inode);
+    free(root);
+    return NULL;
+}
+
+static struct tmp_dirent *cgroup2_root_get_for(struct cgroup *ns_root) {
+    if (ns_root == NULL || ns_root == cgroup_root) {
+        static lock_t root_lock = LOCK_INITIALIZER;
+        lock(&root_lock, 0);
+        if (cgroup2_root == NULL)
+            cgroup2_root = cgroup2_make_root(cgroup_root);
+        struct tmp_dirent *root = cgroup2_root != NULL ? tmp_dirent_retain(cgroup2_root) : NULL;
+        unlock(&root_lock);
+        return root;
+    }
+    lock(&cgroup2_ns_lock, 0);
+    for (struct cgroup2_ns_root *e = cgroup2_ns_roots; e != NULL; e = e->next)
+        if (e->cg == ns_root) {
+            struct tmp_dirent *root = tmp_dirent_retain(e->dirent);
+            unlock(&cgroup2_ns_lock);
+            return root;
+        }
+    struct tmp_dirent *root = cgroup2_make_root(ns_root);
+    if (root != NULL) {
+        struct cgroup2_ns_root *e = calloc(1, sizeof(*e));
+        if (e != NULL) {
+            e->cg = cgroup_retain(ns_root);
+            e->dirent = root; // the cache's tree reference
+            e->next = cgroup2_ns_roots;
+            cgroup2_ns_roots = e;
+            root = tmp_dirent_retain(root); // the caller's reference
         } else {
-            if (inode != NULL)
-                tmp_inode_release(inode);
-            free(root);
+            tmp_dirent_release(root);
+            root = NULL;
         }
     }
-    struct tmp_dirent *root = cgroup2_root != NULL ? tmp_dirent_retain(cgroup2_root) : NULL;
-    unlock(&root_lock);
+    unlock(&cgroup2_ns_lock);
     return root;
 }
 
 static int cgroup2_mount(struct mount *mount) {
-    mount->data = cgroup2_root_get();
+    struct cgroup *ns_root = NULL;
+    if (current != NULL && current->cgroup_ns != NULL)
+        ns_root = current->cgroup_ns->root;
+    mount->data = cgroup2_root_get_for(ns_root);
     return mount->data != NULL ? 0 : _ENOMEM;
 }
 
@@ -203,14 +244,16 @@ static ssize_t cgroup2_read(struct fd *fd, void *buf, size_t bufsize, size_t off
     return (ssize_t) bufsize;
 }
 
-// cgroup.procs. Only root moves a process anywhere: anyone else also has to be
-// able to write the cgroup.procs of the nearest cgroup above both its old place
-// and its new one, so that nobody takes a process out of what was delegated to
-// them, or into it from outside.
+// cgroup.procs and cgroup.threads. Only root moves a process anywhere: anyone
+// else also has to be able to write the cgroup.procs of the nearest cgroup
+// above both its old place and its new one, so that nobody takes a process out
+// of what was delegated to them, or into it from outside.
 static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text) {
     struct cgroup *to = cgroup2_file_cgroup(dirent), *from;
     pid_t_ pid;
-    int err = cgroup_move_parse(text, &pid, &from);
+    bool threads = strcmp(dirent->name, "cgroup.threads") == 0;
+    int err = threads ? cgroup_threads_parse(text, &pid, &from) :
+        cgroup_move_parse(text, &pid, &from);
     if (err < 0)
         return err;
     struct cgroup *common = cgroup_common_ancestor(from, to);
@@ -218,7 +261,7 @@ static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text) {
     while (cgroup2_dir_cgroup(dir) != common)
         dir = dir->parent;
     lock(&dir->lock, 0);
-    struct tmp_dirent *procs = tmpfs_dir_lookup(dir, dirent->name);
+    struct tmp_dirent *procs = tmpfs_dir_lookup(dir, "cgroup.procs");
     unlock(&dir->lock);
     if (IS_ERR(procs)) {
         err = _ENODEV;
@@ -230,7 +273,7 @@ static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text) {
         tmp_dirent_release(procs);
     }
     if (err == 0)
-        err = cgroup_move(pid, to);
+        err = threads ? cgroup_threads_move(pid, to) : cgroup_move(pid, to);
     cgroup_release(from);
     return err;
 }
@@ -252,8 +295,8 @@ static ssize_t cgroup2_write(struct fd *fd, const void *buf, size_t bufsize) {
         return _ENOMEM;
     memcpy(text, buf, bufsize);
     text[bufsize] = '\0';
-    int err = cgroup_file_is_procs(file) ? cgroup2_write_procs(dirent, text) :
-        cgroup_file_write(file, cg, text);
+    int err = cgroup_file_is_procs(file) || strcmp(cgroup_file_name(file), "cgroup.threads") == 0 ?
+        cgroup2_write_procs(dirent, text) : cgroup_file_write(file, cg, text);
     free(text);
     if (err < 0)
         return err;
@@ -556,7 +599,7 @@ int cgroup2_ckpt_restore(const char *data, size_t size, struct cgroup_member **m
     *count = 0;
     if (size == 0)
         return 0;
-    struct tmp_dirent *root = cgroup2_root_get();
+    struct tmp_dirent *root = cgroup2_root_get_for(NULL);
     if (root == NULL)
         return _ENOMEM;
     struct cgroup2_reader r = {.at = data, .left = size};
@@ -582,4 +625,58 @@ static void cgroup2_ckpt_forget_below(struct tmp_dirent *dir) {
 void cgroup2_ckpt_forget(void) {
     if (cgroup2_root != NULL)
         cgroup2_ckpt_forget_below(cgroup2_root);
+}
+
+// clone3(CLONE_INTO_CGROUP) resolves its cgroupfd here. Only a directory fd
+// on a cgroup2 mount names a cgroup; a retained reference is returned.
+struct cgroup *cgroup2_fd_cgroup(struct fd *fd) {
+    if (fd == NULL || fd->mount == NULL || fd->mount->fs != &cgroup2fs ||
+            fd->type != S_IFDIR || fd->tmpfs.dirent == NULL)
+        return NULL;
+    struct cgroup *cg = cgroup2_dir_cgroup(fd->tmpfs.dirent);
+    return cg != NULL ? cgroup_retain(cg) : NULL;
+}
+
+// Linux's cgroup_procs_write_permission, shared by cgroup.procs writes and
+// clone3(CLONE_INTO_CGROUP): the caller must be able to write cgroup.procs at
+// the nearest cgroup both `from` and `to` are in or below.
+int cgroup2_procs_write_permission(struct cgroup *from, struct cgroup *to) {
+    struct cgroup *common = cgroup_common_ancestor(from, to);
+    struct cgroup *ns_root = current != NULL && current->cgroup_ns != NULL ?
+        current->cgroup_ns->root : cgroup_root;
+    if (cgroup_common_ancestor(common, ns_root) != ns_root)
+        return _EACCES;
+    struct tmp_dirent *d = cgroup2_root_get_for(ns_root);
+    if (d == NULL)
+        return _ENOMEM;
+    const char *base = cgroup_path(ns_root);
+    const char *rel = cgroup_path(common) + strlen(base);
+    char *copy = strdup(rel);
+    if (copy == NULL) {
+        tmp_dirent_release(d);
+        return _ENOMEM;
+    }
+    char *save = NULL, *comp;
+    for (comp = strtok_r(copy, "/", &save); comp != NULL; comp = strtok_r(NULL, "/", &save)) {
+        struct tmp_dirent *next = tmpfs_dir_lookup(d, comp);
+        if (IS_ERR(next)) {
+            tmp_dirent_release(d);
+            free(copy);
+            return _EACCES;
+        }
+        tmp_dirent_release(d);
+        d = next;
+    }
+    free(copy);
+    lock(&d->lock, 0);
+    struct tmp_dirent *procs = tmpfs_dir_lookup(d, "cgroup.procs");
+    unlock(&d->lock);
+    if (IS_ERR(procs)) {
+        tmp_dirent_release(d);
+        return _EACCES;
+    }
+    struct statbuf stat = procs->inode->stat;
+    tmp_dirent_release(procs);
+    tmp_dirent_release(d);
+    return access_check(&stat, AC_W);
 }

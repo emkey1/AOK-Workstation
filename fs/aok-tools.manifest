@@ -57,3 +57,20 @@ pixman/pixman-version.h
 crypto/install-crypto-accel.sh
 crypto/ish_provider.c
 crypto/README.md
+aok-compat/README.md
+aok-compat/install.sh
+aok-compat/build-shim.sh
+aok-compat/build-bundled-shims.sh
+aok-compat/aok-compat 0555
+aok-compat/aok-compat-cgroup2 0555
+aok-compat/aok-compat-mount 0555
+aok-compat/detect.sh
+aok-compat/Makefile
+aok-compat/systemd/aok-compat.service
+aok-compat/openrc/aok-compat 0555
+aok-compat/lib/overlay_opts.c
+aok-compat/lib/overlay_opts.h
+aok-compat/lib/compat_shim.c
+aok-compat/lib/aok-overlayfs.c
+aok-compat/tests/test_overlay_opts.c
+aok-compat/tests/test_install.sh

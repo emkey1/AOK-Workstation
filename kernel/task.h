@@ -220,6 +220,11 @@ struct task {
     // exiting simply never answers, which the freezer's timeout covers.
     _Atomic bool ckpt_freeze_wanted;
     _Atomic bool ckpt_frozen;
+    // The cgroup this thread is in (kernel/cgroup.h), a reference; NULL means
+    // the process's `tgroup->cgroup`. For threaded cgroups (cgroup.threads),
+    // each thread of a process can be in a different cgroup. Locked by pids_lock.
+    struct cgroup *cgroup;
+
     // What its cgroup asks of it (kernel/cgroup.c), set under pids_lock. To
     // stop at the same place, for cgroup.freeze...
     _Atomic bool cgroup_freeze;
@@ -833,6 +838,10 @@ struct task {
     // The network namespace this task is in (kernel/net_ns.h), NULL for the
     // initial one. Owns a reference; handed on by copy_task alone.
     struct net_namespace *net_ns;
+
+    // The cgroup namespace this task is in (kernel/cgroup_ns.h), NULL for the
+    // initial one. Owns a reference; handed on by copy_task alone.
+    struct cgroup_namespace *cgroup_ns;
 
     // Split LOCK operations (emu/tlb.c, x86_lock_split_begin): when this
     // thread last did one, monotonic nanoseconds (0: never), read by its

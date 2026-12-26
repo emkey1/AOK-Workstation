@@ -9,6 +9,7 @@
 
 struct task;
 struct tgroup;
+struct fd;
 
 // The cgroup v2 hierarchy: which cgroup each process is in, and what a cgroup
 // does to its processes -- cgroup.freeze, cgroup.kill, memory.max. There is one
@@ -31,6 +32,10 @@ int cgroup_remove(struct cgroup *cg);
 // "/a/b", fixed for the cgroup's life; "/" for the root.
 const char *cgroup_path(const struct cgroup *cg);
 struct cgroup *cgroup_parent(const struct cgroup *cg);
+bool cgroup_is_dead(const struct cgroup *cg);
+bool cgroup_is_threaded(const struct cgroup *cg);
+// Per-thread cgroup, falling back to the process's domain cgroup.
+struct cgroup *cgroup_of_task(struct task *task);
 
 // ---- interface files ----
 struct cgroup_file;
@@ -56,7 +61,9 @@ unsigned cgroup_file_event_seq(const struct cgroup_file *file, struct cgroup *cg
 // cgroup.procs. The process `text` names, and the cgroup it is in now
 // (a reference), then the move.
 int cgroup_move_parse(char *text, pid_t_ *pid, struct cgroup **from);
+int cgroup_threads_parse(char *text, pid_t_ *pid, struct cgroup **from);
 int cgroup_move(pid_t_ pid, struct cgroup *to);
+int cgroup_threads_move(pid_t_ pid, struct cgroup *to);
 // The nearest cgroup both are in or below.
 struct cgroup *cgroup_common_ancestor(struct cgroup *a, struct cgroup *b);
 
@@ -68,7 +75,8 @@ void cgroup2_file_changed(struct cgroup *cg, const char *file);
 // began, and the child joining its parent's cgroup. True if that cgroup was
 // killed meanwhile, so the child is to be too.
 uint64_t cgroup_fork_begin(void);
-bool cgroup_fork_locked(struct tgroup *parent, struct tgroup *child, struct task *task, uint64_t began);
+bool cgroup_fork_locked(struct tgroup *parent, struct tgroup *child, struct task *task,
+        uint64_t began, struct cgroup *into);
 // A new task, as it is listed.
 void cgroup_task_born(struct task *task);
 // The last thread of a process has gone, or (process false) one of several.
@@ -101,16 +109,45 @@ uint64_t cgroup_swap_room(struct task *task);
 // This process is about to let go of its address space.
 void cgroup_mem_exit(struct task *task);
 
+// ---- pressure (PSI) ----
+// Root cgroup's accumulated "some" stall time in ns, for /proc/pressure/*.
+uint64_t cgroup_psi_total_ns(void);
+
+// ---- pids controller ----
+// Called early in the fork path before any task is created. Returns -EAGAIN
+// when a pids.max on this cgroup or an ancestor is reached, incrementing that
+// cgroup's pids.events (and the hierarchical copies). Call with nothing held.
+int cgroup_pids_can_fork(void);
+// Same check for clone3(CLONE_INTO_CGROUP), where the child goes into `target`
+// rather than the caller's cgroup.
+int cgroup_pids_can_fork_into(struct cgroup *target);
+// fs/tmp/cgroup2.inc: the cgroup a cgroup2 directory fd names, retained (NULL
+// when `fd` is not a cgroup2 directory).
+struct cgroup *cgroup2_fd_cgroup(struct fd *fd);
+// Does the caller have write access to `cgroup.procs` at the common ancestor
+// of `from` and `to`? Linux's delegation rule for cgroup.procs writes and
+// clone3's CLONE_INTO_CGROUP.
+int cgroup2_procs_write_permission(struct cgroup *from, struct cgroup *to);
+
 // ---- checkpoint ----
 // A cgroup's settings and counts, as the image holds them. Which processes are
 // in it is saved with it (fs/tmp/cgroup2.inc, which walks the directories).
+#define CGROUP_EVENT_COUNT 6
 struct cgroup_saved {
     uint8_t subtree_control;
     uint8_t freeze;
+    uint8_t threaded;
     uint8_t oom_group;
     uint64_t mem_max, swap_max; // pages, UINT64_MAX for none
     uint64_t mem_peak;
-    uint64_t events[4], events_local[4];
+    uint64_t mem_high, mem_low, mem_min; // pages, UINT64_MAX for none / 0 for low/min
+    uint64_t pids_max, pids_peak;        // tasks, UINT64_MAX for none
+    uint64_t pids_events, pids_events_local;
+    uint64_t cpu_max_quota, cpu_max_period, cpu_weight;
+    uint32_t io_weight;
+    char io_max_text[256];
+    uint64_t psi_some_total_ns;
+    uint64_t events[CGROUP_EVENT_COUNT], events_local[CGROUP_EVENT_COUNT];
 };
 struct cgroup_member {
     pid_t_ pid;             // the process's, on the whole machine

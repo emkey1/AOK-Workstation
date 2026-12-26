@@ -21,6 +21,7 @@ kernel_src = files(
     'log.c',
 
     'fork.c',
+    'cgroup_ns.c',
     'exec.c',
     'native.c',
     'native_bench.c',

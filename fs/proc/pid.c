@@ -5,6 +5,7 @@
 #ifdef __APPLE__
 #include <mach/mach.h>
 #endif
+#include "kernel/cgroup_ns.h"
 #include "kernel/net_ns.h"
 #include "kernel/pid_ns.h"
 #include "kernel/user_ns.h"
@@ -1074,7 +1075,15 @@ static int proc_pid_cgroup_show(struct proc_entry *entry, struct proc_data *buf)
     char v2_path[MAX_PATH] = "/";
     struct task *task = proc_get_task(entry);
     if (task != NULL) {
-        cgroup_path_of_task(task, v2_path, sizeof(v2_path));
+        char full_path[MAX_PATH] = "/";
+        cgroup_path_of_task(task, full_path, sizeof(full_path));
+        // Linux shows paths relative to the READER's cgroup namespace root.
+        if (current != NULL && current->cgroup_ns != NULL) {
+            if (!cgroup_ns_relative(current->cgroup_ns, full_path, v2_path, sizeof(v2_path)))
+                snprintf(v2_path, sizeof(v2_path), "/");
+        } else {
+            snprintf(v2_path, sizeof(v2_path), "%s", full_path);
+        }
         proc_put_task(task);
     }
     proc_printf(buf, "0::%s\n", v2_path);
@@ -2026,13 +2035,14 @@ struct proc_ns_type {
 // tests/manual/namespace_errno.c holds them to it.
 //
 // The same goes for every other kind: what is listed here can be made. So
-// there is no "cgroup" and no "time" (nor "time_for_children") -- AOK has
-// neither kind, and a kernel built without them has no file for them. While
-// they were listed, bubblewrap's --unshare-cgroup-try (and so --unshare-all)
-// read ns/cgroup as "supported", asked for CLONE_NEWCGROUP and stopped at
-// "Creating new namespace failed"; systemd's ProtectControlGroups=private
-// reads it the same way.
+// there is no "time" (nor "time_for_children") -- AOK has no time namespace.
+// "cgroup" is listed because CLONE_NEWCGROUP is real: a cgroup namespace
+// roots /proc/<pid>/cgroup and cgroup2 mounts at the caller's cgroup.
+// While "cgroup" was listed with unshare(CLONE_NEWCGROUP) still ENOSYS,
+// bubblewrap's --unshare-cgroup-try (and so --unshare-all) and systemd's
+// ProtectControlGroups=private stopped at "Creating new namespace failed".
 static const struct proc_ns_type proc_ns_types[] = {
+    {"cgroup", 4026531835, CLONE_NEWCGROUP_},
     {"ipc", 4026531839, CLONE_NEWIPC_},
     {"mnt", 4026531840, CLONE_NEWNS_},
     {"net", 4026531992, CLONE_NEWNET_},
@@ -2075,7 +2085,8 @@ static unsigned long proc_ns_inode_retain(struct task *task, unsigned index, voi
     if (ns_out != NULL)
         *ns_out = NULL;
     if (nstype != CLONE_NEWUTS_ && nstype != CLONE_NEWIPC_ && nstype != CLONE_NEWNS_ &&
-            nstype != CLONE_NEWUSER_ && nstype != CLONE_NEWPID_ && nstype != CLONE_NEWNET_)
+            nstype != CLONE_NEWUSER_ && nstype != CLONE_NEWPID_ && nstype != CLONE_NEWNET_ &&
+            nstype != CLONE_NEWCGROUP_)
         return inode;
     // Not a plain lock: see task_lock_unless_exiting.
     if (!task_lock_unless_exiting(task))
@@ -2107,6 +2118,16 @@ static unsigned long proc_ns_inode_retain(struct task *task, unsigned index, voi
             inode = task->net_ns->inode;
         if (ns_out != NULL)
             *ns_out = net_ns_retain(task->net_ns);
+        unlock(&task->general_lock);
+        return inode;
+    }
+    if (nstype == CLONE_NEWCGROUP_) {
+        if (task->cgroup_ns != NULL)
+            inode = task->cgroup_ns->inode;
+        else
+            inode = cgroup_ns_initial_inum();
+        if (ns_out != NULL)
+            *ns_out = cgroup_ns_retain(task->cgroup_ns);
         unlock(&task->general_lock);
         return inode;
     }
@@ -2153,6 +2174,8 @@ static void proc_ns_release(unsigned index, void *ns) {
         pid_ns_release(ns);
     else if (proc_ns_types[index].nstype == CLONE_NEWNET_)
         net_ns_release(ns);
+    else if (proc_ns_types[index].nstype == CLONE_NEWCGROUP_)
+        cgroup_ns_release(ns);
 }
 
 static int proc_pid_ns_readlink(struct proc_entry *entry, char *buf) {

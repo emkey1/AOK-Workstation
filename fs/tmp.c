@@ -13,6 +13,7 @@
 #include "kernel/fs.h"
 #include "kernel/posix_acl.h"
 #include "kernel/cgroup.h"
+#include "kernel/cgroup_ns.h"
 #include "kernel/xattr.h"
 #include "fs/path.h"
 #include "kernel/inotify.h"
