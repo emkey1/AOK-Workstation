@@ -8,7 +8,6 @@
 #import "GuestCommandRunner.h"
 #import "AppDelegate.h"
 #include "kernel/init.h"
-#include "fs/fake-db.h"
 
 // Shortcuts commands run under the native zsh: it starts in host time rather
 // than emulated time, which matters for an intent the user is waiting on.
@@ -129,18 +128,26 @@ static NSString *ISHCommandOutputText(const char *bytes, size_t len, BOOL trunca
         if (claimed != UIBackgroundTaskInvalid)
             [app endBackgroundTask:claimed];
     };
-    assertion = [app beginBackgroundTaskWithName:@"shortcuts-run-command" expirationHandler:endAssertion];
+    assertion = [app beginBackgroundTaskWithName:@"shortcuts-run-command" expirationHandler:^{
+        ISHSuspendGuardWorkExpired();
+        endAssertion();
+    }];
 
+    // A background-launched intent can arrive with the suspension quiesce gate
+    // engaged (the suspend guard freezes fakefs before iOS suspends the app),
+    // and the command would park on it.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!ISHSuspendGuardWorkBegan())
+            endAssertion();
+    });
     dispatch_async(ISHShortcutCommandQueue(), ^{
         ISHGuestCommandOutcome *outcome = [self runCommandOnQueue:command timeoutSeconds:timeoutSeconds];
         // Re-arm the suspend guard BEFORE dropping our assertion: if the app is
         // still backgrounded, whatever comes after us must not be a suspension
         // that lands while a fakefs transaction holds a SQLite lock
-        // (0xdead10cc). The guard's expiration handler re-quiesces on cue; if
-        // the original scene-driven guard is still armed this is a no-op.
+        // (0xdead10cc). The guard's expiration handler re-quiesces on cue.
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground)
-                ISHSuspendGuardEnterBackground();
+            ISHSuspendGuardWorkEnded();
             endAssertion();
         });
         completion(outcome);
@@ -157,13 +164,6 @@ static NSString *ISHCommandOutputText(const char *bytes, size_t len, BOOL trunca
         outcome.failureReason = [NSString stringWithFormat:NSLocalizedString(@"The guest system could not boot (error %ld). Open AOK-Workstation once to finish setup.", @"Shortcuts Run Command failure; %ld is an error number"), (long) bootErr];
         return outcome;
     }
-
-    // A background-launched intent can arrive with the suspension quiesce gate
-    // engaged (the suspend guard freezes fakefs before iOS suspends the app).
-    // New transactions would park on it until the 5 s max-hold timer fires;
-    // lift it up front instead, exactly as ISHSuspendGuardEnterForeground does.
-    // Idempotent when the gate is not engaged.
-    fakefs_suspend_quiesce_end();
 
     // "Open Everything as Default User": run as the same account the user's
     // own workspace terminals sign in as, via su and that account's login

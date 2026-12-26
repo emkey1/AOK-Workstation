@@ -232,6 +232,20 @@ after five seconds, because a backgrounded-but-alive app that stays frozen is a
 different bug — the symptom was `sshd` accepting connections while sessions hung
 before ever reaching a shell.
 
+**It has to be told, and telling it is the hard part.** iOS gives one warning
+before it suspends an app: the expiration of a background-task assertion. So
+`app/SuspendGuard.m` lives by a single rule — *the gate is open only in the
+foreground, or under an assertion with time left on it* — and every later kill
+came from a way of being in the background that broke it. An assertion spent and
+not replaced. A launch in the background, where no window ever reports leaving
+and iOS suspends the app two seconds after boot. An external display still in
+front when the phone's own window goes. A flag that said location updates were
+keeping the app alive after iOS had paused them; the guard now asks iOS how much
+time is left instead of asking the app what it believes. The order matters too:
+when the assertion expires, the gate closes and the assertion goes back *before*
+the guard asks for another one. Asking is a call to another process, and iOS
+does not wait long for its assertion.
+
 Three commits in build 549 took it from a recurring crash — 41 reports across
 builds 516–545 — to a rare one. The rare one was the gate's own limit: it waits
 two seconds, and a transaction holding its lock across a host rename that iOS

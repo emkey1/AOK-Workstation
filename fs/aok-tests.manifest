@@ -464,6 +464,7 @@ native_sed.c                   run
 native_dash_patterns.c         run
 native_fnmatch_applets.c       run
 native_zsh_blocked_sigchld.c   run
+native_zsh_describe_twice.c    run
 native_stty.c                  run
 native_ln.c                    run
 native_tar_quoting.c           run

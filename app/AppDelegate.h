@@ -98,18 +98,35 @@ extern NSString * _Nonnull const ProcessExitedNotification;
 
 // Suspension handling for the fakefs; implemented in SuspendGuard.m.
 //
-// These must be driven from the SCENE delegate. This app adopts UIScene, and
-// UIKit does not call applicationDidEnterBackground: / willEnterForeground: on
-// the application delegate in a scene-based app, so hanging the work off those
-// leaves it silently never running.
+// These are driven by the SCENES. This app adopts UIScene, and UIKit does not
+// call applicationDidEnterBackground: / willEnterForeground: on the application
+// delegate in a scene-based app, so hanging the work off those leaves it
+// silently never running. ISHSuspendGuardStart watches every scene; call it once,
+// before anything boots.
 //
 // EnterBackground takes a background-task assertion whose expiration handler is
 // the closest thing iOS gives to an "about to be suspended" signal, and that is
 // where the fakefs is quiesced so no SQLite lock is held across suspension
 // (RUNNINGBOARD 0xdead10cc). EnterForeground lifts the gate. Both are safe to
 // call repeatedly.
+void ISHSuspendGuardStart(void);
 void ISHSuspendGuardEnterBackground(void);
 void ISHSuspendGuardEnterForeground(void);
+// The other ways to be in the background with a guest that is running. Each
+// does nothing in the foreground.
+//
+// The guest has just booted: iOS launches the app in the background too, and
+// then no scene ever reports leaving. Any thread, under an assertion.
+void ISHSuspendGuardBooted(void);
+// iOS has woken the app to do something (a Shortcuts command); its assertion is
+// about to end with it still going; it is done. Main thread, under that
+// assertion. ...Began returns whether the assertion has any time to it. One that
+// has none must be ended: iOS kills an app that sits on it.
+bool ISHSuspendGuardWorkBegan(void);
+void ISHSuspendGuardWorkExpired(void);
+void ISHSuspendGuardWorkEnded(void);
+// Location updates or music started or stopped. Main thread.
+void ISHSuspendGuardKeepAliveChanged(void);
 
 // ---- suspend to disk (kernel/checkpoint.c) --------------------------------
 //

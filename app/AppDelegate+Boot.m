@@ -1279,6 +1279,7 @@ static intptr_t BootStartInit(NSString *bootRoot, NSString *guestABI, BOOL swapE
             // launch, before any scene existed to arm the suspend guard.
             ISHRunHoldingBackgroundAssertion(@"boot", ^{
                 bootError = [delegate boot];
+                ISHSuspendGuardBooted();
             });
         } else {
             bootError = RecordBootFailure(_ESRCH,

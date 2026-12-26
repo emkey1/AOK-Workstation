@@ -18,6 +18,7 @@
 #include "fs/sockrestart.h"
 #include "kernel/checkpoint.h"
 #include "kernel/swap.h"
+#include "fs/virtgpu.h"
 
 // Assertion held from backgrounding until either suspension is imminent (its
 // expiration handler fires) or we come back to the foreground.
@@ -61,6 +62,8 @@ static const char *ISHBackgroundKeepAlive(void) {
 }
 
 static void ISHBeginSuspendGuardAssertion(void);
+static void ISHQuiesceForSuspension(void);
+static void ISHBackgroundTimeIsUp(void);
 static void ISHQuiesceHoldElapsed(unsigned generation);
 // The gate is engaged by ISHQuiesceForSuspension and has not been lifted
 // since; which engagement, so that a look scheduled by an earlier one does
@@ -69,26 +72,68 @@ static void ISHQuiesceHoldElapsed(unsigned generation);
 static bool ishQuiesced;
 static unsigned ishQuiesceGeneration;
 static bool ishQuiesceStayLogged;
+// The app has been in front since launch, and has reported leaving since it was
+// last there. Main thread.
+static bool ishWasInFront;
+static bool ishBackgroundEntered;
 
-// Watch for the NEXT suspension.
+static bool ISHInBackground(void) {
+    return UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
+}
+
+// Whether the guard's assertion is worth anything. One taken once the
+// background time has run out is no assertion: its expiration fires at once.
+static bool ISHSuspendGuardHasRunway(void) {
+    return suspendGuardTask != UIBackgroundTaskInvalid &&
+           UIApplication.sharedApplication.backgroundTimeRemaining >= kISHQuiesceMinRunwaySeconds;
+}
+
+// Get ready for a suspension that nothing has announced. Main thread; does
+// nothing in the foreground, or while the guard is already armed or the
+// filesystem already quiesced.
 //
-// The guard's assertion is the only warning iOS gives, and it is spent once it
-// expires. An app that went on running after that -- kept alive by location
-// updates or audio, or simply given more time -- was later suspended with
-// nothing quiescing the filesystem first, in the middle of whatever transaction
-// the guest or the DNS refresh had open: RUNNINGBOARD 0xdead10cc, eight times on
-// 554 and 555 in two weeks. So for as long as we stay backgrounded, hold a fresh
-// assertion. The listening sockets are recorded again because lifting the gate
-// put them back.
-static void ISHRearmSuspendGuardIfBackgrounded(void) {
-    if (UIApplication.sharedApplication.applicationState != UIApplicationStateBackground)
-        return;
-    if (suspendGuardHeld)
+// Everything below rests on one rule:
+//
+//     the gate is open  =>  in front, or an assertion held with time left on it
+//
+// The guard used to be armed only by a window reporting that it had gone to the
+// background, and there are ways to be in the background that no window
+// reports. iOS launches the app there (a background launch: the boot's own
+// assertion ends with the boot, and the guest was running unguarded when iOS
+// suspended it two seconds later); the last window in front is closed rather
+// than left; music stops, or iOS pauses location updates, after the assertion
+// was spent. Each was RUNNINGBOARD 0xdead10cc waiting for a guest task to be
+// writing at that moment. A 578 was killed 3.5 s into a launch (iPad14,3,
+// 2026-12-25), and a 577 after 111 minutes with the gate open too, by which of
+// these its report does not say (iPhone17,2, 2026-12-26).
+static void ISHArmSuspendGuard(const char *why) {
+    if (!ISHInBackground() || suspendGuardHeld || ishQuiesced)
         return;
     suspendGuardHeld = true;
-    unsigned saved = sockrestart_on_suspend();
-    os_log(ISHSuspendLog(), "still backgrounded: guard re-armed, %{public}u listening sockets recorded", saved);
     ISHBeginSuspendGuardAssertion();
+    NSTimeInterval left = UIApplication.sharedApplication.backgroundTimeRemaining;
+    os_log(ISHSuspendLog(), "guard armed in the background (%{public}s), %{public}.1fs left", why, MIN(left, 9999));
+    if (ISHSuspendGuardHasRunway())
+        return;
+    ISHBackgroundTimeIsUp();
+    ISHEndSuspendGuard();
+}
+
+// Let the guest write again, in the background. The caller holds something that
+// keeps iOS from suspending us. Main thread.
+static void ISHLiftQuiesceUnderGuard(void) {
+    ishQuiesced = false;
+    fakefs_suspend_quiesce_end();
+    swap_quiesce_end();
+    // Rebuild the listeners too. Not because they were damaged -- if this runs,
+    // iOS never froze us, or has let us run again -- but so the saved list does
+    // not stay populated across into the next backgrounding, where it would
+    // suppress a fresh save. Then record them again for the next suspension,
+    // because rebuilding put them back.
+    unsigned rebuilt = sockrestart_on_resume();
+    unsigned saved = sockrestart_on_suspend();
+    os_log(ISHSuspendLog(), "gate lifted in the background: %{public}u listening sockets rebuilt, %{public}u recorded",
+           rebuilt, saved);
 }
 
 // Suspension looks imminent: park new fakefs transactions and drain the ones in
@@ -97,6 +142,10 @@ static void ISHQuiesceForSuspension(void) {
     ishQuiesced = true;
     ishQuiesceStayLogged = false;
     unsigned generation = ++ishQuiesceGeneration;
+    // Normally done as the app went to the background, and then this does
+    // nothing. A launch in the background had no such moment, and its servers
+    // were not listening yet when the guard was armed.
+    sockrestart_on_suspend();
     unsigned stragglers = 0;
     bool drained = fakefs_suspend_quiesce_begin(2000, &stragglers);
     // The pager writes guest memory to a file, so it needs the same treatment
@@ -125,17 +174,15 @@ static void ISHQuiesceForSuspension(void) {
     });
 }
 
-// The gate has been engaged for kISHQuiesceMaxHoldSeconds and we are still
-// running. Main thread.
+// The gate has been engaged for kISHQuiesceMaxHoldSeconds, or something says it
+// is keeping the app alive, and we are still running. Main thread.
 //
 // Staying quiesced for as long as the app sits in the background is not
 // harmless: an incoming ssh session is accepted and then blocks before it can
 // reach a shell, because fork, exec, PAM and the home directory all need a
 // fakefs transaction, so the device silently stops serving while looking
-// perfectly healthy. So the gate comes off again -- but ONLY with something
-// holding off the suspension, and that is the rule this function exists for:
-//
-//     the gate is open  =>  foreground, or kept alive, or an assertion held
+// perfectly healthy. So the gate comes off again -- but only with something
+// holding off the suspension; see the rule at ISHArmSuspendGuard.
 //
 // It used to lift the gate first, from a background queue, and take the next
 // assertion afterwards on the main thread. Between the two nothing held iOS
@@ -146,17 +193,14 @@ static void ISHQuiesceForSuspension(void) {
 // db_commit -> sqlite3_step while the main thread was still in
 // beginBackgroundTask for the re-arm.
 //
-// An assertion taken once the background time has run out is no assertion --
-// its expiration fires at once -- so it counts only with time left on it.
-// With none to be had, iOS may suspend at any moment, and the right state for
-// that is the one we are in: stay quiesced, and look again.
+// With no time to be had, iOS may suspend at any moment, and the right state
+// for that is the one we are in: stay quiesced, and look again.
 static void ISHQuiesceHoldElapsed(unsigned generation) {
     // Lifted since (the foreground does it), or engaged again by a later
     // quiesce, which scheduled a look of its own.
     if (!ishQuiesced || generation != ishQuiesceGeneration)
         return;
-    UIApplication *application = UIApplication.sharedApplication;
-    if (application.applicationState != UIApplicationStateBackground) {
+    if (!ISHInBackground()) {
         // On the way to the foreground: ISHSuspendGuardEnterForeground lifts
         // the gate. Lifting it here as well costs nothing and covers a
         // transition that has not reported yet.
@@ -165,49 +209,27 @@ static void ISHQuiesceHoldElapsed(unsigned generation) {
         swap_quiesce_end();
         return;
     }
-    const char *keepAlive = ISHBackgroundKeepAlive();
-    if (keepAlive == NULL) {
-        bool began = !suspendGuardHeld;
-        if (began) {
-            suspendGuardHeld = true;
-            ISHBeginSuspendGuardAssertion();
-        }
-        NSTimeInterval left = application.backgroundTimeRemaining;
-        if (suspendGuardTask == UIBackgroundTaskInvalid || left < kISHQuiesceMinRunwaySeconds) {
-            if (began)
-                ISHEndSuspendGuard();
-            if (!ishQuiesceStayLogged)
-                os_log(ISHSuspendLog(), "still running after %{public}.0fs quiesced, with %{public}.1fs of background time: staying quiesced",
-                       kISHQuiesceMaxHoldSeconds, left);
-            ishQuiesceStayLogged = true;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                         (int64_t) (kISHQuiesceMaxHoldSeconds * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                ISHQuiesceHoldElapsed(generation);
-            });
-            return;
-        }
+    bool began = !suspendGuardHeld;
+    if (began) {
+        suspendGuardHeld = true;
+        ISHBeginSuspendGuardAssertion();
     }
-    ishQuiesced = false;
-    fakefs_suspend_quiesce_end();
-    swap_quiesce_end();
-    // Rebuild the listeners here too. Not because they were damaged -- if this
-    // runs, iOS never froze us -- but so the saved list does not stay populated
-    // across into the next backgrounding, where it would suppress a fresh save.
-    os_log(ISHSuspendLog(), "listening sockets rebuilt (never suspended): %{public}u",
-           sockrestart_on_resume());
-    if (keepAlive != NULL) {
-        os_log(ISHSuspendLog(), "still running after %{public}.0fs backgrounded, kept alive by %{public}s; gate lifted",
-               kISHQuiesceMaxHoldSeconds, keepAlive);
-        ISHRearmSuspendGuardIfBackgrounded();
+    if (!ISHSuspendGuardHasRunway()) {
+        if (began)
+            ISHEndSuspendGuard();
+        if (!ishQuiesceStayLogged)
+            os_log(ISHSuspendLog(), "still running after quiescing, with %{public}.1fs of background time: staying quiesced",
+                   UIApplication.sharedApplication.backgroundTimeRemaining);
+        ishQuiesceStayLogged = true;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                     (int64_t) (kISHQuiesceMaxHoldSeconds * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            ISHQuiesceHoldElapsed(generation);
+        });
         return;
     }
-    // The assertion taken above is the guard for the next suspension, and the
-    // listening sockets are recorded again because lifting the gate put them
-    // back.
-    unsigned saved = sockrestart_on_suspend();
-    os_log(ISHSuspendLog(), "still running after %{public}.0fs backgrounded; gate lifted under a new assertion, %{public}u listening sockets recorded",
-           kISHQuiesceMaxHoldSeconds, saved);
+    ISHLiftQuiesceUnderGuard();
+    os_log(ISHSuspendLog(), "still running after quiescing; gate lifted under a new assertion");
 }
 
 // The save that the guard's expiration deferred to has finished, or run out of
@@ -216,43 +238,63 @@ static void ISHQuiesceIfDeferredForSave(void) {
     if (!ishQuiesceDeferredForSave)
         return;
     ishQuiesceDeferredForSave = false;
-    if (UIApplication.sharedApplication.applicationState != UIApplicationStateBackground)
+    if (!ISHInBackground())
         return;
     os_log(ISHSuspendLog(), "session save done after the guard expired; quiescing now");
     ISHQuiesceForSuspension();
+}
+
+// Background time is up: iOS wants the caller's assertion back, and may suspend
+// the app as soon as it has it. The caller ends it when this returns. Main
+// thread.
+//
+// Nothing here may ask iOS for another assertion. That is a call to another
+// process, and it waits for the answer: on a loaded machine it took over five
+// seconds, with the gate still open, and iOS killed the app for not giving back
+// the expired one (0x2182bad2, in the simulator, 2026-12-26). Once the gate is
+// closed and the assertion is back there is no hurry.
+static void ISHBackgroundTimeIsUp(void) {
+    if (atomic_load(&ishSessionSaveInFlight)) {
+        // Quiescing the filesystem under a save would stall the very work
+        // the other assertion is holding time open for. But not quiescing at
+        // all left nothing to do it later: the save finished, thawed the
+        // guest, and the app was suspended with transactions open. The save
+        // quiesces when it ends instead.
+        ishQuiesceDeferredForSave = true;
+        os_log(ISHSuspendLog(), "the session save is still writing; quiescing when it finishes");
+        return;
+    }
+    if (ishQuiesced)
+        return;
+    ISHQuiesceForSuspension();
+    // Something may be keeping the app running all the same: music, or location
+    // updates. Then it is not about to be suspended, and a filesystem frozen
+    // for kISHQuiesceMaxHoldSeconds would only stall the guest, so look again
+    // at once. What the player and the location device say is only a reason to
+    // look: they know what they asked for, not whether iOS is honouring it, and
+    // the location device went on saying yes after iOS had paused its updates.
+    if (ISHBackgroundKeepAlive() != NULL) {
+        unsigned generation = ishQuiesceGeneration;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ISHQuiesceHoldElapsed(generation);
+        });
+    }
 }
 
 // The assertion itself. suspendGuardHeld is already set by the caller.
 static void ISHBeginSuspendGuardAssertion(void) {
     suspendGuardTask = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"fakefs-quiesce"
                                                                   expirationHandler:^{
-        const char *keepAlive = ISHBackgroundKeepAlive();
-        if (atomic_load(&ishSessionSaveInFlight)) {
-            // Quiescing the filesystem under a save would stall the very work
-            // the other assertion is holding time open for. But not quiescing at
-            // all left nothing to do it later: the save finished, thawed the
-            // guest, and the app was suspended with transactions open. The save
-            // quiesces when it ends instead.
-            ishQuiesceDeferredForSave = true;
-            os_log(ISHSuspendLog(), "assertion expired while the session save is still writing; quiescing when it finishes");
-        } else if (keepAlive != NULL) {
-            // Still running, so not quiescing. Watch for the suspension that
-            // comes when this stops.
-            os_log(ISHSuspendLog(), "assertion expired, still kept alive by %{public}s; not quiescing", keepAlive);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                         (int64_t) (kISHQuiesceMaxHoldSeconds * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                ISHRearmSuspendGuardIfBackgrounded();
-            });
-        } else {
-            ISHQuiesceForSuspension();
-        }
+        const char *keepAlive = ISHBackgroundKeepAlive() ?: "nothing we know of";
+        NSTimeInterval left = UIApplication.sharedApplication.backgroundTimeRemaining;
+        os_log(ISHSuspendLog(), "assertion expired, %{public}.1fs left, kept alive by %{public}s", MIN(left, 9999), keepAlive);
+        ISHBackgroundTimeIsUp();
         ISHEndSuspendGuard();
     }];
 }
 
-// Driven from the SCENE delegate; see the note in AppDelegate.h for why it
-// cannot live in applicationDidEnterBackground:.
+// Driven by the scenes; see the note in AppDelegate.h for why it cannot live in
+// applicationDidEnterBackground:.
 void ISHSuspendGuardEnterBackground(void) {
     UIApplication *application = UIApplication.sharedApplication;
     // A fakefs transaction holds a SQLite file lock for its whole duration, and
@@ -261,15 +303,23 @@ void ISHSuspendGuardEnterBackground(void) {
     // take an assertion: its expiration handler is iOS telling us the extra
     // time is up, which is the closest thing to an "about to be suspended"
     // signal, and that is where we get the filesystem to a lock-free state.
-    // Arm once. Every scene reports its own transition, so with more than one
-    // window they all observe "everything is backgrounded" and all call in
-    // here; without this each would take an assertion and only the last would
-    // be tracked, leaking the earlier ones (observed on device as the whole
-    // background/quiesce sequence logged twice).
-    if (suspendGuardHeld)
+    // Once for each time the app leaves the front. Every scene reports its own
+    // transition, so with more than one window they all observe "everything is
+    // backgrounded" and all call in here; without this each would take an
+    // assertion and only the last would be tracked, leaking the earlier ones
+    // (observed on device as the whole background/quiesce sequence logged
+    // twice).
+    if (ishBackgroundEntered) {
+        ISHArmSuspendGuard("another window left");
         return;
-    suspendGuardHeld = true;
+    }
+    ishBackgroundEntered = true;
     os_log(ISHSuspendLog(), "backgrounded, holding assertion until suspension is imminent");
+    // A shell command from Shortcuts lands here too, and may find it armed.
+    if (!suspendGuardHeld) {
+        suspendGuardHeld = true;
+        ISHBeginSuspendGuardAssertion();
+    }
 
     // Record every listening socket NOW, not when suspension looks imminent.
     //
@@ -394,15 +444,105 @@ void ISHSuspendGuardEnterBackground(void) {
     }
     [ISHDiagnosticsStore recordBreadcrumb:@"application.sockrestartSaved"
                                   details:@{@"listeners": @(savedListeners)}];
-    // Only quiesce if nothing is keeping us alive, and not under a save; see
-    // the expiration handler.
-    ISHBeginSuspendGuardAssertion();
+}
+
+// The app may have stopped being in front without saying so: a window closed,
+// or the external display's went. Main thread.
+static void ISHSceneLeft(UIScene *leaving) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        // Only a window in front is a reason to wait. One that is neither in
+        // front nor in the background is not attached to anything, and may
+        // never report either.
+        if (scene != leaving && (scene.activationState == UISceneActivationStateForegroundActive ||
+                                 scene.activationState == UISceneActivationStateForegroundInactive))
+            return;
+    }
+    // iOS refuses GPU work from here on, and MoltenVK took a refusal for a
+    // lost GPU: hold the guest's GPU work until a window comes back.
+    virtgpu_set_background(true);
+    if (ishWasInFront && !ishBackgroundEntered)
+        ISHSuspendGuardEnterBackground();
+    else
+        ISHArmSuspendGuard("a window left");
+}
+
+void ISHSuspendGuardStart(void) {
+    // Notifications, not the scene delegates' methods: there is more than one
+    // kind of scene, and the external display's never called here. It is still
+    // in front when the phone's own window reports leaving, so that one waited
+    // for it, and nothing armed the guard at all. All of these are posted on the
+    // main thread.
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:UISceneDidEnterBackgroundNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) { ISHSceneLeft(note.object); }];
+    [center addObserverForName:UISceneDidDisconnectNotification object:nil queue:nil
+                    usingBlock:^(NSNotification *note) { ISHSceneLeft(note.object); }];
+    [center addObserverForName:UISceneWillEnterForegroundNotification object:nil queue:nil
+                    usingBlock:^(__unused NSNotification *note) {
+        virtgpu_set_background(false);
+        ISHSuspendGuardEnterForeground();
+    }];
+    // Music stopping is a suspension coming, with no other word of it.
+    [center addObserverForName:ISHAudioPlayerStateDidChangeNotification object:nil queue:nil
+                    usingBlock:^(__unused NSNotification *note) { ISHSuspendGuardKeepAliveChanged(); }];
+}
+
+void ISHSuspendGuardKeepAliveChanged(void) {
+    if (ISHBackgroundKeepAlive() == NULL)
+        ISHArmSuspendGuard("nothing keeps the app alive now");
+}
+
+void ISHSuspendGuardBooted(void) {
+    if (NSThread.isMainThread) {
+        ISHArmSuspendGuard("booted in the background");
+        return;
+    }
+    // The boot's own assertion ends when we return, so carry one across.
+    UIApplication *application = UIApplication.sharedApplication;
+    UIBackgroundTaskIdentifier across = [application beginBackgroundTaskWithName:@"boot-guard" expirationHandler:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ISHArmSuspendGuard("booted in the background");
+        [application endBackgroundTask:across];
+    });
+}
+
+bool ISHSuspendGuardWorkBegan(void) {
+    if (!ISHInBackground())
+        return true;
+    // iOS is running the app for this work, which needs the filesystem. The
+    // caller's assertion holds off a suspension for as long as it lasts, which
+    // is no time at all when background time ran out a moment ago. Then the
+    // work waits at the gate: ISHQuiesceHoldElapsed keeps asking, and iOS
+    // starts a new allowance about five seconds after the last one.
+    NSTimeInterval left = UIApplication.sharedApplication.backgroundTimeRemaining;
+    bool runway = left >= kISHQuiesceMinRunwaySeconds;
+    os_log(ISHSuspendLog(), "work in the background, %{public}.1fs left, quiesced=%{public}d", MIN(left, 9999), ishQuiesced);
+    if (ishQuiesced && runway)
+        ISHLiftQuiesceUnderGuard();
+    return runway;
+}
+
+void ISHSuspendGuardWorkExpired(void) {
+    // The guard's own assertion, when it holds one, expires with this one and
+    // says the same.
+    if (ISHInBackground() && !suspendGuardHeld)
+        ISHBackgroundTimeIsUp();
+}
+
+void ISHSuspendGuardWorkEnded(void) {
+    if (!ISHInBackground())
+        return;
+    // The guest has moved on since the session was saved, if it was.
+    ishBackgroundEntered = false;
+    ISHSuspendGuardEnterBackground();
 }
 
 void ISHSuspendGuardEnterForeground(void) {
     // Back before the save it was waiting for finished: there is no suspension
     // to quiesce for.
     ishQuiesceDeferredForSave = false;
+    ishWasInFront = true;
+    ishBackgroundEntered = false;
     // Lift the gate before anything else: guest tasks may be parked on it.
     ishQuiesced = false;
     fakefs_suspend_quiesce_end();

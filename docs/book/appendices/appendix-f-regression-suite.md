@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-740 C programs in `tests/manual/`, of which **683 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+741 C programs in `tests/manual/`, of which **684 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -305,6 +305,7 @@ does not say what it is for.
 | `native_tar_quoting.c` | yes | native_tar_quoting.c -- SmallCLUE's tar names against GNU tar 1.35's. |
 | `native_tz_roots.c` | yes | native_tz_roots.c -- native programs read their own time zone, whatever another native program read a moment before. |
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
+| `native_zsh_describe_twice.c` | yes | native_zsh_describe_twice.c -- native zsh completion interrupted with its list unread, then used again |
 | `netlink_audit.c` | yes | netlink_audit.c — regression lock for minimal NETLINK_AUDIT support. |
 | `netlink_blocking_recv.c` | yes | netlink_blocking_recv.c -- a BLOCKING receive on an AF_NETLINK socket with nothing queued must wait, the way Linux's skb_recv_datagram does,... |
 | `netlink_opener_caps.c` | yes | netlink_opener_caps.c -- a request to change the network's configuration arrives on a netlink socket, and a socket is easily handed on or kept... |

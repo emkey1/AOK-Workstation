@@ -11,6 +11,7 @@
 #include "kernel/fs.h"
 #include "fs/dev.h"
 #include "util/sync.h"
+#import "AppDelegate.h"
 #import "LocationDevice.h"
 
 // Whether background location updates are actually running; see the contract in
@@ -130,8 +131,26 @@ BOOL CLIsAuthorized(CLAuthorizationStatus status) {
     if (status == kCLAuthorizationStatusAuthorizedAlways || status == kCLAuthorizationStatusAuthorizedWhenInUse) {
         NSLog(@"got auth, starting updates");
         [manager startUpdatingLocation];
-        atomic_store(&location_updates_running, true);
+        [self setUpdatesRunning:true];
+    } else {
+        [self setUpdatesRunning:false];
     }
+}
+
+// iOS pauses the updates of a device that is not moving, and from then on
+// nothing keeps the app running in the background.
+- (void)locationManagerDidPauseLocationUpdates:(CLLocationManager *)manager {
+    [self setUpdatesRunning:false];
+}
+
+- (void)locationManagerDidResumeLocationUpdates:(CLLocationManager *)manager {
+    [self setUpdatesRunning:true];
+}
+
+// The delegate's calls come on the main thread, where the manager was made.
+- (void)setUpdatesRunning:(bool)running {
+    atomic_store(&location_updates_running, running);
+    ISHSuspendGuardKeepAliveChanged();
 }
 
 @end
