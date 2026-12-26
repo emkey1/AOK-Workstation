@@ -1,8 +1,10 @@
 # AOK kernel compatibility layer
 
-A custom kernel/compatibility layer for **emkey1/AOK-Workstation** that adds
-native overlayfs and completes cgroup2, installable into **any rootfs**
-(Alpine, Devuan, Debian, Ubuntu, Arch, ...).
+A custom kernel/compatibility layer for **emkey1/AOK-Workstation** that
+completes cgroup2, installable into **any rootfs** (Alpine, Devuan, Debian,
+Ubuntu, Arch, ...). Rebased onto upstream `working` @ `a1796fb`, which now
+includes its own native overlayfs; this layer's duplicate overlayfs
+implementation was dropped on rebase, leaving upstream's overlayfs in place.
 
 ## Two pieces
 
@@ -24,22 +26,12 @@ The fallback binaries are built from source with `make` in
 Based on AOK `working` @ `b97ce2f` (2026-12-25); all modified translation
 units compile cleanly with meson's exact flags.
 
-### overlayfs (`fs/overlay.c`, 1146 lines)
+### overlayfs
 
-A real stacking `overlay` filesystem registered in `filesystems[]`, so it
-appears in `/proc/filesystems`, `fsopen("overlay")`, `mount(2)` and checkpoint
-restore. Works with the legacy and new mount APIs (option vocabularies added).
-
-- Multiple `lowerdir=` layers (colon-separated, `\:` escape), `upperdir=`,
-  `workdir=`, read-only overlays with no upper, Linux-identical `EINVAL` for
-  missing `lowerdir` / `upperdir` without `workdir` / unknown options.
-- Copy-up on write, `O_CREAT|O_EXCL` across all layers, copy-up of parents,
-  metadata preservation.
-- Whiteouts: character device 0/0 and OCI `.wh.<name>` markers; opaque
-  directories via `.wh..wh..opq`; merged `readdir` with dedup and shadowing.
-- `.may_block = true` (VFS re-entry via `generic_*`), lock-free `stat("")`
-  for `mount_dev()` under `mounts_lock`, unprivileged userns mounts allowed.
-- Stable overlay inode numbers and a single anonymous `st_dev` per mount.
+Upstream `working` @ `a1796fb` provides native overlayfs (`fs/overlay.c`,
+`fs/overlay/*`) — the PR builds on it rather than duplicating it. The rootfs
+layer still ships a raw FUSE 7.31 `aok-overlayfs` daemon and `libaokcompat.so`
+shim as a fallback for unpatched AOK kernels.
 
 ### cgroup2 (`kernel/cgroup.c`, `kernel/cgroup.h`, `kernel/fork.c`, `fs/proc/root.c`)
 
@@ -72,8 +64,8 @@ container runtimes:
   permission check on the common ancestor's `cgroup.procs`, `pids.max`
   enforcement on the target hierarchy, and child placement in `copy_task`.
 - Checkpoint save/restore of all new fields (`CKPT_VERSION 28`).
-- Regression tests: `tests/manual/{overlayfs,cgroup_pids,cgroup_controllers,cgroup_ns,cgroup_threaded}.c`
-  registered in `fs/aok-tests.manifest`.
+- Regression tests: `tests/manual/{cgroup_pids,cgroup_controllers,cgroup_ns,cgroup_threaded}.c`
+  registered in `fs/aok-tests.manifest` (`overlayfs.c` comes from upstream).
 
 **Honest limits** (AOK's host-driven scheduler has no CPU throttling or block
 layer): `cpu.max`, `cpu.weight` and `io.max` store and report Linux's syntax
@@ -143,10 +135,8 @@ cgroup_memory      rc=1   (1 pre-existing failure also present on unpatched AOK:
 Distro sweep on Debian 13 (trixie) arm64 with util-linux 2.41.5
 (`distro-check.sh one kernel`): `unshare-cgroup`, `mount-overlay`, `cgroup-freeze`
 and all other checks whose tools were installed pass; `unshare-time` fails
-(time namespaces intentionally absent). That sweep found and fixed two
-overlayfs bugs: `overlayfs_getpath` doubled the mount point (breaking the
-new mount API's `move_mount`), and relative option paths in a private mount
-namespace were stored with AOK's internal `MOUNT_STAGING_DIR` prefix.
+(time namespaces intentionally absent). Upstream's native overlayfs handles
+the private-mount-namespace and new-mount-API cases in that sweep.
 
 ```sh
 cd rootfs && make test       # option parser + installer scenario tests
