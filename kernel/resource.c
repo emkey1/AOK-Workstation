@@ -1217,7 +1217,7 @@ int_t sys_sched_rr_get_interval(pid_t_ pid, addr_t tp_addr) {
     return sys_sched_rr_get_interval_guest(pid, tp_addr);
 }
 
-static int_t sched_rr_get_interval(enum guest_abi abi, pid_t_ pid, guest_addr_t tp_addr) {
+static int_t rr_interval_out(enum guest_abi abi, pid_t_ pid, guest_addr_t tp_addr) {
     if (pid < 0)
         return _EINVAL;
     if (pid != 0) {
@@ -1240,11 +1240,11 @@ static int_t sched_rr_get_interval(enum guest_abi abi, pid_t_ pid, guest_addr_t 
 }
 
 int_t sys_sched_rr_get_interval_guest(pid_t_ pid, guest_addr_t tp_addr) {
-    return sched_rr_get_interval(current->abi, pid, tp_addr);
+    return rr_interval_out(current->abi, pid, tp_addr);
 }
 
 int_t sys_sched_rr_get_interval_time64(pid_t_ pid, addr_t tp_addr) {
-    return sched_rr_get_interval(GUEST_ABI_AMD64, pid, tp_addr);
+    return rr_interval_out(GUEST_ABI_AMD64, pid, tp_addr);
 }
 
 // nice(2), which i386 has as a call of its own. It answers 0, not the new value,
