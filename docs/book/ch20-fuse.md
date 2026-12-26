@@ -22,7 +22,7 @@ FUSE is a wire protocol over a character device. `/dev/fuse` is major 10, minor
 operation under the mount point becomes a request the daemon reads from that
 descriptor and answers with a write.
 
-AOK implements protocol version **7.31**, which covers both libfuse2 and
+AOK implements protocol version **7.33**, which covers both libfuse2 and
 libfuse3 daemons. The structures are `linux/fuse.h`'s, with fixed layouts on
 every guest architecture — which is worth a sentence given Chapter 12's five
 different signal frames. FUSE's ABI is explicitly sized, so the same wire format
@@ -391,8 +391,27 @@ known gaps, and both were silent failures rather than honest refusals:
   — tells a caller the interface does not exist at all, and the sparse-copy
   paths in `cp`, `tar` and `rsync` act on that difference.
 
+- **Every attribute call was refused.** Since 579 `getxattr` and its three
+  relatives reach the daemon (`fs/fuse/xattr.inc`), so `setcap`, `cp -a`,
+  `tar --xattrs` and `rsync -X` work on a mount. A call is one request, with the
+  caller's own buffer size, and nearly everything is the daemon's to judge: the
+  name, `XATTR_CREATE`, a buffer that is too short. ACLs are the odd ones. A
+  daemon that says nothing of them is handed them and asked for them, and nobody
+  acts on them. One that asks for `FUSE_POSIX_ACL` has them enforced, which is
+  what fuse-overlayfs does. Ids in an ACL, and the root a file's capabilities are
+  for, go through the connection's user namespace like any other, so that a
+  sandbox's daemon cannot hand out a capability that means something outside.
+
+  Watching Linux do it turned up a rule the name cache had missed. Before it
+  refuses anybody by a mode or an ACL it remembers, Linux asks the daemon once
+  more. Being let in by an old answer is what the daemon agreed to when it gave
+  the answer a time; being kept out by one is not. `fusefs_recheck` does the same.
+
 What is still absent, and visibly so:
 
+- **The daemon's own say in who may do what.** Linux checks modes on a FUSE
+  mount only when asked to, with `default_permissions` or `FUSE_POSIX_ACL`, and
+  otherwise leaves it to the daemon. AOK always checks them.
 - **`readdirplus`**, which returns each entry's attributes alongside its name
   and would collapse `ls -l`'s `LOOKUP` per entry into one request. Until 579
   there was nowhere to keep the answers; now there is, and it has not been done.
@@ -403,7 +422,7 @@ What is still absent, and visibly so:
   cache. Linux's page cache makes the two coherent at all times.
 
 None of those is hidden behind a plausible-looking success. `FUSE_INIT` offers a
-daemon `FUSE_DONT_MASK` and nothing else, so it is never told AOK supports a
+daemon `FUSE_DONT_MASK`, `FUSE_POSIX_ACL` and `FUSE_SETXATTR_EXT` and nothing else, so it is never told AOK supports a
 capability it does not. That is the capability-lie discipline of Chapter 40
 applied to an unfinished feature: the missing pieces are missing visibly.
 

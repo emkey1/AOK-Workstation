@@ -5,6 +5,7 @@
 
 struct fd;
 struct mount;
+struct user_namespace;
 
 // linux/xattr.h
 #define XATTR_CREATE_ 1
@@ -30,6 +31,15 @@ struct file_caps {
 // for another root -- a sandbox's, read from outside it); _EINVAL for an
 // attribute that is no valid revision at all, which fails the exec.
 int xattr_exec_file_caps(struct fd *fd, struct file_caps *caps);
+
+// A security.capability that a FUSE daemon in the user namespace `ns` keeps,
+// where the root it is for goes by that namespace's ids, as the kernel has it,
+// and the other way round. In place, in a buffer with room for
+// XATTR_CAPS_SIZE_MAX_: the length, ENODATA for one that is for nobody here, or
+// EINVAL for one that is for nobody there.
+#define XATTR_CAPS_SIZE_MAX_ 24
+ssize_t xattr_caps_from_ns(struct user_namespace *ns, void *value, size_t len);
+ssize_t xattr_caps_to_ns(struct user_namespace *ns, void *value, size_t len);
 
 // Linux's killpriv: a file that is written, truncated or chowned loses its
 // capabilities, whoever does it. No permission is asked -- the change that

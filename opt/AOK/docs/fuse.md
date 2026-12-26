@@ -1,7 +1,7 @@
 # FUSE: filesystems written as ordinary guest programs
 
 AOK-Workstation carries a real FUSE implementation — the `/dev/fuse` character device
-and a `fuse` filesystem type, speaking FUSE protocol 7.31. A FUSE daemon you
+and a `fuse` filesystem type, speaking FUSE protocol 7.33. A FUSE daemon you
 compile inside your root, against the distro's own `libfuse`, mounts and serves
 a filesystem here the same way it would on Linux.
 
@@ -60,8 +60,15 @@ gids and pids as that namespace has them.
 
 - **A daemon can take over the umask** (after build 578). `FUSE_CAP_DONT_MASK` is
   offered, and every request that creates something carries the caller's umask.
-  It is the only optional feature offered; splicing is libfuse's own. Before
-  that, a daemon that asked for it, fuse-overlayfs among them, ended at once.
+  Before that, a daemon that asked for it, fuse-overlayfs among them, ended at
+  once. Splicing is libfuse's own.
+- **Extended attributes and ACLs work** (after build 578), so `setcap`, `cp -a`,
+  `tar --xattrs` and `rsync -aAX` do on a mount whose daemon keeps them. An ACL
+  is handed to the daemon as it is. It is enforced only for a daemon that asks
+  for `FUSE_CAP_POSIX_ACL`, as fuse-overlayfs does; for any other only the mode
+  counts. A daemon that answers `ENOSYS` is not asked again.
+- **Modes are always checked**, as if every mount had `default_permissions`. On
+  Linux a mount without it leaves that to the daemon.
 - **fuse-overlayfs works** (after build 578). For layers, the kernel's own
   overlay is faster and needs no daemon: `mount -t overlay`
   ([namespaces](namespaces.md)).

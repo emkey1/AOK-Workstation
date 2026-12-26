@@ -393,17 +393,19 @@ carries, switched on in Settings → sshd.
 ## 41.6 FUSE, stated as absences — and one that stopped being one
 
 `fs/fuse.c`'s header comment names two things not modeled: `readdirplus` and
-splice. `FUSE_INIT` offers the daemon one optional feature, `FUSE_DONT_MASK`, so
-a daemon is never told AOK supports something it does not. Missing *visibly*,
-which Chapter 40 explains is the whole difference between an unfinished feature
-and a capability lie. Extended attributes are missing too: a FUSE mount refuses
-them.
+splice. `FUSE_INIT` offers the daemon three optional features, for the umask and
+for ACLs, so a daemon is never told AOK supports something it does not. Missing
+*visibly*, which Chapter 40 explains is the whole difference between an
+unfinished feature and a capability lie. A third is not visible: file modes are
+checked on every mount, where Linux leaves that to the daemon unless it was
+mounted with `default_permissions`.
 
 One thing is not an absence, and `docs/TODO.md` has it: a mapping and `read()`
 agree only at sync points, where Linux's page cache keeps them coherent all the
 time. This section used to add that nothing was remembered between calls, so a
-path five deep was six requests. Since 579 names and attributes are kept for as
-long as the daemon says (Chapter 20).
+path five deep was six requests, and that extended attributes were refused. Since
+579 names and file attributes are kept for as long as the daemon says, and
+extended ones and ACLs reach it (Chapter 20).
 
 The header used to name a third absence, the `fsopen()`-based mount API, and it
 had stopped being one without anyone noticing. The new mount API arrived for

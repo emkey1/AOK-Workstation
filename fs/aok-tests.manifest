@@ -451,6 +451,7 @@ fuse_fsopen.c                  run root
 fuse_init_flags.c              run root
 fuse_names.c                   run root
 fuse_threaded_daemon.c         run root
+fuse_xattr.c                   run root
 native_stdio_lock.c            run
 native_dead_stream.c           run
 native_sed.c                   run

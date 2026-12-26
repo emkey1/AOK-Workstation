@@ -1489,7 +1489,7 @@ int generic_getpath_backing(struct fd *fd, char *buf) {
 int generic_accessat(struct fd *dirfd, const char *path_raw, int mode) {
     // access() follows the final symlink, so the procfs magic links need the
     // same bypass stat() gets -- see procns_statat.
-    struct statbuf ns_stat;
+    struct statbuf ns_stat = {};
     int ns_err;
     if (procns_statat(dirfd, path_raw, &ns_stat, &ns_err))
         return ns_err < 0 ? ns_err : access_check_at(&ns_stat, mode, dirfd, path_raw, true);
@@ -1511,10 +1511,15 @@ int generic_accessat(struct fd *dirfd, const char *path_raw, int mode) {
 }
 
 int access_check_at(struct statbuf *stat, int check, struct fd *at, const char *path, bool follow) {
-    // Only where an ACL could change the answer is the file looked for again.
+    int denied = 0;
+    // Only where an ACL could change the answer, or a FUSE daemon might, is the
+    // file looked for again.
     if (current->fsuid == stat->uid || !(stat->mode & 070) ||
-            capable_wrt_inode(stat, CAP_DAC_OVERRIDE_))
-        return access_check(stat, check);
+            capable_wrt_inode(stat, CAP_DAC_OVERRIDE_)) {
+        denied = access_check(stat, check);
+        if (denied != _EACCES)
+            return denied;
+    }
     // AT_EMPTY_PATH: the descriptor is the file, except for the working
     // directory's, which has a name to go by.
     if (path[0] == '\0') {
@@ -1529,7 +1534,7 @@ int access_check_at(struct statbuf *stat, int check, struct fd *at, const char *
     struct statbuf again;
     int err = generic_xattr_lookup(at, path, follow, &fd, &mount, mount_path, &mount_flags, guest_path, &again);
     if (err < 0)
-        return err;
+        return denied < 0 ? denied : err;
     if (fd != NULL) {
         err = access_check_file(&again, check, fd->mount, NULL, fd);
         fd_close(fd);

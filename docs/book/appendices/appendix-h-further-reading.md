@@ -64,6 +64,6 @@ that Chapter 26 turns on.
 **RFC 8439** — ChaCha20 and Poly1305, the specification the crypto accelerator
 implements and self-tests against at startup (Chapter 33).
 
-**The FUSE protocol** (`linux/fuse.h`, version 7.31) — the wire format
+**The FUSE protocol** (`linux/fuse.h`, version 7.33) — the wire format
 Chapter 20 implements, and the reason a raw-protocol test can run on a real
 Linux kernel as an oracle.

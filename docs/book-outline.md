@@ -444,7 +444,7 @@ correct in isolation and wrong at a page boundary.
 ## Chapter 20. FUSE
 
 - Why FUSE at all: it lets unmodified guest filesystem daemons work.
-- Protocol 7.31 implemented in-kernel; `/dev/fuse` and a `fuse` filesystem type.
+- Protocol 7.33 implemented in-kernel; `/dev/fuse` and a `fuse` filesystem type.
 - The privilege inversion that makes it simple here: no setuid `fusermount` is
   needed because the guest is already fake-root, so libfuse calls `mount(2)` directly.
 - The `may_block` locking rule and why it is the constraint that shapes the code.

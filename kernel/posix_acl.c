@@ -8,6 +8,7 @@
 #include "kernel/fs.h"
 #include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
+#include "fs/fuse.h"
 #include "fs/stat.h"
 
 __thread mode_t_ posix_acl_umasked;
@@ -125,7 +126,8 @@ bool posix_acl_create(struct posix_acl *acl, int count, mode_t_ *mode) {
 
 bool mount_keeps_acls(struct mount *mount) {
     return mount != NULL && (mount->fs == &fakefs || mount->fs == &tmpfs ||
-        mount->fs == &devtmpfs || mount->fs == &overlayfs);
+        mount->fs == &devtmpfs || mount->fs == &overlayfs ||
+        (mount->fs == &fusefs && fusefs_acls(mount) != FUSE_ACLS_NONE));
 }
 
 static int acl_check(const struct posix_acl *acl, int count, const struct statbuf *stat, int check) {
@@ -168,21 +170,28 @@ int posix_acl_permission(struct mount *mount, const char *path, struct fd *fd,
         const struct statbuf *stat, int check) {
     if (!mount_keeps_acls(mount))
         return _EAGAIN;
+    bool fuse = mount->fs == &fusefs;
+    if (fuse && fusefs_acls(mount) != FUSE_ACLS_ENFORCED)
+        return _EAGAIN;
     const struct xattr_ops *ops = xattr_ops_for_mount(mount);
     // Nearly every ACL fits here.
     char small[sizeof(struct posix_acl) + 16 * sizeof(struct posix_acl_entry)]
         __attribute__((aligned(4)));
     void *value = small;
-    ssize_t len = ops->get(mount, path, fd, XATTR_NAME_ACL_ACCESS_, small, sizeof(small));
+    ssize_t len = fuse ? fusefs_access_acl(mount, path, fd, small, sizeof(small)) :
+        ops->get(mount, path, fd, XATTR_NAME_ACL_ACCESS_, small, sizeof(small));
     if (len == _ERANGE) {
         value = malloc(XATTR_SIZE_MAX_);
         if (value == NULL)
             return _ENOMEM;
-        len = ops->get(mount, path, fd, XATTR_NAME_ACL_ACCESS_, value, XATTR_SIZE_MAX_);
+        len = fuse ? fusefs_access_acl(mount, path, fd, value, XATTR_SIZE_MAX_) :
+            ops->get(mount, path, fd, XATTR_NAME_ACL_ACCESS_, value, XATTR_SIZE_MAX_);
     }
     int err;
-    if (len == _ENODATA)
-        err = _EAGAIN;
+    if (len == _ENODATA || len == _EOPNOTSUPP)
+        err = _EAGAIN;      // (an overlay's layer may keep none)
+    else if (len < 0 && fuse)
+        err = len == _EINVAL ? _EACCES : (int) len;
     else if (len < 0)
         err = _EACCES;      // it went away since the stat
     else {

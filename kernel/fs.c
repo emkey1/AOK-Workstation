@@ -15,6 +15,7 @@
 #include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
 #include "fs/fd.h"
+#include "fs/fuse.h"
 #include "fs/inode.h"
 #include "fs/real.h"
 #include "fs/path.h"

@@ -32,7 +32,7 @@ int access_check(struct statbuf *stat, int check) {
     return access_check_file(stat, check, NULL, NULL, NULL);
 }
 
-int access_check_file(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd) {
+static int access_check_once(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd) {
     // The override is a capability, never a uid: root has it until it drops
     // it. The filesystem uid moves it (setfsuid, and access(2), which asks as
     // the REAL uid so that a setuid-root program can find out "could the user
@@ -84,6 +84,14 @@ int access_check_file(struct statbuf *stat, int check, struct mount *mount, cons
     if (((int) stat->mode & check) != check)
         return _EACCES;
     return 0;
+}
+
+int access_check_file(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd) {
+    int err = access_check_once(stat, check, mount, path, fd);
+    // Nobody is refused by what a FUSE daemon said a while ago.
+    if (err == _EACCES && fusefs_recheck(mount, path, fd, stat))
+        err = access_check_once(stat, check, mount, path, fd);
+    return err;
 }
 
 // Linux's setattr_prepare(): chmod and chown are owner-or-privileged

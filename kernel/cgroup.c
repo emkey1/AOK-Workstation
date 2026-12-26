@@ -950,12 +950,11 @@ static bool mem_oom(struct cgroup *cg, struct mem_users *u, uint64_t max) {
         return false;
     // The highest cgroup with memory.oom.group, from the victim's to this one.
     struct cgroup *together = NULL;
-    for (struct cgroup *c = victim->cg; c != NULL; c = c->parent) {
+    struct cgroup *c = victim->cg;
+    do {
         if (atomic_load(&c->oom_group))
             together = c;
-        if (c == cg)
-            break;
-    }
+    } while (c != cg && (c = c->parent) != NULL);
     if (together == NULL) {
         oom_kill(cg, victim);
         return true;

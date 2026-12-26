@@ -1,5 +1,5 @@
 // FUSE for AOK-Workstation: the /dev/fuse character device and the "fuse" filesystem
-// type, speaking FUSE protocol 7.31 to an ordinary guest daemon (libfuse2/3,
+// type, speaking FUSE protocol 7.33 to an ordinary guest daemon (libfuse2/3,
 // sshfs, rclone, ...). The daemon opens /dev/fuse -- each open is one
 // connection -- and calls mount(2) with fd=<n> in the data string; every path
 // operation on the mount then becomes a request the daemon reads from that fd
@@ -54,9 +54,11 @@
 #include "kernel/task.h"
 #include "kernel/pid_ns.h"
 #include "kernel/user_ns.h"
+#include "kernel/xattr.h"
 #include "fs/fd.h"
 #include "fs/dev.h"
 #include "fs/devices.h"
+#include "fs/fuse.h"
 #include "fs/poll.h"
 #include "fs/stat.h"
 #include "util/list.h"
@@ -65,7 +67,7 @@
 // -- wire protocol (linux/fuse.h ABI, fixed layout on every guest arch) --
 
 #define FUSE_KERNEL_VERSION 7
-#define FUSE_KERNEL_MINOR_VERSION 31
+#define FUSE_KERNEL_MINOR_VERSION 33
 #define FUSE_ROOT_ID 1
 #define FUSE_SUPER_MAGIC 0x65735546
 
@@ -87,6 +89,10 @@
 #define FUSE_STATFS 17
 #define FUSE_RELEASE 18
 #define FUSE_FSYNC 20
+#define FUSE_SETXATTR 21
+#define FUSE_GETXATTR 22
+#define FUSE_LISTXATTR 23
+#define FUSE_REMOVEXATTR 24
 #define FUSE_FLUSH 25
 #define FUSE_INIT 26
 #define FUSE_OPENDIR 27
@@ -112,6 +118,14 @@
 // FUSE_INIT flags. What is not offered here a daemon may not ask for: libfuse
 // ends the session of one that does.
 #define FUSE_DONT_MASK (1 << 6)
+// The daemon wants ACLs enforced, and a SETXATTR with its second half.
+#define FUSE_POSIX_ACL (1 << 20)
+#define FUSE_SETXATTR_EXT (1 << 29)
+
+#define FUSE_SETXATTR_ACL_KILL_SGID (1 << 0)
+
+// The least a daemon may read into, whatever it has said it takes.
+#define FUSE_MIN_READ_BUFFER 8192
 
 // What a daemon can say unasked (fuse_dev_notify).
 #define FUSE_NOTIFY_POLL 1
@@ -338,6 +352,19 @@ struct fuse_fsync_in {
     uint32_t padding;
 };
 
+#define FUSE_COMPAT_SETXATTR_IN_SIZE 8
+struct fuse_setxattr_in {
+    uint32_t size;
+    uint32_t flags;
+    uint32_t setxattr_flags; // from here on with FUSE_SETXATTR_EXT
+    uint32_t padding;
+};
+// (A GETXATTR's and a LISTXATTR's have a size and four bytes of nothing, as the
+// first half of that, and so has the answer to one that asks for the size.)
+struct fuse_getxattr_out {
+    uint32_t size;
+    uint32_t padding;
+};
 struct fuse_mkdir_in {
     uint32_t mode;
     uint32_t umask;
@@ -448,6 +475,13 @@ struct fuse_node {
     bool pruning;
     struct fuse_wire_attr attr;
     uint64_t attr_until, attr_epoch;
+    uint64_t attr_version;  // counts the times `attr` was learnt
+    // Its access ACL (fs/fuse/xattr.inc), of no size if it has none, learnt
+    // with `attr` at acl_version.
+    bool acl_known;
+    uint32_t acl_size;
+    uint64_t acl_version;
+    void *acl;
 };
 
 struct fuse_name {
@@ -489,6 +523,9 @@ struct fuse_conn {
     // is a property of the daemon, not of the call.
     bool no_lseek;
     bool no_flush;      // likewise FUSE_FLUSH (fc->no_flush)
+    atomic_bool no_xattr[4]; // likewise FUSE_SETXATTR and the three after it
+    bool posix_acl;     // the daemon has ACLs enforced (FUSE_POSIX_ACL)
+    bool setxattr_ext;  // and takes all of a fuse_setxattr_in
     // A dying task's bounded wait expired on this connection, so the daemon
     // is not answering. Exit closes every descriptor a process holds, and
     // paying the bound again for each of them would make a wedged mount cost
@@ -545,9 +582,13 @@ static void fuse_conn_retain(struct fuse_conn *conn) {
 }
 
 static void fuse_req_free(struct fuse_req *req) {
+#ifndef __clang_analyzer__  // which does not see that it has left its list
     free(req->in);
     free(req->out);
     free(req);
+#else
+    (void) req;
+#endif
 }
 
 static void fuse_cache_free(struct fuse_cache *cache) {
@@ -833,11 +874,29 @@ static void fuse_interrupt(struct fuse_conn *conn, uint64_t unique) {
 static ssize_t fuse_dev_read(struct fd *fd, void *buf, size_t bufsize) {
     struct fuse_conn *conn = fd->data;
     lock(&conn->lock, 0);
+    size_t least = sizeof(struct fuse_in_header) + sizeof(struct fuse_write_in) + (conn->initialized ? conn->max_write : 0);
+    if (bufsize < least || bufsize < FUSE_MIN_READ_BUFFER) {
+        unlock(&conn->lock);
+        return _EINVAL;
+    }
     struct fuse_req *req;
     for (;;) {
         if (!list_empty(&conn->pending)) {
             req = list_first_entry(&conn->pending, struct fuse_req, queue);
-            break;
+            if (req->in_len <= bufsize)
+                break;
+            // Longer than any WRITE it takes, which only an attribute is: the
+            // daemon never sees it.
+            list_remove(&req->queue);
+            list_init(&req->queue);
+            if (req->abandoned) {
+                fuse_req_free(req);
+                continue;
+            }
+            req->err = req->opcode == FUSE_SETXATTR ? _E2BIG : _EIO;
+            req->answered = true;
+            notify(&conn->cond);
+            continue;
         }
         if (conn->dead) {
             unlock(&conn->lock);
@@ -851,12 +910,6 @@ static ssize_t fuse_dev_read(struct fd *fd, void *buf, size_t bufsize) {
             unlock(&conn->lock);
             return _EINTR;
         }
-    }
-    if (bufsize < req->in_len) {
-        // The daemon's buffer must fit any request whole (this is EINVAL by
-        // protocol; libfuse sizes its buffer from max_write and never hits it).
-        unlock(&conn->lock);
-        return _EINVAL;
     }
     size_t len = req->in_len;
     memcpy(buf, req->in, len);
@@ -889,6 +942,8 @@ static void fuse_conn_handle_init(struct fuse_conn *conn, struct fuse_req *req) 
     if (conn->max_write > FUSE_MAX_TRANSFER)
         conn->max_write = FUSE_MAX_TRANSFER;
     conn->dont_mask = (init.flags & FUSE_DONT_MASK) != 0;
+    conn->posix_acl = (init.flags & FUSE_POSIX_ACL) != 0;
+    conn->setxattr_ext = (init.flags & FUSE_SETXATTR_EXT) != 0;
     conn->initialized = true;
 }
 
@@ -1001,6 +1056,20 @@ void fuse_dev_spliced(struct fd *fd, void *buf, size_t size) {
     }
 }
 
+// The most a request's answer may carry, where it is less than anything.
+static size_t fuse_answer_max(const struct fuse_req *req) {
+    uint32_t size;
+    switch (req->opcode) {
+        case FUSE_GETXATTR: case FUSE_LISTXATTR:
+            memcpy(&size, req->in + sizeof(struct fuse_in_header), sizeof(size));
+            return size != 0 ? size : sizeof(struct fuse_getxattr_out);
+        case FUSE_SETXATTR: case FUSE_REMOVEXATTR:
+            return 0;
+        default:
+            return SIZE_MAX;
+    }
+}
+
 static ssize_t fuse_dev_write(struct fd *fd, const void *buf, size_t bufsize) {
     struct fuse_conn *conn = fd->data;
     struct fuse_out_header hdr;
@@ -1038,6 +1107,12 @@ static ssize_t fuse_dev_write(struct fd *fd, const void *buf, size_t bufsize) {
     list_init(&req->queue);
     req->err = hdr.error;
     req->out_len = bufsize - sizeof(hdr);
+    ssize_t written = (ssize_t) bufsize;
+    if (req->out_len > fuse_answer_max(req)) {
+        req->err = _EIO;
+        req->out_len = 0;
+        written = _EINVAL;
+    }
     if (req->out_len > 0) {
         req->out = malloc(req->out_len);
         if (req->out == NULL) {
@@ -1058,12 +1133,12 @@ static ssize_t fuse_dev_write(struct fd *fd, const void *buf, size_t bufsize) {
         unlock(&conn->lock);
         fuse_answered_late(conn, req);
         fuse_req_free(req);
-        return (ssize_t) bufsize;
+        return written;
     }
     req->answered = true;
     notify(&conn->cond);
     unlock(&conn->lock);
-    return (ssize_t) bufsize;
+    return written;
 }
 
 static int fuse_dev_poll(struct fd *fd) {
@@ -1248,7 +1323,7 @@ static int fusefs_mount(struct mount *mount) {
         .major = FUSE_KERNEL_VERSION,
         .minor = FUSE_KERNEL_MINOR_VERSION,
         .max_readahead = FUSE_MAX_TRANSFER,
-        .flags = FUSE_DONT_MASK,
+        .flags = FUSE_DONT_MASK | FUSE_POSIX_ACL | FUSE_SETXATTR_EXT,
     };
     // Fire-and-collect: the daemon can only read this after mount(2) returns,
     // so the reply is parsed by the device write path and the first real
@@ -2246,8 +2321,10 @@ static int fuse_setattr_common(struct fuse_conn *conn, struct fuse_node *node,
     if (seq.attrs != conn->names.attrs_seq)
         until = 0;
     conn->names.attrs_seq++;
-    if (until != 0)
+    if (until != 0) {
         node->attr = got.attr;
+        node->attr_version++;
+    }
     node->attr_until = until;
     node->attr_epoch = conn->names.epoch;
     unlock(&conn->names.lock);
@@ -2812,6 +2889,8 @@ static int fusefs_statfs(struct mount *mount, struct statfsbuf *stat) {
     free(out);
     return 0;
 }
+
+#include "fs/fuse/xattr.inc"
 
 const struct fs_ops fusefs = {
     .name = "fuse",

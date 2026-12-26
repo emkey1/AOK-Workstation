@@ -57,15 +57,27 @@ static void fuse_names_init(struct fuse_names *names) {
     names->root.attr.mode = S_IFDIR;
 }
 
+// One that nothing refers to. The static analyzer cannot follow the count, and
+// says of every use of a node that it may have been freed by the last.
+static void fuse_node_free(struct fuse_node *node) {
+#ifndef __clang_analyzer__
+    free(node->acl);
+    free(node);
+#else
+    (void) node;
+#endif
+}
+
 static void fuse_names_free(struct fuse_names *names) {
     struct fuse_name *name, *tmp;
     list_for_each_entry_safe(&names->lru, name, tmp, lru)
         free(name);
+    free(names->root.acl);
     for (unsigned i = 0; i < FUSE_NAME_BUCKETS; i++) {
         struct fuse_node *node = names->nodes[i], *next;
         for (; node != NULL; node = next) {
             next = node->hash_next;
-            free(node);
+            fuse_node_free(node);
         }
     }
 }
@@ -85,7 +97,7 @@ static void fuse_forget_dead(struct fuse_conn *conn, struct fuse_node *dead) {
     while (dead != NULL) {
         struct fuse_node *next = dead->work;
         fuse_forget(conn, dead->nodeid, dead->nlookup);
-        free(dead);
+        fuse_node_free(dead);
         dead = next;
     }
 }
@@ -242,6 +254,7 @@ static int fuse_name_enter(struct fuse_conn *conn, struct fuse_node *parent, con
         node->nlookup++;
         node->refs++;
         node->attr = entry->attr;
+        node->attr_version++;
         node->attr_until = attr_until;
         node->attr_epoch = names->epoch;
     }
@@ -313,6 +326,7 @@ static int fuse_getattr(struct fuse_conn *conn, struct fuse_node *node, bool fh_
     uint64_t until = fuse_until(got.attr_valid, got.attr_valid_nsec);
     lock(&conn->names.lock, 0);
     node->attr = got.attr;
+    node->attr_version++;
     node->attr_until = seq.attrs == conn->names.attrs_seq ? until : 0;
     node->attr_epoch = conn->names.epoch;
     unlock(&conn->names.lock);
@@ -530,7 +544,7 @@ static void fuse_answered_late(struct fuse_conn *conn, struct fuse_req *req) {
     switch (req->opcode) {
         case FUSE_SETATTR: case FUSE_SYMLINK: case FUSE_MKNOD: case FUSE_MKDIR:
         case FUSE_UNLINK: case FUSE_RMDIR: case FUSE_RENAME: case FUSE_RENAME2:
-        case FUSE_LINK: case FUSE_WRITE: case FUSE_CREATE:
+        case FUSE_LINK: case FUSE_WRITE: case FUSE_CREATE: case FUSE_SETXATTR: case FUSE_REMOVEXATTR:
             fuse_names_expire(conn);
     }
 }

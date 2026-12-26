@@ -42,6 +42,7 @@
 #include "kernel/posix_acl.h"
 #include "kernel/xattr.h"
 #include "fs/fd.h"
+#include "fs/fuse.h"
 #include "fs/overlay.h"
 #include "fs/path.h"
 
@@ -77,6 +78,8 @@ const struct xattr_ops *xattr_ops_for_mount(struct mount *mount) {
         return &tmpfs_xattr_ops;
     if (mount->fs == &overlayfs)
         return &overlay_xattr_ops;
+    if (mount->fs == &fusefs)
+        return &fusefs_xattr_ops;
     return NULL;
 }
 
@@ -85,8 +88,11 @@ static bool has_prefix(const char *name, const char *prefix) {
 }
 
 // Linux's xattr_resolve_name, for a filesystem that has attributes: a
-// namespace it keeps is fine unless the name is nothing but the prefix.
-static int xattr_resolve(const char *name) {
+// namespace it keeps is fine unless the name is nothing but the prefix. A FUSE
+// daemon is asked, whatever the name.
+static int xattr_resolve(const struct xattr_ops *ops, const char *name) {
+    if (ops == &fusefs_xattr_ops)
+        return 0;
     static const char *const kept[] = {"user.", "trusted.", "security."};
     for (unsigned i = 0; i < sizeof(kept) / sizeof(kept[0]); i++)
         if (has_prefix(name, kept[i]))
@@ -284,6 +290,36 @@ static ssize_t caps_get(const struct xattr_target *t, const struct xattr_ops *op
     return len;
 }
 
+ssize_t xattr_caps_from_ns(struct user_namespace *ns, void *value, size_t len) {
+    struct vfs_ns_cap_data_ caps = {};
+    if (len != XATTR_CAPS_SZ_2_ && len != XATTR_CAPS_SZ_3_)
+        return _ENODATA;
+    memcpy(&caps, value, len);
+    uid_t_ root = user_ns_make_kuid(ns, len == XATTR_CAPS_SZ_3_ ? caps.rootid : 0);
+    if (!caps_valid_header(value, len) || root == USER_NS_INVALID_ID)
+        return _ENODATA;
+    caps.magic_etc = VFS_CAP_REVISION_3_ | (caps.magic_etc & VFS_CAP_FLAGS_EFFECTIVE_);
+    caps.rootid = root;
+    memcpy(value, &caps, XATTR_CAPS_SZ_3_);
+    return XATTR_CAPS_SZ_3_;
+}
+
+ssize_t xattr_caps_to_ns(struct user_namespace *ns, void *value, size_t len) {
+    struct vfs_ns_cap_data_ caps = {};
+    if (!caps_valid_header(value, len))
+        return _EINVAL;
+    memcpy(&caps, value, len);
+    uid_t_ root = user_ns_from_kuid(ns, len == XATTR_CAPS_SZ_3_ ? caps.rootid : 0);
+    if (root == USER_NS_INVALID_ID)
+        return _EINVAL;
+    // One for its own root says no more than the older form does.
+    len = root == 0 ? XATTR_CAPS_SZ_2_ : XATTR_CAPS_SZ_3_;
+    caps.magic_etc = (root == 0 ? VFS_CAP_REVISION_2_ : VFS_CAP_REVISION_3_) | (caps.magic_etc & VFS_CAP_FLAGS_EFFECTIVE_);
+    caps.rootid = root;
+    memcpy(value, &caps, len);
+    return (ssize_t) len;
+}
+
 static void xattr_changed(const struct xattr_target *t) {
     if (t->guest_path[0] != '\0')
         inotify_notify_attrib(t->guest_path);
@@ -352,14 +388,15 @@ static int acl_set(struct xattr_target *t, const char *name, void *value, size_t
         int err = posix_acl_valid(acl, count);
         if (err < 0)
             return err;
-        if (access) {
+        drop_setgid = !current_in_group(t->stat.gid) && !capable_wrt_inode(&t->stat, CAP_FSETID_);
+        // (A FUSE daemon gets it as it is, and sees to the mode.)
+        if (access && target_mount(t)->fs != &fusefs) {
             // It sets the mode too, and one that is no more than a mode is
             // not kept (posix_acl_update_mode).
             mode_t_ mode;
             if (posix_acl_equiv_mode(acl, count, &mode))
                 acl = NULL;
             perm = mode;
-            drop_setgid = !current_in_group(t->stat.gid) && !capable_wrt_inode(&t->stat, CAP_FSETID_);
         }
     }
     const struct xattr_ops *ops = xattr_ops_for_mount(target_mount(t));
@@ -379,7 +416,7 @@ static ssize_t do_getxattr(struct xattr_target *t, const char *name, void *value
     const struct xattr_ops *ops = xattr_ops_for_mount(target_mount(t));
     if (ops == NULL)
         return _EOPNOTSUPP;
-    err = xattr_resolve(name);
+    err = xattr_resolve(ops, name);
     if (err < 0)
         return err;
     if (strcmp(name, XATTR_NAME_CAPS_) == 0)
@@ -421,7 +458,7 @@ static int do_setxattr(struct xattr_target *t, const char *name, void *value, si
             const struct xattr_ops *caps_ops = xattr_ops_for_mount(target_mount(t));
             if (caps_ops == NULL)
                 return _EOPNOTSUPP;
-            err = xattr_resolve(name);
+            err = xattr_resolve(caps_ops, name);
             if (err < 0)
                 return err;
             err = caps_ops->set(target_mount(t), target_path(t), t->fd, name, value, size, flags);
@@ -435,7 +472,7 @@ static int do_setxattr(struct xattr_target *t, const char *name, void *value, si
     const struct xattr_ops *ops = xattr_ops_for_mount(target_mount(t));
     if (ops == NULL)
         return _EOPNOTSUPP;
-    err = xattr_resolve(name);
+    err = xattr_resolve(ops, name);
     if (err < 0)
         return err;
     err = ops->set(target_mount(t), target_path(t), t->fd, name, value, size, flags);
@@ -450,6 +487,8 @@ static ssize_t do_listxattr(struct xattr_target *t, char *list, size_t size) {
     const struct xattr_ops *ops = xattr_ops_for_mount(target_mount(t));
     if (ops == NULL)
         return 0;
+    if (ops == &fusefs_xattr_ops)   // hides nothing, and takes one request
+        return ops->list(target_mount(t), target_path(t), t->fd, list, size);
     char *all = NULL;
     ssize_t len;
     // The list can grow between the two calls; ask again if it did.
@@ -514,7 +553,7 @@ static int do_removexattr(struct xattr_target *t, const char *name) {
     const struct xattr_ops *ops = xattr_ops_for_mount(target_mount(t));
     if (ops == NULL)
         return _EOPNOTSUPP;
-    err = xattr_resolve(name);
+    err = xattr_resolve(ops, name);
     if (err < 0)
         return err;
     err = ops->remove(target_mount(t), target_path(t), t->fd, name);
@@ -638,6 +677,8 @@ static dword_t getxattr_common(struct xattr_target *t, const char *name,
             return _ENOMEM;
     }
     ssize_t res = do_getxattr(t, name, value, (size_t) size);
+    if (res == _ERANGE && size >= XATTR_SIZE_MAX_)
+        res = _E2BIG;   // no buffer is long enough
     if (res > 0 && size != 0 && user_write(value_addr, value, (size_t) res))
         res = _EFAULT;
     free(value);
@@ -703,6 +744,8 @@ static dword_t listxattr_common(struct xattr_target *t, guest_addr_t list_addr, 
             return _ENOMEM;
     }
     ssize_t res = do_listxattr(t, list, (size_t) size);
+    if (res == _ERANGE && size >= XATTR_LIST_MAX_)
+        res = _E2BIG;
     if (res > 0 && size != 0 && user_write(list_addr, list, (size_t) res))
         res = _EFAULT;
     free(list);
