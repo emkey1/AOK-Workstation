@@ -504,6 +504,7 @@ cgroup2_rmdir.c                run root
 cgroup2_live.c                 run root
 cgroup_freeze_kill.c           run root
 cgroup_memory.c                run root
+cgroup_pids.c                  run root
 overlayfs.c                    run root
 rename_flags.c                 run
 opath_symlink_change.c         run

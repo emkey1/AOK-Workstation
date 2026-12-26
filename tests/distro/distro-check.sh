@@ -243,7 +243,7 @@ boot() {
         s CapabilityBoundingSet CapabilityBoundingSet=CAP_CHOWN '! mount -t tmpfs x /mnt 2>/dev/null'
         s ReadOnlyPaths ReadOnlyPaths=/var '! touch /var/dc 2>/dev/null'
         s StateDirectory StateDirectory=dc '[ -d /var/lib/dc ]'
-        s TasksMax TasksMax=5 'p=$(sed -n "s/^0:://p" /proc/self/cgroup); [ "$(cat /sys/fs/cgroup$p/pids.max)" = 5 ]'
+        s TasksMax TasksMax=5 'p=$(sed -n "s/^0:://p" /proc/self/cgroup); [ "$(cat /sys/fs/cgroup$p/pids.max)" = 5 ]; ! (for i in 1 2 3 4 5 6; do sleep 1 & done) 2>/dev/null'
         s MemoryMax MemoryMax=64M 'p=$(sed -n "s/^0:://p" /proc/self/cgroup); [ "$(cat /sys/fs/cgroup$p/memory.max)" = 67108864 ]'
         s CPUQuota CPUQuota=50% 'p=$(sed -n "s/^0:://p" /proc/self/cgroup); grep -q ^50000 /sys/fs/cgroup$p/cpu.max'
     else

@@ -11,10 +11,10 @@ struct task;
 struct tgroup;
 
 // The cgroup v2 hierarchy: which cgroup each process is in, and what a cgroup
-// does to its processes -- cgroup.freeze, cgroup.kill, memory.max. There is one
-// hierarchy for the machine, as on Linux: every cgroup2 mount shows the same
-// one, and it outlives them all. fs/tmp.c gives it directories and files and
-// asks here what is in them.
+// does to its processes -- cgroup.freeze, cgroup.kill, memory.max, pids.max.
+// There is one hierarchy for the machine, as on Linux: every cgroup2 mount shows
+// the same one, and it outlives them all. fs/tmp.c gives it directories and files
+// and asks here what is in them.
 //
 // The tree, membership (struct tgroup's cgroup) and the freezer's state are
 // guarded by pids_lock. The memory figures are atomic.
@@ -48,9 +48,9 @@ ssize_t cgroup_file_read(const struct cgroup_file *file, struct cgroup *cg, char
 int cgroup_file_write(const struct cgroup_file *file, struct cgroup *cg, char *text);
 bool cgroup_file_is_procs(const struct cgroup_file *file);
 bool cgroup_file_is_subtree_control(const struct cgroup_file *file);
-// Changes each time poll(2) has something to say (cgroup.events,
-// memory.events and memory.events.local). Never 0, so a file nobody has read
-// says it has, as Linux's do.
+// Changes each time poll(2) has something to say (cgroup.events, and the .events
+// and .events.local of memory and pids). Never 0, so a file nobody has read says
+// it has, as Linux's do.
 unsigned cgroup_file_event_seq(const struct cgroup_file *file, struct cgroup *cg);
 
 // cgroup.procs. The process `text` names, and the cgroup it is in now
@@ -64,13 +64,16 @@ struct cgroup *cgroup_common_ancestor(struct cgroup *a, struct cgroup *b);
 void cgroup2_file_changed(struct cgroup *cg, const char *file);
 
 // ---- processes ----
-// fork, all under pids_lock but the first: where the kills had got to when it
-// began, and the child joining its parent's cgroup. True if that cgroup was
-// killed meanwhile, so the child is to be too.
-uint64_t cgroup_fork_begin(void);
+// fork. First, with nothing held: `task` is counted against pids.max, or refused
+// with EAGAIN, and *kills is where the kills had got to. Then, under pids_lock,
+// the child joins its parent's cgroup: true if that was killed meanwhile, so the
+// child is to be too.
+int cgroup_fork_begin(struct task *task, uint64_t *kills);
 bool cgroup_fork_locked(struct tgroup *parent, struct tgroup *child, struct task *task, uint64_t began);
 // A new task, as it is listed.
 void cgroup_task_born(struct task *task);
+// And as its pid is given up, however it ended: pids_lock held.
+void cgroup_task_gone_locked(struct task *task);
 // The last thread of a process has gone, or (process false) one of several.
 // `cg` is the process's (cgroup_of_group, retained under pids_lock).
 void cgroup_note_exit(struct cgroup *cg);
@@ -111,12 +114,13 @@ struct cgroup_saved {
     uint64_t mem_max, swap_max; // pages, UINT64_MAX for none
     uint64_t mem_peak;
     uint64_t events[4], events_local[4];
+    int64_t pids_max, pids_peak, pids_events, pids_events_local;
 };
 struct cgroup_member {
     pid_t_ pid;             // the process's, on the whole machine
     struct cgroup *cgroup;  // a reference
 };
-// Every process in `cg` itself, malloc'ed.
+// Every process in `cg` itself, the unreaped too, malloc'ed.
 unsigned cgroup_members(struct cgroup *cg, pid_t_ **pids);
 void cgroup_save(struct cgroup *cg, struct cgroup_saved *saved);
 void cgroup_restore(struct cgroup *cg, const struct cgroup_saved *saved);

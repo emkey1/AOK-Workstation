@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-721 C programs in `tests/manual/`, of which **667 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+722 C programs in `tests/manual/`, of which **668 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -69,6 +69,7 @@ does not say what it is for.
 | `cgroup2_rmdir.c` | yes | An empty cgroup must be removable with rmdir(2). |
 | `cgroup_freeze_kill.c` | yes | cgroup.freeze and cgroup.kill, and what cgroup2 allows and refuses. |
 | `cgroup_memory.c` | yes | memory.max and the files that go with it. |
+| `cgroup_pids.c` | yes | pids.max: how many tasks a cgroup may have, what counts as one, and who is told when a fork is refused. |
 | `checkpoint_anonfd.c` | — | checkpoint_anonfd.c -- descriptors with no file behind them, across a checkpoint. Driven by checkpoint_anonfd.sh. |
 | `checkpoint_cgroup.c` | — | What checkpoint_cgroup.sh saves and restores: cgroups, who is in them, and what they are doing to them. |
 | `checkpoint_clock.c` | — | checkpoint_clock.c -- the guest's clocks across a checkpoint. Driven by checkpoint_clock.sh. |

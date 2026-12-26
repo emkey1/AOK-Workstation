@@ -23,7 +23,7 @@ From reading the source and the systemd documentation, before any run:
 | --- | --- |
 | We report kernel **5.10**. That is the oldest systemd accepts, and it marks anything below 5.14 "old-kernel" | every systemd distribution; the next rise leaves us below the minimum |
 | `fanotify` answers ENOSYS | udev; systemd 263 says it will become mandatory |
-| cgroup2 has no `cgroup.kill` or `cgroup.freeze` (fixed 2026-12-25), and lists cpu, io, memory (fixed) and pids controllers without any of their files | systemd, container tools |
+| cgroup2 has no `cgroup.kill` or `cgroup.freeze` (fixed 2026-12-25), and lists cpu, io, memory (fixed) and pids (fixed 2026-12-26) controllers without any of their files | systemd, container tools |
 | No overlayfs (fixed 2026-12-25) | Docker and Podman, by default |
 | No Landlock | pacman's download sandbox (`fix-pacman.sh` works around it) |
 | No `io_uring` or `bpf` | mostly optional; programs fall back |
@@ -64,6 +64,7 @@ both, no file differs, 11 gaps were left, the last two rows here among them. Fix
 | Loopback was called `lo0`, the Mac's name for it, and an interface had no `ifindex` under `/sys/class/net` | `ip addr show lo` and anything that binds to `lo` failed: no such device |
 | There were no POSIX ACLs: `setfacl` said "Operation not supported" | logind's device rules, systemd-tmpfiles' `a+` lines, backups that carry them. The root filesystem, tmpfs and `/dev` now keep and enforce them |
 | `memory.max`, `cgroup.freeze` and `cgroup.kill` had no files, though the memory controller was listed | `MemoryMax=` was not kept, and `systemctl freeze` failed. What is still absent is in docs/TODO.md |
+| `pids.max` and the files that go with it were missing, though the pids controller was listed | `TasksMax=` and a container's `--pids-limit` limited nothing |
 | There was no overlayfs, and a FUSE daemon was offered no features | container tools had nowhere to put their layers; fuse-overlayfs, their other way, ended as it started, and then on its first delete |
 
 What is left, in the order worth doing:

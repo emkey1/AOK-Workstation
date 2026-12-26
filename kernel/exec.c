@@ -17,6 +17,7 @@
 #include "debug.h"
 #include "misc.h"
 #include "kernel/calls.h"
+#include "kernel/cgroup.h"
 #include "emu/cpuid.h"
 #include "emu/xsave.h"
 #include "emu/i386_sreg.h"

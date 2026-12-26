@@ -183,7 +183,9 @@ static int copy_task(struct task *task, dword_t flags, guest_addr_t stack, guest
     }
 
     int err;
-    uint64_t cgroup_kills = cgroup_fork_begin();
+    uint64_t cgroup_kills;
+    if ((err = cgroup_fork_begin(task, &cgroup_kills)) < 0)
+        return err; // task->mm and the rest are still the parent's, as below
     struct mm *mm = task->mm;
     if (flags & CLONE_VM_) {
         mm_retain(mm);

@@ -5,6 +5,9 @@
 //     counter  in /ck/cold, frozen: counts in a file, must stand still until thawed
 //     hog      in /ck/small, whose memory.max is 24M: told after the restore to
 //              use 64M, and has to be killed for it
+//     dead     ended in /ck/run and not waited for, so pids.current counts it
+//
+// /ck/run may have 3 tasks and has them, and has refused one more.
 //
 // "before" checks run, then the parent says it is ready (the file named by
 // READY, on /realmnt) and waits for "go" there, which comes after the restore.
@@ -24,6 +27,7 @@
 #define CG "/root/ckpt_cg"
 static const char *when = "before";
 static volatile int *shared;
+static pid_t dead;
 
 static void check(const char *what, int ok, const char *got) {
     printf("%s %s %s%s%s\n", ok ? "OK" : "BAD", what, when, ok ? "" : ": ", ok ? "" : got);
@@ -60,7 +64,11 @@ static void reads(const char *path, const char *want) {
 
 static void checks(pid_t counter, pid_t hog, int held) {
     char want[64], path[128], attr[16] = "";
-    reads(CG "/ck/cgroup.subtree_control", "memory\n");
+    reads(CG "/ck/cgroup.subtree_control", "memory pids\n");
+    reads(CG "/ck/run/pids.max", "3\n");
+    reads(CG "/ck/run/pids.current", "2\n");
+    reads(CG "/ck/run/pids.peak", "3\n");
+    reads(CG "/ck/pids.current", "4\n");
     reads(CG "/ck/cold/cgroup.freeze", "1\n");
     reads(CG "/ck/cold/cgroup.events", "populated 1\nfrozen 1\n");
     reads(CG "/ck/run/cgroup.events", "populated 1\nfrozen 0\n");
@@ -89,6 +97,29 @@ static void checks(pid_t counter, pid_t hog, int held) {
     check("stands-still", shared[0] == was, "it ran");
 }
 
+// One more fits, and a second does not.
+static void fork_twice(void) {
+    int hold[2];
+    char c;
+    pipe(hold);
+    pid_t one = fork();
+    if (one == 0) {
+        close(hold[1]);
+        read(hold[0], &c, 1);
+        _exit(0);
+    }
+    errno = 0;
+    pid_t two = fork();
+    if (two == 0)
+        _exit(0);
+    check("fork-limit", one > 0 && two < 0 && errno == EAGAIN, "allowed");
+    close(hold[0]);
+    close(hold[1]);
+    if (two > 0)
+        waitpid(two, NULL, 0);
+    waitpid(one, NULL, 0);
+}
+
 int main(void) {
     shared = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     mkdir(CG, 0755);
@@ -96,9 +127,9 @@ int main(void) {
         printf("BAD mount: %s\n", strerror(errno));
         return 1;
     }
-    put(CG "/cgroup.subtree_control", "+memory");
+    put(CG "/cgroup.subtree_control", "+memory +pids");
     mkdir(CG "/ck", 0755);
-    put(CG "/ck/cgroup.subtree_control", "+memory");
+    put(CG "/ck/cgroup.subtree_control", "+memory +pids");
     mkdir(CG "/ck/run", 0755);
     mkdir(CG "/ck/cold", 0755);
     mkdir(CG "/ck/small", 0755);
@@ -135,6 +166,11 @@ int main(void) {
     put(CG "/ck/cold/cgroup.freeze", "1");
     usleep(50000);
     int held = open(CG "/ck/cold/cgroup.events", O_RDONLY);
+    dead = fork();
+    if (dead == 0)
+        _exit(5);
+    put(CG "/ck/run/pids.max", "3");
+    fork_twice();
     checks(counter, hog, held);
 
     close(open("/realmnt/ready", O_WRONLY | O_CREAT, 0644));
@@ -143,6 +179,13 @@ int main(void) {
 
     when = "after";
     checks(counter, hog, held);
+    reads(CG "/ck/run/pids.events", "max 1\n");
+    fork_twice();
+    reads(CG "/ck/run/pids.events", "max 2\n");
+    int dead_status = 0;
+    waitpid(dead, &dead_status, 0);
+    check("dead-status", WIFEXITED(dead_status) && WEXITSTATUS(dead_status) == 5, "another");
+    reads(CG "/ck/run/pids.current", "1\n");
     int was = shared[0];
     put(CG "/ck/cold/cgroup.freeze", "0");
     usleep(200000);

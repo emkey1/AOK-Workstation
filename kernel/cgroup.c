@@ -1,6 +1,6 @@
 // The cgroup v2 hierarchy: see kernel/cgroup.h. The files' names, contents,
-// accepted values and errors are Linux 6.12's, measured (tests/manual/
-// cgroup_freeze_kill.c and cgroup_memory.c hold the results).
+// accepted values and errors are Linux's, measured (tests/manual/
+// cgroup_freeze_kill.c, cgroup_memory.c and cgroup_pids.c hold the results).
 #include <ctype.h>
 #include <limits.h>
 #include <stdarg.h>
@@ -32,6 +32,9 @@ static const struct { const char *name; uint8_t bit; } controllers[] = {
 
 enum mem_event { EV_MAX, EV_OOM, EV_OOM_KILL, EV_OOM_GROUP_KILL, EV_COUNT };
 #define MEM_NO_LIMIT UINT64_MAX
+// What pids.max reads "max" for, and the first number it does not take: one more
+// than the highest a pid can be.
+#define PIDS_NO_LIMIT (4 * 1024 * 1024 + 1)
 
 struct cgroup {
     atomic_uint refs;
@@ -44,7 +47,7 @@ struct cgroup {
     uint64_t kill_gen;                  // kill_seq at the last cgroup.kill
     // What cgroup.events said when it was last announced.
     bool populated_shown, frozen_shown;
-    atomic_uint events_seq, mem_events_seq, mem_events_local_seq;
+    atomic_uint events_seq, mem_events_seq, mem_events_local_seq, pids_events_seq, pids_events_local_seq;
 
     _Atomic uint64_t mem_max;           // pages
     _Atomic uint64_t swap_max;          // pages
@@ -55,6 +58,11 @@ struct cgroup {
     // as of the last full look, and when that was.
     _Atomic uint64_t mem_shared;
     _Atomic uint64_t mem_shared_at_ns;
+
+    // pids_lock. The tasks counted here or below, which is not always who is in
+    // it: see pids_charge.
+    int64_t pids, pids_max, pids_peak, pids_events, pids_events_local;
+    bool pids_refused;                  // and dmesg has said so
 };
 
 static struct cgroup root_cgroup = {
@@ -63,7 +71,8 @@ static struct cgroup root_cgroup = {
     .path = "/",
     .populated_shown = true,
     .events_seq = 1, .mem_events_seq = 1, .mem_events_local_seq = 1,
-    .mem_max = MEM_NO_LIMIT, .swap_max = MEM_NO_LIMIT,
+    .pids_events_seq = 1, .pids_events_local_seq = 1,
+    .mem_max = MEM_NO_LIMIT, .swap_max = MEM_NO_LIMIT, .pids_max = PIDS_NO_LIMIT,
 };
 struct cgroup *const cgroup_root = &root_cgroup;
 
@@ -129,6 +138,10 @@ static uint8_t controllers_offered(const struct cgroup *cg) {
 
 static bool has_memory(const struct cgroup *cg) {
     return cg->parent != NULL && (cg->parent->subtree_control & CTL_MEMORY);
+}
+
+static bool has_pids(const struct cgroup *cg) {
+    return cg->parent != NULL && (cg->parent->subtree_control & CTL_PIDS);
 }
 
 // Frozen by its own cgroup.freeze or by one above it.
@@ -267,14 +280,113 @@ void cgroup_task_born(struct task *task) {
     atomic_store_explicit(&task->cgroup_quiet, false, memory_order_relaxed);
     atomic_store_explicit(&task->cgroup_parked, false, memory_order_relaxed);
     task->cgroup_mem_look = false;
+    task->cgroup_pids = NULL;
     task_follow_cgroup_locked(task, task->group != NULL ? group_cgroup(task->group) : cgroup_root);
 }
 
-uint64_t cgroup_fork_begin(void) {
+// ---------------------------------------------------------------- pids
+
+// Where a task of `cg` is counted: in the nearest cgroup that has pids.*, and so
+// in all those above it, which have it too. NULL if there is none.
+static struct cgroup *pids_home(struct cgroup *cg) {
+    while (cg != NULL && !has_pids(cg))
+        cg = cg->parent;
+    return cg;
+}
+
+// A task is counted from the fork until it is reaped, as on Linux: a zombie is in
+// no cgroup, and yet goes on counting in the one it died in, even a removed one.
+static void pids_charge(struct cgroup *home) {
+    for (struct cgroup *cg = home; cg != NULL && cg->parent != NULL; cg = cg->parent)
+        if (++cg->pids > cg->pids_peak)
+            cg->pids_peak = cg->pids;
+}
+
+static void pids_uncharge(struct cgroup *home, const struct cgroup *end) {
+    for (struct cgroup *cg = home; cg != end && cg->parent != NULL; cg = cg->parent)
+        cg->pids--;
+}
+
+// Count it in `home` from now on, over the limit or not: Linux refuses forks and
+// nothing else. In the new before out of the old, so what is above both counts it
+// twice for a moment, and its pids.peak shows that.
+static void pids_count_in_locked(struct task *task, struct cgroup *home) {
+    struct cgroup *was = task->cgroup_pids;
+    if (home == was)
+        return;
+    pids_charge(home);
+    task->cgroup_pids = home != NULL ? cgroup_retain(home) : NULL;
+    if (was != NULL) {
+        pids_uncharge(was, NULL);
+        cgroup_release(was);
+    }
+}
+
+void cgroup_task_gone_locked(struct task *task) {
+    pids_count_in_locked(task, NULL);
+}
+
+// The controller has come or gone somewhere: each task to where it counts now. A
+// dead one stays where it is, unless that no longer counts.
+static void pids_recount_locked(void) {
+    struct pid *entry;
+    list_for_each_entry(&alive_pids_list, entry, alive) {
+        struct task *task = entry->task;
+        if (task == NULL || task->group == NULL)
+            continue;
+        pids_count_in_locked(task, pids_home(task->exiting ? task->cgroup_pids : group_cgroup(task->group)));
+    }
+}
+
+static void pids_reset_locked(struct cgroup *cg) {
+    cg->pids_max = PIDS_NO_LIMIT;
+    cg->pids_peak = cg->pids;
+    cg->pids_events = cg->pids_events_local = 0;
+    cg->pids_refused = false;
+}
+
+int cgroup_fork_begin(struct task *task, uint64_t *kills) {
+    struct cgroup *home, *full = NULL;
+    bool first = false;
     complex_lockt(&pids_lock, 0);
-    uint64_t seq = kill_seq;
+    *kills = kill_seq;
+    home = pids_home(group_cgroup(current->group));
+    if (home == NULL || home == task->cgroup_pids) {
+        unlock(&pids_lock);
+        return 0;
+    }
+    // As Linux does it: the ones below the one that refuses have counted it by
+    // then, for their pids.peak.
+    for (struct cgroup *cg = home; cg->parent != NULL && full == NULL; cg = cg->parent) {
+        if (++cg->pids > cg->pids_max)
+            full = cg;
+        else if (cg->pids > cg->pids_peak)
+            cg->pids_peak = cg->pids;
+    }
+    if (full == NULL) {
+        task->cgroup_pids = cgroup_retain(home);
+        unlock(&pids_lock);
+        return 0;
+    }
+    pids_uncharge(home, full->parent);
+    full->pids_events_local++;
+    for (struct cgroup *cg = full; cg->parent != NULL; cg = cg->parent)
+        cg->pids_events++;
+    first = !home->pids_refused;
+    home->pids_refused = true;
+    cgroup_retain(home);    // and so everything above it
     unlock(&pids_lock);
-    return seq;
+
+    if (first)
+        printk("cgroup: fork rejected by pids controller in %s\n", home->path);
+    atomic_fetch_add(&full->pids_events_local_seq, 1);
+    cgroup2_file_changed(full, "pids.events.local");
+    for (struct cgroup *cg = full; cg->parent != NULL; cg = cg->parent) {
+        atomic_fetch_add(&cg->pids_events_seq, 1);
+        cgroup2_file_changed(cg, "pids.events");
+    }
+    cgroup_release(home);
+    return _EAGAIN;
 }
 
 bool cgroup_fork_locked(struct tgroup *parent, struct tgroup *child, struct task *task, uint64_t began) {
@@ -282,6 +394,7 @@ bool cgroup_fork_locked(struct tgroup *parent, struct tgroup *child, struct task
     if (child != NULL)
         child->cgroup = cgroup_retain(cg);
     task_follow_cgroup_locked(task, cg);
+    pids_count_in_locked(task, pids_home(cg));  // moved since it was counted
     for (; cg != NULL; cg = cg->parent)
         if (cg->kill_gen > began)
             return true;
@@ -339,8 +452,11 @@ struct cgroup *cgroup_create(struct cgroup *parent, const char *name) {
     atomic_init(&cg->events_seq, 1);
     atomic_init(&cg->mem_events_seq, 1);
     atomic_init(&cg->mem_events_local_seq, 1);
+    atomic_init(&cg->pids_events_seq, 1);
+    atomic_init(&cg->pids_events_local_seq, 1);
     atomic_init(&cg->mem_max, MEM_NO_LIMIT);
     atomic_init(&cg->swap_max, MEM_NO_LIMIT);
+    cg->pids_max = PIDS_NO_LIMIT;
     list_init(&cg->children);
     cg->parent = cgroup_retain(parent);
     complex_lockt(&pids_lock, 0);
@@ -427,7 +543,7 @@ int cgroup_move_parse(char *text, pid_t_ *pid, struct cgroup **from) {
         return _EINVAL;
     int err = _ESRCH;
     complex_lockt(&pids_lock, 0);
-    struct task *task = value == 0 ? current : pid_get_task((pid_t_) value);
+    struct task *task = value == 0 ? current : pid_get_task_zombie((pid_t_) value);
     if (task != NULL && task->group != NULL) {
         *from = cgroup_of_group(task->group);
         *pid = (pid_t_) value;
@@ -453,7 +569,7 @@ int cgroup_move(pid_t_ pid, struct cgroup *to) {
     struct cgroup *from = NULL;
     struct task_list wake = {};
     complex_lockt(&pids_lock, 0);
-    struct task *task = pid == 0 ? current : pid_get_task(pid);
+    struct task *task = pid == 0 ? current : pid_get_task_zombie(pid);
     struct tgroup *group = task != NULL ? task->group : NULL;
     if (group == NULL)
         err = _ESRCH;
@@ -472,6 +588,8 @@ int cgroup_move(pid_t_ pid, struct cgroup *to) {
         checkpoint_lot_lock();
         list_for_each_entry(&group->threads, thread, group_links) {
             task_follow_cgroup_locked(thread, to);
+            if (!thread->exiting)
+                pids_count_in_locked(thread, pids_home(to));
             if (atomic_load_explicit(&thread->cgroup_freeze, memory_order_relaxed))
                 task_list_add_locked(&wake, thread);
         }
@@ -1077,6 +1195,32 @@ static int write_oom_group(struct cgroup *cg, char *text) {
     return 0;
 }
 
+// Linux's kstrtoll with base 0 on stripped text, and then its limits.
+static int write_pids_max(struct cgroup *cg, char *text) {
+    char *s = strip(text), *digits = s + (*s == '-' || *s == '+'), *end;
+    long long max = PIDS_NO_LIMIT;
+    if (strcmp(s, "max") != 0) {
+        if (!isdigit((unsigned char) *digits))
+            return _EINVAL;
+        errno = 0;
+        max = strtoll(s, &end, 0);
+        if (*end != '\0')
+            return _EINVAL;
+        if (errno == ERANGE)
+            return _ERANGE;
+        if (max < 0 || max >= PIDS_NO_LIMIT)
+            return _EINVAL;
+    }
+    int err = 0;
+    complex_lockt(&pids_lock, 0);
+    if (cg->dead || !has_pids(cg))
+        err = _ENODEV;
+    else
+        cg->pids_max = max;
+    unlock(&pids_lock);
+    return err;
+}
+
 // ---------------------------------------------------------------- the files
 
 struct text {
@@ -1241,6 +1385,37 @@ static void show_mem_stat(struct cgroup *cg, struct text *t) {
     text_add(t, "inactive_anon 0\nactive_anon %llu\ninactive_file 0\nactive_file 0\n", bytes);
 }
 
+static int64_t pids_figure(const int64_t *figure) {
+    complex_lockt(&pids_lock, 0);
+    int64_t value = *figure;
+    unlock(&pids_lock);
+    return value;
+}
+
+static void show_pids_current(struct cgroup *cg, struct text *t) {
+    text_add(t, "%lld\n", (long long) pids_figure(&cg->pids));
+}
+
+static void show_pids_peak(struct cgroup *cg, struct text *t) {
+    text_add(t, "%lld\n", (long long) pids_figure(&cg->pids_peak));
+}
+
+static void show_pids_max(struct cgroup *cg, struct text *t) {
+    int64_t max = pids_figure(&cg->pids_max);
+    if (max == PIDS_NO_LIMIT)
+        text_add(t, "max\n");
+    else
+        text_add(t, "%lld\n", (long long) max);
+}
+
+static void show_pids_events(struct cgroup *cg, struct text *t) {
+    text_add(t, "max %lld\n", (long long) pids_figure(&cg->pids_events));
+}
+
+static void show_pids_events_local(struct cgroup *cg, struct text *t) {
+    text_add(t, "max %lld\n", (long long) pids_figure(&cg->pids_events_local));
+}
+
 static int write_threads(struct cgroup *cg, char *text) {
     // Threads of one process in different cgroups: a threaded cgroup's, and
     // there are none here.
@@ -1323,6 +1498,12 @@ static int write_subtree_control(struct cgroup *cg, char *text) {
         }
         if (unlimited)
             follow_below_locked(cg);
+        if ((on | off) & CTL_PIDS) {
+            if (on & CTL_PIDS)
+                list_for_each_entry(&cg->children, child, siblings)
+                    pids_reset_locked(child);
+            pids_recount_locked();
+        }
     }
     unlock(&pids_lock);
     return err;
@@ -1331,7 +1512,7 @@ static int write_subtree_control(struct cgroup *cg, char *text) {
 struct cgroup_file {
     const char *name;
     mode_t_ mode;
-    enum { ANYWHERE, NOT_ROOT, MEMORY } where;
+    enum { ANYWHERE, NOT_ROOT, MEMORY, PIDS } where;
     void (*show)(struct cgroup *cg, struct text *t);
     int (*write)(struct cgroup *cg, char *text);
 };
@@ -1355,6 +1536,11 @@ static const struct cgroup_file files[] = {
     {"memory.swap.current", 0444, MEMORY, show_swap_current, NULL},
     {"memory.swap.max", 0644, MEMORY, show_swap_max, write_swap_max},
     {"memory.stat", 0444, MEMORY, show_mem_stat, NULL},
+    {"pids.current", 0444, PIDS, show_pids_current, NULL},
+    {"pids.max", 0644, PIDS, show_pids_max, write_pids_max},
+    {"pids.peak", 0444, PIDS, show_pids_peak, NULL},
+    {"pids.events", 0444, PIDS, show_pids_events, NULL},
+    {"pids.events.local", 0444, PIDS, show_pids_events_local, NULL},
 };
 
 const struct cgroup_file *cgroup_file_at(unsigned i) {
@@ -1373,7 +1559,7 @@ bool cgroup_file_present(const struct cgroup_file *file, struct cgroup *cg) {
     if (cg->dead)
         return false;
     return file->where == ANYWHERE || (file->where == NOT_ROOT && cg->parent != NULL) ||
-        (file->where == MEMORY && has_memory(cg));
+        (file->where == MEMORY && has_memory(cg)) || (file->where == PIDS && has_pids(cg));
 }
 
 ssize_t cgroup_file_read(const struct cgroup_file *file, struct cgroup *cg, char **text) {
@@ -1408,6 +1594,10 @@ unsigned cgroup_file_event_seq(const struct cgroup_file *file, struct cgroup *cg
         return atomic_load(&cg->mem_events_seq);
     if (file->show == show_mem_events_local)
         return atomic_load(&cg->mem_events_local_seq);
+    if (file->show == show_pids_events)
+        return atomic_load(&cg->pids_events_seq);
+    if (file->show == show_pids_events_local)
+        return atomic_load(&cg->pids_events_local_seq);
     return 1;
 }
 
@@ -1418,6 +1608,9 @@ void cgroup_save(struct cgroup *cg, struct cgroup_saved *saved) {
         .subtree_control = cg->subtree_control, .freeze = cg->freeze,
         .oom_group = atomic_load(&cg->oom_group), .mem_max = atomic_load(&cg->mem_max),
         .swap_max = atomic_load(&cg->swap_max), .mem_peak = atomic_load(&cg->mem_peak),
+        .pids_max = pids_figure(&cg->pids_max), .pids_peak = pids_figure(&cg->pids_peak),
+        .pids_events = pids_figure(&cg->pids_events),
+        .pids_events_local = pids_figure(&cg->pids_events_local),
     };
     _Static_assert(array_size(saved->events) == EV_COUNT, "the image holds every event");
     for (unsigned i = 0; i < EV_COUNT; i++) {
@@ -1427,16 +1620,24 @@ void cgroup_save(struct cgroup *cg, struct cgroup_saved *saved) {
 }
 
 unsigned cgroup_members(struct cgroup *cg, pid_t_ **pids) {
-    struct task_list list = {};
+    unsigned count = 0, cap = 0;
+    *pids = NULL;
     complex_lockt(&pids_lock, 0);
-    tasks_below_locked(cg, true, &list);
-    unsigned count = 0;
-    *pids = calloc(list.count + 1, sizeof(**pids));
-    for (unsigned i = 0; *pids != NULL && i < list.count; i++)
-        if (group_cgroup(list.tasks[i]->group) == cg)
-            (*pids)[count++] = list.tasks[i]->pid;
+    struct pid *entry;
+    list_for_each_entry(&alive_pids_list, entry, alive) {
+        struct task *task = entry->task;
+        if (task == NULL || task->group == NULL || task->group->leader != task || group_cgroup(task->group) != cg)
+            continue;
+        if (count == cap) {
+            cap = cap != 0 ? cap * 2 : 32;
+            pid_t_ *more = realloc(*pids, cap * sizeof(*more));
+            if (more == NULL)
+                break;
+            *pids = more;
+        }
+        (*pids)[count++] = task->pid;
+    }
     unlock(&pids_lock);
-    task_list_release(&list);
     return count;
 }
 
@@ -1459,7 +1660,14 @@ void cgroup_restore(struct cgroup *cg, const struct cgroup_saved *saved) {
             atomic_store(&cg->events[i], saved->events[i]);
             atomic_store(&cg->events_local[i], saved->events_local[i]);
         }
+        cg->pids_max = saved->pids_max;
+        cg->pids_peak = saved->pids_peak;
+        cg->pids_events = saved->pids_events;
+        cg->pids_events_local = saved->pids_events_local;
+        cg->pids_refused = saved->pids_events != 0;
     }
+    if (subtree & CTL_PIDS)
+        pids_recount_locked();
     unlock(&pids_lock);
 }
 
@@ -1468,6 +1676,10 @@ void cgroup_restore_member(struct tgroup *group, struct cgroup *cg) {
     cgroup_release(group->cgroup);
     group->cgroup = cgroup_retain(cg);
     struct task *thread;
+    list_for_each_entry(&group->threads, thread, group_links)
+        pids_count_in_locked(thread, pids_home(cg));
+    // One that has ended and is still to be reaped is not among the threads.
+    pids_count_in_locked(group->leader, pids_home(cg));
     list_for_each_entry(&group->threads, thread, group_links)
         task_follow_cgroup_locked(thread, cg);
     // As it was before the save, so no news to anyone.

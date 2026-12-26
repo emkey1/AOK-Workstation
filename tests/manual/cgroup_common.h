@@ -1,6 +1,6 @@
-// What cgroup_freeze_kill.c and cgroup_memory.c share: a cgroup2 mount with a
-// cgroup of the test's own in it, reading and writing its files, and children
-// that put themselves in a cgroup before they start on their work.
+// What cgroup_freeze_kill.c, cgroup_memory.c and cgroup_pids.c share: a cgroup2
+// mount with a cgroup of the test's own in it, reading and writing its files, and
+// children that put themselves in a cgroup before they start on their work.
 #ifndef CGROUP_COMMON_H
 #define CGROUP_COMMON_H
 #include <errno.h>

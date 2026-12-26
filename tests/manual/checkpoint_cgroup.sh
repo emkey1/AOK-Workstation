@@ -1,6 +1,7 @@
 #!/bin/bash
 # Cgroups after a checkpoint and a restore: the hierarchy and what is set in it,
-# which processes are where, one that is frozen and one with a memory.max.
+# which processes are where, one that is frozen, one with a memory.max, and a
+# cgroup at its pids.max.
 # checkpoint_cgroup.c has what is checked.
 #
 #     tests/manual/checkpoint_cgroup.sh [root ...]
@@ -47,7 +48,7 @@ for ROOT in "$@"; do
     after=$(grep -c "^OK .* after" "$WORK/run.log")
     guest 'rmdir /root/ckpt_cg; rm /root/ckpt_cgroup' > /dev/null 2>&1
     if grep -q "^DONE" "$WORK/run.log" && ! grep -hE "^(BAD|FAIL)" "$WORK/save.log" "$WORK/run.log" &&
-            [ "$before" -eq 15 ] && [ "$after" -eq 19 ]; then
+            [ "$before" -eq 20 ] && [ "$after" -eq 28 ]; then
         echo "PASS $ROOT: $after checks after the restore"
         rm -r "${WORK:?}"
     else

@@ -222,6 +222,7 @@ static void exec_de_thread(void) {
     // The old leader is nobody's child now, and owns no pid.
     list_remove(&leader->siblings);
     list_remove_safe(&leader->ptrace_siblings);
+    cgroup_task_gone_locked(leader);
     leader->pid = 0;
     unlock(&pids_lock);
 

@@ -376,7 +376,7 @@ systemd never saw a unit's cgroup empty, and every failed one-shot service on an
 Arch boot waited out its 90-second stop timeout.
 
 Since December 2026 there is a real hierarchy (`kernel/cgroup.c`), one for the
-whole machine however often cgroup2 is mounted, and three of its files act.
+whole machine however often cgroup2 is mounted, and four of its files act.
 
 - **`cgroup.kill`** sends SIGKILL to every process in the cgroup and below it.
   One that is in the middle of a fork is no way out: the fork looks at the
@@ -393,8 +393,19 @@ whole machine however often cgroup2 is mounted, and three of its files act.
   process over it first has pages put in swap, as far as `memory.swap.max` lets
   it, and then the largest process is killed, by Linux's rule (`oom_score_adj`
   and `memory.oom.group` included) and with Linux's line in `dmesg`.
+- **`pids.max`** is a limit on tasks, threads as well as processes. A fork or a
+  clone past it, in the cgroup or in one below it, is `EAGAIN`. Nothing else is
+  refused: a process can be moved into a full cgroup, and a limit can be set
+  under what is running already.
 
-The charge is worked out when somebody asks rather than kept as a running total.
+`pids.current` is a running total, unlike the memory charge below. A task is
+counted when its fork begins and given back when it is reaped, not when it ends,
+so a zombie goes on counting in the cgroup it died in, even one removed since.
+Each task therefore keeps a reference to the cgroup that counts it
+(`cgroup_pids`), which is not always the one it is in. A refusal is an event of
+the cgroup whose limit it was, and of those above it, not of the one that forked.
+
+The memory charge is worked out when somebody asks rather than kept as a running total.
 Each address space already counts its own pages, and a total would have to
 follow every fork, move and exit. The faulting thread counts down to its next
 look at the limit, and the closer the cgroup is to the limit the sooner that
@@ -402,9 +413,10 @@ comes, so a cgroup may go over by a few pages, or by what one system call wrote.
 
 What is not charged is as important to know. The pages of files are not, nor
 files on a tmpfs, nor what a program under `/AOK/native` allocates, because that
-is host memory. There is no `memory.high`, no `cgroup.max.*` or `pids.max`, no
-pressure files, and the cpu, io and pids controllers are still only names that
-systemd is glad to see.
+is host memory. There is no `memory.high`, no `cgroup.max.*`, no
+pressure files, and the cpu and io controllers are still only names that
+systemd is glad to see. A native program's own threads are host threads, so
+`pids.max` counts the program as one task.
 
 ## 10.10 Reporting faithfully what you do not implement
 

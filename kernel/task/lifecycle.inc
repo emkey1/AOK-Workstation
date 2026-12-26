@@ -343,6 +343,7 @@ void task_unlink_locked(struct task *task) {
     task->exiting = true;
     list_remove(&task->siblings);
     list_remove_safe(&task->ptrace_siblings);
+    cgroup_task_gone_locked(task);
     struct pid *pid = pid_get_global(task->pid);
     // pid_get returns NULL for a pid it considers empty, and pid_empty is
     // satisfied by `task == NULL` alone once session and pgroup are gone -- so

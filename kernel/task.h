@@ -236,6 +236,9 @@ struct task {
     _Atomic bool cgroup_charged;
     _Atomic int cgroup_charge_left;
     bool cgroup_mem_look;
+    // Where pids.current counts it, a reference, until it is reaped; NULL if
+    // nowhere.
+    struct cgroup *cgroup_pids;
     // Inside a call into the GPU renderer (fs/virtgpu.c), which may block on
     // the host where no poke reaches it: in the background the app closes
     // MoltenVK's GPU gate, a Venus ring thread waits there, and an execbuffer
