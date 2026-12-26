@@ -74,10 +74,11 @@ runs no Linux kernel -- it implements a useful subset of its interface.
 ## Promotional text (170 characters, changeable without a review)
 
 ```
-A shell and about 140 commands built into the app, ssh and git among them, a
-windowed Workspace, and an AI chat that can read and run things for you.
+A shell and about 140 commands built into the app, ssh and git among them, and a
+windowed Workspace with a file manager, an editor and media tools.
 ```
-About 150 characters. This field can be changed between releases without review, so
+147 characters. Changed on 1.3.2, the version on sale, on 2026-12-26: the AI chat is
+optional and off by default, and is played down (issue #693). This field can be changed between releases without review, so
 it is the right place for whatever the current release added.
 
 ## Keywords (100 characters, comma-separated, no spaces after commas)
@@ -139,14 +140,11 @@ The app speaks English, Simplified and Traditional Chinese, Japanese, Korean,
 Spanish, French, German, Brazilian Portuguese and Russian, and the terminal
 takes Chinese, Japanese and Korean input.
 
-AN AI CHAT THAT CAN ACTUALLY DO THINGS
+OPTIONAL AI CHAT
 
-An optional chat panel that can read your files, edit them and run commands
-for you, under permissions you set per category. On devices that support it,
-it works entirely on-device with Apple's Foundation Models -- no account, no
-key, nothing sent anywhere -- or with a provider you configure yourself. It is
-switched off until you turn it on, and it asks before the first message of a
-chat leaves the device.
+Off until you turn it on. It can run on-device with Apple's Foundation Models,
+or with a provider you set up, and it asks before the first message of a chat
+leaves the device.
 
 PRIVACY
 
@@ -158,7 +156,11 @@ AOK-Workstation is open source, a fork of the iSH project, and is developed in t
 at github.com/emkey1/AOK-Workstation.
 ```
 
-About 2,500 characters, inside the 4,000 limit. The lines are wrapped here for
+**Not sent yet:** the AI chat's shorter section (2026-12-26, issue #693). A
+description changes only with a new version, so it goes in with the next one;
+1.3.2 has the longer text.
+
+About 2,300 characters, inside the 4,000 limit. The lines are wrapped here for
 reading only: the App Store keeps line breaks, so join each paragraph (and each
 list item) into one line before it goes into App Store Connect.
 
