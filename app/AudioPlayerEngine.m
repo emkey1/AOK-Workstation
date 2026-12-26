@@ -25,6 +25,8 @@ static NSString *const kAudioShuffleKey = @"ISHAudioPlayerShuffle";
 // so a transient CPU stall can't drain the queue.
 static const AVAudioFrameCount kDecodeChunkFrames = 16384;
 static const double kInFlightSeconds = 6.0;
+// How long after a pause or a stop the engine itself stops; see -restEngineSoon.
+static const double kEngineRestDelaySeconds = 3.0;
 
 #pragma mark - ISHAudioTrack
 
@@ -82,6 +84,7 @@ static const double kInFlightSeconds = 6.0;
 // how we keep the async buffer pipeline from acting on a stale track.
 @property (nonatomic, assign) uint64_t generation;
 @property (nonatomic, assign) AVAudioFramePosition inFlightFrames; // scheduled, not yet played
+@property (nonatomic, assign) uint64_t restRequest; // the latest -restEngineSoon
 @property (nonatomic, assign) BOOL decoderAtEnd;
 
 @property (nonatomic, assign) double seekBaseTime;   // wall time at node sampleTime 0
@@ -373,14 +376,18 @@ static const double kInFlightSeconds = 6.0;
             // reconnects the graph in the new track's format, so what arrives
             // here otherwise is a play for a track that is already gone, aimed
             // at an engine that was stopped out from under it.
-            if (gen != self.generation) return;
-            if (!ok) {
-                if (self.state == ISHAudioPlaybackStatePlaying) [self setState:ISHAudioPlaybackStatePaused];
+            // The engine was started for nothing, then, after the pause or stop
+            // that would have rested it.
+            if (gen != self.generation || self.state != ISHAudioPlaybackStatePlaying) {
+                [self restEngineSoon];
                 return;
             }
-            if (self.state != ISHAudioPlaybackStatePlaying) return;  // paused while activating
+            if (!ok) {
+                [self setState:ISHAudioPlaybackStatePaused];
+                return;
+            }
             if (![self startPlayerNode]) {
-                if (self.state == ISHAudioPlaybackStatePlaying) [self setState:ISHAudioPlaybackStatePaused];
+                [self setState:ISHAudioPlaybackStatePaused];
                 return;
             }
             [self updateNowPlayingInfo];
@@ -395,6 +402,27 @@ static const double kInFlightSeconds = 6.0;
     [self.playerNode pause];
     [self setState:ISHAudioPlaybackStatePaused];
     [self updateNowPlayingInfo];
+}
+
+// Stopping the player node does not stop the engine: it goes on rendering
+// silence, and to iOS that is an app playing audio. Paused, or at the end of the
+// queue, the app was then never suspended, for as long as it was left in the
+// background. So let the engine rest once nothing is playing. Main thread.
+//
+// Not at once: the node says a buffer is done when it has been rendered, and
+// what was rendered last is still on its way to the listener, about two seconds
+// of it over AirPlay. A wait also leaves the engine alone between one track and
+// the next, and when a pause is taken back.
+- (void)restEngineSoon {
+    uint64_t rest = ++self.restRequest;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kEngineRestDelaySeconds * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (rest != self.restRequest) return;
+        if (self.state == ISHAudioPlaybackStatePaused)
+            [self.avEngine pause];      // keeps what the node has scheduled
+        else if (self.state == ISHAudioPlaybackStateStopped)
+            [self.avEngine stop];
+    });
 }
 
 - (void)togglePlayPause {
@@ -716,6 +744,8 @@ bool ISHAudioKeepsAppAlive(void) {
     if (_state == state) return;
     _state = state;
     atomic_store(&ish_audio_playing, state == ISHAudioPlaybackStatePlaying);
+    if (state == ISHAudioPlaybackStatePaused || state == ISHAudioPlaybackStateStopped)
+        [self restEngineSoon];
     [self postNotification:ISHAudioPlayerStateDidChangeNotification];
 }
 
@@ -772,8 +802,8 @@ bool ISHAudioKeepsAppAlive(void) {
         return NO;
     if ([self playerIsWiredForFormat:format])
         return YES;
-    if (self.avEngine.isRunning)
-        [self.avEngine stop];
+    // Resting or running: a paused engine is not a stopped one.
+    [self.avEngine stop];
     @try {
         [self.avEngine connect:self.playerNode to:self.equalizerNode format:format];
         [self.avEngine connect:self.equalizerNode to:self.avEngine.mainMixerNode format:format];
