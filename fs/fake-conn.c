@@ -29,13 +29,20 @@
 struct fakefs_pool {
     char *db_path;
     pthread_mutex_t lock;
-    pthread_key_t key;
     struct fakefs_db *idle;  // recycled, ready to hand out
     struct fakefs_db *all;   // every connection ever opened, for teardown
     unsigned opened;
+    unsigned lent;           // how many of them a thread has
     unsigned cap;
     bool dead;               // unmounted; connections are closed, do not touch
 };
+
+// A thread's connections, one for each mount it has used, linked by
+// thread_next. One key for all mounts: a host process has only 512, and mounts
+// come and go.
+static pthread_key_t conn_key;
+static bool conn_key_made;
+static pthread_once_t conn_key_once = PTHREAD_ONCE_INIT;
 
 // One connection per host thread that touches the fs, bounded. Connections are
 // recycled on thread exit, so the high-water mark is the number of threads
@@ -46,24 +53,41 @@ struct fakefs_pool {
 // connection still serves everyone, so this is a performance bound only.
 #define DEFAULT_CAP 32
 
-// pthread_key destructor: the thread is gone, so its connection goes back on
-// the free list for the next one rather than being closed. Guest task churn is
-// high enough that closing here would cost more than the contention this saves.
-static void conn_released(void *arg) {
-    struct fakefs_db *conn = arg;
-    struct fakefs_pool *pool = conn->owner_pool;
-    if (pool == NULL)
-        return;
-    pthread_mutex_lock(&pool->lock);
-    if (pool->dead) {
-        // Unmounted underneath us. fakefs_pool_deinit closed the handle and
-        // left the struct allocated precisely so this path stays valid.
+static void pool_free(struct fakefs_pool *pool) {
+    pthread_mutex_destroy(&pool->lock);
+    free(pool->db_path);
+    free(pool);
+}
+
+// pthread_key destructor: the thread is gone, so its connections go back on
+// their free lists for the next one rather than being closed. Guest task churn
+// is high enough that closing here would cost more than the contention this
+// saves. Of a mount that is gone, the last thread to have used it frees what
+// fakefs_pool_deinit had to leave.
+static void conns_released(void *arg) {
+    struct fakefs_db *next;
+    for (struct fakefs_db *conn = arg; conn != NULL; conn = next) {
+        next = conn->thread_next;
+        conn->thread_next = NULL;
+        struct fakefs_pool *pool = conn->owner_pool;
+        pthread_mutex_lock(&pool->lock);
+        unsigned lent = --pool->lent;
+        bool dead = pool->dead;
+        if (!dead) {
+            conn->idle_next = pool->idle;
+            pool->idle = conn;
+        }
         pthread_mutex_unlock(&pool->lock);
-        return;
+        if (dead) {
+            free(conn);
+            if (lent == 0)
+                pool_free(pool);
+        }
     }
-    conn->idle_next = pool->idle;
-    pool->idle = conn;
-    pthread_mutex_unlock(&pool->lock);
+}
+
+static void conn_key_make(void) {
+    conn_key_made = pthread_key_create(&conn_key, conns_released) == 0;
 }
 
 int fakefs_pool_init(struct fakefs_db *fs, const char *db_path) {
@@ -74,7 +98,10 @@ int fakefs_pool_init(struct fakefs_db *fs, const char *db_path) {
     fs->owner_pool = NULL;
 
     const char *knob = getenv("ISH_FAKEFS_PARALLEL_READS");
-    if (knob == NULL || strcmp(knob, "0") == 0)
+    if (knob != NULL && strcmp(knob, "0") == 0)
+        return 0;
+    pthread_once(&conn_key_once, conn_key_make);
+    if (!conn_key_made)
         return 0;
 
     struct fakefs_pool *pool = calloc(1, sizeof(*pool));
@@ -86,11 +113,6 @@ int fakefs_pool_init(struct fakefs_db *fs, const char *db_path) {
         return 0;
     }
     pthread_mutex_init(&pool->lock, NULL);
-    if (pthread_key_create(&pool->key, conn_released) != 0) {
-        free(pool->db_path);
-        free(pool);
-        return 0;
-    }
     pool->cap = DEFAULT_CAP;
     const char *cap = getenv("ISH_FAKEFS_CONN_CAP");
     if (cap != NULL) {
@@ -106,9 +128,11 @@ struct fakefs_db *fakefs_db_thread(struct fakefs_db *fs) {
     struct fakefs_pool *pool = fs->pool;
     if (pool == NULL)
         return fs;  // pooling off, or fs is already a pooled connection
-    struct fakefs_db *conn = pthread_getspecific(pool->key);
-    if (conn != NULL)
-        return conn;
+    struct fakefs_db *mine = pthread_getspecific(conn_key);
+    struct fakefs_db *conn;
+    for (conn = mine; conn != NULL; conn = conn->thread_next)
+        if (conn->owner_pool == pool)
+            return conn;
 
     pthread_mutex_lock(&pool->lock);
     conn = pool->idle;
@@ -131,11 +155,22 @@ struct fakefs_db *fakefs_db_thread(struct fakefs_db *fs) {
             }
         }
     }
+    if (conn != NULL)
+        pool->lent++;
     pthread_mutex_unlock(&pool->lock);
 
     if (conn == NULL)
         return fs;  // at the cap: serialized, exactly as before
-    pthread_setspecific(pool->key, conn);
+    conn->thread_next = mine;
+    if (pthread_setspecific(conn_key, conn) != 0) {
+        conn->thread_next = NULL;
+        pthread_mutex_lock(&pool->lock);
+        pool->lent--;
+        conn->idle_next = pool->idle;
+        pool->idle = conn;
+        pthread_mutex_unlock(&pool->lock);
+        return fs;
+    }
     return conn;
 }
 
@@ -146,16 +181,19 @@ void fakefs_pool_deinit(struct fakefs_db *fs) {
     fs->pool = NULL;
     pthread_mutex_lock(&pool->lock);
     pool->dead = true;
-    // Close every connection, idle or still checked out to a live thread, but
-    // do NOT free the structs and do NOT delete the key: a thread holding one
-    // in its TLS will run conn_released when it exits, possibly long after this
-    // returns, and that destructor has to find valid memory. Deliberately
-    // leaking at most `cap` connection structs plus the pool is the price of
-    // that; unmount is rare and the amount is bounded.
+    // Close every connection, idle or a thread's. A thread keeps the struct of
+    // the one it has, and this pool with it, until it exits (conns_released):
+    // the pool's address is what it tells its connections apart by.
     for (struct fakefs_db *conn = pool->all; conn != NULL; conn = conn->pool_next)
         fake_db_close_conn(conn);
-    pool->idle = NULL;
+    struct fakefs_db *next;
+    for (struct fakefs_db *conn = pool->idle; conn != NULL; conn = next) {
+        next = conn->idle_next;
+        free(conn);
+    }
+    pool->idle = pool->all = NULL;
+    unsigned lent = pool->lent;
     pthread_mutex_unlock(&pool->lock);
-    free(pool->db_path);
-    pool->db_path = NULL;
+    if (lent == 0)
+        pool_free(pool);
 }

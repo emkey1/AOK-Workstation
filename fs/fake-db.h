@@ -66,7 +66,7 @@ struct fakefs_db {
     sqlite3_mutex *lock;
 
     // --- per-thread read connections (fs/fake-conn.c) --------------------
-    // Opt-in via ISH_FAKEFS_PARALLEL_READS. The mount's primary fakefs_db owns
+    // Unless ISH_FAKEFS_PARALLEL_READS=0. The mount's primary fakefs_db owns
     // a pool; each pooled connection is itself a struct fakefs_db with its own
     // sqlite3 handle and its own prepared statements, so every existing
     // fs->db / fs->stmt.* access keeps working unchanged on the thread's own
@@ -76,7 +76,8 @@ struct fakefs_db {
     struct fakefs_db *shared;
     struct fakefs_pool *pool;
     struct fakefs_db *pool_next;  // registry of every connection
-    struct fakefs_db *idle_next;  // free list; a connection is on both
+    struct fakefs_db *idle_next;  // free list, while no thread has it
+    struct fakefs_db *thread_next;  // the thread's connections to other mounts
     struct fakefs_pool *owner_pool;  // pool that owns a pooled connection
 };
 
