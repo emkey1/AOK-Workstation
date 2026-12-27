@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdio.h>
@@ -35,7 +36,14 @@ int main(void) {
     int udp6 = socket(AF_INET6, SOCK_DGRAM, 0);
     if (udp6 >= 0) {
         expect_int_sockopt(udp6, IPPROTO_IPV6, IPV6_MTU_DISCOVER, 1, "IPV6_MTU_DISCOVER");
-        expect_int_sockopt(udp6, IPPROTO_IPV6, IPV6_MTU, 1280, "IPV6_MTU");
+        // It can be set, but what is read is the route's, and there is none
+        // before a connect.
+        int mtu = 1280;
+        socklen_t mtu_len = sizeof(mtu);
+        if (setsockopt(udp6, IPPROTO_IPV6, IPV6_MTU, &mtu, sizeof(mtu)) < 0)
+            fail("IPV6_MTU");
+        if (getsockopt(udp6, IPPROTO_IPV6, IPV6_MTU, &mtu, &mtu_len) != -1 || errno != ENOTCONN)
+            fail("IPV6_MTU read without a peer");
         expect_int_sockopt(udp6, IPPROTO_IPV6, IPV6_RECVERR, 1, "IPV6_RECVERR");
         close(udp6);
     }

@@ -14,7 +14,7 @@ import AppIntents
 struct ISHRunCommandIntent: AppIntent {
     static var title: LocalizedStringResource = "Run Command"
     static var description = IntentDescription(
-        "Runs a shell command in the AOK-Workstation guest system and returns its output (stdout and stderr merged). The command runs headlessly; the app does not need to be open. It runs as root, or as the default user account when \"Open Everything as Default User\" is enabled in Settings.")
+        "Runs a shell command in the AOK-Workstation guest system and returns its output (stdout and stderr merged). The command runs headlessly; the app does not need to be open. It runs as root. When \"Open Everything as Default User\" is enabled in Settings and the filesystem has a default user account, it runs as that account.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Command")

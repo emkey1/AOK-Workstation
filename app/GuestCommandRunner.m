@@ -8,6 +8,7 @@
 #import "GuestCommandRunner.h"
 #import "AppDelegate.h"
 #include "kernel/init.h"
+#include "kernel/errno.h"
 
 // Shortcuts commands run under the native zsh: it starts in host time rather
 // than emulated time, which matters for an intent the user is waiting on.
@@ -160,8 +161,13 @@ static NSString *ISHCommandOutputText(const char *bytes, size_t len, BOOL trunca
     outcome.shell = @(kISHShortcutShellPath);
 
     intptr_t bootErr = [AppDelegate ensureBooted];
+    if (bootErr == _EAGAIN) {
+        outcome.failureReason = NSLocalizedString(@"AOK-Workstation is waiting for you to choose a saved session to resume. Open it and choose, then run the command again.", @"Shortcuts Run Command failure: the question which saved session to resume is still on screen");
+        return outcome;
+    }
+    // Asked once a launch (ensureBooted): opening the app alone gets the same answer.
     if (bootErr < 0) {
-        outcome.failureReason = [NSString stringWithFormat:NSLocalizedString(@"The guest system could not boot (error %ld). Open AOK-Workstation once to finish setup.", @"Shortcuts Run Command failure; %ld is an error number"), (long) bootErr];
+        outcome.failureReason = [NSString stringWithFormat:NSLocalizedString(@"The guest system could not boot (error %ld). Quit AOK-Workstation and open it again; it says what is wrong.", @"Shortcuts Run Command failure; %ld is an error number"), (long) bootErr];
         return outcome;
     }
 
@@ -182,8 +188,8 @@ static NSString *ISHCommandOutputText(const char *bytes, size_t len, BOOL trunca
         if (rc < 0) {
             outcome.failureReason = [NSString stringWithFormat:
                 NSLocalizedString(@"Could not start the command as user \"%@\" (error %d). The \"Open Everything as "
-                @"Default User\" setting runs commands via /bin/su -- if su is missing or that "
-                @"account cannot log in, disable the setting or fix the account.", @"Shortcuts Run Command failure; %@ is a user name, %d an error number"), account, rc];
+                @"Default User\" setting runs commands with /bin/su, which this filesystem may not "
+                @"have. Install it, or turn the setting off.", @"Shortcuts Run Command failure; %@ is a user name, %d an error number"), account, rc];
             return outcome;
         }
     } else {

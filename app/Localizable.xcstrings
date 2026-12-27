@@ -8669,62 +8669,62 @@
         }
       }
     },
-    "Runs a shell command in the AOK-Workstation guest system and returns its output (stdout and stderr merged). The command runs headlessly; the app does not need to be open. It runs as root, or as the default user account when \"Open Everything as Default User\" is enabled in Settings." : {
+    "Runs a shell command in the AOK-Workstation guest system and returns its output (stdout and stderr merged). The command runs headlessly; the app does not need to be open. It runs as root. When \"Open Everything as Default User\" is enabled in Settings and the filesystem has a default user account, it runs as that account." : {
       "comment" : "Run Command intent description, app/ISHRunCommandIntent.swift",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Führt einen Shell-Befehl im AOK-Workstation-Gastsystem aus und gibt dessen Ausgabe zurück (stdout und stderr zusammengeführt). Der Befehl läuft ohne Oberfläche; die App muss nicht geöffnet sein. Er läuft als root – oder als Standardbenutzerkonto, wenn „Alles als Standardbenutzer öffnen“ in den Einstellungen aktiviert ist."
+            "value" : "Führt einen Shell-Befehl im AOK-Workstation-Gastsystem aus und gibt dessen Ausgabe zurück (stdout und stderr zusammengeführt). Der Befehl läuft ohne Oberfläche; die App muss nicht geöffnet sein. Er läuft als root. Wenn „Alles als Standardbenutzer öffnen“ in den Einstellungen aktiviert ist und das Dateisystem ein Standardbenutzerkonto hat, läuft er unter diesem Konto."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ejecuta un comando de shell en el sistema invitado de AOK-Workstation y devuelve su salida (stdout y stderr combinados). El comando se ejecuta sin interfaz; la app no necesita estar abierta. Se ejecuta como root, o como la cuenta de usuario predeterminada cuando «Abrir todo como usuario predeterminado» está activado en Ajustes."
+            "value" : "Ejecuta un comando de shell en el sistema invitado de AOK-Workstation y devuelve su salida (stdout y stderr combinados). El comando se ejecuta sin interfaz; la app no necesita estar abierta. Se ejecuta como root. Si «Abrir todo como usuario predeterminado» está activado en Ajustes y el sistema de archivos tiene una cuenta de usuario predeterminada, se ejecuta con esa cuenta."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Exécute une commande shell dans le système invité AOK-Workstation et renvoie sa sortie (stdout et stderr fusionnés). La commande s’exécute sans interface ; l’app n’a pas besoin d’être ouverte. Elle s’exécute en tant que root, ou sous le compte utilisateur par défaut si « Tout ouvrir en tant qu’utilisateur par défaut » est activé dans les Réglages."
+            "value" : "Exécute une commande shell dans le système invité AOK-Workstation et renvoie sa sortie (stdout et stderr fusionnés). La commande s’exécute sans interface ; l’app n’a pas besoin d’être ouverte. Elle s’exécute en tant que root. Si « Tout ouvrir en tant qu’utilisateur par défaut » est activé dans les Réglages et que le système de fichiers a un compte utilisateur par défaut, elle s’exécute sous ce compte."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AOK-Workstation のゲストシステムでシェルコマンドを実行し、その出力（stdout と stderr を統合）を返します。コマンドは画面を使わずに実行され、アプリを開いておく必要はありません。root として実行されますが、「すべてをデフォルトユーザとして開く」が設定でオンの場合はデフォルトユーザアカウントとして実行されます。"
+            "value" : "AOK-Workstation のゲストシステムでシェルコマンドを実行し、その出力（stdout と stderr を統合）を返します。コマンドは画面を使わずに実行され、アプリを開いておく必要はありません。root として実行されます。設定で「すべてをデフォルトユーザとして開く」がオンで、ファイルシステムにデフォルトユーザアカウントがある場合は、そのアカウントとして実行されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AOK-Workstation 게스트 시스템에서 셸 명령을 실행하고 그 출력(stdout과 stderr 병합)을 반환합니다. 명령은 화면 없이 실행되며 앱이 열려 있지 않아도 됩니다. root로 실행되지만, 설정에서 “모든 항목을 기본 사용자로 열기”가 켜져 있으면 기본 사용자 계정으로 실행됩니다."
+            "value" : "AOK-Workstation 게스트 시스템에서 셸 명령을 실행하고 그 출력(stdout과 stderr 병합)을 반환합니다. 명령은 화면 없이 실행되며 앱이 열려 있지 않아도 됩니다. root로 실행됩니다. 설정에서 “모든 항목을 기본 사용자로 열기”가 켜져 있고 파일 시스템에 기본 사용자 계정이 있으면 해당 계정으로 실행됩니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Executa um comando do shell no sistema convidado do AOK-Workstation e retorna a saída dele (stdout e stderr combinados). O comando é executado sem interface; o app não precisa estar aberto. Ele é executado como root ou como a conta de usuário padrão quando “Abrir Tudo como Usuário Padrão” está ativado nos Ajustes."
+            "value" : "Executa um comando do shell no sistema convidado do AOK-Workstation e retorna a saída dele (stdout e stderr combinados). O comando é executado sem interface; o app não precisa estar aberto. Ele é executado como root. Quando “Abrir Tudo como Usuário Padrão” está ativado nos Ajustes e o sistema de arquivos tem uma conta de usuário padrão, ele é executado com essa conta."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выполняет команду оболочки в гостевой системе AOK-Workstation и возвращает её вывод (stdout и stderr объединены). Команда выполняется без интерфейса, приложение не обязано быть открыто. Она выполняется от имени root — или от имени учётной записи пользователя по умолчанию, если в настройках включено «Открывать всё от имени пользователя по умолчанию»."
+            "value" : "Выполняет команду оболочки в гостевой системе AOK-Workstation и возвращает её вывод (stdout и stderr объединены). Команда выполняется без интерфейса, приложение не обязано быть открыто. Она выполняется от имени root. Если в настройках включено «Открывать всё от имени пользователя по умолчанию» и в файловой системе есть учётная запись пользователя по умолчанию, она выполняется от имени этой учётной записи."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 AOK-Workstation 客户机系统中运行一条 Shell 命令，并返回其输出（stdout 与 stderr 已合并）。命令在无界面状态下运行，无需打开应用。它以 root 身份运行；若在设置中开启了“以默认用户打开所有内容”，则以默认用户账户身份运行。"
+            "value" : "在 AOK-Workstation 客户机系统中运行一条 Shell 命令，并返回其输出（stdout 与 stderr 已合并）。命令在无界面状态下运行，无需打开应用。它以 root 身份运行。若在设置中开启了“以默认用户打开所有内容”，且文件系统中有默认用户账户，则以该账户身份运行。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 AOK-Workstation 客體系統中執行一行 Shell 指令，並傳回其輸出（stdout 與 stderr 已合併）。指令在無介面狀態下執行，不需要打開 App。它以 root 身分執行；若在設定中開啟「以預設使用者打開所有項目」，則以預設使用者帳號身分執行。"
+            "value" : "在 AOK-Workstation 客體系統中執行一行 Shell 指令，並傳回其輸出（stdout 與 stderr 已合併）。指令在無介面狀態下執行，不需要打開 App。它以 root 身分執行。若在設定中開啟「以預設使用者打開所有項目」，且檔案系統中有預設使用者帳號，則以該帳號身分執行。"
           }
         }
       }
@@ -36807,68 +36807,68 @@
         }
       }
     },
-    "Could not start the command as user \"%@\" (error %d). The \"Open Everything as Default User\" setting runs commands via /bin/su -- if su is missing or that account cannot log in, disable the setting or fix the account." : {
+    "Could not start the command as user \"%@\" (error %d). The \"Open Everything as Default User\" setting runs commands with /bin/su, which this filesystem may not have. Install it, or turn the setting off." : {
       "comment" : "Shortcuts Run Command failure; %@ is a user name, %d an error number",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Befehl konnte nicht als Benutzer „%1$@“ gestartet werden (Fehler %2$d). Die Einstellung „Alles als Standardbenutzer öffnen“ führt Befehle über /bin/su aus – fehlt su oder kann sich das Konto nicht anmelden, deaktiviere die Einstellung oder repariere das Konto."
+            "value" : "Der Befehl konnte nicht als Benutzer „%1$@“ gestartet werden (Fehler %2$d). Die Einstellung „Alles als Standardbenutzer öffnen“ führt Befehle mit /bin/su aus, das in diesem Dateisystem möglicherweise fehlt. Installiere es oder deaktiviere die Einstellung."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Could not start the command as user \"%1$@\" (error %2$d). The \"Open Everything as Default User\" setting runs commands via /bin/su -- if su is missing or that account cannot log in, disable the setting or fix the account."
+            "value" : "Could not start the command as user \"%1$@\" (error %2$d). The \"Open Everything as Default User\" setting runs commands with /bin/su, which this filesystem may not have. Install it, or turn the setting off."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se pudo iniciar el comando como el usuario \"%1$@\" (error %2$d). El ajuste \"Abrir todo como usuario predeterminado\" ejecuta los comandos mediante /bin/su -- si falta su o esa cuenta no puede iniciar sesión, desactiva el ajuste o corrige la cuenta."
+            "value" : "No se pudo iniciar el comando como el usuario \"%1$@\" (error %2$d). El ajuste \"Abrir todo como usuario predeterminado\" ejecuta los comandos con /bin/su, que puede faltar en este sistema de archivos. Instálalo o desactiva el ajuste."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible de lancer la commande en tant qu'utilisateur \"%1$@\" (erreur %2$d). Le réglage « Tout ouvrir en tant qu'utilisateur par défaut » exécute les commandes via /bin/su -- si su est absent ou si ce compte ne peut pas se connecter, désactivez le réglage ou corrigez le compte."
+            "value" : "Impossible de lancer la commande en tant qu’utilisateur \"%1$@\" (erreur %2$d). Le réglage « Tout ouvrir en tant qu’utilisateur par défaut » exécute les commandes avec /bin/su, qui est peut-être absent de ce système de fichiers. Installez-le ou désactivez le réglage."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ユーザ“%1$@”としてコマンドを開始できませんでした（エラー %2$d）。「すべてをデフォルトユーザとして開く」設定は /bin/su 経由でコマンドを実行します -- su がない場合やそのアカウントでログインできない場合は、設定をオフにするかアカウントを修正してください。"
+            "value" : "ユーザ“%1$@”としてコマンドを開始できませんでした（エラー %2$d）。「すべてをデフォルトユーザとして開く」設定は /bin/su でコマンドを実行しますが、このファイルシステムにはない可能性があります。インストールするか、設定をオフにしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "사용자 \"%1$@\"(으)로 명령을 시작할 수 없습니다(오류 %2$d). \"모든 항목을 기본 사용자로 열기\" 설정은 /bin/su를 통해 명령을 실행합니다 -- su가 없거나 해당 계정으로 로그인할 수 없다면 설정을 끄거나 계정을 수정하십시오."
+            "value" : "사용자 \"%1$@\"(으)로 명령을 시작할 수 없습니다(오류 %2$d). \"모든 항목을 기본 사용자로 열기\" 설정은 /bin/su로 명령을 실행하는데, 이 파일 시스템에 없을 수 있습니다. 설치하거나 설정을 끄십시오."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível iniciar o comando como usuário \"%1$@\" (erro %2$d). O ajuste \"Abrir Tudo como Usuário Padrão\" executa comandos via /bin/su -- se o su estiver ausente ou essa conta não puder fazer login, desative o ajuste ou corrija a conta."
+            "value" : "Não foi possível iniciar o comando como usuário \"%1$@\" (erro %2$d). O ajuste \"Abrir Tudo como Usuário Padrão\" executa comandos com /bin/su, que pode não existir neste sistema de arquivos. Instale-o ou desative o ajuste."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не удалось запустить команду от имени пользователя \"%1$@\" (ошибка %2$d). Настройка «Открывать всё от имени пользователя по умолчанию» запускает команды через /bin/su — если su отсутствует или эта учётная запись не может войти, отключите настройку или исправьте учётную запись."
+            "value" : "Не удалось запустить команду от имени пользователя \"%1$@\" (ошибка %2$d). Настройка «Открывать всё от имени пользователя по умолчанию» запускает команды через /bin/su, которого в этой файловой системе может не быть. Установите его или отключите настройку."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法以用户“%1$@”启动命令（错误 %2$d）。“以默认用户打开所有内容”设置通过 /bin/su 运行命令——如果缺少 su 或该账户无法登录，请停用该设置或修复该账户。"
+            "value" : "无法以用户“%1$@”启动命令（错误 %2$d）。“以默认用户打开所有内容”设置使用 /bin/su 运行命令，而此文件系统中可能没有它。请安装它，或关闭该设置。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法以使用者 \"%1$@\" 啟動指令（錯誤 %2$d）。「以預設使用者打開所有項目」設定會透過 /bin/su 執行指令 -- 如果缺少 su 或該帳號無法登入，請停用此設定或修正該帳號。"
+            "value" : "無法以使用者 \"%1$@\" 啟動指令（錯誤 %2$d）。「以預設使用者打開所有項目」設定使用 /bin/su 執行指令，而此檔案系統中可能沒有它。請安裝它，或關閉此設定。"
           }
         }
       }
@@ -89720,62 +89720,122 @@
         }
       }
     },
-    "The guest system could not boot (error %ld). Open AOK-Workstation once to finish setup." : {
+    "The guest system could not boot (error %ld). Quit AOK-Workstation and open it again; it says what is wrong." : {
       "comment" : "Shortcuts Run Command failure; %ld is an error number",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Gastsystem konnte nicht booten (Fehler %ld). Öffne AOK-Workstation einmal, um die Einrichtung abzuschließen."
+            "value" : "Das Gastsystem konnte nicht booten (Fehler %ld). Beende AOK-Workstation und öffne es erneut; dort steht, was nicht stimmt."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se pudo arrancar el sistema invitado (error %ld). Abre AOK-Workstation una vez para terminar la configuración."
+            "value" : "No se pudo arrancar el sistema invitado (error %ld). Cierra AOK-Workstation y vuelve a abrirlo; ahí se indica qué falla."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le système invité n'a pas pu démarrer (erreur %ld). Ouvrez AOK-Workstation une fois pour terminer la configuration."
+            "value" : "Le système invité n’a pas pu démarrer (erreur %ld). Quittez AOK-Workstation et rouvrez-le ; il indique ce qui ne va pas."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲストシステムをブートできませんでした（エラー %ld）。セットアップを完了するには、AOK-Workstation を一度開いてください。"
+            "value" : "ゲストシステムをブートできませんでした（エラー %ld）。AOK-Workstation を終了してもう一度開くと、問題の内容が表示されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "게스트 시스템을 부팅할 수 없습니다(오류 %ld). 설정을 완료하려면 AOK-Workstation을 한 번 여십시오."
+            "value" : "게스트 시스템을 부팅할 수 없습니다(오류 %ld). AOK-Workstation을 종료한 다음 다시 열면 문제가 표시됩니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O sistema convidado não pôde iniciar (erro %ld). Abra o AOK-Workstation uma vez para concluir a configuração."
+            "value" : "O sistema convidado não pôde iniciar (erro %ld). Encerre o AOK-Workstation e abra-o novamente; ele mostra o que está errado."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Гостевая система не смогла загрузиться (ошибка %ld). Откройте AOK-Workstation один раз, чтобы завершить настройку."
+            "value" : "Гостевая система не смогла загрузиться (ошибка %ld). Завершите AOK-Workstation и откройте снова: там указано, в чём проблема."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "客户机系统无法启动（错误 %ld）。请打开一次 AOK-Workstation 以完成设置。"
+            "value" : "客户机系统无法启动（错误 %ld）。请退出 AOK-Workstation 后重新打开，其中会说明问题所在。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "客體系統無法開機（錯誤 %ld）。請打開 AOK-Workstation 一次以完成設定。"
+            "value" : "客體系統無法開機（錯誤 %ld）。請結束 AOK-Workstation 後重新打開，其中會說明問題所在。"
+          }
+        }
+      }
+    },
+    "AOK-Workstation is waiting for you to choose a saved session to resume. Open it and choose, then run the command again." : {
+      "comment" : "Shortcuts Run Command failure: the question which saved session to resume is still on screen",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation wartet darauf, dass du eine gesicherte Sitzung zum Fortsetzen auswählst. Öffne die App, triff die Auswahl und führe den Befehl dann erneut aus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation está esperando a que elijas una sesión guardada para reanudarla. Ábrelo, elige una y vuelve a ejecutar el comando."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation attend que vous choisissiez une session enregistrée à reprendre. Ouvrez-le, faites votre choix, puis exécutez à nouveau la commande."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation は、再開する保存済みセッションが選択されるのを待っています。アプリを開いて選択してから、コマンドをもう一度実行してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation이 재개할 저장된 세션을 선택하기를 기다리고 있습니다. 앱을 열어 선택한 다음 명령을 다시 실행하십시오."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O AOK-Workstation está aguardando você escolher uma sessão salva para retomar. Abra-o, escolha uma e execute o comando novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation ждёт, пока вы выберете сохранённый сеанс для возобновления. Откройте приложение, сделайте выбор и выполните команду снова."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation 正在等待你选择要恢复的已保存会话。请打开它并做出选择，然后重新运行该命令。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation 正在等待你選擇要回復的已儲存工作階段。請打開它並做出選擇，然後重新執行指令。"
           }
         }
       }

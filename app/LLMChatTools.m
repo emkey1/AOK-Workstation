@@ -324,8 +324,8 @@ static NSString *ISHLLMCommandStartFailure(NSString *account, int rc) {
     // Display applet's Wayland-session failure guidance).
     if (account != nil)
         return [NSString stringWithFormat:@"Could not start the command as user \"%@\" (error %d). "
-                @"The \"Open Everything as Default User\" setting runs commands via /bin/su -- "
-                @"if su is missing or that account cannot log in, disable the setting or fix the account.",
+                @"The \"Open Everything as Default User\" setting runs commands with /bin/su, "
+                @"which this filesystem may not have. Install it, or turn the setting off.",
                 account, rc];
     return [NSString stringWithFormat:@"Could not start the command (error %d). Is the guest system booted?", rc];
 }

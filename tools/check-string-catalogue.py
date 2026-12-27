@@ -92,8 +92,9 @@ SWIFT_KEYS = {
         'app/ISHRunCommandIntent.swift',
     'Runs a shell command in the AOK-Workstation guest system and returns its output '
     '(stdout and stderr merged). The command runs headlessly; the app does '
-    'not need to be open. It runs as root, or as the default user account '
-    'when "Open Everything as Default User" is enabled in Settings.':
+    'not need to be open. It runs as root. When "Open Everything as '
+    'Default User" is enabled in Settings and the filesystem has a default '
+    'user account, it runs as that account.':
         'app/ISHRunCommandIntent.swift',
     'Session Shell': 'app/ISHAppShortcuts.swift',
     'Shortcuts Destination': 'app/ISHAppShortcuts.swift',
@@ -295,7 +296,8 @@ def plist(path):
 
 
 def swift_keys_from_build():
-    """{table: {key}} from the .stringsdata of the newest build, or None.
+    """{table: {key}} from the .stringsdata of the newest build, or None
+    if there is none, or one made before a Swift file last changed.
 
     The compiler writes one file per Swift source and the App Shortcuts
     metadata processor writes another; between them they are the whole Swift
@@ -306,8 +308,13 @@ def swift_keys_from_build():
         paths = glob.glob(os.path.expanduser(STRINGSDATA % name))
         if not paths:
             continue
+        newest = max(paths, key=os.path.getmtime)
+        source = os.path.join(APP, name + '.swift')
+        if (os.path.exists(source) and
+                os.path.getmtime(source) > os.path.getmtime(newest)):
+            return None
         found = True
-        doc = plist(max(paths, key=os.path.getmtime))
+        doc = plist(newest)
         for table, entries in doc.get('tables', {}).items():
             for entry in entries:
                 tables.setdefault(table, set()).add(entry['key'])
@@ -327,8 +334,8 @@ def check_swift(catalogue, build):
             print(f'  {key[:70]!r} -- {SWIFT_KEYS[key]}')
     if build is None:
         print('\nThe Swift keys were not checked against the build: no '
-              '.stringsdata under DerivedData. Build the iSH-AOK scheme and '
-              'run this again to compare them.')
+              '.stringsdata under DerivedData as new as the Swift files. '
+              'Build the iSH-AOK scheme and run this again to compare them.')
         return bad
     extracted = build.get('Localizable', set())
     for label, keys in (('are extracted by the build but not in SWIFT_KEYS',
