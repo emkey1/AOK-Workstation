@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-802 C programs in `tests/manual/`, of which **741 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+803 C programs in `tests/manual/`, of which **742 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -533,6 +533,7 @@ does not say what it is for.
 | `sock_getfd_errno.c` | yes | fs/sock.c's sock_getfd() collapsed two distinct failure modes into one: a socket fd that doesn't exist, and an fd that exists and is open but... |
 | `sock_ifconf_sizing.c` | yes | SIOCGIFCONF sizing, the way OpenJDK calls it (#572). |
 | `sock_io_lengths.c` | yes | sock_io_lengths.c -- the lengths a program hands the socket calls are only lengths: an address length bounds what is copied back and nothing else,... |
+| `sock_no_route.c` | yes | connect() and sends to an address there is no route to say ENETUNREACH. |
 | `sock_nosignal.c` | yes | MSG_NOSIGNAL: send()/sendmsg() on a broken connection must return -1/EPIPE WITHOUT raising SIGPIPE in the caller, while the same call without the... |
 | `sock_options.c` | yes | Socket option values as Linux reports them. |
 | `sock_optlen.c` | yes | getsockopt's length contract, and the errno for an option that does not exist. |

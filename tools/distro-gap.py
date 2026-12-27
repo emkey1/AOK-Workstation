@@ -47,9 +47,12 @@ OURS = re.compile(r'^/(\.dockerenv|etc/(hosts|hostname|resolv\.conf|mtab|fstab|l
 
 # The boot script: the checks beside the init, which must be process 1. They
 # are in a session of their own because a getty hangs up the console's.
+# Nothing is open for writing while they run: Void's boot remounts / read-only
+# first, and stops in an emergency shell if it cannot.
 BOOT = ('for i in /sbin/init /lib/systemd/systemd /usr/lib/systemd/systemd; do [ -x $i ] && break; done; '
         '[ -x $i ] || { echo "no init" >&2; exit 97; }; '
-        'setsid sh -c "sh /root/distro-check.sh boot > /root/distro-check.boot.part 2>/root/distro-check.err; '
+        'setsid sh -c "o=\\$(sh /root/distro-check.sh boot 2>/dev/null); '
+        'printf \'%s\\n\' \\"\\$o\\" > /root/distro-check.boot.part; '
         'mv /root/distro-check.boot.part /root/distro-check.boot; sync; sleep 1; poweroff" '
         '</dev/null >/dev/null 2>&1 & exec $i')
 

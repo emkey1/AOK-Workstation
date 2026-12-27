@@ -1396,7 +1396,8 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
         sock->socket.host_nonblock = false;
     }
     if (err < 0) {
-        int host_errno = errno;
+        int host_errno = host_unreachable_errno((struct sockaddr *) &sockaddr, errno);
+        errno = host_errno;
         int mapped_err = unix_host_missing_is_refused(sock, errno_map());
 #if defined(__APPLE__)
         // Darwin's connect() says EINVAL for a TCP connection that was
@@ -2580,6 +2581,8 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
             } else {
                 res = sendto(sock->real_fd, buffer + sent, len - sent, real_flags,
                              (void *) &sockaddr, sockaddr_len);
+                if (res < 0)
+                    errno = host_unreachable_errno((struct sockaddr *) &sockaddr, errno);
             }
             if (res >= 0) {
                 if (!send_all)

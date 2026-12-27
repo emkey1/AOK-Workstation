@@ -915,8 +915,11 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                 send_res = unix_seqpacket_sendmsg(sock, &msg, real_flags, dgram_scm_cookie, have_sent_cred ? &sent_cred : NULL);
             else if (sock_is_udp(sock))
                 send_res = udp_host_sendmsg(sock, host_msg, real_flags);
-            else
+            else {
                 send_res = sendmsg(sock->real_fd, host_msg, real_flags);
+                if (send_res < 0)
+                    errno = host_unreachable_errno(host_msg->msg_name, errno);
+            }
             if (send_res >= 0) {
                 if (!send_all)
                     break;

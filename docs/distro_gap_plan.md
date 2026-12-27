@@ -120,6 +120,36 @@ listed in docs/TODO.md and what io_uring and bpf gained, which AOK has none of.
 So nothing found stands in the way of 5.14, the oldest kernel systemd does not
 call old. Changing it is the maintainer's decision.
 
+## What AlmaLinux 10, Void and Arch found
+
+2026-12-27. AlmaLinux is amd64, beside Linux 6.12 in Docker; the other two are
+arm64, beside Linux 6.18 in virtual machines.
+
+| Root | Pass on both | Gaps at first | Gaps now |
+| --- | --- | --- | --- |
+| AlmaLinux 10, systemd | 135 | 4 | 4 |
+| Void, musl and runit | 45 | 3 | 1 |
+| Arch, systemd | 155 | 7 | 7 |
+
+One fault:
+
+| Fault | What it did |
+| --- | --- |
+| With no route to an address, `connect` and sends said EHOSTUNREACH, as Darwin does, and not ENETUNREACH | Void's `xbps` tries a server's IPv4 address after ENETUNREACH and gives up after anything else, so on a network without IPv6 it could not download a package. Fixed: tests/manual/sock_no_route.c |
+
+What is left, beside the rows above for systemd's mounts:
+
+| Gap | Who meets it | Label |
+| --- | --- | --- |
+| `mount -o loop` | disk images | Missing: AOK has no block devices and no ext4 |
+| `/proc/sys/fs/binfmt_misc` | systemd skips the mount | Missing, harmless |
+| `python3 -m venv` over the check's 60 seconds on amd64 | it takes 43 s alone, and 3 s on Linux | Speed, not a fault |
+| `systemd-hostnamed` had ended when it was looked at | nobody: its socket starts it again | Harmless |
+| AF_PACKET | Void's `dhclient`, which has nothing to do | Right: the device has its network already |
+
+Void's boot used to stop on both sides: the check held a file open for writing
+on `/`, which runit remounts read-only first. It holds none now.
+
 ## How a failure is judged
 
 The same tarball runs on real Linux, with the same checks, and the two results
@@ -186,7 +216,8 @@ One script, the same for every distribution and for real Linux:
 3. **First three:** Debian, Ubuntu, Fedora. Label the differences, fix the
    "Wrong" ones, queue the rest. **Stop here and decide** whether the yield
    justifies the others.
-4. **The rest**, in table order.
+4. **The rest**, in table order. Arch, AlmaLinux and Void are done; openSUSE and
+   Gentoo are left.
 5. **Linux Test Project.** The kernel community's own system call tests, which
    this project has never run. It needs no other distribution and may find more
    than all of them; it goes last only because its output needs the labelling

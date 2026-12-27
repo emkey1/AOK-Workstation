@@ -7,6 +7,7 @@
 #include <net/if.h>
 
 struct ifaddrs;
+struct sockaddr;
 
 #define HOST_ROUTE_PROC_FLAG_UP 0x0001
 #define HOST_ROUTE_PROC_FLAG_GATEWAY 0x0002
@@ -67,5 +68,12 @@ struct host_route6 {
     uint8_t gateway[16];
 };
 int host_route6_collect(struct host_route6 **routes, size_t *count);
+
+// The errno a guest is to see when the host refused, on the spot, to connect or
+// send to `to`. Darwin says EHOSTUNREACH when it has no route there. Linux says
+// ENETUNREACH, and keeps EHOSTUNREACH for a neighbour that does not answer:
+// xbps tries its next address after the one and gives up after the other. So
+// EHOSTUNREACH stays for an address on one of the host's own networks.
+int host_unreachable_errno(const struct sockaddr *to, int host_errno);
 
 #endif

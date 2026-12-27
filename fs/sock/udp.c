@@ -378,6 +378,8 @@ ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags) {
     ssize_t res = sendmsg(sock->real_fd, msg, flags);
     if (res < 0 && errno == EISCONN && msg->msg_name != NULL && sock_is_udp(sock) && !sock->socket.net_emul)
         res = send_past_peer(sock, msg, flags);
+    if (res < 0)
+        errno = host_unreachable_errno(msg->msg_name, errno);
     return res;
 }
 

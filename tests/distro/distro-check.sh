@@ -177,8 +177,9 @@ packages() {
         t packages remove zypper 'zypper -n remove hello; ! command -v hello'
     elif have pacman; then
         t packages refresh pacman 'pacman -Sy --noconfirm'
-        t packages install pacman 'pacman -S --noconfirm hello; hello'
-        t packages remove pacman 'pacman -R --noconfirm hello; ! command -v hello'
+        t packages keyring pacman-key 'pacman-key --init && pacman-key --populate'
+        t packages install pacman 'pacman -S --noconfirm tree; tree --version'
+        t packages remove pacman 'pacman -R --noconfirm tree; ! command -v tree'
         t packages verify pacman 'pacman -Qkq glibc | tee o; [ ! -s o ]'
     elif have xbps-install; then
         t packages refresh xbps-install 'xbps-install -Sy'

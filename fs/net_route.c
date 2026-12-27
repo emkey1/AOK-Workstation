@@ -553,6 +553,46 @@ void host_route_table_free(struct host_route_table *table) {
     table->count = 0;
 }
 
+int host_unreachable_errno(const struct sockaddr *to, int host_errno) {
+#if defined(__APPLE__)
+    if (host_errno != EHOSTUNREACH || to == NULL)
+        return host_errno;
+    size_t offset, size;
+    if (to->sa_family == AF_INET) {
+        offset = offsetof(struct sockaddr_in, sin_addr);
+        size = sizeof(struct in_addr);
+    } else if (to->sa_family == AF_INET6) {
+        // A link-local address is on some link, whichever it is.
+        if (IN6_IS_ADDR_LINKLOCAL(&((const struct sockaddr_in6 *) (const void *) to)->sin6_addr))
+            return host_errno;
+        offset = offsetof(struct sockaddr_in6, sin6_addr);
+        size = sizeof(struct in6_addr);
+    } else {
+        return host_errno;
+    }
+    struct ifaddrs *addrs;
+    if (getifaddrs(&addrs) < 0)
+        return host_errno;
+    const uint8_t *want = (const uint8_t *) to + offset;
+    bool on_link = false;
+    for (struct ifaddrs *cursor = addrs; cursor != NULL && !on_link; cursor = cursor->ifa_next) {
+        if (cursor->ifa_addr == NULL || cursor->ifa_netmask == NULL ||
+                !(cursor->ifa_flags & IFF_UP) || cursor->ifa_addr->sa_family != to->sa_family)
+            continue;
+        const uint8_t *own = (const uint8_t *) cursor->ifa_addr + offset;
+        const uint8_t *mask = (const uint8_t *) cursor->ifa_netmask + offset;
+        on_link = true;
+        for (size_t i = 0; i < size && on_link; i++)
+            on_link = ((want[i] ^ own[i]) & mask[i]) == 0;
+    }
+    freeifaddrs(addrs);
+    return on_link ? host_errno : ENETUNREACH;
+#else
+    (void) to;
+    return host_errno;
+#endif
+}
+
 #if defined(__APPLE__)
 // The IPv6 default route the host uses for anything without a scope of its own:
 // the others are each for one interface (RTF_IFSCOPE), which Linux has no

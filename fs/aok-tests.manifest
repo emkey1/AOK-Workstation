@@ -626,6 +626,7 @@ accept_emfile.c                run
 socket_kill.c                  run
 inaddr_any_iface.c             run
 udp_connect_port0.c            run
+sock_no_route.c                run
 procfd_reopen.c                run
 opath_proc_nameless.c          run
 opath_open_flags.c             run
