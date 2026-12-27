@@ -1000,9 +1000,10 @@ JIT_LOOP_INLINE bool jit_loop_chain_matches(unsigned long *slot, guest_addr_t ad
         return false;
     if (slot == NULL)
         return false;
+    unsigned long word = __atomic_load_n(slot, __ATOMIC_RELAXED);
     if (g == JIT_LOOP_I386)
-        return (*slot & 0xffffffff) == addr;
-    return (*slot >> 63) != 0 && (*slot & 0xffffffffffffULL) == addr;
+        return (word & 0xffffffff) == addr;
+    return (word >> 63) != 0 && (word & 0xffffffffffffULL) == addr;
 }
 
 // The OOM ladder's flush: take the jetsam write lock and free every block
@@ -1149,8 +1150,8 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
         if (block == NULL || block->addr != ip || block->is_jetsam) {
             // Another thread may have it: look in the shared table under the
             // bucket's own lock first (jit.lookup_lock), and take the jit's
-            // lock only to translate. amd64 has no such fast path.
-            block = g == JIT_LOOP_AMD64 ? NULL : jit_lookup_shared(jit, ip);
+            // lock only to translate.
+            block = jit_lookup_shared(jit, ip);
             if (block != NULL) {
                 cache[cache_index] = block;
             } else {
@@ -1170,10 +1171,6 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 // between goroutines that do and don't yet hold jetsam_lock.
                 jit_loop_unlock(jit, g);
                 jit_crash_lock = NULL;  // Lock released; disable crash recovery until re-acquired
-                if (g == JIT_LOOP_AMD64) {
-                    frame->last_block = NULL;
-                    memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-                }
                 pthread_rwlock_unlock(&jit->jetsam_lock.l);
 
                 if (g != JIT_LOOP_AMD64 && jit_should_yield(jit, cpu)) {
@@ -1306,9 +1303,13 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
             break;
         }
         struct jit_block *last_block = frame->last_block;
+        // Look before taking the lock, which every thread of the guest shares:
+        // most entries from here follow a jump whose target the thread's cache
+        // did not hold, or a spent chain budget, and have nothing to patch
+        // (tests/manual/threads_indirect_calls.c).
         if (last_block != NULL && jit_loop_chaining_enabled(g) &&
-                (last_block->jump_ip[0] != NULL ||
-                 last_block->jump_ip[1] != NULL)) {
+                (jit_loop_chain_matches(last_block->jump_ip[0], block->addr, g) ||
+                 jit_loop_chain_matches(last_block->jump_ip[1], block->addr, g))) {
             jit_loop_lock(jit, g);
             // can't mint new pointers to a block that has been marked jetsam
             // and is thus assumed to have no pointers left

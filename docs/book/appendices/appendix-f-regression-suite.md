@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-792 C programs in `tests/manual/`, of which **731 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+794 C programs in `tests/manual/`, of which **733 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -557,6 +557,7 @@ does not say what it is for.
 | `tcp_suspend_reset.c` | — | Guest half of tcp_suspend_reset.sh: what a connected TCP socket tells its owner after an iOS suspension has taken the connection away. |
 | `tee_pipe.c` | yes | tee(2): a pipe's bytes in a second pipe, and still in the first. |
 | `thread.c` | — | One detached thread created and left to print: the smallest pthread_create. |
+| `threads_indirect_calls.c` | yes | Threads that call through pointers must not wait for each other. The translator keeps a small table of targets for each thread; a program with... |
 | `time64_nsec_padding.c` | yes | A 32-bit guest's 64-bit timespec has a padding word the kernel must ignore. |
 | `time_clocks_ticks.c` | yes | Six things the time syscalls got wrong, several of which silently produced a plausible-looking wrong answer rather than an error. |
 | `time_conformance.c` | yes | time_conformance.c — self-checking regression lock for the time/clock/timer conformance fixes found by differential testing against real Linux... |
@@ -769,6 +770,7 @@ does not say what it is for.
 | `x86/port_io_gpf.c` | yes | IN/OUT: the port-I/O opcodes e4/e5 (in al/eax, imm8), e6/e7 (out imm8, al/eax), ec/ed (in al/eax, dx) and ee/ef (out dx, al/eax). |
 | `x86/priv_gp.c` | yes | Privileged x86 instructions from user mode, against what Linux does with them (measured on camd, an AMD x86-64 box running Linux 6.12, for both... |
 | `x86/rep_interruptible.c` | yes | rep_interruptible.c -- a long REP string op must be interruptible, and must still be correct after being interrupted. |
+| `x86/sha_ni.c` | yes | The x86 SHA instructions (SHA1RNDS4, SHA1NEXTE, SHA1MSG1/2, SHA256RNDS2, SHA256MSG1/2): each against the pseudo-code of Intel's manual, which an... |
 | `x86/smc_patch_race.c` | yes | smc_patch_race -- code patched by another thread, the way HotSpot patches it, never runs as a mixture of old and new instruction bytes. |
 | `x86/sse_align_gp.c` | yes | Alignment-checked SSE memory operands from user mode, against what Linux does with them (measured on camd, an AMD x86-64 box running Linux 6.12,... |
 | `x86/sse_mmx_cvt.c` | yes | The MMX <-> SSE conversions, 0F 2A/2C/2D and 66 0F 2A/2C/2D: CVTPI2PS, CVTPI2PD, CVT(T)PS2PI and CVT(T)PD2PI, register and memory forms, on i386... |
