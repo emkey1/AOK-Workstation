@@ -827,7 +827,8 @@ const struct xattr_ops *xattr_ops_for_mount(struct mount *mount);
 // it names, as on Linux -- into either that file (*fd_out, retained) or a mount
 // (*mount_out, retained) with the mount-relative path and its mount flags.
 // guest_path_out gets the full path for inotify, or "" for the fd case. Both
-// path buffers are MAX_PATH. *stat is what the permission checks look at.
+// path buffers are MAX_PATH. *stat is what the permission checks look at, and
+// has no more than mount_stat_owner gives: no size and no times.
 int generic_xattr_lookup(struct fd *at, const char *path_raw, bool follow,
         struct fd **fd_out, struct mount **mount_out, char *path_out,
         int *mount_flags_out, char *guest_path_out, struct statbuf *stat);

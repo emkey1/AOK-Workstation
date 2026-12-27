@@ -487,11 +487,10 @@ int generic_xattr_lookup(struct fd *at, const char *path_raw, bool follow,
     if (mount == NULL)
         return _ENOENT;
     memset(stat, 0, sizeof(*stat));
-    // Under names_lock, as generic_statat_full takes the stat: fakefs's is
-    // two unlocked reads that a concurrent create could otherwise tear.
+    // Under names_lock, as generic_statat_full takes the stat.
     if (!mount->fs->may_block)
         read_lock(&names_lock);
-    err = mount->fs->stat(mount, path, stat);
+    err = mount_stat_owner(mount, path, stat);
     if (!mount->fs->may_block)
         read_unlock(&names_lock);
     if (err < 0) {
