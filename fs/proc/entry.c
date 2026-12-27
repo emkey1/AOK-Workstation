@@ -46,7 +46,7 @@ int proc_entry_stat(struct proc_entry *entry, struct statbuf *stat) {
 
     struct task *task = entry->meta->of_root ? NULL : pid_get_task_global_ref(entry->pid);
     if (task != NULL) {
-        // generic_openat() holds inodes_lock across stat/open/fstat. Never
+        // generic_openat() holds names_lock across stat/open/fstat. Never
         // block procfs stat on a task lock while that global lock is held, or
         // a task exiting with general_lock held can stall unrelated file opens.
         // The EFFECTIVE ids, as Linux's task_dump_owner gives them: the

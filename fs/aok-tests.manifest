@@ -341,6 +341,7 @@ futex_robust_requeue.c         run
 futex_pi.c                     run
 threads_indirect_calls.c       run
 parallel_calls.c               run
+parallel_opens.c               run
 futex_requeue_pi.c             run
 exec_standin_trap.c            run
 futex_shared_mapping.c         run root

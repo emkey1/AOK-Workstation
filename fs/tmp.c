@@ -1119,7 +1119,7 @@ out_creat:
 
     // A FIFO inode shares one named-pipe buffer across all opens; create it
     // lazily and run the POSIX open rendezvous. generic_openat drops the global
-    // inodes_lock around this open (open_may_block) so blocking here is safe.
+    // names_lock around this open (open_may_block) so blocking here is safe.
     if (S_ISFIFO(dirent->inode->stat.mode)) {
         struct tmp_inode *inode = dirent->inode;
         lock(&inode->lock, 0);
@@ -1379,7 +1379,7 @@ static void tmpfs_put_dirent(struct tmp_dirent *dirent, struct tmp_dirent *paren
 }
 
 // generic_renameat has seen to it that both exist and neither holds the other,
-// and inodes_lock keeps that so.
+// and names_lock keeps that so.
 static int tmpfs_exchange(struct mount *mount, const char *a, const char *b) {
     const char *a_name, *b_name;
     struct tmp_dirent *a_parent = tmpfs_lookup_parent(mount, a, &a_name);
@@ -1781,9 +1781,9 @@ static int tmp_find_inode(struct tmp_dirent *dir, struct tmp_dirent *root, uint6
     return err;
 }
 int tmpfs_path_of_inode(struct mount *mount, uint64_t ino, char *path) {
-    lock(&inodes_lock, 0); // so that no rename moves what is being walked
+    read_lock(&names_lock); // so that no rename moves what is being walked
     int err = tmp_find_inode(mount->data, mount->data, ino, path);
-    unlock(&inodes_lock);
+    read_unlock(&names_lock);
     return err;
 }
 

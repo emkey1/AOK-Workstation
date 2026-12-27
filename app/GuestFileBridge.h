@@ -11,7 +11,7 @@
 //  rule MotePadDocumentStore follows).
 //
 //  Every operation runs on a private serial queue and completes on main.
-//  Guest-VFS calls block on emulator locks (fakefs SQLite, inodes_lock), so
+//  Guest-VFS calls block on emulator locks (fakefs SQLite, names_lock), so
 //  callers must always use the async API here -- never call the emulator's
 //  fs/ C API directly from UI code.
 //

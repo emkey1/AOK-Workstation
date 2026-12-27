@@ -698,7 +698,7 @@ struct fs_ops {
 
     // True for a filesystem whose operations can block indefinitely on
     // something outside the kernel (fusefs: a userspace daemon). generic.c and
-    // stat.c drop inodes_lock across calls into such a filesystem -- holding a
+    // stat.c drop names_lock across calls into such a filesystem -- holding a
     // global lock while waiting on a daemon whose own filesystem work needs
     // that lock is a deadlock, and even without the cycle it would wedge every
     // other file operation in the emulator behind one slow daemon.

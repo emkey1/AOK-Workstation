@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-804 C programs in `tests/manual/`, of which **743 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+805 C programs in `tests/manual/`, of which **744 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -366,6 +366,7 @@ does not say what it is for.
 | `orphaned_pgrp.c` | yes | Which process groups are orphaned, and who hears of what. A background read is EIO, and not a stop, when the only member with a parent outside the... |
 | `overlayfs.c` | yes | overlayfs: reading through layers, copying up, whiteouts, renames, mounting. |
 | `parallel_calls.c` | yes | Threads of one program make system calls at the same time. |
+| `parallel_opens.c` | yes | Threads open files at the same time. |
 | `pdeath_signal.c` | yes | pdeath_signal.c -- PR_SET_PDEATHSIG: the signal a process asked for when its parent dies is sent when Linux sends it, and forgotten when Linux... |
 | `pidfd_clone.c` | yes | pidfd functional behavior (issue #423 Tier 1b): CLONE_PIDFD, pidfd_open, and pidfd_send_signal (kernel/pidfd.c, kernel/fork.c). Complements... |
 | `pidfd_epoll_deadlock.c` | yes | AB-BA deadlock between an epoll_wait scan over a pidfd and a task exiting. |

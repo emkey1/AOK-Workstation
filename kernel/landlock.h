@@ -51,7 +51,7 @@ bool landlock_limits_files(void);
 // What the caller may do with the file at `path`, a path as path_normalize
 // leaves it: LANDLOCK_FS_* bits. A name with nothing there has its directory's.
 // Asks the filesystem about each directory on the way up, so not to be called
-// with inodes_lock held.
+// with names_lock held.
 uint32_t landlock_rights_at(const char *path);
 // The same for the directory `path` is in.
 uint32_t landlock_rights_in_parent(const char *path);

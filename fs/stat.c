@@ -382,9 +382,9 @@ static int stat_normalized(char *path, struct statbuf *stat, bool *is_mount_root
         *is_mount_root = seen_root;
     memset(stat, 0, sizeof(*stat));
     // fakefs_stat reads its SQLite ish_stat metadata and the real host stat()
-    // as two separate, unlocked steps; without inodes_lock here, a concurrent
+    // as two separate, unlocked steps; without names_lock here, a concurrent
     // mkdir/unlink/open(O_CREAT)/etc. (which serialize their own real-op +
-    // metadata-update pair under inodes_lock -- see generic_openat) can land
+    // metadata-update pair under names_lock -- see generic_openat) can land
     // in between those two steps and produce a torn combination: metadata
     // describing one entry type together with a live host entry of a
     // different type. mount->fs->stat never blocks for those filesystems, so
@@ -392,9 +392,9 @@ static int stat_normalized(char *path, struct statbuf *stat, bool *is_mount_root
     // filesystem (fusefs), whose stat waits on a userspace daemon and has no
     // torn-metadata pair to protect; see the may_block comment in kernel/fs.h.
     if (!mount->fs->may_block) {
-        lock(&inodes_lock, 0); // TODO: don't do this
+        read_lock(&names_lock);
         err = mount->fs->stat(mount, path, stat);
-        unlock(&inodes_lock);
+        read_unlock(&names_lock);
     } else {
         err = mount->fs->stat(mount, path, stat);
     }
@@ -420,10 +420,10 @@ int mount_stat_known(struct mount *mount, const char *path, struct statbuf *stat
     if (mount->fs->stat_known != NULL && mount->fs->stat_known(mount, path, stat) == 0)
         return 0;
     if (!mount->fs->may_block)
-        lock(&inodes_lock, 0);
+        read_lock(&names_lock);
     int err = mount->fs->stat(mount, path, stat);
     if (!mount->fs->may_block)
-        unlock(&inodes_lock);
+        read_unlock(&names_lock);
     return err;
 }
 

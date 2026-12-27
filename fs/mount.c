@@ -520,12 +520,12 @@ struct mount **mounts_listed_locked_covered(size_t *count_out, bool covered) {
 // to fake_dev when the filesystem leaves dev 0 is fs/stat.c's
 // stat_stamp_fake_dev rule; the two must stay in step.
 //
-// Deliberately not under inodes_lock, which generic_statat holds across the
+// Deliberately not under names_lock, which generic_statat holds across the
 // same call to stop fakefs's SQLite metadata and host stat halves from being
 // combined torn. Only stat.dev is read here, and that field comes wholly from
 // one side -- fakefs pins it to 0, realfs takes it from the host stat -- so
 // there is no torn combination to protect against, and the proc read path
-// this runs on has not been shown to be free of inodes_lock (it is not
+// this runs on has not been shown to be free of names_lock (it is not
 // recursive).
 dev_t_ mount_dev(struct mount *mount) {
     // A bind carries no backing of its own (root_fd -1, data NULL), so its

@@ -250,7 +250,7 @@ static int ovl_find_dir(const char *shown, bool realroot, struct ovl_layer *l, i
     if (strcmp(l->root, "/") == 0)
         l->root[0] = '\0';
     struct statbuf stat = {};
-    err = OVL_LAYER_CALL(l, l->mount->fs->stat(l->mount, l->root, &stat));
+    err = OVL_LAYER_CALL(l, NAMES_READ, l->mount->fs->stat(l->mount, l->root, &stat));
     if (err < 0)
         return err;
     return S_ISDIR(stat.mode) ? 0 : _EINVAL;

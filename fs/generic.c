@@ -516,13 +516,13 @@ int generic_xattr_lookup(struct fd *at, const char *path_raw, bool follow,
     if (mount == NULL)
         return _ENOENT;
     memset(stat, 0, sizeof(*stat));
-    // Under inodes_lock, as generic_statat_full takes the stat: fakefs's is
+    // Under names_lock, as generic_statat_full takes the stat: fakefs's is
     // two unlocked reads that a concurrent create could otherwise tear.
     if (!mount->fs->may_block)
-        lock(&inodes_lock, 0);
+        read_lock(&names_lock);
     err = mount->fs->stat(mount, path, stat);
     if (!mount->fs->may_block)
-        unlock(&inodes_lock);
+        read_unlock(&names_lock);
     if (err < 0) {
         mount_release(mount);
         return err;
@@ -821,8 +821,8 @@ bool procns_statat(struct fd *at, const char *path_raw, struct statbuf *stat, in
 // lists, as it would be made in `dir` (fs/fd.h's fd, with everything but what
 // the open below adds), and later a name for the file a descriptor holds --
 // ENOENT when it may have none, because it was opened O_EXCL or had one and
-// lost it. Both under inodes_lock. Kept out of struct fs_ops for the reason
-// struct xattr_ops is (kernel/fs.h).
+// lost it. Both under names_lock, for writing. Kept out of struct fs_ops for
+// the reason struct xattr_ops is (kernel/fs.h).
 struct unnamed_ops {
     struct fd *(*open)(struct mount *mount, const char *dir, int flags, int mode);
     int (*link)(struct fd *fd, const char *dst);
@@ -862,9 +862,8 @@ static struct fd *generic_open_tmpfile(struct fd *at, const char *path_raw, int 
     struct mount *mount = find_mount_and_trim_path_seen(path, &mflags, &seen_id, &seen_root, bind);
     if (mount == NULL)
         return ERR_PTR(_ENOENT);
-    bool fs_blocks = mount->fs->may_block; // see generic_openat_path
-    if (!fs_blocks)
-        lock(&inodes_lock, 0);
+    enum names_hold names; // see generic_openat_path
+    names_take(&names, mount->fs->may_block ? NAMES_NOT_HELD : NAMES_WRITE);
     struct statbuf stat;
     const struct unnamed_ops *ops = unnamed_ops_of(mount);
     err = mount->fs->stat(mount, path, &stat);
@@ -880,8 +879,7 @@ static struct fd *generic_open_tmpfile(struct fd *at, const char *path_raw, int 
         err = landlock_check_open(rights, S_IFREG, flags & ~O_TRUNC_);
     struct fd *fd = err < 0 ? ERR_PTR(err) : ops->open(mount, path, flags, mode);
     if (IS_ERR(fd)) {
-        if (!fs_blocks)
-            unlock(&inodes_lock);
+        names_drop(&names);
         mount_release(mount);
         return fd;
     }
@@ -896,8 +894,8 @@ static struct fd *generic_open_tmpfile(struct fd *at, const char *path_raw, int 
     // Its number always answers: the filesystem has just given it out.
     err = mount->fs->fstat(fd, &stat);
     if (err >= 0)
-        fd->inode = inode_get_unlocked(mount, stat.inode);
-    unlock(&inodes_lock);
+        fd->inode = inode_get_nameless(mount, stat.inode);
+    names_drop(&names);
     if (err < 0) {
         fd_close(fd);
         return ERR_PTR(err);
@@ -1011,28 +1009,34 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     bool created = false;
 
     // A may_block filesystem (fusefs) waits on a userspace daemon inside its
-    // ops, so this function's inodes_lock serialization is skipped for it: the
-    // lock guards fakefs's real-op/metadata pairing, which such a filesystem
-    // doesn't have, and holding it across a daemon wait deadlocks (see
-    // kernel/fs.h). It is still taken briefly for the inode-table lookup at
-    // the end.
+    // ops, so names_lock is not taken for it: the lock guards fakefs's
+    // real-op/metadata pairing, which such a filesystem doesn't have, and
+    // holding it across a daemon wait deadlocks (see kernel/fs.h).
+    //
+    // Every other open takes it for reading until it is known to make a name,
+    // which most opens with O_CREAT do not either: the file is there.
     bool fs_blocks = mount->fs->may_block;
+    enum names_hold names;
+    names_take(&names, fs_blocks ? NAMES_NOT_HELD : NAMES_READ);
+    bool pass_creat = fs_blocks;
 
     struct statbuf stat;
-    if (!fs_blocks)
-        lock(&inodes_lock, 0); // TODO: don't do this
-
+again:
     // Stat before open so permission checks happen before backends can truncate
     // or otherwise mutate an existing file as a side effect of open.
     err = mount->fs->stat(mount, path, &stat);
     if (err < 0) {
         if ((flags & O_CREAT_) && err == _ENOENT && readonly) {
             // Before the parent's permissions, as in Linux's lookup_open.
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             mount_release(mount);
             return ERR_PTR(_EROFS);
         } else if ((flags & O_CREAT_) && err == _ENOENT) {
+            if (names == NAMES_READ) {
+                names_drop(&names);
+                names_take(&names, NAMES_WRITE);
+                goto again; // somebody else may have made it
+            }
             // The target does not exist, so O_CREAT is really about to create
             // a new directory entry: this is the point (unlike the "target
             // already exists" branch below) where Linux requires write+exec
@@ -1062,16 +1066,14 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
                 if (perr >= 0 && !(rights & LANDLOCK_FS_MAKE_REG_))
                     perr = _EACCES;
                 if (perr < 0) {
-                    if (!fs_blocks)
-                        unlock(&inodes_lock);
+                    names_drop(&names);
                     mount_release(mount);
                     return ERR_PTR(perr);
                 }
             }
             created = true;
         } else {
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             mount_release(mount);
             return ERR_PTR(err);
         }
@@ -1083,8 +1085,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         // so an O_CREAT|O_EXCL|O_WRONLY open of an existing file the caller
         // cannot write reported EACCES where every Linux says EEXIST.
         if ((flags & (O_CREAT_ | O_EXCL_)) == (O_CREAT_ | O_EXCL_)) {
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             mount_release(mount);
             return ERR_PTR(_EEXIST);
         }
@@ -1111,14 +1112,12 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         // this. The two overlap only on a directory named with a trailing
         // slash, where both say EISDIR.
         if ((flags & (O_CREAT_ | O_PATH_)) == O_CREAT_ && S_ISDIR(stat.mode)) {
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             mount_release(mount);
             return ERR_PTR(_EISDIR);
         }
         if ((flags & (O_CREAT_ | O_PATH_)) == O_CREAT_ && create_refused(mount, path, &stat)) {
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             mount_release(mount);
             return ERR_PTR(_EACCES);
         }
@@ -1129,8 +1128,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         // component this way, so without this any chase ending on a symlink
         // failed with ELOOP.
         if ((flags & O_NOFOLLOW_) && S_ISLNK(stat.mode)) {
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             if (flags & O_PATH_) {
                 if (flags & O_DIRECTORY_) {
                     mount_release(mount);
@@ -1158,8 +1156,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         // permission.
         if (readonly && !(flags & O_PATH_)) {
             if (S_ISREG(stat.mode) && (flags & (O_WRONLY_ | O_RDWR_ | O_TRUNC_))) {
-                if (!fs_blocks)
-                    unlock(&inodes_lock);
+                names_drop(&names);
                 mount_release(mount);
                 return ERR_PTR(_EROFS);
             }
@@ -1191,16 +1188,14 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
             if (err >= 0)
                 err = open_noatime(&stat, flags);
             if (err < 0) {
-                if (!fs_blocks)
-                    unlock(&inodes_lock);
+                names_drop(&names);
                 mount_release(mount);
                 return ERR_PTR(err);
             }
         }
         err = landlock_check_open(rights, stat.mode, flags);
         if (err < 0) {
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             mount_release(mount);
             return ERR_PTR(err);
         }
@@ -1219,8 +1214,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         // and regular files keep the real-open path: their O_PATH fds are
         // routinely used as dirfds, which the pseudo-fd doesn't support.
         if ((flags & O_PATH_) && (S_ISSOCK(stat.mode) || S_ISFIFO(stat.mode))) {
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             if (flags & O_DIRECTORY_) {
                 mount_release(mount);
                 return ERR_PTR(_ENOTDIR);
@@ -1254,8 +1248,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
         // fsmount did not, and a flag is something a remount takes off.
         if (((mflags & MS_NODEV_) || mount_sb_nodev(mount)) && !(flags & O_PATH_) &&
                 (S_ISCHR(stat.mode) || S_ISBLK(stat.mode))) {
-            if (!fs_blocks)
-                unlock(&inodes_lock);
+            names_drop(&names);
             mount_release(mount);
             return ERR_PTR(_EACCES);
         }
@@ -1263,14 +1256,13 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
 
     // mount->fs->open can issue a host open() that blocks indefinitely -- most
     // notably opening a FIFO (e.g. syslog-ng's /dev/xconsole) with no peer,
-    // which blocks until the other end is opened. inodes_lock is a single global
-    // lock (see the "don't do this" above), so holding it across such an open
-    // wedges every other open() in the emulator -- the whole app appears to
-    // freeze. Drop the lock around the open for files that can block, and
-    // re-acquire it for the inode bookkeeping below.
+    // which blocks until the other end is opened. Held across that, names_lock
+    // would stop whoever makes or removes a name anywhere, and then everybody:
+    // the whole app appears to freeze. Drop it around the open for files that
+    // can block, and take it again for the inode bookkeeping below.
     bool open_may_block = !fs_blocks && !created && S_ISFIFO(stat.mode) && !(flags & O_NONBLOCK_);
     if (open_may_block)
-        unlock(&inodes_lock);
+        names_drop(&names);
     // Strip O_PATH before handing flags to the backend: its bit value
     // (0x200000) is Darwin's O_SYMLINK, so realfs would otherwise pass a
     // meaningfully different flag to the host open(). A non-symlink O_PATH
@@ -1279,14 +1271,24 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     // One fanotify listeners may refuse is not emptied before they are asked.
     bool cut_later = (flags & O_TRUNC_) && !created && S_ISREG(stat.mode) && mount->fs->setattr != NULL &&
         atomic_load_explicit(&fanotify_asking, memory_order_relaxed) != 0;
-    struct fd *fd = mount->fs->open(mount, path,
-            (flags & ~(O_PATH_ | O_FOR_EXEC_ | O_NONOTIFY_ | (cut_later ? O_TRUNC_ : 0))) |
+    // A file that is there is opened as such: O_CREAT would have fakefs write
+    // to its database, and could make a name under a lock taken for reading.
+    int drop = O_PATH_ | O_FOR_EXEC_ | O_NONOTIFY_ | (cut_later ? O_TRUNC_ : 0) |
+        (created || pass_creat ? 0 : O_CREAT_);
+    struct fd *fd = mount->fs->open(mount, path, (flags & ~drop) |
             (open_may_block && mount->fs == &fakefs ? O_FIFO_WAIT_ : 0), mode);
     if (open_may_block)
-        lock(&inodes_lock, 0);
+        names_take(&names, NAMES_READ);
     if (IS_ERR(fd)) {
-        if (!fs_blocks)
-            unlock(&inodes_lock);
+        // It was there and then it was not: removed on the host's side, or a
+        // FIFO while nothing held its name. O_CREAT is to make it after all.
+        if (PTR_ERR(fd) == _ENOENT && (flags & drop & O_CREAT_)) {
+            pass_creat = true;
+            names_drop(&names);
+            names_take(&names, NAMES_WRITE);
+            goto again;
+        }
+        names_drop(&names);
         // if an error happens after this point, fd_close will release the
         // mount, but right now we need to do it manually
         mount_release(mount);
@@ -1303,14 +1305,11 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
 
     err = fd->mount->fs->fstat(fd, &stat);
     if (err < 0) {
-        if (!fs_blocks)
-            unlock(&inodes_lock);
+        names_drop(&names);
         goto error;
     }
-    if (fs_blocks)
-        lock(&inodes_lock, 0);
-    fd->inode = inode_get_unlocked(mount, stat.inode);
-    unlock(&inodes_lock);
+    fd->inode = inode_get(mount, stat.inode);
+    names_drop(&names);
     fd->type = stat.mode & S_IFMT;
     fd->flags = flags;
 
@@ -1858,9 +1857,9 @@ int generic_link_pathless(struct fd *fd, struct fd *dst_at, const char *dst_raw)
         err = landlock_refusal(landlock_check_refer(src, &stat, guest_dst, NULL, false, false),
                 dst_mount, dst, true);
     if (err >= 0) {
-        lock(&inodes_lock, 0);
+        write_lock(&names_lock);
         err = ops->link(fd, dst);
-        unlock(&inodes_lock);
+        write_unlock(&names_lock);
     }
     mount_release(dst_mount);
     if (err >= 0 && named)
@@ -1924,7 +1923,7 @@ int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, co
         return _EROFS;
     }
     // Serialize against generic_openat/generic_mkdirat/etc. on the same path:
-    // see the inodes_lock comment in generic_openat for why fakefs needs this
+    // see the names_lock comment in fs/inode.h for why fakefs needs this
     // (a mutating fs op is a real-host-op + SQLite-metadata-update pair that
     // isn't atomic against a concurrent one of these on its own).
     bool fs_blocks = mount->fs->may_block; // see generic_openat
@@ -1939,7 +1938,7 @@ int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, co
         }
     }
     if (!fs_blocks)
-        lock(&inodes_lock, 0); // TODO: don't do this
+        write_lock(&names_lock);
     if (mount != dst_mount)
         err = _EXDEV;
     else if (sysctl_get(&sysctl_protected_hardlinks) && (err = link_source_check(mount, src, dst)) < 0)
@@ -1949,7 +1948,7 @@ int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, co
     else
         err = mount->fs->link(mount, src, dst);
     if (!fs_blocks)
-        unlock(&inodes_lock);
+        write_unlock(&names_lock);
     mount_release(mount);
     mount_release(dst_mount);
     if (err >= 0) {
@@ -2026,7 +2025,7 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
         mount_release(mount);
         return _EROFS;
     }
-    // See the inodes_lock comment in generic_openat: this serializes the
+    // See the names_lock comment in fs/inode.h: this serializes the
     // stat-check + unlink pair against a concurrent open(O_CREAT)/mkdir/etc.
     // on the same path, so fakefs's real-op + metadata-update pair can't
     // interleave with another one and leave the metadata mismatched with
@@ -2039,14 +2038,14 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
     }
     fanotify_going(guest_path);
     if (!fs_blocks)
-        lock(&inodes_lock, 0); // TODO: don't do this
+        write_lock(&names_lock);
     // Linux reports EISDIR for unlink of a directory. Enforce it here so the
     // host's own errno (EPERM on Darwin/iOS hosts) does not leak to the guest.
     struct statbuf ust;
     bool have_ust = mount->fs->stat(mount, path, &ust) >= 0;
     if (have_ust && S_ISDIR(ust.mode)) {
         if (!fs_blocks)
-            unlock(&inodes_lock);
+            write_unlock(&names_lock);
         mount_release(mount);
         return _EISDIR;
     }
@@ -2054,7 +2053,7 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
         err = removal_check(mount, path, &ust);
         if (err < 0) {
             if (!fs_blocks)
-                unlock(&inodes_lock);
+                write_unlock(&names_lock);
             mount_release(mount);
             return err;
         }
@@ -2063,7 +2062,7 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
     if (mount->fs->unlink)
         err = mount->fs->unlink(mount, path);
     if (!fs_blocks)
-        unlock(&inodes_lock);
+        write_unlock(&names_lock);
     mount_release(mount);
     if (err >= 0)
         notify_deleted(guest_path, false, have_ust ? &ust : NULL);
@@ -2071,7 +2070,7 @@ int generic_unlinkat(struct fd *at, const char *path_raw) {
 }
 
 // The part of a rename that is the filesystem's, with both names judged:
-// under inodes_lock unless the filesystem may block. *done stays false when
+// under names_lock unless the filesystem may block. *done stays false when
 // both are one file already, which is no change to tell anyone of.
 static int rename_in_mount(struct mount *mount, const char *src, const char *dst, int flags, bool *is_dir, bool *dst_is_dir, bool *done) {
     const struct fs_ops *fs = mount->fs;
@@ -2249,12 +2248,12 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
         have_lost = mount == dst_mount && mount_stat_known(mount, dst, &lost) >= 0;
         fanotify_going(guest_dst);
     }
-    // See the inodes_lock comment in generic_openat: serialize the
+    // See the names_lock comment in fs/inode.h: serialize the
     // stat-check(s) + rename pair against a concurrent open(O_CREAT)/mkdir/
     // unlink/etc. on either path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
     if (!fs_blocks)
-        lock(&inodes_lock, 0); // TODO: don't do this
+        write_lock(&names_lock);
     bool is_dir = false, dst_is_dir = false, done = false;
     if (mount != dst_mount)
         err = _EXDEV;
@@ -2263,7 +2262,7 @@ int generic_renameat(struct fd *src_at, const char *src_raw, struct fd *dst_at, 
     else
         err = rename_in_mount(mount, src, dst, flags, &is_dir, &dst_is_dir, &done);
     if (!fs_blocks)
-        unlock(&inodes_lock);
+        write_unlock(&names_lock);
     mount_release(mount);
     mount_release(dst_mount);
     if (done) {
@@ -2299,7 +2298,7 @@ int generic_symlinkat(const char *target, struct fd *at, const char *link_raw) {
         mount_release(mount);
         return _EROFS;
     }
-    // See the inodes_lock comment in generic_openat: serializes the
+    // See the names_lock comment in fs/inode.h: serializes the
     // real-symlink-create + metadata-write pair against a concurrent
     // open(O_CREAT)/mkdir/unlink/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
@@ -2309,12 +2308,12 @@ int generic_symlinkat(const char *target, struct fd *at, const char *link_raw) {
         return err;
     }
     if (!fs_blocks)
-        lock(&inodes_lock, 0); // TODO: don't do this
+        write_lock(&names_lock);
     err = _EPERM;
     if (mount->fs->symlink)
         err = mount->fs->symlink(mount, target, link);
     if (!fs_blocks)
-        unlock(&inodes_lock);
+        write_unlock(&names_lock);
     mount_release(mount);
     if (err >= 0)
         notify_created(guest_path, false);
@@ -2348,7 +2347,7 @@ int generic_mknodat(struct fd *at, const char *path_raw, mode_t_ mode, dev_t_ de
         mount_release(mount);
         return _EROFS;
     }
-    // See the inodes_lock comment in generic_openat: serializes the
+    // See the names_lock comment in fs/inode.h: serializes the
     // real-mknod + metadata-write pair against a concurrent
     // open(O_CREAT)/mkdir/unlink/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
@@ -2358,12 +2357,12 @@ int generic_mknodat(struct fd *at, const char *path_raw, mode_t_ mode, dev_t_ de
         return err;
     }
     if (!fs_blocks)
-        lock(&inodes_lock, 0); // TODO: don't do this
+        write_lock(&names_lock);
     err = _EPERM;
     if (mount->fs->mknod)
         err = mount->fs->mknod(mount, path, mode, dev);
     if (!fs_blocks)
-        unlock(&inodes_lock);
+        write_unlock(&names_lock);
     mount_release(mount);
     if (err >= 0)
         notify_created(guest_path, false);
@@ -2639,7 +2638,7 @@ int generic_mkdirat(struct fd *at, const char *path_raw, mode_t_ mode) {
         mount_release(mount);
         return exists == 0 ? _EEXIST : _EROFS;
     }
-    // See the inodes_lock comment in generic_openat: serializes the
+    // See the names_lock comment in fs/inode.h: serializes the
     // exists-check + real-mkdir + metadata-write against a concurrent
     // open(O_CREAT)/unlink/mkdir/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
@@ -2649,18 +2648,18 @@ int generic_mkdirat(struct fd *at, const char *path_raw, mode_t_ mode) {
         return err;
     }
     if (!fs_blocks)
-        lock(&inodes_lock, 0); // TODO: don't do this
+        write_lock(&names_lock);
     struct statbuf stat;
     err = mount->fs->stat(mount, path, &stat);
     if (err == 0) {
         if (!fs_blocks)
-            unlock(&inodes_lock);
+            write_unlock(&names_lock);
         mount_release(mount);
         return _EEXIST;
     }
     if (err < 0 && err != _ENOENT) {
         if (!fs_blocks)
-            unlock(&inodes_lock);
+            write_unlock(&names_lock);
         mount_release(mount);
         return err;
     }
@@ -2668,7 +2667,7 @@ int generic_mkdirat(struct fd *at, const char *path_raw, mode_t_ mode) {
     if (mount->fs->mkdir)
         err = mount->fs->mkdir(mount, path, mode);
     if (!fs_blocks)
-        unlock(&inodes_lock);
+        write_unlock(&names_lock);
     mount_release(mount);
     if (err >= 0)
         notify_created(guest_path, true);
@@ -2705,7 +2704,7 @@ int generic_rmdirat(struct fd *at, const char *path_raw) {
         mount_release(mount);
         return _EROFS;
     }
-    // See the inodes_lock comment in generic_openat: serializes the
+    // See the names_lock comment in fs/inode.h: serializes the
     // real-rmdir + metadata-update against a concurrent
     // open(O_CREAT)/mkdir/unlink/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
@@ -2716,14 +2715,14 @@ int generic_rmdirat(struct fd *at, const char *path_raw) {
     }
     fanotify_going(guest_path);
     if (!fs_blocks)
-        lock(&inodes_lock, 0); // TODO: don't do this
+        write_lock(&names_lock);
     struct statbuf dst_stat;
     bool have_dst = mount->fs->stat(mount, path, &dst_stat) >= 0;
     if (have_dst) {
         err = removal_check(mount, path, &dst_stat);
         if (err < 0) {
             if (!fs_blocks)
-                unlock(&inodes_lock);
+                write_unlock(&names_lock);
             mount_release(mount);
             return err;
         }
@@ -2732,7 +2731,7 @@ int generic_rmdirat(struct fd *at, const char *path_raw) {
     if (mount->fs->rmdir)
         err = mount->fs->rmdir(mount, path);
     if (!fs_blocks)
-        unlock(&inodes_lock);
+        write_unlock(&names_lock);
     mount_release(mount);
     if (err >= 0)
         notify_deleted(guest_path, true, have_dst ? &dst_stat : NULL);

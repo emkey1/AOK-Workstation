@@ -1,9 +1,16 @@
 #include <stdlib.h>
+#include <string.h>
 #include "util/list.h"
 #include "kernel/fs.h"
 #include "kernel/notify.h"
 #include "fs/inode.h"
 #include "debug.h"
+
+wrlock_t names_lock;
+static void __attribute__((constructor)) init_names_lock(void) {
+    wrlock_init(&names_lock);
+    strcpy(names_lock.lname, "names");
+}
 
 lock_t inodes_lock = LOCK_INITIALIZER_NAMED("inodes");
 #define INODES_HASH_SIZE (1 << 10)
@@ -32,7 +39,7 @@ void inode_for_each(void (*each)(struct inode_data *inode, void *arg), void *arg
     }
 }
 
-struct inode_data *inode_get_unlocked(struct mount *mount, ino_t ino) {
+static struct inode_data *inode_get_unlocked(struct mount *mount, ino_t ino) {
     struct inode_data *inode = inode_get_data(mount, ino);
     if (inode == NULL) {
         inode = malloc(sizeof(struct inode_data));
@@ -43,7 +50,7 @@ struct inode_data *inode_get_unlocked(struct mount *mount, ino_t ino) {
         inode->socket_id = 0;
         inode->socket_type = 0;
         inode->rules = 0;
-        inode->deleted = inode->is_dir = false;
+        inode->deleted = inode->is_dir = inode->maybe_nameless = false;
         cond_init(&inode->posix_unlock);
         cond_init(&inode->flock_unlock);
         list_init(&inode->posix_locks);
@@ -65,6 +72,14 @@ struct inode_data *inode_get(struct mount *mount, ino_t ino) {
     struct inode_data *data = inode_get_unlocked(mount, ino);
     unlock(&inodes_lock);
     return data;
+}
+
+struct inode_data *inode_get_nameless(struct mount *mount, ino_t ino) {
+    lock(&inodes_lock, 0);
+    struct inode_data *inode = inode_get_unlocked(mount, ino);
+    inode->maybe_nameless = true;
+    unlock(&inodes_lock);
+    return inode;
 }
 
 // The first rule makes the inode_data's one reference on the mount a rule's, the
@@ -103,16 +118,17 @@ bool inode_deleted_open(struct mount *mount, ino_t ino, bool is_dir) {
     return inode != NULL;
 }
 
-void inode_check_orphaned_unlocked(struct mount *mount, ino_t ino) {
+void inode_check_orphaned(struct mount *mount, ino_t ino) {
+    if (mount->fs->inode_orphaned == NULL)
+        return;
+    lock(&inodes_lock, 0);
     struct inode_data *inode = inode_get_data(mount, ino);
+    if (inode != NULL)
+        inode->maybe_nameless = true;
+    unlock(&inodes_lock);
+    // Nothing had it open, and with names_lock held for writing nothing can.
     if (inode == NULL)
         mount->fs->inode_orphaned(mount, ino);
-}
-
-void inode_check_orphaned(struct mount *mount, ino_t ino) {
-    lock(&inodes_lock, 0);
-    inode_check_orphaned_unlocked(mount, ino);
-    unlock(&inodes_lock);
 }
 
 void inode_retain(struct inode_data *inode) {
@@ -127,9 +143,12 @@ void inode_release(struct inode_data *inode) {
     if (--inode->refcount == 0) {
         unlock(&inode->lock);
         list_remove(&inode->chain);
-        if (inode->mount->fs->inode_orphaned)
-            inode->mount->fs->inode_orphaned(inode->mount, inode->number);
         unlock(&inodes_lock);
+        // Only a file without a name comes to nothing here, and nothing opens
+        // one of those but through a descriptor, which there is none of. Asking
+        // for every file was a write to a fakefs's database at each last close.
+        if (inode->maybe_nameless && inode->mount->fs->inode_orphaned != NULL)
+            inode->mount->fs->inode_orphaned(inode->mount, inode->number);
         if (inode->deleted)
             notify_gone(inode->mount, inode->number, inode->is_dir);
         mount_release(inode->mount);

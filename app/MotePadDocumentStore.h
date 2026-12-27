@@ -37,7 +37,7 @@ typedef NS_ENUM(NSInteger, MotePadEntryType) {
 #pragma mark Asynchronous API (preferred)
 // These run the matching synchronous operation on +ioQueue and invoke the completion
 // on the main queue. Guest-VFS operations block on emulator locks (fakefs SQLite,
-// inodes_lock), so UI code must use these, never the synchronous methods below.
+// names_lock), so UI code must use these, never the synchronous methods below.
 
 // Directory listing (directories first, then files, each sorted case-insensitively).
 // entries is nil if the directory can't be opened.

@@ -581,7 +581,7 @@ static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, 
     // run its own real-op+metadata pair and interleave with this one,
     // leaving ish_stat.mode describing a different entry type than what's
     // actually on the host filesystem). This is still paired with
-    // inodes_lock in generic_openat/generic_mkdirat/etc, which is what
+    // names_lock in generic_openat/generic_mkdirat/etc, which is what
     // actually serializes against those other syscalls; this ordering
     // just keeps fakefs_open internally consistent as well.
     int open_flags = flags;
@@ -878,12 +878,7 @@ static int fakefs_unlink(struct mount *mount, const char *path) {
     }
     ino_t ino = path_unlink(fs, path);
     db_commit(fs);
-    // generic_unlinkat holds inodes_lock across this whole call (to serialize
-    // against a concurrent open(O_CREAT)/mkdir/etc. on the same path), so use
-    // the _unlocked variant here -- inodes_lock is a plain non-recursive
-    // mutex, and calling the locking inode_check_orphaned() from within that
-    // critical section would self-deadlock the calling thread.
-    inode_check_orphaned_unlocked(mount, ino);
+    inode_check_orphaned(mount, ino);
     return 0;
 }
 
@@ -929,9 +924,7 @@ static int fakefs_rmdir(struct mount *mount, const char *path) {
     }
     ino_t ino = path_unlink(fs, path);
     db_commit(fs);
-    // See the comment in fakefs_unlink: generic_rmdirat holds inodes_lock
-    // across this call, so use the _unlocked variant to avoid self-deadlock.
-    inode_check_orphaned_unlocked(mount, ino);
+    inode_check_orphaned(mount, ino);
     return 0;
 }
 
@@ -954,8 +947,12 @@ static int fakefs_rename(struct mount *mount, const char *src, const char *dst) 
         db_rollback(fs);
         return err;
     }
+    // The file this takes the name from, which it may have been the last one of.
+    inode_t replaced = path_get_inode(fs, dst);
     path_rename(fs, src, dst);
     db_commit(fs);
+    if (replaced != 0)
+        inode_check_orphaned(mount, replaced);
     return 0;
 }
 

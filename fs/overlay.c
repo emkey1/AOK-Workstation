@@ -145,36 +145,33 @@ static struct ovl_fs *ovl_of(const struct mount *mount) {
 // ------------------------------------------------------------------ layers
 //
 // A layer's operations as fs/generic.c would call them: fakefs keeps a file and
-// its metadata together with inodes_lock, which overlayfs is called without
-// (fs_ops.may_block).
+// its metadata together with names_lock, which overlayfs is called without
+// (fs_ops.may_block). `how` is NAMES_READ, or NAMES_WRITE if a name changes.
 
-#define OVL_LAYER_CALL(l, expr) ({ \
-    bool _locks = !(l)->mount->fs->may_block; \
-    if (_locks) \
-        lock(&inodes_lock, 0); \
+#define OVL_LAYER_CALL(l, how, expr) ({ \
+    enum names_hold _names; \
+    names_take(&_names, (l)->mount->fs->may_block ? NAMES_NOT_HELD : (how)); \
     __typeof__(expr) _res = (expr); \
-    if (_locks) \
-        unlock(&inodes_lock); \
+    names_drop(&_names); \
     _res; \
 })
 
 static int ovl_layer_stat(struct ovl_fs *fs, unsigned layer, const char *path, struct statbuf *stat) {
     struct ovl_layer *l = &fs->layer[layer];
     memset(stat, 0, sizeof(*stat));
-    return OVL_LAYER_CALL(l, l->mount->fs->stat(l->mount, path, stat));
+    return OVL_LAYER_CALL(l, NAMES_READ, l->mount->fs->stat(l->mount, path, stat));
 }
 
 // A whole descriptor of a layer's file, as an open by path makes one: with its
 // mount and its inode, which keeps a file that loses its name alive.
 static struct fd *ovl_layer_open(struct ovl_fs *fs, unsigned layer, const char *path, int flags, int mode) {
     struct mount *mount = fs->layer[layer].mount;
-    bool locks = !mount->fs->may_block;
-    if (locks)
-        lock(&inodes_lock, 0);
+    enum names_hold names;
+    names_take(&names, mount->fs->may_block ? NAMES_NOT_HELD :
+            flags & O_CREAT_ ? NAMES_WRITE : NAMES_READ);
     struct fd *fd = mount->fs->open(mount, path, flags, mode);
     if (IS_ERR(fd)) {
-        if (locks)
-            unlock(&inodes_lock);
+        names_drop(&names);
         return fd;
     }
     mount_retain(mount);
@@ -184,15 +181,12 @@ static struct fd *ovl_layer_open(struct ovl_fs *fs, unsigned layer, const char *
     struct statbuf stat = {};
     int err = mount->fs->fstat(fd, &stat);
     if (err >= 0) {
-        if (!locks)
-            lock(&inodes_lock, 0);
-        fd->inode = inode_get_unlocked(mount, stat.inode);
+        fd->inode = inode_get(mount, stat.inode);
         fd->type = stat.mode & S_IFMT;
-        unlock(&inodes_lock);
+        names_drop(&names);
         return fd;
     }
-    if (locks)
-        unlock(&inodes_lock);
+    names_drop(&names);
     fd_close(fd);
     return ERR_PTR(err);
 }
@@ -206,34 +200,34 @@ static ssize_t ovl_layer_getxattr(struct ovl_fs *fs, unsigned layer, const char 
 
 static int ovl_upper_unlink(struct ovl_fs *fs, const char *path) {
     struct ovl_layer *l = &fs->layer[OVL_UPPER];
-    return OVL_LAYER_CALL(l, l->mount->fs->unlink(l->mount, path));
+    return OVL_LAYER_CALL(l, NAMES_WRITE, l->mount->fs->unlink(l->mount, path));
 }
 
 static int ovl_upper_rmdir(struct ovl_fs *fs, const char *path) {
     struct ovl_layer *l = &fs->layer[OVL_UPPER];
-    return OVL_LAYER_CALL(l, l->mount->fs->rmdir(l->mount, path));
+    return OVL_LAYER_CALL(l, NAMES_WRITE, l->mount->fs->rmdir(l->mount, path));
 }
 
 static int ovl_upper_rename(struct ovl_fs *fs, const char *from, const char *to) {
     struct ovl_layer *l = &fs->layer[OVL_UPPER];
-    return OVL_LAYER_CALL(l, l->mount->fs->rename(l->mount, from, to));
+    return OVL_LAYER_CALL(l, NAMES_WRITE, l->mount->fs->rename(l->mount, from, to));
 }
 
 static int ovl_upper_exchange(struct ovl_fs *fs, const char *a, const char *b) {
     struct ovl_layer *l = &fs->layer[OVL_UPPER];
     if (l->mount->fs->exchange == NULL)
         return _EINVAL;
-    return OVL_LAYER_CALL(l, l->mount->fs->exchange(l->mount, a, b));
+    return OVL_LAYER_CALL(l, NAMES_WRITE, l->mount->fs->exchange(l->mount, a, b));
 }
 
 static int ovl_upper_mknod(struct ovl_fs *fs, const char *path, mode_t_ mode, dev_t_ dev) {
     struct ovl_layer *l = &fs->layer[OVL_UPPER];
-    return OVL_LAYER_CALL(l, l->mount->fs->mknod(l->mount, path, mode, dev));
+    return OVL_LAYER_CALL(l, NAMES_WRITE, l->mount->fs->mknod(l->mount, path, mode, dev));
 }
 
 static int ovl_upper_mkdir(struct ovl_fs *fs, const char *path, mode_t_ mode) {
     struct ovl_layer *l = &fs->layer[OVL_UPPER];
-    return OVL_LAYER_CALL(l, l->mount->fs->mkdir(l->mount, path, mode));
+    return OVL_LAYER_CALL(l, NAMES_WRITE, l->mount->fs->mkdir(l->mount, path, mode));
 }
 
 static int ovl_upper_setattr(struct ovl_fs *fs, const char *path, struct attr attr) {
@@ -368,7 +362,7 @@ const struct xattr_ops overlay_xattr_ops = {
 
 const struct fs_ops overlayfs = {
     .name = "overlay", .magic = OVERLAYFS_MAGIC,
-    // Called without inodes_lock, which the layers' own operations need.
+    // Called without names_lock, which the layers' own operations need.
     .may_block = true,
     .mount = overlay_mount,
     .umount = overlay_umount,

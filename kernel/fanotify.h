@@ -7,7 +7,7 @@
 // kernel says that something has happened.
 //
 // Every call is a load and a branch while nobody listens, and none may be made
-// with inodes_lock or an fd's lock held.
+// with names_lock or an fd's lock held.
 
 #include <stdatomic.h>
 #include <stdbool.h>

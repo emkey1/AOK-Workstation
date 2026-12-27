@@ -2,7 +2,7 @@
 #define KERNEL_NOTIFY_H
 
 // What happens to a file, for inotify and fanotify both. Call with neither
-// inodes_lock nor the fd's lock held. A path is a normalized one from the real
+// names_lock nor the fd's lock held. A path is a normalized one from the real
 // root; `mask` is of fanotify.h's FAN_ values.
 
 #include <stdbool.h>

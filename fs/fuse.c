@@ -20,7 +20,7 @@
 // -- the same "Transport endpoint is not connected" behavior as real Linux.
 //
 // fusefs is a may_block filesystem (kernel/fs.h): generic.c and stat.c drop
-// inodes_lock across its calls, because a request blocks on a userspace
+// names_lock across its calls, because a request blocks on a userspace
 // daemon whose own filesystem work may need that lock -- holding it here is
 // the classic FUSE deadlock.
 //

@@ -111,7 +111,7 @@ static int ovl_copy_make(struct ovl_fs *fs, const struct ovl_found *f, const cha
         char *target = calloc(1, MAX_PATH + 1);
         ssize_t len = target == NULL ? _ENOMEM : lower->fs->readlink(lower, from->path, target, MAX_PATH);
         err = len < 0 ? (int) len :
-            OVL_LAYER_CALL(upper, upper->mount->fs->symlink(upper->mount, target, temp));
+            OVL_LAYER_CALL(upper, NAMES_WRITE, upper->mount->fs->symlink(upper->mount, target, temp));
         free(target);
     } else {
         err = ovl_upper_mknod(fs, temp, S_ISREG(stat->mode) ? S_IFREG | 0600 : stat->mode, stat->rdev);
@@ -352,7 +352,7 @@ static int overlay_symlink(struct mount *mount, const char *target, const char *
         return err;
     struct ovl_layer *upper = &fs->layer[OVL_UPPER];
     return ovl_new_end(fs, &new,
-            OVL_LAYER_CALL(upper, upper->mount->fs->symlink(upper->mount, target, new.upper)));
+            OVL_LAYER_CALL(upper, NAMES_WRITE, upper->mount->fs->symlink(upper->mount, target, new.upper)));
 }
 
 static int overlay_mkdir(struct mount *mount, const char *path, mode_t_ mode) {
@@ -388,7 +388,7 @@ static int overlay_link(struct mount *mount, const char *src, const char *dst) {
         } else if (there) {
             struct ovl_layer *upper = &fs->layer[OVL_UPPER];
             uint64_t origin;
-            err = OVL_LAYER_CALL(upper, upper->mount->fs->link(upper->mount, f.file.path, new.upper));
+            err = OVL_LAYER_CALL(upper, NAMES_WRITE, upper->mount->fs->link(upper->mount, f.file.path, new.upper));
             if (err >= 0 && ovl_get_origin(fs, f.file.path, &origin))
                 ovl_set_flag(fs, new.dir->at[0].path, "impure");
         }
