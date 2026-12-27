@@ -641,6 +641,9 @@ bool mount_param_flag(const char *info, const char *flag);
 #define O_NONOTIFY_ (1 << 28)
 // And one of a FIFO that is there, whose open waits for the other end.
 #define O_FIFO_WAIT_ (1 << 27)
+// And one of a device node that is there: a filesystem may leave fd->real_fd
+// at -1 then, and fd->stat says what the node is.
+#define O_DEV_NODE_ (1 << 26)
 #define O_RDONLY_ 0
 #define O_WRONLY_ (1 << 0)
 #define O_RDWR_ (1 << 1)

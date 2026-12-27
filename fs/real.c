@@ -773,6 +773,9 @@ int realfs_close(struct fd *fd) {
     pipe_ahead_destroy(&fd->pipe_ahead);
     if (fd->dir != NULL)
         closedir(fd->dir);
+    // fakefs opens a device node without its host file.
+    if (fd->real_fd < 0)
+        return 0;
     int err = close(fd->real_fd);
     if (err < 0)
         return errno_map();

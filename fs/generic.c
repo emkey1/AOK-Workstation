@@ -1211,8 +1211,10 @@ again:
     // to its database, and could make a name under a lock taken for reading.
     int drop = O_PATH_ | O_FOR_EXEC_ | O_NONOTIFY_ | (cut_later ? O_TRUNC_ : 0) |
         (created || pass_creat ? 0 : O_CREAT_);
+    bool dev_node = !created && mount->fs == &fakefs && (S_ISCHR(stat.mode) || S_ISBLK(stat.mode));
     struct fd *fd = mount->fs->open(mount, path, (flags & ~drop) |
-            (open_may_block && mount->fs == &fakefs ? O_FIFO_WAIT_ : 0), mode);
+            (open_may_block && mount->fs == &fakefs ? O_FIFO_WAIT_ : 0) |
+            (dev_node ? O_DEV_NODE_ : 0), mode);
     if (open_may_block)
         names_take(&names, NAMES_READ);
     if (IS_ERR(fd)) {
@@ -1239,7 +1241,12 @@ again:
     fd->bind_mount = *bind;
     *bind = NULL;
 
-    err = fd->mount->fs->fstat(fd, &stat);
+    // The times of a device node are its host file's, which is not open, and
+    // nothing here is about them.
+    if (dev_node && fd->real_fd < 0)
+        stat = fd->stat;
+    else
+        err = fd->mount->fs->fstat(fd, &stat);
     if (err < 0) {
         names_drop(&names);
         goto error;
@@ -2364,9 +2371,19 @@ static bool procfd_pathless(const char *link, struct fd **fd_out) {
     return true;
 }
 
+// Only a regular file has a length to set, and Linux says so before it asks
+// whether the caller may, or whether the mount is read-only (vfs_truncate).
+static int truncate_type_check(mode_t_ mode) {
+    return S_ISREG(mode) ? 0 : S_ISDIR(mode) ? _EISDIR : _EINVAL;
+}
+
 static int setattr_pathless(struct fd *fd, struct attr attr, bool check) {
     struct statbuf stat = {};
-    int err = mount_flags_readonly(fd->mount_flags) ? _EROFS : generic_fstat(fd, &stat);
+    int err = generic_fstat(fd, &stat);
+    if (err >= 0 && attr.type == attr_size)
+        err = truncate_type_check(stat.mode);
+    if (err >= 0 && mount_flags_readonly(fd->mount_flags))
+        err = _EROFS;
     // By its own permissions, not the descriptor's: this was asked by path.
     if (err >= 0 && check)
         err = setattr_check(&stat, &attr, fd->mount, NULL, fd);
@@ -2437,6 +2454,16 @@ static int generic_setattrat_checked(struct fd *at, const char *path_raw, struct
     struct mount *mount = find_mount_and_trim_path_flags(path, &mflags);
     if (mount == NULL)
         return _ENOENT;
+    if (attr.type == attr_size) {
+        struct statbuf stat;
+        err = mount_stat_owner(mount, path, &stat);
+        if (err >= 0)
+            err = truncate_type_check(stat.mode);
+        if (err < 0) {
+            mount_release(mount);
+            return err;
+        }
+    }
     if (mount_flags_readonly(mflags)) {
         mount_release(mount);
         return _EROFS;

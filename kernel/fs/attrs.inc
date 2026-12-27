@@ -366,8 +366,9 @@ static int fsetattr_untold(struct fd *fd, struct attr attr) {
         // failed, the keyboard kept a NULL keymap, and labwc later called
         // xkb_state_get_keymap(NULL) and died before it ever created its
         // Wayland socket -- i.e. the whole desktop failed to start.
+        // Nor has anything but a regular file a length to set.
         int accmode = fd_getflags(fd) & O_ACCMODE_;
-        if (accmode != O_WRONLY_ && accmode != O_RDWR_)
+        if ((accmode != O_WRONLY_ && accmode != O_RDWR_) || !S_ISREG(stat.mode))
             return _EINVAL;
         if (fd->landlock_no_truncate)
             return _EACCES;

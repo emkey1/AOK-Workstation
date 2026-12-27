@@ -565,9 +565,85 @@ static void fakefs_acl_give(struct fakefs_db *fs, inode_t inode, struct fakefs_n
     free(new->dflt);
 }
 
+// A device node is all in the database: the host has an empty file in its place,
+// for the name and the times. A program that opens /dev/null wants neither, and
+// opening that file for writing was 20 of the 22 us it took on an iPad (M4, iOS
+// 27). So it is opened when something asks (fakefs_node_host). NULL if the name
+// is no device any more.
+static struct fd *fakefs_open_node(struct mount *mount, const char *path) {
+    struct fakefs_db *fs = fakefs_db_thread(&mount->fakefs);
+    struct ish_stat ishstat;
+    inode_t inode;
+    FAKEFS_LOCK_READ(fs);
+    bool found = path_read_stat(fs, path, &ishstat, &inode);
+    FAKEFS_UNLOCK_READ(fs);
+    if (!found || !(S_ISCHR(ishstat.mode) || S_ISBLK(ishstat.mode)))
+        return NULL;
+    char *open_path = strdup(path);
+    struct fd *fd = open_path == NULL ? NULL : fd_create(&fakefs_fdops);
+    if (fd == NULL) {
+        free(open_path);
+        return ERR_PTR(_ENOMEM);
+    }
+    fd->real_fd = -1;
+    fd->fake_inode = inode;
+    fd->fake_open_path = open_path;
+    // The times for if its name is gone before anything asks: this open's.
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    statbuf_set_times(&fd->stat, now, now);
+    fd->stat.nlink = 1;
+    fd->stat.blksize = 4096;
+    fakefs_apply_stat_override(&fd->stat, inode, &ishstat);
+    return fd;
+}
+
+// Open the host's file of a descriptor fakefs_open_node made. False if it has
+// none, as once the node has lost its last name.
+static bool fakefs_node_host(struct fd *fd) {
+    if (__atomic_load_n(&fd->real_fd, __ATOMIC_ACQUIRE) >= 0)
+        return true;
+    if (!S_ISCHR(fd->stat.mode) && !S_ISBLK(fd->stat.mode))
+        return false;
+    struct fakefs_db *fs = fakefs_db_thread(&fd->mount->fakefs);
+    char path[MAX_PATH + 1];
+    host_path_t host_path;
+    // Whatever has the name after the open as well as before was opened.
+    for (int i = 0; i < 8; i++) {
+        if (fakefs_getpath(fd, path) < 0 || fakefs_host_path(path, host_path) < 0)
+            return false;
+        FAKEFS_LOCK_READ(fs);
+        bool named = path_get_inode(fs, path) == (inode_t) fd->fake_inode;
+        FAKEFS_UNLOCK_READ(fs);
+        if (!named)
+            return false;
+        int host = openat(fd->mount->root_fd, fix_path(host_path), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        FAKEFS_LOCK_READ(fs);
+        named = path_get_inode(fs, path) == (inode_t) fd->fake_inode;
+        FAKEFS_UNLOCK_READ(fs);
+        if (host >= 0 && named) {
+            int none = -1;
+            if (!__atomic_compare_exchange_n(&fd->real_fd, &none, host, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+                close(host);    // another thread's is there
+            return true;
+        }
+        if (host >= 0)
+            close(host);
+        else if (named)
+            return false;
+    }
+    return false;
+}
+
 static struct fd *fakefs_open(struct mount *mount, const char *path, int flags, int mode) {
     if (fakefs_initctl_info(path, NULL, NULL))
         return fakefs_open_initctl(path, flags);
+    if (flags & O_DEV_NODE_) {
+        struct fd *fd = fakefs_open_node(mount, path);
+        if (fd != NULL)
+            return fd;
+        flags &= ~O_DEV_NODE_;
+    }
     struct fakefs_db *fs = fakefs_db_thread(&mount->fakefs);
     host_path_t host_path;
     int name_err = fakefs_host_path(path, host_path);
@@ -1120,9 +1196,13 @@ static int fakefs_fstat(struct fd *fd, struct statbuf *fake_stat) {
         return 0;
     }
     struct fakefs_db *fs = fakefs_db_thread(&fd->mount->fakefs);
-    int err = realfs.fstat(fd, fake_stat);
-    if (err < 0)
-        return err;
+    if (fd->real_fd >= 0 || fakefs_node_host(fd)) {
+        int err = realfs.fstat(fd, fake_stat);
+        if (err < 0)
+            return err;
+    } else {
+        *fake_stat = fd->stat;
+    }
     FAKEFS_LOCK_READ(fs);
     struct ish_stat ishstat;
     bool found = inode_read_stat(fs, fd->fake_inode, &ishstat);
@@ -1232,7 +1312,18 @@ static int fakefs_fsetattr(struct fd *fd, struct attr attr) {
     if (attr.type == attr_mode)
         fakefs_acl_chmod(fs, fd->fake_inode, attr.mode);
     db_commit(fs);
+    if (fd->real_fd < 0)
+        fakefs_node_host(fd);
     fakefs_touch_ctime_fd(fd);
+    return 0;
+}
+
+static int fakefs_futime(struct fd *fd, struct timespec atime, struct timespec mtime) {
+    if (fd->real_fd >= 0 || fakefs_node_host(fd))
+        return realfs_futime(fd, atime, mtime);
+    if (!S_ISCHR(fd->stat.mode) && !S_ISBLK(fd->stat.mode))
+        return _EBADF;
+    statbuf_set_times(&fd->stat, atime, mtime);
     return 0;
 }
 
@@ -1610,7 +1701,7 @@ const struct fs_ops fakefs = {
     .fsetattr = fakefs_fsetattr,
     .getpath = fakefs_getpath,
     .utime = fakefs_utime,
-    .futime = realfs_futime,
+    .futime = fakefs_futime,
 
     .mkdir = fakefs_mkdir,
     .rmdir = fakefs_rmdir,

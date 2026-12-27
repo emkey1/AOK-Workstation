@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-808 C programs in `tests/manual/`, of which **747 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+810 C programs in `tests/manual/`, of which **749 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -128,6 +128,7 @@ does not say what it is for.
 | `crypto/chacha20_poly1305_bench.c` | — | ChaCha20-Poly1305 via OpenSSL EVP: RFC 8439 sect 2.8.2 test vector (correctness ground truth) + throughput loop (timing). Links libcrypto. |
 | `crypto/chacha20_stream_test.c` | — | The ChaCha20 stream accelerator (system call 0xacc0) against OpenSSL's EVP_chacha20 on 200 random keys, nonces and lengths, and the two timed. |
 | `crypto/openssh_chachapoly_test.c` | — | Guest test for the bundled native-mode sshd's accelerated cipher: OpenSSH's chacha20-poly1305@openssh.com through AOK's crypto accelerator... |
+| `dev_node_handle.c` | yes | An open device node is that node to fstat, fchmod, futimens and close, whatever happens to its name. AOK keeps a node's file on the host only for... |
 | `devtmpfs_mount.c` | yes | devtmpfs_mount.c — regression lock for mounting devtmpfs. |
 | `dir_tmpfs.c` | yes | Directory records, a faulting read, and two things tmpfs could not do. |
 | `dirfd_position.c` | yes | A directory's position is a cookie, and lseek has to report it. |
@@ -592,6 +593,7 @@ does not say what it is for.
 | `tmpfs_mmap.c` | yes | tmpfs mmap: file-backed mappings on tmpfs mounts (/tmp, /run, /dev/shm). |
 | `tmpfs_nlink.c` | yes | tmpfs st_nlink maintenance. Was: fs/tmp.c never set stat.nlink, so every tmpfs file reported st_nlink == 0 -- which systemd-journald's... |
 | `tmpfs_statfs.c` | yes | tmpfs statfs: block/inode counts for tmpfs mounts (/tmp, /run, /dev/shm). |
+| `truncate_types.c` | yes | Only a regular file has a length to set: truncate(2) of a directory is EISDIR and of anything else EINVAL, before anybody asks whether the caller... |
 | `tty_canon_queue.c` | yes | What a canonical terminal says is waiting, and what it hands over. |
 | `tty_ctty_ioctls.c` | yes | Controlling-terminal ownership, and the terminal ioctls AOK never wired up. |
 | `tty_hangup_leader_only.c` | yes | tty_hangup_leader_only.c -- a pty hangup signals the session leader, not its foreground group; the group hears when the leader exits. |
