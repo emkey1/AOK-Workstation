@@ -166,10 +166,12 @@ config_env() {
         # "config_env <c> device". The app holds about 1.1 GB before the guest does
         # anything (an M4 iPad, 2026-12-25), so under the budgets above it starts with
         # the guard on, or too near it, and with the first of them its sshd never came
-        # up. Swap is named each time: left out, the device's own Settings decide.
+        # up. Not every boot is so big: Alpine's shell alone has under 100 MB, and the
+        # guard's budget must leave the mark within its test's reach from there too.
+        # Swap is named each time: left out, the device's own Settings decide.
         devicezram)     echo "ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=2600 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
         devicezswap)    echo "ISH_GUEST_SWAP_MB=256 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=2600 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
-        devicememguard) echo "ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=0 ISH_GUEST_MEM_BUDGET_MB=2048 ISH_GUEST_MEM_HEADROOM_MB=256" ;;
+        devicememguard) echo "ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=0 ISH_GUEST_MEM_BUDGET_MB=1600 ISH_GUEST_MEM_HEADROOM_MB=256" ;;
     esac
 }
 

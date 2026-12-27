@@ -581,6 +581,7 @@ wayland_scm_shm.c              run
 chroot_getcwd.c                run root
 iovec_abi_marshal.c            run
 fakefs_type_race.c             run
+names_fair.c                   run
 fakefs_casefold.c              run
 fakefs_inode_alias.c           run
 fifo_open_creat_deadlock.c     run

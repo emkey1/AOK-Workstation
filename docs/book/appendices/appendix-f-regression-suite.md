@@ -317,6 +317,7 @@ does not say what it is for.
 | `multicast_groups.c` | yes | Multicast groups, joined and left by each of Linux's three sets of options: IP_ADD_MEMBERSHIP and IPV6_ADD_MEMBERSHIP, IPv4's with a source, and... |
 | `name_replace_race.c` | yes | A name that is always there is always found, whole: processes look a file up while others replace it by rename, and none may miss it, or be told... |
 | `name_to_handle_at.c` | yes | name_to_handle_at / open_by_handle_at must return a clean errno on amd64. |
+| `names_fair.c` | yes | Looking a file up gets its turn while other threads make and remove files without a pause. AOK keeps names under one lock, which lookups share;... |
 | `namespace_errno.c` | yes | What clone() and unshare() answer, as root, for each namespace flag. |
 | `native_abort.c` | yes | abort() in a native program ends the program, not the emulator. |
 | `native_applet_race.c` | yes | native_applet_race.c -- native applets started at the same moment each run as the applet they were asked for. |

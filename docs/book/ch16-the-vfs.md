@@ -310,6 +310,22 @@ There is also a tool-literacy rule buried in those numbers: a duty cycle above
 is superhumanly busy. On a shared lock it means concurrency, which is the point
 of a shared lock.
 
+**What became of it.** 579 split `inodes_lock` in two. `names_lock` says which
+name has which file: whatever makes, removes or moves a name takes it alone, and
+a stat, or an open of a file that is there, shares it. `inodes_lock` is left with
+the table of open files, for a look at it and no longer. Six threads opening
+files went from 29,000 a second to 76,000.
+
+It also made one thing much worse, and only a slow device showed it. AOK's shared
+lock lets writers go first, which the memory locks are built around. Beside three
+threads that create and delete files without a pause there is always a writer
+waiting, so a `stat` waited for as long as they went on. The test that races
+exactly this has no time limit, only a watchdog for no progress at all, so on a
+Mac it passed, a little later than usual. On an iPad it was still running after
+23 minutes. `names_lock` takes turns now: a writer that is done lets in the
+readers that are waiting. When a lock becomes shared, measure the reader beside
+the writers, and not only readers beside readers.
+
 ## 16.8 Blocked is not contended
 
 The most expensive lock lesson in the project was not about a lock at all.

@@ -9,6 +9,7 @@
 wrlock_t names_lock;
 static void __attribute__((constructor)) init_names_lock(void) {
     wrlock_init(&names_lock);
+    names_lock.fair = true; // tests/manual/fakefs_type_race.c, and names_fair.c
     strcpy(names_lock.lname, "names");
 }
 
