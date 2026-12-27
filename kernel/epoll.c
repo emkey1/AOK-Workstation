@@ -504,7 +504,7 @@ static int epoll_poll(struct fd *fd) {
             continue;
         if (poll_fd->host_edges && poll_fd->host_events == 0)
             continue;
-        int types = member->ops->poll(member) | poll_fd->host_events;
+        int types = poll_look(member, poll_fd->types) | poll_fd->host_events;
         types &= poll_fd->types | POLL_HUP | POLL_ERR | POLL_NVAL;
         if (poll_fd->types & POLL_EDGETRIGGERED)
             types &= ~poll_fd->triggered_types;

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-794 C programs in `tests/manual/`, of which **733 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+798 C programs in `tests/manual/`, of which **737 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -172,6 +172,7 @@ does not say what it is for.
 | `fcntl_ofd.c` | yes | Open file description lock (F_OFD_GETLK / F_OFD_SETLK / F_OFD_SETLKW) test. |
 | `fcntl_setown.c` | yes | fcntl(F_SETOWN)/fcntl(F_GETOWN) were entirely unimplemented -- every call fell through sys_fcntl_common's default case to EINVAL. stress-ng's... |
 | `fd_call_edges.c` | yes | fd_call_edges.c -- arguments a few descriptor calls must refuse, and what refusing leaves behind. Each answer was measured on Linux 6.12. |
+| `fd_close_race.c` | yes | A file outlives the close of its descriptor for as long as a call another thread has made on it is running, and a directory outlives a chdir that way. |
 | `fd_conventions.c` | yes | Four interfaces that reported the wrong shape or the wrong reason. |
 | `fibbonaci.c` | — | Recursive Fibonacci of the number given: a small CPU-bound workload for timing the JIT. |
 | `fifo_open_creat_deadlock.c` | yes | Regression test: open(O_WRONLY\|O_CREAT) of an EXISTING FIFO racing the reader's open(O_RDONLY) must not deadlock the whole filesystem. |
@@ -359,6 +360,7 @@ does not say what it is for.
 | `orphan_pgrp_wait.c` | yes | Two things about who can be waited for, and who resumes a stopped job. |
 | `orphaned_pgrp.c` | yes | Which process groups are orphaned, and who hears of what. A background read is EIO, and not a stop, when the only member with a parent outside the... |
 | `overlayfs.c` | yes | overlayfs: reading through layers, copying up, whiteouts, renames, mounting. |
+| `parallel_calls.c` | yes | Threads of one program make system calls at the same time. |
 | `pdeath_signal.c` | yes | pdeath_signal.c -- PR_SET_PDEATHSIG: the signal a process asked for when its parent dies is sent when Linux sends it, and forgotten when Linux... |
 | `pidfd_clone.c` | yes | pidfd functional behavior (issue #423 Tier 1b): CLONE_PIDFD, pidfd_open, and pidfd_send_signal (kernel/pidfd.c, kernel/fork.c). Complements... |
 | `pidfd_epoll_deadlock.c` | yes | AB-BA deadlock between an epoll_wait scan over a pidfd and a task exiting. |
@@ -372,8 +374,10 @@ does not say what it is for.
 | `pixman_shim.c` | yes | Differential test for the pixman accelerator's guest shim (opt/AOK/tools/pixman/ish_pixman_shim.c), the layer pixman_accel.c does not reach: which... |
 | `poll_default_mask.c` | yes | What poll and select say about files that have no poll operation, and how many results they count. |
 | `poll_idle_cpu.c` | yes | A blocking poll() on a quiet socket must not burn CPU. |
+| `poll_names.c` | yes | What poll and epoll report of each kind of file, by all its names: Linux says POLLRDNORM beside POLLIN and POLLWRNORM beside POLLOUT for nearly... |
 | `poll_pipe_ends.c` | yes | What poll says about a pipe or FIFO once the other end has gone. |
 | `poll_rdhup_bounds.c` | yes | What poll and epoll report, and what they will accept being asked. |
+| `poll_select_ready.c` | yes | poll and select where something is ready at once, which are answered without getting ready to wait: every entry reported, those that are not ready... |
 | `poll_shutwr_dgram.c` | yes | What a socket reports when the host says "hung up" and Linux does not. |
 | `posix_acl.c` | yes | posix_acl.c -- POSIX access control lists: what setfacl and getfacl do. |
 | `posix_timer_exec.c` | yes | POSIX timers (timer_create) do not survive execve. |

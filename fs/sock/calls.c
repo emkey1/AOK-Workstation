@@ -2847,6 +2847,11 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                 // The sender, as Linux names an unbound one: the family alone.
                 if (sockaddr_len >= sizeof(sa_family_t))
                     ((struct sockaddr *) sockaddr)->sa_family = AF_UNIX;
+            } else if (host_flags & MSG_OOB) {
+                struct iovec room = {.iov_base = buffer, .iov_len = recv_cap};
+                struct msghdr one = {.msg_iov = &room, .msg_iovlen = 1};
+                res = sock_host_recvmsg(sock, &one, host_flags);
+                sockaddr_len = 0; // a stream names nobody
             } else if (sockaddr_addr == 0 && sockaddr_len_addr == 0) {
                 res = recv(sock->real_fd, buffer + got, recv_cap - got, host_flags);
             } else {
@@ -2943,6 +2948,8 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
             sock_x11_event("recvfrom-err", sock, -1, mapped_err, len);
         return mapped_err;
     }
+    if (sock->urgent_held && res > 0 && !(real_flags & (MSG_OOB | MSG_PEEK)))
+        sock_urgent_passed(sock, (size_t) res);
 
     if (unix_seqpacket && res >= 0 && seq_hdr.magic == UNIX_SEQPACKET_MAGIC) {
         // MSG_TRUNC asks for the message's own length, which may be more

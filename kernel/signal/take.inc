@@ -611,6 +611,7 @@ static struct fd_ops signalfd_ops = {
     .anon_inode_class = "[signalfd]",
     .read = signalfd_read,
     .poll = signalfd_poll,
+    .poll_plain = true,
     .close = signalfd_close,
     .show_fdinfo = signalfd_show_fdinfo,
 };

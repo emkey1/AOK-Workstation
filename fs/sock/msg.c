@@ -1859,7 +1859,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                     attempt->msg_namelen = sizeof(sa_family_t);
                 }
             } else {
-                res = recvmsg(sock->real_fd, attempt, host_flags);
+                res = sock_host_recvmsg(sock, attempt, host_flags);
             }
             if (host_call_guarded)
                 socket_blocking_syscall_end();
@@ -1946,6 +1946,8 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     }
     size_t requested = sock_iov_requested(msg.msg_iov, msg.msg_iovlen);
     err = 0;
+    if (sock->urgent_held && res > 0 && !(real_flags & (MSG_OOB | MSG_PEEK)))
+        sock_urgent_passed(sock, (size_t) res);
     if (res <= 0) {
         // A pending socket error outranks both EOF and EAGAIN, and AOK's own
         // poll probe may already have taken it off the host. See

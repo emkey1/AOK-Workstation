@@ -1353,7 +1353,8 @@ static int realfs_poll_host(struct fd *fd) {
     }
 
     // https://github.com/apple/darwin-xnu/blob/a449c6a3b8014d9406c2ddbdc81795da24aa7443/bsd/kern/sys_generic.c#L1856
-    if (p.revents & POLLHUP)
+    // (Not the read end of a pipe or FIFO, which nothing can be written to.)
+    if ((p.revents & POLLHUP) && !(is_fifo && (flags & O_ACCMODE) == O_RDONLY))
         p.revents |= POLLOUT;
     // Darwin can report spurious POLLPRI on pipes/FIFOs; avoid requesting it
     // there and scrub any residual bit if the host still returns one.

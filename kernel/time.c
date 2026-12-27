@@ -2628,6 +2628,7 @@ static struct fd_ops timerfd_ops = {
     .anon_inode_class = "[timerfd]",
     .read = timerfd_read,
     .poll = timerfd_poll,
+    .poll_plain = true,
     .close = timerfd_close,
     .show_fdinfo = timerfd_show_fdinfo,
 };

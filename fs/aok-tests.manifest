@@ -209,6 +209,7 @@ unix_inflight_limit.c          run
 seccomp_tsync_clone.c          run
 brk_mremap_edges.c             run
 fd_call_edges.c                run
+fd_close_race.c                run
 sigreturn_system_flags.c       run
 netlink_opener_caps.c          run
 scm_creds_sent_values.c        run
@@ -265,6 +266,8 @@ aio_threads.c                  run
 tty_hangup_reopen.c            run root
 poll_shutwr_dgram.c            run
 poll_pipe_ends.c               run
+poll_names.c                   run
+poll_select_ready.c            run
 poll_default_mask.c            run
 poll_idle_cpu.c                run
 wake_poke_lost.c               run
@@ -337,6 +340,7 @@ time_clocks_ticks.c            run
 futex_robust_requeue.c         run
 futex_pi.c                     run
 threads_indirect_calls.c       run
+parallel_calls.c               run
 futex_requeue_pi.c             run
 exec_standin_trap.c            run
 futex_shared_mapping.c         run root

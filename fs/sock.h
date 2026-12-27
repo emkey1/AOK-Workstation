@@ -26,6 +26,9 @@ struct fd *sock_fd_adopt(int sock_fd, int domain, int type, int protocol);
 // Whether an error read off a host socket is one Linux never raises there,
 // and so must not reach the guest. See fs/sock/file.c.
 bool sock_host_error_is_peer_gone(struct fd *fd, int host_err);
+bool sock_urgent(struct fd *fd);
+void sock_urgent_passed(struct fd *fd, size_t n);
+ssize_t sock_host_recvmsg(struct fd *fd, struct msghdr *msg, int flags);
 // Netlink, for the kernel's own messages (kernel/mqueue.c's SIGEV_THREAD).
 int netlink_fd_check(struct fd *fd);
 int netlink_deliver_datagram(struct fd *sock, const void *data, size_t len);

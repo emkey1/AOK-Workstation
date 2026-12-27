@@ -51,17 +51,6 @@ static union poll_fd_info watch_info(struct fd *fd, int what) {
     return (union poll_fd_info) {.num = (uint64_t) (uintptr_t) fd | (unsigned) what};
 }
 
-// Whether there is out-of-band data to be read. Darwin says so of the next data
-// too, for as long as the stream has not been read past the mark.
-static bool urgent_unread(struct fd *fd) {
-    char byte;
-    if (recv(fd->real_fd, &byte, 1, MSG_OOB | MSG_PEEK | MSG_DONTWAIT) == 1)
-        return true;
-    int in_line = 0;
-    socklen_t len = sizeof(in_line);
-    return getsockopt(fd->real_fd, SOL_SOCKET, SO_OOBINLINE, &in_line, &len) == 0 && in_line;
-}
-
 // Called by the poll, with its lock held: the file is there, and its watch.
 static int fasync_ready(void *context, int ready, union poll_fd_info info) {
     struct fasync_events *events = context;
@@ -71,7 +60,7 @@ static int fasync_ready(void *context, int ready, union poll_fd_info info) {
         return 0;
     if (what != WATCH_OUT && atomic_load(&fd->async.quiet))
         return 1;
-    if (what == WATCH_PRI && !(ready & POLL_PRI && urgent_unread(fd)))
+    if (what == WATCH_PRI && !(ready & POLL_PRI && sock_urgent(fd)))
         return 1;
     events->list[events->count++] = (struct fasync_event) {
         .owner = fd->owner, .owner_tid = fd->async.owner_tid,

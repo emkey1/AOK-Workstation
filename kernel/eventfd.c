@@ -114,6 +114,7 @@ static struct fd_ops eventfd_ops = {
     .read = eventfd_read,
     .write = eventfd_write,
     .poll = eventfd_poll,
+    .poll_plain = true,
     .show_fdinfo = eventfd_show_fdinfo,
 };
 

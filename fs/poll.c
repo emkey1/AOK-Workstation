@@ -307,7 +307,7 @@ static int poll_deliver_ready_locked(struct poll *poll_, struct poll_fd *poll_fd
         // clearing the watched read/write interest; poll_mod_fd restores it on
         // re-arm. For host-backed fds, drop the host-side watch but keep the
         // poll_fd registered.
-        poll_fd->types &= ~(POLL_READ | POLL_WRITE);
+        poll_fd->types &= ~(POLL_READS | POLL_WRITES);
         poll_fd->disarmed = true;
         if (poll_fd_has_host_wait(poll_fd))
             poll_sync_host_locked(poll_, fd);
@@ -398,8 +398,7 @@ static int poll_scan_ready_locked(struct poll *poll_, poll_callback_t callback, 
         if (skip_quiet && poll_fd_quiet(poll_fd))
             continue;
         int raw_poll_types = poll_fd->host_events;
-        if (fd->ops->poll)
-            raw_poll_types |= fd->ops->poll(fd);
+        raw_poll_types |= poll_look(fd, poll_fd->types);
         int poll_types = raw_poll_types;
         poll_types &= poll_fd->types | POLL_HUP | POLL_ERR | POLL_NVAL;
         poll_fd->look = poll_types != 0;
@@ -523,6 +522,11 @@ static int poll_sync_host_locked(struct poll *poll, struct fd *fd) {
     }
     if (canonical == NULL)
         return real_poll_update(&poll->real, fd->real_fd, 0, NULL);
+    // The host is asked by the one name.
+    if (types & POLL_READS)
+        types = (types & ~POLL_READS) | POLL_READ;
+    if (types & POLL_WRITES)
+        types = (types & ~POLL_WRITES) | POLL_WRITE;
     // Only arm the host edge-triggered when every registration is: a
     // level-triggered sibling must keep seeing repeat notifications.
     if (all_edge_triggered)
@@ -590,7 +594,7 @@ static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_eve
     // The notify pipe (no udata), and a watch of a registration since removed.
     if (owner == NULL || owner->poll != poll_)
         return;
-    int host_events = rpe_events(event, candidate);
+    int host_events = poll_named(owner->fd, rpe_events(event, candidate));
     struct poll_fd *poll_fd;
     list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
         if (poll_fd->fd != owner->fd)
@@ -686,7 +690,7 @@ static void poll_arm_host_edges_locked(struct poll *poll_, struct poll_fd *poll_
 // at a moment the host may have said nothing (the callers above and below).
 static void poll_fd_recheck_locked(struct poll_fd *poll_fd) {
     struct fd *fd = poll_fd->fd;
-    int ready = fd->ops->poll != NULL ? fd->ops->poll(fd) : 0;
+    int ready = poll_look(fd, poll_fd->types);
     ready &= poll_fd->types | POLL_HUP | POLL_ERR;
     if (ready) {
         poll_fd_note_event_locked(poll_fd, ready);
@@ -761,7 +765,7 @@ static bool poll_fd_currently_ready(struct poll_fd *poll_fd) {
     struct fd *fd = poll_fd->fd;
     if (fd == NULL || fd->ops->poll == NULL)
         return false;
-    int raw = fd->ops->poll(fd);
+    int raw = poll_look(fd, poll_fd->types);
     return (raw & (poll_fd->types | POLL_HUP | POLL_ERR | POLL_NVAL)) != 0;
 }
 
@@ -928,6 +932,7 @@ void poll_cleanup_fd(struct fd *fd) {
 }
 
 static void poll_wakeup_as(struct fd *fd, int events, bool for_host) {
+    events = poll_named(fd, events);
     struct poll_fd *poll_fd;
     lock(&fd->poll_lock, 0);
     list_for_each_entry(&fd->poll_fds, poll_fd, polls) {
@@ -1016,6 +1021,7 @@ void poll_rearm_host_fd(struct fd *fd) {
 // independent of this notify-pipe poke, and a signalfd's readiness is
 // re-checked on the next scan/timeout regardless.
 void poll_wakeup_trylock(struct fd *fd, int events) {
+    events = poll_named(fd, events);
     struct poll_fd *poll_fd;
     if (trylock(&fd->poll_lock) != 0)
         return;
@@ -1057,15 +1063,13 @@ static bool poll_timeout_exceeds_cap(const struct timespec *wait, struct timespe
     return timespec_positive(timespec_subtract(*wait, timespec_add(cap, margin)));
 }
 
-int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struct timespec *timeout) {
-    lock(&poll_->lock, 0);
-
-    // acquire the pipe
+// Count the caller among this poll's waiters, with the pipe a wakeup writes to.
+// With the poll's lock held, and before the caller lets go of it to wait.
+static int poll_waiter_enter_locked(struct poll *poll_) {
     if (poll_->waiters++ == 0) {
         assert(poll_->notify_pipe[0] == -1 && poll_->notify_pipe[1] == -1);
         if (pipe(poll_->notify_pipe) < 0) {
             poll_->waiters--;
-            unlock(&poll_->lock);
             return errno_map();
         }
         fcntl(poll_->notify_pipe[0], F_SETFL, O_NONBLOCK);
@@ -1082,10 +1086,40 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
     // wait is torn out and the loop re-checks pending. Guarded by sighand->lock
     // (the same lock deliver_signal_unlocked_locked reads the fd under); we
     // already hold poll_->lock, matching the poll->then->sighand order used by
-    // the pending checks below.
+    // the pending checks in poll_wait.
     lock(&current->sighand->lock, 0);
     current->poll_notify_fd = poll_->notify_pipe[1];
     unlock(&current->sighand->lock);
+    return 0;
+}
+
+static void poll_waiter_leave_locked(struct poll *poll_) {
+    // Stop advertising the notify pipe before dropping our waiter reference, so
+    // it is cleared while the pipe is still open (the last waiter only closes it
+    // after every waiter has cleared its fd). A signal sender reads this under
+    // sighand->lock, so it either sees a valid still-open fd or -1, never a
+    // closed/recycled one.
+    lock(&current->sighand->lock, 0);
+    current->poll_notify_fd = -1;
+    unlock(&current->sighand->lock);
+
+    // release the pipe
+    if (--poll_->waiters == 0) {
+        close(poll_->notify_pipe[0]);
+        close(poll_->notify_pipe[1]);
+        poll_->notify_pipe[0] = -1;
+        poll_->notify_pipe[1] = -1;
+        poll_->notify_pending = false;
+    }
+}
+
+int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struct timespec *timeout) {
+    lock(&poll_->lock, 0);
+    // Whether this call is one of the poll's waiters yet. Not until it has
+    // looked at the files, found nothing, and has time to wait: making the pipe
+    // is six calls to the host, more than everything else a call that finds
+    // something does.
+    bool waiter = false;
 
     // Rounds of this wait that expired with a signal raised the task reads as
     // blocked, for the stuck report in the timeout arm. It advances only on
@@ -1166,6 +1200,17 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
             // EINTR, but a job-control stop must resume transparently.
             res = signal_restart_or_eintr_nohand(_EINTR);
             break;
+        }
+
+        // Nothing can have happened to the files since the look at them: a
+        // wakeup needs the poll's lock. A signal sent since the check above is
+        // seen by the one after sigunwind_start.
+        struct timespec left;
+        if (!waiter && (deadline == NULL || poll_deadline_remaining(deadline, &left))) {
+            res = poll_waiter_enter_locked(poll_);
+            if (res < 0)
+                break;
+            waiter = true;
         }
 
         // wait for a ready notification
@@ -1517,23 +1562,8 @@ poll_wait_done:
             break;
     }
 
-    // Stop advertising the notify pipe before dropping our waiter reference, so
-    // it is cleared while the pipe is still open (the last waiter only closes it
-    // after every waiter has cleared its fd). A signal sender reads this under
-    // sighand->lock, so it either sees a valid still-open fd or -1, never a
-    // closed/recycled one.
-    lock(&current->sighand->lock, 0);
-    current->poll_notify_fd = -1;
-    unlock(&current->sighand->lock);
-
-    // release the pipe
-    if (--poll_->waiters == 0) {
-        close(poll_->notify_pipe[0]);
-        close(poll_->notify_pipe[1]);
-        poll_->notify_pipe[0] = -1;
-        poll_->notify_pipe[1] = -1;
-        poll_->notify_pending = false;
-    }
+    if (waiter)
+        poll_waiter_leave_locked(poll_);
 
     unlock(&poll_->lock);
     // A checkpoint freeze is a restart too: the three exits above see it as a
@@ -1597,8 +1627,8 @@ void poll_take_events(struct poll *poll_, poll_callback_t callback, void *contex
             struct fd *fd = poll_fd->fd;
             int mask = poll_fd->types | POLL_HUP | POLL_ERR;
             int ready = poll_fd->host_events & mask;
-            if ((poll_fd->woken & mask) && fd->ops->poll != NULL)
-                ready |= poll_fd->woken & fd->ops->poll(fd) & mask;
+            if (poll_fd->woken & mask)
+                ready |= poll_fd->woken & poll_look(fd, mask) & mask;
             if (ready != 0 && !poll_fd->disarmed) {
                 int handled = callback(context, ready, poll_fd->info);
                 if (handled == 0) {
@@ -1607,7 +1637,7 @@ void poll_take_events(struct poll *poll_, poll_callback_t callback, void *contex
                 }
                 res += handled;
                 if (poll_fd->types & POLL_ONESHOT) {
-                    poll_fd->types &= ~(POLL_READ | POLL_WRITE);
+                    poll_fd->types &= ~(POLL_READS | POLL_WRITES);
                     poll_fd->disarmed = true;
                     if (poll_fd_has_host_wait(poll_fd))
                         poll_sync_host_locked(poll_, fd);
@@ -1789,8 +1819,9 @@ static int real_poll_update(struct real_poll *real, int fd, int types, void *dat
         {.filter = EVFILT_WRITE, .flags = want_write ? EV_ADD : EV_DELETE},
         {.filter = EVFILT_EXCEPT, .flags = types & (POLL_ERR | POLL_PRI) ? EV_ADD : EV_DELETE},
     };
-    // Out-of-band data, said once as it comes.
-    if ((types & (POLL_ERR | POLL_PRI)) == POLL_PRI) {
+    // Out-of-band data, said once as it comes. (poll and select ask for
+    // POLL_ERR as well, and used not to hear of it.)
+    if (types & POLL_PRI) {
         e[2].fflags = NOTE_OOB;
         e[2].flags |= EV_CLEAR;
     }
@@ -1989,6 +2020,10 @@ static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd) {
             events |= is_socket ? POLL_RDHUP : POLL_HUP;
         return events;
     }
+    // And the read end, whose write filter is there for the hangup alone.
+    if (pfd != NULL && pfd->fd != NULL && S_ISFIFO(pfd->fd->type) &&
+            (pfd->fd->flags & O_ACCMODE_) == O_RDONLY_ && rpe->real.filter == EVFILT_WRITE)
+        return rpe->real.flags & EV_EOF ? POLL_HUP : 0;
     if (rpe->real.filter == EVFILT_WRITE) {
         // EV_EOF here means our own direction is down. That is not by itself
         // the end of the connection -- our own shutdown(SHUT_WR) does it too,
@@ -2000,8 +2035,11 @@ static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd) {
         return POLL_WRITE;
     }
     if (rpe->real.filter == EVFILT_EXCEPT) {
+        // Said again of a byte that has been taken, until the stream has been
+        // read to where it was.
         if (rpe->real.fflags & NOTE_OOB)
-            return POLL_PRI;
+            return pfd == NULL || pfd->fd == NULL || pfd->fd->ops != &socket_fdops ||
+                sock_urgent(pfd->fd) ? POLL_PRI : 0;
         // Darwin's EVFILT_EXCEPT fires on ordinary, healthy TCP sockets under
         // normal traffic with no real error condition -- confirmed live
         // against a BitTorrent peer exchange, SO_ERROR read back as 0 on
@@ -2046,6 +2084,33 @@ static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd) {
 
 static void real_poll_close(struct real_poll *real) {
     close(real->fd);
+}
+
+int poll_named(struct fd *fd, int types) {
+    if (fd->ops->poll_plain)
+        return types;
+    if (types & POLL_READ)
+        types |= POLL_RDNORM;
+    if (types & POLL_WRITE) {
+        types |= POLL_WRNORM;
+        // Of the sockets, all but TCP's (datagram_poll and unix_poll).
+        if (fd->ops == &socket_fdops && (fd->socket.type != SOCK_STREAM_ || fd->socket.domain == AF_LOCAL_))
+            types |= POLL_WRBAND;
+    }
+    return types;
+}
+
+int poll_look(struct fd *fd, int asked) {
+    if (fd->ops->poll == NULL)
+        return 0;
+    int types = poll_named(fd, fd->ops->poll(fd));
+#if defined(__APPLE__)
+    if ((asked & POLL_PRI) && fd->ops == &socket_fdops && sock_urgent(fd))
+        types |= POLL_PRI;
+#else
+    (void) asked;
+#endif
+    return types;
 }
 
 int poll_default_mask(struct fd *UNUSED(fd)) {

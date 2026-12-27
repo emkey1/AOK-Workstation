@@ -250,6 +250,16 @@ static dword_t timeout_left(dword_t result, enum guest_abi abi, bool timeval, gu
     return result;
 }
 
+// What a look at `fd` says of `events`: what poll_wait would report of it.
+static int poll_look_for(struct fd *fd, int events) {
+    return poll_look(fd, events) & (events | POLL_ERR | POLL_HUP | POLL_NVAL);
+}
+
+static int select_events(fd_t i, char *read, char *write, char *except) {
+    return (bit_test(i, read) ? SELECT_READ : 0) | (bit_test(i, write) ? SELECT_WRITE : 0) |
+        (bit_test(i, except) ? SELECT_EX : 0);
+}
+
 static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_addr_t writefds_addr,
         guest_addr_t exceptfds_addr, const struct timespec *timeout_ts_ptr) {
     // nfds is entirely the guest's, and everything below is sized from it on
@@ -297,12 +307,13 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
             (unsigned long long) exceptfds_addr,
             timeout_ts_ptr == NULL ? "NULL " : "", timeout_ts.tv_sec, timeout_ts.tv_nsec);
 
-    struct poll *poll = poll_create();
-    if (IS_ERR(poll))
-        return PTR_ERR(poll);
     struct fd *files[nfds != 0 ? nfds : 1];
     memset(files, 0, sizeof(files));
     int add_err = 0;
+    int err = 0;
+    struct poll *poll = NULL;
+    bool trace_short_select = poll_trace_short_timeout(timeout_ts_ptr, -1);
+    struct select_context context = {readfds, writefds, exceptfds, want_read, want_write, want_except};
 
     for (fd_t i = 0; i < nfds; i++) {
         int events = 0;
@@ -324,7 +335,6 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
                 fd = NULL;
             }
             if (fd == NULL) {
-                poll_destroy(poll);
                 for (fd_t j = 0; j < i; j++) {
                     if (files[j] != NULL)
                         fd_close(files[j]);
@@ -332,23 +342,52 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
                 return _EBADF;
             }
             files[i] = fd;
-            add_err = poll_add_fd(poll, fd, -1, events, (union poll_fd_info) i);
-            if (add_err < 0)
-                goto out;
         }
     }
     STRACE("...\n");
+
+    memset(readfds, 0, fdset_size);
+    memset(writefds, 0, fdset_size);
+    memset(exceptfds, 0, fdset_size);
+
+    // Look first, as sys_poll_common does.
+    for (fd_t i = 0; i < nfds; i++) {
+        if (files[i] == NULL)
+            continue;
+        int ready = poll_look_for(files[i], select_events(i, want_read, want_write, want_except));
+        if (ready != 0)
+            err += select_event_callback(&context, ready, (union poll_fd_info) i);
+    }
+    if (err > 0) {
+        current->poll_restart_valid = false; // poll_wait's, for a wait taken up again
+        goto out;
+    }
+
+    poll = poll_create();
+    if (IS_ERR(poll)) {
+        err = PTR_ERR(poll);
+        poll = NULL;
+        goto out;
+    }
+    for (fd_t i = 0; i < nfds; i++) {
+        if (files[i] == NULL)
+            continue;
+        add_err = poll_add_fd(poll, files[i], -1, select_events(i, want_read, want_write, want_except),
+                (union poll_fd_info) i);
+        if (add_err < 0)
+            goto out;
+    }
 
     if (poll_trace_net_enabled()) {
         for (fd_t i = 0; i < nfds; i++) {
             if (files[i] == NULL)
                 continue;
             int requested = 0;
-            if (bit_test(i, readfds))
+            if (bit_test(i, want_read))
                 requested |= SELECT_READ;
-            if (bit_test(i, writefds))
+            if (bit_test(i, want_write))
                 requested |= SELECT_WRITE;
-            if (bit_test(i, exceptfds))
+            if (bit_test(i, want_except))
                 requested |= SELECT_EX;
             if (requested == 0)
                 continue;
@@ -356,7 +395,6 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
             select_trace_net_fd(files[i], requested, ready, "enter");
         }
     }
-    bool trace_short_select = poll_trace_short_timeout(timeout_ts_ptr, -1);
     if (trace_short_select) {
         printk("INFO: wait select enter pid=%d comm=%s nfds=%d timeout=%lds.%09ld\n",
                current != NULL ? current->pid : -1,
@@ -368,11 +406,11 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
             if (files[i] == NULL)
                 continue;
             int requested = 0;
-            if (bit_test(i, readfds))
+            if (bit_test(i, want_read))
                 requested |= SELECT_READ;
-            if (bit_test(i, writefds))
+            if (bit_test(i, want_write))
                 requested |= SELECT_WRITE;
-            if (bit_test(i, exceptfds))
+            if (bit_test(i, want_except))
                 requested |= SELECT_EX;
             if (requested == 0)
                 continue;
@@ -381,11 +419,6 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
         }
     }
 
-    memset(readfds, 0, fdset_size);
-    memset(writefds, 0, fdset_size);
-    memset(exceptfds, 0, fdset_size);
-    struct select_context context = {readfds, writefds, exceptfds, want_read, want_write, want_except};
-    int err = 0;
     TASK_MAY_BLOCK {
         err = poll_wait(poll, select_event_callback, &context, timeout_ts_ptr == NULL ? NULL : &timeout_ts);
     }
@@ -399,17 +432,12 @@ out:
                     bit_test(i, exceptfds) ? "x" : "");
         }
     }
-    poll_destroy(poll);
-    for (fd_t i = 0; i < nfds; i++) {
-        if (files[i] != NULL)
-            fd_close(files[i]);
-    }
+    if (poll != NULL)
+        poll_destroy(poll);
     if (add_err < 0)
-        return add_err;
-    if (err < 0)
-        return err;
+        err = add_err;
 
-    if (poll_trace_net_enabled()) {
+    if (err >= 0 && poll_trace_net_enabled()) {
         for (fd_t i = 0; i < nfds; i++) {
             if (files[i] == NULL)
                 continue;
@@ -426,7 +454,7 @@ out:
             select_trace_net_fd(files[i], revents, ready, "exit");
         }
     }
-    if (trace_short_select) {
+    if (err >= 0 && trace_short_select) {
         printk("INFO: wait select exit pid=%d comm=%s err=%d\n",
                current != NULL ? current->pid : -1,
                current != NULL ? current->comm : "?",
@@ -445,6 +473,12 @@ out:
             poll_trace_short_wait_fd(files[i], revents, ready, revents, "select-exit");
         }
     }
+    for (fd_t i = 0; i < nfds; i++) {
+        if (files[i] != NULL)
+            fd_close(files[i]);
+    }
+    if (err < 0)
+        return err;
 
     if (readfds_addr && user_write(readfds_addr, readfds, fdset_size))
         return _EFAULT;
@@ -547,9 +581,7 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
     if (fds != 0 || nfds != 0)
         if (user_read(fds, polls, sizeof(struct pollfd_) * nfds))
             return _EFAULT;
-    struct poll *poll = poll_create();
-    if (IS_ERR(poll))
-        return PTR_ERR(poll);
+    struct poll *poll = NULL;
 
     for (unsigned i = 0; i < nfds; i++)
         STRACE(" {%d, %#x}", polls[i].fd, polls[i].events);
@@ -557,7 +589,6 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
 
     struct fd *files[slots];
     int add_err = 0;
-    int nval_count = 0;
     for (unsigned i = 0; i < nfds; i++) {
         files[i] = f_get_retain(polls[i].fd);
         // An O_PATH descriptor is POLLNVAL, as a closed one is.
@@ -568,10 +599,35 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
         // clear revents, which is reused to mark whether a pollfd has been added or not
         polls[i].revents = 0;
     }
+    // Look before getting ready to wait, as Linux does. Most calls find
+    // something, and a poll to wait with costs a kqueue, a filter for every
+    // file, and closing it again. A negative descriptor is left out; one that
+    // is not open is something to report too (POLLNVAL), and is counted.
+    int res = 0;
+    bool trace_short_poll = poll_trace_short_timeout(timeout_ts_ptr, timeout_trace);
+    struct poll_merge_entry merge[slots];
+    for (unsigned i = 0; i < nfds; i++) {
+        if (files[i] != NULL)
+            polls[i].revents = poll_look_for(files[i], polls[i].events) &
+                (polls[i].events | POLL_ALWAYS_LISTENING);
+        else if (polls[i].fd >= 0)
+            polls[i].revents = POLL_NVAL;
+        res += polls[i].revents != 0;
+    }
+    if (res > 0) {
+        current->poll_restart_valid = false; // poll_wait's, for a wait taken up again
+        goto out;
+    }
+    poll = poll_create();
+    if (IS_ERR(poll)) {
+        res = PTR_ERR(poll);
+        poll = NULL;
+        goto out;
+    }
+
     // Convert polls array into poll_add_fd calls, merging duplicate fds'
     // event bits together. Sort by `struct fd *` identity so duplicates end
     // up adjacent -- O(n log n) instead of the previous O(n^2) all-pairs scan.
-    struct poll_merge_entry merge[slots];
     unsigned nmerge = 0;
     for (unsigned i = 0; i < nfds; i++) {
         if (polls[i].fd < 0)
@@ -598,18 +654,6 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
             goto out;
     }
 
-    for (unsigned i = 0; i < nfds; i++) {
-        polls[i].revents = 0;
-        // A negative fd is ignored entirely (revents stays 0, not counted) --
-        // Linux skips it. Only a non-negative but invalid (e.g. closed) fd is
-        // POLLNVAL, and that fd counts toward the return value.
-        if (polls[i].fd < 0)
-            continue;
-        if (f_get_io(polls[i].fd) == NULL) {
-            polls[i].revents = POLL_NVAL;
-            nval_count++;
-        }
-    }
     struct poll_context context = {polls, files, nfds};
     if (poll_trace_net_enabled()) {
         for (unsigned i = 0; i < nfds; i++) {
@@ -619,7 +663,6 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
             poll_trace_net_fd(files[i], polls[i].events | POLL_ALWAYS_LISTENING, ready, polls[i].revents, "enter");
         }
     }
-    bool trace_short_poll = poll_trace_short_timeout(timeout_ts_ptr, timeout_trace);
     if (trace_short_poll) {
         printk("INFO: wait poll enter pid=%d comm=%s nfds=%u timeout_ms=%d\n",
                current != NULL ? current->pid : -1,
@@ -632,27 +675,18 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
             poll_trace_short_wait_fd(files[i], polls[i].events, ready, polls[i].revents, "poll-enter");
         }
     }
-    int res = 0;
     struct timespec mutable_timeout;
-    struct timespec zero_timeout = {0};
     struct timespec *poll_timeout = NULL;
     if (timeout_ts_ptr != NULL) {
         mutable_timeout = *timeout_ts_ptr;
         poll_timeout = &mutable_timeout;
     }
-    // An invalid fd (POLLNVAL) makes poll(2) return immediately rather than
-    // blocking on the valid fds -- match Linux by forcing a zero timeout.
-    if (nval_count > 0)
-        poll_timeout = &zero_timeout;
     TASK_MAY_BLOCK {
         res = poll_wait(poll, poll_event_callback, &context, poll_timeout);
     }
 out:
-    poll_destroy(poll);
-    for (unsigned i = 0; i < nfds; i++) {
-        if (files[i] != NULL)
-            fd_close(files[i]);
-    }
+    if (poll != NULL)
+        poll_destroy(poll);
     STRACE("%d end poll", current->pid);
     if (poll_trace_net_enabled()) {
         printk("INFO: net poll return pid=%d comm=%s res=%d timeout_ms=%d\n",
@@ -676,14 +710,15 @@ out:
             poll_trace_short_wait_fd(files[i], polls[i].events, ready, polls[i].revents, "poll-exit");
         }
     }
+    for (unsigned i = 0; i < nfds; i++) {
+        if (files[i] != NULL)
+            fd_close(files[i]);
+    }
 
     if (add_err < 0)
         return add_err;
     if (res < 0)
         return res;
-    // Invalid (POLLNVAL) fds were pre-marked in revents but are never "ready"
-    // through poll_wait; count them toward the number of fds with events.
-    res += nval_count;
     if (fds != 0 || nfds != 0)
         if (user_write(fds, polls, sizeof(struct pollfd_) * nfds))
             return _EFAULT;

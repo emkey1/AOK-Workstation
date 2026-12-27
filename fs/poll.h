@@ -127,6 +127,21 @@ struct poll_fd {
 // perfectly writable. Only delivered when the registration asked for it, which
 // is why it is deliberately NOT in POLL_ALWAYS_LISTENING.
 #define POLL_RDHUP 0x2000
+// The older names Linux's files report beside POLL_READ and POLL_WRITE. A
+// program may wait for these alone, and never woke here until 2026-12-27.
+// poll_look adds them, so no file's own poll operation has to.
+#define POLL_RDNORM 0x40
+#define POLL_WRNORM 0x100
+#define POLL_WRBAND 0x200
+#define POLL_READS (POLL_READ | POLL_RDNORM)
+#define POLL_WRITES (POLL_WRITE | POLL_WRNORM | POLL_WRBAND)
+struct fd;
+// What `fd` reports now, as Linux's file would, to someone who asked for
+// `asked` (POLL_PRI of a socket is looked for only if it is there): 0 when it
+// has no poll operation.
+int poll_look(struct fd *fd, int asked);
+// `types`, some of what `fd` reports, with those names beside them.
+int poll_named(struct fd *fd, int types);
 #define POLL_ONESHOT (1 << 30)
 
 // A file Linux polls through DEFAULT_POLLMASK, having no poll operation of its

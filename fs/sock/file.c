@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#include <sys/event.h>
+#endif
 #include "fs/sock/sock_internal.h"
 
 lock_t peer_lock = LOCK_INITIALIZER;
@@ -364,6 +367,150 @@ int unix_send_unconnected_err(struct fd *sock, int err) {
     return _ENOTCONN;
 }
 
+// ---- urgent data
+//
+// Darwin's recv(MSG_OOB | MSG_PEEK) uses the urgent byte up, and the program's
+// own recv then finds none; its poll says POLLPRI of an end of file, and not of
+// urgent data; and a kqueue says NOTE_OOB until the stream has been read to the
+// mark, though the byte was taken before that. So a look takes the byte off the
+// host and keeps it for the program, until that takes it or reads on past its
+// place in the stream: Linux forgets a byte nobody took by then, too. Measured
+// against Linux 6.12, before, at and past the mark, taken or not, in line or not.
+#if defined(__APPLE__)
+static pthread_mutex_t urgent_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static bool sock_mark_ahead_locked(struct fd *fd) {
+    static int queue = -1; // one for everybody, a question at a time
+    if (queue < 0) {
+        queue = kqueue();
+        if (queue < 0)
+            return false;
+        fcntl(queue, F_SETFD, FD_CLOEXEC);
+    }
+    struct kevent ask = {.ident = (uintptr_t) fd->real_fd, .filter = EVFILT_EXCEPT,
+        .flags = EV_ADD | EV_ONESHOT, .fflags = NOTE_OOB}, said;
+    struct timespec at_once = {0, 0};
+    int n = kevent(queue, &ask, 1, &said, 1, &at_once);
+    if (n == 0) {
+        ask.flags = EV_DELETE;
+        kevent(queue, &ask, 1, NULL, 0, NULL);
+    }
+    return n > 0 && !(said.flags & EV_ERROR) && (said.fflags & NOTE_OOB);
+}
+#endif
+
+static bool sock_is_tcp(struct fd *fd) {
+    return (fd->socket.domain == AF_INET_ || fd->socket.domain == AF_INET6_) &&
+        fd->socket.type == SOCK_STREAM_ && fd->real_fd >= 0;
+}
+
+#if defined(__APPLE__)
+// Take the urgent byte off the host, if there is one, and keep it. A newer one
+// takes the place of one that is kept. *in_line: there is one, which is read
+// with the rest (SO_OOBINLINE) and is not to be taken.
+static void sock_keep_urgent_locked(struct fd *fd, bool *in_line) {
+    *in_line = false;
+    if (!sock_mark_ahead_locked(fd))
+        return;
+    int inlined = 0;
+    socklen_t len = sizeof(inlined);
+    if (getsockopt(fd->real_fd, SOL_SOCKET, SO_OOBINLINE, &inlined, &len) == 0 && inlined) {
+        *in_line = true;
+        return;
+    }
+    // A read stops at the mark, and so does a peek, which is how far it is.
+    size_t left = 0;
+    int mark = 0, waiting = 0;
+    if (ioctl(fd->real_fd, SIOCATMARK, &mark) == 0 && mark == 0 &&
+            ioctl(fd->real_fd, FIONREAD, &waiting) == 0 && waiting > 0) {
+        char *peek = malloc((size_t) waiting);
+        ssize_t n = peek != NULL ? recv(fd->real_fd, peek, (size_t) waiting, MSG_PEEK | MSG_DONTWAIT) : 0;
+        free(peek);
+        left = n > 0 ? (size_t) n : 0;
+    }
+    if (recv(fd->real_fd, &fd->urgent_byte, 1, MSG_OOB | MSG_DONTWAIT) == 1) {
+        fd->urgent_left = left;
+        fd->urgent_held = true;
+    }
+}
+#endif
+
+// Whether a TCP socket holds urgent data nobody has read, Linux's EPOLLPRI.
+bool sock_urgent(struct fd *fd) {
+    if (!sock_is_tcp(fd))
+        return false;
+#if defined(__APPLE__)
+    bool in_line;
+    pthread_mutex_lock(&urgent_lock);
+    sock_keep_urgent_locked(fd, &in_line);
+    bool urgent = fd->urgent_held || in_line;
+    pthread_mutex_unlock(&urgent_lock);
+    return urgent;
+#else
+    struct pollfd p = {.fd = fd->real_fd, .events = POLLPRI};
+    return poll(&p, 1, 0) > 0 && (p.revents & POLLPRI);
+#endif
+}
+
+// The program has read `n` bytes of the stream.
+void sock_urgent_passed(struct fd *fd, size_t n) {
+#if defined(__APPLE__)
+    pthread_mutex_lock(&urgent_lock);
+    if (n > fd->urgent_left)
+        fd->urgent_held = false;
+    else
+        fd->urgent_left -= n;
+    pthread_mutex_unlock(&urgent_lock);
+#else
+    (void) fd, (void) n;
+#endif
+}
+
+// recvmsg, but for MSG_OOB from a TCP socket, whose byte may be here already.
+ssize_t sock_host_recvmsg(struct fd *fd, struct msghdr *msg, int flags) {
+#if defined(__APPLE__)
+    if ((flags & MSG_OOB) && sock_is_tcp(fd)) {
+        bool in_line;
+        ssize_t n = -1;
+        pthread_mutex_lock(&urgent_lock);
+        sock_keep_urgent_locked(fd, &in_line);
+        if (fd->urgent_held) {
+            n = 0;
+            for (int i = 0; i < (int) msg->msg_iovlen && n == 0; i++) {
+                if (msg->msg_iov[i].iov_len > 0) {
+                    *(char *) msg->msg_iov[i].iov_base = fd->urgent_byte;
+                    n = 1;
+                }
+            }
+            if (!(flags & MSG_PEEK))
+                fd->urgent_held = false;
+            msg->msg_flags = MSG_OOB;
+            msg->msg_controllen = 0;
+            msg->msg_namelen = 0;
+        }
+        pthread_mutex_unlock(&urgent_lock);
+        if (n >= 0)
+            return n;
+    }
+#endif
+    return recvmsg(fd->real_fd, msg, flags);
+}
+
+// Whether a TCP socket is in no connection and none is being made.
+static bool sock_tcp_is_closed(struct fd *fd) {
+#if defined(__APPLE__)
+    if ((fd->socket.domain != AF_INET_ && fd->socket.domain != AF_INET6_) || fd->socket.type != SOCK_STREAM_)
+        return false;
+    struct tcp_connection_info info;
+    socklen_t len = sizeof(info);
+    return getsockopt(fd->real_fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &len) == 0 &&
+        info.tcpi_state == 0; // TCPS_CLOSED (netinet/tcp_fsm.h, which iOS does not ship)
+#else
+    (void) fd; // a Linux host has said so itself
+    return false;
+#endif
+}
+
 static int sock_poll(struct fd *fd) {
     if (sock_is_devlog_sink(fd))
         return POLL_WRITE;
@@ -425,6 +572,10 @@ static int sock_poll(struct fd *fd) {
                 errno == ENOTCONN)
             return POLL_WRITE | POLL_HUP;
     }
+    // And a TCP socket that has yet to connect, the same (tcp_poll, of one in
+    // TCP_CLOSE) -- not one still connecting, of which Linux says nothing.
+    if (types == 0 && !fd->socket.listening && sock_tcp_is_closed(fd))
+        return POLL_WRITE | POLL_HUP;
     // An AF_UNIX datagram socket whose peer has closed polls readable on
     // Darwin, for the pending error Linux never raises (see
     // sock_host_error_is_peer_gone). Take it off, and look again. Only when
@@ -477,6 +628,9 @@ static int sock_poll(struct fd *fd) {
         }
     }
 #if defined(__APPLE__)
+    // Darwin says POLLPRI of an end of file, where Linux says it of urgent
+    // data, and does not say it of that: see sock_urgent, which poll_look asks.
+    types &= ~POLL_PRI;
     if (types & POLL_WRITE)
         sock_trace_tcp_info("poll-write", fd);
     if ((types & POLL_WRITE) && !socket_tcp_connect_write_ready(fd))
@@ -641,6 +795,8 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
                 scm_free(dropped);
         }
     }
+    if (fd->urgent_held && res > 0)
+        sock_urgent_passed(fd, (size_t) res);
     sock_trace("read", fd, res, 0);
     if (res == 0)
         sock_x11_event("read-eof", fd, 0, 0, size);
