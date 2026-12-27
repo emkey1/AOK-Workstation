@@ -31,9 +31,10 @@ mode, no sideloading, running on a device whose operating system will not let
 an application do most of what a Linux userland assumes an application can do.
 
 Every line of that output is manufactured. This machine never ran Linux
-5.10.0; the version string is assembled in `kernel/uname.c`, chosen to be the
-oldest real release whose mandatory syscalls this build actually has rather
-than a later one that would promise more, and the word `unoptimized` in it is
+5.10.0; the version string is assembled in `kernel/uname.c`, chosen to be a
+real release whose system calls this build actually has rather than a later
+one that would promise more (builds after 579 have those of 5.14, and say so),
+and the word `unoptimized` in it is
 a deliberate confession that this particular build was compiled at `-O0` and
 its timings should not be believed. There is no processor 0: `/proc/cpuinfo`
 is a string generated on demand, and the feature list in it is a promise about

@@ -23,29 +23,28 @@ const char *uname_version = "AOK-Workstation";
 //
 // It said 5.20.66, a release that never existed -- 5.19 was followed by 6.0 --
 // and one past features AOK did not have, so software that decides by version
-// was promised rseq, io_uring and the rest. A real release now, and the one
-// whose feature set AOK's matches: everything 5.10 always has is here,
+// was promised rseq, io_uring and the rest. Then it said 5.10, until every call
+// that Linux had by 5.14 was here (2026-12-27):
 //
 //   pidfd_open, pidfd_send_signal, pidfd_getfd, clone3 (5.1-5.6)
 //   openat2, faccessat2, close_range (5.6-5.9), process_madvise (5.10)
+//   epoll_pwait2 (5.11), mount_setattr (5.12), Landlock (5.13)
+//   quotactl_fd, memfd_secret, cgroup.kill (5.14)
 //   rseq (4.18), POSIX message queues, extended attributes
 //
-// and CAP_CHECKPOINT_RESTORE (5.9) makes cap_last_cap 40 (kernel/task.h).
-// What 5.10 can be built without answers as such a build does: io_uring is
-// ENOSYS (CONFIG_IO_URING=n), and so are the namespaces AOK does not model. A
-// few later calls exist as well -- epoll_pwait2 (5.11), fchmodat2 (6.6) -- which
-// no program is harmed to find, since callers probe for them. Two later x86
-// signal behaviours too, both 5.14's (kernel/signal.c): AT_MINSIGSTKSZ in the
-// auxv, which readers take from getauxval with a fallback for 0, and SIGSEGV
-// for a frame that overruns its altstack -- where 5.10 writes the frame past
-// the altstack's bottom over whatever lies below, which no program can rely
-// on and an AVX-512 frame (~3.5 KB, over MINSIGSTKSZ) makes reachable. Every
-// call up to 5.14's quotactl_fd and memfd_secret is here, so that what keeps
-// the number at 5.10 is a decision about what programs then expect.
+// and what else a program can see of those versions, down to madvise's
+// MADV_POPULATE_READ and SO_NETNS_COOKIE (tests/manual/linux_5_14_calls.c).
+// CAP_CHECKPOINT_RESTORE (5.9) makes cap_last_cap 40 (kernel/task.h). It is also
+// the oldest kernel that systemd does not call old.
 //
-// 5.10.0 rather than a later 5.10.y, as Debian's 5.10 kernels spell it; libuv
-// turns io_uring on from 5.10.186, and should not go probing for it here.
-#define ISH_KERNEL_RELEASE "5.10.0-ish_aok"
+// What 5.14 can be built without answers as such a build does: io_uring and bpf
+// are ENOSYS (CONFIG_IO_URING=n, CONFIG_BPF_SYSCALL=n). libuv, so Node.js, asks
+// for io_uring from 5.10.186 on and does without when it is told that. A number
+// of later calls exist as well, which no program is harmed to find, since
+// callers probe for them.
+//
+// 5.14.0 rather than a later 5.14.y, as RHEL 9's kernels spell it.
+#define ISH_KERNEL_RELEASE "5.14.0-ish_aok"
 
 struct uts_namespace init_uts_ns = {
     .lock = LOCK_INITIALIZER,

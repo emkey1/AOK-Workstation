@@ -22,7 +22,7 @@ From reading the source and the systemd documentation, before any run:
 
 | Gap | Who asks for it |
 | --- | --- |
-| We report kernel **5.10**. That is the oldest systemd accepts, and it marks anything below 5.14 "old-kernel" | every systemd distribution; the next rise leaves us below the minimum |
+| We reported kernel **5.10** (5.14 since 2026-12-27). That is the oldest systemd accepts, and it marks anything below 5.14 "old-kernel" | every systemd distribution; the next rise leaves us below the minimum |
 | `fanotify` answered ENOSYS (in since 2026-12-26) | udev; systemd 263 says it will become mandatory |
 | cgroup2 has no `cgroup.kill` or `cgroup.freeze` (fixed 2026-12-25), and lists cpu, io, memory (fixed) and pids (fixed 2026-12-26) controllers without any of their files | systemd, container tools |
 | No overlayfs (fixed 2026-12-25) | Docker and Podman, by default |
@@ -117,8 +117,8 @@ from 5.11 to 5.14 is in, since the same day (tests/manual/linux_5_14_calls.c has
 the last of it: MADV_POPULATE_READ and _WRITE, PTRACE_GET_RSEQ_CONFIGURATION,
 SO_NETNS_COOKIE, SO_PREFER_BUSY_POLL, PR_SCHED_CORE), but for the cgroup files
 listed in docs/TODO.md and what io_uring and bpf gained, which AOK has none of.
-So nothing found stands in the way of 5.14, the oldest kernel systemd does not
-call old. Changing it is the maintainer's decision.
+So nothing found stood in the way of 5.14, the oldest kernel systemd does not
+call old, and AOK says it is that since 2026-12-27 (the build after 579).
 
 ## What AlmaLinux 10, Void and Arch found
 

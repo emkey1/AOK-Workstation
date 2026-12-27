@@ -14,7 +14,7 @@ To see what your root is being told:
 
 ```sh
 grep -m1 -E '^(flags|Features|isa)' /proc/cpuinfo   # one line, whichever guest you are
-uname -r                                            # 5.10.0-ish_aok: the kernel AOK-Workstation reports
+uname -r                                            # 5.14.0-ish_aok: the kernel AOK-Workstation reports
 ```
 
 ## x86: i386 and amd64

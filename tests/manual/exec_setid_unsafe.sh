@@ -12,8 +12,8 @@
 #
 # Two differences are not behaviour and are normalised: AOK's full
 # capability mask was 38 bits (3fffffffff) where 6.12's is 41 (1ffffffffff) --
-# it is 41 bits too since AOK reports 5.10, which has CAP_CHECKPOINT_RESTORE,
-# so that one is now a no-op kept for older builds -- and the N rows were
+# it is 41 bits too since AOK has CAP_CHECKPOINT_RESTORE, so that one is now
+# a no-op kept for older builds -- and the N rows were
 # recorded before the probe printed its pdeath field.
 #
 # Needs gcc in the root. Measured 2026-09-23 on devuan-amd64-test: 19 of 51

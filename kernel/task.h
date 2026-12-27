@@ -21,7 +21,7 @@
 struct ipc_namespace;
 
 // The highest capability number this kernel defines. /proc/sys/kernel/cap_last_cap
-// reports it, and it is chosen to match the 5.10 release AOK advertises
+// reports it, and it is chosen to match the 5.14 release AOK advertises
 // (kernel/uname.c): CAP_CHECKPOINT_RESTORE, 40, arrived in 5.9, after
 // CAP_PERFMON (38) and CAP_BPF (39) in 5.8.
 //
