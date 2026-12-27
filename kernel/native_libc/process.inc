@@ -572,26 +572,24 @@ int nlibc_fcntl(int fd_no, int cmd, ...) {
         //    into a write lock, which is the kind of bug that shows up as
         //    database corruption rather than as an error.
         //
-        // The 64-bit command numbers deliberately. A native program's syscalls
-        // always dispatch through the ARM64 table, whatever the task's ABI
-        // (syscall_dispatch_native in kernel/calls.c), and that table's fcntl is
-        // sys_fcntl -- guest64_locks false, so plain F_SETLK there reads a
-        // struct flock32_ and truncates any offset past 2 GiB. SQLite's pending
-        // byte sits at 0x40000000. F_SETLK64 reads the 64-bit struct flock_.
+        // The plain command numbers and the 64-bit struct, as an arm64 program
+        // has them: a native program's syscalls dispatch as arm64's whatever the
+        // task's ABI (syscall_dispatch_native), and a 64-bit guest has no
+        // F_SETLK64. This used those numbers until 579, and when fcntl began to
+        // refuse them every lock a native program took was EINVAL.
         case F_GETLK:
         case F_SETLK:
         case F_SETLKW: {
-            // Matches fs/inode.h's struct flock_ up to (not including) its
-            // comm[], which is AOK's own and not part of the guest ABI --
-            // the kernel reads exactly offsetof(struct flock_, comm) bytes.
+            // fs/fd.c's struct flock_amd64: every 64-bit Linux has this one.
             struct guest_flock64 {
                 int16_t type;
                 int16_t whence;
                 int64_t start;
                 int64_t len;
                 int32_t pid;
-            } __attribute__((packed)) g;
-            _Static_assert(sizeof(g) == 24, "guest struct flock64 is 24 bytes");
+            } g;
+            _Static_assert(offsetof(struct guest_flock64, start) == 8 && sizeof(g) == 32,
+                           "a 64-bit guest's struct flock");
 
             struct flock *host = (struct flock *) (uintptr_t) arg;
             if (host == NULL)
@@ -614,7 +612,7 @@ int nlibc_fcntl(int fd_no, int cmd, ...) {
             guest_addr_t guest_lock = native_scratch_put(&g, sizeof(g));
             if (guest_lock == 0)
                 return nlibc_fail(_ENOMEM);
-            int guest_cmd = cmd == F_GETLK ? 12 : (cmd == F_SETLK ? 13 : 14);
+            int guest_cmd = cmd == F_GETLK ? 5 : (cmd == F_SETLK ? 6 : 7);
             sqword_t res = native_syscall(NATIVE_SYS_fcntl, fd_no, guest_cmd, guest_lock);
             if (res < 0)
                 return nlibc_fail((int) res);

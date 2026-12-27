@@ -497,6 +497,7 @@ remount_busy.c                 run root
 fuse_xattr.c                   run root
 native_stdio_lock.c            run
 native_dead_stream.c           run
+native_file_locks.c            run
 native_sed.c                   run
 native_dash_patterns.c         run
 native_fnmatch_applets.c       run

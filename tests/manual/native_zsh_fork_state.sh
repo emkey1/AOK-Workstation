@@ -411,10 +411,13 @@ echo "== what a shell redirects for a function does not reach what it starts =="
 # session, a $( ) -- waited for a daemon to end. Counted in seconds, of a sleep
 # of 6.
 # held NAME COMMAND: COMMAND's output is at an end well before its job is.
+# (zsh's own clock: a native root's test before this one leaves a `date` that is
+# not one)
+now() { "$Z" -f -c 'zmodload zsh/datetime; print $EPOCHSECONDS'; }
 held() {
-    hname=$1; from=$(date +%s)
+    hname=$1; from=$(now)
     "$Z" -f -c "$2" | cat > /dev/null
-    took=$(($(date +%s) - from))
+    took=$(($(now) - from))
     if [ "$took" -lt 5 ]; then
         pass=$((pass+1)); printf '  ok    %s\n' "$hname"
     else
