@@ -109,7 +109,7 @@ static void format_cpuid_flags(char *buf, size_t size) {
     // subleaf 0's ECX), with Linux's names; only bits AOK can set are named.
     static const char *const leaf7_ebx_names[32] = {
         [3] = "bmi1", [5] = "avx2", [8] = "bmi2", [16] = "avx512f", [17] = "avx512dq",
-        [21] = "avx512ifma", [28] = "avx512cd", [30] = "avx512bw", [31] = "avx512vl",
+        [21] = "avx512ifma", [28] = "avx512cd", [29] = "sha_ni", [30] = "avx512bw", [31] = "avx512vl",
     };
     static const char *const leaf7_1_eax_names[32] = {
         [4] = "avx_vnni", [5] = "avx512_bf16",

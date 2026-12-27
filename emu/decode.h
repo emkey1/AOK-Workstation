@@ -903,6 +903,19 @@ restart:
                                           READMODRM; V_GOP(amd64_vi_pabsw_mr, mm_modrm_val, mm_modrm_reg,64); break;
                                case 0x1e: TRACEI("pabsd mm:modrm, mm");
                                           READMODRM; V_GOP(amd64_vi_pabsd_mr, mm_modrm_val, mm_modrm_reg,64); break;
+                               // the SHA instructions, on XMM registers
+                               case 0xc8: TRACEI("sha1nexte xmm:modrm, xmm");
+                                          READMODRM; V_GOP(amd64_vi_sha1nexte_xr, xmm_modrm_val, xmm_modrm_reg,128); break;
+                               case 0xc9: TRACEI("sha1msg1 xmm:modrm, xmm");
+                                          READMODRM; V_GOP(amd64_vi_sha1msg1_xr, xmm_modrm_val, xmm_modrm_reg,128); break;
+                               case 0xca: TRACEI("sha1msg2 xmm:modrm, xmm");
+                                          READMODRM; V_GOP(amd64_vi_sha1msg2_xr, xmm_modrm_val, xmm_modrm_reg,128); break;
+                               case 0xcb: TRACEI("sha256rnds2 xmm:modrm, xmm");
+                                          READMODRM; V_GOP(amd64_vi_sha256rnds2_xr, xmm_modrm_val, xmm_modrm_reg,128); break;
+                               case 0xcc: TRACEI("sha256msg1 xmm:modrm, xmm");
+                                          READMODRM; V_GOP(amd64_vi_sha256msg1_xr, xmm_modrm_val, xmm_modrm_reg,128); break;
+                               case 0xcd: TRACEI("sha256msg2 xmm:modrm, xmm");
+                                          READMODRM; V_GOP(amd64_vi_sha256msg2_xr, xmm_modrm_val, xmm_modrm_reg,128); break;
                                default: UNDEFINED;
                            }
                            break;
@@ -911,6 +924,8 @@ restart:
                            switch (insn) {
                                case 0x0f: TRACEI("palignr mm:modrm, mm, imm8");
                                           READMODRM; READIMM8; V_GOP_IMM(amd64_v3a_palignr_mr, mm_modrm_val, mm_modrm_reg,64); break;
+                               case 0xcc: TRACEI("sha1rnds4 xmm:modrm, xmm, imm8");
+                                          READMODRM; READIMM8; V_GOP_IMM(amd64_v3a_sha1rnds4_xr, xmm_modrm_val, xmm_modrm_reg,128); break;
                                default: UNDEFINED;
                            }
                            break;

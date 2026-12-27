@@ -722,6 +722,92 @@ amd64_vi38 pblendvb, blendv, -, 16b, -
 amd64_vi38 blendvps, blendv, -, 4s, -
 amd64_vi38 blendvpd, blendv, -, 2d, -
 
+# ---- the SHA instructions (0F 38 C8-CD here, 0F 3A CC below), XMM with no
+# prefix, on the host's own (every arm64 device has them). x86 numbers the
+# state and the message from the top lane down for SHA-1 and mixes the two
+# halves for SHA-256; ARM's lane 0 is always A, E or the first word. ----
+.arch_extension sha2
+.macro sha_rev d, s                      /* lanes 3 2 1 0 */
+    rev64 \d\().4s, \s\().4s
+    ext  \d\().16b, \d\().16b, \d\().16b, 8
+.endm
+.macro sha_body kind
+.ifc \kind,1nexte                        /* rol30(A) + the top word: the E four rounds on */
+    dup  v2.4s, v0.s[3]
+    sha1h s2, s2
+    movi v3.4s, 0
+    mov  v3.s[3], v2.s[0]
+    add  v0.4s, v1.4s, v3.4s
+.endif
+.ifc \kind,1msg1
+    ext  v2.16b, v1.16b, v0.16b, 8
+    eor  v0.16b, v0.16b, v2.16b
+.endif
+.ifc \kind,1msg2                         /* sha1su1's last lane takes the first's result, as here */
+    sha_rev v2, v0
+    sha_rev v3, v1
+    sha1su1 v2.4s, v3.4s
+    sha_rev v0, v2
+.endif
+# Two rounds: ARM's instructions do four. After those C and D are the A of
+# rounds two and one, and G and H the E, which the last two words do not reach.
+.ifc \kind,256rnds2
+    ldr  q4, [_cpu, CPU_xmm]             /* XMM0: the two words with their constants */
+    zip2 v2.2d, v1.2d, v0.2d
+    zip1 v3.2d, v1.2d, v0.2d
+    rev64 v2.4s, v2.4s                   /* A B C D */
+    rev64 v3.4s, v3.4s                   /* E F G H */
+    mov  v5.16b, v2.16b
+    sha256h q2, q3, v4.4s
+    sha256h2 q3, q5, v4.4s
+    zip2 v0.2d, v3.2d, v2.2d
+    rev64 v0.4s, v0.4s
+.endif
+.ifc \kind,256msg1
+    sha256su0 v0.4s, v1.4s
+.endif
+.ifc \kind,256msg2                       /* sha256su1 without the word it adds from W[t-7] */
+    movi v3.4s, 0
+    sha256su1 v0.4s, v3.4s, v1.4s
+    ext  v3.16b, v3.16b, v1.16b, 4
+    sub  v0.4s, v0.4s, v3.4s
+.endif
+.endm
+.macro amd64_visha kind
+.gadget amd64_vi_sha\kind\()_xr
+    ldr  x8, [_ip]
+    and  x9, x8, 0xf
+    ubfx x10, x8, 4, 4
+    add  x11, _cpu, CPU_xmm
+    add  x9, x11, x9, lsl 4
+    add  x10, x11, x10, lsl 4
+    ldr  q0, [x10]
+    ldr  q1, [x9]
+    sha_body \kind
+    str  q0, [x10]
+    gret_nomem 1
+.gadget amd64_vi_sha\kind\()_xm
+    ldr  x8, [_ip]
+    ldr  x9, [_ip, 8]
+    ubfx x10, x8, 8, 4
+    amd64_vmem_addr
+    amd64_vread_prep 16, vi_sha\kind\()_xm
+    ldr  q1, [x9]
+    add  x14, _cpu, CPU_xmm
+    add  x14, x14, x10, lsl 4
+    ldr  q0, [x14]
+    sha_body \kind
+    str  q0, [x14]
+    gret 3
+    amd64_vread_bullshit 16, vi_sha\kind\()_xm
+.endm
+amd64_visha 1nexte
+amd64_visha 1msg1
+amd64_visha 1msg2
+amd64_visha 256rnds2
+amd64_visha 256msg1
+amd64_visha 256msg2
+
 # PMOVSX / PMOVZX (66 0F 38 20-25, 30-35): the low lanes widened. reg [src |
 # dst], gret 1; mem [meta][disp][next_ip] reading only what is widened, gret 3.
 .macro amd64_vmovx name, vb, s, steps:vararg
@@ -905,7 +991,28 @@ amd64_vmovx pmovzxdq, 8, z, 2d, 2s
     xtn  v0.4h, v2.4s
     xtn2 v0.8h, v3.4s
 .endif
+.ifc \kind,sha1rnds4                     /* four rounds of the function imm8 bits 0-1 pick, with its constant */
+    sha_rev v2, v0                       /* A B C D */
+    sha_rev v3, v1                       /* the words, E already in the first */
+    adr  x9, sha1_k
+    and  w12, w12, 3
+    ldr  w9, [x9, w12, uxtw 2]
+    dup  v4.4s, w9
+    add  v3.4s, v3.4s, v4.4s
+    movi v5.4s, 0
+    tbnz w12, 0, 1f
+    tbnz w12, 1, 2f
+    sha1c q2, s5, v3.4s
+    b    3f
+1:  sha1p q2, s5, v3.4s
+    b    3f
+2:  sha1m q2, s5, v3.4s
+3:  sha_rev v0, v2
+.endif
 .endm
+.balign 4
+sha1_k:
+    .word 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6
 
 .macro amd64_v3a name, kind, mmx
 .gadget amd64_v3a_\name\()_xr
@@ -972,6 +1079,7 @@ amd64_v3a pblendw, blendw, 0
 amd64_v3a blendps, blendps, 0
 amd64_v3a blendpd, blendpd, 0
 amd64_v3a mpsadbw, mpsadbw, 0
+amd64_v3a sha1rnds4, sha1rnds4, 0
 
 # ---- PTEST, PEXTR*/EXTRACTPS, PINSR*/INSERTPS, CRC32 (amd64_s4_*) ----
 

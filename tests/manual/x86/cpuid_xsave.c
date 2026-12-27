@@ -321,6 +321,11 @@ static int p_avx512_vbmi2(void) {
     return 0;
 }
 
+static int p_sha(void) {
+    __asm__ volatile("sha256msg1 %%xmm0,%%xmm0\n\tsha1rnds4 $0,%%xmm0,%%xmm0" : : : "memory");
+    return 0;
+}
+
 static int p_gfni(void) {
     __asm__ volatile("gf2p8mulb %%xmm0,%%xmm0" : : : "memory");
     return 0;
@@ -497,6 +502,7 @@ static const struct feature features[] = {
     { "avx512dq",           7, 0, 'b', 17, p_avx512dq,   0 },
     { "avx512ifma",         7, 0, 'b', 21, p_avx512ifma, 0 },
     { "avx512cd",           7, 0, 'b', 28, p_avx512cd,   0 },
+    { "sha",                7, 0, 'b', 29, p_sha,        0 },
     { "avx512bw",           7, 0, 'b', 30, p_avx512bw,   0 },
     { "avx512vl",           7, 0, 'b', 31, p_avx512vl,   0 },
     // leaf 7 subleaf 0, ecx

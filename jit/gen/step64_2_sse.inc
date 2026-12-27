@@ -342,15 +342,20 @@
         X(0x3c, pmaxsb) X(0x3d, pmaxsd) X(0x3e, pmaxuw) X(0x3f, pmaxud) X(0x40, pmulld) X(0x41, phminposuw) \
         X(0x20, pmovsxbw) X(0x21, pmovsxbd) X(0x22, pmovsxbq) X(0x23, pmovsxwd) X(0x24, pmovsxwq) X(0x25, pmovsxdq) \
         X(0x30, pmovzxbw) X(0x31, pmovzxbd) X(0x32, pmovzxbq) X(0x33, pmovzxwd) X(0x34, pmovzxwq) X(0x35, pmovzxdq)
+// (the SHA ones: XMM with no prefix)
+#define V38_SHA(X) X(0xc8, sha1nexte) X(0xc9, sha1msg1) X(0xca, sha1msg2) X(0xcb, sha256rnds2) \
+        X(0xcc, sha256msg1) X(0xcd, sha256msg2)
 #define D4(op, n) extern void gadget_amd64_vi_##n##_xr(void), gadget_amd64_vi_##n##_xm(void), \
         gadget_amd64_vi_##n##_mr(void), gadget_amd64_vi_##n##_mm(void);
 #define D2(op, n) extern void gadget_amd64_vi_##n##_xr(void), gadget_amd64_vi_##n##_xm(void);
-            V38_BOTH(D4) V38_XMM(D2)
+            V38_BOTH(D4) V38_XMM(D2) V38_SHA(D2)
 #define R4(op, n) {op, {gadget_amd64_vi_##n##_xr, gadget_amd64_vi_##n##_xm, gadget_amd64_vi_##n##_mr, gadget_amd64_vi_##n##_mm}},
 #define R2(op, n) {op, {gadget_amd64_vi_##n##_xr, gadget_amd64_vi_##n##_xm, NULL, NULL}},
-            static const struct { uint8_t op3; void (*g[4])(void); } t38[] = { V38_BOTH(R4) V38_XMM(R2) };
+            static const struct { uint8_t op3; void (*g[4])(void); } t38[] = { V38_BOTH(R4) V38_XMM(R2) },
+                    tsha[] = { V38_SHA(R2) };
 #undef V38_BOTH
 #undef V38_XMM
+#undef V38_SHA
 #undef D4
 #undef D2
 #undef R4
@@ -361,6 +366,11 @@
             for (unsigned i = 0; i < sizeof t38 / sizeof t38[0]; i++)
                 if (t38[i].op3 == op3)
                     g = t38[i].g[(xmm ? 0 : 2) + (reg ? 0 : 1)];
+            bool sha = !xmm && op3 >= 0xc8 && op3 <= 0xcd;
+            if (sha) {
+                g = tsha[op3 - 0xc8].g[reg ? 0 : 1];
+                xmm = true;
+            }
             unsigned vb = xmm ? 16 : 8;
             bool movx = op3 >= 0x20 && op3 <= 0x35 && (op3 & 0xf) <= 5;
             if (movx)
@@ -381,6 +391,8 @@
                     state->amd64_fallback_to_interp = true;
                     return false;
                 }
+                if (sha)
+                    meta |= AMD64_JIT_MEM_ALIGN16;
                 state->amd64_ip = next_ip;
                 amd64_jit_debug("v38 ip=%llx op3=%02x xmm=%d reg=%d next=%llx",
                         (unsigned long long) insn.start_ip, op3, xmm, reg, (unsigned long long) next_ip);
@@ -430,6 +442,12 @@
             else if (xmm && op3 == 0x0e) g = reg ? gadget_amd64_v3a_pblendw_xr : gadget_amd64_v3a_pblendw_xm;
             else if (xmm && op3 == 0x0c) g = reg ? gadget_amd64_v3a_blendps_xr : gadget_amd64_v3a_blendps_xm;
             else if (xmm && op3 == 0x0d) g = reg ? gadget_amd64_v3a_blendpd_xr : gadget_amd64_v3a_blendpd_xm;
+            else if (!xmm && op3 == 0xcc) {          // SHA1RNDS4: XMM with no prefix
+                extern void gadget_amd64_v3a_sha1rnds4_xr(void), gadget_amd64_v3a_sha1rnds4_xm(void);
+                g = reg ? gadget_amd64_v3a_sha1rnds4_xr : gadget_amd64_v3a_sha1rnds4_xm;
+                xmm = true;
+                msize = 128;
+            }
             else if (xmm && op3 == 0x42) g = reg ? gadget_amd64_v3a_mpsadbw_xr : gadget_amd64_v3a_mpsadbw_xm;
             else if (xmm && op3 >= 0x08 && op3 <= 0x0b) {
                 extern void gadget_amd64_xf_roundps_r(void), gadget_amd64_xf_roundps_m(void),

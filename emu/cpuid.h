@@ -231,6 +231,7 @@ static inline dword_t cpuid_leaf7_ebx_features(void) {
         | (1u << 17)    // avx512dq
         | (1u << 21)    // avx512_ifma
         | (1u << 28)    // avx512cd
+        | (1u << 29)    // sha
         | (1u << 30)    // avx512bw
         | (1u << 31);   // avx512vl
 #endif
