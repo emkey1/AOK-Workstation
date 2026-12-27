@@ -419,7 +419,7 @@ static int copy_task(struct task *task, dword_t flags, guest_addr_t stack, guest
     list_add(&task->group->threads, &task->group_links);
     // Its cgroup, as it is now. One killed since the fork began (cgroup.kill)
     // did not see this process to kill it.
-    bool cgroup_killed = cgroup_fork_locked(old_group, new_group, task, cgroup_kills);
+    bool cgroup_killed = cgroup_fork_locked(new_group, task, cgroup_kills);
     unlock(&old_group->lock);
     unlock(&pids_lock);
     if (cgroup_killed)

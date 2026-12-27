@@ -221,10 +221,6 @@ struct task {
     // exiting simply never answers, which the freezer's timeout covers.
     _Atomic bool ckpt_freeze_wanted;
     _Atomic bool ckpt_frozen;
-    // The cgroup this thread is in (kernel/cgroup.h), a reference; NULL means
-    // the process's tgroup->cgroup. Locked by pids_lock.
-    struct cgroup *cgroup;
-
     // What its cgroup asks of it (kernel/cgroup.c), set under pids_lock. To
     // stop at the same place, for cgroup.freeze...
     _Atomic bool cgroup_freeze;
@@ -254,6 +250,9 @@ struct task {
     struct cgroup *cgroup_pids;
     // The one clone3 starts it in, until it is there; a reference.
     struct cgroup *cgroup_into;
+    // The threaded cgroup this thread is in, a reference; NULL for its process's
+    // (tgroup.cgroup). pids_lock.
+    struct cgroup *cgroup;
     // Inside a call into the GPU renderer (fs/virtgpu.c), which may block on
     // the host where no poke reaches it: in the background the app closes
     // MoltenVK's GPU gate, a Venus ring thread waits there, and an execbuffer

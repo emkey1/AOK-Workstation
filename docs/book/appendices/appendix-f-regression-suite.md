@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-798 C programs in `tests/manual/`, of which **737 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+800 C programs in `tests/manual/`, of which **739 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -76,6 +76,7 @@ does not say what it is for.
 | `cgroup_memory.c` | yes | memory.max, memory.high and the files that go with them. |
 | `cgroup_namespace.c` | yes | Cgroup namespaces (CLONE_NEWCGROUP), clone3's CLONE_INTO_CGROUP, and what the mount option nsdelegate makes of the first: unshare -C, systemd's... |
 | `cgroup_pids.c` | yes | pids.max: how many tasks a cgroup may have, what counts as one, and who is told when a fork is refused. |
+| `cgroup_threaded.c` | yes | Threaded cgroups: the threads of one process in different cgroups, which share what the domain above them has. cgroup.type, what may be moved... |
 | `checkpoint_anonfd.c` | — | checkpoint_anonfd.c -- descriptors with no file behind them, across a checkpoint. Driven by checkpoint_anonfd.sh. |
 | `checkpoint_cgroup.c` | — | What checkpoint_cgroup.sh saves and restores: cgroups, who is in them, and what they are doing to them. |
 | `checkpoint_clock.c` | — | checkpoint_clock.c -- the guest's clocks across a checkpoint. Driven by checkpoint_clock.sh. |
@@ -313,6 +314,7 @@ does not say what it is for.
 | `mq_notify_owner_exit.c` | yes | mq_notify_owner_exit.c -- a message queue takes one notification registration, and it belongs to the process that made it: Linux drops it when... |
 | `mqueue_ops.c` | yes | mqueue_ops.c -- POSIX message queues: mq_open, mq_unlink, mq_timedsend, mq_timedreceive, mq_notify and mq_getsetattr, and the mqueue filesystem. |
 | `multicast_groups.c` | yes | Multicast groups, joined and left by each of Linux's three sets of options: IP_ADD_MEMBERSHIP and IPV6_ADD_MEMBERSHIP, IPv4's with a source, and... |
+| `name_replace_race.c` | yes | A name that is always there is always found, whole: processes look a file up while others replace it by rename, and none may miss it, or be told... |
 | `name_to_handle_at.c` | yes | name_to_handle_at / open_by_handle_at must return a clean errno on amd64. |
 | `namespace_errno.c` | yes | What clone() and unshare() answer, as root, for each namespace flag. |
 | `native_abort.c` | yes | abort() in a native program ends the program, not the emulator. |

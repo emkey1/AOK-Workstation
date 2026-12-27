@@ -410,6 +410,11 @@ whole machine however often cgroup2 is mounted, and these of its files act.
   under what is running already.
 - **`cgroup.max.descendants` and `cgroup.max.depth`** limit the tree: `mkdir`
   past either is `EAGAIN`.
+- **`cgroup.type`** makes a cgroup `threaded`, for good. The threads of one
+  process can then be in different cgroups below the domain the process is in.
+  CPU time, `pids.max` and freezing go by where each thread is; memory, and
+  `cgroup.kill`, stay with the domain. `tgroup.cgroup` is the process's domain,
+  and `task.cgroup` the threaded cgroup of a thread that is in one.
 
 `pids.current` is a running total, unlike the memory charge below. A task is
 counted when its fork begins and given back when it is reaped, not when it ends,

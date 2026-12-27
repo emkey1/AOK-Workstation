@@ -39,7 +39,7 @@ static void cpu_charge_locked(struct task *task) {
         return;
     task->cgroup_cpu_user += more_user;
     task->cgroup_cpu_system += more_system;
-    for (struct cgroup *cg = group_cgroup(task->group); cg != NULL; cg = cg->parent) {
+    for (struct cgroup *cg = task_cgroup(task); cg != NULL; cg = cg->parent) {
         cg->cpu.user += more_user;
         cg->cpu.system += more_system;
     }
@@ -49,7 +49,7 @@ static void cpu_charge_below_locked(struct cgroup *cg) {
     struct pid *entry;
     list_for_each_entry(&alive_pids_list, entry, alive)
         if (entry->task != NULL && entry->task->group != NULL &&
-                cgroup_within(group_cgroup(entry->task->group), cg))
+                cgroup_within(task_cgroup(entry->task), cg))
             cpu_charge_locked(entry->task);
 }
 
@@ -89,9 +89,9 @@ static void cpu_follow_locked(struct cgroup *cg) {
     bool released = false;
     list_for_each_entry(&alive_pids_list, entry, alive) {
         struct task *task = entry->task;
-        if (task == NULL || task->group == NULL || !cgroup_within(group_cgroup(task->group), cg))
+        if (task == NULL || task->group == NULL || !cgroup_within(task_cgroup(task), cg))
             continue;
-        bool held = cpu_held(group_cgroup(task->group));
+        bool held = cpu_held(task_cgroup(task));
         released |= atomic_exchange(&task->cgroup_held, held) && !held;
     }
     if (released) {
@@ -169,14 +169,14 @@ static uint64_t cpu_look_below_locked(struct cgroup *top, uint64_t now, struct t
         list_for_each_entry(&alive_pids_list, entry, alive) {
             struct task *task = entry->task;
             if (task != NULL && task->group != NULL && !task->io_block &&
-                    cgroup_within(group_cgroup(task->group), top))
+                    cgroup_within(task_cgroup(task), top))
                 busy++;
         }
         wait = cpu_look_locked(top, now, busy);
         if (top->cpu.held)
             list_for_each_entry(&alive_pids_list, entry, alive)
                 if (entry->task != NULL && entry->task->group != NULL && !entry->task->io_block &&
-                        !entry->task->zombie && cgroup_within(group_cgroup(entry->task->group), top))
+                        !entry->task->zombie && cgroup_within(task_cgroup(entry->task), top))
                     task_list_add_locked(poke, entry->task);
     }
     list_for_each_entry(&top->children, child, siblings) {

@@ -377,16 +377,15 @@ static int cgroup2_may_move(struct cgroup *from, struct tmp_dirent *dir, const s
 }
 
 static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text, const struct cgroup_namespace *ns) {
+    bool thread = cgroup_file_is_threads(dirent->inode->cgroup_file);
     struct cgroup *to = cgroup2_file_cgroup(dirent), *from;
     pid_t_ pid;
-    bool threads = strcmp(dirent->name, "cgroup.threads") == 0;
-    int err = threads ? cgroup_threads_parse(text, &pid, &from) :
-        cgroup_move_parse(text, &pid, &from);
+    int err = cgroup_move_parse(text, thread, &pid, &from);
     if (err < 0)
         return err;
     err = cgroup2_may_move(from, dirent->parent, ns);
     if (err == 0)
-        err = threads ? cgroup_threads_move(pid, to) : cgroup_move(pid, to);
+        err = cgroup_move(pid, thread, to);
     cgroup_release(from);
     return err;
 }
@@ -404,16 +403,15 @@ int cgroup2_fork_into(struct fd *fd, bool thread, struct cgroup **into) {
         return _ENOENT;
     }
     complex_lockt(&pids_lock, 0);
-    from = cgroup_of_group(current->group);
+    from = cgroup_of_task(current);
     unlock(&pids_lock);
     int err = cgroup2_procs_access(dir);
     if (err == 0)
         err = cgroup2_may_move(from, dir, current_cgroup_ns());
     if (err == 0 && to != from) {
-        // A process's threads are all in one place (there are no threaded cgroups).
         if (thread)
-            err = _EOPNOTSUPP;
-        else
+            err = cgroup_takes_thread(from, to);
+        if (err == 0)
             *into = cgroup_retain(to);
     }
     cgroup_release(from);
@@ -441,12 +439,19 @@ static ssize_t cgroup2_write(struct fd *fd, const void *buf, size_t bufsize) {
         return _ENOMEM;
     memcpy(text, buf, bufsize);
     text[bufsize] = '\0';
-    err = cgroup_file_is_procs(file) || strcmp(cgroup_file_name(file), "cgroup.threads") == 0 ?
-        cgroup2_write_procs(dirent, text, fd->tmpfs.cgroup_ns) :
+    err = cgroup_file_is_procs(file) || cgroup_file_is_threads(file) ? cgroup2_write_procs(dirent, text, fd->tmpfs.cgroup_ns) :
         cgroup_file_write(file, cg, text);
     free(text);
     if (err < 0)
         return err;
+    if (cgroup_file_is_type(file)) {
+        // A threaded cgroup has no memory.*.
+        lock(&dirent->parent->lock, 0);
+        err = cgroup2_sync_files(dirent->parent);
+        unlock(&dirent->parent->lock);
+        if (err < 0)
+            return err;
+    }
     if (cgroup_file_is_subtree_control(file)) {
         // The children have more files now, or fewer.
         struct tmp_dirent *dir = dirent->parent, *child;
@@ -516,7 +521,7 @@ void cgroup2_file_changed(struct cgroup *cg, const char *file) {
 // The hierarchy is not a mount's, so it is not with the mounts in an image but
 // beside them: every directory from the top down, with who may use it and its
 // files, its attributes (systemd marks what it delegates with one), its settings,
-// and its processes.
+// and its processes, or a threaded cgroup's threads.
 
 struct cgroup2_ckpt_dir {
     uint32_t path_len;      // the path follows, then the files, the attributes

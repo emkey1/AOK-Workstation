@@ -38,7 +38,6 @@ const char *cgroup_path(const struct cgroup *cg);
 struct cgroup *cgroup_parent(const struct cgroup *cg);
 bool cgroup_within(const struct cgroup *cg, const struct cgroup *top);
 bool cgroup_is_dead(struct cgroup *cg);
-bool cgroup_is_threaded(const struct cgroup *cg);
 
 // ---- namespaces ----
 // A cgroup namespace (CLONE_NEWCGROUP): a place in the one hierarchy that is
@@ -84,23 +83,24 @@ mode_t_ cgroup_file_mode(const struct cgroup_file *file);
 bool cgroup_file_present(const struct cgroup_file *file, struct cgroup *cg);
 // The file's contents, malloc'ed into *text; the length, or an error.
 ssize_t cgroup_file_read(const struct cgroup_file *file, struct cgroup *cg, char **text);
-// Every write but cgroup.procs's, which needs the directory tree for its
+// Every write but cgroup.procs's and cgroup.threads', which need the tree for their
 // permission check. 0 or an error. Call with nothing held.
 int cgroup_file_write(const struct cgroup_file *file, struct cgroup *cg, char *text);
 bool cgroup_file_is_procs(const struct cgroup_file *file);
+bool cgroup_file_is_threads(const struct cgroup_file *file);
+bool cgroup_file_is_type(const struct cgroup_file *file);
 bool cgroup_file_is_subtree_control(const struct cgroup_file *file);
 // Changes each time poll(2) has something to say (cgroup.events, and the .events
 // and .events.local of memory and pids). Never 0, so a file nobody has read says
 // it has, as Linux's do.
 unsigned cgroup_file_event_seq(const struct cgroup_file *file, struct cgroup *cg);
 
-// cgroup.procs. The process `text` names, and the cgroup it is in now
-// (a reference), then the move.
-int cgroup_move_parse(char *text, pid_t_ *pid, struct cgroup **from);
-int cgroup_move(pid_t_ pid, struct cgroup *to);
-// Whether a process may be moved to `to`, leaving out who asks: ENODEV once it is
-// removed, EBUSY when it shares out controllers. pids_lock held.
-int cgroup_takes_processes_locked(struct cgroup *to);
+// cgroup.procs, and with `thread` cgroup.threads. The process or thread `text`
+// names, and the cgroup it is in now (a reference), then the move.
+int cgroup_move_parse(char *text, bool thread, pid_t_ *pid, struct cgroup **from);
+int cgroup_move(pid_t_ pid, bool only_thread, struct cgroup *to);
+// Whether a thread of a process in `from` may be in `to`, leaving out who asks.
+int cgroup_takes_thread(struct cgroup *from, struct cgroup *to);
 // The nearest cgroup both are in or below.
 struct cgroup *cgroup_common_ancestor(struct cgroup *a, struct cgroup *b);
 
@@ -121,11 +121,11 @@ int cgroup2_fork_into(struct fd *fd, bool thread, struct cgroup **into);
 // ---- processes ----
 // fork. First, with nothing held: `task` is counted against pids.max, or refused
 // with EAGAIN, and *kills is where the kills had got to. Then, under pids_lock,
-// the child joins its parent's cgroup: true if that was killed meanwhile, so the
+// the child joins its parent's cgroup (the parent being the thread that forks): true if that was killed meanwhile, so the
 // child is to be too. With `into`, the child joins that one instead, which stays
 // until it has or the task is gone.
 int cgroup_fork_begin(struct task *task, struct cgroup *into, uint64_t *kills);
-bool cgroup_fork_locked(struct tgroup *parent, struct tgroup *child, struct task *task, uint64_t began);
+bool cgroup_fork_locked(struct tgroup *child, struct task *task, uint64_t began);
 // After a fork into another cgroup: it may be populated now. Nothing held.
 void cgroup_note_joined(struct cgroup *cg);
 // A new task, as it is listed.
@@ -133,15 +133,12 @@ void cgroup_task_born(struct task *task);
 // And as its pid is given up, however it ended: pids_lock held.
 void cgroup_task_gone_locked(struct task *task);
 // The last thread of a process has gone, or (process false) one of several.
-// `cg` is the process's (cgroup_of_group, retained under pids_lock).
+// `cg` is the thread's (cgroup_of_task, retained under pids_lock).
 void cgroup_note_exit(struct cgroup *cg);
+// The process's, and the thread's own, which is that one or a threaded cgroup
+// below it. A reference; pids_lock held.
 struct cgroup *cgroup_of_group(struct tgroup *group);
-// The calling thread's own cgroup, falling back to its process's cgroup.
 struct cgroup *cgroup_of_task(struct task *task);
-// cgroup.threads: parse a tid and move that thread (or the process if a
-// leader is written to a domain cgroup).
-int cgroup_threads_parse(char *text, pid_t_ *pid, struct cgroup **from);
-int cgroup_threads_move(pid_t_ pid, struct cgroup *to);
 // /proc/<pid>/cgroup's path as the reader's namespace has it, with Linux's
 // " (deleted)".
 void cgroup_path_of_task(struct task *task, char *buf, size_t size);
@@ -179,6 +176,7 @@ struct cgroup_saved {
     uint8_t subtree_control;
     uint8_t freeze;
     uint8_t oom_group;
+    uint8_t threaded;
     uint64_t mem_max, swap_max; // pages, UINT64_MAX for none
     uint64_t mem_peak;
     uint64_t events[5], events_local[5];
@@ -190,18 +188,20 @@ struct cgroup_saved {
     uint64_t cpu_nr_periods, cpu_nr_held, cpu_held_usec, cpu_nr_bursts, cpu_burst_usec;
 };
 struct cgroup_member {
-    pid_t_ pid;             // the process's, on the whole machine
+    pid_t_ pid;             // the process's, or in a threaded cgroup the thread's
     struct cgroup *cgroup;  // a reference
 };
-// Every process in `cg` itself, the unreaped too, malloc'ed.
+// Every process in `cg` itself, the unreaped too, malloc'ed; every thread, if it
+// is a threaded one.
 unsigned cgroup_members(struct cgroup *cg, pid_t_ **pids);
 void cgroup_save(struct cgroup *cg, struct cgroup_saved *saved);
 // While a saved hierarchy is made again, cgroup.max.* do not count: a limit may be
 // lower than what was there when it was set.
 extern _Atomic bool cgroup_making_again;
 void cgroup_restore(struct cgroup *cg, const struct cgroup_saved *saved);
-// Put a restored process where it was; unlike cgroup_move, no rule is asked.
-void cgroup_restore_member(struct tgroup *group, struct cgroup *cg);
+// Put a restored process where it was, or, after that, one thread of it in a
+// threaded cgroup; unlike cgroup_move, no rule is asked.
+void cgroup_restore_member(struct task *task, struct cgroup *cg);
 
 // fs/tmp.c: the whole hierarchy as one block of bytes, malloc'ed, and back. The
 // restore makes the directories and says who was in them, for the caller to put

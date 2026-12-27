@@ -1787,7 +1787,7 @@ static int ckpt_restore_locked(const char *host_path) {
     for (unsigned i = 0; i < n_members; i++) {
         struct task *task = ckpt_built(built, nbuilt, (uint32_t) members[i].pid);
         if (task != NULL && task->group != NULL)
-            cgroup_restore_member(task->group, members[i].cgroup);
+            cgroup_restore_member(task, members[i].cgroup);
     }
     struct ckpt_built_tasks all = {built, nbuilt};
     sysv_made = true;
@@ -1968,7 +1968,7 @@ out:
     // A restore that failed must not leave the image's clocks behind for the
     // fresh boot that follows it, which would start with the image's uptime.
     if (err < 0 && cgroups_made) {
-        cgroup_restore_member(current->group, cgroup_root);
+        cgroup_restore_member(current, cgroup_root);
         cgroup2_ckpt_forget();
     }
     if (err < 0 && clocks_resumed) {

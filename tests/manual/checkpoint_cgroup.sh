@@ -1,7 +1,7 @@
 #!/bin/bash
 # Cgroups after a checkpoint and a restore: the hierarchy and what is set in it,
 # which processes are where, one that is frozen, one with a memory.max, one
-# held to its cpu.max, and a cgroup at its pids.max.
+# held to its cpu.max, a cgroup at its pids.max, and a thread in a threaded one.
 # checkpoint_cgroup.c has what is checked.
 #
 #     tests/manual/checkpoint_cgroup.sh [root ...]
@@ -29,7 +29,7 @@ guest() { ISH_REAL_MNT=$WORK "$ISH" -f "$ROOT" /bin/sh -c "$1" < /dev/null; }
 for ROOT in "$@"; do
     WORK=$(mktemp -d "${TMPDIR:-/tmp}/ckptcgroup.XXXXXX")
     cp "$HERE/checkpoint_cgroup.c" "$WORK/"
-    guest 'cc -O1 -w -o /root/ckpt_cgroup /realmnt/checkpoint_cgroup.c' > "$WORK/cc.log" 2>&1 ||
+    guest 'cc -O1 -w -pthread -o /root/ckpt_cgroup /realmnt/checkpoint_cgroup.c' > "$WORK/cc.log" 2>&1 ||
         { echo "FAIL $ROOT: did not compile"; cat "$WORK/cc.log"; bad=1; continue; }
     ISH_REAL_MNT=$WORK ISH_CHECKPOINT_AFTER="@$WORK/ready:$WORK/img" \
         "$ISH" -f "$ROOT" /root/ckpt_cgroup < /dev/null > "$WORK/save.log" 2>&1 &
@@ -48,7 +48,7 @@ for ROOT in "$@"; do
     after=$(grep -c "^OK .* after" "$WORK/run.log")
     guest 'rmdir /root/ckpt_cg; rm /root/ckpt_cgroup' > /dev/null 2>&1
     if grep -q "^DONE" "$WORK/run.log" && ! grep -hE "^(BAD|FAIL)" "$WORK/save.log" "$WORK/run.log" &&
-            [ "$before" -eq 27 ] && [ "$after" -eq 35 ]; then
+            [ "$before" -eq 36 ] && [ "$after" -eq 44 ]; then
         echo "PASS $ROOT: $after checks after the restore"
         rm -r "${WORK:?}"
     else

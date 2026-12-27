@@ -8,6 +8,8 @@
 //     dead     ended in /ck/run and not waited for, so pids.current counts it
 //
 //     spinner  in /ck/slow, whose cpu.max is 10%: has it before and after
+//     pair     in /th, and its second thread in the threaded /th/t, which is
+//              limited to that one: starts another there, and is refused
 //
 // /ck/run may have 3 tasks and has them, and has refused one more. /ck/run/empty
 // has a limit of none below it, and /ck a memory.high.
@@ -16,6 +18,7 @@
 // READY, on /realmnt) and waits for "go" there, which comes after the restore.
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +26,7 @@
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -105,6 +109,45 @@ static void checks(pid_t counter, pid_t hog, int held) {
     check("stands-still", shared[0] == was, "it ran");
 }
 
+static void *nothing(void *arg) {
+    return arg;
+}
+
+// The pair's second thread: shared[4] is its number, and shared[5] what came of
+// starting another each time shared[6] asks.
+static void *second_thread(void *arg) {
+    shared[4] = (int) syscall(SYS_gettid);
+    for (;;) {
+        if (shared[6]) {
+            pthread_t t;
+            shared[5] = pthread_create(&t, NULL, nothing, NULL);
+            shared[6] = 0;
+        }
+        usleep(10000);
+    }
+    return arg;
+}
+
+static void check_pair(pid_t pair) {
+    char want[64], path[128];
+    reads(CG "/th/cgroup.type", "domain threaded\n");
+    reads(CG "/th/t/cgroup.type", "threaded\n");
+    reads(CG "/th/t/below/cgroup.type", "domain invalid\n");
+    reads(CG "/th/t/pids.current", "1\n");
+    snprintf(want, sizeof(want), "%d\n", shared[4]);
+    reads(CG "/th/t/cgroup.threads", want);
+    snprintf(want, sizeof(want), "%d\n", (int) pair);
+    reads(CG "/th/cgroup.threads", want);
+    reads(CG "/th/cgroup.procs", want);
+    snprintf(path, sizeof(path), "/proc/%d/task/%d/cgroup", (int) pair, shared[4]);
+    char *got = get(path);
+    check("thread-cgroup", strstr(got, "0::/th/t\n") != NULL, got);
+    shared[6] = 1;
+    while (shared[6])
+        usleep(10000);
+    check("thread-limit", shared[5] == EAGAIN, "allowed");
+}
+
 static long cpu_stat(const char *key) {
     char *at = strstr(get(CG "/ck/slow/cpu.stat"), key);
     return at != NULL ? atol(at + strlen(key)) : -1;
@@ -175,6 +218,22 @@ int main(void) {
     setxattr(CG "/ck/run/empty", "trusted.delegate", "1", 1, 0);
     put(CG "/ck/small/memory.max", "24M");
     put(CG "/ck/small/memory.oom.group", "1");
+    mkdir(CG "/th", 0755);
+    mkdir(CG "/th/t", 0755);
+    mkdir(CG "/th/t/below", 0755);
+    put(CG "/th/t/cgroup.type", "threaded");
+    put(CG "/th/cgroup.subtree_control", "+pids");
+    put(CG "/th/t/pids.max", "1");
+    pid_t pair = fork();
+    if (pair == 0) {
+        pthread_t t;
+        put(CG "/th/cgroup.procs", "0");
+        pthread_create(&t, NULL, second_thread, NULL);
+        for (;;)
+            pause();
+    }
+    while (shared[4] == 0)
+        usleep(1000);
     put(CG "/ck/run/cgroup.procs", "0");
 
     pid_t counter = fork();
@@ -196,6 +255,8 @@ int main(void) {
         for (;;)
             shared[2]++;
     char pid[16];
+    snprintf(pid, sizeof(pid), "%d", shared[4]);
+    put(CG "/th/t/cgroup.threads", pid);
     snprintf(pid, sizeof(pid), "%d", (int) spinner);
     put(CG "/ck/slow/cgroup.procs", pid);
     snprintf(pid, sizeof(pid), "%d", (int) counter);
@@ -212,6 +273,7 @@ int main(void) {
     put(CG "/ck/run/pids.max", "3");
     fork_twice();
     checks(counter, hog, held);
+    check_pair(pair);
     long used = check_quota(1, 1), periods = cpu_stat("nr_throttled ");
 
     close(open("/realmnt/ready", O_WRONLY | O_CREAT, 0644));
@@ -220,6 +282,8 @@ int main(void) {
 
     when = "after";
     checks(counter, hog, held);
+    check_pair(pair);
+    put(CG "/th/cgroup.kill", "1");
     check_quota(used, periods);
     put(CG "/ck/slow/cgroup.kill", "1");
     waitpid(spinner, NULL, 0);

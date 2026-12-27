@@ -1249,9 +1249,9 @@ noreturn void do_exit(struct task *task, int status) {
     // a thread that was all that kept it from being frozen changes that. The
     // event that tells systemd goes out below, once no lock is held.
     struct cgroup *cgroup_left = NULL;
-    if (task->group->cgroup != NULL &&
-            (group_dead || atomic_load_explicit(&cgroup_freezes, memory_order_relaxed) != 0))
-        cgroup_left = cgroup_of_group(task->group);
+    if (task->cgroup != NULL || (task->group->cgroup != NULL &&
+            (group_dead || atomic_load_explicit(&cgroup_freezes, memory_order_relaxed) != 0)))
+        cgroup_left = cgroup_of_task(task);
 
     // Process accounting is captured here, under the locks, and WRITTEN far
     // below once they are gone: the record has to be taken while the task is

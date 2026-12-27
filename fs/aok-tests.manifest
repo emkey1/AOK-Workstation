@@ -558,6 +558,7 @@ cgroup_memory.c                run root
 cgroup_threaded.c              run root
 cgroup_pids.c                  run root
 overlayfs.c                    run root
+name_replace_race.c            run
 rename_flags.c                 run
 opath_symlink_change.c         run
 unix_peercred_before_accept.c  run

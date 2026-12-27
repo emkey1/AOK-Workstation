@@ -52,8 +52,6 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
     // NULL and poking it dereferenced NULL: an app that vanished rather than a
     // guest that reported anything.
     task->cpu.poked_ptr = &task->cpu._poked;
-    // The cgroup reference is taken by cgroup_fork_locked, never aliased.
-    task->cgroup = NULL;
     task->cpu._poked = false;
     task->prof_slot = -1; // never inherited; see the field's comment
     task->cpu_time_banked = false; // per-task, not inherited via the parent copy
@@ -390,10 +388,6 @@ static void task_free_final(struct task *task) {
     native_env_discard(task);
     native_cmdline_discard(task);
     native_sigtable_discard(task);
-    if (task != NULL) {
-        cgroup_release(task->cgroup);
-        task->cgroup = NULL;
-    }
     // The group goes with its leader. Whether this IS the leader is asked
     // without reading a thread's group pointer first: a thread's struct can
     // outlive its process's group -- one left on the deferred queue below
