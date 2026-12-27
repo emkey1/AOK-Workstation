@@ -210,23 +210,31 @@ static void test_tcp(void) {
     while (take(&info, 20) > 0)
         ;
 
-    // A connect that was put off.
-    c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
-    arm(c);
-    while (take(&info, 0) > 0)
-        ;
-    test_check(connect(c, (struct sockaddr *) &addr, sizeof(addr)) == 0 || errno == EINPROGRESS, "connect: %s", strerror(errno));
-    int out = 0, in = 0;
-    while ((got = take(&info, 300)) > 0) {
-        if (info.si_fd == c && info.si_code == POLL_OUT)
-            out++;
-        else if (info.si_fd == l && info.si_code == POLL_IN)
-            in++;
-        else
-            test_check(0, "connecting: fd %d code %d", info.si_fd, info.si_code);
+    // A connect that was put off. Once in fifteen the client's was lost, for
+    // good (epoll_add_wakes.c), so a number of them.
+    for (int round = 0; round < 60; round++) {
+        c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        arm(c);
+        while (take(&info, 0) > 0)
+            ;
+        test_check(connect(c, (struct sockaddr *) &addr, sizeof(addr)) == 0 || errno == EINPROGRESS, "connect: %s", strerror(errno));
+        int out = 0, in = 0;
+        // The first is watched for a second one of either.
+        while ((round == 0 || !out || !in) && (got = take(&info, round == 0 ? 300 : 3000)) > 0) {
+            if (info.si_fd == c && info.si_code == POLL_OUT)
+                out++;
+            else if (info.si_fd == l && info.si_code == POLL_IN)
+                in++;
+            else
+                test_check(0, "connecting: fd %d code %d", info.si_fd, info.si_code);
+        }
+        // (The client first: it is told of the other's close.)
+        int taken = accept(l, NULL, NULL);
+        close(c);
+        close(taken);
+        if (!test_check(out == 1 && in == 1, "connecting, round %d: %d for the client, %d for the listener", round, out, in))
+            break;
     }
-    test_check(out == 1 && in == 1, "connecting: %d for the client, %d for the listener", out, in);
-    close(c);
     close(l);
 }
 

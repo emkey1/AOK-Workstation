@@ -628,6 +628,7 @@ static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_eve
 // poll_may_skip_quiet_locked); any other poll pays nothing. False when the
 // host may have had more to say than was collected.
 static void poll_fd_recheck_locked(struct poll_fd *poll_fd);
+static void poll_poke_notify_locked(struct poll *poll);
 
 static bool poll_collect_host_locked(struct poll *poll_, bool level_too) {
     bool edge_watched = false;
@@ -684,6 +685,15 @@ static void poll_arm_host_edges_locked(struct poll *poll_, struct poll_fd *poll_
         return;
     poll_drain_host_locked(poll_);
     poll_fd_recheck_locked(poll_fd);
+    // Taken from the host here, these events can no longer wake a wait that is
+    // already blocked in it: whether they had was a race. Lost, it slept on
+    // (a connection's POLL_OUT signal never came, one time in six).
+    list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
+        if (poll_fd->host_events != 0) {
+            poll_poke_notify_locked(poll_);
+            break;
+        }
+    }
 }
 
 // What the file reports now, taken for an event: for a host-edge registration

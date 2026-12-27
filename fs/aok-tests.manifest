@@ -371,6 +371,7 @@ ptrace_stop_restart.c          run
 ptrace_seize_trap_stop.c       run
 ptrace_spinning_thread.c       run
 epoll_mod_wake.c               run
+epoll_add_wakes.c              run
 epoll_oneshot_rearm.c          run
 epoll_mod_spurious_wake.c      run
 epoll_data_layout.c            run
