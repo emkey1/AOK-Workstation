@@ -115,7 +115,7 @@ Portable focused tests (all guest arches):
   pthread_sync.c       mutex/condvar/rwlock/timed wait and pthread_once coverage
 
 Native-shell suites (shell scripts, not built by setup-regressions.sh):
-  sh /AOK/tests/native_zsh_fork_state.sh     # 119 cases; needs /AOK/native/zsh
+  sh /AOK/tests/native_zsh_fork_state.sh     # 150 cases; needs /AOK/native/zsh
   sh /AOK/tests/native_bash_fork_state.sh    # 20 cases; needs /AOK/native/bash
   sh /AOK/tests/native_stdio_redirect.sh
   sh /AOK/tests/native_signal_write_eintr.sh # 6 cases; needs /AOK/native/bash

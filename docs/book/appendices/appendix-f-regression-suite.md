@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-800 C programs in `tests/manual/`, of which **739 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+802 C programs in `tests/manual/`, of which **741 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -320,6 +320,7 @@ does not say what it is for.
 | `native_abort.c` | yes | abort() in a native program ends the program, not the emulator. |
 | `native_applet_race.c` | yes | native_applet_race.c -- native applets started at the same moment each run as the applet they were asked for. |
 | `native_coreutils.c` | yes | native_coreutils.c -- SmallCLUE's ls, rm, wc, head, tail, sort, cp, mv, date, chmod, xargs, find and grep against the answers of GNU coreutils... |
+| `native_cp_xattr.c` | yes | The native cp and mv keep what GNU's keep of a file beside its bytes: its extended attributes, its capabilities and its ACLs. SmallCLUE's kept... |
 | `native_dash_exec_pid.c` | yes | native_dash_exec_pid.c -- native dash's exec keeps the pid, as Linux's does. |
 | `native_dash_patterns.c` | yes | native_dash_patterns.c -- native dash's pattern matching against Debian's dash 0.5.12 (camd, glibc). |
 | `native_dead_stream.c` | yes | native_dead_stream.c -- a native program killed by a signal takes its buffered output with it, as a process does on Linux. |
@@ -329,6 +330,7 @@ does not say what it is for.
 | `native_ln.c` | yes | native_ln.c -- SmallCLUE's ln against GNU coreutils 9's behaviour. |
 | `native_motepad.c` | yes | native_motepad.c -- the terminal text editor, driven through a pty. |
 | `native_net_options.c` | yes | The native ping and wget take the options Linux scripts pass them. |
+| `native_ps.c` | yes | The native ps has procps-ng's options, columns and layouts. It had a dozen options of its own, no terminal column, and refused `ps -ef --forest`,... |
 | `native_ptrace_group_stop.c` | yes | A NATIVE program that group-stops must report the stop to its tracer, the same way a translated one does. |
 | `native_sed.c` | yes | native_sed.c -- SmallCLUE's sed against GNU sed 4.9's answers. |
 | `native_stdio_lock.c` | yes | native_stdio_lock.c — regression lock for the orphaned-stdio-lock wedge (second instance of the 1d8eaae0d class, found 2026-08-27 as "terminal... |

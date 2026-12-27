@@ -404,6 +404,68 @@ ck long-words-100k     100000   'a=$(seq 1 100000); /bin/sh -c "echo \$#" sh ${=
 ck long-glob           5000     'rm -rf /tmp/aoklg; mkdir -p /tmp/aoklg && cd /tmp/aoklg || exit; for i in {1..5000}; do : > file-with-a-rather-longer-name-than-before-$i; done; /bin/sh -c "echo \$#" sh *; cd /; rm -rf /tmp/aoklg'
 ck long-underscore     [168893] ': "$(seq 1 30000)"; print -r -- "[$(print -rn -- ${#_})]"'
 
+echo "== what a shell redirects for a function does not reach what it starts =="
+# A forked child closes the shell's own descriptors on the way to an exec, and
+# keeps no copy of what it redirects itself. The re-launched one inherited the
+# first and made the second, so whoever was reading the shell's output -- an ssh
+# session, a $( ) -- waited for a daemon to end. Counted in seconds, of a sleep
+# of 6.
+# held NAME COMMAND: COMMAND's output is at an end well before its job is.
+held() {
+    hname=$1; from=$(date +%s)
+    "$Z" -f -c "$2" | cat > /dev/null
+    took=$(($(date +%s) - from))
+    if [ "$took" -lt 5 ]; then
+        pass=$((pass+1)); printf '  ok    %s\n' "$hname"
+    else
+        fail=$((fail+1)); printf '  FAIL  %-34s the output was held for %s s\n' "$hname" "$took"
+    fi
+}
+held fds-daemon-in-function 'f() { sleep 6 & }; f > /dev/null 2>&1 < /dev/null'
+held fds-daemon-in-group    '{ sleep 6 & } > /dev/null 2>&1 < /dev/null'
+held fds-function-as-job    'f() { sleep 6; }; f > /dev/null 2>&1 < /dev/null &'
+held fds-subshell-as-job    'f() { sleep 6; :; }; (f) > /dev/null 2>&1 < /dev/null &'
+held fds-group-as-job       '{ sleep 6; :; } > /dev/null 2>&1 < /dev/null &'
+# A job outlives the shell that started it, at the end of any script. It looked
+# for its parent, found init, and took none of what it had been handed: `$$` was
+# its own pid, and it kept the output above. Forty at once: a job started alone
+# is quick enough to find its parent still there.
+orphans() {
+    i=0; while [ $i -lt 40 ]; do
+        i=$((i+1)); rm -f /tmp/aokorph.$i
+        "$Z" -f -c 'false; print -n "$$ 1 $PPID" > /tmp/aokorph.'$i'p; { print -n "$$ $ZSH_SUBSHELL $PPID" > /tmp/aokorph.'$i't; mv /tmp/aokorph.'$i't /tmp/aokorph.'$i'; :; } &' &
+    done
+    wait; i=0; good=0; while [ $i -lt 40 ]; do
+        i=$((i+1)); n=0
+        while [ ! -e /tmp/aokorph.$i ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+        [ "$(cat /tmp/aokorph.$i 2>/dev/null)" = "$(cat /tmp/aokorph.${i}p)" ] && good=$((good+1))
+        rm -f /tmp/aokorph.$i /tmp/aokorph.${i}p
+    done
+    echo $good
+}
+got=$(orphans)
+if [ "$got" = 40 ]; then
+    pass=$((pass+1)); printf '  ok    %s\n' job-outlives-shell
+else
+    fail=$((fail+1)); printf '  FAIL  %-34s %s of 40 jobs knew their shell\n' job-outlives-shell "$got"
+fi
+# The commands after it get what they had, and a {fd} of the user's crosses.
+ck fds-put-back      "a b"  'f() { :; }; f > /dev/null; print -n "a "; { :; } > /dev/null; print b'
+ck fds-sublist       "b"    '{ print a > /dev/null; print b } | cat'
+ck fds-job-list      "b"    '{ print a > /dev/null && print b } & wait'
+ck fds-varid         "x"    'exec {fd}>/tmp/aokfd; f() { /AOK/native/zsh -fc "echo x >&$fd" }; f > /dev/null; exec {fd}>&-; cat /tmp/aokfd'
+ck fds-procsub       "y"    'f() { cat <(print y) }; { f > /tmp/aokfd }; cat /tmp/aokfd'
+
+echo "== a coprocess, from a subshell and from a program =="
+ck coproc            "z"    'coproc cat; print -p z; read -p v; print $v'
+ck coproc-subshell   "z"    'coproc cat; (print -p z); read -p v; print $v'
+ck coproc-subread    "z"    'coproc cat; print -p z; (read -p v; print $v)'
+ck coproc-cmdsub     "z"    'coproc cat; print -p z; print $(read -p v; print $v)'
+ck coproc-program    "z"    'coproc cat; /bin/echo z >&p; read -p v; print $v'
+ck coproc-pipeline   "hi"   'coproc cat; echo hi | cat >&p; read -p v; print $v'
+ck coproc-job        "z"    'coproc cat; print -p z & wait $!; read -p v; print $v'
+ck coproc-end        "0 b"  'coproc cat; p=$!; print -p b; exec 3<&p; coproc exit; wait $p; print $? $(cat <&3)'
+
 echo
 echo "  passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]
