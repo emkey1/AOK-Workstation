@@ -928,7 +928,7 @@ int mount_parent_stat(struct mount *mount, const char *path, struct statbuf *sta
     // (The mount's root is "", whether or not the path keeps its first slash.)
     char *slash = strrchr(parent, '/');
     *(slash != NULL ? slash : parent) = '\0';
-    return mount->fs->stat(mount, parent, stat);
+    return mount_stat_owner(mount, parent, stat);
 }
 
 // Linux's may_create_in_sticky, with fs.protected_fifos and protected_regular
@@ -1060,7 +1060,7 @@ again:
                     parent[last_slash] = '\0';
                 }
                 struct statbuf parent_stat;
-                int perr = mount->fs->stat(mount, parent, &parent_stat);
+                int perr = mount_stat_owner(mount, parent, &parent_stat);
                 if (perr >= 0)
                     perr = access_check_file(&parent_stat, AC_W | AC_X, mount, parent, NULL);
                 if (perr >= 0 && !(rights & LANDLOCK_FS_MAKE_REG_))

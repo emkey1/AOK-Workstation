@@ -50,6 +50,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_DISABLE_HOST_PAGE_MIRROR` | `emu/memory.c` |
 | `ISH_DUMP_APT_HTTP_REQUEST` | `fs/real.c` |
 | `ISH_ENABLE_HOST_PAGE_MIRROR` | `emu/memory.c` |
+| `ISH_FAKEFS_CACHE` | `fs/fake-cache-test.c`, `fs/fake-cache.c` |
 | `ISH_FAKEFS_CONN_CAP` | `fs/fake-conn.c` |
 | `ISH_FAKEFS_LOCKSTATS` | `main.c`, `util/lockstats.c` |
 | `ISH_FAKEFS_PARALLEL_READS` | `fs/fake-conn.c` |

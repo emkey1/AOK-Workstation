@@ -572,7 +572,8 @@ libish_emu = library('ish_emu', emu_src, include_directories: includes,
     link_whole: libish_emu_math)
 
 libfakefs = library('fakefs',
-    ['fs/fake-db.c', 'fs/fake-migrate.c', 'fs/fake-rebuild.c', 'fs/fake-conn.c', 'fs/fake-snapshot.c',
+    ['fs/fake-db.c', 'fs/fake-migrate.c', 'fs/fake-rebuild.c', 'fs/fake-conn.c', 'fs/fake-cache.c',
+     'fs/fake-snapshot.c',
      'util/lockstats.c'],
     include_directories: includes,
     dependencies: sqlite3)
@@ -1055,6 +1056,14 @@ if not meson.is_cross_build()
     fakefs_write_lock_test = executable('fakefs_write_lock_test', ['fs/fake-write-lock-test.c'],
         include_directories: includes, link_with: libfakefs)
     test('fakefs_write_lock', fakefs_write_lock_test)
+
+    # What fakefs remembers of its metadata database is never out of date: not
+    # after a write of its own, of another process, or of several at once.
+    # Again with every remembered answer compared with the database's.
+    fakefs_cache_test = executable('fakefs_cache_test', ['fs/fake-cache-test.c'],
+        include_directories: includes, link_with: libfakefs, dependencies: [sqlite3, threads])
+    test('fakefs_cache', fakefs_cache_test)
+    test('fakefs_cache_checked', fakefs_cache_test, env: ['ISH_FAKEFS_CACHE=check'])
 
     # riscv64 decode.h check: RVC expansion + immediate reassembly against
     # llvm-mc-derived vectors (tests/riscv64/decode_vectors.h, checked in).

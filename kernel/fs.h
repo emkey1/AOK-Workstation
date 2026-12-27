@@ -101,6 +101,8 @@ int generic_lstat_realroot(const char *path, struct statbuf *stat);
 // The number, type and link count of a file on `mount`, for telling a listener
 // of it (kernel/notify.c). A FUSE daemon must not see that anyone listens.
 int mount_stat_known(struct mount *mount, const char *path, struct statbuf *stat);
+// Its number, mode, owner, group and device; nothing else of `stat` is to be used.
+int mount_stat_owner(struct mount *mount, const char *path, struct statbuf *stat);
 // The descriptor's full path, through the mount it was opened on: for one
 // opened through a bind, the bind's path, as Linux's d_path gives it. This is
 // the path a lookup starts from (a cwd, a dirfd), so it is always one that
@@ -224,6 +226,7 @@ int access_check(struct statbuf *stat, int check);
 // The same for a file that may have an ACL: it is `fd`, or `path` on `mount`.
 // access_check goes by the mode bits alone, and is for what has only those.
 // The directory a file is in, given its path in its mount.
+// Of the directory a path is in, as mount_stat_owner.
 int mount_parent_stat(struct mount *mount, const char *path, struct statbuf *stat);
 int access_check_file(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd);
 // ...and for one known by the name it was stat'ed with (fs/generic.c).
@@ -755,6 +758,12 @@ struct fs_ops {
     // remembered of a file, asking nobody. Good for its number, type and link
     // count. Not 0: use stat. See mount_stat_known.
     int (*stat_known)(struct mount *mount, const char *path, struct statbuf *stat);
+    // Optional, for a filesystem that knows this much more cheaply than a whole
+    // stat: the file's number, mode, owner, group and device, as up to date as
+    // stat's, and zeroes for the rest. What a permission check wants, and so
+    // what is asked of every directory on the way to a file. See
+    // mount_stat_owner.
+    int (*stat_owner)(struct mount *mount, const char *path, struct statbuf *stat);
     int (*setattr)(struct mount *mount, const char *path, struct attr attr);
     int (*fsetattr)(struct fd *fd, struct attr attr);
     int (*utime)(struct mount *mount, const char *path, struct timespec atime, struct timespec mtime, bool follow_links);

@@ -415,6 +415,10 @@ int generic_lstat_realroot(const char *path_raw, struct statbuf *stat) {
     return stat_normalized(path, stat, NULL, NULL);
 }
 
+int mount_stat_owner(struct mount *mount, const char *path, struct statbuf *stat) {
+    return (mount->fs->stat_owner != NULL ? mount->fs->stat_owner : mount->fs->stat)(mount, path, stat);
+}
+
 int mount_stat_known(struct mount *mount, const char *path, struct statbuf *stat) {
     memset(stat, 0, sizeof(*stat));
     if (mount->fs->stat_known != NULL && mount->fs->stat_known(mount, path, stat) == 0)

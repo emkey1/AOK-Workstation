@@ -25,7 +25,7 @@ static int path_prefix_mount_id(const char *path, size_t len) {
 // the caller's or the directory's owner's.
 static int link_refused(struct mount *mount, const char *path) {
     struct statbuf link, dir;
-    if (mount->fs->stat(mount, path, &link) < 0 || link.uid == current->fsuid ||
+    if (mount_stat_owner(mount, path, &link) < 0 || link.uid == current->fsuid ||
             mount_parent_stat(mount, path, &dir) < 0)
         return 0;
     return (dir.mode & (S_ISVTX_ | 0002)) == (S_ISVTX_ | 0002) && dir.uid != link.uid ? _EACCES : 0;
@@ -367,7 +367,7 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
             if (*(p - 1) == '/') {
                 bool traversing = *p != '\0';
                 struct statbuf stat;
-                int err = mount->fs->stat(mount, possible_symlink, &stat);
+                int err = mount_stat_owner(mount, possible_symlink, &stat);
                 int search_err = err >= 0 && traversing && S_ISDIR(stat.mode) ?
                         access_check_file(&stat, AC_X, mount, possible_symlink, NULL) : 0;
                 mount_release(mount);
@@ -690,7 +690,7 @@ int path_normalize(struct fd *at, const char *path, char *out, int flags) {
         if (mount == NULL)
             return _ENOENT;
         struct statbuf stat;
-        int stat_err = mount->fs->stat(mount, parent, &stat);
+        int stat_err = mount_stat_owner(mount, parent, &stat);
         int access_err = stat_err < 0 ? 0 : access_check_file(&stat, AC_W | AC_X, mount, parent, NULL);
         mount_release(mount);
         if (stat_err < 0)

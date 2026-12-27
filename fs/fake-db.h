@@ -64,6 +64,9 @@ struct fakefs_db {
     // Serializes writers. Every pooled connection carries the same mutex
     // pointer as the mount's primary, so the write path is unchanged.
     sqlite3_mutex *lock;
+    // What the database last said (fs/fake-cache.h), or NULL. On the primary;
+    // see fakefs_db_shared.
+    struct fakefs_cache *cache;
 
     // --- per-thread read connections (fs/fake-conn.c) --------------------
     // Unless ISH_FAKEFS_PARALLEL_READS=0. The mount's primary fakefs_db owns
@@ -153,13 +156,14 @@ int fake_db_create_schema(const char *db_path);
 // fake-db.c call). So an operation makes its host call -- rename, unlink,
 // mkdir, the create -- after db_begin_write and BEFORE its first statement,
 // and holds no file lock while the host is slow. See the quiesce gates below
-// for why that matters. A read transaction takes its SQLite lock at begin.
+// for why that matters. A read transaction takes its SQLite lock at its first
+// statement too, so one that the cache answers takes none; only on the primary
+// connection does it take it at begin.
 void db_begin_read_at(struct fakefs_db *fs, struct lock_site *site);
 void db_begin_write_at(struct fakefs_db *fs, struct lock_site *site);
 void db_commit(struct fakefs_db *fs);
 void db_rollback(struct fakefs_db *fs);
-// Runs the pending BEGIN IMMEDIATE of this thread's write transaction, if it
-// has not run yet. Every statement-running helper calls it first.
+// Runs the pending BEGIN of this thread's transaction, if it has not run yet. Every statement-running helper calls it first.
 void db_txn_begin_sql(void);
 // Inside a write transaction that has only READ so far: ends the SQL
 // transaction, giving up the file lock, and keeps fs->lock, so the operation
@@ -226,6 +230,8 @@ struct ish_stat {
     uint32_t rdev;
 };
 
+// These three may be answered from memory (fs/fake-cache.h). Whatever changes
+// `paths` or `stats` has to go through the functions below, or tell the cache.
 inode_t path_get_inode(struct fakefs_db *fs, const char *path);
 bool path_read_stat(struct fakefs_db *fs, const char *path, struct ish_stat *stat, uint64_t *inode);
 inode_t path_create(struct fakefs_db *fs, const char *path, struct ish_stat *stat);
@@ -233,9 +239,11 @@ inode_t path_create(struct fakefs_db *fs, const char *path, struct ish_stat *sta
 inode_t inode_create(struct fakefs_db *fs, struct ish_stat *stat);
 void path_add(struct fakefs_db *fs, const char *path, inode_t inode);
 
-bool inode_exists(struct fakefs_db *fs, inode_t inode);
 bool inode_read_stat(struct fakefs_db *fs, inode_t inode, struct ish_stat *stat);
+bool inode_exists(struct fakefs_db *fs, inode_t inode);
 void inode_write_stat(struct fakefs_db *fs, inode_t inode, struct ish_stat *stat);
+// Drops the stat and attributes of an inode that has no name.
+void inode_cleanup(struct fakefs_db *fs, inode_t inode);
 
 // Extended attributes of an inode. get and list follow getxattr(2)'s size
 // rules (size 0 asks how much; too small is ERANGE). put returns 0 or a guest
