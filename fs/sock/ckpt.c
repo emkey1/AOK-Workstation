@@ -100,6 +100,10 @@ static void sock_ckpt_capture_options(struct fd *sock, struct sock_ckpt_desc *ou
     struct sockopt_kept kept[SOCKOPT_KEPT_MAX];
     out->kept_count = sockopt_kept_list(sock, kept);
     memcpy(out->kept, kept, out->kept_count * sizeof(kept[0]));
+    _Static_assert(sizeof(out->mcast) == SOCK_MCAST_MAX * sizeof(struct sock_mcast), "one layout");
+    struct sock_mcast mcast[SOCK_MCAST_MAX];
+    out->mcast_count = sock_mcast_list(sock, mcast);
+    memcpy(out->mcast, mcast, out->mcast_count * sizeof(mcast[0]));
     out->so_rcvbuf = sock->socket.so_rcvbuf;
     out->so_sndbuf = sock->socket.so_sndbuf;
     out->so_rcvbuf_set = sock->socket.so_rcvbuf_set ? 1 : 0;
@@ -225,6 +229,11 @@ void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc)
     for (size_t i = 0; i < HOST_OPTIONS; i++)
         if (desc->state != SOCK_CKPT_HUNGUP || host_options[i].level == SOL_SOCKET)
             host_option_put(sock->real_fd, i, desc);
+    if (desc->state != SOCK_CKPT_HUNGUP) {
+        struct sock_mcast mcast[SOCK_MCAST_MAX];
+        memcpy(mcast, desc->mcast, sizeof(mcast));
+        sock_mcast_restore(sock, mcast, desc->mcast_count);
+    }
     // Best effort, as the original setsockopt was: the host's own limits are
     // its business, and a refusal here costs an option, not the socket.
     if (desc->host_rcvbuf > 0) {

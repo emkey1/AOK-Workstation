@@ -3,10 +3,13 @@
 // machine the image is restored to. Run by checkpoint_sockopts.sh, which saves
 // once `ready` exists and runs the image.
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -82,6 +85,65 @@ static void look_signals(const char *when) {
     }
 }
 
+// Four multicast groups on the loopback: joined by index, Go's way, IPv6's, and
+// one that takes a source nothing is sent from.
+static int members[2];
+static void join_groups(void) {
+    unsigned lo = if_nametoindex("lo");
+    struct sockaddr_in any = {.sin_family = AF_INET};
+    struct sockaddr_in6 any6 = {.sin6_family = AF_INET6};
+    members[0] = socket(AF_INET, SOCK_DGRAM, 0), members[1] = socket(AF_INET6, SOCK_DGRAM, 0);
+    struct ip_mreqn by_index = {.imr_ifindex = (int) lo, .imr_multiaddr.s_addr = inet_addr("239.7.8.1")};
+    struct sockaddr_in group = {.sin_family = AF_INET, .sin_addr.s_addr = inet_addr("239.7.8.2")};
+    struct sockaddr_in source = {.sin_family = AF_INET, .sin_addr.s_addr = inet_addr("127.0.0.9")};
+    struct group_req req = {.gr_interface = lo};
+    memcpy(&req.gr_group, &group, sizeof(group));
+    struct group_source_req one = {.gsr_interface = lo};
+    group.sin_addr.s_addr = inet_addr("239.7.8.3");
+    memcpy(&one.gsr_group, &group, sizeof(group));
+    memcpy(&one.gsr_source, &source, sizeof(source));
+    struct ipv6_mreq six = {.ipv6mr_interface = lo};
+    inet_pton(AF_INET6, "ff01::7:8", &six.ipv6mr_multiaddr);
+    if (bind(members[0], (struct sockaddr *) &any, sizeof(any)) < 0 || bind(members[1], (struct sockaddr *) &any6, sizeof(any6)) < 0 ||
+            setsockopt(members[0], IPPROTO_IP, IP_ADD_MEMBERSHIP, &by_index, sizeof(by_index)) < 0 ||
+            setsockopt(members[0], IPPROTO_IP, MCAST_JOIN_GROUP, &req, sizeof(req)) < 0 ||
+            setsockopt(members[0], IPPROTO_IP, MCAST_JOIN_SOURCE_GROUP, &one, sizeof(one)) < 0 ||
+            setsockopt(members[1], IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP, &six, sizeof(six)) < 0)
+        printf("BAD groups: %s\n", strerror(errno));
+}
+static void look_groups(const char *when) {
+    static const struct { const char *group; int hears; } all[] = {{"239.7.8.1", 1}, {"239.7.8.2", 1}, {"239.7.8.3", 0}, {"239.7.8.4", 0}, {"ff01::7:8", 1}};
+    unsigned lo = if_nametoindex("lo");
+    for (int i = 0; i < 5; i++) {
+        int six = strchr(all[i].group, ':') != NULL, to_fd = members[six];
+        struct sockaddr_storage to;
+        socklen_t len = sizeof(to);
+        getsockname(to_fd, (struct sockaddr *) &to, &len);
+        int from = socket(six ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
+        if (six) {
+            struct sockaddr_in6 *in6 = (struct sockaddr_in6 *) &to;
+            inet_pton(AF_INET6, all[i].group, &in6->sin6_addr);
+            in6->sin6_scope_id = lo;
+            setsockopt(from, IPPROTO_IPV6, IPV6_MULTICAST_IF, &lo, sizeof(lo));
+        } else {
+            struct ip_mreqn out = {.imr_ifindex = (int) lo};
+            struct sockaddr_in local = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+            ((struct sockaddr_in *) &to)->sin_addr.s_addr = inet_addr(all[i].group);
+            setsockopt(from, IPPROTO_IP, IP_MULTICAST_IF, &out, sizeof(out));
+            bind(from, (struct sockaddr *) &local, sizeof(local));
+        }
+        char buf[4];
+        while (recv(to_fd, buf, sizeof(buf), MSG_DONTWAIT) >= 0)
+            ;
+        sendto(from, "hi", 2, 0, (struct sockaddr *) &to, len);
+        struct pollfd p = {.fd = to_fd, .events = POLLIN};
+        int heard = poll(&p, 1, 300) == 1;
+        printf("%s group %s %s: heard %d\n", heard == all[i].hears ? "OK" : "BAD", all[i].group, when, heard);
+        close(from);
+    }
+    fflush(stdout);
+}
+
 static void look(const char *when, int first) {
     look_signals(when);
     for (int i = 0; i < OPTS; i++) {
@@ -147,7 +209,9 @@ int main(void) {
                 fcntl(fd, F_SETFL, O_ASYNC) < 0)
             printf("BAD signals %d: %s\n", i, strerror(errno));
     }
+    join_groups();
     look("before", 1);
+    look_groups("before");
 
     int ready = open("/realmnt/ready", O_CREAT | O_WRONLY, 0644);
     close(ready);
@@ -159,6 +223,7 @@ int main(void) {
         close(fd);
         if (n > 0 && strstr(text, "restored        yes") != NULL) {
             look("after", 0);
+            look_groups("after");
             printf("DONE\n");
             return 0;
         }

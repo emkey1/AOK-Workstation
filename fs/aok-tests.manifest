@@ -531,6 +531,8 @@ pty_peer_locks.c               run
 pts_node_gone.c                run
 proc_map_files.c               run root
 signal_driven_io.c             run
+small_controls.c               run
+multicast_groups.c             run
 proc_pid_io.c                  run
 taskstats_genl.c               run
 acct_records.c                 run root

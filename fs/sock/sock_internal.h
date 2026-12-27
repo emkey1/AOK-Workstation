@@ -126,6 +126,9 @@ struct audit_features_ {
 // A socket's network namespace, as an nsfs fd. Privileged on Linux -- it
 // needs CAP_SYS_ADMIN in the target namespace -- and EPERM without it.
 #define SIOCGSKNS_ 0x894c
+#define SIOCATMARK_ 0x8905
+#define SIOCOUTQNSD_ 0x894b
+#define SIOCSIFMTU_ 0x8922
 #define SIOCGIFNAME_ 0x8910
 #define SIOCGIFCONF_ 0x8912
 #define SIOCGIFFLAGS_ 0x8913
@@ -898,6 +901,19 @@ void sockopt_kept_restore(struct fd *sock, const struct sockopt_kept *kept, unsi
 void sockopt_kept_inherit(struct fd *from, struct fd *to);
 void sockopt_kept_free(struct fd *sock);
 void sockopt_host_apply(struct fd *sock, dword_t level, dword_t option, int64_t value);
+// fs/sock/mcast.c: a multicast group a socket is in, and a source it takes from
+// that group or refuses. An IPv4 address is the first four bytes.
+#define SOCK_MCAST_MAX 32
+enum sock_mcast_kind { SOCK_MCAST_ANY, SOCK_MCAST_SOURCE, SOCK_MCAST_BLOCKED };
+struct sock_mcast {
+    uint32_t v6, kind, ifindex, ifaddr;
+    uint8_t group[16], source[16];
+};
+bool sock_mcast_option(dword_t level, dword_t option);
+int sock_mcast_set(struct fd *sock, dword_t level, dword_t option, const char *value, dword_t len);
+unsigned sock_mcast_list(struct fd *sock, struct sock_mcast out[SOCK_MCAST_MAX]);
+void sock_mcast_restore(struct fd *sock, const struct sock_mcast *all, unsigned count);
+void sock_mcast_free(struct fd *sock);
 bool unix_socket_get_peer_cred(struct fd *sock, struct ucred_ *cred);
 // The process a credential was taken from, with a reference, or NULL if it is
 // gone; and a pidfd for it, one for a process that is no more in that case.

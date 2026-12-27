@@ -88,14 +88,17 @@ CGSize ISHWorkspaceWorkspacesContentSize(NSUInteger count) {
     CGFloat newDesktopHeight = phone ? 30.0 : 40.0;
     CGFloat spacing = phone ? 5.0 : 6.0;
     CGFloat cardPadding = phone ? 12.0 : 16.0;
-    CGFloat actionsHeight = phone ? 36.0 : 44.0;
-    // The Session button is a row of its own, in both styles -- counted here or
-    // the window is a row too short and it is the one that gets clipped.
-    CGFloat sessionHeight = (phone ? 30.0 : 40.0) + spacing;
-    CGFloat chrome = phone ? 24.0 : 32.0;
+    // Above the list: a row of icons, and in the classic style the "New
+    // Workspace" and "Close Hidden Windows" buttons over it, as
+    // WorkspaceWorkspacesToolViewController's viewDidLoad stacks them.
+    CGFloat actionsHeight = phone ? 36.0 : 40.0;
+    if (!ISHWorkspaceUsesModernStyle())
+        actionsHeight += 2 * (phone ? 30.0 : 40.0);
+    // The title bar, the margins, and room for the resize grip under the list.
+    CGFloat chrome = 24.0 + 12.0 + 16.0;
     CGFloat width = phone ? 214.0 : 254.0;
     CGFloat rowsHeight = n * rowHeight + n * spacing + newDesktopHeight;
-    CGFloat height = rowsHeight + cardPadding + actionsHeight + sessionHeight + chrome;
+    CGFloat height = rowsHeight + cardPadding + actionsHeight + chrome;
     return CGSizeMake(width, height);
 }
 

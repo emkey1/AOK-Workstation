@@ -44,6 +44,15 @@ void ISHWindowShowSessionShell(UIWindow * _Nullable window);
 // to). Park the Workspace's session first so the display takes it over.
 void ISHWindowShowWaylandDisplay(UIWindow * _Nullable window);
 
+// A saved session comes back in the mode it was saved in, whatever Startup Mode
+// says. The first files the mode beside an image being written ("session-1.mode",
+// next to its ".layout"); it may be called from any thread. The second is for
+// whoever has just had the resume question answered: YES means the session was
+// saved in another mode than `window` shows, the guest is up, and the window is
+// going over to that mode, so the caller is done. NO: carry on as before.
+void ISHSceneRecordModeForSessionImage(NSString * _Nullable imagePath);
+BOOL ISHWindowResumeInSavedMode(UIWindow * _Nullable window, NSString * _Nullable imageToConsume);
+
 API_AVAILABLE(ios(13))
 @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
 

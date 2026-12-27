@@ -262,6 +262,9 @@ struct fd {
             // what of them a receive has to act on (enum sock_wants).
             struct sockopt_kept *kept;
             uint16_t kept_count;
+            // The multicast groups it is in (fs/sock/mcast.c).
+            uint16_t mcast_count;
+            struct sock_mcast *mcast;
             uint16_t wants;
             // Held back by UDP_CORK or MSG_MORE (fs/sock/udp.c).
             struct udp_cork *udp_cork;
@@ -648,6 +651,10 @@ struct fd {
         int fd;             // the descriptor O_ASYNC was asked through
         uid_t_ owner_uid, owner_euid; // whoever set the owner
     } async;
+    // This open made the file (F_CREATED_QUERY).
+    bool created;
+    // F_SET_RW_HINT's, for a file with no inode_data to keep it.
+    qword_t write_hint;
 };
 // Who is told of the file's events: a process, a thread of one, or a process
 // group (negative), by the machine's own number.

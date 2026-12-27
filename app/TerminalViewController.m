@@ -284,6 +284,10 @@ static const NSInteger kMaximumTerminalFontSize = 72;
 }
 
 - (void)_bootAfterSessionChoice {
+    if (ISHWindowResumeInSavedMode(self.view.window, self.pendingResumeImageToDelete)) {
+        self.pendingResumeImageToDelete = nil;
+        return;
+    }
     intptr_t bootError = [AppDelegate ensureBooted];
     if (bootError < 0) {
         NSString *message = [AppDelegate bootFailureTitle] ?: NSLocalizedString(@"Could not boot AOK-Workstation", @"Boot failure alert title");

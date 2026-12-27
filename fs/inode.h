@@ -32,6 +32,8 @@ struct inode_data {
     // goes too (inode_deleted_open). Under inodes_lock.
     bool deleted;
     bool is_dir;            // with `deleted`
+    // How long what is written to it is expected to live (F_SET_RW_HINT).
+    _Atomic qword_t write_hint;
 
     lock_t lock;
 };

@@ -235,45 +235,7 @@ static NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceSceneDescriptors(UIW
         [sheet addActionWithTitle:NSLocalizedString(@"Suspend and Exit", @"session sheet action")
                             style:UIAlertActionStyleDefault
                           handler:^(__unused UIAlertAction *a) {
-            UIAlertController *confirm = [UIAlertController
-                alertControllerWithTitle:NSLocalizedString(@"Suspend and exit?", @"alert title")
-                                 message:NSLocalizedString(@"AOK-Workstation writes this session to disk and stops. You close it, and the next launch picks it up where you left it.", @"suspend and exit confirmation message")
-                          preferredStyle:UIAlertControllerStyleAlert];
-            [confirm addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Suspend and Exit", @"alert button")
-                                                        style:UIAlertActionStyleDefault
-                                                      handler:^(__unused UIAlertAction *go) {
-                // The Wayland desktop and GPU programs cannot be saved: ask first.
-                ISHSuspendSessionConfirmGPUThen(self, @"Suspend", ^(BOOL leaveOutGPU) {
-                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                        // Returns on success now too (566 and earlier exited
-                        // here instead), so the failure alert below must be
-                        // reached only when it actually failed.
-                        int err = ISHSuspendSessionSuspendAndStop(leaveOutGPU);
-                        if (err >= 0)
-                            return;
-                        struct checkpoint_status after;
-                        checkpoint_get_status(&after);
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            UIAlertController *alert =
-                                [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Session not suspended", @"alert title")
-                                                                    message:after.last_refusal[0] != '\0'
-                                                                            ? @(after.last_refusal)
-                                                                            : NSLocalizedString(@"AOK-Workstation could not write the session.", @"alert message when suspending the session failed")
-                                                             preferredStyle:UIAlertControllerStyleAlert];
-                            [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button")
-                                                                      style:UIAlertActionStyleCancel
-                                                                    handler:nil]];
-                            if (presenter.presentedViewController == nil)
-                                [presenter presentViewController:alert animated:YES completion:nil];
-                        });
-                    });
-                });
-            }]];
-            [confirm addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", @"alert button")
-                                                        style:UIAlertActionStyleCancel
-                                                      handler:nil]];
-            if (presenter.presentedViewController == nil)
-                [presenter presentViewController:confirm animated:YES completion:nil];
+            ISHSuspendAndExitAfterAsking(presenter, nil, nil);
         }];
     }
 

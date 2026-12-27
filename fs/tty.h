@@ -195,6 +195,24 @@ static inline dword_t tty_baud_index(dword_t cflags) {
 #define TIOCEXCL_ 0x540c
 #define TIOCNXCL_ 0x540d
 #define TIOCGEXCL_ 0x80045440
+// The older struct termio's.
+#define TCGETA_ 0x5405
+#define TCSETA_ 0x5406
+#define TCSETAW_ 0x5407
+#define TCSETAF_ 0x5408
+#define TIOCSTI_ 0x5412
+#define TIOCGSOFTCAR_ 0x5419
+#define TIOCSSOFTCAR_ 0x541a
+#define TIOCSETD_ 0x5423
+#define TIOCGETD_ 0x5424
+#define TCSBRKP_ 0x5425
+#define TIOCSBRK_ 0x5427
+#define TIOCCBRK_ 0x5428
+struct termio_ {
+    word_t iflags, oflags, cflags, lflags;
+    byte_t line;
+    byte_t cc[8];
+};
 
 #define TCIFLUSH_ 0
 #define TCOFLUSH_ 1

@@ -49,6 +49,8 @@ static void look(const char *when) {
     ok("a-new-socket", idle == 600, when);
     ok("timer-slack", prctl(PR_GET_TIMERSLACK) == 1234, when);
     ok("thp-disable", prctl(PR_GET_THP_DISABLE, 0L, 0L, 0L, 0L) == 1, when);
+    ok("mdwe", prctl(66 /* PR_GET_MDWE */, 0L, 0L, 0L, 0L) == 1, when);
+    ok("io-flusher", prctl(58 /* PR_GET_IO_FLUSHER */, 0L, 0L, 0L, 0L) == 1, when);
 }
 
 int main(void) {
@@ -60,6 +62,8 @@ int main(void) {
     }
     prctl(PR_SET_TIMERSLACK, 1234L);
     prctl(PR_SET_THP_DISABLE, 1L, 0L, 0L, 0L);
+    prctl(65 /* PR_SET_MDWE */, 1L, 0L, 0L, 0L);
+    prctl(57 /* PR_SET_IO_FLUSHER */, 1L, 0L, 0L, 0L);
     look("before");
     FILE *f = fopen("/realmnt/ready", "w");
     if (f == NULL)

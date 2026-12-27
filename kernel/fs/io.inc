@@ -1038,6 +1038,9 @@ static bool ioctl_user_arg_needs_read(dword_t cmd) {
         case TIOCGWINSZ_:
         case TIOCGPTN_:
         case TIOCGPKT_:
+        case TCGETA_:
+        case TIOCGSOFTCAR_:
+        case TIOCGETD_:
         case FIONREAD_:
         case RNDGETENTCNT_:
             return false;
@@ -1057,6 +1060,12 @@ static bool ioctl_user_arg_needs_write(dword_t cmd) {
         case TIOCSPGRP_:
         case TIOCSPTLCK_:
         case TIOCPKT_:
+        case TCSETA_:
+        case TCSETAW_:
+        case TCSETAF_:
+        case TIOCSTI_:
+        case TIOCSSOFTCAR_:
+        case TIOCSETD_:
             return false;
         default:
             return true;
@@ -1260,6 +1269,68 @@ static int ppc64_termios_ioctl(struct fd *fd, dword_t cmd, guest_addr_t arg, boo
     return fd->ops->ioctl(fd, gen, &t2);
 }
 
+#define FIGETBSZ_ 0x2
+#define FIOQSIZE_ 0x5460
+#define FICLONE_ 0x40049409
+#define FICLONERANGE_ 0x4020940d
+#define FS_IOC_FIEMAP_ 0xc020660b
+
+// FICLONE and FICLONERANGE: no filesystem here shares a file's blocks, and
+// Linux says which of the ways to refuse it is. `cp --reflink` reads it.
+static int file_clone(struct fd *fd, fd_t src_f) {
+    struct fd *src = f_get_retain(src_f);
+    if (src == NULL)
+        return _EBADF;
+    int err = _EOPNOTSUPP;
+    if (src->flags & O_PATH_)
+        err = _EBADF;
+    else if (src->mount != fd->mount)
+        err = _EXDEV;
+    else if (S_ISDIR(src->type) || S_ISDIR(fd->type))
+        err = _EISDIR;
+    else if (!S_ISREG(src->type) || !S_ISREG(fd->type))
+        err = _EINVAL;
+    else if ((src->flags & O_ACCMODE_) == O_WRONLY_ || (fd->flags & O_ACCMODE_) == O_RDONLY_ || (fd->flags & O_APPEND_))
+        err = _EBADF;
+    fd_close(src);
+    return err;
+}
+
+// What Linux's do_vfs_ioctl answers for a file of any filesystem.
+static bool file_ioctl(struct fd *fd, dword_t cmd, guest_addr_t arg, int *res) {
+    switch (cmd) {
+        case FIGETBSZ_:
+        case FIOQSIZE_: {
+            // (FIOQSIZE is the space it takes, for a file, directory or link.)
+            if (cmd == FIOQSIZE_ && !S_ISREG(fd->type) && !S_ISDIR(fd->type) && !S_ISLNK(fd->type)) {
+                *res = _ENOTTY;
+                return true;
+            }
+            struct statbuf stat = {};
+            *res = generic_fstat(fd, &stat);
+            if (*res < 0)
+                return true;
+            dword_t block = stat.blksize != 0 ? stat.blksize : PAGE_SIZE;
+            qword_t space = (qword_t) stat.blocks * 512;
+            if (cmd == FIGETBSZ_ ? user_put(arg, block) : user_put(arg, space))
+                *res = _EFAULT;
+            return true;
+        }
+        case FICLONE_:
+            *res = file_clone(fd, (fd_t) arg);
+            return true;
+        case FICLONERANGE_: {
+            sqword_t src_f;
+            *res = user_get(arg, src_f) ? _EFAULT : file_clone(fd, (fd_t) src_f);
+            return true;
+        }
+        case FS_IOC_FIEMAP_:
+            *res = _EOPNOTSUPP;
+            return true;
+    }
+    return false;
+}
+
 static dword_t sys_ioctl_common(fd_t f, dword_t cmd, guest_addr_t arg) {
     STRACE("ioctl(%d, 0x%x, %#llx)", f, cmd, (unsigned long long) arg);
     struct fd *fd = f_get_io(f);
@@ -1306,7 +1377,8 @@ static dword_t sys_ioctl_common(fd_t f, dword_t cmd, guest_addr_t arg) {
 
     dword_t res = 0;
     TASK_MAY_BLOCK {
-        res = fd_ioctl(fd, cmd, arg);
+        int file_res;
+        res = file_ioctl(fd, cmd, arg, &file_res) ? (dword_t) file_res : fd_ioctl(fd, cmd, arg);
     }
     return res;
 }

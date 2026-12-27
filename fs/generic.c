@@ -1372,6 +1372,7 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     if (!S_ISDIR(fd->type) && flags & O_DIRECTORY_)
         goto error;
     // Creation is reported before the open that caused it, as in Linux.
+    fd->created = created;
     if (created) {
         notify_created(guest_path, S_ISDIR(fd->type));
         // Made, and then not opened, as on Linux: the two are separate rights.

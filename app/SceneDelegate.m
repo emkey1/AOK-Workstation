@@ -19,11 +19,16 @@
 #import "WorkspaceViewController.h"
 
 TerminalViewController *currentTerminalViewController = NULL;
+// The window last in front: the one a saved session is remembered by.
+static __weak UIWindow *ishLastShownWindow;
 
 @interface SceneDelegate ()
 
 @property NSString *terminalUUID;
 @property BOOL waitingForInitialRootImport;
+// Opened for one thing in particular: a quick action, a Shortcut, a window the
+// Workspace asked for. Such a window stays what it is.
+@property (nonatomic) BOOL openedForActivity;
 // Archives a cold launch was opened with, offered once the scene is active.
 @property (nonatomic, copy, nullable) NSArray<UIOpenURLContext *> *pendingURLContexts API_AVAILABLE(ios(13.0));
 
@@ -107,8 +112,7 @@ static void ISHWindowRememberRoot(UIWindow *window, UIViewController *root) {
         objc_setAssociatedObject(window, kISHWindowTerminalRootKey, root, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void ISHWindowTransitionToRoot(UIWindow *window, UIViewController *newRoot) {
-    ISHWindowRememberRoot(window, window.rootViewController);
+static void ISHWindowSetRoot(UIWindow *window, UIViewController *newRoot) {
     [UIView transitionWithView:window
                       duration:0.3
                        options:UIViewAnimationOptionTransitionCrossDissolve
@@ -126,6 +130,91 @@ static void ISHWindowTransitionToRoot(UIWindow *window, UIViewController *newRoo
     currentTerminalViewController = [newRoot isKindOfClass:TerminalViewController.class]
         ? (TerminalViewController *) newRoot
         : NULL;
+    ishLastShownWindow = window;
+}
+
+static void ISHWindowTransitionToRoot(UIWindow *window, UIViewController *newRoot) {
+    ISHWindowRememberRoot(window, window.rootViewController);
+    ISHWindowSetRoot(window, newRoot);
+}
+
+// ---- the mode a saved session comes back in --------------------------------
+
+static NSString *const ISHSceneModeTerminal = @"terminal";
+static NSString *const ISHSceneModeWorkspace = @"workspace";
+static NSString *const ISHSceneModeWayland = @"wayland";
+
+// nil for a root that is none of the three (Settings, the filesystem picker).
+static NSString *ISHWindowModeName(UIWindow *window) {
+    UIViewController *root = window.rootViewController;
+    if (ISHViewControllerIsWorkspaceRoot(root))
+        return ISHSceneModeWorkspace;
+    if ([root isKindOfClass:TerminalViewController.class])
+        return ISHSceneModeTerminal;
+    if ([root isKindOfClass:DisplayViewController.class])
+        return ISHSceneModeWayland;
+    return nil;
+}
+
+void ISHSceneRecordModeForSessionImage(NSString *imagePath) {
+    if (imagePath.length == 0)
+        return;
+    NSString *path = [imagePath.stringByDeletingPathExtension stringByAppendingPathExtension:@"mode"];
+    void (^record)(void) = ^{
+        NSString *mode = ISHWindowModeName(ishLastShownWindow);
+        // An earlier save's, under this name, is not this one's.
+        if (mode == nil || ![mode writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil])
+            [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    };
+    if (NSThread.isMainThread) {
+        record();
+        return;
+    }
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        record();
+        dispatch_semaphore_signal(done);
+    });
+    // Bounded, as the layout's wait is: a save does not hang on this.
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (2 * NSEC_PER_SEC)));
+}
+
+BOOL ISHWindowResumeInSavedMode(UIWindow *window, NSString *imageToConsume) {
+    NSString *image = ISHSessionResumeChoicePath();
+    if (window == nil || image.length == 0)
+        return NO;
+    id delegate = window.windowScene.delegate;
+    if (![delegate isKindOfClass:SceneDelegate.class] || ((SceneDelegate *) delegate).openedForActivity)
+        return NO;
+    NSString *path = [image.stringByDeletingPathExtension stringByAppendingPathExtension:@"mode"];
+    NSString *mode = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    if (mode.length == 0 || [mode isEqualToString:ISHWindowModeName(window)])
+        return NO;
+    if (![@[ISHSceneModeTerminal, ISHSceneModeWorkspace, ISHSceneModeWayland] containsObject:mode])
+        return NO;
+    // The guest first: the mode's own launch work asks it whether it was
+    // resumed. A boot that fails, or a session that could not be restored, is
+    // the caller's to deal with, where the window is.
+    if ([AppDelegate ensureBooted] < 0 || ISHSessionRestoredImagePath() == nil)
+        return NO;
+    [ISHDiagnosticsStore recordBreadcrumb:@"scene.mode.resumed"
+                                  details:@{@"from": ISHWindowModeName(window) ?: @"", @"to": mode}];
+    // Next turn of the run loop: the question's sheet is still going away, and
+    // belongs to the controller being replaced. That one never started anything
+    // and is not kept to go back to.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([mode isEqualToString:ISHSceneModeWorkspace]) {
+            ISHWindowSetRoot(window, ISHCreateWorkspaceNavigationControllerForTool(nil));
+        } else if ([mode isEqualToString:ISHSceneModeWayland]) {
+            ISHWindowSetRoot(window, CreateStandaloneDisplayViewController());
+        } else {
+            TerminalViewController *terminal = CreateTerminalViewController();
+            ISHWindowSetRoot(window, terminal);
+            [terminal startNewSession];
+        }
+        ISHSessionConsumeResumedImage(imageToConsume);
+    });
+    return YES;
 }
 
 void ISHWindowShowWorkspace(UIWindow *window) {
@@ -519,6 +608,7 @@ static void ISHSceneOfferRootArchiveImports(UIWindow *window, NSArray<UIOpenURLC
                                             @"recovery": @([NSUserDefaults.standardUserDefaults boolForKey:@"recovery"])}];
     EnsureSceneWindow(self, scene);
     NSUserActivity *requestedActivity = SceneEffectiveRequestedActivity(session, connectionOptions);
+    self.openedForActivity = connectionOptions.userActivities.count != 0 || connectionOptions.shortcutItem != nil;
 
     BOOL wantsDiagnostics =
         [NSUserDefaults.standardUserDefaults boolForKey:kPreferenceOpenDiagnosticsOnLaunchKey];
@@ -845,6 +935,7 @@ BOOL ISHApplyShortcutActivityToConnectedScene(NSUserActivity *activity) {
     } else {
         currentTerminalViewController = NULL;
     }
+    ishLastShownWindow = self.window;
     ISHScheduleDeferredFileProviderDomainSyncRelease();
     ISHScheduleLaunchJournalCompletion(@{@"rootController": NSStringFromClass(rootViewController.class) ?: @"unknown",
                                          @"session": scene.session.persistentIdentifier ?: @""});

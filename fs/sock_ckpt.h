@@ -107,6 +107,9 @@ struct sock_ckpt_desc {
     // Those of fs/sock/opttab.c's table that were set.
     uint32_t kept_count;
     struct { uint32_t level, option; int64_t value; } kept[64];
+    // The multicast groups it was in (struct sock_mcast, fs/sock/mcast.c).
+    uint32_t mcast_count;
+    struct { uint32_t v6, kind, ifindex, ifaddr; uint8_t group[16], source[16]; } mcast[32];
 
     // A bound AF_LOCAL socket's filesystem node: its mode, owner and group.
     // The bind is replayed, which makes a NEW node with the restoring task's

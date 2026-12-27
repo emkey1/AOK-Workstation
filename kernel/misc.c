@@ -27,6 +27,13 @@
 #define PRCTL_SET_THP_DISABLE_ 41
 #define PRCTL_GET_THP_DISABLE_ 42
 #define PRCTL_GET_TIMERSLACK_ 30
+#define PRCTL_GET_TSC_ 25
+#define PRCTL_SET_TSC_ 26
+#define PRCTL_TSC_ENABLE_ 1
+#define PRCTL_SET_IO_FLUSHER_ 57
+#define PRCTL_GET_IO_FLUSHER_ 58
+#define PRCTL_SET_MDWE_ 65
+#define PRCTL_GET_MDWE_ 66
 #define PRCTL_SET_MM_ 35
 #define PRCTL_SET_CHILD_SUBREAPER_ 36
 #define PRCTL_GET_CHILD_SUBREAPER_ 37
@@ -271,6 +278,42 @@ int_t sys_prctl_guest(dword_t option, qword_t arg2, qword_t arg3, qword_t arg4, 
             if (arg2 != 0 || arg3 != 0 || arg4 != 0 || arg5 != 0)
                 return _EINVAL;
             return atomic_load(&current->group->thp_disabled);
+        // Reading the cycle counter is allowed, and cannot be forbidden here.
+        case PRCTL_GET_TSC_: {
+            if (current->abi == GUEST_ABI_RISCV64 || current->abi == GUEST_ABI_PPC64)
+                return _EINVAL;
+            dword_t enabled = PRCTL_TSC_ENABLE_;
+            return user_put((guest_addr_t) arg2, enabled) ? _EFAULT : 0;
+        }
+        case PRCTL_SET_TSC_:
+            if (current->abi == GUEST_ABI_RISCV64 || current->abi == GUEST_ABI_PPC64)
+                return _EINVAL;
+            return arg2 == PRCTL_TSC_ENABLE_ ? 0 : _EINVAL;
+        case PRCTL_SET_IO_FLUSHER_:
+        case PRCTL_GET_IO_FLUSHER_:
+            if (!current_capable(CAP_SYS_RESOURCE_))
+                return _EPERM;
+            if (arg3 != 0 || arg4 != 0 || arg5 != 0 || (option == PRCTL_GET_IO_FLUSHER_ ? arg2 != 0 : arg2 > 1))
+                return _EINVAL;
+            if (option == PRCTL_GET_IO_FLUSHER_)
+                return current->io_flusher;
+            current->io_flusher = arg2 != 0;
+            return 0;
+        case PRCTL_GET_MDWE_:
+            if (arg2 != 0 || arg3 != 0 || arg4 != 0 || arg5 != 0)
+                return _EINVAL;
+            return (int_t) atomic_load(&current->mm->mdwe);
+        case PRCTL_SET_MDWE_: {
+            if (arg3 != 0 || arg4 != 0 || arg5 != 0 ||
+                    (arg2 & ~(qword_t) (MDWE_REFUSE_EXEC_GAIN | MDWE_NO_INHERIT)) != 0 ||
+                    arg2 == MDWE_NO_INHERIT)
+                return _EINVAL;
+            // Once said it stays said.
+            unsigned before = 0;
+            if (atomic_compare_exchange_strong(&current->mm->mdwe, &before, (unsigned) arg2) || before == arg2)
+                return 0;
+            return _EPERM;
+        }
         case PRCTL_GET_TID_ADDRESS_: {
             guest_addr_t address = current->clear_tid;
             dword_t address32 = (dword_t) address;

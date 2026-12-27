@@ -12,6 +12,7 @@
 #import "UserPreferences.h"
 #import "NSObject+SaneKVO.h"
 #import "UIViewController+Extras.h"
+#import "UIApplication+OpenURL.h"
 #import "SceneDelegate.h"
 #import "WorkspaceViewController.h"
 #import <GameController/GameController.h>
@@ -20,6 +21,7 @@
 #include "kernel/init.h"
 #include "kernel/task.h"
 #include "kernel/calls.h"
+#include "kernel/checkpoint.h"
 #include "kernel/fs.h"
 #include "fs/devices.h"
 #include "fs/path.h"
@@ -291,6 +293,7 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
     // The image the user asked to be rid of, held until there is a running
     // session to show for it (see ISHSessionConsumeResumedImage).
     NSString *_Nullable _pendingResumeImageToConsume;
+    BOOL _savingSession; // Save Session Now is under way
     BOOL _didAskSessionResumeChoice; // the sheet is up; don't stack a second one
 
     // A prior session we've asked to tear down but haven't yet confirmed is
@@ -987,6 +990,8 @@ static void DisplayParkSession(Terminal *terminal, int pid, NSString *_Nullable 
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (strongSelf == nil)
                 return;
+            if (strongSelf.standaloneMode && ISHWindowResumeInSavedMode(strongSelf.view.window, imageToConsume))
+                return;
             strongSelf->_pendingResumeImageToConsume = imageToConsume;
             [strongSelf startGuestSession];
         });
@@ -1479,6 +1484,51 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
     }];
 }
 
+// Command-S, as in the terminal and the Workspace. In a Workspace window the
+// Workspace's own command answers it.
+- (nullable NSArray<UIKeyCommand *> *)keyCommands {
+    if (self.workspaceHostViewController != nil || !UserPreferences.shared.shouldSuspendToDisk)
+        return super.keyCommands;
+    UIKeyCommand *save = [UIKeyCommand keyCommandWithInput:@"s"
+                                             modifierFlags:UIKeyModifierCommand
+                                                    action:@selector(saveSessionFromKeyCommand:)];
+    save.discoverabilityTitle = NSLocalizedString(@"Save Session", @"Hardware keyboard shortcut title");
+    if (@available(iOS 15, *))
+        save.wantsPriorityOverSystemBehavior = YES;
+    return [super.keyCommands ?: @[] arrayByAddingObject:save];
+}
+
+- (void)saveSessionFromKeyCommand:(nullable __unused id)sender {
+    if (_savingSession)
+        return;
+    __weak typeof(self) weakSelf = self;
+    ISHSaveSessionThen(self, ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf != nil)
+            strongSelf->_savingSession = YES;
+    }, ^(int err, const struct checkpoint_status *ck) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf == nil)
+            return;
+        strongSelf->_savingSession = NO;
+        if (strongSelf.presentedViewController != nil)
+            return;
+        if (err != 0) {
+            ISHPresentSessionNotSavedAlert(strongSelf, ck);
+            return;
+        }
+        // Said out loud: there is no button on this screen to show it on.
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:NSLocalizedString(@"Session saved", @"Alert title")
+                             message:[NSString stringWithFormat:NSLocalizedString(@"%lu processes written. The next launch resumes here.", @"Session saved message; %lu is a process count"), ck->tasks]
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button")
+                                                  style:UIAlertActionStyleCancel
+                                                handler:nil]];
+        [strongSelf presentViewController:alert animated:YES completion:nil];
+    });
+}
+
 - (void)menuPipTapped:(UIButton *)sender {
     ISHActionSheet *sheet = [ISHActionSheet actionSheetWithTitle:NSLocalizedString(@"Wayland Display", @"Action sheet title for the Wayland display menu") message:nil];
     __weak typeof(self) weakSelf = self;
@@ -1625,6 +1675,30 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
         [weakSelf _presentDesktopAppearanceMenuFromView:sender];
     }];
     if (workspace == nil) {
+        // The Workspace and the terminal each have these in a menu of their own.
+        if (UserPreferences.shared.shouldSuspendToDisk) {
+            [sheet addActionWithTitle:NSLocalizedString(@"Save Session Now", @"Session menu action")
+                                style:UIAlertActionStyleDefault
+                              handler:^(__unused UIAlertAction *action) {
+                [weakSelf saveSessionFromKeyCommand:nil];
+            }];
+            [sheet addActionWithTitle:NSLocalizedString(@"Suspend and Exit", @"Session menu action")
+                                style:UIAlertActionStyleDefault
+                              handler:^(__unused UIAlertAction *action) {
+                // After the sheet is gone: the question is an alert here too.
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    DisplayViewController *display = weakSelf;
+                    if (display != nil)
+                        ISHSuspendAndExitAfterAsking(display, nil, nil);
+                });
+            }];
+        } else {
+            [sheet addActionWithTitle:NSLocalizedString(@"Turn On Suspend to Disk…", @"Session menu action")
+                                style:UIAlertActionStyleDefault
+                              handler:^(__unused UIAlertAction *action) {
+                [UIApplication openURL:UIApplicationOpenSettingsURLString];
+            }];
+        }
         [sheet addActionWithTitle:NSLocalizedString(@"Open Workspace…", @"Wayland display menu action")
                             style:UIAlertActionStyleDefault
                           handler:^(__unused UIAlertAction *action) {

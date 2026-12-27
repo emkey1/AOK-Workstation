@@ -52,7 +52,18 @@ struct mm {
     // CPU number (kernel/rseq.c): a thread takes the least used, so none
     // shares one while there are CPUs enough to go round.
     _Atomic uint16_t rseq_cpu_users[64];
+    // PR_SET_MDWE's bits (MDWE_*): nothing may be mapped writable and
+    // executable, nor made executable later. systemd's MemoryDenyWriteExecute=.
+    _Atomic unsigned mdwe;
 };
+
+#define MDWE_REFUSE_EXEC_GAIN 1
+#define MDWE_NO_INHERIT 2
+// The bits a fork's child or a new program starts with.
+static inline unsigned mdwe_inherited(const struct mm *mm) {
+    unsigned bits = mm != NULL ? atomic_load(&mm->mdwe) : 0;
+    return bits & MDWE_NO_INHERIT ? 0 : bits;
+}
 
 // Create a new address space
 struct mm *mm_new(enum guest_abi abi);

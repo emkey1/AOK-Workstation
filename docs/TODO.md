@@ -1096,9 +1096,23 @@ kernel not to have the feature, which is right.
 `loginuid` and `sessionid` (no audit), `attr/` (no security module),
 `stack`.
 
-**`fcntl` has no leases.** F_SETLEASE is EINVAL, and so are the
-F_SET_RW_HINT ones. `pipe2(O_DIRECT)`, a pipe of packets, is not there either.
-Samba asks for leases and does without.
+**`fcntl` has no leases.** F_SETLEASE is EINVAL. `pipe2(O_DIRECT)`, a pipe of
+packets, is not there either. Samba asks for leases and does without.
+
+**What a sweep of ioctl, fcntl, prctl and socket option numbers against Linux
+6.18 (2026-12-27) found refused and left.** No known program needs one.
+TIOCVHANGUP and vhangup(2) (which succeeds and does nothing) do not hang a
+terminal up. prctl: PR_MCE_KILL, the KSM ones, PR_SET_TAGGED_ADDR_CTRL and the
+arm64 vector and pointer-authentication ones. Sockets: IP_LOCAL_PORT_RANGE,
+SO_RCVPRIORITY, SO_PASSRIGHTS, SO_CNX_ADVICE, TCP_REPAIR, TCP_FASTOPEN_KEY,
+TCP_ZEROCOPY_RECEIVE, UDP-Lite's coverage; on raw IPv4 sockets IP_PKTINFO,
+IP_RECVTOS, IP_ROUTER_ALERT and IP_CHECKSUM; on raw IPv6 ones IPV6_CHECKSUM;
+the IPV6_2292 options; setting a virtual interface's queue length. SIOCOUTQNSD
+counts what was sent and not acknowledged too, which the host does not tell
+apart. FIEMAP and reflinks are refused by name, as on a filesystem without them.
+IP_MSFILTER and MCAST_MSFILTER (a group's sources all at once); and a source
+refused with MCAST_BLOCK_SOURCE is heard all the same, because macOS and iOS
+take the block and deliver (seen with a plain Mac program on macOS 27.2).
 
 **Signal-driven I/O (fs/fasync.c) differs from Linux in small ways.** An owner is
 kept by number, so one that has exited and whose number is used again is
@@ -1525,32 +1539,6 @@ why ~20 earlier attempts found nothing.
 booted, so it refuses cleanly rather than relying on the scope check; and the
 `list_remove`/`list_for_each_entry` NULL class below.
 
-### The Desktops applet's default height under-counts its action buttons
-
-Noticed 2026-09-12 while adding the Session button, and **pre-existing** -- left
-alone rather than changed under an unrelated commit.
-
-`ISHWorkspaceWorkspacesContentSize` (app/WorkspaceViewController.m) derives the
-applet's preferred size from its contents, but carries a single
-`actionsHeight` term (36pt phone / 44pt otherwise) while `_contentStack`
-receives more than one action row in the classic style:
-
-- **classic**: `_newWorkspaceButton`, `_closeHiddenButton`, `_sessionButton`,
-  `listCard` -- three buttons, one term (plus the `sessionHeight` term added
-  with the Session button, so the shortfall is the *second* of the two older
-  buttons).
-- **modern**: `layoutRow`, `_sessionButton`, `listCard` -- covered correctly by
-  `actionsHeight` + `sessionHeight`.
-
-The consequence is cosmetic: this is the preferred/fallback size for a window
-the user can resize, so the applet opens a little shorter than its contents in
-the classic style and the bottom button sits tight against the edge.
-
-**Next step.** Replace the fixed `actionsHeight` with a count of the action
-rows actually added, so the two styles cannot drift apart again -- the same
-bug will recur the next time a button is added to one branch and not the
-other.
-
 ### Tracing a native program: what a tracer still cannot see
 
 Found 2026-09-25 while fixing gdb's `startup-with-shell` under
@@ -1655,8 +1643,6 @@ now also fails a sleep or poll-family case that returns late.
 
 ### Timers and timed waits: what is still open
 
-- **Multicast groups a socket had joined are not joined again** by a restore.
-  Its other options are kept (fs/sock/ckpt.c, `tests/manual/checkpoint_sockopts.sh`).
 - **timer_create on another process's CPU clock** (clock_getcpuclockid of
   another pid) is EINVAL; Linux allows it. Any thread of the caller's own
   process works.
@@ -1706,39 +1692,6 @@ not known. Candidates, none checked:
 Wayland applet open, and compare the image size, the `session.*` breadcrumb
 timestamps in Diagnostics, and an `ISH_CHECKPOINT_DEBUG` trace of which task
 the freezer waits on.
-
-### Restore should come back in the mode it was saved in
-
-**Established.**
-- The launch mode comes only from the Settings "Initial Window" preference.
-  SceneDelegate.m reads it through `ISHShouldLaunchWaylandDisplayAtStartup()`
-  and `ISHShouldLaunchWorkspaceAtStartup()`.
-- A suspend records the Workspace arrangement next to its image
-  (`ISHWorkspaceCaptureLayoutForSuspend`). It does not record which mode was on
-  screen.
-- So a session saved in Wayland mode and resumed with the preference set to
-  Workspace comes back in Workspace, and the reverse.
-
-**Next step.** Record the on-screen mode (shell, Workspace, or standalone
-Wayland) beside the image, the same way the layout is filed. On a resume,
-choose the window from that record instead of the preference, and use the
-preference only for a fresh boot.
-
-### Wayland mode has no quick way to suspend or checkpoint
-
-**Established.** Shell mode has a Save Session button and a Cmd+S key command
-(TerminalViewController.m, TerminalView.m). Workspace has "Save Session" in its
-root menu (WorkspaceViewController.m). The standalone Wayland display
-(DisplayViewController) has neither. Its only suspend path is backgrounding the
-app with Suspend to Disk on.
-
-**Next step.** Give the standalone display the same two actions the others
-have, "Save Session Now" and "Suspend and Exit" (`ISHSuspendSessionSaveNow`,
-`ISHSuspendSessionSuspendAndExit`). Offer them as an on-screen control that
-does not cover the desktop, plus a key command. Cmd+S matches shell mode and
-looks free there: DisplayRFBView forwards only Cmd+= + - 0 to the guest, and
-deliberately not Cmd+letter. Confirm it does not also reach the Wayland
-session before claiming it.
 
 ## Deferred on purpose
 

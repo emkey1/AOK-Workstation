@@ -925,6 +925,9 @@ struct task {
     bool cpu_clock_ended;
     // A reaped leader's: its process's terminal, still to be let go of.
     struct tty *dead_tty;
+    // PR_SET_IO_FLUSHER: a FUSE daemon's word that memory reclaim may wait on
+    // it. Kept for PR_GET_IO_FLUSHER; reclaim here waits on no guest program.
+    bool io_flusher;
 };
 
 // The deadline of a relative timeout, kept across a freeze (kernel/time.c).

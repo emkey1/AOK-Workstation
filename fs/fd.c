@@ -490,6 +490,10 @@ void fdtable_do_cloexec(struct fdtable *table) {
 #define F_SETOWN_EX_ 15
 #define F_GETLEASE_ 1025
 #define F_DUPFD_QUERY_ 1027
+#define F_CREATED_QUERY_ 1028
+#define F_GET_RW_HINT_ 1035
+#define F_SET_RW_HINT_ 1036
+#define RWH_WRITE_LIFE_EXTREME_ 5
 #define F_SETPIPE_SZ_ 1031
 #define F_GETPIPE_SZ_ 1032
 #define F_GETOWN_EX_ 16
@@ -693,6 +697,30 @@ int fd_setflags(struct fd *fd, int flags) {
     return 0;
 }
 
+// F_GET_RW_HINT and F_SET_RW_HINT: how long what is written to the file is
+// expected to live. A note for a disk that sorts its writes by it, and RocksDB
+// reads its own back; the file keeps it while anyone has it open.
+static int fcntl_write_hint(struct fd *fd, guest_addr_t arg, bool set) {
+    qword_t hint = fd->inode != NULL ? atomic_load(&fd->inode->write_hint) : fd->write_hint;
+    if (!set)
+        return user_put(arg, hint) ? _EFAULT : 0;
+    struct statbuf stat = {};
+    int err = generic_fstat(fd, &stat);
+    if (err < 0)
+        return err;
+    if (current->fsuid != stat.uid && !capable_wrt_inode(&stat, CAP_FOWNER_))
+        return _EPERM;
+    if (user_get(arg, hint))
+        return _EFAULT;
+    if (hint > RWH_WRITE_LIFE_EXTREME_)
+        return _EINVAL;
+    if (fd->inode != NULL)
+        atomic_store(&fd->inode->write_hint, hint);
+    else
+        fd->write_hint = hint;
+    return 0;
+}
+
 static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool guest64_locks) {
     struct fdtable *table = current->files;
     struct fd *fd = f_get_retain(f);
@@ -718,6 +746,11 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
     const size_t flock32_guest_size = offsetof(struct flock32_, comm);
     fd_t new_f;
     dword_t ret;
+    // A 64-bit program has no other lock commands than the plain ones.
+    if (guest64_locks && (cmd == F_GETLK64_ || cmd == F_SETLK64_ || cmd == F_SETLKW64_)) {
+        fd_close(fd);
+        return _EINVAL;
+    }
     switch (cmd) {
         case F_DUPFD_:
             STRACE("fcntl(%d, F_DUPFD, %d)", f, arg);
@@ -1047,6 +1080,15 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
                 fd_close(other);
             break;
         }
+        case F_CREATED_QUERY_:
+            STRACE("fcntl(%d, F_CREATED_QUERY)", f);
+            ret = fd->created;
+            break;
+        case F_GET_RW_HINT_:
+        case F_SET_RW_HINT_:
+            STRACE("fcntl(%d, %s_RW_HINT)", f, cmd == F_GET_RW_HINT_ ? "F_GET" : "F_SET");
+            ret = (dword_t) fcntl_write_hint(fd, arg, cmd == F_SET_RW_HINT_);
+            break;
         case F_SETPIPE_SZ_:
             STRACE("fcntl(%d, F_SETPIPE_SZ, %d)", f, (int) arg);
             ret = (dword_t) pipe_set_capacity(fd, (dword_t) arg);

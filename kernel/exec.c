@@ -164,6 +164,7 @@ static int native_dispatch_exec(struct fd *fd, struct exec_args argv, struct exe
         free(native_envp);
         return _ENOMEM;
     }
+    atomic_store(&native_mm->mdwe, mdwe_inherited(current->mm));
     // /proc/<pid>/exe should name what was exec'd. Inheriting the mm meant it
     // named the PARENT's binary -- /bin/busybox for anything a shell started --
     // which is worse than either the truth or nothing. For a #! script this is

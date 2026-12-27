@@ -196,6 +196,13 @@ void ISHSuspendSessionConfirmGPUThen(UIViewController * _Nullable host, NSString
 struct checkpoint_status;
 void ISHSaveSessionThen(UIViewController *_Nonnull host, void (^_Nullable started)(void),
                         void (^_Nullable finished)(int err, const struct checkpoint_status *_Nonnull ck));
+// What every "Suspend and Exit" does: asks whether to, asks about the GPU, then
+// saves and stops the guest off the main thread. The final screen says it worked;
+// a failure is put up as an alert on `host`. `started` runs once it is agreed and
+// `finished` on the main queue after it, before that alert, which waits for the
+// block it is given to be called. Either may be nil. Main thread.
+void ISHSuspendAndExitAfterAsking(UIViewController *_Nonnull host, void (^_Nullable started)(void),
+                                  void (^_Nullable finished)(void (^_Nonnull proceed)(void)));
 // "Session not saved", giving the refusal the checkpoint recorded, if any.
 void ISHPresentSessionNotSavedAlert(UIViewController *_Nonnull host, const struct checkpoint_status *_Nonnull ck);
 
@@ -220,6 +227,8 @@ void ISHSessionSetCurrentSlot(NSString *_Nullable path);
 // The slot this launch should resume, chosen before the guest boots. nil means
 // start fresh, and the boot will not look for an image at all.
 void ISHSessionSetResumeChoice(NSString *_Nullable path);
+// That choice: the image to resume, or nil for a fresh start or no choice yet.
+NSString *_Nullable ISHSessionResumeChoicePath(void);
 // YES while nothing has been chosen and there is something to choose between.
 BOOL ISHSessionResumeChoicePending(void);
 

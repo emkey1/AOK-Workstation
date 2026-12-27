@@ -251,6 +251,7 @@ struct mm *mm_copy(struct mm *mm) {
     // child of an mlockall(MCL_FUTURE) parent maps unlocked, while the parent
     // still maps locked). Its entries start unlocked too (emu/memory.c).
     new_mm->mlockall_flags = 0;
+    atomic_store(&new_mm->mdwe, mdwe_inherited(mm));
     // Fix wrlock_init failing because it thinks it's reinitializing the same lock
     memset(&new_mm->mem.lock, 0, sizeof(new_mm->mem.lock));
     new_mm->refcount = 1;
@@ -742,6 +743,8 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
             (current->group->personality & READ_IMPLIES_EXEC_);
     if (exec_implied)
         prot |= P_EXEC;
+    if ((prot & P_EXEC) && (prot & P_WRITE) && atomic_load(&current->mm->mdwe) != 0)
+        return _EACCES;
     // Refuse guest memory growth when the app is close to its jetsam budget:
     // a runaway guest (e.g. a 10k-thread storm mapping a stack per thread)
     // must get clean ENOMEMs here rather than starving UIKit/libobjc into a
@@ -1593,6 +1596,17 @@ static int_t mprotect_grows_down(struct mem *mem, page_t *start, pages_t *pages)
     return 0;
 }
 
+// How much of a mapped range is executable already: what PR_SET_MDWE lets
+// stay so.
+static pages_t mprotect_already_exec_prefix(struct mem *mem, page_t start, pages_t pages) {
+    for (pages_t i = 0; i < pages; i++) {
+        unsigned flags;
+        if (!mprotect_page_flags(mem, start + i, &flags) || !(flags & P_EXEC))
+            return i;
+    }
+    return pages;
+}
+
 int_t sys_mprotect_guest(guest_addr_t addr, qword_t len, int_t prot) {
     STRACE("mprotect(%#llx, %#llx, 0x%x)", (unsigned long long) addr,
            (unsigned long long) len, prot);
@@ -1650,6 +1664,13 @@ int_t sys_mprotect_guest(guest_addr_t addr, qword_t len, int_t prot) {
         if (may_run < todo && exec_implied) {
             prot &= ~P_EXEC;
         } else if (may_run < todo) {
+            todo = may_run;
+            stop = _EACCES;
+        }
+    }
+    if ((prot & P_EXEC) && atomic_load(&current->mm->mdwe) != 0) {
+        pages_t may_run = prot & P_WRITE ? 0 : mprotect_already_exec_prefix(current->mem, start, todo);
+        if (may_run < todo) {
             todo = may_run;
             stop = _EACCES;
         }

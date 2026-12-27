@@ -638,6 +638,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
         err = _ENOMEM;
         goto out_free_interp;
     }
+    atomic_store(&new_mm->mdwe, mdwe_inherited(current->mm));
 
     // Every other thread in the group dies here and this thread takes over
     // the leader's identity, before anything becomes irreversible -- the

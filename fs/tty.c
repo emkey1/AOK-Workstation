@@ -1283,9 +1283,17 @@ static ssize_t tty_ioctl_size(int cmd) {
         // tcdrain/tcflow/tcsendbreak reach the kernel as these, and take their
         // argument BY VALUE rather than through a pointer -- so size 0, like
         // TCFLSH beside them, and not sizeof(dword_t).
-        case TCSBRK_: case TCXONC_:
+        case TCSBRK_: case TCXONC_: case TCSBRKP_:
+        case TIOCSBRK_: case TIOCCBRK_:
         case TIOCNOTTY_: case TIOCEXCL_: case TIOCNXCL_:
             return 0;
+        case TCGETA_: case TCSETA_: case TCSETAW_: case TCSETAF_:
+            return sizeof(struct termio_);
+        case TIOCSTI_:
+            return 1;
+        case TIOCGSOFTCAR_: case TIOCSSOFTCAR_:
+        case TIOCSETD_: case TIOCGETD_:
+            return sizeof(dword_t);
     }
     return -1;
 }
@@ -1615,6 +1623,47 @@ static int tty_mode_ioctl(struct tty *in_tty, int cmd, void *arg) {
             break;
         }
 
+        // struct termio: the low halves of the flags and the first eight
+        // control characters. What it cannot hold stays as it is.
+        case TCGETA_: {
+            struct termio_ *termio = arg;
+            memset(termio, 0, sizeof(*termio));
+            termio->iflags = (word_t) tty->termios.iflags;
+            termio->oflags = (word_t) tty->termios.oflags;
+            termio->cflags = (word_t) tty->termios.cflags;
+            termio->lflags = (word_t) tty->termios.lflags;
+            termio->line = tty->termios.line;
+            memcpy(termio->cc, tty->termios.cc, sizeof(termio->cc));
+            break;
+        }
+        case TCSETAF_:
+            tty->bufsize = 0;
+            notify(&tty->consumed);
+            tty_input_unthrottle(tty);
+                FALLTHROUGH;
+        case TCSETAW_:
+        case TCSETA_: {
+            struct termio_ *termio = arg;
+            tty->termios.iflags = (tty->termios.iflags & 0xffff0000u) | termio->iflags;
+            tty->termios.oflags = (tty->termios.oflags & 0xffff0000u) | termio->oflags;
+            tty->termios.cflags = (tty->termios.cflags & 0xffff0000u) | termio->cflags;
+            tty->termios.lflags = (tty->termios.lflags & 0xffff0000u) | termio->lflags;
+            tty->termios.line = termio->line;
+            memcpy(tty->termios.cc, termio->cc, sizeof(termio->cc));
+            if (!(tty->termios.iflags & IXON_) && tty->stopped && !tty->tco_stopped)
+                tty_start_output_locked(tty);
+            break;
+        }
+        case TIOCGSOFTCAR_:
+            *(dword_t *) arg = (tty->termios.cflags & CLOCAL_) != 0;
+            break;
+        case TIOCSSOFTCAR_:
+            if (*(dword_t *) arg)
+                tty->termios.cflags |= CLOCAL_;
+            else
+                tty->termios.cflags &= ~(dword_t) CLOCAL_;
+            break;
+
         case TIOCGWINSZ_:
             *(struct winsize_ *) arg = tty->winsize;
             break;
@@ -1650,7 +1699,9 @@ static bool tty_ioctl_modifies_terminal(int cmd) {
         // have taken SIGTTOU (or EIO, when the group is orphaned). musl still
         // sends TCSETS, which is why the musl roots never showed it.
         case TCSETS2_: case TCSETSW2_: case TCSETSF2_:
-        case TCFLSH_: case TCSBRK_: case TCXONC_:
+        case TCSETA_: case TCSETAW_: case TCSETAF_:
+        case TCFLSH_: case TCSBRK_: case TCXONC_: case TCSBRKP_:
+        case TIOCSBRK_: case TIOCCBRK_: case TIOCSETD_:
         case TIOCSPGRP_:
             return true;
     }
@@ -1663,6 +1714,21 @@ static int tty_ioctl(struct fd *fd, int cmd, void *arg) {
     // Filled in by TIOCNOTTY when it hangs a session up; sent below, after
     // tty->lock is released.
     struct tty_hangup_targets hup = { .fg_group = 0, .session = 0 };
+    if (cmd == TIOCSTI_) {
+        // Typing for the user. As a Linux with dev.tty.legacy_tiocsti off,
+        // which is how the distributions build it: root's to do, since a
+        // program in a sandbox could otherwise type commands into the shell
+        // that started it.
+        if (!current_capable(CAP_SYS_ADMIN_))
+            return _EIO;
+        lock(&tty->lock, 0);
+        bool dead = tty_fd_hung_up(fd) || tty->driver == &pty_master;
+        unlock(&tty->lock);
+        if (dead)
+            return _EIO;
+        ssize_t typed = tty_input(tty, arg, 1, false);
+        return typed < 0 && typed != _EAGAIN ? (int) typed : 0;
+    }
     lock(&tty->lock, 0);
     if (tty_fd_hung_up(fd)) {
         unlock(&tty->lock);
@@ -1701,6 +1767,9 @@ static int tty_ioctl(struct fd *fd, int cmd, void *arg) {
             };
             break;
 
+        case TCSBRKP_:
+        case TIOCSBRK_:
+        case TIOCCBRK_:
         case TCSBRK_:
             // tcdrain(fd) is TCSBRK with arg 1; tcsendbreak() is arg 0, which
             // asks for a break condition on the line. There is no line: a pty
@@ -1754,6 +1823,15 @@ static int tty_ioctl(struct fd *fd, int cmd, void *arg) {
             break;
         case TIOCGEXCL_:
             *(dword_t *) arg = tty->excl;
+            break;
+
+        // The line discipline: there is the ordinary one, N_TTY (0).
+        case TIOCGETD_:
+            *(dword_t *) arg = 0;
+            break;
+        case TIOCSETD_:
+            if (*(dword_t *) arg != 0)
+                err = _EINVAL;
             break;
 
         case TIOCNOTTY_:

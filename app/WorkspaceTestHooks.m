@@ -694,19 +694,46 @@ static void ISHWorkspaceTestRun(NSString *line) {
         answer(NO, [@"unknown command: " stringByAppendingString:line]);
         return;
     }
-    if ([verb isEqualToString:@"workspace"]) {
+    if ([verb isEqualToString:@"workspace"] || [verb isEqualToString:@"session-shell"]
+        || [verb isEqualToString:@"wayland-display"] || [verb isEqualToString:@"mode"]) {
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
             if (![scene isKindOfClass:UIWindowScene.class])
                 continue;
             for (UIWindow *window in ((UIWindowScene *) scene).windows) {
-                if (window.isKeyWindow || ((UIWindowScene *) scene).windows.count == 1) {
-                    ISHWindowShowWorkspace(window);
-                    answer(YES, nil);
+                if (!window.isKeyWindow && ((UIWindowScene *) scene).windows.count != 1)
+                    continue;
+                if ([verb isEqualToString:@"mode"]) {
+                    // What the window shows, and whether this launch resumed.
+                    ISHWorkspaceTestWriteResult(seq, @{
+                        @"ok": @YES,
+                        @"root": ISHWindowIsShowingWorkspace(window) ? @"WorkspaceViewController"
+                                 : NSStringFromClass(window.rootViewController.class) ?: @"",
+                        @"restored": ISHSessionRestoredImagePath().lastPathComponent ?: @"",
+                    });
                     return;
                 }
+                if ([verb isEqualToString:@"workspace"])
+                    ISHWindowShowWorkspace(window);
+                else if ([verb isEqualToString:@"session-shell"])
+                    ISHWindowShowSessionShell(window);
+                else
+                    ISHWindowShowWaylandDisplay(window);
+                answer(YES, nil);
+                return;
             }
         }
         answer(NO, @"no window");
+        return;
+    }
+    if ([verb isEqualToString:@"save-session"] || [verb isEqualToString:@"suspend-exit"]) {
+        BOOL exits = [verb isEqualToString:@"suspend-exit"];
+        // Off the main thread, as the app's own callers do: the layout capture
+        // waits on the main queue for the terminals' contents.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            int err = exits ? ISHSuspendSessionSuspendAndStop(NO) : ISHSuspendSessionSaveNow(NO);
+            // A suspend returns too: the app does not terminate itself.
+            ISHWorkspaceTestWriteResult(seq, @{@"ok": @(err == 0), @"rc": @(err)});
+        });
         return;
     }
     // From here on the Workspace has to be up.
@@ -767,18 +794,6 @@ static void ISHWorkspaceTestRun(NSString *line) {
         answer(YES, nil);
         return;
     }
-    if ([verb isEqualToString:@"save-session"] || [verb isEqualToString:@"suspend-exit"]) {
-        BOOL exits = [verb isEqualToString:@"suspend-exit"];
-        // Off the main thread, as the app's own callers do: the layout capture
-        // waits on the main queue for the terminals' contents.
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            int err = exits ? ISHSuspendSessionSuspendAndStop(NO) : ISHSuspendSessionSaveNow(NO);
-            // A suspend returns too: the app does not terminate itself.
-            ISHWorkspaceTestWriteResult(seq, @{@"ok": @(err == 0), @"rc": @(err)});
-        });
-        return;
-    }
-
     // The rest name a window.
     if (args.count < 1) {
         answer(NO, @"missing window id");

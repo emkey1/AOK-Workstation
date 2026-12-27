@@ -311,6 +311,7 @@ does not say what it is for.
 | `mounts_list_race.c` | yes | Reading the mount table while the mount table changes. |
 | `mq_notify_owner_exit.c` | yes | mq_notify_owner_exit.c -- a message queue takes one notification registration, and it belongs to the process that made it: Linux drops it when... |
 | `mqueue_ops.c` | yes | mqueue_ops.c -- POSIX message queues: mq_open, mq_unlink, mq_timedsend, mq_timedreceive, mq_notify and mq_getsetattr, and the mqueue filesystem. |
+| `multicast_groups.c` | yes | Joining and leaving multicast groups by each of the three sets of options, IPv4 and IPv6, with and without a source; what a member hears; the errors. |
 | `name_to_handle_at.c` | yes | name_to_handle_at / open_by_handle_at must return a clean errno on amd64. |
 | `namespace_errno.c` | yes | What clone() and unshare() answer, as root, for each namespace flag. |
 | `native_abort.c` | yes | abort() in a native program ends the program, not the emulator. |
@@ -515,6 +516,7 @@ does not say what it is for.
 | `sigwait_kill.c` | yes | kill() is PROCESS-directed: it must be deliverable to any thread in the group that is not blocking the signal -- including one parked in sigwait()... |
 | `singlestep_fused.c` | yes | singlestep_fused: PTRACE_SINGLESTEP over instruction pairs the JIT fuses into one gadget must still stop after EACH instruction. |
 | `siocoutq.c` | yes | Linux SIOCOUTQ (== TIOCOUTQ, 0x5411) on a socket reports the number of bytes still queued in the send buffer. AOK's sock_ioctl had no handler for... |
+| `small_controls.c` | yes | Small ioctl, fcntl and prctl controls: block size and space of a file, reflink refusals, termio, TIOCSTI, sockatmark, whether an open made its file, write hints, PR_SET_MDWE. |
 | `sock_bind_refuse.c` | yes | A TCP port that is bound but not yet listening must REFUSE connections. |
 | `sock_conformance.c` | yes | sock_conformance.c — self-checking regression lock for the socket/IPC Linux-conformance fixes found by the differential harness... |
 | `sock_conformance_opts.c` | yes | Socket option and socket() argument conformance: ten things AOK reported differently from Linux, and one that could not be read back at all. |

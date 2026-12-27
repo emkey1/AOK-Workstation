@@ -607,6 +607,9 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
     atomic_store(&current->group->exec_in_user_ns, rec->exec_in_user_ns != 0);
     atomic_store(&current->group->coredump_filter_diff, rec->coredump_filter_diff);
     atomic_store(&current->group->thp_disabled, rec->thp_disabled != 0);
+    if (current->mm != NULL)
+        atomic_store(&current->mm->mdwe, rec->mdwe);
+    current->io_flusher = rec->io_flusher != 0;
     current->timer_slack = rec->timer_slack;
     current->default_timer_slack = rec->default_timer_slack;
     // As with undumpable, every thread's record carries the process's value.

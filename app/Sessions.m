@@ -289,6 +289,10 @@ void ISHSessionSetResumeChoice(NSString *path) {
     ISHSessionSetCurrentSlot(path);
 }
 
+NSString *ISHSessionResumeChoicePath(void) {
+    return ishSessionResumeChoice;
+}
+
 BOOL ISHSessionResumeChoicePending(void) {
     if (ishSessionResumeDecided)
         return NO;
@@ -636,6 +640,55 @@ void ISHSaveSessionThen(UIViewController *host, void (^started)(void),
             });
         });
     });
+}
+
+void ISHSuspendAndExitAfterAsking(UIViewController *host, void (^started)(void),
+                                  void (^finished)(void (^proceed)(void))) {
+    UIAlertController *confirm = [UIAlertController
+        alertControllerWithTitle:NSLocalizedString(@"Suspend and exit?", @"Suspend and exit confirmation title")
+                         message:NSLocalizedString(@"AOK-Workstation writes this session to disk and stops. You close it, "
+                                 @"and the next launch picks it up where you left it.", @"Suspend and exit confirmation message")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Suspend and Exit", @"Suspend and exit confirmation button")
+                                                style:UIAlertActionStyleDefault
+                                              handler:^(__unused UIAlertAction *go) {
+        // The Wayland desktop and GPU programs cannot be saved: ask first.
+        ISHSuspendSessionConfirmGPUThen(host, @"Suspend", ^(BOOL leaveOutGPU) {
+            if (started != nil)
+                started();
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                // Returns on success too, with the final screen up (566 and
+                // earlier exited here instead).
+                int err = ISHSuspendSessionSuspendAndStop(leaveOutGPU);
+                struct checkpoint_status ck;
+                checkpoint_get_status(&ck);
+                NSString *refusal = ck.last_refusal[0] != '\0' ? @(ck.last_refusal) : nil;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    void (^proceed)(void) = ^{
+                        if (err >= 0 || host.presentedViewController != nil)
+                            return;
+                        UIAlertController *alert = [UIAlertController
+                            alertControllerWithTitle:NSLocalizedString(@"Session not suspended", @"Alert title")
+                                             message:refusal ?: NSLocalizedString(@"AOK-Workstation could not write the session.", @"Session save failure message")
+                                      preferredStyle:UIAlertControllerStyleAlert];
+                        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"alert button")
+                                                                  style:UIAlertActionStyleCancel
+                                                                handler:nil]];
+                        [host presentViewController:alert animated:YES completion:nil];
+                    };
+                    if (finished != nil)
+                        finished(proceed);
+                    else
+                        proceed();
+                });
+            });
+        });
+    }]];
+    [confirm addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", @"Alert button")
+                                                style:UIAlertActionStyleCancel
+                                              handler:nil]];
+    if (host.presentedViewController == nil)
+        [host presentViewController:confirm animated:YES completion:nil];
 }
 
 void ISHPresentSessionNotSavedAlert(UIViewController *host, const struct checkpoint_status *ck) {

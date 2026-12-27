@@ -865,6 +865,8 @@ static BOOL ISHWorkspaceLowMemoryWarningShownThisLaunch = NO;
         // rebuilds the guest from the image inside this call, so
         // checkpoint_get_status only describes THIS launch once it returns --
         // which is why the layout work comes after it and not before.
+        if (ISHWindowResumeInSavedMode(strongSelf.view.window, imageToConsume))
+            return;
         intptr_t bootError = [AppDelegate ensureBooted];
         [ISHDiagnosticsStore recordBreadcrumb:@"workspace.sessionChoice.answered"
                                       details:@{@"bootError": @(bootError),
@@ -1260,18 +1262,33 @@ static NSString *ISHWorkspaceLayoutPathForSessionImage(NSString *imagePath) {
     return [imagePath.stringByDeletingPathExtension stringByAppendingPathExtension:@"layout"];
 }
 
+// The arrangement of an image that has been consumed, for the Workspace that is
+// about to ask for it: "Resume and Delete" removes the files as soon as the guest
+// is back, which is before the windows are opened.
+static NSString *ISHWorkspaceForgottenLayoutPath;
+static NSArray *ISHWorkspaceForgottenLayout;
+
 NSArray<NSDictionary<NSString *, id> *> *ISHWorkspaceLayoutForSessionImage(NSString *imagePath) {
     NSString *path = ISHWorkspaceLayoutPathForSessionImage(imagePath);
     if (path == nil)
         return nil;
+    if ([path isEqualToString:ISHWorkspaceForgottenLayoutPath])
+        return ISHWorkspaceForgottenLayout;
     NSArray *layout = [NSArray arrayWithContentsOfFile:path];
     return [layout isKindOfClass:NSArray.class] && layout.count > 0 ? layout : nil;
 }
 
 void ISHWorkspaceForgetLayoutForSessionImage(NSString *imagePath) {
     NSString *path = ISHWorkspaceLayoutPathForSessionImage(imagePath);
-    if (path != nil)
-        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    if (path == nil)
+        return;
+    if ([imagePath isEqualToString:ISHSessionRestoredImagePath()]) {
+        ISHWorkspaceForgottenLayout = ISHWorkspaceLayoutForSessionImage(imagePath);
+        ISHWorkspaceForgottenLayoutPath = path;
+    }
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    [NSFileManager.defaultManager removeItemAtPath:
+        [imagePath.stringByDeletingPathExtension stringByAppendingPathExtension:@"mode"] error:nil];
 }
 
 static void ISHWorkspaceWriteLayoutBesideImage(WorkspaceViewController *workspace, NSString *imagePath) {
@@ -1281,6 +1298,7 @@ static void ISHWorkspaceWriteLayoutBesideImage(WorkspaceViewController *workspac
     NSArray<NSDictionary<NSString *, id> *> *layout = [workspace workspaceSuspendLayoutDescriptors];
     if (layout.count == 0)
         return;
+    ISHWorkspaceForgottenLayoutPath = nil;
     [layout writeToFile:path atomically:YES];
 }
 
@@ -1289,6 +1307,7 @@ WorkspaceViewController *ISHWorkspaceCurrentController(void) {
 }
 
 void ISHWorkspaceCaptureLayoutForSuspend(NSString *imagePath) {
+    ISHSceneRecordModeForSessionImage(imagePath);
     WorkspaceViewController *workspace = ISHWorkspaceActiveController;
     if (workspace == nil)
         return;   // shell mode: nothing on screen to describe

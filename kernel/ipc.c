@@ -319,6 +319,8 @@ static guest_addr_t shm_region_attach(struct mm *mm, struct shm_segment *segment
     // as Linux's do_shmat decides.
     if ((shmflg & SHM_EXEC_) || (current->group->personality & READ_IMPLIES_EXEC_))
         mem_flags |= P_EXEC;
+    if ((mem_flags & P_EXEC) && (mem_flags & P_WRITE) && atomic_load(&current->mm->mdwe) != 0)
+        return (guest_addr_t) _EACCES;
 
     void *mapping = mmap(NULL, segment->alloc_size, prot, MAP_SHARED, segment->fd, 0);
     if (mapping == MAP_FAILED)

@@ -864,7 +864,7 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
         strcpy(ifreq->ifr_name, index == NET_NS_LO_INDEX ? "lo" : vifs[0].name);
         return 0;
     }
-    if (cmd != SIOCGIFINDEX_ && cmd != SIOCGIFFLAGS_ && cmd != SIOCSIFFLAGS_ && cmd != SIOCGIFTXQLEN_ && cmd != SIOCGIFMTU_ &&
+    if (cmd != SIOCGIFINDEX_ && cmd != SIOCGIFFLAGS_ && cmd != SIOCSIFFLAGS_ && cmd != SIOCGIFTXQLEN_ && cmd != SIOCGIFMTU_ && cmd != SIOCSIFMTU_ &&
             cmd != SIOCGIFMETRIC_ && cmd != SIOCGIFHWADDR_ && cmd != SIOCGIFADDR_ &&
             cmd != SIOCGIFDSTADDR_ && cmd != SIOCGIFBRDADDR_ && cmd != SIOCGIFNETMASK_) {
         *handled = false;
@@ -891,6 +891,14 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
                 if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
                     return _EPERM;
                 struct net_vif_change change = {.up = (ifreq->ifr_ifru.flags & IFF_UP_LINUX_) != 0};
+                return net_vif_change(ns, vif->index, &change);
+            }
+            case SIOCSIFMTU_: {
+                if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+                    return _EPERM;
+                if (ifreq->ifr_ifru.mtu <= 0)
+                    return _EINVAL;
+                struct net_vif_change change = {.up = -1, .mtu = (unsigned) ifreq->ifr_ifru.mtu};
                 return net_vif_change(ns, vif->index, &change);
             }
             case SIOCGIFTXQLEN_: ifreq->ifr_ifru.qlen = 1000; return 0;
@@ -933,6 +941,11 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
             }
             return 0;
         }
+        case SIOCSIFMTU_:
+            // "lo" keeps the size it has.
+            if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+                return _EPERM;
+            return ifreq->ifr_ifru.mtu == 65536 ? 0 : _EINVAL;
         case SIOCGIFTXQLEN_: ifreq->ifr_ifru.qlen = 1000; return 0;
         case SIOCGIFMTU_: ifreq->ifr_ifru.mtu = 65536; return 0;
         case SIOCGIFMETRIC_: ifreq->ifr_ifru.metric = 0; return 0;
@@ -975,8 +988,29 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
     }
     // The machine's interfaces are the host's, and not a guest's to set:
     // what this ioctl has always answered here.
-    if (cmd == SIOCSIFFLAGS_)
+    if (cmd == SIOCSIFFLAGS_ || cmd == SIOCSIFMTU_)
         return _ENOTTY;
+    if (cmd == SIOCATMARK_) {
+        // sockatmark(): is what is read next the urgent byte's place?
+        *(dword_t *) arg = 0;
+        if (fd->socket.domain == AF_LOCAL_)
+            return fd->socket.type == SOCK_STREAM_ ? 0 : _EOPNOTSUPP;
+        if (fd->real_fd < 0 || fd->socket.type != SOCK_STREAM_)
+            return _ENOTTY;
+        int at_mark = 0;
+        if (ioctl(fd->real_fd, SIOCATMARK, &at_mark) < 0)
+            return errno_map();
+        *(dword_t *) arg = at_mark != 0;
+        return 0;
+    }
+    if (cmd == SIOCOUTQNSD_) {
+        // What TCP has queued and not sent yet, where SIOCOUTQ counts what was
+        // sent and not acknowledged too. The host tells only the two together:
+        // right once everything has gone, and no less than the truth before.
+        if (fd->real_fd < 0 || fd->socket.type != SOCK_STREAM_ || fd->socket.domain == AF_LOCAL_)
+            return _ENOTTY;
+        cmd = SIOCOUTQ_;
+    }
     if (cmd == SIOCGIFNAME_)
         return sock_ifreq_name_from_index(arg);
     if (cmd == SIOCGIFCONF_)
@@ -1019,7 +1053,7 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
             // Emulated (netlink) sockets never queue outgoing bytes.
             *(dword_t *) arg = 0;
         else
-            return _EINVAL;
+            return _ENOTTY;
         return 0;
     }
     if (cmd == SIOCOUTQ_) {
@@ -1072,6 +1106,8 @@ static ssize_t sock_ioctl_size(int cmd) {
         case SIOCGSKNS_:
             return 0;   // no argument; the answer is the returned descriptor
         case SIOCOUTQ_:
+        case SIOCOUTQNSD_:
+        case SIOCATMARK_:
             return sizeof(dword_t);
         case SIOCGIFNAME_:
         case SIOCGIFCONF_:
@@ -1080,6 +1116,7 @@ static ssize_t sock_ioctl_size(int cmd) {
         case SIOCSIFFLAGS_:
         case SIOCGIFTXQLEN_:
         case SIOCGIFMTU_:
+        case SIOCSIFMTU_:
         case SIOCGIFMETRIC_:
         case SIOCGIFHWADDR_:
         case SIOCGIFADDR_:
@@ -1187,6 +1224,7 @@ static int sock_close(struct fd *fd) {
     net_ns_release(fd->socket.net_ns);
     fd->socket.net_ns = NULL;
     sockopt_kept_free(fd);
+    sock_mcast_free(fd);
     landlock_release(fd->socket.landlock);
     fd->socket.landlock = NULL;
     if (fd->real_fd < 0)
