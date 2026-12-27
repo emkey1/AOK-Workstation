@@ -17,6 +17,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -27,12 +28,13 @@ static char path[128];
 
 struct waiter {
     int flags, fd, err;
-    volatile int done;
+    volatile int tid, done;
     pthread_t thread;
 };
 
 static void *opening(void *arg) {
     struct waiter *w = arg;
+    w->tid = syscall(SYS_gettid);
     w->fd = open(path, w->flags, 0600);
     w->err = w->fd < 0 ? errno : 0;
     w->done = 1;
@@ -43,7 +45,26 @@ static void start(struct waiter *w, int flags) {
     *w = (struct waiter) {.flags = flags, .fd = -1};
     pthread_create(&w->thread, NULL, opening, w);
 }
+// Until it sleeps in its open, or is through it. A thread can be slow to get
+// there on a busy machine, and who only comes and goes would be gone by then.
+static void until_waiting(struct waiter *w) {
+    for (int i = 0; i < 5000 && !w->done; i++) {
+        char name[64], stat[256] = "";
+        snprintf(name, sizeof(name), "/proc/self/task/%d/stat", w->tid);
+        int fd = w->tid ? open(name, O_RDONLY) : -1;
+        if (fd >= 0) {
+            if (read(fd, stat, sizeof(stat) - 1) < 0)
+                stat[0] = 0;
+            close(fd);
+        }
+        char *state = strrchr(stat, ')');
+        if (state != NULL && state[1] == ' ' && state[2] == 'S')
+            return;
+        usleep(1000);
+    }
+}
 static int waits(struct waiter *w) {
+    until_waiting(w);
     usleep(60000);
     return !w->done;
 }
@@ -108,10 +129,12 @@ static void come_and_gone(void) {
         close(w.fd);
         fresh();
         start(&w, O_WRONLY);
-        usleep(i % 2 == 0 ? 5000 : 0);
+        if (i % 2 == 0)
+            until_waiting(&w);
         while ((fd = open(path, O_RDONLY | O_NONBLOCK)) < 0)
             ;
-        // Until the writer is waiting this reader is no use to it, so it stays.
+        // To a writer that may not be waiting yet this reader is no use once it
+        // is gone, so it stays.
         if (i % 2 == 0)
             close(fd);
         ok = finishes(&w);
