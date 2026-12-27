@@ -655,6 +655,12 @@ struct fd {
     bool created;
     // F_SET_RW_HINT's, for a file with no inode_data to keep it.
     qword_t write_hint;
+    // Of a TCP socket: the urgent byte, taken off the host by a look at it and
+    // not yet by the program (sock_urgent). At the end, as all new ones are.
+    // urgent_left: how much of the stream comes before it.
+    bool urgent_held;
+    char urgent_byte;
+    size_t urgent_left;
 };
 // Who is told of the file's events: a process, a thread of one, or a process
 // group (negative), by the machine's own number.
@@ -805,6 +811,9 @@ struct fd_ops {
     // and regular files on ordinary filesystems -- does not catch: a
     // /proc/<pid>/ns file, an fsopen context.
     bool epoll_refuses;
+    // Its poll on Linux reports EPOLLIN and EPOLLOUT alone, without the
+    // EPOLLRDNORM and EPOLLWRNORM nearly every file reports beside them.
+    bool poll_plain;
 
     // Which family this is, for anything that has to reason about descriptors
     // by KIND rather than by behaviour. Set by every fd_ops in the tree.
@@ -862,7 +871,15 @@ void fdtable_free(struct fdtable *table);
 void fdtable_do_cloexec(struct fdtable *table);
 struct fd *fdtable_get(struct fdtable *table, fd_t f);
 
+// The file at `f`, kept until the call being made ends, whatever another
+// thread closes meanwhile. To keep it longer, f_get_retain.
 struct fd *f_get(fd_t f);
+// Around a system call: what f_get found in between is let go of at the end.
+unsigned fd_hold_begin(void);
+void fd_hold_end(unsigned mark);
+// The same for the working and root directories, with fs->lock held.
+struct fs_info;
+void fs_hold_fds(struct fs_info *fs);
 // f_get, but NULL for an O_PATH descriptor -- I/O on one is EBADF on Linux.
 // See the definition in kernel/fs.c.
 struct fd *f_get_io(fd_t f);

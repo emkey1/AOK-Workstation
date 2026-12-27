@@ -376,6 +376,7 @@ int foreign_exec_enter_root(const char *root, struct foreign_exec *fx) {
     bool cwd_inside = false;
     lock(&current->fs->lock, 0);
     struct fd *pwd = current->fs->pwd;
+    fs_hold_fds(current->fs);
     unlock(&current->fs->lock);
     if (pwd != NULL && generic_getpath(pwd, cwd) >= 0) {
         size_t rlen = strlen(root);

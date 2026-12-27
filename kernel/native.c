@@ -657,6 +657,7 @@ void native_exec_run_pending(void) {
         struct native_exec_pending *pending = current != NULL ? current->native_exec : NULL;
         if (pending == NULL)
             return;
+        fd_hold_end(0); // the exec's own, which a program does not hold open
         native_exec_run_one(pending);
     }
 }

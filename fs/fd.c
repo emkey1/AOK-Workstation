@@ -308,10 +308,100 @@ struct fd *fdtable_get(struct fdtable *table, fd_t f) {
     return table->files[f];
 }
 
+// ---- what a call holds on to
+//
+// Another thread can close a descriptor while a call is using it, and the file
+// has to outlive that: Linux takes a reference where it looks the descriptor
+// up, and drops it as the call ends (fdget, fdput). Here a call looks one up in
+// some two hundred places, none of which kept a reference, so a read() in one
+// thread and the close() of its descriptor in another was a use of freed memory
+// -- the end of the app, from an ordinary program. tests/manual/fd_close_race.c.
+//
+// So f_get takes the reference, and the end of the call drops it: the two
+// places a call comes in by (handle_syscall_interrupt, syscall_dispatch_native)
+// note where they started and let go of what was added since. By host thread,
+// not task: a native program's threads share one.
+#define FD_HOLDS_KEPT 16
+static __thread struct {
+    bool in_call;
+    unsigned count, room;       // room: of `more`, past the first few
+    struct fd *held[FD_HOLDS_KEPT];
+    struct fd **more;
+} fd_holds;
+
+unsigned fd_hold_begin(void) {
+    fd_holds.in_call = true;
+    return fd_holds.count;
+}
+
+void fd_hold_end(unsigned mark) {
+    while (fd_holds.count > mark) {
+        unsigned i = --fd_holds.count;
+        fd_close(i < FD_HOLDS_KEPT ? fd_holds.held[i] : fd_holds.more[i - FD_HOLDS_KEPT]);
+    }
+    if (mark == 0) {
+        fd_holds.in_call = false;
+        if (fd_holds.more != NULL) {
+            free(fd_holds.more);
+            fd_holds.more = NULL;
+            fd_holds.room = 0;
+        }
+    }
+}
+
+// Whether anything but this thread can change what current's `refcount`ed table
+// or directories hold. Another task that is only looking makes it seem so for a
+// moment, which costs a little and is no harm.
+static bool others_change(atomic_uint *refcount) {
+    return atomic_load_explicit(refcount, memory_order_acquire) != 1 ||
+        __atomic_load_n(&current->native_helper_threads, __ATOMIC_ACQUIRE) != 0;
+}
+
+// Keep `fd` until the call ends. The caller holds the lock that keeps it where
+// it was found.
+static void fd_hold(struct fd *fd) {
+    if (!fd_holds.in_call)
+        return; // the kernel's own work, outside any call: as it was
+    // A call mostly looks up the same one again.
+    for (unsigned i = fd_holds.count, n = 0; i > 0 && n < 4; i--, n++)
+        if (fd == (i <= FD_HOLDS_KEPT ? fd_holds.held[i - 1] : fd_holds.more[i - 1 - FD_HOLDS_KEPT]))
+            return;
+    unsigned i = fd_holds.count;
+    if (i < FD_HOLDS_KEPT) {
+        fd_holds.held[i] = fd;
+    } else {
+        if (i - FD_HOLDS_KEPT == fd_holds.room) {
+            unsigned room = fd_holds.room == 0 ? 64 : fd_holds.room * 2;
+            struct fd **more = realloc(fd_holds.more, room * sizeof(*more));
+            if (more == NULL)
+                return;
+            fd_holds.more = more;
+            fd_holds.room = room;
+        }
+        fd_holds.more[i - FD_HOLDS_KEPT] = fd;
+    }
+    fd_holds.count++;
+    fd_retain(fd);
+}
+
+void fs_hold_fds(struct fs_info *fs) {
+    if (!others_change(&fs->refcount))
+        return;
+    if (fs->root != NULL)
+        fd_hold(fs->root);
+    if (fs->pwd != NULL)
+        fd_hold(fs->pwd);
+}
+
 struct fd *f_get(fd_t f) {
-    lock(&current->files->lock, 0);
-    struct fd *fd = fdtable_get(current->files, f); 
-    unlock(&current->files->lock);
+    struct fdtable *table = current->files;
+    if (!others_change(&table->refcount))
+        return fdtable_get(table, f);
+    lock(&table->lock, 0);
+    struct fd *fd = fdtable_get(table, f);
+    if (fd != NULL)
+        fd_hold(fd);
+    unlock(&table->lock);
     return fd;
 }
 

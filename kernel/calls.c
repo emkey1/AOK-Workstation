@@ -885,6 +885,7 @@ sqword_t syscall_dispatch_native(qword_t syscall_num, const qword_t raw_args[6])
             return _ENOSYS;
         }
     }
+    unsigned held = fd_hold_begin();
     native_syscall_active = true;
     native_syscall_value = (qword_t) (sqword_t) _ENOSYS;
     bool handled = handle_asm_generic_native_syscall(NULL, syscall_num, raw_args);
@@ -924,6 +925,7 @@ sqword_t syscall_dispatch_native(qword_t syscall_num, const qword_t raw_args[6])
         }
     }
 
+    fd_hold_end(held);
     if (unlikely(result == _ENOSYS) && !seccomp_exempt(syscall_num))
         missing_call_note(MISSING_NATIVE, syscall_num);
     STRACE(" = 0x%llx\n", (unsigned long long) result);
@@ -1457,7 +1459,9 @@ void handle_syscall_interrupt(struct cpu_state *cpu) {
     // register is also the first argument's, and a call that writes no result
     // (a restart) leaves it: one that held -ENOSYS already says nothing.
     sqword_t before = syscall_result_read(cpu, dispatch->abi);
+    unsigned held = fd_hold_begin();
     run_guest_syscall(cpu, dispatch, syscall_num);
+    fd_hold_end(held);
     if (unlikely(syscall_result_read(cpu, dispatch->abi) == _ENOSYS) && before != _ENOSYS)
         note_missing_syscall(cpu, dispatch, syscall_num);
 }

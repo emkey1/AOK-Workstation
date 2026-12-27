@@ -944,6 +944,7 @@ static void exit_reparent_children(struct task *task, struct exit_notes *notes,
 // and re-parents any children. It ensures the task is not in a critical section and that
 // all locks are released before proceeding.  At least in theory
 noreturn void do_exit(struct task *task, int status) {
+    fd_hold_end(0); // the call that ends the thread never comes back to do it
     if (unlikely(guestprof_on))
         guestprof_slot_release(task);
     if(task->reference.ready_to_be_freed) {
