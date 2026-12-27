@@ -64,4 +64,27 @@ int guest_sshd_set_enabled(bool enabled, unsigned port);
 bool guest_sshd_password_login(void);
 int guest_sshd_set_password_login(bool enabled);
 
+// One host key for every filesystem (Settings -> sshd). A root makes its own
+// /etc/ssh/ssh_host_*_key, so booting another one changes the key at the same
+// address and every ssh client refuses it. With the setting on, all of them
+// have the keys kept in STORE, a host directory of the app's that no guest can
+// see: /AOK/persist would show a private key to every user of every root.
+//
+// Any root, not only a native one. Same calling rules as above; all return 0 or
+// a negative errno.
+
+// Turning it on: STORE holds the running root's keys from now on, whatever it
+// held before, so what already knows this device keeps knowing it. _ENOENT when
+// the root has no ed25519 key yet; make one and call again.
+int guest_host_keys_share(const char *store);
+// At boot with it on, before init: this root gets the keys in STORE. A key of
+// its own that differs is kept beside it as ssh_host_*_key.aok-own. A kind
+// STORE does not have yet (a native root makes ed25519 alone) is taken from
+// this root.
+int guest_host_keys_apply(const char *store);
+// At boot with it off: this root's own keys back, where they were put aside.
+int guest_host_keys_restore(void);
+// Turning it off: nothing of STORE is left.
+void guest_host_keys_forget(const char *store);
+
 #endif

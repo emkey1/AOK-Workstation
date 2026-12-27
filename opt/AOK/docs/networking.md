@@ -69,6 +69,33 @@ your distro's own `dmesg` reads, so you do not need a Mac attached. `netstat
 `0.0.0.0:22` that shows up there as `127.0.0.1:<some high port>` has been
 substituted. It is the single most common cause.
 
+## One host key for every root
+
+An ssh server is recognised by its host key, and each root makes its own. Boot
+another root and the same device, at the same address, shows another key, so
+`ssh` on your laptop stops with "REMOTE HOST IDENTIFICATION HAS CHANGED".
+
+**Settings > sshd > Same Key in Every Filesystem** gives them all one. It is
+there whichever root is running, and off until you turn it on:
+
+- Turning it on takes the key of the root that is running (and makes one if it
+  has none), so whatever already knows this device keeps knowing it.
+- Every other root gets that key the next time it boots. Its own is kept beside
+  it, as `/etc/ssh/ssh_host_*_key.aok-own`.
+- Turning it off gives each root its own key back the next time it boots. A root
+  that had none keeps the shared one.
+
+The first connection to a root that used to show another key still needs its old
+line dropped once: `ssh-keygen -R '[host]:port'`.
+
+The key is kept in the app's own storage, not in `/AOK/persist`, where every
+user of every root could read it. In each root it is root's, mode 0600, as sshd
+wants, so root of any of them has the key of all of them. Leave it off if you
+run a root you do not trust.
+
+A root's sshd that you start yourself in a `chroot` uses what was in that root
+when it last booted.
+
 ## What is *not* affected
 
 Binding a loopback address — `127.0.0.1`, or any `127.x.y.z` alias — is

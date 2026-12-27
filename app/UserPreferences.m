@@ -51,6 +51,7 @@ static NSString *const kPreferenceSwapExternalPathKey = @"Swap External Path";
 static NSString *const kPreferenceEnableCompressedMemoryKey = @"Enable Compressed Memory";
 static NSString *const kPreferenceCompressedMemorySizeMBKey = @"Compressed Memory Size MB";
 static NSString *const kPreferenceGuestSshdPortKey = @"Guest sshd Port";
+static NSString *const kPreferenceSharedSSHHostKeyKey = @"Shared SSH Host Key";
 static NSString *const kPreferenceEnableLLMClientKey = @"Enable LLM Client";
 static NSString *const kPreferenceLLMProviderKey = @"LLM Provider";
 static NSString *const kPreferenceLLMServerURLKey = @"LLM Server URL";
@@ -281,6 +282,7 @@ void amd64_jit_preference_set(bool enabled) {
             // sshd all along, and high enough to stay out of the way of
             // whatever else is listening.
             kPreferenceGuestSshdPortKey: @(1022),
+            kPreferenceSharedSSHHostKeyKey: @(NO),
             kPreferenceEnableLLMClientKey: @(NO),
             kPreferenceLLMProviderKey: @"OpenRouter Free",
             kPreferenceLLMServerURLKey: @"https://openrouter.ai/api/v1",
@@ -409,6 +411,7 @@ void amd64_jit_preference_set(bool enabled) {
             @"display_desktop_scale": kPreferenceDisplayDesktopScaleKey,
             @"display_ui_scale": kPreferenceDisplayUIScaleKey,
             @"guest_sshd_port": kPreferenceGuestSshdPortKey,
+            @"shared_ssh_host_key": kPreferenceSharedSSHHostKeyKey,
             @"enable_llm_client": kPreferenceEnableLLMClientKey,
             @"llm_provider": kPreferenceLLMProviderKey,
             @"llm_server_url": kPreferenceLLMServerURLKey,
@@ -475,6 +478,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceTerminalBottomPaddingKey: property(terminalBottomPadding),
             kPreferenceDisableDimmingKey: property(shouldDisableDimming),
             kPreferenceGuestSshdPortKey: property(guestSshdPort),
+            kPreferenceSharedSSHHostKeyKey: property(sharedSSHHostKey),
             kPreferenceEnableLLMClientKey: property(shouldEnableLLMClient),
             kPreferenceLLMProviderKey: property(llmProvider),
             kPreferenceLLMServerURLKey: property(llmServerURL),
@@ -849,6 +853,19 @@ void amd64_jit_preference_set(bool enabled) {
 }
 
 - (BOOL)validateShouldDisableDimming:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSNumber.class];
+}
+
+// MARK: sharedSSHHostKey
+- (BOOL)sharedSSHHostKey {
+    return [_defaults boolForKey:kPreferenceSharedSSHHostKeyKey];
+}
+
+- (void)setSharedSSHHostKey:(BOOL)enable {
+    [_defaults setBool:enable forKey:kPreferenceSharedSSHHostKeyKey];
+}
+
+- (BOOL)validateSharedSSHHostKey:(id *)value error:(NSError **)error {
     return [*value isKindOfClass:NSNumber.class];
 }
 

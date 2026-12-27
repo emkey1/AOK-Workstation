@@ -167,6 +167,10 @@ extern NSString *const kThemeBackgroundColor;
 // filesystem and not of the app -- see guest_sshd_enabled in
 // kernel/guest_sshd.h.
 @property NSInteger guestSshdPort;
+// Every filesystem has the same ssh host key, from its next boot (kernel/
+// guest_sshd.h, guest_host_keys_*). Settings turns it on with
+// +[AppDelegate setSharedSSHHostKey:completion:], which also takes the key.
+@property BOOL sharedSSHHostKey;
 @property BOOL shouldEnableLLMClient;
 @property (nonatomic) NSString *llmProvider;
 @property (nonatomic) NSString *llmServerURL;

@@ -211,6 +211,7 @@ stored name stayed put. A few notable ones:
 | `theme`, `font_family`, `font_size`, `line_height` | [Appearance](themes.md) |
 | `enable_hle`, `enable_crypto_accel`, `enable_pix_accel` | the accelerators — HLE on by default, the other two opt-in |
 | `enable_multicore`, `enable_extralocking` | emulator behaviour |
+| `shared_ssh_host_key` | Same Key in Every Filesystem — see [networking.md](networking.md#one-host-key-for-every-root) |
 | `enable_jit_cache` | Cache Translated Code — see [the JIT](#the-jit-from-the-guest) below |
 | `terminal_bottom_padding` | Appearance → Bottom Padding, in points — see [themes.md](themes.md) |
 | `launch_command`, `boot_command` | what a session starts |

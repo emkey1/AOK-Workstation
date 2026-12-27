@@ -69,6 +69,11 @@ struct task;
 // (guest_sshd_password_login). Setting it restarts a running sshd.
 + (BOOL)guestSshdPasswordLogin;
 + (BOOL)setGuestSshdPasswordLogin:(BOOL)enabled;
+// Settings' one ssh host key for every filesystem, in any root. On, the running
+// root's key becomes everyone's, and is made first if it has none. Calls back
+// on the main queue with 0, or why it could not be turned on; the preference
+// says what it is now.
++ (void)setSharedSSHHostKey:(BOOL)enabled completion:(void (^_Nonnull)(int error))completion;
 // Whether the booted root is a native one, which is what decides whether the
 // sshd setting is shown at all.
 + (BOOL)bootedRootIsNative;

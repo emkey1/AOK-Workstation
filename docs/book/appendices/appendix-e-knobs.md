@@ -137,6 +137,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_SESSION_RESUME` | `app/Sessions.m` |
 | `ISH_SOCKRESTART_AFTER` | `main.c` |
 | `ISH_SOCKRESTART_TEST_DESTROY` | `fs/sockrestart.c` |
+| `ISH_SSH_HOST_KEYS` | `main.c` |
 | `ISH_STALE_JIT_PEER` | `tests/manual/vfork_exec_stale_jit.c` |
 | `ISH_SUSPEND_STAYS` | `main.c` |
 | `ISH_SWAP_NO_MADVISE` | `emu/memory/swap.inc` |

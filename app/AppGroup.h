@@ -19,6 +19,10 @@ BOOL ContainerIsSharedAppGroup(void);
 // creates those mounts and the rename/delete that tear them down (Roots.m)
 // need it. Distinct from AOK/persist/roots, the cached-archive directory.
 NSURL *ISHRootsExposureDirectoryURL(void);
+// The ssh host key every filesystem shares when Settings says so. Not under
+// AOK/persist or anything else a guest sees: it is a private key. Made when
+// missing; nil when it cannot be.
+NSURL *ISHSharedHostKeyDirectoryURL(void);
 // The host directory mounted at /AOK/persist: the container's AOK/persist.
 // nil without a container.
 NSURL *ISHPersistHostURL(void);

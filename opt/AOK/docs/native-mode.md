@@ -223,7 +223,8 @@ Built without OpenSSL, so ed25519 keys work and RSA and ECDSA do not.
 **The host key is this root's own**, made on first start. A machine that
 already knows this device by another root's sshd will refuse the new one
 ("Host key for ... has changed"); drop the old line with
-`ssh-keygen -R '[host]:1022'` and accept the new one.
+`ssh-keygen -R '[host]:1022'` and accept the new one, or have one key for all of
+them: see [One host key for every root](networking.md#one-host-key-for-every-root).
 
 **Who is logged in.** Each terminal is a login, and is recorded as one:
 `login` writes it to `/var/run/utmp` and `/var/log/wtmp`, init marks it

@@ -8,6 +8,7 @@
 //
 
 #import "AppDelegateInternal.h"
+#import "AppGroup.h"
 #import "NativeUserForm.h"
 #import "Roots.h"
 #import "SceneDelegate.h"
@@ -277,6 +278,47 @@ static void ISHPresentNativeAddUserSheet(UIViewController *host,
     if (err == 0 && running)
         [self applyGuestSshdNow:YES];
     return err == 0;
+}
+
+// Off does nothing here: this root and each of the others gets its own key back
+// when it next boots (BootApplySharedHostKey).
++ (void)setSharedSSHHostKey:(BOOL)enabled completion:(void (^)(int error))completion {
+    if (!enabled) {
+        UserPreferences.shared.sharedSSHHostKey = NO;
+        completion(0);
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        __block int err = _EIO;
+        NSURL *store = ISHSharedHostKeyDirectoryURL();
+        ISHRunHoldingBackgroundAssertion(@"shared-ssh-host-key", ^{
+            if (store == nil)
+                return;
+            void (^share)(void) = ^{
+                err = guest_host_keys_share(store.fileSystemRepresentation);
+            };
+            if (!ISHNativeRootGuestCall(share)) {
+                err = _EAGAIN;
+            } else if (err == _ENOENT) {
+                // No sshd has run here yet, so nothing has made one.
+                static const char keygen[] =
+                    "mkdir -p /etc/ssh && /AOK/native/smallclue ssh-keygen -q -t ed25519 -N '' "
+                    "-f /etc/ssh/ssh_host_ed25519_key </dev/null >/dev/null 2>&1\n";
+                struct guest_command_result result = {0};
+                run_guest_command_capture(keygen, NULL, 30000, 256, &result);
+                free(result.output);
+                if (!ISHNativeRootGuestCall(share))
+                    err = _EAGAIN;
+            }
+        });
+        [ISHDiagnosticsStore recordBreadcrumb:@"sshd.shared_host_key.applied"
+                                      details:@{@"error": @(err)}];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (err == 0)
+                UserPreferences.shared.sharedSSHHostKey = YES;
+            completion(err);
+        });
+    });
 }
 
 // The switch takes effect in the running session too, not only at the next

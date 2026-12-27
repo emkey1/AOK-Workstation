@@ -593,6 +593,24 @@ static intptr_t BootRegisterAppDevices(NSString *bootRoot, NSString *guestABI) {
     return 0;
 }
 
+// This root's ssh host key, before anything starts sshd: the one all of them
+// share, or its own back where that was put aside (Settings -> sshd).
+static void BootApplySharedHostKey(NSString *bootRoot) {
+    BOOL shared = UserPreferences.shared.sharedSSHHostKey;
+    NSURL *store = ISHSharedHostKeyDirectoryURL();
+    int err = 0;
+    if (shared) {
+        err = store != nil ? guest_host_keys_apply(store.fileSystemRepresentation) : _EIO;
+    } else {
+        err = guest_host_keys_restore();
+        if (store != nil)
+            guest_host_keys_forget(store.fileSystemRepresentation);
+    }
+    if (shared || err != 0)
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.root.shared_host_key"
+                                       details:@{@"root": bootRoot, @"shared": @(shared), @"error": @(err)}];
+}
+
 // /AOK, with a native root's provisioning and the login-shell repair that
 // need it.
 static void BootMountAOK(NSString *bootRoot, BOOL nativeRoot) {
@@ -617,6 +635,7 @@ static void BootMountAOK(NSString *bootRoot, BOOL nativeRoot) {
     if (shellsRepaired != 0)
         [ISHDiagnosticsStore recordLaunchStage:@"boot.root.login_shells_repaired"
                                        details:@{@"root": bootRoot, @"result": @(shellsRepaired)}];
+    BootApplySharedHostKey(bootRoot);
     // Every /AOK mount's source is a host container path: long, mostly a UUID,
     // and useless to the guest, so each names itself instead -- the same thing
     // Linux's own virtual filesystems do, where proc reports "proc" and a tmpfs

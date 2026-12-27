@@ -229,6 +229,21 @@ NSURL *ISHPersistHostURL(void) {
             URLByAppendingPathComponent:@"persist" isDirectory:YES];
 }
 
+NSURL *ISHSharedHostKeyDirectoryURL(void) {
+    NSURL *url = [ContainerURL() URLByAppendingPathComponent:@"SSHHostKeys" isDirectory:YES];
+    if (url == nil)
+        return nil;
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:url
+                                withIntermediateDirectories:YES
+                                                 attributes:@{NSFilePosixPermissions: @0700}
+                                                      error:&error]) {
+        NSLog(@"Could not create %@: %@", url.path, error);
+        return nil;
+    }
+    return url;
+}
+
 NSURL *ISHDiagnosticsDirectoryURL(void) {
     NSURL *baseURL = ContainerURL();
     if (baseURL == nil) {

@@ -298,15 +298,18 @@ UIViewController *ISHCreateDesktopSetupViewController(void) {
     return [self _visibleStoryboardSectionCount] + 5;
 }
 
-// sshd in a native root (kernel/guest_sshd.h). Shown only while a native root
-// is booted: on a distro root sshd comes from the distribution, and a switch
-// that silently did nothing would be worse than no switch.
+// sshd. Its own switches only while a native root is booted (kernel/
+// guest_sshd.h): on a distro root sshd comes from the distribution, and a switch
+// that silently did nothing would be worse than no switch. The one for the host
+// key is about every filesystem and always there, as the last row.
 - (NSInteger)_sshdSectionIndex {
     return [self _visibleStoryboardSectionCount] + 6;
 }
 
-- (BOOL)_sshdSectionVisible {
-    return [AppDelegate bootedRootIsNative];
+- (NSInteger)_sshdRowCount {
+    if (![AppDelegate bootedRootIsNative])
+        return 1;
+    return [self _guestSshdEnabled] ? 4 : 2;
 }
 
 // Whether the booted root runs sshd is a file in that root, not a preference,
@@ -351,6 +354,42 @@ UIViewController *ISHCreateDesktopSetupViewController(void) {
     // Re-read, as the sshd switch does: a failed write puts it back.
     [self _forgetGuestSshdEnabled];
     [self.tableView reloadData];
+}
+
+- (UITableViewCell *)_sharedHostKeyCell {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.textLabel.text = NSLocalizedString(@"Same Key in Every Filesystem", @"Settings switch label, sshd section: all filesystems use one ssh host key");
+    cell.textLabel.numberOfLines = 0;
+    UISwitch *sharedSwitch = [UISwitch new];
+    sharedSwitch.on = UserPreferences.shared.sharedSSHHostKey;
+    [sharedSwitch addTarget:self action:@selector(sharedHostKeyChanged:) forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = sharedSwitch;
+    return cell;
+}
+
+- (void)sharedHostKeyChanged:(UISwitch *)sender {
+    sender.enabled = NO;
+    __weak typeof(self) weakSelf = self;
+    [AppDelegate setSharedSSHHostKey:sender.on completion:^(int error) {
+        // The switch shows the preference, which a failure leaves off.
+        [weakSelf.tableView reloadData];
+        if (error == 0)
+            return;
+        UIAlertController *alert =
+            [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Could Not Share the Host Key", @"Alert title: the switch Same Key in Every Filesystem failed")
+                                                message:[NSString stringWithFormat:NSLocalizedString(@"This filesystem's ssh host key could not be read or made (error %d).", @"Alert message; %d is an error number"), error]
+                                         preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"Alert button") style:UIAlertActionStyleDefault handler:nil]];
+        [weakSelf presentViewController:alert animated:YES completion:nil];
+    }];
+}
+
+// What the sshd section's footer says of the switch above.
+- (NSString *)_sharedHostKeyFooter {
+    return UserPreferences.shared.sharedSSHHostKey
+        ? NSLocalizedString(@"Every filesystem uses the same host key, so other machines know this device whichever one is running. Turn it off and each gets its own key back the next time it boots. Root in any of them can read the key.", @"sshd section footer when Same Key in Every Filesystem is on")
+        : NSLocalizedString(@"Each filesystem has its own ssh host key, so other machines warn that this device's key has changed when you boot a different one. With Same Key in Every Filesystem on, they all use this filesystem's key, each from the next time it boots.", @"sshd section footer when Same Key in Every Filesystem is off; the name must match the switch's translation");
 }
 
 - (UITableViewCell *)_guestSshdEnabledCell {
@@ -531,7 +570,7 @@ static NSString *ISHForeignExecTitle(NSString *mode) {
         return;
     }
     if (indexPath.section == [self _sshdSectionIndex]) {
-        if (indexPath.row == 1)
+        if (indexPath.row == 1 && [self _sshdRowCount] == 4)
             [self _showGuestSshdPortEditor];
         [tableView deselectRowAtIndexPath:indexPath animated:YES];
         return;
@@ -947,13 +986,17 @@ static NSString *ISHContainerExportCountString(long count) {
         return [AppDelegate bootedRootIsNative]
             ? NSLocalizedString(@"Installs the desktop the Wayland display shows and chooses which one it starts. Native mode has none of its own: the desktop lives in a second filesystem named Devuan, installed the first time you add one.", @"Wayland Desktop section footer in Settings, in native mode")
             : NSLocalizedString(@"Installs the desktop the Wayland display shows, in the filesystem that is running, and chooses which one it starts.", @"Wayland Desktop section footer in Settings");
-    if (section == [self _sshdSectionIndex])
-        return [self _guestSshdEnabled]
+    if (section == [self _sshdSectionIndex]) {
+        if (![AppDelegate bootedRootIsNative])
+            return [self _sharedHostKeyFooter];
+        NSString *sshd = [self _guestSshdEnabled]
             ? [NSString stringWithFormat:([self _guestSshdPasswordLogin]
                 ? NSLocalizedString(@"sshd is listening on port %ld now, and starts again at every launch.\n\nKeys and passwords. An account with no password still cannot sign in, and root takes keys only. ssh-copy-id works, to put a key here.\n\ned25519 keys work; RSA and ECDSA do not.", @"sshd section footer when on with Password Login on; %ld is a port number")
                 : NSLocalizedString(@"sshd is listening on port %ld now, and starts again at every launch.\n\nKeys only. Turn on Password Login to sign in with an account's password, and to use ssh-copy-id, which needs one. Or fetch your key with the client, from a terminal in this filesystem:\n\nmkdir -p ~/.ssh && ssh you@your-machine 'cat ~/.ssh/id_ed25519.pub' >> ~/.ssh/authorized_keys\n\ned25519 keys work; RSA and ECDSA do not.", @"sshd section footer when on with Password Login off; %ld is a port number")),
                (long) UserPreferences.shared.guestSshdPort]
             : NSLocalizedString(@"Lets you reach this filesystem over ssh from another machine. ssh OUT already works and needs nothing here.", @"sshd section footer when off");
+        return [NSString stringWithFormat:@"%@\n\n%@", sshd, [self _sharedHostKeyFooter]];
+    }
     return [super tableView:tableView titleForFooterInSection:section];
 }
 
@@ -976,7 +1019,7 @@ static NSString *ISHContainerExportCountString(long count) {
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return [self _visibleStoryboardSectionCount] + ([self _sshdSectionVisible] ? 7 : 6);
+    return [self _visibleStoryboardSectionCount] + 7;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -993,7 +1036,7 @@ static NSString *ISHContainerExportCountString(long count) {
     if (section == [self _jitCacheSectionIndex])
         return 1;
     if (section == [self _sshdSectionIndex])
-        return [self _guestSshdEnabled] ? 3 : 1;
+        return [self _sshdRowCount];
     return [super tableView:tableView numberOfRowsInSection:section];
 }
 
@@ -1028,6 +1071,8 @@ static NSString *ISHContainerExportCountString(long count) {
         return [self _jitCacheCell];
     if (indexPath.section == [self _desktopSectionIndex])
         return [self _desktopSetupCell];
+    if (indexPath.section == [self _sshdSectionIndex] && indexPath.row == [self _sshdRowCount] - 1)
+        return [self _sharedHostKeyCell];
     if (indexPath.section == [self _sshdSectionIndex])
         return indexPath.row == 0 ? [self _guestSshdEnabledCell]
              : indexPath.row == 1 ? [self _guestSshdPortCell] : [self _guestSshdPasswordCell];

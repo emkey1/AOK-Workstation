@@ -37,6 +37,9 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "fs/fd.h"
 #include "fs/path.h"
@@ -409,4 +412,205 @@ int guest_sshd_set_password_login(bool enabled) {
                        "# before the rest of sshd_config, so this wins.\n"
                        "PasswordAuthentication %s\n", enabled ? "yes" : "no");
     return write_guest_file(GUEST_SSHD_PASSWORD_CONF, conf, (size_t) len, 0644);
+}
+
+// ---- one host key for every filesystem -------------------------------------
+
+static const char *const host_key_kinds[] = {"ed25519", "ecdsa", "rsa", "mldsa44_ed25519"};
+#define HOST_KEY_KINDS (sizeof(host_key_kinds) / sizeof(host_key_kinds[0]))
+#define HOST_KEY_MAX 16384
+#define HOST_KEY_OWN ".aok-own"
+
+static void host_key_path(char *path, size_t size, const char *kind, const char *suffix) {
+    snprintf(path, size, "/etc/ssh/ssh_host_%s_key%s", kind, suffix);
+}
+
+// The whole of a small file in the root, or a negative errno; one that is
+// empty or too big to be a key is _EINVAL. BUF has room for HOST_KEY_MAX.
+static ssize_t read_guest_key(const char *path, char *buf) {
+    struct fd *fd = generic_open(path, O_RDONLY_ | O_NONBLOCK_, 0);
+    if (IS_ERR(fd))
+        return PTR_ERR(fd);
+    size_t len = 0;
+    ssize_t n;
+    while ((n = generic_read(fd, buf + len, HOST_KEY_MAX - len)) > 0) {
+        len += (size_t) n;
+        if (len == HOST_KEY_MAX)
+            break;
+    }
+    fd_close(fd);
+    if (n < 0)
+        return n;
+    return len == 0 || len == HOST_KEY_MAX ? _EINVAL : (ssize_t) len;
+}
+
+static ssize_t read_stored_key(const char *store, const char *kind, const char *suffix, char *buf) {
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s/ssh_host_%s_key%s", store, kind, suffix);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return errno_map();
+    size_t len = 0;
+    ssize_t n;
+    while ((n = read(fd, buf + len, HOST_KEY_MAX - len)) > 0) {
+        len += (size_t) n;
+        if (len == HOST_KEY_MAX)
+            break;
+    }
+    int err = n < 0 ? errno_map() : 0;
+    close(fd);
+    if (err < 0)
+        return err;
+    return len == 0 || len == HOST_KEY_MAX ? _EINVAL : (ssize_t) len;
+}
+
+static int write_stored_key(const char *store, const char *kind, const char *suffix,
+                            const char *data, size_t len) {
+    char path[MAX_PATH], tmp[MAX_PATH + 8];
+    snprintf(path, sizeof(path), "%s/ssh_host_%s_key%s", store, kind, suffix);
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    unlink(tmp);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return errno_map();
+    int err = 0;
+    for (size_t done = 0; done < len && err == 0; ) {
+        ssize_t n = write(fd, data + done, len - done);
+        if (n < 0)
+            err = errno_map();
+        else
+            done += (size_t) n;
+    }
+    if (close(fd) < 0 && err == 0)
+        err = errno_map();
+    if (err == 0 && rename(tmp, path) < 0)
+        err = errno_map();
+    if (err < 0)
+        unlink(tmp);
+    return err;
+}
+
+// The root's KIND key into STORE. The public half goes first: a private key in
+// STORE is what says the pair is there.
+static int store_host_key(const char *store, const char *kind, char *buf) {
+    char path[MAX_PATH];
+    host_key_path(path, sizeof(path), kind, ".pub");
+    ssize_t len = read_guest_key(path, buf);
+    if (len >= 0) {
+        int err = write_stored_key(store, kind, ".pub", buf, (size_t) len);
+        if (err < 0)
+            return err;
+    }
+    host_key_path(path, sizeof(path), kind, "");
+    len = read_guest_key(path, buf);
+    if (len < 0)
+        return (int) len;
+    return write_stored_key(store, kind, "", buf, (size_t) len);
+}
+
+void guest_host_keys_forget(const char *store) {
+    static const char *const suffixes[] = {"", ".pub", ".new", ".pub.new"};
+    for (size_t i = 0; i < HOST_KEY_KINDS; i++) {
+        for (size_t j = 0; j < sizeof(suffixes) / sizeof(suffixes[0]); j++) {
+            char path[MAX_PATH];
+            snprintf(path, sizeof(path), "%s/ssh_host_%s_key%s", store, host_key_kinds[i], suffixes[j]);
+            unlink(path);
+        }
+    }
+}
+
+int guest_host_keys_share(const char *store) {
+    char path[MAX_PATH];
+    host_key_path(path, sizeof(path), "ed25519", "");
+    if (!path_exists(path))
+        return _ENOENT;
+    char *buf = malloc(HOST_KEY_MAX);
+    if (buf == NULL)
+        return _ENOMEM;
+    guest_host_keys_forget(store);
+    int err = 0;
+    for (size_t i = 0; i < HOST_KEY_KINDS && err == 0; i++) {
+        err = store_host_key(store, host_key_kinds[i], buf);
+        if (err == _ENOENT && i > 0)
+            err = 0;
+    }
+    if (err < 0)
+        guest_host_keys_forget(store);
+    memset(buf, 0, HOST_KEY_MAX);
+    free(buf);
+    return err;
+}
+
+// Move KEY and its public half between their usual names and .aok-own. The
+// private key moves last, as it is what says that a pair is there.
+static int move_host_key(const char *kind, const char *from, const char *to) {
+    static const char *const halves[] = {".pub", ""};
+    for (size_t i = 0; i < 2; i++) {
+        char old[MAX_PATH], new[MAX_PATH], suffix[32];
+        snprintf(suffix, sizeof(suffix), "%s%s", halves[i], from);
+        host_key_path(old, sizeof(old), kind, suffix);
+        snprintf(suffix, sizeof(suffix), "%s%s", halves[i], to);
+        host_key_path(new, sizeof(new), kind, suffix);
+        int err = generic_renameat(AT_PWD, old, AT_PWD, new, 0);
+        if (err < 0 && !(err == _ENOENT && i == 0))
+            return err;
+    }
+    return 0;
+}
+
+int guest_host_keys_apply(const char *store) {
+    char *shared = malloc(HOST_KEY_MAX), *mine = malloc(HOST_KEY_MAX);
+    int first_err = shared == NULL || mine == NULL ? _ENOMEM : 0;
+    for (size_t i = 0; i < HOST_KEY_KINDS && first_err != _ENOMEM; i++) {
+        const char *kind = host_key_kinds[i];
+        char path[MAX_PATH];
+        host_key_path(path, sizeof(path), kind, "");
+        ssize_t mine_len = read_guest_key(path, mine);
+        ssize_t len = read_stored_key(store, kind, "", shared);
+        int err = 0;
+        if (len == _ENOENT) {
+            if (mine_len >= 0)
+                err = store_host_key(store, kind, mine);
+        } else if (len < 0) {
+            err = (int) len;
+        } else if (len != mine_len || memcmp(shared, mine, (size_t) len) != 0) {
+            if (mine_len != _ENOENT)
+                err = move_host_key(kind, "", HOST_KEY_OWN);
+            // Public half first here too: a boot cut short in between has no
+            // private key yet, and the next one does this again.
+            if (err == 0) {
+                ssize_t pub = read_stored_key(store, kind, ".pub", mine);
+                host_key_path(path, sizeof(path), kind, ".pub");
+                if (pub >= 0)
+                    err = write_guest_file(path, mine, (size_t) pub, 0644);
+            }
+            if (err == 0) {
+                host_key_path(path, sizeof(path), kind, "");
+                err = write_guest_file(path, shared, (size_t) len, 0600);
+            }
+        }
+        if (err < 0 && first_err == 0)
+            first_err = err;
+    }
+    if (shared != NULL)
+        memset(shared, 0, HOST_KEY_MAX);
+    if (mine != NULL)
+        memset(mine, 0, HOST_KEY_MAX);
+    free(shared);
+    free(mine);
+    return first_err;
+}
+
+int guest_host_keys_restore(void) {
+    int first_err = 0;
+    for (size_t i = 0; i < HOST_KEY_KINDS; i++) {
+        char path[MAX_PATH];
+        host_key_path(path, sizeof(path), host_key_kinds[i], HOST_KEY_OWN);
+        if (!path_exists(path))
+            continue;
+        int err = move_host_key(host_key_kinds[i], HOST_KEY_OWN, "");
+        if (err < 0 && first_err == 0)
+            first_err = err;
+    }
+    return first_err;
 }

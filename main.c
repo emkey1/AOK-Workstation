@@ -481,6 +481,18 @@ static void setup_host_mounts(void) {
     // Any root: login shells naming a native program this build lacks get one
     // that exists (kernel/native_root.c).
     native_root_repair_login_shells();
+    // Dev-only: Settings' one host key for every filesystem, as the app does it
+    // at boot (kernel/guest_sshd.h). ISH_SSH_HOST_KEYS=<host directory> is it
+    // on, with the keys kept there; "share:<directory>" is turning it on in this
+    // root; "off" is a boot with it off.
+    const char *host_keys = getenv("ISH_SSH_HOST_KEYS");
+    if (host_keys != NULL && host_keys[0] != '\0') {
+        int kerr = strcmp(host_keys, "off") == 0 ? guest_host_keys_restore()
+            : strncmp(host_keys, "share:", 6) == 0 ? guest_host_keys_share(host_keys + 6)
+            : guest_host_keys_apply(host_keys);
+        if (kerr < 0)
+            fprintf(stderr, "ISH_SSH_HOST_KEYS: cannot apply (%d)\n", kerr);
+    }
     const char *native_root = getenv("ISH_NATIVE_ROOT");
     if (native_root != NULL && strcmp(native_root, "1") == 0) {
         // Dev-only: what the app's Settings switch does, before provisioning,

@@ -14019,6 +14019,306 @@
         }
       }
     },
+    "Same Key in Every Filesystem" : {
+      "comment" : "Settings switch label, sshd section: all filesystems use one ssh host key",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gleicher Schlüssel in jedem Dateisystem"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La misma clave en todos los sistemas de archivos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Même clé dans tous les systèmes de fichiers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのファイルシステムで同じ鍵"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 파일 시스템에서 같은 키"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesma chave em todos os sistemas de arquivos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Один ключ во всех файловых системах"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有文件系统使用同一密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有檔案系統使用同一金鑰"
+          }
+        }
+      }
+    },
+    "Could Not Share the Host Key" : {
+      "comment" : "Alert title: the switch Same Key in Every Filesystem failed",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hostschlüssel konnte nicht geteilt werden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo compartir la clave de host"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de partager la clé d’hôte"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホスト鍵を共有できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "호스트 키를 공유할 수 없음"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível compartilhar a chave do host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сделать ключ хоста общим"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法共享主机密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法共享主機金鑰"
+          }
+        }
+      }
+    },
+    "This filesystem's ssh host key could not be read or made (error %d)." : {
+      "comment" : "Alert message; %d is an error number",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der SSH-Hostschlüssel dieses Dateisystems konnte weder gelesen noch erstellt werden (Fehler %d)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer ni crear la clave de host ssh de este sistema de archivos (error %d)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé d’hôte ssh de ce système de fichiers n’a pas pu être lue ni créée (erreur %d)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このファイルシステムの ssh ホスト鍵を読み込むことも作成することもできませんでした（エラー %d）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 파일 시스템의 ssh 호스트 키를 읽거나 만들 수 없습니다(오류 %d)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler nem criar a chave do host ssh deste sistema de arquivos (erro %d)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать или создать ключ хоста ssh этой файловой системы (ошибка %d)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取或创建此文件系统的 ssh 主机密钥（错误 %d）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取或建立此檔案系統的 ssh 主機金鑰（錯誤 %d）。"
+          }
+        }
+      }
+    },
+    "Every filesystem uses the same host key, so other machines know this device whichever one is running. Turn it off and each gets its own key back the next time it boots. Root in any of them can read the key." : {
+      "comment" : "sshd section footer when Same Key in Every Filesystem is on",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Dateisysteme verwenden denselben Hostschlüssel, sodass andere Rechner dieses Gerät erkennen, egal welches gerade läuft. Schalte es aus, und jedes erhält beim nächsten Start seinen eigenen Schlüssel zurück. Root kann den Schlüssel in jedem von ihnen lesen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todos los sistemas de archivos usan la misma clave de host, así que otros equipos reconocen este dispositivo sea cual sea el que esté en marcha. Si lo desactivas, cada uno recupera su propia clave la próxima vez que arranque. El usuario root de cualquiera de ellos puede leer la clave."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tous les systèmes de fichiers utilisent la même clé d’hôte : les autres machines reconnaissent donc cet appareil, quel que soit celui qui tourne. Désactivez ce réglage et chacun retrouve sa propre clé à son prochain démarrage. L’utilisateur root de n’importe lequel d’entre eux peut lire la clé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてのファイルシステムが同じホスト鍵を使うため、どれが動いていても、ほかのマシンはこのデバイスを認識できます。オフにすると、それぞれ次回の起動時に自分の鍵に戻ります。どのファイルシステムでも root はこの鍵を読めます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 파일 시스템이 같은 호스트 키를 사용하므로 어느 것이 실행 중이든 다른 컴퓨터가 이 기기를 알아봅니다. 끄면 각 파일 시스템은 다음에 부팅할 때 자기 키를 되찾습니다. 어느 파일 시스템에서든 root는 이 키를 읽을 수 있습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todos os sistemas de arquivos usam a mesma chave de host, então outras máquinas reconhecem este dispositivo seja qual for o que estiver em execução. Desative e cada um recupera a própria chave na próxima inicialização. O root de qualquer um deles pode ler a chave."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Все файловые системы используют один и тот же ключ хоста, поэтому другие компьютеры узнают это устройство, какая бы из них ни работала. Если выключить, каждая вернёт себе собственный ключ при следующей загрузке. Пользователь root в любой из них может прочитать этот ключ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有文件系统使用同一个主机密钥，因此无论运行哪一个，其他机器都能认出此设备。关闭后，每个文件系统会在下次启动时恢复自己的密钥。任何一个文件系统中的 root 都可以读取该密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有檔案系統使用同一個主機金鑰，因此無論執行哪一個，其他機器都能認出此裝置。關閉後，每個檔案系統會在下次啟動時恢復自己的金鑰。任何一個檔案系統中的 root 都可以讀取該金鑰。"
+          }
+        }
+      }
+    },
+    "Each filesystem has its own ssh host key, so other machines warn that this device's key has changed when you boot a different one. With Same Key in Every Filesystem on, they all use this filesystem's key, each from the next time it boots." : {
+      "comment" : "sshd section footer when Same Key in Every Filesystem is off; the name must match the switch's translation",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jedes Dateisystem hat seinen eigenen SSH-Hostschlüssel, daher warnen andere Rechner, dass sich der Schlüssel dieses Geräts geändert hat, wenn du ein anderes startest. Ist „Gleicher Schlüssel in jedem Dateisystem“ eingeschaltet, verwenden alle den Schlüssel dieses Dateisystems, jeweils ab ihrem nächsten Start."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada sistema de archivos tiene su propia clave de host ssh, así que otros equipos avisan de que la clave de este dispositivo ha cambiado cuando arrancas otro. Con «La misma clave en todos los sistemas de archivos» activado, todos usan la clave de este sistema de archivos, cada uno a partir de su próximo arranque."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chaque système de fichiers a sa propre clé d’hôte ssh : les autres machines avertissent donc que la clé de cet appareil a changé quand vous en démarrez un autre. Avec « Même clé dans tous les systèmes de fichiers » activé, tous utilisent la clé de ce système de fichiers, chacun à partir de son prochain démarrage."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルシステムごとに ssh ホスト鍵が異なるため、別のファイルシステムを起動すると、ほかのマシンではこのデバイスの鍵が変わったと警告されます。「すべてのファイルシステムで同じ鍵」をオンにすると、すべてがこのファイルシステムの鍵を、それぞれ次回の起動時から使います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 시스템마다 ssh 호스트 키가 달라서, 다른 파일 시스템으로 부팅하면 다른 컴퓨터에서 이 기기의 키가 바뀌었다고 경고합니다. ‘모든 파일 시스템에서 같은 키’를 켜면 모두 이 파일 시스템의 키를 각자 다음 부팅부터 사용합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cada sistema de arquivos tem a própria chave de host ssh, então outras máquinas avisam que a chave deste dispositivo mudou quando você inicializa outro. Com “Mesma chave em todos os sistemas de arquivos” ativado, todos usam a chave deste sistema de arquivos, cada um a partir da próxima inicialização."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У каждой файловой системы свой ключ хоста ssh, поэтому при загрузке другой файловой системы остальные компьютеры предупреждают, что ключ этого устройства изменился. Если включить «Один ключ во всех файловых системах», все они будут использовать ключ этой файловой системы, каждая со следующей своей загрузки."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每个文件系统都有自己的 ssh 主机密钥，因此启动另一个文件系统时，其他机器会警告此设备的密钥已更改。打开“所有文件系统使用同一密钥”后，它们都会使用此文件系统的密钥，各自从下次启动时开始。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每個檔案系統都有自己的 ssh 主機金鑰，因此啟動另一個檔案系統時，其他機器會警告此裝置的金鑰已變更。開啟「所有檔案系統使用同一金鑰」後，它們都會使用此檔案系統的金鑰，各自從下次啟動時開始。"
+          }
+        }
+      }
+    },
     "Password Login" : {
       "comment" : "Settings switch label: lets the ssh server accept an account's password as well as keys",
       "extractionState" : "manual",
