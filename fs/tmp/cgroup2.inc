@@ -379,12 +379,14 @@ static int cgroup2_may_move(struct cgroup *from, struct tmp_dirent *dir, const s
 static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text, const struct cgroup_namespace *ns) {
     struct cgroup *to = cgroup2_file_cgroup(dirent), *from;
     pid_t_ pid;
-    int err = cgroup_move_parse(text, &pid, &from);
+    bool threads = strcmp(dirent->name, "cgroup.threads") == 0;
+    int err = threads ? cgroup_threads_parse(text, &pid, &from) :
+        cgroup_move_parse(text, &pid, &from);
     if (err < 0)
         return err;
     err = cgroup2_may_move(from, dirent->parent, ns);
     if (err == 0)
-        err = cgroup_move(pid, to);
+        err = threads ? cgroup_threads_move(pid, to) : cgroup_move(pid, to);
     cgroup_release(from);
     return err;
 }
@@ -439,7 +441,8 @@ static ssize_t cgroup2_write(struct fd *fd, const void *buf, size_t bufsize) {
         return _ENOMEM;
     memcpy(text, buf, bufsize);
     text[bufsize] = '\0';
-    err = cgroup_file_is_procs(file) ? cgroup2_write_procs(dirent, text, fd->tmpfs.cgroup_ns) :
+    err = cgroup_file_is_procs(file) || strcmp(cgroup_file_name(file), "cgroup.threads") == 0 ?
+        cgroup2_write_procs(dirent, text, fd->tmpfs.cgroup_ns) :
         cgroup_file_write(file, cg, text);
     free(text);
     if (err < 0)

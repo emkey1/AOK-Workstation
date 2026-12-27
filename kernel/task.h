@@ -221,6 +221,10 @@ struct task {
     // exiting simply never answers, which the freezer's timeout covers.
     _Atomic bool ckpt_freeze_wanted;
     _Atomic bool ckpt_frozen;
+    // The cgroup this thread is in (kernel/cgroup.h), a reference; NULL means
+    // the process's tgroup->cgroup. Locked by pids_lock.
+    struct cgroup *cgroup;
+
     // What its cgroup asks of it (kernel/cgroup.c), set under pids_lock. To
     // stop at the same place, for cgroup.freeze...
     _Atomic bool cgroup_freeze;

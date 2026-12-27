@@ -38,6 +38,7 @@ const char *cgroup_path(const struct cgroup *cg);
 struct cgroup *cgroup_parent(const struct cgroup *cg);
 bool cgroup_within(const struct cgroup *cg, const struct cgroup *top);
 bool cgroup_is_dead(struct cgroup *cg);
+bool cgroup_is_threaded(const struct cgroup *cg);
 
 // ---- namespaces ----
 // A cgroup namespace (CLONE_NEWCGROUP): a place in the one hierarchy that is
@@ -135,6 +136,12 @@ void cgroup_task_gone_locked(struct task *task);
 // `cg` is the process's (cgroup_of_group, retained under pids_lock).
 void cgroup_note_exit(struct cgroup *cg);
 struct cgroup *cgroup_of_group(struct tgroup *group);
+// The calling thread's own cgroup, falling back to its process's cgroup.
+struct cgroup *cgroup_of_task(struct task *task);
+// cgroup.threads: parse a tid and move that thread (or the process if a
+// leader is written to a domain cgroup).
+int cgroup_threads_parse(char *text, pid_t_ *pid, struct cgroup **from);
+int cgroup_threads_move(pid_t_ pid, struct cgroup *to);
 // /proc/<pid>/cgroup's path as the reader's namespace has it, with Linux's
 // " (deleted)".
 void cgroup_path_of_task(struct task *task, char *buf, size_t size);
