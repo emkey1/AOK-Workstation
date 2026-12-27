@@ -758,15 +758,59 @@ static void BootMountOtherRoots(void) {
                 NSLog(@"Could not mount /AOK/roots: %d", rootsMountErr);
             } else {
                 NSOrderedSet<NSString *> *otherRootNames = Roots.instance.roots;
+                // The guest starts before they are all there; what looks for one
+                // meanwhile waits for it (mount_expect, kernel/fs.h).
+                mount_expect("/AOK/roots");
                 ISHDispatchBootWork(@"boot.secondary-mounts", ^{
                     // exposeRootNamed: skips the booted root itself.
                     for (NSString *otherRootName in otherRootNames)
                         [Roots.instance exposeRootNamed:otherRootName];
+                    mount_expect_done("/AOK/roots");
                 });
             }
         } else {
             NSLog(@"Could not create /AOK/roots backing directory: %@", rootsError);
         }
+    }
+}
+
+// What BootMountSharedFakefs does in the background.
+static void BootAttachSharedFakefs(NSURL *sharedFakefsURL) {
+    int fakefsLockFd = ISHAppGroupTryAcquireNamedLock(@"fakefs", @"shared", YES, nil);
+    if (fakefsLockFd < 0) {
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.fakefs.busy"];
+        return;
+    }
+    NSString *metaPath = [sharedFakefsURL URLByAppendingPathComponent:@"meta.db" isDirectory:NO].path;
+    if (![NSFileManager.defaultManager fileExistsAtPath:metaPath]) {
+        // A directory without its metadata db is a half-created
+        // remnant (crash between mkdir and the meta.db commit) and
+        // is useless; clear it so init starts from a clean slate.
+        [NSFileManager.defaultManager removeItemAtURL:sharedFakefsURL error:nil];
+        struct fakefsify_error initErr;
+        if (!fakefs_init_empty(sharedFakefsURL.fileSystemRepresentation, &initErr)) {
+            NSLog(@"Could not create /AOK/fakefs backing filesystem: %s", initErr.message ?: "");
+            [ISHDiagnosticsStore recordLaunchStage:@"boot.fakefs.initFailed"
+                                           details:@{@"error": initErr.message ? @(initErr.message) : @""}];
+            free(initErr.message);
+            ISHAppGroupReleaseLock(fakefsLockFd);
+            return;
+        }
+    }
+    NSURL *fakefsDataURL = [sharedFakefsURL URLByAppendingPathComponent:@"data" isDirectory:YES];
+    // mount_attach, not do_mount: this runs on a background queue while
+    // the guest is already up, and do_mount's caller is the one that
+    // has to hold mounts_lock (kernel/fs.h).
+    int fakefsMountErr = mount_attach(&fakefs, fakefsDataURL.fileSystemRepresentation, "/AOK/fakefs", "", 0);
+    ISHAppGroupReleaseLock(fakefsLockFd);
+    if (fakefsMountErr >= 0)
+        mount_set_display_source("/AOK/fakefs", "fakefs");
+    if (fakefsMountErr < 0) {
+        NSLog(@"Could not mount /AOK/fakefs: %d", fakefsMountErr);
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.fakefs.mountFailed"
+                                       details:@{@"err": @(fakefsMountErr)}];
+    } else {
+        [ISHDiagnosticsStore recordLaunchStage:@"boot.fakefs.mounted"];
     }
 }
 
@@ -786,43 +830,10 @@ static void BootMountSharedFakefs(void) {
     // touching the same SQLite db mid-setup.
     NSURL *sharedFakefsURL = AOKSharedFakefsDirectoryURL();
     if (sharedFakefsURL != nil) {
+        mount_expect("/AOK/fakefs");
         ISHDispatchBootWork(@"boot.shared-fakefs-mount", ^{
-            int fakefsLockFd = ISHAppGroupTryAcquireNamedLock(@"fakefs", @"shared", YES, nil);
-            if (fakefsLockFd < 0) {
-                [ISHDiagnosticsStore recordLaunchStage:@"boot.fakefs.busy"];
-                return;
-            }
-            NSString *metaPath = [sharedFakefsURL URLByAppendingPathComponent:@"meta.db" isDirectory:NO].path;
-            if (![NSFileManager.defaultManager fileExistsAtPath:metaPath]) {
-                // A directory without its metadata db is a half-created
-                // remnant (crash between mkdir and the meta.db commit) and
-                // is useless; clear it so init starts from a clean slate.
-                [NSFileManager.defaultManager removeItemAtURL:sharedFakefsURL error:nil];
-                struct fakefsify_error initErr;
-                if (!fakefs_init_empty(sharedFakefsURL.fileSystemRepresentation, &initErr)) {
-                    NSLog(@"Could not create /AOK/fakefs backing filesystem: %s", initErr.message ?: "");
-                    [ISHDiagnosticsStore recordLaunchStage:@"boot.fakefs.initFailed"
-                                                   details:@{@"error": initErr.message ? @(initErr.message) : @""}];
-                    free(initErr.message);
-                    ISHAppGroupReleaseLock(fakefsLockFd);
-                    return;
-                }
-            }
-            NSURL *fakefsDataURL = [sharedFakefsURL URLByAppendingPathComponent:@"data" isDirectory:YES];
-            // mount_attach, not do_mount: this runs on a background queue while
-            // the guest is already up, and do_mount's caller is the one that
-            // has to hold mounts_lock (kernel/fs.h).
-            int fakefsMountErr = mount_attach(&fakefs, fakefsDataURL.fileSystemRepresentation, "/AOK/fakefs", "", 0);
-            ISHAppGroupReleaseLock(fakefsLockFd);
-            if (fakefsMountErr >= 0)
-                mount_set_display_source("/AOK/fakefs", "fakefs");
-            if (fakefsMountErr < 0) {
-                NSLog(@"Could not mount /AOK/fakefs: %d", fakefsMountErr);
-                [ISHDiagnosticsStore recordLaunchStage:@"boot.fakefs.mountFailed"
-                                               details:@{@"err": @(fakefsMountErr)}];
-            } else {
-                [ISHDiagnosticsStore recordLaunchStage:@"boot.fakefs.mounted"];
-            }
+            BootAttachSharedFakefs(sharedFakefsURL);
+            mount_expect_done("/AOK/fakefs");
         });
     }
 }

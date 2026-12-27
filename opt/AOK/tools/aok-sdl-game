@@ -29,7 +29,10 @@ fi
 
 AOK_GAMES_GPU=
 AOK_GAMES_ZINK=
+# The environment, for one run, wins over the file.
+_sound=${AOK_DOOM_SOUND:-} _music=${AOK_DOOM_MUSIC:-}
 [ -r /etc/aok-games.conf ] && . /etc/aok-games.conf
+AOK_DOOM_SOUND=${_sound:-${AOK_DOOM_SOUND:-}} AOK_DOOM_MUSIC=${_music:-${AOK_DOOM_MUSIC:-}}
 IN_AOK=0; [ -d /proc/ish ] && IN_AOK=1
 
 # Sound: SDL's OSS driver, and OpenAL's, on the app's /dev/dsp. On a machine
@@ -109,24 +112,36 @@ aok_wait_key() {
     trap - INT TERM HUP
 }
 
-# Chocolate Doom plays its music on an emulated OPL3 (Nuked OPL3) inside the
-# audio callback. On a 5th-generation iPad (2 CPUs) that thread took 97% of a
-# core at the title screen, and Freedoom's timedemo ran at 12.6 fps against
-# 36.9 with -nomusic (sound effects kept) and 37.5 with no sound at all. With
-# 2 CPUs or fewer the music goes, unless asked for: AOK_DOOM_MUSIC=1, or
-# -nomusic/-nosound already given. A10X (3) and up keep it.
+# Doom on fewer than 4 CPUs starts with no sound at all: the mixing and the
+# music are worth more to the game there than to the ear. Its music is an
+# emulated OPL3 (Nuked OPL3) inside the audio callback; on a 5th-generation
+# iPad (2 CPUs) that thread took 97% of a core at the title screen, and
+# Freedoom's timedemo ran at 12.6 fps against 36.9 with -nomusic and 37.5 with
+# no sound. AOK_DOOM_SOUND=1 in the environment, or in /etc/aok-games.conf for
+# the desktop's menu too, keeps the sound -- without the music on 2 CPUs or
+# fewer, unless AOK_DOOM_MUSIC=1 asks for that as well. A -nosound, -nosfx or
+# -nomusic already given is left to say what it says.
 case "$name" in
-    chocolate-doom|doom|freedoom1|freedoom2)
+    chocolate-doom|crispy-doom|doom|freedoom1|freedoom2)
         cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-        case " $* " in *" -nomusic "*|*" -nosound "*) cpus=99 ;; esac
-        if [ "${AOK_DOOM_MUSIC:-0}" != 1 ] && [ "$cpus" -le 2 ] 2>/dev/null; then
-            set -- -nomusic "$@"
-            cat >&2 <<EOF
-$name: this device has $cpus CPUs, and Doom's music (an emulated OPL3
-synthesizer) needs a whole one of them -- with it the game runs at about a
-third of its speed. Starting without music; sound effects stay on.
-To keep the music anyway: AOK_DOOM_MUSIC=1 $name
-EOF
+        case " $* " in *" -nomusic "*|*" -nosound "*|*" -nosfx "*) cpus=99 ;; esac
+        mute= why=
+        if [ "${AOK_DOOM_MUSIC:-0}" = 1 ]; then
+            :
+        elif [ "${AOK_DOOM_SOUND:-0}" != 1 ] && [ "$cpus" -lt 4 ] 2>/dev/null; then
+            mute=-nosound
+            why="Starting without sound, which the game needs the time of more.
+To have the sound: AOK_DOOM_SOUND=1 $name
+(or that setting in /etc/aok-games.conf, for the desktop's menu too)"
+        elif [ "$cpus" -le 2 ] 2>/dev/null; then
+            mute=-nomusic
+            why="Doom's music (an emulated OPL3 synthesizer) needs a whole one of
+them -- with it the game runs at about a third of its speed. Starting without
+music; sound effects stay on. To keep the music: AOK_DOOM_MUSIC=1 $name"
+        fi
+        if [ -n "$mute" ]; then
+            set -- "$mute" "$@"
+            printf '%s: this device has %s CPUs. %s\n' "$name" "$cpus" "$why" >&2
             if [ -t 0 ] && [ -t 2 ] && aok_in_foreground; then
                 printf 'Press any key to continue...' >&2
                 aok_wait_key

@@ -307,7 +307,8 @@ fi
 log "installing $WRAPPER"
 mkdir -p /usr/local/bin
 cp "$WRAPPER_SRC" "$WRAPPER" && chmod 755 "$WRAPPER" || die "could not write $WRAPPER"
-for name in $WRAPPED $MORE_WRAPPED; do
+# Crispy Doom is not installed here, but goes the same way where it is.
+for name in $WRAPPED $MORE_WRAPPED crispy-doom; do
     [ -e "/usr/games/$name" ] || continue
     ln -sf aok-sdl-game "/usr/local/bin/$name"
     # An entry naming /usr/games/<game> outright would skip the wrapper.
@@ -371,6 +372,8 @@ else
     note "no Vulkan device (venus): Doom and ScummVM on the GPU, the rest in software."
     note "In UTM: the app's settings, Vulkan Driver, anything but Disabled."
 fi
+# Somebody's choice about Doom's sound (see aok-sdl-game) outlives this.
+doom_choice=$(grep '^AOK_DOOM_\(SOUND\|MUSIC\)=' "$CONF" 2>/dev/null)
 {
     echo "# Written by /AOK/tools/setup-games.sh; /usr/local/bin/aok-sdl-game reads it."
     echo "# The games that draw on the GPU; the rest draw in software."
@@ -378,6 +381,9 @@ fi
     echo "# Of those, on a machine of its own: the ones that go through zink on its"
     echo "# Vulkan device instead of the display device's GL driver."
     echo "AOK_GAMES_ZINK=\"$zink_list\""
+    echo "# Doom starts silent on fewer than 4 CPUs. AOK_DOOM_SOUND=1 keeps its sound,"
+    echo "# and AOK_DOOM_MUSIC=1 the music too on 2 CPUs or fewer."
+    [ -n "$doom_choice" ] && echo "$doom_choice"
 } > "$CONF"
 
 check

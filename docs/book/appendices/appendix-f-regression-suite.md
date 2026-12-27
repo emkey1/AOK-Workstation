@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-785 C programs in `tests/manual/`, of which **724 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+792 C programs in `tests/manual/`, of which **731 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -51,7 +51,7 @@ does not say what it is for.
 | `arm64/ret_retcache.c` | yes | ret_retcache.c -- the arm64 JIT's br/blr/ret target cache. The aarch64 twin of tests/manual/riscv64/jalr_retcache.c; read that one's header for... |
 | `arm64/simd_elem_moves.c` | yes | SIMD element moves on the arm64 JIT: UMOV, INS (from a GPR and element to element), DUP by element (vector and scalar), the FMOV general<->FP... |
 | `arm64/simd_ext.c` | yes | arm64 instructions from after v8.0 (jit/guest-arm64/simd_ext.S): the dot and matrix products, SQRDMLAH and SQRDMLSH, complex numbers, FRINT32 and... |
-| `arm64/simd_half.c` | yes | arm64 half-precision arithmetic (jit/guest-arm64/simd_half.S), scalar and vector: FEAT_FP16, which AT_HWCAP calls fphp and asimdhp. AOK had... |
+| `arm64/simd_half.c` | yes | arm64 half-precision arithmetic (jit/guest-arm64/simd_half.S), scalar and vector: FEAT_FP16, which AT_HWCAP calls fphp and asimdhp. AOK had none... |
 | `arm64/simd_three_same.c` | yes | AdvSIMD three-same on the arm64 JIT: every op and arrangement that has a specialised gadget (jit/guest-arm64/simd_spec3.S), integer, FP and... |
 | `arm64/smc_stale_block.c` | yes | smc_stale_block.c — stale JIT translation surviving code invalidation. |
 | `arm64/stitch_run.c` | yes | Stitched gadgets on the arm64 JIT (jit/guest-arm64/stitch.inc, stitch.h; the "stitch" bit of /proc/ish/arm64_jit_fuse;... |
@@ -98,7 +98,7 @@ does not say what it is for.
 | `checkpoint_seccomp/witness.c` | — | The process checkpoint_seccomp.sh saves and restores: sandboxed with a seccomp filter (getppid -> EPERM) that a second thread shares, and... |
 | `checkpoint_settings.c` | — | What was set under /proc/sys, and what prctl(2) set of a process that nothing else in an image says: they are the same after a checkpoint and a... |
 | `checkpoint_shared.c` | — | Memory that two mappings share is still shared after a checkpoint and a restore, and a file with no name left still has its contents. Run by... |
-| `checkpoint_sockopts.c` | — | What setsockopt(2) put on a socket is still there after a checkpoint and a restore: each option is read back once it is set and must read the same... |
+| `checkpoint_sockopts.c` | — | What setsockopt(2) and fcntl(2) put on a socket is still there after a checkpoint and a restore: each option is read back once it is set and must... |
 | `checkpoint_sockpair.c` | — | checkpoint_sockpair.c -- local sockets across a checkpoint, the way udevd and dbus-daemon hold them. Driven by checkpoint_sockpair.sh, which sets... |
 | `checkpoint_sysv.c` | — | SysV semaphores and message queues after a checkpoint and a restore: the values, who has something to undo, the messages, and those who were... |
 | `checkpoint_threads.c` | — | checkpoint_threads.c -- a multi-threaded process across a checkpoint. Driven by checkpoint_threads.sh. |
@@ -311,7 +311,7 @@ does not say what it is for.
 | `mounts_list_race.c` | yes | Reading the mount table while the mount table changes. |
 | `mq_notify_owner_exit.c` | yes | mq_notify_owner_exit.c -- a message queue takes one notification registration, and it belongs to the process that made it: Linux drops it when... |
 | `mqueue_ops.c` | yes | mqueue_ops.c -- POSIX message queues: mq_open, mq_unlink, mq_timedsend, mq_timedreceive, mq_notify and mq_getsetattr, and the mqueue filesystem. |
-| `multicast_groups.c` | yes | Joining and leaving multicast groups by each of the three sets of options, IPv4 and IPv6, with and without a source; what a member hears; the errors. |
+| `multicast_groups.c` | yes | Multicast groups, joined and left by each of Linux's three sets of options: IP_ADD_MEMBERSHIP and IPV6_ADD_MEMBERSHIP, IPv4's with a source, and... |
 | `name_to_handle_at.c` | yes | name_to_handle_at / open_by_handle_at must return a clean errno on amd64. |
 | `namespace_errno.c` | yes | What clone() and unshare() answer, as root, for each namespace flag. |
 | `native_abort.c` | yes | abort() in a native program ends the program, not the emulator. |
@@ -324,6 +324,7 @@ does not say what it is for.
 | `native_fnmatch_applets.c` | yes | native_fnmatch_applets.c -- SmallCLUE's pattern options against GNU's answers: find -name/-iname/-path, ls -I/--hide, grep --include/--exclude,... |
 | `native_libc_state.c` | yes | native_libc_state.c -- native programs each have their own rand() stream. |
 | `native_ln.c` | yes | native_ln.c -- SmallCLUE's ln against GNU coreutils 9's behaviour. |
+| `native_motepad.c` | yes | native_motepad.c -- the terminal text editor, driven through a pty. |
 | `native_net_options.c` | yes | The native ping and wget take the options Linux scripts pass them. |
 | `native_ptrace_group_stop.c` | yes | A NATIVE program that group-stops must report the stop to its tracer, the same way a translated one does. |
 | `native_sed.c` | yes | native_sed.c -- SmallCLUE's sed against GNU sed 4.9's answers. |
@@ -392,7 +393,7 @@ does not say what it is for.
 | `proc_link_deleted.c` | yes | " (deleted)" in what /proc shows for a file whose name no longer reaches it, and getcwd in a directory that has been removed. |
 | `proc_listing.c` | yes | What a process listing reads of /proc that AOK had otherwise, found by comparing two ps on one /proc: the foreground group of a process with no... |
 | `proc_loadavg_rises.c` | yes | proc_loadavg_rises -- a busy task lifts the load average, and the average does not depend on anyone reading it. |
-| `proc_map_files.c` | yes | /proc/PID/map_files: a link for each mapped file, who may read it and who may follow it. |
+| `proc_map_files.c` | yes | /proc/PID/map_files: a link for each mapping of a file, named by its addresses. Any process that may look at the other may read one; following it... |
 | `proc_maps_objects.c` | yes | What /proc/<pid>/maps and smaps say each mapping is of. Linux gives the device and inode number of the file, which is how a reader (lsof, a... |
 | `proc_net_socket_ids.c` | yes | /proc/net/{tcp,tcp6,udp,udp6,unix} and NETLINK_SOCK_DIAG (what ss reads) must describe a socket by the numbers the rest of the system uses for it. |
 | `proc_pid_exit_race.c` | yes | Readers of /proc/<pid>/* must not deadlock against the process exiting. |
@@ -493,7 +494,7 @@ does not say what it is for.
 | `signal_conventions.c` | yes | Signal and wait behaviours that reported the wrong thing, or nothing. |
 | `signal_core.c` | yes | Core signal delivery: kill to self with its siginfo, sigpending and sigtimedwait, signalfd, sigsuspend resuming, and tgkill reaching the thread it... |
 | `signal_dequeue_order.c` | yes | signal_dequeue_order.c -- which pending signal is taken first, and where a signal sent to a process waits. |
-| `signal_driven_io.c` | yes | O_ASYNC, F_SETOWN and F_SETSIG: which signal each kind of file sends, when, to whom, and what it says. |
+| `signal_driven_io.c` | yes | Signal-driven I/O: O_ASYNC (F_SETFL, FIOASYNC), F_SETOWN and F_SETSIG. |
 | `signal_forced_trap.c` | yes | signal_forced_trap: synchronous fault signals that arrive blocked (or ignored) must force-default and KILL, exactly like Linux's... |
 | `signal_group_blocked_eintr.c` | yes | A process-directed signal must not interrupt a thread that blocks it. |
 | `signal_handler_mask.c` | yes | signal_handler_mask.c -- a handler's mask is in force for the rest of the delivery pass that started it. |
@@ -516,7 +517,7 @@ does not say what it is for.
 | `sigwait_kill.c` | yes | kill() is PROCESS-directed: it must be deliverable to any thread in the group that is not blocking the signal -- including one parked in sigwait()... |
 | `singlestep_fused.c` | yes | singlestep_fused: PTRACE_SINGLESTEP over instruction pairs the JIT fuses into one gadget must still stop after EACH instruction. |
 | `siocoutq.c` | yes | Linux SIOCOUTQ (== TIOCOUTQ, 0x5411) on a socket reports the number of bytes still queued in the send buffer. AOK's sock_ioctl had no handler for... |
-| `small_controls.c` | yes | Small ioctl, fcntl and prctl controls: block size and space of a file, reflink refusals, termio, TIOCSTI, sockatmark, whether an open made its file, write hints, PR_SET_MDWE. |
+| `small_controls.c` | yes | The small controls of ioctl, fcntl and prctl that a sweep against Linux 6.18 found refused: a file's block size and space, reflinks, the older... |
 | `sock_bind_refuse.c` | yes | A TCP port that is bound but not yet listening must REFUSE connections. |
 | `sock_conformance.c` | yes | sock_conformance.c — self-checking regression lock for the socket/IPC Linux-conformance fixes found by the differential harness... |
 | `sock_conformance_opts.c` | yes | Socket option and socket() argument conformance: ten things AOK reported differently from Linux, and one that could not be read back at all. |

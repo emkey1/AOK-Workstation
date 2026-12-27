@@ -91,6 +91,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_JIT_TIMING` | `jit/jit/debug.inc`, `main.c` |
 | `ISH_JIT_XCACHE` | `jit/jit/fork_xcache.inc` |
 | `ISH_KQ_TEST_FAIL` | `kernel/native_kqueue.c` |
+| `ISH_LATE_MNT` | `main.c` |
 | `ISH_LAZY_TRACE` | `emu/memory/lazy.inc` |
 | `ISH_LOCKORDER` | `util/lockstats.c` |
 | `ISH_LOCKSTATS` | `main.c`, `util/lockstats.c` |

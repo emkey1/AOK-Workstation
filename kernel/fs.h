@@ -603,6 +603,18 @@ extern struct list mounts;
 // the guest is running. These take mounts_lock and post the mount-table
 // change themselves, so call them WITHOUT the lock held. See fs/mount.c.
 int mount_attach(const struct fs_ops *fs, const char *source, const char *point, const char *info, int flags);
+// The app mounts some filesystems in the background, after the guest has
+// started: the other roots below /AOK/roots, and /AOK/fakefs. Between
+// mount_expect(point) and mount_expect_done(point), looking up a name in the
+// directory `point` waits, for as long as nothing is mounted on that name, and
+// so does opening `point`; so a boot script finds what it asks for. `point` is
+// not copied. mount_wait_expected is the wait: for the name that ends the first
+// `len` bytes of `path`, in the directory its first `dir_len` bytes name; or,
+// with the two the same, for opening that directory. _EINTR for a signal, else 0.
+void mount_expect(const char *point);
+void mount_expect_done(const char *point);
+extern _Atomic int mounts_expected;
+int mount_wait_expected(const char *path, size_t len, size_t dir_len);
 int mount_detach(const char *point);
 // mount_detach of `point` and, lazily, of everything mounted below it; EBUSY
 // without touching anything while `point` itself is in use. For the app's

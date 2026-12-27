@@ -159,12 +159,16 @@ program in the terminal ([motepad.md](motepad.md)):
 | Keys | Action |
 |---|---|
 | ⌃S | save |
+| ⌃Z / ⌃Y | undo / redo |
+| ⇧ with the arrows, Home or End | select; or ⌃T and then the plain arrows |
+| ⌃X / ⌃C / ⌃V | cut / copy / paste, with the device's clipboard; without a selection, the line |
 | ⌃Q | quit; with unsaved changes the first press asks, the second discards |
 | ⌃F | find (forward from the cursor, wrapping) |
 | ⌃G | go to line |
-| ⌃K | delete the current line |
+| ⌃K | cut the current line |
+| ⌃← / ⌃→ | a word back / forward |
 | ⌃A, Home / ⌃E, End | start / end of line |
-| Esc | cancel the find or go-to-line prompt |
+| Esc | end a selection, or cancel a prompt |
 
 ## File manager
 

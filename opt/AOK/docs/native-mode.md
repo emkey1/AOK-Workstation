@@ -274,8 +274,9 @@ root.
 Native mode and a distribution live side by side. Install one in Filesystems
 (or `manage-roots.sh install`): every root you are not booted into appears
 under `/AOK/roots/<name>`. They are mounted in the background as the app
-starts, a second or so after boot begins, so a boot script that uses one should
-wait for it (`while [ ! -d /AOK/roots/<name>/usr ]; do sleep 1; done`).
+starts, a second or so after boot begins. A boot script that uses one needs no
+loop for that: looking inside `/AOK/roots` waits until the root asked for is
+there, or until all of them are, for a minute at most.
 
 **Running one of its programs by name.** `/AOK/roots/Devuan6-arm64/usr/bin/tmux`
 is a real program, but it was built against Devuan's libraries, and its first

@@ -338,6 +338,33 @@ static void ensure_dev_node(const char *path, int major, int minor) {
     ensure_dev_node_mode(path, major, minor, 0666);
 }
 
+// Dev harness for mount_expect, which only the app calls: ISH_LATE_MNT=<dir>
+// makes /latemnt and mounts the host's <dir> on /latemnt/there two seconds
+// after boot, saying it is on its way until half a second later still.
+static void *late_mount_thread(void *arg) {
+    usleep(2000000);
+    int err = mount_attach(&realfs, arg, "/latemnt/there", "", 0);
+    if (err < 0)
+        fprintf(stderr, "ISH_LATE_MNT: %d\n", err);
+    usleep(500000);
+    mount_expect_done("/latemnt");
+    return NULL;
+}
+
+static void late_mount_start(void) {
+    char *dir = getenv("ISH_LATE_MNT");
+    pthread_t thread;
+    if (dir == NULL || *dir == '\0')
+        return;
+    generic_mkdirat(AT_PWD, "/latemnt", 0755);
+    generic_mkdirat(AT_PWD, "/latemnt/there", 0755);
+    mount_expect("/latemnt");
+    if (pthread_create(&thread, NULL, late_mount_thread, dir) == 0)
+        pthread_detach(thread);
+    else
+        mount_expect_done("/latemnt");
+}
+
 static void setup_host_mounts(void) {
     ignore_eexist(generic_mkdirat(AT_PWD, "/dev", 0755));
     ensure_dev_node("/dev/null", MEM_MAJOR, DEV_NULL_MINOR);
@@ -508,6 +535,7 @@ static void setup_host_mounts(void) {
         ignore_eexist(generic_mkdirat(AT_PWD, "/fakemnt2", 0755));
         ignore_eexist(do_mount(&fakefs, fake_mnt2_data, "/fakemnt2", "", 0));
     }
+    late_mount_start();
 }
 
 // Dev harness for mount_detach_tree, which only the app calls (renaming or

@@ -75,6 +75,14 @@ jobs:
           echo "Selecting $LATEST_XCODE"
           sudo xcode-select -s "$LATEST_XCODE"
           xcodebuild -version
+      # What a release tag also has to pass (build-release-ipa.yml), so that an
+      # untranslated string or a stale generated file is found the day it goes in.
+      # Not a job of its own: GitHub is short of Mac runners. A failure here does
+      # not stop the build; the last step reports it.
+      - name: Source checks
+        id: checks
+        continue-on-error: true
+        run: tools/check-all.py --source-only
       - name: Install dependencies
         run: |
           brew install llvm lld ninja libarchive
@@ -107,3 +115,8 @@ jobs:
             -arch arm64 -sdk iphoneos \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Report the source checks
+        if: ${{ !cancelled() && steps.checks.outcome == 'failure' }}
+        run: |
+          echo "tools/check-all.py --source-only failed: see the Source checks step"
+          exit 1

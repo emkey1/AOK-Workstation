@@ -599,6 +599,12 @@ the arrows strafes, 1-7 pick a weapon, Tab shows the map and Esc the menu. In
 Beneath a Steel Sky, left-click walks and looks at things, right-click uses
 them, and F5 opens the menu.
 
+On a device with fewer than four processor cores (`nproc`), Doom starts without
+sound: the game needs the time more. `AOK_DOOM_SOUND=1 freedoom1` starts it with
+sound once, and `AOK_DOOM_SOUND=1` in `/etc/aok-games.conf` always, from the
+desktop's menu too. With two cores or fewer that leaves out the music, unless
+`AOK_DOOM_MUSIC=1` is there as well.
+
 Chocolate Doom's package also adds menu entries for Heretic, Hexen and Strife,
 which are commercial and need their own data files (IWADs). Without one each
 only opens an error box, so `setup-games.sh` hides them, with an override in

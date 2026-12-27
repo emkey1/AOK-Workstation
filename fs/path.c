@@ -146,6 +146,12 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                 return _ENOENT;
         }
 
+        if (mounts_expected != 0) {
+            int err = mount_wait_expected(out, (size_t) (o - out), (size_t) (c - 1 - out));
+            if (err < 0)
+                return err;
+        }
+
         // N_NO_XDEV: a name that is a mount point is the root of another
         // mount, the last name of the path included.
         if ((flags & N_NO_XDEV) && path_prefix_mount_id(out, (size_t) (o - out)) !=

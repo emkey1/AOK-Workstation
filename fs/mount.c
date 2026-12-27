@@ -221,6 +221,91 @@ bool mount_exists_at_point(const char *point) {
     return found;
 }
 
+// Mounts on their way (mount_expect, kernel/fs.h).
+_Atomic int mounts_expected;
+static lock_t expect_lock = LOCK_INITIALIZER;
+static cond_t expect_cond = COND_INITIALIZER;
+static const char *expected_points[4];
+static unsigned mounts_arrived;     // counted while any are expected; expect_lock
+
+void mount_expect(const char *point) {
+    lock(&expect_lock, 0);
+    for (size_t i = 0; i < array_size(expected_points); i++) {
+        if (expected_points[i] == NULL) {
+            expected_points[i] = point;
+            mounts_expected++;
+            break;
+        }
+    }
+    unlock(&expect_lock);
+}
+
+void mount_expect_done(const char *point) {
+    lock(&expect_lock, 0);
+    for (size_t i = 0; i < array_size(expected_points); i++) {
+        if (expected_points[i] != NULL && strcmp(expected_points[i], point) == 0) {
+            expected_points[i] = NULL;
+            mounts_expected--;
+        }
+    }
+    notify(&expect_cond);
+    unlock(&expect_lock);
+}
+
+// Something has been mounted: whoever waits for a name asks again.
+static void mount_expect_arrived(void) {
+    if (mounts_expected == 0)
+        return;
+    lock(&expect_lock, 0);
+    mounts_arrived++;
+    notify(&expect_cond);
+    unlock(&expect_lock);
+}
+
+// Caller holds expect_lock.
+static bool mount_is_expected(const char *dir, size_t len) {
+    for (size_t i = 0; i < array_size(expected_points); i++)
+        if (expected_points[i] != NULL && strlen(expected_points[i]) == len &&
+                memcmp(expected_points[i], dir, len) == 0)
+            return true;
+    return false;
+}
+
+int mount_wait_expected(const char *path, size_t len, size_t dir_len) {
+#ifdef __APPLE__
+    // The app's own boot runs guest calls on its main thread, which the system
+    // kills an app for holding up.
+    if (pthread_main_np())
+        return 0;
+#endif
+    char name[MAX_PATH];
+    if (current == NULL || len >= sizeof(name))
+        return 0;
+    memcpy(name, path, len);
+    name[len] = '\0';
+    // One that never comes is not waited for for ever.
+    struct timespec limit = {.tv_sec = 60};
+    int err = 0;
+    lock(&expect_lock, 0);
+    while (mount_is_expected(name, dir_len)) {
+        if (dir_len != len) {
+            unsigned arrived = mounts_arrived;
+            unlock(&expect_lock);
+            bool there = mount_exists_at_point(name);
+            lock(&expect_lock, 0);
+            if (there)
+                break;
+            if (arrived != mounts_arrived || !mount_is_expected(name, dir_len))
+                continue;
+        }
+        err = wait_for_blocked(&expect_cond, &expect_lock, &limit);
+        if (err < 0)
+            break;
+    }
+    unlock(&expect_lock);
+    return err == _EINTR ? _EINTR : 0;
+}
+
 void mount_retain(struct mount *mount) {
     lock(&mounts_lock, 0);
     mount->refcount++;

@@ -40,8 +40,14 @@ ISH_REAL_MNT=$WORK "$ISH" -f "$ROOT" /bin/sh -c 'cp /realmnt/witness.sh /tmp/wit
 
 user=$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1; exit }' "$ROOT/data/etc/passwd" 2>/dev/null)
 [ -n "$user" ] || { echo "checkpoint_credentials: SKIP (no account with uid >= 1000 in $ROOT)"; exit 0; }
+# Alpine's chrt is in util-linux-misc, so not every root has one.
+CHRT="chrt -r 9" SCHED=2:9
+ISH_REAL_MNT=$WORK "$ISH" -f "$ROOT" /bin/sh -c 'command -v chrt > /dev/null' < /dev/null || {
+    echo "no chrt in $ROOT: the scheduling policy is not checked"
+    CHRT= SCHED=0:0
+}
 ISH_CHECKPOINT_AFTER="3:$IMG" "$ISH" -f "$ROOT" /bin/sh -c \
-    "chrt -r 9 su -s /bin/sh $user -c /tmp/witness.sh" < /dev/null > "$WORK/save.out" 2>&1 || true
+    "$CHRT su -s /bin/sh $user -c /tmp/witness.sh" < /dev/null > "$WORK/save.out" 2>&1 || true
 [ -s "$IMG" ] || { echo "FAIL: no image written"; cat "$WORK/save.out"; exit 1; }
 ISH_RESTORE="$IMG" "$ISH" -f "$ROOT" < /dev/null > "$WORK/restore.out" 2>&1 &
 pid=$!
@@ -58,7 +64,7 @@ f() { echo "  FAIL    | $*"; fail=1; }
 [ -n "$after" ] || f "the restored process did not finish"
 case $before in *"exe=none"*|*"arch=?"*|*"arch=none"*) f "the witness itself is broken before any restore: $before";; esac
 case $before in *"cap=0000000000000000"*) ;; *) f "an unprivileged shell should start with no capabilities: $before";; esac
-case $before in *"sched=2:9") ;; *) f "the shell should be under SCHED_RR at 9: $before";; esac
+case $before in *"sched=$SCHED") ;; *) f "the shell should have policy and priority $SCHED: $before";; esac
 [ "$after" = "$before" ] || f "the restored process is not what was saved: [$before] -> [$after]"
 [ $fail -eq 0 ] || { echo "FAIL"; exit 1; }
 echo "PASS: a restored process keeps its executable, its capabilities, its groups and its scheduling policy"

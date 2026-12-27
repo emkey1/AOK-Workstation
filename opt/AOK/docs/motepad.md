@@ -30,17 +30,33 @@ than being something you have to check for.
 
 | key | what it does |
 |---|---|
-| `Ctrl-S` | save |
+| `Ctrl-S` | save; without a filename it asks for one |
 | `Ctrl-Q` | quit — with unsaved changes the first press asks, the second discards |
-| `Ctrl-F` | find; searches forward from the cursor and wraps to the top |
+| `Ctrl-Z`, `Ctrl-Y` | undo, redo |
+| Shift and the arrows, Home or End | select |
+| `Ctrl-T` (or `Ctrl-Space`) | start selecting with the plain arrows; again, or Esc, to stop |
+| `Ctrl-X`, `Ctrl-C`, `Ctrl-V` | cut, copy, paste; with nothing selected, cut and copy take the line |
+| `Ctrl-K` | cut the current line; several in a row are pasted back together |
+| `Ctrl-F` | find; searches forward from the cursor and wraps to the top. Enter alone repeats the last one |
 | `Ctrl-G` | go to line |
-| `Ctrl-K` | delete the current line |
 | `Ctrl-A`, Home | start of line |
 | `Ctrl-E`, End | end of line |
-| arrows, PgUp, PgDn | move |
-| Backspace, Del | delete before the cursor / at it |
+| arrows, PgUp, PgDn | move; `Ctrl` with Left or Right goes a word at a time, with Home or End to the ends of the file |
+| Backspace, Del | delete before the cursor / at it, or the selection |
 | Enter, Tab | insert a newline, insert a literal tab |
-| Esc | cancel the find or go-to-line prompt |
+| Esc | end a selection, or cancel a prompt |
+
+Undo takes back a word of typing at a time, and a run of Backspace or Del at
+once. It goes back to how the file was opened, saves in between included, up to
+64 MB of changes.
+
+**The clipboard** is the device's: what you cut or copy can be pasted in another
+app, and the other way round (iOS may ask before letting AOK-Workstation read
+what another app copied). It goes through `/dev/clipboard`; where there is none,
+in the command-line build, motepad keeps the text itself while it runs.
+`MOTEPAD_CLIPBOARD=` (empty) in the environment asks for that everywhere, and
+`MOTEPAD_CLIPBOARD=file` uses a file instead. Text pasted by the terminal itself
+(⌘V, or the toolbar) comes in whole too, as one undo.
 
 Any key other than `Ctrl-Q` clears a pending quit confirmation, so a stray
 `Ctrl-Q` followed by more typing cannot throw the buffer away several minutes
@@ -79,33 +95,33 @@ offered the chance to overwrite something you could not see.
 
 ## Saving, and what it changes
 
-The save goes to `<file>.motepad.tmp` and is then renamed over the original, so
-an interrupted or failed write cannot leave you with a truncated file — the same
-thing MotePad's own document store does. The cost is that saving needs write
-permission on the **directory**, not just on the file, and that the temporary
-name briefly exists beside the original.
+The text is first written in full to `<file>.motepad.tmp` beside the file, which
+then takes the file's name, so an interrupted or failed write cannot leave you
+with half a file. The new file has the old one's permissions and owner. Where
+that swap would lose something, because the file has other names (hard links),
+attributes such as an ACL, an owner you may not give files to, or a directory you
+may not write in, the file itself is written over instead. A symlink stays one:
+the file it leads to is what is saved.
 
-Two conversions it makes silently, worth knowing before you point it at a file
-you care about:
-
-- **CR bytes are dropped on read.** A CRLF file loads correctly and saves back
-  as LF. If you are editing something that has to keep DOS line endings, this is
-  not the editor for it.
-- **Every line is written with a trailing newline.** A file that ended without
-  one gains one.
+- **A file changed by something else** while you had it open is not written over
+  at once: the first `Ctrl-S` says so, a second one straight after it goes ahead.
+- **Line ends are kept.** A file whose lines all end in CR LF is saved that way,
+  new lines included. In one that mixes them a CR shows as `^M` and stays.
+- **A file without a newline at its end** is saved without one.
+- **If the terminal goes away**, or motepad is told to end, text that was not
+  saved goes to `<file>.motepad.save` (`motepad.save` for one with no name), and
+  the next `motepad` on that file tells you.
 
 ## What it does not do
 
-- **No undo.** `Ctrl-Q` twice on an unsaved buffer is the only way back, and it
-  takes the whole session with it.
-- **No selection, no clipboard.** `Ctrl-K` deletes a line; there is nothing to
-  paste it back from.
-- **No `wcwidth`.** Cursor *motion* is UTF-8 aware — arrow keys step whole
-  characters, so a multi-byte one is never split — but the on-screen column
-  arithmetic counts each character as one cell. On a line containing a
-  double-width glyph (CJK, most emoji) the drawn cursor can therefore sit a cell
-  off from where the edit lands. That is a known limit, stated rather than
-  discovered.
+- **No mouse.** Selecting is done with the keys above; dragging over the text
+  selects in the terminal, as it does everywhere.
+- **No line wrapping.** A long line runs off the right edge and follows the
+  cursor.
+- **Joined emoji** (a family, a flag, one with a skin tone) are drawn and counted
+  as their parts, which some terminals put together, so on such a line the cursor
+  can sit a few cells off. Double-width characters and combining accents are
+  placed right.
 - **It is a text editor**, not a binary or hex one.
 
 ## When it behaves oddly
@@ -126,7 +142,7 @@ motepad --selftest
 # selftest: lines=2 save=ok (wrote ..., then removed) l1="hello" l2="world"
 ```
 
-It drives insert, newline, backspace, delete and the atomic save with no tty
+It drives insert, newline, backspace, delete, undo, redo and the save with no tty
 involved. `l1` and `l2` are what the document model ended up holding; `save=`
 is whether the write-and-rename went through *and* the file read back as the
 document. If those are right and interactive editing still misbehaves, the

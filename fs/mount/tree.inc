@@ -1000,8 +1000,10 @@ int mount_attach(const struct fs_ops *fs, const char *source, const char *point,
     if (err >= 0)
         mount_propagate_at_locked(point, false);
     unlock(&mounts_lock);
-    if (err >= 0)
+    if (err >= 0) {
         proc_mountinfo_notify_changed();
+        mount_expect_arrived();
+    }
     return err;
 }
 

@@ -975,6 +975,9 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     // deferred until after we know (via the ENOENT-from-stat below) that we
     // are really creating something.
     int err = path_normalize(at, path_raw, path, norm);
+    // /AOK/roots itself, while the app is still filling it: to list it.
+    if (err >= 0 && mounts_expected != 0)
+        err = mount_wait_expected(path, strlen(path), strlen(path));
     if (err < 0)
         return ERR_PTR(err);
     // find_mount_and_trim_path rewrites `path` in place to be MOUNT-RELATIVE
