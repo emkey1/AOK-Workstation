@@ -119,7 +119,7 @@ bool jit_invalidate_lock(struct jit *jit) {
         return false;
     // mem_destroy already holds this write lock (via jit_teardown_lock,
     // never released) before its own pt_unmap_always call reaches here.
-    // Re-attempting a non-recursive pthread_rwlock write lock on the same
+    // Re-attempting a non-recursive write lock on the same
     // thread can't succeed and would just burn the full timeout on every
     // process exit; treat it as "already excluded" and skip re-acquiring.
     if (jit->teardown_locked)
@@ -135,7 +135,7 @@ bool jit_invalidate_lock(struct jit *jit) {
 
 void jit_invalidate_unlock(struct jit *jit) {
     if (jit != NULL)
-        pthread_rwlock_unlock(&jit->jetsam_lock.l);
+        wrlock_write_drop(&jit->jetsam_lock);
 }
 
 // Callers must precede this (and any preceding jit_invalidate_range sweep
@@ -241,7 +241,20 @@ static void jit_invalidated(struct jit *jit) {
     atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
 }
 
+static inline void jit_count_pages(struct jit *jit, struct jit_block *block, unsigned by) {
+    atomic_fetch_add_explicit(&jit->page_blocks[PAGE(block->addr) % JIT_PAGE_COUNTS], by, memory_order_relaxed);
+    if (PAGE(block->addr) != PAGE(block->end_addr))
+        atomic_fetch_add_explicit(&jit->page_blocks[PAGE(block->end_addr) % JIT_PAGE_COUNTS], by, memory_order_relaxed);
+}
+
 void jit_invalidate_range(struct jit *jit, page_t start, page_t end) {
+    // A block inserted while this looks is one that would have been inserted
+    // just after the lock was let go: it is the compile's to notice the write.
+    while (start < end && atomic_load_explicit(&jit->page_blocks[start % JIT_PAGE_COUNTS],
+            memory_order_relaxed) == 0)
+        start++;
+    if (start == end)
+        return;
     lock(&jit->lock, 0);
     bool invalidated = false;
     for (page_t page = start; page < end; page++)
@@ -345,6 +358,7 @@ static void jit_resize_page_hash(struct jit *jit, size_t new_size) {
 static void jit_insert(struct jit *jit, struct jit_block *block) {
     jit->mem_used += block->used;
     jit->num_blocks++;
+    jit_count_pages(jit, block, 1);
     // target an average hash chain length of 1-2
     if (jit->num_blocks >= jit->hash_size * 2)
         jit_resize_hash(jit, jit->hash_size * 2);
@@ -613,6 +627,7 @@ static void jit_block_disconnect(struct jit *jit, struct jit_block *block) {
     if (jit != NULL) {
         jit->mem_used -= block->used;
         jit->num_blocks--;
+        jit_count_pages(jit, block, -1);
         // In a hash only if it has a jit; see jit.lookup_lock.
         pthread_mutex_lock(jit_lookup_stripe(jit, block->addr));
         list_remove(&block->chain);
@@ -1021,7 +1036,7 @@ JIT_LOOP_INLINE void jit_loop_oom_flush(struct jit *jit, struct jit_block **cach
         jit_free_jetsam(jit);
         unlock(&jit->lock);
         atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
-        pthread_rwlock_unlock(&jit->jetsam_lock.l);
+        wrlock_write_drop(&jit->jetsam_lock);
         memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
         memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
         frame->last_block = NULL;
@@ -1171,7 +1186,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 // between goroutines that do and don't yet hold jetsam_lock.
                 jit_loop_unlock(jit, g);
                 jit_crash_lock = NULL;  // Lock released; disable crash recovery until re-acquired
-                pthread_rwlock_unlock(&jit->jetsam_lock.l);
+                wrlock_read_drop(&jit->jetsam_lock);
 
                 if (g != JIT_LOOP_AMD64 && jit_should_yield(jit, cpu)) {
                     jit_frame_sync_out(cpu, frame);
@@ -1757,7 +1772,7 @@ rearm:
         jit_crash_lock = NULL;  // Disable crash recovery before unlocking (avoids
                                 // double-unlock if EXC_BAD_ACCESS fires during unlock)
         jit_crash_mutex_lock = NULL;
-        pthread_rwlock_unlock(&jit->jetsam_lock.l);
+        wrlock_read_drop(&jit->jetsam_lock);
     }
     jit_crash_unwind_active = false;
     jit_crash_frame = NULL;
@@ -1910,7 +1925,7 @@ static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool ar
     int interrupt = jit_enter(state.block, frame, tlb);
 
     jit_crash_lock = NULL;
-    pthread_rwlock_unlock(&jit->jetsam_lock.l);
+    wrlock_read_drop(&jit->jetsam_lock);
     jit_crash_unwind_active = false;
     jit_crash_frame = NULL;
     jit_crash_cpu = NULL;
@@ -2069,7 +2084,7 @@ static int cpu_single_step_amd64(struct cpu_state *cpu, struct tlb *tlb) {
     int interrupt = jit_enter_amd64(state.block, frame, tlb);
 
     jit_crash_lock = NULL;
-    pthread_rwlock_unlock(&jit->jetsam_lock.l);
+    wrlock_read_drop(&jit->jetsam_lock);
     jit_crash_unwind_active = false;
     jit_crash_frame = NULL;
     jit_crash_cpu = NULL;

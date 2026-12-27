@@ -38,6 +38,11 @@ struct jit {
     struct {
         struct list blocks[2];
     } *page_hash;
+    // How many blocks start or end in the pages congruent to each index, for
+    // the kernel's writes to guest memory: nearly all are to pages no block is
+    // in, and those need not take `lock` to find that out. Changed under it.
+#define JIT_PAGE_COUNTS (1 << 12)
+    atomic_uint page_blocks[JIT_PAGE_COUNTS];
     
     struct {
         pthread_mutex_t lock;
@@ -59,7 +64,7 @@ struct jit {
     // Set once jit_teardown_lock has acquired jetsam_lock for write, ahead
     // of mem_destroy's own pt_unmap_always call -- see jit_invalidate_lock's
     // comment in jit.c for why pt_unmap_always must skip re-acquiring in
-    // that case (pthread_rwlock write locks are not recursive).
+    // that case (the write lock is not recursive).
     bool teardown_locked;
     // Incremented after each jit_free_jetsam in OOM paths; frames compare
     // against last_block_cleanup_seq to detect stale last_block pointers.

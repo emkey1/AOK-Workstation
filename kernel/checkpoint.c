@@ -863,6 +863,10 @@ static bool ckpt_asker_alive(pid_t_ asker) {
 void checkpoint_run_pending(void) {
     char path[PATH_MAX];
     bool halt_after;
+    // Every guest thread asks once per system call. The task that asked for the
+    // save sees its own request; another gets to it one pass later.
+    if (!__atomic_load_n(&ckpt_pending, __ATOMIC_RELAXED))
+        return;
     lock(&ckpt_lock, 0);
     bool want = ckpt_pending;
     pid_t_ asker = ckpt_pending_pid;

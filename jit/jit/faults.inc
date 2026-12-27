@@ -86,7 +86,7 @@ void jit_crash_fn(void) {
     if (jit_crash_lock != NULL) {
         printk("JIT: crash recovery (pid %d) - releasing jetsam_lock after bad-access fault\n",
                current ? current->pid : -1);
-        pthread_rwlock_unlock(&jit_crash_lock->l);
+        wrlock_read_drop(jit_crash_lock);
         jit_crash_lock = NULL;
         if (jit_crash_unwind_active)
             siglongjmp(jit_crash_unwind_buf, 1);
@@ -442,11 +442,11 @@ static void jit_null_dispatch_now(void) {
 }
 
 // Acquire jetsam write lock with a short timeout. Uses non-blocking
-// pthread_rwlock_trywrlock in a retry loop so that a permanently stuck
+// wrlock_write_try in a retry loop so that a permanently stuck
 // read-lock holder (e.g. a goroutine that crashed in jit_enter while LLDB
 // intercepted the exception before jit_crash_fn could release the lock)
 // doesn't deadlock all write-lock waiters. Callers must unlock with
-// pthread_rwlock_unlock(&jit->jetsam_lock.l) on success.
+// wrlock_write_drop on success.
 //
 // The timeout is not free, and until this counter existed nobody could tell it
 // had been paid: jit_cleanup_jetsam_if_needed, the caller that runs after every
@@ -461,7 +461,7 @@ _Atomic long jit_jetsam_write_timeouts;
 static bool jetsam_write_lock_timed(struct jit *jit) {
     static const struct timespec kDelay = {0, 5000000}; // 5ms per retry
     for (int i = 0; i < 1000; i++) {                    // up to 5s total
-        if (pthread_rwlock_trywrlock(&jit->jetsam_lock.l) == 0)
+        if (wrlock_write_try(&jit->jetsam_lock))
             return true;
         nanosleep(&kDelay, NULL);
     }
@@ -499,12 +499,12 @@ static bool jetsam_write_lock_timed(struct jit *jit) {
 // free lock. Writers hold this for the length of jit_free_jetsam, so the spin
 // almost always wins outright and the sleep is the rare path.
 static void jetsam_read_lock_polled(struct jit *jit) {
-    if (pthread_rwlock_tryrdlock(&jit->jetsam_lock.l) == 0)
+    if (wrlock_read_try(&jit->jetsam_lock))
         return;
     static const struct timespec kDelay = {0, 200000}; // 200us
     for (;;) {
         for (int i = 0; i < 64; i++) {
-            if (pthread_rwlock_tryrdlock(&jit->jetsam_lock.l) == 0)
+            if (wrlock_read_try(&jit->jetsam_lock))
                 return;
             sched_yield();
         }
@@ -514,6 +514,12 @@ static void jetsam_read_lock_polled(struct jit *jit) {
 
 static void jit_cleanup_jetsam_if_needed(struct jit *jit) {
     if (jit == NULL)
+        return;
+
+    // Every guest thread comes by here once per system call, and there is
+    // almost never anything to free. What this thread retired itself it sees;
+    // what a sibling is retiring right now can wait for the next time.
+    if (__atomic_load_n(&jit->jetsam.next, __ATOMIC_RELAXED) == &jit->jetsam)
         return;
 
     lock(&jit->lock, 0);
@@ -536,7 +542,7 @@ static void jit_cleanup_jetsam_if_needed(struct jit *jit) {
         // pointers after a cleanup pass.
         atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
         atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-        pthread_rwlock_unlock(&jit->jetsam_lock.l);
+        wrlock_write_drop(&jit->jetsam_lock);
         unlock(&jit->lock);
     } else {
         // If we time out, leave jetsam pending for a later pass rather than

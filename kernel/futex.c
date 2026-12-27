@@ -149,6 +149,10 @@ static int futex_heap_wait_mode(void) {
 #define FUTEX_HASH_SIZE (1 << FUTEX_HASH_BITS)
 static lock_t futex_lock = LOCK_INITIALIZER;
 static struct list futex_hash[FUTEX_HASH_SIZE];
+// How many futexes each of those lists holds, for a wake to look at before it
+// takes futex_lock. Every process on the machine shares that lock, and most
+// wakes find nobody waiting. Changed under futex_lock.
+static atomic_uint futex_hash_count[FUTEX_HASH_SIZE];
 
 static void __attribute__((constructor)) init_futex_hash(void) {
     for (int i = 0; i < FUTEX_HASH_SIZE; i++)
@@ -265,7 +269,19 @@ static struct futex *futex_get_unlocked(const struct futex_key *key) {
     list_init(&futex->pi_queue);
     futex->pi_owner = 0;
     list_add(bucket, &futex->chain);
+    atomic_fetch_add_explicit(&futex_hash_count[futex_key_hash(key)], 1, memory_order_relaxed);
+    // A waiter reads the word after this, and a waker has written the word
+    // before it looks at the count (futex_nobody_waits): one sees the other.
+    atomic_thread_fence(memory_order_seq_cst);
     return futex;
+}
+
+// Whether nobody can be waiting on key, as Linux's futex_hb_waiters_pending: a
+// waiter, one about to look at the word, and one dequeued for a signal that
+// will come back all hold a futex.
+static bool futex_nobody_waits(const struct futex_key *key) {
+    atomic_thread_fence(memory_order_seq_cst);
+    return atomic_load_explicit(&futex_hash_count[futex_key_hash(key)], memory_order_relaxed) == 0;
 }
 
 // Takes futex_lock and returns the futex for key, with the lock still held; or
@@ -283,6 +299,7 @@ static void futex_put_unlocked(struct futex *futex) {
         assert(list_empty(&futex->queue));
         assert(list_empty(&futex->pi_queue));
         list_remove(&futex->chain);
+        atomic_fetch_sub_explicit(&futex_hash_count[futex_key_hash(&futex->key)], 1, memory_order_relaxed);
         free(futex);
     }
 }
@@ -830,6 +847,10 @@ static int futex_wakelike(int op, guest_addr_t uaddr, dword_t wake_max, dword_t 
     if (requeue)
         if (futex_key_of(requeue_addr, op, &key2) < 0)
             return _EFAULT;
+    if (futex_nobody_waits(&key)) {
+        futex_trace(FUTEX_EV_WAKE, uaddr, 0);
+        return 0;
+    }
     struct futex *futex = futex_get(&key);
     if (futex == NULL)
         return 0; // alloc failure: no futex exists, so nothing is queued to wake

@@ -24,28 +24,49 @@ extern void task_ref_cnt_mod(struct task *task, int value);
 #define loop_lock_read(lock) loop_lock_generic(lock, 0)
 #define loop_lock_write(lock) loop_lock_generic(lock, 1)
 
+// Readers count themselves in one of these, chosen by thread, so that threads
+// taking the same lock for reading do not write to the same cache line. The
+// padding keeps the counts apart wherever the lock itself was allocated (128
+// bytes is a line on Apple's processors).
+#define WRLOCK_SLOTS 16
+struct wrlock_slot {
+    atomic_int readers;
+    char pad[128 - sizeof(atomic_int)];
+};
+extern __thread unsigned wrlock_slot_plus1; // 0 until this thread has one
+unsigned wrlock_slot_choose(void);
+
 typedef struct {
-    // Hand-rolled reader/writer state guarded by `m`, replacing the raw
-    // pthread_rwlock the API used to wrap. macOS's psynch pthread_rwlock has
-    // a lost-wakeup: when a thread does unlock-then-wrlock (read_to_write_lock)
-    // or a blocking wrlock races concurrent rdlock, it can wedge with the lock
-    // logically unowned (val==0) yet a writer and several readers all asleep
-    // forever (reproduced under cargo's fork+signal storm). A plain
-    // mutex+condvar cannot: every state change broadcasts under `m` and every
-    // waiter re-tests its predicate on wake.
+    // A reader/writer lock of our own rather than a pthread_rwlock. macOS's
+    // psynch pthread_rwlock has a lost-wakeup: when a thread does
+    // unlock-then-wrlock (read_to_write_lock) or a blocking wrlock races
+    // concurrent rdlock, it can wedge with the lock logically unowned yet a
+    // writer and several readers all asleep forever (reproduced under cargo's
+    // fork+signal storm).
+    //
+    // Every guest thread takes its address space's lock for reading each time
+    // it goes into translated code, so once per system call, and the JIT's
+    // jetsam_lock beside it. Until 2026-12-27 a reader took `m` to count
+    // itself, and six threads making system calls got a third of the work done
+    // that one did alone.
+    //
+    // A reader adds itself to its slot and then looks at `writers`; a writer
+    // raises `writers` and then looks at every slot. Both sides are
+    // sequentially consistent, so at least one of them sees the other: either
+    // the reader takes itself off again and waits, or the writer waits for it.
+    // A reader that leaves with `writers` raised broadcasts under `m`, and
+    // every waiter holds `m` from its look at the counts until it sleeps, so
+    // no wake-up is lost.
+    //
+    // The thread that took a read lock is the one that must release it: its
+    // slot is the thread's.
+    //
+    // The number of writers waiting or trying, plus WRLOCK_HELD while one has
+    // the lock. Changed only under `m`; readers look at it without.
+    atomic_uint writers;
+    struct wrlock_slot slot[WRLOCK_SLOTS];
     pthread_mutex_t m;
     pthread_cond_t c;
-    // val: >0 = that many active readers, 0 = free, -1 = a writer holds it.
-    // Mutated only under `m`; kept atomic so the lock-free debug/lldb reads of
-    // it elsewhere stay well-defined.
-    atomic_int val;
-    int writers_waiting;   // writer preference: new readers yield to these
-    // Legacy raw rwlock, retained ONLY for jit.c's jetsam_lock, which reaches
-    // into `.l` directly on its per-block hot path (rdlock + trywrlock, never
-    // a blocking wrlock, so it never hits the lost-wakeup). No lock instance
-    // mixes `.l` with the mutex+condvar API above.
-    pthread_rwlock_t l;
-    int favor_read;
     const char *file;
     int line;
     int pid;
@@ -81,13 +102,102 @@ static inline struct lock_site *rw_site(wrlock_t *lock, const char *fn, int is_w
 }
 
 
-static inline void _read_unlock(wrlock_t *lock, const char *file, int line) {
+#define WRLOCK_HELD (1u << 31)
+
+static inline atomic_int *wrlock_my_slot(wrlock_t *lock) {
+    unsigned n = wrlock_slot_plus1;
+    if (__builtin_expect(n == 0, 0))
+        n = wrlock_slot_choose();
+    return &lock->slot[n - 1].readers;
+}
+
+// How many readers there are. With `writers` raised and `m` held, a count read
+// as 0 stays 0 but for readers on their way out again.
+static inline int wrlock_readers(wrlock_t *lock) {
+    int n = 0;
+    for (int i = 0; i < WRLOCK_SLOTS; i++)
+        n += atomic_load_explicit(&lock->slot[i].readers, memory_order_seq_cst);
+    return n;
+}
+
+static inline void wrlock_broadcast(wrlock_t *lock) {
     pthread_mutex_lock(&lock->m);
-    int old_val = atomic_load_explicit(&lock->val, memory_order_relaxed);
-    if (old_val <= 0) {
-        // Unbalanced read_unlock: we evidently do not hold a read lock. Do
-        // not touch val (a -1 writer or a 0 free state must be left intact),
-        // just report — same defensive stance as the original.
+    pthread_cond_broadcast(&lock->c);
+    pthread_mutex_unlock(&lock->m);
+}
+
+// Take the lock for reading if that needs no waiting and no look under `m`.
+static inline bool wrlock_read_fast(wrlock_t *lock) {
+    if (atomic_load_explicit(&lock->writers, memory_order_relaxed) != 0)
+        return false;
+    atomic_int *mine = wrlock_my_slot(lock);
+    atomic_fetch_add_explicit(mine, 1, memory_order_seq_cst);
+    if (__builtin_expect(atomic_load_explicit(&lock->writers, memory_order_seq_cst) == 0, 1))
+        return true;
+    // A writer came at the same time and may have counted this one.
+    atomic_fetch_sub_explicit(mine, 1, memory_order_seq_cst);
+    wrlock_broadcast(lock);
+    return false;
+}
+
+// The same without giving up because of a writer that was only trying: under
+// `m` there is none in the middle of it. Fails if one holds the lock or waits.
+static inline bool wrlock_read_try(wrlock_t *lock) {
+    if (wrlock_read_fast(lock))
+        return true;
+    pthread_mutex_lock(&lock->m);
+    bool ok = atomic_load_explicit(&lock->writers, memory_order_seq_cst) == 0;
+    if (ok)
+        atomic_fetch_add_explicit(wrlock_my_slot(lock), 1, memory_order_seq_cst);
+    pthread_mutex_unlock(&lock->m);
+    return ok;
+}
+
+static inline void wrlock_read_drop(wrlock_t *lock) {
+    atomic_fetch_sub_explicit(wrlock_my_slot(lock), 1, memory_order_seq_cst);
+    // A writer may be waiting for this one: for none at all, or, upgrading its
+    // own read lock (read_to_write_lock_timed), for every other.
+    if (__builtin_expect(atomic_load_explicit(&lock->writers, memory_order_seq_cst) != 0, 0))
+        wrlock_broadcast(lock);
+}
+
+// Take the lock for writing if nobody has it, in either way.
+static inline bool wrlock_write_try(wrlock_t *lock) {
+    pthread_mutex_lock(&lock->m);
+    unsigned others = atomic_fetch_add_explicit(&lock->writers, 1, memory_order_seq_cst);
+    bool ok = false;
+    // More than one look: a reader that saw `writers` raised is counted for a
+    // moment while it takes itself off again.
+    for (int i = 0; !ok && i < 32 && !(others & WRLOCK_HELD); i++)
+        ok = wrlock_readers(lock) == 0;
+    atomic_store_explicit(&lock->writers, ok ? others | WRLOCK_HELD : others, memory_order_seq_cst);
+    // Readers that waited while this one tried.
+    if (!ok)
+        pthread_cond_broadcast(&lock->c);
+    pthread_mutex_unlock(&lock->m);
+    return ok;
+}
+
+static inline void wrlock_write_drop(wrlock_t *lock) {
+    pthread_mutex_lock(&lock->m);
+    unsigned was = atomic_fetch_and_explicit(&lock->writers, ~WRLOCK_HELD, memory_order_seq_cst);
+    if (!(was & WRLOCK_HELD))
+        printk("URGENT: write_unlock(%x) not write-held (readers=%d)\n", lock, wrlock_readers(lock));
+    lock->line = 0;
+    lock->pid = -1;
+    lock->comm[0] = 0;
+    lock->file = NULL;
+    // Wake everyone: a queued writer or any number of queued readers may now
+    // proceed (writer preference is enforced in the waiters' predicates).
+    pthread_cond_broadcast(&lock->c);
+    pthread_mutex_unlock(&lock->m);
+}
+
+static inline void _read_unlock(wrlock_t *lock, const char *file, int line) {
+    int old_val = atomic_load_explicit(wrlock_my_slot(lock), memory_order_relaxed);
+    if (__builtin_expect(old_val <= 0, 0)) {
+        // Unbalanced read_unlock: we evidently do not hold a read lock. Leave
+        // the counts alone and just report it.
         printk("ERROR: read_unlock(%x) error(val: %d lock=%s holder=%s(%d) at %s:%d)\n",
                lock,
                old_val,
@@ -103,27 +213,14 @@ static inline void _read_unlock(wrlock_t *lock, const char *file, int line) {
                lock->last_read_lock_line,
                lock->last_read_unlock_file != NULL ? lock->last_read_unlock_file : "-",
                lock->last_read_unlock_line);
-        pthread_mutex_unlock(&lock->m);
         return;
     }
-    atomic_store_explicit(&lock->val, old_val - 1, memory_order_relaxed);
 #if LOCK_DEBUG
     lock->last_read_unlock_pc = __builtin_return_address(0);
     lock->last_read_unlock_file = file;
     lock->last_read_unlock_line = line;
-#else
-    (void) file;
-    (void) line;
 #endif
-    // Last reader out: wake any writer. And last but one, when a writer is
-    // waiting: it may be a reader upgrading (read_to_write_lock_timed), which
-    // holds a read of its own and waits for the count to reach one, not
-    // zero. Nothing told it, so it slept out its whole timeout -- 20ms for
-    // every split LOCK operation whose sibling was still in guest code when
-    // it began (emu/tlb.c).
-    if (old_val - 1 == 0 || (old_val - 1 == 1 && lock->writers_waiting > 0))
-        pthread_cond_broadcast(&lock->c);
-    pthread_mutex_unlock(&lock->m);
+    wrlock_read_drop(lock);
 }
 
 #define read_unlock(l) do {                                                  \
@@ -135,19 +232,7 @@ static inline void _read_unlock(wrlock_t *lock, const char *file, int line) {
 } while (0)
 
 static inline void _write_unlock(wrlock_t *lock) {
-    pthread_mutex_lock(&lock->m);
-    if (atomic_load_explicit(&lock->val, memory_order_relaxed) != -1)
-        printk("URGENT: write_unlock(%x) not write-held (val=%d)\n",
-               lock, atomic_load_explicit(&lock->val, memory_order_relaxed));
-    atomic_store_explicit(&lock->val, 0, memory_order_relaxed);
-    lock->line = 0;
-    lock->pid = -1;
-    lock->comm[0] = 0;
-    lock->file = NULL;
-    // Wake everyone: a queued writer or any number of queued readers may now
-    // proceed (writer preference is enforced in the waiters' predicates).
-    pthread_cond_broadcast(&lock->c);
-    pthread_mutex_unlock(&lock->m);
+    wrlock_write_drop(lock);
 }
 
 #define write_unlock(l) do {                                                 \
@@ -158,42 +243,29 @@ static inline void _write_unlock(wrlock_t *lock) {
                 (l)->lname[0] ? (l)->lname : "rwlock");                       \
 } while (0)
 
-// Blocking acquire under the hand-rolled state machine. Writer-preferring
-// (matches the old Darwin PTHREAD_RWLOCK_PREFER_WRITER / writer-intent
-// semantics the quiesce protocol was designed around): a reader waits while a
-// writer holds OR any writer is queued; a writer waits until the lock is idle
-// (val==0). Must be called with `lock->m` held; returns with it held and the
-// count updated.
+// Wait for the lock and take it, with `m` held. Writers go first: a reader
+// waits while one has the lock OR is queued, and a writer waits until nobody
+// has it (what the quiesce protocol was designed around).
 static inline void wrlock_acquire_locked(wrlock_t *lock, int is_write) {
     if (is_write) {
-        lock->writers_waiting++;
-        while (atomic_load_explicit(&lock->val, memory_order_relaxed) != 0)
+        atomic_fetch_add_explicit(&lock->writers, 1, memory_order_seq_cst);
+        while ((atomic_load_explicit(&lock->writers, memory_order_relaxed) & WRLOCK_HELD) ||
+               wrlock_readers(lock) != 0)
             pthread_cond_wait(&lock->c, &lock->m);
-        lock->writers_waiting--;
-        atomic_store_explicit(&lock->val, -1, memory_order_relaxed);
+        // no longer waiting, but holding
+        atomic_fetch_add_explicit(&lock->writers, WRLOCK_HELD - 1, memory_order_seq_cst);
     } else {
-        while (atomic_load_explicit(&lock->val, memory_order_relaxed) < 0 ||
-               lock->writers_waiting > 0)
+        while (atomic_load_explicit(&lock->writers, memory_order_seq_cst) != 0)
             pthread_cond_wait(&lock->c, &lock->m);
-        atomic_fetch_add_explicit(&lock->val, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(wrlock_my_slot(lock), 1, memory_order_seq_cst);
     }
 }
 
 static inline void _read_lock(wrlock_t *lock, const char *file, int line) {
-    pthread_mutex_lock(&lock->m);
-    wrlock_acquire_locked(lock, 0);
-    int new_val = atomic_load_explicit(&lock->val, memory_order_relaxed);
-    if (new_val > 1000 && (new_val == 1001 || (new_val % 256) == 0)) { // We likely have a problem.
-        printk("WARNING: _read_lock(%x lock=%s) has %d active readers. holder=%s(%d) at %s:%d current=%s(%d)\n",
-               lock,
-               lock->lname[0] ? lock->lname : "-",
-               new_val,
-               lock->comm[0] ? lock->comm : "-",
-               lock->pid,
-               lock->file != NULL ? lock->file : "-",
-               lock->line,
-               "-",
-               -1);
+    if (__builtin_expect(!wrlock_read_fast(lock), 0)) {
+        pthread_mutex_lock(&lock->m);
+        wrlock_acquire_locked(lock, 0);
+        pthread_mutex_unlock(&lock->m);
     }
 #if LOCK_DEBUG
     lock->last_read_lock_pc = __builtin_return_address(0);
@@ -203,7 +275,6 @@ static inline void _read_lock(wrlock_t *lock, const char *file, int line) {
     (void) file;
     (void) line;
 #endif
-    pthread_mutex_unlock(&lock->m);
 }
 
 #define read_lock(l) do {                                                    \
@@ -237,19 +308,20 @@ static inline void _write_lock(wrlock_t *lock) { // Write lock
 
 
 static inline void read_to_write_lock(wrlock_t *lock) {  // Atomically swap a read lock to a write lock.
-    // The old drop-read-then-blocking-wrlock is exactly the macOS lost-wakeup
-    // trigger. Under `m` this is a single critical section: drop our reader,
-    // register write intent, wait for the remaining readers to drain, take the
-    // write. No window where another thread can wedge the psynch state.
+    // Drop-read-then-blocking-wrlock would be exactly the macOS lost-wakeup
+    // trigger. Under `m` this is a single critical section: register write
+    // intent, drop our reader, wait for the remaining readers to drain, take
+    // the write.
     pthread_mutex_lock(&lock->m);
-    int old_val = atomic_load_explicit(&lock->val, memory_order_relaxed);
-    if (old_val > 0)
-        atomic_store_explicit(&lock->val, old_val - 1, memory_order_relaxed); // release our read
-    lock->writers_waiting++;
-    while (atomic_load_explicit(&lock->val, memory_order_relaxed) != 0)
+    atomic_fetch_add_explicit(&lock->writers, 1, memory_order_seq_cst);
+    if (atomic_load_explicit(wrlock_my_slot(lock), memory_order_relaxed) > 0) {
+        atomic_fetch_sub_explicit(wrlock_my_slot(lock), 1, memory_order_seq_cst);
+        pthread_cond_broadcast(&lock->c);   // another writer may wait for it
+    }
+    while ((atomic_load_explicit(&lock->writers, memory_order_relaxed) & WRLOCK_HELD) ||
+           wrlock_readers(lock) != 0)
         pthread_cond_wait(&lock->c, &lock->m);
-    lock->writers_waiting--;
-    atomic_store_explicit(&lock->val, -1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&lock->writers, WRLOCK_HELD - 1, memory_order_seq_cst);
     pthread_mutex_unlock(&lock->m);
 }
 
@@ -271,25 +343,31 @@ static inline bool read_to_write_lock_timed(wrlock_t *lock, long timeout_ns) {
     deadline.tv_sec += deadline.tv_nsec / 1000000000;
     deadline.tv_nsec %= 1000000000;
     pthread_mutex_lock(&lock->m);
-    lock->writers_waiting++;    // new readers yield while this waits
-    while (atomic_load_explicit(&lock->val, memory_order_relaxed) != 1) {
-        if (pthread_cond_timedwait(&lock->c, &lock->m, &deadline) != 0 &&
-                atomic_load_explicit(&lock->val, memory_order_relaxed) != 1)
+    // new readers yield while this waits
+    atomic_fetch_add_explicit(&lock->writers, 1, memory_order_seq_cst);
+    bool ok;
+    // No writer has the lock while this thread is a reader.
+    while (!(ok = wrlock_readers(lock) == 1)) {
+        if (pthread_cond_timedwait(&lock->c, &lock->m, &deadline) != 0) {
+            ok = wrlock_readers(lock) == 1;
             break;
+        }
     }
-    lock->writers_waiting--;
-    bool ok = atomic_load_explicit(&lock->val, memory_order_relaxed) == 1;
-    if (ok)
-        atomic_store_explicit(&lock->val, -1, memory_order_relaxed);
-    else
+    if (ok) {
+        atomic_fetch_add_explicit(&lock->writers, WRLOCK_HELD - 1, memory_order_seq_cst);
+        atomic_fetch_sub_explicit(wrlock_my_slot(lock), 1, memory_order_seq_cst);
+    } else {
+        atomic_fetch_sub_explicit(&lock->writers, 1, memory_order_seq_cst);
         pthread_cond_broadcast(&lock->c);   // readers held off above may proceed
+    }
     pthread_mutex_unlock(&lock->m);
     return ok;
 }
 
 static inline void write_to_read_lock(wrlock_t *lock) { // Atomically swap a write lock to a read lock.
     pthread_mutex_lock(&lock->m);
-    atomic_store_explicit(&lock->val, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(wrlock_my_slot(lock), 1, memory_order_seq_cst);
+    atomic_fetch_and_explicit(&lock->writers, ~WRLOCK_HELD, memory_order_seq_cst);
     pthread_cond_broadcast(&lock->c);  // queued readers may proceed now
     pthread_mutex_unlock(&lock->m);
 }
@@ -310,28 +388,18 @@ static inline void write_unlock_and_destroy(wrlock_t *lock) {
 // matching pthread_rwlock_trywrlock, which is what mem_write_lock_with_pokes
 // loops on. Succeeds only when the lock is fully idle (no readers, no writer).
 static inline int trylockw(wrlock_t *lock) {
-    pthread_mutex_lock(&lock->m);
-    if (atomic_load_explicit(&lock->val, memory_order_relaxed) != 0) {
-        pthread_mutex_unlock(&lock->m);
+    if (!wrlock_write_try(lock))
         return _EBUSY;
-    }
-    atomic_store_explicit(&lock->val, -1, memory_order_relaxed);
-    pthread_mutex_unlock(&lock->m);
     if (lockstats_on)
         lockstats_held(rw_site(lock, "trylockw", 1), lock, lockstats_now());
     return 0;
 }
 
 static inline int _trylockr(wrlock_t *lock, const char *file, int line) {
-    pthread_mutex_lock(&lock->m);
-    // Writer-preferring: fail if a writer holds OR is queued, same as the
+    // Writer-preferring: fails if a writer holds OR is queued, same as the
     // blocking read path's predicate.
-    if (atomic_load_explicit(&lock->val, memory_order_relaxed) < 0 ||
-            lock->writers_waiting > 0) {
-        pthread_mutex_unlock(&lock->m);
+    if (!wrlock_read_try(lock))
         return _EBUSY;
-    }
-    atomic_fetch_add_explicit(&lock->val, 1, memory_order_relaxed);
 #if LOCK_DEBUG
     lock->last_read_lock_pc = __builtin_return_address(0);
     lock->last_read_lock_file = file;
@@ -340,7 +408,6 @@ static inline int _trylockr(wrlock_t *lock, const char *file, int line) {
     (void) file;
     (void) line;
 #endif
-    pthread_mutex_unlock(&lock->m);
     if (lockstats_on)
         lockstats_held(rw_site(lock, "trylockr", 0), lock, lockstats_now());
     return 0;

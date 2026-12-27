@@ -87,17 +87,18 @@ static void mem_write_lock_with_pokes(struct mem *mem) {
     // excludes.
     //
     // Third, writer preference does not cover for those four either, because
-    // trylockw (util/rw_locks.h) never touches writers_waiting -- for the whole
-    // spin below this writer is invisible to both reader predicates, so those
-    // four can and do acquire mid-spin. They still do not livelock us. Three of
+    // trylockw (util/rw_locks.h) does not stay in line: it raises `writers` for
+    // the look it takes and lowers it again when it fails, so between two
+    // attempts below nothing holds a reader off, and those four can and do
+    // acquire mid-spin. They still do not livelock us. Three of
     // them are bounded page-table peeks with no blocking in them. The fourth,
     // handle_i386_stack_store_gpf's `mov [esp], r32` decoder, is bounded for a
     // different reason and must not be mistaken for a peek: it calls
     // mem_ptr(.., MEM_WRITE), which on a P_COW or growsdown page upgrades via
     // read_to_write_lock, blocks for the other readers to drain, and mutates
     // the page table (an mmap plus a page memcpy for a COW break). That upgrade
-    // does bump writers_waiting, so unlike the trylockr sites it is not
-    // invisible once it commits, and it completes in one page copy. The
+    // does stay in line, so unlike the trylockr sites it holds other readers
+    // off once it commits, and it completes in one page copy. The
     // fall-through past the loop then uses the blocking write_lock, which
     // finally registers write intent and shuts all of them out.
     //
