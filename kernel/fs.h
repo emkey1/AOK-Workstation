@@ -191,18 +191,20 @@ int generic_fstat(struct fd *fd, struct statbuf *stat);
 // Which file a descriptor is, as stat would name it, without asking a FUSE
 // daemon. Zeros where it cannot be told.
 void fd_identity(struct fd *fd, uint64_t *ino, dev_t_ *dev);
-// stat(2)/lstat(2)-following a /proc/PID/fd/N magic symlink: reports the
-// pointee's real attributes via generic_fstat rather than chasing its
-// descriptive (non-path) readlink target. False if path isn't such an
-// entry (result untouched, caller falls through to normal resolution).
 bool procfd_holds_symlink(const char *path);
+// Is `path`, in procfs, a link to a file (/proc/<pid>/fd/N, exe, map_files/...)
+// or to a namespace, whose text is not to be walked?
+bool proc_link_names_file(const char *path);
 // Whether the caller may follow a link in /proc/<pid>/map_files.
 bool current_may_follow_map_files(void);
-bool procfd_statat(struct fd *at, const char *path, struct statbuf *stat, int *err_out);
+// stat of the file such a link holds (`link` as path_normalize_proc_link gives
+// it), rather than of whatever its text names. False if it is not one to a file,
+// or holds none: *stat is untouched and the walk's answer stands.
+bool procfd_statat(const char *link, struct statbuf *stat, int *err_out);
 // Same, for a /proc/PID/ns/* nsfs magic link. systemd's namespace-support
 // probe is access() on one of these, so a miss here disables namespace setup
 // for the whole unit.
-bool procns_statat(struct fd *at, const char *path, struct statbuf *stat, int *err_out);
+bool procns_statat(const char *link, struct statbuf *stat, int *err_out);
 int generic_setattrat(struct fd *at, const char *path, struct attr attr, bool follow_links);
 // The same change without the caller's permission to make it: for what the
 // kernel does on its own account -- a truncate stripping the set-id bits of a

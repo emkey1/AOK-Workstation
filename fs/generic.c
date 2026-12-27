@@ -117,138 +117,103 @@ static struct fd *procfd_task_exe_retain(struct task *task) {
     return exe;
 }
 
-// Resolves path_raw down to a /proc/PID/fd/N entry, to /proc/PID/exe or to a
-// file mapped by the process (/proc/PID/map_files), following symlinks by hand rather than through path_normalize's
-// N_SYMLINK_FOLLOW, and returns a retained reference to the underlying struct
-// fd if so -- for exe, the process's mm->exefile. False (nothing retained)
-// when path_raw doesn't ultimately name such an entry. True with *err_out set
-// (and nothing retained) when it does, but the caller may not look at that
-// process's files. *is_exe, when non-NULL, says that it was not a descriptor
+// The file that `link`, a path in procfs as path_normalize_proc_link gives it,
+// is the link to: /proc/PID/fd/N, /proc/PID/exe or a file mapped by the process
+// (/proc/PID/map_files). A retained reference to the underlying struct fd -- for
+// exe, the process's mm->exefile. False (nothing retained) for any other link,
+// one to a namespace included, or when there is no such process or descriptor.
+// True with *err_out set (and nothing retained) when the caller may not look at
+// that process's files. *is_exe, when non-NULL, says that it was not a descriptor
 // (map_files too), and the file is not to be handed out as it is.
 //
-// exe is here for the same reason fd/N is: it is a magic link, and walking its
-// text reaches the file only while that text still names it. It does not for
+// The link's text is only a description of what it holds: "pipe:[12345]" is no
+// path, and a file's name may be gone, or another file's by now. So the walk
+// says where it met the link and this looks behind it. (It used to be found by
+// walks of its own, which took a relative link on the way to be relative to the
+// working directory: chmod through one changed the file of that name.)
+//
+// exe is here for the same reason fd/N is: walking its text reaches the file
+// only while that text still names it. It does not for
 // an image started from a memfd ("/memfd:name (deleted)" names nothing) or an
 // unlinked file (whose name another file may have taken since), and runc
 // opens /proc/self/exe of exactly such an image to ask F_GET_SEALS
 // (is_self_cloned). Linux's proc_exe_link is gated like fd/N:
 // ptrace_may_access(PTRACE_MODE_READ_FSCREDS).
-//
-// A single path_normalize(..., N_SYMLINK_NOFOLLOW) call is not enough: it
-// leaves the RAW INPUT's own final component unresolved, which is exactly
-// right when that input directly names "/proc/PID/fd/N" (intermediate
-// components like "PID"/"self" are still followed normally, only the
-// final "N" stays as symlink text -- so its descriptive readlink target,
-// "pipe:[12345]" or similar, never gets chased as if it were a real path).
-// But /dev/stdin is a DIFFERENT symlink whose own target merely HAPPENS to
-// end in "/proc/self/fd/0" -- NOFOLLOW on ITS final component stops at
-// "/dev/stdin" itself, never reaching procfs at all, so callers taking
-// that indirection (install(1) statting /dev/stdin among them -- GH #527)
-// saw this fail even though a direct /proc/self/fd/0 argument worked.
-// Chase one hop at a time instead, re-checking the procfs-fd/N shape
-// after each, so any number of symlink hops on the way in still lands
-// correctly once they bottom out at a real fd/N entry.
-static bool procfd_resolve(struct fd *at, const char *path_raw, struct fd **fd_out, int *err_out,
-                           bool *is_exe) {
+static bool procfd_resolve(const char *link, struct fd **fd_out, int *err_out, bool *is_exe) {
     *fd_out = NULL;
     *err_out = 0;
     if (is_exe != NULL)
         *is_exe = false;
-    char path[MAX_PATH];
-    strncpy(path, path_raw, sizeof(path) - 1);
-    path[sizeof(path) - 1] = '\0';
-
-    for (int hops = 0; hops < 10; hops++) {
-        char normalized[MAX_PATH];
-        // `at` (not reassigned across hops): path_normalize ignores it for
-        // an absolute path, which every hop's target is in the real-world
-        // case this exists for. See the note below the readlink call for
-        // why a relative-target hop isn't handled more precisely than this.
-        int err = path_normalize(at, path, normalized, N_SYMLINK_NOFOLLOW);
-        if (err < 0)
-            return false;
-
-        struct mount *mount = find_mount_and_trim_path(normalized);
-        if (mount == NULL)
-            return false;
-        struct procfd_name name = {0};
-        if (mount->fs == &procfs && procfd_parse(normalized, &name)) {
-            mount_release(mount);
-            struct task *task = pid_get_task_ref(name.pid);
-            if (task == NULL)
-                return false;
-            // Another process's descriptors are not the caller's to open. A
-            // reopen by path would at least face the file's own permissions,
-            // but a pipe, a socket, an unlinked or anonymous file has no path
-            // and was handed back as the very description its owner holds --
-            // a root daemon's pipe, or the deleted temp file it keeps its
-            // secrets in, to any user. Linux's proc_fd_access_allowed:
-            // ptrace_may_access(PTRACE_MODE_READ_FSCREDS), EACCES otherwise.
-            if (!task_ptrace_may_access(task, PTRACE_MODE_READ_ | PTRACE_MODE_FSCREDS_)) {
-                task_ref_cnt_mod(task, -1);
-                *err_out = _EACCES;
-                return true;
-            }
-            if (name.kind == PROCFD_MAP && !current_may_follow_map_files()) {
-                task_ref_cnt_mod(task, -1);
-                *err_out = _EPERM;
-                return true;
-            }
-            if (name.kind != PROCFD_FD) {
-                struct fd *exefile = name.kind == PROCFD_EXE ? procfd_task_exe_retain(task) :
-                    proc_map_file_retain(task, name.start, name.end);
-                task_ref_cnt_mod(task, -1);
-                if (exefile == NULL)
-                    return false;
-                // A device that is mapped is opened by its name, by the walk.
-                if (name.kind == PROCFD_MAP && !S_ISREG(exefile->type)) {
-                    fd_close(exefile);
-                    return false;
-                }
-                if (is_exe != NULL)
-                    *is_exe = true;
-                *fd_out = exefile;
-                return true;
-            }
-            struct fdtable *files = procfd_task_files_retain(task);
-            if (files == NULL) {
-                task_ref_cnt_mod(task, -1);
-                return false;
-            }
-            lock(&files->lock, 0);
-            struct fd *fd = fdtable_get(files, name.fd_no);
-            if (fd != NULL)
-                fd = fd_retain(fd);
-            unlock(&files->lock);
-            fdtable_release(files);
-            task_ref_cnt_mod(task, -1);
-            if (fd == NULL)
-                return false;
-            *fd_out = fd;
-            return true;
-        }
-        // Not (yet) a procfs fd/N entry: if the fully-intermediate-resolved
-        // final component is itself a symlink, follow it by hand and retry.
-        char target[MAX_PATH];
-        ssize_t target_len = mount->fs->readlink != NULL
-            ? mount->fs->readlink(mount, normalized, target, sizeof(target) - 1)
-            : _EINVAL;
-        mount_release(mount);
-        if (target_len < 0)
-            return false; // not a symlink (or unreadable) -- genuinely not this pattern
-        target[target_len] = '\0';
-        // path_normalize ignores `at` for an absolute path (leading '/'), so
-        // hop_at only matters for a relative target -- which the real-world
-        // case this exists for (/dev/stdin -> /proc/self/fd/0) never is. A
-        // relative target left as-is resolves against the ORIGINAL caller's
-        // `at`/cwd rather than the symlink's own containing directory,
-        // which is wrong in the general case but not a regression: this
-        // whole multi-hop path is new, and no caller could reach a procfs
-        // fd/N entry through a relative-target hop before this existed.
-        strncpy(path, target, sizeof(path) - 1);
-        path[sizeof(path) - 1] = '\0';
+    struct procfd_name name = {0};
+    if (!procfd_parse(link, &name))
+        return false;
+    struct task *task = pid_get_task_ref(name.pid);
+    if (task == NULL)
+        return false;
+    // Another process's descriptors are not the caller's to open. A
+    // reopen by path would at least face the file's own permissions,
+    // but a pipe, a socket, an unlinked or anonymous file has no path
+    // and was handed back as the very description its owner holds --
+    // a root daemon's pipe, or the deleted temp file it keeps its
+    // secrets in, to any user. Linux's proc_fd_access_allowed:
+    // ptrace_may_access(PTRACE_MODE_READ_FSCREDS), EACCES otherwise.
+    if (!task_ptrace_may_access(task, PTRACE_MODE_READ_ | PTRACE_MODE_FSCREDS_)) {
+        task_ref_cnt_mod(task, -1);
+        *err_out = _EACCES;
+        return true;
     }
-    return false; // too many hops -- treat like ELOOP by just not matching
+    if (name.kind == PROCFD_MAP && !current_may_follow_map_files()) {
+        task_ref_cnt_mod(task, -1);
+        *err_out = _EPERM;
+        return true;
+    }
+    if (name.kind != PROCFD_FD) {
+        struct fd *exefile = name.kind == PROCFD_EXE ? procfd_task_exe_retain(task) :
+            proc_map_file_retain(task, name.start, name.end);
+        task_ref_cnt_mod(task, -1);
+        if (exefile == NULL)
+            return false;
+        // A device that is mapped is opened by its name, by the walk.
+        if (name.kind == PROCFD_MAP && !S_ISREG(exefile->type)) {
+            fd_close(exefile);
+            return false;
+        }
+        if (is_exe != NULL)
+            *is_exe = true;
+        *fd_out = exefile;
+        return true;
+    }
+    struct fdtable *files = procfd_task_files_retain(task);
+    if (files == NULL) {
+        task_ref_cnt_mod(task, -1);
+        return false;
+    }
+    lock(&files->lock, 0);
+    struct fd *fd = fdtable_get(files, name.fd_no);
+    if (fd != NULL)
+        fd = fd_retain(fd);
+    unlock(&files->lock);
+    fdtable_release(files);
+    task_ref_cnt_mod(task, -1);
+    if (fd == NULL)
+        return false;
+    *fd_out = fd;
+    return true;
+}
+
+static bool procns_parse(const char *path, int *pid, char name[32]) {
+    int n = 0;
+    // A thread's too, as in procfd_parse.
+    if (sscanf(path, "/%*d/task/%d/ns/%31[a-z_]%n", pid, name, &n) == 2 && path[n] == '\0')
+        return true;
+    return sscanf(path, "/%d/ns/%31[a-z_]%n", pid, name, &n) == 2 && path[n] == '\0';
+}
+
+bool proc_link_names_file(const char *path) {
+    struct procfd_name name = {0};
+    int pid;
+    char ns[32];
+    return procfd_parse(path, &name) || procns_parse(path, &pid, ns);
 }
 
 // Is `path`, a /proc/<pid>/fd/N in procfs, the link to a descriptor that holds
@@ -354,7 +319,7 @@ static int open_asked(struct fd *fd, int flags) {
     return err;
 }
 
-static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) {
+static struct fd *procfd_openat(const char *link, int flags) {
     // O_NOFOLLOW must fail the open with ELOOP and O_PATH|O_NOFOLLOW must
     // open the magic symlink itself; both operate on the link, not the
     // target, so leave them to normal path resolution.
@@ -363,7 +328,7 @@ static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) 
     struct fd *fd;
     int err;
     bool exe;
-    if (!procfd_resolve(at, path_raw, &fd, &err, &exe))
+    if (!procfd_resolve(link, &fd, &err, &exe))
         return NULL;
     if (err < 0)
         return ERR_PTR(err);
@@ -373,6 +338,10 @@ static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) 
         struct fd *target = fd_retain(fd_opath_held_target(fd));
         fd_close(fd);
         fd = target;
+    }
+    if ((flags & O_DIRECTORY_) && !S_ISDIR(fd->type)) {
+        fd_close(fd);
+        return ERR_PTR(_ENOTDIR);
     }
     // Nor does a symlink, which the walk lands on and does not follow.
     if (!(flags & O_PATH_) && fd_is_opath_link(fd) && S_ISLNK(fd->type)) {
@@ -466,10 +435,10 @@ static struct fd *procfd_openat(struct fd *at, const char *path_raw, int flags) 
 // statting a pipe/socket/anon-inode fd reached that way (GH #527).
 // Returns false (result untouched) when path isn't a /proc/PID/fd/N entry,
 // so the caller falls through to normal resolution.
-bool procfd_statat(struct fd *at, const char *path_raw, struct statbuf *stat, int *err_out) {
+bool procfd_statat(const char *link, struct statbuf *stat, int *err_out) {
     struct fd *fd;
     int err;
-    if (!procfd_resolve(at, path_raw, &fd, &err, NULL))
+    if (!procfd_resolve(link, &fd, &err, NULL))
         return false;
     if (err < 0) {
         *err_out = err;
@@ -491,10 +460,14 @@ int generic_xattr_lookup(struct fd *at, const char *path_raw, bool follow,
     *mount_out = NULL;
     *mount_flags_out = 0;
     guest_path_out[0] = '\0';
-    if (follow) {
+    char path[MAX_PATH];
+    char link[MAX_PATH];
+    int walk_err = path_normalize_proc_link(at, path_raw, path, follow ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW,
+            link);
+    int err;
+    if (link[0] != '\0') {
         struct fd *fd;
-        int err;
-        if (procfd_resolve(at, path_raw, &fd, &err, NULL)) {
+        if (procfd_resolve(link, &fd, &err, NULL)) {
             if (err < 0)
                 return err;
             err = generic_fstat(fd, stat);
@@ -507,10 +480,8 @@ int generic_xattr_lookup(struct fd *at, const char *path_raw, bool follow,
             return 0;
         }
     }
-    char path[MAX_PATH];
-    int err = path_normalize(at, path_raw, path, follow ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW);
-    if (err < 0)
-        return err;
+    if (walk_err < 0)
+        return walk_err;
     strcpy(guest_path_out, path);
     struct mount *mount = find_mount_and_trim_path_flags(path, mount_flags_out);
     if (mount == NULL)
@@ -752,43 +723,30 @@ ssize_t opath_link_readlink(struct fd *fd, char *buf, size_t bufsize) {
 // is an identity token, not a path). Linux opens them into a namespace fd;
 // letting normal resolution follow the link text as a path yields ENOENT,
 // which nix >= 2.30 treats as fatal ("saving parent mount namespace").
-static struct fd *procns_open_path(struct fd *at, const char *path_raw) {
-    char path[MAX_PATH];
-    int err = path_normalize(at, path_raw, path, N_SYMLINK_NOFOLLOW);
-    if (err < 0)
-        return NULL;
-    struct mount *mount = find_mount_and_trim_path(path);
-    if (mount == NULL)
-        return NULL;
-    if (mount->fs != &procfs) {
-        mount_release(mount);
-        return NULL;
-    }
+static struct fd *procns_open_path(const char *link) {
     int pid;
     char name[32];
-    int n = 0;
-    if (sscanf(path, "/%d/ns/%31[a-z_]%n", &pid, name, &n) != 2 || path[n] != '\0') {
-        mount_release(mount);
+    if (!procns_parse(link, &pid, name))
         return NULL;
-    }
-    mount_release(mount);
     return proc_ns_open(pid, name);
 }
 
-static struct fd *procns_openat(struct fd *at, const char *path_raw, int flags) {
+static struct fd *procns_openat(const char *link, int flags) {
     // O_NOFOLLOW must fail the open with ELOOP and O_PATH|O_NOFOLLOW must
     // open the magic symlink itself; both are the link's own semantics, so
     // leave them to normal path resolution (same rule as procfd_openat).
     if (flags & O_NOFOLLOW_)
         return NULL;
-    struct fd *fd = procns_open_path(at, path_raw);
-    if (!(flags & O_PATH_) || fd == NULL || IS_ERR(fd))
+    struct fd *fd = procns_open_path(link);
+    if (fd == NULL || IS_ERR(fd))
         return fd;
-    // O_PATH alone follows the link, to a handle on the namespace.
     if (flags & O_DIRECTORY_) {
         fd_close(fd);
         return ERR_PTR(_ENOTDIR);
     }
+    if (!(flags & O_PATH_))
+        return fd;
+    // O_PATH alone follows the link, to a handle on the namespace.
     return opath_held_fd_create(fd, flags);
 }
 
@@ -804,8 +762,8 @@ static struct fd *procns_openat(struct fd *at, const char *path_raw, int flags) 
 // it made systemd skip unshare(CLONE_NEWUTS) altogether and log that the
 // kernel has no UTS namespaces, which kept our UTS support invisible to the
 // one consumer that motivated it (GH #527).
-bool procns_statat(struct fd *at, const char *path_raw, struct statbuf *stat, int *err_out) {
-    struct fd *fd = procns_open_path(at, path_raw);
+bool procns_statat(const char *link, struct statbuf *stat, int *err_out) {
+    struct fd *fd = procns_open_path(link);
     if (fd == NULL)
         return false; // not a /proc/PID/ns/* path -- fall through to normal resolution
     if (IS_ERR(fd)) {
@@ -918,10 +876,6 @@ static int open_append_only(struct mount *mount, const char *path, struct fd *fd
     return (flags & O_TRUNC_) || !(flags & O_APPEND_) ? _EPERM : 0;
 }
 
-// The open by path, from generic_openat_norm below. `*bind` receives the bind
-// mount the path is on, referenced, or NULL, unless a descriptor made here has
-// been given it already; generic_openat_norm gives it to the descriptor, or
-// drops it if the open failed.
 int mount_parent_stat(struct mount *mount, const char *path, struct statbuf *stat) {
     char parent[MAX_PATH];
     strcpy(parent, path);
@@ -944,37 +898,15 @@ static bool create_refused(struct mount *mount, const char *path, const struct s
         ((dir.mode & 0002) || (level >= 2 && (dir.mode & 0020)));
 }
 
-static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int flags, int mode,
-                                      int extra_norm, struct mount **bind) {
-    // TODO really, really, seriously reconsider what I'm doing with the strings
-    char path[MAX_PATH];
-    // O_NOFOLLOW: do not resolve a *final* symlink component (intermediate
-    // components are still followed), so opening one fails with ELOOP below.
-    int norm = ((flags & O_NOFOLLOW_) ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW) | extra_norm;
-    // O_CREAT plus a name spelled with a trailing slash is EISDIR on Linux --
-    // open() cannot create a directory -- and that answer does not depend on
-    // the name existing, so N_SLASH_EISDIR decides it inside the resolution,
-    // right after the parent walk. Doing it out here instead only covered the
-    // name-is-missing case: `open("file/", O_CREAT|O_WRONLY)` came back
-    // ENOTDIR from the resolution before this function got a say, and
-    // `open("dir/", O_CREAT|O_RDONLY)` just opened the directory.
-    // O_PATH is exempt: it ignores O_CREAT altogether, so neither this nor
-    // the existing-directory rule below applies to it (measured:
-    // open("dir/", O_CREAT|O_PATH) succeeds on Linux).
-    if ((flags & (O_CREAT_ | O_PATH_)) == O_CREAT_)
-        norm |= N_SLASH_EISDIR;
-    // N_PARENT_DIR_WRITE is deliberately NOT used here even though O_CREAT is
-    // set: at this point we don't yet know whether the target already
-    // exists. O_CREAT is very commonly passed defensively on an open() of an
-    // existing file (e.g. open(path, O_CREAT|O_WRONLY, mode)), and Linux
-    // only requires write access to the parent directory when a new dentry
-    // is actually about to be created -- if the target exists, only the
-    // target's own permissions matter. So the parent-write check below is
-    // deferred until after we know (via the ENOENT-from-stat below) that we
-    // are really creating something.
-    int err = path_normalize(at, path_raw, path, norm);
+// The open by path, from generic_openat_norm below. `*bind` receives the bind
+// mount the path is on, referenced, or NULL, unless a descriptor made here has
+// been given it already; generic_openat_norm gives it to the descriptor, or
+// drops it if the open failed. `path` is what path_normalize made of the
+// caller's, in a buffer of MAX_PATH that this writes in.
+static struct fd *generic_openat_path(char *path, int flags, int mode, struct mount **bind) {
+    int err = 0;
     // /AOK/roots itself, while the app is still filling it: to list it.
-    if (err >= 0 && mounts_expected != 0)
+    if (mounts_expected != 0)
         err = mount_wait_expected(path, strlen(path), strlen(path));
     if (err < 0)
         return ERR_PTR(err);
@@ -1023,8 +955,12 @@ static struct fd *generic_openat_path(struct fd *at, const char *path_raw, int f
     struct statbuf stat;
 again:
     // Stat before open so permission checks happen before backends can truncate
-    // or otherwise mutate an existing file as a side effect of open.
-    err = mount->fs->stat(mount, path, &stat);
+    // or otherwise mutate an existing file as a side effect of open. Only its
+    // kind and its owner are asked: the open finds out whether the host has it.
+    // Except with O_EXCL, to which that is the answer, and once the open has
+    // found that it does not and O_CREAT is to make it (pass_creat, below).
+    err = flags & O_EXCL_ || pass_creat ? mount->fs->stat(mount, path, &stat) :
+        mount_stat_owner(mount, path, &stat);
     if (err < 0) {
         if ((flags & O_CREAT_) && err == _ENOENT && readonly) {
             // Before the parent's permissions, as in Linux's lookup_open.
@@ -1428,14 +1364,47 @@ struct fd *generic_openat_norm(struct fd *at, const char *path_raw, int flags, i
     // which is the thing such a walk is asked not to do. The ordinary walk
     // meets the link and answers for it (fs/path.c).
     bool scoped = (extra_norm & (N_NO_SYMLINKS | N_NO_MAGICLINKS | N_IN_ROOT | N_BENEATH | N_NO_XDEV)) != 0;
-    if (!scoped && !(flags & O_TMPFILE_)) {
-        struct fd *procfd = procfd_openat(at, path_raw, flags);
-        if (procfd != NULL)
-            return open_counted(procfd, flags);
+    char path[MAX_PATH];
+    if (!(flags & O_TMPFILE_)) {
+        // O_NOFOLLOW: do not resolve a *final* symlink component (intermediate
+        // components are still followed), so opening one fails with ELOOP below.
+        int norm = ((flags & O_NOFOLLOW_) ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW) | extra_norm;
+        // O_CREAT plus a name spelled with a trailing slash is EISDIR on Linux --
+        // open() cannot create a directory -- and that answer does not depend on
+        // the name existing, so N_SLASH_EISDIR decides it inside the resolution,
+        // right after the parent walk. Doing it out here instead only covered the
+        // name-is-missing case: `open("file/", O_CREAT|O_WRONLY)` came back
+        // ENOTDIR from the resolution before this function got a say, and
+        // `open("dir/", O_CREAT|O_RDONLY)` just opened the directory.
+        // O_PATH is exempt: it ignores O_CREAT altogether, so neither this nor
+        // the existing-directory rule below applies to it (measured:
+        // open("dir/", O_CREAT|O_PATH) succeeds on Linux).
+        if ((flags & (O_CREAT_ | O_PATH_)) == O_CREAT_)
+            norm |= N_SLASH_EISDIR;
+        // N_PARENT_DIR_WRITE is deliberately NOT used here even though O_CREAT is
+        // set: at this point we don't yet know whether the target already
+        // exists. O_CREAT is very commonly passed defensively on an open() of an
+        // existing file (e.g. open(path, O_CREAT|O_WRONLY, mode)), and Linux
+        // only requires write access to the parent directory when a new dentry
+        // is actually about to be created -- if the target exists, only the
+        // target's own permissions matter. So the parent-write check below is
+        // deferred until after we know (via the ENOENT-from-stat below) that we
+        // are really creating something.
 
-        struct fd *nsfd = procns_openat(at, path_raw, flags);
-        if (nsfd != NULL)
-            return nsfd;
+        // One walk, not three: nearly every open meets no link in /proc.
+        char link[MAX_PATH];
+        int err = path_normalize_proc_link(at, path_raw, path, norm, link);
+        if (link[0] != '\0' && !scoped) {
+            struct fd *procfd = procfd_openat(link, flags);
+            if (procfd != NULL)
+                return open_counted(procfd, flags);
+
+            struct fd *nsfd = procns_openat(link, flags);
+            if (nsfd != NULL)
+                return nsfd;
+        }
+        if (err < 0)
+            return ERR_PTR(err);
     }
 
     // A descriptor opened through a bind holds the bind as well as the origin
@@ -1443,7 +1412,7 @@ struct fd *generic_openat_norm(struct fd *at, const char *path_raw, int flags, i
     struct mount *bind = NULL;
     struct fd *fd = flags & O_TMPFILE_
         ? generic_open_tmpfile(at, path_raw, flags, mode, extra_norm, &bind)
-        : generic_openat_path(at, path_raw, flags, mode, extra_norm, &bind);
+        : generic_openat_path(path, flags, mode, &bind);
     if (IS_ERR(fd)) {
         if (bind != NULL)
             mount_release(bind);
@@ -1732,25 +1701,26 @@ int generic_getpath_backing(struct fd *fd, char *buf) {
     return getpath_common(fd, buf, GETPATH_BACKING, NULL);
 }
 
-static bool procfd_pathless(struct fd *at, const char *path_raw, struct fd **fd_out);
+static bool procfd_pathless(const char *link, struct fd **fd_out);
 int generic_accessat(struct fd *dirfd, const char *path_raw, int mode) {
     // access() follows the final symlink, so the procfs magic links need the
     // same bypass stat() gets -- see procns_statat.
+    char path[MAX_PATH];
+    char link[MAX_PATH];
+    int err = path_normalize_proc_link(dirfd, path_raw, path, N_SYMLINK_FOLLOW, link);
     struct statbuf ns_stat = {};
     int ns_err;
-    if (procns_statat(dirfd, path_raw, &ns_stat, &ns_err))
+    if (procns_statat(link, &ns_stat, &ns_err))
         return ns_err < 0 ? ns_err : access_check_at(&ns_stat, mode, dirfd, path_raw, true);
     struct fd *fd;
-    if (procfd_pathless(dirfd, path_raw, &fd)) {
-        int err = generic_fstat(fd, &ns_stat);
+    if (procfd_pathless(link, &fd)) {
+        err = generic_fstat(fd, &ns_stat);
         if (err >= 0)
             err = access_check_file(&ns_stat, mode, fd->mount, NULL, fd);
         fd_close(fd);
         return err;
     }
 
-    char path[MAX_PATH];
-    int err = path_normalize(dirfd, path_raw, path, N_SYMLINK_FOLLOW);
     if (err < 0)
         return err;
 
@@ -1758,7 +1728,7 @@ int generic_accessat(struct fd *dirfd, const char *path_raw, int mode) {
     if (mount == NULL)
         return _ENOENT;
     struct statbuf stat = {};
-    err = mount->fs->stat(mount, path, &stat);
+    err = mount_stat_owner(mount, path, &stat);
     if (err >= 0)
         err = access_check_file(&stat, mode, mount, path, NULL);
     mount_release(mount);
@@ -1885,17 +1855,15 @@ static int link_source_check(struct mount *mount, const char *src, const char *d
 }
 
 int generic_linkat(struct fd *src_at, const char *src_raw, struct fd *dst_at, const char *dst_raw, int src_norm) {
+    char src[MAX_PATH], link[MAX_PATH];
+    int err = path_normalize_proc_link(src_at, src_raw, src, src_norm, link);
     // The file a /proc/<pid>/fd/N holds, when no name leads to it any more.
-    if (src_norm & N_SYMLINK_FOLLOW) {
-        struct fd *fd;
-        if (procfd_pathless(src_at, src_raw, &fd)) {
-            int err = generic_link_pathless(fd, dst_at, dst_raw);
-            fd_close(fd);
-            return err;
-        }
+    struct fd *fd;
+    if (procfd_pathless(link, &fd)) {
+        err = generic_link_pathless(fd, dst_at, dst_raw);
+        fd_close(fd);
+        return err;
     }
-    char src[MAX_PATH];
-    int err = path_normalize(src_at, src_raw, src, src_norm);
     if (err < 0)
         return err;
     char dst[MAX_PATH];
@@ -2380,11 +2348,11 @@ int generic_setattrat(struct fd *at, const char *path_raw, struct attr attr, boo
 // lands on the file itself, where the link's text names nothing, or whatever
 // has taken the name since. True with a reference in *fd_out; false for any
 // other path, a file its name still leads to included.
-static bool procfd_pathless(struct fd *at, const char *path_raw, struct fd **fd_out) {
+static bool procfd_pathless(const char *link, struct fd **fd_out) {
     struct fd *fd;
     int err;
     // (An error is the walk's to report: it asks the same question.)
-    if (!procfd_resolve(at, path_raw, &fd, &err, NULL) || err < 0)
+    if (!procfd_resolve(link, &fd, &err, NULL) || err < 0)
         return false;
     char path[MAX_PATH];
     if (fd->mount == NULL || fd->mount->fs == &procfs || fd_is_opath_link(fd) || fd_is_opath_held(fd) ||
@@ -2451,14 +2419,16 @@ int opath_link_utime(struct fd *fd, struct timespec atime, struct timespec mtime
 
 static int generic_setattrat_checked(struct fd *at, const char *path_raw, struct attr attr,
         bool follow_links, bool check) {
+    char path[MAX_PATH];
+    char link[MAX_PATH];
+    int err = path_normalize_proc_link(at, path_raw, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW,
+            link);
     struct fd *fd;
-    if (follow_links && procfd_pathless(at, path_raw, &fd)) {
-        int err = setattr_pathless(fd, attr, check);
+    if (procfd_pathless(link, &fd)) {
+        err = setattr_pathless(fd, attr, check);
         fd_close(fd);
         return err;
     }
-    char path[MAX_PATH];
-    int err = path_normalize(at, path_raw, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW);
     if (err < 0)
         return err;
     char guest_path[MAX_PATH]; // pre-trim path for inotify; see generic_openat
@@ -2512,14 +2482,16 @@ static int generic_setattrat_checked(struct fd *at, const char *path_raw, struct
 // leave it alone -- so there is nothing to bump here, and the Linux ctime
 // behaviour is a separate gap rather than one this skips.)
 int generic_setattrat_nochange(struct fd *at, const char *path_raw, bool follow_links) {
+    char path[MAX_PATH];
+    char link[MAX_PATH];
+    int err = path_normalize_proc_link(at, path_raw, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW,
+            link);
     struct fd *fd;
-    if (follow_links && procfd_pathless(at, path_raw, &fd)) {
-        int err = mount_flags_readonly(fd->mount_flags) ? _EROFS : 0;
+    if (procfd_pathless(link, &fd)) {
+        err = mount_flags_readonly(fd->mount_flags) ? _EROFS : 0;
         fd_close(fd);
         return err;
     }
-    char path[MAX_PATH];
-    int err = path_normalize(at, path_raw, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW);
     if (err < 0)
         return err;
     int mflags;
@@ -2545,17 +2517,19 @@ int generic_setattrat_nochange(struct fd *at, const char *path_raw, bool follow_
 
 int generic_utime(struct fd *at, const char *path_raw, struct timespec atime, struct timespec mtime, bool follow_links,
         uint32_t told) {
+    char path[MAX_PATH], guest_path[MAX_PATH];
+    char link[MAX_PATH];
+    int err = path_normalize_proc_link(at, path_raw, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW,
+            link);
     struct fd *fd;
-    if (follow_links && procfd_pathless(at, path_raw, &fd)) {
-        int err = mount_flags_readonly(fd->mount_flags) ? _EROFS :
+    if (procfd_pathless(link, &fd)) {
+        err = mount_flags_readonly(fd->mount_flags) ? _EROFS :
             fd->mount->fs->futime == NULL ? _EPERM : fd->mount->fs->futime(fd, atime, mtime);
         if (err >= 0 && told != 0)
             notify_fd_changed(fd, told);
         fd_close(fd);
         return err;
     }
-    char path[MAX_PATH], guest_path[MAX_PATH];
-    int err = path_normalize(at, path_raw, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW);
     if (err < 0)
         return err;
     strcpy(guest_path, path);

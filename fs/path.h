@@ -142,6 +142,14 @@ struct statbuf;
 // at is AT_PWD, uses current->pwd (with appropriate locking).
 int path_normalize(struct fd *at, const char *path, char *out, int flags);
 
+// The same, for a caller that has an answer of its own for a link in /proc that
+// names a file rather than a path (proc_link_names_file: /proc/<pid>/fd/N, exe,
+// ns/*). When the path, or a link at its end, comes to such a link, `link` is
+// that link's path in procfs, and the walk may well have failed: its text need
+// not be a path. Otherwise `link` is empty. Not for a name with a slash after
+// it, which has to be a directory. `link` has room for MAX_PATH.
+int path_normalize_proc_link(struct fd *at, const char *path, char *out, int flags, char *link);
+
 // Is the final component of `path` "." or ".."? 1 for ".", 2 for "..", else 0.
 //
 // Linux answers this in filename_create()/do_unlinkat() BEFORE checking any

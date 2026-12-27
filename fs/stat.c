@@ -354,14 +354,16 @@ int generic_statat_full(struct fd *at, const char *path_raw, struct statbuf *sta
         // (!follow_links) reports the symlink itself and is unaffected.
         // mnt_id (rarely requested together with this path shape) stays at
         // its default here rather than threading a mount through the lookup.
-        if (follow_links) {
+        char link[MAX_PATH];
+        err = path_normalize_proc_link(at, resolve_path, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW,
+                link);
+        if (link[0] != '\0') {
             int procfd_err;
-            if (procfd_statat(at, resolve_path, stat, &procfd_err))
+            if (procfd_statat(link, stat, &procfd_err))
                 return procfd_err;
-            if (procns_statat(at, resolve_path, stat, &procfd_err))
+            if (procns_statat(link, stat, &procfd_err))
                 return procfd_err;
         }
-        err = path_normalize(at, resolve_path, path, follow_links ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW);
         if (err < 0)
             return err;
     }

@@ -31,7 +31,8 @@ static int link_refused(struct mount *mount, const char *path) {
     return (dir.mode & (S_ISVTX_ | 0002)) == (S_ISVTX_ | 0002) && dir.uid != link.uid ? _EACCES : 0;
 }
 
-static int __path_normalize(const char *root_path, const char *at_path, const char *path, char *out, int flags, int levels) {
+static int __path_normalize(const char *root_path, const char *at_path, const char *path, char *out, int flags, int levels,
+        char *proc_link) {
     // you must choose one
     if (flags & N_SYMLINK_FOLLOW)
         assert(!(flags & N_SYMLINK_NOFOLLOW));
@@ -216,6 +217,9 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
             int res = _EINVAL;
             if (mount->fs->readlink)
                 res = mount->fs->readlink(mount, possible_symlink, c, MAX_PATH - (c - out));
+            if (magic && *p == '\0' && *(p - 1) != '/' && proc_link != NULL && *proc_link == '\0' &&
+                    proc_link_names_file(possible_symlink))
+                strcpy(proc_link, possible_symlink);
             if (res >= 0) {
                 int refused = *p == '\0' && sysctl_get(&sysctl_protected_symlinks) ?
                     link_refused(mount, possible_symlink) : 0;
@@ -351,7 +355,7 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                     next_flags |= N_DETACHED_OK;
                 if (jumped)
                     next_flags = (next_flags & ~N_SYMLINK_FOLLOW) | N_SYMLINK_NOFOLLOW;
-                return __path_normalize(root_path, next_at_path, expanded_path, out, next_flags, levels + 1);
+                return __path_normalize(root_path, next_at_path, expanded_path, out, next_flags, levels + 1, proc_link);
             }
 
             // A slash after this component means it must be a directory. It
@@ -477,6 +481,12 @@ int path_lookup_final(struct fd *at, const char *path_raw, struct statbuf *stat)
 }
 
 int path_normalize(struct fd *at, const char *path, char *out, int flags) {
+    return path_normalize_proc_link(at, path, out, flags, NULL);
+}
+
+int path_normalize_proc_link(struct fd *at, const char *path, char *out, int flags, char *proc_link) {
+    if (proc_link != NULL)
+        *proc_link = '\0';
     // A genuinely-NULL dirfd (distinct from the AT_PWD sentinel (struct fd *)-2)
     // reaches here when an *at syscall is handed a bad/closed dirfd. Linux
     // returns EBADF; don't abort the whole emulator (stress-ng --dir passed one).
@@ -591,7 +601,7 @@ int path_normalize(struct fd *at, const char *path, char *out, int flags) {
         assert(path_is_normalized(root_path));
     }
 
-    int err = __path_normalize(root != NULL ? root_path : NULL, at != NULL ? at_path : NULL, path, out, flags, 0);
+    int err = __path_normalize(root != NULL ? root_path : NULL, at != NULL ? at_path : NULL, path, out, flags, 0, proc_link);
     if (err < 0)
         return err;
 

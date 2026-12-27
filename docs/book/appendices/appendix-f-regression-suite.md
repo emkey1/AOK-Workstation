@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-805 C programs in `tests/manual/`, of which **744 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+806 C programs in `tests/manual/`, of which **745 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -401,6 +401,7 @@ does not say what it is for.
 | `proc_ish_host_state.c` | yes | proc_ish_host_state.c — the host state /proc/ish reports: the battery files, thermal_state, timezone, and the Workspace applets. |
 | `proc_link_chroot_escape.c` | yes | proc_link_chroot_escape.c -- a /proc/self/fd/N link to a file outside the caller's chroot leads to that file. Linux follows these links by jumping... |
 | `proc_link_deleted.c` | yes | " (deleted)" in what /proc shows for a file whose name no longer reaches it, and getcwd in a directory that has been removed. |
+| `proc_link_paths.c` | yes | A link in /proc that names a file and not a path (/proc/<pid>/fd/N, ns/*), reached every way there is: spelled out, from /proc/self/fd as the... |
 | `proc_listing.c` | yes | What a process listing reads of /proc that AOK had otherwise, found by comparing two ps on one /proc: the foreground group of a process with no... |
 | `proc_loadavg_rises.c` | yes | proc_loadavg_rises -- a busy task lifts the load average, and the average does not depend on anyone reading it. |
 | `proc_map_files.c` | yes | /proc/PID/map_files: a link for each mapping of a file, named by its addresses. Any process that may look at the other may read one; following it... |

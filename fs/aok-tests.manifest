@@ -232,6 +232,7 @@ fs_chown_no_change.c           run
 fs_chown_kills_privs.c         run
 fs_chgrp_membership.c          run
 fs_ctime_updates.c             run root
+proc_link_paths.c              run
 proc_ptrace_access.c           run
 seccomp_filter.c               run
 rlimit_enforce.c               run
