@@ -173,10 +173,10 @@ was answer questions *about* them. `lsns` is built almost entirely out of four
 ioctls, and `ENOTTY` to the first one made it give up and print nothing. The
 answers were written when there was exactly one namespace of each kind, and
 that turned out to be enough, because it is also true of a Linux box that has
-never created one; since 559 there can be more than one of six kinds, and the
-same four answer for those as Linux does. The links changed with them: what is
-listed is what can be made, so there is a `net` link and no `cgroup` or `time`
-one (Chapter 41 has what a listed kind that could not be made cost systemd and
+never created one; since 559 there can be more than one of six kinds, since 579
+of all eight, and the same four answer for those as Linux does. The links changed
+with them: what is listed is what can be made, so `cgroup` and `time` had no link
+until they could be (Chapter 41 has what a listed kind that could not be made cost systemd and
 bubblewrap). The distinctions matter, though:
 `NS_GET_PARENT` is `EINVAL` for a kind that does not nest and `EPERM` for one
 that does but whose parent you may not see, and `lsns` uses exactly that

@@ -189,6 +189,25 @@ aggregate wait against fakefs's 0.6 ms. Which is also why the tempting
 follow-up, shortening `fakefs_open`'s critical section, was measured and refused:
 the inner lock was never the problem.
 
+**A question whose answer is known is not asked.** Each open was still a dozen
+read transactions: five links, four stats, three paths. Since 579
+`fs/fake-cache.c` remembers the answers — a path's inode, or that there is none;
+an inode's mode and owner; which kinds of extended attribute it has. The hard
+part of such a cache is not filling it but knowing when it is wrong, because the
+database has other writers: the Files extension, or a second AOK on the same
+root. SQLite has that problem too, with its own page cache, and solves it with a
+header in shared memory that every commit changes. So each lookup compares that
+header, read through SQLite's own mapping with no lock taken. A commit of this
+process drops the entries it changed; anybody else's drops everything.
+`ISH_FAKEFS_CACHE=check` compares every answer with the database's and stops at
+the first difference, which is how the suite runs after a change here.
+
+On a Mac that made a stat six times faster. On an iPad, `ls -lR` of 55,000 files
+went from 15 seconds only to 11.5, and the reason is worth keeping: a host call
+that names a file costs about 12 microseconds there and one on a Mac, and a walk
+made one for each directory on the way, to check a permission the database had.
+Taking those out left 3.8 seconds. Measure file work on the device.
+
 ## 17.5 The suspension that kills you
 
 The second consequence of a long transaction is the one that gets the app

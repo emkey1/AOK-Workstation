@@ -32,8 +32,9 @@ AOK VM, 자매 앱(완전한 가상 머신: QEMU 와 AOK gadget 엔진으로 만
 - **디스크로 서스펜드**: 프로세스, 열린 파일, 터미널까지 세션 전체를 저장했다가 앱이 종료된 뒤에도 이어서 재개합니다. 기본값은 꺼짐. `/AOK/docs/suspend.md` 참고.
 - **한국어와 다른 언어**: 앱 인터페이스가 기기 언어를 따르며, 영어 외에 한국어, 간체·번체 중국어, 일본어, 스페인어, 프랑스어, 독일어, 브라질 포르투갈어, 러시아어를 지원합니다. 터미널은 입력기 입력을 받습니다. 한글은 음절을 그 자리에서 조합해 입력하고, 중국어 병음과 일본어는 조합 중인 글자를 커서 위치에 표시하며 후보 창을 그 옆에 띄웁니다. 화상 키보드와 하드웨어 키보드 모두 해당됩니다. `/AOK/tools/setup-locale.sh` 는 루트 파일시스템에도 기기 언어를 설정합니다(프로그램 번역은 Devuan 에 들어 있습니다). `/AOK/docs/roots.md` 참고.
 - iOS를 통해 게스트 파일을 노출하는 File Provider 지원.
-- **FUSE**: `/dev/fuse` 와 `fuse` 파일시스템 타입(프로토콜 7.31)을 제공하므로, 게스트의 `libfuse2`/`libfuse3` 데몬이 수정 없이 파일시스템을 마운트하고 제공합니다. root 일 때 libfuse 는 `mount(2)` 를 직접 호출하고, 일반 사용자는 리눅스와 마찬가지로 배포판의 `fusermount3` 를 거칩니다. `/AOK/docs/fuse.md` 참고.
-- **네임스페이스**(559, 실험적): user, mount, pid, network 네임스페이스. 그래서 `unshare`, bubblewrap, Codex CLI 의 명령 샌드박스(`codex sandbox`)가 시작되고 실제로 격리하며, systemd 의 `PrivateTmp=` 등도 실제로 동작합니다. 비공개 네트워크 네임스페이스는 자체 루프백과 `veth`/`dummy` 링크를 가지며, 호스트의 네트워크에는 절대 닿지 않습니다. `/AOK/docs/namespaces.md` 참고.
+- **FUSE**: `/dev/fuse` 와 `fuse` 파일시스템 타입(프로토콜 7.33)을 제공하므로, 게스트의 `libfuse2`/`libfuse3` 데몬이 수정 없이 파일시스템을 마운트하고 제공합니다. root 일 때 libfuse 는 `mount(2)` 를 직접 호출하고, 일반 사용자는 리눅스와 마찬가지로 배포판의 `fusermount3` 를 거칩니다. `/AOK/docs/fuse.md` 참고.
+- **샌드박스, 컨테이너, 접근 제어**(579): overlayfs, POSIX ACL, Landlock, 키링, fanotify, 그리고 메모리·CPU·프로세스 한도가 실제로 적용되는 cgroup v2. `/AOK/docs/roots.md` 와 `/AOK/docs/namespaces.md` 를 보세요.
+- **네임스페이스**(559, 실험적): user, mount, pid, network 네임스페이스와 579부터 cgroup, time 네임스페이스. 그래서 `unshare`, bubblewrap, Codex CLI 의 명령 샌드박스(`codex sandbox`)가 시작되고 실제로 격리하며, systemd 의 `PrivateTmp=` 등도 실제로 동작합니다. 비공개 네트워크 네임스페이스는 자체 루프백과 `veth`/`dummy` 링크를 가지며, 호스트의 네트워크에는 절대 닿지 않습니다. `/AOK/docs/namespaces.md` 참고.
 - **Apple 단축어(Shortcuts) 액션** (iOS 16+): 앱을 열지 않고도 네이티브 zsh로 게스트에서 명령을 실행하고 그 출력을 단축어로 돌려주는 "Run Command" 액션과, Siri 문구가 지원되는 "Open AOK-Workstation" 대상들. `/AOK/docs/shortcuts.md` 참고.
 - **`/dev/url`**: 게스트가 URL을 써 넣으면 그 URL을 iOS가 열도록 넘겨주는 문자 장치. `shortcuts://` 링크도 되므로 게스트 스크립트가 단축어를 실행할 수 있습니다. `app/URLDevice.m` 참고.
 - **`/dev/notification`**: `{"title":"make","body":"done"}` 같은 JSON 객체를 써 넣으면 iOS가 알림으로 보여 주므로, 오래 걸리는 빌드나 cron 작업이 끝났을 때 알려 줄 수 있습니다. `/AOK/docs/notifications.md` 참고.

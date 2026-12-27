@@ -31,8 +31,9 @@ AOK VM，姊妹应用（完整的虚拟机：基于 QEMU 与 AOK gadget 引擎�
 - **挂起到磁盘**：把整个会话——进程、打开的文件、终端——保存下来，在应用被终止后再恢复。默认关闭。参见 `/AOK/docs/suspend.md`。
 - **中文及其他语言**：应用界面跟随设备语言，除英文外还提供简体中文、繁體中文、日语、韩语、西班牙语、法语、德语、巴西葡萄牙语和俄语。终端支持输入法输入：用中文拼音输入法和日文输入法时，正在组字的文本直接显示在光标处，候选窗口紧挨在旁边，软键盘和硬件键盘都能用；韩文则逐个音节就地输入。`/AOK/tools/setup-locale.sh` 还能让根文件系统也使用设备的语言（Devuan 自带各程序的翻译）。参见 `/AOK/docs/roots.md`。
 - 通过 iOS 系统 API 暴露客户机文件的 File Provider 支持。
-- **FUSE**：提供 `/dev/fuse` 与 `fuse` 文件系统类型（协议 7.31），因此客户机的 `libfuse2`/`libfuse3` 守护进程无需修改即可挂载并提供文件系统。以 root 身份时 libfuse 直接调用 `mount(2)`；普通用户则与 Linux 上一样，经由发行版的 `fusermount3`。参见 `/AOK/docs/fuse.md`。
-- **命名空间**（559，实验性）：user、mount、pid 与 network 命名空间，因此 `unshare`、bubblewrap 以及 Codex CLI 的命令沙箱（`codex sandbox`）能够启动并真正起到隔离作用，systemd 的 `PrivateTmp=` 等设置也是真实生效的。私有网络命名空间有自己的回环接口和 `veth`/`dummy` 链路，并且永远不会接触到宿主的网络。参见 `/AOK/docs/namespaces.md`。
+- **FUSE**：提供 `/dev/fuse` 与 `fuse` 文件系统类型（协议 7.33），因此客户机的 `libfuse2`/`libfuse3` 守护进程无需修改即可挂载并提供文件系统。以 root 身份时 libfuse 直接调用 `mount(2)`；普通用户则与 Linux 上一样，经由发行版的 `fusermount3`。参见 `/AOK/docs/fuse.md`。
+- **沙箱、容器与访问控制**（579）：overlayfs、POSIX ACL、Landlock、密钥环、fanotify，以及真正生效的 cgroup v2 内存、CPU 与进程数限制。参见 `/AOK/docs/roots.md` 与 `/AOK/docs/namespaces.md`。
+- **命名空间**（559，实验性）：user、mount、pid 与 network 命名空间，579 起还有 cgroup 与 time 命名空间，因此 `unshare`、bubblewrap 以及 Codex CLI 的命令沙箱（`codex sandbox`）能够启动并真正起到隔离作用，systemd 的 `PrivateTmp=` 等设置也是真实生效的。私有网络命名空间有自己的回环接口和 `veth`/`dummy` 链路，并且永远不会接触到宿主的网络。参见 `/AOK/docs/namespaces.md`。
 - **Apple 快捷指令（Shortcuts）操作**（iOS 16+）：无需打开应用即可通过原生 zsh 在客户机中执行命令并把输出返回给快捷指令的 "Run Command" 操作，以及带有 Siri 短语的 "Open AOK-Workstation" 目标页面。参见 `/AOK/docs/shortcuts.md`。
 - **`/dev/url`**：一个字符设备，客户机往里写一个 URL，就把它交给 iOS 打开——包括 `shortcuts://` 链接，因此客户机脚本可以驱动一个快捷指令。参见 `app/URLDevice.m`。
 - **`/dev/notification`**：往里写一个 JSON 对象，例如 `{"title":"make","body":"done"}`，iOS 就把它显示为一条通知，这样耗时的编译或 cron 任务完成时可以告诉你。参见 `/AOK/docs/notifications.md`。

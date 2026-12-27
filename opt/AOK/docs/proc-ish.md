@@ -110,8 +110,8 @@ misbehaves quietly can be explained:
 
 ```sh
 cat /proc/ish/missing
-# arm64 444 landlock_create_ruleset 2 pacman
-# arm64 262 fanotify_init 1 systemd-udevd
+# arm64 425 io_uring_setup 2 fio
+# arm64 280 bpf 1 systemd
 ```
 
 Each line is the architecture, the call's number and name, how many times it

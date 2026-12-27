@@ -510,12 +510,11 @@ sh /AOK/fixes/devuan/fix-pkcsslotd-init.sh
 install packages at all until three things are dealt with — none of them an
 emulator bug:
 
-- **pacman's sandbox needs Landlock**, the Linux LSM, which AOK does not
-  implement. pacman treats its absence as fatal rather than degrading
+- **pacman's sandbox needs Landlock**, the Linux LSM, which AOK has only had
+  since build 579. pacman treats its absence as fatal rather than degrading
   (`restricting filesystem access failed because Landlock is not supported by
-  the kernel!`), so the sandbox is switched off explicitly. AOK will not
-  pretend to support it: a syscall claiming to have sandboxed something it did
-  not is worse than one that says it cannot.
+  the kernel!`), so the sandbox is switched off explicitly. It still is: pacman
+  has not been tried with AOK's Landlock yet.
 - **`/etc/resolv.conf` is a dangling symlink** to the file systemd-resolved
   would create. Nothing runs systemd here, so every mirror lookup fails with
   "Could not resolve host".

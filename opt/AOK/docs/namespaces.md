@@ -38,9 +38,10 @@ inside it. `nsenter -t <pid> -U -m -p -n -u` joins a running sandbox.
 | pid | process numbers: the first process is 1, the rest count from 2, and nothing outside is visible or signalable |
 | network | the network: `lo`, plus any `veth` and `dummy` links you add |
 | UTS, IPC | the hostname; System V IPC objects and POSIX message queues |
+| cgroup | where the process stands in `/sys/fs/cgroup`: its own cgroup reads as the root |
+| time | `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME`, moved by what `/proc/<pid>/timens_offsets` says |
 
-There are **no cgroup or time namespaces**, and `/proc/<pid>/ns` has no file
-for either, which is how `bwrap --unshare-all` and systemd know to skip them.
+Cgroup and time namespaces are new in 579.
 
 ## Things worth knowing
 
