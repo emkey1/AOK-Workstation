@@ -231,7 +231,12 @@ chooses which guest faults the kernel log reports (Chapter 28); and
 `host_fds`, the host descriptors every guest file, socket and pipe is made of,
 counted by kind against the limit. 571 added `arm64_stitch`, which counts the
 stitched runs Chapter 6 describes: the table's size, then the blocks, runs and
-instructions the translator has stitched since the app started.
+instructions the translator has stitched since the app started. 580 added two
+about AOK's own memory: `jit_idle`, how many seconds a program may go without
+running before its translated code is given back, and how much has been (write a
+number to set it, `0` for never, `drop` to give all of it back now); and
+`task_structs`, how many processes and threads the kernel holds a structure for,
+a few more than there are for two seconds after some have ended.
 
 Both exist for the same reason, which is worth stating as a design principle. An
 app setting that can only be changed by tapping a switch cannot be scripted, and
