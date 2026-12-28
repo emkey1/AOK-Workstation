@@ -2743,7 +2743,7 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk) {
     // 6.12: sbrk past the limit fails, and VmLck follows the break both ways).
     // Under MCL_ONFAULT too it grows on-fault locked, unpopulated.
     struct mmap_lock lock_buf = {0}, *lock = NULL;
-    lock_buf.lock = new_brk > mm->brk ? mmap_locks_new(mm, false) : 0;
+    lock_buf.lock = mmap_locks_new(mm, false);
     if (lock_buf.lock != 0) {
         lock_buf.limit = memlock_limit_now();
         lock = &lock_buf;

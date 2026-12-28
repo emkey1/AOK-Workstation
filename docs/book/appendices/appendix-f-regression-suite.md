@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-819 C programs in `tests/manual/`, of which **758 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+820 C programs in `tests/manual/`, of which **759 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -508,6 +508,7 @@ does not say what it is for.
 | `setns_shared_fs.c` | yes | setns_shared_fs.c -- joining a mount namespace moves the caller's root and working directory into it, and those are one record that... |
 | `setsid_thread_group.c` | yes | A group signal must reach a process whose session was created by a NON-LEADER THREAD. |
 | `sgid_inherit.c` | yes | A setgid directory hands its group to everything created inside it. |
+| `shared_between_threads.c` | yes | What several threads use at once and only one of them may change at a time: the position of an open file, its flags, the lines of a /proc file and... |
 | `shm_rmid_attach.c` | yes | SysV shm: a segment marked IPC_RMID stays attachable for as long as it exists. |
 | `sigchld_disposition.c` | yes | What a parent's SIGCHLD disposition changes about its children. |
 | `sigmask_race.c` | yes | Signals sent while their thread is changing its mask. |

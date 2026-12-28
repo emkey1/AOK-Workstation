@@ -290,6 +290,7 @@ static struct fd *proc_open(struct mount *UNUSED(mount), const char *path, int f
     }
     struct fd *fd = fd_create(&procfs_fdops);
     fd->proc.entry = entry;
+    lock_init(&fd->proc.data_lock, "proc_data\0");
     fd->proc.data.data = NULL;
     // Covers both /proc/mountinfo (fs/proc/root.c) and
     // /proc/<pid>/mountinfo (fs/proc/pid.c): distinct proc_dir_entry
@@ -454,13 +455,12 @@ static off_t_ proc_seek(struct fd *fd, off_t_ off, int whence) {
     // answering -- just don't drag a render into the seeks that need no
     // length. The LSEEK_CUR that sys_read_buf issues after every read(2) is
     // one of those, and re-rendering there was half of the splicing above.
-    if (whence == LSEEK_END && !fd->proc.data_valid) {
+    lock(&fd->proc.data_lock, 0);
+    if (whence == LSEEK_END && !fd->proc.data_valid)
         err = proc_refresh_data(fd);
-        if (err < 0)
-            return err;
-    }
-
-    err = generic_seek(fd, off, whence, fd->proc.data.size);
+    if (err >= 0)
+        err = generic_seek(fd, off, whence, fd->proc.data.size);
+    unlock(&fd->proc.data_lock);
     if (err < 0)
         return err;
 
@@ -492,9 +492,12 @@ static ssize_t proc_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) {
     if (bufsize == 0)
         return 0;
 
+    lock(&fd->proc.data_lock, 0);
     int err = proc_data_for_read(fd, off);
-    if (err < 0)
+    if (err < 0) {
+        unlock(&fd->proc.data_lock);
         return err;
+    }
 
     // No buffer is a rendering with nothing in it: an empty read, not a
     // reason to take the app down.
@@ -511,6 +514,7 @@ static ssize_t proc_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) {
         memcpy(buf, data + off, n);
     // Where the next read has to start to be served from this same rendering.
     fd->proc.data_pos = off + (off_t) n;
+    unlock(&fd->proc.data_lock);
     return n;
 }
 

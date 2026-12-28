@@ -1034,6 +1034,9 @@ struct posix_timer {
     bool abstime;
     struct tgroup *tgroup;
     pid_t_ thread_pid;
+    // Being deleted, which waits for its callback: the slot is no timer's, and
+    // not yet to be had (posix_timer_at).
+    bool going;
     int_t signal;
     union sigval_ sig_value;
     // What timer_getoverrun reports: the si_overrun of this timer's signal
@@ -1051,6 +1054,10 @@ struct cgroup;
 struct tgroup {
     struct list threads; // locked by pids_lock
     struct task *leader; // immutable
+    // The leader's, which goes with it (task_free_final), and one for each of
+    // its timers, whose thread can be in the callback as the process ends. What
+    // is left of the group for those has no threads, and nothing else to find.
+    _Atomic unsigned refcount;
     struct rusage_ rusage;
 
     // The cgroup this process is in (kernel/cgroup.h), a reference; NULL means
@@ -1208,6 +1215,7 @@ struct tgroup {
     // by tgroup_parent_note, so that asking takes no lock. At the end, as above.
     _Atomic pid_t_ parent_shown;
 };
+void tgroup_put(struct tgroup *group);
 
 // Is this thread group the leader of its session? Linux keeps this as a
 // per-thread-group flag (signal->leader), so it is a property of the PROCESS

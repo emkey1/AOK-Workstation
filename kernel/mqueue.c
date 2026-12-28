@@ -1031,10 +1031,7 @@ dword_t sys_mq_getsetattr_guest(fd_t mqd, guest_addr_t new_addr, guest_addr_t ol
         .curmsgs = q->curmsgs,
     };
     if (new_addr != 0) {
-        if (want.flags & O_NONBLOCK_)
-            fd->flags |= O_NONBLOCK_;
-        else
-            fd->flags &= ~O_NONBLOCK_;
+        fd_set_nonblock(fd, (want.flags & O_NONBLOCK_) != 0);
         q->atime = q->ctime = mq_now();
     }
     unlock(&q->lock);

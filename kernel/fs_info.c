@@ -40,9 +40,12 @@ struct fs_info *fs_info_copy(struct fs_info *fs) {
     struct fs_info *new_fs = fs_info_new();
     if (new_fs == NULL)
         return NULL;
+    // Another thread may be changing directory, and closes the old one once it has.
+    lock(&fs->lock, 0);
     new_fs->umask = fs->umask;
     new_fs->pwd = fd_retain(fs->pwd);
     new_fs->root = fd_retain(fs->root);
+    unlock(&fs->lock);
     return new_fs;
 }
 

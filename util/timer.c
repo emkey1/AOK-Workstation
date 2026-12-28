@@ -208,6 +208,8 @@ struct timer *timer_new(clockid_t clockid, timer_callback_t callback, void *data
     timer->data = data;
     timer->clock_now = NULL;
     timer->clock_data = NULL;
+    timer->release = NULL;
+    timer->release_arg = NULL;
     timer->active = false;
     timer->thread_running = false;
     timer->firing = false;
@@ -219,8 +221,21 @@ struct timer *timer_new(clockid_t clockid, timer_callback_t callback, void *data
     return timer;
 }
 
-void timer_free(struct timer *timer) {
-    lock(&timer->lock, 0);
+void timer_keeps(struct timer *timer, void (*release)(void *arg), void *arg) {
+    timer->release = release;
+    timer->release_arg = arg;
+}
+
+static void timer_free_final(struct timer *timer) {
+    void (*release)(void *) = timer->release;
+    void *arg = timer->release_arg;
+    free(timer);
+    if (release != NULL)
+        release(arg);
+}
+
+// Called with timer->lock held, and lets go of it.
+static void timer_free_locked(struct timer *timer) {
     timer->active = false;
     if (timer->thread_running) {
         timer->dead = true;
@@ -228,8 +243,23 @@ void timer_free(struct timer *timer) {
         unlock(&timer->lock);
     } else {
         unlock(&timer->lock);
-        free(timer);
+        timer_free_final(timer);
     }
+}
+
+void timer_free(struct timer *timer) {
+    lock(&timer->lock, 0);
+    timer_free_locked(timer);
+}
+
+static void timer_wait_not_firing_locked(struct timer *timer);
+
+void timer_free_wait(struct timer *timer) {
+    lock(&timer->lock, 0);
+    // No other expiry begins meanwhile.
+    timer->active = false;
+    timer_wait_not_firing_locked(timer);
+    timer_free_locked(timer);
 }
 
 #define TIMER_NS 1000000000LL
@@ -395,10 +425,10 @@ static void *timer_thread(void *param) {
     if (timer->wake_fd >= 0)
         close(timer->wake_fd);
     timer->wake_fd = -1;
-    if (timer->dead)
-        free(timer);
-    else
-        unlock(&timer->lock);
+    bool dead = timer->dead;
+    unlock(&timer->lock);
+    if (dead)
+        timer_free_final(timer);
     return NULL;
 }
 

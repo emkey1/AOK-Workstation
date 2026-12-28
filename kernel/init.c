@@ -282,6 +282,7 @@ static struct task *construct_task(struct task *parent) {
     }
     
     *group = (struct tgroup) {};
+    atomic_init(&group->refcount, 1);
     list_init(&group->threads);
     lock_init(&group->lock, "construct_task\0");
     cond_init(&group->child_exit);

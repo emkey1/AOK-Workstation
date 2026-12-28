@@ -1272,6 +1272,7 @@ static struct task *ckpt_new_task(struct task *parent, pid_t_ pid,
         if (group == NULL)
             return NULL;
         *group = (struct tgroup) {};
+        atomic_init(&group->refcount, 1);
         list_init(&group->threads);
         lock_init(&group->lock, "ckpt_new_task\0");
         cond_init(&group->child_exit);

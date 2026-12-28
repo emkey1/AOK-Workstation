@@ -126,6 +126,9 @@ struct timer {
     int wake_fd;
     timer_callback_t callback;
     void *data;
+    // Called as the struct is freed: see timer_keeps.
+    void (*release)(void *arg);
+    void *release_arg;
     lock_t lock;
 
     bool dead; // set by timer_free, the thread will free the timer if this is set when it finishes
@@ -139,7 +142,15 @@ void timer_set_clock_source(struct timer *timer, timer_clock_fn fn, void *data);
 // nap it took on the wall clock ends: for a clock source whose time can run
 // faster than the wall's (a process's CPU, on several threads at once).
 void timer_poke(struct timer *timer);
+// Does not wait for a callback that is running, so what `data` points at has to
+// outlive it: timer_free_wait, or timer_keeps.
 void timer_free(struct timer *timer);
+// As timer_free, once no callback is running and none will. Not with a lock held
+// that the callback takes.
+void timer_free_wait(struct timer *timer);
+// `release(arg)` when the timer is really gone, its thread done with it: how a
+// timer keeps what its callback uses. Before it is armed.
+void timer_keeps(struct timer *timer, void (*release)(void *arg), void *arg);
 // value is how long to wait until the next fire; negative, how long ago it was
 // due (an absolute arming in the past, a timer_read of one overdue), which
 // fires at once and counts every period since (if interval is non-zero)

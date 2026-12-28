@@ -659,31 +659,13 @@ static int exec_interpreter(struct fd *fd, const struct statbuf *stat, const cha
 // the old image's signal number and, for SIGALRM's default action, killing it
 // outright. fork() already clears them (kernel/fork.c); this is the other half.
 //
-// Freed rather than merely forgotten, since the tgroup lives on. Clearing
-// tgroup before timer_free mirrors kernel/exit.c: posix_timer_callback bails on
-// a NULL tgroup, and timer_free does not wait for a callback already in flight.
+// Freed rather than merely forgotten, since the tgroup lives on.
 static void exec_discard_posix_timers(void) {
     struct tgroup *group = current->group;
     if (group == NULL)
         return;
-    lock(&group->lock, 0);
-    for (int i = 0; i < TIMERS_MAX; i++) {
-        struct posix_timer *pt = &group->posix_timers[i];
-        if (pt->timer == NULL)
-            continue;
-        struct timer *timer = pt->timer;
-        struct thread_cpu_clock *cpu_clock = pt->cpu_clock;
-        pt->tgroup = NULL;
-        pt->timer = NULL;
-        pt->timer_id = 0;
-        pt->cpu_clock = NULL;
-        unlock(&group->lock);
-        timer_free(timer);
-        thread_cpu_clock_put(cpu_clock);
-        // Its signal, if queued, stays -- pending signals survive an exec --
-        // but is no longer the signal of any timer the new image makes here.
-        signal_timer_disown(group, i);
-        lock(&group->lock, 0);
-    }
-    unlock(&group->lock);
+    // A signal of one's that is queued stays -- pending signals survive an exec
+    // -- but is no longer the signal of any timer the new image makes there.
+    for (int i = 0; i < TIMERS_MAX; i++)
+        posix_timer_delete(group, i);
 }

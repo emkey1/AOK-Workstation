@@ -25,10 +25,8 @@ static int_t timer_overrun_add(int_t overrun, uint64_t expirations) {
 //
 // Returns the new overrun count if an entry for this timer was found and
 // counted, or -1 if there was none and the caller should queue a signal.
-int signal_timer_count_overrun(struct task *task, int sig, int timer_id, uint64_t expirations) {
-    struct sighand *sighand = task->sighand;
-    if (sighand == NULL)
-        return -1;
+static int signal_timer_count_overrun(struct task *task, struct sighand *sighand, int sig, int timer_id,
+        uint64_t expirations) {
     int overrun = -1;
     lock(&sighand->lock, 0);
     struct sigqueue *sigqueue;
@@ -92,15 +90,32 @@ void send_signal(struct task *task, int sig, struct siginfo_ info) {
     send_signal_with_sighand(task, sighand, sig, info, false);
 }
 
-void send_timer_signal(struct task *task, bool to_thread, int sig, struct siginfo_ info) {
-    if (!to_thread) {
-        send_process_signal(NULL, task, sig, info, false, true);
+void send_timer_expiry(struct tgroup *group, pid_t_ thread_pid, int sig, struct siginfo_ info,
+        uint64_t expirations) {
+    struct group_snapshot snap;
+    if (!group_snapshot_take(group, NULL, &snap))
         return;
+    // SIGEV_THREAD_ID's own thread, if that has not gone: the timer then has
+    // nobody to tell. Any other stands for the process.
+    struct task *task = NULL;
+    for (size_t i = 0; i < snap.count && task == NULL; i++) {
+        if (thread_pid == 0 || snap.members[i]->pid == thread_pid)
+            task = snap.members[i];
     }
-    struct sighand *sighand = task->sighand;
-    if (sighand == NULL)
-        return;
-    send_signal_with_sighand(task, sighand, sig, info, true);
+    // If the last signal from this timer is still queued, these expirations are
+    // overruns on it, not a second signal. What timer_getoverrun reports is left
+    // alone: it changes when a signal is taken (signal_timer_taken).
+    if (task != NULL && signal_timer_count_overrun(task, snap.sighand, sig, info.timer.timer, expirations) < 0) {
+        // To its thread, or to the process, where any thread that can take it
+        // does (Linux's send_sigqueue with PIDTYPE_TGID). As the timer's own
+        // signal, which is queued even behind a pending one of its number that
+        // something else sent (see deliver_signal_unlocked_locked).
+        if (thread_pid != 0)
+            send_signal_with_sighand(task, snap.sighand, sig, info, true);
+        else
+            send_process_signal(group, NULL, sig, info, false, true);
+    }
+    group_snapshot_release(&snap);
 }
 
 static void send_signal_with_sighand(struct task *task, struct sighand *sighand, int sig, struct siginfo_ info,

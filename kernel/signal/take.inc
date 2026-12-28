@@ -545,7 +545,7 @@ static int signalfd_poll(struct fd *fd) {
     struct signalfd_state *state = fd->data;
     if (state == NULL)
         return POLL_ERR;
-    return signalfd_has_pending(state->mask) ? POLL_READ : 0;
+    return signalfd_has_pending(__atomic_load_n(&state->mask, __ATOMIC_RELAXED)) ? POLL_READ : 0;
 }
 
 static ssize_t signalfd_read(struct fd *fd, void *buf, size_t bufsize) {
@@ -635,7 +635,12 @@ int_t sys_signalfd4_guest(int_t fd_no, guest_addr_t mask_addr, dword_t sigsetsiz
         struct fd *fd = f_get(fd_no);
         if (fd == NULL || fd->ops != &signalfd_ops || fd->data == NULL)
             return _EINVAL;
-        ((struct signalfd_state *) fd->data)->mask = mask;
+        lock(&fd->lock, 0);
+        __atomic_store_n(&((struct signalfd_state *) fd->data)->mask, mask, __ATOMIC_RELAXED);
+        // Whoever waits on it waits for these now, and one may be pending.
+        notify(&fd->cond);
+        unlock(&fd->lock);
+        poll_wakeup(fd, POLL_READ);
         return fd_no;
     }
 

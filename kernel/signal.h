@@ -212,15 +212,13 @@ static const struct siginfo_ SIGINFO_NIL = {
     .code = SI_KERNEL_,
 };
 
-// See kernel/signal.c. Counts `expirations` repeat POSIX-timer expirations
-// onto the already-queued signal instead of queueing another; -1 if none is
-// queued.
-int signal_timer_count_overrun(struct task *task, int sig, int timer_id, uint64_t expirations);
-// A POSIX timer's expiry: queue `sig` with `info` as the timer's own signal
-// (struct sigqueue's from_timer), to `task` alone with `to_thread`
-// (SIGEV_THREAD_ID), else to its process, where any thread that can takes it.
-void send_timer_signal(struct task *task, bool to_thread, int sig, struct siginfo_ info);
 struct tgroup;
+// A POSIX timer's expiry: queue `sig` with `info` as the timer's own signal
+// (struct sigqueue's from_timer), to the thread `thread_pid` alone
+// (SIGEV_THREAD_ID), or with 0 to the process, where any thread that can takes
+// it. If the last one is still queued, count `expirations` onto that instead.
+void send_timer_expiry(struct tgroup *group, pid_t_ thread_pid, int sig, struct siginfo_ info,
+        uint64_t expirations);
 // Timer `timer_id` of `group` was deleted: its signal, if still queued, is no
 // longer its own. See kernel/signal.c.
 void signal_timer_disown(struct tgroup *group, int timer_id);
@@ -228,7 +226,7 @@ void signal_timer_disown(struct tgroup *group, int timer_id);
 struct sigqueue {
     struct list queue;
     struct siginfo_ info;
-    // Queued by a POSIX timer's expiry (send_timer_signal), not sent: Linux's
+    // Queued by a POSIX timer's expiry (send_timer_expiry), not sent: Linux's
     // preallocated sigqueue of the timer. Queued even behind a pending
     // instance of the same standard signal, and the only entry a later expiry
     // of that timer counts an overrun onto (signal_timer_count_overrun) or

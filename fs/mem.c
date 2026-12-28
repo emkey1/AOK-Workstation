@@ -504,12 +504,18 @@ static ssize_t kmsg_format_record(char *out, size_t outsize, uint64_t seq,
 // SECOND line. Keeping the record instead would be friendlier right up until a
 // reader retried, which would then hand it the same EINVAL forever.
 static ssize_t kmsg_read(struct fd *fd, void *buf, size_t bufsize) {
+    // Held from looking for the reader's record to moving it on, as Linux holds
+    // the reader's own: two threads reading one fd were each given the same
+    // record, and the one after it to neither. Not while waiting for one. One
+    // for all of them, since fd->lock may be held already (copy_read_chunk).
+    static lock_t reader_lock = LOCK_INITIALIZER_NAMED("kmsg_reader");
     char fast[KMSG_LINE_FAST];
     char *line = fast;
     size_t line_cap = sizeof fast;
     ssize_t res;
 
     for (;;) {
+        lock(&reader_lock, 0);
         uint64_t pos = fd->offset;
         uint64_t next = pos;
         size_t needed = 0;
@@ -530,6 +536,7 @@ static ssize_t kmsg_read(struct fd *fd, void *buf, size_t bufsize) {
                 break;
             }
             line_cap = needed;
+            unlock(&reader_lock);
             continue;
         }
 
@@ -568,13 +575,14 @@ static ssize_t kmsg_read(struct fd *fd, void *buf, size_t bufsize) {
             res = _EAGAIN;
             break;
         }
-        int err = ish_log_wait_past(fd->offset);
-        if (err < 0) {
-            res = err;
-            break;
-        }
+        unlock(&reader_lock);
+        res = ish_log_wait_past(pos);
+        if (res < 0)
+            goto out;
     }
+    unlock(&reader_lock);
 
+out:
     if (line != fast)
         free(line);
     return res;

@@ -68,6 +68,7 @@ static struct tgroup *tgroup_copy(struct tgroup *old_group) {
     if (group == NULL)
         return NULL;
     *group = *old_group;
+    atomic_init(&group->refcount, 1);
     list_init(&group->threads);
     // The parent's reference, not the child's: it joins the cgroup its parent
     // is in by then, in copy_task's last hold of pids_lock.

@@ -97,10 +97,15 @@ static bool exit_tgroup(struct task *task) {
         // don't need to lock the group since the only pointers to it come from:
         // - other threads' current->group, but there are none left thanks to that list_empty call
         // - locking pids_lock first, which do_exit did
+        // But for its timers' threads, which can be in a callback: hence the
+        // lock, and what a timer keeps of the group (group_timer_new).
+        lock(&group->lock, 0);
         if (group->itimer)
             timer_free(group->itimer);
+        group->itimer = NULL;
         if (group->itimer_vprof_sampler)
             timer_free(group->itimer_vprof_sampler);
+        group->itimer_vprof_sampler = NULL;
 
         // timer_create() timers were never freed here, only the two itimers
         // above. Each one owns a host thread, so a process that created timers
@@ -109,9 +114,9 @@ static bool exit_tgroup(struct task *task) {
         // burning CPU forever on a repeating interval, with the callbacks
         // firing into a tgroup that is about to be freed.
         //
-        // Clear tgroup BEFORE freeing: posix_timer_callback's first act is to
-        // bail when it is NULL, and timer_free does not wait for a callback
-        // already in flight -- it flags the timer dead and signals its thread.
+        // timer_free does not wait for a callback already in flight, which
+        // looks at the slot under the lock and finds no tgroup, or finds the
+        // group without a thread to tell.
         for (int i = 0; i < TIMERS_MAX; i++) {
             struct posix_timer *pt = &group->posix_timers[i];
             if (pt->timer == NULL)
@@ -122,6 +127,7 @@ static bool exit_tgroup(struct task *task) {
             thread_cpu_clock_put(pt->cpu_clock);
             pt->cpu_clock = NULL;
         }
+        unlock(&group->lock);
 
         // The group will be removed from its group and session by reap_if_zombie,
         // because fish tries to set the pgid to that of an exited but not reaped

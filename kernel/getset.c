@@ -1131,15 +1131,13 @@ int_t sys_capset_guest(guest_addr_t header_addr, guest_addr_t data_addr) {
 // default domain" path do. They all failed.
 int_t sys_personality(dword_t persona) {
     STRACE("personality(%#x)", persona);
-    dword_t previous = current->group->personality;
     if (persona == 0xffffffff)
-        return previous;
+        return current->group->personality;
 
     // Stored as given and reported back. ADDR_NO_RANDOMIZE used to be forced
     // on, because the address space was not randomized and a bit saying it
     // was would have been a lie; exec randomizes the layout now
     // (kernel/exec.c), and the bit is what turns that off -- setarch -R,
     // and gdb's disable-randomization, which is on by default.
-    current->group->personality = persona;
-    return previous;
+    return __atomic_exchange_n(&current->group->personality, persona, __ATOMIC_RELAXED);
 }

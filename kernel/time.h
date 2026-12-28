@@ -147,6 +147,8 @@ int_t sys_timer_create_amd64_guest(dword_t clock, guest_addr_t sigevent_addr, gu
 int_t sys_timer_gettime(dword_t timer_id, addr_t curr_value_addr);
 int_t sys_timer_gettime_guest(dword_t timer_id, guest_addr_t curr_value_addr);
 int_t sys_timer_getoverrun(dword_t timer_id);
+struct tgroup;
+int posix_timer_delete(struct tgroup *group, dword_t id);
 int_t sys_timer_settime(dword_t timer, int_t flags, addr_t new_value_addr, addr_t old_value_addr);
 int_t sys_timer_settime_guest(dword_t timer, int_t flags, guest_addr_t new_value_addr, guest_addr_t old_value_addr);
 int_t sys_timer_gettime64(dword_t timer_id, addr_t curr_value_addr);

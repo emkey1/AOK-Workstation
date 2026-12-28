@@ -220,7 +220,7 @@ static void deliver_signal_to_group_locked(struct sighand *sighand, struct task 
 // also a reference on *target, which is the group's leader if it was NULL. And
 // one on the leader, which keeps `group` itself: a group goes with its leader
 // (task_free_final). false, holding nothing, if the list could not be
-// allocated. Caller holds pids_lock.
+// allocated or no thread is left. Caller holds pids_lock.
 struct group_snapshot {
     struct task *stack[32];
     struct task **members;
@@ -235,6 +235,10 @@ static bool group_snapshot_take_locked(struct tgroup *group, struct task **targe
     snap->count = 0;
     snap->sighand = NULL;
     snap->leader = NULL;
+    // A process that has ended, which only its timers still have hold of: its
+    // leader may be gone.
+    if (list_empty(&group->threads))
+        return false;
     size_t needed = 0;
     struct task *task;
     list_for_each_entry(&group->threads, task, group_links)

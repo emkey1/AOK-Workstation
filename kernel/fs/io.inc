@@ -41,17 +41,12 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size, bool *decides_re
     ssize_t res = fanotify_ask(fd, FAN_ACCESS_PERM_);
     if (res < 0)
         return res;
-    uint64_t delay_start = io_delay_start(fd);
-    if (fd->ops->read) {
-        res = fd->ops->read(fd, buf, size);
-    } else if (fd->ops->pread) {
-        res = fd->ops->pread(fd, buf, size, fd->offset);
-        if (res > 0) {
-            fd->ops->lseek(fd, res, LSEEK_CUR);
-        }
-    } else {
+    if (fd->ops->read == NULL && fd->ops->pread == NULL)
         return fd_cannot(fd, O_WRONLY_);
-    }
+    uint64_t delay_start = io_delay_start(fd);
+    bool pos_locked = fd_pos_lock(fd);
+    res = generic_read(fd, buf, size);
+    fd_pos_unlock(fd, pos_locked);
     io_delay_end(delay_start);
 
     if (res >= 0) {
@@ -315,23 +310,19 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size, bool *decides_r
     if (decides_restart != NULL)
         *decides_restart = fd->ops->decides_restart;
 
-    int limit_err = fsize_limit_check(fd, &size);
-    if (limit_err < 0)
-        return limit_err;
-    file_remove_privs(fd);
-
-    ssize_t res;
-    uint64_t delay_start = io_delay_start(fd);
-    if (fd->ops->write) {
-        res = fd->ops->write(fd, buf, size);
-    } else if (fd->ops->pwrite) {
-        res = fd->ops->pwrite(fd, buf, size, fd->offset);
-        if (res > 0) {
-            fd->ops->lseek(fd, res, LSEEK_CUR);
-        }
-    } else {
+    if (fd->ops->write == NULL && fd->ops->pwrite == NULL)
         return fd_cannot(fd, O_RDONLY_);
+    // The limit is asked of where the write goes, so with the position held.
+    bool pos_locked = fd_pos_lock(fd);
+    ssize_t res = fsize_limit_check(fd, &size);
+    if (res < 0) {
+        fd_pos_unlock(fd, pos_locked);
+        return res;
     }
+    file_remove_privs(fd);
+    uint64_t delay_start = io_delay_start(fd);
+    res = generic_write(fd, buf, size);
+    fd_pos_unlock(fd, pos_locked);
     io_delay_end(delay_start);
     io_account_write(fd, res);
     if (res > 0)
@@ -838,12 +829,14 @@ dword_t sys__llseek(fd_t f, dword_t off_high, dword_t off_low, addr_t res_addr, 
         return _EBADF;
     if (!fd->ops->lseek)
         return _ESPIPE;
+    bool pos_locked = fd_pos_lock(fd);
     lock(&fd->lock, 0);
     off_t_ off = ((qword_t) off_high << 32) | off_low;
     STRACE("llseek(%d, %lu, %#x, %d)", f, off, res_addr, whence);
     off_t_ res = fd->ops->lseek(fd, off, whence);
     STRACE(" -> %lu", res);
     unlock(&fd->lock);
+    fd_pos_unlock(fd, pos_locked);
     if (res < 0)
         return res;
     if (user_put(res_addr, res))
@@ -871,9 +864,11 @@ off_t_ sys_lseek_guest(fd_t f, off_t_ off, dword_t whence) {
         return _EBADF;
     if (!fd->ops->lseek)
         return _ESPIPE;
+    bool pos_locked = fd_pos_lock(fd);
     lock(&fd->lock, 0);
     off_t_ res = fd->ops->lseek(fd, off, whence);
     unlock(&fd->lock);
+    fd_pos_unlock(fd, pos_locked);
     return res;
 }
 
@@ -1134,12 +1129,7 @@ static int set_nonblock(struct fd *fd, guest_addr_t nb_addr) {
     dword_t nonblock;
     if (user_get(nb_addr, nonblock))
         return _EFAULT;
-    int flags = fd_getflags(fd);
-    if (nonblock)
-        flags |= O_NONBLOCK_;
-    else
-        flags &= ~O_NONBLOCK_;
-    return fd_setflags(fd, flags);
+    return fd_set_nonblock(fd, nonblock != 0);
 }
 
 // ---- ppc64: powerpc's tty ioctls ----------------------------------------------

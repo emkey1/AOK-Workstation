@@ -36,11 +36,29 @@ static int rlimit_get(struct task *task, int resource, struct rlimit_ *limit) {
     return 0;
 }
 
-static int rlimit_set(struct task *task, int resource, struct rlimit_ limit) {
+// Linux's do_prlimit. The old limit and the new are one step: two threads that
+// each swapped a new one in were given the same old one, and a hard limit just
+// lowered could be put back up by a call that had looked at it before.
+//
+// The rule about raising a hard limit is about the target's ceiling, not the
+// caller's: prlimit64 can name another process.
+static int rlimit_set(struct task *task, int resource, struct rlimit_ limit, struct rlimit_ *old) {
     if (!resource_valid(resource))
         return _EINVAL;
+    // A soft limit above the hard one is EINVAL. Accepting it let any process
+    // raise its soft limit past a hard limit an administrator had set -- and
+    // the soft limit is the one enforced, so the hard limit meant nothing.
+    if (limit.cur > limit.max)
+        return _EINVAL;
+    bool may_raise = current_capable(CAP_SYS_RESOURCE_);
     struct tgroup *group = task->group;
     lock(&group->lock, 0);
+    if (limit.max > group->limits[resource].max && !may_raise) {
+        unlock(&group->lock);
+        return _EPERM;
+    }
+    if (old != NULL)
+        *old = group->limits[resource];
     group->limits[resource] = limit;
     unlock(&group->lock);
     // A CPU limit is watched by the process's CPU sampler; see
@@ -197,40 +215,12 @@ dword_t sys_old_getrlimit32(dword_t resource, addr_t rlim_addr) {
     return 0;
 }
 
-// The task whose limit is being raised, not the caller: prlimit64 can target
-// another process, and the "may not raise your own hard limit" rule is about
-// the TARGET's ceiling.
-static int check_setrlimit_task(struct task *task, int resource, struct rlimit_ new_limit) {
-    // Linux's do_prlimit, before anything else: a soft limit above the hard
-    // one is EINVAL. Accepting it let any process raise its soft limit past
-    // a hard limit an administrator had set -- and the soft limit is the one
-    // enforced, so the hard limit meant nothing.
-    if (new_limit.cur > new_limit.max)
-        return _EINVAL;
-    if (current_capable(CAP_SYS_RESOURCE_))
-        return 0;
-    struct rlimit_ old_limit;
-    int err = rlimit_get(task, resource, &old_limit);
-    if (err < 0)
-        return err;
-    if (new_limit.max > old_limit.max)
-        return _EPERM;
-    return 0;
-}
-
-static int check_setrlimit(int resource, struct rlimit_ new_limit) {
-    return check_setrlimit_task(current, resource, new_limit);
-}
-
 dword_t sys_setrlimit32(dword_t resource, addr_t rlim_addr) {
     struct rlimit_ rlimit;
     if (user_get(rlim_addr, rlimit))
         return _EFAULT;
     STRACE("setrlimit(%d, {cur=%#llx, max=%#llx})", resource, (unsigned long long) rlimit.cur, (unsigned long long) rlimit.max);
-    int err = check_setrlimit(resource, rlimit);
-    if (err < 0)
-        return err;
-    return rlimit_set(current, resource, rlimit);
+    return rlimit_set(current, resource, rlimit, NULL);
 }
 
 dword_t sys_setrlimit64(dword_t resource, addr_t rlim_addr) {
@@ -241,10 +231,7 @@ dword_t sys_setrlimit64_guest(dword_t resource, guest_addr_t rlim_addr) {
     struct rlimit_ rlimit;
     if (user_get(rlim_addr, rlimit))
         return _EFAULT;
-    int err = check_setrlimit(resource, rlimit);
-    if (err < 0)
-        return err;
-    return rlimit_set(current, resource, rlimit);
+    return rlimit_set(current, resource, rlimit, NULL);
 }
 
 dword_t sys_prlimit64(pid_t_ pid, dword_t resource, addr_t new_limit_addr, addr_t old_limit_addr) {
@@ -253,6 +240,14 @@ dword_t sys_prlimit64(pid_t_ pid, dword_t resource, addr_t new_limit_addr, addr_
 
 dword_t sys_prlimit64_guest(pid_t_ pid, dword_t resource, guest_addr_t new_limit_addr, guest_addr_t old_limit_addr) {
     STRACE("prlimit64(%d, %d)", pid, resource);
+    // In Linux's order: the new limit is read before anything is asked, and the
+    // old one written once the new is in force.
+    struct rlimit_ limit, old;
+    if (new_limit_addr != 0) {
+        if (user_get(new_limit_addr, limit))
+            return _EFAULT;
+        STRACE(" new={cur=%#llx, max=%#llx}", (unsigned long long) limit.cur, (unsigned long long) limit.max);
+    }
     // Any nonzero pid was EINVAL -- including the caller's OWN pid, which is
     // the form glibc's prlimit(2) wrapper and the read-and-write-in-one-call
     // idiom both use, and what `prlimit --pid N` passes.
@@ -278,34 +273,17 @@ dword_t sys_prlimit64_guest(pid_t_ pid, dword_t resource, guest_addr_t new_limit
             return _EPERM;
         }
     }
-#define PRLIMIT_RETURN(v) do { \
-        int r_ = (v); \
-        if (release) task_ref_cnt_mod(task, -1); \
-        return r_; \
-    } while (0)
-
+    int err = new_limit_addr != 0 ? rlimit_set(task, resource, limit, &old) : rlimit_get(task, resource, &old);
+    if (release)
+        task_ref_cnt_mod(task, -1);
+    if (err < 0)
+        return err;
     if (old_limit_addr != 0) {
-        struct rlimit_ rlimit;
-        int err = rlimit_get(task, resource, &rlimit);
-        if (err < 0)
-            PRLIMIT_RETURN(err);
-        STRACE(" old={cur=%#llx, max=%#llx}", (unsigned long long) rlimit.cur, (unsigned long long) rlimit.max);
-        if (user_put(old_limit_addr, rlimit))
-            PRLIMIT_RETURN(_EFAULT);
+        STRACE(" old={cur=%#llx, max=%#llx}", (unsigned long long) old.cur, (unsigned long long) old.max);
+        if (user_put(old_limit_addr, old))
+            return _EFAULT;
     }
-
-    if (new_limit_addr != 0) {
-        struct rlimit_ rlimit;
-        if (user_get(new_limit_addr, rlimit))
-            PRLIMIT_RETURN(_EFAULT);
-        STRACE(" new={cur=%#llx, max=%#llx}", (unsigned long long) rlimit.cur, (unsigned long long) rlimit.max);
-        int err = check_setrlimit_task(task, resource, rlimit);
-        if (err < 0)
-            PRLIMIT_RETURN(err);
-        PRLIMIT_RETURN(rlimit_set(task, resource, rlimit));
-    }
-    PRLIMIT_RETURN(0);
-#undef PRLIMIT_RETURN
+    return 0;
 }
 
 // The largest resident page count that could possibly be true: every page of

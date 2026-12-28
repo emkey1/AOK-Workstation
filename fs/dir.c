@@ -147,7 +147,7 @@ int_t sys_getdents_common(fd_t f, guest_addr_t dirents, dword_t count,
     // others were skipped. Measured on a 400-entry directory read by four
     // threads: 37 duplicates and one lost entry, where Linux delivers every
     // entry exactly once to exactly one caller.
-    lock(&fd->dir_pos_lock, 0);
+    lock(&fd->pos_lock, 0);
 
     if (fd->ops->readdir_begin)
         fd->ops->readdir_begin(fd);
@@ -232,7 +232,7 @@ int_t sys_getdents_common(fd_t f, guest_addr_t dirents, dword_t count,
 out:
     if (fd->ops->readdir_end)
         fd->ops->readdir_end(fd);
-    unlock(&fd->dir_pos_lock);
+    unlock(&fd->pos_lock);
     // Whatever came of it, the end of the directory included.
     notify_fd(fd, FAN_ACCESS_);
     return err;
@@ -271,7 +271,7 @@ int_t sys_old_readdir(fd_t f, addr_t dirent, dword_t UNUSED(count)) {
     int refused = fanotify_ask(fd, FAN_ACCESS_PERM_);
     if (refused < 0)
         return refused;
-    lock(&fd->dir_pos_lock, 0);
+    lock(&fd->pos_lock, 0);
     if (fd->ops->readdir_begin)
         fd->ops->readdir_begin(fd);
     unsigned long at = fd_telldir(fd);
@@ -292,7 +292,7 @@ int_t sys_old_readdir(fd_t f, addr_t dirent, dword_t UNUSED(count)) {
     }
     if (fd->ops->readdir_end)
         fd->ops->readdir_end(fd);
-    unlock(&fd->dir_pos_lock);
+    unlock(&fd->pos_lock);
     // Whatever came of it, the end of the directory included.
     notify_fd(fd, FAN_ACCESS_);
     return err;

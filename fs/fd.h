@@ -463,6 +463,11 @@ struct fd {
         struct {
             struct proc_entry entry;
             unsigned dir_index;
+            // Held to render, and to copy out of what was rendered: two threads
+            // reading one fd each rendered into the one buffer, and either could
+            // move it (realloc) while the other was copying out of it. Linux's
+            // seq_file has a lock for this too.
+            lock_t data_lock;
             struct proc_data data;
             // Open /proc/.../mountinfo fds, linked into the global
             // mountinfo-watch list (fs/proc.c) so mount-table changes can
@@ -568,15 +573,14 @@ struct fd {
     lock_t lock;
     cond_t cond;
 
-    // Serializes getdents on this descriptor. A directory read is a
-    // read-modify-write of the stream position -- tell, read, tell -- and two
-    // threads sharing the fd interleaved it, so entries came back twice and
-    // others were skipped entirely. Linux holds f_pos_lock across the whole
-    // call for exactly this.
+    // Linux's f_pos_lock: held across a call that reads the position and moves
+    // it on (fd_pos_lock). Two threads sharing the fd interleaved those, so a
+    // directory's entries came back twice and others were skipped entirely, and
+    // so did a file's bytes.
     //
     // Separate from `lock` above because tmpfs_readdir takes that one itself
     // to guard its own dir_pos, and this has to wrap the readdir call.
-    lock_t dir_pos_lock;
+    lock_t pos_lock;
 
     // The mount this fd was opened through, as mountinfo, statx and fdinfo
     // name it, and whether it was opened at that mount's root. Not `mount`'s:
@@ -700,6 +704,16 @@ int fd_getflags(struct fd *fd);
 // (O_ASYNC is no fd->flags bit: fd->async.on.)
 #define FD_ALLOWED_FLAGS (O_APPEND_ | O_NONBLOCK_)
 int fd_setflags(struct fd *fd, int flags);
+// Around a change to flags already there; unlock() what it returns. Held for no
+// more than that, and nothing else is taken inside it but what fasync_set takes.
+lock_t *fd_flags_lock(struct fd *fd);
+// FIONBIO.
+int fd_set_nonblock(struct fd *fd, bool on);
+// Around a call that uses the description's position and moves it (Linux's
+// fdget_pos). Says whether it took the lock, which fd_pos_unlock is to be told.
+// Before `lock`, where both are held.
+bool fd_pos_lock(struct fd *fd);
+void fd_pos_unlock(struct fd *fd, bool locked);
 
 #define NAME_MAX 255
 // name is sized for what a host directory can hold, not for the guest's

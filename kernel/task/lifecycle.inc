@@ -380,6 +380,11 @@ void task_unlink_locked(struct task *task) {
     pid_ns_unnumber_if_empty((dword_t) task->pid);
 }
 
+void tgroup_put(struct tgroup *group) {
+    if (atomic_fetch_sub_explicit(&group->refcount, 1, memory_order_acq_rel) == 1)
+        free(group);
+}
+
 static void task_free_final(struct task *task) {
     if (unlikely(guestprof_on))
         guestprof_slot_release(task);
@@ -404,7 +409,7 @@ static void task_free_final(struct task *task) {
         aio_discard_tgroup(task->group);
         cond_destroy(&task->group->child_exit);
         cgroup_release(task->group->cgroup);
-        free(task->group);
+        tgroup_put(task->group);
         task->group = NULL;
     }
     free(task->groups);

@@ -13,6 +13,7 @@
 #include "fs/inode.h"
 #include "fs/devices.h"
 #include "fs/tty.h"
+#include "fs/real.h"
 
 int fd_getflags(struct fd *fd);
 
@@ -73,7 +74,7 @@ struct fd *fd_create(const struct fd_ops *ops) {
     list_init(&fd->poll_fds);
     lock_init(&fd->poll_lock, "fd_create_poll\0");
     lock_init(&fd->lock, "fd_create\0");
-    lock_init(&fd->dir_pos_lock, "fd_dirpos\0");
+    lock_init(&fd->pos_lock, "fd_pos\0");
     cond_init(&fd->cond);
     return fd;
 }
@@ -851,6 +852,46 @@ int fd_setflags(struct fd *fd, int flags) {
     return 0;
 }
 
+// Held to look at a description's flags and write them back changed. Without it
+// one thread's FIONBIO put back the O_APPEND another's F_SETFL had just taken off.
+// One of a few for all of them: it is held for a moment, and seldom wanted.
+static lock_t flags_locks[16] = {[0 ... 15] = LOCK_INITIALIZER_NAMED("fd_flags")};
+
+lock_t *fd_flags_lock(struct fd *fd) {
+    lock_t *l = &flags_locks[((uintptr_t) fd >> 8) % 16];
+    lock(l, 0);
+    return l;
+}
+
+int fd_set_nonblock(struct fd *fd, bool on) {
+    lock_t *flags_lock = fd_flags_lock(fd);
+    int flags = fd_getflags(fd);
+    int err = flags < 0 ? flags : fd_setflags(fd, on ? flags | O_NONBLOCK_ : flags & ~O_NONBLOCK_);
+    unlock(flags_lock);
+    return err;
+}
+
+// Files and directories only, as on Linux (FMODE_ATOMIC_POS), and of those the
+// ones whose position AOK keeps: the host does as much for a file whose position
+// is its own. And not while nobody else can be using the description.
+bool fd_pos_lock(struct fd *fd) {
+    if (S_ISREG(fd->type)) {
+        if (fd->ops->read == realfs_read && !fd->realfs_own_offset)
+            return false;
+        if (fd->refcount <= 1 && current != NULL && current->files->refcount <= 1)
+            return false;
+    } else if (!S_ISDIR(fd->type)) {
+        return false;
+    }
+    lock(&fd->pos_lock, 0);
+    return true;
+}
+
+void fd_pos_unlock(struct fd *fd, bool locked) {
+    if (locked)
+        unlock(&fd->pos_lock);
+}
+
 // F_GET_RW_HINT and F_SET_RW_HINT: how long what is written to the file is
 // expected to live. A note for a disk that sorts its writes by it, and RocksDB
 // reads its own back; the file keeps it while anyone has it open.
@@ -996,12 +1037,15 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
             }
             // As Linux's setfl: a file with no signals to send says yes, and
             // F_GETFL then that it is not so.
-            if (!(arg & O_ASYNC_) != !fd->async.on && fasync_supported(fd) &&
-                    (int) (ret = fasync_set(fd, f, arg & O_ASYNC_)) < 0)
-                break;
-            ret = fd_setflags(fd, arg);
+            lock_t *flags_lock = fd_flags_lock(fd);
+            ret = 0;
+            if (!(arg & O_ASYNC_) != !fd->async.on && fasync_supported(fd))
+                ret = fasync_set(fd, f, arg & O_ASYNC_);
+            if ((int) ret >= 0)
+                ret = fd_setflags(fd, arg);
             if ((int) ret >= 0)
                 fd->flags = (fd->flags & ~O_NOATIME_) | (arg & O_NOATIME_);
+            unlock(flags_lock);
             break;
 
         case F_GETOWN_:

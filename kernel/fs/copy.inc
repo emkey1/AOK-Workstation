@@ -10,6 +10,7 @@
 static ssize_t copy_read_chunk(struct fd *fd, void *buf, size_t size, off_t_ *off) {
     ssize_t res;
     uint64_t delay_start = io_delay_start(fd);
+    bool pos_locked = off == NULL && fd_pos_lock(fd);
     lock(&fd->lock, 0);
     if (off == NULL) {
         if (fd->ops->read)
@@ -35,6 +36,7 @@ static ssize_t copy_read_chunk(struct fd *fd, void *buf, size_t size, off_t_ *of
             *off += res;
     }
     unlock(&fd->lock);
+    fd_pos_unlock(fd, pos_locked);
     io_delay_end(delay_start);
     return res;
 }
@@ -44,6 +46,7 @@ static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off
     ssize_t res;
     file_remove_privs(fd);
     uint64_t delay_start = io_delay_start(fd);
+    bool pos_locked = off == NULL && fd_pos_lock(fd);
     lock(&fd->lock, 0);
     if (off == NULL) {
         if (fd->ops->write)
@@ -69,6 +72,7 @@ static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off
             *off += res;
     }
     unlock(&fd->lock);
+    fd_pos_unlock(fd, pos_locked);
     io_delay_end(delay_start);
     return res;
 }
