@@ -22,10 +22,7 @@
 //    timer_set, Darwin nanosleep ns-conversion overflow busy-spin), both now
 //    guarded -- the sentinel arm must neither fire nor spin.
 //
-// Arch-neutral (i386 note: AOK's i386 statx deliberately returns ENOSYS --
-// glibc then falls back to fstatat64, which the `working` branch relies on
-// for dpkg on APFS-backed roots -- so the statx checks are skipped there and
-// only the timerfd half is exercised).
+// Arch-neutral.
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdint.h>
@@ -87,9 +84,7 @@ static int do_statx(int dirfd, const char *path, int flags, unsigned mask,
 // Any directory on the root filesystem answers what this test asks -- does
 // statx report a mount id, and does the AT_EMPTY_PATH form agree. /etc was
 // hardcoded, and the tier0 roots are minimal enough not to have one, so this
-// reported six statx failures in a root that simply had no /etc. Only on
-// x86_64: i386 makes statx ENOSYS on purpose and skips the whole half, which
-// is why one arch looked fine and the other did not.
+// reported six statx failures in a root that simply had no /etc.
 static const char *statx_target_dir(void) {
     static const char *candidates[] = {"/etc", "/tmp", "/bin", "/"};
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
@@ -108,29 +103,19 @@ int main(int argc, char **argv) {
     test_logf("statx target directory: %s\n", dir);
 
     struct test_statx sx;
-    int statx_enosys = 0;
     int r = do_statx(AT_FDCWD, dir, 0, STATX_BASIC_STATS | STATX_MNT_ID, &sx);
-    if (r < 0 && errno == ENOSYS) {
-        // i386 guest: statx intentionally ENOSYS (dpkg/APFS fstatat64
-        // fallback); skip the statx half entirely.
-        statx_enosys = 1;
-        test_logf("statx ENOSYS (expected on i386), skipping statx checks\n");
-    } else {
-        check(r == 0, "statx(dir) succeeds");
-        check(sx.stx_mask & STATX_MNT_ID, "stx_mask reports STATX_MNT_ID");
-        check(sx.stx_mnt_id != 0, "stx_mnt_id is nonzero");
-    }
+    check(r == 0, "statx(dir) succeeds");
+    check(sx.stx_mask & STATX_MNT_ID, "stx_mask reports STATX_MNT_ID");
+    check(sx.stx_mnt_id != 0, "stx_mnt_id is nonzero");
 
-    if (!statx_enosys) {
-        // fd + AT_EMPTY_PATH form (systemd stats fds constantly)
-        int dfd = open(dir, O_RDONLY | O_DIRECTORY);
-        check(dfd >= 0, "open(dir, O_DIRECTORY)");
-        r = do_statx(dfd, "", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_MNT_ID, &sx);
-        check(r == 0, "statx(fd, \"\", AT_EMPTY_PATH) succeeds");
-        check((sx.stx_mask & STATX_MNT_ID) && sx.stx_mnt_id != 0,
-              "AT_EMPTY_PATH form reports a nonzero mnt_id");
-        close(dfd);
-    }
+    // fd + AT_EMPTY_PATH form (systemd stats fds constantly)
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+    check(dfd >= 0, "open(dir, O_DIRECTORY)");
+    r = do_statx(dfd, "", AT_EMPTY_PATH, STATX_BASIC_STATS | STATX_MNT_ID, &sx);
+    check(r == 0, "statx(fd, \"\", AT_EMPTY_PATH) succeeds");
+    check((sx.stx_mask & STATX_MNT_ID) && sx.stx_mnt_id != 0,
+          "AT_EMPTY_PATH form reports a nonzero mnt_id");
+    close(dfd);
 
     // sd-event timechange sentinel: ABSTIME|CANCEL_ON_SET at TIME_T_MAX must
     // arm successfully, and must neither be immediately readable nor fire

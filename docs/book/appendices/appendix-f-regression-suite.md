@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-826 C programs in `tests/manual/`, of which **765 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+827 C programs in `tests/manual/`, of which **766 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -568,6 +568,7 @@ does not say what it is for.
 | `stat.c` | — | fstat64 on stdout, with its access, modification and change times printed in hex. |
 | `stat_time_range.c` | yes | stat_time_range.c -- file times are signed and 64-bit. A time before 1970 is negative and one past 2106 fits; utimensat, utimes and utime set them... |
 | `statx_mnt_id_timerfd.c` | yes | systemd >= 260 boot prerequisites: statx STATX_MNT_ID and timerfd TFD_TIMER_CANCEL_ON_SET. |
+| `statx_same_as_fstatat.c` | yes | statx(2) says of a file what fstatat(2) says of it, and refuses what that refuses, for the same reason. |
 | `subreaper_not_inherited.c` | yes | PR_SET_CHILD_SUBREAPER is per-process and does not survive fork. |
 | `swap_roundtrip.c` | yes | A page that goes out to swap must come back byte-for-byte. |
 | `syscall_page_past_eof.c` | yes | A syscall that touches a file page past EOF fails the syscall; it does not take the host down. |

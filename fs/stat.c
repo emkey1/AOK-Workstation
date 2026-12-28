@@ -667,8 +667,7 @@ dword_t sys_fstat(fd_t fd_no, addr_t statbuf_addr) {
     return 0;
 }
 
-static dword_t sys_statx_guest_abi(fd_t at_f, guest_addr_t path_addr, dword_t flags, dword_t mask,
-        guest_addr_t statxbuf_addr, enum guest_abi abi) {
+dword_t sys_statx_guest(fd_t at_f, guest_addr_t path_addr, dword_t flags, dword_t mask, guest_addr_t statxbuf_addr) {
     char path[MAX_PATH];
     int path_err = user_read_path(path_addr, path, sizeof(path));
     if (path_err)
@@ -684,15 +683,6 @@ static dword_t sys_statx_guest_abi(fd_t at_f, guest_addr_t path_addr, dword_t fl
     struct fd *at = at_fd_for_path(at_f, path);
     if (at == NULL)
         return _EBADF;
-
-    // Keep i386 on the old fallback path for now. `working` relied on glibc
-    // seeing ENOSYS here and using fstatat64 instead; enabling broad i386
-    // statx support regressed dpkg existence checks on APFS-backed roots.
-    if (abi == GUEST_ABI_I386) {
-        bool empty_path = (flags & AT_EMPTY_PATH_) && path[0] == '\0';
-        if (!(empty_path && at_f == 0))
-            return _ENOSYS;
-    }
 
     struct statbuf stat = {};
     bool is_mount_root = false;
@@ -732,16 +722,12 @@ static dword_t sys_statx_guest_abi(fd_t at_f, guest_addr_t path_addr, dword_t fl
     return 0;
 }
 
-dword_t sys_statx_guest(fd_t at_f, guest_addr_t path_addr, dword_t flags, dword_t mask, guest_addr_t statxbuf_addr) {
-    return sys_statx_guest_abi(at_f, path_addr, flags, mask, statxbuf_addr, GUEST_ABI_I386);
-}
-
 dword_t sys_statx_amd64(fd_t at_f, addr_t path_addr, dword_t flags, dword_t mask, addr_t statxbuf_addr) {
-    return sys_statx_guest_abi(at_f, path_addr, flags, mask, statxbuf_addr, GUEST_ABI_AMD64);
+    return sys_statx_guest(at_f, path_addr, flags, mask, statxbuf_addr);
 }
 
 dword_t sys_statx_amd64_guest(fd_t at_f, guest_addr_t path_addr, dword_t flags, dword_t mask, guest_addr_t statxbuf_addr) {
-    return sys_statx_guest_abi(at_f, path_addr, flags, mask, statxbuf_addr, GUEST_ABI_AMD64);
+    return sys_statx_guest(at_f, path_addr, flags, mask, statxbuf_addr);
 }
 
 dword_t sys_statx(fd_t at_f, addr_t path_addr, dword_t flags, dword_t mask, addr_t statxbuf_addr) {

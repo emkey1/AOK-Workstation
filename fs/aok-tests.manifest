@@ -189,6 +189,7 @@ sigwait_kill.c                 run
 signal_stop_restart.c          run
 utimensat_omit.c               run
 stat_time_range.c              run
+statx_same_as_fstatat.c        run
 anon_inode_names.c             run
 creds_groups_access.c          run root
 sock_optlen.c                  run
