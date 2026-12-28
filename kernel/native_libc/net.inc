@@ -1651,7 +1651,8 @@ int nlibc_getifaddrs(struct ifaddrs **ifap) {
             const char *name = i < 0 ? "lo" : vifs[i].name;
             unsigned flags = i < 0
                 ? IFF_LOOPBACK | (atomic_load(&net_ns->lo_up) ? IFF_UP | IFF_RUNNING : 0)
-                : IFF_BROADCAST | (vifs[i].kind == NET_VIF_DUMMY ? IFF_NOARP : IFF_MULTICAST) |
+                : (vifs[i].broadcast ? IFF_BROADCAST : IFF_POINTOPOINT) |
+                  (vifs[i].multicast ? IFF_MULTICAST : 0) | (vifs[i].noarp ? IFF_NOARP : 0) |
                   (vifs[i].up ? IFF_UP : 0) | (vifs[i].lower_up ? IFF_RUNNING : 0);
             struct nlibc_ifaddr_entry *link = &entries[used++];
             snprintf(link->name, sizeof(link->name), "%s", name);
@@ -1716,10 +1717,15 @@ int nlibc_getifaddrs(struct ifaddrs **ifap) {
 #endif
                     memcpy(&addr->sin_addr, bytes, 4);
                     memcpy(&m->sin_addr, mask, 4);
-                    if (i >= 0 && prefix < 31) {
+                    // The broadcast address, or the far end: one field for both.
+                    static const uint8_t none[4];
+                    const uint8_t *other = i < 0 ? none :
+                        memcmp(vifs[i].addrs[j].broadcast, none, 4) != 0 ? vifs[i].addrs[j].broadcast :
+                        !vifs[i].broadcast ? vifs[i].addrs[j].dst : none;
+                    if (memcmp(other, none, 4) != 0) {
                         struct sockaddr_in *b = (struct sockaddr_in *) &e->broadcast;
                         *b = *addr;
-                        b->sin_addr.s_addr |= ~m->sin_addr.s_addr;
+                        memcpy(&b->sin_addr, other, 4);
                         e->ifa.ifa_broadaddr = (struct sockaddr *) b;
                     }
                 }

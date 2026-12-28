@@ -36,7 +36,7 @@ inside it. `nsenter -t <pid> -U -m -p -n -u` joins a running sandbox.
 | user | your ids: uid 0 inside maps to your own uid outside, through `/proc/<pid>/uid_map` and `gid_map` |
 | mount | the mount tree: mounts made inside stay inside, and `pivot_root` works — see [roots.md](roots.md) for propagation |
 | pid | process numbers: the first process is 1, the rest count from 2, and nothing outside is visible or signalable |
-| network | the network: `lo`, plus any `veth` and `dummy` links you add |
+| network | the network: `lo`, plus any `veth`, `dummy` and `tun`/`tap` links you add |
 | UTS, IPC | the hostname; System V IPC objects and POSIX message queues |
 | cgroup | where the process stands in `/sys/fs/cgroup`: its own cgroup reads as the root |
 | time | `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME`, moved by what `/proc/<pid>/timens_offsets` says |
@@ -53,7 +53,7 @@ Cgroup and time namespaces are new in 579.
   sysctls, other people's files — stays refused. Where AOK is unsure, it
   refuses more than Linux would rather than less.
 - **A private network namespace is not a second network.** Nothing in it
-  reaches the internet or the device's network — including the native `curl`
+  reaches the internet or the device's network by itself — including the native `curl`
   and `wget`, which refuse from one. Inside it, once `lo` is up, servers
   listen, clients connect, and `ping 127.0.0.1` answers, all without touching
   the host. With iproute2 (`apk add iproute2` on Alpine; BusyBox's `ip` has no
@@ -67,6 +67,19 @@ Cgroup and time namespaces are new in 579.
   Traffic crosses one veth between two private namespaces. A veth end in the
   machine's own namespace is refused ("RTNETLINK answers: Not supported"), and
   there is no forwarding, bridging or NAT beyond that one link.
+- **pasta gives it a way out (from build 580).** `/dev/net/tun` works in a private
+  network namespace, and `pasta`, from the `passt` package of Alpine and Devuan,
+  uses it to pass connections on to the device's network, without root. As an
+  ordinary user:
+
+  ```sh
+  pasta --config-net -- sh            # a shell with a network of its own
+  pasta --config-net -t 8080 -- sh    # and port 8080 of the device leads into it
+  ```
+
+  Run by root, it changes to `nobody` and then may not finish; that is so on Linux
+  too. A tun in the machine's own network, which VPN clients make, is refused so
+  far.
 - **systemd sandboxes for real now.** Services with `PrivateTmp=`,
   `ProtectSystem=`, `PrivateUsers=`, `PrivateNetwork=` and the like get the
   namespaces they ask for; before 559 that setup was quietly skipped.

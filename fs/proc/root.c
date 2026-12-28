@@ -28,6 +28,7 @@
 #include "kernel/init.h"
 #include "kernel/hostinfo.h"
 #include "kernel/BatteryStatus.h"
+#include "kernel/user_ns.h"
 // Last, deliberately: this header #defines POLL_* over the SIGPOLL si_code
 // constants glibc declares as an ENUM, so any system header pulled in after
 // it turns those enumerators into numeric literals. Clang on Darwin never
@@ -1592,6 +1593,9 @@ enum sysfs_node_kind {
     sysfs_net_iflink,
     sysfs_net_tx_queue_len,
     sysfs_net_uevent,
+    sysfs_net_tun_flags,
+    sysfs_net_tun_owner,
+    sysfs_net_tun_group,
     sysfs_net_statistics,
     sysfs_net_rx_bytes,
     sysfs_net_rx_packets,
@@ -1898,6 +1902,9 @@ static const struct sysfs_node_desc sysfs_node_descs[] = {
     {sysfs_net_iflink, sysfs_net_dir, "iflink", SYSFS_REG},
     {sysfs_net_tx_queue_len, sysfs_net_dir, "tx_queue_len", SYSFS_REG},
     {sysfs_net_uevent, sysfs_net_dir, "uevent", SYSFS_REG},
+    {sysfs_net_tun_flags, sysfs_net_dir, "tun_flags", SYSFS_REG},
+    {sysfs_net_tun_owner, sysfs_net_dir, "owner", SYSFS_REG},
+    {sysfs_net_tun_group, sysfs_net_dir, "group", SYSFS_REG},
     {sysfs_net_statistics, sysfs_net_dir, "statistics", SYSFS_DIR},
 
     {sysfs_net_rx_bytes, sysfs_net_statistics, "rx_bytes", SYSFS_REG},
@@ -2157,6 +2164,15 @@ static ino_t sysfs_node_inode(struct sysfs_node node) {
                     + (uint64_t) (node.index + 1));
 }
 
+// Has `parent` a child of this kind? An interface's tun_flags, owner and group
+// are a tun's or tap's alone.
+static bool sysfs_child_there(struct sysfs_node parent, enum sysfs_node_kind kind) {
+    if (kind != sysfs_net_tun_flags && kind != sysfs_net_tun_owner && kind != sysfs_net_tun_group)
+        return true;
+    struct net_iface_stats iface;
+    return sysfs_net_iface_at(parent.cpu, &iface, false) && iface.tun_flags != 0;
+}
+
 // Resolve one path component against the children of `parent`, inheriting the
 // parent's cpu/index coordinates.
 static bool sysfs_lookup_child(struct sysfs_node parent, const char *name, size_t namelen,
@@ -2171,7 +2187,7 @@ static bool sysfs_lookup_child(struct sysfs_node parent, const char *name, size_
                 continue;
             // A named node can still be absent: the power supplies exist only
             // while the host reports a battery.
-            if (sysfs_node_multiplicity(desc->kind) < 1)
+            if (sysfs_node_multiplicity(desc->kind) < 1 || !sysfs_child_there(parent, desc->kind))
                 continue;
             *child_out = sysfs_node_make(desc->kind, parent.cpu, parent.index);
             return true;
@@ -2468,6 +2484,9 @@ static size_t sysfs_file_data(struct sysfs_node node, char *buf, size_t bufsize)
         case sysfs_net_iflink:
         case sysfs_net_tx_queue_len:
         case sysfs_net_uevent:
+        case sysfs_net_tun_flags:
+        case sysfs_net_tun_owner:
+        case sysfs_net_tun_group:
         case sysfs_net_rx_bytes:
         case sysfs_net_rx_packets:
         case sysfs_net_rx_errors:
@@ -2615,6 +2634,8 @@ static size_t sysfs_net_file_data(struct sysfs_node node, char *buf, size_t bufs
     uint64_t value;
     switch (node.kind) {
         case sysfs_net_address:
+            if (iface.no_ether)
+                return snprintf(buf, bufsize, "\n");
             if (!iface.has_mac)
                 return snprintf(buf, bufsize, "00:00:00:00:00:00\n");
             return snprintf(buf, bufsize, "%02x:%02x:%02x:%02x:%02x:%02x\n",
@@ -2634,7 +2655,8 @@ static size_t sysfs_net_file_data(struct sysfs_node node, char *buf, size_t bufs
         case sysfs_net_type:
             // ARPHRD_LOOPBACK / ARPHRD_ETHER. Taken from IFF_LOOPBACK rather
             // than if_data's ifi_type, whose numbering is BSD's IFT_*.
-            return snprintf(buf, bufsize, "%d\n", (iface.flags & 0x8) ? 772 : 1);
+            // (ARPHRD_NONE for a tun.)
+            return snprintf(buf, bufsize, "%d\n", (iface.flags & 0x8) ? 772 : iface.no_ether ? 65534 : 1);
         case sysfs_net_ifindex:
             return snprintf(buf, bufsize, "%u\n", iface.index);
         case sysfs_net_iflink:
@@ -2642,7 +2664,15 @@ static size_t sysfs_net_file_data(struct sysfs_node node, char *buf, size_t bufs
             return snprintf(buf, bufsize, "%u\n", iface.peer_index != 0 ? iface.peer_index : iface.index);
         case sysfs_net_tx_queue_len:
             // What RTM_NEWLINK and SIOCGIFTXQLEN say too (fs/sock).
-            return snprintf(buf, bufsize, "1000\n");
+            return snprintf(buf, bufsize, "%u\n", iface.qlen != 0 ? iface.qlen : 1000);
+        case sysfs_net_tun_flags:
+            return snprintf(buf, bufsize, "0x%x\n", iface.tun_flags);
+        case sysfs_net_tun_owner:
+            return snprintf(buf, bufsize, "%d\n", iface.tun_owner == (unsigned) -1 ? -1 :
+                            (int) user_ns_from_kuid_munged(current_user_ns(), iface.tun_owner));
+        case sysfs_net_tun_group:
+            return snprintf(buf, bufsize, "%d\n", iface.tun_group == (unsigned) -1 ? -1 :
+                            (int) user_ns_from_kgid_munged(current_user_ns(), iface.tun_group));
         case sysfs_net_uevent:
             return snprintf(buf, bufsize, "INTERFACE=%s\nIFINDEX=%u\n", iface.name, iface.index);
 
@@ -2897,7 +2927,8 @@ static int sysfs_readdir(struct fd *fd, struct dir_entry *entry) {
         if (desc->kind == sysfs_root || desc->parent != node.kind)
             continue;
 
-        unsigned long count = (unsigned long) sysfs_node_multiplicity(desc->kind);
+        unsigned long count = sysfs_child_there(node, desc->kind) ?
+            (unsigned long) sysfs_node_multiplicity(desc->kind) : 0;
         if (remaining >= count) {
             remaining -= count;
             continue;

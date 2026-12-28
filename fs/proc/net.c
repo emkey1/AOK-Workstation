@@ -81,13 +81,19 @@ static int net_iface_snapshot_(struct net_namespace *net_ns, struct net_iface_st
             struct net_iface_stats *iface = &out[1 + i];
             memset(iface, 0, sizeof(*iface));
             snprintf(iface->name, sizeof(iface->name), "%s", vifs[i].name);
-            iface->flags = IFF_BROADCAST | (vifs[i].kind == NET_VIF_DUMMY ? IFF_NOARP : IFF_MULTICAST) |
+            iface->flags = (vifs[i].broadcast ? IFF_BROADCAST : IFF_POINTOPOINT) |
+                (vifs[i].multicast ? IFF_MULTICAST : 0) | (vifs[i].noarp ? IFF_NOARP : 0) |
                 (vifs[i].up ? IFF_UP : 0) | (vifs[i].lower_up ? IFF_RUNNING : 0);
             iface->index = (unsigned) vifs[i].index;
             iface->peer_index = vifs[i].kind == NET_VIF_VETH ? (unsigned) vifs[i].peer_index : 0;
             iface->mtu = vifs[i].mtu;
             memcpy(iface->mac, vifs[i].mac, sizeof(iface->mac));
             iface->has_mac = true;
+            iface->no_ether = !vifs[i].ether;
+            iface->qlen = vifs[i].qlen;
+            iface->tun_flags = vifs[i].tun.flags;
+            iface->tun_owner = vifs[i].tun.owner;
+            iface->tun_group = vifs[i].tun.group;
             iface->has_stats = true;
             iface->rx_bytes = vifs[i].rx_bytes;
             iface->rx_packets = vifs[i].rx_packets;
@@ -567,10 +573,10 @@ NET_FILE(net_show_unix)
 
 // One line, padded as fib_route_seq_show pads it.
 static void net_print_route(struct proc_data *buf, const char *name, uint32_t destination, uint32_t gateway,
-        unsigned flags, uint32_t mask, unsigned mtu) {
+        unsigned flags, uint32_t mask, unsigned mtu, unsigned metric) {
     char line[160];
     snprintf(line, sizeof(line), "%s\t%08X\t%08X\t%04X\t%d\t%u\t%d\t%08X\t%d\t%u\t%u",
-            name, destination, gateway, flags, 0, 0u, 0, mask, (int) mtu, 0u, 0u);
+            name, destination, gateway, flags, 0, 0u, (int) metric, mask, (int) mtu, 0u, 0u);
     proc_printf(buf, "%-127s\n", line);
 }
 
@@ -593,14 +599,14 @@ static int net_show_route(struct net_namespace *net_ns, struct proc_data *buf) {
             if (r->has_gateway)
                 memcpy(&gateway, r->gateway, 4);
             unsigned flags = 0x1 | (r->has_gateway ? 0x2 : 0);     // RTF_UP, RTF_GATEWAY
-            net_print_route(buf, vif.name, dst, gateway, flags, mask, 0);
+            net_print_route(buf, vif.name, dst, gateway, flags, mask, 0, r->metric);
         }
     }
     if (net_ns == NULL && host_route_table_collect(&routes) == 0) {
         for (size_t i = 0; i < routes.count; i++) {
             const struct host_route_entry *route = &routes.entries[i];
             net_print_route(buf, route->ifname, route->destination_be, route->gateway_be,
-                    route->proc_flags, route->mask_be, route->mtu);
+                    route->proc_flags, route->mask_be, route->mtu, 0);
         }
         host_route_table_free(&routes);
     }

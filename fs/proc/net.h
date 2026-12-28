@@ -19,6 +19,11 @@ struct net_iface_stats {
     unsigned char mac[6];
     bool has_mac;
     bool has_stats;         // false when the host gave no counters for it
+    bool no_ether;          // a tun, which has no hardware address
+    unsigned qlen;          // 0: the usual 1000
+    // A tun's or tap's (fs/tun.h): what its program chose, 0 for any other.
+    unsigned tun_flags;
+    unsigned tun_owner, tun_group;
 };
 
 // Snapshot every interface. Fills at most `max` entries into `out` (which may

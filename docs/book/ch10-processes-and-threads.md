@@ -154,7 +154,8 @@ killed. `CLONE_NEWNET` completes what a sandbox asks for, and is the plainest
 case of all: guest sockets are host sockets and the host has one network, so
 a private network namespace is a loopback interface, and whatever veth pair
 or dummy link it is given, with nothing behind them, whose sockets are never
-allowed to touch the host (`kernel/net_ns.h`;
+allowed to touch the host (`kernel/net_ns.h`). A tun or tap in it is the one way
+out, by way of the program that holds it (Chapter 19;
 Chapter 41 says exactly what that does and does not carry).
 `CLONE_NEWCGROUP` makes the child's own cgroup the top of the hierarchy it sees,
 and `CLONE_NEWTIME` moves the clocks that count from boot (`kernel/time_ns.h`).

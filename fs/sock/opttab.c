@@ -28,6 +28,7 @@ enum { UDP_CORK_ = 1, UDP_SEGMENT_ = 103 };
 #define R6 32
 #define LO 64       // local
 #define NL 128      // netlink
+#define EM 256      // IPv4, in a private network namespace: the host's is not an inet socket
 #define ANY_ 0xff
 #define TCP_ (T4 | T6)
 #define UDP_ (U4 | U6)
@@ -44,7 +45,8 @@ enum rule {
 
 struct opt_row {
     dword_t level;
-    byte_t option, on;
+    byte_t option;
+    uint16_t on;
     byte_t rule;
     byte_t width;   // of what a get says: 4, 8, or 0 for nothing at all
     bool net_cap;   // turning it on takes CAP_NET_RAW or CAP_NET_ADMIN
@@ -86,12 +88,13 @@ static const struct opt_row table[] = {
     {SOL_NETLINK_, 8, NL, FLAG, .width = 4},                         // NETLINK_LISTEN_ALL_NSID
 
     // An IPv6 socket has IPv4's settings too, for the IPv4 it carries. The
-    // host has none, so but for the packet information they are only kept.
-    {IPPROTO_IP, IP_TOS_, V6_, RANGE, .width = 4, .lo = 0, .hi = 255},
-    {IPPROTO_IP, IP_TTL_, V6_, RANGE, .width = 4, .def = 64, .lo = 1, .hi = 255},
-    {IPPROTO_IP, IP_PKTINFO_, V6_, FLAG, .width = 4},
-    {IPPROTO_IP, IP_RECVTTL_, V6_, FLAG, .width = 4},
-    {IPPROTO_IP, IP_RECVTOS_, V6_, FLAG, .width = 4},
+    // host has none, so but for the packet information they are only kept. Nor
+    // has it for a socket of a private network namespace.
+    {IPPROTO_IP, IP_TOS_, V6_ | EM, RANGE, .width = 4, .lo = 0, .hi = 255},
+    {IPPROTO_IP, IP_TTL_, V6_ | EM, RANGE, .width = 4, .def = 64, .lo = 1, .hi = 255},
+    {IPPROTO_IP, IP_PKTINFO_, V6_ | EM, FLAG, .width = 4},
+    {IPPROTO_IP, IP_RECVTTL_, V6_ | EM, FLAG, .width = 4},
+    {IPPROTO_IP, IP_RECVTOS_, V6_ | EM, FLAG, .width = 4},
     {IPPROTO_IP, IP_MULTICAST_TTL_, U6 | R6, RANGE, .width = 4, .def = 1, .lo = 0, .hi = 255},
     {IPPROTO_IP, IP_MULTICAST_LOOP_, U6 | R6, FLAG, .width = 4, .def = 1},
 
@@ -184,11 +187,12 @@ static unsigned sock_kind(const struct fd *sock) {
         case AF_INET_: case AF_INET6_: break;
         default: return 0;
     }
+    const unsigned here = !v6 && sock->socket.net_emul && !sock->socket.net_emul_icmp ? EM : 0;
     switch (sock->socket.type) {
-        case SOCK_STREAM_: return v6 ? T6 : T4;
-        case SOCK_DGRAM_: return v6 ? U6 : U4;
+        case SOCK_STREAM_: return v6 ? T6 : T4 | here;
+        case SOCK_DGRAM_: return v6 ? U6 : U4 | here;
     }
-    return v6 ? R6 : R4;
+    return v6 ? R6 : R4 | here;
 }
 
 static const struct opt_row *find_row(const struct fd *sock, dword_t level, dword_t option) {
@@ -528,7 +532,7 @@ bool sockopt_table_set(struct fd *sock, dword_t level, dword_t option,
         return true;
     }
     // -1 is the system's own.
-    if (level == IPPROTO_IP && !short_int && int_at(value) == -1 && (kind & V6_) &&
+    if (level == IPPROTO_IP && !short_int && int_at(value) == -1 && (kind & (V6_ | EM)) &&
             (option == IP_TTL_ || (option == IP_MULTICAST_TTL_ && !(kind & TCP_)))) {
         *res = sockopt_keep(sock, level, option, option == IP_TTL_ ? 64 : 1);
         return true;

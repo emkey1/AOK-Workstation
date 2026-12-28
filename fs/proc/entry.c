@@ -81,6 +81,9 @@ int proc_entry_stat(struct proc_entry *entry, struct statbuf *stat) {
         task_ref_cnt_mod(task, -1);
     } // else the memset above will have initialized memory to zero, which is the root uid/gid
 
+    if (entry->meta->getowner != NULL)
+        entry->meta->getowner(entry, &stat->uid, &stat->gid);
+
     stat->inode = proc_entry_inode(entry);
     return 0;
 }

@@ -25,6 +25,8 @@
 // /dev/ntsync. Linux gives it whichever dynamic misc minor is free, so nothing
 // can depend on the number; 63 is where those began.
 #define DEV_NTSYNC_MINOR 63
+// /dev/net/tun
+#define DEV_TUN_MINOR 200
 
 // --- tty devices ---
 // /dev/ttyX where X is minor

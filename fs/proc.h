@@ -52,6 +52,8 @@ struct proc_dir_entry {
     mode_t_ mode;
     // The permission bits, for an entry whose bits depend on what it is about.
     mode_t_ (*getmode)(struct proc_entry *entry);
+    // Whose it is, for one that is not root's or its process's.
+    void (*getowner)(struct proc_entry *entry, uid_t_ *uid, uid_t_ *gid);
     
     // file with dynamic name
     void (*getname)(struct proc_entry *entry, char *buf);

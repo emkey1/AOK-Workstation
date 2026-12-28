@@ -966,10 +966,43 @@ libktop = static_library('ktop', 'opt/AOK/tools/ktop/ktop.c',
         '-include', meson.current_source_dir() / 'kernel/native_libc.h',
     ])
 
+# lwIP, the TCP/IP stack of fs/net_stack.c: into libish itself, so that the
+# Xcode project, which links archives by name, needs to know nothing of it.
+lwip_includes = include_directories('deps/lwip-shim', 'deps/lwip/src/include')
+liblwip = static_library('lwip', files(
+    'deps/lwip/src/core/def.c',
+    'deps/lwip/src/core/inet_chksum.c',
+    'deps/lwip/src/core/init.c',
+    'deps/lwip/src/core/ip.c',
+    'deps/lwip/src/core/ipv4/etharp.c',
+    'deps/lwip/src/core/ipv4/icmp.c',
+    'deps/lwip/src/core/ipv4/ip4.c',
+    'deps/lwip/src/core/ipv4/ip4_addr.c',
+    'deps/lwip/src/core/ipv4/ip4_frag.c',
+    'deps/lwip/src/core/ipv6/ethip6.c',
+    'deps/lwip/src/core/ipv6/icmp6.c',
+    'deps/lwip/src/core/ipv6/inet6.c',
+    'deps/lwip/src/core/ipv6/ip6.c',
+    'deps/lwip/src/core/ipv6/ip6_addr.c',
+    'deps/lwip/src/core/ipv6/ip6_frag.c',
+    'deps/lwip/src/core/ipv6/nd6.c',
+    'deps/lwip/src/core/mem.c',
+    'deps/lwip/src/core/memp.c',
+    'deps/lwip/src/core/netif.c',
+    'deps/lwip/src/core/pbuf.c',
+    'deps/lwip/src/core/raw.c',
+    'deps/lwip/src/core/tcp.c',
+    'deps/lwip/src/core/tcp_in.c',
+    'deps/lwip/src/core/tcp_out.c',
+    'deps/lwip/src/core/udp.c',
+    'deps/lwip/src/netif/ethernet.c'),
+    include_directories: lwip_includes,
+    c_args: ['-w'])  # vendored code, not ours to police
+
 libish = library('ish', src,
     objects: librustnative,
-    link_whole: [libsmallclue, libnextvi, libbash, libzsh, libdash, libdash_aok, libopenssh, libmotepad, libktop, libwlpresent, libtranscode] + libopenssh_special + libcurlshim + liblibgit2 + virgl_libs,
-    include_directories: includes, c_args: ish_c_args)
+    link_whole: [libsmallclue, libnextvi, libbash, libzsh, libdash, libdash_aok, libopenssh, libmotepad, libktop, libwlpresent, libtranscode, liblwip] + libopenssh_special + libcurlshim + liblibgit2 + virgl_libs,
+    include_directories: [includes, lwip_includes], c_args: ish_c_args)
 # SecureTransport, for libgit2's HTTPS (the app links it in app/App.xcconfig).
 libgit2_deps = have_libgit2 and not meson.is_cross_build() ? \
     [dependency('appleframeworks', modules: ['Security', 'CoreFoundation'])] : []

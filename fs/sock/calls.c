@@ -1,5 +1,6 @@
 #include "fs/fasync.h"
 #include "fs/sock/sock_internal.h"
+#include "fs/net_stack.h"
 #include "kernel/anonfd_ckpt.h"
 #include "platform/platform.h"
 
@@ -20,7 +21,7 @@ static fd_t sock_fd_create(int sock_fd, int domain, int type, int protocol) {
 // What /proc/sys/net has been set to that a new socket starts with
 // (kernel/sysctl.h), where it is not what the host's socket starts with.
 static void sock_apply_sysctls(int sock, int domain, int type, int protocol) {
-    if (domain == AF_INET6_ && sysctl_get(&sysctl_bindv6only)) {
+    if (domain == AF_INET6_ && sysctl_bindv6only()) {
         int on = 1;
         (void) setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof(on));
     }
@@ -202,16 +203,14 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
     bool net_emul = current_net_ns() != NULL && (domain == AF_INET_ || domain == AF_INET6_) &&
         ((plain_type == SOCK_STREAM_ && (protocol == 0 || protocol == IPPROTO_TCP)) ||
          (plain_type == SOCK_DGRAM_ && (protocol == 0 || protocol == IPPROTO_UDP)));
-    // An ICMP socket there: answered by the kernel, for the loopback alone
-    // (see "ICMP on a private network namespace's loopback").
+    // An ICMP socket there: answered by the kernel, or by way of a tun (see
+    // "ICMP on a private network namespace's loopback").
     bool net_icmp = current_net_ns() != NULL &&
         ((domain == AF_INET_ && protocol == IPPROTO_ICMP) || (domain == AF_INET6_ && protocol == IPPROTO_ICMPV6));
-    if (net_icmp && plain_type == SOCK_DGRAM_)
-        return _EACCES;
     if (plain_type == SOCK_DGRAM_ && !sysctl_ping_allowed() &&
             ((domain == AF_INET_ && protocol == IPPROTO_ICMP) || (domain == AF_INET6_ && protocol == IPPROTO_ICMPV6)))
         return _EACCES;
-    if (net_icmp && plain_type == SOCK_RAW_) {
+    if (net_icmp && (plain_type == SOCK_RAW_ || plain_type == SOCK_DGRAM_)) {
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) < 0)
             return errno_map();
@@ -228,8 +227,7 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
         fd->socket.net_emul_icmp = true;
         fd->socket.net_emul_icmp_fd = pair[1];
         fd->socket.net_emul_icmp_from = calloc(1, sizeof(*fd->socket.net_emul_icmp_from));
-        if (fd->socket.net_emul_icmp_from != NULL)
-            lock_init(&fd->socket.net_emul_icmp_from->lock, "icmp_from\0");
+        net_emul_icmp_open(fd);
         return f_install(fd, type & ~SOCKET_TYPE_MASK);
     }
     int sock;
@@ -261,7 +259,7 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
                 domain, type, protocol, sock);
 
 #ifdef __APPLE__
-    if (domain == AF_INET_ && type == SOCK_DGRAM_ && !net_emul) {
+    if (domain == AF_INET_ && plain_type == SOCK_DGRAM_ && !net_emul) {
         // in some cases, such as ICMP, datagram sockets on mac can default to
         // including the IP header like raw sockets
         int one = 1;
@@ -276,6 +274,7 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
             return _ENOMEM;
         }
         fd->socket.net_emul = true;
+        fd->socket.net_emul_v6only = domain == AF_INET6_ && sysctl_bindv6only();
         return f_install(fd, type & ~SOCKET_TYPE_MASK);
     }
     sock_apply_sysctls(sock, (int) domain, (int) type, (int) protocol);
@@ -531,7 +530,7 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
     // only ever runs for a caller Linux would have permitted.
     if (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) {
         struct inet_bind_info want = {};
-        if (inet_bind_info_from_sockaddr((const struct sockaddr *) &sockaddr, &want) &&
+        if (inet_bind_info_from_sockaddr((const struct sockaddr *) &sockaddr, &want) && !sock_is_icmp(sock) &&
                 want.port != 0 && ntohs(want.port) < 1024 &&
                 !current_capable(CAP_NET_BIND_SERVICE_))
             return _EACCES;
@@ -544,6 +543,19 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
     // every process of the user it dropped to. Measured on Linux 6.14 as
     // root (tests/manual/reuseport_socket_owner.c).
     sock->socket.bind_euid = sock->open_creds.known ? sock->open_creds.fsuid : current->euid;
+
+    // A ping socket's port is its id, which is no business of the host's.
+    if (sock_is_host_ping(sock)) {
+        if (sock->socket.ping_id != 0)
+            return _EINVAL;
+        in_port_t *port = &((struct sockaddr_in *) &sockaddr)->sin_port;
+        const uint16_t id = *port;
+        *port = 0;
+        if (bind(sock->real_fd, (void *) &sockaddr, sockaddr_len) < 0)
+            return errno_map();
+        sock->socket.inet_bound = true;
+        return sock_ping_named(sock, id);
+    }
 
 #if defined(__APPLE__)
     if ((sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
@@ -1307,6 +1319,8 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
     int deferred_err = sock_bind_materialize(sock);
     if (deferred_err < 0)
         return deferred_err;
+    if (sock->socket.type == SOCK_STREAM_ && sock->socket.domain != AF_LOCAL_ && sock_tcp_unconnected(sock))
+        poll_forget_host_events(sock);
 
     struct sockaddr_max_ sockaddr;
     int peer_type = 0;
@@ -1357,19 +1371,24 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
             // receiver need exist yet, so there is nothing to ask the host.
             if (dest->sa_family == AF_UNSPEC) {
                 sock->socket.net_emul_dest_port = 0;
+                if (sock->socket.net_emul_icmp)
+                    net_emul_icmp_named(sock, 0);
                 return 0;
             }
             // Somewhere it can go: its loopback, or across a veth.
             struct net_namespace *to;
             bool dest_v6;
             uint8_t src[16], dst[16];
-            int route_err = net_emul_route(sock, dest, &to, &dest_v6, src, dst);
+            int oif;
+            int route_err = net_emul_route(sock, dest, &to, &dest_v6, src, dst, &oif);
             if (route_err == _ENETUNREACH)
                 return route_err;
             if (sock->socket.net_emul_icmp) {
                 // (No port to remember: only that there is a destination.)
                 sock->socket.net_emul_dest_port = 1;
                 net_emul_connected(sock, dest_v6, src, dst);
+                sock->socket.icmp_peer_port = ((const struct sockaddr_in *) dest)->sin_port;
+                net_emul_icmp_named(sock, 0);
                 return 0;
             }
             if (!sock->socket.net_emul_bound) {
@@ -1384,10 +1403,20 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
             return 0;
         }
         // A stream: to the listener's binding, from a port of its own.
+        bool nonblock = (fd_getflags(sock) & O_NONBLOCK_) != 0;
+        int again = net_stack_connect_again(sock, nonblock);
+        if (again <= 0)
+            return again;
         net_emul_stream_port = ((const struct sockaddr_in *) dest)->sin_port;
-        int emul_err = net_emul_dest(sock, &sockaddr, &sockaddr_len, true);
+        struct net_stack_ends ends;
+        int emul_err = net_emul_dest(sock, &sockaddr, &sockaddr_len, true, &ends);
         if (emul_err < 0)
             return emul_err;
+        if (emul_err == 1) {
+            // Through a tun, where it takes as long as the far end does.
+            sock->socket.net_emul_dest_port = net_emul_stream_port;
+            return net_stack_connect(sock, &ends, nonblock);
+        }
     }
 
     if (sock->socket.domain == AF_INET_ && !sock->socket.net_emul) {
@@ -1552,8 +1581,16 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
     // Connected (or, nonblocking, as good as): who to, for getpeername.
     if (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)
         sock->socket.inet_port0_peer = port0_peer;
+    if (sock_is_icmp(sock) && !sock->socket.net_emul) {
+        const struct sockaddr *dest = (const struct sockaddr *) &sockaddr;
+        sock->socket.icmp_peer_port = dest->sa_family == AF_UNSPEC ? 0 : ((const struct sockaddr_in *) dest)->sin_port;
+        if (sock_is_host_ping(sock) && dest->sa_family != AF_UNSPEC)
+            (void) sock_ping_named(sock, 0);
+    }
     if (net_emul_stream_port != 0)
         sock->socket.net_emul_dest_port = net_emul_stream_port;
+    if (net_emul_stream_port != 0 && atomic_load(&sock->socket.net_tie) == NULL)
+        net_emul_paired(sock, sock->socket.net_emul_id, 0);
     if (sock->socket.domain == AF_LOCAL_) {
         fill_cred(&sock->socket.unix_cred);
         // The listener's credentials are the client's SO_PEERCRED from now
@@ -1666,6 +1703,7 @@ int_t sys_listen(fd_t sock_fd, int_t backlog) {
         }
         if (listen(sock->real_fd, backlog > 0 ? backlog : 1) < 0)
             return errno_map();
+        net_emul_listening(sock);
         sock->socket.listening = true;
         return 0;
     }
@@ -1980,11 +2018,13 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
     // ...and what it connected to, which is this end's own address.
     bool emul_local_known = false, emul_local_v6 = false, emul_peer_v6 = false;
     uint8_t emul_local[16], emul_peer_bytes[16];
+    uint32_t emul_far_id = 0;
     if (sock->socket.net_emul) {
         socklen_t host_len = sizeof(emul_peer);
         memset(emul_peer, 0, sizeof(emul_peer));
         if (getpeername(client, (struct sockaddr *) emul_peer, &host_len) == 0)
             emul_peer_len = host_len;
+        emul_far_id = net_emul_id_of(emul_peer, emul_peer_len);
         emul_local_known = net_emul_peer_dst(emul_peer, emul_peer_len, &emul_local_v6, emul_local);
         net_emul_from_host(sock, emul_peer, &emul_peer_len);
         emul_peer_port = ((struct sockaddr_in *) emul_peer)->sin_port;
@@ -2043,6 +2083,9 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         client_fd->socket.net_emul_peer_set = true;
         client_fd->socket.net_emul_peer_v6 = emul_peer_v6;
         memcpy(client_fd->socket.net_emul_peer_addr, emul_peer_bytes, 16);
+        net_stack_accepted(client_fd, emul_far_id);
+        if (atomic_load(&client_fd->socket.net_tie) == NULL)
+            net_emul_paired(client_fd, emul_far_id, 1);
     }
     if (client_fd == NULL) {
         close(client);
@@ -2249,6 +2292,8 @@ static int_t sys_getsockname_common(fd_t sock_fd, guest_addr_t sockaddr_addr, gu
     if (res < 0)
         return errno_map();
 
+    if (sock_is_host_ping(sock))
+        ((struct sockaddr_in *) sockaddr)->sin_port = sock->socket.ping_id;
     if (sock->socket.inet_nat_bound) {
         // Report the guest-visible endpoint, not the NAT'd host one --
         // see inet_nat_bind_fallback.
@@ -2353,12 +2398,14 @@ int_t sys_getpeername_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_add
     // or accept() recorded, on the namespace's loopback. Not asked of the
     // host, which names the peer by a path and forgets it when it closes.
     if (sock->socket.net_emul) {
-        if (sock->socket.net_emul_dest_port == 0)
+        if (sock->socket.net_emul_dest_port == 0 || net_stack_no_peer(sock) || net_emul_pair_over(sock))
             return _ENOTCONN;
         struct sockaddr_un none = {0};
         dword_t real_len = 0;
         memcpy(sockaddr, &none, sizeof(none));
-        uint16_t port = sock->socket.net_emul_icmp ? 0 : sock->socket.net_emul_dest_port;
+        uint16_t port = sock->socket.net_emul_icmp ? sock->socket.icmp_peer_port : sock->socket.net_emul_dest_port;
+        if (port == 0)
+            return _ENOTCONN;
         if (sock->socket.net_emul_peer_set)
             net_emul_write_addr(sock, sockaddr, &real_len, sock->socket.net_emul_peer_v6,
                     sock->socket.net_emul_peer_addr, port);
@@ -2391,6 +2438,13 @@ int_t sys_getpeername_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_add
         if (errno == EINVAL)
             return _ENOTCONN;
         return errno_map();
+    }
+    // To Linux an ICMP socket is connected to the port it was given, or, with
+    // none, for getpeername to nothing.
+    if (sock_is_icmp(sock)) {
+        if (sock->socket.icmp_peer_port == 0)
+            return _ENOTCONN;
+        ((struct sockaddr_in *) sockaddr)->sin_port = sock->socket.icmp_peer_port;
     }
 
     if (sock->socket.inet_nat_peer) {
@@ -2626,16 +2680,19 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
     if (sock->socket.net_emul) {
         // Loopback in a private network namespace: the destination is a
         // binding there, or nothing.
-        bool use_addr, drop;
-        err = net_emul_send_dest(sock, sockaddr_addr != 0, &sockaddr, &sockaddr_len, &use_addr, &drop);
+        enum net_emul_to to;
+        struct net_stack_ends ends;
+        err = net_emul_send_dest(sock, sockaddr_addr != 0, &sockaddr, &sockaddr_len, &to, &ends);
+        if (err == 0 && to == NET_EMUL_TO_STACK)
+            err = net_stack_udp_send(&ends, buffer, len);
         if (err < 0)
             goto error;
-        if (drop) {
+        if (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_STACK) {
             free(buffer);
             return len;
         }
         // (Only asked from here on whether there is one.)
-        sockaddr_addr = use_addr ? 1 : 0;
+        sockaddr_addr = to == NET_EMUL_TO_ADDR ? 1 : 0;
     }
 
     if (sock->socket.domain == AF_NETLINK_) {
@@ -2652,6 +2709,13 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         err = netlink_handle_sendmsg(sock, &msg);
         free(buffer);
         return err;
+    }
+
+    if (sock_is_host_ping(sock)) {
+        struct iovec iov = {.iov_base = buffer, .iov_len = len};
+        err = sock_ping_request(sock, &iov, 1);
+        if (err < 0)
+            goto error;
     }
 
     if (inet_dgram_send_wanted(sock, (int_t) flags, NULL)) {
@@ -2713,6 +2777,8 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
                 res = udp_host_sendmsg(sock, &one, real_flags);
             } else if (sockaddr_addr == 0) {
                 res = send(sock->real_fd, buffer + sent, len - sent, real_flags);
+                if (res < 0 && net_emul_pair_takes(sock, errno))
+                    res = (ssize_t) (len - sent);
             } else {
                 res = sendto(sock->real_fd, buffer + sent, len - sent, real_flags,
                              (void *) &sockaddr, sockaddr_len);
@@ -2851,7 +2917,13 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
         (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_);
     // What a stream has that does not fit the caller's memory stays in it, so it
     // is not asked for more than can be copied (kernel/fs/io.inc, read_room).
-    if (sock->socket.type == SOCK_STREAM_ && !discard && len > 0) {
+    // Asked for nothing it still waits for something, or says EAGAIN, and leaves
+    // it: one byte is looked at, where Darwin would answer 0 at once.
+    const bool of_nothing = sock->socket.type == SOCK_STREAM_ && len == 0;
+    if (of_nothing) {
+        len = 1;
+        real_flags = (real_flags | MSG_PEEK) & ~MSG_WAITALL;
+    } else if (sock->socket.type == SOCK_STREAM_ && !discard) {
         len = (dword_t) user_reach(buffer_addr, len, true);
         // With no memory at all it is EFAULT, once there is something to copy:
         // the call waits for that first, or says EAGAIN, or 0 at the end. So
@@ -2864,6 +2936,9 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     size_t recv_cap = len;
     if (dgram_trunc && recv_cap < 65536)
         recv_cap = 65536;
+    // (Nor does Darwin look for a datagram when there is no room for any of it.)
+    if (recv_cap == 0 && sock->socket.type != SOCK_STREAM_ && !unix_seqpacket)
+        recv_cap = 1;
     // AF_LOCAL datagrams arrive with an in-band cred header (see struct
     // unix_dgram_cred_hdr); receive into extra headroom and strip it below.
     bool unix_dgram = sock_is_unix_dgram(sock);
@@ -2949,6 +3024,8 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
+    const bool host_ping = sock_is_host_ping(sock);
+    const size_t peek_skip = sock_peek_offset(sock, host_flags);
     TASK_MAY_BLOCK {
         while (1) {
             sigset_t oldmask;
@@ -2991,6 +3068,15 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                 struct msghdr one = {.msg_iov = &room, .msg_iovlen = 1};
                 res = sock_host_recvmsg(sock, &one, host_flags);
                 sockaddr_len = 0; // a stream names nobody
+            } else if (peek_skip != 0) {
+                struct iovec room = {.iov_base = buffer, .iov_len = recv_cap};
+                struct msghdr one = {.msg_iov = &room, .msg_iovlen = 1};
+                res = sock_peek_past(sock, &one, peek_skip, host_flags, &wait.queue_full);
+                sockaddr_len = 0;
+            } else if (host_ping && (res = sock_ping_heard(sock)) <= 0) {
+                if (res == 0)
+                    errno = EAGAIN;
+                res = -1;
             } else if (sockaddr_addr == 0 && sockaddr_len_addr == 0) {
                 res = recv(sock->real_fd, buffer + got, recv_cap - got, host_flags);
             } else {
@@ -3123,6 +3209,9 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     }
     // With MSG_TRUNC on a datagram the real length (res) can exceed the user
     // buffer; copy only what fits but report the true length below.
+    if (of_nothing || (len == 0 && !dgram_trunc && !unix_seqpacket))
+        res = 0;
+    sock_peek_moved(sock, (real_flags & MSG_PEEK) != 0, (size_t) res);
     size_t copy_len = (size_t) res < len ? (size_t) res : len;
     if (copy_len > 0 && !discard && user_write(buffer_addr, buffer, copy_len)) {
         free(buffer);
@@ -3183,8 +3272,31 @@ int_t sys_shutdown(fd_t sock_fd, dword_t how) {
     struct fd *sock = sock_getfd(sock_fd, &sock_err);
     if (sock == NULL)
         return sock_err;
+    if (how > SHUT_RDWR)
+        return _EINVAL;
+    const bool tcp = sock->socket.type == SOCK_STREAM_ &&
+        (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_);
+    const uint8_t bits = (uint8_t) (how + 1);
+    if (sock->socket.net_emul_pair != 0) {
+        if (net_emul_pair_over(sock))
+            return _ENOTCONN;
+        // Said before the host is asked, which wakes the other end.
+        atomic_fetch_or(&sock->socket.shut, bits);
+        (void) shutdown(sock->real_fd, (int) how);
+        return 0;
+    }
     int err = shutdown(sock->real_fd, how);
+    if (err == 0 && tcp)
+        atomic_fetch_or(&sock->socket.shut, bits);
     if (err < 0) {
+        // Again, on TCP, is nothing new, for as long as the other end has not
+        // finished as well.
+        if (errno == ENOTCONN && tcp && (atomic_load(&sock->socket.shut) & bits) == bits) {
+            struct pollfd read_side = {.fd = sock->real_fd, .events = POLLIN};
+            if (!(host_poll_now(&read_side) && (read_side.revents & POLLHUP)))
+                return 0;
+            errno = ENOTCONN;
+        }
         // Linux shuts a LISTENING socket down cleanly -- inet_shutdown's
         // TCP_LISTEN arm disconnects and returns 0 -- and reserves ENOTCONN
         // for a socket that never had a peer (TCP_CLOSE). Darwin makes no such

@@ -27,6 +27,9 @@ struct fd *sock_fd_adopt(int sock_fd, int domain, int type, int protocol);
 // and so must not reach the guest. See fs/sock/file.c.
 bool sock_host_error_is_peer_gone(struct fd *fd, int host_err);
 bool sock_urgent(struct fd *fd);
+// A ping socket on the machine's network (fs/sock/ping.c), whose host socket is
+// readable for more than it has to say.
+bool sock_is_host_ping(const struct fd *sock);
 void sock_urgent_passed(struct fd *fd, size_t n);
 ssize_t sock_host_recvmsg(struct fd *fd, struct msghdr *msg, int flags);
 // Netlink, for the kernel's own messages (kernel/mqueue.c's SIGEV_THREAD).

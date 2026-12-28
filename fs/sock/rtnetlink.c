@@ -116,6 +116,119 @@ static uint8_t netlink_route_request_family(const void *payload, size_t payload_
     return ((const struct rtgenmsg_ *) payload)->rtgen_family;
 }
 
+// What a dump is to be of. A socket that has asked for strict checks
+// (NETLINK_GET_STRICT_CHK) has its whole request read, and can name a table, an
+// interface, a protocol or a kind; any other has its family read, and is sent
+// everything. pasta copies one interface's routes into its sandbox so.
+struct route_dump {
+    uint8_t family, protocol, type;
+    uint32_t table;
+    int oif;
+    uint16_t flags;         // what each message says of it
+    uint16_t done_flags;    // and the last one
+};
+#define NLM_F_DUMP_FILTERED_ 0x20
+#define RTM_F_CLONED_DUMP_ 0x200
+#define RTM_F_PREFIX_DUMP_ 0x800
+
+static bool link_index_exists(struct net_namespace *ns, int index) {
+    if (ns != NULL) {
+        struct net_vif_info vif;
+        return index == NET_NS_LO_INDEX || net_vif_get(ns, index, NULL, &vif) == 0;
+    }
+    char name[IF_NAMESIZE];
+    return index > 0 && if_indextoname((unsigned) index, name) != NULL;
+}
+
+// (ip_valid_fib_dump_req) An error is the dump's own, for its last message. *none
+// is set when there is nothing to list: AOK has no route cache.
+static int route_dump_read(struct fd *sock, struct net_namespace *ns, const void *payload, size_t payload_len,
+        struct route_dump *dump, bool *none) {
+    memset(dump, 0, sizeof(*dump));
+    *none = false;
+    dump->family = netlink_route_request_family(payload, payload_len);
+    struct rtmsg_ req = {0};
+    if (payload_len >= sizeof(req))
+        memcpy(&req, payload, sizeof(req));
+    if (!sock->socket.netlink_get_strict_chk)
+        return 0;
+    if (payload_len < sizeof(req) || req.rtm_dst_len != 0 || req.rtm_src_len != 0 || req.rtm_tos != 0 || req.rtm_scope != 0 ||
+            (req.rtm_flags & ~(RTM_F_CLONED_DUMP_ | RTM_F_PREFIX_DUMP_)) != 0)
+        return _EINVAL;
+    dump->protocol = req.rtm_protocol;
+    dump->type = req.rtm_type;
+    dump->table = req.rtm_table;
+    const char *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(req));
+    size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(req)) ? payload_len - NLMSG_ALIGN(sizeof(req)) : 0;
+    for (size_t off = 0; off + sizeof(struct nlattr_) <= attrs_len;) {
+        const struct nlattr_ *attr = (const struct nlattr_ *) (attrs + off);
+        uint32_t value;
+        if (attr->nla_len < sizeof(*attr) + sizeof(value) || off + attr->nla_len > attrs_len)
+            return _EINVAL;
+        memcpy(&value, attr + 1, sizeof(value));
+        if ((attr->nla_type & 0x3fff) == RTA_TABLE_)
+            dump->table = value;
+        else if ((attr->nla_type & 0x3fff) == RTA_OIF_)
+            dump->oif = (int) value;
+        else
+            return _EINVAL;
+        off += NLA_ALIGN(attr->nla_len);
+    }
+    if (dump->oif != 0 && !link_index_exists(ns, dump->oif))
+        return _ENODEV;
+    dump->flags = NLM_F_DUMP_FILTERED_;
+    if (req.rtm_flags != 0 || dump->protocol != 0 || dump->type != 0 || dump->table != 0 || dump->oif != 0)
+        dump->done_flags = NLM_F_DUMP_FILTERED_;
+    if (req.rtm_flags != 0) {
+        *none = true;
+        return 0;
+    }
+    if (dump->table != 0 && dump->table != RT_TABLE_MAIN_ && dump->table != RT_TABLE_LOCAL_) {
+        *none = true;
+        return dump->family == AF_UNSPEC ? 0 : _ENOENT;
+    }
+    return 0;
+}
+
+static bool route_dump_wants(const struct route_dump *dump, const struct rtmsg_ *msg, int oif) {
+    return (dump->table == 0 || dump->table == msg->rtm_table) &&
+        (dump->protocol == 0 || dump->protocol == msg->rtm_protocol) &&
+        (dump->type == 0 || dump->type == msg->rtm_type) &&
+        (dump->oif == 0 || dump->oif == oif);
+}
+
+// The same of a dump of addresses, which can be one interface's.
+// (inet_valid_dump_ifaddr_req)
+static int addr_dump_read(struct fd *sock, struct net_namespace *ns, const void *payload, size_t payload_len,
+        struct route_dump *dump) {
+    memset(dump, 0, sizeof(*dump));
+    dump->family = netlink_route_request_family(payload, payload_len);
+    if (!sock->socket.netlink_get_strict_chk)
+        return 0;
+    struct ifaddrmsg_ req;
+    if (payload_len < sizeof(req))
+        return _EINVAL;
+    memcpy(&req, payload, sizeof(req));
+    // (IFA_TARGET_NETNSID is the one attribute Linux takes.)
+    if (req.ifa_prefixlen != 0 || req.ifa_flags != 0 || req.ifa_scope != 0 || payload_len >= NLMSG_ALIGN(sizeof(req)) + sizeof(struct nlattr_))
+        return _EINVAL;
+    dump->oif = (int) req.ifa_index;
+    if (dump->oif != 0)
+        dump->flags = dump->done_flags = NLM_F_DUMP_FILTERED_;
+    return dump->oif == 0 || link_index_exists(ns, dump->oif) ? 0 : _ENODEV;
+}
+
+// And of links, which cannot be told apart by number here.
+static int link_dump_check(struct fd *sock, const void *payload, size_t payload_len) {
+    struct ifinfomsg_ req;
+    if (!sock->socket.netlink_get_strict_chk)
+        return 0;
+    if (payload_len < sizeof(req))
+        return _EINVAL;
+    memcpy(&req, payload, sizeof(req));
+    return req.ifi_type != 0 || req.ifi_index != 0 || req.ifi_flags != 0 || req.ifi_change != 0 ? _EINVAL : 0;
+}
+
 uint32_t netlink_linux_if_flags(unsigned host_flags) {
     uint32_t linux_flags = 0;
     if (host_flags & IFF_UP)
@@ -291,6 +404,9 @@ static int netlink_append_route_link(struct fd *sock, const struct nlmsghdr_ *re
 
 static int netlink_append_route_links(struct fd *sock, const struct nlmsghdr_ *req_hdr,
         const void *payload, size_t payload_len) {
+    int refused = link_dump_check(sock, payload, payload_len);
+    if (refused < 0)
+        return netlink_append_done_ex(sock, req_hdr->nlmsg_seq, 0, refused);
     struct ifaddrs *addrs = NULL;
     if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
@@ -476,26 +592,30 @@ static int netlink_build_addr_payload(char *payload, size_t cap, size_t *payload
     return 0;
 }
 
-static int netlink_append_route_addr(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+static int netlink_append_route_addr(struct fd *sock, const struct nlmsghdr_ *req_hdr, const struct route_dump *dump,
         const struct ifaddrs *addrs, const struct ifaddrs *ifa) {
     char payload[256];
     size_t payload_len = 0;
     int err = netlink_build_addr_payload(payload, sizeof(payload), &payload_len, addrs, ifa);
     if (err < 0)
         return err;
-    if (payload_len == 0)
+    if (payload_len == 0 || (dump->oif != 0 && (int) ((struct ifaddrmsg_ *) payload)->ifa_index != dump->oif))
         return 0;
-    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_,
+    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_ | dump->flags,
             req_hdr->nlmsg_seq, payload, payload_len);
 }
 
 static int netlink_append_route_addrs(struct fd *sock, const struct nlmsghdr_ *req_hdr,
         const void *payload, size_t payload_len) {
+    struct route_dump dump;
+    int refused = addr_dump_read(sock, NULL, payload, payload_len, &dump);
+    if (refused < 0)
+        return netlink_append_done_ex(sock, req_hdr->nlmsg_seq, dump.done_flags, refused);
     struct ifaddrs *addrs = NULL;
     if (host_ifaddrs_get(&addrs) != 0)
         return _EIO;
 
-    uint8_t family = netlink_route_request_family(payload, payload_len);
+    uint8_t family = dump.family;
     int err = 0;
     for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
         if (cursor->ifa_name == NULL || cursor->ifa_addr == NULL)
@@ -505,13 +625,13 @@ static int netlink_append_route_addrs(struct fd *sock, const struct nlmsghdr_ *r
         if (family != AF_UNSPEC && family != 0 &&
                 netlink_guest_family_from_host(cursor->ifa_addr->sa_family) != family)
             continue;
-        err = netlink_append_route_addr(sock, req_hdr, addrs, cursor);
+        err = netlink_append_route_addr(sock, req_hdr, &dump, addrs, cursor);
         if (err < 0)
             break;
     }
     freeifaddrs(addrs);
     if (err >= 0)
-        err = netlink_append_done(sock, req_hdr->nlmsg_seq);
+        err = netlink_append_done_ex(sock, req_hdr->nlmsg_seq, dump.done_flags, 0);
     return err;
 }
 
@@ -845,7 +965,7 @@ void netlink_link_watch_start(void) {
         pthread_detach(thread);
 }
 
-static int netlink_append_route_route(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+static int netlink_append_route_route(struct fd *sock, const struct nlmsghdr_ *req_hdr, const struct route_dump *dump,
         const struct host_route_entry *route) {
     char payload[256] = {};
     size_t payload_len = sizeof(struct rtmsg_);
@@ -860,6 +980,8 @@ static int netlink_append_route_route(struct fd *sock, const struct nlmsghdr_ *r
         route->scope == HOST_ROUTE_SCOPE_LINK ? RT_SCOPE_LINK_ : RT_SCOPE_UNIVERSE_;
     msg->rtm_type = RTN_UNICAST_;
     msg->rtm_flags = 0;
+    if (!route_dump_wants(dump, msg, (int) route->ifindex))
+        return 0;
 
     // Attributes in fib_dump_info's order. RTA_TABLE is in every route Linux
     // reports (rtm_table alone cannot name a table above 255), and a route
@@ -893,13 +1015,13 @@ static int netlink_append_route_route(struct fd *sock, const struct nlmsghdr_ *r
     if (err < 0)
         return err;
 
-    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, NLM_F_MULTI_,
+    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, NLM_F_MULTI_ | dump->flags,
             req_hdr->nlmsg_seq, payload, payload_len);
 }
 
 // An IPv6 one, as rt6_fill_node puts it: the metrics are Linux's for a route an
 // address makes, a router's advertisement makes, and one to the host itself.
-static int netlink_append_route6_route(struct fd *sock, const struct nlmsghdr_ *req_hdr,
+static int netlink_append_route6_route(struct fd *sock, const struct nlmsghdr_ *req_hdr, const struct route_dump *dump,
         const struct host_route6 *route) {
     char payload[256] = {};
     size_t payload_len = sizeof(struct rtmsg_);
@@ -912,6 +1034,8 @@ static int netlink_append_route6_route(struct fd *sock, const struct nlmsghdr_ *
     msg->rtm_protocol = route->has_gateway ? RTPROT_RA_ : RTPROT_KERNEL_;
     msg->rtm_scope = RT_SCOPE_UNIVERSE_;
     msg->rtm_type = route->local ? RTN_LOCAL_ : RTN_UNICAST_;
+    if (!route_dump_wants(dump, msg, (int) route->ifindex))
+        return 0;
     int err = netlink_append_attr_raw(payload, sizeof(payload), &payload_len, RTA_TABLE_, &table, sizeof(table));
     if (err >= 0 && route->prefix_len != 0)
         err = netlink_append_attr_raw(payload, sizeof(payload), &payload_len, RTA_DST_, route->destination, 16);
@@ -923,32 +1047,39 @@ static int netlink_append_route6_route(struct fd *sock, const struct nlmsghdr_ *
         err = netlink_append_attr_raw(payload, sizeof(payload), &payload_len, RTA_OIF_, &route->ifindex, sizeof(route->ifindex));
     if (err < 0)
         return err;
-    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, NLM_F_MULTI_, req_hdr->nlmsg_seq, payload, payload_len);
+    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, NLM_F_MULTI_ | dump->flags, req_hdr->nlmsg_seq, payload, payload_len);
 }
 
-static int netlink_append_route6_routes(struct fd *sock, const struct nlmsghdr_ *req_hdr) {
+static int netlink_append_route6_routes(struct fd *sock, const struct nlmsghdr_ *req_hdr, const struct route_dump *dump) {
     struct host_route6 *routes = NULL;
     size_t count = 0;
     if (host_route6_collect(&routes, &count) != 0)
         return _EIO;
     int err = 0;
     for (size_t i = 0; err >= 0 && i < count; i++)
-        err = netlink_append_route6_route(sock, req_hdr, &routes[i]);
+        err = netlink_append_route6_route(sock, req_hdr, dump, &routes[i]);
     free(routes);
     return err;
 }
 
 static int netlink_append_route_routes(struct fd *sock, const struct nlmsghdr_ *req_hdr,
         const void *payload, size_t payload_len) {
-    uint8_t family = netlink_route_request_family(payload, payload_len);
+    struct route_dump dump = {.family = netlink_route_request_family(payload, payload_len)};
+    if (req_hdr->nlmsg_flags & NLM_F_DUMP_) {
+        bool none;
+        int refused = route_dump_read(sock, NULL, payload, payload_len, &dump, &none);
+        if (refused < 0 || none)
+            return netlink_append_done_ex(sock, req_hdr->nlmsg_seq, dump.done_flags, refused);
+    }
+    uint8_t family = dump.family;
     // (The IPv6 routes go with a dump alone: a get of one is answered from the
     // IPv4 table or not at all.)
     if (family == AF_INET6_ && (req_hdr->nlmsg_flags & NLM_F_DUMP_)) {
-        int err = netlink_append_route6_routes(sock, req_hdr);
-        return err < 0 ? err : netlink_append_done(sock, req_hdr->nlmsg_seq);
+        int err = netlink_append_route6_routes(sock, req_hdr, &dump);
+        return err < 0 ? err : netlink_append_done_ex(sock, req_hdr->nlmsg_seq, dump.done_flags, 0);
     }
     if (family != AF_UNSPEC && family != 0 && family != AF_INET_)
-        return netlink_append_done(sock, req_hdr->nlmsg_seq);
+        return netlink_append_done_ex(sock, req_hdr->nlmsg_seq, dump.done_flags, 0);
 
     struct host_route_table routes = {};
     if (host_route_table_collect(&routes) != 0)
@@ -956,15 +1087,15 @@ static int netlink_append_route_routes(struct fd *sock, const struct nlmsghdr_ *
 
     int err = 0;
     for (size_t i = 0; i < routes.count; i++) {
-        err = netlink_append_route_route(sock, req_hdr, &routes.entries[i]);
+        err = netlink_append_route_route(sock, req_hdr, &dump, &routes.entries[i]);
         if (err < 0)
             break;
     }
     host_route_table_free(&routes);
     if (err >= 0 && family == AF_UNSPEC && (req_hdr->nlmsg_flags & NLM_F_DUMP_))
-        err = netlink_append_route6_routes(sock, req_hdr);
+        err = netlink_append_route6_routes(sock, req_hdr, &dump);
     if (err >= 0)
-        err = netlink_append_done(sock, req_hdr->nlmsg_seq);
+        err = netlink_append_done_ex(sock, req_hdr->nlmsg_seq, dump.done_flags, 0);
     return err;
 }
 
@@ -994,6 +1125,13 @@ static int netlink_append_route_routes(struct fd *sock, const struct nlmsghdr_ *
 #define IF_OPER_LOWERLAYERDOWN_NET_NS_ 3
 #define RTNH_F_DEAD_NET_NS_ 1
 #define RTNH_F_LINKDOWN_NET_NS_ 16
+#define RTNH_F_ONLINK_NET_NS_ 4
+#define NLM_F_APPEND_NET_NS_ 0x800
+#define RTM_F_CLONED_NET_NS_ 0x200
+#define RTN_BROADCAST_NET_NS_ 3
+#define RTA_SRC_NET_NS_ 2
+#define RTA_PREF_NET_NS_ 20
+#define RTA_UID_NET_NS_ 25
 #define NLM_F_REPLACE_NET_NS_ 0x100
 #define CLONE_NEWNET_SOCK_ 0x40000000
 
@@ -1040,6 +1178,33 @@ static int net_ns_append_lo_link(struct fd *sock, struct net_namespace *ns, uint
 // drivers give them (ether_setup's BROADCAST|MULTICAST; a dummy's NOARP), the
 // carrier the far end gives a veth, and IFLA_LINKINFO naming the kind, which
 // is how `ip -d link` and networkd tell one from the other.
+// What a link is, whether it is up or not.
+unsigned net_vif_linux_flags(const struct net_vif_info *vif) {
+    return (vif->broadcast ? IFF_BROADCAST_LINUX_ : IFF_POINTOPOINT_LINUX_) |
+        (vif->multicast ? IFF_MULTICAST_LINUX_ : 0) | (vif->noarp ? IFF_NOARP_LINUX_ : 0);
+}
+
+// A tun's IFLA_INFO_DATA: its owner and group in the reader's numbers, if it has
+// any, then its type and what its program chose.
+static int net_ns_tun_attrs(const struct net_vif_info *vif, char *data, size_t size, size_t *len) {
+    int err = 0;
+    if (vif->tun.owner != (uint32_t) -1) {
+        uint32_t owner = user_ns_from_kuid_munged(current_user_ns(), vif->tun.owner);
+        err = netlink_append_attr_raw(data, size, len, 1, &owner, sizeof(owner));
+    }
+    if (err >= 0 && vif->tun.group != (uint32_t) -1) {
+        uint32_t group = user_ns_from_kgid_munged(current_user_ns(), vif->tun.group);
+        err = netlink_append_attr_raw(data, size, len, 2, &group, sizeof(group));
+    }
+    const uint8_t values[] = { // IFLA_TUN_TYPE, PI, VNET_HDR, PERSIST, MULTI_QUEUE
+        (uint8_t) (vif->tun.flags & (IFF_TUN_ | IFF_TAP_)), !(vif->tun.flags & IFF_NO_PI_),
+        (vif->tun.flags & IFF_VNET_HDR_) != 0, (vif->tun.flags & IFF_TUN_PERSIST_) != 0, 0,
+    };
+    for (unsigned i = 0; i < sizeof(values) && err >= 0; i++)
+        err = netlink_append_attr_raw(data, size, len, (uint16_t) (3 + i), &values[i], 1);
+    return err;
+}
+
 static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vif,
         uint16_t type, uint16_t msg_flags, uint32_t seq) {
     char payload[320];
@@ -1047,27 +1212,28 @@ static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vi
     size_t len = sizeof(struct ifinfomsg_);
     struct ifinfomsg_ *msg = (struct ifinfomsg_ *) payload;
     msg->ifi_family = AF_UNSPEC;
-    msg->ifi_type = ARPHRD_ETHER_;
+    msg->ifi_type = vif->ether ? ARPHRD_ETHER_ : ARPHRD_NONE_;
     msg->ifi_index = vif->index;
-    unsigned flags = IFF_BROADCAST_LINUX_ | (vif->kind == NET_VIF_DUMMY ? IFF_NOARP_LINUX_ : IFF_MULTICAST_LINUX_);
+    unsigned flags = net_vif_linux_flags(vif);
     if (vif->up)
         flags |= IFF_UP_LINUX_;
     if (vif->lower_up)
         flags |= IFF_RUNNING_LINUX_ | IFF_LOWER_UP_LINUX_;
     msg->ifi_flags = flags;
     msg->ifi_change = 0xffffffffu;
-    uint32_t mtu = vif->mtu, txqlen = 1000;
+    uint32_t mtu = vif->mtu, txqlen = vif->qlen;
     uint8_t operstate = !vif->up ? IF_OPER_DOWN_NET_NS_ :
         vif->kind == NET_VIF_DUMMY ? IF_OPER_UNKNOWN_ :
+        vif->kind != NET_VIF_VETH ? (vif->lower_up ? IF_OPER_UNKNOWN_ : IF_OPER_DOWN_NET_NS_) :
         vif->lower_up ? IF_OPER_UP_ : IF_OPER_LOWERLAYERDOWN_NET_NS_;
     uint8_t carrier = vif->lower_up ? 1 : 0;
     uint8_t broadcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     int err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_IFNAME_, vif->name, strlen(vif->name) + 1);
     if (err >= 0)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_MTU_, &mtu, sizeof(mtu));
-    if (err >= 0)
+    if (err >= 0 && vif->ether)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_ADDRESS_, vif->mac, sizeof(vif->mac));
-    if (err >= 0)
+    if (err >= 0 && vif->ether)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_BROADCAST_, broadcast, sizeof(broadcast));
     if (err >= 0)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_TXQLEN_, &txqlen, sizeof(txqlen));
@@ -1080,11 +1246,18 @@ static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vi
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_LINK_NET_NS_, &peer, sizeof(peer));
     }
     if (err >= 0) {
-        // IFLA_LINKINFO { IFLA_INFO_KIND "veth" | "dummy" }
-        const char *kind = vif->kind == NET_VIF_VETH ? "veth" : "dummy";
-        char nested[32];
+        // IFLA_LINKINFO { IFLA_INFO_KIND "veth" | "dummy" | "tun", IFLA_INFO_DATA }
+        const char *kind = vif->kind_name;
+        char nested[128];
         size_t nested_len = 0;
         err = netlink_append_attr_raw(nested, sizeof(nested), &nested_len, IFLA_INFO_KIND_NET_NS_, kind, strlen(kind) + 1);
+        if (err >= 0 && (vif->kind == NET_VIF_TUN || vif->kind == NET_VIF_TAP)) {
+            char data[80];
+            size_t data_len = 0;
+            err = net_ns_tun_attrs(vif, data, sizeof(data), &data_len);
+            if (err >= 0)
+                err = netlink_append_attr_raw(nested, sizeof(nested), &nested_len, IFLA_INFO_DATA_NET_NS_, data, data_len);
+        }
         if (err >= 0)
             err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_LINKINFO_NET_NS_, nested, nested_len);
     }
@@ -1093,7 +1266,7 @@ static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vi
     return netlink_append_nlmsg(sock, type, msg_flags, seq, payload, len);
 }
 
-static int net_ns_append_lo_addr(struct fd *sock, uint32_t seq, bool v6) {
+static int net_ns_append_lo_addr(struct fd *sock, uint32_t seq, uint16_t msg_flags, bool v6) {
     char payload[128];
     memset(payload, 0, sizeof(payload));
     size_t len = sizeof(struct ifaddrmsg_);
@@ -1117,40 +1290,52 @@ static int net_ns_append_lo_addr(struct fd *sock, uint32_t seq, bool v6) {
     }
     if (err < 0)
         return err;
-    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_, seq, payload, len);
+    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_ | msg_flags, seq, payload, len);
 }
 
-static int net_ns_append_vif_addr(struct fd *sock, uint32_t seq, const struct net_vif_info *vif,
-        const struct net_vif_addr *addr) {
+static int net_ns_append_vif_addr(struct fd *sock, uint32_t seq, uint16_t msg_flags, const struct net_vif_info *vif, int which) {
+    const struct net_vif_addr *addr = &vif->addrs[which];
     char payload[160];
     memset(payload, 0, sizeof(payload));
     size_t len = sizeof(struct ifaddrmsg_);
     struct ifaddrmsg_ *msg = (struct ifaddrmsg_ *) payload;
     msg->ifa_family = addr->v6 ? AF_INET6_ : AF_INET_;
     msg->ifa_prefixlen = addr->prefix;
-    msg->ifa_flags = IFA_F_PERMANENT_;
+    uint32_t flags = IFA_F_PERMANENT_;
+    if (!addr->v6 && net_vif_addr_secondary(vif->addrs, which))
+        flags |= IFA_F_SECONDARY_;
+    if (addr->no_prefix_route)
+        flags |= IFA_F_NOPREFIXROUTE_;
+    msg->ifa_flags = (uint8_t) flags;
     bool link_local = addr->v6 ? (addr->addr[0] == 0xfe && (addr->addr[1] & 0xc0) == 0x80)
                                : (addr->addr[0] == 169 && addr->addr[1] == 254);
     msg->ifa_scope = link_local ? RT_SCOPE_LINK_ : RT_SCOPE_UNIVERSE_;
     msg->ifa_index = (uint32_t) vif->index;
     size_t size = addr->v6 ? 16 : 4;
     int err = 0;
-    if (!addr->v6)
+    if (!addr->v6 || memcmp(addr->addr, addr->dst, size) != 0)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_LOCAL_, addr->addr, size);
     if (err >= 0)
-        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_ADDRESS_, addr->addr, size);
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_ADDRESS_, addr->dst, size);
+    static const uint8_t none[4];
+    if (err >= 0 && !addr->v6 && memcmp(addr->broadcast, none, 4) != 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_BROADCAST_, addr->broadcast, 4);
     if (err >= 0 && !addr->v6)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_LABEL_, vif->name, strlen(vif->name) + 1);
-    uint32_t flags = IFA_F_PERMANENT_;
     if (err >= 0)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_FLAGS_, &flags, sizeof(flags));
+    // How long it is good for, preferred and valid, which is for ever; then when
+    // it was made and last changed.
+    const uint32_t cache[4] = {0xffffffffu, 0xffffffffu};
+    if (err >= 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFA_CACHEINFO_, cache, sizeof(cache));
     if (err < 0)
         return err;
-    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_, seq, payload, len);
+    return netlink_append_nlmsg(sock, RTM_NEWADDR_, NLM_F_MULTI_ | msg_flags, seq, payload, len);
 }
 
 static int net_ns_append_vif_route(struct fd *sock, uint32_t seq, const struct net_vif_route *route,
-        struct net_namespace *ns) {
+        struct net_namespace *ns, const struct route_dump *dump) {
     char payload[160];
     memset(payload, 0, sizeof(payload));
     size_t len = sizeof(struct rtmsg_);
@@ -1158,40 +1343,40 @@ static int net_ns_append_vif_route(struct fd *sock, uint32_t seq, const struct n
     msg->rtm_family = route->v6 ? AF_INET6_ : AF_INET_;
     msg->rtm_dst_len = route->prefix;
     msg->rtm_table = RT_TABLE_MAIN_;
-    msg->rtm_protocol = route->connected ? RTPROT_KERNEL_ : RTPROT_BOOT_;
-    msg->rtm_scope = route->connected || !route->has_gateway ? RT_SCOPE_LINK_ : RT_SCOPE_UNIVERSE_;
-    msg->rtm_type = RTN_UNICAST_;
+    msg->rtm_protocol = route->protocol;
+    msg->rtm_scope = route->scope;
+    if (route->onlink)
+        msg->rtm_flags = RTNH_F_ONLINK_NET_NS_;
+    msg->rtm_type = route->type;
+    if (!route_dump_wants(dump, msg, route->oif))
+        return 0;
     // A route out of a link with no carrier is there and unusable: "dead
     // linkdown", as fib_sync_down_dev marks it.
     struct net_vif_info out;
     if (route->oif != 0 && net_vif_get(ns, route->oif, NULL, &out) == 0 && !out.lower_up)
-        msg->rtm_flags = RTNH_F_DEAD_NET_NS_ | RTNH_F_LINKDOWN_NET_NS_;
+        msg->rtm_flags |= (route->v6 ? 0 : RTNH_F_DEAD_NET_NS_) | RTNH_F_LINKDOWN_NET_NS_;
     size_t size = route->v6 ? 16 : 4;
     uint32_t table = RT_TABLE_MAIN_;
     int err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_TABLE_, &table, sizeof(table));
     if (err >= 0 && route->prefix != 0)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_DST_, route->dst, size);
-    if (err >= 0 && route->connected && !route->v6) {
-        // The address that made it is its preferred source.
-        struct net_vif_info vif;
-        if (net_vif_get(ns, route->oif, NULL, &vif) == 0) {
-            for (int i = 0; i < vif.n_addrs; i++) {
-                if (!vif.addrs[i].v6 && vif.addrs[i].prefix == route->prefix) {
-                    err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_PREFSRC_, vif.addrs[i].addr, 4);
-                    break;
-                }
-            }
-        }
-    }
+    // The address that made it is a connected route's preferred source.
+    if (err >= 0 && route->has_src && !(route->connected && route->v6))
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_PREFSRC_, route->src, size);
     if (err >= 0 && route->has_gateway)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_GATEWAY_, route->gateway, size);
+    if (err >= 0 && route->metric != 0)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_PRIORITY_, &route->metric, sizeof(route->metric));
     if (err >= 0 && route->oif != 0) {
         int32_t oif = route->oif;
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_OIF_, &oif, sizeof(oif));
     }
+    const uint8_t medium = 0;   // how a router is preferred, which IPv6 says of each
+    if (err >= 0 && route->v6)
+        err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_PREF_NET_NS_, &medium, sizeof(medium));
     if (err < 0)
         return err;
-    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, NLM_F_MULTI_, seq, payload, len);
+    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, NLM_F_MULTI_ | dump->flags, seq, payload, len);
 }
 
 // A reply to a request that changes something: only when it asked for one.
@@ -1484,7 +1669,7 @@ static int net_ns_link_request(struct net_namespace *ns, const struct nlmsghdr_ 
     if (linkinfo != NULL) {
         // A kind that is not the link's own.
         const struct nlattr_ *kind = netlink_attr_find(linkinfo + 1, linkinfo->nla_len - sizeof(*linkinfo), IFLA_INFO_KIND_NET_NS_);
-        const char *own = which == 0 ? NULL : vif.kind == NET_VIF_VETH ? "veth" : "dummy";
+        const char *own = which == 0 ? NULL : vif.kind_name;
         if (kind != NULL && (own == NULL || !netlink_attr_streq(kind, own)))
             return _EOPNOTSUPP;
     }
@@ -1535,21 +1720,35 @@ static int net_ns_addr_request(struct net_namespace *ns, const struct nlmsghdr_ 
     size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req)) ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
     struct net_vif_addr addr = {.v6 = req->ifa_family == AF_INET6_, .prefix = req->ifa_prefixlen};
     size_t size = addr.v6 ? 16 : 4;
-    // IFA_LOCAL is the address; IFA_ADDRESS is it too unless the link is
-    // point-to-point (where it is the far end), which none here is.
+    // IFA_LOCAL is the address, and IFA_ADDRESS the far end or it again. Either
+    // may be left out, and then it is what the other says.
     const struct nlattr_ *local = netlink_attr_find(attrs, attrs_len, IFA_LOCAL_);
+    const struct nlattr_ *far_end = netlink_attr_find(attrs, attrs_len, IFA_ADDRESS_);
+    const bool any_peer = !add && far_end == NULL;
     if (local == NULL)
-        local = netlink_attr_find(attrs, attrs_len, IFA_ADDRESS_);
-    if (local == NULL || local->nla_len < sizeof(*local) + size)
+        local = far_end;
+    if (far_end == NULL)
+        far_end = local;
+    if (local == NULL || local->nla_len < sizeof(*local) + size || far_end->nla_len < sizeof(*far_end) + size)
         return _EINVAL;
     memcpy(addr.addr, local + 1, size);
+    memcpy(addr.dst, far_end + 1, size);
+    const struct nlattr_ *broadcast = netlink_attr_find(attrs, attrs_len, IFA_BROADCAST_);
+    if (broadcast != NULL && !addr.v6 && broadcast->nla_len >= sizeof(*broadcast) + 4)
+        memcpy(addr.broadcast, broadcast + 1, 4);
+    const struct nlattr_ *flags = netlink_attr_find(attrs, attrs_len, IFA_FLAGS_);
+    if (flags != NULL && flags->nla_len >= sizeof(*flags) + 4) {
+        uint32_t bits;
+        memcpy(&bits, flags + 1, 4);
+        addr.no_prefix_route = (bits & IFA_F_NOPREFIXROUTE_) != 0;
+    }
     if (req->ifa_index == 0)
         return _ENODEV;
     if (add && (hdr->nlmsg_flags & NLM_F_REPLACE_NET_NS_)) {
-        int err = net_vif_address(ns, (int) req->ifa_index, true, &addr);
+        int err = net_vif_address(ns, (int) req->ifa_index, true, &addr, false);
         return err == _EEXIST ? 0 : err;
     }
-    return net_vif_address(ns, (int) req->ifa_index, add, &addr);
+    return net_vif_address(ns, (int) req->ifa_index, add, &addr, any_peer);
 }
 
 static int net_ns_route_change(struct net_namespace *ns, const struct nlmsghdr_ *hdr,
@@ -1585,18 +1784,116 @@ static int net_ns_route_change(struct net_namespace *ns, const struct nlmsghdr_ 
         memcpy(route.gateway, gateway + 1, size);
         route.has_gateway = true;
     }
+    const struct nlattr_ *src = netlink_attr_find(attrs, attrs_len, RTA_PREFSRC_);
+    if (src != NULL) {
+        if (src->nla_len < sizeof(*src) + size)
+            return _EINVAL;
+        memcpy(route.src, src + 1, size);
+        route.has_src = true;
+    }
     const struct nlattr_ *oif = netlink_attr_find(attrs, attrs_len, RTA_OIF_);
     if (oif != NULL && oif->nla_len >= sizeof(*oif) + 4)
         memcpy(&route.oif, oif + 1, 4);
-    bool add = hdr->nlmsg_type == RTM_NEWROUTE_;
-    if (add && route.oif == 0 && !route.has_gateway)
-        return _EINVAL;
-    int err = net_vif_route_change(ns, add, &route);
-    if (add && err == _EEXIST && (hdr->nlmsg_flags & NLM_F_REPLACE_NET_NS_)) {
-        net_vif_route_change(ns, false, &route);
-        err = net_vif_route_change(ns, true, &route);
+    const struct nlattr_ *metric = netlink_attr_find(attrs, attrs_len, RTA_PRIORITY_);
+    if (metric != NULL && metric->nla_len >= sizeof(*metric) + 4)
+        memcpy(&route.metric, metric + 1, 4);
+    route.protocol = req->rtm_protocol;
+    route.scope = route.v6 ? RT_SCOPE_UNIVERSE_ : req->rtm_scope;
+    route.onlink = (req->rtm_flags & RTNH_F_ONLINK_NET_NS_) != 0;
+    if (hdr->nlmsg_type != RTM_NEWROUTE_)
+        return net_vif_route_change(ns, NET_VIF_ROUTE_DELETE, &route);
+    route.type = req->rtm_type;
+    if (route.type != NET_VIF_RTN_UNICAST && route.type != NET_VIF_RTN_BLACKHOLE &&
+            route.type != NET_VIF_RTN_UNREACHABLE && route.type != NET_VIF_RTN_PROHIBIT)
+        return _EOPNOTSUPP;
+    // `ip route change` is for one there already, which a deletion would find.
+    const bool replace = (hdr->nlmsg_flags & NLM_F_REPLACE_NET_NS_) != 0;
+    if (replace && !(hdr->nlmsg_flags & NLM_F_CREATE_NET_NS_))
+        return net_vif_route_change(ns, NET_VIF_ROUTE_CHANGE, &route);
+    return net_vif_route_change(ns, replace ? NET_VIF_ROUTE_REPLACE :
+            route.v6 || (hdr->nlmsg_flags & NLM_F_EXCL_NET_NS_) ? NET_VIF_ROUTE_ADD :
+            (hdr->nlmsg_flags & NLM_F_APPEND_NET_NS_) ? NET_VIF_ROUTE_APPEND : NET_VIF_ROUTE_PREPEND, &route);
+}
+
+// Which way one address is reached (`ip route get`), as rt_fill_info and
+// rt6_fill_node tell it.
+static int net_ns_route_get(struct fd *sock, struct net_namespace *ns, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len) {
+    if (payload_len < sizeof(struct rtmsg_))
+        return netlink_append_error(sock, hdr->nlmsg_seq, hdr, _EINVAL);
+    const struct rtmsg_ *req = payload;
+    const void *attrs = (const char *) payload + NLMSG_ALIGN(sizeof(*req));
+    size_t attrs_len = payload_len > NLMSG_ALIGN(sizeof(*req)) ? payload_len - NLMSG_ALIGN(sizeof(*req)) : 0;
+    const bool v6 = req->rtm_family == AF_INET6_;
+    const size_t size = v6 ? 16 : 4;
+    uint8_t dst[16] = {0};
+    int32_t oif = 0;
+    const struct nlattr_ *attr = netlink_attr_find(attrs, attrs_len, RTA_DST_);
+    if (attr != NULL && attr->nla_len >= sizeof(*attr) + size)
+        memcpy(dst, attr + 1, size);
+    const struct nlattr_ *from = netlink_attr_find(attrs, attrs_len, RTA_SRC_NET_NS_);
+    if (from != NULL && from->nla_len < sizeof(*from) + size)
+        from = NULL;
+    attr = netlink_attr_find(attrs, attrs_len, RTA_OIF_);
+    if (attr != NULL && attr->nla_len >= sizeof(*attr) + 4)
+        memcpy(&oif, attr + 1, 4);
+
+    struct net_vif_way way = {0};
+    static const uint8_t loopback6[16] = {[15] = 1};
+    const bool loop = v6 ? memcmp(dst, loopback6, 16) == 0 : dst[0] == 127;
+    int err = 0;
+    if (loop) {
+        way.local = way.has_src = true;
+        memcpy(way.src, dst, 16);
+        if (!atomic_load(&ns->lo_up))
+            err = _ENETUNREACH;
+    } else {
+        err = net_vif_way(ns, v6, dst, oif, &way);
     }
-    return err;
+    if (err != 0)
+        return netlink_append_error(sock, hdr->nlmsg_seq, hdr, err);
+
+    char out[256];
+    memset(out, 0, sizeof(out));
+    size_t len = sizeof(struct rtmsg_);
+    struct rtmsg_ *msg = (struct rtmsg_ *) out;
+    msg->rtm_family = v6 ? AF_INET6_ : AF_INET_;
+    msg->rtm_dst_len = v6 ? 128 : 32;
+    // (IPv4 names the main table whichever it was found in, and no metric.)
+    uint32_t table = way.local && v6 ? RT_TABLE_LOCAL_ : RT_TABLE_MAIN_;
+    msg->rtm_protocol = v6 ? (way.local ? RTPROT_KERNEL_ : way.protocol) : 0;
+    msg->rtm_table = (uint8_t) table;
+    msg->rtm_type = way.local ? RTN_LOCAL_ : way.broadcast ? RTN_BROADCAST_NET_NS_ : RTN_UNICAST_;
+    msg->rtm_scope = RT_SCOPE_UNIVERSE_;
+    // Made for the question, and not one of the table's.
+    msg->rtm_flags = v6 ? 0 : RTM_F_CLONED_NET_NS_ |
+        (way.local ? 0x80000000u : 0) | (way.broadcast ? 0x90000000u : 0);
+    err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_TABLE_, &table, sizeof(table));
+    if (err >= 0)
+        err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_DST_, dst, size);
+    static const uint8_t any[16];
+    if (err >= 0 && (from != NULL || v6)) {
+        msg->rtm_src_len = v6 ? 128 : 32;
+        err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_SRC_NET_NS_, from != NULL ? (const void *) (from + 1) : any, size);
+    }
+    int32_t through = way.local ? NET_NS_LO_INDEX : way.oif;
+    if (err >= 0)
+        err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_OIF_, &through, sizeof(through));
+    if (err >= 0 && way.has_src && from == NULL)
+        err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_PREFSRC_, way.src, size);
+    if (err >= 0 && way.has_gateway)
+        err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_GATEWAY_, way.gateway, size);
+    if (err >= 0 && way.metric != 0 && v6)
+        err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_PRIORITY_, &way.metric, sizeof(way.metric));
+    const uint8_t medium = 0;
+    if (err >= 0 && v6)
+        err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_PREF_NET_NS_, &medium, sizeof(medium));
+    uint32_t uid = user_ns_from_kuid_munged(current_user_ns(), current->uid);
+    if (err >= 0 && !v6)
+        err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_UID_NET_NS_, &uid, sizeof(uid));
+    if (err < 0)
+        return err;
+    return netlink_append_nlmsg(sock, RTM_NEWROUTE_, 0, hdr->nlmsg_seq, out, len);
 }
 
 // true when the request was one of this namespace's own to answer (*result
@@ -1609,14 +1906,14 @@ static bool net_ns_route_request(struct fd *sock, const struct nlmsghdr_ *hdr,
         case RTM_GETLINK_: {
             struct net_vif_info vifs[NET_NS_MAX_VIFS];
             if (hdr->nlmsg_flags & NLM_F_DUMP_) {
-                int err = 0;
-                if (family != AF_BRIDGE_) {
+                int err = 0, refused = link_dump_check(sock, payload, payload_len);
+                if (refused == 0 && family != AF_BRIDGE_) {
                     err = net_ns_append_lo_link(sock, ns, hdr->nlmsg_seq, NLM_F_MULTI_);
                     int n = net_vif_list(ns, vifs, NET_NS_MAX_VIFS);
                     for (int i = 0; err >= 0 && i < n && i < NET_NS_MAX_VIFS; i++)
                         err = net_ns_append_vif_link(sock, &vifs[i], RTM_NEWLINK_, NLM_F_MULTI_, hdr->nlmsg_seq);
                 }
-                *result = err < 0 ? err : netlink_append_done(sock, hdr->nlmsg_seq);
+                *result = err < 0 ? err : netlink_append_done_ex(sock, hdr->nlmsg_seq, 0, refused);
                 return true;
             }
             // One link, by index or by name.
@@ -1641,34 +1938,51 @@ static bool net_ns_route_request(struct fd *sock, const struct nlmsghdr_ *hdr,
             return true;
         }
         case RTM_GETADDR_: {
-            int err = 0;
-            if (atomic_load(&ns->lo_addr4) && (family == AF_UNSPEC || family == AF_INET_))
-                err = net_ns_append_lo_addr(sock, hdr->nlmsg_seq, false);
-            if (err >= 0 && atomic_load(&ns->lo_addr6) && (family == AF_UNSPEC || family == AF_INET6_))
-                err = net_ns_append_lo_addr(sock, hdr->nlmsg_seq, true);
+            struct route_dump dump;
+            int err = 0, refused = addr_dump_read(sock, ns, payload, payload_len, &dump);
+            if (refused < 0) {
+                *result = netlink_append_done_ex(sock, hdr->nlmsg_seq, dump.done_flags, refused);
+                return true;
+            }
+            const bool with_lo = dump.oif == 0 || dump.oif == NET_NS_LO_INDEX;
+            if (with_lo && atomic_load(&ns->lo_addr4) && (family == AF_UNSPEC || family == AF_INET_))
+                err = net_ns_append_lo_addr(sock, hdr->nlmsg_seq, dump.flags, false);
+            if (err >= 0 && with_lo && atomic_load(&ns->lo_addr6) && (family == AF_UNSPEC || family == AF_INET6_))
+                err = net_ns_append_lo_addr(sock, hdr->nlmsg_seq, dump.flags, true);
             struct net_vif_info vifs[NET_NS_MAX_VIFS];
             int n = net_vif_list(ns, vifs, NET_NS_MAX_VIFS);
             for (int i = 0; err >= 0 && i < n && i < NET_NS_MAX_VIFS; i++) {
-                for (int j = 0; err >= 0 && j < vifs[i].n_addrs; j++) {
+                for (int j = 0; err >= 0 && (dump.oif == 0 || dump.oif == vifs[i].index) && j < vifs[i].n_addrs; j++) {
                     const struct net_vif_addr *addr = &vifs[i].addrs[j];
                     if (family == AF_UNSPEC || family == (addr->v6 ? AF_INET6_ : AF_INET_))
-                        err = net_ns_append_vif_addr(sock, hdr->nlmsg_seq, &vifs[i], addr);
+                        err = net_ns_append_vif_addr(sock, hdr->nlmsg_seq, dump.flags, &vifs[i], j);
                 }
             }
-            *result = err < 0 ? err : netlink_append_done(sock, hdr->nlmsg_seq);
+            *result = err < 0 ? err : netlink_append_done_ex(sock, hdr->nlmsg_seq, dump.done_flags, 0);
             return true;
         }
         case RTM_GETROUTE_: {
             // The main table: what the links' addresses connect, and the
             // routes added. (The loopback's own are in the local table, which
             // is not listed here.)
+            if (!(hdr->nlmsg_flags & NLM_F_DUMP_)) {
+                *result = net_ns_route_get(sock, ns, hdr, payload, payload_len);
+                return true;
+            }
+            struct route_dump dump;
+            bool none;
+            int refused = route_dump_read(sock, ns, payload, payload_len, &dump, &none);
+            if (refused < 0 || none) {
+                *result = netlink_append_done_ex(sock, hdr->nlmsg_seq, dump.done_flags, refused);
+                return true;
+            }
             struct net_vif_route routes[NET_NS_MAX_VIFS * 2];
             int n = net_vif_routes(ns, routes, NET_NS_MAX_VIFS * 2);
             int err = 0;
             for (int i = 0; err >= 0 && i < n && i < NET_NS_MAX_VIFS * 2; i++)
                 if (family == AF_UNSPEC || family == (routes[i].v6 ? AF_INET6_ : AF_INET_))
-                    err = net_ns_append_vif_route(sock, hdr->nlmsg_seq, &routes[i], ns);
-            *result = err < 0 ? err : netlink_append_done(sock, hdr->nlmsg_seq);
+                    err = net_ns_append_vif_route(sock, hdr->nlmsg_seq, &routes[i], ns, &dump);
+            *result = err < 0 ? err : netlink_append_done_ex(sock, hdr->nlmsg_seq, dump.done_flags, 0);
             return true;
         }
         case RTM_NEWADDR_:

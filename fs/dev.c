@@ -164,6 +164,7 @@ static int misc_open(int major, int minor, struct fd *fd) {
     switch (minor) {
         case DEV_FUSE_MINOR: dev = &fuse_dev; break;
         case DEV_NTSYNC_MINOR: dev = &ntsync_dev; break;
+        case DEV_TUN_MINOR: dev = &tun_dev; break;
         default: return _ENXIO;
     }
     fd->ops = &dev->fd;

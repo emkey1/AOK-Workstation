@@ -95,6 +95,8 @@ static inline void list_remove_safe(struct list *item) {
     container_of(item, type, member)
 
 // Retrieves the first entry from the list, which is the entry following the head of the list.
+#define list_last_entry(list, type, member) \
+    list_entry((list)->prev, type, member)
 #define list_first_entry(list, type, member) \
     list_entry((list)->next, type, member)
 

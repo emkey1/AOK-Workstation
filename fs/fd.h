@@ -149,6 +149,13 @@ struct fd {
             // (IPV6_V6ONLY, as set: an IPv6 socket bound to the wildcard
             // without it takes IPv4's traffic for the port as well.)
             bool net_emul_v6only;
+            // A TCP connection on the loopback there or across a veth: its two
+            // ends know of one another by this (net_emul_paired), and this one
+            // may be reset, by the other or for want of it.
+            uint32_t net_emul_pair;
+            _Atomic bool net_emul_reset;
+            // What shutdown was asked of a stream socket: 1 reading, 2 writing.
+            _Atomic uint8_t shut;
             bool net_emul_icmp;
             int net_emul_icmp_fd;
             uint32_t net_emul_icmp_filter;
@@ -161,6 +168,13 @@ struct fd {
             // A raw ICMP socket's: where each message queued to it came from,
             // in order, for the address a receive reports (fs/sock/net_emul.c).
             struct net_emul_icmp_from *net_emul_icmp_from;
+            // An ICMP socket's: the port connect() named, which is nothing to
+            // it but what getpeername says; and a ping socket's id where the
+            // host's sockets have none (fs/sock/ping.c). In network order.
+            uint16_t icmp_peer_port;
+            _Atomic uint16_t ping_id;
+            // A TCP socket's connection through a tun (fs/net_stack.c).
+            struct net_stack_tie *_Atomic net_tie;
             int domain;
             int type;
             int protocol;
@@ -309,10 +323,8 @@ struct fd {
             // (there it is a hint for SO_REUSEPORT group selection, which a
             // stack is free to ignore).
             dword_t so_incoming_cpu;
-            // SO_PEEK_OFF, but only ever a value that asks for nothing: -1
-            // (disabled) or 0 (peek from the front, which is what AOK does).
-            // A positive offset is refused rather than stored -- see
-            // sys_setsockopt_guest_abi.
+            // SO_PEEK_OFF: how far into the queue the next MSG_PEEK of a stream
+            // starts, or negative for none (sock_peek_past).
             dword_t so_peek_off;
             // IP_RETOPTS: whether to attach received IP options to messages.
             // Darwin cannot deliver them, but the flag itself round-trips --

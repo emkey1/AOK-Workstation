@@ -1,0 +1,123 @@
+#include "fs/sock/sock_internal.h"
+
+// ---- Ping sockets on the machine's network ----------------------------------
+//
+// socket(AF_INET or AF_INET6, SOCK_DGRAM, IPPROTO_ICMP or ICMPV6). Linux and
+// Darwin both have them, and they are not the same thing. Linux's sends echo
+// requests alone, puts an id of its own in each (the socket's port, as
+// getsockname tells it) with the checksum, and hears the replies that have
+// that id. Darwin's carries what it is given as it is, and hears every ICMP
+// message the machine receives: another program's replies, and a loopback's
+// requests. So here is what makes one of the other. A private network
+// namespace's are not the host's at all (net_emul_icmp_send).
+
+bool sock_is_icmp(const struct fd *sock) {
+    return (sock->socket.domain == AF_INET_ && sock->socket.protocol == IPPROTO_ICMP) ||
+        (sock->socket.domain == AF_INET6_ && sock->socket.protocol == IPPROTO_ICMPV6);
+}
+
+#if !defined(__APPLE__)
+
+bool sock_is_host_ping(const struct fd *UNUSED(sock)) {
+    return false;
+}
+
+int sock_ping_named(struct fd *UNUSED(sock), uint16_t UNUSED(id)) {
+    return 0;
+}
+
+int sock_ping_request(struct fd *UNUSED(sock), const struct iovec *UNUSED(iov), size_t UNUSED(count)) {
+    return 0;
+}
+
+int sock_ping_heard(struct fd *UNUSED(sock)) {
+    return 1;
+}
+
+#else
+
+bool sock_is_host_ping(const struct fd *sock) {
+    return sock->socket.type == SOCK_DGRAM_ && sock->real_fd >= 0 && !sock->socket.net_emul && sock_is_icmp(sock);
+}
+
+int sock_ping_named(struct fd *sock, uint16_t id) {
+    // Started anywhere, for the other programs on the machine that ping.
+    static _Atomic uint32_t next;
+    if (atomic_load(&next) == 0) {
+        uint32_t none = 0;
+        atomic_compare_exchange_strong(&next, &none, arc4random() | 1);
+    }
+    if (sock->socket.ping_id != 0)
+        return _EINVAL;
+    while (id == 0)
+        id = htons((uint16_t) atomic_fetch_add(&next, 1));
+    uint16_t none = 0;
+    atomic_compare_exchange_strong(&sock->socket.ping_id, &none, id);
+    return 0;
+}
+
+// The first bytes of what an iovec array holds, out of it or into it.
+static void iov_front(const struct iovec *iov, size_t count, uint8_t *bytes, size_t len, bool into) {
+    for (size_t i = 0; i < count && len > 0; i++) {
+        size_t n = iov[i].iov_len < len ? iov[i].iov_len : len;
+        if (into)
+            memcpy(iov[i].iov_base, bytes, n);
+        else
+            memcpy(bytes, iov[i].iov_base, n);
+        bytes += n;
+        len -= n;
+    }
+}
+
+int sock_ping_request(struct fd *sock, const struct iovec *iov, size_t count) {
+    if (sock->socket.ping_id == 0)
+        (void) sock_ping_named(sock, 0);
+    size_t len = 0;
+    for (size_t i = 0; i < count; i++)
+        len += iov[i].iov_len;
+    if (len > UINT16_MAX)
+        return _EMSGSIZE;
+    uint8_t head[8];
+    if (len < sizeof(head))
+        return _EINVAL;
+    const bool v6 = sock->socket.domain == AF_INET6_;
+    iov_front(iov, count, head, sizeof(head), false);
+    if (head[0] != (v6 ? 128 : 8) || head[1] != 0)
+        return _EINVAL;
+    const uint16_t id = sock->socket.ping_id;
+    memcpy(head + 4, &id, 2);
+    head[2] = head[3] = 0;
+    iov_front(iov, count, head, sizeof(head), true);
+    if (v6)
+        return 0;       // the host has the addresses its checksum is over
+    uint32_t sum = 0;
+    size_t at = 0;
+    for (size_t i = 0; i < count; i++)
+        for (size_t j = 0; j < iov[i].iov_len; j++, at++) {
+            sum += (uint32_t) ((const uint8_t *) iov[i].iov_base)[j] << (at & 1 ? 0 : 8);
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+    head[2] = (uint8_t) (~sum >> 8);
+    head[3] = (uint8_t) ~sum;
+    iov_front(iov, count, head, sizeof(head), true);
+    return 0;
+}
+
+int sock_ping_heard(struct fd *sock) {
+    const uint8_t reply = sock->socket.domain == AF_INET6_ ? 129 : 0;
+    while (true) {
+        uint8_t head[8];
+        ssize_t n = recv(sock->real_fd, head, sizeof(head), MSG_PEEK | MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return errno == EAGAIN ? 0 : -1;
+        uint16_t id;
+        memcpy(&id, head + 4, 2);
+        if (n == sizeof(head) && head[0] == reply && head[1] == 0 && id != 0 && id == sock->socket.ping_id)
+            return 1;
+        (void) recv(sock->real_fd, head, sizeof(head), MSG_DONTWAIT);
+    }
+}
+
+#endif

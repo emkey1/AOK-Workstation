@@ -83,6 +83,12 @@ static void devtmpfs_repair_nodes(const char *point) {
             continue; // right type, some other rdev: leave it alone
         generic_mknodat(AT_PWD, path, fmt | dev_standard_nodes[i].mode, dev);
     }
+    char net[MAX_PATH], tun[MAX_PATH];
+    if (snprintf(net, sizeof(net), "%s/net", point) < (int) sizeof(net) &&
+            snprintf(tun, sizeof(tun), "%s/tun", net) < (int) sizeof(tun)) {
+        generic_mkdirat(AT_PWD, net, 0755);
+        generic_mknodat(AT_PWD, tun, S_IFCHR | 0666, dev_make(MISC_MAJOR, DEV_TUN_MINOR));
+    }
 }
 
 #define MS_SUPPORTED (MS_READONLY_|MS_NOSUID_|MS_NODEV_|MS_NOEXEC_|MS_REMOUNT_|MS_NOATIME_|MS_NODIRATIME_|MS_SILENT_|MS_RELATIME_|MS_STRICTATIME_)

@@ -7,6 +7,7 @@
 #include "fs/path.h"
 #include "fs/real.h"
 #include "fs/dev.h"
+#include "fs/devices.h"
 #include "fs/poll.h"
 #include "kernel/binfmt_misc.h"
 #include "kernel/fanotify.h"

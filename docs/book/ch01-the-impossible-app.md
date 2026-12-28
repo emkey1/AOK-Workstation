@@ -320,8 +320,9 @@ can calibrate.
 booted or which chroot you are standing in. A process can ask for a mount table,
 a user namespace, a pid namespace and a network of its own (all four arrived in
 559, and a sandbox like bubblewrap is built from them), but that network reaches
-no further than loopback and a veth pair to another sandbox, and so nothing
-container-shaped works. This is architectural, not a
+no further than loopback, a veth pair to another sandbox, or a program such as
+pasta that carries its packets out, and there is nothing to run a container
+engine's bridges on. This is architectural, not a
 missing feature; Chapter 21 shows the one place it is an advantage, and Chapter
 41 is honest about the rest.
 

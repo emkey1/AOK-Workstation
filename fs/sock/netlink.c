@@ -308,8 +308,9 @@ int netlink_deliver_datagram(struct fd *sock, const void *data, size_t len) {
     return err;
 }
 
-int netlink_append_done(struct fd *sock, uint32_t seq) {
-    int32_t status = 0;
+// `status` is what stopped the dump, or 0: Linux says it here, not in an
+// NLMSG_ERROR.
+int netlink_append_done_ex(struct fd *sock, uint32_t seq, uint16_t flags, int32_t status) {
     // The DONE terminating a dump MUST carry NLM_F_MULTI, like every other
     // part: sd-netlink only recognizes end-of-dump inside its
     // `nlmsg_flags & NLM_F_MULTI` branch (netlink-socket.c), so a bare DONE
@@ -324,8 +325,12 @@ int netlink_append_done(struct fd *sock, uint32_t seq) {
     // Sealed on both sides: the entries queued before it are closed into their
     // own datagram, and the DONE becomes another, which is the [entries][DONE]
     // shape Linux delivers. See netlink_reply_seal_locked.
-    return netlink_append_nlmsg_ex(sock, NLMSG_DONE_, NLM_F_MULTI_, seq,
+    return netlink_append_nlmsg_ex(sock, NLMSG_DONE_, NLM_F_MULTI_ | flags, seq,
             &status, sizeof(status), true, true);
+}
+
+int netlink_append_done(struct fd *sock, uint32_t seq) {
+    return netlink_append_done_ex(sock, seq, 0, 0);
 }
 
 static int sock_snapshot_push(struct sock_snapshot *snapshot, struct fd *fd) {
@@ -1430,10 +1435,12 @@ int netlink_handle_sendmsg(struct fd *sock, const struct msghdr *msg) {
     offset = 0;
     while (offset + sizeof(struct nlmsghdr_) <= req_len) {
         struct nlmsghdr_ *hdr = (struct nlmsghdr_ *) (req + offset);
-        if (hdr->nlmsg_len < sizeof(*hdr) || offset + hdr->nlmsg_len > req_len) {
-            err = netlink_append_error(sock, 0, hdr, _EINVAL);
+        // What is not a message ends the datagram, and nobody is told
+        // (netlink_rcv_skb). iproute2 sends a dump request with 128 bytes of
+        // zeroes behind it, and took the EINVAL these used to be answered with
+        // for the answer to its next request: no `ip addr flush` ever worked.
+        if (hdr->nlmsg_len < sizeof(*hdr) || hdr->nlmsg_len > req_len - offset)
             break;
-        }
         const void *payload = req + offset + NLMSG_HDRLEN;
         size_t payload_len = hdr->nlmsg_len - NLMSG_HDRLEN;
         // One request's reply is kept or dropped as a whole: see

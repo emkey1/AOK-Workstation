@@ -2,6 +2,7 @@
 #include <sys/event.h>
 #endif
 #include "fs/sock/sock_internal.h"
+#include "fs/net_stack.h"
 
 lock_t peer_lock = LOCK_INITIALIZER;
 
@@ -530,6 +531,85 @@ static bool sock_tcp_is_closed(struct fd *fd) {
 #endif
 }
 
+size_t sock_peek_offset(const struct fd *sock, int host_flags) {
+    int32_t offset = (int32_t) __atomic_load_n(&sock->socket.so_peek_off, __ATOMIC_RELAXED);
+    return (host_flags & MSG_PEEK) && sock->socket.type == SOCK_STREAM_ && offset > 0 ? (size_t) offset : 0;
+}
+
+void sock_peek_moved(struct fd *sock, bool peek, size_t n) {
+    int32_t offset = (int32_t) __atomic_load_n(&sock->socket.so_peek_off, __ATOMIC_RELAXED);
+    if (offset < 0 || n == 0)
+        return;
+    int64_t to = peek ? (int64_t) offset + (int64_t) n : (int64_t) offset - (int64_t) n;
+    __atomic_store_n(&sock->socket.so_peek_off, (dword_t) (to < 0 ? 0 : to > INT32_MAX ? INT32_MAX : to), __ATOMIC_RELAXED);
+}
+
+// Darwin peeks from the front alone, so what is before the offset is peeked at
+// too, into a buffer nobody reads, over and over.
+#define PEEK_SINK (64 * 1024)
+ssize_t sock_peek_past(struct fd *sock, struct msghdr *msg, size_t skip, int host_flags, bool *nap) {
+    size_t sink_size = skip / 512 > PEEK_SINK ? skip / 512 + 1 : PEEK_SINK;
+    size_t sinks = (skip + sink_size - 1) / sink_size;
+    struct iovec *iov = malloc((sinks + msg->msg_iovlen) * sizeof(*iov));
+    char *sink = malloc(sink_size);
+    ssize_t res = -1;
+    int err = ENOMEM;
+    *nap = false;
+    if (iov != NULL && sink != NULL) {
+        for (size_t i = 0, left = skip; i < sinks; i++) {
+            size_t n = left < sink_size ? left : sink_size;
+            iov[i] = (struct iovec) {.iov_base = sink, .iov_len = n};
+            left -= n;
+        }
+        memcpy(&iov[sinks], msg->msg_iov, (size_t) msg->msg_iovlen * sizeof(*iov));
+        struct msghdr all = *msg;
+        all.msg_iov = iov;
+        all.msg_iovlen = sinks + msg->msg_iovlen;
+        res = recvmsg(sock->real_fd, &all, host_flags);
+        err = errno;
+        msg->msg_namelen = all.msg_namelen;
+        msg->msg_controllen = all.msg_controllen;
+        msg->msg_flags = all.msg_flags;
+        if (res > (ssize_t) skip) {
+            res -= (ssize_t) skip;
+        } else if (res > 0) {
+            // All of it has been peeked at: the end, if there is no more to come.
+            struct pollfd read_side = {.fd = sock->real_fd, .events = POLLIN};
+#if defined(__APPLE__)
+            const short ended = POLLHUP;
+#else
+            const short ended = POLLHUP | POLLRDHUP;
+            read_side.events |= POLLRDHUP;
+#endif
+            if (host_poll_now(&read_side) && (read_side.revents & ended)) {
+                res = 0;
+            } else {
+                res = -1;
+                err = EAGAIN;
+                *nap = true;
+            }
+        }
+    }
+    free(iov);
+    free(sink);
+    errno = err;
+    return res;
+}
+
+// Is this a TCP socket with no connection, made or being made?
+bool sock_tcp_unconnected(struct fd *fd) {
+    if (fd->socket.net_emul)
+        return fd->socket.net_emul_dest_port == 0 || net_stack_no_connection(fd) || net_emul_pair_over(fd);
+#if defined(__APPLE__)
+    return sock_tcp_is_closed(fd);
+#else
+    struct tcp_info info;
+    socklen_t len = sizeof(info);
+    return (fd->socket.domain == AF_INET_ || fd->socket.domain == AF_INET6_) && fd->socket.type == SOCK_STREAM_ &&
+        getsockopt(fd->real_fd, IPPROTO_TCP, TCP_INFO, &info, &len) == 0 && info.tcpi_state == TCP_CLOSE;
+#endif
+}
+
 static int sock_poll(struct fd *fd) {
     if (sock_is_devlog_sink(fd))
         return POLL_WRITE;
@@ -573,7 +653,21 @@ static int sock_poll(struct fd *fd) {
     // now return.
     if (fd->socket.conn_dead)
         return POLL_ERR | POLL_HUP;
+    int through_tun = net_stack_poll(fd);
+    if (through_tun >= 0)
+        return through_tun;
     int types = realfs_poll(fd);
+    if ((types & POLL_READ) && sock_is_host_ping(fd)) {
+        int heard = sock_ping_heard(fd);
+        if (heard == 0)
+            types &= ~POLL_READ;
+        else if (heard < 0 && fd->socket.host_connect_error == 0)
+            fd->socket.host_connect_error = errno;  // (the look took it off the socket)
+    }
+    if (fd->socket.net_emul_pair != 0)
+        return net_emul_pair_poll(fd, types);
+    if (fd->socket.net_emul && fd->socket.host_connect_error != 0 && sock_net_emul_dgram(fd))
+        types |= POLL_ERR;      // (net_emul_dgram_error)
     // A unix stream or seqpacket socket that is not connected -- never was,
     // or only bound, or its connect() failed -- is POLLOUT|POLLHUP on Linux
     // (unix_poll: a connection-based socket in TCP_CLOSE hangs up; measured
@@ -583,7 +677,7 @@ static int sock_poll(struct fd *fd) {
     // desktop froze. Asked only when the host reported nothing, which a
     // connected socket almost never does (it is writable), and never of a
     // listener, which Linux also reports as nothing.
-    if (types == 0 && fd->socket.domain == AF_LOCAL_ && !fd->socket.listening &&
+    if (types == 0 && (fd->socket.domain == AF_LOCAL_ || fd->socket.net_emul) && !fd->socket.listening &&
             (fd->socket.type == SOCK_STREAM_ || fd->socket.type == SOCK_SEQPACKET_)) {
         struct sockaddr_storage peer;
         socklen_t peer_len = sizeof(peer);
@@ -636,14 +730,26 @@ static int sock_poll(struct fd *fd) {
     // peer's full close, which is why it is asked second. Only for
     // connection-oriented sockets: on a datagram socket a zero-length send
     // would put an empty datagram on the wire.
+    bool tcp_over = false;
     if ((types & POLL_HUP) &&
             (fd->socket.type == SOCK_STREAM_ || fd->socket.type == SOCK_SEQPACKET_)) {
         types &= ~POLL_HUP;
         struct pollfd read_side = {.fd = fd->real_fd, .events = POLLIN};
         if (host_poll_now(&read_side) && (read_side.revents & POLLHUP)) {
             types |= POLL_RDHUP;
-            if (send(fd->real_fd, "", 0, MSG_DONTWAIT) < 0 && errno == EPIPE)
+            if (send(fd->real_fd, "", 0, MSG_DONTWAIT) < 0 && errno == EPIPE) {
                 types |= POLL_HUP;
+                // TCP that is over can be read and written without waiting, and
+                // says so of an error it has yet to report.
+                if (fd->socket.domain == AF_INET_ || fd->socket.domain == AF_INET6_) {
+                    int error = 0;
+                    socklen_t len = sizeof(error);
+                    if (fd->socket.host_connect_error == 0 && sock_host_so_error(fd->real_fd, &error, &len) == 0)
+                        fd->socket.host_connect_error = error;
+                    types |= POLL_READ | (fd->socket.host_connect_error != 0 ? POLL_ERR : 0);
+                    tcp_over = true;
+                }
+            }
         }
     }
 #if defined(__APPLE__)
@@ -655,6 +761,8 @@ static int sock_poll(struct fd *fd) {
     if ((types & POLL_WRITE) && !socket_tcp_connect_write_ready(fd))
         types &= ~POLL_WRITE;
 #endif
+    if (tcp_over)
+        types |= POLL_WRITE;
     if (fd->socket.ipv6_recverr && fd->socket.ipv6_recverr_fd >= 0) {
         struct pollfd err_pfd = {
             .fd = fd->socket.ipv6_recverr_fd,
@@ -692,6 +800,9 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
     }
     if (fd->real_fd < 0)
         return _EOPNOTSUPP;
+    // As for netlink above: a read of nothing is over before it looks.
+    if (size == 0)
+        return 0;
     if (fd->socket.domain == AF_LOCAL_) {
         // The peer handshake waits with none of the guest's timeout, so an
         // interruption there is an untimed wait's: restartable.
@@ -711,6 +822,7 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
     struct msghdr dgram_msg = {.msg_iov = dgram_iov, .msg_iovlen = 2};
     bool unix_seqpacket = sock_is_unix_seqpacket(fd);
     struct unix_seqpacket_hdr seq_hdr = {};
+    const bool host_ping = sock_is_host_ping(fd);
     ssize_t res = 0;
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
@@ -724,6 +836,10 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
                 struct iovec room = {.iov_base = buf, .iov_len = size};
                 struct msghdr one = {.msg_iov = &room, .msg_iovlen = 1};
                 res = unix_seqpacket_recvmsg(fd, &one, 0, &seq_hdr);
+            } else if (host_ping && (res = sock_ping_heard(fd)) <= 0) {
+                if (res == 0)
+                    errno = EAGAIN;
+                res = -1;
             } else {
                 res = read(fd->real_fd, buf, size);
             }
@@ -817,6 +933,7 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
     }
     if (fd->urgent_held && res > 0)
         sock_urgent_passed(fd, (size_t) res);
+    sock_peek_moved(fd, false, (size_t) res);
     sock_trace("read", fd, res, 0);
     if (res == 0)
         sock_x11_event("read-eof", fd, 0, 0, size);
@@ -870,12 +987,31 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
     if (fd->socket.net_emul_icmp)
         return net_emul_icmp_send(fd, buf, size, NULL);
     if (fd->socket.net_emul && sock_net_emul_dgram(fd)) {
-        bool drop;
-        int emul_err = net_emul_send_dest(fd, false, &emul_dest, &emul_dest_len, &emul_to, &drop);
+        enum net_emul_to to;
+        struct net_stack_ends ends;
+        int emul_err = net_emul_send_dest(fd, false, &emul_dest, &emul_dest_len, &to, &ends);
+        if (emul_err == 0 && to == NET_EMUL_TO_STACK)
+            emul_err = net_stack_udp_send(&ends, buf, size);
         if (emul_err < 0)
             return emul_err;
-        if (drop)
+        if (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_STACK)
             return (ssize_t) size;
+        emul_to = to == NET_EMUL_TO_ADDR;
+    }
+    if (sock_is_host_ping(fd)) {
+        void *own = malloc(size != 0 ? size : 1);
+        if (own == NULL)
+            return _ENOMEM;
+        memcpy(own, buf, size);
+        struct iovec iov = {.iov_base = own, .iov_len = size};
+        ssize_t sent = sock_ping_request(fd, &iov, 1);
+        if (sent == 0) {
+            sent = send(fd->real_fd, own, size, 0);
+            if (sent < 0)
+                sent = errno_map();
+        }
+        free(own);
+        return sent;
     }
     if (inet_dgram_send_wanted(fd, 0, NULL)) {
         struct iovec iov = {.iov_base = (void *) buf, .iov_len = size};
@@ -912,6 +1048,8 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
                 res = udp_host_sendmsg(fd, &one, 0);
             } else {
                 res = write(fd->real_fd, (const char *) buf + sent, size - sent);
+                if (res < 0 && net_emul_pair_takes(fd, errno))
+                    res = (ssize_t) (size - sent);
             }
             if (res >= 0) {
                 if (!send_all)
@@ -982,6 +1120,96 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
     return res;
 }
 
+// The requests ifconfig and older VPN clients set a link up with.
+static bool net_ns_if_sets(int cmd) {
+    return cmd == SIOCSIFADDR_ || cmd == SIOCSIFNETMASK_ || cmd == SIOCSIFBRDADDR_ || cmd == SIOCSIFDSTADDR_ ||
+        cmd == SIOCSIFNAME_ || cmd == SIOCSIFHWADDR_ || cmd == SIOCSIFTXQLEN_;
+}
+
+static int net_ns_if_set(struct net_namespace *ns, int cmd, const char *name, const struct ifreq_ *ifreq) {
+    // The queue's length is for the machine's own root (dev_ioctl), here too.
+    if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_) || cmd == SIOCSIFTXQLEN_)
+        return _EPERM;
+    const bool lo = strcmp(name, "lo") == 0;
+    struct net_vif_info vif;
+    if (!lo && net_vif_get(ns, 0, name, &vif) != 0)
+        return _ENODEV;
+    if (cmd == SIOCSIFNAME_) {
+        char to[IFNAMSIZ_ + 1] = "";
+        memcpy(to, &ifreq->ifr_ifru, IFNAMSIZ_);
+        if (to[0] == '\0')
+            return _EINVAL;
+        // ("lo" keeps its name, which Linux would let it change.)
+        if (lo || strcmp(to, "lo") == 0)
+            return lo && strcmp(to, "lo") == 0 ? 0 : lo ? _EBUSY : _EEXIST;
+        return net_vif_change(ns, vif.index, &(struct net_vif_change) {.up = -1, .name = to});
+    }
+    if (cmd == SIOCSIFHWADDR_) {
+        const uint8_t *mac = (const uint8_t *) ifreq->ifr_ifru.addr.data;
+        if (ifreq->ifr_ifru.addr.family != (lo ? ARPHRD_LOOPBACK_ : vif.ether ? ARPHRD_ETHER_ : ARPHRD_NONE_))
+            return _EINVAL;
+        if (lo)
+            return 0;
+        if (!vif.ether)
+            return _EOPNOTSUPP;
+        if (mac[0] & 1)
+            return _EADDRNOTAVAIL;
+        return net_vif_change(ns, vif.index, &(struct net_vif_change) {.up = -1, .mac = mac});
+    }
+    const struct sockaddr_in_ *in = (const struct sockaddr_in_ *) &ifreq->ifr_ifru.addr;
+    const uint8_t *addr = (const uint8_t *) &in->sin_addr;
+    if (cmd == SIOCSIFADDR_) {
+        if (in->sin_family != AF_INET_ || addr[0] >= 224)
+            return _EINVAL;
+        if (lo) {
+            // (Its address is 127.0.0.1 or none.)
+            if (in->sin_addr != 0 && in->sin_addr != htonl(INADDR_LOOPBACK))
+                return _EINVAL;
+            atomic_store(&ns->lo_addr4, in->sin_addr != 0);
+            return 0;
+        }
+        return net_vif_set_address4(ns, vif.index, NET_VIF_ADDR4_LOCAL, addr);
+    }
+    if (lo && !atomic_load(&ns->lo_addr4))
+        return _EADDRNOTAVAIL;
+    uint32_t mask = ntohl(in->sin_addr);
+    if (cmd == SIOCSIFNETMASK_ && (~mask & (~mask + 1)) != 0)
+        return _EINVAL;             // ones after zeroes
+    if (cmd == SIOCSIFDSTADDR_ && addr[0] >= 224)
+        return _EINVAL;
+    return lo ? 0 : net_vif_set_address4(ns, vif.index,
+            cmd == SIOCSIFNETMASK_ ? NET_VIF_ADDR4_MASK :
+            cmd == SIOCSIFDSTADDR_ ? NET_VIF_ADDR4_PEER : NET_VIF_ADDR4_BROADCAST, addr);
+}
+
+// SIOCSIFADDR and SIOCDIFADDR of an IPv6 socket, whose argument is another.
+static int net_ns_if_set6(struct net_namespace *ns, int cmd, const void *arg) {
+    struct {
+        uint8_t addr[16];
+        dword_t prefix;
+        int_t index;
+    } req;
+    memcpy(&req, arg, sizeof(req));
+    if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+        return _EPERM;
+    if (req.prefix > 128)
+        return _EINVAL;
+    if (req.index == NET_NS_LO_INDEX) {
+        static const uint8_t lo6[16] = {[15] = 1};
+        if (memcmp(req.addr, lo6, 16) != 0)
+            return cmd == SIOCSIFADDR_ ? _EINVAL : _EADDRNOTAVAIL;
+        atomic_store(&ns->lo_addr6, cmd == SIOCSIFADDR_);
+        return 0;
+    }
+    struct net_vif_info vif;
+    if (net_vif_get(ns, req.index, NULL, &vif) != 0)
+        return _ENODEV;
+    struct net_vif_addr addr = {.v6 = true, .prefix = (uint8_t) req.prefix};
+    memcpy(addr.addr, req.addr, 16);
+    memcpy(addr.dst, req.addr, 16);
+    return net_vif_address(ns, req.index, cmd == SIOCSIFADDR_, &addr, false);
+}
+
 // The interface ioctls for a socket of a private network namespace
 // (kernel/net_ns.h): "lo", index 1, and the namespace's veth and dummy links
 // (fs/net_vif.h). *handled is false for a command that is not one of them.
@@ -1043,12 +1271,14 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
     }
     if (cmd != SIOCGIFINDEX_ && cmd != SIOCGIFFLAGS_ && cmd != SIOCSIFFLAGS_ && cmd != SIOCGIFTXQLEN_ && cmd != SIOCGIFMTU_ && cmd != SIOCSIFMTU_ &&
             cmd != SIOCGIFMETRIC_ && cmd != SIOCGIFHWADDR_ && cmd != SIOCGIFADDR_ &&
-            cmd != SIOCGIFDSTADDR_ && cmd != SIOCGIFBRDADDR_ && cmd != SIOCGIFNETMASK_) {
+            cmd != SIOCGIFDSTADDR_ && cmd != SIOCGIFBRDADDR_ && cmd != SIOCGIFNETMASK_ && !net_ns_if_sets(cmd)) {
         *handled = false;
         return 0;
     }
     char name[IFNAMSIZ_ + 1] = "";
     memcpy(name, ifreq->ifr_name, IFNAMSIZ_);
+    if (net_ns_if_sets(cmd))
+        return net_ns_if_set(ns, cmd, name, ifreq);
     if (strcmp(name, "lo") != 0) {
         struct net_vif_info *vif = &vifs[0];
         if (net_vif_get(ns, 0, name, vif) != 0)
@@ -1056,7 +1286,7 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
         switch (cmd) {
             case SIOCGIFINDEX_: ifreq->ifr_ifru.ifindex = vif->index; return 0;
             case SIOCGIFFLAGS_: {
-                unsigned flags = IFF_BROADCAST_LINUX_ | (vif->kind == NET_VIF_DUMMY ? IFF_NOARP_LINUX_ : IFF_MULTICAST_LINUX_);
+                unsigned flags = net_vif_linux_flags(vif);
                 if (vif->up)
                     flags |= IFF_UP_LINUX_;
                 if (vif->lower_up)
@@ -1078,12 +1308,12 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
                 struct net_vif_change change = {.up = -1, .mtu = (unsigned) ifreq->ifr_ifru.mtu};
                 return net_vif_change(ns, vif->index, &change);
             }
-            case SIOCGIFTXQLEN_: ifreq->ifr_ifru.qlen = 1000; return 0;
+            case SIOCGIFTXQLEN_: ifreq->ifr_ifru.qlen = (int) vif->qlen; return 0;
             case SIOCGIFMTU_: ifreq->ifr_ifru.mtu = (int) vif->mtu; return 0;
             case SIOCGIFMETRIC_: ifreq->ifr_ifru.metric = 0; return 0;
             case SIOCGIFHWADDR_:
                 memset(&ifreq->ifr_ifru, 0, sizeof(ifreq->ifr_ifru));
-                ifreq->ifr_ifru.addr.family = ARPHRD_ETHER_;
+                ifreq->ifr_ifru.addr.family = vif->ether ? ARPHRD_ETHER_ : ARPHRD_NONE_;
                 memcpy(ifreq->ifr_ifru.addr.data, vif->mac, 6);
                 return 0;
         }
@@ -1094,12 +1324,15 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
                 addr = &vif->addrs[i];
         if (addr == NULL)
             return _EADDRNOTAVAIL;
-        uint32_t a, mask = addr->prefix == 0 ? 0 : htonl(0xffffffffu << (32 - addr->prefix));
-        memcpy(&a, addr->addr, 4);
+        uint32_t mask = addr->prefix == 0 ? 0 : htonl(0xffffffffu << (32 - addr->prefix));
         struct sockaddr_in_ *in = (struct sockaddr_in_ *) &ifreq->ifr_ifru.addr;
         memset(&ifreq->ifr_ifru, 0, sizeof(ifreq->ifr_ifru));
         in->sin_family = AF_INET_;
-        in->sin_addr = cmd == SIOCGIFNETMASK_ ? mask : cmd == SIOCGIFBRDADDR_ ? (a | ~mask) : a;
+        if (cmd == SIOCGIFNETMASK_)
+            in->sin_addr = mask;
+        else
+            memcpy(&in->sin_addr, cmd == SIOCGIFBRDADDR_ ? addr->broadcast :
+                   cmd == SIOCGIFDSTADDR_ ? addr->dst : addr->addr, 4);
         return 0;
     }
     switch (cmd) {
@@ -1137,7 +1370,8 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
     struct sockaddr_in_ *in = (struct sockaddr_in_ *) &ifreq->ifr_ifru.addr;
     memset(&ifreq->ifr_ifru, 0, sizeof(ifreq->ifr_ifru));
     in->sin_family = AF_INET_;
-    in->sin_addr = cmd == SIOCGIFNETMASK_ ? htonl(0xff000000u) : htonl(INADDR_LOOPBACK);
+    in->sin_addr = cmd == SIOCGIFNETMASK_ ? htonl(0xff000000u) :
+        cmd == SIOCGIFBRDADDR_ ? 0 : htonl(INADDR_LOOPBACK);
     return 0;
 }
 
@@ -1158,6 +1392,8 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
         return f_install(ns, O_CLOEXEC_);
     }
     if (fd->socket.net_ns != NULL) {
+        if (fd->socket.domain == AF_INET6_ && (cmd == SIOCSIFADDR_ || cmd == SIOCDIFADDR_))
+            return net_ns_if_set6(fd->socket.net_ns, cmd, arg);
         bool handled;
         int err = net_ns_if_ioctl(fd->socket.net_ns, cmd, arg, &handled);
         if (handled)
@@ -1291,6 +1527,14 @@ static ssize_t sock_ioctl_size(int cmd) {
         case SIOCGIFINDEX_:
         case SIOCGIFFLAGS_:
         case SIOCSIFFLAGS_:
+        case SIOCSIFADDR_:
+        case SIOCDIFADDR_:
+        case SIOCSIFNETMASK_:
+        case SIOCSIFDSTADDR_:
+        case SIOCSIFTXQLEN_:
+        case SIOCSIFBRDADDR_:
+        case SIOCSIFNAME_:
+        case SIOCSIFHWADDR_:
         case SIOCGIFTXQLEN_:
         case SIOCGIFMTU_:
         case SIOCSIFMTU_:
@@ -1379,14 +1623,12 @@ static int sock_close(struct fd *fd) {
         close(fd->socket.ipv6_recverr_fd);
         fd->socket.ipv6_recverr_fd = -1;
     }
+    net_stack_closing(fd);
+    net_emul_unpaired(fd);
     if (fd->socket.net_emul)
         net_emul_release(fd);
-    if (fd->socket.net_emul_icmp) {
-        close(fd->socket.net_emul_icmp_fd);
-        free(fd->socket.net_emul_icmp_from);
-        fd->socket.net_emul_icmp_from = NULL;
-        fd->socket.net_emul_icmp = false;
-    }
+    if (fd->socket.net_emul_icmp)
+        net_emul_icmp_close(fd);
     net_ns_release(fd->socket.net_ns);
     fd->socket.net_ns = NULL;
     sockopt_kept_free(fd);

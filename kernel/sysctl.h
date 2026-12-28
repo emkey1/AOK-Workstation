@@ -18,10 +18,12 @@ extern sysctl_t sysctl_protected_hardlinks;
 extern sysctl_t sysctl_protected_fifos;
 extern sysctl_t sysctl_protected_regular;
 extern sysctl_t sysctl_pipe_max_size;
-extern sysctl_t sysctl_bindv6only;           // net.ipv6.
 extern sysctl_t sysctl_tcp_keepalive_time;   // net.ipv4., as are these
 extern sysctl_t sysctl_tcp_keepalive_intvl;
 extern sysctl_t sysctl_tcp_keepalive_probes;
+
+// net.ipv6.bindv6only, of the calling task's network namespace.
+bool sysctl_bindv6only(void);
 
 // net.ipv4.tcp_congestion_control: what a new TCP socket has, one of
 // tcp_congestion_known's.

@@ -1,6 +1,7 @@
 #include <limits.h>
 #include "fs/fasync.h"
 #include "fs/sock/sock_internal.h"
+#include "fs/net_stack.h"
 
 #ifndef IOV_MAX
 #define IOV_MAX 1024 // glibc only exposes IOV_MAX under _XOPEN_SOURCE
@@ -184,6 +185,7 @@ struct guest_msghdr_marshaled {
     guest_addr_t msg_control;
     uint_t msg_controllen;
     int_t msg_flags;
+    bool no_iov;        // the guest gave none, and msg_iovlen counts the empty one given it
 };
 
 
@@ -253,7 +255,7 @@ static int write_guest_msghdr(guest_addr_t msghdr_addr, enum guest_abi abi, cons
             .msg_name = msg->msg_name,
             .msg_namelen = msg->msg_namelen,
             .msg_iov = msg->msg_iov,
-            .msg_iovlen = msg->msg_iovlen,
+            .msg_iovlen = msg->no_iov ? 0 : msg->msg_iovlen,
             .msg_control = msg->msg_control,
             .msg_controllen = msg->msg_controllen,
             .msg_flags = msg->msg_flags,
@@ -265,12 +267,26 @@ static int write_guest_msghdr(guest_addr_t msghdr_addr, enum guest_abi abi, cons
         .msg_name = msg->msg_name,
         .msg_namelen = msg->msg_namelen,
         .msg_iov = msg->msg_iov,
-        .msg_iovlen = msg->msg_iovlen,
+        .msg_iovlen = msg->no_iov ? 0 : msg->msg_iovlen,
         .msg_control = msg->msg_control,
         .msg_controllen = msg->msg_controllen,
         .msg_flags = msg->msg_flags,
     };
     return user_write(msghdr_addr, &raw, sizeof(raw)) ? _EFAULT : 0;
+}
+
+// A message may have no buffers at all, as when pasta looks who has sent it one
+// before it says where the rest is to go. Darwin has EMSGSIZE for that, so it is
+// one buffer with no room.
+static struct guest_iovec_ *read_guest_iovecs(struct guest_msghdr_marshaled *msg, enum guest_abi abi) {
+    if (msg->msg_iovlen != 0)
+        return user_read_iovecs_abi(current, abi, msg->msg_iov, msg->msg_iovlen);
+    struct guest_iovec_ *none = calloc(1, sizeof(*none));
+    if (none == NULL)
+        return ERR_PTR(_ENOMEM);
+    msg->msg_iovlen = 1;
+    msg->no_iov = true;
+    return none;
 }
 
 size_t guest_cmsg_hdr_size(enum guest_abi abi) {
@@ -662,25 +678,27 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         msg.msg_name = NULL;
     }
     // Loopback in a private network namespace: as in sendto.
-    bool net_emul_drop = false;
+    bool net_emul_drop = false, to_stack = false;
+    struct net_stack_ends ends;
     // Connected to port 0, which the host could only stand in for: Linux
     // sends to port 0, where nothing listens, so this is sent as far as the
     // sender is told, and nothing reaches the stand-in (sys_connect_common).
     if (msg.msg_name == NULL && sock->socket.inet_port0_peer)
         net_emul_drop = true;
     if (sock->socket.net_emul && !sock->socket.net_emul_icmp) {
-        bool use_addr;
+        enum net_emul_to to;
         uint_t name_len = msg.msg_name != NULL ? msg.msg_namelen : 0;
-        int emul_err = net_emul_send_dest(sock, msg.msg_name != NULL, &msg_name, &name_len,
-                &use_addr, &net_emul_drop);
+        int emul_err = net_emul_send_dest(sock, msg.msg_name != NULL, &msg_name, &name_len, &to, &ends);
         if (emul_err < 0)
             return emul_err;
-        msg.msg_name = use_addr ? &msg_name : NULL;
-        msg.msg_namelen = use_addr ? name_len : 0;
+        net_emul_drop = to == NET_EMUL_TO_NOBODY;
+        to_stack = to == NET_EMUL_TO_STACK;
+        msg.msg_name = to == NET_EMUL_TO_ADDR ? &msg_name : NULL;
+        msg.msg_namelen = to == NET_EMUL_TO_ADDR ? name_len : 0;
     }
 
     // msg_iovec
-    struct guest_iovec_ *msg_iov_fake = user_read_iovecs_abi(current, abi, msg_fake.msg_iov, msg_fake.msg_iovlen);
+    struct guest_iovec_ *msg_iov_fake = read_guest_iovecs(&msg_fake, abi);
     if (IS_ERR(msg_iov_fake))
         return PTR_ERR(msg_iov_fake);
     if (net_emul_drop) {
@@ -746,8 +764,9 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         err = netlink_handle_sendmsg(sock, &msg);
         goto out_free_iov;
     }
-    // ICMP in a private network namespace: one message, answered here.
-    if (sock->socket.net_emul_icmp) {
+    // ICMP in a private network namespace: one message, answered here. And a
+    // datagram that leaves it through a tun.
+    if (sock->socket.net_emul_icmp || to_stack) {
         size_t total = 0;
         for (size_t i = 0; i < (size_t) msg.msg_iovlen; i++)
             total += msg_iov[i].iov_len;
@@ -760,9 +779,20 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             memcpy(whole + at, msg_iov[i].iov_base, msg_iov[i].iov_len);
             at += msg_iov[i].iov_len;
         }
-        err = (int_t) net_emul_icmp_send(sock, whole, total, msg.msg_name);
+        if (to_stack) {
+            err = net_stack_udp_send(&ends, whole, total);
+            if (err == 0)
+                err = (int_t) total;
+        } else {
+            err = (int_t) net_emul_icmp_send(sock, whole, total, msg.msg_name);
+        }
         free(whole);
         goto out_free_iov;
+    }
+    if (sock_is_host_ping(sock)) {
+        err = sock_ping_request(sock, msg.msg_iov, (size_t) msg.msg_iovlen);
+        if (err < 0)
+            goto out_free_iov;
     }
 
     // msg_control
@@ -937,6 +967,11 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                 send_res = udp_host_sendmsg(sock, host_msg, real_flags);
             else {
                 send_res = sendmsg(sock->real_fd, host_msg, real_flags);
+                if (send_res < 0 && net_emul_pair_takes(sock, errno)) {
+                    send_res = 0;
+                    for (int i = 0; i < (int) host_msg->msg_iovlen; i++)
+                        send_res += (ssize_t) host_msg->msg_iov[i].iov_len;
+                }
                 if (send_res < 0)
                     errno = host_unreachable_errno(host_msg->msg_name, errno);
             }
@@ -1312,6 +1347,41 @@ static void extra_orig_dst(struct extra_cmsgs *extra, struct fd *sock, const voi
     }
 }
 
+// Where a datagram in a private network namespace was sent to: read off its
+// sender's address, as the host names it, since its host socket is no inet one.
+static void extra_emul_dst(struct extra_cmsgs *extra, struct fd *sock, const struct msghdr *msg) {
+    const unsigned wants = sock->socket.wants;
+    bool v6;
+    uint8_t dst[16];
+    int index;
+    if (!(wants & (SOCK_WANTS_DST4 | SOCK_WANTS_DST6 | SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6)) ||
+            msg->msg_name == NULL || !net_emul_dgram_to(sock, msg->msg_name, msg->msg_namelen, &v6, dst, &index))
+        return;
+    if (!v6 && (wants & SOCK_WANTS_DST4))
+        extra_orig_dst(extra, sock, dst, false);
+    if (!v6 && (wants & SOCK_WANTS_PKTINFO4)) {
+        uint8_t info[12];
+        memcpy(info, &index, 4);
+        memcpy(info + 4, dst, 4);
+        memcpy(info + 8, dst, 4);
+        extra_add(extra, IPPROTO_IP, IP_PKTINFO_, info, sizeof(info));
+    }
+    if (sock->socket.domain != AF_INET6_)
+        return;
+    uint8_t info6[20] = {0};
+    if (v6) {
+        memcpy(info6, dst, 16);
+    } else {
+        info6[10] = info6[11] = 0xff;
+        memcpy(info6 + 12, dst, 4);
+    }
+    memcpy(info6 + 16, &index, 4);
+    if (wants & SOCK_WANTS_DST6)
+        extra_orig_dst(extra, sock, info6, true);
+    if (wants & SOCK_WANTS_PKTINFO6)
+        extra_add(extra, IPPROTO_IPV6, 50 /* IPV6_PKTINFO */, info6, sizeof(info6));
+}
+
 // The host's packet information, asked for but not by the guest.
 static bool host_cmsg_unasked(const struct fd *sock, const struct cmsghdr *cmsg) {
     unsigned wants = sock->socket.wants;
@@ -1330,6 +1400,8 @@ static void recvmsg_collect_extra(struct fd *sock, enum guest_abi abi, struct ms
         ssize_t got, struct extra_cmsgs *extra) {
     unsigned wants = sock->socket.wants;
     extra->count = 0;
+    if (sock_net_emul_dgram(sock) && !sock->socket.net_emul_icmp)
+        extra_emul_dst(extra, sock, msg);
     // (Packet information is the host's to say, but for IPv4's at an IPv6
     // socket.)
     if (!(wants & SOCK_WANTS_EXTRA) &&
@@ -1380,6 +1452,12 @@ static void recvmsg_collect_extra(struct fd *sock, enum guest_abi abi, struct ms
 #endif
         }
     }
+    // (Its message has been received and is still the one at the front.)
+    int32_t ttl = (wants & SOCK_WANTS_TTL) && got >= 0 ? net_emul_icmp_ttl(sock) : -1;
+    if (ttl >= 0 && sock->socket.domain == AF_INET6_)
+        extra_add(extra, IPPROTO_IPV6, IPV6_HOPLIMIT_, &ttl, sizeof(ttl));
+    else if (ttl >= 0)
+        extra_add(extra, IPPROTO_IP, IP_TTL_, &ttl, sizeof(ttl));
     if ((wants & SOCK_WANTS_INQ) && stream && !local) {
         // What is left to be read, or 1 for the end of the stream.
         int left = 0;
@@ -1610,18 +1688,14 @@ static int_t recvmsg_netlink(struct fd *sock, int_t flags, guest_addr_t msghdr_a
     return res;
 }
 
-// After recvmsg's read on an AF_LOCAL datagram socket: the fields the host
-// changed in its own msghdr copied back, the in-band header taken off the
-// front -- the sender's credentials, and a parcel of descriptors on a real
-// read -- and MSG_TRUNC decided by the caller's buffers alone.
-static void recvmsg_unix_dgram_done(struct msghdr *msg, const struct msghdr *host_recv_msg,
-        struct iovec *dgram_iov, const struct unix_dgram_cred_hdr *dgram_hdr, int_t flags,
+// More than any datagram holds: a unix one is bounded by its sender's SO_SNDBUF.
+#define DGRAM_LONGEST (256 * 1024)
+
+// After recvmsg's read on an AF_LOCAL datagram socket: the in-band header taken
+// off the front, which is the sender's credentials, and a parcel of descriptors
+// on a real read.
+static void recvmsg_unix_dgram_done(const struct unix_dgram_cred_hdr *dgram_hdr, int_t flags,
         ssize_t *res, bool *have_dgram_cred, struct scm **dgram_scm) {
-    // Copy back the fields the kernel mutates in the msghdr it was given.
-    msg->msg_namelen = host_recv_msg->msg_namelen;
-    msg->msg_controllen = host_recv_msg->msg_controllen;
-    msg->msg_flags = host_recv_msg->msg_flags;
-    free(dgram_iov);
     if (*res >= (ssize_t) sizeof(*dgram_hdr) && dgram_hdr->magic == UNIX_DGRAM_CRED_MAGIC) {
         *res -= sizeof(*dgram_hdr);
         *have_dgram_cred = true;
@@ -1632,24 +1706,26 @@ static void recvmsg_unix_dgram_done(struct msghdr *msg, const struct msghdr *hos
             *dgram_scm = flags & MSG_PEEK_ ? unix_dgram_scm_copy(dgram_hdr->scm_cookie)
                 : unix_dgram_scm_take(dgram_hdr->scm_cookie);
     }
-    // Recompute MSG_TRUNC from the guest's point of view. The 16-byte
-    // in-band cred header consumes one host iov, so the host's own
-    // MSG_TRUNC reflects truncation against (header + caller buffers),
-    // not the caller's buffers alone -- and on macOS it comes back set
-    // even for a datagram that fit (an input MSG_TRUNC the host echoes).
-    // A spurious MSG_TRUNC on the notify socket is FATAL: systemd treats
-    // it as "Received notify message exceeded maximum size" and drops
-    // every sd_notify READY=1, so journald/udevd/etc. never leave
-    // "activating" and boot wedges before basic.target. Set MSG_TRUNC iff
-    // the delivered payload actually exceeded the caller's total buffer.
-    if (*res >= 0) {
-        size_t caller_cap = 0;
-        for (size_t i = 0; i < (size_t) msg->msg_iovlen; i++)
-            caller_cap += msg->msg_iov[i].iov_len;
-        if ((size_t) *res > caller_cap)
-            msg->msg_flags |= MSG_TRUNC;
-        else
-            msg->msg_flags &= ~MSG_TRUNC;
+}
+
+// Whether a datagram was cut off, and how long it was, from what it left in the
+// buffer after the caller's own. Not from the host: its MSG_TRUNC comes back set
+// on macOS even for a datagram that fit (an input MSG_TRUNC the host echoes), it
+// counts the in-band cred header, and it does not say the length. A spurious
+// MSG_TRUNC on the notify socket is FATAL: systemd treats it as "Received notify
+// message exceeded maximum size" and drops every sd_notify READY=1, so
+// journald/udevd/etc. never leave "activating" and boot wedges before
+// basic.target.
+static void recvmsg_dgram_length(struct msghdr *msg, int_t flags, ssize_t *res) {
+    if (*res < 0)
+        return;
+    size_t caller_cap = sock_iov_requested(msg->msg_iov, msg->msg_iovlen);
+    if ((size_t) *res > caller_cap) {
+        msg->msg_flags |= MSG_TRUNC;
+        if (!(flags & MSG_TRUNC_))
+            *res = (ssize_t) caller_cap;
+    } else {
+        msg->msg_flags &= ~MSG_TRUNC;
     }
 }
 
@@ -1678,7 +1754,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         return _EINVAL;
 
     // msg_iovec (no initial content)
-    struct guest_iovec_ *msg_iov_fake = user_read_iovecs_abi(current, abi, msg_fake.msg_iov, msg_fake.msg_iovlen);
+    struct guest_iovec_ *msg_iov_fake = read_guest_iovecs(&msg_fake, abi);
     if (IS_ERR(msg_iov_fake))
         return PTR_ERR(msg_iov_fake);
     bool errqueue = (flags & MSG_ERRQUEUE_) && sock_errqueue_is_inet(sock);
@@ -1689,7 +1765,11 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     if (errqueue)
         real_flags |= MSG_DONTWAIT;
     // As sys_recvfrom_common: a stream is asked for what there is memory for.
-    if (sock->socket.type == SOCK_STREAM_) {
+    bool of_nothing = false;
+    // MSG_TRUNC on TCP throws it away, as there.
+    const bool discard = (flags & MSG_TRUNC_) && !errqueue && sock->socket.type == SOCK_STREAM_ &&
+        (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_);
+    if (sock->socket.type == SOCK_STREAM_ && !discard) {
         bool whole = true;
         size_t room = 0, first = msg_fake.msg_iovlen;   // the first that asks for something
         for (size_t i = 0; i < msg_fake.msg_iovlen; i++) {
@@ -1700,9 +1780,11 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             whole = whole && reach == len;
             msg_iov_fake[i].len = reach;
         }
-        // And of none, one byte is looked at once there is one.
-        if (room == 0 && first < msg_fake.msg_iovlen) {
-            msg_iov_fake[first].len = 1;
+        // And of none, one byte is looked at once there is one: to be refused,
+        // or, when nothing was asked for, left alone.
+        if (room == 0) {
+            of_nothing = first == msg_fake.msg_iovlen;
+            msg_iov_fake[of_nothing ? 0 : first].len = 1;
             flags = (flags | MSG_PEEK_) & ~MSG_WAITALL_;
             real_flags = (real_flags | MSG_PEEK) & ~MSG_WAITALL;
         }
@@ -1734,6 +1816,10 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         // sender by; see sys_recvfrom_common.)
         if (sock->socket.net_emul && msg_name == msg_name_stack)
             msg.msg_namelen = sizeof(msg_name_stack);
+    } else if (sock_net_emul_dgram(sock) && msg_fake.msg_controllen != 0) {
+        // (Asked of the host all the same: extra_emul_dst reads it.)
+        msg.msg_name = msg_name;
+        msg.msg_namelen = sizeof(msg_name_stack);
     } else {
         msg.msg_name = NULL;
         msg.msg_namelen = 0;
@@ -1836,9 +1922,22 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct unix_dgram_cred_hdr dgram_hdr = {};
     struct iovec *dgram_iov = NULL;
     struct msghdr host_recv_msg = msg;
-    if (unix_dgram) {
-        dgram_iov = malloc((msg.msg_iovlen + 1) * sizeof(struct iovec));
-        if (dgram_iov == NULL) {
+    // And a buffer after the caller's, for what does not fit there: a byte of it
+    // says there is more, and with MSG_TRUNC all of it, how much. (Darwin answers
+    // a read of nothing with 0, whether or not there is a datagram: a byte asked
+    // for makes it look.)
+    bool measured = unix_dgram || (sock->socket.type != SOCK_STREAM_ && !sock_is_unix_seqpacket(sock) && !errqueue &&
+        ((flags & MSG_TRUNC_) || sock_iov_requested(msg.msg_iov, msg.msg_iovlen) == 0));
+    size_t rest_size = flags & MSG_TRUNC_ ? DGRAM_LONGEST : 1;
+    char rest_byte, *rest = &rest_byte;
+    if (measured) {
+        dgram_iov = malloc((msg.msg_iovlen + 2) * sizeof(struct iovec));
+        if (rest_size > 1)
+            rest = malloc(rest_size);
+        if (dgram_iov == NULL || rest == NULL) {
+            free(dgram_iov);
+            if (rest != &rest_byte)
+                free(rest);
             free_msghdr_iov(msg_iov, msg.msg_iovlen);
             free(msg_iov_fake);
             free(real_msg_control);
@@ -1846,12 +1945,15 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                 free(msg_name);
             return _ENOMEM;
         }
-        dgram_iov[0] = (struct iovec) {.iov_base = &dgram_hdr, .iov_len = sizeof(dgram_hdr)};
-        memcpy(&dgram_iov[1], msg.msg_iov, msg.msg_iovlen * sizeof(struct iovec));
+        size_t before = 0;
+        if (unix_dgram)
+            dgram_iov[before++] = (struct iovec) {.iov_base = &dgram_hdr, .iov_len = sizeof(dgram_hdr)};
+        memcpy(&dgram_iov[before], msg.msg_iov, msg.msg_iovlen * sizeof(struct iovec));
+        dgram_iov[before + msg.msg_iovlen] = (struct iovec) {.iov_base = rest, .iov_len = rest_size};
         host_recv_msg.msg_iov = dgram_iov;
-        host_recv_msg.msg_iovlen = msg.msg_iovlen + 1;
+        host_recv_msg.msg_iovlen = msg.msg_iovlen + before + 1;
     }
-    struct msghdr *host_msg = unix_dgram ? &host_recv_msg : &msg;
+    struct msghdr *host_msg = measured ? &host_recv_msg : &msg;
     // A SEQPACKET frame's header goes to scratch the same way (see
     // unix_seqpacket_recvmsg).
     bool unix_seqpacket = sock_is_unix_seqpacket(sock);
@@ -1871,6 +1973,8 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
+    const bool host_ping = sock_is_host_ping(sock);
+    const size_t peek_skip = errqueue || (real_flags & MSG_OOB) ? 0 : sock_peek_offset(sock, host_flags);
     TASK_MAY_BLOCK {
         while (1) {
             sigset_t oldmask;
@@ -1896,6 +2000,12 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                     ((struct sockaddr *) attempt->msg_name)->sa_family = AF_UNIX;
                     attempt->msg_namelen = sizeof(sa_family_t);
                 }
+            } else if (peek_skip != 0) {
+                res = sock_peek_past(sock, attempt, peek_skip, host_flags, &wait.queue_full);
+            } else if (host_ping && (res = sock_ping_heard(sock)) <= 0) {
+                if (res == 0)
+                    errno = EAGAIN;
+                res = -1;
             } else {
                 res = sock_host_recvmsg(sock, attempt, host_flags);
             }
@@ -1966,9 +2076,26 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     free(resume_iov);
     bool have_dgram_cred = false;
     struct scm *dgram_scm = NULL;
+    if (measured) {
+        // Copy back the fields the kernel mutates in the msghdr it was given.
+        msg.msg_namelen = host_recv_msg.msg_namelen;
+        msg.msg_controllen = host_recv_msg.msg_controllen;
+        msg.msg_flags = host_recv_msg.msg_flags;
+        free(dgram_iov);
+        if (rest != &rest_byte)
+            free(rest);
+    }
     if (unix_dgram)
-        recvmsg_unix_dgram_done(&msg, &host_recv_msg, dgram_iov, &dgram_hdr, flags, &res,
-                &have_dgram_cred, &dgram_scm);
+        recvmsg_unix_dgram_done(&dgram_hdr, flags, &res, &have_dgram_cred, &dgram_scm);
+    if (measured)
+        recvmsg_dgram_length(&msg, flags, &res);
+    if (of_nothing && res > 0)
+        res = 0;
+    if (res > 0 && !errqueue)
+        sock_peek_moved(sock, (real_flags & MSG_PEEK) != 0, (size_t) res);
+    // (A stream has no messages to cut off. Darwin repeats the flag it was given.)
+    if (sock->socket.type == SOCK_STREAM_ && !errqueue)
+        msg.msg_flags &= ~MSG_TRUNC;
     if (unix_seqpacket && res >= 0 && seq_hdr.magic == UNIX_SEQPACKET_MAGIC) {
         // The frame carried what a datagram's header carries: the sender's
         // credentials, and its descriptors, copied by a peek (see the
@@ -2046,7 +2173,7 @@ out_recvmsg_done:
         size_t chunk_size = msg_iov[i].iov_len;
         if (chunk_size > n)
             chunk_size = n;
-        if (chunk_size > 0)
+        if (chunk_size > 0 && !discard)
             if (user_write(msg_iov_fake[i].base, msg_iov[i].iov_base, chunk_size))
                 goto out_recvmsg_fault;
         n -= chunk_size;
@@ -2102,7 +2229,8 @@ out_recvmsg_done:
     }
 
     if (res >= 0 && msg_fake.msg_control != 0 &&
-            (cmsg != NULL || want_passcred || dgram_scm != NULL || (sock->socket.wants & SOCK_WANTS_EXTRA))) {
+            (cmsg != NULL || want_passcred || dgram_scm != NULL || (sock->socket.wants & SOCK_WANTS_EXTRA) ||
+                (sock->socket.net_emul && (sock->socket.wants & (SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6))))) {
         err = recvmsg_put_control(sock, abi, &msg, res, cmsg, have_rights, scm, dgram_scm,
                 want_passcred, have_dgram_cred, &dgram_hdr.cred, guest_controllen_max,
                 scm_install_flags, &msg_fake);
@@ -2138,7 +2266,9 @@ out_recvmsg_done:
     if (sock->socket.net_emul_icmp && res > 0)
         icmp_have = net_emul_icmp_from_take(sock, (real_flags & MSG_PEEK) != 0, &icmp_v6, icmp_from);
     // msg_name (changed)
-    if (msg.msg_name != 0) {
+    if (msg_fake.msg_name == 0) {
+        msg.msg_namelen = 0;
+    } else if (msg.msg_name != 0) {
         if (sock->socket.net_emul_icmp)
             net_emul_icmp_from_report(sock, icmp_have, icmp_v6, icmp_from, msg.msg_name, &msg.msg_namelen);
         else if (sock->socket.net_emul)

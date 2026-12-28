@@ -1,6 +1,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <pthread.h>
+#include "kernel/net_ns.h"
 #include "kernel/pid_ns.h"
 #include "kernel/anonfd_ckpt.h"
 #include "kernel/calls.h"
@@ -190,6 +191,9 @@ static lock_t sysctl_written_lock = LOCK_INITIALIZER;
 static void sysctl_note_written(const char *path) {
     if (strncmp(path, "/sys/fs/binfmt_misc/", 20) == 0 || strcmp(path, "/sys/kernel/hostname") == 0 ||
             strcmp(path, "/sys/kernel/domainname") == 0)
+        return;
+    // (A private network namespace's settings are its own.)
+    if (strncmp(path, "/sys/net/", 9) == 0 && current_net_ns() != NULL)
         return;
     lock(&sysctl_written_lock, 0);
     unsigned i = 0;

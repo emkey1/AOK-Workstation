@@ -29,7 +29,8 @@ namespace (559) is a process being root, with every capability, over a world
 of its own and nobody new over the machine; and a pid namespace (559) is a
 set of processes that see only each other, the first of them as pid 1; and a
 network namespace (559) is a loopback interface, and whatever veth pair or
-dummy link it is given, with nothing behind them. A cgroup namespace is where
+dummy link it is given, with nothing behind them, or a tun with a program
+behind it. A cgroup namespace is where
 in the one hierarchy a process looks from, and a time namespace is two numbers
 added to the clocks that count from boot.
 `setns(2)` joins any of them — or one nothing is in any more — through
@@ -46,8 +47,9 @@ the namespace's own, and loopback traffic goes from one such socket to
 another. So a server in a sandbox listens on 127.0.0.1 and its client
 connects, datagrams are answered, `accept` and `recvfrom` name the other end
 by address and port — and a destination anywhere else is `ENETUNREACH`,
-because there is nowhere for it to go. `ping 127.0.0.1` is answered by the
-kernel itself, to the raw socket that sent it. Abstract `AF_UNIX` names
+because there is nowhere for it to go, unless a route leads to a tun and the
+program that holds it takes the packets further (Section 19.8).
+`ping 127.0.0.1` is answered by the kernel itself, to the raw socket that sent it. Abstract `AF_UNIX` names
 are the namespace's own; pathname sockets are the filesystem's, as on Linux.
 A socket keeps the namespace it was made in wherever its descriptor goes.
 The native `curl` and `wget`, which fetch through the host rather than
@@ -129,13 +131,13 @@ logind, resolved, networkd, udevd and userdbd run inside one on Arch.
 So sandboxes run, and containers do not. `unshare -m`, `-U`, `-r`, `-p` and
 `-n` work, for an ordinary user too; so does `bwrap` with everything Codex
 asks of it, and `codex sandbox -- /bin/echo x` prints `x`. No Docker and no
-rootless podman: those want a network namespace that reaches the world
-(bridges, NAT, a tap device for slirp4netns or pasta), and that is not here.
-Two other things they want arrived after 578: control groups that keep a
-memory limit, freeze and kill, and overlay mounts (Chapter 18). What a namespace can
-be given is a veth pair to another namespace, or a dummy link: two sandboxes
-talk to each other over 10.0.0.1 and 10.0.0.2, and nothing goes further than
-the far end of the pair.
+rootless podman has been made to run: they want bridges, NAT and packet filters,
+and those are not here. Three other things they want arrived after 578: control
+groups that keep a memory limit, freeze and kill, overlay mounts (Chapter 18), and
+a way out. What a namespace can be given is a veth pair to another namespace, so
+that two sandboxes talk to each other over 10.0.0.1 and 10.0.0.2 and nothing goes
+further than the far end of the pair; a dummy link; or, since 580, a tun or tap,
+with which pasta connects it to the machine's network (Section 19.8).
 
 This is not a missing feature with a ticket. The absence runs through the design
 — Chapter 10's task model, Chapter 16's global mount table, Chapter 21's

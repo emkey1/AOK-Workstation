@@ -1,0 +1,49 @@
+#ifndef FS_SOCK_NET_EMUL_FAR_H
+#define FS_SOCK_NET_EMUL_FAR_H
+
+// What fs/net_stack.c asks of the sockets of a private network namespace
+// (fs/sock/net_emul.c). Addresses are 16 bytes, ports in network order. An
+// address handed back is the host's, of the binding found.
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <time.h>
+#include <sys/un.h>
+#include "misc.h"
+
+struct fd;
+struct net_namespace;
+
+// The TCP socket that listens at `dst`, and the UDP one that is bound there.
+bool net_emul_listener(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port,
+        struct sockaddr_un *un, uint_t *len);
+bool net_emul_dgram_binding(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port,
+        struct sockaddr_un *un, uint_t *len);
+
+// A binding for a far end that is no socket here: whoever is sent something from
+// a host socket bound to it reads `addr` and `port` as its peer's, and `to` as
+// its own. Nothing finds it as a destination.
+int net_emul_far_bind(bool v6, const uint8_t *addr, uint16_t port, const uint8_t *to,
+        uint32_t *id, struct sockaddr_un *un, uint_t *len);
+void net_emul_far_release(uint32_t id);
+
+// A host address nobody has.
+int net_emul_fresh_addr(struct sockaddr_un *un, uint_t *len);
+
+// A datagram from src to dst came to nothing (an ICMP error): the socket that
+// sent it is told, if it is connected there.
+void net_emul_dgram_error(const struct net_namespace *ns, bool v6, const uint8_t *src, uint16_t sport,
+        const uint8_t *dst, uint16_t dport, int error);
+
+// An ICMP message came in: every raw socket of its kind hears it.
+void net_emul_icmp_arrived(const struct net_namespace *ns, bool v6, const uint8_t *msg, size_t len,
+        const uint8_t *from, const uint8_t *to, uint8_t ttl);
+// A router or the far end said no to an echo request of the ping socket that
+// has this id (network order), sent to `dst`.
+void net_emul_icmp_error(const struct net_namespace *ns, bool v6, uint16_t id, const uint8_t *dst, int error);
+
+// SO_SNDTIMEO, which is how long a connect waits. False for ever.
+bool sock_connect_timeout(const struct fd *sock, struct timespec *timeout);
+
+#endif

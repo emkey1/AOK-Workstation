@@ -59,6 +59,12 @@ struct net_namespace {
     struct user_namespace *user_ns; // the user namespace it was made in. Owns a reference.
     atomic_bool lo_up;              // IFF_UP on "lo"
     atomic_bool lo_addr4, lo_addr6; // 127.0.0.1/8 and ::1/128 assigned
+    // Its own /proc/sys/net (fs/proc/sys.c): what has been set there, NULL for
+    // nothing; the congestion control, 0 or one more than its number; and the
+    // group ids that may ping, as kernel ids, which at first are nobody's.
+    struct net_sysctls *_Atomic sysctls;
+    _Atomic unsigned tcp_congestion;
+    _Atomic long ping_group[2];
 };
 
 // NULL-is-initial pointers throughout: retain and release accept NULL.

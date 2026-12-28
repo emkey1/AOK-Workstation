@@ -102,6 +102,7 @@ void fuse_dev_spliced(struct fd *fd, void *buf, size_t size);
 // Is this an open /dev/fuse?
 bool fuse_dev_is(struct fd *fd);
 extern struct dev_ops ntsync_dev; // kernel/ntsync.c
+extern struct dev_ops tun_dev; // fs/tun.c
 extern struct dev_ops evdev_dev; // fs/input.c
 
 #endif

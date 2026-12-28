@@ -208,7 +208,7 @@ int main(int argc, char **argv) {
         close(s);
     }
     if (on_ish) {
-        // Each of these three is a promise to deliver something later, and
+        // Each of these is a promise to deliver something later, and
         // AOK can deliver none of it. Refusing is not an oversight -- a
         // caller that succeeds here goes on to WAIT for what it was promised:
         //
@@ -220,9 +220,10 @@ int main(int argc, char **argv) {
         //   transmit completions through the same error queue. Callers fall
         //   back to SO_TIMESTAMP, which does work here.
         //
-        //   SO_PEEK_OFF makes recv(MSG_PEEK) start N bytes in. AOK peeks from
-        //   the front, so a caller that set a positive offset would silently
-        //   read the wrong bytes -- the one failure mode with no symptom.
+        //   SO_PEEK_OFF makes recv(MSG_PEEK) start N bytes in. On a stream it
+        //   does (so_peek_off.c). On a datagram socket AOK peeks from the
+        //   front, so a caller that set an offset would silently read the
+        //   wrong bytes -- the one failure mode with no symptom.
         //
         // EOPNOTSUPP is what Linux itself gives for SO_ZEROCOPY on a family
         // that cannot do it, so callers already handle it. If any of these is
@@ -231,9 +232,11 @@ int main(int argc, char **argv) {
         ck("turning SO_ZEROCOPY on is refused", seti(s, SOL_SOCKET, SO_ZEROCOPY_, 1), EOPNOTSUPP);
         ck("turning SO_TIMESTAMPING on is refused",
            seti(s, SOL_SOCKET, SO_TIMESTAMPING_, 1), EOPNOTSUPP);
-        ck("a positive SO_PEEK_OFF is refused", seti(s, SOL_SOCKET, SO_PEEK_OFF_, 8), EOPNOTSUPP);
+        close(s);
+        s = socket(AF_INET, SOCK_DGRAM, 0);
+        ck("SO_PEEK_OFF is refused on UDP", seti(s, SOL_SOCKET, SO_PEEK_OFF_, 8), EOPNOTSUPP);
         // ...and refusing left the state alone.
-        ck("  the offset is still 0/-1", geti(s, SOL_SOCKET, SO_PEEK_OFF_) <= 0 ? 1 : 0, 1);
+        ck("  the offset is still -1", geti(s, SOL_SOCKET, SO_PEEK_OFF_), -1);
         close(s);
     }
 

@@ -17,6 +17,8 @@
 #include <sys/utsname.h>
 #include "kernel/binfmt_misc.h"
 #include "kernel/sysctl.h"
+#include "kernel/net_ns.h"
+#include "kernel/user_ns.h"
 #include "fs/fd.h"
 #include "fs/tty.h"
 
@@ -73,6 +75,9 @@ struct sys_key {
     mode_t_ mode;
     // Whether the numbers go together.
     int (*check)(long *values);
+    // What it is until something is written, where that is not `value`.
+    void (*defaults)(long *values);
+    _Atomic bool written;
     int (*show)(struct proc_data *buf);
     int (*update)(struct proc_data *data);
 };
@@ -127,12 +132,9 @@ static int proc_sys_scalar_parse(struct proc_data *data, long min, long max, lon
 }
 
 // What Linux's proc_dointvec does with a write: as many numbers as the key
-// has, and the ones not given stay as they were.
-static int sys_key_write(struct sys_key *key, struct proc_data *data) {
+// has, and the ones not given stay as they were, which is what `values` is.
+static int sys_key_parse(struct sys_key *key, struct proc_data *data, long *values) {
     int count = key->count != 0 ? key->count : 1;
-    long values[SYS_KEY_VALUES];
-    for (int i = 0; i < count; i++)
-        values[i] = sysctl_get(&key->value[i]);
     if (count == 1) {
         int err = proc_sys_scalar_parse(data, key->min, key->max, &values[0]);
         if (err < 0)
@@ -153,16 +155,33 @@ static int sys_key_write(struct sys_key *key, struct proc_data *data) {
                 return err;
         }
     }
-    if (key->check != NULL) {
-        int err = key->check(values);
-        if (err < 0)
-            return err;
-    }
+    return key->check != NULL ? key->check(values) : 0;
+}
+
+static void sys_key_values(struct sys_key *key, long *values) {
+    int count = key->count != 0 ? key->count : 1;
+    if (key->defaults != NULL && !atomic_load(&key->written))
+        key->defaults(values);
+    else if (key->at != NULL)
+        values[0] = sysctl_get(key->at);
+    else
+        for (int i = 0; i < count; i++)
+            values[i] = sysctl_get(&key->value[i]);
+}
+
+static int sys_key_write(struct sys_key *key, struct proc_data *data) {
+    int count = key->count != 0 ? key->count : 1;
+    long values[SYS_KEY_VALUES];
+    sys_key_values(key, values);
+    int err = sys_key_parse(key, data, values);
+    if (err < 0)
+        return err;
     if (key->at != NULL)
         atomic_store_explicit(key->at, values[0], memory_order_relaxed);
     else
         for (int i = 0; i < count; i++)
             atomic_store_explicit(&key->value[i], values[i], memory_order_relaxed);
+    atomic_store(&key->written, true);
     return 0;
 }
 
@@ -173,18 +192,20 @@ static int sys_key_update(struct sys_key *key, struct proc_data *data) {
     return key->update != NULL ? key->update(data) : sys_key_write(key, data);
 }
 
+static int sys_values_show(struct sys_key *key, const long *values, struct proc_data *buf) {
+    int count = key->count != 0 ? key->count : 1;
+    for (int i = 0; i < count; i++)
+        proc_printf(buf, "%s%ld", i > 0 ? "\t" : "", values[i]);
+    proc_printf(buf, "\n");
+    return 0;
+}
+
 static int sys_key_show(struct sys_key *key, struct proc_data *buf) {
     if (key->show != NULL)
         return key->show(buf);
-    if (key->at != NULL) {
-        proc_printf(buf, "%ld\n", sysctl_get(key->at));
-        return 0;
-    }
-    int count = key->count != 0 ? key->count : 1;
-    for (int i = 0; i < count; i++)
-        proc_printf(buf, "%s%ld", i > 0 ? "\t" : "", sysctl_get(&key->value[i]));
-    proc_printf(buf, "\n");
-    return 0;
+    long values[SYS_KEY_VALUES];
+    sys_key_values(key, values);
+    return sys_values_show(key, values, buf);
 }
 
 // A directory's keys, from the array ident_keys: ident_next() is its readdir,
@@ -218,6 +239,106 @@ static int sys_key_show(struct sys_key *key, struct proc_data *buf) {
     static bool ident##_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, \
             struct proc_entry *next_entry) { \
         return ident##_next(0, index, next_entry); \
+    }
+
+// /proc/sys/net is the network namespace's own: a private one's values are kept
+// with it (kernel/net_ns.h), and are the machine's until they are set. It is its
+// maker's root that owns the files, and whoever has CAP_NET_ADMIN over it that may
+// write them. (Which file is which there: a directory's keys, from its base up.)
+#define NET_KEYS_MAX 80
+#define NET_CORE_BASE 0
+#define NET_IPV4_BASE 16
+#define NET_IPV6_BASE 72
+struct net_sysctls {
+    _Atomic bool set[NET_KEYS_MAX];
+    _Atomic long value[NET_KEYS_MAX][SYS_KEY_VALUES];
+};
+
+static void net_key_values(struct sys_key *key, unsigned slot, long *values) {
+    struct net_namespace *ns = current_net_ns();
+    struct net_sysctls *own = ns != NULL ? atomic_load(&ns->sysctls) : NULL;
+    if (own == NULL || !atomic_load(&own->set[slot])) {
+        sys_key_values(key, values);
+        return;
+    }
+    int count = key->count != 0 ? key->count : 1;
+    for (int i = 0; i < count; i++)
+        values[i] = atomic_load(&own->value[slot][i]);
+}
+
+static int net_key_show(struct sys_key *key, unsigned slot, struct proc_data *buf) {
+    if (key->show != NULL)
+        return key->show(buf);
+    long values[SYS_KEY_VALUES];
+    net_key_values(key, slot, values);
+    return sys_values_show(key, values, buf);
+}
+
+static int net_key_update(struct sys_key *key, unsigned slot, struct proc_data *data) {
+    struct net_namespace *ns = current_net_ns();
+    if (ns == NULL)
+        return sys_key_update(key, data);
+    if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_) && current->euid != user_ns_make_kuid(ns->user_ns, 0))
+        return _EPERM;
+    if (key->update != NULL)
+        return key->update(data);
+    long values[SYS_KEY_VALUES];
+    net_key_values(key, slot, values);
+    int err = sys_key_parse(key, data, values);
+    if (err < 0)
+        return err;
+    struct net_sysctls *own = atomic_load(&ns->sysctls);
+    if (own == NULL) {
+        struct net_sysctls *fresh = calloc(1, sizeof(*fresh));
+        if (fresh == NULL)
+            return _ENOMEM;
+        if (atomic_compare_exchange_strong(&ns->sysctls, &own, fresh))
+            own = fresh;
+        else
+            free(fresh);
+    }
+    int count = key->count != 0 ? key->count : 1;
+    for (int i = 0; i < count; i++)
+        atomic_store(&own->value[slot][i], values[i]);
+    atomic_store(&own->set[slot], true);
+    return 0;
+}
+
+static void net_key_getowner(struct proc_entry *UNUSED(entry), uid_t_ *uid, uid_t_ *gid) {
+    struct net_namespace *ns = current_net_ns();
+    if (ns == NULL)
+        return;
+    uid_t_ root = user_ns_make_kuid(ns->user_ns, 0), group = user_ns_make_kgid(ns->user_ns, 0);
+    if (root != USER_NS_INVALID_ID)
+        *uid = root;
+    if (group != USER_NS_INVALID_ID)
+        *gid = group;
+}
+
+#define NET_KEYS_DIR(ident, base) \
+    _Static_assert((base) + sizeof(ident##_keys) / sizeof(ident##_keys[0]) <= NET_KEYS_MAX, #ident); \
+    static void ident##_getname(struct proc_entry *entry, char *buf) { \
+        snprintf(buf, MAX_NAME, "%s", ident##_keys[entry->fd].name); \
+    } \
+    static mode_t_ ident##_getmode(struct proc_entry *entry) { \
+        mode_t_ mode = ident##_keys[entry->fd].mode; \
+        return mode != 0 ? mode : 0644; \
+    } \
+    static int ident##_show(struct proc_entry *entry, struct proc_data *buf) { \
+        return net_key_show(&ident##_keys[entry->fd], (base) + (unsigned) entry->fd, buf); \
+    } \
+    static int ident##_update(struct proc_entry *entry, struct proc_data *data) { \
+        return net_key_update(&ident##_keys[entry->fd], (base) + (unsigned) entry->fd, data); \
+    } \
+    static struct proc_dir_entry ident##_entry = {NULL, S_IFREG | 0644, .getmode = ident##_getmode, \
+        .getowner = net_key_getowner, .getname = ident##_getname, .show = ident##_show, .update = ident##_update}; \
+    static bool ident##_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, \
+            struct proc_entry *next_entry) { \
+        if (*index >= sizeof(ident##_keys) / sizeof(ident##_keys[0])) \
+            return false; \
+        *next_entry = (struct proc_entry) {&ident##_entry, .fd = (sdword_t) *index}; \
+        (*index)++; \
+        return true; \
     }
 
 // Linux drops caches it can read again. What AOK keeps of files is the host's,
@@ -635,12 +756,12 @@ static struct sys_key proc_sys_net_core_keys[] = {
     {.name = "wmem_default", .value = {212992}, .min = 4608, .max = INT32_MAX},
     {.name = "wmem_max", .value = {212992}},
 };
-SYS_KEYS_DIR(proc_sys_net_core)
+_Static_assert(sizeof(proc_sys_net_core_keys) / sizeof(proc_sys_net_core_keys[0]) <= NET_IPV4_BASE, "net.core");
+NET_KEYS_DIR(proc_sys_net_core, NET_CORE_BASE)
 
 sysctl_t sysctl_tcp_keepalive_time = 7200;
 sysctl_t sysctl_tcp_keepalive_intvl = 75;
 sysctl_t sysctl_tcp_keepalive_probes = 9;
-sysctl_t sysctl_bindv6only = 0;
 
 // What TCP_CONGESTION takes. The host has one algorithm of its own choosing,
 // and these are the two every Linux has.
@@ -648,7 +769,10 @@ static const char *const tcp_congestion_names[] = {"reno", "cubic"};
 static _Atomic unsigned tcp_congestion_default = 1;
 
 const char *sysctl_tcp_congestion(void) {
-    return tcp_congestion_names[atomic_load_explicit(&tcp_congestion_default, memory_order_relaxed)];
+    struct net_namespace *ns = current_net_ns();
+    unsigned own = ns != NULL ? atomic_load(&ns->tcp_congestion) : 0;
+    return tcp_congestion_names[own != 0 ? own - 1 :
+        atomic_load_explicit(&tcp_congestion_default, memory_order_relaxed)];
 }
 static int tcp_congestion_find(const char *name) {
     for (unsigned i = 0; i < sizeof(tcp_congestion_names) / sizeof(tcp_congestion_names[0]); i++)
@@ -675,7 +799,11 @@ static int sys_update_tcp_congestion(struct proc_data *data) {
     int found = tcp_congestion_find(name);
     if (found < 0)
         return _ENOENT;
-    atomic_store_explicit(&tcp_congestion_default, (unsigned) found, memory_order_relaxed);
+    struct net_namespace *ns = current_net_ns();
+    if (ns != NULL)
+        atomic_store(&ns->tcp_congestion, (unsigned) found + 1);
+    else
+        atomic_store_explicit(&tcp_congestion_default, (unsigned) found, memory_order_relaxed);
     return 0;
 }
 static int sys_show_tcp_congestion_known(struct proc_data *buf) {
@@ -685,16 +813,9 @@ static int sys_show_tcp_congestion_known(struct proc_data *buf) {
 
 // The ports the host hands out, until something is written: nothing picks a
 // port here, but a program that wants one nobody will be given reads this.
-static _Atomic bool ip_local_port_range_written = false;
-static _Atomic long ip_local_port_range[2];
-static void ip_local_port_range_get(long *values) {
+static void ip_local_port_range_defaults(long *values) {
     values[0] = 32768;
     values[1] = 60999;
-    if (atomic_load(&ip_local_port_range_written)) {
-        values[0] = sysctl_get(&ip_local_port_range[0]);
-        values[1] = sysctl_get(&ip_local_port_range[1]);
-        return;
-    }
 #if defined(__APPLE__)
     int port;
     size_t size = sizeof(port);
@@ -715,49 +836,48 @@ static void ip_local_port_range_get(long *values) {
     }
 #endif
 }
-static int sys_show_ip_local_port_range(struct proc_data *buf) {
-    long values[2];
-    ip_local_port_range_get(values);
-    proc_printf(buf, "%ld\t%ld\n", values[0], values[1]);
-    return 0;
-}
 static int ip_local_port_range_check(long *values) {
     return values[0] > values[1] ? _EINVAL : 0;
 }
-static int sys_update_ip_local_port_range(struct proc_data *data) {
+
+// Who may make an ICMP socket without privilege: two group ids and the ones
+// between, kept as kernel ids. AOK starts out letting everybody, as
+// distributions set it, and not nobody, the kernel's own default, which a
+// private network namespace has.
+static _Atomic long ping_group_range[2] = {0, INT32_MAX};
+static _Atomic long *ping_group(void) {
+    struct net_namespace *ns = current_net_ns();
+    return ns != NULL ? ns->ping_group : ping_group_range;
+}
+static void ping_group_get(long *values) {
+    for (int i = 0; i < 2; i++)
+        values[i] = user_ns_from_kgid_munged(current_user_ns(), (uid_t_) atomic_load(&ping_group()[i]));
+}
+static int sys_show_ping_group_range(struct proc_data *buf) {
     long values[2];
-    ip_local_port_range_get(values);
-    struct sys_key key = {.count = 2, .min = 1, .max = 65535, .check = ip_local_port_range_check};
-    for (int i = 0; i < 2; i++)
-        atomic_init(&key.value[i], values[i]);
-    int err = sys_key_write(&key, data);
-    if (err < 0)
-        return err;
-    for (int i = 0; i < 2; i++)
-        atomic_store(&ip_local_port_range[i], sysctl_get(&key.value[i]));
-    atomic_store(&ip_local_port_range_written, true);
+    ping_group_get(values);
+    proc_printf(buf, "%ld\t%ld\n", values[0], values[1]);
     return 0;
 }
-
-// Who may make an ICMP socket without privilege. AOK starts out letting
-// everybody, as distributions set it, and not nobody, the kernel's own default.
-static struct sys_key ping_group_range = {
-    .name = "ping_group_range", .value = {0, INT32_MAX}, .count = 2, .max = UINT32_MAX - 1,
-};
-static int sys_show_ping_group_range(struct proc_data *buf) {
-    return sys_key_show(&ping_group_range, buf);
-}
 static int sys_update_ping_group_range(struct proc_data *data) {
-    int err = sys_key_write(&ping_group_range, data);
+    long values[SYS_KEY_VALUES];
+    ping_group_get(values);
+    struct sys_key key = {.count = 2, .max = UINT32_MAX - 1};
+    int err = sys_key_parse(&key, data, values);
+    if (err < 0)
+        return err;
+    uid_t_ low = current_make_kgid((uid_t_) values[0]), high = current_make_kgid((uid_t_) values[1]);
+    if (low == USER_NS_INVALID_ID || high == USER_NS_INVALID_ID)
+        return _EINVAL;
     // An empty range is written so.
-    if (err == 0 && sysctl_get(&ping_group_range.value[0]) > sysctl_get(&ping_group_range.value[1])) {
-        atomic_store(&ping_group_range.value[0], 1);
-        atomic_store(&ping_group_range.value[1], 0);
-    }
-    return err;
+    if (values[0] > values[1] || low > high)
+        low = 1, high = 0;
+    atomic_store(&ping_group()[0], low);
+    atomic_store(&ping_group()[1], high);
+    return 0;
 }
 bool sysctl_ping_allowed(void) {
-    long low = sysctl_get(&ping_group_range.value[0]), high = sysctl_get(&ping_group_range.value[1]);
+    long low = atomic_load(&ping_group()[0]), high = atomic_load(&ping_group()[1]);
     if (low == 0 && high >= INT32_MAX)
         return true;
     if (current->egid >= low && current->egid <= high)
@@ -773,7 +893,8 @@ static struct sys_key proc_sys_net_ipv4_keys[] = {
     {.name = "icmp_echo_ignore_broadcasts", .value = {1}, .max = 1},
     {.name = "ip_default_ttl", .value = {64}, .min = 1, .max = 255},
     {.name = "ip_forward", .value = {0}},
-    {.name = "ip_local_port_range", .show = sys_show_ip_local_port_range, .update = sys_update_ip_local_port_range},
+    {.name = "ip_local_port_range", .count = 2, .min = 1, .max = 65535, .check = ip_local_port_range_check,
+        .defaults = ip_local_port_range_defaults},
     {.name = "ip_nonlocal_bind", .value = {0}, .max = 1},
     {.name = "ping_group_range", .show = sys_show_ping_group_range, .update = sys_update_ping_group_range},
     {.name = "tcp_allowed_congestion_control", .mode = 0444, .show = sys_show_tcp_congestion_known},
@@ -800,12 +921,19 @@ static struct sys_key proc_sys_net_ipv4_keys[] = {
     {.name = "tcp_window_scaling", .value = {1}, .max = 1},
     {.name = "tcp_wmem", .value = {4096, 131072, 4194304}, .count = 3, .min = 1, .max = INT32_MAX},
 };
-SYS_KEYS_DIR(proc_sys_net_ipv4)
+_Static_assert(sizeof(proc_sys_net_ipv4_keys) / sizeof(proc_sys_net_ipv4_keys[0]) <= NET_IPV6_BASE - NET_IPV4_BASE, "net.ipv4");
+NET_KEYS_DIR(proc_sys_net_ipv4, NET_IPV4_BASE)
 
 static struct sys_key proc_sys_net_ipv6_keys[] = {
-    {.name = "bindv6only", .at = &sysctl_bindv6only, .max = 1},
+    {.name = "bindv6only", .value = {0}, .max = 1},
 };
-SYS_KEYS_DIR(proc_sys_net_ipv6)
+NET_KEYS_DIR(proc_sys_net_ipv6, NET_IPV6_BASE)
+
+bool sysctl_bindv6only(void) {
+    long values[SYS_KEY_VALUES];
+    net_key_values(&proc_sys_net_ipv6_keys[0], NET_IPV6_BASE, values);
+    return values[0] != 0;
+}
 
 // user.max_*_namespaces: how many one user may have made. Linux's default is
 // half the threads there may be.
@@ -1290,9 +1418,9 @@ static bool proc_sys_kernel_readdir(struct proc_entry *UNUSED(entry), unsigned l
 }
 
 struct proc_dir_entry proc_sys_net[] = {
-    {"core", S_IFDIR, .readdir = proc_sys_net_core_readdir},
-    {"ipv4", S_IFDIR, .readdir = proc_sys_net_ipv4_readdir},
-    {"ipv6", S_IFDIR, .readdir = proc_sys_net_ipv6_readdir},
+    {"core", S_IFDIR, .getowner = net_key_getowner, .readdir = proc_sys_net_core_readdir},
+    {"ipv4", S_IFDIR, .getowner = net_key_getowner, .readdir = proc_sys_net_ipv4_readdir},
+    {"ipv6", S_IFDIR, .getowner = net_key_getowner, .readdir = proc_sys_net_ipv6_readdir},
     {"netfilter", S_IFDIR, .readdir = sys_show_net_netfilter},
     {"unix", S_IFDIR, .readdir = sys_show_net_unix},
 };

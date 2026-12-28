@@ -225,7 +225,7 @@ int net_show_ipv6_route(struct net_namespace *ns, struct proc_data *buf) {
         for (int i = 0; i < count && i < NET_MAX_IFACES * 2; i++) {
             if (routes[i].v6 && net_vif_get(ns, routes[i].oif, NULL, &vif) == 0)
                 net_print_route6(buf, routes[i].dst, routes[i].prefix,
-                        routes[i].has_gateway ? routes[i].gateway : NULL, routes[i].connected ? 256 : 1024,
+                        routes[i].has_gateway ? routes[i].gateway : NULL, routes[i].metric,
                         routes[i].has_gateway ? RT6_GATEWAY : RT6_CONNECTED, vif.name);
         }
         if (atomic_load(&ns->lo_addr6))

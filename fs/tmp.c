@@ -643,6 +643,18 @@ static int tmpfs_populate_devtmpfs_root(struct tmp_dirent *dir) {
     if (err < 0)
         return err;
 
+    // Network interfaces whose far end is a program (fs/tun.c).
+    err = tmpfs_add_dev_subdir(dir, "net", 0755);
+    if (err < 0)
+        return err;
+    struct tmp_dirent *net = tmpfs_dir_lookup(dir, "net");
+    if (IS_ERR(net))
+        return PTR_ERR(net);
+    err = tmpfs_add_dev_node(net, "tun", S_IFCHR | 0666, dev_make(MISC_MAJOR, DEV_TUN_MINOR));
+    tmp_dirent_release(net);
+    if (err < 0)
+        return err;
+
     // Input devices (fs/input.c), the ones there are: /dev/input/eventN.
     // 0666 like AOK's other host devices, not Linux's 0660 root:input -- no
     // udev rule here gives the desktop's user the input group.

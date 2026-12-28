@@ -205,6 +205,10 @@ void poll_wakeup(struct fd *fd, int events);
 // before it stopped being so of the host's file: an edge-triggered watch of one
 // takes only the host's word (poll_fd.host_edges), and this is given as that.
 void poll_wakeup_for_host(struct fd *fd, int events);
+
+// Forget what the host has said of this file and no wait has reported yet: it was
+// about something that is over (a socket that now begins a connection).
+void poll_forget_host_events(struct fd *fd);
 // The host object behind fd changed under it (fs/sockrestart.c): re-program
 // every poll's host watch of it, and wake their waiters.
 void poll_rearm_host_fd(struct fd *fd);

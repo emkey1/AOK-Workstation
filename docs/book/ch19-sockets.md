@@ -8,10 +8,13 @@ arguments translated.
 That one decision buys an enormous amount. Networking works — really works, not
 in a simulated way. `apk` downloads packages over the device's LTE connection.
 `ssh` reaches a real host. TLS negotiates against real servers with real
-certificates. Nothing in AOK implements TCP, and nothing needs to.
+certificates. For the machine's own network nothing in AOK implements TCP, and
+nothing needs to.
 
 (The exception, since 559, is a process in a network namespace of its own,
-whose TCP and UDP never reach the host; Chapter 41 says what it gets instead.)
+whose TCP and UDP never reach the host; Chapter 41 says what it gets instead.
+And since 580 there is a TCP in AOK after all, for the packets of a tun in one:
+Section 19.8.)
 
 It also means AOK inherits Darwin's networking, and Darwin is not Linux. This
 chapter is about the seams: the places where a forwarded answer is the wrong
@@ -117,6 +120,14 @@ because three separate small decisions all had to be right:
   given with the length Linux reports (including the NUL), and an empty name for
   a socket that was never bound. That last case is not hypothetical: it is what
   OpenSSH's routing-domain probe reads.
+
+The harder kind takes the option, does what it says, and differs at the end.
+`TCP_CORK` holds back a partial segment while a program writes an answer in
+pieces, and Darwin's `TCP_NOPUSH` does the same. Taking the cork out sends what is
+left on Linux. On Darwin it is noted, and what is left stays for five seconds.
+nginx with `tcp_nopush on` corks every file it sends, so every answer came
+complete and five seconds late. Sending zero bytes makes Darwin look again, so
+that is what AOK does (`tests/manual/tcp_cork.c`).
 
 ## 19.4 The error that AOK consumed
 
@@ -260,7 +271,43 @@ outside it. The counters in `snmp` and `snmp6` are the host's, for the whole
 machine; Darwin gives an app neither its TCP counters nor its neighbours, so
 those read zero and `arp` is empty.
 
-## 19.8 What the host gives and what it costs
+## 19.8 A network that is a program
+
+`/dev/net/tun` is a network interface whose far end is a program: what sockets
+send by it, the program reads as packets, and what it writes arrives. pasta uses
+one to give a private network namespace a way out without root. It holds a tap
+there, reads the packets, and makes ordinary connections with ordinary sockets
+of the machine's network on their behalf.
+
+That asks for the one thing AOK did not have. A socket in a private namespace is
+an `AF_UNIX` socket and an entry in a table of ports, so there were no packets to
+hand to anybody. `fs/tun.c` is the device and its interface; `fs/net_stack.c` is
+the packets. It drives lwIP (`deps/lwip`, its core alone, under one lock) with one
+of lwIP's interfaces for each address of a tun, and joins its connections to the
+sockets that were there already. The guest's socket stays the `AF_UNIX` one, so
+`poll`, `splice`, blocking and signals are what they were. When a connection's
+route is a tun, lwIP makes it, and once the far end has answered the socket is
+joined to one of AOK's own, with the bytes carried between the two. A listening
+socket is told of a connection from a tun as if a neighbour had made it, with the
+far end's address on it.
+
+Three things there are not obvious. lwIP keeps one table of connections for a
+whole program, and two namespaces may well both be 10.0.0.1, so each is bound to
+its interface and the check for a taken port asks only within one (the one change
+made to lwIP). A full queue to the program is not a lost packet: lost, it would be
+a whole window at once, and every connection would wait for its retransmit timer,
+so the stack holds back and is told when there is room. And a socket whose
+connection is over has to say so exactly as Linux's does. An `AF_UNIX` socket
+hangs up the moment its peer closes; a TCP one can still write, and learns the
+truth from a reset. pasta answered the wrong kind of hangup by breaking off the
+connection it was forwarding (`tests/manual/tcp_ends.c`).
+
+With them pasta works as it comes from Alpine and Devuan: TCP, UDP and ping go
+out, and ports are forwarded in both directions. A tun on the
+machine's own network, which is what a VPN wants, is not carried yet: `TUNSETIFF`
+there is refused rather than giving a link that says it is up and moves nothing.
+
+## 19.9 What the host gives and what it costs
 
 This chapter is the clearest case in the book of a recurring trade.
 

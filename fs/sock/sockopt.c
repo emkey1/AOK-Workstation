@@ -164,21 +164,25 @@ static int setsockopt_kept_socket(struct fd *sock, dword_t option, char *value, 
     return 0;
 }
 
-// SO_ZEROCOPY, SO_TIMESTAMPING and SO_PEEK_OFF, refused when on (see the caller).
-static int setsockopt_promised_later(struct fd *sock, dword_t option, char *value, dword_t value_len) {
+// SO_ZEROCOPY and SO_TIMESTAMPING, refused when on (see the caller).
+static int setsockopt_promised_later(char *value, dword_t value_len) {
     if (value_len < sizeof(dword_t))
         return _EINVAL;
     dword_t v = *(dword_t *) value;
-    // Offset 0 asks to peek from the front, which is what AOK does
-    // anyway, so it is accepted along with the -1 that disables it.
-    // Only a positive offset would move data the guest sees.
-    bool asking_for_nothing = option == SO_PEEK_OFF_
-        ? (int32_t) v <= 0
-        : v == 0;
-    if (!asking_for_nothing)
+    return v == 0 ? 0 : _EOPNOTSUPP;
+}
+
+// SO_PEEK_OFF: where a peek starts, which each peek moves on and each read moves
+// back. On a stream, that is: of datagrams Darwin shows only the first, so an
+// offset that would pass it is refused, with what Linux has for a family that has
+// no such thing.
+static int setsockopt_peek_off(struct fd *sock, char *value, dword_t value_len) {
+    if (value_len < sizeof(dword_t))
+        return _EINVAL;
+    dword_t v = *(dword_t *) value;
+    if ((int32_t) v >= 0 && (sock->socket.type != SOCK_STREAM_ || sock->real_fd < 0))
         return _EOPNOTSUPP;
-    if (option == SO_PEEK_OFF_)
-        sock->socket.so_peek_off = v;
+    __atomic_store_n(&sock->socket.so_peek_off, v, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -298,6 +302,30 @@ static int setsockopt_netlink_level(struct fd *sock, dword_t option, char *value
     return _ENOPROTOOPT;
 }
 
+// The options of IPv4 that are a number, which Linux takes in a byte as well.
+static bool ip_option_takes_byte(dword_t option, dword_t len) {
+    switch (option) {
+        case 1: case 2: case 3: case 5: case 6: case 7: case 8: case 10: case 11: case 12: case 13:
+        case 18: case 20: case 22: case 23: case 24: case 26:
+            return true;
+        case 15: case 19: case 21: case 33: case 34: case 49:
+            return len != 0;
+    }
+    return false;
+}
+
+// Is a stream socket finished in both directions? The host then refuses its
+// options, every one, with EINVAL; Linux goes on taking them.
+static bool sock_is_finished(struct fd *sock) {
+    if (sock->socket.net_emul_pair != 0)
+        return true;    // (its values are not the host's to judge)
+    if (sock->socket.type != SOCK_STREAM_ || (sock->socket.domain != AF_INET_ && sock->socket.domain != AF_INET6_))
+        return false;
+    struct pollfd read_side = {.fd = sock->real_fd, .events = POLLIN};
+    return host_poll_now(&read_side) && (read_side.revents & POLLHUP) &&
+        ((atomic_load(&sock->socket.shut) & 2) || send(sock->real_fd, "", 0, MSG_DONTWAIT) < 0);
+}
+
 // Linux sends what TCP holds back when it is told to hold back no more: when
 // TCP_CORK is taken off, and when TCP_NODELAY is set, corked or not. Darwin only
 // notes it, and what was held stays until something else is sent or five seconds
@@ -339,9 +367,17 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     // crashes the whole process.
     if (value_len > 4096)
         return _EINVAL;
-    char value[value_len];
+    char value[value_len < sizeof(int32_t) ? sizeof(int32_t) : value_len];
     if (user_read(value_addr, value, value_len))
         return _EFAULT;
+    if (level == IPPROTO_IP && value_len < sizeof(int32_t) && ip_option_takes_byte(option, value_len)) {
+        // One byte will do, and so, of most, will none.
+        const int32_t whole = value_len == 0 ? 0 : (unsigned char) value[0];
+        memcpy(value, &whole, sizeof(whole));
+        value_len = sizeof(whole);
+    } else if (level == IPPROTO_IP && value_len == 0 && ip_option_takes_byte(option, 1)) {
+        return _EINVAL;
+    }
 
     int table_err;
     if (sockopt_table_set(sock, level, option, value, value_len, &table_err))
@@ -470,6 +506,17 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             memcpy(&sock->socket.net_emul_icmp_filter, value, sizeof(dword_t));
             return 0;
         }
+        if (sock->socket.net_emul_icmp && value_len >= sizeof(dword_t) &&
+                ((level == IPPROTO_IP && option == IP_RECVTTL_) ||
+                 (level == IPPROTO_IPV6 && option == IPV6_RECVHOPLIMIT_))) {
+            dword_t on;
+            memcpy(&on, value, sizeof(on));
+            if (on != 0)
+                sock->socket.wants |= SOCK_WANTS_TTL;
+            else
+                sock->socket.wants &= ~SOCK_WANTS_TTL;
+            return 0;
+        }
         if (sock->socket.net_emul_icmp && (level == 255 || level == IPPROTO_ICMPV6))
             return 0;
         // Kept: it decides what a wildcard bind takes (net_emul_bind_port).
@@ -484,6 +531,14 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             memcpy(&on, value, sizeof(on));
             sock->socket.net_emul_v6only = on != 0;
             return 0;
+        }
+        if (sock->socket.net_emul && level == IPPROTO_IPV6 && value_len >= sizeof(int32_t)) {
+            int32_t v;
+            memcpy(&v, value, sizeof(v));
+            if (option == IPV6_UNICAST_HOPS_ && (v < -1 || v > 255))
+                return _EINVAL;
+            if (option == IPV6_RECVPKTINFO_)
+                return sockopt_keep(sock, level, option, v != 0);
         }
         if (sock->socket.net_emul && (level == IPPROTO_IP || level == IPPROTO_TCP ||
                     level == IPPROTO_UDP || level == IPPROTO_IPV6))
@@ -505,7 +560,10 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         return setsockopt_kept_socket(sock, option, value, value_len);
     }
 
-    // Three options whose whole value is a promise to deliver something
+    if (level == SOL_SOCKET_ && option == SO_PEEK_OFF_)
+        return setsockopt_peek_off(sock, value, value_len);
+
+    // Two options whose whole value is a promise to deliver something
     // later, and AOK cannot deliver any of it. Turning them ON is refused
     // rather than accepted-and-ignored, because a caller that succeeds here
     // goes on to WAIT for what it was promised:
@@ -519,17 +577,12 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     //   queue, and its receive flags promise SCM_TIMESTAMPING control
     //   messages that would never arrive.
     //
-    //   SO_PEEK_OFF makes recv(MSG_PEEK) start N bytes into the queue. AOK
-    //   peeks from the front, so a caller that set an offset would silently
-    //   read the wrong bytes -- the one failure mode with no symptom.
-    //
     // EOPNOTSUPP is what Linux itself returns for SO_ZEROCOPY on a family
-    // that cannot do it, so callers already handle it. Turning them OFF, and
-    // SO_PEEK_OFF's disabled value of -1, are accepted: they ask for nothing.
+    // that cannot do it, so callers already handle it. Turning them OFF is
+    // accepted: it asks for nothing.
     if (level == SOL_SOCKET_ &&
-            (option == SO_ZEROCOPY_ || option == SO_TIMESTAMPING_ || option == SO_TIMESTAMPING_NEW_ ||
-             option == SO_PEEK_OFF_)) {
-        return setsockopt_promised_later(sock, option, value, value_len);
+            (option == SO_ZEROCOPY_ || option == SO_TIMESTAMPING_ || option == SO_TIMESTAMPING_NEW_)) {
+        return setsockopt_promised_later(value, value_len);
     }
 
     // SO_RCVBUF/SO_SNDBUF: Linux stores TWICE what it is asked for and
@@ -775,9 +828,22 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     // (IPV6_PKTINFO is a structure.)
     if (level == IPPROTO_IPV6 && option != 50 && value_len > sizeof(int32_t))
         value_len = sizeof(int32_t);
+    if (level == IPPROTO_IP && option == IP_TTL_ && value_len >= sizeof(int32_t)) {
+        int32_t ttl;
+        memcpy(&ttl, value, sizeof(ttl));
+        if (ttl == -1)
+            ttl = 64;       // the system's own
+        if (ttl < 1 || ttl > 255)
+            return _EINVAL;
+        memcpy(value, &ttl, sizeof(ttl));
+    }
     int err = setsockopt(sock->real_fd, real_level, real_opt, value, value_len);
-    if (err < 0)
-        return errno_map();
+    if (err < 0) {
+        const bool whole = value_len >= (level == SOL_SOCKET_ && option == SO_LINGER_ ? sizeof(struct linger) :
+                sizeof(int32_t));
+        if (errno != EINVAL || !whole || !sock_is_finished(sock))
+            return errno == 0 ? _EINVAL : errno_map();
+    }
     if (level == IPPROTO_TCP && sock->socket.type == SOCK_STREAM_ && !sock->socket.net_emul &&
             value_len >= sizeof(int32_t) &&
             (option == TCP_CORK_ ? *(int32_t *) value == 0 : option == TCP_NODELAY_ && *(int32_t *) value != 0))

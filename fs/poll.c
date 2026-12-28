@@ -691,6 +691,7 @@ static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_eve
 // host may have had more to say than was collected.
 static void poll_fd_recheck_locked(struct poll_fd *poll_fd);
 static void poll_poke_notify_locked(struct poll *poll);
+static void poll_wake_for_collected_locked(struct poll *poll_);
 
 static bool poll_collect_host_locked(struct poll *poll_, bool level_too) {
     bool edge_watched = false;
@@ -747,9 +748,14 @@ static void poll_arm_host_edges_locked(struct poll *poll_, struct poll_fd *poll_
         return;
     poll_drain_host_locked(poll_);
     poll_fd_recheck_locked(poll_fd);
-    // Taken from the host here, these events can no longer wake a wait that is
-    // already blocked in it: whether they had was a race. Lost, it slept on
-    // (a connection's POLL_OUT signal never came, one time in six).
+    poll_wake_for_collected_locked(poll_);
+}
+
+// Events taken from the host outside a wait can no longer wake one that is
+// already blocked in it: whether they had was a race. Lost, it slept on (a
+// connection's POLL_OUT signal never came, one time in six).
+static void poll_wake_for_collected_locked(struct poll *poll_) {
+    struct poll_fd *poll_fd;
     list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
         if (poll_fd->host_events != 0) {
             poll_poke_notify_locked(poll_);
@@ -1046,6 +1052,26 @@ void poll_wakeup(struct fd *fd, int events) {
 
 void poll_wakeup_for_host(struct fd *fd, int events) {
     poll_wakeup_as(fd, events, true);
+}
+
+// Linux keeps no events, only the files that had one, and asks each what it has to
+// say when a wait reports it. Here the event itself is kept, because Darwin does
+// not say everything twice. So a TCP socket that was registered edge-triggered
+// before its connect() was still told of the hangup every unconnected socket has,
+// and pasta reset each connection it was asked to make.
+void poll_forget_host_events(struct fd *fd) {
+    struct poll_fd *poll_fd;
+    lock(&fd->poll_lock, 0);
+    list_for_each_entry(&fd->poll_fds, poll_fd, polls) {
+        struct poll *poll = poll_fd->poll;
+        lock(&poll->lock, 0);
+        poll_drain_host_locked(poll);
+        poll_fd->host_events = 0;
+        poll_fd->triggered_types = 0;
+        poll_wake_for_collected_locked(poll);
+        unlock(&poll->lock);
+    }
+    unlock(&fd->poll_lock);
 }
 
 // The host object under `fd` has been replaced -- fs/sockrestart.c rebuilds a
@@ -2476,6 +2502,10 @@ static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd) {
     // writers, so whatever woke us, the answer is the fresh look's.
     if (pfd != NULL && pfd->fd != NULL && host_fifo_tracked(pfd->fd) && pfd->fd->ops->poll != NULL)
         return pfd->fd->ops->poll(pfd->fd);
+    // A ping socket: the host's hears every ping on the machine, and only its own
+    // replies are something to read.
+    if (is_socket && rpe->real.filter == EVFILT_READ && pfd->fd->ops == &socket_fdops && sock_is_host_ping(pfd->fd))
+        return pfd->fd->ops->poll(pfd->fd) & (POLL_READ | POLL_ERR);
     if (is_socket && (rpe->real.flags & EV_EOF) && pfd->fd->ops->poll != NULL &&
             (rpe->real.filter == EVFILT_READ || rpe->real.filter == EVFILT_WRITE))
         return pfd->fd->ops->poll(pfd->fd);

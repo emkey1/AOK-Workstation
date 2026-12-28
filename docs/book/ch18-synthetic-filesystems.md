@@ -286,6 +286,12 @@ drives and that replays the guest's Vulkan onto Metal in-process. Metal is on
 the Mac too, so it is in every Darwin build, the command-line one included
 (Chapter 32).
 
+`/dev/net/tun` makes a network interface out of the program that opens it
+(`fs/tun.c`; Chapter 19 has where its packets come from). Its interfaces are in
+`/sys/class/net` with `tun_flags`, `owner` and `group`, as Linux has them. What is
+in `/proc/sys/net` belongs to a network namespace on Linux, and does here: turning
+`ip_forward` on in a sandbox says nothing about the machine.
+
 Two of the standard nodes are worth a note too. `/dev/kmsg` is the kernel log, which the
 driver had always implemented and no rootfs had ever had a node for, so every
 syslog daemon failed at startup on a file that was simply missing. And it is

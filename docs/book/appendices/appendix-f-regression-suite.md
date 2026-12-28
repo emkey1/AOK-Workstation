@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-851 C programs in `tests/manual/`, of which **790 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+862 C programs in `tests/manual/`, of which **801 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -351,6 +351,7 @@ does not say what it is for.
 | `native_ln.c` | yes | native_ln.c -- SmallCLUE's ln against GNU coreutils 9's behaviour. |
 | `native_motepad.c` | yes | native_motepad.c -- the terminal text editor, driven through a pty. |
 | `native_net_options.c` | yes | The native ping and wget take the options Linux scripts pass them. |
+| `native_pidns.c` | yes | native_pidns.c -- AOK's native shells in a pid namespace. |
 | `native_ps.c` | yes | The native ps has procps-ng's options, columns and layouts. It had a dozen options of its own, no terminal column, and refused `ps -ef --forest`,... |
 | `native_ptrace_group_stop.c` | yes | A NATIVE program that group-stops must report the stop to its tracer, the same way a translated one does. |
 | `native_sed.c` | yes | native_sed.c -- SmallCLUE's sed against GNU sed 4.9's answers. |
@@ -366,7 +367,9 @@ does not say what it is for.
 | `netlink_opener_caps.c` | yes | netlink_opener_caps.c -- a request to change the network's configuration arrives on a netlink socket, and a socket is easily handed on or kept... |
 | `netlink_rcvbuf_bound.c` | yes | netlink_rcvbuf_bound.c -- a netlink socket's receive queue holds what SO_RCVBUF allows and no more. A program that sends requests and does not... |
 | `netlink_route.c` | yes | netlink_route.c — self-checking regression lock for AF_NETLINK rtnetlink dumps issued through the bare read()/write() (and readv()/writev()) path. |
+| `netlink_strict.c` | yes | What a dump of routes, addresses or links is of. A netlink socket that asked for strict checks can name a table, an interface, a protocol or a... |
 | `netns_basic.c` | yes | Network namespaces: a network of a process's own -- which, for a sandbox, means none. |
+| `netns_routes.c` | yes | The addresses and routes of a private network namespace, as iproute2, ifconfig and a VPN's client set them: a far end, a broadcast address and a... |
 | `netns_veth.c` | yes | A second interface in a network namespace: veth pairs and dummy links. |
 | `nonblock_flips.c` | yes | O_NONBLOCK turned on and off by one thread while another reads or writes the same pipe or socket: the call waits or says EAGAIN by the flag as it... |
 | `notify_parent_cldstop.c` | yes | notify_parent_cldstop.c -- a child's stop and continue, and a tracee's ptrace stops, are announced with SIGCHLD, whatever signal the child was... |
@@ -400,6 +403,7 @@ does not say what it is for.
 | `pidfd_zombie.c` | yes | pidfd_open(2) on a task that has exited but not been reaped. |
 | `pidns_basic.c` | yes | Pid namespaces: a set of processes that see only each other, the first of them as pid 1. |
 | `ping_socket_connect.c` | yes | A connected ping socket gets its echo reply. |
+| `ping_sockets.c` | yes | ping_sockets.c -- ping sockets, socket(SOCK_DGRAM, IPPROTO_ICMP or ICMPV6). |
 | `pipe_whole_writes.c` | yes | What a pipe and a FIFO promise a writer: a write of up to 4096 bytes goes in whole or not at all, whoever else is writing; one that waits writes... |
 | `pixman_accel.c` | yes | Differential test for the AOK pixman accelerator (ISH_SYS_PIXOP syscall, kernel/ish_accel_pix.c): every FILL/COPY/OVER result the accelerator... |
 | `pixman_shim.c` | yes | Differential test for the pixman accelerator's guest shim (opt/AOK/tools/pixman/ish_pixman_shim.c), the layer pixman_accel.c does not reach: which... |
@@ -479,6 +483,7 @@ does not say what it is for.
 | `readonly_open.c` | yes | What a read-only filesystem refuses to open. Writing a regular file and making a new one are EROFS; a device, a FIFO and a socket are only named... |
 | `realfs_long_name.c` | yes | A host directory entry whose name is longer than 255 bytes must be listed whole, exactly once, and be usable by the name it was listed under. |
 | `realfs_shared_owner.c` | yes | The owner a guest user sees on a shared realfs mount (/AOK/persist, /AOK/roots), and what it may do there. |
+| `recv_odd_sizes.c` | yes | recv_odd_sizes.c -- receiving with no room, too little room, and none given. |
 | `recvmmsg_timeout.c` | yes | recvmmsg(2)'s timeout, and when it stops waiting for more messages. |
 | `remount_busy.c` | yes | A mount cannot be made read-only while a file on it is open for writing: EBUSY, by mount(2), mount_setattr(2) and fsconfig(2). AOK-Workstation did... |
 | `rename_flags.c` | yes | renameat2's RENAME_EXCHANGE, RENAME_WHITEOUT and RENAME_NOREPLACE, in /tmp and, as root, on a tmpfs. |
@@ -563,6 +568,7 @@ does not say what it is for.
 | `singlestep_fused.c` | yes | singlestep_fused: PTRACE_SINGLESTEP over instruction pairs the JIT fuses into one gadget must still stop after EACH instruction. |
 | `siocoutq.c` | yes | Linux SIOCOUTQ (== TIOCOUTQ, 0x5411) on a socket reports the number of bytes still queued in the send buffer. AOK's sock_ioctl had no handler for... |
 | `small_controls.c` | yes | The small controls of ioctl, fcntl and prctl that a sweep against Linux 6.18 found refused: a file's block size and space, reflinks, the older... |
+| `so_peek_off.c` | yes | so_peek_off.c -- SO_PEEK_OFF on TCP and local stream sockets. |
 | `sock_bind_refuse.c` | yes | A TCP port that is bound but not yet listening must REFUSE connections. |
 | `sock_conformance.c` | yes | sock_conformance.c — self-checking regression lock for the socket/IPC Linux-conformance fixes found by the differential harness... |
 | `sock_conformance_opts.c` | yes | Socket option and socket() argument conformance: ten things AOK reported differently from Linux, and one that could not be read back at all. |
@@ -581,6 +587,7 @@ does not say what it is for.
 | `sockopt_conventions.c` | yes | Socket options whose ANSWER is the contract, not just their acceptance. |
 | `sockopt_table.c` | yes | The socket options that were not there (fs/sock/opttab.c), as Linux 6.18 (arm64) has them: which kinds of socket have each, what it says before it... |
 | `sockrestart_listeners.c` | — | Guest half of sockrestart_listeners.sh: listeners across the app's suspend/resume socket cycle (fs/sockrestart.c). |
+| `splice_short.c` | yes | splice_short.c -- a pipe spliced into something that takes only part of it. |
 | `splice_vmsplice.c` | yes | splice(2) and vmsplice(2), and that tee(2) is dispatched right. |
 | `stack_guard_gap.c` | yes | stack_guard_gap.c — regression for the stack growing into its neighbours (issue #521). |
 | `stack_rlimit_pushdown.c` | yes | stack_rlimit_pushdown.c -- RLIMIT_STACK lowered by someone else applies now. |
@@ -604,6 +611,8 @@ does not say what it is for.
 | `sysv_ipc_perms.c` | yes | sysv_ipc_perms.c -- the mode of a SysV semaphore set, message queue or shared memory segment is asked by the *ctl calls as well as by semop,... |
 | `sysv_msg_limits.c` | yes | sysv_msg_limits.c -- what bounds a System V message queue. msg_qbytes bounds the bytes queued, and the same number bounds the messages: an empty... |
 | `taskstats_genl.c` | yes | taskstats_genl.c — self-checking regression lock for generic netlink (NETLINK_GENERIC) and the TASKSTATS family, iotop's only per-pid data source... |
+| `tcp_cork.c` | yes | tcp_cork.c -- what TCP holds back goes out when TCP_CORK is taken off, or TCP_NODELAY is set. |
+| `tcp_ends.c` | yes | tcp_ends.c -- what a TCP socket says as its connection ends, in a private network namespace and on the machine's loopback. |
 | `tcp_suspend_reset.c` | — | Guest half of tcp_suspend_reset.sh: what a connected TCP socket tells its owner after an iOS suspension has taken the connection away. |
 | `tee_pipe.c` | yes | tee(2): a pipe's bytes in a second pipe, and still in the first. |
 | `text_busy.c` | yes | A program that is running is not written to, and one being written is not run. |
@@ -638,6 +647,8 @@ does not say what it is for.
 | `tty_job_control.c` | yes | Job control and XON/XOFF flow control: four things AOK's terminals did not do. |
 | `tty_line_discipline.c` | yes | Line-discipline editing and the non-canonical read timer. |
 | `tty_open_race.c` | yes | Processes that open the same unused terminal at the same moment must all get the SAME terminal. |
+| `tun_device.c` | yes | /dev/net/tun: an interface whose far end is a program. |
+| `tun_tcp.c` | yes | TCP and UDP through a tun: what a program's sockets say and do when the far end is another program that reads and writes the packets. That one is... |
 | `udp_connect_port0.c` | yes | udp_connect_port0: a UDP socket may connect() to port 0, as Linux allows. |
 | `udp_send.c` | yes | Sends on a datagram socket that are more than one datagram handed over: UDP_SEGMENT, UDP_CORK and MSG_MORE, the control messages that say how one... |
 | `udp_suspend_rebuild.c` | — | A bound UDP socket through an iOS suspension (fs/sockrestart.c). iOS defuncts every TCP and UDP socket of a suspended app; a defunct UDP socket... |

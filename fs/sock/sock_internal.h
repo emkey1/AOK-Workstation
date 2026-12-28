@@ -133,6 +133,13 @@ struct audit_features_ {
 #define SIOCGIFCONF_ 0x8912
 #define SIOCGIFFLAGS_ 0x8913
 #define SIOCSIFFLAGS_ 0x8914
+#define SIOCSIFADDR_ 0x8916
+#define SIOCDIFADDR_ 0x8936
+#define SIOCSIFDSTADDR_ 0x8918
+#define SIOCSIFBRDADDR_ 0x891a
+#define SIOCSIFNETMASK_ 0x891c
+#define SIOCSIFNAME_ 0x8923
+#define SIOCSIFHWADDR_ 0x8924
 #define SIOCGIFADDR_ 0x8915
 #define SIOCGIFDSTADDR_ 0x8917
 #define SIOCGIFBRDADDR_ 0x8919
@@ -141,6 +148,7 @@ struct audit_features_ {
 #define SIOCGIFMTU_ 0x8921
 #define SIOCGIFINDEX_ 0x8933
 #define SIOCGIFTXQLEN_ 0x8942
+#define SIOCSIFTXQLEN_ 0x8943
 #define SIOCGIFHWADDR_ 0x8927
 
 #define IFNAMSIZ_ 16
@@ -173,6 +181,9 @@ struct audit_features_ {
 #define IFA_BROADCAST_ 4
 #define IFA_FLAGS_ 8
 #define IFA_F_PERMANENT_ 0x80
+#define IFA_F_SECONDARY_ 0x01
+#define IFA_F_NOPREFIXROUTE_ 0x200
+#define IFA_CACHEINFO_ 6
 
 #define RTA_DST_ 1
 #define RTA_OIF_ 4
@@ -195,6 +206,7 @@ struct audit_features_ {
 
 #define ARPHRD_ETHER_ 1
 #define ARPHRD_LOOPBACK_ 772
+#define ARPHRD_NONE_ 65534
 
 #define IF_OPER_UNKNOWN_ 0
 #define IF_OPER_UP_ 6
@@ -588,17 +600,28 @@ struct socket_io_wait {
     bool queue_full;
 };
 
-// Where each message queued to a raw ICMP socket came from, in the order
+// An ICMP socket of a private network namespace, and what is queued to it.
+// `id` is a ping socket's (SOCK_DGRAM): the one its requests carry and the
+// replies it hears have, 0 for none yet. `here` and `peer` are the addresses it
+// is bound and connected to. Those are under icmp_socks_lock.
+//
+// Where each message queued to the socket came from, in the order
 // they are queued: what a receive reports as the sender, which the host pair
 // cannot say (its other end is always the one sender). A message for which
 // there is no room here is not queued either, so the two stay in step.
 #define NET_EMUL_ICMP_FROM_MAX 1024
 
 struct net_emul_icmp_from {
+    struct list links;          // the ICMP sockets there are
+    struct fd *sock;
+    uint16_t id;                // in network order
+    bool here_set, peer_set;
+    uint8_t here[16], peer[16];
     lock_t lock;
     unsigned head, count;
     struct {
         bool v6;
+        uint8_t ttl;
         uint8_t addr[16];
     } from[NET_EMUL_ICMP_FROM_MAX];
 };
@@ -721,6 +744,14 @@ void sock_debug_guest_sockaddr(const char *op, struct fd *sock,
         guest_addr_t sockaddr_addr, uint_t sockaddr_len);
 bool sock_trace_enabled(void);
 void sock_x11_event(const char *op, struct fd *sock, ssize_t result, int err, size_t requested);
+bool sock_tcp_unconnected(struct fd *fd);
+// SO_PEEK_OFF. Where the next peek of a stream starts; a peek there, as recvmsg,
+// which says EAGAIN when all there is has been peeked at (*nap: a wait is to look
+// again soon, since the host calls that socket readable); and what `n` bytes read
+// or peeked at do to the offset.
+size_t sock_peek_offset(const struct fd *sock, int host_flags);
+ssize_t sock_peek_past(struct fd *sock, struct msghdr *msg, size_t skip, int host_flags, bool *nap);
+void sock_peek_moved(struct fd *sock, bool peek, size_t n);
 size_t sock_iov_requested(const struct iovec *iov, size_t iovlen);
 bool sock_is_devlog_sink(const struct fd *sock);
 bool sock_is_initctl_sink(const struct fd *sock);
@@ -753,7 +784,9 @@ void sock_trace_sockaddr(const char *label, int real_fd);
 void sock_trace_write_preview(struct fd *sock, const void *buf, size_t size);
 void sock_trace_iov_preview(struct fd *sock, const struct iovec *iov, size_t iovlen);
 bool sock_net_private_inet(const struct fd *sock);
+unsigned net_vif_linux_flags(const struct net_vif_info *vif);
 int sock_net_dest_gate(const struct fd *sock, const void *addr);
+struct net_stack_ends;
 bool net_emul_addr_bytes(const void *addr, uint8_t out[16]);
 void net_emul_write_addr(const struct fd *sock, void *addr, uint_t *addr_len,
         bool v6, const uint8_t *bytes, uint16_t port);
@@ -762,13 +795,41 @@ bool sock_net_emul_dgram(const struct fd *sock);
 int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard);
 void net_emul_release(struct fd *sock);
 int net_emul_route(const struct fd *sock, const void *dest, struct net_namespace **to,
-        bool *v6, uint8_t src[16], uint8_t dst[16]);
+        bool *v6, uint8_t src[16], uint8_t dst[16], int *oif);
 void net_emul_connected(struct fd *sock, bool v6, const uint8_t *src, const uint8_t *dst);
-int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting);
+int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting, struct net_stack_ends *ends);
+void net_emul_listening(const struct fd *sock);
+uint32_t net_emul_id_of(const void *addr, uint_t addr_len);
 void net_emul_from_host(const struct fd *sock, void *addr, uint_t *addr_len);
 bool net_emul_peer_dst(const void *addr, uint_t addr_len, bool *v6, uint8_t dst[16]);
+// Where a datagram from the host address `addr` was sent to, and the interface it
+// came in by. False when that is not known.
+bool net_emul_dgram_to(const struct fd *sock, const void *addr, uint_t addr_len, bool *v6, uint8_t dst[16],
+        int *ifindex);
+// The two ends of a TCP connection, `id` being the client's binding (end 0; the
+// accepted socket is 1); what a poll says of one, given what the host says; and
+// what a close, a shutdown and a write to nobody make of it.
+void net_emul_paired(struct fd *sock, uint32_t id, int end);
+void net_emul_unpaired(struct fd *sock);
+int net_emul_pair_poll(struct fd *sock, int types);
+bool net_emul_pair_over(struct fd *sock);
+bool net_emul_pair_takes(struct fd *sock, int error);
+enum net_emul_to {
+    NET_EMUL_TO_PEER,       // as it is connected
+    NET_EMUL_TO_ADDR,
+    NET_EMUL_TO_NOBODY,
+    NET_EMUL_TO_STACK,
+};
 int net_emul_send_dest(struct fd *sock, bool have_addr, void *addr, uint_t *addr_len,
-        bool *use_addr, bool *drop);
+        enum net_emul_to *to, struct net_stack_ends *ends);
+void net_emul_icmp_open(struct fd *sock);
+void net_emul_icmp_close(struct fd *sock);
+bool net_emul_is_ping(const struct fd *sock);
+// Give a ping socket the id `id` (network order; 0: one nobody has) unless it
+// has one, and note what it is bound and connected to.
+void net_emul_icmp_named(struct fd *sock, uint16_t id);
+// The TTL of the message at the front, or -1.
+int net_emul_icmp_ttl(struct fd *sock);
 bool net_emul_icmp_from_take(struct fd *sock, bool peek, bool *v6, uint8_t addr[16]);
 void net_emul_icmp_from_report(struct fd *sock, bool have, bool v6, const uint8_t *addr,
         void *out, uint_t *out_len);
@@ -787,6 +848,7 @@ int netlink_append_nlmsg(struct fd *sock, uint16_t type, uint16_t flags,
 int netlink_append_error(struct fd *sock, uint32_t seq,
         const struct nlmsghdr_ *req, int err_code);
 int netlink_append_done(struct fd *sock, uint32_t seq);
+int netlink_append_done_ex(struct fd *sock, uint32_t seq, uint16_t flags, int32_t status);
 bool inet_bind_info_from_sockaddr(const struct sockaddr *sa, struct inet_bind_info *info);
 bool sock_host_v6only(struct fd *sock);
 bool sock_bound_inet_info(struct fd *other, struct inet_bind_info *info);
@@ -866,6 +928,16 @@ bool inet_dgram_send_wanted(struct fd *sock, int_t flags, const struct inet_send
 int_t inet_dgram_send(struct fd *sock, const struct iovec *iov, size_t iov_count,
         const struct sockaddr_max_ *name, uint_t name_len, int_t flags, const struct inet_send_ctl *ctl);
 bool sock_is_udp(const struct fd *sock);
+// fs/sock/ping.c. An ICMP socket of either kind; and a ping socket on a host
+// whose own are not Linux's.
+bool sock_is_icmp(const struct fd *sock);
+// Give it the id `id` (network order, 0 for any): EINVAL if it has one.
+int sock_ping_named(struct fd *sock, uint16_t id);
+// What it is about to send, made what Linux would send, or refused.
+int sock_ping_request(struct fd *sock, const struct iovec *iov, size_t count);
+// Whether the next message to be received is one of its replies: 1 or 0, or -1
+// with errno. What it would not have heard on Linux is dropped.
+int sock_ping_heard(struct fd *sock);
 // sendmsg(2) on a UDP socket's host one, with what Linux does and it does not.
 ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags);
 void udp_host_buffers_init(struct fd *sock);
@@ -896,6 +968,8 @@ enum sock_wants {
     // Of a send, not a receive: UDP_SEGMENT and UDP_CORK.
     SOCK_WANTS_SEGMENT = 1 << 11,
     SOCK_WANTS_CORK = 1 << 12,
+    // The TTL of what comes in: only of an ICMP socket AOK answers itself.
+    SOCK_WANTS_TTL = 1 << 13,
     SOCK_WANTS_ANY_STAMP = SOCK_WANTS_STAMP | SOCK_WANTS_STAMPNS | SOCK_WANTS_STAMP_NEW | SOCK_WANTS_STAMPNS_NEW,
     // (Packet information is the host's to add.)
     SOCK_WANTS_EXTRA = ~(SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6 | SOCK_WANTS_SEGMENT | SOCK_WANTS_CORK),
