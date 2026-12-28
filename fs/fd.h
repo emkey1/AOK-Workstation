@@ -852,14 +852,18 @@ struct fd_ops {
 };
 
 struct fdtable {
-    atomic_uint refcount;
+    // What every open and close writes, on cache lines of its own: threads that
+    // open and close at once get a tenth more done.
+    _Alignas(128) lock_t lock;
+    unsigned lowest;    // no slot below this one is free
     // Threads look descriptors up in `files` with no lock (f_get), so what is
     // taken out of it, or the array itself when it grows, is let go of only
-    // after read_marks_wait(&readers). Everything else is done with `lock`.
+    // after read_marks_wait(&readers); so is `cloexec`, which F_GETFD looks at.
+    // Everything else is done with `lock`, and briefly: see lock_brief.
+    _Alignas(128) atomic_uint refcount;
     unsigned size;
     struct fd **files;
     bits_t *cloexec;
-    lock_t lock;
     struct read_marks readers;
 };
 

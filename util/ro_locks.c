@@ -37,13 +37,10 @@ void lock_init(lock_t *lock, char lname[16]) {
         strncpy(lock->lname, "WTF", 16);
     }
     lock->wait4 = false;
-    lock->pid = -1;
-    lock->uid = -1;
     lock->owner = zero_init(pthread_t);
 #if LOCK_DEBUG
     lock->debug = (struct lock_debug) {
         .initialized = true,
     };
 #endif
-    lock->comm[0] = 0;
 }

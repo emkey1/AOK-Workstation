@@ -32,7 +32,6 @@ extern lock_t atomic_l_lock; // Used to make lock state transitions atomic.
 #define LOCK_INITIALIZER { \
     .m = PTHREAD_MUTEX_INITIALIZER, \
     .cond = PTHREAD_COND_INITIALIZER, \
-    .pid = -1, \
     .reference = { .lock = PTHREAD_MUTEX_INITIALIZER }, \
     .debug = { .initialized = true }, \
 }
@@ -40,7 +39,6 @@ extern lock_t atomic_l_lock; // Used to make lock state transitions atomic.
 #define LOCK_INITIALIZER { \
     .m = PTHREAD_MUTEX_INITIALIZER, \
     .cond = PTHREAD_COND_INITIALIZER, \
-    .pid = -1, \
     .reference = { .lock = PTHREAD_MUTEX_INITIALIZER }, \
 }
 
@@ -50,7 +48,6 @@ extern lock_t atomic_l_lock; // Used to make lock state transitions atomic.
 #define LOCK_INITIALIZER_NAMED(lock_name) { \
     .m = PTHREAD_MUTEX_INITIALIZER, \
     .cond = PTHREAD_COND_INITIALIZER, \
-    .pid = -1, \
     .reference = { .lock = PTHREAD_MUTEX_INITIALIZER }, \
     .lname = lock_name, \
 }

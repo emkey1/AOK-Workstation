@@ -152,13 +152,14 @@ int fd_close(struct fd *fd) {
 static int fdtable_resize(struct fdtable *table, unsigned size);
 
 struct fdtable *fdtable_new(int size) {
-    struct fdtable *fdt = malloc(sizeof(struct fdtable));
-    if (fdt == NULL)
+    struct fdtable *fdt;
+    if (posix_memalign((void **) &fdt, _Alignof(struct fdtable), sizeof(struct fdtable)) != 0)
         return ERR_PTR(_ENOMEM);
     fdt->refcount = 1;
     fdt->size = 0;
     fdt->files = NULL;
     fdt->cloexec = NULL;
+    fdt->lowest = 0;
     lock_init(&fdt->lock, "fdtable_new\0");
     memset(&fdt->readers, 0, sizeof(fdt->readers));
     int err = fdtable_resize(fdt, size);
@@ -244,21 +245,22 @@ static int fdtable_resize(struct fdtable *table, unsigned size) {
     if (table->cloexec)
         memcpy(cloexec, table->cloexec, BITS_SIZE(table->size));
 
-    // The array first, then the size it goes with: a thread looking a descriptor
+    // The arrays first, then the size they go with: a thread looking a descriptor
     // up without the lock reads them the other way round (fdtable_find).
     struct fd **old_files = table->files;
+    bits_t *old_cloexec = table->cloexec;
     __atomic_store_n(&table->files, files, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&table->cloexec, cloexec, __ATOMIC_SEQ_CST);
     __atomic_store_n(&table->size, size, __ATOMIC_SEQ_CST);
     if (old_files != NULL && fdtable_shared(table))
         read_marks_wait(&table->readers);
     free(old_files);
-    free(table->cloexec);
-    table->cloexec = cloexec;
+    free(old_cloexec);
     return 0;
 }
 
 struct fdtable *fdtable_copy(struct fdtable *table) {
-    lock(&table->lock, 0);
+    lock_brief(&table->lock, 0);
     int size = table->size;
     struct fdtable *new_table = fdtable_new(size);
     if (IS_ERR(new_table)) {
@@ -270,6 +272,7 @@ struct fdtable *fdtable_copy(struct fdtable *table) {
         if (new_table->files[f])
             new_table->files[f]->refcount++;
     memcpy(new_table->cloexec, table->cloexec, BITS_SIZE(size));
+    new_table->lowest = table->lowest;
     unlock(&table->lock);
     return new_table;
 }
@@ -293,7 +296,12 @@ static int fdtable_expand(struct fdtable *table, fd_t max) {
         return _EMFILE;
     if (table->size >= size)
         return 0;
-    return fdtable_resize(table, max + 1);
+    // To the next power of two, not by one: each time copies the table, and the
+    // other threads wait for it.
+    unsigned room = 64;
+    while (room < size)
+        room *= 2;
+    return fdtable_resize(table, room);
 }
 
 // Whether f_install would find a descriptor now: a free slot below
@@ -306,11 +314,11 @@ static int fdtable_expand(struct fdtable *table, fd_t max) {
 // fails on install as before, which is no worse.
 bool f_has_room(void) {
     struct fdtable *table = current->files;
-    lock(&table->lock, 0);
+    lock_brief(&table->lock, 0);
     unsigned limit = (unsigned) rlimit(RLIMIT_NOFILE_);
     unsigned size = limit < table->size ? limit : table->size;
     bool room = size < limit;
-    for (unsigned f = 0; !room && f < size; f++)
+    for (unsigned f = table->lowest; !room && f < size; f++)
         room = table->files[f] == NULL;
     unlock(&table->lock);
     return room;
@@ -433,6 +441,16 @@ struct fd *f_get(fd_t f) {
     return fd;
 }
 
+// Whether `f` closes on exec, for a thread without the lock. Not whether it is open.
+static bool fdtable_closes_on_exec(struct fdtable *table, fd_t f) {
+    atomic_int *mark = read_mark(&table->readers);
+    bool set = false;
+    if (f >= 0 && (unsigned) f < __atomic_load_n(&table->size, __ATOMIC_SEQ_CST))
+        set = bit_test(f, __atomic_load_n(&table->cloexec, __ATOMIC_SEQ_CST));
+    read_unmark(mark);
+    return set;
+}
+
 struct fd *f_get_retain(fd_t f) {
     struct fdtable *table = current->files;
     atomic_int *mark = read_mark(&table->readers);
@@ -443,7 +461,8 @@ struct fd *f_get_retain(fd_t f) {
     return fd;
 }
 
-// On an error `fd` is the caller's to close, once the table is unlocked.
+// The table is locked, and `fd` comes with the reference the slot will have. On an
+// error it is the caller's to close, once the table is unlocked.
 static fd_t f_install_start(struct fd *fd, fd_t start) {
     assert(start >= 0);
     struct fdtable *table = current->files;
@@ -451,8 +470,9 @@ static fd_t f_install_start(struct fd *fd, fd_t start) {
     if (size > table->size)
         size = table->size;
 
-    fd_t f;
-    for (f = start; (unsigned) f < size; f++)
+    bool from_lowest = (unsigned) start <= table->lowest;
+    fd_t f = from_lowest ? (fd_t) table->lowest : start;
+    for (; (unsigned) f < size; f++)
         if (table->files[f] == NULL)
             break;
     if ((unsigned) f >= size) {
@@ -464,19 +484,20 @@ static fd_t f_install_start(struct fd *fd, fd_t start) {
     if (f >= 0) {
         __atomic_store_n(&table->files[f], fd, __ATOMIC_SEQ_CST);
         bit_clear(f, table->cloexec);
+        if (from_lowest)
+            table->lowest = (unsigned) f + 1;
     }
     return f;
 }
 
 fd_t f_install(struct fd *fd, int flags) {
-    lock(&current->files->lock, 0);
+    // Before it can be found, and before the lock: this may ask the host.
+    if (flags & O_NONBLOCK_)
+        fd_setflags(fd, O_NONBLOCK_);
+    lock_brief(&current->files->lock, 0);
     fd_t f = f_install_start(fd, 0);
-    if (f >= 0) {
-        if (flags & O_CLOEXEC_)
-            bit_set(f, current->files->cloexec);
-        if (flags & O_NONBLOCK_)
-            fd_setflags(fd, O_NONBLOCK_);
-    }
+    if (f >= 0 && (flags & O_CLOEXEC_))
+        bit_set(f, current->files->cloexec);
     unlock(&current->files->lock);
     if (f < 0)
         fd_close(fd);
@@ -510,6 +531,8 @@ static struct fd *fdtable_detach(struct fdtable *table, fd_t f) {
         return NULL;
     __atomic_store_n(&table->files[f], NULL, __ATOMIC_SEQ_CST);
     bit_clear(f, table->cloexec);
+    if ((unsigned) f < table->lowest)
+        table->lowest = (unsigned) f;
     return fd;
 }
 
@@ -539,7 +562,7 @@ int fdtable_install_at(struct fdtable *table, fd_t f, struct fd *fd, bool cloexe
         fd_close(fd);
         return _EBADF;
     }
-    lock(&table->lock, 0);
+    lock_brief(&table->lock, 0);
     int err = fdtable_expand(table, f);
     if (err < 0) {
         unlock(&table->lock);
@@ -570,7 +593,11 @@ static int fdtable_close(struct fdtable *table, fd_t f) {
 
 int f_close(fd_t f) {
     struct fdtable *table = current->files;
-    lock(&table->lock, 0);
+    // Past the table's end, as for most of those a program closes without
+    // knowing which are open.
+    if (f < 0 || (unsigned) f >= __atomic_load_n(&table->size, __ATOMIC_ACQUIRE))
+        return _EBADF;
+    lock_brief(&table->lock, 0);
     struct fd *fd = fdtable_detach(table, f);
     unlock(&table->lock);
     if (fd == NULL)
@@ -587,7 +614,7 @@ dword_t sys_close(fd_t f) {
 
 void fdtable_do_cloexec(struct fdtable *table) {
     for (fd_t f = 0; ; f++) {
-        lock(&table->lock, 0);
+        lock_brief(&table->lock, 0);
         while ((unsigned) f < table->size && !bit_test(f, table->cloexec))
             f++;
         bool done = (unsigned) f >= table->size;
@@ -690,11 +717,15 @@ pid_t_ fd_getown(struct fd *fd) {
 
 dword_t sys_dup(fd_t f) {
     STRACE("dup(%d)", f);
-    struct fd *fd = f_get(f);
-    if (fd == NULL)
-        return _EBADF;
-    fd->refcount++;
-    fd_t new_f = f_install(fd, 0);
+    struct fdtable *table = current->files;
+    lock_brief(&table->lock, 0);
+    struct fd *fd = fdtable_get(table, f);
+    fd_t new_f = _EBADF;
+    if (fd != NULL)
+        new_f = f_install_start(fd_retain(fd), 0);
+    unlock(&table->lock);
+    if (fd != NULL && new_f < 0)
+        fd_close(fd);
     return new_f;
 }
 
@@ -707,7 +738,7 @@ dword_t sys_dup3(fd_t f, fd_t new_f, int_t flags) {
     if (f == new_f)
         return _EINVAL;
     struct fdtable *table = current->files;
-    lock(&table->lock, 0);
+    lock_brief(&table->lock, 0);
     struct fd *fd = fdtable_get(table, f);
     if (fd == NULL) {
         unlock(&table->lock);
@@ -759,7 +790,7 @@ dword_t sys_close_range(dword_t first, dword_t last, dword_t flags) {
     }
 
     struct fdtable *table = current->files;
-    lock(&table->lock, 0);
+    lock_brief(&table->lock, 0);
     if (table->size == 0 || first >= table->size) {
         unlock(&table->lock);
         return 0;
@@ -783,7 +814,7 @@ dword_t sys_close_range(dword_t first, dword_t last, dword_t flags) {
         struct fd *fd = fdtable_detach(table, f);
         unlock(&table->lock);
         fdtable_finish_close(fd, table);
-        lock(&table->lock, 0);
+        lock_brief(&table->lock, 0);
         // The table can only have grown while unlocked (fdtable_expand never
         // shrinks it), so `end` stays in range; re-clamp anyway rather than
         // depend on that from here.
@@ -844,6 +875,40 @@ static int fcntl_write_hint(struct fd *fd, guest_addr_t arg, bool set) {
     return 0;
 }
 
+// F_DUPFD and F_DUPFD_CLOEXEC, which is the dup most programs use. It went
+// without the table's lock until 2026-12-28: two threads were given the same
+// number, and the bit that closes it on exec was lost. dup_together.c.
+static dword_t fcntl_dupfd(struct fdtable *table, struct fd *fd, fd_t start, bool cloexec) {
+    lock_brief(&table->lock, 0);
+    fd_t f = f_install_start(fd_retain(fd), start);
+    if (f >= 0 && cloexec)
+        bit_set(f, table->cloexec);
+    unlock(&table->lock);
+    if (f < 0)
+        fd_close(fd);
+    return (dword_t) f;
+}
+
+// A process's lock on a file goes when it closes any descriptor of that file. One
+// closed while this call was taking the lock did not see it, so it goes now, and
+// the call says what the close made of the descriptor (as Linux's fcntl_setlk).
+// The other side is fdtable_finish_close: it empties the slot, then looks for
+// locks; this adds the lock, then looks at the slot.
+static dword_t fcntl_process_lock(struct fdtable *table, fd_t f, struct fd *fd, struct flock_ *flock, bool blocking) {
+    bool unlocks = flock->type == F_UNLCK_;
+    int err = fcntl_setlk(fd, flock, blocking, false);
+    if (err < 0 || unlocks || !fdtable_shared(table))
+        return (dword_t) err;
+    atomic_thread_fence(memory_order_seq_cst);
+    atomic_int *mark = read_mark(&table->readers);
+    bool there = fdtable_find(table, f) == fd;
+    read_unmark(mark);
+    if (there)
+        return (dword_t) err;
+    file_lock_remove_owned_by(fd, table);
+    return _EBADF;
+}
+
 static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool guest64_locks) {
     struct fdtable *table = current->files;
     struct fd *fd = f_get_retain(f);
@@ -867,7 +932,6 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
     // struct flock_amd64, which has no comm, so it was unaffected.
     const size_t flock_guest_size = offsetof(struct flock_, comm);
     const size_t flock32_guest_size = offsetof(struct flock32_, comm);
-    fd_t new_f;
     dword_t ret;
     // A 64-bit program has no other lock commands than the plain ones.
     if (guest64_locks && (cmd == F_GETLK64_ || cmd == F_SETLK64_ || cmd == F_SETLKW64_)) {
@@ -884,10 +948,7 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
                 ret = _EINVAL;
                 break;
             }
-            new_f = f_install_start(fd, arg);
-            if (new_f >= 0)
-                fd->refcount++;
-            ret = new_f;
+            ret = fcntl_dupfd(table, fd, (fd_t) arg, false);
             break;
 
         case F_DUPFD_CLOEXEC_:
@@ -896,24 +957,21 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
                 ret = _EINVAL;
                 break;
             }
-            new_f = f_install_start(fd, arg);
-            if (new_f >= 0) {
-                fd->refcount++;
-                bit_set(new_f, table->cloexec);
-            }
-            ret = new_f;
+            ret = fcntl_dupfd(table, fd, (fd_t) arg, true);
             break;
 
         case F_GETFD_:
             STRACE("fcntl(%d, F_GETFD)", f);
-            ret = bit_test(f, table->cloexec);
+            ret = fdtable_closes_on_exec(table, f);
             break;
         case F_SETFD_:
             STRACE("fcntl(%d, F_SETFD, 0x%x)", f, arg);
+            lock_brief(&table->lock, 0);
             if (arg & 1)
                 bit_set(f, table->cloexec);
             else
                 bit_clear(f, table->cloexec);
+            unlock(&table->lock);
             ret = 0;
             break;
 
@@ -1100,7 +1158,7 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
                 flock.start = flock64.start;
                 flock.len = flock64.len;
                 flock.pid = flock64.pid;
-                ret = fcntl_setlk(fd, &flock, cmd == F_SETLKW_, false);
+                ret = fcntl_process_lock(table, f, fd, &flock, cmd == F_SETLKW_);
             } else {
                 if (user_read(arg, &flock32, flock32_guest_size)) {
                     ret = _EFAULT;
@@ -1111,7 +1169,7 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
                 flock.start = flock32.start;
                 flock.len = flock32.len;
                 flock.pid = flock32.pid;
-                ret = fcntl_setlk(fd, &flock, cmd == F_SETLKW_, false);
+                ret = fcntl_process_lock(table, f, fd, &flock, cmd == F_SETLKW_);
             }
             break;
 
@@ -1126,7 +1184,7 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
             if (user_read(arg, &flock, flock_guest_size))
                 ret = _EFAULT;
             else
-                ret = fcntl_setlk(fd, &flock, cmd == F_SETLKW64_, false);
+                ret = fcntl_process_lock(table, f, fd, &flock, cmd == F_SETLKW64_);
             break;
 
         case F_OFD_GETLK_:

@@ -26,9 +26,6 @@ typedef struct {
     pthread_mutex_t m;            // Mutex for the lock
     pthread_cond_t cond;          // Condition variable for timeout
     pthread_t owner;              // Thread ID of the owner
-    int pid;                      // Process ID of the owner
-    int uid;                      // User ID of the owner
-    char comm[16];                // Command name associated with the owner
     char lname[16];               // Name of the lock (for debugging/logging)
     bool wait4;                   // Flag to indicate if the lock is in use
     struct {
@@ -63,9 +60,7 @@ static inline void unlock(lock_t *lock) {
     uint64_t _ls_t = lockstats_on ? lockstats_now() : 0;
 
     lock->owner = zero_init(pthread_t);
-    lock->pid = -1; //
-    lock->comm[0] = 0;
-    
+
   /*  lock->wait4 = false;
     pthread_cond_signal(&lock->cond);
     pthread_mutex_unlock(&lock->m);
@@ -96,13 +91,6 @@ static inline void mylock_at(lock_t *lock, int log_lock, struct lock_site *site)
         modify_locks_held_count(current, 1);
     }
     lock->owner = pthread_self();
-    //lock->pid = current_pid(current);
-    //lock->uid = current_uid(current);
-    /* if(!log_lock) {
-        strlcpy(lock->comm, current_comm(current), 16);
-    } else {
-        strncpy(lock->comm, current_comm(current), 16);
-    } */
     return;
 }
 
@@ -133,7 +121,6 @@ static inline void complex_lockt(lock_t *lock, int log_lock) {
     modify_locks_held_count(current, 1);
 
     lock->owner = pthread_self();
-    lock->comm[sizeof(lock->comm) - 1] = '\0';  // Null-terminate just in case
     if (lockstats_on)
         lockstats_held(lockstats_site(lock_group_name(lock), "complex_lockt"), lock, _ls_t0);
 }
@@ -151,7 +138,6 @@ static inline int trylock(lock_t *lock) {
     if (!status) {
         modify_locks_held_count(current, 1);
         lock->owner = pthread_self();
-        lock->comm[sizeof(lock->comm) - 1] = '\0';
         // A successful trylock is an acquire like any other; without a frame
         // its unlock() shows up as an unmatched release and its hold time is
         // simply lost.
@@ -161,6 +147,35 @@ static inline int trylock(lock_t *lock) {
     }
     return status;
 }
+
+// lock(), for one that is only ever held for a few loads and stores and that many
+// threads want. Whoever has it is about to let go, so look again before going to
+// sleep: being put to sleep and woken costs some fifty times what the lock is held
+// for, and meanwhile the next thread finds it taken too.
+//
+// Less and less often, since each look takes the lock's cache line from the holder,
+// who then needs longer: six threads looking all the time got less done than with
+// this. And for some two microseconds at most, since the holder may have been taken
+// off its processor.
+static inline bool trylock_brief(lock_t *lock) {
+    for (int pause = 4, paused = 0; ; paused += pause, pause = pause < 64 ? pause * 2 : 64) {
+        if (__atomic_load_n(&lock->owner, __ATOMIC_RELAXED) == zero_init(pthread_t) && trylock(lock) == 0)
+            return true;
+        if (paused >= 300)
+            return false;
+        for (int i = 0; i < pause; i++) {
+#if defined(__aarch64__)
+            __asm__ volatile("isb");
+#elif defined(__x86_64__) || defined(__i386__)
+            __builtin_ia32_pause();
+#endif
+        }
+    }
+}
+#define lock_brief(l, log_lock) do {                                          \
+    if (!trylock_brief(l))                                                    \
+        lock((l), (log_lock));                                                \
+} while (0)
 
 #define lock(l, log_lock) do {                                               \
     static struct lock_site *_ls_site;                                        \

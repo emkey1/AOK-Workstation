@@ -481,6 +481,12 @@ int flock_lock(struct fd *fd, int operation) {
 
 void file_lock_remove_owned_by(struct fd *fd, void *owner) {
     struct inode_data *inode = fd->inode;
+    // Every close comes by here and hardly a file has a lock, so look before
+    // taking the inode's. One being added now is seen to by who adds it
+    // (fcntl_process_lock).
+    atomic_thread_fence(memory_order_seq_cst);
+    if (__atomic_load_n(&inode->posix_locks.next, __ATOMIC_SEQ_CST) == &inode->posix_locks)
+        return;
     lock(&inode->lock, 0);
     struct file_lock *lock, *tmp;
     bool removed = false;

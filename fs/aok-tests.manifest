@@ -166,6 +166,7 @@ getppid_moves.c                run
 poll_look.c                    run
 poll_same_files.c              run
 nonblock_flips.c               run
+dup_together.c                 run
 sigmask_race.c                 run
 signal_core.c                  run
 fp_env.c                       run

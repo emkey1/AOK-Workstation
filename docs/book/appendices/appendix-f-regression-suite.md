@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-818 C programs in `tests/manual/`, of which **757 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+819 C programs in `tests/manual/`, of which **758 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -132,6 +132,7 @@ does not say what it is for.
 | `devtmpfs_mount.c` | yes | devtmpfs_mount.c — regression lock for mounting devtmpfs. |
 | `dir_tmpfs.c` | yes | Directory records, a faulting read, and two things tmpfs could not do. |
 | `dirfd_position.c` | yes | A directory's position is a cookie, and lseek has to report it. |
+| `dup_together.c` | yes | Threads of one program duplicate, close and mark descriptors at the same time. |
 | `epoll_add_wakes.c` | yes | A thread asleep in epoll_wait hears at once of a file another thread adds, or arms again, that is ready already. |
 | `epoll_close_race.c` | yes | epoll_close_race: one process closes an epoll descriptor while another exits holding the last reference to files that epoll set watches. |
 | `epoll_ctl_race.c` | — | Concurrent epoll_ctl on one epoll instance, the Go netpoller's pattern: many threads each ADD a socket, then DEL it, as fast as they can, while... |
