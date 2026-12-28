@@ -29,9 +29,9 @@ struct ckpt_restore_state {
     // file offset the same object as its parent's.
     struct fd **by_id;
     uint32_t id_count, id_cap;
-    // pipe inode -> the two ends built for it, so a pair whose ends are held
-    // by two different processes becomes ONE host pipe.
-    struct { uint64_t inode; struct fd *rd, *wr; } *pipes;
+    // pipe inode -> the pipe made for it, which every end of it is an end of,
+    // whichever process holds that; and whether what was in it is back.
+    struct { uint64_t inode; struct fifo_file *pipe; bool primed; } *pipes;
     uint32_t pipe_count, pipe_cap;
     // The host's own standard streams as THIS run was handed them, one
     // descriptor per stream for the whole image (ckpt_host_stdio).
@@ -519,19 +519,14 @@ static struct ckpt_stdio_set *ckpt_stdio_set_for(struct ckpt_restore_state *st,
     return set;
 }
 
-// The two ends of the pipe with this inode, created on first sight.
-static int ckpt_pipe_for(struct ckpt_restore_state *st, uint64_t inode,
-        struct fd **out_rd, struct fd **out_wr) {
+// The pipe with this inode, created on first sight.
+static int ckpt_pipe_for(struct ckpt_restore_state *st, uint64_t inode, uint32_t *which) {
     for (uint32_t i = 0; i < st->pipe_count; i++) {
         if (st->pipes[i].inode == inode) {
-            *out_rd = st->pipes[i].rd;
-            *out_wr = st->pipes[i].wr;
+            *which = i;
             return 0;
         }
     }
-    int err = pipe_create_pair(out_rd, out_wr, inode);
-    if (err < 0)
-        return err;
     if (st->pipe_count == st->pipe_cap) {
         uint32_t cap = st->pipe_cap ? st->pipe_cap * 2 : 8;
         void *n = realloc(st->pipes, cap * sizeof(*st->pipes));
@@ -540,9 +535,13 @@ static int ckpt_pipe_for(struct ckpt_restore_state *st, uint64_t inode,
         st->pipes = n;
         st->pipe_cap = cap;
     }
+    struct fifo_file *pipe = fifo_file_new();
+    if (pipe == NULL)
+        return _ENOMEM;
+    *which = st->pipe_count;
     st->pipes[st->pipe_count].inode = inode;
-    st->pipes[st->pipe_count].rd = *out_rd;
-    st->pipes[st->pipe_count].wr = *out_wr;
+    st->pipes[st->pipe_count].primed = false;
+    st->pipes[st->pipe_count].pipe = pipe;
     st->pipe_count++;
     return 0;
 }
@@ -738,13 +737,6 @@ static void ckpt_restore_pidfds(struct ckpt_restore_state *st) {
 }
 
 
-static struct fifo_file *ckpt_fd_fifo(struct fd *fd) {
-    struct fifo_file *fifo = tmpfs_fd_fifo(fd);
-    if (fifo == NULL)
-        fifo = fakefs_fd_fifo(fd);
-    return fifo != NULL ? fifo : overlay_fd_fifo(fd);
-}
-
 // A named FIFO, reopened by path. Never blocking to do it: a FIFO open waits
 // for the other end, which may be restored later or not at all, so it is
 // opened O_NONBLOCK and given its own flags back afterwards. A write-only end
@@ -763,7 +755,7 @@ static struct fd *ckpt_reopen_fifo(struct ckpt_restore_state *st,
     }
     if (IS_ERR(fd))
         return fd;
-    struct fifo_file *fifo = ckpt_fd_fifo(fd);
+    struct fifo_file *fifo = named_fifo_of(fd);
     if (fifo != NULL && cf->offset != 0) {
         bool primed = false;
         for (uint32_t i = 0; i < st->fifos_primed_count; i++)
@@ -814,7 +806,7 @@ static struct fd *ckpt_reopen_fifo(struct ckpt_restore_state *st,
 static void ckpt_restore_fifos(struct ckpt_restore_state *st) {
     for (uint32_t i = 0; i < st->fifo_writer_count; i++) {
         struct fd *fd = st->fifo_writers[i].fd;
-        struct fifo_file *fifo = ckpt_fd_fifo(fd);
+        struct fifo_file *fifo = named_fifo_of(fd);
         if (fifo == NULL)
             continue;
         int rdwr = fd->flags;

@@ -80,11 +80,7 @@ static int ckpt_describe_anon(struct ckpt_saved_fd *s) {
         blob = fanotify_ckpt_describe(s->fd, &len);
         break;
     case CKPT_FD_FIFO: {
-        struct fifo_file *fifo = tmpfs_fd_fifo(s->fd);
-        if (fifo == NULL)
-            fifo = fakefs_fd_fifo(s->fd);
-        if (fifo == NULL)
-            fifo = overlay_fd_fifo(s->fd);
+        struct fifo_file *fifo = named_fifo_of(s->fd);
         if (fifo == NULL)
             return 0;
         blob = fifo_file_peek(fifo, &len);

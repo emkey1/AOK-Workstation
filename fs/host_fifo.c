@@ -22,7 +22,6 @@ struct host_fifo {
     // opened O_NONBLOCK before any writer is not told of a hangup that never
     // happened (fd->fifo_version holds the value at its open).
     unsigned w_counter;
-    unsigned r_counter;     // and readers, for a writer that waits for one
     // Descriptions attached plus wakes in flight; the entry goes when this
     // reaches 0.
     unsigned refs;
@@ -38,9 +37,6 @@ struct host_fifo {
 
 static lock_t host_fifos_lock = LOCK_INITIALIZER;
 static struct list host_fifos = LIST_INITIALIZER(host_fifos);
-
-// An end has been attached: for the opens waiting for one.
-static cond_t host_fifos_cond = COND_INITIALIZER;
 
 static bool reads(int accmode) {
     return accmode == O_RDONLY_ || accmode == O_RDWR_;
@@ -76,34 +72,20 @@ void host_fifo_attach(struct fd *fd, int accmode) {
     // Linux's fifo_open pins the reader's version only when no writer is
     // there yet; one that opens alongside a live writer is hung up when that
     // writer goes, so its version must not match.
-    // (A writer keeps the count of readers so, for host_fifo_wait_peer alone.)
-    fd->fifo_version = reads(accmode) ?
-        (fifo->writers == 0 ? fifo->w_counter : fifo->w_counter - 1) :
-        (fifo->readers == 0 ? fifo->r_counter : fifo->r_counter - 1);
     if (reads(accmode))
-        fifo->readers++, fifo->r_counter++;
+        fd->fifo_version = fifo->writers == 0 ? fifo->w_counter : fifo->w_counter - 1;
+    if (reads(accmode))
+        fifo->readers++;
     if (writes(accmode))
         fifo->writers++, fifo->w_counter++;
     fd->host_fifo_accmode = accmode;
     fifo->refs++;
     fd->host_fifo = fifo;
-    notify(&host_fifos_cond);
     unlock(&host_fifos_lock);
 
     lock(&fifo->fds_lock, 0);
     list_add(&fifo->fds, &fd->host_fifo_fds);
     unlock(&fifo->fds_lock);
-}
-
-int host_fifo_wait_peer(struct fd *fd) {
-    struct host_fifo *fifo = fd->host_fifo;
-    bool reader = reads(fd->host_fifo_accmode);
-    int err = 0;
-    lock(&host_fifos_lock, 0);
-    while (err == 0 && fd->fifo_version == (reader ? fifo->w_counter : fifo->r_counter))
-        err = wait_for_blocked(&host_fifos_cond, &host_fifos_lock, NULL);
-    unlock(&host_fifos_lock);
-    return err < 0 ? _EINTR : 0;
 }
 
 static void host_fifo_put_locked(struct host_fifo *fifo) {

@@ -797,8 +797,7 @@ never enforced, so guest W^X is decorative -- a contained project with two
 candidate designs, an identified obstacle in fault delivery across four dispatch
 loops, and a note that it deserves its own before/after benchmark run rather
 than being folded into a sweep. PI futexes, the requeueing kind too, exclude and hand over as
-Linux's do, but nobody's priority is raised. `pipe(2)` cannot honour PIPE_BUF
-atomicity while it delegates to a host pipe.
+Linux's do, but nobody's priority is raised.
 
 **The reported-issue burn-down.** Eighteen open, and two of them are the same
 network question from different angles:

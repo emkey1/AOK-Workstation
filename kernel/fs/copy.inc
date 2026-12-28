@@ -41,10 +41,21 @@ static ssize_t copy_read_chunk(struct fd *fd, void *buf, size_t size, off_t_ *of
     return res;
 }
 
+// A FIFO that is the host's: one on a realfs mount, or one of its own streams.
+static bool pipe_is_host(struct fd *fd) {
+    return S_ISFIFO(fd->type) && fd->real_fd >= 0 && fd->ops->poll == realfs_poll;
+}
+
 // Symmetric write side for the copy engine.
-static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off_t_ *off) {
+static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off_t_ *off, bool wait) {
     ssize_t res;
     file_remove_privs(fd);
+    // What fits: write(2) into a pipe waits until everything has.
+    struct fifo_file *fifo = fifo_of(fd);
+    if (fifo != NULL && off == NULL)
+        return fifo_file_put(fifo, fd, buf, size, wait);
+    if (off == NULL && pipe_is_host(fd))
+        return realfs_write_waiting(fd, buf, size, wait && !(fd->flags & O_NONBLOCK_));
     uint64_t delay_start = io_delay_start(fd);
     bool pos_locked = off == NULL && fd_pos_lock(fd);
     lock(&fd->lock, 0);
@@ -81,8 +92,9 @@ static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off
 // count bytes from in_fd to out_fd through a host bounce buffer. in_off/out_off
 // are host copies of the caller's offsets (NULL = use the fd's current
 // position). Returns bytes copied -- routinely short, see may_drain below --
-// or -errno if none.
-static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *out_off, uint64_t count) {
+// or -errno if none. `wait` false: not for room in a pipe that is full.
+static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *out_off, uint64_t count,
+        bool wait) {
     struct fd *in_fd = f_get_io(in_no);
     struct fd *out_fd = f_get_io(out_no);
     if (in_fd == NULL || out_fd == NULL)
@@ -100,6 +112,19 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
     int refused = fanotify_ask(in_fd, FAN_ACCESS_PERM_);
     if (refused < 0)
         return refused;
+    // Into a pipe goes what it has room for, which is waited for before any of
+    // the input is taken.
+    struct fifo_file *out_fifo = fifo_of(out_fd);
+    if (out_fifo != NULL) {
+        ssize_t room;
+        TASK_MAY_BLOCK {
+            room = fifo_file_room(out_fifo, out_fd, wait);
+        }
+        if (room < 0)
+            return (dword_t) room;
+        if (count > (uint64_t) room)
+            count = (uint64_t) room;
+    }
 
     size_t bufsize = count < 65536 ? (size_t) count : 65536;
     char *buf = malloc(bufsize);
@@ -151,7 +176,7 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
             ssize_t chunk_written = 0;
             while (chunk_written < nr) {
                 ssize_t nw = copy_write_chunk(out_fd, buf + chunk_written,
-                                              (size_t) (nr - chunk_written), out_off);
+                                              (size_t) (nr - chunk_written), out_off, wait);
                 if (nw <= 0) { err = (int) nw; break; }
                 io_account_write(out_fd, nw);
                 chunk_written += nw;
@@ -220,7 +245,7 @@ static dword_t do_sendfile(fd_t out_fd, fd_t in_fd, guest_addr_t offset_addr, ui
         }
         off_ptr = &off;
     }
-    dword_t res = fd_copy_range(in_fd, off_ptr, out_fd, NULL, count);
+    dword_t res = fd_copy_range(in_fd, off_ptr, out_fd, NULL, count, true);
     if ((sdword_t) res >= 0 && off_ptr != NULL) {
         if (off64) {
             if (user_put(offset_addr, off))
@@ -310,7 +335,7 @@ static dword_t do_splice(fd_t in_no, guest_addr_t in_off_addr, fd_t out_no,
             return _EAGAIN;
     }
 
-    dword_t res = fd_copy_range(in_no, in_ptr, out_no, out_ptr, count);
+    dword_t res = fd_copy_range(in_no, in_ptr, out_no, out_ptr, count, !(flags & SPLICE_F_NONBLOCK_));
     if ((sdword_t) res >= 0) {
         if (in_ptr != NULL && user_put(in_off_addr, in_off))
             return _EFAULT;
@@ -399,7 +424,8 @@ static dword_t do_vmsplice(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dw
         ssize_t wrote;
         file_remove_privs(fd);
         TASK_MAY_BLOCK {
-            wrote = fd->ops->write(fd, buf, total_size);
+            wrote = fifo_of(fd) == NULL ? fd->ops->write(fd, buf, total_size) :
+                fifo_file_put(fifo_of(fd), fd, buf, total_size, !(flags & SPLICE_F_NONBLOCK_));
         }
         res = (dword_t) wrote;
     } else {
@@ -441,16 +467,12 @@ dword_t sys_vmsplice_guest(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dw
 
 // tee(2): what is in one pipe, written to another and left where it was. Linux
 // takes another reference to the pages; what the caller can see is the bytes,
-// and these are copied. A host pipe has no way to be read and keep them, which
-// fs/pipe.h is about.
+// and these are copied. One of the host's pipes has no way to be read and keep
+// them, which fs/pipe.h is about.
 //
 // This was ENOSYS, on the ground that a caller must be ready for that. One is
 // not: the `tee` of Rust's coreutils, Ubuntu's since 25.10, takes any error for
 // a full pipe and stops the program ("2nd pipe should have enough spare").
-// Every other FIFO is the host's: pipe2's, a named one's, a host stream's.
-static bool pipe_is_host(struct fd *fd) {
-    return fd->real_fd >= 0 && fd->ops->poll == realfs_poll;
-}
 
 static bool same_pipe(struct fd *a, struct fd *b) {
     struct statbuf sa = {}, sb = {};
@@ -472,7 +494,7 @@ static dword_t do_tee(fd_t in_no, fd_t out_no, uint64_t count, dword_t flags) {
         return _EBADF;
     if (!S_ISFIFO(in_fd->type) || !S_ISFIFO(out_fd->type) || same_pipe(in_fd, out_fd))
         return _EINVAL;
-    struct fifo_file *in_own = pipe_own_fifo(in_fd), *out_own = pipe_own_fifo(out_fd);
+    struct fifo_file *in_own = fifo_of(in_fd), *out_own = fifo_of(out_fd);
     if ((in_own == NULL && !pipe_is_host(in_fd)) || (out_own == NULL && !pipe_is_host(out_fd)))
         return _EINVAL;
     // (Linux: either end being O_NONBLOCK makes the whole call so.)
@@ -557,7 +579,7 @@ static dword_t do_copy_file_range(fd_t in_fd, guest_addr_t in_off_addr, fd_t out
     // offset cannot be represented" from "these arguments do not go together".
     if ((in_ptr != NULL && in_off < 0) || (out_ptr != NULL && out_off < 0))
         return _EOVERFLOW;
-    dword_t res = fd_copy_range(in_fd, in_ptr, out_fd, out_ptr, len);
+    dword_t res = fd_copy_range(in_fd, in_ptr, out_fd, out_ptr, len, true);
     if ((sdword_t) res >= 0) {
         if (in_ptr != NULL && user_put(in_off_addr, in_off))
             return _EFAULT;

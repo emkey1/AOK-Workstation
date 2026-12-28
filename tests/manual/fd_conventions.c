@@ -243,10 +243,7 @@ static void test_aio_timeout(void) {
 
 // ---- PIPE_BUF atomicity on a FIFO --------------------------------------
 static void test_fifo_atomic(void) {
-    // A FIFO on a tmpfs, which is the buffer the kernel here owns. (A pipe(2)
-    // pair is a HOST pipe: Darwin's own PIPE_BUF is 512, and it has no way to
-    // report free space, so the guarantee cannot be imposed on one from here.
-    // See docs/TODO.md.)
+    // A FIFO on a tmpfs. (pipe_whole_writes.c has pipes, and FIFOs in /tmp.)
     char m[128], f[192];
     p(m, sizeof m, "tf");
     ck("mkdir a mount point", mkdir(m, 0755), 0);

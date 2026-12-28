@@ -634,6 +634,9 @@ struct fd {
     // it while it still names the same inode. At the end, for the same reason
     // as mnt_id.
     char *fake_open_path;
+    // The buffer of a pipe, or of a FIFO on a fakefs (fs/fifo.h), of which this
+    // holds a reference. At the end, as mnt_id.
+    struct fifo_file *fifo;
     // An open file of an overlay (fs/overlay.c). At the end, as mnt_id.
     struct ovl_file *ovl;
     // A layer's file, held by such an open file: no one's descriptor, so its

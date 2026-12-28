@@ -597,14 +597,14 @@ struct ckpt_fd {
     uint32_t landlock;
     uint32_t reserved0;
     // CKPT_FD_PIPE: the inode both ends share (fs/pipe.c), so a pair held by
-    // two different processes is rebuilt as ONE host pipe; and which end this
-    // is. `offset` carries the number of bytes that were still in it, which
+    // two different processes is rebuilt as ONE pipe; which end this is; and
+    // how much it holds (0 in an image from before F_SETPIPE_SZ was heeded). `offset` carries the number of bytes that were still in it, which
     // follow the record for a read end.
     union {
         struct {
             uint64_t pipe_inode;
             uint32_t pipe_write_end;
-            uint32_t reserved;
+            uint32_t pipe_capacity;
         };
         // CKPT_FD_PTY_MASTER: who owned its slave, and the slave's mode --
         // what login or sshd set with fchown/fchmod once they knew whose

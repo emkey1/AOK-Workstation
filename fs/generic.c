@@ -1533,7 +1533,8 @@ struct fd *generic_reopen_by_path(struct fd *fd, int flags) {
 // it for any access the caller's lacked; /proc/self/exe of an image started
 // from a memfd or an unlinked file did not open at all.
 struct fd *generic_reopen_pathless(struct fd *fd, int flags, bool check_access) {
-    if (fd->ops == NULL || fd->ops->reopen == NULL || fd->mount == NULL || !S_ISREG(fd->type))
+    if (fd->ops == NULL || fd->ops->reopen == NULL || fd->mount == NULL ||
+            (!S_ISREG(fd->type) && fd->fifo == NULL))
         return NULL;
     flags &= ~(O_CREAT_ | O_EXCL_ | O_NOFOLLOW_ | O_CLOEXEC_);
     if (flags & O_DIRECTORY_)
@@ -1579,7 +1580,7 @@ struct fd *generic_reopen_pathless(struct fd *fd, int flags, bool check_access) 
     reopened->type = fd->type;
     reopened->flags = flags & ~O_TRUNC_;
 
-    if ((flags & O_TRUNC_) && reopened->mount->fs->fsetattr != NULL) {
+    if ((flags & O_TRUNC_) && S_ISREG(fd->type) && reopened->mount->fs->fsetattr != NULL) {
         int err = reopened->mount->fs->fsetattr(reopened, make_attr(size, 0));
         if (err < 0) {
             fd_close(reopened);

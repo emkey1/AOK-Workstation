@@ -252,8 +252,11 @@ static dword_t timeout_left(dword_t result, enum guest_abi abi, bool timeval, gu
     if (addr == 0 || (asked->tv_sec == 0 && asked->tv_nsec == 0) ||
             (current->group->personality & STICKY_TIMEOUTS_))
         return result;
-    struct timespec left = timespec_subtract(*asked,
-            timespec_subtract(timespec_now(CLOCK_MONOTONIC), start));
+    struct timespec took = timespec_subtract(timespec_now(CLOCK_MONOTONIC), start);
+    // The host's clock may not have ticked: Darwin's does once a microsecond.
+    if (!timespec_positive(took))
+        took.tv_nsec = 1;
+    struct timespec left = timespec_subtract(*asked, took);
     if (!timespec_positive(left))
         left = (struct timespec) {0};
     if (timeval) {

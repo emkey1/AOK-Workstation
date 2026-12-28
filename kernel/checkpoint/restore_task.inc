@@ -110,47 +110,43 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
     }
 
     if (cf.kind == CKPT_FD_PIPE) {
-        // NOT named rd/wr: `rd` is this file's reader function, and a
-        // local of that name turns rd(f, ...) below into a call through a
-        // struct fd pointer.
-        struct fd *pipe_rd = NULL, *pipe_wr = NULL;
-        if ((err = ckpt_pipe_for(st, cf.pipe_inode, &pipe_rd, &pipe_wr)) < 0)
+        uint32_t which;
+        if ((err = ckpt_pipe_for(st, cf.pipe_inode, &which)) < 0)
             return err;
-        struct fd *end = cf.pipe_write_end ? pipe_wr : pipe_rd;
-        // The description's own flags, O_NONBLOCK above all, on the guest
-        // side and the host's alike (realfs_setflags keeps the two in
-        // step: realfs_read trusts the guest flag and reads the host fd
-        // raw). A fresh pipe is blocking, and nothing put them back: a
-        // restored tmux server wedged on the first signal it got, because
-        // libevent drains its signal pipe until EAGAIN and the second read
-        // of a now-blocking pipe never returned. Every pane went deaf and
-        // every tmux command after it hung.
-        if ((err = fd_setflags(end, (int) cf.flags)) < 0)
+        struct fifo_file *pipe = st->pipes[which].pipe;
+        int accmode = (int) cf.flags & O_ACCMODE_;
+        struct fd *end = pipe_end_create(pipe, cf.pipe_inode,
+                accmode == O_RDONLY_ && cf.pipe_write_end ? O_WRONLY_ : accmode);
+        if (end == NULL)
+            return _ENOMEM;
+        // The description's own flags, O_NONBLOCK above all. A fresh pipe is
+        // blocking, and nothing put them back: a restored tmux server wedged
+        // on the first signal it got, because libevent drains its signal pipe
+        // until EAGAIN and the second read of a now-blocking pipe never
+        // returned. Every pane went deaf and every tmux command after it hung.
+        if ((err = fd_setflags(end, (int) cf.flags)) < 0) {
+            fd_close(end);
             return err;
-        // The bytes that were in flight, put back at the write end so the
-        // reader sees them exactly where it left off. Only the read end's
-        // record carries them, so this runs once per pipe.
+        }
+        if (cf.pipe_capacity >= PAGE_SIZE)
+            fifo_file_set_capacity(pipe, cf.pipe_capacity);
+        // The bytes that were in flight. Each of its read ends carries them.
         if (cf.offset != 0) {
             char *buf = malloc((size_t) cf.offset);
-            if (buf == NULL) { err = _ENOMEM; return err; }
-            if ((err = rd(f, buf, (size_t) cf.offset)) < 0) {
-                free(buf);
-                return err;
-            }
-            ssize_t put = write(pipe_wr->real_fd, buf, (size_t) cf.offset);
+            err = buf == NULL ? _ENOMEM : rd(f, buf, (size_t) cf.offset);
+            if (err >= 0 && !st->pipes[which].primed)
+                err = fifo_file_prime(pipe, buf, (size_t) cf.offset);
+            st->pipes[which].primed = true;
             free(buf);
-            if (put != (ssize_t) cf.offset) {
-                ckpt_refuse("pipe %llu had %llu bytes in it, more than a "
-                            "fresh pipe will hold",
-                            (unsigned long long) cf.pipe_inode,
-                            (unsigned long long) cf.offset);
-                err = _EAGAIN;
+            if (err < 0) {
+                fd_close(end);
                 return err;
             }
         }
-        if ((err = ckpt_id_put(st, cf.id, end)) < 0)
+        if ((err = ckpt_id_put(st, cf.id, end)) < 0) {
+            fd_close(end);
             return err;
-        fd_retain(end);   // the process's own
+        }
         if ((err = fdtable_install_at(files, (fd_t) cf.fd, end,
                                       cf.cloexec != 0)) < 0)
             return err;
@@ -1055,10 +1051,8 @@ static int ckpt_restore_task(FILE *f, const struct ckpt_header *h,
 // already reads a state from (struct native_program's ckpt_state_var), so
 // nothing new has to be taught to the program.
 //
-// A PIPE, and the state is written before the program is dispatched. It fits:
-// a shell's state is tens of kilobytes and a pipe buffer is 64, and if it did
-// not, the write would block against a reader that has not started -- so an
-// oversized state is refused here rather than deadlocking the restore.
+// A PIPE, and the state is put in it before the program is dispatched, however
+// long it is: nobody is there to read it yet.
 static int ckpt_dispatch_native(struct task *task, struct ckpt_restore_state *st) {
     const struct native_program *prog = native_program_lookup(st->native_name);
     if (prog == NULL) {
@@ -1111,15 +1105,12 @@ static int ckpt_dispatch_native(struct task *task, struct ckpt_restore_state *st
             free(argv); free(envp);
             return err;
         }
-        ssize_t put = write(state_wr->real_fd, st->native_state, len);
+        err = fifo_file_prime(state_rd->fifo, st->native_state, len);
         fd_close(state_wr);
-        if (put != (ssize_t) len) {
+        if (err < 0) {
             fd_close(state_rd);
             free(argv); free(envp);
-            ckpt_refuse("%s's saved state is %zu bytes, more than a pipe will "
-                        "hold before the program starts reading it",
-                        prog->name, len);
-            return _E2BIG;
+            return err;
         }
         // At a number nothing in the image used. The image's descriptors are
         // already installed, or waiting for their terminal (pending_ttys) at
@@ -1920,12 +1911,8 @@ out:
     for (uint32_t i = 0; i < st.id_count; i++)
         if (st.by_id[i] != NULL)
             fd_close(st.by_id[i]);
-    // Both ends of every pipe: pipe_create_pair hands each over with one
-    // reference, and this is where it goes.
-    for (uint32_t i = 0; i < st.pipe_count; i++) {
-        fd_close(st.pipes[i].rd);
-        fd_close(st.pipes[i].wr);
-    }
+    for (uint32_t i = 0; i < st.pipe_count; i++)
+        fifo_file_free(st.pipes[i].pipe);
     ckpt_backings_done(&st, err < 0);
     for (uint32_t i = 0; i < st.memfd_count; i++)
         fd_close(st.memfds[i].fd);

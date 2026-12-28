@@ -569,7 +569,7 @@ sysctl_t sysctl_protected_symlinks = 0;
 sysctl_t sysctl_protected_hardlinks = 0;
 sysctl_t sysctl_protected_fifos = 0;
 sysctl_t sysctl_protected_regular = 0;
-sysctl_t sysctl_pipe_max_size = PIPE_CAPACITY_MAX;
+sysctl_t sysctl_pipe_max_size = PIPE_MAX_SIZE_DEFAULT;
 
 static int sys_show_fs_file_nr(struct proc_data *buf) {
     // The middle one is descriptions allocated and not in use: 0 since 2.6.
@@ -578,11 +578,10 @@ static int sys_show_fs_file_nr(struct proc_data *buf) {
     return 0;
 }
 
-// Linux rounds it up to a power of two pages. Past what a pipe can hold here it
-// is refused, where Linux would take it.
+// Linux rounds it up to a power of two pages.
 static int sys_update_fs_pipe_max_size(struct proc_data *data) {
     long value, size = 4096;
-    int err = proc_sys_scalar_parse(data, 0, PIPE_CAPACITY_MAX, &value);
+    int err = proc_sys_scalar_parse(data, 0, 1L << 30, &value);
     if (err < 0)
         return err;
     while (size < value)

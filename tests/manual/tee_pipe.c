@@ -5,10 +5,11 @@
 //   25.10, do not expect that: their `tee` takes any error for a full pipe and
 //   aborts, so `make | tee log` stopped at "2nd pipe should have enough spare".
 //
-//   What tee has looked at now waits in AOK, in front of the host pipe. So
-//   besides the copy, this checks that everyone who asks what the pipe holds
-//   still hears the truth: read, readv, splice, poll, epoll, FIONREAD, and a
-//   reader or a poller already asleep.
+//   What tee had looked at then waited in AOK, in front of the host pipe, and
+//   since 2026-12-28 a pipe is AOK's altogether. So besides the copy, this
+//   checks that everyone who asks what the pipe holds still hears the truth:
+//   read, readv, splice, poll, epoll, FIONREAD, and a reader or a poller
+//   already asleep.
 //
 // Every value here was measured on Linux 6.18 (arm64).
 #define _GNU_SOURCE

@@ -5,8 +5,8 @@
 struct fd;
 struct pipe_ahead;
 
-// A named FIFO that is a HOST object (realfs, and fakefs, which opens its
-// FIFOs through realfs): the reader and writer accounting Linux's pipe_poll
+// A named FIFO that is a HOST object, one on a realfs mount (fakefs has AOK's own
+// buffer, fs/fifo.h, and only its open goes through here): the reader and writer accounting Linux's pipe_poll
 // answers from, kept by AOK because Darwin keeps none it will report. Darwin's
 // poll and kqueue say nothing when a FIFO's last writer or last reader goes --
 // measured: a reader at end of file polls as idle, not POLLHUP, and a writer
@@ -17,10 +17,6 @@ struct pipe_ahead;
 // After the host open of `fd`: if it is a FIFO, count this description as a
 // reader, a writer or both, by `accmode` (the guest's O_ACCMODE_ bits).
 void host_fifo_attach(struct fd *fd, int accmode);
-// For an open that waits: until the other end is there, or has been and gone,
-// which completes an open on Linux too. Whoever opens it is attached already.
-// EINTR for a signal or a freeze.
-int host_fifo_wait_peer(struct fd *fd);
 // From the close: uncount it, and wake whoever's state that changed.
 void host_fifo_detach(struct fd *fd);
 // Whether `fd` is a tracked host FIFO.

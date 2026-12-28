@@ -463,12 +463,7 @@ static void check_inout_edge(enum kind k) {
     teardown(&o);
 }
 
-// Reading part of what is queued is not an event either. Checked on sockets
-// and ptys only: a host pipe or FIFO re-arms its read event on Darwin
-// whenever a read leaves data behind (measured with a bare kqueue), which
-// costs an edge-triggered reader one extra report -- harmless to a reader
-// that reads until EAGAIN, as an EPOLLET reader must -- and cannot be told
-// from a new write without watching every read.
+// Reading part of what is queued is not an event either.
 static void check_partial_read(enum kind k) {
     struct obj o;
     if (setup(k, &o) < 0) {
@@ -577,7 +572,7 @@ int main(int argc, char **argv) {
         K_TCP, K_UDP, K_EVENTFD, K_PTY_MASTER, K_PTY_SLAVE};
     for (size_t i = 0; i < sizeof inout_kinds / sizeof inout_kinds[0]; i++)
         check_inout_edge(inout_kinds[i]);
-    const enum kind partial_kinds[] = {K_UNIX_STREAM, K_TCP, K_PTY_MASTER, K_PTY_SLAVE};
+    const enum kind partial_kinds[] = {K_PIPE, K_FIFO, K_UNIX_STREAM, K_TCP, K_PTY_MASTER, K_PTY_SLAVE};
     for (size_t i = 0; i < sizeof partial_kinds / sizeof partial_kinds[0]; i++)
         check_partial_read(partial_kinds[i]);
     const enum kind max1_kinds[] = {K_PIPE, K_FIFO, K_UNIX_STREAM, K_TCP, K_EVENTFD,

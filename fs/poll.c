@@ -1003,7 +1003,8 @@ static void poll_wakeup_as(struct fd *fd, int events, bool for_host) {
     lock(&fd->poll_lock, 0);
     list_for_each_entry(&fd->poll_fds, poll_fd, polls) {
         struct poll *poll = poll_fd->poll;
-        lock(&poll->lock,0);
+        // (Held for a look by one that is about to sleep: worth waiting for.)
+        lock_brief(&poll->lock, 0);
         poll_fd_woken_locked(poll_fd, events);
         if (for_host && poll_fd->host_edges)
             poll_fd->host_events |= events & (poll_fd->types | POLL_HUP | POLL_ERR);
@@ -1286,6 +1287,8 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
                 do {
                     // Whoever has something to say needs the lock to say it.
                     unlock(&poll_->lock);
+                    for (int i = 0; i < 4; i++)
+                        wait_spin_more(&spin);
                     lock(&poll_->lock, 0);
                     res += poll_scan_ready_locked(poll_, callback, context, false);
                 } while (res == 0 && wait_spin_more(&spin));

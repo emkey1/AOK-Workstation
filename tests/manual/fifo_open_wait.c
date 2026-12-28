@@ -134,9 +134,18 @@ static void come_and_gone(void) {
         while ((fd = open(path, O_RDONLY | O_NONBLOCK)) < 0)
             ;
         // To a writer that may not be waiting yet this reader is no use once it
-        // is gone, so it stays.
+        // is gone, so it stays. Nor to one that only looked as if it were, as
+        // happens on a machine with too much to do: then another comes, later.
         if (i % 2 == 0)
             close(fd);
+        for (int again = 0; i % 2 == 0 && again < 4; again++) {
+            for (int j = 0; j < 50 << again && !w.done; j++)
+                usleep(2000);
+            if (w.done)
+                break;
+            if ((fd = open(path, O_RDONLY | O_NONBLOCK)) >= 0)
+                close(fd);
+        }
         ok = finishes(&w);
         test_check(ok && w.fd >= 0, "%s: a writer whose reader has gone: %s", where, ok ? strerror(w.err) : "still waits");
         if (!ok)

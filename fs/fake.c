@@ -43,6 +43,7 @@ static int fakefs_host_path(const char *path, host_path_t host) {
 // this exists only to override readdir to fix the returned inode numbers
 static struct fd_ops fakefs_fdops;
 static struct fd_ops initctl_fdops;
+static struct fd_ops fakefs_fifo_fdops;
 
 #define INITCTL_MODE (S_IFIFO | 0666)
 #define INITCTL_RUN_PATH "run/initctl"
@@ -263,7 +264,103 @@ static void fakefs_trace_symlink_result(struct mount *mount, struct fakefs_db *f
 }
 
 struct fifo_file *fakefs_fd_fifo(struct fd *fd) {
-    return fd != NULL && fd->ops == &initctl_fdops ? fakefs_initctl_fifo : NULL;
+    if (fd != NULL && fd->ops == &initctl_fdops)
+        return fakefs_initctl_fifo;
+    return fd != NULL && fd->ops == &fakefs_fifo_fdops ? fd->fifo : NULL;
+}
+
+// The FIFOs that are open, each with the buffer its descriptions share. The
+// host's file holds the name, the times and nothing else: what is written goes
+// into AOK's own (fs/fifo.h).
+struct fakefs_fifo {
+    struct mount *mount;
+    ino_t inode;
+    struct fifo_file *file;
+    unsigned users;     // descriptions, and opens under way
+    struct list fifos;
+};
+static lock_t fakefs_fifos_lock = LOCK_INITIALIZER;
+static struct list fakefs_fifos = LIST_INITIALIZER(fakefs_fifos);
+
+static struct fakefs_fifo *fakefs_fifo_find(struct fifo_file *file, struct mount *mount, ino_t inode) {
+    struct fakefs_fifo *fifo;
+    list_for_each_entry(&fakefs_fifos, fifo, fifos) {
+        if (file != NULL ? fifo->file == file : fifo->mount == mount && fifo->inode == inode)
+            return fifo;
+    }
+    return NULL;
+}
+
+static int fakefs_fifo_get(struct fd *fd, struct mount *mount) {
+    int err = 0;
+    lock(&fakefs_fifos_lock, 0);
+    struct fakefs_fifo *fifo = fakefs_fifo_find(NULL, mount, fd->fake_inode);
+    if (fifo == NULL) {
+        fifo = calloc(1, sizeof(*fifo));
+        if (fifo == NULL || (fifo->file = fifo_file_new()) == NULL) {
+            free(fifo);
+            err = _ENOMEM;
+        } else {
+            fifo->mount = mount;
+            fifo->inode = fd->fake_inode;
+            list_add(&fakefs_fifos, &fifo->fifos);
+        }
+    }
+    if (err == 0) {
+        fifo->users++;
+        fd->fifo = fifo_file_retain(fifo->file);
+    }
+    unlock(&fakefs_fifos_lock);
+    return err;
+}
+
+static void fakefs_fifo_put(struct fd *fd) {
+    lock(&fakefs_fifos_lock, 0);
+    struct fakefs_fifo *fifo = fakefs_fifo_find(fd->fifo, NULL, 0);
+    if (--fifo->users == 0) {
+        list_remove(&fifo->fifos);
+        fifo_file_free(fifo->file);
+        free(fifo);
+    }
+    unlock(&fakefs_fifos_lock);
+    fifo_file_free(fd->fifo);
+    fd->fifo = NULL;
+}
+
+static ssize_t fakefs_fifo_read(struct fd *fd, void *buf, size_t size) {
+    return fifo_file_read(fd->fifo, fd, buf, size);
+}
+
+static ssize_t fakefs_fifo_write(struct fd *fd, const void *buf, size_t size) {
+    return fifo_file_write(fd->fifo, fd, buf, size);
+}
+
+static int fakefs_fifo_poll(struct fd *fd) {
+    return fifo_file_poll(fd->fifo, fd);
+}
+
+// See fd_ops->reopen: opened through /proc/<pid>/fd, another description of the
+// same FIFO, for whichever ends are asked for.
+static struct fd *fakefs_fifo_reopen(struct fd *fd, int flags) {
+    struct fd *reopened = fd_create(fd->ops);
+    if (reopened == NULL)
+        return ERR_PTR(_ENOMEM);
+    reopened->dir = NULL;
+    reopened->fake_inode = fd->fake_inode;
+    reopened->stat = fd->stat;
+    reopened->flags = flags;
+    reopened->type = S_IFIFO;
+    reopened->fake_open_path = fd->fake_open_path != NULL ? strdup(fd->fake_open_path) : NULL;
+    reopened->real_fd = dup(fd->real_fd);
+    int err = reopened->real_fd < 0 ? errno_map() : fakefs_fifo_get(reopened, fd->mount);
+    if (err >= 0)
+        err = fifo_file_open(reopened->fifo, reopened);
+    if (err < 0) {
+        reopened->internal = true;
+        fd_close(reopened);
+        return ERR_PTR(err);
+    }
+    return reopened;
 }
 
 static ssize_t initctl_read(struct fd *fd, void *buf, size_t bufsize) {
@@ -297,6 +394,10 @@ static int fakefs_close(struct fd *fd) {
         free(fd->fs_data);
         fd->fs_data = NULL;
         return 0;
+    }
+    if (fd->fifo != NULL) {
+        fifo_file_close(fd->fifo, fd);
+        fakefs_fifo_put(fd);
     }
     free(fd->fake_open_path);
     fd->fake_open_path = NULL;
@@ -739,7 +840,17 @@ retry:
         fd_close(fd);
         return ERR_PTR(_ENOENT);
     }
-    if ((flags & O_FIFO_WAIT_) && fd->host_fifo != NULL) {
+    if (fd->host_fifo != NULL) {
+        // (The host's count of its ends is of no use to this one's.)
+        host_fifo_detach(fd);
+        int err = fakefs_fifo_get(fd, mount);
+        if (err < 0) {
+            fd_close(fd);
+            return ERR_PTR(err);
+        }
+        fd->ops = &fakefs_fifo_fdops;
+        fd->flags = flags;
+        fd->type = S_IFIFO;
         fd->mount = mount;
         struct statbuf stat;
         if (fd->fake_inode == fifo_inode && realfs.fstat(fd, &stat) == 0) {
@@ -748,12 +859,15 @@ retry:
         }
         fakefs_snapshot_fd_stat(fd);
         fd->mount = NULL;   // the caller's still
-        int err = host_fifo_wait_peer(fd);
+        fd->fake_open_path = strdup(path);
+        // Waits for the other end, unless it was opened not to.
+        err = fifo_file_open(fd->fifo, fd);
         if (err < 0) {
             fd->internal = true;    // no open, so no close to tell of
             fd_close(fd);
             return ERR_PTR(err);
         }
+        return fd;
     }
     fakefs_snapshot_fd_stat(fd);
     fd->fake_open_path = strdup(path);
@@ -1452,6 +1566,14 @@ static void __attribute__((constructor)) init_fake_fdops() {
     fakefs_fdops = realfs_fdops;
     fakefs_fdops.readdir = fakefs_readdir;
     fakefs_fdops.close = fakefs_close;
+    fakefs_fifo_fdops = (struct fd_ops) {
+        .name = fakefs_fdops.name,
+        .read = fakefs_fifo_read,
+        .write = fakefs_fifo_write,
+        .poll = fakefs_fifo_poll,
+        .close = fakefs_close,
+        .reopen = fakefs_fifo_reopen,
+    };
     initctl_fdops = (struct fd_ops) {
         .read = initctl_read,
         .write = initctl_write,

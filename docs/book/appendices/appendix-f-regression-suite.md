@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-821 C programs in `tests/manual/`, of which **760 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+822 C programs in `tests/manual/`, of which **761 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -386,6 +386,7 @@ does not say what it is for.
 | `pidfd_zombie.c` | yes | pidfd_open(2) on a task that has exited but not been reaped. |
 | `pidns_basic.c` | yes | Pid namespaces: a set of processes that see only each other, the first of them as pid 1. |
 | `ping_socket_connect.c` | yes | A connected ping socket gets its echo reply. |
+| `pipe_whole_writes.c` | yes | What a pipe and a FIFO promise a writer: a write of up to 4096 bytes goes in whole or not at all, whoever else is writing; one that waits writes... |
 | `pixman_accel.c` | yes | Differential test for the AOK pixman accelerator (ISH_SYS_PIXOP syscall, kernel/ish_accel_pix.c): every FILL/COPY/OVER result the accelerator... |
 | `pixman_shim.c` | yes | Differential test for the pixman accelerator's guest shim (opt/AOK/tools/pixman/ish_pixman_shim.c), the layer pixman_accel.c does not reach: which... |
 | `poll_default_mask.c` | yes | What poll and select say about files that have no poll operation, and how many results they count. |

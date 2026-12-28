@@ -199,58 +199,6 @@ static void ckpt_note_restarted_native(const char *name) {
     snprintf(ckpt_natives_note + len, sizeof(ckpt_natives_note) - len, "%s", name);
 }
 
-// What is still in a pipe, taken out and PUT BACK.
-//
-// A checkpoint is a copy: the guest carries on afterwards and must not notice,
-// so bytes read out here are written straight back in. Safe only because the
-// machine is frozen -- nobody else is at either end -- and bounded by the pipe
-// buffer, so the write can never block on a pipe we have just emptied.
-//
-// FIONREAD first rather than reading until EAGAIN: it says exactly how much is
-// there, so there is no need to make the descriptor non-blocking and no window
-// in which it is.
-static int ckpt_pipe_drain(struct fd *fd, char **out, uint64_t *len) {
-    *out = NULL;
-    *len = 0;
-    int avail = 0;
-    if (ioctl(fd->real_fd, FIONREAD, &avail) < 0 || avail < 0)
-        avail = 0;
-    // One that tee(2) has looked at keeps its front in AOK (fs/pipe.h), and
-    // looking at the rest takes nothing away.
-    size_t ahead = pipe_ahead_size(&fd->pipe_ahead);
-    if (ahead + (size_t) avail == 0)
-        return 0;
-    char *buf = malloc(ahead + (size_t) avail);
-    if (buf == NULL)
-        return _ENOMEM;
-    if (ahead > 0) {
-        bool moved;
-        ssize_t all = pipe_ahead_peek(&fd->pipe_ahead, fd->real_fd, buf, ahead + (size_t) avail, &moved);
-        if (all < 0) {
-            free(buf);
-            return _ENOMEM;
-        }
-        *out = buf;
-        *len = (uint64_t) all;
-        return 0;
-    }
-    ssize_t got = read(fd->real_fd, buf, (size_t) avail);
-    if (got <= 0) {
-        free(buf);
-        return 0;
-    }
-    ssize_t put = write(fd->real_fd, buf, (size_t) got);
-    if (put != got) {
-        // Cannot happen on a pipe we have just emptied, and if it somehow does
-        // the guest has lost data -- say so rather than carry on quietly.
-        printk("checkpoint: pipe %llu lost %zd bytes putting them back\n",
-               (unsigned long long) fd->stat.inode, got - (put < 0 ? 0 : put));
-    }
-    *out = buf;
-    *len = (uint64_t) got;
-    return 0;
-}
-
 // One descriptor, gathered under files->lock and described afterwards.
 struct ckpt_saved_fd {
     struct fd *fd;
@@ -536,21 +484,17 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
     // which is the opposite of what putting it on /dev/null was for.
     if (S_ISCHR(fd->type) && generic_getpath_backing(fd, path) >= 0 && path[0] == '/')
         return ntsync_dev_fd_is(fd) ? CKPT_FD_NTSYNC_DEV : CKPT_FD_CHR;
-    // A pipe. AOK's pipes are HOST pipes with a struct fd over each end
-    // (fs/pipe.c), so what has to travel is the pairing, the direction and
-    // whatever bytes are still in flight -- not the object, which cannot
-    // outlive the process that owns it.
-    // A NAMED pipe -- a FIFO node on a filesystem, whose buffer lives with the
-    // node -- as opposed to a pipe(2) pair, which is a host pipe. This one had
-    // no rule and, with real_fd 0, reached the standard-stream rule instead:
-    // sysvinit's /run/initctl came back as /dev/null, so every telinit and
-    // shutdown request after a restore went nowhere.
-    if (S_ISFIFO(fd->type) && fd->ops != &realfs_fdops &&
-            generic_getpath_backing(fd, path) >= 0 && path[0] == '/')
-        return CKPT_FD_FIFO;
-    if (S_ISFIFO(fd->type) && fd->ops == &realfs_fdops && fd->real_fd >= 0 &&
-            fd->stat.inode != 0)
+    // A pipe: what has to travel is which ends are its, the direction of each
+    // and whatever bytes are still in flight.
+    if (pipe_fd_is(fd))
         return CKPT_FD_PIPE;
+    // A NAMED pipe -- a FIFO node on a filesystem, whose buffer lives with the
+    // node. This one had no rule and, with real_fd 0, reached the
+    // standard-stream rule instead: sysvinit's /run/initctl came back as
+    // /dev/null, so every telinit and shutdown request after a restore went
+    // nowhere.
+    if (named_fifo_of(fd) != NULL && generic_getpath_backing(fd, path) >= 0 && path[0] == '/')
+        return CKPT_FD_FIFO;
     // A socket. The host object belongs to this process and cannot outlive it
     // -- on iOS it does not even outlive a suspension -- so what travels is a
     // description complete enough to BUILD one again. That is sockrestart's

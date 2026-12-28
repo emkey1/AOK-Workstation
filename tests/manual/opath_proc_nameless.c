@@ -70,8 +70,6 @@ int main(void) {
     pipe(p);
     check_handle("pipe", p[0], S_IFIFO);
     // the pipe again, through the O_PATH handle's own link: its read end
-    // (AOK cannot open a pipe for the other direction through /proc: its pipes
-    // are host pipes, and a read end holds no write end -- docs/TODO.md)
     int h = opath_of(p[0], 0);
     char link[64];
     snprintf(link, sizeof link, "/proc/self/fd/%d", h);

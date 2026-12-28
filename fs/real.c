@@ -105,10 +105,9 @@ static bool realfs_guest_signal_pending(void) {
     // and a freeze is the one poke that must end the wait, because the syscall
     // has to return for the dispatcher to rewind over it and the task to park.
     //
-    // AOK's pipes are host pipes read through here (fs/pipe.c hands them
-    // realfs_fdops), so without this anything blocked reading one -- a
-    // `while read` loop at the end of a pipeline, a `cat` -- never parked, and
-    // the checkpoint refused on "did not reach a syscall boundary".
+    // AOK's own streams and the FIFOs of a realfs mount are the host's, read
+    // through here, so without this anything blocked reading one never parked,
+    // and the checkpoint refused on "did not reach a syscall boundary".
     //
     // A PTRACE_EVENT_STOP the task owes its tracer ends it too, and is no more
     // a signal than the freeze: PTRACE_INTERRUPT of a task blocked reading a
@@ -1031,11 +1030,29 @@ ssize_t realfs_pipe_look(struct fd *fd, void *buf, size_t bufsize, bool wait) {
     return realfs_read_waiting(fd, buf, bufsize, true, wait);
 }
 
+static ssize_t realfs_write_some(struct fd *fd, const void *buf, size_t bufsize, bool wait);
+
+// A write to a pipe that waits is over once all of it is written, but for a signal
+// or the last reader's leaving. The host's comes back with what fitted.
 ssize_t realfs_write(struct fd *fd, const void *buf, size_t bufsize) {
-    return realfs_write_waiting(fd, buf, bufsize, true);
+    ssize_t res = realfs_write_some(fd, buf, bufsize, true);
+    if (res <= 0 || (size_t) res >= bufsize || !S_ISFIFO(fd->type) || (fd->flags & O_NONBLOCK_))
+        return res;
+    size_t written = (size_t) res;
+    while (written < bufsize) {
+        res = realfs_write_some(fd, (const char *) buf + written, bufsize - written, true);
+        if (res <= 0)
+            break;
+        written += (size_t) res;
+    }
+    return (ssize_t) written;
 }
 
 ssize_t realfs_write_waiting(struct fd *fd, const void *buf, size_t bufsize, bool wait) {
+    return realfs_write_some(fd, buf, bufsize, wait);
+}
+
+static ssize_t realfs_write_some(struct fd *fd, const void *buf, size_t bufsize, bool wait) {
     if (fd->realfs_own_offset)
         return realfs_write_own(fd, buf, bufsize);
     if (bufsize == 0)

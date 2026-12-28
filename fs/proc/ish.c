@@ -546,8 +546,8 @@ static int proc_ish_show_checkpoint(struct proc_entry *UNUSED(entry), struct pro
                 continue;
             fds_total++;
             // MODE BEFORE FAMILY, and the order is the whole correctness of
-            // this. A pipe is created with adhoc_fd_create(&realfs_fdops)
-            // (fs/pipe.c) and so reports the realfs family -- classifying by
+            // this. A pipe was a realfs descriptor, and one of AOK's own
+            // streams still is -- classifying by
             // family first counted every pipe as "re-open the path and seek",
             // which is exactly wrong twice over: a pipe has no path, and the
             // bytes sitting in it are lost. Measured before the fix: a probe

@@ -32,10 +32,8 @@ bool tcp_congestion_known(const char *name);
 // without being privileged.
 bool sysctl_ping_allowed(void);
 
-// The most a pipe holds: what F_SETPIPE_SZ may ask for, and the most
-// fs.pipe-max-size may be set to. A guest's pipe is a host pipe, and Darwin's
-// stops there.
-#define PIPE_CAPACITY_MAX 65536
+// What fs.pipe-max-size is until it is set: Linux's, 1 MiB.
+#define PIPE_MAX_SIZE_DEFAULT 1048576
 
 // user.max_*_namespaces: ENOSPC if a namespace of a kind in `flags` (CLONE_NEW*,
 // and time apart, whose flag clone(2) spells otherwise) is not to be made. How

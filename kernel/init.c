@@ -439,7 +439,8 @@ static struct fd *open_fd_from_actual_fd(int fd_no) {
     int flags = realfs_host_accmode(fd);
     if (flags >= 0)
         fd->flags = flags;
-    realfs_fstat(fd, &fd->stat);
+    if (realfs_fstat(fd, &fd->stat) == 0)
+        fd->type = fd->stat.mode & S_IFMT;
     return fd;
 }
 

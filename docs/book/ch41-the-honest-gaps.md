@@ -190,7 +190,7 @@ returns `EAGAIN`.
 It is not an `F_SETFL` bug: `flags` was *already* `O_NONBLOCK` when it was read
 back, so the restore faithfully wrote what it was given.
 
-**Where the lie comes from.** A guest pipe is a host pipe, and
+**Where the lie comes from.** A guest pipe was a host pipe then, and
 `realfs_getflags` answers `F_GETFL` by asking the **host** descriptor. Meanwhile
 `realfs_read` and `realfs_write` permanently force that host descriptor
 non-blocking the first time the guest does a *blocking* read or write on it,

@@ -16,8 +16,7 @@
 //            reader has gone its next write must fail EPIPE -- if the deferral
 //            left it attached read-write, its own phantom read end would
 //            swallow the write instead.
-//   TEE      what tee(2) has duplicated is still in the pipe it came from,
-//            and waits in AOK rather than in the host's pipe: all of it is
+//   TEE      what tee(2) has duplicated is still in the pipe it came from: all of it is
 //            there, in order, in an unnamed pipe and in a FIFO.
 #define _GNU_SOURCE
 #include <errno.h>

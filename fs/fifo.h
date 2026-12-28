@@ -6,18 +6,31 @@
 
 struct fd;
 
-// A named-pipe (FIFO special file) buffer shared by every fd opened on one
-// FIFO inode. A filesystem that backs a FIFO inode (tmpfs, fakefs) keeps one of
-// these on the inode and routes the fd's read/write/poll/close to the helpers
-// below. This is real pipe behaviour -- a shared ring buffer with reader/writer
-// accounting -- not a host pipe (which cannot model a FIFO's EOF/EPIPE and
-// buffer-persists-across-opens semantics) and not a stub.
+// The buffer of a pipe (fs/pipe.c), or of a named pipe, shared by every fd
+// opened on one FIFO inode: a filesystem that backs one (tmpfs, fakefs, an
+// overlay) keeps one of these for the inode and routes the fd's
+// read/write/poll/close to the helpers below.
+//
+// A guest's pipes were host pipes until 2026-12-28. Darwin's are not Linux's: a
+// write of more than 512 bytes, not 4096, may be split by another's, a blocking
+// write may come back having written part, and when many are full at once the
+// next hold 512 bytes. A named one of its is a pair of sockets that holds 8 KB
+// and reports neither end's leaving.
 //
 // (Named fifo_file* to avoid colliding with util/fifo.c's generic byte FIFO.)
+// Linux's PIPE_BUF. Darwin's is 512, which is why the atomicity has to be
+// imposed here rather than inherited from the host.
+#define PIPE_BUF_ 4096
+
 struct fifo_file;
 
 struct fifo_file *fifo_file_new(void);
+// Each reference is given up with fifo_file_free; new's is the first.
+struct fifo_file *fifo_file_retain(struct fifo_file *fifo);
 void fifo_file_free(struct fifo_file *fifo);
+
+// Attach fd as a reader and/or writer (per fd->flags) and wait for nobody.
+void fifo_file_attach(struct fifo_file *fifo, struct fd *fd);
 
 // Attach fd as a reader and/or writer (per fd->flags) and perform the POSIX
 // FIFO open rendezvous: a blocking O_RDONLY waits for a writer and a blocking
@@ -29,14 +42,19 @@ int fifo_file_open(struct fifo_file *fifo, struct fd *fd);
 void fifo_file_close(struct fifo_file *fifo, struct fd *fd);
 
 ssize_t fifo_file_read(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize);
-// For tee(2): the same leaving the bytes to be read, and the write. `wait`
-// false is one call's own O_NONBLOCK.
+ssize_t fifo_file_write(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize);
+// For tee(2) and splice(2). `wait` false is one call's own O_NONBLOCK. The read
+// leaving the bytes to be read; a write of what fits, which waits only for there
+// to be any room; and how much that is, waiting as it does.
 ssize_t fifo_file_look(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize, bool wait);
 ssize_t fifo_file_put(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize, bool wait);
-ssize_t fifo_file_write(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize);
+ssize_t fifo_file_room(struct fifo_file *fifo, struct fd *fd, bool wait);
 int fifo_file_poll(struct fifo_file *fifo, struct fd *fd);
 // What FIONREAD says: the bytes waiting to be read.
 size_t fifo_file_queued(struct fifo_file *fifo);
+// How much it holds, and to hold this much: EBUSY with more than that in it.
+size_t fifo_file_capacity(struct fifo_file *fifo);
+int fifo_file_set_capacity(struct fifo_file *fifo, size_t capacity);
 
 // For a checkpoint: a copy of what is buffered, without consuming it (NULL with
 // *len 0 when empty), and on the far side, those bytes put back into a FIFO as
@@ -44,9 +62,15 @@ size_t fifo_file_queued(struct fifo_file *fifo);
 // node afresh, so without these a byte written and not yet read was lost.
 char *fifo_file_peek(struct fifo_file *fifo, size_t *len);
 int fifo_file_prime(struct fifo_file *fifo, const char *buf, size_t len);
-// The FIFO buffer behind an fd, from whichever filesystem backs it; NULL
-// if the fd is not a FIFO there. (fs/tmp.c, fs/fake.c)
+// The buffer behind a named pipe's fd, from whichever filesystem backs it; NULL
+// if the fd is not one there. (fs/tmp.c, fs/fake.c, fs/overlay)
 struct fifo_file *tmpfs_fd_fifo(struct fd *fd);
 struct fifo_file *fakefs_fd_fifo(struct fd *fd);
+struct fifo_file *overlay_fd_fifo(struct fd *fd);
+// From any of them.
+struct fifo_file *named_fifo_of(struct fd *fd);
+// That or a pipe's. NULL for what is the host's: a FIFO on a realfs mount, and
+// a pipe that is one of the host's own streams.
+struct fifo_file *fifo_of(struct fd *fd);
 
 #endif

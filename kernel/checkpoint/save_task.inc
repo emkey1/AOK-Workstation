@@ -35,12 +35,14 @@ static int ckpt_describe_fd(struct ckpt_saved_fd *s) {
     if (s->kind == CKPT_FD_NTSYNC_DEV)
         s->offset = ntsync_ckpt_dev_ident(s->fd);
     if (s->kind == CKPT_FD_PIPE) {
-        // Only the READ end carries the contents: the bytes are in the
-        // pipe once, and taking them from both ends would double them.
-        if (!(s->fd->flags & O_WRONLY_) &&
-                (ret = ckpt_pipe_drain(s->fd, &s->pipe_bytes,
-                                       &s->pipe_len)) < 0)
-            return ret;
+        // A read end carries the contents.
+        if (!(s->fd->flags & O_WRONLY_)) {
+            size_t len;
+            s->pipe_bytes = fifo_file_peek(s->fd->fifo, &len);
+            if (s->pipe_bytes == NULL && fifo_file_queued(s->fd->fifo) != 0)
+                return _ENOMEM;
+            s->pipe_len = len;
+        }
         s->offset = s->pipe_len;
     }
     if ((ret = ckpt_describe_anon(s)) < 0)
@@ -647,6 +649,8 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
                           s->kind == CKPT_FD_DELETED ? s->backing : 0,
             .pipe_write_end = s->kind == CKPT_FD_PIPE &&
                     (s->fd->flags & O_WRONLY_) ? 1 : 0,
+            .pipe_capacity = s->kind == CKPT_FD_PIPE ?
+                    (uint32_t) fifo_file_capacity(s->fd->fifo) : 0,
         };
         if (s->kind == CKPT_FD_PTY_MASTER) {
             uid_t_ ouid, ogid;
