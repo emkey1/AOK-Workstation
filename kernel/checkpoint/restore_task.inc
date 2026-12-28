@@ -1286,6 +1286,9 @@ static struct task *ckpt_new_task(struct task *parent, pid_t_ pid,
         list_add(&group->threads, &task->group_links);
         task->group = group;
         task->tgid = task->pid;
+        complex_lockt(&pids_lock, 0);
+        tgroup_parent_note(task);
+        unlock(&pids_lock);
         task_setsid(task);
     }
 

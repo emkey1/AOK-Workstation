@@ -368,6 +368,8 @@ struct task {
 
     // locked by sighand->lock
     struct sighand *sighand;
+    // ... but for this one, which the task itself writes without the lock while
+    // no signal is queued (sigmask_change, kernel/signal/calls.inc).
     sigset_t_ blocked;
     sigset_t_ pending;
     sigset_t_ waiting; // if nonzero, an ongoing call to sigtimedwait is waiting on these
@@ -1196,6 +1198,10 @@ struct tgroup {
     // was there: tests/manual/acct_records' namespace case lost it 4 runs in
     // 5 on an iPhone 12. Lock: pids_lock. At the end, as above.
     bool acct_unwritten;
+    // What getppid says in this process: its parent's pid as the process
+    // itself knows it, 0 for none and for one outside its pid namespace. Kept
+    // by tgroup_parent_note, so that asking takes no lock. At the end, as above.
+    _Atomic pid_t_ parent_shown;
 };
 
 // Is this thread group the leader of its session? Linux keeps this as a
@@ -1232,6 +1238,10 @@ static inline struct task *task_process_parent(struct task *task) {
         task->group->leader : task;
     return leader->parent;
 }
+
+// Call where `task` was given a parent, or became its process's leader, with
+// pids_lock held. Nothing to do for a thread that is not the leader.
+void tgroup_parent_note(struct task *task);
 
 struct pid {
     dword_t id;

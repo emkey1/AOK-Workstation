@@ -160,6 +160,7 @@ struct fdtable *fdtable_new(int size) {
     fdt->files = NULL;
     fdt->cloexec = NULL;
     lock_init(&fdt->lock, "fdtable_new\0");
+    memset(&fdt->readers, 0, sizeof(fdt->readers));
     int err = fdtable_resize(fdt, size);
     if (err < 0) {
         free(fdt);
@@ -215,6 +216,14 @@ void fdtable_release(struct fdtable *table) {
     free(table);
 }
 
+// Whether another thread may be looking something up in `table`: only one that
+// has it as its own does so without the lock.
+static bool fdtable_shared(struct fdtable *table) {
+    return atomic_load_explicit(&table->refcount, memory_order_seq_cst) > 1 ||
+        (current != NULL &&
+         __atomic_load_n(&current->native_helper_threads, __ATOMIC_ACQUIRE) != 0);
+}
+
 static int fdtable_resize(struct fdtable *table, unsigned size) {
     // currently the only legitimate use of this is to expand the table
     assert(size > table->size);
@@ -235,11 +244,16 @@ static int fdtable_resize(struct fdtable *table, unsigned size) {
     if (table->cloexec)
         memcpy(cloexec, table->cloexec, BITS_SIZE(table->size));
 
-    free(table->files);
-    table->files = files;
+    // The array first, then the size it goes with: a thread looking a descriptor
+    // up without the lock reads them the other way round (fdtable_find).
+    struct fd **old_files = table->files;
+    __atomic_store_n(&table->files, files, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&table->size, size, __ATOMIC_SEQ_CST);
+    if (old_files != NULL && fdtable_shared(table))
+        read_marks_wait(&table->readers);
+    free(old_files);
     free(table->cloexec);
     table->cloexec = cloexec;
-    table->size = size;
     return 0;
 }
 
@@ -357,8 +371,8 @@ static bool others_change(atomic_uint *refcount) {
         __atomic_load_n(&current->native_helper_threads, __ATOMIC_ACQUIRE) != 0;
 }
 
-// Keep `fd` until the call ends. The caller holds the lock that keeps it where
-// it was found.
+// Keep `fd` until the call ends. The caller holds the lock, or the mark, that
+// keeps it where it was found.
 static void fd_hold(struct fd *fd) {
     if (!fd_holds.in_call)
         return; // the kernel's own work, outside any call: as it was
@@ -393,24 +407,39 @@ void fs_hold_fds(struct fs_info *fs) {
         fd_hold(fs->pwd);
 }
 
+// fdtable_get without the lock, for a thread that has marked itself
+// (util/read_marks.h). Until it takes the mark off, what this found is not
+// freed. The size before the array: fdtable_resize.
+static struct fd *fdtable_find(struct fdtable *table, fd_t f) {
+    if (f < 0 || (unsigned) f >= __atomic_load_n(&table->size, __ATOMIC_ACQUIRE))
+        return NULL;
+    struct fd **files = __atomic_load_n(&table->files, __ATOMIC_SEQ_CST);
+    return __atomic_load_n(&files[f], __ATOMIC_SEQ_CST);
+}
+
+// Every read, write and fstat starts here, and the threads of a program did
+// them one at a time while this took the table's lock: six threads reading
+// /dev/zero, each through a descriptor of its own, got 0.65 of the reads one
+// did alone (4.5 times as many on Linux).
 struct fd *f_get(fd_t f) {
     struct fdtable *table = current->files;
     if (!others_change(&table->refcount))
         return fdtable_get(table, f);
-    lock(&table->lock, 0);
-    struct fd *fd = fdtable_get(table, f);
+    atomic_int *mark = read_mark(&table->readers);
+    struct fd *fd = fdtable_find(table, f);
     if (fd != NULL)
         fd_hold(fd);
-    unlock(&table->lock);
+    read_unmark(mark);
     return fd;
 }
 
 struct fd *f_get_retain(fd_t f) {
-    lock(&current->files->lock, 0);
-    struct fd *fd = fdtable_get(current->files, f);
+    struct fdtable *table = current->files;
+    atomic_int *mark = read_mark(&table->readers);
+    struct fd *fd = fdtable_find(table, f);
     if (fd != NULL)
         fd_retain(fd);
-    unlock(&current->files->lock);
+    read_unmark(mark);
     return fd;
 }
 
@@ -433,7 +462,7 @@ static fd_t f_install_start(struct fd *fd, fd_t start) {
     }
 
     if (f >= 0) {
-        table->files[f] = fd;
+        __atomic_store_n(&table->files[f], fd, __ATOMIC_SEQ_CST);
         bit_clear(f, table->cloexec);
     }
     return f;
@@ -479,13 +508,17 @@ static struct fd *fdtable_detach(struct fdtable *table, fd_t f) {
     struct fd *fd = fdtable_get(table, f);
     if (fd == NULL)
         return NULL;
-    table->files[f] = NULL;
+    __atomic_store_n(&table->files[f], NULL, __ATOMIC_SEQ_CST);
     bit_clear(f, table->cloexec);
     return fd;
 }
 
 // Finish what fdtable_detach started. MUST run with no table lock held.
 static int fdtable_finish_close(struct fd *fd, struct fdtable *owner) {
+    // A thread that found it just before it was taken out may not have its
+    // reference yet.
+    if (fdtable_shared(owner))
+        read_marks_wait(&owner->readers);
     if (fd->inode != NULL) // temporary hack for files like sockets that right now don't have inodes but will eventually
         file_lock_remove_owned_by(fd, owner);
     mq_fd_flush(fd);
@@ -514,7 +547,7 @@ int fdtable_install_at(struct fdtable *table, fd_t f, struct fd *fd, bool cloexe
         return err;
     }
     struct fd *replaced = fdtable_detach(table, f);
-    table->files[f] = fd;
+    __atomic_store_n(&table->files[f], fd, __ATOMIC_SEQ_CST);
     if (cloexec)
         bit_set(f, table->cloexec);
     else
@@ -690,7 +723,7 @@ dword_t sys_dup3(fd_t f, fd_t new_f, int_t flags) {
     // the lock is gone -- its ->close may block. dup2 has already taken
     // effect by then, which is what a caller expects.
     struct fd *replaced = fdtable_detach(table, new_f);
-    table->files[new_f] = fd;
+    __atomic_store_n(&table->files[new_f], fd, __ATOMIC_SEQ_CST);
     bit_clear(new_f, table->cloexec);
     if (flags & O_CLOEXEC_)
         bit_set(new_f, table->cloexec);

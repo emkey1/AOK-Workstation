@@ -835,6 +835,7 @@ static void exit_reparent_children(struct task *task, struct exit_notes *notes,
     list_for_each_entry_safe(&task->children, child, tmp, siblings) {
         ptrace_detach_from_tracer(task, child);
         child->parent = new_parent;
+        tgroup_parent_note(child);
         // After the new parent's own children, in the order they were in on
         // ours: Linux's list_splice_tail_init. A subreaper's wait reaps its
         // own zombies first and then ours, oldest first; at the head, ours

@@ -397,6 +397,7 @@ static int copy_task(struct task *task, dword_t flags, guest_addr_t stack, guest
         task->group = new_group;
         task->group->leader = task;
         task->tgid = task->pid;
+        tgroup_parent_note(task);
     }
     // Linux's copy_seccomp, and where Linux has it: in the hold that makes
     // the child visible to a sibling's SECCOMP_FILTER_FLAG_TSYNC, which walks

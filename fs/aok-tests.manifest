@@ -161,6 +161,9 @@ x86/x86_ud_siginfo.c           run=x86
 x86/x86_prefetch.c             run=x86
 x86/x86_signal_entry_flags.c   run=x86
 x86/x86_cpuid_xgetbv.c         run=x86
+fd_lookup_race.c               run
+getppid_moves.c                run
+sigmask_race.c                 run
 signal_core.c                  run
 fp_env.c                       run
 signal_restart.c               run
@@ -179,6 +182,7 @@ stat_time_range.c              run
 anon_inode_names.c             run
 creds_groups_access.c          run root
 sock_optlen.c                  run
+inotify_later.c                run
 inotify_links.c                run
 inotify_events.c               run
 posix_timer_exec.c             run

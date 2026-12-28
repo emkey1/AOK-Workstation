@@ -98,11 +98,12 @@ static int rlimit_set(struct task *task, int resource, struct rlimit_ limit) {
     return 0;
 }
 
+// The soft limit alone, which is one word and takes no lock: every write asks
+// for RLIMIT_FSIZE's.
 rlim_t_ rlimit(int resource) {
-    struct rlimit_ limit;
-    if (rlimit_get(current, resource, &limit) != 0)
+    if (!resource_valid(resource))
         die("invalid resource %d", resource);
-    return limit.cur;
+    return __atomic_load_n(&current->group->limits[resource].cur, __ATOMIC_RELAXED);
 }
 
 struct rlimit_ rlimit_both(int resource) {

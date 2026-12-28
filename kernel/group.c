@@ -96,19 +96,15 @@ out:
 
 pid_t_ sys_getpgid(pid_t_ pid) {
     STRACE("getpgid(%d)", pid);
-    struct task *task = current;
-    bool release_task = false;
-    if (pid != 0) {
-        task = pid_get_task_ref(pid);
-        release_task = true;
-    }
-    if (!task)
+    if (pid == 0)
+        return current_pid_shown(__atomic_load_n(&current->group->pgid, __ATOMIC_RELAXED));
+    struct task *task = pid_get_task_ref(pid);
+    if (task == NULL)
         return _ESRCH;
     lock(&task->group->lock, 0);
     pid_t_ pgid = task->group->pgid;
     unlock(&task->group->lock);
-    if (release_task)
-        task_ref_cnt_mod(task, -1);
+    task_ref_cnt_mod(task, -1);
     return current_pid_shown(pgid);
 }
 pid_t_ sys_getpgrp(void) {
@@ -271,18 +267,14 @@ dword_t sys_setsid(void) {
 
 dword_t sys_getsid(pid_t_ pid) {
     STRACE("getsid(%d)", pid);
-    struct task *task = current;
-    bool release_task = false;
-    if (pid != 0) {
-        task = pid_get_task_ref(pid);
-        release_task = true;
-    }
+    if (pid == 0)
+        return current_pid_shown(__atomic_load_n(&current->group->sid, __ATOMIC_RELAXED));
+    struct task *task = pid_get_task_ref(pid);
     if (task == NULL)
         return _ESRCH;
     lock(&task->group->lock, 0);
     pid_t_ sid = task->group->sid;
     unlock(&task->group->lock);
-    if (release_task)
-        task_ref_cnt_mod(task, -1);
+    task_ref_cnt_mod(task, -1);
     return current_pid_shown(sid);
 }

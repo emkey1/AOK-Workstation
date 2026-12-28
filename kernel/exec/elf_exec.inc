@@ -218,6 +218,7 @@ static void exec_de_thread(void) {
             list_add_tail(&new_parent->children, &current->siblings);
         current->parent = new_parent;
     }
+    tgroup_parent_note(current);
 
     // The old leader is nobody's child now, and owns no pid.
     list_remove(&leader->siblings);

@@ -349,7 +349,8 @@ void group_stop_wait(void);
 // handler is held by the shim with the signal blocked (kernel/native_libc.c),
 // and such a task must still wake up, because the handler runs at its next
 // syscall checkpoint. Delivery decisions keep using ->blocked directly.
-#define task_wake_blocked(task) ((task)->blocked & ~(task)->native_held)
+#define task_wake_blocked(task) \
+    (__atomic_load_n(&(task)->blocked, __ATOMIC_RELAXED) & ~(task)->native_held)
 
 // What of the process's shared queue (sighand->pending) is `task`'s to act on:
 // all of it once the task has been told to take a signal there

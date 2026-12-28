@@ -7,6 +7,7 @@
 #include "util/ro_locks.h"
 #include "util/sync.h"
 #include "util/bits.h"
+#include "util/read_marks.h"
 #include "fs/stat.h"
 #include "fs/pipe.h"
 #include "fs/proc.h"
@@ -27,6 +28,10 @@ struct fd {
     // no owner. Stored generically here (not under the socket union) because
     // F_SETOWN/F_GETOWN are valid on any fd type on Linux, not just sockets.
     pid_t_ owner;
+
+    // Which events on this file no inotify watch asks for, and as of which of
+    // the changes that could end that, in the upper half (inotify_fd).
+    _Atomic uint64_t inotify_quiet;
 
     // Who opened this description, as much of Linux's f_cred as AOK has
     // anything to compare. One caller asks: linkat(fd, "", ..., AT_EMPTY_PATH)
@@ -850,10 +855,14 @@ struct fd_ops {
 
 struct fdtable {
     atomic_uint refcount;
+    // Threads look descriptors up in `files` with no lock (f_get), so what is
+    // taken out of it, or the array itself when it grows, is let go of only
+    // after read_marks_wait(&readers). Everything else is done with `lock`.
     unsigned size;
     struct fd **files;
     bits_t *cloexec;
     lock_t lock;
+    struct read_marks readers;
 };
 
 // A descriptor is leaving a table: drop the caller's mq_notify registration

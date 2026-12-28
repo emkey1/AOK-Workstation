@@ -182,10 +182,30 @@ static void sigmask_set(sigset_t_ set) {
     group_pending_mask_changed_locked(old);
 }
 
+// The same with no lock held, and without taking one while no signal is queued
+// for this thread or its process: a libc blocks and unblocks signals around
+// much of what it does, and every thread of a process shares this lock.
+//
+// The mask is this thread's to write. A sender, which holds the lock, queues
+// its signal and then reads the mask (signal_enqueue_locked has the barrier
+// between them); this writes the mask and then looks at the queues. So one of
+// the two sees the other: the sender goes by the new mask, or this takes the
+// lock, waits for the sender to be done and puts right what it told the thread.
+static void sigmask_change(sigset_t_ set) {
+    sigset_t_ old = task_wake_blocked(current);
+    __atomic_store_n(&current->blocked, set & ~UNBLOCKABLE_MASK, __ATOMIC_SEQ_CST);
+    struct sighand *sighand = current->sighand;
+    if (__atomic_load_n(&current->pending, __ATOMIC_SEQ_CST) == 0 &&
+            __atomic_load_n(&sighand->pending, __ATOMIC_SEQ_CST) == 0 &&
+            !__atomic_load_n(&current->group_sigpending, __ATOMIC_SEQ_CST))
+        return;
+    lock(&sighand->lock, 0);
+    group_pending_mask_changed_locked(old);
+    unlock(&sighand->lock);
+}
+
 void sigmask_set_blocked(sigset_t_ set) {
-    lock(&current->sighand->lock, 0);
-    sigmask_set(set);
-    unlock(&current->sighand->lock);
+    sigmask_change(set);
     signal_group_handoff();
 }
 
@@ -196,35 +216,42 @@ static void sigmask_set_temp_unlocked(sigset_t_ mask) {
 }
 
 void sigmask_set_temp(sigset_t_ mask) {
-    lock(&current->sighand->lock, 0);
-    sigmask_set_temp_unlocked(mask);
-    unlock(&current->sighand->lock);
+    current->saved_mask = current->blocked;
+    current->has_saved_mask = true;
+    sigmask_change(mask);
     // The call is about to wait with this mask, which may block a process
     // signal this thread was told to take.
     signal_group_handoff();
 }
 
 void sigmask_clear_temp(void) {
-    lock(&current->sighand->lock, 0);
     if (current->has_saved_mask) {
-        sigset_t_ old = task_wake_blocked(current);
-        current->blocked = current->saved_mask;
         current->has_saved_mask = false;
-        group_pending_mask_changed_locked(old);
+        sigmask_change(current->saved_mask);
     }
-    unlock(&current->sighand->lock);
     signal_group_handoff();
 }
 
+// Call with no lock held.
 static int do_sigprocmask(dword_t how, sigset_t_ set) {
-    if (how == SIG_BLOCK_)
-        sigmask_set(current->blocked | set);
-    else if (how == SIG_UNBLOCK_)
-        sigmask_set(current->blocked & ~set);
-    else if (how == SIG_SETMASK_)
-        sigmask_set(set);
-    else
+    if (how != SIG_BLOCK_ && how != SIG_UNBLOCK_ && how != SIG_SETMASK_)
         return _EINVAL;
+    // A native program's threads are one task with one mask, which two of them
+    // may be changing: that takes the lock.
+    bool shared = __atomic_load_n(&current->native_helper_threads, __ATOMIC_ACQUIRE) != 0;
+    struct sighand *sighand = current->sighand;
+    if (shared)
+        lock(&sighand->lock, 0);
+    if (how == SIG_BLOCK_)
+        set |= current->blocked;
+    else if (how == SIG_UNBLOCK_)
+        set = current->blocked & ~set;
+    if (shared) {
+        sigmask_set(set);
+        unlock(&sighand->lock);
+    } else {
+        sigmask_change(set);
+    }
     return 0;
 }
 
@@ -247,10 +274,7 @@ dword_t sys_sigprocmask_guest(dword_t how, guest_addr_t set_addr, guest_addr_t o
             return _EFAULT;
     }
     if (set_addr != 0) {
-        struct sighand *sighand = current->sighand;
-        lock(&sighand->lock, 0);
         int err = do_sigprocmask(how, (sigset_t_) set32);
-        unlock(&sighand->lock);
         if (err < 0)
             return err;
     }
@@ -279,10 +303,7 @@ dword_t sys_rt_sigprocmask_guest(dword_t how, guest_addr_t set_addr, guest_addr_
         if (user_put(oldset_addr, current->blocked))
             return _EFAULT;
     if (set_addr != 0) {
-        struct sighand *sighand = current->sighand;
-        lock(&sighand->lock, 0);
         int err = do_sigprocmask(how, set);
-        unlock(&sighand->lock);
         if (err < 0)
             return err;
     }

@@ -5,6 +5,7 @@
 #include "kernel/anonfd_ckpt.h"
 #include "kernel/calls.h"
 #include "kernel/fanotify.h"
+#include "kernel/inotify.h"
 #include "kernel/sysctl.h"
 #include "kernel/fs.h"
 #include "fs/proc.h"
@@ -310,6 +311,7 @@ void proc_mountinfo_notify_changed(void) {
         // proc_poll takes no locks, satisfying poll_wakeup's contract.
         poll_wakeup(fd, POLL_READ);
     unlock(&mountinfo_fds_lock);
+    inotify_mounts_changed();
     fanotify_mounts_changed();
 }
 

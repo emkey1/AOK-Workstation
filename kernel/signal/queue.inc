@@ -703,6 +703,9 @@ static void signal_enqueue_locked(struct list *queue, sigset_t_ *pending, int si
     sigqueue->from_timer = from_timer;
     list_add_tail(queue, &sigqueue->queue);
     sigset_add(pending, sig);
+    // The caller goes on to read the target's mask, which the target changes
+    // without the lock when it sees nothing queued (sigmask_change).
+    atomic_thread_fence(memory_order_seq_cst);
 }
 
 // `from_timer`: a POSIX timer's expiry, queued whatever else of its number is

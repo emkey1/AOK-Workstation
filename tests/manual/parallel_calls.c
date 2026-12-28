@@ -7,9 +7,14 @@
 // took a lock of the whole machine as well. On Linux both go up with the
 // threads; here it is enough that four do not get less done than one.
 //
+// Looking a descriptor up, asking for the parent's pid, changing the signal mask
+// and writing took one of the process's locks each until 2026-12-28, or the
+// whole machine's: six threads did less of each than one.
+//
 // And futex wakes with a waiter just arriving, since a wake no longer takes
 // that lock when it sees nobody waiting: a wake that is lost hangs this.
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <limits.h>
 #include <linux/futex.h>
 #include <pthread.h>
@@ -18,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -59,6 +65,29 @@ static void one_wake(void) {
     futex(&nobody, FUTEX_WAKE, 1);
 }
 
+static int zero_fd, null_fd;
+
+static void one_read(void) {
+    char c;
+    if (read(zero_fd, &c, 1) != 1)
+        failures++;
+}
+
+static void one_write(void) {
+    if (write(null_fd, "", 1) != 1)
+        failures++;
+}
+
+static void one_getppid(void) {
+    syscall(SYS_getppid);
+}
+
+static void one_mask(void) {
+    static const unsigned long long usr1 = 1ull << (10 - 1);
+    syscall(SYS_rt_sigprocmask, 0 /* SIG_BLOCK */, &usr1, NULL, 8);
+    syscall(SYS_rt_sigprocmask, 1 /* SIG_UNBLOCK */, &usr1, NULL, 8);
+}
+
 static void *calls(void *arg) {
     void (*one)(void) = arg;
     long n = 0;
@@ -89,16 +118,16 @@ static double rate(void (*one)(void), int threads) {
     return total / took;
 }
 
-static void check_rate(const char *what, void (*one)(void)) {
+static void check_rate(const char *what, void (*one)(void), double least) {
     // The best of several, one against four each time: others use the machine.
     double best = 0;
-    for (int i = 0; i < 12 && best < 0.8; i++) {
+    for (int i = 0; i < 12 && best < least; i++) {
         double alone = rate(one, 1), four = rate(one, 4);
         if (four / alone > best)
             best = four / alone;
     }
     printf("  %s: four threads make %.2f times the calls of one\n", what, best);
-    if (best < 0.8) {
+    if (best < least) {
         printf("FAIL %s: threads wait for each other\n", what);
         failures++;
     }
@@ -134,8 +163,20 @@ static void *ask(void *arg) {
 int main(void) {
     alarm(100); // a lost wake
     if (sysconf(_SC_NPROCESSORS_ONLN) >= 4) {
-        check_rate("clock_gettime", one_clock);
-        check_rate("futex wake", one_wake);
+        // Beside a watch on something else, as every desktop has a dozen: each
+        // read and write looked for somebody to tell, one thread at a time.
+        int watch = inotify_init();
+        if (inotify_add_watch(watch, "/etc", IN_ALL_EVENTS) < 0)
+            failures++;
+        zero_fd = open("/dev/zero", O_RDONLY);
+        null_fd = open("/dev/null", O_WRONLY);
+        check_rate("clock_gettime", one_clock, 0.8);
+        check_rate("futex wake", one_wake, 0.8);
+        // (0.6 to 0.9 with the locks.)
+        check_rate("read", one_read, 1.2);
+        check_rate("write", one_write, 1.2);
+        check_rate("getppid", one_getppid, 1.2);
+        check_rate("rt_sigprocmask", one_mask, 1.2);
     } else {
         printf("  too few processors to compare\n");
     }

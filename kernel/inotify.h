@@ -22,6 +22,7 @@ void inotify_pause(bool pause);
 // `mask`: IN_ACCESS and the like, whose values are fanotify's too. IN_ISDIR is
 // found out here.
 void inotify_fd(struct fd *fd, dword_t mask);
+void inotify_mounts_changed(void); // with mounts_lock let go of, or held
 void inotify_path(const char *path, dword_t mask);
 void inotify_created(const char *path, bool is_dir);
 void inotify_linked(const char *old_path, const char *new_path);

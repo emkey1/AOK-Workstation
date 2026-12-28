@@ -649,8 +649,6 @@ pid_t_ sys_gettid(void) {
 }
 pid_t_ sys_getppid(void) {
     STRACE("getppid()");
-    pid_t_ ppid;
-    complex_lockt(&pids_lock, 0);
     // The parent PROCESS, i.e. the parent's tgid -- Linux returns
     // task_tgid_vnr(real_parent). `parent` points at the specific task that
     // forked us, which for a fork from a non-leader thread is NOT the group
@@ -671,11 +669,9 @@ pid_t_ sys_getppid(void) {
     // of a thread is the thread that created it, in this same process, so
     // getppid() from every thread but the first returned this process's own
     // pid. Go asks from whichever thread the runtime is on.
-    struct task *parent = task_process_parent(current);
-    // 0 for a parent outside the caller's pid namespace: its init's is.
-    ppid = parent != NULL && task_visible(parent) ? current_pid_shown(parent->tgid) : 0;
-    unlock(&pids_lock);
-    return ppid;
+    //
+    // All of that is worked out where the parent changes (tgroup_parent_note).
+    return atomic_load_explicit(&current->group->parent_shown, memory_order_relaxed);
 }
 
 dword_t sys_getuid32(void) {

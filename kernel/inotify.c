@@ -89,6 +89,19 @@ static lock_t inotify_instances_lock = LOCK_INITIALIZER;
 // inotify_instances_lock, so it cannot disagree with the list.
 static _Atomic unsigned inotify_instance_count = 0;
 static _Atomic bool inotify_paused;
+// Moves whenever a file nobody was watching may have come to be watched: a watch
+// is made or asks for more, a name changes, a mount comes or goes. What an open
+// file knows of who watches it (fd.inotify_quiet) is good until then. After the
+// change, always: what is learnt in the middle of one is not kept.
+static _Atomic uint32_t inotify_change = 1;
+
+static void inotify_changed(void) {
+    atomic_fetch_add_explicit(&inotify_change, 1, memory_order_seq_cst);
+}
+
+void inotify_mounts_changed(void) {
+    inotify_changed();
+}
 
 static struct inotify_state *inotify_state_get(struct fd *fd) {
     return fd->data;
@@ -331,11 +344,12 @@ static struct fd **inotify_snapshot_instances(size_t *count_out) {
     return fds;
 }
 
-static void inotify_for_each_instance(bool (*cb)(struct inotify_state *, void *), void *ctx) {
+// False if there was no memory to do it with.
+static bool inotify_for_each_instance(bool (*cb)(struct inotify_state *, void *), void *ctx) {
     size_t count = 0;
     struct fd **fds = inotify_snapshot_instances(&count);
     if (count != 0 && fds == NULL)
-        return;
+        return false;
 
     for (size_t i = 0; i < count; i++) {
         struct fd *fd = fds[i];
@@ -350,6 +364,7 @@ static void inotify_for_each_instance(bool (*cb)(struct inotify_state *, void *)
         fd_close(fd);
     }
     free(fds);
+    return true;
 }
 
 // An event on the file at `path` on the mount whose ID is `mnt`, or that was there
@@ -622,6 +637,7 @@ int_t sys_inotify_add_watch_guest(fd_t fd_no, guest_addr_t pathname_addr, uint_t
             watch->mask = mask;
         err = watch->wd;
         unlock(&fd->lock);
+        inotify_changed();
         return err;
     }
 
@@ -643,6 +659,7 @@ int_t sys_inotify_add_watch_guest(fd_t fd_no, guest_addr_t pathname_addr, uint_t
     list_add_tail(&state->watches, &watch->list);
     err = watch->wd;
     unlock(&fd->lock);
+    inotify_changed();
     return err;
 }
 
@@ -885,6 +902,7 @@ bool inotify_has_instances(void) {
 
 void inotify_pause(bool pause) {
     atomic_store_explicit(&inotify_paused, pause, memory_order_relaxed);
+    inotify_changed();
 }
 
 // Resolve an event's path for delivery (inotify_resolve), into `buf`. Only
@@ -932,22 +950,68 @@ void inotify_path(const char *path, dword_t mask) {
     inotify_emit(path, ino, false, mask | (is_dir ? IN_ISDIR_ : 0), inotify_emit_exact_and_parent_cb);
 }
 
-// The path costs a database lookup on fakefs, and this is every read, write,
-// open and close: it is asked for only with an instance to tell. What a program
-// reads in /proc is no news to one.
+// What the watches that would hear of an event on a file ask for, between them.
+struct inotify_wanted {
+    struct inotify_path_event *event;
+    dword_t mask;
+};
+
+static bool inotify_wanted_cb(struct inotify_state *state, void *ctx) {
+    struct inotify_wanted *wanted = ctx;
+    struct inotify_path_event *event = wanted->event;
+    struct inotify_watch *watch = inotify_find_watch(state, event->mnt, event->gone ? NULL : event->path, event->ino);
+    if (watch != NULL)
+        wanted->mask |= watch->mask;
+    char parent[MAX_PATH];
+    const char *name;
+    if (inotify_parent_and_name(event->path, parent, &name) &&
+            (watch = inotify_find_watch(state, event->mnt, parent, 0)) != NULL)
+        wanted->mask |= watch->mask;
+    return false;
+}
+
+// This is every read, write, open and close, and nearly always of a file nobody
+// watches: the file remembers that (inotify_change). Before it did, one watch
+// anywhere, and every desktop has a dozen, had each of them work out the file's
+// path and take inotify_instances_lock: a one-byte read of /dev/zero took 1 us
+// instead of 0.3 on an iPad, and four threads together made half the reads of
+// one. What a program reads in /proc is no news to one.
 void inotify_fd(struct fd *fd, dword_t mask) {
-    if (!inotify_has_instances() || fd->mount == NULL || S_ISSOCK(fd->type) || fd->internal ||
+    if (!inotify_has_instances())
+        return;
+    uint32_t change = atomic_load_explicit(&inotify_change, memory_order_seq_cst);
+    uint64_t quiet = atomic_load_explicit(&fd->inotify_quiet, memory_order_relaxed);
+    if ((quiet >> 32) == change && (mask & IN_ALL_EVENTS_ & ~(dword_t) quiet) == 0)
+        return;
+    if (fd->mount == NULL || S_ISSOCK(fd->type) || fd->internal ||
             (fd->flags & O_PATH_) || ((mask & (IN_ACCESS_ | IN_MODIFY_)) && fd->mount->fs == &procfs))
         return;
-    char path[MAX_PATH];
-    if (generic_getpath(fd, path) < 0)
+    char path[MAX_PATH], on_mount[MAX_PATH];
+    struct inotify_path_event event = {
+        .path = on_mount,
+        .ino = fd->inode != NULL && !S_ISDIR(fd->type) && fd->mount->fs != &procfs ? fd->inode->number : 0,
+        .mask = mask | (S_ISDIR(fd->type) ? IN_ISDIR_ : 0),
+        // With its name gone, another file may have it.
+        .gone = fd->inode != NULL && fd->inode->deleted,
+    };
+    if (generic_getpath(fd, path) >= 0) {
+        if (!inotify_event_path(path, &event.mnt, on_mount))
+            return;
+    } else {
+        // With its last name gone, a file that once had two can have no path at
+        // all here; a watch on it is found by its number.
+        if (event.ino == 0)
+            return;
+        event.mnt = fd->mount->id;
+        inotify_nameless(event.ino, on_mount);
+    }
+    struct inotify_wanted wanted = {.event = &event};
+    if (!inotify_for_each_instance(inotify_wanted_cb, &wanted))
         return;
-    if (S_ISDIR(fd->type))
-        mask |= IN_ISDIR_;
-    // With its name gone, another file may have it.
-    bool deleted = fd->inode != NULL && fd->inode->deleted;
-    uint64_t ino = fd->inode != NULL && !S_ISDIR(fd->type) && fd->mount->fs != &procfs ? fd->inode->number : 0;
-    inotify_emit(path, ino, deleted, mask, inotify_emit_exact_and_parent_cb);
+    atomic_store_explicit(&fd->inotify_quiet, (uint64_t) change << 32 | (IN_ALL_EVENTS_ & ~wanted.mask),
+            memory_order_relaxed);
+    if (wanted.mask & mask & IN_ALL_EVENTS_)
+        inotify_for_each_instance(inotify_emit_exact_and_parent_cb, &event);
 }
 
 void inotify_created(const char *path, bool is_dir) {
@@ -962,6 +1026,7 @@ void inotify_linked(const char *old_path, const char *new_path) {
     if (inotify_has_instances() && inotify_look(old_path, &ino, &is_dir))
         inotify_emit(old_path, ino, false, IN_ATTRIB_, inotify_emit_exact_cb);
     inotify_created(new_path, false);
+    inotify_changed();
 }
 
 static bool inotify_emit_unlink_cb(struct inotify_state *state, void *ctx) {
@@ -976,6 +1041,7 @@ void inotify_deleted(const char *path, bool is_dir, uint64_t ino, bool lives) {
     struct inotify_unlink_event event = {.path = buf, .ino = ino, .is_dir = is_dir, .lives = lives};
     if (inotify_event_path(path, &event.mnt, buf))
         inotify_for_each_instance(inotify_emit_unlink_cb, &event);
+    inotify_changed();
 }
 
 static bool inotify_emit_gone_cb(struct inotify_state *state, void *ctx) {
@@ -992,7 +1058,7 @@ void inotify_gone(int mnt, uint64_t ino) {
     inotify_for_each_instance(inotify_emit_gone_cb, &event);
 }
 
-void inotify_moved(const char *old_path, const char *new_path, bool is_dir, enum inotify_exchange exchange,
+static void inotify_move(const char *old_path, const char *new_path, bool is_dir, enum inotify_exchange exchange,
         const struct statbuf *lost, bool lost_lives) {
     char old_buf[MAX_PATH], new_buf[MAX_PATH];
     int old_mnt, new_mnt;
@@ -1021,6 +1087,12 @@ void inotify_moved(const char *old_path, const char *new_path, bool is_dir, enum
         .lost = lost != NULL ? &unlinked : NULL,
     };
     inotify_for_each_instance(inotify_emit_move_cb, &event);
+}
+
+void inotify_moved(const char *old_path, const char *new_path, bool is_dir, enum inotify_exchange exchange,
+        const struct statbuf *lost, bool lost_lives) {
+    inotify_move(old_path, new_path, is_dir, exchange, lost, lost_lives);
+    inotify_changed();
 }
 
 // ---- checkpoint (kernel/anonfd_ckpt.h) ------------------------------------

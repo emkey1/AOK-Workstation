@@ -158,6 +158,17 @@ bool task_visible(struct task *task) {
     return pid_ns_in(task->pid_ns, current_pid_ns());
 }
 
+void tgroup_parent_note(struct task *task) {
+    struct tgroup *group = task->group;
+    if (group == NULL || group->leader != task)
+        return;
+    // 0 for a parent outside the process's pid namespace: its init's is.
+    struct task *parent = task->parent;
+    pid_t_ shown = parent != NULL && pid_ns_in(parent->pid_ns, task->pid_ns) ?
+        task_pid_shown(task, parent->tgid) : 0;
+    atomic_store_explicit(&group->parent_shown, shown, memory_order_relaxed);
+}
+
 bool task_is_init_seen_from_inside(struct task *task) {
     struct pid_namespace *ns = task->pid_ns;
     if (ns == NULL || task->tgid != atomic_load(&ns->init_pid))
