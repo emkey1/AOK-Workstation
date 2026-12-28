@@ -412,6 +412,7 @@ ptrace_pokeuser.c              run=x86
 mlock_accounting.c             run
 fcntl_lock.c                   run
 fcntl_ofd.c                    run
+file_lock_who.c                run
 fcntl_setown.c                 run
 at_empty_path.c                run root
 at_absolute_path.c             run

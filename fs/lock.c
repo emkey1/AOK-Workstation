@@ -69,7 +69,6 @@ static int file_lock_acquire(struct inode_data *inode, struct file_lock *request
         list_for_each_entry(&inode->posix_locks, lock, locks) {
             if (file_locks_conflict(lock, request))
                 return _EAGAIN;
-            // TODO check for deadlocks
         }
     }
 
@@ -144,8 +143,20 @@ static int file_lock_acquire(struct inode_data *inode, struct file_lock *request
     }
 
     if (request->type != F_UNLCK_) {
+        // Among its owner's in the order of the file, which is the order F_GETLK
+        // looks through them in: it reports the first in the way, not the first taken.
+        struct list *before = &inode->posix_locks;
+        found_our_locks = false;
+        list_for_each_entry(&inode->posix_locks, lock, locks) {
+            if (lock->owner == request->owner)
+                found_our_locks = true;
+            if (found_our_locks && (lock->owner != request->owner || lock->start > request->start)) {
+                before = &lock->locks;
+                break;
+            }
+        }
         struct file_lock *new_lock = file_lock_copy(request);
-        list_add_before(&lock->locks, &new_lock->locks);
+        list_add_before(before, &new_lock->locks);
     }
     return 0;
 }
@@ -162,8 +173,13 @@ static int file_lock_acquire(struct inode_data *inode, struct file_lock *request
 // we add ourselves and walk from the owner we would wait for: if the walk
 // reaches us, the edge we are about to add closes a cycle. Owners are the same
 // opaque pointers file_lock uses (a struct fdtable * for process locks, a
-// struct fd * for OFD ones), so the two kinds participate in one graph and a
-// cycle spanning both is found too.
+// struct fd * for OFD ones).
+//
+// An open file description is not somebody who waits: another thread with the same
+// file can release its lock while one waits with it. So a caller asking for an OFD
+// lock is never refused, and waiting for one is no edge, exactly as Linux has it
+// (posix_locks_deadlock, __locks_insert_block). With those counted, threads taking
+// turns with both kinds were told of deadlocks that were none.
 //
 // A separate lock from inode->lock, always taken inside it, because a cycle
 // spans several inodes by definition and no single inode lock can cover it.
@@ -369,6 +385,7 @@ int fcntl_setlk(struct fd *fd, struct flock_ *flock, bool blocking, bool ofd) {
     int err = file_lock_from_flock(fd, flock, &request, ofd);
     if (err < 0)
         goto out;
+    void *waited_for = NULL;
     TASK_MAY_BLOCK {
         while ((err = file_lock_acquire(inode, &request)) == _EAGAIN) {
             if (!blocking)
@@ -376,12 +393,15 @@ int fcntl_setlk(struct fd *fd, struct flock_ *flock, bool blocking, bool ofd) {
             // Who is in the way, and would waiting for them close a cycle?
             struct file_lock *blocker = file_lock_test(inode, &request);
             void *blocker_owner = blocker != NULL ? blocker->owner : NULL;
-            if (posix_lock_would_deadlock(request.owner, blocker_owner)) {
+            // Asked once of each, as it begins: whoever waits later asks for itself.
+            if (!ofd && blocker_owner != waited_for && posix_lock_would_deadlock(request.owner, blocker_owner)) {
                 err = _EDEADLK;
                 break;
             }
+            waited_for = blocker_owner;
             struct lock_waiter waiter;
-            posix_lock_waiter_add(&waiter, request.owner, blocker_owner);
+            bool blocker_ofd = blocker != NULL && blocker->pid == -1;
+            posix_lock_waiter_add(&waiter, request.owner, blocker_ofd ? NULL : blocker_owner);
             struct file_lock_blocked blocked = {.request = &request};
             list_add_tail(&inode->lock_blocked, &blocked.list);
             // wait_for_blocked, although TASK_MAY_BLOCK has set io_block

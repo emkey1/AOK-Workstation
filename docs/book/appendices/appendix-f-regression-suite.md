@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-830 C programs in `tests/manual/`, of which **769 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+831 C programs in `tests/manual/`, of which **770 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -187,6 +187,7 @@ does not say what it is for.
 | `file_flags.c` | yes | A file's flags, as lsattr and chattr use them: file_getattr and file_setattr (468, 469), and the ioctls FS_IOC_GETFLAGS, SETFLAGS, FSGETXATTR,... |
 | `file_flags_kept.c` | yes | chattr +i and +a: what Linux refuses to an immutable or an append-only file or directory, to root too, and what it still allows; who may set the... |
 | `file_handles.c` | yes | name_to_handle_at(2) and open_by_handle_at(2): a file by its number. |
+| `file_lock_who.c` | yes | Which lock is in the way, and what is a deadlock. |
 | `file_perms.c` | yes | Ownership and sticky-bit enforcement on metadata changes and deletions. |
 | `fork_reservation.c` | yes | fork of a process with a large, mostly untouched mapping. |
 | `fork_tgroup_reset.c` | yes | A forked child's process-wide resource ledger starts at zero. |
