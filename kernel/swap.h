@@ -248,6 +248,7 @@ void swap_quiesce_end(void);
 // both may be called twice.
 void swap_background_begin(void);
 void swap_background_end(void);
+bool swap_in_background(void);
 
 // ---- counters -------------------------------------------------------------
 //

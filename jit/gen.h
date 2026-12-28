@@ -63,6 +63,7 @@ struct gen_state {
     // steps are recorded so far.
     bool arm64_block_pass;
     unsigned arm64_nsteps;
+    struct arm64_step *arm64_steps; // ARM64_MAX_STEPS of them, or NULL
     // ISH_JIT_PROFILE, arm64: the steps noted so far, for jitprof_note_shape
     // (gen.c's arm64_chain_ring holds the last of them).
     unsigned arm64_chain_count;

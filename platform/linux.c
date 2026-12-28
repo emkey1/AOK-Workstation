@@ -1,5 +1,6 @@
 #ifdef __linux__
 
+#include <malloc.h>
 #include <sys/resource.h>  // getrusage() -- this process's CPU time
 #include <sys/sysinfo.h>
 #include <time.h>          // clock_gettime()
@@ -427,3 +428,9 @@ void *host_lzma_decompress(const void *in, size_t in_len, size_t *out_len) {
 }
 
 #endif
+
+void host_heap_trim(void) {
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}

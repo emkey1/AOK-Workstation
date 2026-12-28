@@ -102,8 +102,8 @@ static _Atomic uint64_t next_mem_change_id = 1;
 // finder above all, which every mmap without MAP_FIXED runs over the whole
 // address space -- cost a few words per region instead of an entry per page.
 //
-// They did cost an entry per page. pt_entry is 56 bytes with the JIT's block
-// lists, so finding the end of a 2 GiB mapping read 28 MB; and leaves are
+// They did cost an entry per page. pt_entry was 56 bytes then, with two lists the
+// JIT no longer used, so finding the end of a 2 GiB mapping read 28 MB; and leaves are
 // immortal, so finding the start of the next mapping read every entry of every
 // leaf a process had EVER used, empty or not. Measured on an amd64 guest, one
 // mmap(NULL, 4096) cost 0.02 ms alone, 11.8 ms beside a 2 GiB PROT_NONE

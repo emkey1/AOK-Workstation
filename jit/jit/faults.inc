@@ -379,12 +379,21 @@ static void jit_install_host_fault_sigaction(void) {
 // exit (no per-thread malloc leak across churny fork/exec/thread workloads).
 // Aligned as a stack is: AddressSanitizer stops on one that is not, and where a
 // char array lands depends on what other thread-local variables there are.
+#define JIT_ALT_STACK_SIZE (128 * 1024)
+static void jit_alt_stack_leaving(void *stack) {
+    (void) stack;
+    sigaltstack(&(stack_t) {.ss_flags = SS_DISABLE, .ss_size = JIT_ALT_STACK_SIZE}, NULL);
+}
+
 static void jit_install_host_fault_signal_handler(void) {
-    static __thread _Alignas(16) char alt_stack[128 * 1024];
+    static struct thread_buffer alt_stack =
+        THREAD_BUFFER(JIT_ALT_STACK_SIZE, jit_alt_stack_leaving);
     stack_t ss = {0};
-    ss.ss_sp = alt_stack;
-    ss.ss_size = sizeof(alt_stack);
-    sigaltstack(&ss, NULL);
+    ss.ss_sp = thread_buffer_get(&alt_stack);
+    ss.ss_size = JIT_ALT_STACK_SIZE;
+    // With no memory for one, a fault is handled on the thread's own stack.
+    if (ss.ss_sp != NULL)
+        sigaltstack(&ss, NULL);
 
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, jit_install_host_fault_sigaction);

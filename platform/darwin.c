@@ -1,4 +1,5 @@
 #include <mach/mach.h>
+#include <malloc/malloc.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
 #include <TargetConditionals.h>
@@ -1744,4 +1745,8 @@ void *host_lzma_decompress(const void *in, size_t in_len, size_t *out_len) {
     *out_len = cap - stream.dst_size;
     compression_stream_destroy(&stream);
     return out;
+}
+
+void host_heap_trim(void) {
+    malloc_zone_pressure_relief(NULL, 0);
 }

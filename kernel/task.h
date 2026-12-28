@@ -605,6 +605,9 @@ struct task {
     // from "this task is finished with its own struct". execve's de_thread
     // needs the second before it can release the old group leader.
     _Atomic bool exit_finished;
+    // References this thread took on itself in do_exit_group, which does not
+    // come back to return them: do_exit does (exit_self_unref). Its own to touch.
+    unsigned exit_self_refs;
     // Linux's restart_block, in the two places AOK needs it: a timed wait
     // restarted after a job-control stop or a checkpoint freeze --
     // poll/select/epoll_wait, or nanosleep -- must resume the deadline it
@@ -1681,6 +1684,7 @@ __attribute__((always_inline)) inline int task_may_block_end(void) {
 
 void init_pending_queues(void);
 void cleanup_pending_deletions(void);
+unsigned long task_structs_get(void);
 
 
 //

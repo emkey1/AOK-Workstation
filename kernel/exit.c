@@ -952,6 +952,15 @@ static void exit_reparent_children(struct task *task, struct exit_notes *notes,
         notify(&new_parent->group->child_exit);
 }
 
+// Give back what do_exit_group took, just before exit_finished says that this
+// thread is done with its struct. It used to be given back after the call to
+// do_exit, which never returns: no process that ended was ever freed, and each
+// one cost 22 KB until the app was closed.
+static void exit_self_unref(struct task *task) {
+    for (; task->exit_self_refs != 0; task->exit_self_refs--)
+        task_ref_cnt_mod(task, -1);
+}
+
 // Handles the termination of the current task. It releases resources, notifies the parent,
 // and re-parents any children. It ensures the task is not in a critical section and that
 // all locks are released before proceeding.  At least in theory
@@ -963,6 +972,7 @@ noreturn void do_exit(struct task *task, int status) {
         // Already queued for deletion by someone else, but the struct is still
         // alive on that queue -- publish here too, or a de_thread waiting on
         // this task would spin out its whole timeout for nothing.
+        exit_self_unref(task);
         atomic_store_explicit(&task->exit_finished, true, memory_order_release);
         goto EXIT;
     }
@@ -1454,6 +1464,7 @@ noreturn void do_exit(struct task *task, int status) {
     // thread", which is true from here on -- everything below is teardown that
     // does not read it. execve's de_thread waits on this before releasing a
     // group leader whose identity it is taking (kernel/exec.c).
+    exit_self_unref(task);
     atomic_store_explicit(&task->exit_finished, true, memory_order_release);
 
     if (destroy_unlinked_task)
@@ -1518,7 +1529,9 @@ noreturn void do_exit_group(int status) {
         }
 
         target_count = 0;
+        // Kept until do_exit is done with the struct.
         task_ref_cnt_mod(current, 1);
+        current->exit_self_refs++;
         list_for_each_entry(&group->threads, task, group_links) {
             if (amd64_trace_is_lineage_tgid(current->tgid)) {
                 printk("tracked exit_group member: current=%d target=%d tgid=%d exiting=%d zombie=%d io_block=%d pending=%#llx blocked=%#llx self=%d\n",
@@ -1554,12 +1567,7 @@ noreturn void do_exit_group(int status) {
     if (targets != stack_targets)
         free(targets);
 
-    if(current->pid <= MAX_PID)
-        do_exit(current, status);
-    
-    task_ref_cnt_mod(current, -1);
-    unlock(&pids_lock);  // Shouldn't get here
-    pthread_exit(NULL);
+    do_exit(current, status);
 }
 
 // Init has exited and the halt_hook, if any, returned. Only the app gets here:

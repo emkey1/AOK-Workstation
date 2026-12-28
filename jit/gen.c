@@ -20,6 +20,7 @@
 #include "emu/vec.h"
 #include "emu/interrupt.h"
 #include "emu/i386_sreg.h"
+#include "util/thread-buffer.h"
 #include "emu/arch/arm64/decode.h"
 
 // Every tlb_read in this file reads the guest's CODE -- the instruction being
@@ -1472,6 +1473,8 @@ void gen_start_x86_profile(guest_addr_t addr, struct gen_state *state) {
 #endif
 }
 
+static struct arm64_step *arm64_steps_get(void);
+
 bool gen_start_arm64(guest_addr_t addr, struct gen_state *state) {
     if (!gen_start(addr, state))
         return false;
@@ -1481,6 +1484,7 @@ bool gen_start_arm64(guest_addr_t addr, struct gen_state *state) {
     state->pair_prev = UINT_MAX;
     state->pair_seen_words = 0;
     state->arm64_nsteps = 0;
+    state->arm64_steps = NULL;
     state->arm64_block_pass = false;
     state->arm64_chain_count = 0;
 #ifdef ISH_JIT_ARM64_GUEST
@@ -1490,6 +1494,8 @@ bool gen_start_arm64(guest_addr_t addr, struct gen_state *state) {
     // stitch table is chosen from.
     state->arm64_block_pass = state->jitprof == NULL &&
         (arm64_jit_fuse_mask() & JIT_FUSE_A64_STITCH) != 0;
+    if (state->arm64_block_pass)
+        state->arm64_steps = arm64_steps_get();
     if (unlikely(state->jitprof != NULL)) {
         extern void gadget_arm64_block_count(void);
         gen(state, (unsigned long) gadget_arm64_block_count);
@@ -2703,14 +2709,25 @@ void gen_end(struct gen_state *state) {
     }
     if (state->arm64 && state->arm64_block_pass)
         arm64_block_fuse(state);
+    // Nothing is added after this, so no room is kept for it: it was grown by
+    // doubling. Copied and not realloc'd, which may leave it where it is, as big
+    // as it was. Before anything points into it.
     struct jit_block *block = state->block;
-    for (int i = 0; i <= 1; i++) {
-        if (state->jump_ip[i] != 0) {
-            block->jump_ip[i] = &block->code[state->jump_ip[i]];
-            block->old_jump_ip[i] = *block->jump_ip[i];
-        } else {
-            block->jump_ip[i] = NULL;
+    block->used = state->size;
+    if (state->size < state->capacity) {
+        size_t size = jit_block_size(block);
+        struct jit_block *exact = malloc(size);
+        if (exact != NULL) {
+            memcpy(exact, block, size);
+            free(block);
+            block = state->block = exact;
+            state->capacity = state->size;
         }
+    }
+    for (int i = 0; i <= 1; i++) {
+        block->jump_slot[i] = state->jump_ip[i];
+        if (state->jump_ip[i] != 0)
+            block->old_jump_ip[i] = block->code[state->jump_ip[i]];
 
         list_init(&block->jumps_from[i]);
         list_init(&block->jumps_from_links[i]);
@@ -2719,36 +2736,11 @@ void gen_end(struct gen_state *state) {
     if (state->block_patch_ip != 0) {
         block->code[state->block_patch_ip] = (unsigned long) block;
     }
-    if (state->amd64) {
-        if (block->addr != state->amd64_ip)
-            block->end_addr = state->amd64_ip - 1;
-        else
-            block->end_addr = block->addr;
-    } else if (state->arm64) {
-        // arm64 advances arm64_ip, not the i386 state->ip — without this
-        // branch every arm64 block claimed to span a single byte, so
-        // page-registration/invalidation only saw the block's first byte
-        // (a landmine for any code-page invalidation, flagged in
-        // aarch64_guest_plan.md before it ever misfired).
-        if (block->addr != state->arm64_ip)
-            block->end_addr = state->arm64_ip - 1;
-        else
-            block->end_addr = block->addr;
-    } else if (state->riscv64) {
-        // Same rule as arm64: riscv64 advances riscv64_ip.
-        if (block->addr != state->riscv64_ip)
-            block->end_addr = state->riscv64_ip - 1;
-        else
-            block->end_addr = block->addr;
-    } else if (state->ppc64) {
-        if (block->addr != state->ppc64_ip)
-            block->end_addr = state->ppc64_ip - 1;
-        else
-            block->end_addr = block->addr;
-    } else if (block->addr != state->ip)
-        block->end_addr = state->ip - 1;
-    else
-        block->end_addr = block->addr;
+    // The guest's own ip, not state->ip, which only i386 advances: every arm64
+    // block once claimed a single byte, and a write to its page missed the rest.
+    guest_addr_t ip = state->amd64 ? state->amd64_ip : state->arm64 ? state->arm64_ip :
+        state->riscv64 ? state->riscv64_ip : state->ppc64 ? state->ppc64_ip : state->ip;
+    block->span = block->addr != ip ? (unsigned) (ip - 1 - block->addr) : 0;
     list_init(&block->chain);
     block->is_jetsam = false;
     for (int i = 0; i <= 1; i++) {

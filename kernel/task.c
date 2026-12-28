@@ -18,6 +18,7 @@
 #include "kernel/landlock.h"
 #include "kernel/checkpoint.h"
 #include "kernel/hostinfo.h"
+#include "kernel/jit_idle.h"
 #include "emu/memory.h"
 #include "emu/tlb.h"
 #include "jit/jit.h"

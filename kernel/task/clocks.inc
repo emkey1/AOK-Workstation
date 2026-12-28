@@ -420,6 +420,7 @@ static void *guest_loadavg_thread(void *unused) {
 #endif
     for (;;) {
         guest_loadavg_sample();
+        jit_idle_tick();
         uint64_t now = guest_uptime_ns();
         uint64_t due = atomic_load_explicit(&guest_load_due_hint, memory_order_acquire);
         uint64_t wait = due > now ? due - now : 0;

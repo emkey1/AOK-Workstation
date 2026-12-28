@@ -737,6 +737,10 @@ void swap_background_begin(void) {
     atomic_store_explicit(&swap_background_to, now, memory_order_relaxed);
 }
 
+bool swap_in_background(void) {
+    return atomic_load_explicit(&swap_background, memory_order_relaxed);
+}
+
 // The figure that counts is the one the app is stopped at.
 static void swap_background_measure(void) {
     if (atomic_load_explicit(&swap_background, memory_order_relaxed))

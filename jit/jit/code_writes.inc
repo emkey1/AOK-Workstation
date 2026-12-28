@@ -450,7 +450,7 @@ static struct jit_block *jit_compile_consistent_amd64(guest_addr_t ip, struct tl
 static void jit_insert_checked(struct jit *jit, struct jit_block *block, uint64_t seq) {
     jit_insert(jit, block);
     bool keep = true;
-    page_t pages[2] = {PAGE(block->addr), PAGE(block->end_addr)};
+    page_t pages[2] = {PAGE(block->addr), PAGE(jit_block_end(block))};
     uint64_t keys[2];
     int n = pages[1] == pages[0] ? 1 : 2;
     for (int i = 0; i < n; i++) {

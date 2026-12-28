@@ -1,0 +1,244 @@
+// A program that runs nothing gives its translated code back, and one whose code
+// is taken while it runs does not notice.
+//
+// Every process kept the translation of all the code it had ever run until it
+// ended, a desktop's thirty some 230 MB on an M4 iPad, and iOS ends an app for
+// its size. /proc/ish/jit_idle has the seconds a program may be idle before its
+// blocks are freed; "drop" frees every program's at once, which is what happens
+// when memory is short or the app has left the screen.
+//
+//   1. Idle children give theirs back, and work when they are woken.
+//   2. Threads in loops, recursion, calls through pointers and signal handlers,
+//      with children forked beside them, get the right answers while every block
+//      they have is freed under them, some hundreds of times.
+//   3. The file refuses what it does not know.
+//
+// Needs root (it writes under /proc); skips on a kernel without the file.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "test_common.h"
+
+#define IDLE "/proc/ish/jit_idle"
+#define SLEEPERS 4
+#define THREADS 4
+#define DROPS 300
+
+static long long field(const char *name) {
+    char buf[256];
+    int fd = open(IDLE, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n < 0)
+        return -1;
+    buf[n] = '\0';
+    if (name == NULL)
+        return atoll(buf);
+    char *at = strstr(buf, name);
+    return at != NULL ? atoll(at + strlen(name)) : -1;
+}
+
+static int put(const char *value) {
+    int fd = open(IDLE, O_WRONLY);
+    if (fd < 0)
+        return errno;
+    // The refusal may come from the write or from the close.
+    ssize_t n = write(fd, value, strlen(value));
+    int err = n < 0 ? errno : 0;
+    if (close(fd) != 0 && err == 0)
+        err = errno;
+    return err;
+}
+
+// ---- work with an answer
+typedef uint32_t (*step_fn)(uint32_t);
+static __attribute__((noinline)) uint32_t step_a(uint32_t x) { return x * 1664525u + 1013904223u; }
+static __attribute__((noinline)) uint32_t step_b(uint32_t x) { return (x << 7) ^ (x >> 3) ^ 0x5bd1e995u; }
+static __attribute__((noinline)) uint32_t step_c(uint32_t x) { return x % 65521u * 31u + (x >> 16); }
+static __attribute__((noinline)) uint32_t step_d(uint32_t x) { return x & 1 ? 3 * x + 1 : x / 2; }
+static step_fn volatile steps[4] = { step_a, step_b, step_c, step_d };
+
+static __attribute__((noinline)) uint32_t deep(uint32_t x, int depth) {
+    if (depth == 0)
+        return steps[x & 3](x);
+    uint32_t y = deep(x ^ (uint32_t) depth, depth - 1);
+    return y + steps[(y >> 5) & 3](y);
+}
+
+static int by_value(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *) a, y = *(const uint32_t *) b;
+    return x < y ? -1 : x > y;
+}
+
+static uint32_t work(uint32_t seed) {
+    uint32_t v[64], x = seed;
+    for (int i = 0; i < 64; i++)
+        v[i] = x = steps[(x >> 9) & 3](x + (uint32_t) i);
+    qsort(v, 64, sizeof(v[0]), by_value);
+    for (int i = 1; i < 64; i++)
+        if (v[i - 1] > v[i])
+            return 0;
+    char text[64];
+    snprintf(text, sizeof(text), "%u %x %.3f", v[7], v[41], v[20] / 7.0);
+    for (const char *p = text; *p != '\0'; p++)
+        x = x * 33 + (unsigned char) *p;
+    return deep(x, 40) | 1;
+}
+
+#define SEEDS 16
+static uint32_t expected[SEEDS];
+
+// ---- 1. idle children
+static void sleepers(void) {
+    int go[SLEEPERS][2], answer[SLEEPERS][2];
+    pid_t pids[SLEEPERS];
+    long long programs = field("programs_dropped ");
+    for (int i = 0; i < SLEEPERS; i++) {
+        if (pipe(go[i]) != 0 || pipe(answer[i]) != 0 || (pids[i] = fork()) < 0) {
+            test_check(0, "setting up child %d: %s", i, strerror(errno));
+            return;
+        }
+        if (pids[i] == 0) {
+            char c;
+            close(go[i][1]); // or this end would keep the read below waiting
+            uint32_t before = work((uint32_t) i);
+            if (read(go[i][0], &c, 1) != 1)
+                _exit(1);
+            uint32_t got[2] = { before, work((uint32_t) i) };
+            _exit(write(answer[i][1], got, sizeof(got)) == sizeof(got) ? 0 : 1);
+        }
+        close(go[i][0]);
+        close(answer[i][1]);
+    }
+    // Looked for every five seconds, and idle since the look before.
+    int waited = 0;
+    while (field("programs_dropped ") < programs + SLEEPERS && waited++ < 60)
+        sleep(1);
+    long long now = field("programs_dropped ");
+    test_check(now >= programs + SLEEPERS,
+            "%d idle children: translated code was given back %lld times in %d s",
+            SLEEPERS, now - programs, waited);
+    for (int i = 0; i < SLEEPERS; i++) {
+        uint32_t got[2] = { 0, 0 };
+        int status = -1;
+        if (write(go[i][1], "g", 1) != 1 || read(answer[i][0], got, sizeof(got)) != sizeof(got))
+            test_check(0, "child %d did not answer: %s", i, strerror(errno));
+        waitpid(pids[i], &status, 0);
+        test_check(status == 0 && got[0] == expected[i] && got[1] == expected[i],
+                "child %d woken after its code was freed: status %#x, %#x then %#x, wanted %#x",
+                i, status, got[0], got[1], expected[i]);
+        close(go[i][1]);
+        close(answer[i][0]);
+    }
+}
+
+// ---- 2. taken while running
+static atomic_int stop;
+static atomic_ulong rounds, wrong, handled;
+
+static void on_alarm(int sig) {
+    (void) sig;
+    if (deep(77, 5) != 0)
+        atomic_fetch_add(&handled, 1);
+}
+
+static void *worker(void *arg) {
+    unsigned n = (unsigned) (uintptr_t) arg;
+    while (!atomic_load(&stop)) {
+        unsigned i = n++ % SEEDS;
+        if (work(i) != expected[i])
+            atomic_fetch_add(&wrong, 1);
+        atomic_fetch_add(&rounds, 1);
+    }
+    return NULL;
+}
+
+static void running(void) {
+    pthread_t threads[THREADS];
+    struct sigaction sa = { .sa_handler = on_alarm, .sa_flags = SA_RESTART };
+    struct itimerval every = { { 0, 3000 }, { 0, 3000 } }, never = { { 0, 0 }, { 0, 0 } };
+    sigaction(SIGALRM, &sa, NULL);
+    int started = 0;
+    for (; started < THREADS; started++)
+        if (pthread_create(&threads[started], NULL, worker, (void *) (uintptr_t) started) != 0)
+            break;
+    test_check(started == THREADS, "started %d threads of %d", started, THREADS);
+    setitimer(ITIMER_REAL, &every, NULL);
+    long long bytes = field("bytes_dropped "), programs = field("programs_dropped ");
+    unsigned long before = atomic_load(&rounds);
+    int bad_children = 0, refused = 0;
+    for (int i = 0; i < DROPS; i++) {
+        refused += put("drop") != 0;
+        if (i % 20 == 0) {
+            pid_t pid = fork();
+            if (pid == 0) {
+                setitimer(ITIMER_REAL, &never, NULL);
+                _exit(work(3) == expected[3] ? 0 : 1);
+            }
+            int status = -1;
+            while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR)
+                ;
+            bad_children += status != 0;
+        }
+        nanosleep(&(struct timespec) { .tv_nsec = 1000000 }, NULL);
+    }
+    setitimer(ITIMER_REAL, &never, NULL);
+    atomic_store(&stop, 1);
+    for (int i = 0; i < started; i++)
+        pthread_join(threads[i], NULL);
+    test_logf("%lu rounds, %lu signals, %lld drops of %lld KB\n", atomic_load(&rounds),
+            atomic_load(&handled), field("programs_dropped ") - programs,
+            (field("bytes_dropped ") - bytes) / 1024);
+    test_check(refused == 0, "%d of %d drops were refused", refused, DROPS);
+    test_check(atomic_load(&wrong) == 0, "%lu wrong answers of %lu while code was being freed",
+            atomic_load(&wrong), atomic_load(&rounds));
+    test_check(bad_children == 0, "%d forked children had wrong answers", bad_children);
+    test_check(atomic_load(&rounds) > before + 20, "only %lu rounds were run beside %d drops",
+            atomic_load(&rounds) - before, DROPS);
+    test_check(atomic_load(&handled) > 0, "no signal was handled");
+    // This process's own, nearly every time.
+    test_check(field("programs_dropped ") - programs >= DROPS / 2,
+            "%d drops took a program's code only %lld times", DROPS,
+            field("programs_dropped ") - programs);
+}
+
+int main(int argc, char **argv) {
+    test_init(argc, argv);
+    long long was = field(NULL);
+    if (was < 0 || geteuid() != 0) {
+        printf("jit_idle_drop: SKIP (%s)\n", was < 0 ? "no " IDLE : "needs root");
+        return 0;
+    }
+    alarm(test_watchdog_secs(180));
+    for (uint32_t i = 0; i < SEEDS; i++)
+        expected[i] = work(i);
+
+    test_check(put("5\n") == 0 && field(NULL) == 5, "set to 5 s, it reads %lld", field(NULL));
+    sleepers();
+    alarm(0); // SIGALRM is the timer's from here, and nothing waits without an end
+    running();
+
+    static const char *const bad[] = { "x", "-1", "5s", "99999999999999999999" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        test_check_eq(bad[i], put(bad[i]), EINVAL);
+
+    char back[32];
+    snprintf(back, sizeof(back), "%lld", was);
+    test_check(put(back) == 0 && field(NULL) == was, "put back to %lld, it reads %lld",
+            was, field(NULL));
+    return finish_suite("jit_idle_drop");
+}

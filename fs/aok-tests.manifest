@@ -262,6 +262,8 @@ clone_ptrace.c                 run
 clone_untraced.c               run
 fork_reservation.c             run
 jit_cache_switch.c             run root
+jit_idle_drop.c                run root
+exited_tasks_freed.c           run
 sigchld_disposition.c          run
 proc_conformance.c             run
 fcntl_lock_validation.c        run

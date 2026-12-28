@@ -14,6 +14,7 @@
 #include "kernel/swap.h"
 #include "fs/fake-snapshot.h"
 #include "kernel/checkpoint.h"
+#include "kernel/jit_idle.h"
 #include "kernel/memcomp.h"
 #include "kernel/missing_calls.h"
 #include "kernel/zswap.h"
@@ -1549,8 +1550,8 @@ static int proc_ish_update_hle(struct proc_entry *UNUSED(e), struct proc_data *d
 static int proc_ish_show_jit_cache(struct proc_entry *UNUSED(e), struct proc_data *buf) {
     struct jit_xcache_stats xc;
     jit_xcache_get(&xc);
-    proc_printf(buf, "%d\nhits %lu\nmisses %lu\nstored %lu\nrefused %lu\nbytes %llu\n", xc.enabled ? 1 : 0,
-            xc.hits, xc.misses, xc.stored, xc.refused, xc.bytes);
+    proc_printf(buf, "%d\nhits %lu\nmisses %lu\nstored %lu\nrefused %lu\ndropped %lu\nbytes %llu\n", xc.enabled ? 1 : 0,
+            xc.hits, xc.misses, xc.stored, xc.refused, xc.dropped, xc.bytes);
     return 0;
 }
 static int proc_ish_update_jit_cache(struct proc_entry *UNUSED(e), struct proc_data *d) {
@@ -1560,6 +1561,52 @@ static int proc_ish_update_jit_cache(struct proc_entry *UNUSED(e), struct proc_d
     if (n != 1 || (d->data[0] != '0' && d->data[0] != '1'))
         return _EINVAL;
     jit_xcache_set_enabled(d->data[0] == '1');
+    return 0;
+}
+
+// /proc/ish/jit_idle: the translated code of programs that are not running
+// (kernel/jit_idle.c). Reads as the seconds after which a program that has run
+// nothing gives its translation back (0: never), what all programs have now, and
+// what has been given back. Write a number of seconds, or "drop" for every
+// program's at once.
+static int proc_ish_show_jit_idle(struct proc_entry *UNUSED(e), struct proc_data *buf) {
+    struct jit_idle_stats idle;
+    unsigned long blocks;
+    unsigned long long bytes;
+    jit_idle_get(&idle);
+    jit_blocks_get(&blocks, &bytes);
+    proc_printf(buf, "%u\nblocks %lu\nbytes %llu\nprograms_dropped %lu\nbytes_dropped %llu\n",
+            idle.after, blocks, bytes, idle.programs, idle.bytes);
+    return 0;
+}
+static int proc_ish_update_jit_idle(struct proc_entry *UNUSED(e), struct proc_data *d) {
+    char text[16];
+    size_t n = d->size;
+    while (n > 0 && (d->data[n - 1] == '\n' || d->data[n - 1] == ' '))
+        n--;
+    if (n == 0 || n >= sizeof(text))
+        return _EINVAL;
+    memcpy(text, d->data, n);
+    text[n] = '\0';
+    if (strcmp(text, "drop") == 0) {
+        jit_idle_drop_all();
+        return 0;
+    }
+    unsigned seconds = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (text[i] < '0' || text[i] > '9' || seconds > 100000)
+            return _EINVAL;
+        seconds = seconds * 10 + (unsigned) (text[i] - '0');
+    }
+    jit_idle_set_after(seconds);
+    return 0;
+}
+
+// /proc/ish/task_structs: how many struct tasks AOK has, and so whether the ones
+// of processes that ended were freed. There are more than processes and threads
+// for a moment after some have ended (cleanup_pending_deletions).
+static int proc_ish_show_task_structs(struct proc_entry *UNUSED(e), struct proc_data *buf) {
+    proc_printf(buf, "%lu\n", task_structs_get());
     return 0;
 }
 
@@ -2527,6 +2574,8 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"jit_inherit", S_IFREG | 0644, .show = proc_ish_show_jit_inherit, .update = proc_ish_update_jit_inherit},
     {"fault_reports", S_IFREG | 0644, .show = proc_ish_show_fault_reports, .update = proc_ish_update_fault_reports},
     {"jit_cache", S_IFREG | 0644, .show = proc_ish_show_jit_cache, .update = proc_ish_update_jit_cache},
+    {"task_structs", .show = proc_ish_show_task_structs},
+    {"jit_idle", S_IFREG | 0644, .show = proc_ish_show_jit_idle, .update = proc_ish_update_jit_idle},
     {"jit_timing", S_IFREG | 0644, .show = proc_ish_show_jit_timing, .update = proc_ish_update_jit_timing},
     {"jit_fault", S_IFREG | 0644, .show = proc_ish_show_jit_fault, .update = proc_ish_update_jit_fault},
     {"input", S_IFREG | 0644, .show = proc_ish_show_input, .update = proc_ish_update_input},

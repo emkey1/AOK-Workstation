@@ -112,6 +112,13 @@ struct jit {
     // `origin` is the parent's, which this jit's misses consult first.
     struct jit_lineage *lineage;
     struct jit_lineage *origin;
+
+    // Set by a thread that enters translated code, taken back by jit_idle_age.
+    atomic_bool ran;
+    // kernel/jit_idle.c's: ticks since it last ran, and the last pass that
+    // visited this.
+    unsigned idle_ticks;
+    unsigned long idle_pass;
 };
 
 // this is roughly the average number of instructions in a basic block according to anonymous sources
@@ -119,25 +126,32 @@ struct jit {
 #define JIT_BLOCK_INITIAL_CAPACITY 16
 
 struct jit_block {
+    // There are hundreds of thousands of these, most with fewer than thirty words
+    // of code, so the size of what comes before code[] counts.
     guest_addr_t addr;
-    guest_addr_t end_addr;
-    size_t used;
+    // The last byte it was translated from, less addr: jit_block_end.
+    unsigned span;
+    // Words in code[], and there is no room for more.
+    unsigned used;
 
-    // pointers to the ip values in the last gadget
-    unsigned long *jump_ip[2];
-    // original values of *jump_ip[]
+    // the code[] slots of the ip values in the last gadget, or 0:
+    // jit_block_jump_ip
+    unsigned jump_slot[2];
+    // original values of *jit_block_jump_ip()
     unsigned long old_jump_ip[2];
     // blocks that jump to this block
     struct list jumps_from[2];
 
-    // hashtable bucket links
-    struct list chain;
+    union {
+        // hashtable bucket links
+        struct list chain;
+        // links for free list, on which it is once it has left the hashtable
+        struct list jetsam;
+    };
     // list of blocks in a page
     struct list page[2];
     // links for jumps_from
     struct list jumps_from_links[2];
-    // links for free list
-    struct list jetsam;
     bool is_jetsam;
     // Not a function of the code bytes alone, so not for the exec cache
     // (jit.c): an hle_call gadget, chosen by which library the mapping is, or
@@ -149,6 +163,18 @@ struct jit_block {
 
     unsigned long code[];
 };
+
+static inline guest_addr_t jit_block_end(const struct jit_block *block) {
+    return block->addr + block->span;
+}
+
+static inline unsigned long *jit_block_jump_ip(struct jit_block *block, int i) {
+    return block->jump_slot[i] != 0 ? &block->code[block->jump_slot[i]] : NULL;
+}
+
+static inline size_t jit_block_size(const struct jit_block *block) {
+    return sizeof(struct jit_block) + block->used * sizeof(unsigned long);
+}
 
 // Create a new jit
 struct jit *jit_new(struct mmu *mmu);
@@ -183,6 +209,16 @@ void jit_invalidate_page(struct jit *jit, page_t page);
 void jit_invalidate_rect(struct jit *jit, guest_addr_t start, uint64_t stride,
         uint64_t row_bytes, uint32_t rows);
 void jit_invalidate_all(struct jit *jit);
+
+// Free every block, for the memory (kernel/jit_idle.c). What is run again is
+// translated again. Returns the bytes freed: 0 if a thread would not leave
+// translated code in the time this is prepared to wait. The caller keeps the
+// address space from going away, and is not in translated code itself.
+size_t jit_drop_blocks(struct jit *jit);
+// Count one more tick without running, or start from 0 if it has run.
+void jit_idle_age(struct jit *jit);
+// What the blocks of all programs come to.
+void jit_blocks_get(unsigned long *blocks, unsigned long long *bytes);
 
 // A guest store has just made `page` writable in `tlb`. Called by
 // tlb_handle_miss, after the entry is installed, while jit->track_code_writes
@@ -406,13 +442,15 @@ bool jit_inherit_enabled(void);
 // Counters for /proc/ish/jit_timing and jit_cache.
 struct jit_xcache_stats {
     bool enabled;
-    unsigned long hits, misses, stored, refused;
+    unsigned long hits, misses, stored, refused, dropped;
     unsigned long long bytes;
 };
 void jit_xcache_get(struct jit_xcache_stats *stats);
 // Turn the cache on or off. On also sets randomize_va_space to 0 and holds it
 // there; off puts it back and frees the cache. See jit.c.
 void jit_xcache_set_enabled(bool on);
+// Let go what has not been used since the last time.
+void jit_xcache_trim(void);
 
 // Block translation time, per guest architecture (i386, amd64, arm64, riscv64):
 // ISH_JIT_TIMING at start-up, or /proc/ish/jit_timing at run time.

@@ -659,7 +659,7 @@ static void gadget_riscv64_hle_call(void) { __builtin_unreachable(); }
 #endif
 
 // Emit the whole-block hle_call gadget with code-stream word `word` at guest
-// address `ip`, claiming `len` guest bytes so gen_end's end_addr covers them
+// address `ip`, claiming `len` guest bytes so gen_end's span covers them
 // and the block invalidates if those bytes are ever rewritten/unmapped.
 static void hle_emit_word(struct gen_state *state, unsigned long word,
         guest_addr_t ip, unsigned len, bool riscv64) {

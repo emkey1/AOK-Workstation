@@ -440,8 +440,17 @@ is found by the address its code was at and the guest's ASLR moves every
 address on every exec — so turning it on turns ASLR off, and says so
 (Chapter 15). With it on, on the Mac, a hundred `/bin/true`s take 111 ms
 instead of 144 and a hundred `dash -c :` 129 instead of 175; one long-running
-program gains little. The cache holds up to 96 MB, and `/proc/ish/jit_cache`
-is the same switch, with counters.
+program gains little. The cache holds up to 48 MB; when it is full, what has
+not been used since the last time it was full goes. `/proc/ish/jit_cache` is
+the same switch, with counters.
+
+Translated code is also given back. A program that has not run for a minute
+loses its blocks, and translates again what it needs when it next runs; when
+memory is short, or the app is off the screen, ten seconds is enough, and once
+the programs that are running lose theirs too. On an idle desktop that is 70 MB
+of the app's size, and that size is what iOS goes by when it ends apps. The
+sweep is `kernel/jit_idle.c`, `jit_drop_blocks` does it under the jetsam write
+lock, and `/proc/ish/jit_idle` shows and sets it.
 
 **Compilation.** On a miss there too, translate. Decoding runs forward from the
 current ip until the block ends, which happens at a branch, at a page boundary —

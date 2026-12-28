@@ -246,6 +246,9 @@ unsigned host_mem_pressure_level(void);
 // now. Both, because iOS keeps free memory low by design, and because a level
 // is a notification that can outlive what it was about.
 bool host_mem_machine_short(void);
+// Give the host back the pages the heap holds and does not use. It keeps them
+// after a free, in case they are wanted again, and they count as ours.
+void host_heap_trim(void);
 // True when the throttle should engage: system pressure at WARN or above, OR
 // our own headroom low. Deliberately a lower bar than host_mem_headroom_low(),
 // which refuses growth outright and must stay reserved for CRITICAL.

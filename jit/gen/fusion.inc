@@ -396,15 +396,19 @@ struct arm64_step {
 };
 enum { ARM64_STEP_AS_IS, ARM64_STEP_HEAD, ARM64_STEP_FOLLOWS };
 // One block is translated start to finish on one thread.
-static __thread struct arm64_step arm64_steps[ARM64_MAX_STEPS];
+static struct thread_buffer arm64_steps_buffer =
+    THREAD_BUFFER(ARM64_MAX_STEPS * sizeof(struct arm64_step), NULL);
+static struct arm64_step *arm64_steps_get(void) {
+    return thread_buffer_get(&arm64_steps_buffer);
+}
 
 static void arm64_note_step(struct gen_state *state, unsigned from) {
     unsigned n = state->arm64_nsteps;
     // Past the cap (it cannot be reached) the rest of the block is left as made.
-    if (n >= ARM64_MAX_STEPS)
+    if (n >= ARM64_MAX_STEPS || state->arm64_steps == NULL)
         return;
-    arm64_steps[n].pos = from;
-    arm64_steps[n].words = (uint16_t) (state->size - from);
+    state->arm64_steps[n].pos = from;
+    state->arm64_steps[n].words = (uint16_t) (state->size - from);
     state->arm64_nsteps = n + 1;
 }
 
@@ -486,7 +490,7 @@ static void arm64_block_fuse(struct gen_state *state) {
     if (n == 0 || state->single_step)
         return;
     unsigned mask = arm64_jit_fuse_mask();
-    struct arm64_step *s = arm64_steps;
+    struct arm64_step *s = state->arm64_steps;
     unsigned long *code = state->block->code;
     bool changed = false;
     unsigned pieces = 0, covered = 0;

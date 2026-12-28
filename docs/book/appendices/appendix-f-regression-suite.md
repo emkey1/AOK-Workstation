@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-833 C programs in `tests/manual/`, of which **772 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+835 C programs in `tests/manual/`, of which **774 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -267,6 +267,8 @@ does not say what it is for.
 | `ipc_namespace.c` | yes | ipc_namespace.c -- IPC namespaces (unshare and clone with CLONE_NEWIPC), and the rest of unshare(2)'s flag rules. |
 | `itimer_prof_rate.c` | yes | ITIMER_PROF and ITIMER_VIRTUAL fire once per interval of the process's CPU time -- at the rate asked for, not a fraction of it. |
 | `jit_bench.c` | yes | jit_bench.c -- the two compute workloads jit_fuse_ab.sh drives, in the two shapes the JIT's control-flow machinery is actually sensitive to. |
+| `exited_tasks_freed.c` | yes | A process that ended, and a thread, leave nothing behind in the emulator, however they ended. |
+| `jit_idle_drop.c` | yes | A program that runs nothing gives its translated code back, and one whose code is taken while it runs does not notice. |
 | `jit_cache_switch.c` | yes | /proc/ish/jit_cache, the switch behind the app's "Cache Translated Code" setting: translated code kept beyond the process that made it... |
 | `jit_fork_inherit.c` | yes | A forked child runs the code its memory holds, whatever the parent's JIT has. |
 | `jit_null_dispatch.c` | yes | A dispatch through a null gadget or code pointer (PC=0) is recovered on the guest's own thread: the guest carries on, with its state intact. |

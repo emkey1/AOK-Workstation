@@ -723,11 +723,7 @@ struct data {
 static inline size_t data_file_offset(const struct data *data, size_t offset) {
     return data->file_offset - data->map_offset + offset;
 }
-// Swap state of one guest page. PROTOTYPE NOTE: docs/simulated_swap_plan.md
-// section 3.3 puts these bytes inside the vestigial blocks[] so pt_entry stays
-// 56 bytes; this gate build adds them alongside instead, which is 8 bytes per
-// guest page (about 0.2% of mapped size) and not what should ship. Folding them
-// into the union is mechanical and belongs with the pager core.
+// Swap state of one guest page.
 //
 // PT_RESIDENT is 0 so a calloc'd leaf and every existing pt_map path yield a
 // resident entry with no extra work, which is what keeps swap-off byte
@@ -773,9 +769,8 @@ struct pt_entry {
     _Atomic uint8_t swap_state;
     // ---- the aging clock (docs/simulated_swap_plan.md section 3.7) --------
     //
-    // Both live in padding: pt_entry is 56 bytes with the JIT's blocks[2] and
-    // 24 without, and swap_state left three bytes spare in each, so aging costs
-    // no memory at all.
+    // Both live in padding: pt_entry is 24 bytes, and swap_state left three of
+    // them spare, so aging costs no memory at all.
     //
     // `accessed` is stamped by mem_ptr_nofault, which every engine reaches --
     // the JIT and interpreters through tlb_handle_miss -> mmu_translate, the
@@ -799,8 +794,7 @@ struct pt_entry {
     // the rare path, so neither writer can erase the other's.
     uint8_t accessed;
     uint8_t age;
-    // mlock(2). Also in the padding -- pt_entry is 56 bytes with the JIT's
-    // blocks[2] and 24 without, and these three still fit in what swap_state
+    // mlock(2). Also in the padding: these three still fit in what swap_state
     // left spare, so locking costs no memory either.
     //
     // A separate byte rather than a bit in `flags`, and that is not arbitrary:
@@ -827,10 +821,10 @@ struct pt_entry {
     // for it, and maps ends a region where it changes, as for the lock. So
     // whatever carries the lock carries the whole byte.
     uint8_t locked;
-#if ENGINE_JIT
-    struct list blocks[2];
-#endif
 };
+// One for every page a program has mapped, touched or not, and a fork copies
+// them. The JIT once kept two lists of blocks in each, which more than doubled it.
+_Static_assert(sizeof(struct pt_entry) == 24, "a page table entry has grown");
 // page flags
 // A page with none of P_READ, P_WRITE, P_EXEC (PROT_NONE) cannot be read or
 // written; P_EXEC decides whether it may be executed (emu/tlb.h tlb_fetch).

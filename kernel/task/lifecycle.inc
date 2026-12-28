@@ -2,8 +2,24 @@
 // Not compiled on its own: the parts share the file's static state and
 // helpers, which one translation unit keeps private and inlinable.
 
+// How many struct tasks there are, running, zombies or waiting to be freed:
+// /proc/ish/task_structs.
+static atomic_ulong task_structs;
+
+unsigned long task_structs_get(void) {
+    return atomic_load_explicit(&task_structs, memory_order_relaxed);
+}
+
+static void task_struct_free(struct task *task) {
+    if (task != NULL)
+        atomic_fetch_sub_explicit(&task_structs, 1, memory_order_relaxed);
+    free(task);
+}
+
 static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
     struct task *task = malloc(sizeof(struct task));
+    if (task != NULL)
+        atomic_fetch_add_explicit(&task_structs, 1, memory_order_relaxed);
     if (task == NULL)
         return NULL;
 
@@ -90,6 +106,7 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
     task->exiting = false;
     task->exit_requested = false;
     task->exit_finished = false;
+    task->exit_self_refs = 0;
     task->io_block = false;
     task->vfork = NULL;
     // SIGCHLD until told otherwise. clone sets its own (copy_task) and a
@@ -198,7 +215,7 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
         size_t bytes = (size_t) task->ngroups * sizeof(uid_t_);
         uid_t_ *copy = malloc(bytes);
         if (copy == NULL) {
-            free(task);
+            task_struct_free(task);
             return NULL;
         }
         memcpy(copy, task->groups, bytes);
@@ -286,7 +303,7 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
         if ((dword_t) want_pid >= task_pid_wrap() || !pid_empty(&pids[want_pid]) ||
                 pid_is_kthread(want_pid, NULL)) {
             unlock(&pids_lock);
-            free(task);
+            task_struct_free(task);
             return NULL;
         }
         last_allocated_pid = want_pid;
@@ -435,7 +452,7 @@ static void task_free_final(struct task *task) {
     // program whose threads were all joined frees as before.)
     if (task != NULL && __atomic_load_n(&task->native_helper_threads, __ATOMIC_ACQUIRE) > 0)
         return;
-    free(task);
+    task_struct_free(task);
 }
 
 void task_destroy_unlinked(struct task *task, int caller) {

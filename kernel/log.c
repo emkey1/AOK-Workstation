@@ -11,6 +11,7 @@
 #include "kernel/sysctl.h"
 #include "util/sync.h"
 #include "util/fifo.h"
+#include "util/thread-buffer.h"
 #include "kernel/task.h"
 #include "fs/mem.h"
 #include "misc.h"
@@ -534,15 +535,26 @@ static void output_line(const char *line) {
 
 void ish_vprintk(const char *msg, va_list args) {
     // format the message
-    static __thread char buf[16384] = "";
+    enum { LINE_MAX_BYTES = 16384 };
+    static struct thread_buffer line_buffer = THREAD_BUFFER(LINE_MAX_BYTES, NULL);
     static __thread size_t buf_size = 0;
+    char *buf = thread_buffer_get(&line_buffer);
+    if (buf == NULL) {
+        // No memory. Say what fits here, as a line of its own.
+        char last_resort[512];
+        vsnprintf(last_resort, sizeof(last_resort), msg, args);
+        complex_lockt(&log_lock, 1);
+        output_line(last_resort);
+        unlock(&log_lock);
+        return;
+    }
 
-    size_t available = sizeof(buf) - buf_size;
+    size_t available = LINE_MAX_BYTES - buf_size;
     if (available > 0) {
         int ret = vsnprintf(buf + buf_size, available, msg, args);
         if (ret > 0) {
             if ((size_t)ret >= available)
-                buf_size = sizeof(buf) - 1;
+                buf_size = LINE_MAX_BYTES - 1;
             else
                 buf_size += ret;
         }
@@ -562,10 +574,10 @@ void ish_vprintk(const char *msg, va_list args) {
         logged = true;
     }
 
-    if (buf_size >= sizeof(buf) - 1) {
+    if (buf_size >= LINE_MAX_BYTES - 1) {
         output_line(b);
         buf_size = 0;
-        b = buf + sizeof(buf) - 1;
+        b = buf + LINE_MAX_BYTES - 1;
         buf[0] = '\0';
         logged = true;
     }

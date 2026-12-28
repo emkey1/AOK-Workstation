@@ -94,7 +94,7 @@ void jit_lineage_detach(struct jit *jit) {
 // Are the pages under `block` the same memory in both address spaces? Both
 // read locks are held: the child's by its run loop, the parent's tried.
 static bool jit_same_code(struct mem *mem, struct mem *pmem, const struct jit_block *block) {
-    for (page_t page = PAGE(block->addr); page <= PAGE(block->end_addr); page++) {
+    for (page_t page = PAGE(block->addr); page <= PAGE(jit_block_end(block)); page++) {
         if (page >= mem->page_limit || page >= pmem->page_limit)
             return false;
         struct pt_entry *entry = mem_pt(mem, page);
@@ -109,22 +109,19 @@ static bool jit_same_code(struct mem *mem, struct mem *pmem, const struct jit_bl
 
 // The block as gen_end leaves it: unchained, on no list.
 static struct jit_block *jit_block_clone(const struct jit_block *from) {
-    size_t size = sizeof(struct jit_block) + from->used * sizeof(unsigned long);
+    size_t size = jit_block_size(from);
     struct jit_block *block = malloc(size);
     if (block == NULL)
         return NULL;
     memcpy(block, from, size);
     for (int i = 0; i <= 1; i++) {
-        if (from->jump_ip[i] != NULL) {
-            block->jump_ip[i] = block->code + (from->jump_ip[i] - from->code);
-            *block->jump_ip[i] = from->old_jump_ip[i];
-        }
+        if (from->jump_slot[i] != 0)
+            block->code[from->jump_slot[i]] = from->old_jump_ip[i];
         list_init(&block->jumps_from[i]);
         list_init(&block->jumps_from_links[i]);
         list_init(&block->page[i]);
     }
     list_init(&block->chain);
-    list_init(&block->jetsam);
     block->is_jetsam = false;
     if (block->patch_ip != 0)
         block->code[block->patch_ip] = (unsigned long) block;
@@ -213,12 +210,13 @@ static void jit_donate(struct jit *jit, const struct jit_block *block) {
 // emits (/proc/ish/arm64_jit_fuse, hle) does not flush it.
 #define XC_TAIL 8
 #define XC_BUCKETS (1u << 16)
-#define XC_MAX_BYTES (96u << 20)
+#define XC_MAX_BYTES (48u << 20)
 
 struct xc_entry {
     struct xc_entry *next;
     guest_addr_t addr;
     unsigned len;               // guest bytes compared, tail included
+    bool used;                  // since xc_drop_unused last looked; under xc_lock
     struct jit_block *block;    // unchained, on no list: a template
     unsigned char bytes[];
 };
@@ -226,7 +224,9 @@ struct xc_entry {
 static pthread_mutex_t xc_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct xc_entry *xc_table[XC_BUCKETS];
 static unsigned long long xc_bytes;
-static atomic_ulong xc_hits, xc_misses, xc_stored, xc_refused;
+static atomic_ulong xc_hits, xc_misses, xc_stored, xc_refused, xc_dropped;
+static unsigned long xc_count;      // entries; under xc_lock, like the next
+static unsigned long xc_since_drop; // stored or refused since xc_drop_unused
 
 // -1: nobody has said (the CLI: ISH_JIT_XCACHE decides, and leaves the guest's
 // ASLR as it finds it). 0 or 1 once jit_xcache_set_enabled has been called.
@@ -278,6 +278,7 @@ void jit_xcache_set_enabled(bool on) {
             }
         }
         xc_bytes = 0;
+        xc_count = 0;
     }
     pthread_mutex_unlock(&xc_lock);
 }
@@ -288,12 +289,50 @@ void jit_xcache_get(struct jit_xcache_stats *stats) {
     stats->misses = atomic_load_explicit(&xc_misses, memory_order_relaxed);
     stats->stored = atomic_load_explicit(&xc_stored, memory_order_relaxed);
     stats->refused = atomic_load_explicit(&xc_refused, memory_order_relaxed);
+    stats->dropped = atomic_load_explicit(&xc_dropped, memory_order_relaxed);
     stats->bytes = xc_bytes;
 }
 
 static unsigned xc_bucket(guest_addr_t addr) {
     unsigned long long h = (unsigned long long) addr * 0x9e3779b97f4a7c15ull;
     return (unsigned) (h >> 48) & (XC_BUCKETS - 1);
+}
+
+static size_t xc_cost(const struct jit_block *block, unsigned len) {
+    return sizeof(struct xc_entry) + len + jit_block_size(block);
+}
+
+// Most of what is stored is never asked for again: code a program ran once. Let
+// go what was not used since the last time, and ask the same of the rest.
+// Caller holds xc_lock.
+static void xc_drop_unused(void) {
+    unsigned long dropped = 0;
+    for (unsigned b = 0; b < XC_BUCKETS; b++) {
+        struct xc_entry **link = &xc_table[b];
+        while (*link != NULL) {
+            struct xc_entry *e = *link;
+            if (e->used) {
+                e->used = false;
+                link = &e->next;
+                continue;
+            }
+            *link = e->next;
+            xc_bytes -= xc_cost(e->block, e->len);
+            free(e->block);
+            free(e);
+            dropped++;
+        }
+    }
+    xc_count -= dropped;
+    xc_since_drop = 0;
+    atomic_fetch_add_explicit(&xc_dropped, dropped, memory_order_relaxed);
+}
+
+void jit_xcache_trim(void) {
+    pthread_mutex_lock(&xc_lock);
+    if (xc_count != 0)
+        xc_drop_unused();
+    pthread_mutex_unlock(&xc_lock);
 }
 
 static struct jit_block *jit_xcache_lookup(guest_addr_t ip, struct tlb *tlb) {
@@ -312,6 +351,7 @@ static struct jit_block *jit_xcache_lookup(guest_addr_t ip, struct tlb *tlb) {
         if (memcmp(now, e->bytes, e->len) != 0)
             continue;
         copy = jit_block_clone(e->block);
+        e->used = true;
         break;
     }
     pthread_mutex_unlock(&xc_lock);
@@ -320,13 +360,20 @@ static struct jit_block *jit_xcache_lookup(guest_addr_t ip, struct tlb *tlb) {
 }
 
 static void jit_xcache_store(const struct jit_block *block, struct tlb *tlb) {
-    if (block->no_share || block->end_addr < block->addr)
+    if (block->no_share || jit_block_end(block) < block->addr)
         return;
-    unsigned len = (unsigned) (block->end_addr - block->addr + 1) + XC_TAIL;
-    size_t cost = sizeof(struct xc_entry) + len
-        + sizeof(struct jit_block) + block->used * sizeof(unsigned long);
+    unsigned len = (unsigned) (jit_block_end(block) - block->addr + 1) + XC_TAIL;
+    size_t cost = xc_cost(block, len);
     struct xc_entry *e = NULL;
-    if (len <= PAGE_SIZE + XC_TAIL && xc_bytes + cost <= XC_MAX_BYTES)
+    pthread_mutex_lock(&xc_lock);
+    // Full: make room, unless that was done too lately for the entries to have
+    // been asked for.
+    xc_since_drop++;
+    if (xc_bytes + cost > XC_MAX_BYTES && xc_since_drop > xc_count / 4)
+        xc_drop_unused();
+    bool room = xc_bytes + cost <= XC_MAX_BYTES;
+    pthread_mutex_unlock(&xc_lock);
+    if (len <= PAGE_SIZE + XC_TAIL && room)
         e = malloc(sizeof(*e) + len);
     // The tail has to be readable now for the comparison to mean anything
     // later; a block that ends at the edge of its mapping is not kept.
@@ -338,11 +385,13 @@ static void jit_xcache_store(const struct jit_block *block, struct tlb *tlb) {
     }
     e->addr = block->addr;
     e->len = len;
+    e->used = false;
     pthread_mutex_lock(&xc_lock);
     unsigned b = xc_bucket(e->addr);
     e->next = xc_table[b];
     xc_table[b] = e;
     xc_bytes += cost;
+    xc_count++;
     pthread_mutex_unlock(&xc_lock);
     atomic_fetch_add_explicit(&xc_stored, 1, memory_order_relaxed);
 }
