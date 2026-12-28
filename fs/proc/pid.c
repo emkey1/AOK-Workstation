@@ -354,7 +354,7 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     // GLib worker spun a whole core while ps, top, htop and btop all put
     // Thunar at 0%.
     //
-    // Before the main locks: both helpers take pids_lock or group->lock.
+    // Before the main locks: both helpers take group->lock.
     bool thread_view = entry->parent == &proc_pid_task;
     struct rusage_ cpu = thread_view ? rusage_get_thread_cpu(task)
                                      : rusage_get_group_cpu_of(task->group);

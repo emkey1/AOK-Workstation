@@ -516,8 +516,11 @@ fail_unlink_group:
     // occur after the linkage (CLONE_SETTLS / CLONE_*_SETTID above).
     complex_lockt(&pids_lock, 0);
     lock(&old_group->lock, 0);
+    if (new_group != NULL)
+        lock(&new_group->lock, 0);
     list_remove(&task->group_links);
     if (new_group != NULL) {
+        unlock(&new_group->lock);
         list_remove(&new_group->pgroup);
         list_remove(&new_group->session);
     }
@@ -613,8 +616,11 @@ void task_never_ran_destroy(struct task *task) {
     struct tgroup *parent_group = task->parent != NULL ? task->parent->group : task->group;
     complex_lockt(&pids_lock, 0);
     lock(&parent_group->lock, 0);
+    if (task->group != parent_group)
+        lock(&task->group->lock, 0);
     list_remove(&task->group_links);
     if (task->group != parent_group) {
+        unlock(&task->group->lock);
         // non-CLONE_THREAD: the fresh tgroup's session/pgroup nodes are
         // linked into the live pid-rooted lists (see copy_task)
         list_remove(&task->group->pgroup);

@@ -600,8 +600,15 @@ void rusage_add(struct rusage_ *dst, struct rusage_ *src) {
 // clock_gettime(CLOCK_PROCESS_CPUTIME_ID) both sum every thread in the
 // process, not just the caller. group->rusage already accumulates each
 // thread's final usage as it exits (see kernel/exit.c); add every
-// currently-live thread's usage on top of that baseline. Lock order
-// (pids_lock then group->lock) matches kernel/exit.c.
+// currently-live thread's usage on top of that baseline.
+//
+// Under group->lock alone: a thread joins and leaves group->threads under both
+// it and pids_lock, and hands its usage over to group->rusage under it
+// (do_exit). It used to take pids_lock as well, and hold it while it asked the
+// host about each thread -- half a microsecond apiece -- so every process on
+// the machine that asked for its CPU time waited for the others, and so did
+// every fork, exit and look-up of a pid.
+//
 // Takes an explicit group rather than assuming current->group, so it can be
 // called from a context with no meaningful `current` (e.g. the setitimer
 // VIRTUAL/PROF sampler, which runs on its own bare timer thread).
@@ -613,8 +620,8 @@ void rusage_add(struct rusage_ *dst, struct rusage_ *src) {
 // every process on every refresh.
 //
 // `children` adds what the process's reaped descendants used, which is
-// Linux's RUSAGE_BOTH. The caller holds pids_lock (group_usage takes it).
-static struct rusage_ group_usage_pids_locked(struct tgroup *group, bool counters,
+// Linux's RUSAGE_BOTH.
+static struct rusage_ group_usage(struct tgroup *group, bool counters,
         bool children) {
     lock(&group->lock, 0);
     struct rusage_ rusage;
@@ -672,23 +679,16 @@ static struct rusage_ group_usage_pids_locked(struct tgroup *group, bool counter
     return rusage;
 }
 
-static struct rusage_ group_usage(struct tgroup *group, bool counters) {
-    complex_lockt(&pids_lock, 0);
-    struct rusage_ rusage = group_usage_pids_locked(group, counters, false);
-    unlock(&pids_lock);
-    return rusage;
-}
-
-struct rusage_ rusage_get_group_both_pids_locked(struct tgroup *group) {
-    return group_usage_pids_locked(group, true, true);
+struct rusage_ rusage_get_group_both(struct tgroup *group) {
+    return group_usage(group, true, true);
 }
 
 struct rusage_ rusage_get_group_of(struct tgroup *group) {
-    return group_usage(group, true);
+    return group_usage(group, true, false);
 }
 
 struct rusage_ rusage_get_group_cpu_of(struct tgroup *group) {
-    return group_usage(group, false);
+    return group_usage(group, false, false);
 }
 
 // One thread's own user and system time: /proc/<pid>/task/<tid>/stat. Asked

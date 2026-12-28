@@ -52,10 +52,7 @@ static bool cpuclock_decode(uint_t clock, pid_t_ *pid, bool *perthread) {
 // CLOCK_PROCESS_CPUTIME_ID reports.
 static int cpuclock_gettime(pid_t_ pid, bool perthread, struct timespec *ts) {
     // Resolve under pids_lock and take a reference, then RELEASE it before
-    // reading the usage: rusage_get_group_of takes pids_lock itself and it is
-    // not recursive, so holding it across the call deadlocks the caller
-    // against itself -- which wedged any process that asked for a CPU clock,
-    // including the one asking on its own behalf.
+    // reading the usage, which asks the host about every thread of the process.
     // pid 0 names the CALLER, exactly as MAKE_PROCESS_CPUCLOCK(0, ...) does on
     // Linux -- and that is the form the C library actually uses.
     // clock_getcpuclockid(0) builds -6 (process) or -2 (per-thread) and then

@@ -83,8 +83,12 @@ static bool amd64_trace_task_or_parent_lineage(struct task *task) {
 // the task is quiescent before taking pids_lock and calling this helper.
 static bool exit_tgroup(struct task *task) {
     struct tgroup *group = task->group;
+    // The list changes under both locks, so either is enough to walk it
+    // (group_usage).
+    lock(&group->lock, 0);
     list_remove(&task->group_links);
     bool group_dead = list_empty(&group->threads);
+    unlock(&group->lock);
     if (group_dead) {
         // Apply this process's SysV SEM_UNDO adjustments (threads share one
         // undo list via CLONE_SYSVSEM, so it applies at group death).
@@ -1886,10 +1890,10 @@ static bool notify_if_ptrace_stopped(struct task *task, struct siginfo_ *info_ou
 // uninitialised struct out to the guest: host stack bytes, read by every
 // tracer that asks wait4 for usage. strace -c takes its "seconds" column from
 // the ru_stime of every stop, and printed 134 seconds, and 1808599711, for a
-// program that ran for a millisecond. Caller holds pids_lock.
+// program that ran for a millisecond. Caller holds pids_lock, for the task.
 static void report_live_rusage(struct task *task, struct rusage_ *rusage_out) {
     if (rusage_out != NULL)
-        *rusage_out = rusage_get_group_both_pids_locked(task->group);
+        *rusage_out = rusage_get_group_both(task->group);
 }
 
 static bool reap_if_needed(struct task *task, struct siginfo_ *info_out, struct rusage_ *rusage_out,
