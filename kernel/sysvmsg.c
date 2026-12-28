@@ -123,7 +123,8 @@ int_t sys_msgget_guest(dword_t key, int_t msgflg) {
             unlock(&ns->msg_lock);
             return _EEXIST;
         }
-        int id = queue->id;
+        int id = ipc_access_ok(queue->uid, queue->gid, queue->cuid, queue->cgid, queue->mode,
+                ipc_get_wants(msgflg)) ? queue->id : _EACCES;
         unlock(&ns->msg_lock);
         return id;
     }

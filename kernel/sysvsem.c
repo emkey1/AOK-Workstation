@@ -56,7 +56,7 @@
 
 struct sem_entry {
     word_t val;
-    pid_t_ last_pid;   // GETPID: pid of last semop
+    pid_t_ last_pid;   // GETPID: the process that last changed it
     unsigned ncnt;     // tasks waiting for the value to increase
     unsigned zcnt;     // tasks waiting for the value to hit zero
 };
@@ -139,7 +139,8 @@ int_t sys_semget_guest(dword_t key, int_t nsems, int_t semflg) {
             unlock(&ns->sem_lock);
             return _EINVAL;
         }
-        int id = set->id;
+        int id = ipc_access_ok(set->uid, set->gid, set->cuid, set->cgid, set->mode,
+                ipc_get_wants(semflg)) ? set->id : _EACCES;
         unlock(&ns->sem_lock);
         return id;
     }
@@ -150,6 +151,14 @@ int_t sys_semget_guest(dword_t key, int_t nsems, int_t semflg) {
     if (nsems == 0) {
         unlock(&ns->sem_lock);
         return _EINVAL;
+    }
+
+    unsigned have = 0;
+    list_for_each_entry(&ns->sem_sets, set, slist)
+        have += !set->removed;
+    if (have >= SEMMNI_) {
+        unlock(&ns->sem_lock);
+        return _ENOSPC;
     }
 
     set = calloc(1, sizeof(*set));
@@ -533,6 +542,7 @@ int_t sys_semctl_guest(int_t semid, int_t semnum, int_t cmd, guest_addr_t arg) {
             return _ERANGE;
         }
         set->sems[semnum].val = (word_t) val;
+        set->sems[semnum].last_pid = current->tgid;
         // Linux clears this semaphore's undo adjustments on SETVAL.
         struct sem_undo *undo;
         list_for_each_entry(&set->undos, undo, ulist)
@@ -574,8 +584,10 @@ int_t sys_semctl_guest(int_t semid, int_t semnum, int_t cmd, guest_addr_t arg) {
                 return _ERANGE;
             }
         }
-        for (unsigned i = 0; i < nsems; i++)
+        for (unsigned i = 0; i < nsems; i++) {
             set->sems[i].val = vals[i];
+            set->sems[i].last_pid = current->tgid;
+        }
         struct sem_undo *undo;
         list_for_each_entry(&set->undos, undo, ulist)
             memset(undo->adj, 0, nsems * sizeof(*undo->adj));

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-839 C programs in `tests/manual/`, of which **778 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+840 C programs in `tests/manual/`, of which **779 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -589,6 +589,7 @@ does not say what it is for.
 | `sysfs_power_supply.c` | yes | sysfs_power_supply.c — /sys/class/power_supply, the directory waybar's battery module has to be able to watch. |
 | `syslog_read_blocks.c` | yes | syslog(2) SYSLOG_ACTION_READ waits for something unread instead of answering 0. |
 | `syslog_read_clear.c` | yes | syslog(2) SYSLOG_ACTION_READ_CLEAR returns the byte count, not 0. |
+| `sysv_get_permission.c` | yes | semget, msgget and shmget of an object that is there check what the flags ask for, and GETPID says who last changed a semaphore, by whatever call. |
 | `sysv_info.c` | yes | What ipcs and lsipc ask: IPC_INFO, SHM_INFO, SEM_INFO and MSG_INFO, the *_STAT commands that go by place and not by id, SHM_LOCK, and... |
 | `sysv_ipc.c` | yes | SysV message queues + semaphores (fakeroot's IPC substrate). |
 | `sysv_ipc_perms.c` | yes | sysv_ipc_perms.c -- the mode of a SysV semaphore set, message queue or shared memory segment is asked by the *ctl calls as well as by semop,... |

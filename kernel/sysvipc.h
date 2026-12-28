@@ -10,6 +10,11 @@
 // the mode bits. Implemented in kernel/ipc.c.
 bool ipc_access_ok(uid_t_ uid, uid_t_ gid, uid_t_ cuid, uid_t_ cgid,
                    mode_t_ mode, int want);
+// semget, msgget and shmget of an object that is there: what the low nine bits of
+// the flags ask for, in any of the three places, must be allowed.
+static inline int ipc_get_wants(int flags) {
+    return (flags >> 6 | flags >> 3 | flags) & 7;
+}
 // IPC_RMID / IPC_SET: only the owner, the creator, or CAP_SYS_ADMIN.
 bool ipc_owner_ok(uid_t_ uid, uid_t_ cuid);
 

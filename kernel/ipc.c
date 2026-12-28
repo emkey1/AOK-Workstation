@@ -241,7 +241,8 @@ static int shmget_internal(dword_t key, size_t size, int flags) {
             unlock(&ns->shm_lock);
             return _EINVAL;
         }
-        int id = segment->id;
+        int id = ipc_access_ok(segment->uid, segment->gid, segment->cuid, segment->cgid, segment->mode,
+                ipc_get_wants(flags)) ? segment->id : _EACCES;
         unlock(&ns->shm_lock);
         return id;
     }
