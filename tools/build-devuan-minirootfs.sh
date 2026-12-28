@@ -122,6 +122,9 @@ arch_platform() {
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/devuan-minirootfs.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+# apt reads the keyring as its own user, _apt. On a Linux host the container sees
+# mktemp's 0700 as it is, and apt then says the key is missing.
+chmod 755 "$WORK"
 mkdir -p "$OUT_DIR"
 
 # --- Devuan archive keyring (extracted from the official Devuan image) --------
