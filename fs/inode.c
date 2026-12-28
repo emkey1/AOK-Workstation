@@ -43,7 +43,9 @@ void inode_for_each(void (*each)(struct inode_data *inode, void *arg), void *arg
 static struct inode_data *inode_get_unlocked(struct mount *mount, ino_t ino) {
     struct inode_data *inode = inode_get_data(mount, ino);
     if (inode == NULL) {
-        inode = malloc(sizeof(struct inode_data));
+        // Zeroed, for what is not set below: a write hint once read as whatever
+        // the memory had held.
+        inode = calloc(1, sizeof(struct inode_data));
         inode->refcount = 0;
         inode->number = ino;
         mount_retain(mount);
