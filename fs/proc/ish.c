@@ -2396,7 +2396,32 @@ static const char *host_vm_tag_name(unsigned tag) {
 // unresolved, so a Mac build without the GPU failed to link on them.
 #ifdef ISH_VIRTGPU
 void mvkAOKMemStats(unsigned long long out[12]) __attribute__((weak));
-void vkr_aok_mem_stats(uint64_t *bytes, uint32_t *count) __attribute__((weak));
+// deps/virglrenderer/src/venus/vkr_device_memory.c has the same struct.
+struct vkr_aok_mem {
+    uint32_t ctx_id;
+    const char *program;
+    uint64_t size;
+    uint64_t resident;
+    uint32_t flags;
+    bool shared;
+    bool imported;
+    uint32_t images, buffers;
+    uint32_t width, height, format, usage;
+};
+void vkr_aok_mem_each(void (*fn)(const struct vkr_aok_mem *, void *), void *arg) __attribute__((weak));
+
+struct gpu_memory_totals {
+    uint64_t private_bytes, shared_bytes, imported_bytes;
+    unsigned private_count, shared_count, imported_count;
+};
+
+static void gpu_memory_add(const struct vkr_aok_mem *m, void *arg) {
+    struct gpu_memory_totals *t = arg;
+    uint64_t *bytes = m->imported ? &t->imported_bytes : m->shared ? &t->shared_bytes : &t->private_bytes;
+    unsigned *count = m->imported ? &t->imported_count : m->shared ? &t->shared_count : &t->private_count;
+    *bytes += m->size;
+    (*count)++;
+}
 void virtgpu_blob_stats(uint64_t *bytes, uint64_t *mappable, uint32_t *count) __attribute__((weak));
 #endif
 
@@ -2453,12 +2478,18 @@ static int proc_ish_show_host_vm(struct proc_entry *UNUSED(entry), struct proc_d
         proc_printf(buf, "  guest blobs: %u, %llu MB (%llu MB mappable)\n", count,
                     (unsigned long long) (bytes >> 20), (unsigned long long) (mappable >> 20));
     }
-    if (vkr_aok_mem_stats != NULL) {
-        uint64_t bytes;
-        uint32_t count;
-        vkr_aok_mem_stats(&bytes, &count);
-        proc_printf(buf, "  Vulkan device memory: %u allocations, %llu MB\n", count,
-                    (unsigned long long) (bytes >> 20));
+    if (vkr_aok_mem_each != NULL) {
+        // Apart, because they cost different things: private memory is in
+        // graphics above; memory shared with the program is a file's pages
+        // on iOS, which are not in the footprint; and an imported allocation
+        // is another one's shared memory under a second name. Added up they
+        // read as twice what an idle desktop really used.
+        struct gpu_memory_totals t = {0};
+        vkr_aok_mem_each(gpu_memory_add, &t);
+        proc_printf(buf, "  Vulkan device memory: private %u, %llu MB; shared %u, %llu MB; imported %u, %llu MB\n",
+                    t.private_count, (unsigned long long) (t.private_bytes >> 20),
+                    t.shared_count, (unsigned long long) (t.shared_bytes >> 20),
+                    t.imported_count, (unsigned long long) (t.imported_bytes >> 20));
     }
     if (mvkAOKMemStats != NULL) {
         unsigned long long m[12];
@@ -2497,6 +2528,39 @@ static int proc_ish_show_host_vm(struct proc_entry *UNUSED(entry), struct proc_d
 #else
     proc_printf(buf, "unsupported (no Mach VM on this host)\n");
 #endif
+    return 0;
+}
+
+// /proc/ish/gpu_memory -- every live Vulkan allocation: which program's, how
+// big, how it is backed and what it holds. host_vm has the totals, this has
+// what they are made of. KB is what the program asked for; IN MEMORY is how
+// much of a shared one is in memory. The KIND column's three are explained in
+// proc_ish_show_host_vm.
+#ifdef ISH_VIRTGPU
+static void gpu_memory_line(const struct vkr_aok_mem *m, void *arg) {
+    struct proc_data *buf = arg;
+    char resident[24] = "-", image[64] = "";
+    if (m->resident != UINT64_MAX)
+        snprintf(resident, sizeof(resident), "%llu", (unsigned long long) (m->resident >> 10));
+    if (m->images > 0)
+        snprintf(image, sizeof(image), " %ux%u format %u usage 0x%x", m->width, m->height, m->format, m->usage);
+    proc_printf(buf, "%4u %-16.16s %9llu %9s %-8s 0x%02x %6u %7u%s\n", m->ctx_id, m->program,
+                (unsigned long long) (m->size >> 10), resident,
+                m->imported ? "imported" : m->shared ? "shared" : "private",
+                m->flags, m->images, m->buffers, image);
+}
+#endif
+
+static int proc_ish_show_gpu_memory(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+#ifdef ISH_VIRTGPU
+    if (vkr_aok_mem_each != NULL) {
+        proc_printf(buf, "%4s %-16s %9s %9s %-8s %4s %6s %7s %s\n", "CTX", "PROGRAM", "KB", "IN MEMORY",
+                    "KIND", "FLAG", "IMAGES", "BUFFERS", "LAST IMAGE");
+        vkr_aok_mem_each(gpu_memory_line, buf);
+        return 0;
+    }
+#endif
+    proc_printf(buf, "unsupported (no GPU in this build)\n");
     return 0;
 }
 
@@ -2593,6 +2657,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {".defaults", S_IFDIR, .readdir = proc_ish_underlying_defaults_readdir},
     {"defaults", S_IFDIR, .readdir = proc_ish_defaults_readdir},
     {"documents", .show = proc_ish_show_documents},
+    {"gpu_memory", .show = proc_ish_show_gpu_memory},
     {"host_info", .show = proc_ish_show_host_info},  // Add host hardware related information
     {"host_fds", .show = proc_ish_show_host_fds},
     {"host_ports", .show = proc_ish_show_host_ports},

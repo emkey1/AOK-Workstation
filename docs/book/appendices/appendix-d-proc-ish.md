@@ -24,6 +24,7 @@ inventory, generated from `fs/proc/ish.c`.
 - `/proc/ish/documents` (file)
 - `/proc/ish/fault_reports` (file)
 - `/proc/ish/foreign_exec` (file)
+- `/proc/ish/gpu_memory` (file)
 - `/proc/ish/hle` (file)
 - `/proc/ish/host_fds` (file)
 - `/proc/ish/host_info` (file)

@@ -224,6 +224,7 @@ one that only the host can answer: `host_vm` lists where the app's own memory
 is, by the host's region tags — the footprint jetsam kills on, then resident,
 dirty and compressed megabytes per tag — written when a game's race took the
 app from 1 GB to 3.9 GB and nothing inside the guest could say where it went.
+`gpu_memory` breaks its Vulkan part down by program, one allocation a line.
 559 added three: `jit_cache`, the "Cache Translated Code" setting from inside
 the guest with the cache's counters (Chapter 15); `fault_reports`, which
 chooses which guest faults the kernel log reports (Chapter 28); and

@@ -23,6 +23,7 @@ cat /proc/ish/host_fds       # the host descriptors behind the guest's open file
 cat /proc/ish/fault_reports  # which program faults dmesg reports: unhandled (default), all, none
 cat /proc/ish/missing        # system calls programs made that AOK does not have
 cat /proc/ish/host_vm        # where the app's own memory is -- GPU included
+cat /proc/ish/gpu_memory     # which program holds which GPU memory
 cat /proc/ish/hle            # 1 when libc calls are run as host code
 ```
 
@@ -422,6 +423,23 @@ its dirty, compressed, resident and virtual megabytes, largest first. When a
 game or the Wayland desktop drives the app towards its memory limit, this is
 the file that says which layer is holding it. A host without Mach VM (the Linux
 command-line build) says `unsupported`.
+
+Vulkan device memory is given in three parts, because they cost different
+things. **Private** memory is the GPU's own and is part of graphics. **Shared**
+memory is what a program can also map; on iOS it is backed by files, which are
+not in the footprint. **Imported** memory is another allocation's shared memory
+under a second name, and costs nothing more.
+
+```sh
+cat /proc/ish/gpu_memory
+```
+
+lists the allocations behind those totals, one per line: the GPU context and
+program, the size it asked for, how much of a shared one is in memory, its kind
+and memory flags, how many images and buffers were bound to it, and the size,
+Vulkan format and usage of the last image. Many lines of the same screen-sized
+image from one program mean it uploads the whole screen again for each frame.
+A build without the GPU says `unsupported`.
 
 ## When something is not waking up
 
