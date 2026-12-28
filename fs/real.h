@@ -77,6 +77,9 @@ int realfs_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t pages, off
 int host_fd_mmap(int host_fd, struct mem *mem, page_t start, pages_t pages, off_t offset, int prot, int flags);
 // unlinked CLOEXEC host temp file (or negative errno); mmapable backing for tmpfs files and memfds
 int host_unlinked_tmpfd(void);
+// What is so of one host descriptor now, as poll() with no timeout says it.
+struct pollfd;
+bool host_poll_now(struct pollfd *p);
 int realfs_fsync(struct fd *fd);
 int realfs_getflags(struct fd *fd);
 int realfs_setflags(struct fd *fd, dword_t arg);

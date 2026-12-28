@@ -18,6 +18,7 @@
 #include "fs/fd.h"
 #include "fs/host_fifo.h"
 #include "fs/poll.h"
+#include "util/wait_spin.h"
 
 extern const struct fd_ops socket_fdops;
 #include "fs/real.h"
@@ -38,7 +39,9 @@ struct real_poll_event {
 #if HAVE_EPOLL
     struct epoll_event real;
 #elif HAVE_KQUEUE
-    struct kevent real;
+    // kevent64's, not kevent's: only that takes KEVENT_FLAG_IMMEDIATE
+    // (real_poll_collect), and one kqueue is not to be used through both.
+    struct kevent64_s real;
 #endif
 };
 static void *rpe_data(struct real_poll_event *rpe);
@@ -193,7 +196,7 @@ static void poll_wait_trace_raw_event(struct poll *poll_, struct real_poll_event
            phase, current->pid, current->comm,
            (unsigned long long) event->real.ident, event->real.filter,
            event->real.flags, event->real.fflags,
-           (long long) event->real.data, event->real.udata,
+           (long long) event->real.data, (void *) (uintptr_t) event->real.udata,
            poll_ != NULL ? poll_->notify_pipe[0] : -1);
 #elif HAVE_EPOLL
     fprintf(stderr, "ish-pollwait: %s pid=%d comm=%s events=%#x udata=%p notify_fd=%d\n",
@@ -1123,6 +1126,54 @@ static void poll_waiter_leave_locked(struct poll *poll_) {
     }
 }
 
+// Whether to look at these files a few times over before sleeping: they are few,
+// and there is time.
+#define POLL_WATCH_FILES 8
+static bool poll_worth_watching_locked(struct poll *poll_, const struct timespec *deadline) {
+    unsigned files = 0;
+    struct poll_fd *poll_fd;
+    list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
+        if (++files > POLL_WATCH_FILES)
+            return false;
+    }
+    if (files == 0)
+        return false;
+    struct timespec left;
+    return deadline == NULL || (poll_deadline_remaining(deadline, &left) &&
+            (left.tv_sec > 0 || left.tv_nsec > 4 * WAIT_SPIN_NS));
+}
+
+// Whether a wait is to end for a signal. `look`: the caller is not going to
+// wait, so it need not be told of one that comes this moment, and with nothing
+// queued does not take the lock that every thread of its process shares.
+static bool poll_signal_pending(bool look) {
+    struct sighand *sighand = current->sighand;
+    if (look && __atomic_load_n(&current->pending, __ATOMIC_RELAXED) == 0 &&
+            __atomic_load_n(&sighand->pending, __ATOMIC_RELAXED) == 0 &&
+            !checkpoint_freeze_pending() && !task_trap_stop_pending(current))
+        return false;
+    lock(&sighand->lock, 0);
+    // A CHECKPOINT FREEZE ends the wait as a signal does. It is not a
+    // signal, so it has to be asked about separately -- these three tests
+    // exist to IGNORE bare pokes (a TLB shootdown), which is right for
+    // those and wrong for a freeze: the freeze needs the syscall to return
+    // so the dispatcher can rewind over it and the task can park. The
+    // EINTR never reaches the guest: poll_wait leaves as a restart while
+    // the freeze is on, carrying its deadline (see its end).
+    // A PTRACE_EVENT_STOP the task owes its tracer is the same kind of
+    // thing, and it restarts the call the same way.
+    bool pending = checkpoint_freeze_pending() ||
+        task_trap_stop_pending(current) ||
+        !!((current->pending | task_group_pending(current)) & ~task_wake_blocked(current));
+    unlock(&sighand->lock);
+    return pending;
+}
+
+int poll_looked(void) {
+    current->poll_restart_valid = false;
+    return poll_signal_pending(true) ? signal_restart_or_eintr_nohand(_EINTR) : 0;
+}
+
 int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struct timespec *timeout) {
     lock(&poll_->lock, 0);
     // Whether this call is one of the poll's waiters yet. Not until it has
@@ -1167,12 +1218,18 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
         current->poll_restart_valid = false;
     }
 
+    // A caller that only wants a look, as a game's loop does every frame: one
+    // look, at everything, and no wait to be over at once.
+    bool only_look = timeout != NULL && timeout->tv_sec == 0 && timeout->tv_nsec == 0;
+
+    bool looked_again = false;
+
     int res = 0;
     // Set by the two exits below; see poll_restart_deadline in kernel/task.h.
     while (true) {
         // check if any fds are ready
         struct poll_fd *poll_fd;
-        res += poll_scan_ready_locked(poll_, callback, context, false);
+        res += poll_scan_ready_locked(poll_, callback, context, only_look);
         if (res > 0)
             break;
 
@@ -1191,25 +1248,34 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
         // netpoller thread, address a freed-memory poison pattern).
         bool needs_periodic_host_rescan = poll_needs_periodic_host_rescan(poll_);
 
-        lock(&current->sighand->lock,0);
-        // A CHECKPOINT FREEZE ends the wait as a signal does. It is not a
-        // signal, so it has to be asked about separately -- these three tests
-        // exist to IGNORE bare pokes (a TLB shootdown), which is right for
-        // those and wrong for a freeze: the freeze needs the syscall to return
-        // so the dispatcher can rewind over it and the task can park. The
-        // EINTR never reaches the guest: poll_wait leaves as a restart while
-        // the freeze is on, carrying its deadline (see its end).
-        // A PTRACE_EVENT_STOP the task owes its tracer is the same kind of
-        // thing, and it restarts the call the same way.
-        bool signal_pending = checkpoint_freeze_pending() ||
-            task_trap_stop_pending(current) ||
-            !!((current->pending | task_group_pending(current)) & ~task_wake_blocked(current));
-        unlock(&current->sighand->lock);
+        bool signal_pending = poll_signal_pending(only_look);
         if (signal_pending) {
             // ERESTARTNOHAND: a running handler still gives the guest its
             // EINTR, but a job-control stop must resume transparently.
             res = signal_restart_or_eintr_nohand(_EINTR);
             break;
+        }
+        if (only_look)
+            break;
+
+        // Look again for a moment before going to sleep (util/wait_spin.h): what
+        // a server, a display or wineserver waits for here is often the answer
+        // to what it has just sent. Once per call, and not at many files, where
+        // each look takes as long as the wake it would save.
+        if (!looked_again && poll_worth_watching_locked(poll_, deadline)) {
+            looked_again = true;
+            struct wait_spin spin;
+            if (wait_spin_begin(&spin)) {
+                do {
+                    // Whoever has something to say needs the lock to say it.
+                    unlock(&poll_->lock);
+                    lock(&poll_->lock, 0);
+                    res += poll_scan_ready_locked(poll_, callback, context, false);
+                } while (res == 0 && wait_spin_more(&spin));
+                wait_spin_end(res != 0);
+                if (res != 0)
+                    break;
+            }
         }
 
         // Nothing can have happened to the files since the look at them: a
@@ -1781,7 +1847,7 @@ static int real_poll_init(struct real_poll *real) {
     return 0;
 }
 
-static int real_poll_check_receipts(struct kevent *events, int count) {
+static int real_poll_check_receipts(struct kevent64_s *events, int count) {
     for (int i = 0; i < count; i++) {
         if (!(events[i].flags & EV_ERROR))
             continue;
@@ -1824,7 +1890,7 @@ static int real_poll_update(struct real_poll *real, int fd, int types, void *dat
     // which asks each direction for itself; see rpe_events.)
     bool want_read = types & (POLL_READ | POLL_HUP | POLL_RDHUP);
     bool want_write = types & (POLL_WRITE | POLL_HUP | POLL_RDHUP);
-    struct kevent e[3] = {
+    struct kevent64_s e[3] = {
         {.filter = EVFILT_READ, .flags = want_read ? EV_ADD : EV_DELETE},
         {.filter = EVFILT_WRITE, .flags = want_write ? EV_ADD : EV_DELETE},
         {.filter = EVFILT_EXCEPT, .flags = types & (POLL_ERR | POLL_PRI) ? EV_ADD : EV_DELETE},
@@ -1868,13 +1934,13 @@ static int real_poll_update(struct real_poll *real, int fd, int types, void *dat
     }
     for (int i = 0; i < 3; i++) {
         e[i].ident = fd;
-        e[i].udata = data;
+        e[i].udata = (uintptr_t) data;
         e[i].flags |= EV_RECEIPT;
         if (types & POLL_EDGETRIGGERED)
             e[i].flags |= EV_CLEAR;
     }
 
-    int count = kevent(real->fd, e, 3, e, 3, NULL);
+    int count = kevent64(real->fd, e, 3, e, 3, 0, NULL);
     if (count < 0)
         return -1;
     return real_poll_check_receipts(e, count);
@@ -1899,7 +1965,7 @@ static char real_poll_deadline_tag;
 
 static int real_poll_wait(struct real_poll *real, struct real_poll_event *events, int max,
         struct timespec *timeout, bool precise) {
-    struct kevent timer;
+    struct kevent64_s timer;
     uintptr_t ident = 0;
     if (precise && timeout != NULL &&
             (timeout->tv_sec > 0 || timeout->tv_nsec >= REAL_POLL_DEADLINE_MIN_NS)) {
@@ -1907,16 +1973,16 @@ static int real_poll_wait(struct real_poll *real, struct real_poll_event *events
         ident = atomic_fetch_add_explicit(&deadline_idents, 1, memory_order_relaxed) + 1;
         // poll_wait's caps keep a timeout under a few seconds.
         int64_t ns = (int64_t) timeout->tv_sec * 1000000000 + timeout->tv_nsec;
-        EV_SET(&timer, ident, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_NSECONDS | NOTE_CRITICAL,
-               ns, &real_poll_deadline_tag);
+        EV_SET64(&timer, ident, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_NSECONDS | NOTE_CRITICAL,
+                 ns, (uintptr_t) &real_poll_deadline_tag, 0, 0);
     }
-    int count = kevent(real->fd, &timer, ident != 0 ? 1 : 0, (struct kevent *) events, max, timeout);
+    int count = kevent64(real->fd, &timer, ident != 0 ? 1 : 0, (struct kevent64_s *) events, max, 0, timeout);
     int saved = errno;
     bool fired = false, refused = false;
     if (count > 0) {
         int kept = 0;
         for (int i = 0; i < count; i++) {
-            if (events[i].real.udata != &real_poll_deadline_tag) {
+            if (events[i].real.udata != (uintptr_t) &real_poll_deadline_tag) {
                 events[kept++] = events[i];
                 continue;
             }
@@ -1932,7 +1998,7 @@ static int real_poll_wait(struct real_poll *real, struct real_poll_event *events
     if (refused && count == 0) {
         // The timer was refused, which kevent reports without waiting at all.
         // Wait the ordinary way, or poll_wait would come straight back here.
-        return kevent(real->fd, NULL, 0, (struct kevent *) events, max, timeout);
+        return kevent64(real->fd, NULL, 0, (struct kevent64_s *) events, max, 0, timeout);
     }
     // The wait is over, and what it returned has left the kqueue: an
     // edge-triggered event will not be reported again. poll_wait ends the
@@ -1940,8 +2006,8 @@ static int real_poll_wait(struct real_poll *real, struct real_poll_event *events
     // unwound the syscall below would throw these events away, so end it now.
     sigunwind_end();
     if (ident != 0 && !fired && !refused) {
-        EV_SET(&timer, ident, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);
-        kevent(real->fd, &timer, 1, NULL, 0, NULL);
+        EV_SET64(&timer, ident, EVFILT_TIMER, EV_DELETE, 0, 0, 0, 0, 0);
+        kevent64(real->fd, &timer, 1, NULL, 0, 0, NULL);
     }
     errno = saved;
     return count;
@@ -1949,24 +2015,27 @@ static int real_poll_wait(struct real_poll *real, struct real_poll_event *events
 
 static int real_poll_collect(struct real_poll *real, struct real_poll_event *events, int max,
         bool *more) {
-    struct timespec zero = {0, 0};
+    // With a timeout of zero instead of the flag, a kqueue that has nothing
+    // to say goes to sleep and is woken by a timer that has already passed:
+    // 12 us on an M6, where this takes 0.2. Every wait starts here.
     int count;
     do {
-        count = kevent(real->fd, NULL, 0, (struct kevent *) events, max, &zero);
+        count = kevent64(real->fd, NULL, 0, (struct kevent64_s *) events, max,
+                KEVENT_FLAG_IMMEDIATE, NULL);
     } while (count < 0 && errno == EINTR);
     *more = count == max;
     // A deadline timer a poked wait left behind (real_poll_wait) is nobody's
     // event.
     int kept = 0;
     for (int i = 0; i < count; i++) {
-        if (events[i].real.udata != &real_poll_deadline_tag)
+        if (events[i].real.udata != (uintptr_t) &real_poll_deadline_tag)
             events[kept++] = events[i];
     }
     return kept;
 }
 
 static void *rpe_data(struct real_poll_event *rpe) {
-    return rpe->real.udata;
+    return (void *) (uintptr_t) rpe->real.udata;
 }
 
 static bool rpe_said_once(struct real_poll_event *rpe) {

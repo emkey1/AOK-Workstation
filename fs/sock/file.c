@@ -387,13 +387,13 @@ static bool sock_mark_ahead_locked(struct fd *fd) {
             return false;
         fcntl(queue, F_SETFD, FD_CLOEXEC);
     }
-    struct kevent ask = {.ident = (uintptr_t) fd->real_fd, .filter = EVFILT_EXCEPT,
+    struct kevent64_s ask = {.ident = (uintptr_t) fd->real_fd, .filter = EVFILT_EXCEPT,
         .flags = EV_ADD | EV_ONESHOT, .fflags = NOTE_OOB}, said;
-    struct timespec at_once = {0, 0};
-    int n = kevent(queue, &ask, 1, &said, 1, &at_once);
+    // (The flag: see real_poll_collect in fs/poll.c.)
+    int n = kevent64(queue, &ask, 1, &said, 1, KEVENT_FLAG_IMMEDIATE, NULL);
     if (n == 0) {
         ask.flags = EV_DELETE;
-        kevent(queue, &ask, 1, NULL, 0, NULL);
+        kevent64(queue, &ask, 1, NULL, 0, 0, NULL);
     }
     return n > 0 && !(said.flags & EV_ERROR) && (said.fflags & NOTE_OOB);
 }
@@ -621,7 +621,7 @@ static int sock_poll(struct fd *fd) {
             (fd->socket.type == SOCK_STREAM_ || fd->socket.type == SOCK_SEQPACKET_)) {
         types &= ~POLL_HUP;
         struct pollfd read_side = {.fd = fd->real_fd, .events = POLLIN};
-        if (poll(&read_side, 1, 0) > 0 && (read_side.revents & POLLHUP)) {
+        if (host_poll_now(&read_side) && (read_side.revents & POLLHUP)) {
             types |= POLL_RDHUP;
             if (send(fd->real_fd, "", 0, MSG_DONTWAIT) < 0 && errno == EPIPE)
                 types |= POLL_HUP;
@@ -641,7 +641,7 @@ static int sock_poll(struct fd *fd) {
             .fd = fd->socket.ipv6_recverr_fd,
             .events = POLLIN,
         };
-        if (poll(&err_pfd, 1, 0) > 0 && (err_pfd.revents & POLLIN))
+        if (host_poll_now(&err_pfd) && (err_pfd.revents & POLLIN))
             types |= POLLERR;
     }
     return types;

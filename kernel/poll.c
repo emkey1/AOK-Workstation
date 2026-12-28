@@ -362,6 +362,11 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
         current->poll_restart_valid = false; // poll_wait's, for a wait taken up again
         goto out;
     }
+    // Nor for one that only wanted a look.
+    if (timeout_ts_ptr != NULL && timeout_ts.tv_sec == 0 && timeout_ts.tv_nsec == 0) {
+        err = poll_looked();
+        goto out;
+    }
 
     poll = poll_create();
     if (IS_ERR(poll)) {
@@ -616,6 +621,11 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
     }
     if (res > 0) {
         current->poll_restart_valid = false; // poll_wait's, for a wait taken up again
+        goto out;
+    }
+    // Nor for one that only wanted a look.
+    if (timeout_ts_ptr != NULL && timeout_ts_ptr->tv_sec == 0 && timeout_ts_ptr->tv_nsec == 0) {
+        res = poll_looked();
         goto out;
     }
     poll = poll_create();

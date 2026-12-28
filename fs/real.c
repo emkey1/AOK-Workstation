@@ -1274,6 +1274,38 @@ off_t realfs_lseek(struct fd *fd, off_t offset, int whence) {
     return res;
 }
 
+#if defined(__APPLE__)
+static int host_always_ready[2] = {-1, -1}; // a pipe nobody writes to
+static void host_poll_now_init(void) {
+    int ends[2];
+    if (pipe(ends) < 0)
+        return;
+    for (int i = 0; i < 2; i++) {
+        fcntl(ends[i], F_SETFD, FD_CLOEXEC);
+        host_always_ready[i] = ends[i];
+    }
+}
+#endif
+
+// poll() of one descriptor, now. On Darwin a poll that finds nothing ready goes
+// to sleep and is woken again even when it was given no time to wait: 9 us for a
+// pipe on an M6, 6 for a socket. With something ready it is back at once, so one
+// that always is, a pipe there is room in, goes along: 0.4 us, and the same
+// answer about the other. Returns whether there is one, in p->revents.
+bool host_poll_now(struct pollfd *p) {
+#if defined(__APPLE__)
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, host_poll_now_init);
+    if (host_always_ready[1] >= 0) {
+        struct pollfd both[2] = {*p, {.fd = host_always_ready[1], .events = POLLOUT}};
+        int n = poll(both, 2, 0);
+        p->revents = n > 0 ? both[0].revents : 0;
+        return p->revents != 0;
+    }
+#endif
+    return poll(p, 1, 0) > 0;
+}
+
 static int realfs_poll_host(struct fd *fd) {
     // Linux has no ->poll operation for a regular file or a directory, so both
     // are polled through DEFAULT_POLLMASK: always readable and always
@@ -1296,7 +1328,7 @@ static int realfs_poll_host(struct fd *fd) {
         int room = 0;
         if ((fd->host_fifo_accmode & O_ACCMODE_) != O_RDONLY_) {
             struct pollfd w = {.fd = fd->real_fd, .events = POLLOUT};
-            if (poll(&w, 1, 0) > 0)
+            if (host_poll_now(&w))
                 room = w.revents & POLLOUT;
         }
         return host_fifo_poll(fd, room);
@@ -1323,7 +1355,7 @@ static int realfs_poll_host(struct fd *fd) {
         p.events |= POLLIN;
     if ((flags & O_ACCMODE) != O_RDONLY)
         p.events |= POLLOUT;
-    if (poll(&p, 1, 0) <= 0)
+    if (!host_poll_now(&p))
         return 0;
 
 #if defined(__APPLE__)
@@ -1376,7 +1408,7 @@ static int realfs_poll_host(struct fd *fd) {
         static const int pollbits[] = {POLLIN, POLLOUT, POLLPRI};
         for (unsigned i = 0; i < sizeof(pollbits)/sizeof(pollbits[0]); i++) {
             p.events = pollbits[i];
-            if (poll(&p, 1, 0) > 0) {
+            if (host_poll_now(&p)) {
                 if (p.revents & POLLNVAL)
                     nval[i] = true;
                 else

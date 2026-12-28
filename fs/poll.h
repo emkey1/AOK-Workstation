@@ -193,6 +193,9 @@ void poll_wakeup_trylock(struct fd *fd, int events);
 // Waits for events on the fds in this poll, and calls the callback for each one found.
 // Returns the number of times the callback returned 1, or negative for error.
 typedef int (*poll_callback_t)(void *context, int types, union poll_fd_info info);
+// The end of a poll() or select() with no time to wait whose caller has looked at
+// every file and found nothing: 0, or as poll_wait when a signal is pending.
+int poll_looked(void);
 int poll_wait(struct poll *poll, poll_callback_t callback, void *context, struct timespec *timeout);
 // For a thread that is no task: waits for something to happen, and calls the
 // callback once for each thing that has (0 from it: no more room now).

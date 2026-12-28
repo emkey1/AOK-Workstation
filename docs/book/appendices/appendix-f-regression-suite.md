@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-810 C programs in `tests/manual/`, of which **749 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+815 C programs in `tests/manual/`, of which **754 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -177,6 +177,7 @@ does not say what it is for.
 | `fd_call_edges.c` | yes | fd_call_edges.c -- arguments a few descriptor calls must refuse, and what refusing leaves behind. Each answer was measured on Linux 6.12. |
 | `fd_close_race.c` | yes | A file outlives the close of its descriptor for as long as a call another thread has made on it is running, and a directory outlives a chdir that way. |
 | `fd_conventions.c` | yes | Four interfaces that reported the wrong shape or the wrong reason. |
+| `fd_lookup_race.c` | yes | A descriptor looked up by one thread while others close it, put another file in its place, and make the table grow. |
 | `fibbonaci.c` | — | Recursive Fibonacci of the number given: a small CPU-bound workload for timing the JIT. |
 | `fifo_open_creat_deadlock.c` | yes | Regression test: open(O_WRONLY\|O_CREAT) of an EXISTING FIFO racing the reader's open(O_RDONLY) must not deadlock the whole filesystem. |
 | `fifo_open_wait.c` | yes | What an open of a FIFO that waits for the other end waits for, and what ends it. |
@@ -225,6 +226,7 @@ does not say what it is for.
 | `futex_validation.c` | yes | Three things futex(2) got wrong about its own arguments. |
 | `getdents.c` | — | The current directory's raw getdents64 records written to stdout, to compare their layout byte for byte. |
 | `getpeername_smallbuf.c` | yes | getpeername()/getsockname() with a small or zero-length caller buffer. |
+| `getppid_moves.c` | yes | getppid after everything that changes a process's parent, or which of its threads stands for it. The number is kept with the process and is not... |
 | `getppid_thread.c` | yes | getppid_thread.c — the parent reported to a child must be the parent PROCESS, not the parent THREAD. |
 | `getrusage_group.c` | yes | Covers: getrusage(RUSAGE_SELF) and clock_gettime(CLOCK_PROCESS_CPUTIME_ID) must sum usage across every thread in the process, not just report the... |
 | `gl_launch_fallback.c` | yes | gl_launch_fallback -- runs /AOK/tests/gl_launch_fallback.sh, which checks aok-gl-launch, the launcher start-wayland.sh gives the desktop's menus:... |
@@ -249,6 +251,7 @@ does not say what it is for.
 | `inotify_close_race.c` | yes | Regression test for a use-after-free in kernel/inotify.c's global instance registry. |
 | `inotify_events.c` | yes | The inotify event set file watchers actually key on. |
 | `inotify_fionread.c` | yes | FIONREAD on an inotify descriptor. |
+| `inotify_later.c` | yes | A watch that comes to cover a file somebody has had open, and used, for a while. |
 | `inotify_links.c` | yes | A watch is on the file, whichever of its names it was asked for by. |
 | `inotify_mask_queue.c` | yes | inotify flags that were accepted and ignored, and a queue with no limit. |
 | `inotify_mount_paths.c` | yes | inotify_mount_paths.c — regression lock for inotify event delivery on NON-ROOT mounts, and for bind() of a unix socket raising IN_CREATE. |
@@ -383,6 +386,7 @@ does not say what it is for.
 | `pixman_shim.c` | yes | Differential test for the pixman accelerator's guest shim (opt/AOK/tools/pixman/ish_pixman_shim.c), the layer pixman_accel.c does not reach: which... |
 | `poll_default_mask.c` | yes | What poll and select say about files that have no poll operation, and how many results they count. |
 | `poll_idle_cpu.c` | yes | A blocking poll() on a quiet socket must not burn CPU. |
+| `poll_look.c` | yes | poll, select and epoll_wait with no time to wait: what a game's loop or an event library asks every time round. |
 | `poll_names.c` | yes | What poll and epoll report of each kind of file, by all its names: Linux says POLLRDNORM beside POLLIN and POLLWRNORM beside POLLOUT for nearly... |
 | `poll_pipe_ends.c` | yes | What poll says about a pipe or FIFO once the other end has gone. |
 | `poll_rdhup_bounds.c` | yes | What poll and epoll report, and what they will accept being asked. |
@@ -502,6 +506,7 @@ does not say what it is for.
 | `sgid_inherit.c` | yes | A setgid directory hands its group to everything created inside it. |
 | `shm_rmid_attach.c` | yes | SysV shm: a segment marked IPC_RMID stays attachable for as long as it exists. |
 | `sigchld_disposition.c` | yes | What a parent's SIGCHLD disposition changes about its children. |
+| `sigmask_race.c` | yes | Signals sent while their thread is changing its mask. |
 | `signal.c` | — | A SIGILL handler with SA_SIGINFO catches a ud2 and prints the signal, its code and its address. |
 | `signal_altstack.c` | yes | A handler installed with SA_ONSTACK runs on the stack sigaltstack set up, not on the thread's own. |
 | `signal_child_burst.c` | yes | Burst of near-simultaneous child exits must never strand a shell's sigsuspend()/wait4() reaper loop -- the standard "wait" builtin / job control... |
