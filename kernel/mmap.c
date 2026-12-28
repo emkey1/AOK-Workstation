@@ -2302,8 +2302,10 @@ static int mincore_piece(struct mem *mem, page_t first, pages_t n, byte_t *vec) 
         // by host memory, and the host knows whether that memory is in RAM.
         // A page with no backing at all (a PROT_NONE reservation) is not
         // resident by definition.
-        vec[i] = 0;
-        if (entry->data != NULL && entry->data->data != NULL) {
+        // A locked page is in memory by definition too: mlock brings it in. (Here
+        // that makes the entry, and the host gives it memory when it is touched.)
+        vec[i] = entry->locked == PT_LOCKED && (entry->flags & P_RWX) != 0;
+        if (vec[i] == 0 && entry->data != NULL && entry->data->data != NULL) {
             char host_vec = 0;
             void *host = (char *) entry->data->data + entry->offset;
             if (mincore(host, PAGE_SIZE, &host_vec) == 0)

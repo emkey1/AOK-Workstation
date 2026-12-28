@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-842 C programs in `tests/manual/`, of which **781 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+843 C programs in `tests/manual/`, of which **782 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -257,6 +257,7 @@ does not say what it is for.
 | `inet_nat_bind.c` | yes | Duplicate binds on a NAT'd loopback alias. |
 | `inotify_bind_alias.c` | yes | An inotify watch is on a file, not on the name it was placed through, so a change made through one name of a directory reaches a watch placed... |
 | `inotify_close_race.c` | yes | Regression test for a use-after-free in kernel/inotify.c's global instance registry. |
+| `inotify_directory_first.c` | yes | Of an event on a file, the watch on its directory hears before the one on it. |
 | `inotify_events.c` | yes | The inotify event set file watchers actually key on. |
 | `inotify_fionread.c` | yes | FIONREAD on an inotify descriptor. |
 | `inotify_later.c` | yes | A watch that comes to cover a file somebody has had open, and used, for a while. |

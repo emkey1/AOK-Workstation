@@ -296,6 +296,12 @@ static bool inotify_notify_exact_locked(struct inotify_state *state, int mnt, co
     return inotify_deliver_locked(state, watch, mask, cookie, NULL);
 }
 
+static struct inotify_watch *inotify_parent_watch(struct inotify_state *state, int mnt, const char *path) {
+    char parent[MAX_PATH];
+    const char *name;
+    return inotify_parent_and_name(path, parent, &name) ? inotify_find_watch(state, mnt, parent, 0) : NULL;
+}
+
 static bool inotify_notify_parent_locked(struct inotify_state *state, int mnt, const char *path,
         dword_t mask, dword_t cookie) {
     char parent[MAX_PATH];
@@ -377,6 +383,11 @@ struct inotify_path_event {
     bool gone;
 };
 
+// IN_EXCL_UNLINK: a watch that does not want to hear of a file whose name is gone.
+static bool inotify_wants_gone(const struct inotify_watch *watch, const struct inotify_path_event *event) {
+    return watch != NULL && !(event->gone && (watch->mask & IN_EXCL_UNLINK_));
+}
+
 static bool inotify_emit_exact_cb(struct inotify_state *state, void *ctx) {
     struct inotify_path_event *event = ctx;
     return inotify_notify_exact_locked(state, event->mnt, event->path, event->ino, event->mask, 0);
@@ -394,8 +405,12 @@ static bool inotify_emit_parent_cb(struct inotify_state *state, void *ctx) {
 // watching a spool/config directory for content changes missed everything.
 static bool inotify_emit_exact_and_parent_cb(struct inotify_state *state, void *ctx) {
     struct inotify_path_event *event = ctx;
-    bool wake = inotify_notify_exact_locked(state, event->mnt, event->gone ? NULL : event->path, event->ino, event->mask, 0);
-    wake |= inotify_notify_parent_locked(state, event->mnt, event->path, event->mask, 0);
+    // The directory hears of it first.
+    bool wake = inotify_wants_gone(inotify_parent_watch(state, event->mnt, event->path), event) &&
+        inotify_notify_parent_locked(state, event->mnt, event->path, event->mask, 0);
+    const char *path = event->gone ? NULL : event->path;
+    if (inotify_wants_gone(inotify_find_watch(state, event->mnt, path, event->ino), event))
+        wake |= inotify_notify_exact_locked(state, event->mnt, path, event->ino, event->mask, 0);
     return wake;
 }
 
@@ -869,7 +884,7 @@ static void inotify_show_fdinfo(struct fd *fd, struct proc_data *buf) {
         if (known) {
             struct file_handle_ handle;
             proc_printf(buf, "inotify wd:%x ino:%llx sdev:%x mask:%x ignored_mask:0", w->wd,
-                        (unsigned long long) stat.inode, dev_kernel(mount_dev(mount)), w->mask & IN_ALL_EVENTS_);
+                        (unsigned long long) stat.inode, dev_kernel(mount_dev(mount)), w->mask & (IN_ALL_EVENTS_ | IN_ONESHOT_ | IN_EXCL_UNLINK_));
             if (file_handle_make(mount, &stat, true, &handle) >= 0) {
                 proc_printf(buf, " fhandle-bytes:%x fhandle-type:%x f_handle:", handle.bytes, handle.type);
                 for (unsigned i = 0; i < handle.bytes; i++)
