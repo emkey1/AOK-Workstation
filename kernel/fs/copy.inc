@@ -389,11 +389,7 @@ static dword_t do_vmsplice(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dw
     // Which direction depends on which end of the pipe this is: the write end
     // takes data in, the read end hands it out.
     bool writing = (fd_getflags(fd) & O_ACCMODE_) != O_RDONLY_;
-    size_t total_size = 0;
-    for (uint64_t i = 0; i < iov_count; i++)
-        total_size += iovec[i].len;
-    if (total_size > MAX_RW_COUNT)
-        total_size = MAX_RW_COUNT;
+    size_t total_size = iovec_size(iovec, (unsigned) iov_count);
     if (total_size == 0) {
         free(iovec);
         return 0;

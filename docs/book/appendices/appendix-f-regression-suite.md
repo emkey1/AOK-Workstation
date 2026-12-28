@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-836 C programs in `tests/manual/`, of which **775 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+837 C programs in `tests/manual/`, of which **776 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -653,6 +653,7 @@ does not say what it is for.
 | `utimensat_omit.c` | yes | utimensat's two tv_nsec sentinels, and the validation around them. |
 | `uts_namespace.c` | yes | uts_namespace.c — regression for UTS namespace support (issue #527). |
 | `vdso_clock.c` | yes | The vDSO's clock functions, called directly and through the C library, against the system calls they stand in for. |
+| `vector_lengths.c` | yes | The lengths and the count of a vector are looked at before anything is moved. |
 | `vfork_exec_stale_jit.c` | yes | vfork_exec_stale_jit.c -- a task that execs while ANOTHER task still holds the address space it is leaving must not keep executing the old... |
 | `vfork_exec_stale_jit_peer.c` | yes | vfork_exec_stale_jit_peer.c -- the program vfork_exec_stale_jit.c execs. |
 | `vfork_fatal_signal.c` | yes | vfork_fatal_signal.c — the vfork(2) parent wait: what wakes it, what does not, and the lifetime of the handoff struct it waits on. |

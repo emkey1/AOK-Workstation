@@ -183,6 +183,7 @@ signal_restart_coverage.c      run
 signal_restart_record.c        run
 signal_ignored_restart.c       run
 signal_process_wake_one.c      run
+vector_lengths.c                run
 wake_mask_isolation.c          run
 wait_object_freed.c            run
 i386_call_low_half.c           run=i386

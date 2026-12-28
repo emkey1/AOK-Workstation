@@ -989,6 +989,13 @@ struct guest_iovec_ *user_read_iovecs_abi(struct task *task, enum guest_abi abi,
             base = i386_iov[i].base;
             len = i386_iov[i].len;
         }
+        // A length is an ssize_t, and one below zero is refused for the whole call,
+        // before anything is moved.
+        if (guest_abi_is_64bit(abi) ? (sqword_t) len < 0 : (sdword_t) (dword_t) len < 0) {
+            free(raw_iov);
+            free(iov);
+            return ERR_PTR(_EINVAL);
+        }
         // By the task's address space. `abi` is the layout of the struct, which
         // is amd64's for every 64-bit guest, and arm64's memory goes on past
         // the end of amd64's.
@@ -1006,6 +1013,13 @@ struct guest_iovec_ *user_read_iovecs_abi(struct task *task, enum guest_abi abi,
     return iov;
 }
 
+static bool iovecs_empty(const struct guest_iovec_ *iov, dword_t count) {
+    for (dword_t i = 0; i < count; i++)
+        if (iov[i].len != 0)
+            return false;
+    return true;
+}
+
 // process_vm_readv(2) and process_vm_writev(2): copy between this process's
 // memory and another's, from one list of places to the other until either runs
 // out. What may be read or written is what ptrace may attach to, and what each
@@ -1016,26 +1030,34 @@ static dword_t process_vm_rw(pid_t_ pid, guest_addr_t local_iov_addr, dword_t li
     if (flags != 0)
         return _EINVAL;
 
-    struct task *task = pid_get_task_ref(pid);
-    if (task == NULL)
-        return _ESRCH;
-    // Being a parent or child was asked for too, which Linux does not do: root
-    // could not read a process it had not started.
-    if (!current_may_access_task_mem(task)) {
-        task_ref_cnt_mod(task, -1);
-        return _EPERM;
-    }
-
+    // The lists come before the process: a bad one is EINVAL or EFAULT, and an
+    // empty one is 0, whether or not there is such a process.
     struct guest_iovec_ *local_iov = user_read_iovecs_abi(current, current->abi, local_iov_addr, liovcnt);
-    if (IS_ERR(local_iov)) {
-        task_ref_cnt_mod(task, -1);
+    if (IS_ERR(local_iov))
         return PTR_ERR(local_iov);
+    if (iovecs_empty(local_iov, liovcnt)) {
+        free(local_iov);
+        return 0;
     }
     struct guest_iovec_ *remote_iov = user_read_iovecs_abi(current, current->abi, remote_iov_addr, riovcnt);
-    if (IS_ERR(remote_iov)) {
+    if (IS_ERR(remote_iov) || iovecs_empty(remote_iov, riovcnt)) {
         free(local_iov);
+        if (IS_ERR(remote_iov))
+            return PTR_ERR(remote_iov);
+        free(remote_iov);
+        return 0;
+    }
+
+    struct task *task = pid_get_task_ref(pid);
+    // Being a parent or child was asked for too, which Linux does not do: root
+    // could not read a process it had not started.
+    if (task == NULL || !current_may_access_task_mem(task)) {
+        free(local_iov);
+        free(remote_iov);
+        if (task == NULL)
+            return _ESRCH;
         task_ref_cnt_mod(task, -1);
-        return PTR_ERR(remote_iov);
+        return _EPERM;
     }
 
     dword_t local_index = 0, remote_index = 0;

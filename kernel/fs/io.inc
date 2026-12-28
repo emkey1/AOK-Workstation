@@ -423,22 +423,30 @@ dword_t sys_write_guest(fd_t fd_no, guest_addr_t buf_addr, dword_t size) {
 // that yet because it's more work and the efficiency gain from that is dwarfed
 // by the inefficiency of the emulator.
 
+// A vector is read from memory once it is known that the descriptor can be used.
+static bool iovec_fd_open(fd_t fd_no, dword_t only_for) {
+    struct fd *fd = f_get_io(fd_no);
+    return fd != NULL && !fd_only_for(fd, only_for);
+}
+
 static ssize_t iovec_size(struct guest_iovec_ *iovec, unsigned iovec_count) {
+    // (Each may be all but the whole of an ssize_t, so the sum stops at the most
+    // that one call moves.)
     size_t size = 0;
     for (unsigned i = 0; i < iovec_count; i++)
-        size += iovec[i].len;
+        size += iovec[i].len < MAX_RW_COUNT - size ? iovec[i].len : MAX_RW_COUNT - size;
     return size;
 }
 
 static dword_t sys_readv_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t iovec_count, enum guest_abi abi) {
     STRACE("readv(%d, %#llx, %d)", fd_no, (unsigned long long) iovec_addr, iovec_count);
+    if (!iovec_fd_open(fd_no, O_WRONLY_))
+        return _EBADF;
     struct guest_iovec_ *iovec = user_read_iovecs_abi(current, abi, iovec_addr, iovec_count);
     
     if (IS_ERR(iovec))
         return PTR_ERR(iovec);
     size_t io_size = iovec_size(iovec, iovec_count);
-    if (io_size > MAX_RW_COUNT)
-        io_size = MAX_RW_COUNT;
     ssize_t room = read_room(fd_no, iovec, iovec_count, io_size);
     if (room < 0) {
         free(iovec);
@@ -505,12 +513,12 @@ dword_t sys_readv_amd64_guest(fd_t fd_no, guest_addr_t iovec_addr, dword_t iovec
 
 static dword_t sys_writev_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t iovec_count, enum guest_abi abi) {
     STRACE("writev(%d, %#llx, %d)", fd_no, (unsigned long long) iovec_addr, iovec_count);
+    if (!iovec_fd_open(fd_no, O_RDONLY_))
+        return _EBADF;
     struct guest_iovec_ *iovec = user_read_iovecs_abi(current, abi, iovec_addr, iovec_count);
     if (IS_ERR(iovec))
         return PTR_ERR(iovec);
     size_t io_size = iovec_size(iovec, iovec_count);
-    if (io_size > MAX_RW_COUNT)
-        io_size = MAX_RW_COUNT;
     char stack_buf[256] __attribute__((aligned(16)));
     char *buf = stack_buf;
     if (io_size > sizeof(stack_buf)) {
@@ -577,12 +585,14 @@ static dword_t sys_preadv_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t io
         off_t_ off, enum guest_abi abi) {
     STRACE("preadv(%d, %#llx, %d, %lld)", fd_no, (unsigned long long) iovec_addr,
            iovec_count, (long long) off);
+    if (off < 0)
+        return _EINVAL;
+    if (!iovec_fd_open(fd_no, O_WRONLY_))
+        return _EBADF;
     struct guest_iovec_ *iovec = user_read_iovecs_abi(current, abi, iovec_addr, iovec_count);
     if (IS_ERR(iovec))
         return PTR_ERR(iovec);
     size_t io_size = iovec_size(iovec, iovec_count);
-    if (io_size > MAX_RW_COUNT)
-        io_size = MAX_RW_COUNT;
     char stack_buf[256] __attribute__((aligned(16)));
     char *buf = stack_buf;
     if (io_size + 1 > sizeof(stack_buf)) {
@@ -660,12 +670,14 @@ static dword_t sys_pwritev_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t i
         off_t_ off, enum fd_pwrite_append append, enum guest_abi abi) {
     STRACE("pwritev(%d, %#llx, %d, %lld)", fd_no, (unsigned long long) iovec_addr,
            iovec_count, (long long) off);
+    if (off < 0)
+        return _EINVAL;
+    if (!iovec_fd_open(fd_no, O_RDONLY_))
+        return _EBADF;
     struct guest_iovec_ *iovec = user_read_iovecs_abi(current, abi, iovec_addr, iovec_count);
     if (IS_ERR(iovec))
         return PTR_ERR(iovec);
     size_t io_size = iovec_size(iovec, iovec_count);
-    if (io_size > MAX_RW_COUNT)
-        io_size = MAX_RW_COUNT;
     char stack_buf[256] __attribute__((aligned(16)));
     char *buf = stack_buf;
     if (io_size + 1 > sizeof(stack_buf)) {
