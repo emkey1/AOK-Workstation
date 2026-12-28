@@ -46,13 +46,13 @@ struct jit *jit_new(struct mmu *mmu) {
     }
     for (int i = 0; i < JIT_LOOKUP_STRIPES; i++)
         pthread_mutex_init(&jit->lookup_lock[i], NULL);
+    lock_init(&jit->lock, "jit_new\0");
     lock(&jit->lock, 0);
     jit->mmu = mmu;
     jit_resize_hash(jit, JIT_INITIAL_HASH_SIZE);
     jit->page_hash = calloc(JIT_INITIAL_PAGE_HASH_SIZE, sizeof(*jit->page_hash));
     jit->page_hash_size = JIT_INITIAL_PAGE_HASH_SIZE;
     list_init(&jit->jetsam);
-    lock_init(&jit->lock, "jit_new\0");
     wrlock_init(&jit->jetsam_lock);
     unlock(&jit->lock);
     return jit;
@@ -1004,11 +1004,18 @@ JIT_LOOP_INLINE bool jit_loop_chaining_enabled(enum jit_loop_guest g) {
 }
 
 // Whether the previous block's branch word `slot` still names `addr` and can
-// be patched to jump straight to it. i386's words hold the 32-bit target.
-// The 64-bit guests' unchained targets carry bit 63 (control.S's tagged-word
-// scheme) over a 48-bit address; a patched word is a host code pointer with
-// bit 63 clear, so requiring the tag makes re-checking an already-patched
-// slot a no-op instead of a (low-probability) false re-patch.
+// be patched to jump straight to it. An unchained target carries bit 63 (the
+// tagged-word scheme of the gadgets) over the address, 32 bits of it on i386
+// and 48 elsewhere; a patched word is a host code pointer with bit 63 clear.
+//
+// So the tag has to be asked for. Without it a patched word passes for an
+// unpatched one when the low half of the host's pointer is the address being
+// entered, and that is no remote chance on i386: a host heap at 0xb56500000
+// shares its low half with 0x56555000, where 32-bit programs are loaded. The
+// source was then linked to a second target while still on the first one's list,
+// went on to the wrong code in the guest, and left the first list pointing at a
+// node that had been taken off the second: AOK crashed on it as the process
+// exited, about once in a hundred short scripts.
 JIT_LOOP_INLINE bool jit_loop_chain_matches(unsigned long *slot, guest_addr_t addr,
         enum jit_loop_guest g) {
     if (g == JIT_LOOP_AMD64 && !amd64_jit_chaining_enabled())
@@ -1017,7 +1024,7 @@ JIT_LOOP_INLINE bool jit_loop_chain_matches(unsigned long *slot, guest_addr_t ad
         return false;
     unsigned long word = __atomic_load_n(slot, __ATOMIC_RELAXED);
     if (g == JIT_LOOP_I386)
-        return (word & 0xffffffff) == addr;
+        return (word >> 63) != 0 && (word & 0xffffffff) == addr;
     return (word >> 63) != 0 && (word & 0xffffffffffffULL) == addr;
 }
 

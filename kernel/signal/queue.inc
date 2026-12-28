@@ -71,50 +71,44 @@ static bool wake_waiting_task(struct task *task, const struct wait_interruption 
         }
         __atomic_store_n(waiting_interrupt_flag, true, __ATOMIC_RELEASE);
     }
-    if (waiting_cond != NULL && waiting_lock != NULL) {
-        bool have_wait_lock = false;
-        bool acquired_wait_lock = false;
-        bool using_existing_wait_lock = false;
-        int wait_lock_status = pthread_mutex_trylock(&waiting_lock->m);
-        if (wait_lock_status == 0) {
-            have_wait_lock = true;
-            acquired_wait_lock = true;
-        } else if (wait_lock_status == EBUSY &&
-                   pthread_equal(waiting_lock->owner, pthread_self())) {
-            // The signal sender may already hold the mutex associated with the
-            // waiter (for example pids_lock during kill/wait interactions).
-            // In that case it is safe to notify directly while keeping the
-            // existing lock ownership.
-            have_wait_lock = true;
-            using_existing_wait_lock = true;
-        } else if (wait_lock_status == EBUSY) {
-            // Do not block on waiting_lock while holding waiting_cond_lock.
-            // The waiter clears waiting_cond/waiting_lock after
-            // pthread_cond_wait() returns, while still holding waiting_lock and
-            // then taking waiting_cond_lock. Holding waiting_cond_lock here and
-            // then blocking on waiting_lock deadlocks with that path.
-            memset(&task->waiting_cond_lock.owner, 0, sizeof(task->waiting_cond_lock.owner));
-            pthread_mutex_unlock(&task->waiting_cond_lock.m);
-
-            // Wait until the waiter either reaches pthread_cond_wait() and
-            // releases waiting_lock, or finishes the wait path entirely.
-            pthread_mutex_lock(&waiting_lock->m);
-            have_wait_lock = true;
-            acquired_wait_lock = true;
-
-            pthread_mutex_lock(&task->waiting_cond_lock.m);
-            task->waiting_cond_lock.owner = pthread_self();
-            if (task->waiting_cond != waiting_cond || task->waiting_lock != waiting_lock)
-                have_wait_lock = false;
-        }
-
-        if (have_wait_lock) {
+    // The notify has to come after the task is in pthread_cond_wait, which the
+    // waiter's own lock tells: it is held from before the wait is published until
+    // the wait has begun.
+    //
+    // That lock and its condition belong to what is waited on, a pipe or an
+    // eventfd, which may be freed as soon as the wait is over. They are there for
+    // certain only while waiting_cond_lock is held and the wait is still
+    // published, since the task cannot leave without unpublishing it. So this
+    // never sleeps on the waiter's lock: that needs waiting_cond_lock let go (the
+    // waiter takes it with its own lock held), and by the time the lock came, the
+    // pipe could be gone. A shell reading `$(...)` has the child close the pipe
+    // and send SIGCHLD at the same moment: the shell read the end of file, closed
+    // the pipe and freed it, and the child then took a lock in memory that was by
+    // now a translated block, leaving its thread ID in the block's links.
+    for (unsigned tries = 0; waiting_cond != NULL && waiting_lock != NULL; tries++) {
+        if (pthread_mutex_trylock(&waiting_lock->m) == 0) {
             notify(waiting_cond);
-            if (!using_existing_wait_lock)
-                pthread_mutex_unlock(&waiting_lock->m);
-        } else if (acquired_wait_lock && !using_existing_wait_lock) {
             pthread_mutex_unlock(&waiting_lock->m);
+            break;
         }
+        // The sender may hold that lock itself (pids_lock, when a child's end is
+        // told to a parent in wait), and then the wait has begun.
+        if (pthread_equal(waiting_lock->owner, pthread_self())) {
+            notify(waiting_cond);
+            break;
+        }
+        // Whoever has it needs a moment. The task may be the one, on its way in or
+        // out, and needs waiting_cond_lock to get out.
+        memset(&task->waiting_cond_lock.owner, 0, sizeof(task->waiting_cond_lock.owner));
+        pthread_mutex_unlock(&task->waiting_cond_lock.m);
+        if (tries < 20)
+            sched_yield();
+        else
+            nanosleep(&(struct timespec) {.tv_nsec = tries < 100 ? 20000 : 200000}, NULL);
+        pthread_mutex_lock(&task->waiting_cond_lock.m);
+        task->waiting_cond_lock.owner = pthread_self();
+        if (task->waiting_cond != waiting_cond || task->waiting_lock != waiting_lock)
+            break;
     }
 
     memset(&task->waiting_cond_lock.owner, 0, sizeof(task->waiting_cond_lock.owner));

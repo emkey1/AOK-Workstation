@@ -179,6 +179,8 @@ signal_restart_record.c        run
 signal_ignored_restart.c       run
 signal_process_wake_one.c      run
 wake_mask_isolation.c          run
+wait_object_freed.c            run
+i386_call_low_half.c           run=i386
 host_port_leak.c               run
 signal_handler_mask.c          run
 signal_dequeue_order.c         run

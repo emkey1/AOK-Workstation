@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-823 C programs in `tests/manual/`, of which **762 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+825 C programs in `tests/manual/`, of which **764 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -246,6 +246,7 @@ does not say what it is for.
 | `hello.c` | — | compile with cc -m32 -nostdlib |
 | `host_fd_limit.c` | yes | A guest may open as many files as its own limit allows, whatever soft limit the host started the emulator with. |
 | `host_port_leak.c` | yes | host_port_leak.c -- a guest thread that exits leaves no Mach port behind. |
+| `i386_call_low_half.c` | yes | A call returns to where it was made, whatever address it calls. |
 | `inaddr_any_iface.c` | yes | inaddr_any_iface: a listener bound to the wildcard address (0.0.0.0) must be reachable at EVERY IPv4 address the host currently has, and must stay... |
 | `inet_bind_conflict.c` | yes | Which binds collide on one port: the whole table, against Linux. |
 | `inet_nat_bind.c` | yes | Duplicate binds on a NAT'd loopback alias. |
@@ -647,6 +648,7 @@ does not say what it is for.
 | `virtgpu_node.c` | yes | /dev/dri/renderD128, the virtio-gpu render node (fs/virtgpu.c, #484), as Mesa's Venus driver and libdrm see it -- without Mesa: the sysfs identity... |
 | `wait_child_order.c` | yes | wait_child_order.c -- wait(-1) finds a process's children oldest first, and children handed to a new parent join the end of its list, in their order. |
 | `wait_clone_child.c` | yes | wait_clone_child.c -- which children a wait is for: a child that announces its exit with anything but SIGCHLD is a "clone child", and only... |
+| `wait_object_freed.c` | yes | What a thread waits on may be gone as soon as its wait is over, and a signal that arrives at that very moment must not touch it. |
 | `wake_mask_isolation.c` | yes | wake_mask_isolation.c -- one thread's interrupted wait must not change what any OTHER thread can be woken by. |
 | `wake_poke_lost.c` | yes | A blocking wait must end even when every wake poke to this task is lost. |
 | `wayfire_decoration_mode.c` | yes | wayfire_decoration_mode -- runs /AOK/tests/wayfire_decoration_mode.sh, which checks that start-wayland.sh gives Wayfire server-side title bars... |

@@ -679,7 +679,7 @@ static int realfs_fstatat(struct mount *mount, const char *path, struct stat *st
 
 // temporarily change directory and block other threads from doing so
 // useful for simulating mknodat on ios, dealing with long unix socket paths, etc
-lock_t fchdir_lock;
+static lock_t fchdir_lock = LOCK_INITIALIZER_NAMED("fchdir");
 static void lock_fchdir(int dirfd) {
     lock(&fchdir_lock, 0);
     fchdir(dirfd);
