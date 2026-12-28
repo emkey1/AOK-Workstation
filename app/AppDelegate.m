@@ -100,6 +100,8 @@ os_log_t ISHSuspendLog(void) {
     return log;
 }
 
+static const NSTimeInterval kISHBackgroundTimeUpSeconds = 5.0;
+
 // Runs `work` holding a background-task assertion, so iOS does not suspend us
 // partway through. Used for the boot mount phase: a fakefs mount opens a SQLite
 // connection and can run a whole migration pass, and being suspended inside one
@@ -121,6 +123,15 @@ void ISHRunHoldingBackgroundAssertion(NSString *name, void (^work)(void)) {
             [app endBackgroundTask:claimed];
     };
     task = [app beginBackgroundTaskWithName:name expirationHandler:endTask];
+    // Asked for once iOS has said that the background time is up, with four
+    // seconds left, it is given and its handler is never called; and iOS ends
+    // the app for not giving it back (0x2182bad2). Seen on an M4 iPad: the Wi-Fi
+    // changed 2.7 s after that, and the DNS refresh waited for a filesystem that
+    // was closed for the suspension. It holds nothing off by then in any case.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (app.backgroundTimeRemaining < kISHBackgroundTimeUpSeconds)
+            endTask();
+    });
     work();
     endTask();
 }
