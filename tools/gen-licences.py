@@ -155,6 +155,8 @@ def components():
          'MIT-Modern-Variant', 'https://www.zsh.org', ['deps/zsh/LICENCE']),
         ('components', 'dash', grab('deps/dash/configure.ac', r'AC_INIT\(\[dash\],\s*\[([^\]]+)\]'),
          'BSD-3-Clause', 'http://gondor.apana.org.au/~herbert/dash/', ['deps/dash/COPYING']),
+        ('components', 'lwIP', grab('deps/lwip/README.AOK', r'^lwIP ([\d.]+),'), 'BSD-3-Clause',
+         'https://savannah.nongnu.org/projects/lwip/', ['deps/lwip/COPYING']),
         ('components', 'libarchive', libarchive_version(), 'BSD-2-Clause',
          'https://www.libarchive.org', ['deps/libarchive/COPYING']),
         ('components', 'liblzma (XZ Utils)', lzma_v, '0BSD', 'https://tukaani.org/xz/',
