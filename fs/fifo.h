@@ -47,6 +47,8 @@ ssize_t fifo_file_write(struct fifo_file *fifo, struct fd *fd, const void *buf, 
 // leaving the bytes to be read; a write of what fits, which waits only for there
 // to be any room; and how much that is, waiting as it does.
 ssize_t fifo_file_look(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize, bool wait);
+// The bytes a look gave, taken now that they have gone on. Never waits.
+ssize_t fifo_file_take(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize);
 ssize_t fifo_file_put(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize, bool wait);
 ssize_t fifo_file_room(struct fifo_file *fifo, struct fd *fd, bool wait);
 int fifo_file_poll(struct fifo_file *fifo, struct fd *fd);

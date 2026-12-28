@@ -1059,9 +1059,13 @@ static int fuse_dev_notify(struct fuse_conn *conn, int code, const char *body, s
 // and corrects the length afterwards in its own memory, which on Linux is what
 // the pipe holds. Here the pipe has the bytes as they were (do_vmsplice), so
 // the length is taken from what the daemon asks to have moved.
+bool fuse_dev_is(struct fd *fd) {
+    return fd->ops == &fuse_dev.fd;
+}
+
 void fuse_dev_spliced(struct fd *fd, void *buf, size_t size) {
     struct fuse_out_header hdr;
-    if (fd->ops != &fuse_dev.fd || size < sizeof(hdr))
+    if (!fuse_dev_is(fd) || size < sizeof(hdr))
         return;
     memcpy(&hdr, buf, sizeof(hdr));
     if (hdr.len > size) {

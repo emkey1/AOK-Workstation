@@ -88,6 +88,68 @@ static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off
     return res;
 }
 
+// splice(2) out of a pipe: what the output takes leaves the pipe, and the rest
+// stays there. So each chunk is looked at, written, and only then taken, by as
+// much as went: a pipe cannot be given back what a full socket refused, which was
+// lost while this read first and wrote after. (in_fd's lock keeps another splice
+// of the same pipe from taking what this one has looked at.) It goes on for as
+// long as the pipe has something, and waits for that only at the start.
+static dword_t pipe_copy_out(struct fd *in_fd, struct fd *out_fd, off_t_ *out_off, uint64_t count, bool wait) {
+    struct fifo_file *fifo = fifo_of(in_fd);
+    // A FUSE answer is one message, however long, and one that is refused is gone.
+    const bool message = fuse_dev_is(out_fd);
+    const size_t most = message ? 1 << 20 : 65536;
+    const size_t bufsize = count < most ? (size_t) count : most;
+    char *buf = malloc(bufsize);
+    if (buf == NULL)
+        return _ENOMEM;
+    dword_t total = 0;
+    int err = 0;
+    TASK_MAY_BLOCK {
+        while (total < count && err == 0) {
+            const size_t want = count - total < bufsize ? (size_t) (count - total) : bufsize;
+            const bool stay = wait && total == 0 && !(in_fd->flags & O_NONBLOCK_);
+            lock(&in_fd->lock, 0);
+            ssize_t there = fifo != NULL ? fifo_file_look(fifo, in_fd, buf, want, stay) :
+                realfs_pipe_look(in_fd, buf, want, stay);
+            size_t went = 0;
+            if (there <= 0)
+                err = there < 0 ? (int) there : 1;
+            else if (total == 0 && (uint64_t) there == count)
+                fuse_dev_spliced(out_fd, buf, (size_t) there);
+            while (there > 0 && went < (size_t) there) {
+                ssize_t n = copy_write_chunk(out_fd, buf + went, (size_t) there - went, out_off, wait);
+                if (n <= 0) {
+                    err = n < 0 ? (int) n : 1;
+                    break;
+                }
+                io_account_write(out_fd, n);
+                went += (size_t) n;
+            }
+            const size_t take = message && there > 0 ? (size_t) there : went;
+            for (size_t taken = 0; taken < take;) {
+                ssize_t n = fifo != NULL ? fifo_file_take(fifo, in_fd, buf, take - taken) :
+                    realfs_pipe_take(in_fd, buf, take - taken);
+                if (n <= 0)
+                    break;
+                io_account_read(in_fd, n);
+                taken += (size_t) n;
+            }
+            unlock(&in_fd->lock);
+            total += (dword_t) went;
+            if (message || signal_fatal_pending() || checkpoint_freeze_pending())
+                break;
+        }
+    }
+    free(buf);
+    if (total > 0) {
+        notify_fd(in_fd, FAN_ACCESS_);
+        notify_fd(out_fd, FAN_MODIFY_);
+        return total;
+    }
+    return err < 0 ? (dword_t) err : 0;
+}
+
 // Shared engine for sendfile(), splice() and copy_file_range(): move up to
 // count bytes from in_fd to out_fd through a host bounce buffer. in_off/out_off
 // are host copies of the caller's offsets (NULL = use the fd's current
@@ -125,6 +187,8 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
         if (count > (uint64_t) room)
             count = (uint64_t) room;
     }
+    if (fifo_of(in_fd) != NULL || pipe_is_host(in_fd))
+        return pipe_copy_out(in_fd, out_fd, out_off, count, wait);
 
     size_t bufsize = count < 65536 ? (size_t) count : 65536;
     char *buf = malloc(bufsize);
@@ -172,8 +236,6 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
             if (nr < 0) { err = (int) nr; break; }
             if (nr == 0) break; // EOF on the input
             io_account_read(in_fd, nr);
-            if (total == 0 && (uint64_t) nr == count && S_ISFIFO(in_fd->type))
-                fuse_dev_spliced(out_fd, buf, (size_t) nr);
             // Drain the whole chunk: a pipe/socket output can take it in
             // several short writes. Anything that still can't be written must
             // be "given back" to the input by rewinding its position, or those

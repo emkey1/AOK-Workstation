@@ -1030,6 +1030,10 @@ ssize_t realfs_pipe_look(struct fd *fd, void *buf, size_t bufsize, bool wait) {
     return realfs_read_waiting(fd, buf, bufsize, true, wait);
 }
 
+ssize_t realfs_pipe_take(struct fd *fd, void *buf, size_t bufsize) {
+    return realfs_read_waiting(fd, buf, bufsize, false, false);
+}
+
 static ssize_t realfs_write_some(struct fd *fd, const void *buf, size_t bufsize, bool wait);
 
 // A write to a pipe that waits is over once all of it is written, but for a signal

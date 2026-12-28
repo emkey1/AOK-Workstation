@@ -337,6 +337,10 @@ ssize_t fifo_file_look(struct fifo_file *fifo, struct fd *fd, void *buf, size_t 
     return fifo_file_get(fifo, fd, buf, bufsize, false, wait);
 }
 
+ssize_t fifo_file_take(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize) {
+    return fifo_file_get(fifo, fd, buf, bufsize, true, false);
+}
+
 // `buf` NULL is a write of nothing, to be told of the room for it. `all` false
 // is content with part.
 static ssize_t fifo_file_add(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize,
