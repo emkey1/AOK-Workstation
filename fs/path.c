@@ -20,6 +20,26 @@ static int path_prefix_mount_id(const char *path, size_t len) {
     return id;
 }
 
+// `path`, `len` bytes of it, ends in a name of more than NAME_MAX bytes. Is that
+// more than its filesystem takes? A host's own files may have such names (see
+// DIR_ENTRY_NAME_SIZE), so a mount of them speaks for itself, and one that is there
+// all the same can be opened and removed.
+static bool path_name_too_long(const char *path, size_t len) {
+    char trimmed[MAX_PATH];
+    if (len >= sizeof(trimmed))
+        return true;
+    memcpy(trimmed, path, len);
+    trimmed[len] = '\0';
+    struct mount *mount = find_mount_and_trim_path(trimmed);
+    if (mount == NULL)
+        return false;
+    struct statbuf stat;
+    bool limited = mount->fs == &fakefs || mount->fs == &tmpfs || mount->fs == &devtmpfs || mount->fs == &overlayfs;
+    bool too_long = limited && mount_stat_owner(mount, trimmed, &stat) < 0;
+    mount_release(mount);
+    return too_long;
+}
+
 // Linux's may_follow_link, with fs.protected_symlinks set: the last link of a
 // path, in a sticky directory anybody may write to, is followed only if it is
 // the caller's or the directory's owner's.
@@ -125,6 +145,8 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
             p++;
 
         if (n == 0)
+            return _ENAMETOOLONG;
+        if (o - c > NAME_MAX && path_name_too_long(out, (size_t) (o - out)))
             return _ENAMETOOLONG;
 
         // MOUNT_STAGING_DIR, at the top of the real root, is where detached

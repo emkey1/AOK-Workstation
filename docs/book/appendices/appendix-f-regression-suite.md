@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-835 C programs in `tests/manual/`, of which **774 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+836 C programs in `tests/manual/`, of which **775 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -164,6 +164,7 @@ does not say what it is for.
 | `exec_standin_trap.c` | yes | A shell that execs a program which traps a signal: the pid is that program on Linux, so a trapped SIGTERM or SIGHUP leaves it running until its... |
 | `execve_arg_max.c` | yes | execve() takes as much argument and environment text as Linux's stack-based limit allows. |
 | `execve_null_argv.c` | yes | execve with argv == NULL runs the program, as Linux runs it, instead of failing with EFAULT. |
+| `exited_tasks_freed.c` | yes | A process that ended, and a thread, leave nothing behind in the emulator. |
 | `fakefs_casefold.c` | yes | Regression test for fakefs case sensitivity on case-insensitive hosts. |
 | `fakefs_inode_alias.c` | yes | Regression test for fakefs inode aliasing, and for the unremovable entry it used to leave behind. |
 | `fakefs_type_race.c` | yes | Regression test for a fakefs metadata/host-filesystem entry-type race. |
@@ -267,10 +268,9 @@ does not say what it is for.
 | `ipc_namespace.c` | yes | ipc_namespace.c -- IPC namespaces (unshare and clone with CLONE_NEWIPC), and the rest of unshare(2)'s flag rules. |
 | `itimer_prof_rate.c` | yes | ITIMER_PROF and ITIMER_VIRTUAL fire once per interval of the process's CPU time -- at the rate asked for, not a fraction of it. |
 | `jit_bench.c` | yes | jit_bench.c -- the two compute workloads jit_fuse_ab.sh drives, in the two shapes the JIT's control-flow machinery is actually sensitive to. |
-| `exited_tasks_freed.c` | yes | A process that ended, and a thread, leave nothing behind in the emulator, however they ended. |
-| `jit_idle_drop.c` | yes | A program that runs nothing gives its translated code back, and one whose code is taken while it runs does not notice. |
 | `jit_cache_switch.c` | yes | /proc/ish/jit_cache, the switch behind the app's "Cache Translated Code" setting: translated code kept beyond the process that made it... |
 | `jit_fork_inherit.c` | yes | A forked child runs the code its memory holds, whatever the parent's JIT has. |
+| `jit_idle_drop.c` | yes | A program that runs nothing gives its translated code back, and one whose code is taken while it runs does not notice. |
 | `jit_null_dispatch.c` | yes | A dispatch through a null gadget or code pointer (PC=0) is recovered on the guest's own thread: the guest carries on, with its state intact. |
 | `jit_writer_starvation.c` | yes | A compute-bound thread must not stall its siblings for seconds. |
 | `kcmp.c` | yes | kcmp(2): compare whether two processes share a kernel resource. systemd uses KCMP_FILE heavily (fd-store dedup, serialization across re-exec); AOK... |
@@ -330,6 +330,7 @@ does not say what it is for.
 | `multicast_groups.c` | yes | Multicast groups, joined and left by each of Linux's three sets of options: IP_ADD_MEMBERSHIP and IPV6_ADD_MEMBERSHIP, IPv4's with a source, and... |
 | `name_replace_race.c` | yes | A name that is always there is always found, whole: processes look a file up while others replace it by rename, and none may miss it, or be told... |
 | `name_to_handle_at.c` | yes | name_to_handle_at / open_by_handle_at must return a clean errno on amd64. |
+| `name_too_long.c` | yes | A name of more than 255 bytes is ENAMETOOLONG, wherever a path is taken. |
 | `names_fair.c` | yes | Looking a file up gets its turn while other threads make and remove files without a pause. AOK keeps names under one lock, which lookups share;... |
 | `namespace_errno.c` | yes | What clone() and unshare() answer, as root, for each namespace flag. |
 | `native_abort.c` | yes | abort() in a native program ends the program, not the emulator. |

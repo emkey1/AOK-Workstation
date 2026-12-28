@@ -162,7 +162,8 @@ found:
     }
     if (err < 0)
         proc_entry_cleanup(entry);
-    return err;
+    // No name here is that long, and Linux says no more than that it is not there.
+    return err == _ENAMETOOLONG ? _ENOENT : err;
 }
 
 extern const struct fd_ops procfs_fdops;
