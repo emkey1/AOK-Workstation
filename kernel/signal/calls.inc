@@ -18,7 +18,10 @@ struct sighand *sighand_copy(struct sighand *sighand) {
     struct sighand *new_sighand = sighand_new();
     if (new_sighand == NULL)
         return NULL;
+    // Whole: another thread may be setting one.
+    lock_brief(&sighand->lock, 0);
     memcpy(new_sighand->action, sighand->action, sizeof(new_sighand->action));
+    unlock(&sighand->lock);
     return new_sighand;
 }
 
@@ -32,27 +35,58 @@ void sighand_release(struct sighand *sighand) {
     }
 }
 
+// What is ignored from now on is not kept either, wherever in the process it waits,
+// blocked or not: Linux's do_sigaction flushes it. Kept, it was delivered once
+// there was a handler again.
+static void signal_flush_ignored(int sig) {
+    struct sighand *sighand = current->sighand;
+    struct tgroup *group = current->group;
+    struct group_snapshot snap = {};
+    // (Only a process with threads has anywhere else to look.)
+    bool threads = __atomic_load_n(&group->threads.next, __ATOMIC_RELAXED) !=
+        __atomic_load_n(&group->threads.prev, __ATOMIC_RELAXED);
+    bool taken = threads && group_snapshot_take(group, NULL, &snap);
+    lock_brief(&sighand->lock, 0);
+    // Unless another thread has given it a handler since.
+    if (signal_action(sighand, sig) == SIGNAL_IGNORE) {
+        signal_flush_queue_locked(&sighand->queue, &sighand->pending, sig_mask(sig));
+        signal_flush_queue_locked(&current->queue, &current->pending, sig_mask(sig));
+        for (size_t i = 0; taken && i < snap.count; i++) {
+            if (snap.members[i]->sighand == sighand)
+                signal_flush_queue_locked(&snap.members[i]->queue, &snap.members[i]->pending, sig_mask(sig));
+        }
+    }
+    unlock(&sighand->lock);
+    if (taken)
+        group_snapshot_release(&snap);
+}
+
 static int do_sigaction(int sig, const struct sigaction_ *action, struct sigaction_ *oldaction) {
     // (Below 1 as well: a number from the guest with its top bit set is a
     // negative one here, and would be a slot in front of the table.)
     if (sig < 1 || sig >= NUM_SIGS)
         return _EINVAL;
-    if (!signal_is_blockable(sig))
+    // Those two cannot be changed. That they are at their default can be read.
+    if (action != NULL && !signal_is_blockable(sig))
         return _EINVAL;
 
     struct sighand *sighand = current->sighand;
-    lock(&sighand->lock, 0);
-    struct sigaction_ prev_action = sighand->action[sig];
-    if (oldaction)
-        *oldaction = prev_action;
-    if (action) {
+    bool ignored = false;
+    lock_brief(&sighand->lock, 0);
+    if (oldaction != NULL)
+        *oldaction = sighand->action[sig];
+    if (action != NULL) {
         sighand->action[sig] = *action;
+        sighand->action[sig].flags &= SA_KNOWN_;
         // As Linux's do_sigaction does. A handler's mask is added to the
         // blocked set while it runs, and one built with sigfillset -- common --
         // held back a SIGKILL until the handler returned.
         sighand->action[sig].mask &= ~UNBLOCKABLE_MASK;
+        ignored = signal_action(sighand, sig) == SIGNAL_IGNORE;
     }
     unlock(&sighand->lock);
+    if (ignored)
+        signal_flush_ignored(sig);
     return 0;
 }
 

@@ -170,6 +170,7 @@ dup_together.c                 run
 shared_between_threads.c       run
 pipe_whole_writes.c            run
 opened_for_reading.c           run
+sigaction_rules.c              run
 sigmask_race.c                 run
 signal_core.c                  run
 fp_env.c                       run

@@ -21,6 +21,11 @@ typedef qword_t sigset_t_;
 #define SA_RESTART_ 0x10000000
 #define SA_NODEFER_ 0x40000000
 #define SA_RESETHAND_ 0x80000000
+#define SA_EXPOSE_TAGBITS_ 0x00000800
+#define SA_RESTORER_ 0x04000000
+// The rest are cleared, which is how a program finds out what there is.
+#define SA_KNOWN_ (SA_NOCLDSTOP_ | SA_NOCLDWAIT_ | SA_SIGINFO_ | SA_ONSTACK_ | SA_RESTART_ | SA_NODEFER_ | \
+        SA_RESETHAND_ | SA_EXPOSE_TAGBITS_ | SA_RESTORER_)
 
 struct sigaction_ {
     guest_addr_t handler;

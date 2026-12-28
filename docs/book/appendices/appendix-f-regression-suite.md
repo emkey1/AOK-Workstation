@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-825 C programs in `tests/manual/`, of which **764 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+826 C programs in `tests/manual/`, of which **765 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -513,6 +513,7 @@ does not say what it is for.
 | `sgid_inherit.c` | yes | A setgid directory hands its group to everything created inside it. |
 | `shared_between_threads.c` | yes | What several threads use at once and only one of them may change at a time: the position of an open file, its flags, the lines of a /proc file and... |
 | `shm_rmid_attach.c` | yes | SysV shm: a segment marked IPC_RMID stays attachable for as long as it exists. |
+| `sigaction_rules.c` | yes | What sigaction(2) does besides setting a handler: a signal that is ignored from now on is dropped where it waits, blocked or not, on the process... |
 | `sigchld_disposition.c` | yes | What a parent's SIGCHLD disposition changes about its children. |
 | `sigmask_race.c` | yes | Signals sent while their thread is changing its mask. |
 | `signal.c` | — | A SIGILL handler with SA_SIGINFO catches a ud2 and prints the signal, its code and its address. |

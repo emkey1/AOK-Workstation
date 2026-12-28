@@ -474,8 +474,8 @@ static int __do_execve_body(const struct exec_file *exe, struct exec_args argv, 
     lock(&current->sighand->lock, 0);
     for (int sig = 0; sig < NUM_SIGS; sig++) {
         struct sigaction_ *action = &current->sighand->action[sig];
-        if (action->handler != SIG_IGN_)
-            action->handler = SIG_DFL_;
+        // (What is ignored stays so, but with nothing else of what was set.)
+        *action = (struct sigaction_) {.handler = action->handler == SIG_IGN_ ? SIG_IGN_ : SIG_DFL_};
     }
     current->altstack = 0;
     current->altstack_size = 0;

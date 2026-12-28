@@ -1406,13 +1406,18 @@ noreturn void do_exit(struct task *task, int status) {
     unlock(&task->general_lock);
     ipc_ns_release(dead_ipc);
 
+    // With the lock: another thread that has just set a signal to be ignored may
+    // be dropping it from this queue (signal_flush_ignored).
     if (old_sighand != NULL)
-        sighand_release(old_sighand);
-
+        lock(&old_sighand->lock, 0);
     struct sigqueue *sigqueue, *sigqueue_tmp;
     list_for_each_entry_safe(&task->queue, sigqueue, sigqueue_tmp, queue) {
         list_remove(&sigqueue->queue);
         free(sigqueue);
+    }
+    if (old_sighand != NULL) {
+        unlock(&old_sighand->lock);
+        sighand_release(old_sighand);
     }
 
     session_tty_let_go(&tty_left);

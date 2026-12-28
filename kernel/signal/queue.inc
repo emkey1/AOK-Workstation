@@ -188,9 +188,6 @@ static bool signal_is_synchronous_trap(int sig) {
 int signal_action(struct sighand *sighand, int sig) {
     if (signal_is_blockable(sig)) {
         struct sigaction_ *action = &sighand->action[sig];
-        if(sig > 63)
-            return SIGNAL_IGNORE;
-        
         if (action->handler == SIG_IGN_)
             return SIGNAL_IGNORE;
         if (action->handler != SIG_DFL_)
