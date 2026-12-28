@@ -108,6 +108,15 @@ int access_check_file(struct statbuf *stat, int check, struct mount *mount, cons
     return err;
 }
 
+// RLIMIT_FSIZE is for a file made longer without a write, too: truncate, ftruncate
+// and fallocate.
+static int fsize_limit_grow(const struct statbuf *stat, off_t_ size) {
+    if (size < 0 || (uint64_t) size <= stat->size || (uint64_t) size <= rlimit(RLIMIT_FSIZE_))
+        return 0;
+    send_signal(current, SIGXFSZ_, SIGINFO_NIL);
+    return _EFBIG;
+}
+
 // Linux's setattr_prepare(): chmod and chown are owner-or-privileged
 // operations regardless of the file's mode bits, while a size change is an
 // ordinary write. We used to apply no check at all here, so any process could
@@ -175,7 +184,10 @@ int setattr_check(struct statbuf *stat, struct attr *attr, struct mount *mount, 
                 return 0;
             return _EPERM;
         case attr_size:
-            return access_check_file(stat, AC_W, mount, path, fd);
+        {
+            int err = access_check_file(stat, AC_W, mount, path, fd);
+            return err < 0 ? err : fsize_limit_grow(stat, attr->size);
+        }
     }
     return 0;
 }
@@ -354,8 +366,8 @@ static fd_t sys_openat_norm(fd_t at_f, guest_addr_t path_addr, dword_t flags, mo
         goto out;
     // open(O_TRUNC) truncates, and so drops what a truncate drops -- measured
     // on 6.12, a 4755 file opened O_TRUNC by uid 1000 is 0755 before anything
-    // is written. Harmless on a file this open just created.
-    if ((flags & O_TRUNC_) && S_ISREG(fd->type))
+    // is written. Not of a file this open made: creat(path, 02755) keeps the bit.
+    if ((flags & O_TRUNC_) && !fd->created && S_ISREG(fd->type))
         file_remove_privs_now(fd);
     fd_t installed = f_install(fd, flags);
     amd64_as_source_trace_open(installed, path, flags);

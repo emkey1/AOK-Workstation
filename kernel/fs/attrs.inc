@@ -372,6 +372,9 @@ static int fsetattr_untold(struct fd *fd, struct attr attr) {
             return _EINVAL;
         if (fd->landlock_no_truncate)
             return _EACCES;
+        err = fsize_limit_grow(&stat, attr.size);
+        if (err < 0)
+            return err;
     } else {
         err = setattr_check(&stat, &attr, fd->mount, NULL, fd);
         if (err < 0)

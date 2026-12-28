@@ -36,7 +36,7 @@ inventory, generated from `fs/proc/ish.c`.
 - `/proc/ish/ips` (file)
 - `/proc/ish/jit_cache` (file)
 - `/proc/ish/jit_fault` (file)
-- `/proc/ish/jit_idle` (file): how long a program may not run before its translated code is given back, in seconds, and how much has been. Write a number to set it, `0` for never, or `drop` to give all of it back now.
+- `/proc/ish/jit_idle` (file)
 - `/proc/ish/jit_inherit` (file)
 - `/proc/ish/jit_timing` (file)
 - `/proc/ish/languages` (file)
@@ -49,7 +49,7 @@ inventory, generated from `fs/proc/ish.c`.
 - `/proc/ish/snapshot` (file)
 - `/proc/ish/swap` (file)
 - `/proc/ish/swap_evict` (file)
-- `/proc/ish/task_structs` (file): how many processes and threads the kernel holds a structure for. A few more than there are, for two seconds after some have ended.
+- `/proc/ish/task_structs` (file)
 - `/proc/ish/thermal_state` (file)
 - `/proc/ish/timezone` (file)
 - `/proc/ish/version` (file)

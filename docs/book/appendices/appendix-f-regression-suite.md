@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-844 C programs in `tests/manual/`, of which **783 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+846 C programs in `tests/manual/`, of which **785 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -122,6 +122,7 @@ does not say what it is for.
 | `copy_short.c` | yes | read(2) and write(2) with a buffer that is only partly there, and a TCP connect to port 0. |
 | `counter_ns.c` | yes | counter_ns.c -- the guest's cycle counter: x86 RDTSC (i386: EDX:EAX; amd64: RAX/RDX, their upper halves zero), arm64 MRS CNTVCT_EL0 with... |
 | `cpu_count_agree.c` | yes | The CPU counts are shaped like Linux's: the CPUs online, and the ones this task may run on. |
+| `creat_setgid.c` | yes | A new file keeps the set-id bits it was made with, O_TRUNC or not. |
 | `create_eexist_first.c` | yes | Creating a name that already exists, in a directory you cannot write. |
 | `creds_groups_access.c` | yes | Supplementary groups past the old 32 cap, and the one execute rule root does not get to bypass. |
 | `cross_process_state.c` | yes | Four things that cross a process boundary, and were all found correct. |
@@ -209,6 +210,7 @@ does not say what it is for.
 | `fs_permission_rules.c` | yes | Five permission and path-resolution rules AOK got wrong, two of them security-relevant and two of them plainly visible at a shell prompt. |
 | `fs_remove_enoent_order.c` | yes | Which wins when the parent directory is unwritable: the permission check, or the fact that the final component is not there? |
 | `fs_symlink_trailing_slash.c` | yes | A trailing slash on a name whose FINAL component is a symlink. |
+| `fsize_limit_grow.c` | yes | RLIMIT_FSIZE holds for truncate, ftruncate and fallocate, not only for write. |
 | `fsopen_move_mount.c` | yes | The "new mount API" (fsopen/fsconfig/fsmount/move_mount, kernel 5.2+): before this fix all four were silent ENOSYS stubs, so systemd >= 254's... |
 | `fstatfs_anon.c` | yes | What fstatfs(2) says a descriptor with no path is on. |
 | `ftruncate_fd_mode.c` | yes | ftruncate(2) takes its permission from the DESCRIPTOR, not from the inode's mode bits. Linux's do_sys_ftruncate checks only FMODE_WRITE, and... |

@@ -161,7 +161,9 @@ x86/x86_ud_siginfo.c           run=x86
 x86/x86_prefetch.c             run=x86
 x86/x86_signal_entry_flags.c   run=x86
 x86/x86_cpuid_xgetbv.c         run=x86
+creat_setgid.c                  run
 fd_lookup_race.c               run
+fsize_limit_grow.c              run
 getppid_moves.c                run
 inotify_directory_first.c       run
 name_too_long.c                 run
