@@ -194,6 +194,7 @@ text_busy.c                     run
 uname_clean.c                   run
 vector_lengths.c                run
 file_call_errors.c              run
+proc_stat_while_ending.c        run
 process_call_errors.c           run
 socket_call_errors.c            run
 wake_mask_isolation.c          run

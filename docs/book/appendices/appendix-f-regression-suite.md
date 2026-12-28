@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-850 C programs in `tests/manual/`, of which **789 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+851 C programs in `tests/manual/`, of which **790 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -443,6 +443,7 @@ does not say what it is for.
 | `proc_read_writeonly.c` | yes | proc_read_writeonly.c -- reading binfmt_misc's write-only `register` is EINVAL, not an app abort |
 | `proc_readdir_tgid.c` | yes | proc_readdir_tgid -- /proc lists processes, not threads. |
 | `proc_stat_monotonic.c` | yes | proc_stat_monotonic -- /proc/stat's CPU counters must never go backward, and must add up to the time that passed. |
+| `proc_stat_while_ending.c` | yes | A process on its way out is still there to be read about. |
 | `proc_status_signals.c` | yes | /proc/PID/status read while that process takes signals. |
 | `proc_sys_keys.c` | yes | The /proc/sys keys a kernel acts on, and the files of /proc/<pid> that say how a process is limited and charged. |
 | `proc_uptime_clock.c` | yes | proc_uptime_clock -- /proc/uptime runs on a monotonic clock with sub-second resolution, and agrees with btime and sysinfo(2). |

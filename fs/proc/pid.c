@@ -93,6 +93,11 @@ static bool proc_task_ended(struct task *task) {
 static bool proc_task_going(struct task *task) {
     return task->exiting && !proc_task_ended(task);
 }
+// The same of a thread that is not its process's main one, which is gone when it
+// has ended, and its process may be with it.
+static bool proc_thread_going(struct task *task) {
+    return proc_task_going(task) && !task_is_leader(task);
+}
 
 // How many threads its process has, the ended main one among them. Caller holds
 // pids_lock.
@@ -331,16 +336,18 @@ static unsigned long long proc_ticks_from_timeval(struct timeval_ tv) {
 }
 
 // A zombie is still shown: it is what ps reports as state Z, and the only way
-// a monitor learns something exited and was never reaped. Only a task that is
-// mid-exit and not yet a zombie is refused, because its fields are still
-// changing under us. The files that need a live address space (exe, maps, mem,
-// fd) keep the stricter guard -- Linux has nothing to show for those either.
+// a monitor learns something exited and was never reaped. So is one that is on
+// its way there, which with a large address space to unmap takes a while: who
+// waits for state Z by reading this was told ESRCH, as if the process had been
+// waited for already. It has no memory to show by then, and stat, statm, status
+// and comm need none. The files that do (exe, maps, mem, fd) keep the stricter
+// guard -- Linux has nothing to show for those either.
 static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     const char *kname;
     if (pid_is_kthread((dword_t) entry->pid, &kname))
         return proc_kthread_stat(entry->pid, kname, buf);
     struct task *task = proc_get_task(entry);
-    if ((task == NULL) || proc_task_going(task)) {
+    if ((task == NULL) || proc_thread_going(task)) {
         proc_put_task(task);
         return _ESRCH;
     }
@@ -392,12 +399,7 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     // process (do_task_stat's `permitted`): with the layout randomized they
     // are what an attacker would need to know.
     bool permitted = task_ptrace_may_access(task, PTRACE_MODE_READ_ | PTRACE_MODE_FSCREDS_);
-    if (!task_lock_unless_exiting(task)) {
-        if (mm != NULL)
-            mm_release(mm);
-        proc_put_task(task);
-        return _ESRCH;
-    }
+    bool locked = task_lock_unless_exiting(task);
     if (mm != NULL && permitted) {
         // All six whole: a 64-bit guest's addresses do not fit addr_t.
         stack_start = mm->stack_start;
@@ -413,7 +415,8 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     pid = task->pid;
     strncpy(comm, task->comm, sizeof(task->comm));
     comm[sizeof(task->comm)] = '\0';
-    unlock(&task->general_lock);
+    if (locked)
+        unlock(&task->general_lock);
 
     complex_lockt(&pids_lock, 1);
     lock(&task->group->lock, 0);
@@ -691,7 +694,7 @@ static int proc_pid_statm_show(struct proc_entry *entry, struct proc_data *buf) 
         return 0;
     }
     struct task *task = proc_get_task(entry);
-    if ((task == NULL) || proc_task_going(task)) {
+    if ((task == NULL) || proc_thread_going(task)) {
         proc_put_task(task);
         return _ESRCH;
     }
@@ -833,19 +836,17 @@ static int proc_pid_comm_show(struct proc_entry *entry, struct proc_data *buf) {
         return 0;
     }
     struct task *task = proc_get_task(entry);
-    if ((task == NULL) || proc_task_going(task)) {
+    if ((task == NULL) || proc_thread_going(task)) {
         proc_put_task(task);
         return _ESRCH;
     }
 
     char name[sizeof(task->comm) + 1];
-    if (!task_lock_unless_exiting(task)) {
-        proc_put_task(task);
-        return _ESRCH;
-    }
+    bool locked = task_lock_unless_exiting(task);
     strncpy(name, task->comm, sizeof(task->comm));
     name[sizeof(task->comm)] = '\0';
-    unlock(&task->general_lock);
+    if (locked)
+        unlock(&task->general_lock);
 
     proc_printf(buf, "%s\n", name);
     proc_put_task(task);
@@ -968,7 +969,7 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     if (pid_is_kthread((dword_t) entry->pid, &kname))
         return proc_kthread_status(entry->pid, kname, buf);
     struct task *task = proc_get_task(entry);
-    if ((task == NULL) || proc_task_going(task)) {
+    if ((task == NULL) || proc_thread_going(task)) {
         proc_put_task(task);
         return _ESRCH;
     }
@@ -1036,10 +1037,8 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     }
     const unsigned long page_kb = PAGE_SIZE / 1024;
 
-    if (!task_lock_unless_exiting(task)) {
-        proc_put_task(task);
-        return _ESRCH;
-    }
+    // Without it, the task is letting go of what it had (see stat, above).
+    bool locked = task_lock_unless_exiting(task);
     lock(&task->ptrace.lock, 0);
     bool traced_stop = task->ptrace.stopped;
     unlock(&task->ptrace.lock);
@@ -1052,7 +1051,7 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     proc_printf(buf, "Name:\t%s\n", task->comm);
     // The only place a process's umask is seen from outside. It lives on the
     // (possibly shared) fs_info, not the task, and goes with it.
-    if (task->fs != NULL) {
+    if (locked && task->fs != NULL) {
         lock(&task->fs->lock, 0);
         mode_t_ umask = task->fs->umask;
         unlock(&task->fs->lock);
@@ -1081,7 +1080,7 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     proc_show_ns_ids(buf, "NSpgid", task, task->group->pgid);
     proc_show_ns_ids(buf, "NSsid", task, task->group->sid);
     // (Nothing of memory it no longer has.)
-    if (!zombie) {
+    if (!zombie && locked) {
         proc_printf(buf, "VmPeak:\t%lu kB\n", (unsigned long) usage.vm_peak * page_kb);
         proc_printf(buf, "VmSize:\t%lu kB\n", (unsigned long) usage.vm * page_kb);
         proc_printf(buf, "VmLck:\t%lu kB\n", (unsigned long) usage.locked * page_kb);
@@ -1147,7 +1146,8 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     proc_printf(buf, "nonvoluntary_ctxt_switches:\t0\n");
 
     unlock(&task->group->lock);
-    unlock(&task->general_lock);
+    if (locked)
+        unlock(&task->general_lock);
     proc_put_task(task);
     return 0;
 }
