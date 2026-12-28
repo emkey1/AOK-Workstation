@@ -1056,6 +1056,15 @@ again:
             mount_release(mount);
             return ERR_PTR(_EACCES);
         }
+        // O_DIRECTORY on anything else is refused before the file is looked at any
+        // further, as in Linux: before its permissions, before ELOOP for a link,
+        // and before the open itself. `rm -r` and the like try each name this way,
+        // and at a FIFO waited for a writer.
+        if ((flags & O_DIRECTORY_) && !S_ISDIR(stat.mode)) {
+            names_drop(&names);
+            mount_release(mount);
+            return ERR_PTR(_ENOTDIR);
+        }
         // O_NOFOLLOW: a final symlink we deliberately did not resolve is an
         // error -- unless O_PATH is also set, in which case Linux opens the
         // symlink ITSELF (fstat sees S_IFLNK, readlinkat(fd, "") returns the

@@ -239,6 +239,7 @@ tty_hangup_leader_only.c       run
 create_eexist_first.c          run root
 fs_create_trailing_slash.c     run
 fs_open_creat_isdir.c          run
+open_directory_only.c          run
 fs_symlink_trailing_slash.c    run
 fs_final_dot_order.c           run
 fs_nofollow_trailing_slash.c   run

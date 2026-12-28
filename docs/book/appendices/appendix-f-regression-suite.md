@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-827 C programs in `tests/manual/`, of which **766 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+828 C programs in `tests/manual/`, of which **767 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -369,6 +369,7 @@ does not say what it is for.
 | `opath_proc_nameless.c` | yes | opath_proc_nameless.c -- O_PATH through /proc/self/fd/N on what has no name to reopen by: a pipe, a socket, an eventfd, a directory removed while... |
 | `opath_symlink_change.c` | yes | Changing a symlink through a descriptor that holds it (O_PATH \| O_NOFOLLOW): by its /proc/self/fd link, and with AT_EMPTY_PATH. |
 | `opath_symlink_pidfd_wait.c` | yes | O_PATH symlink fds + waitid(P_PIDFD): the systemd >= 260 boot layer after statx_mnt_id_timerfd. |
+| `open_directory_only.c` | yes | O_DIRECTORY opens a directory or nothing, and never waits. |
 | `open_flag_bits.c` | yes | open(2) with bits that are no flag, or no permission. Linux drops them in open and openat, and openat2 refuses them. |
 | `open_tmpfile.c` | yes | O_TMPFILE: a file with no name, on the filesystem holding a directory, that linkat may give one later. It was refused (EOPNOTSUPP) on every AOK... |
 | `openat2_resolve.c` | yes | openat2's RESOLVE_* constraints. |
