@@ -168,6 +168,7 @@ poll_look.c                    run
 poll_same_files.c              run
 nonblock_flips.c               run
 dup_together.c                 run
+setpgid_order.c                 run
 shared_between_threads.c       run
 pipe_whole_writes.c            run
 opened_for_reading.c           run

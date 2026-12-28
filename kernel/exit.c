@@ -2276,6 +2276,9 @@ dword_t sys_wait4_guest(pid_t_ id, guest_addr_t status_addr, dword_t options, gu
     // waits for exited children, so WEXITED is implied (OR'd in below).
     if (options & (WEXITED_ | WNOWAIT_))
         return _EINVAL;
+    // It has no negation, and so names no group.
+    if (id == INT32_MIN)
+        return _ESRCH;
 
     int idtype;
     if (id > 0)

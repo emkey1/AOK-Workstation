@@ -12,7 +12,7 @@ dword_t sys_setpgid(pid_t_ id, pid_t_ pgid) {
     // Both numbers are the caller's pid namespace's (kernel/pid_ns.h), its
     // own included; what is stored below is the machine's.
     if (id == 0)
-        id = current_pid_shown(current->pid);
+        id = current_pid_shown(current->tgid);
     if (pgid == 0)
         pgid = id;
     // a negative process-group id is invalid (checked before any task lookup,
@@ -31,6 +31,29 @@ dword_t sys_setpgid(pid_t_ id, pid_t_ pgid) {
     struct tgroup *tgroup = task->group;
     lock(&tgroup->lock, 0);
     group_locked = true;
+
+    // In Linux's order: whose process it is, then where it is to go.
+    // Only a process, by its own number, and only the caller's or a child of it.
+    err = _EINVAL;
+    if (task != tgroup->leader)
+        goto out;
+    if (tgroup != current->group) {
+        err = _ESRCH;
+        if (task->parent == NULL || task->parent->group != current->group)
+            goto out;
+        // a child in a session of its own has left
+        err = _EPERM;
+        if (tgroup->sid != __atomic_load_n(&current->group->sid, __ATOMIC_RELAXED))
+            goto out;
+        // and one that has already exec'd is on its own (man setpgid: EACCES)
+        err = _EACCES;
+        if (task->did_exec)
+            goto out;
+    }
+    // a session leader cannot create a process group
+    err = _EPERM;
+    if (tgroup_is_session_leader(tgroup))
+        goto out;
 
     // you can only join a process group in the same session
     struct pid *group_pid = pid;
@@ -52,22 +75,6 @@ dword_t sys_setpgid(pid_t_ id, pid_t_ pgid) {
         if (tgroup->sid != group_sid)
             goto out;
     }
-
-    // you can only change the process group of yourself or a child
-    err = _ESRCH;
-    if (task != current && task->parent != current)
-        goto out;
-    // you cannot change the process group of a child that has already exec'd
-    // (man setpgid: EACCES). Changing your *own* pgid post-exec is always
-    // allowed, so this only applies to a child. Checked before the
-    // session-leader EPERM to match the kernel's error precedence.
-    err = _EACCES;
-    if (task != current && task->did_exec)
-        goto out;
-    // a session leader cannot create a process group
-    err = _EPERM;
-    if (tgroup_is_session_leader(tgroup))
-        goto out;
 
     // Filed under the GROUP's pid: its pgroup list is what a group signal
     // walks (send_group_signal, kill(-pgid)), and what keeps the group -- and
