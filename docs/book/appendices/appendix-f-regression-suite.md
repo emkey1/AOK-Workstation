@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-841 C programs in `tests/manual/`, of which **780 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+842 C programs in `tests/manual/`, of which **781 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -392,6 +392,7 @@ does not say what it is for.
 | `pidfd_fdinfo_pid.c` | yes | /proc/<pid>/fdinfo/<fd> for a pidfd must include a "Pid:\t<pid>\n" line, matching real Linux's pidfd_show_fdinfo (fs/proc/fd.c). glibc's... |
 | `pidfd_open.c` | yes | pidfd_open (and the io_uring stub family) must not SIGSYS on amd64. |
 | `pidfd_self_exit_deadlock.c` | yes | A task that opens a pidfd on ITSELF and never closes it before exiting must not deadlock. Two related bugs found booting Arch Linux ARM's aarch64... |
+| `pidfd_signal_info.c` | yes | pidfd_send_signal: the siginfo it is given, and /proc/<pid> in place of a pidfd. |
 | `pidfd_zombie.c` | yes | pidfd_open(2) on a task that has exited but not been reaped. |
 | `pidns_basic.c` | yes | Pid namespaces: a set of processes that see only each other, the first of them as pid 1. |
 | `ping_socket_connect.c` | yes | A connected ping socket gets its echo reply. |

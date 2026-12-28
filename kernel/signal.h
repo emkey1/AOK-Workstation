@@ -561,6 +561,9 @@ int_t sys_signalfd4_guest(int_t fd, guest_addr_t mask_addr, dword_t sigsetsize, 
 
 // kill(2)'s send to the process `task` belongs to, after its permission check.
 int signal_kill_process(struct task *task, dword_t sig, int si_code);
+// The same with the siginfo at `info_addr`, held to rt_sigqueueinfo's rules, or
+// kill()'s own with none.
+int signal_send_info(struct task *task, dword_t sig, guest_addr_t info_addr);
 dword_t sys_kill(pid_t_ pid, dword_t sig);
 dword_t sys_tkill(pid_t_ tid, dword_t sig);
 dword_t sys_tgkill(pid_t_ tgid, pid_t_ tid, dword_t sig);

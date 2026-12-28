@@ -259,8 +259,7 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 437: // openat2
     case 439: // faccessat2 wired to faccessat for now
     case 452: // fchmodat2
-    case 424: // pidfd_send_signal(pidfd, sig, info, flags) -- info is ignored
-              // (UNUSED, never dereferenced), so the raw pointer arg is safe here
+    case 424: // pidfd_send_signal(pidfd, sig, info, flags)
     case 276: // tee(fd_in, fd_out, len, flags) -- four, not the default six.
               // Over-counting made the marshaller validate r8/r9, which a
               // four-argument syscall() never writes, so the verdict came from
@@ -415,8 +414,7 @@ static unsigned arm64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 436: // close_range
     case 432: // fsmount(fd, flags, attr_flags) -- same reasoning as fsopen above
         return 3;
-    case 424: // pidfd_send_signal(pidfd, sig, info, flags) -- info is ignored
-              // (UNUSED, never dereferenced), so the raw pointer arg is safe here
+    case 424: // pidfd_send_signal(pidfd, sig, info, flags)
         return 4;
     case 272: // kcmp(pid1, pid2, type, idx1, idx2)
     case 286: // preadv2(fd, iov, iovcnt, offset, flags)
@@ -516,7 +514,6 @@ static bool syscall_legacy_args_are_scalars(enum guest_abi abi, qword_t syscall_
         case 258: // arm64's unused 258 (ENOSYS; riscv_hwprobe is native)
         case 259: // riscv_flush_icache (no-op stub; args unread)
         case 267: // syncfs
-        case 424: // pidfd_send_signal (the siginfo pointer is never dereferenced)
         case 432: // fsmount
         case 434: // pidfd_open
         case 448: // process_mrelease
@@ -601,7 +598,6 @@ static bool syscall_legacy_args_are_scalars(enum guest_abi abi, qword_t syscall_
         case 306: // syncfs
         case 312: // kcmp
         case 324: // membarrier
-        case 424: // pidfd_send_signal (siginfo pointer never dereferenced)
         case 432: // fsmount
         case 434: // pidfd_open
         case 448: // process_mrelease

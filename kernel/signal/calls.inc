@@ -1040,6 +1040,24 @@ static int queueinfo_claim_checked(const struct siginfo_ *info, pid_t_ target) {
     return 0;
 }
 
+int signal_send_info(struct task *task, dword_t sig, guest_addr_t info_addr) {
+    struct siginfo_ info = kill_siginfo(SI_USER_);
+    if (info_addr != 0) {
+        int err = siginfo_from_user(current, info_addr, &info);
+        if (err < 0)
+            return err;
+        // Unlike rt_sigqueueinfo, which puts the signal there itself.
+        if (info.sig != (int_t) sig)
+            return _EINVAL;
+        if ((info.code >= 0 || info.code == SI_TKILL_) && task != current)
+            return _EPERM;
+    }
+    if (sig >= NUM_SIGS)
+        return _EINVAL;
+    // Ended and not yet waited for: there, and past taking any.
+    return task->zombie ? 0 : signal_send_checked(task, sig, info, true);
+}
+
 dword_t sys_rt_sigqueueinfo_guest(pid_t_ pid, dword_t sig, guest_addr_t uinfo_addr) {
     struct siginfo_ info;
     int err = siginfo_from_user(current, uinfo_addr, &info);

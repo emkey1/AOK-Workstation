@@ -164,6 +164,7 @@ x86/x86_cpuid_xgetbv.c         run=x86
 fd_lookup_race.c               run
 getppid_moves.c                run
 name_too_long.c                 run
+pidfd_signal_info.c             run
 poll_look.c                    run
 poll_same_files.c              run
 nonblock_flips.c               run

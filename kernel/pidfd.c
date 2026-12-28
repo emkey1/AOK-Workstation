@@ -240,33 +240,36 @@ void pidfd_close_self_refs(struct task *task) {
     }
 }
 
-int_t sys_pidfd_send_signal(fd_t pidfd, dword_t sig, addr_t UNUSED(info_addr), dword_t flags) {
-    STRACE("pidfd_send_signal(%d, %d, flags=%#x)", pidfd, sig, flags);
+// The process a descriptor is for, with a reference: a pidfd, or as in Linux an
+// open /proc/<pid>, which programs older than pidfd_open signal with. NULL with
+// EBADF for one that is neither, ESRCH for a process that has been reaped.
+static struct task *signal_fd_task_ref(fd_t f, int *err) {
+    struct fd *fd = f_get(f);
+    if (fd == NULL || fd->ops != &procfs_fdops || fd->proc.entry.meta != &proc_pid)
+        return pidfd_task_ref(f, err);
+    struct task *task = proc_get_task(&fd->proc.entry);
+    *err = task == NULL ? _ESRCH : 0;
+    return task;
+}
+
+int_t sys_pidfd_send_signal_guest(fd_t pidfd, dword_t sig, guest_addr_t info_addr, dword_t flags) {
+    STRACE("pidfd_send_signal(%d, %d, %#llx, flags=%#x)", pidfd, sig, (unsigned long long) info_addr, flags);
     if (flags != 0)
         return _EINVAL;
-    if (sig >= NUM_SIGS)
-        return _EINVAL;
-    struct fd *fd = f_get(pidfd);
-    if (fd == NULL)
-        return _EBADF;
-    if (fd->ops != &pidfd_ops)
-        return _EINVAL;
-    struct pidfd_data *data = fd->data;
-    if (data->task == NULL)
-        return _ESRCH;
+    int err;
+    struct task *task = signal_fd_task_ref(pidfd, &err);
+    if (task == NULL)
+        return err;
     // To the process, as kill(pid) is: it waits on the process's queue for a
     // thread that can take it, whether or not the thread the pidfd names has
-    // exited or blocks it. Only while that thread is still in the pid table --
-    // a reaped task's group is gone (see pidfd_poll), and a signal to it is
-    // dropped as it always was.
-    complex_lockt(&pids_lock, 0);
-    struct task *task = data->task;
-    bool registered = pid_get_task_zombie_global(task->pid) == task;
-    task_ref_cnt_mod(task, 1);
-    unlock(&pids_lock);
-    int err = registered ? signal_kill_process(task, sig, SI_USER_) : 0;
+    // exited or blocks it. One in no pid namespace of the caller's is EINVAL.
+    err = current_pid_shown(task->pid) == 0 ? _EINVAL : signal_send_info(task, sig, info_addr);
     task_ref_cnt_mod(task, -1);
     return err;
+}
+
+int_t sys_pidfd_send_signal(fd_t pidfd, dword_t sig, addr_t info_addr, dword_t flags) {
+    return sys_pidfd_send_signal_guest(pidfd, sig, info_addr, flags);
 }
 
 struct task *pidfd_task_ref(fd_t pidfd, int *err) {

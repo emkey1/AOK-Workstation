@@ -383,6 +383,7 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 276: result = (dword_t) sys_renameat2_guest( (fd_t) raw_args[0], raw_args[1], (fd_t) raw_args[2], raw_args[3], (int_t) raw_args[4]); break; // renameat2
     case 281: result = (dword_t) sys_execveat_guest( (fd_t) raw_args[0], raw_args[1], raw_args[2], raw_args[3], (int_t) raw_args[4]); break; // execveat
     case 285: result = (dword_t) sys_copy_file_range_guest( (fd_t) raw_args[0], raw_args[1], (fd_t) raw_args[2], raw_args[3], raw_args[4], (uint_t) raw_args[5]); break; // copy_file_range
+    case 424: result = (dword_t) sys_pidfd_send_signal_guest((fd_t) raw_args[0], (dword_t) raw_args[1], raw_args[2], (dword_t) raw_args[3]); break; // pidfd_send_signal
     case 435: result = (dword_t) sys_clone3_guest( raw_args[0], (dword_t) raw_args[1]); break; // clone3
     case 437: result = (dword_t) sys_openat2_guest( (fd_t) raw_args[0], raw_args[1], raw_args[2], (dword_t) raw_args[3]); break; // openat2
     case 441: result = (dword_t) sys_epoll_pwait2_guest( (fd_t) raw_args[0], raw_args[1], (int_t) raw_args[2], raw_args[3], raw_args[4], (dword_t) raw_args[5]); break; // epoll_pwait2

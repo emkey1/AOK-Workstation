@@ -931,6 +931,10 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
         amd64_syscall_result_dword(cpu, sys_clone3_guest(
                 raw_args[0], (dword_t) raw_args[1]));
         return true;
+    case 424:
+        amd64_syscall_result_dword(cpu, sys_pidfd_send_signal_guest(
+                (fd_t) raw_args[0], (dword_t) raw_args[1], raw_args[2], (dword_t) raw_args[3]));
+        return true;
     case 436:
         amd64_syscall_result_dword(cpu, sys_close_range(
                 (dword_t) raw_args[0], (dword_t) raw_args[1], (dword_t) raw_args[2]));
