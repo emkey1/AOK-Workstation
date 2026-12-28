@@ -134,7 +134,11 @@ bool swap_guest_control_allowed(void);
 // Take a free slot. Returns 0 and stores the slot, or a negative errno --
 // _ENOSPC when the area the user asked for is full, which is an ordinary
 // condition and simply means this frame is not evicted.
-int swap_slot_alloc(uint32_t *slot_out);
+// `pool_only` is a frame that will never reach the file, so the write budget
+// has nothing to say about it.
+int swap_slot_alloc(uint32_t *slot_out, bool pool_only);
+// Is the area compressed memory with no file behind it?
+bool swap_area_ram_only(void);
 
 // Give one back. Safe with SWAP_SLOT_NONE, which does nothing, so a caller
 // tearing down a mapping can hand over every frame's slot without testing.
@@ -143,7 +147,9 @@ void swap_slot_free(uint32_t slot);
 // The I/O. Both take the whole frame; `len` is mem_frame_size() and is checked
 // against the slot size the area was built with. Return 0 or a negative errno.
 // Neither takes any lock the pager holds.
-int swap_slot_write(uint32_t slot, const void *buf, size_t len);
+// With `pool_only`, or no file, a frame the pool will not take is refused:
+// _E2BIG when it does not compress, _ENOSPC when the pool is full.
+int swap_slot_write(uint32_t slot, const void *buf, size_t len, bool pool_only);
 int swap_slot_read(uint32_t slot, void *buf, size_t len);
 
 // ---- direct reclaim -------------------------------------------------------
@@ -235,6 +241,14 @@ struct swap_kswapd_stats {
 bool swap_quiesce_begin(int timeout_ms);
 void swap_quiesce_end(void);
 
+// The app has left the screen, and is back. In between, kswapd compresses what
+// the guest is not using as fast as it can, because iOS is about to stop the app
+// and ends the largest stopped ones first when it wants memory. Nothing goes to
+// the file. Without compressed memory they only take the app's size. Any thread;
+// both may be called twice.
+void swap_background_begin(void);
+void swap_background_end(void);
+
 // ---- counters -------------------------------------------------------------
 //
 // Every guest-visible swap number will come from here, and from nothing the
@@ -280,6 +294,10 @@ struct swap_stats {
     uint64_t kswapd_passes, kswapd_sweeps, kswapd_reclaimed_bytes, thrash_backoffs;
     uint64_t ledger_backoffs, ledger_refused;
     unsigned release_verdict;  // 0 not measured, 1 ledger moved, 2 it did not
+    // The app's footprint as it last left the screen, and at its latest since
+    // then: now, or as it was stopped or came back. 0 when it has not left.
+    bool background;
+    uint64_t background_from_bytes, background_to_bytes;
 };
 void swap_get_stats(struct swap_stats *out);
 

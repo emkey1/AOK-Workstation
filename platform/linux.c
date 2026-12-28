@@ -383,6 +383,10 @@ unsigned host_mem_pressure_level(void) {
     return HOST_MEM_PRESSURE_NORMAL;
 }
 
+bool host_mem_machine_short(void) {
+    return false;
+}
+
 bool host_mem_should_reclaim(void) {
     // With no system-pressure signal, the disjunction in the header reduces to
     // its second half.

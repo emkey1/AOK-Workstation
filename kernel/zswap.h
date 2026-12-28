@@ -64,11 +64,16 @@ bool zswap_enabled(void);
 // sized. Until then every store declines.
 void zswap_set_slot_geometry(uint32_t slot_count, size_t slot_size);
 
-// Try to keep this slot's bytes in RAM. True means stored -- the caller must
-// NOT write the file, and must not count the bytes against the write budget.
-// False means "not mine": no compressor, tier off, does not compress, or the
-// pool is at its cap. The caller falls through to the file exactly as before.
-bool zswap_store(uint32_t slot, const void *buf, size_t len);
+// Try to keep this slot's bytes in RAM. ZSWAP_STORED means the caller must NOT
+// write the file, and must not count the bytes against the write budget. The
+// others mean "not mine", and the caller falls through to the file if it may.
+enum zswap_result {
+    ZSWAP_STORED,
+    ZSWAP_OFF,      // no compressor, or no pool
+    ZSWAP_POOR,     // does not compress to half a slot, so it would save no RAM
+    ZSWAP_FULL,     // the pool is at its cap
+};
+enum zswap_result zswap_store(uint32_t slot, const void *buf, size_t len);
 
 // Serve this slot from RAM if it is held here. False means the caller should
 // read the file.

@@ -97,8 +97,28 @@ two shapes — the combination decides:
   frames are compressed and kept in RAM, and *nothing is ever written to
   storage*. A frame that will not compress simply stays resident, which is the
   correct answer. This is the shape Linux calls zram.
-- **Compression on, swap on.** The pool sits in front of the file, and only
-  what does not compress reaches flash. This is the shape Linux calls zswap.
+- **Compression on, swap on.** The pool sits in front of the file. Cold frames
+  are compressed long before memory is short, and nothing goes to flash until it
+  is: then what does not compress, or does not fit, is written to the file. This
+  is the shape Linux calls zswap.
+
+**When it works.** With compression on, in either shape, memory that has gone a
+few seconds unused is compressed whether or not anything is short, until the
+pool is full. Two things make it hurry:
+
+- **iOS warns that memory is low.** Compression runs several times faster until
+  the warning is lifted.
+- **You leave the app.** iOS stops an app soon after it leaves the screen, and
+  when it wants memory it ends the largest stopped apps first. In the seconds
+  before that, AOK-Workstation compresses what the guest is not using as fast as
+  it can, and does not write to flash unless the pool is full and memory is
+  short. If a session is being saved (Suspend to Disk), it waits for the save.
+
+`/proc/ish/swap` has a `background` line with the app's size as you left it and
+as it was when iOS stopped it, and `dmesg` gets the same when you come back.
+
+A frame that does not compress to half its size stays where it is, because
+storing it would take as much memory as it gave up.
 
 **Why it helps is not the obvious reason.** iOS already compresses idle memory
 for you, for free — but doing so does not move `phys_footprint`, which is the

@@ -534,7 +534,7 @@ void swap_disable(void) {
 // Slots
 // ---------------------------------------------------------------------------
 
-int swap_slot_alloc(uint32_t *slot_out) {
+int swap_slot_alloc(uint32_t *slot_out, bool pool_only) {
     lock(&swap_lock, 0);
     // The switch is tested HERE as well as at the top of a sweep. A sweep can
     // span a swapoff -- it walks a whole address space under the barrier, and
@@ -551,7 +551,7 @@ int swap_slot_alloc(uint32_t *slot_out) {
         swap_window_start = now;
         swap_written_window = 0;
     }
-    bool over_budget = swap_write_budget != 0 && swap_written_window >= swap_write_budget;
+    bool over_budget = !pool_only && swap_write_budget != 0 && swap_written_window >= swap_write_budget;
     if (over_budget) {
         unlock(&swap_lock);
         atomic_fetch_add_explicit(&swap_stat_budget_refusals, 1, memory_order_relaxed);
@@ -649,7 +649,14 @@ static int swap_fd_for_slot(uint32_t slot, off_t *at_out, size_t len) {
     return fd;
 }
 
-int swap_slot_write(uint32_t slot, const void *buf, size_t len) {
+bool swap_area_ram_only(void) {
+    lock(&swap_lock, 0);
+    bool ram_only = swap_ram_only;
+    unlock(&swap_lock);
+    return ram_only;
+}
+
+int swap_slot_write(uint32_t slot, const void *buf, size_t len, bool pool_only) {
     // The compressed tier gets first refusal. A frame it keeps costs no flash
     // write at all -- not against the 24-hour budget, not against the device's
     // wear -- and comes back roughly two orders of magnitude faster than one
@@ -658,7 +665,8 @@ int swap_slot_write(uint32_t slot, const void *buf, size_t len) {
     //
     // Before the quiesce gate deliberately: that gate exists so the app is
     // never mid-WRITE when iOS freezes it, and this path does no I/O.
-    if (zswap_store(slot, buf, len)) {
+    enum zswap_result kept = zswap_store(slot, buf, len);
+    if (kept == ZSWAP_STORED) {
         atomic_fetch_add_explicit(&swap_stat_pswpout, len / PAGE_SIZE,
                                   memory_order_relaxed);
         return 0;
@@ -668,13 +676,8 @@ int swap_slot_write(uint32_t slot, const void *buf, size_t len) {
     // resident (emu/memory.c), so an incompressible frame or a full pool simply
     // stops being evictable rather than being lost or silently written
     // somewhere. This is the branch that makes a file-less area sound.
-    lock(&swap_lock, 0);
-    bool ram_only = swap_ram_only;
-    unlock(&swap_lock);
-    if (ram_only) {
-        atomic_fetch_add_explicit(&swap_stat_io_errors, 0, memory_order_relaxed);
-        return _ENOSPC;
-    }
+    if (pool_only || swap_area_ram_only())
+        return kept == ZSWAP_POOR ? _E2BIG : _ENOSPC;
     off_t at;
     int fd = swap_fd_for_slot(slot, &at, len);
     if (fd < 0)
@@ -718,6 +721,46 @@ int swap_slot_write(uint32_t slot, const void *buf, size_t len) {
     return 0;
 }
 
+// ---- the app off the screen ------------------------------------------------
+
+static _Atomic bool swap_background;
+static _Atomic uint64_t swap_background_from, swap_background_to;
+
+void swap_background_begin(void) {
+    if (atomic_exchange_explicit(&swap_background, true, memory_order_relaxed))
+        return;
+    uint64_t now = swap_footprint_live();
+    // A verdict that releases do not work was reached with the screen being drawn
+    // in the same footprint, and it can stand for half an hour. Ask again.
+    swap_release_ineffective_reset();
+    atomic_store_explicit(&swap_background_from, now, memory_order_relaxed);
+    atomic_store_explicit(&swap_background_to, now, memory_order_relaxed);
+}
+
+// The figure that counts is the one the app is stopped at.
+static void swap_background_measure(void) {
+    if (atomic_load_explicit(&swap_background, memory_order_relaxed))
+        atomic_store_explicit(&swap_background_to, swap_footprint_live(),
+                memory_order_relaxed);
+}
+
+void swap_background_end(void) {
+    // Not measured again if the app was stopped: it has been running since.
+    pthread_mutex_lock(&swap_quiesce_lock);
+    bool stopped = swap_quiesced;
+    pthread_mutex_unlock(&swap_quiesce_lock);
+    if (!stopped)
+        swap_background_measure();
+    if (!atomic_exchange_explicit(&swap_background, false, memory_order_relaxed) ||
+            !zswap_enabled())
+        return;
+    printk("swap: in the background the app went from %llu MB to %llu MB\n",
+           (unsigned long long) (atomic_load_explicit(&swap_background_from,
+                   memory_order_relaxed) >> 20),
+           (unsigned long long) (atomic_load_explicit(&swap_background_to,
+                   memory_order_relaxed) >> 20));
+}
+
 bool swap_quiesce_begin(int timeout_ms) {
     struct timespec deadline;
     clock_gettime(CLOCK_REALTIME, &deadline);
@@ -736,6 +779,7 @@ bool swap_quiesce_begin(int timeout_ms) {
     }
     bool drained = swap_writes_in_flight == 0;
     pthread_mutex_unlock(&swap_quiesce_lock);
+    swap_background_measure();
     return drained;
 }
 
@@ -1023,13 +1067,25 @@ long swap_direct_reclaim(struct task *task, struct mem *mem, uint64_t want_bytes
 // Steady and small beats occasional and large for something whose job is to
 // keep the footprint down rather than to rescue a failing allocation.
 #define SWAP_KSWAPD_INTERVAL_MS   500
-#define SWAP_KSWAPD_SLICE_BYTES   (4ull * 1024 * 1024)
-// Address spaces visited in one pass. A pass holds a task reference on every
-// task in its snapshot, and do_exit blocks on those, so an unbounded pass would
-// stall an exiting process for as long as it ran.
-#define SWAP_KSWAPD_MAX_SPACES    8
-// How much of the pressure band to try to recover in one pass.
-#define SWAP_KSWAPD_TARGET_BYTES  (16ull * 1024 * 1024)
+// One pass takes at most `slice` from an address space, `target` from all of
+// them, and visits `spaces`. It holds a task reference on every task in its
+// snapshot, and do_exit blocks on those, so an unbounded pass would stall an
+// exiting process for as long as it ran.
+//
+// The larger ones are for the pool alone. Compressing a frame takes some 10 us,
+// so 8 MB stops a process for about 5 ms where the file would take 80. Memory is
+// cold after three visits, so how many spaces a pass covers decides how long that
+// takes: at 8 a pass, a desktop's thirty took 25 s to be called idle and ten
+// minutes to give up 300 MB.
+struct swap_pace {
+    uint64_t slice, target;
+    unsigned spaces;
+};
+#define SWAP_KSWAPD_MAX_SPACES 32
+static const struct swap_pace swap_pace_file = { 4ull << 20, 16ull << 20, 8 };
+static const struct swap_pace swap_pace_pool = { 8ull << 20, 32ull << 20, 16 };
+static const struct swap_pace swap_pace_background =
+    { 16ull << 20, 64ull << 20, SWAP_KSWAPD_MAX_SPACES };
 
 static pthread_t swap_kswapd_thread;
 static bool swap_kswapd_started;                  // swap_config_lock
@@ -1045,37 +1101,45 @@ static _Atomic uint64_t swap_stat_thrash_backoffs;
 static _Atomic uint64_t swap_stat_ledger_backoffs;
 static _Atomic bool swap_thrashing;
 
-// Should background reclaim be running right now?
+// True when the app is close enough to its ceiling, or the machine short enough
+// of memory, that reclaim is a rescue rather than housekeeping. The idle backoff
+// must never apply here: a guest that is genuinely running out cannot afford to
+// wait ten seconds for the next sweep, and in that state a pass that reclaims
+// nothing means there was nothing to reclaim, not that there is no hurry.
 //
-// FILE-BACKED: the watermark is DELIBERATELY ABOVE the one that refuses
-// allocations. The guard fires when the app is within host_mem_headroom_floor()
-// of its ceiling, and by then the guest is already being told no; a background
-// reclaimer that waited for the same point would be no earlier than direct
-// reclaim and would have no reason to exist. Two floors gives a band to work in.
+// The watermark is DELIBERATELY ABOVE the one that refuses allocations. The
+// guard fires when the app is within host_mem_headroom_floor() of its ceiling,
+// and by then the guest is already being told no; a background reclaimer that
+// waited for the same point would be no earlier than direct reclaim and would
+// have no reason to exist. Two floors gives a band to work in.
+static bool swap_kswapd_under_pressure(void) {
+    uint64_t floor = host_mem_headroom_floor();
+    if (floor == 0)
+        return false;
+    struct mem_budget budget = get_mem_budget();
+    if (!budget.known || !budget.available_known)
+        return false;
+    return budget.available < floor * 2 || host_mem_machine_short();
+}
+
+// Where may this pass put what it takes?
 //
-// RAM-ONLY (zram) HAS NO WATERMARK AT ALL, and that is the point rather than an
-// oversight.
+// THE FILE is flash: metered against a 24-hour budget, worn by every write, and
+// slow to read back. It waits until memory is really short.
 //
-// Every gate around eviction was built for a swap FILE: reclaim writes to the
-// user's flash, which is metered against a 24-hour budget and wears out, so
-// waiting until the app is nearly dead is the right trade. In RAM-only mode
-// none of that is true. swap_write_frame takes the ram_only branch and returns
-// _ENOSPC before it ever reaches a file descriptor, so nothing is written and
-// the write window is never touched -- measured on a device: 864 kswapd passes,
-// 0 bytes reclaimed, `write_window 0 of 4294967296 bytes used`, with a 494 MB
-// pool completely empty and 931 MB of headroom to spare.
+// THE POOL HAS NO WATERMARK AT ALL, and that is the point rather than an
+// oversight. None of the file's costs apply to it: a frame costs ~10 us to
+// compress, once, and ~39 us if it is wanted again. There is nothing to wait
+// for, and waiting costs lives: iOS ends an app for its size, and it does so
+// for the machine's sake as often as for the app's own limit, so an app that
+// starts to shrink near its limit starts too late. With no swap file it has
+// always worked so. With one it used to wait for the file's watermark, which on
+// an M4 iPad is 5 GB of 6: the pool stayed empty through a whole session, and
+// turning swap on made compression do less.
 //
-// A watermark was the wrong SHAPE here, not merely the wrong number, and two
-// tries at one failed the same way. Any threshold expressed against remaining
-// headroom says "wait until enough is gone", and there is nothing to wait for:
-// the host's own compressor does not wait, and this has no flash to protect.
-// The first attempt (half the budget) still left the device above the line; the
-// second added hysteresis and only made the hovering less frequent.
-//
-// So RAM-only reclaim runs whenever the POOL HAS ROOM and stops when it is
-// full. The cap is a size the user chose in Settings, and filling it with cold
-// frames is what choosing it asked for. What keeps that honest is not a
-// headroom test but three mechanisms that already exist:
+// So the pool is filled whenever it HAS ROOM. The cap is a size the user chose
+// in Settings, and filling it with cold frames is what choosing it asked for.
+// What keeps that honest is not a headroom test but three mechanisms:
 //
 //   * the aging clock, which offers only frames that have read cold across
 //     several sweeps, so hot memory is never a candidate;
@@ -1083,31 +1147,19 @@ static _Atomic bool swap_thrashing;
 //     straight back, whatever the headroom says;
 //   * the empty-sweep backoff in the kswapd loop, so a guest with nothing cold
 //     costs one sweep every ten seconds rather than two a second.
-//
-// The cost of being wrong is small, and was measured on that device: lz4 runs
-// at 2.46 us per 4 KiB page, so a 16 KiB frame costs ~10 us to compress and the
-// whole 494 MB pool well under a second of CPU, once. A frame faulted back
-// costs a decompress, ~39 us. Compressing is close to free; choosing hot frames
-// is what would cost, and the clock and the thrash guard are what prevent it.
-static bool swap_kswapd_should_reclaim(void) {
-    uint64_t floor = host_mem_headroom_floor();
-    if (floor == 0)
-        return false;                  // guard disabled; no watermark to have
+enum swap_dest { SWAP_NOWHERE, SWAP_TO_POOL, SWAP_TO_ANY };
+
+static enum swap_dest swap_kswapd_dest(bool pressured, bool background) {
+    if (host_mem_headroom_floor() == 0)
+        return SWAP_NOWHERE;           // guard disabled; no watermark to have
     struct mem_budget budget = get_mem_budget();
     if (!budget.known || !budget.available_known)
-        return false;                  // a reading nobody could take is not pressure
+        return SWAP_NOWHERE;           // a reading nobody could take is not pressure
 
-    lock(&swap_lock, 0);
-    bool ram_only = swap_ram_only;
-    unlock(&swap_lock);
-    if (!ram_only)
-        return budget.available < floor * 2;
-
-    // A full pool ends it. In RAM-only mode the pool is the only destination,
-    // so once it is at capacity every further eviction compresses the frame,
-    // is declined for want of room, and leaves it resident -- the CPU is spent
-    // and nothing moves. Cheap to check, and essential now that there is no
-    // watermark keeping kswapd asleep.
+    // A full pool ends it, but for the file. Every further eviction would compress the frame, be
+    // declined for want of room, and leave it resident -- the CPU is spent and
+    // nothing moves. Cheap to check, and essential with no watermark keeping
+    // kswapd asleep.
     //
     // Full is a refused store with nothing freed since, not pool_bytes at the
     // cap. That stays there while any slab has a frame in it, room or no room,
@@ -1118,24 +1170,12 @@ static bool swap_kswapd_should_reclaim(void) {
     // 500 ms.
     struct zswap_stats z;
     zswap_get_stats(&z);
-    if (z.enabled && z.full)
-        return false;
-    return true;
-}
-
-// True when the app is close enough to its ceiling that reclaim is a rescue
-// rather than housekeeping. The idle backoff must never apply here: a guest
-// that is genuinely running out cannot afford to wait ten seconds for the next
-// sweep, and in that state a pass that reclaims nothing means there was nothing
-// to reclaim, not that there is no hurry.
-static bool swap_kswapd_under_pressure(void) {
-    uint64_t floor = host_mem_headroom_floor();
-    if (floor == 0)
-        return false;
-    struct mem_budget budget = get_mem_budget();
-    if (!budget.known || !budget.available_known)
-        return false;
-    return budget.available < floor * 2;
+    bool pool = z.enabled && !z.full;
+    // Off the screen the pool comes first even when memory is short: iOS may
+    // stop the app at any moment, and a write to the file is slow.
+    if (pressured && !(background && pool) && (pool || !swap_area_ram_only()))
+        return SWAP_TO_ANY;
+    return pool ? SWAP_TO_POOL : SWAP_NOWHERE;
 }
 
 // The thrash guard. If the pages this pass evicted come straight back, evicting
@@ -1195,9 +1235,17 @@ static unsigned swap_idle_backoff;      // kswapd thread only
 // fills a 494 MB pool in a few minutes, which is far faster than the memory
 // goes cold in the first place.
 //
-// Under real pressure this does not apply and every pass sweeps.
+// Under real pressure this does not apply and every pass sweeps. Nor does it
+// when iOS has said that memory is low, or the app is off the screen: that is
+// when size decides who is ended, and there may be seconds.
 #define SWAP_HOUSEKEEPING_SKIP_PASSES 3
 static unsigned swap_housekeeping_skip; // kswapd thread only
+
+// Where the next pass starts in the task list. Every pass used to start at the
+// top, and with more processes than one pass visits the rest were never swept.
+static unsigned swap_space_hand;        // kswapd thread only
+static unsigned swap_round_visited;     // kswapd thread only
+static bool swap_round_found;           // kswapd thread only
 
 // The latch now carries its own deadline (emu/memory.c), so nothing here has to
 // clear it. This is only the transition LOGGER: it tells the user once when
@@ -1260,6 +1308,7 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
 #endif
     atomic_store_explicit(&swap_kswapd_alive, true, memory_order_release);
     uint64_t last_in = 0, last_out = 0;
+    unsigned last_urgency = HOST_MEM_PRESSURE_NORMAL;
     while (!atomic_load_explicit(&swap_kswapd_stop, memory_order_acquire)) {
         struct timespec nap = { .tv_sec = SWAP_KSWAPD_INTERVAL_MS / 1000,
                                 .tv_nsec = (long) (SWAP_KSWAPD_INTERVAL_MS % 1000) * 1000000L };
@@ -1293,21 +1342,31 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
         if (gated)
             continue;
         bool pressured = swap_kswapd_under_pressure();
+        bool background = atomic_load_explicit(&swap_background, memory_order_relaxed);
+        unsigned urgency = background ? HOST_MEM_PRESSURE_CRITICAL + 1
+                                      : host_mem_pressure_level();
+        if (urgency > last_urgency)
+            swap_idle_backoff = swap_idle_skip = 0;     // news: look again now
+        last_urgency = urgency;
         if (!pressured) {
             if (swap_idle_skip > 0) {
                 swap_idle_skip--;
                 continue;
             }
-            if (swap_housekeeping_skip > 0) {
+            if (swap_housekeeping_skip > 0 && urgency == HOST_MEM_PRESSURE_NORMAL) {
                 swap_housekeeping_skip--;
                 continue;
             }
-            swap_housekeeping_skip = SWAP_HOUSEKEEPING_SKIP_PASSES;
+            if (urgency == HOST_MEM_PRESSURE_NORMAL)
+                swap_housekeeping_skip = SWAP_HOUSEKEEPING_SKIP_PASSES;
         } else {
             swap_housekeeping_skip = 0;
         }
-        if (!swap_kswapd_should_reclaim())
+        enum swap_dest dest = swap_kswapd_dest(pressured, background);
+        if (dest == SWAP_NOWHERE)
             continue;
+        const struct swap_pace *pace = dest == SWAP_TO_ANY ? &swap_pace_file :
+            background ? &swap_pace_background : &swap_pace_pool;
 
         // NO mm_retain ANYWHERE IN HERE: kswapd must never become the thread
         // that runs mem_destroy, having no `current` (swap.h). What keeps an
@@ -1348,12 +1407,16 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
         struct mm *seen[SWAP_KSWAPD_MAX_SPACES];
         unsigned seen_count = 0;
         uint64_t got = 0;
-        for (unsigned i = 0; i < snapshot.count; i++) {
-            if (seen_count >= SWAP_KSWAPD_MAX_SPACES || got >= SWAP_KSWAPD_TARGET_BYTES)
+        bool more = false;
+        unsigned visited = 0;
+        if (swap_space_hand >= snapshot.count)
+            swap_space_hand = 0;
+        for (; visited < snapshot.count; visited++) {
+            if (seen_count >= pace->spaces || got >= pace->target)
                 break;
             if (atomic_load_explicit(&swap_kswapd_stop, memory_order_acquire))
                 break;
-            struct task *task = snapshot.tasks[i];
+            struct task *task = snapshot.tasks[(swap_space_hand + visited) % snapshot.count];
             if (trylock(&task->general_lock) != 0)
                 continue;
             struct mm *mm = task->mm;
@@ -1374,25 +1437,36 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
             }
             seen[seen_count++] = mm;
             uint64_t room = cgroup_swap_room(task);
-            long released = room == 0 ? 0 : swap_evict_bytes(&mm->mem,
-                    room < SWAP_KSWAPD_SLICE_BYTES ? room : SWAP_KSWAPD_SLICE_BYTES);
+            uint64_t want = room < pace->slice ? room : pace->slice;
+            long released = want == 0 ? 0 :
+                dest == SWAP_TO_ANY ? swap_evict_bytes(&mm->mem, want) :
+                swap_evict_cold(&mm->mem, want, &more);
             mem_ref_cnt_mod(&mm->mem, -1);
             if (released > 0)
                 got += (uint64_t) released;
         }
+        swap_space_hand += visited;
+        swap_round_visited += visited;
+        bool round_over = swap_round_visited >= snapshot.count;
         task_snapshot_release(&snapshot);
         if (got != 0)
             atomic_fetch_add_explicit(&swap_stat_kswapd_bytes, got, memory_order_relaxed);
-        // Back off from a sweep that found nothing, so an idle guest is cheap;
+        // Back off from a round that found nothing, so an idle guest is cheap;
         // reset the moment one finds something, so a busy one is not slowed.
-        if (got == 0 && !pressured) {
-            swap_idle_backoff = swap_idle_backoff ? swap_idle_backoff * 2 : 1;
-            if (swap_idle_backoff > SWAP_IDLE_BACKOFF_MAX_PASSES)
-                swap_idle_backoff = SWAP_IDLE_BACKOFF_MAX_PASSES;
-            swap_idle_skip = swap_idle_backoff;
-        } else if (got != 0) {
+        if (got != 0 || more) {
+            swap_round_found = true;
             swap_idle_backoff = 0;
             swap_idle_skip = 0;
+        }
+        if (round_over) {
+            if (!swap_round_found && !pressured) {
+                swap_idle_backoff = swap_idle_backoff ? swap_idle_backoff * 2 : 1;
+                if (swap_idle_backoff > SWAP_IDLE_BACKOFF_MAX_PASSES)
+                    swap_idle_backoff = SWAP_IDLE_BACKOFF_MAX_PASSES;
+                swap_idle_skip = swap_idle_backoff;
+            }
+            swap_round_visited = 0;
+            swap_round_found = false;
         }
     }
     atomic_store_explicit(&swap_kswapd_alive, false, memory_order_release);
@@ -1681,6 +1755,11 @@ void swap_get_stats(struct swap_stats *out) {
     pthread_mutex_lock(&swap_quiesce_lock);
     out->quiesced = swap_quiesced;
     pthread_mutex_unlock(&swap_quiesce_lock);
+    if (!out->quiesced)
+        swap_background_measure();
+    out->background = atomic_load_explicit(&swap_background, memory_order_relaxed);
+    out->background_from_bytes = atomic_load_explicit(&swap_background_from, memory_order_relaxed);
+    out->background_to_bytes = atomic_load_explicit(&swap_background_to, memory_order_relaxed);
     out->io_errors = atomic_load_explicit(&swap_stat_io_errors, memory_order_relaxed);
     out->bytes_written = atomic_load_explicit(&swap_stat_bytes_written, memory_order_relaxed);
 }
@@ -1727,6 +1806,7 @@ size_t swap_status_text(char *buf, size_t size) {
         "kswapd           %s, %llu passes, %llu sweeps, %llu bytes reclaimed\n"
         "thrashing        %s  (%llu backoffs)\n"
         "release_works    %s  (%llu sweeps moved no footprint, %llu backoffs)\n"
+        "background       %s  (last went from %llu MB to %llu MB off the screen)\n"
         "direct_reclaim   %llu  (bytes freed for an allocation that would have failed)\n"
         "alloc_failures   %llu  (evictions refused, the area is full)\n"
         "no_area          %llu  (evictions refused, there is no area)\n"
@@ -1761,6 +1841,9 @@ size_t swap_status_text(char *buf, size_t size) {
             s.release_verdict == 2 ? "last sweep released nothing" : "yes",
         (unsigned long long) s.ledger_refused,
         (unsigned long long) s.ledger_backoffs,
+        s.background ? "yes" : "no",
+        (unsigned long long) (s.background_from_bytes >> 20),
+        (unsigned long long) (s.background_to_bytes >> 20),
         (unsigned long long) s.direct_reclaim_bytes,
         (unsigned long long) s.alloc_failures,
         (unsigned long long) s.no_area,

@@ -1138,6 +1138,11 @@ long swap_evict_mem(struct mem *mem);
 // where the last sweep of this address space stopped rather than restarting at
 // page 0. Returns bytes released, or a negative errno.
 long swap_evict_bytes(struct mem *mem, uint64_t want_bytes);
+// The gentle form, for when nothing is about to fail: only memory that has gone
+// two sweeps unused, and only into the compressed pool, never to the file.
+// *more is set when it stopped with frames left to try, so 0 released does not
+// mean there is nothing cold.
+long swap_evict_cold(struct mem *mem, uint64_t want_bytes, bool *more);
 // The address-space barrier, from kernel/mmap.c (see its definition for why a
 // plain write_lock is not enough: it quiesces the other threads of this mem).
 void mem_write_lock_pokes_external(struct mem *mem);

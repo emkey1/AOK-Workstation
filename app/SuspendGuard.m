@@ -6,7 +6,8 @@
 //  back. A background assertion, saving the session for Suspend to Disk,
 //  recording the listening sockets, and, as suspension nears, quiescing the
 //  guest's filesystem and the pager so iOS never suspends the app holding a
-//  file lock; then undoing all of it in the foreground.
+//  file lock; then undoing all of it in the foreground. In between, the memory
+//  the guest is not using is compressed, so that iOS stops a smaller app.
 //
 
 #import "AppDelegateInternal.h"
@@ -88,6 +89,13 @@ static bool ISHSuspendGuardHasRunway(void) {
            UIApplication.sharedApplication.backgroundTimeRemaining >= kISHQuiesceMinRunwaySeconds;
 }
 
+// Off the screen, and not about to read all of the guest's memory: a session
+// save does, and would bring back what was compressed before it. Main thread.
+static void ISHShrinkInBackground(void) {
+    if (ISHInBackground() && !atomic_load(&ishSessionSaveInFlight))
+        swap_background_begin();
+}
+
 // Get ready for a suspension that nothing has announced. Main thread; does
 // nothing in the foreground, or while the guard is already armed or the
 // filesystem already quiesced.
@@ -109,6 +117,7 @@ static bool ISHSuspendGuardHasRunway(void) {
 static void ISHArmSuspendGuard(const char *why) {
     if (!ISHInBackground() || suspendGuardHeld || ishQuiesced)
         return;
+    ISHShrinkInBackground();
     suspendGuardHeld = true;
     ISHBeginSuspendGuardAssertion();
     NSTimeInterval left = UIApplication.sharedApplication.backgroundTimeRemaining;
@@ -155,11 +164,15 @@ static void ISHQuiesceForSuspension(void) {
     // only on disk. A no-op when swap is off, which is the default.
     bool swapDrained = swap_quiesce_begin(2000);
 
-    os_log(ISHSuspendLog(), "quiesced for suspension: drained=%{public}d straggling=%{public}u swap=%{public}d",
-           drained, stragglers, swapDrained);
+    struct swap_stats swap;
+    swap_get_stats(&swap);
+    os_log(ISHSuspendLog(), "quiesced for suspension: drained=%{public}d straggling=%{public}u swap=%{public}d, footprint %{public}llu MB to %{public}llu MB since leaving the screen",
+           drained, stragglers, swapDrained, swap.background_from_bytes >> 20, swap.background_to_bytes >> 20);
     [ISHDiagnosticsStore recordBreadcrumb:@"application.fakefsQuiesced"
                                   details:@{@"drained": @(drained), @"straggling": @(stragglers),
-                                            @"swapDrained": @(swapDrained)}];
+                                            @"swapDrained": @(swapDrained),
+                                            @"footprintFromMB": @(swap.background_from_bytes >> 20),
+                                            @"footprintToMB": @(swap.background_to_bytes >> 20)}];
 
     // Look again in a while, in case iOS did not suspend us after all.
     //
@@ -433,6 +446,7 @@ void ISHSuspendGuardEnterBackground(void) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     // Before the assertion goes: once it does, nothing is
                     // holding off the suspension.
+                    ISHShrinkInBackground();
                     ISHQuiesceIfDeferredForSave();
                     if (saveTask != UIBackgroundTaskInvalid) {
                         [application endBackgroundTask:saveTask];
@@ -442,6 +456,9 @@ void ISHSuspendGuardEnterBackground(void) {
             });
         }
     }
+    // After the save has had its chance to start. When one did, its end does this.
+    if (!atomic_load(&ishSessionSaveInFlight))
+        swap_background_begin();
     [ISHDiagnosticsStore recordBreadcrumb:@"application.sockrestartSaved"
                                   details:@{@"listeners": @(savedListeners)}];
 }
@@ -543,6 +560,8 @@ void ISHSuspendGuardEnterForeground(void) {
     ishQuiesceDeferredForSave = false;
     ishWasInFront = true;
     ishBackgroundEntered = false;
+    // Before the gate goes: what it still holds is the size the app was stopped at.
+    swap_background_end();
     // Lift the gate before anything else: guest tasks may be parked on it.
     ishQuiesced = false;
     fakefs_suspend_quiesce_end();

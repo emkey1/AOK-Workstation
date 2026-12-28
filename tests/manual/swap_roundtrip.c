@@ -20,8 +20,8 @@
 // Eviction is FORCED rather than waited for: `echo <pid> > /proc/ish/swap_evict`
 // sweeps that process. Waiting for kswapd instead would make this a function of
 // host memory pressure, which on a Mac or an idle iPad is simply absent --
-// kswapd's loop `continue`s before sweeping when swap_kswapd_should_reclaim()
-// is false, so with memory to spare it never sweeps, never ages anything, and
+// kswapd sends nothing to the file until memory is short, so with memory to
+// spare and no compressed pool it never sweeps, never ages anything, and
 // reclaims nothing. Measured on an M4 iPad Pro with swap on: 4060 passes, 0
 // bytes reclaimed. A test that only runs when the machine happens to be short
 // of memory is a test that never runs.

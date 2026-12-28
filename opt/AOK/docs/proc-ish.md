@@ -365,6 +365,7 @@ cat /proc/ish/mem_compress  # what compressing a given process would buy
 | `budget_refusals` | evictions declined because that budget is spent |
 | `kswapd` | the background sweeper: passes made, bytes reclaimed |
 | `thrashing` | pages coming straight back, so reclaim has paused itself |
+| `background` | whether the app is off the screen, and its size when it last left and when iOS stopped it |
 | `release_works` | whether releasing a page actually moves the memory the OS charges us for |
 | `direct_reclaim` | bytes freed for an allocation that would otherwise have failed |
 | `alloc_failures` / `no_area` | evictions refused because the area is full, or absent |
@@ -380,7 +381,7 @@ test does not:
 | `objects` | frames held compressed right now |
 | `pool` / `stored` / `original` | what it occupies, the compressed bytes in it, and what those frames used to occupy — `original` over `stored` is the ratio you are getting |
 | `stores` / `loads` | frames kept in RAM, and faults served back out of it |
-| `declined` | frames that would not compress, or arrived with the pool full, so they went to flash |
+| `declined` | frames that would not compress to half their size, or arrived with the pool full. They stay in memory, or go to flash if memory is short |
 | `flash NOT written` | the wear saving, and it comes off the 24-hour write budget |
 
 `mem_compress` is a measurement rather than a report: write a pid to it and it

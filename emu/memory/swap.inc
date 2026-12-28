@@ -208,6 +208,13 @@ void swap_prototype_failures(unsigned long *adv, unsigned long *prot, int *adv_e
 // before the sweep and not since would go), and more delays reclaim past the
 // point where a guard is already refusing allocations.
 #define SWAP_AGE_CANDIDATE 2
+// An age no pass counts up to: the pool has refused this frame because it does
+// not compress. It stays until the frame is touched, so that a sweep for the
+// pool does not compress the same memory again every few seconds for nothing. A
+// sweep that may write the file takes the frame like any other.
+#define SWAP_AGE_POOR 0xff
+// Another: the frame has never held anything, so there is nothing to give back.
+#define SWAP_AGE_EMPTY 0xfe
 
 // A frame is one HOST page: the unit the host will actually release. On Apple
 // silicon that is 16 KiB, so four guest pages, which is why the eviction below
@@ -258,7 +265,31 @@ static size_t swap_pages_per_frame(void) {
 // `entry->flags & ~P_COW`. Widening the set is a pager-core decision with its
 // own measurements; it is not a change to make while the gate is the only
 // regression test.)
+// Does the host hold anything for this frame? A guest maps far more than it
+// uses, stacks and heaps above all, and what it has not touched takes no memory.
+// Compressing that reads it, which gives it a page of zeros, and then releases
+// the page: work for nothing, and swap_ledger_judge, seeing the footprint stay
+// where it was, stops reclaim. A desktop's first 53 MB on an iPad were this.
+// Memory that Darwin has compressed itself is held, and counts as much.
+static bool swap_frame_is_empty(const char *host) {
+#if defined(__APPLE__)
+    char vec[16];
+    size_t pages = swap_frame_size() / real_page_size;
+    if (pages == 0 || pages > sizeof vec ||
+            mincore((void *) host, swap_frame_size(), vec) != 0)
+        return false;           // cannot say
+    for (size_t i = 0; i < pages; i++)
+        if (vec[i] & (MINCORE_INCORE | MINCORE_PAGED_OUT))
+            return false;
+    return true;
+#else
+    (void) host;                // elsewhere it does not say what is swapped out
+    return false;
+#endif
+}
+
 static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
+                                bool pool_only,
                                 struct data **data_out, size_t *offset_out) {
     size_t per = swap_pages_per_frame();
     struct data *data = NULL;
@@ -362,8 +393,15 @@ static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
     // and direct reclaim lowers it when an allocation is about to fail with
     // cold memory sitting there: Linux's direct reclaim raises its scan
     // priority in the same situation and for the same reason.
-    if (touched || mem_pt(mem, base)->age < min_age)
+    unsigned age = mem_pt(mem, base)->age;
+    if (touched || age < min_age || age == SWAP_AGE_EMPTY ||
+            (pool_only && age == SWAP_AGE_POOR))
         return false;
+    if (swap_frame_is_empty((const char *) data->data + first_offset)) {
+        for (size_t i = 0; i < per; i++)
+            mem_pt(mem, base + i)->age = SWAP_AGE_EMPTY;
+        return false;
+    }
 
     *data_out = data;
     *offset_out = first_offset;
@@ -406,20 +444,29 @@ static pthread_mutex_t *swap_frame_lock_for(struct data *data, size_t frame_inde
 // outside the barrier, which it can because the entries already read as absent
 // by then; doing it inside is slower and obviously correct, and correctness is
 // what this stage is measuring.
-static bool swap_evict_frame(struct mem *mem, page_t base, struct data *data, size_t offset) {
+//
+// 0, or why the frame stayed: _ENOSPC when there is no room for any frame,
+// _E2BIG when this one does not compress and there is nowhere else for it.
+static int swap_evict_frame(struct mem *mem, page_t base, struct data *data, size_t offset,
+                            bool pool_only) {
     size_t frame = swap_frame_size();
     char *host = (char *) data->data + offset;
 
     uint32_t slot;
-    if (swap_slot_alloc(&slot) < 0)
-        return false;   // the area the user asked for is full; keep the frame
-    if (swap_slot_write(slot, host, frame) < 0) {
+    int err = swap_slot_alloc(&slot, pool_only);
+    if (err < 0)
+        return err;     // the area the user asked for is full; keep the frame
+    err = swap_slot_write(slot, host, frame, pool_only);
+    if (err < 0) {
         // Nothing has been published yet, so the frame is untouched and the
         // slot has no owner. Give it straight back rather than leaking it --
         // the slot pool is a fixed size the user chose, and a leak there is a
         // pager that quietly stops being able to evict.
         swap_slot_free(slot);
-        return false;
+        if (err == _E2BIG)
+            for (size_t i = 0; i < swap_pages_per_frame(); i++)
+                mem_pt(mem, base + i)->age = SWAP_AGE_POOR;
+        return err;
     }
 
     // The frame records where its bytes went; the entries only record that
@@ -499,7 +546,7 @@ static bool swap_evict_frame(struct mem *mem, page_t base, struct data *data, si
 
     swap_stat_evicted++;
     swap_stat_out += frame;
-    return true;
+    return 0;
 }
 
 // Prototype diagnostic: the ledger, read the same way the day-1 probe reads it.
@@ -565,8 +612,14 @@ void swap_prototype_ledger(unsigned long long *before, unsigned long long *after
 // in the system, and it exists precisely to be run WHILE investigating -- it
 // must not be able to switch the automatic pager off as a side effect, nor to
 // clear a latch the automatic pager just set.
+//
+// `more`, when it is not NULL, says that a sweep for the pool stopped at its
+// limit on frames that did not compress. Without one a process full of
+// incompressible memory would be compressed from end to end inside the barrier,
+// with its threads stopped, to free nothing.
+#define SWAP_POOR_LIMIT 4       // times want_bytes
 static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min_age,
-                              bool judge) {
+                              bool judge, bool pool_only, bool *more) {
     if (mem == NULL)
         return _EINVAL;
     // The switch is consulted HERE and nowhere on the fault path. Turning swap
@@ -577,6 +630,9 @@ static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min
         return _ENODEV;
     size_t per = swap_pages_per_frame();
     long released = 0;
+    uint64_t poor = 0;
+    if (swap_area_ram_only())
+        pool_only = true;
 
     mem_write_lock_pokes_external(mem);
     // Local, because the decision below must be made from THIS sweep's pair.
@@ -619,12 +675,24 @@ static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min
         }
         struct data *data;
         size_t offset;
-        if (swap_frame_eligible(mem, page, min_age, &data, &offset) &&
-            swap_evict_frame(mem, page, data, offset)) {
+        int err = -1;
+        if (swap_frame_eligible(mem, page, min_age, pool_only, &data, &offset))
+            err = swap_evict_frame(mem, page, data, offset, pool_only);
+        if (err == 0) {
             released += (long) swap_frame_size();
             page += per;
             if (want_bytes != 0 && (uint64_t) released >= want_bytes)
                 break;
+        } else if (err == _ENOSPC) {
+            break;          // and no room for the next one either
+        } else if (err == _E2BIG) {
+            page += per;
+            poor += swap_frame_size();
+            if (want_bytes != 0 && poor >= want_bytes * SWAP_POOR_LIMIT) {
+                if (more != NULL)
+                    *more = true;
+                break;
+            }
         } else {
             page_t before = page;
             mem_next_page(mem, &page);
@@ -674,7 +742,7 @@ static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min
 }
 
 long swap_evict_mem(struct mem *mem) {
-    return swap_evict_common(mem, 0, SWAP_AGE_CANDIDATE, false);
+    return swap_evict_common(mem, 0, SWAP_AGE_CANDIDATE, false, false, NULL);
 }
 
 long swap_evict_bytes(struct mem *mem, uint64_t want_bytes) {
@@ -704,10 +772,22 @@ long swap_evict_bytes(struct mem *mem, uint64_t want_bytes) {
     // programs do) never gets a second pass. Measured: a guest that held
     // 1168 MiB against a 512 MB budget fell back to the guard's own 288 MiB
     // when the first pass was the only one.
-    long released = swap_evict_common(mem, want_bytes, SWAP_AGE_CANDIDATE, true);
+    long released = swap_evict_common(mem, want_bytes, SWAP_AGE_CANDIDATE, true, false, NULL);
     if (released == 0)
-        released = swap_evict_common(mem, want_bytes, 0, true);
+        released = swap_evict_common(mem, want_bytes, 0, true, false, NULL);
     return released;
+}
+
+long swap_evict_cold(struct mem *mem, uint64_t want_bytes, bool *more) {
+    if (mem == NULL)
+        return _EINVAL;
+    if (!swap_enabled())
+        return _ENODEV;
+    if (swap_release_ineffective())
+        return 0;
+    // No second pass at age 0. Nothing is waiting for this memory, and that pass
+    // takes what the guest used a moment ago.
+    return swap_evict_common(mem, want_bytes, SWAP_AGE_CANDIDATE, true, true, more);
 }
 
 // Bring one evicted frame back, with the address-space WRITE lock already held.

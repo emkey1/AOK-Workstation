@@ -242,6 +242,10 @@ enum host_mem_pressure { HOST_MEM_PRESSURE_NORMAL = 0,
                          HOST_MEM_PRESSURE_WARN = 1,
                          HOST_MEM_PRESSURE_CRITICAL = 2 };
 unsigned host_mem_pressure_level(void);
+// The system reports pressure AND the machine's free memory is under the floor
+// now. Both, because iOS keeps free memory low by design, and because a level
+// is a notification that can outlive what it was about.
+bool host_mem_machine_short(void);
 // True when the throttle should engage: system pressure at WARN or above, OR
 // our own headroom low. Deliberately a lower bar than host_mem_headroom_low(),
 // which refuses growth outright and must stay reserved for CRITICAL.

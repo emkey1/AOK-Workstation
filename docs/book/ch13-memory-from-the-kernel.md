@@ -329,7 +329,12 @@ most of the interesting logic in `kernel/swap.c` is about declining to work.
   make room, so a large mostly-idle heap can exist at all. Without it the guard
   is the only answer and the answer is always no.
 - **`kswapd`.** A background thread sheds cold pages *before* an allocation
-  fails, because a caller that gives up on one `ENOMEM` never gets a second.
+  fails, because a caller that gives up on one `ENOMEM` never gets a second. It
+  sends pages to flash only when memory is short. With compressed memory on it
+  does not wait for that: it compresses whatever has gone cold, faster once iOS
+  warns that memory is low, and fastest in the seconds between the app leaving
+  the screen and iOS stopping it. iOS chooses what to end by size, and often for
+  the machine's sake rather than the app's.
 
 And two promises the pager owes the guest: memory the guest has `mlock`ed is
 never evicted, including memory that was still a lazy reservation when it was

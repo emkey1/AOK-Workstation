@@ -135,7 +135,7 @@ leg_run() {
 # accelerators add, are both.
 #
 # They cannot share one environment. swap_roundtrip needs a swap FILE and
-# zram_idle_reclaim needs there to be none, and both knobs are read once when the
+# zram_refill needs there to be none, and both knobs are read once when the
 # emulator boots. So each configuration is its own short run of only the tests it
 # makes runnable.
 #
@@ -147,9 +147,9 @@ CONFIGS="zram zswap memguard features"
 config_tests() {
     case "$1" in
         # A pool and NO file, so nothing can reach flash.
-        zram)     echo zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim,zram_refill ;;
+        zram)     echo zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim,zram_refill,zswap_early ;;
         # The compressed tier in front of a real swap file.
-        zswap)    echo swap_roundtrip,zswap_roundtrip,zswap_fork_cow ;;
+        zswap)    echo swap_roundtrip,zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim,zswap_early ;;
         # The growth guard only exists when there is a budget to be near the end of.
         memguard) echo mem_guard_small_growth ;;
         # A second fakefs mount, so rename across devices is really across; the two

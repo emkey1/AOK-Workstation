@@ -17,7 +17,7 @@
 // 864 background passes, a half-gigabyte pool the user had asked for in
 // Settings, and not one frame ever compressed. So RAM-only reclaim no longer
 // consults headroom at all: it runs while the pool has room and stops when it
-// is full (kernel/swap.c, swap_kswapd_should_reclaim).
+// is full (kernel/swap.c, swap_kswapd_dest).
 //
 // THE ASSERTION IS DELIBERATELY MADE WHERE THERE IS NO PRESSURE. The test
 // refuses to run unless headroom is comfortably ABOVE the file-backed watermark
@@ -88,23 +88,6 @@ static unsigned long long proc_field(const char *path, const char *name, int *ok
     return value;
 }
 
-// True when the area has no file behind it, which is the mode under test.
-static int swap_is_ram_only(void) {
-    FILE *f = fopen("/proc/ish/swap", "r");
-    if (f == NULL)
-        return 0;
-    char line[256];
-    int ram_only = 0;
-    while (fgets(line, sizeof line, f) != NULL) {
-        if (strncmp(line, "backing", 7) == 0 && strstr(line, "NO file") != NULL) {
-            ram_only = 1;
-            break;
-        }
-    }
-    fclose(f);
-    return ram_only;
-}
-
 int main(int argc, char **argv) {
     test_init(argc, argv);
     alarm(test_watchdog_secs(300));
@@ -116,13 +99,6 @@ int main(int argc, char **argv) {
                "opt-in; set ISH_GUEST_ZSWAP_MB with ISH_GUEST_SWAP_MB=0)\n");
         return 0;
     }
-    if (!swap_is_ram_only()) {
-        printf("zram_idle_reclaim: SKIP (there is a swap file, so the "
-               "conservative file-backed watermark applies and reclaim without "
-               "pressure is not the contract)\n");
-        return 0;
-    }
-
     // The watermark is on the PROCESS budget, which mem_guard prints as
     // "ceiling" and "headroom". The "total"/"available" lines above them are
     // the machine's, and reading those would compare against a different
@@ -187,8 +163,8 @@ int main(int argc, char **argv) {
     if (after <= before) {
         printf("zram_idle_reclaim: FAIL (nothing was compressed in %d s with "
                "%d MB of cold memory sitting there and a pool with room. stores "
-               "stayed %llu. RAM-only reclaim is supposed to fill the pool "
-               "rather than wait for pressure -- see swap_kswapd_should_reclaim)\n",
+               "stayed %llu. Reclaim is supposed to fill the pool "
+               "rather than wait for pressure -- see swap_kswapd_dest)\n",
                SETTLE_SECONDS, REGION_MB, before);
         munmap(buf, region);
         return 1;

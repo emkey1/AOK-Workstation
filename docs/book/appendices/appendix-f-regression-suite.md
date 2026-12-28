@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-822 C programs in `tests/manual/`, of which **761 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+823 C programs in `tests/manual/`, of which **762 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -836,6 +836,7 @@ does not say what it is for.
 | `xattrat_calls.c` | yes | setxattrat, getxattrat, listxattrat and removexattrat, 463 to 466: extended attributes of a path under a directory descriptor, or of the descriptor. |
 | `zram_idle_reclaim.c` | yes | Compressed memory must fill its pool WITHOUT waiting for memory pressure. |
 | `zram_refill.c` | yes | A compressed pool that has been full must work again once it is empty. |
+| `zswap_early.c` | yes | Compressed memory shrinks the app before anything is short, with a swap file or without, and quickly once the app is off the screen. |
 | `zswap_fork_cow.c` | yes | A compressed frame shared by a fork must stay private to each side. |
 | `zswap_roundtrip.c` | yes | A frame that goes out through the COMPRESSED tier must come back byte-for-byte, and the test must fail if it never went through it. |
 

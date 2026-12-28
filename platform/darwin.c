@@ -797,6 +797,20 @@ void host_mem_pressure_start(void) {
     });
 }
 
+// The rule host_mem_headroom_low() explains below: the notification has to agree
+// with a reading taken now, and CRITICAL is weighed against a larger floor.
+bool host_mem_machine_short(void) {
+    unsigned pressure = host_mem_pressure_level();
+    if (pressure < HOST_MEM_PRESSURE_WARN)
+        return false;
+    uint64_t floor = host_mem_headroom_floor();
+    if (pressure >= HOST_MEM_PRESSURE_CRITICAL &&
+            floor <= UINT64_MAX / HOST_MEM_CRITICAL_FLOOR_SCALE)
+        floor *= HOST_MEM_CRITICAL_FLOOR_SCALE;
+    struct mem_usage machine = get_mem_usage();
+    return machine.available != 0 && machine.available < floor;
+}
+
 bool host_mem_headroom_low(void) {
     if (mem_headroom_threshold_mb() == 0)
         return false; // guard disabled
@@ -871,17 +885,8 @@ bool host_mem_headroom_low(void) {
     // that precedes a jetsam kill -- which is exactly where this last fired
     // usefully: pressure at WARN with 325 MB left, refusing the guest at
     // 1248 MB where it had previously run to 1.86 GB and been killed.
-    unsigned pressure = host_mem_pressure_level();
-    if (pressure >= HOST_MEM_PRESSURE_WARN) {
-        uint64_t floor = host_mem_headroom_floor();
-        if (pressure >= HOST_MEM_PRESSURE_CRITICAL &&
-                floor <= UINT64_MAX / HOST_MEM_CRITICAL_FLOOR_SCALE)
-            floor *= HOST_MEM_CRITICAL_FLOOR_SCALE;
-        struct mem_usage machine = get_mem_usage();
-        if (machine.available != 0 && machine.available < floor)
-            return true;
-    }
-
+    if (host_mem_machine_short())
+        return true;
 
     // Fresh, not the 10 ms sample -- this is the jetsam guard, and the case for
     // paying a Mach trap here is measured out above mem_budget_read().

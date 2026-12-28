@@ -193,18 +193,18 @@ void zswap_set_slot_geometry(uint32_t slot_count, size_t slot_size) {
     pthread_mutex_unlock(&zswap_lock);
 }
 
-bool zswap_store(uint32_t slot, const void *buf, size_t len) {
+enum zswap_result zswap_store(uint32_t slot, const void *buf, size_t len) {
 #if !defined(ZSWAP_HAVE_COMPRESSION)
     (void) slot; (void) buf; (void) len;
-    return false;
+    return ZSWAP_OFF;
 #else
     if (!zswap_enabled())
-        return false;
+        return ZSWAP_OFF;
     pthread_mutex_lock(&zswap_lock);
     if (zswap_pool == NULL || zswap_slots == NULL ||
             slot >= zswap_slot_count || len != zswap_slot_size) {
         pthread_mutex_unlock(&zswap_lock);
-        return false;
+        return ZSWAP_OFF;
     }
     // A slot is allocated per eviction and freed on fault-in, so a second store
     // to a live slot should not happen. Drop the old object rather than leak it
@@ -217,24 +217,25 @@ bool zswap_store(uint32_t slot, const void *buf, size_t len) {
 
     size_t out = compression_encode_buffer(zswap_cbuf, zswap_slot_size * 2,
                                            buf, len, zswap_scratch, ZSWAP_ALGO);
-    // 0 is "did not fit", and anything not smaller than a slot saves nothing --
-    // both go to the file, where they cost what they always did.
-    if (out == 0 || out >= len) {
+    // 0 is "did not fit". Over half a slot is no use either: a pool slab is one
+    // slot long and holds whole objects, so such a frame has a slab to itself
+    // and takes exactly the RAM it gave up.
+    if (out == 0 || out > len / 2) {
         zswap_stats_live.store_declined++;
         pthread_mutex_unlock(&zswap_lock);
-        return false;
+        return ZSWAP_POOR;
     }
     zpool_handle_t h = zpool_store(zswap_pool, zswap_cbuf, out);
     if (h == ZPOOL_HANDLE_NONE) {       // pool at its cap
         zswap_stats_live.store_declined++;
         pthread_mutex_unlock(&zswap_lock);
-        return false;
+        return ZSWAP_FULL;
     }
     zswap_slots[slot] = h;
     zswap_stats_live.stores++;
     zswap_stats_live.bytes_not_written += len;
     pthread_mutex_unlock(&zswap_lock);
-    return true;
+    return ZSWAP_STORED;
 #endif
 }
 

@@ -169,11 +169,11 @@ static size_t swap_last_pre_mapped_pages, swap_last_pre_resident_pages;
 // something a guest process can do to the user's flash. What the write is for
 // is testing swapoff, which nothing else in the tree can reach.
 static int proc_ish_show_swap(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    // 1536, not 1024: the status text passed 890 bytes once the ledger line was
+    // 2048, not 1024: the status text passed 890 bytes once the ledger line was
     // added, and every count in it is a %llu that can widen (a 16 GB area, a
     // 24h write window). snprintf would truncate in silence, which for a
     // diagnostic file is the worst possible failure.
-    char text[1536];
+    char text[2048];
     swap_status_text(text, sizeof(text));
     proc_printf(buf, "%s", text);
     // Braces, because there are three of them. Without them only the first
@@ -185,6 +185,8 @@ static int proc_ish_show_swap(struct proc_entry *UNUSED(entry), struct proc_data
         proc_printf(buf, "\n  echo <MB> > /proc/ish/swap       # 0 turns it off\n");
         proc_printf(buf, "  echo quiesce > /proc/ish/swap   # hold the suspension gate\n");
         proc_printf(buf, "  echo resume > /proc/ish/swap    # lift it\n");
+        proc_printf(buf, "  echo background > /proc/ish/swap  # as when the app leaves the screen\n");
+        proc_printf(buf, "  echo foreground > /proc/ish/swap  # and when it is back\n");
     }
     return 0;
 }
@@ -203,7 +205,7 @@ static int proc_ish_update_swap(struct proc_entry *UNUSED(entry), struct proc_da
     // than act on half a value.
     if (strlen(text) != data->size)
         return _EINVAL;
-    // Two word commands beside the size, so the suspension gate can be driven
+    // Word commands beside the size, so the suspension gate can be driven
     // from a test. On a device that gate is engaged by the app's
     // background-task expiry handler, which a test cannot schedule against --
     // the window opens on a timer and eviction finishes in milliseconds, so
@@ -215,6 +217,14 @@ static int proc_ish_update_swap(struct proc_entry *UNUSED(entry), struct proc_da
         return swap_quiesce_begin(2000) ? 0 : _EBUSY;
     if (strcmp(text, "resume") == 0) {
         swap_quiesce_end();
+        return 0;
+    }
+    if (strcmp(text, "background") == 0) {
+        swap_background_begin();
+        return 0;
+    }
+    if (strcmp(text, "foreground") == 0) {
+        swap_background_end();
         return 0;
     }
     char *end = NULL;
@@ -713,7 +723,7 @@ static int proc_ish_show_zswap(struct proc_entry *UNUSED(entry), struct proc_dat
                     (unsigned long long) ((z.original_bytes * 100 / z.pool_bytes) % 100));
     proc_printf(buf, "\n");
     proc_printf(buf, "stores           %llu  (frames kept in RAM)\n", (unsigned long long) z.stores);
-    proc_printf(buf, "declined         %llu  (incompressible or pool full -- went to flash)\n",
+    proc_printf(buf, "declined         %llu  (does not halve, or the pool is full)\n",
                 (unsigned long long) z.store_declined);
     proc_printf(buf, "loads            %llu  (faults served from RAM)\n", (unsigned long long) z.loads);
     proc_printf(buf, "frees            %llu\n", (unsigned long long) z.frees);

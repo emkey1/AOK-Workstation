@@ -104,11 +104,11 @@ int main(int argc, char **argv) {
                "ISH_GUEST_SWAP_MB=0 with ISH_GUEST_ZSWAP_MB)\n");
         return 0;
     }
-    // Over half of each frame is noise, so a frame takes a slab to itself and a
-    // region a quarter over the cap is more than the pool can hold.
-    size_t fill = (size_t) (cap_mb * MB / 4 * 5);
+    // Nearly half of each frame is noise, so two frames fill a slab and a region
+    // two and a half times the cap is more than the pool can hold.
+    size_t fill = (size_t) (cap_mb * MB / 2 * 5);
     unsigned long long headroom_mb = field("/proc/ish/mem_guard", "headroom", &ok);
-    if (!ok || headroom_mb < 2 * cap_mb + fill / MB) {
+    if (!ok || headroom_mb < cap_mb + fill / MB) {
         printf("zram_refill: SKIP (%llu MB of headroom is not enough to fill a "
                "%llu MB pool)\n", headroom_mb, cap_mb);
         return 0;
@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
     }
     pid_t child = fork();
     if (child == 0) {
-        char c = region(fill, 2400) != NULL ? 'y' : 'n';
+        char c = region(fill, 1800) != NULL ? 'y' : 'n';
         if (write(ready[1], &c, 1) != 1)
             _exit(1);
         for (;;)
