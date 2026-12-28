@@ -616,6 +616,23 @@ static int proc_poll(struct fd *fd) {
     return POLL_READ;
 }
 
+// Whether Linux would let epoll have this file. Those outside a process's
+// directory all have a poll there (proc_reg_poll and proc_sys_poll, ready if
+// nothing better is known), and in one only mounts and mountinfo, and what is
+// under net, which is a link out of it.
+bool proc_fd_can_epoll(struct fd *fd) {
+    if (fd->ops != &procfs_fdops)
+        return true;
+    const struct proc_entry *entry = &fd->proc.entry;
+    if (entry->pid == 0 || entry->meta->poll != NULL ||
+            entry->meta->show == proc_show_mountinfo || entry->meta->show == proc_show_mounts)
+        return true;
+    for (const struct proc_dir_entry *up = entry->parent; up != NULL; up = up->parent)
+        if (up->name != NULL && strcmp(up->name, "net") == 0)
+            return true;
+    return false;
+}
+
 const struct fd_ops procfs_fdops = {
     .name = "procfs",
     .pread = proc_pread,

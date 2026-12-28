@@ -442,14 +442,13 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     case 127: result = (dword_t) sys_sched_rr_get_interval_guest((pid_t_) raw_args[0], raw_args[1]); break; // sched_rr_get_interval
     case 162: result = (dword_t) sys_setdomainname_guest(raw_args[0], (dword_t) raw_args[1]); break; // setdomainname
     case 171: result = (dword_t) sys_adjtimex_guest(raw_args[0]); break; // adjtimex
-    // advisory no-ops (amd64 parity)
-    case 58:  // vhangup (0 args; the table stub predates marshal validation,
-              // which SIGSYSed it on garbage arg registers — sendfile_vhangup
-              // regression caught it)
-    case 81:  // sync
-    case 84:  // sync_file_range
-    case 213: // readahead
-        result = 0; break;
+    // Here and not by the table, whose marshalling looks at the registers of
+    // arguments these do not have.
+    case 58: result = (dword_t) sys_vhangup(); break;
+    case 81: result = 0; break; // sync
+    case 84: result = (dword_t) sys_sync_file_range_guest((fd_t) raw_args[0], (sqword_t) raw_args[1],
+                     (sqword_t) raw_args[2], (dword_t) raw_args[3]); break;
+    case 213: result = (dword_t) sys_readahead_guest((fd_t) raw_args[0], raw_args[1], raw_args[2]); break;
     // Not in the no-op group above: it writes through its pointers, and the
     // group's calls, falling into it, would have had theirs taken for
     // pointers -- vhangup came back EFAULT on riscv64, and sync handed

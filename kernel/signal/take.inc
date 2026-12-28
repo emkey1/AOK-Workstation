@@ -633,7 +633,9 @@ int_t sys_signalfd4_guest(int_t fd_no, guest_addr_t mask_addr, dword_t sigsetsiz
 
     if (fd_no != -1) {
         struct fd *fd = f_get(fd_no);
-        if (fd == NULL || fd->ops != &signalfd_ops || fd->data == NULL)
+        if (fd == NULL)
+            return _EBADF;
+        if (fd->ops != &signalfd_ops || fd->data == NULL)
             return _EINVAL;
         lock(&fd->lock, 0);
         __atomic_store_n(&((struct signalfd_state *) fd->data)->mask, mask, __ATOMIC_RELAXED);

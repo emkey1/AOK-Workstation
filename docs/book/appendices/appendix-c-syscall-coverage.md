@@ -14,8 +14,8 @@ so a NULL check passes — editing it changes nothing.
 | table | entries | implemented | native dispatch | stubs |
 |---|--:|--:|--:|--:|
 | i386 | 418 | 409 | 0 | 9 |
-| amd64 | 345 | 330 | 6 | 9 |
-| arm64 / riscv64 | 325 | 283 | 7 | 35 |
+| amd64 | 345 | 328 | 8 | 9 |
+| arm64 / riscv64 | 325 | 282 | 10 | 33 |
 
 riscv64 shares arm64's table: both are asm-generic ABIs with identical
 numbering (Chapter 7).
@@ -121,7 +121,7 @@ numbering (Chapter 7).
 | 107 | `sys_lstat` | implemented |  |
 | 108 | `sys_fstat` | implemented |  |
 | 109 | `sys_olduname` | implemented |  |
-| 111 | `syscall_success_stub` | implemented | vhangup (tty-cleanup no-op) |
+| 111 | `sys_vhangup` | implemented |  |
 | 114 | `sys_wait4` | implemented |  |
 | 115 | `sys_swapoff` | implemented |  |
 | 116 | `sys_sysinfo` | implemented |  |
@@ -217,7 +217,7 @@ numbering (Chapter 7).
 | 220 | `sys_getdents64` | implemented |  |
 | 221 | `sys_fcntl` | implemented |  |
 | 224 | `sys_gettid` | implemented |  |
-| 225 | `syscall_success_stub` | implemented | readahead |
+| 225 | `sys_readahead` | implemented |  |
 | 226 | `sys_setxattr` | implemented |  |
 | 227 | `sys_lsetxattr` | implemented |  |
 | 228 | `sys_fsetxattr` | implemented |  |
@@ -299,7 +299,7 @@ numbering (Chapter 7).
 | 311 | `sys_set_robust_list` | implemented |  |
 | 312 | `sys_get_robust_list` | implemented |  |
 | 313 | `sys_splice` | implemented |  |
-| 314 | `syscall_success_stub` | implemented | sync_file_range |
+| 314 | `sys_sync_file_range` | implemented |  |
 | 315 | `sys_tee` | implemented |  |
 | 316 | `sys_vmsplice` | implemented |  |
 | 318 | `sys_getcpu` | implemented |  |
@@ -597,7 +597,7 @@ numbering (Chapter 7).
 | 150 | `sys_munlock` | implemented |  |
 | 151 | `sys_mlockall` | implemented |  |
 | 152 | `sys_munlockall` | implemented |  |
-| 153 | `syscall_success_stub` | implemented | vhangup (tty-cleanup no-op) |
+| 153 | `sys_vhangup` | implemented |  |
 | 155 | `sys_pivot_root` | implemented | (its paths go through the native handler) |
 | 157 | `sys_prctl` | implemented |  |
 | 158 | `sys_arch_prctl` | implemented |  |
@@ -616,7 +616,7 @@ numbering (Chapter 7).
 | 171 | `sys_setdomainname` | implemented |  |
 | 179 | `sys_quotactl` | implemented |  |
 | 186 | `sys_gettid` | implemented |  |
-| 187 | `syscall_success_stub` | implemented | readahead |
+| 187 | `sys_readahead` | native dispatch | dispatched natively (64-bit offsets) |
 | 188 | `sys_setxattr` | implemented |  |
 | 189 | `sys_lsetxattr` | implemented |  |
 | 190 | `sys_fsetxattr` | implemented |  |
@@ -696,7 +696,7 @@ numbering (Chapter 7).
 | 274 | `sys_get_robust_list_amd64` | implemented |  |
 | 275 | `sys_splice` | implemented |  |
 | 276 | `sys_tee` | implemented |  |
-| 277 | `syscall_success_stub` | implemented | sync_file_range |
+| 277 | `sys_sync_file_range` | native dispatch | dispatched natively (64-bit offsets) |
 | 278 | `sys_vmsplice` | implemented |  |
 | 280 | `sys_utimensat_amd64` | implemented |  |
 | 281 | `sys_epoll_pwait` | implemented |  |
@@ -855,7 +855,7 @@ numbering (Chapter 7).
 | 55 | `sys_fchown_amd64` | implemented |  |
 | 56 | `sys_openat` | implemented |  |
 | 57 | `sys_close` | implemented |  |
-| 58 | `syscall_success_stub` | implemented | vhangup (tty-cleanup no-op, matches i386/amd64 tables) |
+| 58 | `sys_vhangup` | native dispatch | dispatched natively |
 | 59 | `sys_pipe2` | implemented |  |
 | 60 | `sys_quotactl` | implemented |  |
 | 61 | `sys_getdents_amd64` | implemented |  |
@@ -881,7 +881,7 @@ numbering (Chapter 7).
 | 81 | `syscall_success_stub` | implemented | sync |
 | 82 | `sys_fsync` | implemented |  |
 | 83 | `sys_fsync` | implemented | fdatasync (matches i386/amd64 tables' treatment) |
-| 84 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 84 | `sys_sync_file_range` | native dispatch | dispatched natively (64-bit offsets) |
 | 85 | `sys_timerfd_create` | implemented |  |
 | 86 | `sys_timerfd_settime` | implemented |  |
 | 87 | `sys_timerfd_gettime` | implemented |  |
@@ -1010,7 +1010,7 @@ numbering (Chapter 7).
 | 210 | `sys_shutdown` | implemented |  |
 | 211 | `sys_sendmsg_amd64` | implemented |  |
 | 212 | `sys_recvmsg_amd64` | implemented |  |
-| 213 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 213 | `sys_readahead` | native dispatch | dispatched natively (64-bit offsets) |
 | 214 | `sys_brk` | implemented |  |
 | 215 | `sys_munmap` | implemented |  |
 | 216 | `sys_mremap` | implemented |  |

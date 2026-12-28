@@ -731,6 +731,9 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
     // syscall.Mmap for one.
     if (PGOFFSET(offset) != 0)
         return _EINVAL;
+    // Then the descriptor, whatever is wrong with the rest.
+    if (!(flags & MMAP_ANONYMOUS) && f_get_io(fd_no) == NULL)
+        return _EBADF;
     if (len == 0)
         return _EINVAL;
     const struct vm_limits lim = vm_limits_now();
@@ -774,12 +777,17 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
                    current->pid, current->comm, (unsigned long long) len);
         return _ENOMEM;
     }
-    // MAP_SHARED_VALIDATE maps onto plain MAP_SHARED: the strict flag
-    // checking it asks for is what this function already does. Rejecting it
-    // with EINVAL denied the mapping entirely to callers using the safer of
-    // the two spellings.
-    if ((flags & MMAP_SHARED_VALIDATE) == MMAP_SHARED_VALIDATE)
+    // MAP_SHARED_VALIDATE is MAP_SHARED of a file, less the flags that one
+    // passes over: those older than it are known, and any other is EOPNOTSUPP
+    // (MAP_SYNC among them, whose promise about persistent memory AOK cannot
+    // keep). It is not a type of anonymous mapping.
+    if ((flags & MMAP_SHARED_VALIDATE) == MMAP_SHARED_VALIDATE) {
+        if (flags & MMAP_ANONYMOUS)
+            return _EINVAL;
+        if (flags & ~(dword_t) MMAP_LEGACY_FLAGS)
+            return _EOPNOTSUPP;
         flags &= ~(dword_t) MMAP_PRIVATE;
+    }
     if ((flags & MMAP_PRIVATE) && (flags & MMAP_SHARED))
         return _EINVAL;
     // exactly one of MAP_PRIVATE / MAP_SHARED is required
@@ -1776,7 +1784,9 @@ static bool madvise_refused_when_sealed(dword_t advice) {
 // returns EINVAL for anything it does not recognize, independent of whether the
 // advice has any effect. AOK acts on MADV_DONTNEED, MADV_FREE, MADV_REMOVE and
 // the four about fork; the rest are accepted as no-op hints so software that probes
-// them does not see a spurious error.
+// them does not see a spurious error. Not MERGEABLE and UNMERGEABLE (12, 13):
+// AOK merges no pages and has no /sys/kernel/mm/ksm, and a Linux built without
+// KSM says EINVAL to both.
 static bool madvise_advice_valid(dword_t advice) {
     switch (advice) {
         case 0:   // MADV_NORMAL
@@ -1788,8 +1798,6 @@ static bool madvise_advice_valid(dword_t advice) {
         case 9:   // MADV_REMOVE
         case 10:  // MADV_DONTFORK
         case 11:  // MADV_DOFORK
-        case 12:  // MADV_MERGEABLE
-        case 13:  // MADV_UNMERGEABLE
         case 14:  // MADV_HUGEPAGE
         case 15:  // MADV_NOHUGEPAGE
         case 16:  // MADV_DONTDUMP
@@ -2722,8 +2730,17 @@ int_t sys_msync_guest(guest_addr_t addr, qword_t len, int_t flags) {
                     err = _ENOMEM;   // a gap in the range -> ENOMEM
                     break;
                 }
+                if ((flags & MS_INVALIDATE_) && (lazy->flags & MEM_LAZY_LOCKED)) {
+                    err = _EBUSY;
+                    break;
+                }
                 page = lazy->end < end ? lazy->end : end;
                 continue;
+            }
+            // Locked memory is not to be thrown away.
+            if ((flags & MS_INVALIDATE_) && pt->locked) {
+                err = _EBUSY;
+                break;
             }
             page++;
         }

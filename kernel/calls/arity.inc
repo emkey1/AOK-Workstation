@@ -25,10 +25,10 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 145: // sched_getscheduler(pid)
     case 146: // sched_get_priority_max(policy)
     case 147: // sched_get_priority_min(policy)
-    case 213: // epoll_create(size) -- handler ignores size
+    case 213: // epoll_create(size)
     case 306: // syncfs(fd) -- single fd arg; upper regs are garbage
         return 1;
-    case 277: // sync_file_range -- success stub ignores all args
+    case 277: // sync_file_range: dispatched natively
     case 152: // munlockall() -- no args at all
     case 164: // settimeofday(tv, tz) -- an EPERM stub that dereferences
               // NEITHER pointer (kernel/time.c). Validating them therefore
@@ -52,10 +52,10 @@ static unsigned amd64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 110: // getppid
     case 111: // getpgrp
     case 112: // setsid
-    case 153: // vhangup (no args; tty-cleanup no-op stub)
+    case 153: // vhangup (no args)
     case 162: // sync
     case 186: // gettid
-    case 187: // readahead stubbed
+    case 187: // readahead: dispatched natively
     case 301: // fanotify_mark: full-width, in handle_amd64_native_generic
     case 253: // inotify_init
     case 317: // seccomp: handled with full-width args by

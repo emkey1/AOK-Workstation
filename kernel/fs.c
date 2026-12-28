@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include "kernel/user_ns.h"
 #include "kernel/calls.h"
+#include "kernel/checkpoint.h"
 #include "kernel/errno.h"
 #include "kernel/task.h"
 #include "kernel/fs.h"
@@ -31,6 +32,9 @@
 #include "fs/tty.h"
 
 #define MAX_RW_COUNT (16 * 1024 * 1024)
+// sendfile, splice and copy_file_range hold no more than a buffer of it at a
+// time, so they move what Linux's do in one call, its MAX_RW_COUNT.
+#define MAX_COPY_COUNT 0x7ffff000
 
 // Per-task I/O accounting (surfaced via /proc/<pid>/io). syscr/syscw count
 // read/write-family syscalls that reached an fd; rchar/wchar count bytes
@@ -402,6 +406,11 @@ dword_t sys_fsync(fd_t f) {
             err = _EINVAL; // nothing behind it to be written out
         else if (fd->ops->fsync)
             err = fd->ops->fsync(fd);
+        // A character device is written as it is written to, and what procfs,
+        // sysfs and cgroup2 show is not written anywhere.
+        else if (S_ISCHR(fd->type) || (fd->mount != NULL && (fd->mount->fs == &procfs ||
+                fd->mount->fs == &sysfs || fd->mount->fs == &cgroup2fs)))
+            err = _EINVAL;
     }
     return err;
 }

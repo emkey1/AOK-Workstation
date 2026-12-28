@@ -297,6 +297,15 @@ int fdtable_unshare_current(void) {
     struct fdtable *table = current->files;
     if (table->refcount == 1)
         return 0;
+    // A copy is a new table, and none is made larger than fs.nr_open, to the
+    // next 64.
+    lock_brief(&table->lock, 0);
+    unsigned used = table->size;
+    while (used > 0 && table->files[used - 1] == NULL)
+        used--;
+    unlock(&table->lock);
+    if ((long) used > ((fs_nr_open_value() + 63) & ~63l))
+        return _EMFILE;
 
     struct fdtable *new_table = fdtable_copy(table);
     if (IS_ERR(new_table))
@@ -763,7 +772,9 @@ dword_t sys_dup3(fd_t f, fd_t new_f, int_t flags) {
     int err = fdtable_expand(table, new_f);
     if (err < 0) {
         unlock(&table->lock);
-        return err;
+        // A number past the limit is one no descriptor can have: EBADF, and
+        // not the EMFILE of a table with no room.
+        return err == _EMFILE ? _EBADF : err;
     }
     fd_retain(fd);
     // Whatever was on the target slot is replaced now and closed below, once

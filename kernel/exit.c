@@ -2199,8 +2199,9 @@ dword_t sys_waitid_guest(int_t idtype, pid_t_ id, guest_addr_t info_addr, int_t 
     // waitid(P_PIDFD, pidfd, ...): wait on the process the pidfd references.
     // systemd >= 260 waits for every child (generators, executor forks) this
     // way; without it each wait failed EINVAL ("Failed to wait for ...").
+    bool nonblock = false;
     if (idtype == P_PIDFD_) {
-        int_t pid = pidfd_get_pid(id);
+        int_t pid = pidfd_get_pid(id, &nonblock);
         if (pid < 0)
             return pid;
         // (The wait below takes the caller's pid namespace's number.)
@@ -2213,10 +2214,14 @@ dword_t sys_waitid_guest(int_t idtype, pid_t_ id, guest_addr_t info_addr, int_t 
     struct siginfo_ info = {};
     int_t res = 0;
     TASK_MAY_BLOCK {
-        res = do_wait(idtype, id, &info, NULL, options);
+        res = do_wait(idtype, id, &info, NULL, nonblock ? options | WNOHANG_ : options);
     }
     if (res == _EINTR && signal_should_restart_syscall())
         return _ERESTART;
+    // A non-blocking pidfd with nothing to say yet: EAGAIN, but for a caller who
+    // asked for WNOHANG as well, whose answer is 0. (It waited.)
+    if (res == 0 && info.child.pid == 0 && nonblock && !(options & WNOHANG_))
+        return _EAGAIN;
     if (res < 0 || (res == 0 && info.child.pid == 0))
         return res;
     // do_wait fills child.status with the raw wait(2)-encoded word (for wait4);

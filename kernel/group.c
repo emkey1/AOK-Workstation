@@ -188,7 +188,9 @@ pid_t_ task_setsid(struct task *task) {
     struct tgroup *group = task->group;
     lock(&group->lock, 0);
     pid_t_ new_sid = group->leader->pid;
-    if (group->pgid == new_sid || group->sid == new_sid) {
+    // Nor while there is a process group of its number, though it has left that
+    // itself: the new session's would be the same one.
+    if (group->pgid == new_sid || group->sid == new_sid || !list_empty(&pid_get_global(new_sid)->pgroup)) {
         unlock(&group->lock);
         unlock(&pids_lock);
         return _EPERM;

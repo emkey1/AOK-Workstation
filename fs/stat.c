@@ -667,7 +667,12 @@ dword_t sys_fstat(fd_t fd_no, addr_t statbuf_addr) {
     return 0;
 }
 
+#define STATX__RESERVED_ 0x80000000u
 dword_t sys_statx_guest(fd_t at_f, guest_addr_t path_addr, dword_t flags, dword_t mask, guest_addr_t statxbuf_addr) {
+    // Before the path, as on Linux: a bit kept for later, and both ways to sync
+    // at once (AT_STATX_FORCE_SYNC and AT_STATX_DONT_SYNC).
+    if ((mask & STATX__RESERVED_) || (flags & AT_STATX_SYNC_TYPE_) == AT_STATX_SYNC_TYPE_)
+        return _EINVAL;
     char path[MAX_PATH];
     int path_err = user_read_path(path_addr, path, sizeof(path));
     if (path_err)

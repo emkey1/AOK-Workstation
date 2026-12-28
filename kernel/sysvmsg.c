@@ -283,11 +283,25 @@ static struct msg_msg *msg_pick(struct msg_queue *queue, sqword_t msgtyp, int_t 
     return best;
 }
 
+static struct msg_msg *msg_at(struct msg_queue *queue, sqword_t place) {
+    struct msg_msg *msg;
+    list_for_each_entry(&queue->messages, msg, mlist) {
+        if (place-- == 0)
+            return msg;
+    }
+    return NULL;
+}
+
 int_t sys_msgrcv_guest(int_t msqid, guest_addr_t msgp, qword_t msgsz,
                        sqword_t msgtyp, int_t msgflg) {
     struct ipc_namespace *ns = ipc_ns_current();
-    if (msgflg & MSG_COPY_)
-        return _EINVAL; // requires CONFIG_CHECKPOINT_RESTORE; nobody sane uses it
+    if ((sqword_t) msgsz < 0)
+        return _EINVAL;
+    // MSG_COPY: the message at place msgtyp in the queue, which stays there. It
+    // never waits, and has no type to leave out.
+    const bool copy = msgflg & MSG_COPY_;
+    if (copy && ((msgflg & MSG_EXCEPT_) || !(msgflg & IPC_NOWAIT_)))
+        return _EINVAL;
 
     lock(&ns->msg_lock, 0);
     struct msg_queue *queue = msg_find_by_id(ns, msqid);
@@ -302,7 +316,7 @@ int_t sys_msgrcv_guest(int_t msqid, guest_addr_t msgp, qword_t msgsz,
     }
     struct msg_msg *msg;
     for (;;) {
-        msg = msg_pick(queue, msgtyp, msgflg);
+        msg = copy ? msg_at(queue, msgtyp) : msg_pick(queue, msgtyp, msgflg);
         if (msg != NULL)
             break;
         if (msgflg & IPC_NOWAIT_) {
@@ -328,13 +342,26 @@ int_t sys_msgrcv_guest(int_t msqid, guest_addr_t msgp, qword_t msgsz,
         unlock(&ns->msg_lock);
         return _E2BIG;
     }
-    list_remove(&msg->mlist);
-    queue->cbytes -= msg->size;
-    queue->qnum--;
-    queue->lrpid = current->tgid;
-    queue->rtime = msg_now();
-    notify(&queue->snd_cond);
-    unlock(&ns->msg_lock);
+    if (copy) {
+        // Linux copies all of it or, with MSG_NOERROR and too little room, says
+        // EINVAL: a copy is never cut short.
+        struct msg_msg *dup = msg->size > msgsz ? NULL : malloc(sizeof(*dup) + msg->size);
+        int err = msg->size > msgsz ? _EINVAL : _ENOMEM;
+        if (dup != NULL)
+            memcpy(dup, msg, sizeof(*dup) + msg->size);
+        unlock(&ns->msg_lock);
+        if (dup == NULL)
+            return err;
+        msg = dup;
+    } else {
+        list_remove(&msg->mlist);
+        queue->cbytes -= msg->size;
+        queue->qnum--;
+        queue->lrpid = current->tgid;
+        queue->rtime = msg_now();
+        notify(&queue->snd_cond);
+        unlock(&ns->msg_lock);
+    }
 
     size_t copy_size = msg->size > msgsz ? (size_t) msgsz : msg->size;
     int err = 0;
@@ -561,7 +588,7 @@ int_t sys_msgsnd(int_t msqid, addr_t msgp, dword_t msgsz, int_t msgflg) {
     return sys_msgsnd_guest(msqid, msgp, msgsz, msgflg);
 }
 int_t sys_msgrcv(int_t msqid, addr_t msgp, dword_t msgsz, int_t msgtyp, int_t msgflg) {
-    return sys_msgrcv_guest(msqid, msgp, msgsz, (sqword_t) msgtyp, msgflg);
+    return sys_msgrcv_guest(msqid, msgp, (qword_t) (sqword_t) (int_t) msgsz, (sqword_t) msgtyp, msgflg);
 }
 int_t sys_msgctl(int_t msqid, int_t cmd, addr_t buf) {
     return sys_msgctl_guest(msqid, cmd, buf);

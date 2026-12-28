@@ -176,7 +176,7 @@ static syscall_t arm64_syscall_table[470] = {
     [55]  = (syscall_t) sys_fchown_amd64,
     [56]  = (syscall_t) sys_openat,
     [57]  = (syscall_t) sys_close,
-    [58]  = (syscall_t) syscall_success_stub, // vhangup (tty-cleanup no-op, matches i386/amd64 tables)
+    [58]  = (syscall_t) sys_vhangup, // dispatched natively
     [59]  = (syscall_t) sys_pipe2,
     [61]  = (syscall_t) sys_getdents_amd64,
     [62]  = (syscall_t) sys_lseek_amd64,
@@ -322,7 +322,7 @@ static syscall_t arm64_syscall_table[470] = {
     // riscv64 3). Measured on an aarch64 guest: tests/manual/splice_vmsplice
     // passed every transfer check -- 10 bytes gathered, "abc"/"def" scattered
     // back out -- and logged three of those lines while doing it.
-    [84] = (syscall_t) syscall_stub_silent, // sync_file_range
+    [84] = (syscall_t) sys_sync_file_range, // dispatched natively (64-bit offsets)
     [89] = (syscall_t) sys_acct, // acct
     [104] = (syscall_t) syscall_stub, // kexec_load
     [105] = (syscall_t) syscall_stub, // init_module
@@ -353,7 +353,7 @@ static syscall_t arm64_syscall_table[470] = {
     [191] = (syscall_t) sys_semctl,
     [192] = (syscall_t) sys_semtimedop,
     [193] = (syscall_t) sys_semtimedop, // semop = semtimedop without timeout
-    [213] = (syscall_t) syscall_stub_silent, // readahead
+    [213] = (syscall_t) sys_readahead, // dispatched natively (64-bit offsets)
     // (native, with full-width arguments: native_generic.inc)
     [217] = (syscall_t) sys_add_key,
     [218] = (syscall_t) sys_request_key,

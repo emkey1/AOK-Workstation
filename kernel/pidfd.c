@@ -145,7 +145,7 @@ void pidfd_notify_exit(struct task *task) {
 
 int_t sys_pidfd_open(pid_t_ pid, dword_t flags) {
     STRACE("pidfd_open(%d, %#x)", pid, flags);
-    if (flags & ~PIDFD_NONBLOCK_)
+    if ((flags & ~PIDFD_NONBLOCK_) || pid <= 0)
         return _EINVAL;
     // A zombie is a valid target, and the interesting one: pidfd_open on a
     // child that has exited but not been reaped is how a process learns it
@@ -180,8 +180,9 @@ int_t sys_pidfd_open(pid_t_ pid, dword_t flags) {
 }
 
 // Resolve a pidfd fd number to its task's pid, for waitid(P_PIDFD, fd, ...)
-// (how systemd >= 260 waits for every process it forks, e.g. generators).
-int_t pidfd_get_pid(fd_t f) {
+// (how systemd >= 260 waits for every process it forks, e.g. generators), and
+// whether the pidfd is one that is not to be waited on (PIDFD_NONBLOCK).
+int_t pidfd_get_pid(fd_t f, bool *nonblock) {
     struct fd *fd = f_get(f);
     if (fd == NULL)
         return _EBADF;
@@ -189,6 +190,7 @@ int_t pidfd_get_pid(fd_t f) {
     if (fd->ops != &pidfd_ops)
         return _EBADF;
     struct pidfd_data *data = fd->data;
+    *nonblock = fd_getflags(fd) & O_NONBLOCK_;
     // A process that is gone is nobody's child to wait for.
     if (data->task == NULL)
         return _ECHILD;

@@ -208,7 +208,11 @@ static void __attribute__((constructor)) init_futex_hash(void) {
 // across struct datas: a large mapping materialises in 2 MiB chunks, one
 // struct data each, so two words 2 MiB apart were one futex, and a wake for
 // one could go to a waiter on the other and leave its own waiter asleep.
-static bool futex_shared_key(guest_addr_t addr, struct futex_key *key) {
+//
+// 1 with the key, 0 for memory that is the process's own, and EFAULT where there
+// is none or none that may be looked at: Linux goes by the page, and has to find
+// one. (A private futex is only an address, and is one anywhere.)
+static int futex_shared_key(guest_addr_t addr, struct futex_key *key) {
     struct mem *mem = current->mem;
     mem_read_lock_quiesce_aware(mem);
     struct pt_entry *entry = mem_pt(mem, PAGE(addr));
@@ -219,8 +223,11 @@ static bool futex_shared_key(guest_addr_t addr, struct futex_key *key) {
     // first touch and a wake after it name different futexes. Since splits
     // leave the rest of a reservation reserved, that includes the untouched
     // part of a shared mapping someone has unmapped a hole in.
+    unsigned prot = entry != NULL ? entry->flags : 0;
     if (entry == NULL) {
         struct mem_lazy_map *lazy = mem_lazy_find(mem, PAGE(addr));
+        if (lazy != NULL)
+            prot = lazy->flags;
         if (lazy != NULL && (lazy->flags & P_SHARED)) {
             (void) mem_ptr(mem, addr, MEM_READ);
             entry = mem_pt(mem, PAGE(addr));
@@ -229,6 +236,8 @@ static bool futex_shared_key(guest_addr_t addr, struct futex_key *key) {
     struct mem_shared_id id;
     bool shared = mem_shared_page_id(entry, &id);
     mem_read_unlock_quiesce_aware(mem);
+    if (!(prot & P_RWX))
+        return _EFAULT;
     if (shared) {
         // A MAP_SHARED page is at a page offset of its object: a file mapping
         // starts at a page-aligned file offset, and its host mapping at a
@@ -248,12 +257,20 @@ static bool futex_shared_key(guest_addr_t addr, struct futex_key *key) {
 //
 // EFAULT for a shared futex in secret memory (memfd_secret): naming it takes
 // hold of the page. A private one is an address, and works there.
+//
+// Nor is a page of a file mapping past the end of its file one that can be had:
+// a wake there was 0 woken where Linux says EFAULT.
+static int futex_load(guest_addr_t addr, dword_t *out);
 static int futex_key_of(guest_addr_t addr, dword_t op, struct futex_key *key) {
     if (!(op & FUTEX_PRIVATE_FLAG_)) {
         if (mem_range_is_secret(current->mem, addr, sizeof(dword_t)))
             return _EFAULT;
-        if (futex_shared_key(addr, key))
-            return 0;
+        int shared = futex_shared_key(addr, key);
+        dword_t word;
+        if (shared > 0 && key->kind == MEM_SHARED_FILE && futex_load(addr, &word))
+            return _EFAULT;
+        if (shared != 0)
+            return shared < 0 ? shared : 0;
     }
     *key = (struct futex_key) {FUTEX_KEY_PRIVATE, {(uintptr_t) current->mem, 0}, addr};
     return 0;
@@ -1733,6 +1750,15 @@ dword_t sys_futex_common(guest_addr_t uaddr, dword_t op, dword_t val, guest_addr
                 return _EINVAL;
             break;
     }
+    // Counts are ints, and how many to move or wake is not less than none.
+    switch (op & FUTEX_CMD_MASK_) {
+        case FUTEX_REQUEUE_:
+        case FUTEX_CMP_REQUEUE_:
+        case FUTEX_CMP_REQUEUE_PI_:
+            if ((int_t) val < 0 || (int_t) (dword_t) timeout_or_val2 < 0)
+                return _EINVAL;
+            break;
+    }
     // FUTEX_CLOCK_REALTIME means something only to the waits that take an
     // absolute deadline on a clock of their choosing; Linux refuses it on the
     // PI locks with ENOSYS. FUTEX_LOCK_PI's deadline is CLOCK_REALTIME
@@ -1993,22 +2019,22 @@ static int_t sys_get_robust_list_common(pid_t_ pid, guest_addr_t robust_list_ptr
     STRACE("get_robust_list(%d, %#llx, %#llx)", pid,
             (unsigned long long) robust_list_ptr, (unsigned long long) len_ptr);
 
-    // pid 0 means the calling thread, as everywhere else in the API. It was
-    // looked up like any other pid, and pid 0 is never allocated, so it came
-    // back EPERM -- and musl gates ALL robust-mutex support on exactly this
-    // probe succeeding once, so no musl program on AOK could create a robust
-    // mutex at all.
-    bool is_current = pid == 0;
-    if (!is_current) {
+    // pid 0 means the calling thread, as everywhere else in the API: musl
+    // gates all robust-mutex support on that succeeding once. Any other is told
+    // to whoever may trace it, in the layout of the program asking.
+    guest_addr_t robust_list = current->robust_list;
+    if (pid != 0) {
         struct task *task = pid_get_task_ref(pid);
-        is_current = task == current;
-        if (task != NULL)
-            task_ref_cnt_mod(task, -1);
+        if (task == NULL)
+            return _ESRCH;
+        bool may = task_ptrace_may_access(task, PTRACE_MODE_READ_ | PTRACE_MODE_REALCREDS_);
+        robust_list = task->robust_list;
+        task_ref_cnt_mod(task, -1);
+        if (!may)
+            return _EPERM;
     }
-    if (!is_current)
-        return _EPERM;
 
-    if (user_put(robust_list_ptr, current->robust_list))
+    if (user_put(robust_list_ptr, robust_list))
         return _EFAULT;
     if (abi == GUEST_ABI_AMD64) {
         qword_t len = robust_list_head_size(abi);

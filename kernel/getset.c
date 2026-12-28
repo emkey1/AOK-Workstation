@@ -1048,8 +1048,13 @@ int_t sys_capset_guest(guest_addr_t header_addr, guest_addr_t data_addr) {
     if (user_read(header_addr, &header, sizeof(header)))
         return _EFAULT;
     int count = cap_data_count(header.version);
-    if (count < 0)
+    if (count < 0) {
+        // It is told the version to use, as capget tells it.
+        header.version = _LINUX_CAPABILITY_VERSION_3_;
+        if (user_write(header_addr, &header.version, sizeof(header.version)))
+            return _EFAULT;
         return _EINVAL;
+    }
     if (header.pid != 0 && current_pid_global(header.pid) != current->pid && current_pid_global(header.pid) != current->tgid)
         return _EPERM;
 

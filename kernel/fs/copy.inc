@@ -105,8 +105,8 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
         return _EBADF;
     if ((fd_getflags(out_fd) & O_ACCMODE_) == O_RDONLY_)
         return _EBADF;
-    if (count > MAX_RW_COUNT)
-        count = MAX_RW_COUNT;
+    if (count > MAX_COPY_COUNT)
+        count = MAX_COPY_COUNT;
     if (count == 0)
         return 0;
     int refused = fanotify_ask(in_fd, FAN_ACCESS_PERM_);
@@ -131,8 +131,11 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
     if (buf == NULL)
         return _ENOMEM;
 
-    // Whether this copy may be driven all the way to `count`. Only a copy
-    // between two regular files can be: every other kind of endpoint blocks.
+    // Whether this copy may be driven all the way to `count`. Only a copy out of
+    // a regular file can be, and not into a pipe: any other kind of endpoint
+    // may have no more to give, or nobody to take it. (Into a socket it may, and
+    // is on Linux: sendfile sends the whole file, or on a non-blocking socket as
+    // much as goes, and not every caller loops.)
     // sendfile(2), splice(2) and copy_file_range(2) are all documented to
     // return short and every caller loops, so stopping after one chunk is a
     // legal answer -- whereas looping for bytes that are not coming is a hang.
@@ -148,12 +151,15 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
     //
     // An fd whose type was never filled in reads as "not regular" and so takes
     // the safe path.
-    bool may_drain = S_ISREG(in_fd->type) && S_ISREG(out_fd->type);
+    bool may_drain = S_ISREG(in_fd->type) && !S_ISFIFO(out_fd->type) && out_fd->type != 0;
     // A short write to anything but a regular file means the far end is full,
     // and continuing means blocking until somebody drains it. Bytes already
     // taken out of the input can only be handed back if the input has a
     // position to rewind, so only then is stopping mid-chunk safe.
-    bool out_may_block = !S_ISREG(out_fd->type);
+    // (A socket that may be waited on is: the rest of the chunk goes when there
+    // is room.)
+    bool out_may_block = S_ISFIFO(out_fd->type) || (!S_ISREG(out_fd->type) &&
+            (!may_drain || (fd_getflags(out_fd) & O_NONBLOCK_)));
     bool in_rewindable = in_off != NULL ||
         (S_ISREG(in_fd->type) && in_fd->ops->lseek != NULL);
 
@@ -200,7 +206,9 @@ static dword_t fd_copy_range(fd_t in_no, off_t_ *in_off, fd_t out_no, off_t_ *ou
                 }
                 break;
             }
-            if (!may_drain)
+            // A long one ends early for a kill, and for a session being saved,
+            // which waits for it: every caller has to expect a short count.
+            if (!may_drain || signal_fatal_pending() || checkpoint_freeze_pending())
                 break;
         }
     }
@@ -272,6 +280,21 @@ dword_t sys_sendfile_guest(fd_t out_fd, fd_t in_fd, guest_addr_t offset_addr, ui
            (unsigned long long) count);
     return do_sendfile(out_fd, in_fd, offset_addr, count, true); // amd64 off_t is 64-bit
 }
+static bool same_pipe(struct fd *a, struct fd *b) {
+    struct statbuf sa = {}, sb = {};
+    return a == b || (a->mount != NULL && b->mount != NULL &&
+            a->mount->fs->fstat(a, &sa) == 0 && b->mount->fs->fstat(b, &sb) == 0 &&
+            a->mount == b->mount && sa.inode == sb.inode);
+}
+
+// An event descriptor (eventfd, epoll, inotify, timerfd and their like) has no
+// bytes a pipe could hold. Asked for before anything waits: a splice from an
+// empty pipe to one waited for a writer, to be refused after it.
+static bool splice_refuses(struct fd *fd) {
+    return is_adhoc_fd(fd) && !S_ISREG(fd->type) && !S_ISFIFO(fd->type) && !S_ISSOCK(fd->type) &&
+            !S_ISCHR(fd->type) && !S_ISBLK(fd->type);
+}
+
 #define SPLICE_F_MOVE_     0x01
 #define SPLICE_F_NONBLOCK_ 0x02
 #define SPLICE_F_MORE_     0x04
@@ -295,6 +318,8 @@ static dword_t do_splice(fd_t in_no, guest_addr_t in_off_addr, fd_t out_no,
     struct fd *out_fd = f_get_io(out_no);
     if (in_fd == NULL || out_fd == NULL)
         return _EBADF;
+    if ((fd_getflags(in_fd) & O_ACCMODE_) == O_WRONLY_ || (fd_getflags(out_fd) & O_ACCMODE_) == O_RDONLY_)
+        return _EBADF;
 
     // At least one end must be a pipe: splice moves data *through* a pipe, and
     // with neither end one there is nothing it does that read+write does not.
@@ -308,6 +333,11 @@ static dword_t do_splice(fd_t in_no, guest_addr_t in_off_addr, fd_t out_no,
         return _ESPIPE;
     if (out_is_pipe && out_off_addr != 0)
         return _ESPIPE;
+    // A pipe into itself would wait for its own reader; a directory has no
+    // bytes; and what is appended cannot go where the splice would put it.
+    if ((in_is_pipe && out_is_pipe && same_pipe(in_fd, out_fd)) ||
+            S_ISDIR(in_fd->type) || splice_refuses(in_fd) || splice_refuses(out_fd) || (!out_is_pipe && (out_fd->flags & O_APPEND_)))
+        return _EINVAL;
 
     if (count == 0)
         return 0;
@@ -469,13 +499,6 @@ dword_t sys_vmsplice_guest(fd_t f, guest_addr_t iov_addr, uint64_t iov_count, dw
 // This was ENOSYS, on the ground that a caller must be ready for that. One is
 // not: the `tee` of Rust's coreutils, Ubuntu's since 25.10, takes any error for
 // a full pipe and stops the program ("2nd pipe should have enough spare").
-
-static bool same_pipe(struct fd *a, struct fd *b) {
-    struct statbuf sa = {}, sb = {};
-    return a == b || (a->mount != NULL && b->mount != NULL &&
-            a->mount->fs->fstat(a, &sa) == 0 && b->mount->fs->fstat(b, &sb) == 0 &&
-            a->mount == b->mount && sa.inode == sb.inode);
-}
 
 static dword_t do_tee(fd_t in_no, fd_t out_no, uint64_t count, dword_t flags) {
     if (flags & ~(SPLICE_F_MOVE_ | SPLICE_F_NONBLOCK_ | SPLICE_F_MORE_ | SPLICE_F_GIFT_))

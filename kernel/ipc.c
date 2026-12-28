@@ -1058,13 +1058,13 @@ static int_t sys_ipc_common(uint_t call, int_t first, int_t second, guest_addr_t
             return sys_msgsnd_guest(first, ptr, (qword_t) (dword_t) second, (int_t) third);
         case IPCOP_MSGRCV_: {
             if (version == 1)
-                return sys_msgrcv_guest(first, ptr, (qword_t) (dword_t) second,
+                return sys_msgrcv_guest(first, ptr, (qword_t) (sqword_t) (int_t) second,
                                         (sqword_t) fifth, (int_t) third);
             // Old-style: ptr points at struct ipc_kludge { msgp; msgtyp; }.
             struct { addr_t msgp; sdword_t msgtyp; } kludge;
             if (user_read(ptr, &kludge, sizeof(kludge)))
                 return _EFAULT;
-            return sys_msgrcv_guest(first, kludge.msgp, (qword_t) (dword_t) second,
+            return sys_msgrcv_guest(first, kludge.msgp, (qword_t) (sqword_t) (int_t) second,
                                     (sqword_t) kludge.msgtyp, (int_t) third);
         }
         case IPCOP_MSGCTL_:

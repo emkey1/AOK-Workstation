@@ -63,6 +63,8 @@
 #define ARCH_SET_FS_ 0x1002
 #define ARCH_GET_FS_ 0x1003
 #define ARCH_GET_GS_ 0x1004
+#define ARCH_GET_CPUID_ 0x1011
+#define ARCH_SET_CPUID_ 0x1012
 // Linux's TASK_SIZE_MAX under 4-level paging: the 47-bit user half less its
 // top page. ARCH_SET_FS and ARCH_SET_GS refuse a base at or above it (EPERM).
 #define AMD64_TASK_SIZE_MAX_ ((((qword_t) 1) << 47) - PAGE_SIZE)
@@ -125,6 +127,12 @@ uint64_t task_timer_slack(const struct task *task) {
 }
 void task_set_timer_slack(struct task *task, uint64_t slack) {
     task->timer_slack = slack != 0 ? slack : task->default_timer_slack;
+}
+
+// Nothing to hang up: a login starts on a terminal nobody else has. But only
+// who could is told that it was done.
+int_t sys_vhangup(void) {
+    return current_capable(CAP_SYS_TTY_CONFIG_) ? 0 : _EPERM;
 }
 
 int_t sys_prctl_guest(dword_t option, qword_t arg2, qword_t arg3, qword_t arg4, qword_t arg5) {
@@ -419,6 +427,8 @@ int_t sys_prctl_guest(dword_t option, qword_t arg2, qword_t arg3, qword_t arg4, 
         // setuid -- capset's permitted-subset check EPERM'd otherwise
         // ("Failed to keep CAP_SYS_ADMIN", exit 217/USER).
         case PRCTL_CAP_AMBIENT_:
+            if ((arg4 | arg5) != 0 || (arg2 == PRCTL_CAP_AMBIENT_CLEAR_ALL_ && arg3 != 0))
+                return _EINVAL;
             switch (arg2) {
                 case PRCTL_CAP_AMBIENT_IS_SET_:
                     if (!prctl_cap_valid((uint_t) arg3))
@@ -480,6 +490,12 @@ int_t sys_prctl(dword_t option, uint_t arg2, uint_t arg3, uint_t arg4, uint_t ar
 
 int_t sys_arch_prctl_guest(int_t code, guest_addr_t addr) {
     STRACE("arch_prctl(%#x, %#llx)", code, (unsigned long long) addr);
+    // Whether CPUID may be used, on a CPU that cannot be told to refuse it (one
+    // without cpuid_fault in /proc/cpuinfo): it may.
+    if (code == ARCH_GET_CPUID_)
+        return 1;
+    if (code == ARCH_SET_CPUID_)
+        return _ENODEV;
     if (!task_is_64bit(current))
         return _EINVAL;
 

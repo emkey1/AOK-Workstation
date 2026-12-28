@@ -134,6 +134,10 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk);
 // The same value on every guest architecture (asm-generic, which x86 shares).
 #define MMAP_LOCKED 0x2000
 #define MMAP_FIXED_NOREPLACE 0x100000
+// Every flag from before MAP_SHARED_VALIDATE (Linux's LEGACY_MAP_MASK): the two
+// types, 32BIT and ABOVE4G, FIXED to LOCKED, NORESERVE to HUGETLB, and the huge
+// page sizes with MAP_UNINITIALIZED.
+#define MMAP_LEGACY_FLAGS 0x7c07f9f3
 addr_t sys_mmap(addr_t args_addr);
 addr_t sys_mmap_amd64(addr_t addr, dword_t len, dword_t prot, dword_t flags, fd_t fd_no, dword_t offset);
 guest_addr_t sys_mmap_guest(guest_addr_t addr, qword_t len, dword_t prot, dword_t flags, fd_t fd_no, qword_t offset);
@@ -251,7 +255,13 @@ dword_t sys_ppoll(addr_t fds, dword_t nfds, addr_t timeout_addr, addr_t sigmask_
 dword_t sys_ppoll_amd64(addr_t fds, dword_t nfds, addr_t timeout_addr, addr_t sigmask_addr, dword_t sigsetsize);
 dword_t sys_ppoll_amd64_guest(guest_addr_t fds, dword_t nfds, guest_addr_t timeout_addr, guest_addr_t sigmask_addr, dword_t sigsetsize);
 fd_t sys_epoll_create(int_t flags);
-fd_t sys_epoll_create0(void);
+fd_t sys_epoll_create0(int_t size);
+int_t sys_readahead(fd_t f, dword_t offset_low, dword_t offset_high, dword_t count);
+int_t sys_readahead_guest(fd_t f, qword_t offset, qword_t count);
+int_t sys_sync_file_range(fd_t f, dword_t offset_low, dword_t offset_high, dword_t len_low, dword_t len_high,
+        dword_t flags);
+int_t sys_sync_file_range_guest(fd_t f, sqword_t offset, sqword_t len, dword_t flags);
+int_t sys_vhangup(void);
 int_t sys_epoll_ctl(fd_t epoll, int_t op, fd_t fd, addr_t event_addr);
 int_t sys_epoll_ctl_guest(fd_t epoll, int_t op, fd_t fd, guest_addr_t event_addr);
 int_t sys_epoll_wait(fd_t epoll, addr_t events_addr, int_t max_events, int_t timeout);
@@ -268,7 +278,7 @@ int_t sys_eventfd(uint_t initval);
 struct fd *pidfd_create(struct task *task);
 void pidfd_notify_exit(struct task *task);
 int_t sys_pidfd_open(pid_t_ pid, dword_t flags);
-int_t pidfd_get_pid(fd_t f); // waitid(P_PIDFD) support, kernel/pidfd.c
+int_t pidfd_get_pid(fd_t f, bool *nonblock); // waitid(P_PIDFD) support, kernel/pidfd.c
 pid_t_ fd_pidfd_pid(struct fd *fd); // -1 if not a pidfd (kernel/pidfd.c)
 void pidfd_close_self_refs(struct task *task); // self-pidfd exit deadlock guard, kernel/pidfd.c
 int_t sys_pidfd_send_signal(fd_t pidfd, dword_t sig, addr_t info_addr, dword_t flags);

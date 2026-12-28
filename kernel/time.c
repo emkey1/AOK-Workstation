@@ -605,21 +605,25 @@ static dword_t clock_nanosleep_common(dword_t clock, int_t flags, struct timespe
         int err = errno_map();
         // POSIX: an interrupted *relative* sleep reports the time remaining so
         // the caller (or its libc restart logic) can resume. The host nanosleep
-        // already populated `rem`; hand it back. Best effort — still report
-        // EINTR even if the rem store faults. (iSH previously dropped rem here,
-        // so amd64 nanosleep left the caller's buffer untouched on EINTR.)
+        // already populated `rem`; hand it back. (iSH previously dropped rem here,
+        // so amd64 nanosleep left the caller's buffer untouched on EINTR.) With
+        // nowhere to put it the answer is EFAULT, but not where the sleep was only
+        // broken off to save the session, which the program is not to see.
         //
         // Before the restart is decided, not only when there is none: Linux
         // writes it before returning ERESTART_RESTARTBLOCK too, so a handler
         // that then cancels the restart still leaves the caller its remainder.
         if (err == _EINTR && rem_addr != 0 && !(flags & TIMER_ABSTIME_)) {
+            bool fault;
             if (rem_time64) {
                 struct timespec64_ rem_ts = timespec_to_guest64(rem);
-                (void) user_put(rem_addr, rem_ts);
+                fault = user_put(rem_addr, rem_ts);
             } else {
                 struct timespec_ rem_ts = timespec_to_guest(rem);
-                (void) user_put(rem_addr, rem_ts);
+                fault = user_put(rem_addr, rem_ts);
             }
+            if (fault && !checkpoint_freeze_pending())
+                return _EFAULT;
         }
         // ERESTARTNOHAND, exactly as for poll: a job-control stop -- or a
         // checkpoint freeze -- resumes the sleep transparently, carrying the
@@ -1088,6 +1092,37 @@ struct timex64_ { // struct __kernel_timex, 64-bit fields. 208 bytes.
     int32_t reserved[11];
 };
 
+// What a call that would change the clock gets, or 0 for one that only reads it:
+// AOK cannot slew the host's clock, so a caller may watch it and no more.
+// ADJ_ADJTIME is the old adjtime(3), whose only two forms carry ADJ_OFFSET, and
+// one of them only asks.
+//
+// Who could change it is told first of a tick no clock may have: 10% off the
+// usual 10 ms is the most.
+static int adjtime_refused(uint32_t modes, guest_addr_t tx, bool time64) {
+    const uint32_t offset = 0x0001, tick = 0x4000, readonly = 0x2000, adjtime = 0x8000;
+    if (modes & adjtime) {
+        if (!(modes & offset))
+            return _EINVAL;
+        return modes & readonly ? 0 : _EPERM;
+    }
+    if ((modes & tick) && current_capable(CAP_SYS_TIME_)) {
+        int64_t usec;
+        if (time64) {
+            if (user_get(tx + offsetof(struct timex64_, tick), usec))
+                return _EFAULT;
+        } else {
+            int32_t usec32;
+            if (user_get(tx + offsetof(struct timex32_, tick), usec32))
+                return _EFAULT;
+            usec = usec32;
+        }
+        if (usec < CLOCK_ADJ_TICK_USEC * 9 / 10 || usec > CLOCK_ADJ_TICK_USEC * 11 / 10)
+            return _EINVAL;
+    }
+    return modes != 0 ? _EPERM : 0;
+}
+
 static dword_t clock_adjtime_read(guest_addr_t tx, bool time64) {
     struct timespec now;
     if (clock_gettime(CLOCK_REALTIME, &now) != 0) {
@@ -1125,8 +1160,9 @@ dword_t sys_clock_adjtime(dword_t clock, addr_t tx) { // i386 343 (legacy timex)
     uint32_t modes;
     if (user_get(tx, modes)) // 'modes' is the first u32 of the timex
         return _EFAULT;
-    if (modes != 0)
-        return _EPERM; // can't slew the iOS clock -> caller stays monitor-only
+    int refused = adjtime_refused(modes, tx, false);
+    if (refused < 0)
+        return refused;
     return clock_adjtime_read(tx, false);
 }
 
@@ -1136,8 +1172,9 @@ dword_t sys_clock_adjtime64(dword_t clock, addr_t tx) { // i386 405 (_time64)
     uint32_t modes;
     if (user_get(tx, modes))
         return _EFAULT;
-    if (modes != 0)
-        return _EPERM;
+    int refused = adjtime_refused(modes, tx, true);
+    if (refused < 0)
+        return refused;
     return clock_adjtime_read(tx, true);
 }
 
@@ -1160,8 +1197,9 @@ dword_t sys_clock_adjtime_amd64_guest(dword_t clock, guest_addr_t tx) {
     uint32_t modes;
     if (user_get(tx, modes))
         return _EFAULT;
-    if (modes != 0)
-        return _EPERM;
+    int refused = adjtime_refused(modes, tx, true);
+    if (refused < 0)
+        return refused;
     return clock_adjtime_read(tx, true);
 }
 
@@ -1769,10 +1807,11 @@ static dword_t sys_nanosleep_guest_abi(guest_addr_t req_addr, guest_addr_t rem_a
     }
     if (res < 0) {
         int err = errno_map();
-        // On EINTR report the remaining time (Linux does); best effort. Before
-        // the restart is decided, as in clock_nanosleep_common.
-        if (err == _EINTR && rem_addr != 0)
-            (void) write_guest_timespec_abi(abi, rem_addr, &rem);
+        // On EINTR report the remaining time (Linux does). Before the restart is
+        // decided, and EFAULT if it cannot be, as in clock_nanosleep_common.
+        if (err == _EINTR && rem_addr != 0 && write_guest_timespec_abi(abi, rem_addr, &rem) &&
+                !checkpoint_freeze_pending())
+            return _EFAULT;
         // ERESTARTNOHAND: a job-control stop or a checkpoint freeze resumes
         // the sleep transparently, carrying the deadline across; a handler
         // running still gives EINTR.
@@ -1921,8 +1960,9 @@ dword_t sys_adjtimex_guest(guest_addr_t tx_addr) {
     uint32_t modes;
     if (user_get(tx_addr, modes))
         return _EFAULT;
-    if (modes != 0)
-        return _EPERM;
+    int refused = adjtime_refused(modes, tx_addr, guest_abi_is_64bit(current->abi));
+    if (refused < 0)
+        return refused;
     return clock_adjtime_read(tx_addr, guest_abi_is_64bit(current->abi));
 }
 

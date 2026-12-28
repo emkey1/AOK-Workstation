@@ -226,6 +226,16 @@ dword_t sys_fchdir(fd_t f) {
 }
 
 static dword_t sys_chroot_common(guest_addr_t path_addr) {
+    char path[MAX_PATH];
+    int path_err = user_read_path(path_addr, path, sizeof(path));
+    if (path_err)
+        return path_err;
+    STRACE("chroot(\"%s\")", path);
+
+    // What is wrong with the directory is said first, as on Linux.
+    struct fd *dir = open_dir(path);
+    if (IS_ERR(dir))
+        return PTR_ERR(dir);
     // Linux requires CAP_SYS_CHROOT. Without this an unprivileged process could
     // chroot itself, which is both unlike Linux and a way to escape a directory
     // restriction rather than enter one. In the caller's own user namespace,
@@ -233,17 +243,10 @@ static dword_t sys_chroot_common(guest_addr_t path_addr) {
     // gains nothing over the machine by it -- a set-id program whose owner
     // the namespace does not map runs as nobody special (kernel/exec.c), and
     // a chrooted process can make no further user namespace.
-    if (!ns_capable(current_user_ns(), CAP_SYS_CHROOT_))
+    if (!ns_capable(current_user_ns(), CAP_SYS_CHROOT_)) {
+        fd_close(dir);
         return _EPERM;
-    char path[MAX_PATH];
-    int path_err = user_read_path(path_addr, path, sizeof(path));
-    if (path_err)
-        return path_err;
-    STRACE("chroot(\"%s\")", path);
-
-    struct fd *dir = open_dir(path);
-    if (IS_ERR(dir))
-        return PTR_ERR(dir);
+    }
     lock(&current->fs->lock, 0);
     struct fd *old = current->fs->root;
     current->fs->root = dir;

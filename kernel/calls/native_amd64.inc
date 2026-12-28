@@ -401,6 +401,14 @@ static bool amd64_native_process_and_at(struct cpu_state *cpu, qword_t syscall_n
         amd64_syscall_result_dword(cpu, sys_setrlimit64_guest(
                 (dword_t) raw_args[0], raw_args[1]));
         return true;
+    case 187:
+        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_readahead_guest(
+                (fd_t) raw_args[0], raw_args[1], raw_args[2]));
+        return true;
+    case 277:
+        amd64_syscall_result_qword(cpu, (qword_t) (sqword_t) sys_sync_file_range_guest(
+                (fd_t) raw_args[0], (sqword_t) raw_args[1], (sqword_t) raw_args[2], (dword_t) raw_args[3]));
+        return true;
     case 159: // adjtimex: the timex buffer is a pointer, so it needs the full
               // 64-bit addr (mirrors the asm-generic [171] case)
         amd64_syscall_result_dword(cpu, sys_adjtimex_guest(

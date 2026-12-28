@@ -205,6 +205,9 @@ struct open_how_ {
 static dword_t sys_faccessat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ mode, dword_t flags) {
     char path[MAX_PATH];
     struct fd *at;
+    // Before the path, as Linux has it.
+    if ((mode & ~7u) || (flags & ~FACCESSAT_ALLOWED_FLAGS_))
+        return _EINVAL;
     int path_err = at_path_read(at_f, path_addr, path, &at);
     if (path_err)
         return path_err;
@@ -220,9 +223,6 @@ static dword_t sys_faccessat_common(fd_t at_f, guest_addr_t path_addr, mode_t_ m
          strcmp(current->comm, "apt") == 0 ||
          strcmp(current->comm, "apt-get") == 0) &&
         strncmp(path, "/var/lib/dpkg/", 14) == 0;
-
-    if (flags & ~FACCESSAT_ALLOWED_FLAGS_)
-        return _EINVAL;
 
     int stat_flags = 0;
     if (flags & AT_SYMLINK_NOFOLLOW_)
@@ -669,6 +669,10 @@ dword_t sys_linkat(fd_t src_at_f, addr_t src_addr, fd_t dst_at_f, addr_t dst_add
 
 #define AT_REMOVEDIR_ 0x200
 static dword_t sys_unlinkat_common(fd_t at_f, guest_addr_t path_addr, int_t flags) {
+    // A flag nobody knows removes nothing. (It was passed over, and the file
+    // was gone.)
+    if (flags & ~AT_REMOVEDIR_)
+        return _EINVAL;
     char path[MAX_PATH];
     struct fd *at;
     int path_err = at_path_read(at_f, path_addr, path, &at);

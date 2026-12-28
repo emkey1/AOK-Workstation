@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-848 C programs in `tests/manual/`, of which **787 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+850 C programs in `tests/manual/`, of which **789 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -186,6 +186,7 @@ does not say what it is for.
 | `fibbonaci.c` | — | Recursive Fibonacci of the number given: a small CPU-bound workload for timing the JIT. |
 | `fifo_open_creat_deadlock.c` | yes | Regression test: open(O_WRONLY\|O_CREAT) of an EXISTING FIFO racing the reader's open(O_RDONLY) must not deadlock the whole filesystem. |
 | `fifo_open_wait.c` | yes | What an open of a FIFO that waits for the other end waits for, and what ends it. |
+| `file_call_errors.c` | yes | What the calls about files and descriptors say of a bad argument, and which of two errors comes first. |
 | `file_caps_exec.c` | yes | file_caps_exec.c -- file capabilities (security.capability) take effect at exec, the way Linux's cap_bprm_creds_from_file applies them. |
 | `file_flags.c` | yes | A file's flags, as lsattr and chattr use them: file_getattr and file_setattr (468, 469), and the ioctls FS_IOC_GETFLAGS, SETFLAGS, FSGETXATTR,... |
 | `file_flags_kept.c` | yes | chattr +i and +a: what Linux refuses to an immutable or an append-only file or directory, to root too, and what it still allows; who may set the... |
@@ -445,6 +446,7 @@ does not say what it is for.
 | `proc_status_signals.c` | yes | /proc/PID/status read while that process takes signals. |
 | `proc_sys_keys.c` | yes | The /proc/sys keys a kernel acts on, and the files of /proc/<pid> that say how a process is limited and charged. |
 | `proc_uptime_clock.c` | yes | proc_uptime_clock -- /proc/uptime runs on a monotonic clock with sub-second resolution, and agrees with btime and sysinfo(2). |
+| `process_call_errors.c` | yes | What the calls about processes say of a bad argument, and that what they are given is kept: an I/O priority, and which processors to run on. |
 | `process_conformance.c` | yes | process_conformance.c — self-checking regression lock for process/thread lifecycle Linux-conformance fixes found by the differential harness... |
 | `process_lifecycle.c` | yes | fork and exec bookkeeping: exit and signal statuses, WNOHANG, the signal mask a child inherits, and which handlers, ignores, masks, argv and... |
 | `process_mem_calls.c` | yes | process_vm_writev, process_mrelease, mseal and cachestat (311, 448, 462, 451 on amd64), and what posix_fadvise refuses. |

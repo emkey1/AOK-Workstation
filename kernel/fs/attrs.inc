@@ -916,6 +916,9 @@ dword_t sys_fallocate(fd_t f, dword_t mode, dword_t offset_low, dword_t offset_h
         return _ENODEV;
     if (memfd_secret_fd_is(fd))
         return _EOPNOTSUPP;
+    // An end past the last offset there is.
+    if ((uint64_t) offset + (uint64_t) len > INT64_MAX)
+        return _EFBIG;
 
     // Shifting the file's contents around. Real filesystems disagree about
     // these -- ext4 and xfs implement them, most others answer EOPNOTSUPP --
@@ -933,4 +936,37 @@ dword_t sys_fallocate(fd_t f, dword_t mode, dword_t offset_low, dword_t offset_h
     if (err >= 0)
         notify_fd(fd, FAN_MODIFY_);
     return err;
+}
+
+// Advice about a file's pages, which the host reads ahead and writes back as it
+// sees fit: only what is wrong with the call is said. Both were a bare success.
+int_t sys_readahead_guest(fd_t f, qword_t UNUSED(offset), qword_t UNUSED(count)) {
+    STRACE("readahead(%d)", f);
+    struct fd *fd = f_get_io(f);
+    if (fd == NULL || (fd_getflags(fd) & O_ACCMODE_) == O_WRONLY_)
+        return _EBADF;
+    return S_ISREG(fd->type) || S_ISBLK(fd->type) ? 0 : _EINVAL;
+}
+
+int_t sys_readahead(fd_t f, dword_t offset_low, dword_t offset_high, dword_t count) {
+    return sys_readahead_guest(f, (qword_t) offset_high << 32 | offset_low, count);
+}
+
+int_t sys_sync_file_range_guest(fd_t f, sqword_t offset, sqword_t len, dword_t flags) {
+    STRACE("sync_file_range(%d, %lld, %lld, %#x)", f, (long long) offset, (long long) len, flags);
+    struct fd *fd = f_get_io(f);
+    if (fd == NULL)
+        return _EBADF;
+    // WAIT_BEFORE, WRITE and WAIT_AFTER.
+    if ((flags & ~7u) || offset < 0 || len < 0 || (uint64_t) offset + (uint64_t) len > INT64_MAX)
+        return _EINVAL;
+    if (!S_ISREG(fd->type) && !S_ISBLK(fd->type) && !S_ISDIR(fd->type) && !S_ISLNK(fd->type))
+        return _ESPIPE;
+    return 0;
+}
+
+int_t sys_sync_file_range(fd_t f, dword_t offset_low, dword_t offset_high, dword_t len_low, dword_t len_high,
+        dword_t flags) {
+    return sys_sync_file_range_guest(f, (sqword_t) ((qword_t) offset_high << 32 | offset_low),
+            (sqword_t) ((qword_t) len_high << 32 | len_low), flags);
 }

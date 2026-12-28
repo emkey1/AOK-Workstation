@@ -33,7 +33,10 @@ fd_t sys_epoll_create(int_t flags) {
     fd->epollfd.poll = poll;
     return f_install(fd, flags);
 }
-fd_t sys_epoll_create0() {
+// The older call, whose argument was a size and has only to be one.
+fd_t sys_epoll_create0(int_t size) {
+    if (size <= 0)
+        return _EINVAL;
     return sys_epoll_create(0);
 }
 
@@ -222,20 +225,16 @@ int_t sys_epoll_ctl_guest(fd_t epoll_f, int_t op, fd_t f, guest_addr_t event_add
         // /sys/kernel/profiling are all accepted while /proc/self/stat is
         // EPERM, and every DIRECTORY is EPERM including /proc itself.
         //
-        // This is deliberately the coarser rule: a directory always, and a
-        // regular file on an ordinary filesystem. That gets every real file
-        // and every directory right, keeps procfs and sysfs working (which is
-        // what mount-change notification needs -- the guest suite's
-        // mountinfo_epollet and epoll_nested both poll /proc/self/mountinfo),
-        // and over-permits a handful of procfs entries rather than breaking
-        // the ones that matter.
+        // So: a directory always, a regular file on an ordinary filesystem,
+        // and of procfs the files of a process but for those that say when the
+        // mounts change (proc_fd_can_epoll).
         bool synthetic_fs = fd->mount != NULL &&
             (fd->mount->fs == &procfs || fd->mount->fs == &sysfs || fd->mount->fs == &cgroup2fs);
         //
         // And a file whose fd_ops says Linux has no poll for it (epoll_refuses):
         // a namespace file, an fsopen context.
         if (S_ISDIR(fd->type) || (S_ISREG(fd->type) && !synthetic_fs) ||
-                (fd->ops != NULL && fd->ops->epoll_refuses))
+                (fd->ops != NULL && fd->ops->epoll_refuses) || !proc_fd_can_epoll(fd))
             res = _EPERM;
         else if (poll_has_fd(epoll->epollfd.poll, fd, f))
             res = _EEXIST;

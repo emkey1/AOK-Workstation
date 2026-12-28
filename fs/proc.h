@@ -161,6 +161,7 @@ void proc_net_init(struct proc_dir_entry *net_dir);
 extern struct proc_dir_entry proc_root;
 extern struct proc_dir_entry proc_pid;
 extern const struct fd_ops procfs_fdops;
+bool proc_fd_can_epoll(struct fd *fd);
 extern struct proc_children proc_ish_children;
 extern struct proc_children proc_sys_children;
 extern struct proc_dir_entry proc_root_entries[];
