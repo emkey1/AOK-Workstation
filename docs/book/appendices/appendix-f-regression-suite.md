@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-838 C programs in `tests/manual/`, of which **777 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+839 C programs in `tests/manual/`, of which **778 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -632,6 +632,7 @@ does not say what it is for.
 | `udp_suspend_rebuild.c` | — | A bound UDP socket through an iOS suspension (fs/sockrestart.c). iOS defuncts every TCP and UDP socket of a suspended app; a defunct UDP socket... |
 | `uid_drop_regress.c` | — | Dropping uid and gid as root sticks: setuid, seteuid, setgid and setegid cannot get the old ids back, with or without PR_SET_KEEPCAPS. |
 | `unaligned_page_edge.c` | yes | unaligned_page_edge.c -- loads and stores of 2, 4, 8 and 16 bytes at every offset around a page boundary read and write the right bytes, and one... |
+| `uname_clean.c` | yes | uname hands over its strings and nothing else. |
 | `unix_abstract_release.c` | yes | An abstract AF_UNIX name belongs to the socket bound to it, and is free again the moment that socket is closed. |
 | `unix_bind_dir_perms.c` | yes | bind() of a filesystem AF_UNIX socket creates a name, and must be allowed to. |
 | `unix_dgram_cred.c` | yes | Per-datagram SCM_CREDENTIALS on AF_UNIX SOCK_DGRAM sockets. Linux attaches the SENDER's credentials to every unix datagram; a receiver with... |

@@ -933,15 +933,17 @@ static int sys_update_kernel_domainname(struct proc_entry *UNUSED(entry), struct
     return 0;
 }
 
-static int sys_show_net_version(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_printf(buf, "%s\n", proc_ish_version);
-    return 0;
-}
-
 static int sys_show_kernel_osrelease(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
     struct uname uts;
     do_uname(&uts);
     proc_printf(buf, "%s\n", uts.release);
+    return 0;
+}
+
+static int sys_show_kernel_version(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    struct uname uts;
+    do_uname(&uts);
+    proc_printf(buf, "%s\n", uts.version);
     return 0;
 }
 
@@ -1273,7 +1275,7 @@ struct proc_dir_entry proc_sys_kernel[] = {
     {.name = "shmmax", .show = sys_show_kernel_shmmax},
     {.name = "shmmni", .show = sys_show_kernel_shmmni},
     {"threads-max", S_IFREG | 0644, .show = sys_show_kernel_threads_max, .update = sys_update_kernel_threads_max},
-    {.name = "version", .show = sys_show_net_version},
+    {.name = "version", .show = sys_show_kernel_version},
 };
 
 #define PROC_SYS_KERNEL_LEN sizeof(proc_sys_kernel)/sizeof(proc_sys_kernel[0])

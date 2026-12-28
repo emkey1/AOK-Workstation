@@ -133,6 +133,9 @@ void get_current_hostname(char *hostname, size_t size) {
 }
 
 void do_uname(struct uname *uts) {
+    // All of it goes to the program, so what is past the end of each string must
+    // be nothing: it was whatever had been on the host's stack.
+    memset(uts, 0, sizeof(*uts));
     struct utsname real_uname;
     if (uname(&real_uname) < 0) {
         printk("ERROR: uname failed\n");
