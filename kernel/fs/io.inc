@@ -28,6 +28,16 @@ static int fd_cannot(struct fd *fd, int other) {
     return (fd_getflags(fd) & O_ACCMODE_) == other ? _EBADF : _EINVAL;
 }
 
+// Whether a file was opened for the other thing only: Linux's FMODE_READ and
+// FMODE_WRITE, which it asks before any read or write. A host file's descriptor
+// refuses by itself, but nothing did for a device or a file of /proc, /sys or the
+// cgroups: opened for reading, which anyone may, it could be written, and a user
+// gave root's processes names and OOM scores. (What is made without a path sees to
+// itself: a pipe in fs/fifo.c, and the rest are open for both.)
+static bool fd_only_for(struct fd *fd, int other) {
+    return (fd->flags & O_ACCMODE_) == other && !is_adhoc_fd(fd);
+}
+
 // *decides_restart reports the fd's fd_ops.decides_restart, for the dispatcher,
 // which never sees the struct fd.
 static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size, bool *decides_restart) {
@@ -35,6 +45,8 @@ static ssize_t sys_read_buf(fd_t fd_no, void *buf, size_t size, bool *decides_re
     if (fd == NULL)
         return _EBADF;
     *decides_restart = fd->ops->decides_restart;
+    if (fd_only_for(fd, O_WRONLY_))
+        return _EBADF;
     if (S_ISDIR(fd->type))
         return _EISDIR;
 
@@ -309,6 +321,8 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size, bool *decides_r
         return _EBADF;
     if (decides_restart != NULL)
         *decides_restart = fd->ops->decides_restart;
+    if (fd_only_for(fd, O_RDONLY_))
+        return _EBADF;
 
     if (fd->ops->write == NULL && fd->ops->pwrite == NULL)
         return fd_cannot(fd, O_RDONLY_);
@@ -580,7 +594,7 @@ static dword_t sys_preadv_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t io
     }
     struct fd *fd = f_get_io(fd_no);
     ssize_t res;
-    if (fd == NULL) {
+    if (fd == NULL || fd_only_for(fd, O_WRONLY_)) {
         res = _EBADF;
         goto out;
     }
@@ -682,7 +696,7 @@ static dword_t sys_pwritev_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t i
         offset += copy_len;
     }
     struct fd *fd = f_get_io(fd_no);
-    if (fd == NULL) {
+    if (fd == NULL || fd_only_for(fd, O_RDONLY_)) {
         res = _EBADF;
         goto out;
     }
@@ -882,7 +896,7 @@ dword_t sys_pread_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off)
     if (size > MAX_RW_COUNT)
         size = MAX_RW_COUNT;
     struct fd *fd = f_get_io(f);
-    if (fd == NULL)
+    if (fd == NULL || fd_only_for(fd, O_WRONLY_))
         return _EBADF;
     ssize_t room = read_room(f, &(struct guest_iovec_) {buf_addr, size}, 1, size);
     if (room < 0)
@@ -971,7 +985,7 @@ dword_t sys_pwrite_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off
     if (size > MAX_RW_COUNT)
         size = MAX_RW_COUNT;
     struct fd *fd = f_get_io(f);
-    if (fd == NULL)
+    if (fd == NULL || fd_only_for(fd, O_RDONLY_))
         return _EBADF;
 
     char stack_buf[256] __attribute__((aligned(16)));

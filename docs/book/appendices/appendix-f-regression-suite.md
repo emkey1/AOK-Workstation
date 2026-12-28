@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-820 C programs in `tests/manual/`, of which **759 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+821 C programs in `tests/manual/`, of which **760 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -371,6 +371,7 @@ does not say what it is for.
 | `open_flag_bits.c` | yes | open(2) with bits that are no flag, or no permission. Linux drops them in open and openat, and openat2 refuses them. |
 | `open_tmpfile.c` | yes | O_TMPFILE: a file with no name, on the filesystem holding a directory, that linkat may give one later. It was refused (EOPNOTSUPP) on every AOK... |
 | `openat2_resolve.c` | yes | openat2's RESOLVE_* constraints. |
+| `opened_for_reading.c` | yes | A file opened for reading cannot be written, nor one opened for writing read: EBADF, whatever kind of file, however little is asked for. |
 | `orphan_pgrp_wait.c` | yes | Two things about who can be waited for, and who resumes a stopped job. |
 | `orphaned_pgrp.c` | yes | Which process groups are orphaned, and who hears of what. A background read is EIO, and not a stop, when the only member with a parent outside the... |
 | `overlayfs.c` | yes | overlayfs: reading through layers, copying up, whiteouts, renames, mounting. |
