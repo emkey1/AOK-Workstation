@@ -140,6 +140,31 @@ void inode_retain(struct inode_data *inode) {
     unlock(&inode->lock);
 }
 
+static int inode_count_writers(struct inode_data *inode, int by) {
+    int writers = atomic_load_explicit(&inode->writers, memory_order_relaxed);
+    do {
+        if (by > 0 ? writers < 0 : writers > 0)
+            return _ETXTBSY;
+    } while (!atomic_compare_exchange_weak(&inode->writers, &writers, writers + by));
+    return 0;
+}
+
+int inode_want_write(struct inode_data *inode) {
+    return inode_count_writers(inode, 1);
+}
+
+void inode_done_writing(struct inode_data *inode) {
+    atomic_fetch_sub(&inode->writers, 1);
+}
+
+int inode_deny_write(struct inode_data *inode) {
+    return inode_count_writers(inode, -1);
+}
+
+void inode_allow_write(struct inode_data *inode) {
+    atomic_fetch_add(&inode->writers, 1);
+}
+
 void inode_release(struct inode_data *inode) {
     lock(&inodes_lock, 0);
     lock(&inode->lock, 0);

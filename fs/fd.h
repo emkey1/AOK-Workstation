@@ -671,7 +671,14 @@ struct fd {
     bool urgent_held;
     char urgent_byte;
     size_t urgent_left;
+    // What this has done to its inode's `writers`: counted as one, or, held by a
+    // program that runs from it, keeps there from being any.
+    bool writes_inode;
+    atomic_bool runs_inode;
 };
+// Of a file about to be run: nobody is to write to it for as long as this is open.
+// ETXTBSY if somebody can already.
+int fd_deny_write(struct fd *fd);
 // Who is told of the file's events: a process, a thread of one, or a process
 // group (negative), by the machine's own number.
 void fd_setown_global(struct fd *fd, pid_t_ who, bool tid);

@@ -38,6 +38,9 @@ struct inode_data {
     bool maybe_nameless;
     // How long what is written to it is expected to live (F_SET_RW_HINT).
     _Atomic qword_t write_hint;
+    // Linux's i_writecount: how many have it open for writing, or, below zero, how
+    // many programs run from it. Never both (inode_want_write, inode_deny_write).
+    _Atomic int writers;
 
     lock_t lock;
 };
@@ -47,6 +50,12 @@ struct inode_data *inode_get(struct mount *mount, ino_t inode);
 struct inode_data *inode_get_nameless(struct mount *mount, ino_t inode);
 void inode_retain(struct inode_data *inode);
 void inode_release(struct inode_data *inode);
+// To write to the file, or to run it: ETXTBSY while the other is going on. Each that
+// answers 0 is given back.
+int inode_want_write(struct inode_data *inode);
+void inode_done_writing(struct inode_data *inode);
+int inode_deny_write(struct inode_data *inode);
+void inode_allow_write(struct inode_data *inode);
 // For a rule about the inode. As inode_get, but its mount does not count as in
 // use for it: a rule keeps nothing from being unmounted.
 struct inode_data *inode_get_ruled(struct mount *mount, ino_t inode);

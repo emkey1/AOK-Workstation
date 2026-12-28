@@ -108,6 +108,16 @@ struct fd *fd_retain_if_live(struct fd *fd) {
     return fd;
 }
 
+int fd_deny_write(struct fd *fd) {
+    if (fd->inode == NULL || !S_ISREG(fd->type) || atomic_load(&fd->runs_inode))
+        return 0;
+    int err = inode_deny_write(fd->inode);
+    // (Two threads may run the one description.)
+    if (err >= 0 && atomic_exchange(&fd->runs_inode, true))
+        inode_allow_write(fd->inode);
+    return err;
+}
+
 int fd_close(struct fd *fd) {
     int err = 0;
     if (--fd->refcount == 0) {
@@ -133,8 +143,13 @@ int fd_close(struct fd *fd) {
                 err = new_err;
         }
 
-        if (fd->inode)
+        if (fd->inode) {
+            if (fd->writes_inode)
+                inode_done_writing(fd->inode);
+            if (fd->runs_inode)
+                inode_allow_write(fd->inode);
             inode_release(fd->inode);
+        }
         if (fd->written_mount != NULL)
             fd->written_mount->writers--;
         if (fd->mount)

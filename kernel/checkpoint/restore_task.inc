@@ -823,6 +823,7 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
         if (!IS_ERR(exe_fd)) {
             struct fd *old = mm->exefile;
             mm->exefile = exe_fd;
+            fd_deny_write(exe_fd);
             if (old != NULL)
                 fd_close(old);
         } else {

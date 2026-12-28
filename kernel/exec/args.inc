@@ -433,6 +433,12 @@ static struct fd *open_exec(struct fd *at, const char *name, int flags, struct s
         fd_close(fd);
         return ERR_PTR(_EACCES);
     }
+    // Nor while somebody can write to it, and nobody may from here on.
+    err = fd_deny_write(fd);
+    if (err < 0) {
+        fd_close(fd);
+        return ERR_PTR(err);
+    }
 
     // MS_NOSUID: the set-id bits on a file here do not apply. Linux drops them
     // in bprm_fill_uid before anything reads them, so the binary still runs --

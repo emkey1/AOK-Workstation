@@ -1219,6 +1219,19 @@ again:
     // to its database, and could make a name under a lock taken for reading.
     int drop = O_PATH_ | O_FOR_EXEC_ | O_NONOTIFY_ | (cut_later ? O_TRUNC_ : 0) |
         (created || pass_creat ? 0 : O_CREAT_);
+    // Nobody writes to a program that is running. Asked, and counted, before the open,
+    // which may empty the file.
+    struct inode_data *written = NULL;
+    if (!created && S_ISREG(stat.mode) && (flags & (O_WRONLY_ | O_RDWR_ | O_TRUNC_)) && !(flags & O_PATH_)) {
+        written = inode_get(mount, stat.inode);
+        err = inode_want_write(written);
+        if (err < 0) {
+            names_drop(&names);
+            inode_release(written);
+            mount_release(mount);
+            return ERR_PTR(err);
+        }
+    }
     bool dev_node = !created && mount->fs == &fakefs && (S_ISCHR(stat.mode) || S_ISBLK(stat.mode));
     struct fd *fd = mount->fs->open(mount, path, (flags & ~drop) |
             (open_may_block && mount->fs == &fakefs ? O_FIFO_WAIT_ : 0) |
@@ -1226,6 +1239,10 @@ again:
     if (open_may_block)
         names_take(&names, NAMES_READ);
     if (IS_ERR(fd)) {
+        if (written != NULL) {
+            inode_done_writing(written);
+            inode_release(written);
+        }
         // It was there and then it was not: removed on the host's side, or a
         // FIFO while nothing held its name. O_CREAT is to make it after all.
         if (PTR_ERR(fd) == _ENOENT && (flags & drop & O_CREAT_)) {
@@ -1255,11 +1272,18 @@ again:
         stat = fd->stat;
     else
         err = fd->mount->fs->fstat(fd, &stat);
+    if (written != NULL && (err < 0 || written->number != stat.inode || !(flags & (O_WRONLY_ | O_RDWR_)))) {
+        // Another file by now, which the host can do, or opened to be emptied only.
+        inode_done_writing(written);
+        inode_release(written);
+        written = NULL;
+    }
     if (err < 0) {
         names_drop(&names);
         goto error;
     }
-    fd->inode = inode_get(mount, stat.inode);
+    fd->inode = written != NULL ? written : inode_get(mount, stat.inode);
+    fd->writes_inode = written != NULL;
     names_drop(&names);
     fd->type = stat.mode & S_IFMT;
     fd->flags = flags;
@@ -1365,6 +1389,14 @@ static struct fd *open_counted(struct fd *fd, int flags) {
     if (IS_ERR(fd) || !(flags & (O_WRONLY_ | O_RDWR_)) || (flags & O_PATH_) || !S_ISREG(fd->type) ||
             fd->mount == NULL || fd->written_mount != NULL)
         return fd;
+    if (fd->inode != NULL && !fd->writes_inode) {
+        int err = inode_want_write(fd->inode);
+        if (err < 0) {
+            fd_close(fd);
+            return ERR_PTR(err);
+        }
+        fd->writes_inode = true;
+    }
     fd->written_mount = fd->bind_mount != NULL ? fd->bind_mount : fd->mount;
     fd->written_mount->writers++;
     return fd;
@@ -1568,6 +1600,9 @@ struct fd *generic_reopen_pathless(struct fd *fd, int flags, bool check_access) 
             err = open_append_only(fd->mount, NULL, fd, flags);
         if (err >= 0)
             err = open_noatime(&stat, flags);
+        if (err >= 0 && writes && fd->inode != NULL && S_ISREG(fd->type) &&
+                (err = inode_want_write(fd->inode)) >= 0)
+            inode_done_writing(fd->inode);
         if (err < 0)
             return ERR_PTR(err);
     }
@@ -2428,7 +2463,17 @@ static int setattr_in_mount(struct mount *mount, const char *path, struct attr a
         return err;
     if (mount->fs->setattr == NULL)
         return _EPERM;
-    return mount->fs->setattr(mount, path, attr);
+    if (attr.type != attr_size || !check)
+        return mount->fs->setattr(mount, path, attr);
+    // Not under a program that is running.
+    struct inode_data *inode = inode_get(mount, stat.inode);
+    err = inode_want_write(inode);
+    if (err >= 0) {
+        err = mount->fs->setattr(mount, path, attr);
+        inode_done_writing(inode);
+    }
+    inode_release(inode);
+    return err;
 }
 
 // fchownat(fd, "", ..., AT_EMPTY_PATH) and the like on an O_PATH symlink fd.

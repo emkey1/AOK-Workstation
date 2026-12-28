@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-843 C programs in `tests/manual/`, of which **782 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+844 C programs in `tests/manual/`, of which **783 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -600,6 +600,7 @@ does not say what it is for.
 | `taskstats_genl.c` | yes | taskstats_genl.c — self-checking regression lock for generic netlink (NETLINK_GENERIC) and the TASKSTATS family, iotop's only per-pid data source... |
 | `tcp_suspend_reset.c` | — | Guest half of tcp_suspend_reset.sh: what a connected TCP socket tells its owner after an iOS suspension has taken the connection away. |
 | `tee_pipe.c` | yes | tee(2): a pipe's bytes in a second pipe, and still in the first. |
+| `text_busy.c` | yes | A program that is running is not written to, and one being written is not run. |
 | `thread.c` | — | One detached thread created and left to print: the smallest pthread_create. |
 | `threads_indirect_calls.c` | yes | Threads that call through pointers must not wait for each other. The translator keeps a small table of targets for each thread; a program with... |
 | `time64_nsec_padding.c` | yes | A 32-bit guest's 64-bit timespec has a padding word the kernel must ignore. |
