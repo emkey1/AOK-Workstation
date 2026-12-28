@@ -11,6 +11,12 @@
 // and writing took one of the process's locks each until 2026-12-28, or the
 // whole machine's: six threads did less of each than one.
 //
+// Waiting for a futex and waking somebody took a lock of the whole machine too:
+// four pairs of threads, each pair with a word of its own, handed it over a
+// twentieth as often as one pair did. So did asking for a process's CPU time,
+// with the lock every fork and exit needs: four processes got a third of the
+// answers one got.
+//
 // And futex wakes with a waiter just arriving, since a wake no longer takes
 // that lock when it sees nobody waiting: a wake that is lost hangs this.
 #define _GNU_SOURCE
@@ -24,7 +30,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -118,19 +127,95 @@ static double rate(void (*one)(void), int threads) {
     return total / took;
 }
 
-static void check_rate(const char *what, void (*one)(void), double least) {
+// ---- pairs of threads, each pair handing a word of its own back and forth
+
+static struct pair {
+    _Alignas(256) atomic_int turn;
+    long rounds;
+} pairs[4];
+
+static void *hand_over(void *arg) {
+    int me = (int) (intptr_t) arg;
+    struct pair *p = &pairs[me / 2];
+    long n = 0;
+    while (!done) {
+        int seen = p->turn;
+        if (seen % 2 != me % 2) {
+            struct timespec soon = {.tv_nsec = 20000000};
+            syscall(SYS_futex, &p->turn, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, seen, &soon, NULL, 0);
+            continue;
+        }
+        p->turn = seen + 1;
+        futex(&p->turn, FUTEX_WAKE, 1);
+        n++;
+    }
+    if (me % 2 == 0)
+        p->rounds = n;
+    return NULL;
+}
+
+static double pair_rate(void (*unused)(void), int count) {
+    (void) unused;
+    pthread_t t[8];
+    done = 0;
+    double start = now();
+    for (int i = 0; i < 2 * count; i++)
+        pthread_create(&t[i], NULL, hand_over, (void *) (intptr_t) i);
+    usleep(80000);
+    done = 1;
+    double took = now() - start;
+    long rounds = 0;
+    for (int i = 0; i < 2 * count; i++)
+        pthread_join(t[i], NULL);
+    for (int i = 0; i < count; i++)
+        rounds += pairs[i].rounds;
+    return rounds / took;
+}
+
+// ---- processes, each asking for its own CPU time
+
+static double usage_rate(void (*unused)(void), int count) {
+    (void) unused;
+    long *asked = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    fflush(stdout);
+    for (int i = 0; i < count; i++) {
+        if (fork() == 0) {
+            struct rusage usage;
+            long n = 0;
+            for (double end = now() + 0.08; now() < end; n += 20)
+                for (int j = 0; j < 20; j++)
+                    getrusage(RUSAGE_SELF, &usage);
+            asked[i * 32] = n;
+            _exit(0);
+        }
+    }
+    while (wait(NULL) > 0)
+        continue;
+    long n = 0;
+    for (int i = 0; i < count; i++)
+        n += asked[i * 32];
+    munmap(asked, 4096);
+    return n / 0.08;
+}
+
+static void check(const char *what, const char *who, double (*rate_of)(void (*)(void), int),
+        void (*one)(void), double least) {
     // The best of several, one against four each time: others use the machine.
     double best = 0;
     for (int i = 0; i < 12 && best < least; i++) {
-        double alone = rate(one, 1), four = rate(one, 4);
+        double alone = rate_of(one, 1), four = rate_of(one, 4);
         if (four / alone > best)
             best = four / alone;
     }
-    printf("  %s: four threads make %.2f times the calls of one\n", what, best);
+    printf("  %s: four %s make %.2f times the calls of one\n", what, who, best);
     if (best < least) {
-        printf("FAIL %s: threads wait for each other\n", what);
+        printf("FAIL %s: %s wait for each other\n", what, who);
         failures++;
     }
+}
+
+static void check_rate(const char *what, void (*one)(void), double least) {
+    check(what, "threads", rate, one, least);
 }
 
 // ---- a wake and a wait at once
@@ -177,6 +262,8 @@ int main(void) {
         check_rate("write", one_write, 1.2);
         check_rate("getppid", one_getppid, 1.2);
         check_rate("rt_sigprocmask", one_mask, 1.2);
+        check("getrusage", "processes", usage_rate, NULL, 1.2);
+        check("futex hand-over", "pairs", pair_rate, NULL, 0.7);
     } else {
         printf("  too few processors to compare\n");
     }

@@ -360,6 +360,7 @@ signal_poll.c                  run
 signal_child_burst.c           run
 eventfd_interrupt.c            run
 futex_core.c                   run
+futex_apart.c                  run
 process_lifecycle.c            run
 pthread_sync.c                 run
 ptrace_group_stop.c            run

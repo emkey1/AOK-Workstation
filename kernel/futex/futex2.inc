@@ -152,16 +152,19 @@ dword_t sys_futex_requeue_guest(guest_addr_t waiters_addr, dword_t flags, sdword
 }
 
 // Take a multiple wait's entries off their queues, and drop its references.
-// Returns the last one a waker had already taken off, or -1. Under futex_lock.
+// Returns the last one a waker had already taken off, or -1. With no futex's
+// lock held: each entry's is taken in turn, and once it has been, no waker has
+// the entry.
 static int futex_unqueue_multiple(struct futex_wait *waits, unsigned count) {
     int woken = -1;
     for (unsigned i = 0; i < count; i++) {
+        futex_wait_lock(&waits[i]);
         if (list_null(&waits[i].queue))
             woken = (int) i;
         else
             list_remove(&waits[i].queue);
         waits[i].magic = 0;
-        futex_put_unlocked(waits[i].futex);
+        futex_put(waits[i].futex);
     }
     return woken;
 }
@@ -174,9 +177,12 @@ static bool futex_multiple_woken(struct futex_wait *waits, unsigned count) {
 }
 
 // Wait until any of the futexes is woken: its index, or an error. One entry per
-// futex, all on the first one's condition variable. Nothing is queued unless
-// every word still holds its value, and every word is looked at under
-// futex_lock, so no wake falls between.
+// futex, all on the first one's condition variable, asleep with one of
+// futex_sleep_locks. Each word is looked at and its entry queued under its
+// futex's lock, so no wake falls between. A word that no longer holds its value
+// ends it, unless an entry before it has been woken by then: that waker was told
+// it had woken somebody, so the answer is that entry, as Linux's
+// futex_wait_multiple_setup has it.
 static int futex_wait_multiple(const struct futex_waitv_ *w, struct futex_wait *waits,
         unsigned count, const struct timespec *timeout) {
     // The keys first, then the values, as Linux orders the errors.
@@ -193,38 +199,37 @@ static int futex_wait_multiple(const struct futex_waitv_ *w, struct futex_wait *
     if (timeout != NULL)
         deadline = timespec_add(timespec_now(CLOCK_MONOTONIC), *timeout);
 
-    lock(&futex_lock, 0);
+    lock_t *sleep_lock = &futex_sleep_locks[(unsigned) current->pid % FUTEX_SLEEP_LOCKS];
     for (unsigned i = 0; i < count; i++) {
         dword_t word;
-        int err = futex_load(w[i].uaddr, &word) ? _EFAULT : word != (dword_t) w[i].val ? _EAGAIN : 0;
-        struct futex *futex = NULL;
-        if (err == 0 && (futex = futex_get_unlocked(&waits[i].key)) == NULL)
-            err = _ENOMEM;
+        struct futex *futex = futex_get(&waits[i].key);
+        int err = futex == NULL ? _ENOMEM : futex_load(w[i].uaddr, &word) ? _EFAULT :
+                word != (dword_t) w[i].val ? _EAGAIN : 0;
         if (err < 0) {
-            // Whatever was queued is taken off again under the same lock, so
-            // nothing can have woken it.
-            futex_unqueue_multiple(waits, i);
-            unlock(&futex_lock);
-            return err;
+            if (futex != NULL)
+                futex_put(futex);
+            int woken = futex_unqueue_multiple(waits, i);
+            return woken >= 0 ? woken : err;
         }
         waits[i].magic = FUTEX_WAIT_MAGIC;
         waits[i].cond = (cond_t) COND_INITIALIZER;
         waits[i].wake = &waits[0].cond;
-        waits[i].futex = futex;
+        waits[i].sleep_lock = sleep_lock;
         waits[i].thread = pthread_self();
         waits[i].bitset = ~0u;
-        list_add_tail(&futex->queue, &waits[i].queue);
+        futex_wait_queue(&waits[i], futex);
+        unlock(futex->lock);
     }
 
-    // As futex_wait_masked: watch for a moment before sleeping.
+    // As futex_wait_masked: watch for a moment before sleeping. A requeue can
+    // look like a wake from here; under sleep_lock it does not.
     struct wait_spin spin;
-    if (wait_spin_begin(&spin)) {
-        unlock(&futex_lock);
-        while (!futex_multiple_woken(waits, count) && wait_spin_more(&spin))
-            continue;
-        lock(&futex_lock, 0);
+    bool watched = wait_spin_begin(&spin);
+    while (watched && !futex_multiple_woken(waits, count) && wait_spin_more(&spin))
+        continue;
+    lock(sleep_lock, 0);
+    if (watched)
         wait_spin_end(futex_multiple_woken(waits, count));
-    }
 
     int err;
     for (;;) {
@@ -248,8 +253,8 @@ static int futex_wait_multiple(const struct futex_waitv_ *w, struct futex_wait *
             current->waiting_interrupt_flag = &waits[0].interrupted;
             unlock(&current->waiting_cond_lock);
             should_mark_wait_interrupted = true;
-            err = capped ? wait_for_capped(&waits[0].cond, &futex_lock, &remaining)
-                : wait_for(&waits[0].cond, &futex_lock, &remaining);
+            err = capped ? wait_for_capped(&waits[0].cond, sleep_lock, &remaining)
+                : wait_for(&waits[0].cond, sleep_lock, &remaining);
             should_mark_wait_interrupted = false;
         }
         if (__atomic_load_n(&waits[0].interrupted, __ATOMIC_ACQUIRE) ||
@@ -262,8 +267,8 @@ static int futex_wait_multiple(const struct futex_waitv_ *w, struct futex_wait *
         if (err != _EINTR && err != _ETIMEDOUT && err != 0)
             break;
     }
+    unlock(sleep_lock);
     int woken = futex_unqueue_multiple(waits, count);
-    unlock(&futex_lock);
     // A wake that came with the signal or the deadline is still a wake: the
     // waker was told it had woken somebody.
     return woken >= 0 ? woken : err;
@@ -283,7 +288,7 @@ dword_t sys_futex_waitv_guest(guest_addr_t waiters_addr, dword_t count, dword_t 
     futex_release_restart_park();
 
     // Off the stack: the longest list is 20 KB. The entries are used until
-    // futex_unqueue_multiple, under futex_lock, has taken them all off.
+    // futex_unqueue_multiple has taken them all off.
     struct futex_waitv_ *w = malloc(count * sizeof(*w));
     struct futex_wait *waits = calloc(count, sizeof(*waits));
     if (w == NULL || waits == NULL)

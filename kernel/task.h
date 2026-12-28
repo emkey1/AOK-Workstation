@@ -626,7 +626,7 @@ struct task {
     // its wake_seq counter -- alive) and snapshots wake_seq. If a FUTEX_WAKE
     // bumps wake_seq while the waiter is off-queue during the handler + SVC
     // restart, the restarted wait honors it as a wake instead of losing it.
-    // NULL when nothing is parked. Manipulated only under futex_lock.
+    // NULL when nothing is parked. Touched only by the task itself, and under the futex's lock for its count.
     struct futex *futex_restart_futex;
     guest_addr_t futex_restart_uaddr;
     uint64_t futex_restart_wake_seq;

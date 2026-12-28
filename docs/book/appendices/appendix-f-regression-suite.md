@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-815 C programs in `tests/manual/`, of which **754 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+816 C programs in `tests/manual/`, of which **755 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -217,6 +217,7 @@ does not say what it is for.
 | `fuse_userns.c` | yes | FUSE in a user namespace: a sandbox's root may mount a filesystem served by its own daemon, and the conversation is in the sandbox's terms. |
 | `fuse_xattr.c` | yes | Extended attributes and POSIX ACLs on a FUSE mount: which calls reach the daemon and as what, what the kernel decides without it, and that ACLs... |
 | `futex2_calls.c` | yes | futex_waitv, futex_wake, futex_wait and futex_requeue (449, 454 to 456): the futex calls that name each word's size, and can wait for several at once. |
+| `futex_apart.c` | yes | Futexes that have nothing to do with each other are kept apart, and what ties two of them together still holds. |
 | `futex_core.c` | yes | FUTEX_WAIT and FUTEX_WAKE: EAGAIN on a changed word, timeouts, single and counted wakes, FUTEX_WAKE_OP, and signals interrupting a wait with and... |
 | `futex_pi.c` | yes | PI futexes: FUTEX_LOCK_PI, LOCK_PI2, TRYLOCK_PI and UNLOCK_PI, by raw syscall (so musl runs it too), and glibc's PTHREAD_PRIO_INHERIT mutexes on... |
 | `futex_requeue_pi.c` | yes | FUTEX_WAIT_REQUEUE_PI and FUTEX_CMP_REQUEUE_PI: a condition variable whose waiters go from its word to a PI lock, or come back holding it. AOK... |
