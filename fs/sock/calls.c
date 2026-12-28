@@ -2683,6 +2683,9 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
         if (peer_err < 0)
             return peer_err;
     }
+    // (What an IPv6 one holds is read with recvmsg, which says what the error is.)
+    if ((flags & MSG_ERRQUEUE_) && sock_errqueue_is_inet(sock))
+        return _EAGAIN;
     int real_flags = sock_flags_to_real(flags);
     if (real_flags < 0)
         return _EINVAL;

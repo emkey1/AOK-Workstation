@@ -924,6 +924,8 @@ bool sockopt_is_linux_soft_unsupported(dword_t level, dword_t option);
 void scm_free(struct scm *scm);
 struct scm *unix_dgram_scm_take(uint64_t cookie);
 int ipv6_recverr_fd_get(struct fd *sock);
+bool sock_has_ipv6_errqueue(const struct fd *sock);
+bool sock_errqueue_is_inet(const struct fd *sock);
 void sock_translate_err(struct fd *fd, int *err);
 int sock_take_pending_error(struct fd *fd);
 bool sock_io_drop_peer_gone(struct fd *fd, bool *dropped);

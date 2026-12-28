@@ -1,5 +1,10 @@
+#include <limits.h>
 #include "fs/fasync.h"
 #include "fs/sock/sock_internal.h"
+
+#ifndef IOV_MAX
+#define IOV_MAX 1024 // glibc only exposes IOV_MAX under _XOPEN_SOURCE
+#endif
 
 struct unix_inflight_user {
     uid_t_ uid;
@@ -205,9 +210,11 @@ static int read_guest_msghdr(guest_addr_t msghdr_addr, enum guest_abi abi, struc
                 !guest_msghdr_addr_valid(raw.msg_iov) ||
                 !guest_msghdr_addr_valid(raw.msg_control))
             return _EFAULT;
-        if (raw.msg_namelen > UINT32_MAX ||
-                raw.msg_iovlen > UINT32_MAX ||
-                raw.msg_controllen > UINT32_MAX)
+        if (raw.msg_name != 0 && (sdword_t) raw.msg_namelen < 0)
+            return _EINVAL;
+        if (raw.msg_iovlen > IOV_MAX)
+            return _EMSGSIZE;
+        if (raw.msg_controllen > UINT32_MAX)
             return _EINVAL;
         *msg = (struct guest_msghdr_marshaled) {
             .msg_name = raw.msg_name,
@@ -224,6 +231,10 @@ static int read_guest_msghdr(guest_addr_t msghdr_addr, enum guest_abi abi, struc
     struct i386_msghdr_ raw;
     if (user_read(msghdr_addr, &raw, sizeof(raw)))
         return _EFAULT;
+    if (raw.msg_name != 0 && (sdword_t) raw.msg_namelen < 0)
+        return _EINVAL;
+    if (raw.msg_iovlen > IOV_MAX)
+        return _EMSGSIZE;
     *msg = (struct guest_msghdr_marshaled) {
         .msg_name = raw.msg_name,
         .msg_namelen = raw.msg_namelen,
@@ -1089,6 +1100,19 @@ static int ipv6_recverr_errno_from_icmp6(uint8_t type, uint8_t code) {
     }
 }
 
+// MSG_ERRQUEUE reads the errors an Internet socket was sent, never its data, and
+// never waits for one. AOK keeps them for an IPv6 datagram socket that asked
+// (IPV6_RECVERR); every other queue is empty. The other families have no such
+// queue and do not look at the flag.
+bool sock_has_ipv6_errqueue(const struct fd *sock) {
+    return sock->socket.domain == AF_INET6_ && sock->socket.type == SOCK_DGRAM_ &&
+        sock->socket.ipv6_recverr;
+}
+
+bool sock_errqueue_is_inet(const struct fd *sock) {
+    return sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_;
+}
+
 int ipv6_recverr_fd_get(struct fd *sock) {
     if (sock->socket.ipv6_recverr_fd >= 0)
         return sock->socket.ipv6_recverr_fd;
@@ -1122,14 +1146,13 @@ static bool ipv6_recverr_matches_socket(struct fd *sock, const struct ip6_hdr *i
     return true;
 }
 
-static ssize_t recvmsg_ipv6_errqueue(struct fd *sock, struct msghdr *msg, int real_flags) {
+static ssize_t recvmsg_ipv6_errqueue(struct fd *sock, struct msghdr *msg) {
     int errfd = ipv6_recverr_fd_get(sock);
     if (errfd < 0) {
         errno = EOPNOTSUPP;
         return -1;
     }
 
-    int recv_flags = real_flags & MSG_DONTWAIT;
     while (1) {
         uint8_t packet[2048];
         struct sockaddr_in6 from = {};
@@ -1140,7 +1163,7 @@ static ssize_t recvmsg_ipv6_errqueue(struct fd *sock, struct msghdr *msg, int re
             .msg_iov = &iov,
             .msg_iovlen = 1,
         };
-        ssize_t n = recvmsg(errfd, &raw, recv_flags);
+        ssize_t n = recvmsg(errfd, &raw, MSG_DONTWAIT);
         if (n < 0)
             return -1;
         if ((size_t) n < sizeof(struct icmp6_hdr) + sizeof(struct ip6_hdr) + sizeof(struct udphdr))
@@ -1648,6 +1671,13 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct guest_iovec_ *msg_iov_fake = user_read_iovecs_abi(current, abi, msg_fake.msg_iov, msg_fake.msg_iovlen);
     if (IS_ERR(msg_iov_fake))
         return PTR_ERR(msg_iov_fake);
+    bool errqueue = (flags & MSG_ERRQUEUE_) && sock_errqueue_is_inet(sock);
+    if (errqueue && !sock_has_ipv6_errqueue(sock)) {
+        free(msg_iov_fake);
+        return _EAGAIN;
+    }
+    if (errqueue)
+        real_flags |= MSG_DONTWAIT;
     // As sys_recvfrom_common: a stream is asked for what there is memory for.
     if (sock->socket.type == SOCK_STREAM_) {
         bool whole = true;
@@ -1832,11 +1862,6 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
     TASK_MAY_BLOCK {
-        bool use_ipv6_errqueue =
-            (flags & MSG_ERRQUEUE_) &&
-            sock->socket.domain == AF_INET6_ &&
-            sock->socket.type == SOCK_DGRAM_ &&
-            sock->socket.ipv6_recverr;
         while (1) {
             sigset_t oldmask;
             // Not around a SEQPACKET read, nor a non-blocking call; see
@@ -1852,8 +1877,8 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             }
             errno = 0;
             struct msghdr *attempt = resume_iov != NULL ? &resume_msg : host_msg;
-            if (use_ipv6_errqueue) {
-                res = recvmsg_ipv6_errqueue(sock, attempt, host_flags);
+            if (errqueue) {
+                res = recvmsg_ipv6_errqueue(sock, attempt);
             } else if (unix_seqpacket) {
                 res = unix_seqpacket_recvmsg(sock, attempt, host_flags, &seq_hdr);
                 // The sender, as Linux names an unbound one: the family alone.

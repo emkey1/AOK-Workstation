@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-837 C programs in `tests/manual/`, of which **776 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+838 C programs in `tests/manual/`, of which **777 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -567,6 +567,7 @@ does not say what it is for.
 | `sock_options.c` | yes | Socket option values as Linux reports them. |
 | `sock_optlen.c` | yes | getsockopt's length contract, and the errno for an option that does not exist. |
 | `sock_timeo_eintr.c` | yes | sock_timeo_eintr.c -- a socket wait with SO_RCVTIMEO or SO_SNDTIMEO armed is never restarted, not even for an SA_RESTART handler, and that holds... |
+| `socket_error_queue.c` | yes | MSG_ERRQUEUE reads the errors a socket was sent and nothing else, and does not wait. |
 | `socket_kill.c` | yes | A task blocked in recv(2) or send(2) must die promptly on a fatal signal. Under AOK it could survive kill -9 forever, the same defect... |
 | `sockopt_conventions.c` | yes | Socket options whose ANSWER is the contract, not just their acceptance. |
 | `sockopt_table.c` | yes | The socket options that were not there (fs/sock/opttab.c), as Linux 6.18 (arm64) has them: which kinds of socket have each, what it says before it... |
