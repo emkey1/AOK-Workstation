@@ -13,6 +13,10 @@
 #include "fs/proc.h"
 #include "fs/sockrestart.h"
 
+// The longest name of a unix socket: a path may fill all of a sockaddr_un, and
+// has a NUL after it.
+#define UNIX_NAME_MAX_ 109
+
 // FIXME almost everything that uses the structs in this file does so without any kind of sane locking
 
 struct fd {
@@ -169,7 +173,7 @@ struct fd {
             // abstract sockets of its own sandbox (kernel/landlock.h).
             struct landlock_domain *landlock;
             uint8_t unix_name_len;
-            char unix_name[108];
+            char unix_name[UNIX_NAME_MAX_];
             struct fd *unix_peer; // locked by peer_lock, for simplicity
             // Connected, and the name of the other end, for getpeername while
             // unix_peer is not there to ask: before the listener has accepted,
@@ -177,7 +181,7 @@ struct fd {
             // Locked by peer_lock.
             bool unix_peer_known;
             uint8_t unix_peer_name_len;
-            char unix_peer_name[108];
+            char unix_peer_name[UNIX_NAME_MAX_];
             cond_t unix_got_peer;
             bool unix_peer_pending;
             size_t unix_peer_off;

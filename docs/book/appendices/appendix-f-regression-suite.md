@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-846 C programs in `tests/manual/`, of which **785 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+848 C programs in `tests/manual/`, of which **787 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -98,7 +98,7 @@ does not say what it is for.
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
 | `checkpoint_sealed.c` | — | checkpoint_sealed.c -- sealed memory (mseal) across a checkpoint. Driven by checkpoint_sealed.sh: it needs ISH_GUEST_CHECKPOINT=1, and its second... |
 | `checkpoint_seccomp/witness.c` | — | The process checkpoint_seccomp.sh saves and restores: sandboxed with a seccomp filter (getppid -> EPERM) that a second thread shares, and... |
-| `checkpoint_settings.c` | — | What was set under /proc/sys, and what prctl(2) set of a process that nothing else in an image says: they are the same after a checkpoint and a... |
+| `checkpoint_settings.c` | — | What was set under /proc/sys, what prctl(2) set of a process that nothing else in an image says, and its CPU set and I/O priority: they are the... |
 | `checkpoint_shared.c` | — | Memory that two mappings share is still shared after a checkpoint and a restore, and a file with no name left still has its contents. Run by... |
 | `checkpoint_sockopts.c` | — | What setsockopt(2) and fcntl(2) put on a socket is still there after a checkpoint and a restore: each option is read back once it is set and must... |
 | `checkpoint_sockpair.c` | — | checkpoint_sockpair.c -- local sockets across a checkpoint, the way udevd and dbus-daemon hold them. Driven by checkpoint_sockpair.sh, which sets... |
@@ -572,6 +572,7 @@ does not say what it is for.
 | `sock_options.c` | yes | Socket option values as Linux reports them. |
 | `sock_optlen.c` | yes | getsockopt's length contract, and the errno for an option that does not exist. |
 | `sock_timeo_eintr.c` | yes | sock_timeo_eintr.c -- a socket wait with SO_RCVTIMEO or SO_SNDTIMEO armed is never restarted, not even for an SA_RESTART handler, and that holds... |
+| `socket_call_errors.c` | yes | What the socket calls say of a bad argument, and which of two errors comes first. |
 | `socket_error_queue.c` | yes | MSG_ERRQUEUE reads the errors a socket was sent and nothing else, and does not wait. |
 | `socket_kill.c` | yes | A task blocked in recv(2) or send(2) must die promptly on a fatal signal. Under AOK it could survive kill -9 forever, the same defect... |
 | `sockopt_conventions.c` | yes | Socket options whose ANSWER is the contract, not just their acceptance. |
@@ -650,6 +651,7 @@ does not say what it is for.
 | `unix_peercred_before_accept.c` | yes | A connecting AF_UNIX client's SO_PEERCRED is the listener's credentials, available as soon as connect() returns -- before the server accepts. |
 | `unix_recv_name.c` | yes | recvmsg and recvfrom on an AF_UNIX stream socket, given a buffer for the sender's address. The peer of a socketpair (or of any connection whose... |
 | `unix_scm_before_accept.c` | yes | Linux lets an AF_UNIX SOCK_STREAM client pass file descriptors with SCM_RIGHTS as soon as connect(2) returns. The transport connection exists at... |
+| `unix_sender_name.c` | yes | The name of whoever sent a message on a unix socket, as recvfrom, recvmsg and accept give it, and a server that answers its clients there. |
 | `unix_seqpacket_msgs.c` | yes | unix_seqpacket_msgs: AF_UNIX SOCK_SEQPACKET delivers messages, not bytes. |
 | `unix_sock_host_isolation.c` | yes | Guest unix sockets, as the host backs them. |
 | `unix_socket_room.c` | yes | How much a unix socket holds before its writer waits, what it says when it is full, and how long a datagram may be. |

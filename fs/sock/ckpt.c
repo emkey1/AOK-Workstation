@@ -93,7 +93,9 @@ static void sock_ckpt_capture_options(struct fd *sock, struct sock_ckpt_desc *ou
     out->passcred = sock->socket.unix_passcred ? 1 : 0;
     lock(&peer_lock, 0);
     out->peer_left = sock->socket.unix_peer_known ? 1 : 0;
-    out->peer_left_len = sock->socket.unix_peer_name_len;
+    // (Without the NUL of a path that fills it.)
+    out->peer_left_len = sock->socket.unix_peer_name_len < sizeof(out->peer_left_name) ?
+        sock->socket.unix_peer_name_len : sizeof(out->peer_left_name);
     memcpy(out->peer_left_name, sock->socket.unix_peer_name, sizeof(out->peer_left_name));
     unlock(&peer_lock);
     _Static_assert(sizeof(out->kept) == SOCKOPT_KEPT_MAX * sizeof(struct sockopt_kept), "one layout");
@@ -167,7 +169,7 @@ void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc)
     if (sock == NULL || sock->ops != &socket_fdops)
         return;
     sock->socket.unix_passcred = desc->passcred != 0;
-    if (desc->peer_left && desc->peer_left_len <= sizeof(sock->socket.unix_peer_name)) {
+    if (desc->peer_left && desc->peer_left_len <= sizeof(desc->peer_left_name)) {
         sock->socket.unix_peer_name_len = (uint8_t) desc->peer_left_len;
         memcpy(sock->socket.unix_peer_name, desc->peer_left_name, sizeof(desc->peer_left_name));
         sock->socket.unix_peer_known = true;
@@ -500,10 +502,10 @@ static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, int 
         return NULL;
     }
 
-    char path[SOCKADDR_DATA_MAX + 1];
+    char path[UNIX_NAME_MAX_ + 1];
     size_t path_size = desc->addr_len;
-    if (path_size > SOCKADDR_DATA_MAX)
-        path_size = SOCKADDR_DATA_MAX;
+    if (path_size > UNIX_NAME_MAX_)
+        path_size = UNIX_NAME_MAX_;
     memcpy(path, desc->addr, path_size);
     path[path_size] = '\0';
 
@@ -528,7 +530,7 @@ static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, int 
     } else {
         // An abstract name has no filesystem node to be stale; it is simply
         // taken again.
-        e = unix_abstract_get(path + 1, fd, &socket_id, NULL);
+        e = unix_abstract_get(path + 1, path_size - 1, fd, &socket_id, NULL);
     }
     if (e < 0) {
         sock_ckpt_note_failure(desc, "name", -e);

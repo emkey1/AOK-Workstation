@@ -291,7 +291,8 @@ static void inode_release_if_exist(struct inode_data *inode) {
 // _ENOTSOCK (fd exists but isn't a socket), matching Linux's distinction.
 struct fd *sock_getfd(fd_t sock_fd, int_t *err) {
     struct fd *sock = f_get(sock_fd);
-    if (sock == NULL) {
+    // (An O_PATH descriptor is not an open file, whatever it is of.)
+    if (sock == NULL || (sock->flags & O_PATH_)) {
         *err = _EBADF;
         return NULL;
     }
@@ -442,6 +443,33 @@ static int sock_landlock_tcp(struct fd *sock, bool is_bind, guest_addr_t addr, u
 
 static void unix_listener_register(struct fd *sock);
 
+// What is wrong with a guest's address before anything is made of it: a length
+// that is none, and for an inet socket another family's address. `sending` is a
+// message's destination, which may be of the other inet family where a connect's
+// or a bind's may not.
+//
+// The family was looked at by what reads the address, which makes of it whatever
+// it is: a TCP socket was bound to the name in a sockaddr_un, leaving the socket
+// file there, and then told EADDRINUSE.
+int sock_addr_refused(struct fd *sock, guest_addr_t addr, uint_t len, bool sending) {
+    if ((int_t) len < 0 || len > sizeof(struct sockaddr_storage))
+        return _EINVAL;
+    bool v6 = sock->socket.domain == AF_INET6_;
+    if ((sock->socket.domain != AF_INET_ && !v6) ||
+            (sock->socket.type != SOCK_STREAM_ && sock->socket.type != SOCK_DGRAM_))
+        return 0;
+    if (len < sizeof(struct sockaddr_in_))
+        return _EINVAL;
+    uint16_t family;
+    if (user_get(addr, family))
+        return _EFAULT;
+    if (family == (v6 ? AF_INET6_ : AF_INET_) || family == AF_UNSPEC)
+        return 0;
+    if (v6 && family == AF_INET_ && (sending || sock->socket.type == SOCK_DGRAM_))
+        return 0;
+    return v6 && sending ? _EINVAL : _EAFNOSUPPORT;
+}
+
 static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t sockaddr_len) {
     STRACE("bind(%d, 0x%llx, %d)", sock_fd, (unsigned long long) sockaddr_addr, sockaddr_len);
     int_t sock_err;
@@ -455,16 +483,28 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
     // first -- which then could never be released. (Linux resolves a new PATH
     // first, so a path that exists or has no parent says EADDRINUSE or ENOENT
     // there, measured on 6.12; only a program binding a bound socket can tell.)
+    // (Asking to be given one, with the family alone, is no error then.)
+    bool autobind = false;
+    if (sock->socket.domain == AF_LOCAL_ && sockaddr_len == sizeof(uint16_t)) {
+        uint16_t family;
+        if (user_get(sockaddr_addr, family))
+            return _EFAULT;
+        autobind = family == AF_LOCAL_;
+    }
     if (sock->socket.domain == AF_LOCAL_ && sock->socket.unix_name_len != 0)
-        return _EINVAL;
+        return autobind ? 0 : _EINVAL;
     int denied = sock_landlock_tcp(sock, true, sockaddr_addr, sockaddr_len);
+    if (denied < 0)
+        return denied;
+    denied = sock_addr_refused(sock, sockaddr_addr, sockaddr_len, false);
     if (denied < 0)
         return denied;
     struct sockaddr_max_ sockaddr;
     // For AF_LOCAL this takes the name: the socket node's inode (held in
     // socket.unix_name_inode) or the abstract entry, released when the socket
     // closes (release_unix_names).
-    int err = sockaddr_read_bind(sockaddr_addr, &sockaddr, &sockaddr_len, sock);
+    int err = autobind ? unix_autobind(sock, &sockaddr, &sockaddr_len) :
+        sockaddr_read_bind(sockaddr_addr, &sockaddr, &sockaddr_len, sock);
     if (err < 0) {
         unix_bind_failed(sock);
         return err;
@@ -628,7 +668,7 @@ struct unix_listener_cred {
     // The guest's name for it, for getpeername. (Bound datagram sockets are
     // here for that alone.)
     uint8_t name_len;
-    char name[108];
+    char name[UNIX_NAME_MAX_];
 };
 static lock_t unix_listener_lock = LOCK_INITIALIZER;
 static struct list unix_listeners = LIST_INITIALIZER(unix_listeners);
@@ -671,7 +711,7 @@ static void unix_listener_register(struct fd *sock) {
 // path `path`, if a guest listener is registered there; and its name, kept.
 static bool unix_listener_cred_for(struct fd *sock, const char *path, struct ucred_ *cred) {
     bool found = false;
-    char name[108];
+    char name[UNIX_NAME_MAX_];
     uint8_t name_len = 0;
     lock(&unix_listener_lock, 0);
     struct unix_listener_cred *entry;
@@ -746,10 +786,45 @@ bool sock_is_unix_dgram(struct fd *sock) {
         sock->real_fd >= 0;
 }
 
-void unix_dgram_cred_hdr_fill(struct unix_dgram_cred_hdr *hdr) {
+void unix_dgram_cred_hdr_fill(struct fd *sock, struct unix_dgram_cred_hdr *hdr) {
     hdr->magic = UNIX_DGRAM_CRED_MAGIC;
     fill_msg_cred(&hdr->cred);
     hdr->scm_cookie = 0;
+    // (The length is set once the name is there, by a bind in another thread.)
+    hdr->name_len = __atomic_load_n(&sock->socket.unix_name_len, __ATOMIC_ACQUIRE);
+    memset(hdr->name, 0, sizeof(hdr->name));
+    memcpy(hdr->name, sock->socket.unix_name, hdr->name_len);
+}
+
+// Who a message on an AF_LOCAL socket is from, for recvfrom and recvmsg: the
+// name in a datagram's header, or the other end of a connection. A sender with
+// no name, and the end of a stream, have an address 0 long, as on Linux.
+int unix_sender_write(struct fd *sock, const struct unix_dgram_cred_hdr *hdr, bool got_message,
+        guest_addr_t addr, uint_t room, uint_t *len) {
+    char name[UNIX_NAME_MAX_];
+    uint_t name_len = 0;
+    if (got_message && hdr != NULL) {
+        name_len = hdr->name_len <= sizeof(name) ? hdr->name_len : 0;
+        memcpy(name, hdr->name, name_len);
+    } else if (got_message) {
+        unix_socket_finish_peer(sock);
+        lock(&peer_lock, 0);
+        struct fd *peer = sock->socket.unix_peer;
+        name_len = peer != NULL ? peer->socket.unix_name_len :
+            sock->socket.unix_peer_known ? sock->socket.unix_peer_name_len : 0;
+        memcpy(name, peer != NULL ? peer->socket.unix_name : sock->socket.unix_peer_name, name_len);
+        unlock(&peer_lock);
+    }
+    *len = 0;
+    if (name_len == 0)
+        return 0;
+    struct {
+        uint16_t family;
+        char name[UNIX_NAME_MAX_];
+    } from = {.family = AF_LOCAL_};
+    memcpy(from.name, name, name_len);
+    *len = offsetof(struct sockaddr_, data) + name_len;
+    return user_write(addr, &from, room < *len ? room : *len) ? _EFAULT : 0;
 }
 
 // Linux's net.core.wmem_default and rmem_default: what SO_SNDBUF and
@@ -1224,6 +1299,9 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
         if (family == AF_UNSPEC && sock_can_disconnect(sock))
             return sock_disconnect(sock);
     }
+    denied = sock_addr_refused(sock, sockaddr_addr, sockaddr_len, false);
+    if (denied < 0)
+        return denied;
     // A deferred bind is this connection's source address, so it has to be
     // real before we connect.
     int deferred_err = sock_bind_materialize(sock);
@@ -1629,6 +1707,9 @@ int_t sys_accept_guest(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_addr_t so
     return sys_accept4_guest(sock_fd, sockaddr_addr, sockaddr_len_addr, 0);
 }
 
+static void put_unix_name(char *sockaddr, dword_t *sockaddr_len, const char *name, size_t name_len);
+static int copy_unix_peer_name(char *sockaddr, dword_t *sockaddr_len, struct fd *sock);
+
 static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_addr_t sockaddr_len_addr, int_t flags) {
     STRACE("accept4(%d, 0x%llx, 0x%llx, %#x)", sock_fd,
             (unsigned long long) sockaddr_addr,
@@ -1914,12 +1995,15 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         if (sock->socket.net_emul) {
             err = sockaddr_write(sockaddr_addr, emul_peer, guest_sockaddr_len, &emul_peer_len);
             sockaddr_len = emul_peer_len;
+        } else if (sock->socket.domain == AF_LOCAL_) {
+            // Written once the new socket is linked to its peer, below.
+            err = 0;
         } else {
             err = sockaddr_write(sockaddr_addr, sockaddr, guest_sockaddr_len, &sockaddr_len);
         }
         if (err < 0)
             return client;
-        if (user_put(sockaddr_len_addr, sockaddr_len))
+        if (sock->socket.domain != AF_LOCAL_ && user_put(sockaddr_len_addr, sockaddr_len))
             return _EFAULT;
     }
 
@@ -1974,6 +2058,18 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         int peer_err = unix_socket_finish_peer(client_fd);
         if (peer_err < 0 && peer_err != _EAGAIN)
             STRACE("accept4(%d) deferred unix peer link err=%d", sock_fd, peer_err);
+        // The client's name, which is its family alone if it has not taken one.
+        if (sockaddr_addr != 0) {
+            char peer_addr[offsetof(struct sockaddr_, data) + UNIX_NAME_MAX_];
+            dword_t peer_len = sizeof(peer_addr);
+            if (copy_unix_peer_name(peer_addr, &peer_len, client_fd) < 0)
+                put_unix_name(peer_addr, &peer_len, NULL, 0);
+            if (user_write(sockaddr_addr, peer_addr, peer_len < guest_sockaddr_len ? peer_len : guest_sockaddr_len) ||
+                    user_put(sockaddr_len_addr, peer_len)) {
+                fd_close(client_fd);
+                return _EFAULT;
+            }
+        }
     }
 
     // On failure f_install closes the descriptor, and with it the host socket.
@@ -1996,7 +2092,8 @@ static void put_unix_name(char *sockaddr, dword_t *sockaddr_len, const char *nam
     if (name_len > data_len)
         name_len = data_len;
     memset(fake_addr->data, 0, data_len);
-    memcpy(fake_addr->data, name, name_len);
+    if (name_len != 0)
+        memcpy(fake_addr->data, name, name_len);
     *sockaddr_len = offsetof(struct sockaddr_, data) + name_len;
 }
 
@@ -2044,6 +2141,8 @@ static int_t sys_getsockname_common(fd_t sock_fd, guest_addr_t sockaddr_addr, gu
     dword_t sockaddr_len;
     if (user_get(sockaddr_len_addr, sockaddr_len))
         return _EFAULT;
+    if ((int_t) sockaddr_len < 0)
+        return _EINVAL;
     // A fixed-size local scratch buffer, deliberately NOT sized by the
     // guest-requested sockaddr_len (which real callers may legitimately pass
     // as 0, or anything smaller than sizeof(sa_family_t), to probe the
@@ -2205,6 +2304,21 @@ int_t sys_getpeername_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_add
     // ENOTCONN means. Asking the host would name the closed socketpair end.
     if (sock->socket.ckpt_hungup && !sock->socket.unix_peer_known)
         return _ENOTCONN;
+
+    // A length is an int. One less than nothing is looked at when there is a
+    // name to give, so a socket with no peer says that.
+    if ((int_t) sockaddr_len < 0) {
+        dword_t real_len = sizeof(sockaddr);
+        if (sock->socket.domain == PF_LOCAL_) {
+            int err = copy_unix_peer_name(sockaddr, &real_len, sock);
+            if (err < 0)
+                return err;
+        } else if (sock->socket.net_emul ? sock->socket.net_emul_dest_port == 0 :
+                sock->real_fd >= 0 && getpeername(sock->real_fd, (void *) sockaddr, &real_len) < 0) {
+            return _ENOTCONN;
+        }
+        return _EINVAL;
+    }
 
     if (sock->socket.domain == AF_NETLINK_) {
         if (sockaddr_len < sizeof(struct sockaddr_nl_))
@@ -2406,6 +2520,22 @@ int_t sys_socketpair_guest(dword_t domain, dword_t type, dword_t protocol, guest
     return sys_socketpair_common(domain, type, protocol, sockets_addr);
 }
 
+// A stream's bytes go to its peer, wherever a sendto or sendmsg says: TCP looks
+// at a destination only to open a connection with it (MSG_FASTOPEN).
+bool inet_stream_ignores_dest(const struct fd *sock) {
+    return (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
+            sock->socket.type == SOCK_STREAM_;
+}
+
+// 0 if there is an address of that length to read, which is all that is asked of
+// one that is then ignored.
+int sock_addr_readable(guest_addr_t addr, uint_t len) {
+    char bytes[sizeof(struct sockaddr_storage)];
+    if ((int_t) len < 0 || len > sizeof(bytes))
+        return _EINVAL;
+    return user_read(addr, bytes, len) ? _EFAULT : 0;
+}
+
 static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t len, dword_t flags,
         guest_addr_t sockaddr_addr, dword_t sockaddr_len) {
     int_t sock_err;
@@ -2454,6 +2584,17 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
     bool unix_seqpacket = sock_is_unix_seqpacket(sock);
     if (unix_seqpacket)
         sockaddr_addr = 0;
+    if (sockaddr_addr != 0) {
+        // Nor does TCP look at one, but it is read before TCP is asked.
+        if (inet_stream_ignores_dest(sock)) {
+            err = sock_addr_readable(sockaddr_addr, sockaddr_len);
+            sockaddr_addr = 0;
+        } else {
+            err = sock_addr_refused(sock, sockaddr_addr, sockaddr_len, true);
+        }
+        if (err < 0)
+            goto error;
+    }
     // Connected to port 0, which the host could only stand in for: Linux
     // sends to port 0, where nothing listens, so this is sent as far as the
     // sender is told, and nothing reaches the stand-in (sys_connect_common).
@@ -2528,7 +2669,7 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
     struct iovec dgram_iov[2];
     struct msghdr dgram_msg = {};
     if (unix_dgram) {
-        unix_dgram_cred_hdr_fill(&dgram_hdr);
+        unix_dgram_cred_hdr_fill(sock, &dgram_hdr);
         dgram_iov[0] = (struct iovec) {.iov_base = &dgram_hdr, .iov_len = sizeof(dgram_hdr)};
         dgram_iov[1] = (struct iovec) {.iov_base = buffer, .iov_len = len};
         dgram_msg.msg_iov = dgram_iov;
@@ -2631,6 +2772,7 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         // MSG_NOSIGNAL: EPIPE without the guest's SIGPIPE.
         int mapped_err = unix_host_missing_is_refused(sock, errno_map_flags(flags & MSG_NOSIGNAL_));
         sock_translate_err(sock, &mapped_err);
+        mapped_err = inet_send_unconnected_err(sock, mapped_err, flags & MSG_NOSIGNAL_);
         if (sockaddr_addr == 0)
             mapped_err = unix_send_unconnected_err(sock, mapped_err);
         // A /dev/log or initctl path whose socket exists but has no live reader
@@ -2844,9 +2986,6 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                 struct iovec room = {.iov_base = buffer, .iov_len = recv_cap};
                 struct msghdr one = {.msg_iov = &room, .msg_iovlen = 1};
                 res = unix_seqpacket_recvmsg(sock, &one, host_flags, &seq_hdr);
-                // The sender, as Linux names an unbound one: the family alone.
-                if (sockaddr_len >= sizeof(sa_family_t))
-                    ((struct sockaddr *) sockaddr)->sa_family = AF_UNIX;
             } else if (host_flags & MSG_OOB) {
                 struct iovec room = {.iov_base = buffer, .iov_len = recv_cap};
                 struct msghdr one = {.msg_iov = &room, .msg_iovlen = 1};
@@ -2934,6 +3073,7 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
         int mapped_err = errno_map();
         bool was_dead = sock->socket.conn_dead;
         sock_translate_err(sock, &mapped_err);
+        mapped_err = unix_recv_unconnected_err(sock, mapped_err);
         // Already reported. A connection that is gone reads end-of-file from
         // here on, exactly as a reset one does on Linux and on the host.
         if (was_dead && mapped_err == _ECONNRESET) {
@@ -2965,8 +3105,8 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     }
     // Strip the in-band cred header off AF_LOCAL datagrams (this bare
     // recvfrom/recv surface has nowhere to deliver creds; recvmsg does).
-    if (unix_dgram && res >= (ssize_t) sizeof(struct unix_dgram_cred_hdr)) {
-        struct unix_dgram_cred_hdr stripped_hdr;
+    struct unix_dgram_cred_hdr stripped_hdr = {};
+    if (unix_dgram && res >= (ssize_t) sizeof(stripped_hdr)) {
         memcpy(&stripped_hdr, buffer, sizeof(stripped_hdr));
         if (stripped_hdr.magic == UNIX_DGRAM_CRED_MAGIC) {
             res -= sizeof(stripped_hdr);
@@ -3000,7 +3140,14 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
             net_emul_from_host(sock, &sockaddr, &sockaddr_len);
         else if (sock->socket.domain == AF_INET_)
             inet_nat_rewrite_src(sock, &sockaddr);
-        int err = sockaddr_write(sockaddr_addr, sockaddr, guest_sockaddr_len, &sockaddr_len);
+        int err;
+        if (sock->socket.domain == AF_LOCAL_)
+            err = unix_sender_write(sock, unix_dgram ? &stripped_hdr : NULL,
+                    unix_dgram ? stripped_hdr.magic == UNIX_DGRAM_CRED_MAGIC :
+                    unix_seqpacket ? seq_hdr.magic == UNIX_SEQPACKET_MAGIC : res > 0 && !(real_flags & MSG_OOB),
+                    sockaddr_addr, guest_sockaddr_len, &sockaddr_len);
+        else
+            err = sockaddr_write(sockaddr_addr, sockaddr, guest_sockaddr_len, &sockaddr_len);
         if (err < 0)
             return err;
     }

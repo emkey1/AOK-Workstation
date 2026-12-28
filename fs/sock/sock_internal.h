@@ -659,6 +659,13 @@ struct unix_dgram_cred_hdr {
     // "Failed to push leader pidfd for session 'c1', ignoring: Broken
     // pipe" with session scopes never getting their PIDFD tracking.
     uint64_t scm_cookie;
+    // The sender's own name as it is told of it (what recvfrom and recvmsg give
+    // the receiver, who answers there), 0 long if it has none. In the datagram
+    // because the sender may be closed, or its path renamed, before it is read.
+    // It was given as an address of no name at all, and a server that answers
+    // whoever wrote to it could answer nobody.
+    uint8_t name_len;
+    char name[UNIX_NAME_MAX_];
 };
 
 #define UNIX_DGRAM_CRED_MAGIC 0x1D6CC12D
@@ -797,9 +804,10 @@ bool unix_token_queue_scm_locked(struct fd *sock, struct scm *scm);
 void unix_token_unregister_sender(struct fd *sock);
 int unix_socket_send_peer_token(struct fd *sock);
 int unix_socket_finish_peer(struct fd *sock);
-int unix_abstract_get(const char *name, struct fd *bind_fd, uint32_t *socket_id,
+int unix_abstract_get(const char *name, size_t name_len, struct fd *bind_fd, uint32_t *socket_id,
                              int *bound_type);
 void unix_abstract_release(struct unix_abstract *name);
+int unix_autobind(struct fd *sock, void *sockaddr, uint_t *sockaddr_len);
 int unix_host_sun_path(uint32_t socket_id, struct sockaddr_un *addr, size_t *len_out);
 int unix_host_missing_is_refused(struct fd *sock, int err);
 int sockaddr_read_bind(guest_addr_t sockaddr_addr, void *sockaddr, uint_t *sockaddr_len,
@@ -816,7 +824,9 @@ void release_unix_names(struct fd *fd);
 void unix_listener_unregister(struct fd *sock);
 int scm_check_creds(const struct ucred_ *cred, struct ucred_ *sent);
 bool sock_is_unix_dgram(struct fd *sock);
-void unix_dgram_cred_hdr_fill(struct unix_dgram_cred_hdr *hdr);
+void unix_dgram_cred_hdr_fill(struct fd *sock, struct unix_dgram_cred_hdr *hdr);
+int unix_sender_write(struct fd *sock, const struct unix_dgram_cred_hdr *hdr, bool got_message,
+        guest_addr_t addr, uint_t room, uint_t *len);
 bool sock_is_unix_seqpacket(struct fd *sock);
 void unix_seqpacket_host_buffers(struct fd *sock, int size);
 void unix_seqpacket_host_init(struct fd *sock);
@@ -927,9 +937,14 @@ int ipv6_recverr_fd_get(struct fd *sock);
 bool sock_has_ipv6_errqueue(const struct fd *sock);
 bool sock_errqueue_is_inet(const struct fd *sock);
 void sock_translate_err(struct fd *fd, int *err);
+int unix_recv_unconnected_err(const struct fd *sock, int err);
 int sock_take_pending_error(struct fd *fd);
 bool sock_io_drop_peer_gone(struct fd *fd, bool *dropped);
 int unix_send_unconnected_err(struct fd *sock, int err);
+int inet_send_unconnected_err(struct fd *sock, int err, bool nosignal);
+int sock_addr_refused(struct fd *sock, guest_addr_t addr, uint_t len, bool sending);
+int sock_addr_readable(guest_addr_t addr, uint_t len);
+bool inet_stream_ignores_dest(const struct fd *sock);
 #pragma GCC visibility pop
 
 #endif

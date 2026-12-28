@@ -290,6 +290,15 @@ void sock_translate_err(struct fd *fd, int *err) {
     }
 }
 
+// Reading from a unix stream socket that never connected: EINVAL on Linux
+// (unix_stream_read_generic), where Darwin says ENOTCONN. A seqpacket one is
+// ENOTCONN on both. Called after sock_translate_err.
+int unix_recv_unconnected_err(const struct fd *sock, int err) {
+    if (err == _ENOTCONN && sock->socket.domain == AF_LOCAL_ && sock->socket.type == SOCK_STREAM_)
+        return _EINVAL;
+    return err;
+}
+
 // A socket error that has already been taken off the host, if any.
 //
 // Linux hands a pending socket error to whichever call asks first and then
@@ -365,6 +374,16 @@ int unix_send_unconnected_err(struct fd *sock, int err) {
         return _ECONNREFUSED;
     }
     return _ENOTCONN;
+}
+
+// A TCP socket that was never connected, or no longer is, is a pipe with nobody
+// at the other end: EPIPE and its signal, where Darwin says ENOTCONN. (One the
+// phone's sleep took away has said ECONNRESET by now, in sock_translate_err.)
+int inet_send_unconnected_err(struct fd *sock, int err, bool nosignal) {
+    if (err != _ENOTCONN || !inet_stream_ignores_dest(sock))
+        return err;
+    errno = EPIPE;
+    return errno_map_flags(nosignal);
 }
 
 // ---- urgent data
@@ -767,6 +786,7 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
         int err = errno_map();
         bool was_dead = fd->socket.conn_dead;
         sock_translate_err(fd, &err);
+        err = unix_recv_unconnected_err(fd, err);
         // Already reported; a connection that is gone reads EOF from here on.
         if (was_dead && err == _ECONNRESET) {
             sock_trace("read", fd, 0, 0);
@@ -836,7 +856,7 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
     struct iovec dgram_iov[2];
     struct msghdr dgram_msg = {};
     if (unix_dgram) {
-        unix_dgram_cred_hdr_fill(&dgram_hdr);
+        unix_dgram_cred_hdr_fill(fd, &dgram_hdr);
         dgram_iov[0] = (struct iovec) {.iov_base = &dgram_hdr, .iov_len = sizeof(dgram_hdr)};
         dgram_iov[1] = (struct iovec) {.iov_base = (void *) buf, .iov_len = size};
         dgram_msg.msg_iov = dgram_iov;
@@ -945,6 +965,7 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
         }
         int err = errno_map();
         sock_translate_err(fd, &err);
+        err = inet_send_unconnected_err(fd, err, false);
         err = unix_send_unconnected_err(fd, err);
         sock_trace("write", fd, -1, err);
         if (err == _EAGAIN)

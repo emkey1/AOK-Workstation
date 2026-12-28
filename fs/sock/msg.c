@@ -638,8 +638,17 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     // msg_name. A SEQPACKET send ignores one, as Linux's does: the socket
     // is connected, and the message goes to its peer.
     struct sockaddr_max_ msg_name;
-    if (msg_fake.msg_name != 0 && !sock_is_unix_seqpacket(sock)) {
-        int err = sockaddr_read(msg_fake.msg_name, &msg_name, &msg_fake.msg_namelen);
+    if (msg_fake.msg_name != 0 && inet_stream_ignores_dest(sock)) {
+        // (read, all the same: see sys_sendto_common)
+        int err = sock_addr_readable(msg_fake.msg_name, msg_fake.msg_namelen);
+        if (err < 0)
+            return err;
+        msg.msg_name = NULL;
+    } else if (msg_fake.msg_name != 0 && !sock_is_unix_seqpacket(sock)) {
+        int err = sock_addr_refused(sock, msg_fake.msg_name, msg_fake.msg_namelen, true);
+        if (err < 0)
+            return err;
+        err = sockaddr_read(msg_fake.msg_name, &msg_name, &msg_fake.msg_namelen);
         if (err < 0)
             return err;
         err = sock_net_dest_gate(sock, &msg_name);
@@ -887,7 +896,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct iovec *dgram_iov = NULL;
     struct msghdr host_send_msg = msg;
     if (unix_dgram_send) {
-        unix_dgram_cred_hdr_fill(&dgram_hdr);
+        unix_dgram_cred_hdr_fill(sock, &dgram_hdr);
         if (have_sent_cred)
             dgram_hdr.cred = sent_cred;
         dgram_hdr.scm_cookie = dgram_scm_cookie;
@@ -1013,6 +1022,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             goto out_free_scm;
         }
         sock_translate_err(sock, &err);
+        err = inet_send_unconnected_err(sock, err, flags & MSG_NOSIGNAL_);
         sock_trace("sendmsg", sock, -1, err);
         sock_debug_event("sendmsg", sock, -1, err);
         if (err == _EAGAIN)
@@ -1998,6 +2008,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             err = errno_map();
         bool was_dead = sock->socket.conn_dead;
         sock_translate_err(sock, &err);
+        err = unix_recv_unconnected_err(sock, err);
         // Already reported; a connection that is gone reads EOF from here on.
         if (was_dead && err == _ECONNRESET) {
             res = 0;
@@ -2134,7 +2145,13 @@ out_recvmsg_done:
             net_emul_from_host(sock, msg.msg_name, &msg.msg_namelen);
         else if (sock->socket.domain == AF_INET_)
             inet_nat_rewrite_src(sock, msg.msg_name);
-        int err = sockaddr_write(msg_fake.msg_name, msg.msg_name, msg_fake.msg_namelen, &msg.msg_namelen);
+        int err;
+        if (sock->socket.domain == AF_LOCAL_)
+            err = unix_sender_write(sock, unix_dgram ? &dgram_hdr : NULL,
+                    unix_dgram || unix_seqpacket ? have_dgram_cred : res > 0 && !(real_flags & MSG_OOB),
+                    msg_fake.msg_name, msg_fake.msg_namelen, &msg.msg_namelen);
+        else
+            err = sockaddr_write(msg_fake.msg_name, msg.msg_name, msg_fake.msg_namelen, &msg.msg_namelen);
         if (err < 0) {
             free(real_msg_control);
             if (msg_name != msg_name_stack)

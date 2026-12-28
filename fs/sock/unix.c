@@ -449,9 +449,9 @@ int unix_socket_finish_peer(struct fd *sock) {
 }
 
 // Dan Bernstein's simple and decently effective hash function
-static uint32_t str_hash(const char *str) {
+static uint32_t name_hash(const char *str, size_t len) {
     uint32_t hash = 5381;
-    for (int i = 0; str[i] != '\0'; i++) {
+    for (size_t i = 0; i < len; i++) {
         hash = 33 * hash ^ str[i];
     }
     return hash;
@@ -472,10 +472,10 @@ static uint32_t str_hash(const char *str) {
 static struct list abstract_hash[ABSTRACT_HASH_SIZE];
 static lock_t unix_abstract_lock = LOCK_INITIALIZER;
 
-int unix_abstract_get(const char *name, struct fd *bind_fd, uint32_t *socket_id,
+// `name` is name_len bytes, any of which may be NUL: all of them are the name.
+int unix_abstract_get(const char *name, size_t name_len, struct fd *bind_fd, uint32_t *socket_id,
                              int *bound_type) {
-    uint32_t hash = str_hash(name);
-    size_t name_len = strlen(name);
+    uint32_t hash = name_hash(name, name_len);
     const struct net_namespace *net_ns = bind_fd != NULL ? bind_fd->socket.net_ns : current_net_ns();
     lock(&unix_abstract_lock, 0);
     struct unix_abstract *sock_tmp;
@@ -513,12 +513,14 @@ int unix_abstract_get(const char *name, struct fd *bind_fd, uint32_t *socket_id,
             unlock(&unix_abstract_lock);
             return _ENOMEM;
         }
-        sock->name = strdup(name);
+        sock->name = malloc(name_len + 1);
         if (sock->name == NULL) {
             free(sock);
             unlock(&unix_abstract_lock);
             return _ENOMEM;
         }
+        memcpy(sock->name, name, name_len);
+        sock->name[name_len] = '\0';
         sock->refcount = 0;
         sock->hash = hash;
         sock->name_len = name_len;
@@ -756,6 +758,26 @@ int unix_host_missing_is_refused(struct fd *sock, int err) {
     return err;
 }
 
+// The host's address for the socket of that id.
+static int unix_host_address(uint32_t socket_id, struct sockaddr_un *addr, uint_t *len, bool to_bind) {
+    size_t path_len = 0;
+    int err = unix_host_sun_path(socket_id, addr, &path_len);
+    if (err < 0)
+        return err;
+#ifdef __APPLE__
+    addr->sun_len = offsetof(struct sockaddr_un, sun_path) + path_len;
+#endif
+    addr->sun_family = PF_LOCAL;
+    // The call to real bind will fail if the backing socket already
+    // exists from a previous run or something. We already checked that
+    // the fake file doesn't exist in unix_socket_get, so try a simple
+    // solution.
+    if (to_bind)
+        unlink(addr->sun_path);
+    *len = offsetof(struct sockaddr_un, sun_path) + path_len;
+    return 0;
+}
+
 // *peer_type, when asked for: the guest type of the AF_UNIX socket bound at
 // the address, or 0 (nothing bound there, or not AF_UNIX).
 static int sockaddr_read_bind_type(guest_addr_t sockaddr_addr, void *sockaddr, uint_t *sockaddr_len,
@@ -833,8 +855,10 @@ static int sockaddr_read_bind_type(guest_addr_t sockaddr_addr, void *sockaddr, u
 
             uint32_t socket_id;
             int err;
+            // (No name: a bind takes one made up for it, sys_bind_common, and
+            // there is nobody there to send to.)
             if (path_size == 0)
-                return _ENOENT;
+                return _EINVAL;
             // Before any name is taken, so a bind that can have no host path
             // leaves no socket file or abstract name behind.
             if (sock_tmp_prefix == NULL && sock_host_dir_get() == NULL)
@@ -844,7 +868,7 @@ static int sockaddr_read_bind_type(guest_addr_t sockaddr_addr, void *sockaddr, u
                 err = unix_socket_get(path, bind_fd, &socket_id, peer_type);
             } else {
                 STRACE(" unix abstract socket %s", path + 1);
-                err = unix_abstract_get(path + 1, bind_fd, &socket_id, peer_type);
+                err = unix_abstract_get(path + 1, path_size - 1, bind_fd, &socket_id, peer_type);
                 if (err == _ENOENT && bind_fd == NULL &&
                         unix_socket_should_fallback_x11_path(path + 1)) {
                     STRACE(" unix abstract fallback to path %s", path + 1);
@@ -862,32 +886,43 @@ static int sockaddr_read_bind_type(guest_addr_t sockaddr_addr, void *sockaddr, u
             if (err < 0)
                 return err;
             if (bind_fd != NULL) {
-                bind_fd->socket.unix_name_len = path_size;
+                // A path is as long as it is, with its NUL, whatever length was
+                // given for the address: often the whole sockaddr_un, which
+                // getsockname and getpeername then said it was.
+                if (path[0] != '\0')
+                    path_size = strlen(path) + 1;
                 memcpy(bind_fd->socket.unix_name, path, path_size);
+                __atomic_store_n(&bind_fd->socket.unix_name_len, path_size, __ATOMIC_RELEASE);
             }
-
-            struct sockaddr_un *real_addr_un = sockaddr;
-            size_t path_len = 0;
-            err = unix_host_sun_path(socket_id, real_addr_un, &path_len);
-            if (err < 0)
-                return err;
-#ifdef __APPLE__
-            real_addr_un->sun_len = offsetof(struct sockaddr_un, sun_path) + path_len;
-#endif
-            real_addr_un->sun_family = PF_LOCAL;
-            // The call to real bind will fail if the backing socket already
-            // exists from a previous run or something. We already checked that
-            // the fake file doesn't exist in unix_socket_get, so try a simple
-            // solution.
-            if (bind_fd != NULL)
-                unlink(real_addr_un->sun_path);
-            *sockaddr_len = offsetof(struct sockaddr_un, sun_path) + path_len;
-            break;
+            return unix_host_address(socket_id, sockaddr, sockaddr_len, bind_fd != NULL);
         }
         default:
             return _EINVAL;
     }
     return 0;
+}
+
+// A bind to no name at all (the family alone): the socket is given an abstract
+// one nobody has, five hexadecimal digits, as Linux's unix_autobind does.
+int unix_autobind(struct fd *sock, void *sockaddr, uint_t *sockaddr_len) {
+    if (sock_tmp_prefix == NULL && sock_host_dir_get() == NULL)
+        return sock_host_dir_errno;
+    uint32_t at;
+    arc4random_buf(&at, sizeof(at));
+    for (uint32_t tries = 0; tries < 1 << 20; tries++) {
+        char name[7] = "";
+        snprintf(name + 1, sizeof(name) - 1, "%05x", (at + tries) & ((1 << 20) - 1));
+        uint32_t socket_id;
+        int err = unix_abstract_get(name + 1, 5, sock, &socket_id, NULL);
+        if (err == _EADDRINUSE)
+            continue;
+        if (err < 0)
+            return err;
+        memcpy(sock->socket.unix_name, name, 6);
+        __atomic_store_n(&sock->socket.unix_name_len, 6, __ATOMIC_RELEASE);
+        return unix_host_address(socket_id, sockaddr, sockaddr_len, true);
+    }
+    return _ENOSPC;
 }
 
 int sockaddr_read_bind(guest_addr_t sockaddr_addr, void *sockaddr, uint_t *sockaddr_len,

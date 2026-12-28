@@ -193,6 +193,7 @@ sysv_get_permission.c           run
 text_busy.c                     run
 uname_clean.c                   run
 vector_lengths.c                run
+socket_call_errors.c            run
 wake_mask_isolation.c          run
 wait_object_freed.c            run
 i386_call_low_half.c           run=i386
@@ -681,6 +682,7 @@ scm_credentials_rules.c        run
 unix_peek_fds.c                run
 unix_scm_before_accept.c       run
 unix_recv_name.c               run
+unix_sender_name.c             run
 x86_unaligned_lock.c           run=x86
 epoll_nested.c                 run root
 tmpfs_exec.c                   run root
