@@ -1979,8 +1979,14 @@ WAYFIRE_INI_EOF
     # battery: they ask PulseAudio, NetworkManager and UPower, which these
     # roots do not run, so the network one always read "No connection" --
     # the iPad's networking is not the guest's to manage.
-    # The one earlier default (before those widgets were dropped).
-    install_default_config "$HOME/.config/wf-shell.ini" "4207288995:173" <<'WF_SHELL_INI_EOF'
+    # wf-background fades each new picture in over a second, and the first one
+    # too, from itself to itself: a second of identical full-screen redraws,
+    # each of which uploads the whole screen again. On an M4 iPad that was
+    # eight 16 MB textures and as much again in upload buffers while the
+    # desktop started. The default is one picture, so there is no other fade.
+    # The earlier defaults: before those widgets were dropped, and before the
+    # fade was (the same file under each of the app's three names).
+    install_default_config "$HOME/.config/wf-shell.ini" "4207288995:173 3909124929:411 2035591635:403 643103027:403" <<'WF_SHELL_INI_EOF'
 # Written by /AOK/tools/start-wayland.sh on the first Wayfire session; edit
 # freely. Options: wf-shell's own documentation, or wcm.
 [panel]
@@ -1990,6 +1996,10 @@ position = top
 # need PulseAudio, NetworkManager and UPower, which AOK-Workstation roots do not run
 # (the network one only ever said "No connection").
 widgets_right = clock
+[background]
+# How long one picture takes to fade into the next, in milliseconds. It only
+# matters when "image" is a directory of pictures; 0 saves memory at start.
+fade_duration = 0
 WF_SHELL_INI_EOF
 fi
 
