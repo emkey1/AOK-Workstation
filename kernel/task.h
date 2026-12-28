@@ -312,6 +312,11 @@ struct task {
     int_t sched_policy;
     // 1..99 under SCHED_FIFO and SCHED_RR, 0 under every other policy.
     int_t sched_rt_priority;
+    // The CPUs sched_setaffinity said, or 0 if nobody has: see
+    // sched_cpus_allowed. Any thread may write another's.
+    _Atomic uint64_t cpu_mask;
+    // ioprio_set's class and level, 0 where nobody has said (IOPRIO_CLASS_NONE).
+    _Atomic uint16_t ioprio;
 
     // What the credentials WILL be after the exec currently in progress, and
     // whether it is a privileged (setuid/setgid) one. __do_execve fills these
@@ -1571,6 +1576,7 @@ noreturn void reboot_pid_ns(struct pid_namespace *ns);
 #define CAP_SYS_NICE_    23
 #define CAP_SYS_RESOURCE_ 24
 #define CAP_SYS_TIME_    25
+#define CAP_SYS_TTY_CONFIG_ 26
 #define CAP_MKNOD_       27
 #define CAP_AUDIT_WRITE_ 29
 #define CAP_AUDIT_CONTROL_ 30

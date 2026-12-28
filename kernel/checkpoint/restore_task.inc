@@ -988,11 +988,14 @@ identity:
     current->exit_signal = rec->exit_signal;
     current->pdeath_signal = rec->pdeath_signal;
     current->nice = rec->nice;
-    current->sched_policy = rec->sched_policy & ~CKPT_SCHED_RT_PRIORITY_MASK;
+    current->sched_policy = rec->sched_policy & ~(CKPT_SCHED_RT_PRIORITY_MASK | CKPT_IOPRIO_MASK);
+    int ioprio = (rec->sched_policy & CKPT_IOPRIO_MASK) >> CKPT_IOPRIO_SHIFT;
+    current->ioprio = (uint16_t) (ioprio >> 3 << 13 | (ioprio & 7));
     current->sched_rt_priority = (rec->sched_policy & CKPT_SCHED_RT_PRIORITY_MASK) >>
             CKPT_SCHED_RT_PRIORITY_SHIFT;
     current->robust_list = rec->robust_list;
-    current->did_exec = rec->did_exec != 0;
+    current->did_exec = rec->did_exec & 1;
+    current->cpu_mask = rec->did_exec >> 1;
 
     // Shared handlers and a shared cwd/umask were put back by their owner.
     if (!rec->native && rec->sighand_owner == 0) {

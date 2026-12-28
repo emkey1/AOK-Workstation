@@ -327,9 +327,10 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         .pdeath_signal = task->pdeath_signal,
         .nice = task->nice,
         .sched_policy = task->sched_policy |
-                task->sched_rt_priority << CKPT_SCHED_RT_PRIORITY_SHIFT,
+                task->sched_rt_priority << CKPT_SCHED_RT_PRIORITY_SHIFT |
+                (task->ioprio >> 13 << 3 | (task->ioprio & 7)) << CKPT_IOPRIO_SHIFT,
         .robust_list = task->robust_list,
-        .did_exec = task->did_exec ? 1 : 0,
+        .did_exec = (task->did_exec ? 1 : 0) | (uint32_t) task->cpu_mask << 1,
         .tty_kind = tty.kind,
         .tty_num = (uint32_t) tty.num,
         .tty_session = tty.session,

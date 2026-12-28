@@ -166,7 +166,17 @@ int_t sys_sched_rr_get_interval_guest(pid_t_ pid, guest_addr_t tp_addr);
 int_t sys_sched_get_priority_max(int_t policy);
 int_t sys_sched_get_priority_min(int_t policy);
 
-int_t sys_ioprio_set(int_t UNUSED(which), int_t UNUSED(who), int_t UNUSED(ioprio));
-int_t sys_ioprio_get(int_t UNUSED(which), int_t UNUSED(who), int_t UNUSED(ioprio));
+int_t sys_ioprio_set(int_t which, pid_t_ who, int_t ioprio);
+int_t sys_ioprio_get(int_t which, pid_t_ who);
+
+// The CPUs `task` may run on, a bit each: what sched_setaffinity left it of those
+// AOK gives its programs. Nothing is held to them -- where a thread runs is the
+// host's affair -- but a program counts them to know how many threads to start,
+// and reads back what it set.
+uint64_t sched_cpus_allowed(struct task *task);
+int sched_cpus_allowed_count(struct task *task);
+
+// /proc/sys/fs/nr_open (fs/proc/sys.c): the most RLIMIT_NOFILE can be.
+long fs_nr_open_value(void);
 
 #endif

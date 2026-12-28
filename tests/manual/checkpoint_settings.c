@@ -1,12 +1,15 @@
-// What was set under /proc/sys, and what prctl(2) set of a process that nothing
-// else in an image says: they are the same after a checkpoint and a restore.
+// What was set under /proc/sys, what prctl(2) set of a process that nothing else
+// in an image says, and its CPU set and I/O priority: they are the same after a checkpoint and a restore.
 // Run by checkpoint_settings.sh, which saves the machine once `ready` exists and
 // runs the image.
+#define _GNU_SOURCE
 #include <fcntl.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <unistd.h>
@@ -50,6 +53,11 @@ static void look(const char *when) {
     ok("timer-slack", prctl(PR_GET_TIMERSLACK) == 1234, when);
     ok("thp-disable", prctl(PR_GET_THP_DISABLE, 0L, 0L, 0L, 0L) == 1, when);
     ok("mdwe", prctl(66 /* PR_GET_MDWE */, 0L, 0L, 0L, 0L) == 1, when);
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    sched_getaffinity(0, sizeof(cpus), &cpus);
+    ok("cpu-set", CPU_COUNT(&cpus) == 1 && CPU_ISSET(1, &cpus), when);
+    ok("io-priority", syscall(SYS_ioprio_get, 1, 0) == (2 << 13 | 6), when);
     ok("io-flusher", prctl(58 /* PR_GET_IO_FLUSHER */, 0L, 0L, 0L, 0L) == 1, when);
 }
 
@@ -64,6 +72,11 @@ int main(void) {
     prctl(PR_SET_THP_DISABLE, 1L, 0L, 0L, 0L);
     prctl(65 /* PR_SET_MDWE */, 1L, 0L, 0L, 0L);
     prctl(57 /* PR_SET_IO_FLUSHER */, 1L, 0L, 0L, 0L);
+    cpu_set_t second;
+    CPU_ZERO(&second);
+    CPU_SET(1, &second);
+    sched_setaffinity(0, sizeof(second), &second);
+    syscall(SYS_ioprio_set, 1, 0, 2 << 13 | 6); // best effort, level 6
     look("before");
     FILE *f = fopen("/realmnt/ready", "w");
     if (f == NULL)

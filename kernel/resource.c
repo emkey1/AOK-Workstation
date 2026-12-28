@@ -50,6 +50,9 @@ static int rlimit_set(struct task *task, int resource, struct rlimit_ limit, str
     // the soft limit is the one enforced, so the hard limit meant nothing.
     if (limit.cur > limit.max)
         return _EINVAL;
+    // No table is ever larger than fs.nr_open, root's no more than another's.
+    if (resource == RLIMIT_NOFILE_ && limit.max > (rlim_t_) fs_nr_open_value())
+        return _EPERM;
     bool may_raise = current_capable(CAP_SYS_RESOURCE_);
     struct tgroup *group = task->group;
     lock(&group->lock, 0);
@@ -812,15 +815,36 @@ int_t sys_sched_getaffinity(pid_t_ pid, dword_t cpusetsize, addr_t cpuset_addr) 
     return sys_sched_getaffinity_guest(pid, cpusetsize, cpuset_addr);
 }
 
+static uint64_t sched_cpus_all(void) {
+    int cpus = get_cpu_count_allowed();
+    return cpus >= 64 ? UINT64_MAX : ((uint64_t) 1 << cpus) - 1;
+}
+
+uint64_t sched_cpus_allowed(struct task *task) {
+    uint64_t all = sched_cpus_all();
+    // (None left of it: a save from a machine that had more.)
+    uint64_t mask = atomic_load_explicit(&task->cpu_mask, memory_order_relaxed) & all;
+    return mask != 0 ? mask : all;
+}
+
+int sched_cpus_allowed_count(struct task *task) {
+    int cpus = get_cpu_count_allowed();
+    return cpus > 64 ? cpus : __builtin_popcountll(sched_cpus_allowed(task));
+}
+
 int_t sys_sched_getaffinity_guest(pid_t_ pid, dword_t cpusetsize, guest_addr_t cpuset_addr) {
     STRACE("sched_getaffinity(%d, %d, %#x)", pid, cpusetsize, cpuset_addr);
 
     // Handle pid check separately for clarity
+    uint64_t allowed;
     if (pid != 0) {
         struct task *task = pid_get_task_ref(pid);
         if (task == NULL)
             return _ESRCH;
+        allowed = sched_cpus_allowed(task);
         task_ref_cnt_mod(task, -1);
+    } else {
+        allowed = sched_cpus_allowed(current);
     }
 
     // The CPUs a task may run on, 0..N-1: on iOS fewer than /proc/cpuinfo and
@@ -848,7 +872,8 @@ int_t sys_sched_getaffinity_guest(pid_t_ pid, dword_t cpusetsize, guest_addr_t c
 
     // Set bits for each CPU
     for (long i = 0; i < cpus; i++)
-        bit_set((size_t) i, cpuset);
+        if (cpus > 64 || (allowed >> i & 1))
+            bit_set((size_t) i, cpuset);
 
     // Write to user space, handle error separately
     if (user_write(cpuset_addr, cpuset, mask_size))
@@ -858,13 +883,34 @@ int_t sys_sched_getaffinity_guest(pid_t_ pid, dword_t cpusetsize, guest_addr_t c
     return (int_t) mask_size;
 }
 
-int_t sys_sched_setaffinity(pid_t_ UNUSED(pid), dword_t UNUSED(cpusetsize), addr_t UNUSED(cpuset_addr)) {
-    // meh
-    return 0;
+int_t sys_sched_setaffinity(pid_t_ pid, dword_t cpusetsize, addr_t cpuset_addr) {
+    return sys_sched_setaffinity_guest(pid, cpusetsize, cpuset_addr);
 }
 
+// Kept, and told to whoever asks. It was taken and forgotten, so `taskset -c 0`
+// changed nothing `nproc` or a runtime's own count could see.
 int_t sys_sched_setaffinity_guest(pid_t_ pid, dword_t cpusetsize, guest_addr_t cpuset_addr) {
-    return sys_sched_setaffinity(pid, cpusetsize, (addr_t) cpuset_addr);
+    STRACE("sched_setaffinity(%d, %d, %#llx)", pid, cpusetsize, (unsigned long long) cpuset_addr);
+    // CPUs past the last are left out, and so are the bytes for them.
+    uint64_t mask = 0;
+    size_t size = cpusetsize < sizeof(mask) ? cpusetsize : sizeof(mask);
+    if (size != 0 && user_read(cpuset_addr, &mask, size))
+        return _EFAULT;
+    struct task *task = current;
+    if (pid == 0)
+        task_ref_cnt_mod(task, 1);
+    else if ((task = pid_get_task_ref(pid)) == NULL)
+        return _ESRCH;
+    int_t err = 0;
+    if (current->euid != task->euid && current->euid != task->uid && !current_capable(CAP_SYS_NICE_))
+        err = _EPERM;
+    // (With more CPUs than the mask has room for, all of them it stays.)
+    else if (get_cpu_count_allowed() <= 64 && (mask &= sched_cpus_all()) == 0)
+        err = _EINVAL;
+    else
+        atomic_store_explicit(&task->cpu_mask, get_cpu_count_allowed() <= 64 ? mask : 0, memory_order_relaxed);
+    task_ref_cnt_mod(task, -1);
+    return err;
 }
 
 // AOK does not act on nice at all -- there is no scheduler here to bias. What
@@ -1374,9 +1420,83 @@ int_t sys_sched_get_priority_min(int_t policy) {
     }
 }
 
-int_t sys_ioprio_get(int_t UNUSED(which), int_t UNUSED(who), int_t UNUSED(ioprio)) {
-    return 0;
+// I/O priorities: AOK's host schedules its own I/O, so like a nice value one is
+// kept and told back, by the same rules. ionice, and backup tools that put
+// themselves in the idle class, read back what they set.
+#define IOPRIO_WHO_PROCESS_ 1
+#define IOPRIO_WHO_USER_ 3
+#define IOPRIO_CLASS_SHIFT_ 13
+enum { IOPRIO_CLASS_NONE_, IOPRIO_CLASS_RT_, IOPRIO_CLASS_BE_, IOPRIO_CLASS_IDLE_ };
+
+// The one process, or the first, from *next on, of a group or a user, by
+// setpriority's rules (whose `which` starts from 0). With pids_lock held.
+static struct task *ioprio_target(int_t which, pid_t_ who, dword_t *next) {
+    if (which == IOPRIO_WHO_PROCESS_ && *next == 1) {
+        *next = MAX_PID;
+        struct task *task = who == 0 ? current : pid_get_task_global(current_pid_global(who));
+        return task != NULL && task_visible(task) ? task : NULL;
+    }
+    while (*next < MAX_PID) {
+        struct task *task = pid_get_task_global((*next)++);
+        if (task != NULL && prio_target_matches(task, which - IOPRIO_WHO_PROCESS_, who))
+            return task;
+    }
+    return NULL;
 }
-int_t sys_ioprio_set(int_t UNUSED(which), int_t UNUSED(who), int_t UNUSED(ioprio)) {
-    return 0;
+
+int_t sys_ioprio_set(int_t which, pid_t_ who, int_t ioprio) {
+    STRACE("ioprio_set(%d, %d, %#x)", which, who, ioprio);
+    int class = ioprio >> IOPRIO_CLASS_SHIFT_, level = ioprio & ((1 << IOPRIO_CLASS_SHIFT_) - 1);
+    switch (class) {
+        case IOPRIO_CLASS_RT_:
+        case IOPRIO_CLASS_BE_:
+            if (class == IOPRIO_CLASS_RT_ && !current_capable(CAP_SYS_ADMIN_) && !current_capable(CAP_SYS_NICE_))
+                return _EPERM;
+            if (level >= 8)
+                return _EINVAL;
+            break;
+        case IOPRIO_CLASS_IDLE_:
+            break;
+        case IOPRIO_CLASS_NONE_:
+            if (level != 0)
+                return _EINVAL;
+            break;
+        default:
+            return _EINVAL;
+    }
+    if (which < IOPRIO_WHO_PROCESS_ || which > IOPRIO_WHO_USER_)
+        return _EINVAL;
+    bool privileged = current_capable(CAP_SYS_NICE_);
+    int_t err = _ESRCH;
+    lock(&pids_lock, 0);
+    dword_t next = 1;
+    for (struct task *task; (task = ioprio_target(which, who, &next)) != NULL; ) {
+        // It stops at one that is not the caller's to change.
+        err = privileged || task->uid == current->euid || task->uid == current->uid ? 0 : _EPERM;
+        if (err < 0)
+            break;
+        atomic_store_explicit(&task->ioprio, (uint16_t) ioprio, memory_order_relaxed);
+    }
+    unlock(&pids_lock);
+    return err;
+}
+
+// Of one process, what was set. Of several, the best any of them has, and one
+// that never said has what its nice value comes to.
+int_t sys_ioprio_get(int_t which, pid_t_ who) {
+    STRACE("ioprio_get(%d, %d)", which, who);
+    if (which < IOPRIO_WHO_PROCESS_ || which > IOPRIO_WHO_USER_)
+        return _EINVAL;
+    int_t best = _ESRCH;
+    lock(&pids_lock, 0);
+    dword_t next = 1;
+    for (struct task *task; (task = ioprio_target(which, who, &next)) != NULL; ) {
+        int_t ioprio = atomic_load_explicit(&task->ioprio, memory_order_relaxed);
+        if (which != IOPRIO_WHO_PROCESS_ && ioprio >> IOPRIO_CLASS_SHIFT_ == IOPRIO_CLASS_NONE_)
+            ioprio = IOPRIO_CLASS_BE_ << IOPRIO_CLASS_SHIFT_ | (task->nice + 20) / 5;
+        if (best < 0 || ioprio < best)
+            best = ioprio;
+    }
+    unlock(&pids_lock);
+    return best;
 }

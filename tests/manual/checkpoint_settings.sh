@@ -1,5 +1,6 @@
 #!/bin/bash
-# /proc/sys settings and prctl settings come back from a checkpoint.
+# /proc/sys settings, prctl settings, the CPU set and the I/O priority come back
+# from a checkpoint.
 # checkpoint_settings.c has what is checked and why.
 #
 #     tests/manual/checkpoint_settings.sh [root ...]
@@ -45,7 +46,7 @@ for ROOT in "$@"; do
     after=$(grep -c "^OK .* after" "$WORK/run.log")
     ISH_REAL_MNT=$WORK "$ISH" -f "$ROOT" /bin/sh -c 'rm -f /root/ckpt_settings' < /dev/null > /dev/null 2>&1
     if grep -q "^DONE" "$WORK/run.log" && ! grep -hE "^(BAD|FAIL)" "$WORK/save.log" "$WORK/run.log" &&
-            [ "$before" -eq 15 ] && [ "$after" -eq 15 ]; then
+            [ "$before" -eq 17 ] && [ "$after" -eq 17 ]; then
         echo "PASS $ROOT: $after checks after the restore"
         rm -r "${WORK:?}"
     else

@@ -344,8 +344,14 @@ struct ckpt_task {
     // realtime priority in bits 8 to 15, which no policy or flag uses.
 #define CKPT_SCHED_RT_PRIORITY_SHIFT 8
 #define CKPT_SCHED_RT_PRIORITY_MASK 0xff00
+    // Since 580, the I/O priority too: its class in bits 19 and 20, over its
+    // level in bits 16 to 18.
+#define CKPT_IOPRIO_SHIFT 16
+#define CKPT_IOPRIO_MASK 0x1f0000
     int32_t sched_policy;
     uint64_t robust_list;
+    // Whether it has exec'd, and since 580 the first 31 bits of its CPU mask from
+    // bit 1 up. (0 there, as every older save has it, is no mask.)
     uint32_t did_exec;
     // The terminal this process's standard streams were on: enum ckpt_tty_kind,
     // and for a pty the number and path it had. The path is kept for the trace

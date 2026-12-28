@@ -1046,9 +1046,8 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
     lock(&task->group->lock, 0);
     bool stopped = task->group->stopped;
 
-    // Cpus_allowed is the affinity mask: every guest CPU (sched_getaffinity).
-    unsigned cpu_count = get_cpu_count_allowed();
-    unsigned allowed_mask = cpu_count >= 31 ? 0x7fffffffU : ((1U << cpu_count) - 1U);
+    // Cpus_allowed is the affinity mask (sched_getaffinity).
+    uint64_t allowed_mask = sched_cpus_allowed(task);
 
     proc_printf(buf, "Name:\t%s\n", task->comm);
     // The only place a process's umask is seen from outside. It lives on the
@@ -1094,13 +1093,10 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
         // over a gigabyte (emu/memory.c, mem_lazy_materialize_only). Linux's order,
         // less the Vm lines between VmRSS and VmPTE that AOK does not print.
         proc_printf(buf, "VmPTE:\t%lu kB\n", (unsigned long) (usage.pte_bytes / 1024));
-        // VmSwap appears only when swap is on, because with it off this file has to
-        // be byte-for-byte what it was before the pager existed and there was no
-        // VmSwap line here at all. Linux prints it unconditionally; the comment on
-        // swap_enabled() in kernel/swap.h says why the disabled column wins that
-        // argument.
-        if (swap_enabled())
-            proc_printf(buf, "VmSwap:\t%lu kB\n", (unsigned long) usage.swap * page_kb);
+        // Always there, as on Linux: with nothing to swap to, the answer is 0.
+        // It was left out then, and a program that looks for the line (Linux's
+        // own getrusage03) took the file for broken.
+        proc_printf(buf, "VmSwap:\t%lu kB\n", (unsigned long) usage.swap * page_kb);
     }
     proc_printf(buf, "Threads:\t%lu\n", thread_count);
     proc_printf(buf, "SigQ:\t0/0\n");
@@ -1126,8 +1122,24 @@ static int proc_pid_status_show(struct proc_entry *entry, struct proc_data *buf)
         proc_printf(buf, "Seccomp:\t%d\n", mode);
         proc_printf(buf, "Seccomp_filters:\t%u\n", seccomp_filters);
     }
-    proc_printf(buf, "Cpus_allowed:\t%x\n", allowed_mask);
-    proc_printf(buf, "Cpus_allowed_list:\t0-%u\n", cpu_count > 0 ? cpu_count - 1 : 0);
+    // As Linux prints a mask: a digit for every four CPUs of the machine, and a
+    // comma between each 32.
+    int digits = (get_cpu_count() + 3) / 4;
+    if (digits > 8)
+        proc_printf(buf, "Cpus_allowed:\t%0*x,%08x\n", digits > 16 ? 8 : digits - 8,
+                (unsigned) (allowed_mask >> 32), (unsigned) allowed_mask);
+    else
+        proc_printf(buf, "Cpus_allowed:\t%0*x\n", digits, (unsigned) allowed_mask);
+    proc_printf(buf, "Cpus_allowed_list:\t");
+    for (int cpu = 0, last, listed = 0; cpu < 64; cpu = last + 1) {
+        last = cpu;
+        if (!(allowed_mask >> cpu & 1))
+            continue;
+        while (last < 63 && (allowed_mask >> (last + 1) & 1))
+            last++;
+        proc_printf(buf, last > cpu ? "%s%d-%d" : "%s%d", listed++ ? "," : "", cpu, last);
+    }
+    proc_printf(buf, "\n");
     proc_printf(buf, "Mems_allowed:\t1\n");
     proc_printf(buf, "Mems_allowed_list:\t0\n");
     // As getrusage has them.
