@@ -224,6 +224,14 @@ term.scrollPort_.screen_.contentEditable = false;
 term.blur();
 term.focus();
 exports.copy = () => term.copySelectionToClipboard();
+// The app writes the clipboard, for Copy and for a program's OSC 52 alike. hterm asks WebKit to,
+// which lets a page do that only while it takes the call for something the user did. Copy comes
+// from the app, through evaluateJavaScript, and hterm writes a promise or two later, so whether
+// it counted was up to the version of iOS, and a refusal said nothing.
+hterm.copySelectionToClipboard = (document, str) => {
+    native.copyText(str);
+    return Promise.resolve();
+};
 
 // focus
 // This listener blocks blur events that come in because the webview has lost first responder

@@ -25,6 +25,9 @@
 //    key <id> <tab> <mods> <key>  press a key on a hardware keyboard: the tab's
 //                                 own UIKeyCommand for it (mods: any of c s a,
 //                                 or -), handled as UIKit would dispatch it
+//    copy <id> <tab> <text>       select that text where it is last on a tab's
+//                                 screen, and Copy, as the edit menu does; what
+//                                 was copied is in /dev/clipboard
 //    frame <id> <x> <y> <w> <h>   place a window, fractions of the desktop
 //    desktops <n>                 have n Desktops
 //    assign <id> <desktop>        move a window to a Desktop (from 0)
@@ -819,6 +822,35 @@ static void ISHWorkspaceTestRun(NSString *line) {
         NSString *text = [[args subarrayWithRange:NSMakeRange(2, args.count - 2)] componentsJoinedByString:@" "];
         [tabs[tabIndex].terminal sendInput:[ISHWorkspaceTestDecode(text) dataUsingEncoding:NSUTF8StringEncoding]];
         answer(YES, nil);
+        return;
+    }
+    if ([verb isEqualToString:@"copy"] && args.count >= 3) {
+        NSArray<TerminalViewController *> *tabs = [workspace terminalViewControllersInWindow:windowView];
+        NSInteger tabIndex = args[1].integerValue;
+        if (tabIndex < 0 || tabIndex >= (NSInteger) tabs.count || tabs[tabIndex].terminal == nil) {
+            answer(NO, @"no such tab");
+            return;
+        }
+        NSString *text = [[args subarrayWithRange:NSMakeRange(2, args.count - 2)] componentsJoinedByString:@" "];
+        NSData *json = [NSJSONSerialization dataWithJSONObject:@[text] options:0 error:nil];
+        NSString *script = [NSString stringWithFormat:
+            @"(() => { const text = %@[0], doc = term.scrollPort_.getDocument(); let found = null;"
+            "const walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);"
+            "while (walk.nextNode()) { const at = walk.currentNode.data.lastIndexOf(text);"
+            "if (at >= 0) found = [walk.currentNode, at]; }"
+            "if (!found) return false; const s = doc.getSelection(); s.removeAllRanges();"
+            "const r = doc.createRange(); r.setStart(found[0], found[1]); r.setEnd(found[0], found[1] + text.length);"
+            "s.addRange(r); return true; })()",
+            [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]];
+        UIResponder *termView = [tabs[tabIndex] valueForKey:@"termView"];
+        [tabs[tabIndex].terminal.webView evaluateJavaScript:script completionHandler:^(id found, NSError *error) {
+            if (![found isEqual:@YES]) {
+                answer(NO, error.localizedDescription ?: @"that text is not on the screen");
+                return;
+            }
+            [UIApplication.sharedApplication sendAction:@selector(copy:) to:termView from:nil forEvent:nil];
+            answer(YES, nil);
+        }];
         return;
     }
     if ([verb isEqualToString:@"key"] && args.count == 4) {

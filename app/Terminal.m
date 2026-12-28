@@ -582,6 +582,7 @@ static void NotifyTerminalRegistryChanged(void) {
         [config.userContentController addScriptMessageHandler:self name:@"sendInput"];
         [config.userContentController addScriptMessageHandler:self name:@"resize"];
         [config.userContentController addScriptMessageHandler:self name:@"propUpdate"];
+        [config.userContentController addScriptMessageHandler:self name:@"copyText"];
         // Make the web view really big so that if a program tries to write to the terminal before it's displayed, the text probably won't wrap too badly.
         CGRect webviewSize = CGRectMake(0, 0, 10000, 10000);
         _webView = [[CustomWebView alloc] initWithFrame:webviewSize configuration:config];
@@ -660,6 +661,10 @@ struct tty *ISHOpenTerminalForRestoredSession(void) {
         [self syncWindowSize];
     } else if ([message.name isEqualToString:@"propUpdate"]) {
         [self setValue:message.body[1] forKey:message.body[0]];
+    } else if ([message.name isEqualToString:@"copyText"]) {
+        NSString *text = message.body;
+        if ([text isKindOfClass:NSString.class] && text.length > 0)
+            UIPasteboard.generalPasteboard.string = text;
     }
 }
 
