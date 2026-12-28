@@ -454,8 +454,18 @@ static int poll_scan_ready_locked(struct poll *poll_, poll_callback_t callback, 
         res += poll_deliver_ready_locked(poll_, poll_fd, poll_types,
                                          callback, context, "callback", &refused);
         // Collected events stay until a report that has room takes them.
-        if (!refused)
+        if (!refused) {
             poll_fd->host_events = 0;
+        } else if (poll_->owner_fd != NULL) {
+            // epoll_wait's array is full. The next one goes on from here, and comes
+            // back to those just reported once it has been round: Linux puts a
+            // level-triggered file at the end of its ready list. From the start each
+            // time, the first few of many busy connections were all a server ever
+            // heard of. (The list is a ring, so this turns it.)
+            list_remove(&poll_->poll_fds);
+            list_add_before(&poll_fd->fds, &poll_->poll_fds);
+            break;
+        }
     }
     return res;
 }

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-829 C programs in `tests/manual/`, of which **768 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+830 C programs in `tests/manual/`, of which **769 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -146,6 +146,7 @@ does not say what it is for.
 | `epoll_nested.c` | yes | Epoll-inside-epoll readiness, the exact topology systemd boots with: sd-event's epoll registers libmount's mount-monitor epoll fd (level-triggered... |
 | `epoll_oneshot_rearm.c` | yes | epoll_oneshot_rearm: after an EPOLLONESHOT event is delivered, the fd must stay REGISTERED in the epoll so EPOLL_CTL_MOD can re-arm it (Linux... |
 | `epoll_quiet_set.c` | yes | epoll_quiet_set: an epoll set of many quiet files and one busy one, which is what wineserver, a web server and every event loop with idle... |
+| `epoll_takes_turns.c` | yes | epoll_wait with room for a few of many ready files goes round all of them. |
 | `evdev_gamepad.c` | yes | The virtual gamepad as an evdev device: /dev/input/event0 (13:64) and its /sys/class/input description, as a game finds and reads it. |
 | `eventfd_interrupt.c` | yes | A signal interrupting a blocked eventfd read or poll: EINTR without SA_RESTART, the read restarted with it, on the main thread and on a waiter thread. |
 | `exec_cred_ids.c` | yes | exec_cred_ids.c -- what an exec leaves in the saved and filesystem ids, and in AT_SECURE, set-id file or not. |
