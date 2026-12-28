@@ -141,6 +141,18 @@ int main(int argc, char **argv) {
         if (w >= 0)
             close(w);
 
+        // Once a file has had a flag, AOK's access() looks at a file a second
+        // time, by its path, which these have none of: it said there were no
+        // such namespaces.
+        const char *const ns[] = {"uts", "mnt", "pid", "ipc", "user"};
+        for (int i = 0; i < 5; i++) {
+            char path[32];
+            snprintf(path, sizeof(path), "/proc/self/ns/%s", ns[i]);
+            ok(path, access(path, F_OK));
+            ok(path, access(path, R_OK));
+            ok(path, faccessat(AT_FDCWD, path, F_OK, AT_EACCESS));
+        }
+
         fflush(stdout);
         pid_t pid = fork();
         if (pid == 0) {

@@ -20,6 +20,8 @@ ROOT=${1:-$REPO/build/devuan-arm64-test}
 SUSPEND_SH=${SUSPEND_SH:-$REPO/opt/AOK/tools/suspend.sh}
 SH=/bin/dash
 [ -d "$ROOT" ] || { echo "no root at $ROOT" >&2; exit 2; }
+[ -e "$ROOT/data/bin/dash" ] || [ -e "$ROOT/data/usr/bin/dash" ] ||
+    { echo "suspend_script: SKIP (no dash in $ROOT)"; exit 0; }
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/aok-suspend.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 cp "$SUSPEND_SH" "$WORK/suspend.sh"

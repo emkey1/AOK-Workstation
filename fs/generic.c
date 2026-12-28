@@ -1764,6 +1764,11 @@ int access_check_at(struct statbuf *stat, int check, struct fd *at, const char *
     int mount_flags;
     struct statbuf again;
     int err = generic_xattr_lookup(at, path, follow, &fd, &mount, mount_path, &mount_flags, guest_path, &again);
+    // The caller found it, so what has no path to find it by again has nothing
+    // more to be asked: /proc/PID/ns/uts, which systemd and sandboxes look for to
+    // learn whether there are such namespaces.
+    if (err == _ENOENT && denied == 0)
+        return access_check(stat, check);
     if (err < 0)
         return denied < 0 ? denied : err;
     if (fd != NULL) {
