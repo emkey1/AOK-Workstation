@@ -468,9 +468,8 @@ int socket_intr_errno(struct fd *sock, short events, struct socket_io_wait *wait
 // ran the handler and the rest slept on with SIGKILL pending -- permanently
 // deaf, since further kills only re-sent the same lost poke. Parallelism is
 // the trigger: one task at a time always wakes, so a sequential test passes
-// vacuously. fs/poll.c defends against this with the non-lossy notify pipe
-// published below, and fs/real.c with a 100ms timeout; a periodic wakeup is
-// the wrong trade here, since a blocked recv() on an idle connection is the
+// vacuously. fs/poll.c defends against this with the bell published below, and
+// fs/real.c with a 100ms timeout; a periodic wakeup is the wrong trade here, since a blocked recv() on an idle connection is the
 // common case and should cost nothing until something happens.
 void unix_dgram_queue_full(struct fd *sock, struct socket_io_wait *wait) {
     if (errno != ENOBUFS || !sock_is_unix_dgram(sock))
@@ -510,8 +509,8 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
     }
 
     // Created lazily, and only here: a call that never has to sleep must not
-    // pay for a pipe it will never wait on.
-    int notify_pipe[2] = {-1, -1};
+    // pay for a bell it will never wait on.
+    int bell = -1;
     int err = 0;
     for (;;) {
         int timeout = -1;
@@ -545,20 +544,18 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
             timeout = cap_ms;
             capped = true;
         }
-        // Made for this wait and closed after it. (A pipe kept per task was
-        // tried, to save the pipe() and two close(): every task that had ever
+        // Made for this wait and closed after it. (It was a pipe, and one kept
+        // per task was tried, to save the pipe() and two close(): every task that had ever
         // waited then held two host descriptors until it was freed, and a
         // host that allows 256 ran out -- thirteen suite tests failed on one.
         // Since a wait now tries again before it sleeps, this is the slow
         // path anyway.)
-        if (notify_pipe[0] < 0 && pipe(notify_pipe) == 0) {
-            fcntl(notify_pipe[0], F_SETFL, O_NONBLOCK);
-            fcntl(notify_pipe[1], F_SETFL, O_NONBLOCK);
+        if (bell < 0 && (bell = poll_bell_make()) >= 0) {
             // Same lock deliver_signal_unlocked_locked reads the fd under, so
             // it can never observe a closed or reused one (cleared below
             // before close).
             lock(&current->sighand->lock, 0);
-            current->poll_notify_fd = notify_pipe[1];
+            current->poll_bell = bell;
             unlock(&current->sighand->lock);
         }
         bool nap = wait != NULL && wait->queue_full;
@@ -572,8 +569,8 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
             .fd = sock->real_fd,
             .events = (nap ? 0 : events) | POLLERR | POLLHUP,
         };
-        if (notify_pipe[0] >= 0) {
-            pfd[1] = (struct pollfd) {.fd = notify_pipe[0], .events = POLLIN};
+        if (bell >= 0) {
+            pfd[1] = (struct pollfd) {.fd = bell, .events = POLLIN};
             npfd = 2;
         }
         sigset_t oldmask;
@@ -587,15 +584,12 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
             wait_errno = errno;
             socket_blocking_syscall_end();
         }
-        // Drain the notify pipe so one poke does not leave every later poll
+        // Quieten the bell so one poke does not leave every later poll
         // instantly readable and spin this loop. The wake needs no
         // interpretation of its own: what reports the signal is the pending
         // check below, and what reports readiness is the socket's revents.
-        if (npfd == 2 && wait_res > 0 && (pfd[1].revents & POLLIN)) {
-            char drain[64];
-            while (read(notify_pipe[0], drain, sizeof drain) > 0)
-                continue;
-        }
+        if (npfd == 2 && wait_res > 0 && (pfd[1].revents & POLLIN))
+            poll_bell_quiet(bell);
         if (wait_res > 0 && pfd[0].revents != 0)
             break; // ready (or error/hangup): the caller retries the I/O
         if (wait_res == 0) {
@@ -615,7 +609,7 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
             err = errno_map();
             break;
         }
-        // EINTR, or woken by the notify pipe alone. A real pending guest
+        // EINTR, or woken by the bell alone. A real pending guest
         // signal MUST surface as EINTR so the guest can run its handler; a
         // purely spurious poke (a TLB-shootdown SIGUSR1, or a notify for a
         // signal this task has blocked) just re-enters the wait.
@@ -630,12 +624,11 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
     // Unpublish before closing so a concurrent deliver_signal (which reads the
     // fd under sighand->lock) can never poke a closed or reused fd. Done
     // before any errno the caller cares about is restored: lock() clobbers it.
-    if (notify_pipe[0] >= 0) {
+    if (bell >= 0) {
         lock(&current->sighand->lock, 0);
-        current->poll_notify_fd = -1;
+        current->poll_bell = -1;
         unlock(&current->sighand->lock);
-        close(notify_pipe[0]);
-        close(notify_pipe[1]);
+        close(bell);
     }
     // Every caller's error path distinguishes an already-mapped negative code
     // from a raw host failure by testing errno == 0, so leave it that way: the

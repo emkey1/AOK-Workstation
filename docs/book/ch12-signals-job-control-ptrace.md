@@ -129,12 +129,12 @@ top.
 Chapter 10 introduced the wake problem; here is the code:
 
 ```c
-// Wake a sibling blocked in poll_wait through its notify pipe, in addition to
-// the SIGUSR1 poke. SIGUSR1 is shared with the TLB/quiesce shootdown poke and
-// does not queue, so under load the guest-signal SIGUSR1 can be coalesced with
-// a poke or land in a window where it has no effect, leaving real_poll_wait to
-// run to its timeout and return 0 instead of EINTR.
-static void poll_notify_poke(int fd) { ... write(fd, "", 1); ... }
+// Wake a sibling blocked in poll_wait by its bell, in addition to the SIGUSR1
+// poke. SIGUSR1 is shared with the TLB/quiesce shootdown poke and does not
+// queue, so under load the guest-signal SIGUSR1 can be coalesced with a poke or
+// land in a window where it has no effect, leaving real_poll_wait to run to its
+// timeout and return 0 instead of EINTR.
+static void poll_notify_poke(int bell) { ... poll_bell_ring(bell); }
 ```
 
 The failure this prevents is not "the signal was lost" but something subtler:
@@ -144,8 +144,9 @@ consumed as a TLB shootdown, the guest signal has no effect at all. The host
 `kevent` then runs to its timeout and returns 0, and a guest `poll` that should
 have returned `EINTR` returns "nothing happened".
 
-A byte written to a pipe is not coalesced with anything. When a wake must not be
-lost, it goes on a channel that counts.
+A bell is part of what the host wait waits for, and stays rung until the wait
+has seen it: an event of the kqueue's own, where it used to be a byte in a pipe.
+When a wake must not be lost, it goes on a channel that keeps it.
 
 > **Measured, and still unexplained**
 >
@@ -547,7 +548,7 @@ chapter.
 
 It must be **interruptible** — parked on something a signal can break, which in
 practice means a condition variable that the wake path knows about, or a host
-call paired with a notify pipe.
+call paired with a bell.
 
 It must **record what to do afterwards** — restart or `EINTR`, and for a timed
 wait, the deadline it already had.

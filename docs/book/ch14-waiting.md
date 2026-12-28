@@ -110,7 +110,15 @@ descriptors is ready? Underneath, AOK has a poll object per waiter, a
 registration per descriptor, and — for descriptors backed by host file
 descriptors — a `kqueue`.
 
-That last part is where the trouble comes from, because Darwin's readiness model
+An epoll keeps its poll object for as long as its descriptor is open. `poll` and
+`select` name their files afresh with every call, so AOK used to make one for
+each call that had to wait, have the host watch every file, and throw it all
+away: 400 us of work to wait once for one of 100 quiet pipes, where an epoll of
+them took 15. A loop names the same files each time, or nearly, so a thread now
+keeps its last two and changes only what the next call names differently
+(`poll_to_wait_for` in `fs/poll.c`).
+
+The `kqueue` is where the trouble comes from, because Darwin's readiness model
 and Linux's are not the same model.
 
 > **The bug that taught us this**

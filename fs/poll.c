@@ -1,6 +1,7 @@
 #include "kernel/checkpoint.h"
 #include "kernel/task.h"
 #include "kernel/signal.h"
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,7 @@ extern const struct fd_ops socket_fdops;
 
 #if defined(__linux__)
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #define HAVE_EPOLL 1
 #elif defined(__APPLE__)
 #include <sys/event.h>
@@ -44,6 +46,8 @@ struct real_poll_event {
     struct kevent64_s real;
 #endif
 };
+// What the host says of the bell comes with this for its data.
+static char real_poll_bell_tag;
 static void *rpe_data(struct real_poll_event *rpe);
 static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd);
 // The host will not repeat this event while its cause lasts.
@@ -53,6 +57,8 @@ static bool rpe_said_once(struct real_poll_event *rpe);
 static int real_poll_wait(struct real_poll *real, struct real_poll_event *events, int max,
         struct timespec *timeout, bool precise);
 static int real_poll_update(struct real_poll *real, int fd, int types, void *data);
+// Gives it a bell, if it has none yet.
+static int real_poll_hang_bell(struct real_poll *real);
 // Whatever the host has queued, without waiting; *more when there may be more.
 static int real_poll_collect(struct real_poll *real, struct real_poll_event *events, int max,
         bool *more);
@@ -60,6 +66,16 @@ static inline bool poll_fd_has_host_wait(struct poll_fd *pollfd);
 static int poll_sync_host_locked(struct poll *poll, struct fd *fd);
 static bool poll_collect_host_locked(struct poll *poll_, bool level_too);
 static void poll_fd_free(struct poll_fd *poll_fd);
+// Several files' watches changed in one call to the host.
+struct real_poll_batch {
+    struct real_poll *real;
+#if HAVE_KQUEUE
+    int count;
+    struct kevent64_s changes[48];
+#endif
+};
+static int real_poll_batch_update(struct real_poll_batch *batch, int fd, int types, void *data);
+static int real_poll_batch_send(struct real_poll_batch *batch);
 
 
 static _Atomic bool poll_stuck_logged;
@@ -67,6 +83,8 @@ static _Atomic bool poll_stuck_logged;
 static _Atomic unsigned poll_host_resume_gen;
 _Atomic long poll_wedged_repairs;
 _Atomic long poll_capped_waits;
+// How many polls threads may keep, and do (poll_let_keep).
+static _Atomic int polls_keepable;
 
 static bool poll_fd_needs_periodic_host_rescan(struct poll_fd *poll_fd) {
 #if defined(__APPLE__)
@@ -192,26 +210,26 @@ static void poll_wait_trace_raw_event(struct poll *poll_, struct real_poll_event
     if (!poll_wait_trace_enabled() || event == NULL)
         return;
 #if HAVE_KQUEUE
-    fprintf(stderr, "ish-pollwait: %s pid=%d comm=%s ident=%llu filter=%d flags=%#x fflags=%#x data=%lld udata=%p notify_fd=%d\n",
+    fprintf(stderr, "ish-pollwait: %s pid=%d comm=%s ident=%llu filter=%d flags=%#x fflags=%#x data=%lld udata=%p bell=%d\n",
            phase, current->pid, current->comm,
            (unsigned long long) event->real.ident, event->real.filter,
            event->real.flags, event->real.fflags,
            (long long) event->real.data, (void *) (uintptr_t) event->real.udata,
-           poll_ != NULL ? poll_->notify_pipe[0] : -1);
+           poll_ != NULL ? poll_->real.bell : -1);
 #elif HAVE_EPOLL
-    fprintf(stderr, "ish-pollwait: %s pid=%d comm=%s events=%#x udata=%p notify_fd=%d\n",
+    fprintf(stderr, "ish-pollwait: %s pid=%d comm=%s events=%#x udata=%p bell=%d\n",
            phase, current->pid, current->comm,
            event->real.events, event->real.data.ptr,
-           poll_ != NULL ? poll_->notify_pipe[0] : -1);
+           poll_ != NULL ? poll_->real.bell : -1);
 #endif
 }
 
 static void poll_drop_unknown_event(struct poll *poll_, struct real_poll_event *event) {
 #if HAVE_KQUEUE
-    if (poll_ == NULL || event == NULL)
+    if (poll_ == NULL || event == NULL || rpe_data(event) == &real_poll_bell_tag)
         return;
     int ident = (int) event->real.ident;
-    if (ident < 0 || ident == poll_->notify_pipe[0])
+    if (ident < 0)
         return;
     int err = real_poll_update(&poll_->real, ident, 0, NULL);
     if (poll_wait_trace_enabled()) {
@@ -400,10 +418,12 @@ static int poll_scan_ready_locked(struct poll *poll_, poll_callback_t callback, 
             continue;
         if (skip_quiet && poll_fd_quiet(poll_fd))
             continue;
-        int raw_poll_types = poll_fd->host_events;
-        raw_poll_types |= poll_look(fd, poll_fd->types);
-        int poll_types = raw_poll_types;
-        poll_types &= poll_fd->types | POLL_HUP | POLL_ERR | POLL_NVAL;
+        int seen = poll_look(fd, poll_fd->types);
+        int raw_poll_types = poll_fd->host_events | seen;
+        int mask = poll_fd->types | POLL_HUP | POLL_ERR | POLL_NVAL;
+        int poll_types = raw_poll_types & mask;
+        if (poll_types & ~seen)
+            poll_->host_alone = true;
         poll_fd->look = poll_types != 0;
         if (poll_wait_trace_enabled()) {
             char path[MAX_PATH];
@@ -447,16 +467,23 @@ struct poll *poll_create(void) {
     if (poll == NULL)
         return ERR_PTR(_ENOMEM);
     int err = real_poll_init(&poll->real);
-    if (err < 0)
-        return ERR_PTR(errno_map());
+    if (err < 0) {
+        err = errno_map();
+        free(poll);
+        return ERR_PTR(err);
+    }
     poll->waiters = 0;
-    poll->notify_pipe[0] = -1;
-    poll->notify_pipe[1] = -1;
-    poll->notify_pending = false;
+    poll->rung = false;
     list_init(&poll->poll_fds);
     list_init(&poll->pollfd_freelist);
     poll->owner_fd = NULL;
     poll->events_only = false;
+    poll->host_alone = false;
+    poll->wants = NULL;
+    poll->wants_count = 0;
+    poll->wants_room = 0;
+    poll->file_closed = false;
+    poll->may_keep = false;
     poll->full_look_ns = 0;
     poll->host_resume_seen = atomic_load_explicit(&poll_host_resume_gen, memory_order_relaxed);
     lock_init(&poll->lock, "poll_create\0");
@@ -487,6 +514,19 @@ static struct poll_fd *poll_find_fd(struct poll *poll, struct fd *fd, fd_t guest
             return poll_fd;
     }
     return NULL;
+}
+
+// The host is asked by the one name.
+static int poll_host_names(int types) {
+    if (types & POLL_READS)
+        types = (types & ~POLL_READS) | POLL_READ;
+    if (types & POLL_WRITES)
+        types = (types & ~POLL_WRITES) | POLL_WRITE;
+    return types;
+}
+
+static bool poll_host_reliable(struct fd *fd) {
+    return S_ISSOCK(fd->stat.mode) || S_ISFIFO(fd->stat.mode);
 }
 
 // Program the host backend with the union of every registration of `fd` in
@@ -525,11 +565,7 @@ static int poll_sync_host_locked(struct poll *poll, struct fd *fd) {
     }
     if (canonical == NULL)
         return real_poll_update(&poll->real, fd->real_fd, 0, NULL);
-    // The host is asked by the one name.
-    if (types & POLL_READS)
-        types = (types & ~POLL_READS) | POLL_READ;
-    if (types & POLL_WRITES)
-        types = (types & ~POLL_WRITES) | POLL_WRITE;
+    types = poll_host_names(types);
     // Only arm the host edge-triggered when every registration is: a
     // level-triggered sibling must keep seeing repeat notifications.
     if (all_edge_triggered)
@@ -539,7 +575,7 @@ static int poll_sync_host_locked(struct poll *poll, struct fd *fd) {
     // Anything else -- a device, a mix of level- and edge-triggered
     // registrations, whose host watch is level-triggered -- keeps the scan's
     // look at the file.
-    bool reliable = S_ISSOCK(fd->stat.mode) || S_ISFIFO(fd->stat.mode);
+    bool reliable = poll_host_reliable(fd);
     list_for_each_entry(&poll->poll_fds, poll_fd, fds) {
         if (poll_fd->fd != fd || !poll_fd_has_host_wait(poll_fd))
             continue;
@@ -576,6 +612,12 @@ static struct poll_fd *poll_find_ptr(struct poll *poll, struct poll_fd *candidat
     return NULL;
 }
 
+static void poll_quiet_locked(struct poll *poll_) {
+    if (poll_->rung)
+        poll_bell_quiet(poll_->real.bell);
+    poll_->rung = false;
+}
+
 // Every registration of the file a host event is for hears of it; see
 // poll_fd_note_event_locked. The host bits are kept for the next readiness
 // scan as well, which adds them to what the file's own poll reports -- the
@@ -593,8 +635,15 @@ static struct poll_fd *poll_find_ptr(struct poll *poll, struct poll_fd *candidat
 static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_event *event,
                                         bool collected) {
     struct poll_fd *candidate = rpe_data(event);
+    if ((void *) candidate == &real_poll_bell_tag) {
+        // One collected with nobody waiting was for a wait that is over.
+        poll_->rung = true;
+        if (poll_->waiters == 0)
+            poll_quiet_locked(poll_);
+        return;
+    }
     struct poll_fd *owner = poll_find_ptr(poll_, candidate);
-    // The notify pipe (no udata), and a watch of a registration since removed.
+    // A watch of a registration since removed.
     if (owner == NULL || owner->poll != poll_)
         return;
     int host_events = poll_named(owner->fd, rpe_events(event, candidate));
@@ -748,21 +797,18 @@ bool poll_fd_is_exclusive(struct poll *poll, struct fd *fd, fd_t guest_fd) {
 // Wake any thread currently blocked in poll_wait on this poll so it re-scans fd
 // readiness. Caller must hold poll->lock. Emulated fds (eventfd, pipe, etc.)
 // have no host-side wait queue and no periodic rescan, so a blocked epoll_wait
-// only re-checks readiness when the notify pipe is poked -- which normally only
+// only re-checks readiness when its bell is rung -- which normally only
 // happens on the fd's own read/write (poll_wakeup), not on epoll_ctl. When a
 // caller arms an already-ready emulated fd via EPOLL_CTL_ADD/MOD (as ivykis
 // does re-arming an eventfd it never writes), poke here so the waiter notices
 // instead of sleeping until its (possibly very long) timeout. No-op when no one
-// is waiting (notify_pipe closed), so single-threaded epoll users pay nothing.
+// is waiting, so single-threaded epoll users pay nothing, nor when it has been
+// rung and nobody has come yet.
 static void poll_poke_notify_locked(struct poll *poll) {
-    if (poll->notify_pipe[1] == -1)
+    if (poll->waiters == 0 || poll->rung)
         return;
-    ssize_t wrote;
-    do {
-        wrote = write(poll->notify_pipe[1], "", 1);
-    } while (wrote < 0 && errno == EINTR);
-    if (wrote >= 0 || errno == EAGAIN)
-        poll->notify_pending = true;
+    poll_bell_ring(poll->real.bell);
+    poll->rung = true;
 }
 
 // Whether an emulated fd (no host wait queue) is *currently* satisfying the
@@ -782,22 +828,18 @@ static bool poll_fd_currently_ready(struct poll_fd *poll_fd) {
     return (raw & (poll_fd->types | POLL_HUP | POLL_ERR | POLL_NVAL)) != 0;
 }
 
-int poll_add_fd(struct poll *poll, struct fd *fd, fd_t guest_fd, int types, union poll_fd_info info) {
-    int err;
-    lock(&fd->poll_lock, 0);
-    lock(&poll->lock, 0);
-
+// A new registration of `fd`, in both lists; the host has yet to be told. With
+// both locks held.
+static struct poll_fd *poll_fd_new_locked(struct poll *poll, struct fd *fd, fd_t guest_fd, int types,
+        union poll_fd_info info) {
     struct poll_fd *poll_fd;
-    bool from_freelist = !list_empty(&poll->pollfd_freelist);
-    if (from_freelist) {
+    if (!list_empty(&poll->pollfd_freelist)) {
         poll_fd = list_first_entry(&poll->pollfd_freelist, struct poll_fd, fds);
         list_remove(&poll_fd->fds);
     } else {
         poll_fd = malloc(sizeof(struct poll_fd));
-        if (poll_fd == NULL) {
-            err = _ENOMEM;
-            goto out;
-        }
+        if (poll_fd == NULL)
+            return NULL;
     }
     poll_fd->fd = fd;
     poll_fd->guest_fd = guest_fd;
@@ -815,17 +857,27 @@ int poll_add_fd(struct poll *poll, struct fd *fd, fd_t guest_fd, int types, unio
 
     list_add(&fd->poll_fds, &poll_fd->polls);
     list_add(&poll->poll_fds, &poll_fd->fds);
+    return poll_fd;
+}
+
+int poll_add_fd(struct poll *poll, struct fd *fd, fd_t guest_fd, int types, union poll_fd_info info) {
+    int err;
+    lock(&fd->poll_lock, 0);
+    lock(&poll->lock, 0);
+
+    struct poll_fd *poll_fd = poll_fd_new_locked(poll, fd, guest_fd, types, info);
+    if (poll_fd == NULL) {
+        err = _ENOMEM;
+        goto out;
+    }
 
     if (poll_fd_has_host_wait(poll_fd)) {
         err = poll_sync_host_locked(poll, fd);
         if (err < 0) {
+            err = errno_map();
             list_remove(&poll_fd->polls);
             list_remove(&poll_fd->fds);
-            if (from_freelist)
-                poll_fd_free(poll_fd);
-            else
-                free(poll_fd);
-            err = errno_map();
+            poll_fd_free(poll_fd);
             goto out;
         }
         poll_arm_host_edges_locked(poll, poll_fd);
@@ -931,6 +983,7 @@ void poll_cleanup_fd(struct fd *fd) {
     list_for_each_entry_safe(&fd->poll_fds, poll_fd, tmp, polls) {
         struct poll *poll = poll_fd->poll;
         lock(&poll->lock, 0);
+        poll->file_closed = true;
         bool had_host_wait = poll_fd_has_host_wait(poll_fd);
         list_remove(&poll_fd->polls);
         list_remove(&poll_fd->fds);
@@ -954,22 +1007,12 @@ static void poll_wakeup_as(struct fd *fd, int events, bool for_host) {
         poll_fd_woken_locked(poll_fd, events);
         if (for_host && poll_fd->host_edges)
             poll_fd->host_events |= events & (poll_fd->types | POLL_HUP | POLL_ERR);
-        if (poll->notify_pipe[1] != -1) {
-            ssize_t wrote;
-            do {
-                wrote = write(poll->notify_pipe[1], "", 1);
-            } while (wrote < 0 && errno == EINTR);
-            if (wrote >= 0 || errno == EAGAIN) {
-                poll->notify_pending = true;
-            } else if (wrote < 0) {
-                FIXME("poll wake notify write failed: %s", strerror(errno));
-            }
-        }
+        poll_poke_notify_locked(poll);
         // Epoll-inside-epoll: this poll belongs to an epoll FD that may
         // itself be registered in an outer epoll (systemd's sd-event epoll
         // holds libmount's mountinfo-monitor epoll). Becoming ready must
         // propagate outward or the outer epoll_wait sleeps through the
-        // event: with no waiter on the inner epoll, the notify pipe above
+        // event: with no waiter on the inner epoll, the bell above
         // reaches nobody, and before epoll fds had a .poll callback the
         // outer scan couldn't see the readiness either -- that lost edge
         // protocol-failed systemd's tmp.mount on most boots. trylock
@@ -1030,8 +1073,8 @@ void poll_rearm_host_fd(struct fd *fd) {
 // paths at once AB-BA deadlock (observed on-device: an exiting child
 // delivering SIGCHLD while the parent's event-loop thread was mid-epoll_wait
 // scanning the same signalfd). Best-effort here is fine: deliver_signal
-// already wakes the signal's target task via SIGUSR1 + poll_notify_fd
-// independent of this notify-pipe poke, and a signalfd's readiness is
+// already wakes the signal's target task via SIGUSR1 + poll_bell
+// independent of this poke, and a signalfd's readiness is
 // re-checked on the next scan/timeout regardless.
 void poll_wakeup_trylock(struct fd *fd, int events) {
     events = poll_named(fd, events);
@@ -1043,17 +1086,7 @@ void poll_wakeup_trylock(struct fd *fd, int events) {
         if (trylock(&poll->lock) != 0)
             continue;
         poll_fd_woken_locked(poll_fd, events);
-        if (poll->notify_pipe[1] != -1) {
-            ssize_t wrote;
-            do {
-                wrote = write(poll->notify_pipe[1], "", 1);
-            } while (wrote < 0 && errno == EINTR);
-            if (wrote >= 0 || errno == EAGAIN) {
-                poll->notify_pending = true;
-            } else if (wrote < 0) {
-                FIXME("poll wake notify write failed: %s", strerror(errno));
-            }
-        }
+        poll_poke_notify_locked(poll);
         // Cascade to an owning epoll fd, same as poll_wakeup (recursion is
         // bounded: epoll nesting is acyclic by the epoll_ctl loop check).
         struct fd *owner = poll->owner_fd;
@@ -1076,54 +1109,39 @@ static bool poll_timeout_exceeds_cap(const struct timespec *wait, struct timespe
     return timespec_positive(timespec_subtract(*wait, timespec_add(cap, margin)));
 }
 
-// Count the caller among this poll's waiters, with the pipe a wakeup writes to.
+// Count the caller among this poll's waiters, whom a wakeup rings the bell for.
 // With the poll's lock held, and before the caller lets go of it to wait.
 static int poll_waiter_enter_locked(struct poll *poll_) {
-    if (poll_->waiters++ == 0) {
-        assert(poll_->notify_pipe[0] == -1 && poll_->notify_pipe[1] == -1);
-        if (pipe(poll_->notify_pipe) < 0) {
-            poll_->waiters--;
-            return errno_map();
-        }
-        fcntl(poll_->notify_pipe[0], F_SETFL, O_NONBLOCK);
-        fcntl(poll_->notify_pipe[1], F_SETFL, O_NONBLOCK);
-        real_poll_update(&poll_->real, poll_->notify_pipe[0], POLL_READ, NULL);
-    }
+    if (poll_->real.bell < 0 && real_poll_hang_bell(&poll_->real) < 0)
+        return errno_map();
+    poll_->waiters++;
 
-    // Publish this poll's notify-pipe write end so a concurrent guest-signal
-    // delivery can wake us through the (non-lossy) pipe in addition to SIGUSR1.
+    // Publish this poll's bell so a concurrent guest-signal delivery can wake
+    // us through it, which is not lossy, in addition to SIGUSR1.
     // SIGUSR1 doubles as the TLB/quiesce poke and as the guest-signal wake; under
     // heavy poke traffic the wake SIGUSR1 can be coalesced or consumed in a
     // window where it does nothing, letting real_poll_wait run to its timeout
-    // and return 0 instead of EINTR. The pipe write is not lost, so the host
-    // wait is torn out and the loop re-checks pending. Guarded by sighand->lock
+    // and return 0 instead of EINTR. A bell stays rung, so the host wait is
+    // torn out and the loop re-checks pending. Guarded by sighand->lock
     // (the same lock deliver_signal_unlocked_locked reads the fd under); we
     // already hold poll_->lock, matching the poll->then->sighand order used by
     // the pending checks in poll_wait.
     lock(&current->sighand->lock, 0);
-    current->poll_notify_fd = poll_->notify_pipe[1];
+    current->poll_bell = poll_->real.bell;
     unlock(&current->sighand->lock);
     return 0;
 }
 
 static void poll_waiter_leave_locked(struct poll *poll_) {
-    // Stop advertising the notify pipe before dropping our waiter reference, so
-    // it is cleared while the pipe is still open (the last waiter only closes it
-    // after every waiter has cleared its fd). A signal sender reads this under
-    // sighand->lock, so it either sees a valid still-open fd or -1, never a
-    // closed/recycled one.
+    // Stop advertising the bell while the poll, whose it is, is still there. A
+    // signal sender reads this under sighand->lock, so it either sees one that
+    // is open or -1, never a closed or recycled descriptor.
     lock(&current->sighand->lock, 0);
-    current->poll_notify_fd = -1;
+    current->poll_bell = -1;
     unlock(&current->sighand->lock);
 
-    // release the pipe
-    if (--poll_->waiters == 0) {
-        close(poll_->notify_pipe[0]);
-        close(poll_->notify_pipe[1]);
-        poll_->notify_pipe[0] = -1;
-        poll_->notify_pipe[1] = -1;
-        poll_->notify_pending = false;
-    }
+    if (--poll_->waiters == 0)
+        poll_quiet_locked(poll_);
 }
 
 // Whether to look at these files a few times over before sleeping: they are few,
@@ -1177,9 +1195,8 @@ int poll_looked(void) {
 int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struct timespec *timeout) {
     lock(&poll_->lock, 0);
     // Whether this call is one of the poll's waiters yet. Not until it has
-    // looked at the files, found nothing, and has time to wait: making the pipe
-    // is six calls to the host, more than everything else a call that finds
-    // something does.
+    // looked at the files, found nothing, and has time to wait: a call that
+    // finds something needs no waking.
     bool waiter = false;
 
     // Rounds of this wait that expired with a signal raised the task reads as
@@ -1374,7 +1391,7 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
                         wait_timeout = &periodic_rescan_timeout;
                     // Never block on the host without a bound. An unbounded
                     // kevent/epoll_wait here has exactly two ways out -- the
-                    // notify pipe and a wake signal -- and both can be missed,
+                    // bell and a wake signal -- and both can be missed,
                     // in which case the wait is permanent:
                     //
                     //   * kernel/signal.c's deliver_signal_unlocked_locked
@@ -1386,11 +1403,10 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
                     //     a thread whose mask some OTHER thread set (Darwin's
                     //     sigprocmask sets them all; util/sync.c has the cause
                     //     that was fixed) is deaf to every later poke;
-                    //   * and the notify pipe only carries fd readiness, so a
-                    //     wait with no fds at all -- which is exactly what
-                    //     zsh's `sigsuspend` becomes, pselect6(0, NULL, NULL,
-                    //     NULL, NULL, mask), waiting for SIGCHLD -- has nothing
-                    //     to write to it.
+                    //   * and for a wait with no fds at all -- which is
+                    //     exactly what zsh's `sigsuspend` becomes, pselect6(0,
+                    //     NULL, NULL, NULL, NULL, mask), waiting for SIGCHLD --
+                    //     a signal is all that ever rings the bell.
                     //
                     // That combination is what wedged every shell on a device
                     // after a memory-pressure run: each one parked in that
@@ -1398,8 +1414,8 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
                     // the app itself stayed healthy. kernel/time.c's sleep loop
                     // took the same medicine for the same reason, and its
                     // comment lists every other blocking site as already
-                    // bounded -- crediting this one with "fs/poll.c has its
-                    // notify pipe", which is true only when there are fds.
+                    // bounded -- crediting this one with its notify pipe (the
+                    // bell, now), which is true only when there are fds.
                     //
                     // The cap costs one wakeup per capped waiter per second and
                     // buys back nothing but latency: on expiry the loop rescans,
@@ -1407,7 +1423,7 @@ int poll_wait(struct poll *poll_, poll_callback_t callback, void *context, struc
                     // actually noticed -- see the err == 0 arm) and waits again.
                     // A LONG timeout is as unbounded as no timeout, for
                     // every reason listed above: the ways out of the host wait
-                    // are the notify pipe and a poke, and a poke that is
+                    // are the bell and a poke, and a poke that is
                     // swallowed leaves the wait running for as long as the
                     // guest asked. A daemon sitting in select() with a 30s
                     // timeout therefore could not be frozen inside the
@@ -1447,8 +1463,8 @@ poll_wait_done:
             lock(&poll_->lock, 0);
         } while (sockrestart_should_restart_listen_wait(1) && errno == EINTR);
         if (poll_wait_trace_enabled()) {
-            fprintf(stderr, "ish-pollwait: wake pid=%d comm=%s err=%d errno=%d notify_pending=%d\n",
-                   current->pid, current->comm, err, err < 0 ? errno : 0, poll_->notify_pending);
+            fprintf(stderr, "ish-pollwait: wake pid=%d comm=%s err=%d errno=%d rung=%d\n",
+                   current->pid, current->comm, err, err < 0 ? errno : 0, poll_->rung);
             if (err > 0) {
                 for (int i = 0; i < err; i++) {
                     struct poll_fd *candidate = rpe_data(&e[i]);
@@ -1498,7 +1514,7 @@ poll_wait_done:
             res += poll_scan_ready_locked(poll_, callback, context, true);
             // If nothing is ready but a guest signal slipped in while we were
             // blocked, the wait was interrupted, not idle: return EINTR rather
-            // than a 0 (timeout). The notify-pipe wake normally tears us out
+            // than a 0 (timeout). The bell normally tears us out
             // promptly, but this also covers the case where the wake was lost
             // and only the timeout fired -- a pending unblocked signal must win
             // over a timeout, matching Linux poll()/select() semantics.
@@ -1619,21 +1635,7 @@ poll_wait_done:
             poll_note_host_event_locked(poll_, &e[i], false);
         }
         res += poll_scan_ready_locked(poll_, callback, context, false);
-
-        while (poll_->notify_pipe[0] != -1) {
-            char byte;
-            ssize_t drained = read(poll_->notify_pipe[0], &byte, 1);
-            if (drained > 0)
-                continue;
-            if (drained < 0 && errno != EAGAIN) {
-                res = errno_map();
-                break;
-            }
-            poll_->notify_pending = false;
-            break;
-        }
-        if (res < 0)
-            break;
+        poll_quiet_locked(poll_);
         if (res > 0)
             break;
     }
@@ -1666,13 +1668,11 @@ struct poll *poll_create_events_only(void) {
     struct poll *poll = poll_create();
     if (IS_ERR(poll))
         return poll;
-    if (pipe(poll->notify_pipe) < 0) {
+    if (poll->real.bell < 0 && real_poll_hang_bell(&poll->real) < 0) {
+        int err = errno_map();
         poll_destroy(poll);
-        return ERR_PTR(errno_map());
+        return ERR_PTR(err);
     }
-    fcntl(poll->notify_pipe[0], F_SETFL, O_NONBLOCK);
-    fcntl(poll->notify_pipe[1], F_SETFL, O_NONBLOCK);
-    real_poll_update(&poll->real, poll->notify_pipe[0], POLL_READ, NULL);
     poll->waiters = 1;
     poll->events_only = true;
     return poll;
@@ -1691,10 +1691,7 @@ void poll_take_events(struct poll *poll_, poll_callback_t callback, void *contex
         poll(&wait, 1, -1);
 
         lock(&poll_->lock, 0);
-        char bytes[64];
-        while (read(poll_->notify_pipe[0], bytes, sizeof(bytes)) > 0)
-            ;
-        poll_->notify_pending = false;
+        poll_quiet_locked(poll_);
         poll_collect_host_locked(poll_, true);
         int res = 0;
         bool refused = false;
@@ -1783,7 +1780,290 @@ void poll_destroy(struct poll *poll) {
     }
 
     real_poll_close(&poll->real);
+    if (poll->may_keep)
+        atomic_fetch_sub_explicit(&polls_keepable, 1, memory_order_relaxed);
+    free(poll->wants);
     free(poll);
+}
+
+// ---- the polls a thread keeps from one poll(2) or select(2) to the next ----
+//
+// Those calls name their files every time, and a loop names the same ones, or
+// all but one or two. To wait for files is to have the host watch each, three
+// filters apiece, and a queue closed after every call threw that away: 100 idle
+// pipes were 430 us of work for one wait, where the same files in an epoll took
+// 15 (M6). So the queue stays with the thread, watching what the last call asked
+// for, and the next call changes only what is different.
+//
+// What it holds is no reference to a file: like an epoll's registrations, these
+// end when the file does (poll_cleanup_fd). It belongs to the thread and is
+// taken out of its slot for as long as a call uses it, because a native
+// program's threads are one task.
+
+// How many there may be, each a host descriptor: a sixteenth of what the host
+// allows. Past that a call makes its own and closes it.
+static bool poll_let_keep(void) {
+    static _Atomic int most;
+    int limit = atomic_load_explicit(&most, memory_order_relaxed);
+    if (limit == 0) {
+        struct rlimit rl;
+        limit = 16;
+        if (getrlimit(RLIMIT_NOFILE, &rl) == 0)
+            limit = rl.rlim_cur > 16384 ? 1024 : (int) rl.rlim_cur / 16 + 1;
+        atomic_store_explicit(&most, limit, memory_order_relaxed);
+    }
+    if (atomic_fetch_add_explicit(&polls_keepable, 1, memory_order_relaxed) < limit)
+        return true;
+    atomic_fetch_sub_explicit(&polls_keepable, 1, memory_order_relaxed);
+    return false;
+}
+
+static bool poll_wants_same(struct poll *poll, const struct poll_want *wants, unsigned count) {
+    if (poll->wants_count != count)
+        return false;
+    lock(&poll->lock, 0);
+    // A file it watched has been closed, and another may have its address.
+    bool same = !poll->file_closed;
+    unlock(&poll->lock);
+    for (unsigned i = 0; same && i < count; i++)
+        same = poll->wants[i].fd == wants[i].fd && poll->wants[i].types == wants[i].types;
+    return same;
+}
+
+struct poll *poll_kept_for(const struct poll_want *wants, unsigned count) {
+    for (unsigned i = 0; i < POLLS_KEPT; i++) {
+        struct poll *poll = atomic_exchange(&current->polls_kept[i], NULL);
+        if (poll == NULL)
+            continue;
+        if (poll_wants_same(poll, wants, count))
+            return poll;
+        poll_keep(poll);
+    }
+    return NULL;
+}
+
+void poll_keep(struct poll *poll) {
+    // An end of file the host told of once, and that the file itself does not
+    // show, has to be told of again by the next call: a new queue will.
+    if (poll->may_keep && !poll->host_alone) {
+        for (unsigned i = 0; i < POLLS_KEPT; i++) {
+            struct poll *none = NULL;
+            if (atomic_compare_exchange_strong(&current->polls_kept[i], &none, poll))
+                return;
+        }
+    }
+    poll_destroy(poll);
+}
+
+void poll_drop_kept(struct task *task) {
+    for (unsigned i = 0; i < POLLS_KEPT; i++) {
+        struct poll *poll = atomic_exchange(&task->polls_kept[i], NULL);
+        if (poll != NULL)
+            poll_destroy(poll);
+    }
+}
+
+static int poll_want_cmp(const void *a, const void *b) {
+    const struct poll_want *x = a, *y = b;
+    return x->fd < y->fd ? -1 : x->fd > y->fd;
+}
+
+// Lock a file's list of registrations with the poll's lock held, against the
+// order (see poll_destroy). False: the poll's lock was let go of meanwhile, and
+// any registration of a file the caller has no reference to may be gone.
+static bool poll_lock_file_locked(struct poll *poll, struct fd *fd) {
+    if (trylock(&fd->poll_lock) == 0)
+        return true;
+    unlock(&poll->lock);
+    sched_yield();
+    lock(&poll->lock, 0);
+    return false;
+}
+
+// Tell the host of a registration that is its file's only one here.
+static int poll_fd_watch_locked(struct real_poll_batch *batch, struct poll_fd *poll_fd) {
+    bool reliable = poll_host_reliable(poll_fd->fd);
+    poll_fd->host_level = reliable && !(poll_fd->types & POLL_PRI);
+    poll_fd->look = true;
+    return real_poll_batch_update(batch, poll_fd->fd->real_fd,
+            poll_host_names(poll_fd->types) | POLL_HUP, poll_fd);
+}
+
+// Fewer than this are changed whatever is there; more, only if as many stay.
+#define POLL_FEW 4
+
+// Make `poll` watch exactly `files` (`count` of them, each once, sorted by
+// poll_want_cmp), of a poll that watched others or none. `spare`: there is room
+// to keep one more, so one with none of them is better left as it is. 1: it has
+// too little in common with them to be worth changing, and has not been. After
+// an error it is good only for poll_destroy. `there` is for its own use, a byte
+// for each of `files`.
+static int poll_watch(struct poll *poll, const struct poll_want *files, char *there, unsigned count,
+        bool spare) {
+    struct real_poll_batch batch = {.real = &poll->real};
+    struct poll_fd *poll_fd;
+    int err = 0;
+    lock(&poll->lock, 0);
+
+    unsigned had = 0, stay = 0;
+    list_for_each_entry(&poll->poll_fds, poll_fd, fds) {
+        struct poll_want key = {.fd = poll_fd->fd};
+        had++;
+        stay += count != 0 && bsearch(&key, files, count, sizeof(key), poll_want_cmp) != NULL;
+    }
+    if ((had - stay > POLL_FEW && had - stay > stay) || (spare && had != 0 && stay == 0)) {
+        unlock(&poll->lock);
+        return 1;
+    }
+
+again:
+    memset(there, 0, count);
+    struct poll_fd *tmp;
+    list_for_each_entry_safe(&poll->poll_fds, poll_fd, tmp, fds) {
+        struct fd *fd = poll_fd->fd;
+        struct poll_want key = {.fd = fd};
+        const struct poll_want *want = count == 0 ? NULL :
+            bsearch(&key, files, count, sizeof(key), poll_want_cmp);
+        if (want != NULL) {
+            there[want - files] = 1;
+            if (poll_fd->types == want->types)
+                continue;
+            poll_fd->types = want->types;
+            poll_fd->host_events = 0;
+            if (poll_fd_has_host_wait(poll_fd))
+                err = poll_fd_watch_locked(&batch, poll_fd);
+        } else {
+            if (!poll_lock_file_locked(poll, fd))
+                goto again;
+            if (poll_fd_has_host_wait(poll_fd))
+                err = real_poll_batch_update(&batch, fd->real_fd, 0, NULL);
+            list_remove(&poll_fd->polls);
+            list_remove(&poll_fd->fds);
+            unlock(&fd->poll_lock);
+            poll_fd_free(poll_fd);
+        }
+        if (err < 0)
+            goto out;
+    }
+    // The caller has these open, so none of them goes away.
+    for (unsigned i = 0; i < count; i++) {
+        if (there[i])
+            continue;
+        struct fd *fd = files[i].fd;
+        while (!poll_lock_file_locked(poll, fd))
+            ;
+        poll_fd = poll_fd_new_locked(poll, fd, -1, files[i].types, (union poll_fd_info) (void *) fd);
+        unlock(&fd->poll_lock);
+        if (poll_fd == NULL) {
+            errno = ENOMEM;
+            err = -1;
+        } else if (poll_fd_has_host_wait(poll_fd)) {
+            err = poll_fd_watch_locked(&batch, poll_fd);
+        }
+        if (err < 0)
+            goto out;
+    }
+    err = real_poll_batch_send(&batch);
+    poll->file_closed = false;
+out:
+    if (err < 0)
+        err = errno_map();
+    unlock(&poll->lock);
+    return err;
+}
+
+struct poll *poll_to_wait_for(const struct poll_want *wants, unsigned count) {
+    struct poll *poll = poll_kept_for(wants, count);
+    if (poll != NULL)
+        return poll;
+
+    // A file named more than once is watched once, for all that was asked.
+    struct {
+        struct poll_want files[64];
+        char there[64];
+    } few;
+    struct poll_want *files = few.files;
+    char *there = few.there, *many = NULL;
+    if (count > sizeof(few.there)) {
+        many = malloc(count * (sizeof(*files) + 1));
+        if (many == NULL)
+            return ERR_PTR(_ENOMEM);
+        files = (struct poll_want *) (void *) many;
+        there = many + count * sizeof(*files);
+    }
+    if (count != 0)
+        memcpy(files, wants, count * sizeof(files[0]));
+    qsort(files, count, sizeof(files[0]), poll_want_cmp);
+    unsigned unique = 0;
+    for (unsigned i = 0; i < count; i++) {
+        if (unique != 0 && files[unique - 1].fd == files[i].fd)
+            files[unique - 1].types |= files[i].types;
+        else
+            files[unique++] = files[i];
+    }
+
+    // The one of them nearest in size is the one to change: a loop that waits
+    // for many files, and for one of them in between, keeps both.
+    struct poll *others[POLLS_KEPT];
+    unsigned kept = 0, nearest = 0, least = UINT_MAX;
+    for (unsigned i = 0; i < POLLS_KEPT; i++) {
+        others[kept] = atomic_exchange(&current->polls_kept[i], NULL);
+        if (others[kept] == NULL)
+            continue;
+        unsigned has = others[kept]->wants_count;
+        unsigned apart = has > count ? has - count : count - has;
+        if (apart < least) {
+            least = apart;
+            nearest = kept;
+        }
+        kept++;
+    }
+    int err = 1;
+    if (kept != 0) {
+        poll = others[nearest];
+        err = poll_watch(poll, files, there, unique, kept < POLLS_KEPT);
+        if (err != 0 && (err < 0 || kept == POLLS_KEPT)) {
+            poll_destroy(poll);
+            others[nearest] = NULL;
+        }
+        if (err == 0)
+            others[nearest] = NULL;
+        for (unsigned i = 0; i < kept; i++) {
+            if (others[i] != NULL)
+                poll_keep(others[i]);
+        }
+    }
+    if (err == 1) {
+        poll = poll_create();
+        if (IS_ERR(poll)) {
+            err = (int) PTR_ERR(poll);
+        } else {
+            poll->may_keep = poll_let_keep();
+            err = poll_watch(poll, files, there, unique, false);
+            if (err < 0)
+                poll_destroy(poll);
+        }
+    }
+    free(many);
+    if (err < 0)
+        return ERR_PTR(err);
+
+    // What was asked, as it was asked, to know it by the next time.
+    if (poll->may_keep && count > poll->wants_room) {
+        struct poll_want *room = realloc(poll->wants, count * sizeof(*room));
+        if (room == NULL) {
+            poll->host_alone = true; // not to be kept
+            return poll;
+        }
+        poll->wants = room;
+        poll->wants_room = count;
+    }
+    if (poll->may_keep) {
+        if (count != 0)
+            memcpy(poll->wants, wants, count * sizeof(*wants));
+        poll->wants_count = count;
+    }
+    return poll;
 }
 
 // Platform-specific real_poll implementations
@@ -1791,9 +2071,42 @@ void poll_destroy(struct poll *poll) {
 #if HAVE_EPOLL
 
 static int real_poll_init(struct real_poll *real) {
+    real->bell = -1;
     real->fd = epoll_create1(0);
     if (real->fd < 0)
         return -1;
+    return 0;
+}
+
+int poll_bell_make(void) {
+    return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+}
+
+void poll_bell_ring(int bell) {
+    uint64_t one = 1;
+    // (EAGAIN: rung as often as it can be.)
+    while (write(bell, &one, sizeof(one)) < 0 && errno == EINTR)
+        ;
+}
+
+void poll_bell_quiet(int bell) {
+    uint64_t rings;
+    while (read(bell, &rings, sizeof(rings)) < 0 && errno == EINTR)
+        ;
+}
+
+static int real_poll_hang_bell(struct real_poll *real) {
+    int bell = poll_bell_make();
+    if (bell < 0)
+        return -1;
+    struct epoll_event event = {.events = EPOLLIN, .data.ptr = &real_poll_bell_tag};
+    if (epoll_ctl(real->fd, EPOLL_CTL_ADD, bell, &event) < 0) {
+        int err = errno;
+        close(bell);
+        errno = err;
+        return -1;
+    }
+    real->bell = bell;
     return 0;
 }
 
@@ -1803,6 +2116,17 @@ static int real_poll_wait(struct real_poll *real, struct real_poll_event *events
     if (timeout != NULL)
         timeout_millis = timeout->tv_sec * 1000 + timeout->tv_nsec / 1000000;
     return epoll_wait(real->fd, (struct epoll_event *) events, max, timeout_millis);
+}
+
+static int real_poll_batch_update(struct real_poll_batch *batch, int fd, int types, void *data) {
+    int err = real_poll_update(batch->real, fd, types, data);
+    // (Not watched to begin with, or one epoll does not take: a regular file
+    // or a directory, which is always ready.)
+    return err < 0 && (errno == ENOENT || errno == EPERM) ? 0 : err;
+}
+
+static int real_poll_batch_send(struct real_poll_batch *UNUSED(batch)) {
+    return 0;
 }
 
 static int real_poll_update(struct real_poll *real, int fd, int types, void *data) {
@@ -1840,11 +2164,47 @@ static bool rpe_said_once(struct real_poll_event *UNUSED(rpe)) {
 
 #elif HAVE_KQUEUE
 
-static int real_poll_init(struct real_poll *real) {
-    real->fd = kqueue();
-    if (real->fd < 0)
+// The bell of a kqueue is an event of the queue's own. Without EV_CLEAR it is
+// there for every thread that waits, and again for each that comes, until it is
+// taken away and put back (measured: one ring wakes four waiting threads, as a
+// byte in a pipe they watch does).
+static int real_poll_bell_event(int kq, struct kevent64_s *changes, int count) {
+    return kevent64(kq, changes, count, NULL, 0, KEVENT_FLAG_IMMEDIATE, NULL);
+}
+#define BELL_EVENT(flags, fflags) (struct kevent64_s) {.ident = 0, .filter = EVFILT_USER, \
+    (flags), (fflags), .udata = (uintptr_t) &real_poll_bell_tag}
+
+int poll_bell_make(void) {
+    int kq = kqueue();
+    if (kq < 0)
         return -1;
-    return 0;
+    struct kevent64_s hang = BELL_EVENT(EV_ADD, 0);
+    if (real_poll_bell_event(kq, &hang, 1) < 0) {
+        int err = errno;
+        close(kq);
+        errno = err;
+        return -1;
+    }
+    return kq;
+}
+
+void poll_bell_ring(int bell) {
+    struct kevent64_s ring = BELL_EVENT(0, NOTE_TRIGGER);
+    real_poll_bell_event(bell, &ring, 1);
+}
+
+void poll_bell_quiet(int bell) {
+    struct kevent64_s again[2] = {BELL_EVENT(EV_DELETE, 0), BELL_EVENT(EV_ADD, 0)};
+    real_poll_bell_event(bell, again, 2);
+}
+
+static int real_poll_init(struct real_poll *real) {
+    real->fd = real->bell = poll_bell_make();
+    return real->fd < 0 ? -1 : 0;
+}
+
+static int real_poll_hang_bell(struct real_poll *UNUSED(real)) {
+    return 0; // it came with one
 }
 
 static int real_poll_check_receipts(struct kevent64_s *events, int count) {
@@ -1880,7 +2240,8 @@ static int real_poll_check_receipts(struct kevent64_s *events, int count) {
     return 0;
 }
 
-static int real_poll_update(struct real_poll *real, int fd, int types, void *data) {
+// The changes to a kqueue that make it watch `fd` for `types`.
+static void real_poll_changes(struct kevent64_s e[3], int fd, int types, void *data) {
     // The write filter is registered for HUP and RDHUP as well as for WRITE:
     // it is the only thing that distinguishes a half-close from a full one.
     // kqueue sets EV_EOF on EVFILT_READ as soon as the peer stops writing, and
@@ -1890,11 +2251,10 @@ static int real_poll_update(struct real_poll *real, int fd, int types, void *dat
     // which asks each direction for itself; see rpe_events.)
     bool want_read = types & (POLL_READ | POLL_HUP | POLL_RDHUP);
     bool want_write = types & (POLL_WRITE | POLL_HUP | POLL_RDHUP);
-    struct kevent64_s e[3] = {
-        {.filter = EVFILT_READ, .flags = want_read ? EV_ADD : EV_DELETE},
-        {.filter = EVFILT_WRITE, .flags = want_write ? EV_ADD : EV_DELETE},
-        {.filter = EVFILT_EXCEPT, .flags = types & (POLL_ERR | POLL_PRI) ? EV_ADD : EV_DELETE},
-    };
+    e[0] = (struct kevent64_s) {.filter = EVFILT_READ, .flags = want_read ? EV_ADD : EV_DELETE};
+    e[1] = (struct kevent64_s) {.filter = EVFILT_WRITE, .flags = want_write ? EV_ADD : EV_DELETE};
+    e[2] = (struct kevent64_s) {.filter = EVFILT_EXCEPT,
+        .flags = types & (POLL_ERR | POLL_PRI) ? EV_ADD : EV_DELETE};
     // Out-of-band data, said once as it comes. (poll and select ask for
     // POLL_ERR as well, and used not to hear of it.)
     if (types & POLL_PRI) {
@@ -1939,11 +2299,33 @@ static int real_poll_update(struct real_poll *real, int fd, int types, void *dat
         if (types & POLL_EDGETRIGGERED)
             e[i].flags |= EV_CLEAR;
     }
+}
 
+static int real_poll_update(struct real_poll *real, int fd, int types, void *data) {
+    struct kevent64_s e[3];
+    real_poll_changes(e, fd, types, data);
     int count = kevent64(real->fd, e, 3, e, 3, 0, NULL);
     if (count < 0)
         return -1;
     return real_poll_check_receipts(e, count);
+}
+
+static int real_poll_batch_send(struct real_poll_batch *batch) {
+    int count = batch->count;
+    batch->count = 0;
+    if (count == 0)
+        return 0;
+    count = kevent64(batch->real->fd, batch->changes, count, batch->changes, count, 0, NULL);
+    return count < 0 ? -1 : real_poll_check_receipts(batch->changes, count);
+}
+
+static int real_poll_batch_update(struct real_poll_batch *batch, int fd, int types, void *data) {
+    if (batch->count + 3 > (int) (sizeof(batch->changes) / sizeof(batch->changes[0])) &&
+            real_poll_batch_send(batch) < 0)
+        return -1;
+    real_poll_changes(&batch->changes[batch->count], fd, types, data);
+    batch->count += 3;
+    return 0;
 }
 
 // A kevent timeout is coalesced like any other Darwin sleep (see
@@ -2162,6 +2544,8 @@ static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd) {
 #endif
 
 static void real_poll_close(struct real_poll *real) {
+    if (real->bell >= 0 && real->bell != real->fd)
+        close(real->bell);
     close(real->fd);
 }
 

@@ -121,9 +121,9 @@ you the signal was pending and deliverable and that the process was simply
 ignoring it, which is not a thing a process can do to `SIGKILL`.
 
 The reason it surfaced where it did: `clock_nanosleep_common` was the one
-blocking site with no notify pipe and no waiting condition variable, so the poke
+blocking site with no bell and no waiting condition variable, so the poke
 was its *only* way out. Chapter 14's rule — when a wake must not be lost, put it
-on a channel that counts — had one site it had not reached.
+on a channel that keeps it — had one site it had not reached.
 
 Measured before and after across six shapes: **93 of 120 unkillable, then 0 of
 120**, with two independent verifiers reproducing it in their own from-scratch

@@ -240,7 +240,9 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
     task->futex_restart_uaddr = 0;
     task->futex_restart_wake_seq = 0;
     task->futex_restart_timed = false;
-    task->poll_notify_fd = -1;
+    task->poll_bell = -1;
+    for (unsigned i = 0; i < POLLS_KEPT; i++)
+        atomic_init(&task->polls_kept[i], NULL);
     lock_init(&task->waiting_cond_lock, "task_creat_wait\0");
     cond_init(&task->pause);
 

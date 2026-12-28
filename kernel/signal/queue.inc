@@ -225,23 +225,17 @@ int signal_action(struct sighand *sighand, int sig) {
     }
 }
 
-// Wake a sibling blocked in poll_wait through its notify pipe, in addition to
-// the SIGUSR1 poke. SIGUSR1 is shared with the TLB/quiesce shootdown poke and
-// does not queue, so under load the guest-signal SIGUSR1 can be coalesced with
-// a poke or land in a window where it has no effect, leaving real_poll_wait to
-// run to its timeout and return 0 instead of EINTR. A byte on the notify pipe
-// is not lost: it makes the host wait return so the poll loop re-checks pending.
-// fd is read under the target's sighand->lock (held by our caller); poll_wait
-// clears it before closing the pipe under the same lock, so it is never stale.
-// The pipe is O_NONBLOCK; a full pipe already has a pending wake, so EAGAIN is
-// fine to drop.
-static void poll_notify_poke(int fd) {
-    if (fd < 0)
-        return;
-    ssize_t wrote;
-    do {
-        wrote = write(fd, "", 1);
-    } while (wrote < 0 && errno == EINTR);
+// Wake a sibling blocked in poll_wait by its bell, in addition to the SIGUSR1
+// poke. SIGUSR1 is shared with the TLB/quiesce shootdown poke and does not
+// queue, so under load the guest-signal SIGUSR1 can be coalesced with a poke or
+// land in a window where it has no effect, leaving real_poll_wait to run to its
+// timeout and return 0 instead of EINTR. A bell stays rung: it makes the host
+// wait return so the poll loop re-checks pending. It is read under the target's
+// sighand->lock (held by our caller); the wait clears it under the same lock
+// before it can be closed, so it is never stale.
+static void poll_notify_poke(int bell) {
+    if (bell >= 0)
+        poll_bell_ring(bell);
 }
 
 // Discard every pending instance of the signals in `mask` from one queue --
@@ -317,7 +311,7 @@ static void signal_prepare_stop_cont(struct sighand *sighand, struct task *task,
 }
 
 // Poke `task` so it re-checks pending signals: send SIGUSR1, poke its poll
-// notify pipe, poke the JIT if it's spinning in guest code, and wake any
+// bell, poke the JIT if it's spinning in guest code, and wake any
 // pthread_cond it's parked in. Caller holds `sighand->lock` (either `task`'s
 // own sighand, or -- for a process-directed signal -- the shared sighand of
 // `task`'s whole thread group) and gets it back on return; the lock is only
@@ -444,8 +438,8 @@ static void signal_wake_task(struct task *task, struct sighand *sighand, int sig
     // ish-lldb.lldbinit in the repo root silence both.
     pthread_kill(task->thread, SIGUSR2);
     // Robustly wake a sibling parked in poll/select/epoll: the SIGUSR1 above
-    // can be lost in TLB-poke noise, but the notify-pipe write cannot.
-    poll_notify_poke(task->poll_notify_fd);
+    // can be lost in TLB-poke noise, but a ring of its bell cannot.
+    poll_notify_poke(task->poll_bell);
     if ((sig == SIGKILL_ || sig == SIGABRT_) &&
             (amd64_trace_is_lineage_tgid(task->tgid) ||
              (current != NULL && amd64_trace_is_lineage_tgid(current->tgid)))) {
@@ -561,10 +555,10 @@ void task_wake_for_ptrace_trap(struct task *task, struct sighand *sighand) {
         !atomic_load_explicit(&task->exit_finished, memory_order_acquire);
     if (live) {
         // A host call, both pokes: see signal_wake_task for why one is not
-        // enough. The notify pipe's fd is read under sighand->lock.
+        // enough. The bell is read under sighand->lock.
         pthread_kill(task->thread, SIGUSR1);
         pthread_kill(task->thread, SIGUSR2);
-        poll_notify_poke(task->poll_notify_fd);
+        poll_notify_poke(task->poll_bell);
         // Guest code.
         if (task->cpu.poked_ptr)
             cpu_poke(&task->cpu);

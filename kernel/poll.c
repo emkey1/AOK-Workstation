@@ -108,7 +108,13 @@ static void poll_trace_net_fd(struct fd *fd, int requested, int ready, int reven
 #define SELECT_READ (POLL_READ | POLL_HUP | POLL_ERR)
 #define SELECT_WRITE (POLL_WRITE | POLL_ERR)
 #define SELECT_EX (POLL_PRI)
+// With few files, look at them before asking the host which of them is ready:
+// it is as quick, and most calls find something.
+#define POLL_LOOK_FIRST 4
+
 struct select_context {
+    struct fd **files;
+    fd_t nfds;
     char *readfds;
     char *writefds;
     char *exceptfds;
@@ -118,8 +124,7 @@ struct select_context {
     char *want_write;
     char *want_except;
 };
-static int select_event_callback(void *context, int types, union poll_fd_info info) {
-    struct select_context *c = context;
+static int select_ready(struct select_context *c, fd_t fd, int types) {
     // Linux's core_sys_select bumps the return count once per descriptor set
     // the fd is reported in, so an fd that is both readable and writable
     // contributes 2. Count the sets rather than the fd.
@@ -129,17 +134,27 @@ static int select_event_callback(void *context, int types, union poll_fd_info in
     // gone, asked about for writing only, came back in the read set too and
     // counted twice.
     int count = 0;
-    if ((types & SELECT_READ) && bit_test(info.fd, c->want_read)) {
-        bit_set(info.fd, c->readfds);
+    if ((types & SELECT_READ) && bit_test(fd, c->want_read)) {
+        bit_set(fd, c->readfds);
         count++;
     }
-    if ((types & SELECT_WRITE) && bit_test(info.fd, c->want_write)) {
-        bit_set(info.fd, c->writefds);
+    if ((types & SELECT_WRITE) && bit_test(fd, c->want_write)) {
+        bit_set(fd, c->writefds);
         count++;
     }
-    if ((types & SELECT_EX) && bit_test(info.fd, c->want_except)) {
-        bit_set(info.fd, c->exceptfds);
+    if ((types & SELECT_EX) && bit_test(fd, c->want_except)) {
+        bit_set(fd, c->exceptfds);
         count++;
+    }
+    return count;
+}
+
+static int select_event_callback(void *context, int types, union poll_fd_info info) {
+    struct select_context *c = context;
+    int count = 0;
+    for (fd_t i = 0; i < c->nfds; i++) {
+        if (c->files[i] == info.ptr)
+            count += select_ready(c, i, types);
     }
     return count;
 }
@@ -309,11 +324,12 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
 
     struct fd *files[nfds != 0 ? nfds : 1];
     memset(files, 0, sizeof(files));
-    int add_err = 0;
+    struct poll_want wants[nfds != 0 ? nfds : 1];
+    unsigned wanted = 0;
     int err = 0;
     struct poll *poll = NULL;
     bool trace_short_select = poll_trace_short_timeout(timeout_ts_ptr, -1);
-    struct select_context context = {readfds, writefds, exceptfds, want_read, want_write, want_except};
+    struct select_context context = {files, nfds, readfds, writefds, exceptfds, want_read, want_write, want_except};
 
     for (fd_t i = 0; i < nfds; i++) {
         int events = 0;
@@ -342,6 +358,7 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
                 return _EBADF;
             }
             files[i] = fd;
+            wants[wanted++] = (struct poll_want) {fd, events};
         }
     }
     STRACE("...\n");
@@ -351,36 +368,32 @@ static dword_t sys_select_common(fd_t nfds, guest_addr_t readfds_addr, guest_add
     memset(exceptfds, 0, fdset_size);
 
     // Look first, as sys_poll_common does.
-    for (fd_t i = 0; i < nfds; i++) {
+    bool only_look = timeout_ts_ptr != NULL && timeout_ts.tv_sec == 0 && timeout_ts.tv_nsec == 0;
+    if (!only_look && wanted > POLL_LOOK_FIRST)
+        poll = poll_kept_for(wants, wanted);
+    for (fd_t i = 0; i < nfds && poll == NULL; i++) {
         if (files[i] == NULL)
             continue;
         int ready = poll_look_for(files[i], select_events(i, want_read, want_write, want_except));
         if (ready != 0)
-            err += select_event_callback(&context, ready, (union poll_fd_info) i);
+            err += select_ready(&context, i, ready);
     }
     if (err > 0) {
         current->poll_restart_valid = false; // poll_wait's, for a wait taken up again
         goto out;
     }
     // Nor for one that only wanted a look.
-    if (timeout_ts_ptr != NULL && timeout_ts.tv_sec == 0 && timeout_ts.tv_nsec == 0) {
+    if (only_look) {
         err = poll_looked();
         goto out;
     }
 
-    poll = poll_create();
+    if (poll == NULL)
+        poll = poll_to_wait_for(wants, wanted);
     if (IS_ERR(poll)) {
         err = PTR_ERR(poll);
         poll = NULL;
         goto out;
-    }
-    for (fd_t i = 0; i < nfds; i++) {
-        if (files[i] == NULL)
-            continue;
-        add_err = poll_add_fd(poll, files[i], -1, select_events(i, want_read, want_write, want_except),
-                (union poll_fd_info) i);
-        if (add_err < 0)
-            goto out;
     }
 
     if (poll_trace_net_enabled()) {
@@ -438,9 +451,7 @@ out:
         }
     }
     if (poll != NULL)
-        poll_destroy(poll);
-    if (add_err < 0)
-        err = add_err;
+        poll_keep(poll);
 
     if (err >= 0 && poll_trace_net_enabled()) {
         for (fd_t i = 0; i < nfds; i++) {
@@ -539,22 +550,6 @@ struct poll_context {
     int nfds;
 };
 
-// Entry used to sort pollfd indices by the underlying `struct fd *` identity,
-// so pollfd_ entries for the same fd (a program may list one fd more than
-// once) end up adjacent and can be merged in a single linear pass.
-struct poll_merge_entry {
-    struct fd *file;
-    word_t events;
-};
-
-static int poll_merge_entry_cmp(const void *a, const void *b) {
-    struct fd *fa = ((const struct poll_merge_entry *) a)->file;
-    struct fd *fb = ((const struct poll_merge_entry *) b)->file;
-    if (fa < fb) return -1;
-    if (fa > fb) return 1;
-    return 0;
-}
-
 #define POLL_ALWAYS_LISTENING (POLL_ERR|POLL_HUP|POLL_NVAL)
 static int poll_event_callback(void *context, int types, union poll_fd_info info) {
     struct poll_context *c = context;
@@ -593,7 +588,9 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
     STRACE("...\n");
 
     struct fd *files[slots];
-    int add_err = 0;
+    struct poll_want wants[slots];
+    unsigned wanted = 0;
+    int res = 0;
     for (unsigned i = 0; i < nfds; i++) {
         files[i] = f_get_retain(polls[i].fd);
         // An O_PATH descriptor is POLLNVAL, as a closed one is.
@@ -601,22 +598,26 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
             fd_close(files[i]);
             files[i] = NULL;
         }
-        // clear revents, which is reused to mark whether a pollfd has been added or not
-        polls[i].revents = 0;
-    }
-    // Look before getting ready to wait, as Linux does. Most calls find
-    // something, and a poll to wait with costs a kqueue, a filter for every
-    // file, and closing it again. A negative descriptor is left out; one that
-    // is not open is something to report too (POLLNVAL), and is counted.
-    int res = 0;
-    bool trace_short_poll = poll_trace_short_timeout(timeout_ts_ptr, timeout_trace);
-    struct poll_merge_entry merge[slots];
-    for (unsigned i = 0; i < nfds; i++) {
+        // A negative descriptor is left out; one that is not open is something
+        // to report too (POLLNVAL), and is counted.
+        polls[i].revents = files[i] == NULL && polls[i].fd >= 0 ? POLL_NVAL : 0;
+        res += polls[i].revents != 0;
         if (files[i] != NULL)
-            polls[i].revents = poll_look_for(files[i], polls[i].events) &
-                (polls[i].events | POLL_ALWAYS_LISTENING);
-        else if (polls[i].fd >= 0)
-            polls[i].revents = POLL_NVAL;
+            wants[wanted++] = (struct poll_want) {files[i], polls[i].events | POLL_ALWAYS_LISTENING};
+    }
+    // Look before getting ready to wait, as Linux does: most calls find
+    // something, and need no poll to wait with. Not at many files the thread's
+    // last call named too: the host watches those already, and says which are
+    // ready in one call for all of them.
+    bool only_look = timeout_ts_ptr != NULL && timeout_ts_ptr->tv_sec == 0 && timeout_ts_ptr->tv_nsec == 0;
+    if (res == 0 && !only_look && wanted > POLL_LOOK_FIRST)
+        poll = poll_kept_for(wants, wanted);
+    bool trace_short_poll = poll_trace_short_timeout(timeout_ts_ptr, timeout_trace);
+    for (unsigned i = 0; i < nfds && poll == NULL; i++) {
+        if (files[i] == NULL)
+            continue;
+        polls[i].revents = poll_look_for(files[i], polls[i].events) &
+            (polls[i].events | POLL_ALWAYS_LISTENING);
         res += polls[i].revents != 0;
     }
     if (res > 0) {
@@ -624,44 +625,16 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
         goto out;
     }
     // Nor for one that only wanted a look.
-    if (timeout_ts_ptr != NULL && timeout_ts_ptr->tv_sec == 0 && timeout_ts_ptr->tv_nsec == 0) {
+    if (only_look) {
         res = poll_looked();
         goto out;
     }
-    poll = poll_create();
+    if (poll == NULL)
+        poll = poll_to_wait_for(wants, wanted);
     if (IS_ERR(poll)) {
         res = PTR_ERR(poll);
         poll = NULL;
         goto out;
-    }
-
-    // Convert polls array into poll_add_fd calls, merging duplicate fds'
-    // event bits together. Sort by `struct fd *` identity so duplicates end
-    // up adjacent -- O(n log n) instead of the previous O(n^2) all-pairs scan.
-    unsigned nmerge = 0;
-    for (unsigned i = 0; i < nfds; i++) {
-        if (polls[i].fd < 0)
-            continue;
-        merge[nmerge].file = files[i];
-        merge[nmerge].events = polls[i].events;
-        nmerge++;
-    }
-    qsort(merge, nmerge, sizeof(merge[0]), poll_merge_entry_cmp);
-    for (unsigned i = 0; i < nmerge; ) {
-        struct fd *file = merge[i].file;
-        word_t events = merge[i].events;
-        unsigned j = i + 1;
-        while (j < nmerge && merge[j].file == file) {
-            events |= merge[j].events;
-            j++;
-        }
-        i = j;
-        if (file == NULL)
-            continue;
-
-        add_err = poll_add_fd(poll, file, -1, events | POLL_ALWAYS_LISTENING, (union poll_fd_info) (void *) file);
-        if (add_err < 0)
-            goto out;
     }
 
     struct poll_context context = {polls, files, nfds};
@@ -696,7 +669,7 @@ dword_t sys_poll_common(guest_addr_t fds, dword_t nfds, const struct timespec *t
     }
 out:
     if (poll != NULL)
-        poll_destroy(poll);
+        poll_keep(poll);
     STRACE("%d end poll", current->pid);
     if (poll_trace_net_enabled()) {
         printk("INFO: net poll return pid=%d comm=%s res=%d timeout_ms=%d\n",
@@ -725,8 +698,6 @@ out:
             fd_close(files[i]);
     }
 
-    if (add_err < 0)
-        return add_err;
     if (res < 0)
         return res;
     if (fds != 0 || nfds != 0)

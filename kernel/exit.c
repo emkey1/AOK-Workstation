@@ -21,6 +21,7 @@
 #include "kernel/cgroup.h"
 #include "util/sync.h"
 #include "fs/fd.h"
+#include "fs/poll.h"
 #include "fs/devices.h"
 #include "fs/tty.h"
 
@@ -1061,6 +1062,7 @@ noreturn void do_exit(struct task *task, int status) {
     while (exit_wait_needed(task)) { // Wait for now, task is in one or more critical sections, and/or has locks.
         exit_wait_backoff(&files_wait_pause);
     }
+    poll_drop_kept(task);
     fdtable_release(task->files);
     task->files = NULL;
 

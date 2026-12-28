@@ -164,6 +164,7 @@ x86/x86_cpuid_xgetbv.c         run=x86
 fd_lookup_race.c               run
 getppid_moves.c                run
 poll_look.c                    run
+poll_same_files.c              run
 sigmask_race.c                 run
 signal_core.c                  run
 fp_env.c                       run

@@ -631,17 +631,22 @@ struct task {
     guest_addr_t futex_restart_uaddr;
     uint64_t futex_restart_wake_seq;
 
-    // Write-end of the notify pipe of the poll the task is currently blocked in
-    // (poll_wait), or -1. A thread blocked in real_poll_wait (kevent/epoll_wait)
+    // The bell (poll_bell_ring) of the poll or socket wait the task is currently
+    // blocked in, or -1. A thread blocked in real_poll_wait (kevent/epoll_wait)
     // can only be torn out of its host wait by a host signal, and SIGUSR1 is
     // shared with TLB/quiesce pokes, so a guest-signal SIGUSR1 can be coalesced
     // away or consumed in a window where it has no effect -- letting the host
     // wait run to its timeout and return 0 instead of EINTR. Guest-signal
-    // delivery writes a byte here in addition to SIGUSR1 so the poll wakes
-    // through its (non-lossy) notify pipe and re-checks pending. Guarded by
+    // delivery rings it in addition to SIGUSR1, and a bell stays rung until the
+    // wait has seen it, so the poll wakes and re-checks pending. Guarded by
     // sighand->lock: set/cleared by the waiter in poll_wait, read by the signal
     // sender in deliver_signal_unlocked_locked.
-    int poll_notify_fd;
+    int poll_bell;
+
+    // The polls this thread's poll(2) and select(2) wait with, kept for the next
+    // call (poll_to_wait_for in fs/poll.c). NULL in a slot: none, or in use.
+#define POLLS_KEPT 2
+    struct poll *_Atomic polls_kept[POLLS_KEPT];
 
     // The child this task's exec stand-in is waiting on (kernel/native_libc.c,
     // nlibc_exec_standin), or 0. A stand-in is ONLY that wait -- the program it

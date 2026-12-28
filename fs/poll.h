@@ -4,14 +4,16 @@
 
 struct real_poll {
     int fd;
+    // Rung to end a wait on `fd` (poll_bell_ring). On Darwin a kqueue is its
+    // own; elsewhere made by the first wait, and -1 until then.
+    int bell;
 };
 
 struct poll {
     struct list poll_fds;
     struct real_poll real;
-    int notify_pipe[2];
-    int waiters; // if nonzero, notify_pipe exists
-    bool notify_pending;
+    int waiters; // threads in poll_wait that have nothing to report yet
+    bool rung; // the bell has been rung for them, and not quietened
 
     // This is used to solve the race/UaF described here: https://lwn.net/Articles/520012/
     // thread 1: calls poll_wait, real_poll_wait returns an event with a pointer to a poll_fd
@@ -40,12 +42,25 @@ struct poll {
     // struct fd -- so a wakeup on a member can cascade to whoever is
     // polling the epoll fd itself (epoll-inside-epoll, e.g. systemd's
     // sd-event epoll watching libmount's mountinfo-monitor epoll). NULL
-    // for the transient polls poll(2)/select(2) build. Read/written under
+    // for the polls that poll(2) and select(2) wait with. Read/written under
     // this poll's lock; cleared by epoll_close before poll_destroy.
     struct fd *owner_fd;
 
     // A kernel thread's poll, which reports events alone (poll_take_events).
     bool events_only;
+
+    // Something was reported that only the host had said, and may not say again.
+    bool host_alone;
+
+    // Of a poll kept by a thread (poll_to_wait_for): the files the last call
+    // named, as it named them, and whether one has been closed since.
+    struct poll_want {
+        struct fd *fd;
+        int types;
+    } *wants;
+    unsigned wants_count, wants_room;
+    bool file_closed;
+    bool may_keep;
 
     lock_t lock;
 };
@@ -161,6 +176,16 @@ struct poll_event {
     struct fd *fd;
     int types;
 };
+
+// A bell ends a thread's wait on the host from another thread: a descriptor
+// that is readable from when it is rung until it is quietened, for everyone who
+// waits for it. On Darwin a kqueue with an event of its own, one descriptor
+// where a pipe is two and a third of the time to make. -1 with errno set when
+// it cannot be made; closed with close().
+int poll_bell_make(void);
+void poll_bell_ring(int bell);
+void poll_bell_quiet(int bell);
+
 struct poll *poll_create(void);
 // A kernel thread's: see poll_take_events.
 struct poll *poll_create_events_only(void);
@@ -205,6 +230,15 @@ void poll_forget_events(struct poll *poll, struct fd *fd, atomic_bool *quiet);
 // watches, noting each event against its registrations (fs/poll.c). Caller
 // holds poll->lock.
 void poll_drain_host_locked(struct poll *poll);
+// For poll(2) and select(2): a poll that watches these files, which the caller
+// has open, made or taken from those the thread keeps. Its callback is given the
+// struct fd. poll_keep afterwards, whatever poll_wait said.
+struct poll *poll_to_wait_for(const struct poll_want *wants, unsigned count);
+// The same if it is there already, or NULL.
+struct poll *poll_kept_for(const struct poll_want *wants, unsigned count);
+void poll_keep(struct poll *poll);
+// The thread is about to go.
+void poll_drop_kept(struct task *task);
 // You must ensure no other thread will add fds to this poll or wait on it. A
 // watched file closed or woken by another thread meanwhile is fine.
 void poll_destroy(struct poll *poll);

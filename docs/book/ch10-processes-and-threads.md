@@ -287,9 +287,9 @@ arrive as one. A wake that is merged into another wake is a wake that did not
 happen.
 
 The fix is to stop relying on a lossy channel for a message that matters:
-`poll_notify_fd` holds the write end of the notify pipe of whatever poll the
-task is currently blocked in, and guest-signal delivery writes a byte to it *in
-addition to* sending `SIGUSR1`. A pipe write is not coalesced.
+`poll_bell` names a bell in whatever poll the task is currently blocked in, and
+guest-signal delivery rings it *in addition to* sending `SIGUSR1`. A bell stays
+rung until the wait has seen it.
 
 The same family of problem shows up at thread creation, and the answer there is
 ordering rather than a second channel. `task_start` creates every thread with

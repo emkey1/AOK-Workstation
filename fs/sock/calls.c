@@ -1720,8 +1720,8 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         // SIGKILLed, every pthread_kill returned 0 to a distinct, correct,
         // started thread, yet only the first one or two ever ran the handler
         // and the rest slept on with SIGKILL pending. fs/poll.c already
-        // defends against this with the non-lossy notify pipe published below,
-        // and fs/real.c with a 100ms timeout. Publishing the pipe lets
+        // defends against this with a bell that stays rung, published below,
+        // and fs/real.c with a 100ms timeout. Publishing it lets
         // deliver_signal's existing poll_notify_poke() tear this wait out even
         // when the poke is lost, with no periodic wakeups, so an idle listener
         // still sleeps indefinitely.
@@ -1730,12 +1730,12 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         // directly in the host recvmsg/sendmsg, and socket_wait_ready()'s
         // infinite poll -- got the same treatment afterwards: the host
         // description is kept nonblocking (socket_force_host_nonblock) so all
-        // of them wait in socket_wait_ready, which publishes this same pipe.
+        // of them wait in socket_wait_ready, which publishes a bell the same way.
         // See socket_kill.c.
         //
         // Created lazily: a guest-O_NONBLOCK accept breaks at the first EAGAIN
-        // below and must not pay for a pipe it will never wait on.
-        int notify_pipe[2] = {-1, -1};
+        // below and must not pay for a bell it will never wait on.
+        int bell = -1;
 
         // sockrestart_end_listen_wait() and friends take locks that can
         // clobber errno, so the errno to report is carried in fail_errno and
@@ -1783,21 +1783,19 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
                 int cap_ms = (int) (POLL_WAKE_RECHECK_NS / 1000000L);
                 if (poll_timeout < 0 || poll_timeout > cap_ms)
                     poll_timeout = cap_ms;
-                if (notify_pipe[0] < 0 && pipe(notify_pipe) == 0) {
-                    fcntl(notify_pipe[0], F_SETFL, O_NONBLOCK);
-                    fcntl(notify_pipe[1], F_SETFL, O_NONBLOCK);
+                if (bell < 0 && (bell = poll_bell_make()) >= 0) {
                     // Same lock deliver_signal_unlocked_locked reads the fd
                     // under, so it can never observe a closed or reused one
                     // (cleared below before close).
                     lock(&current->sighand->lock, 0);
-                    current->poll_notify_fd = notify_pipe[1];
+                    current->poll_bell = bell;
                     unlock(&current->sighand->lock);
                 }
                 struct pollfd pfd[2];
                 int npfd = 1;
                 pfd[0] = (struct pollfd) { .fd = sock->real_fd, .events = POLLIN };
-                if (notify_pipe[0] >= 0) {
-                    pfd[1] = (struct pollfd) { .fd = notify_pipe[0], .events = POLLIN };
+                if (bell >= 0) {
+                    pfd[1] = (struct pollfd) { .fd = bell, .events = POLLIN };
                     npfd = 2;
                 }
                 sockrestart_begin_listen_wait(sock);
@@ -1830,16 +1828,13 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
                     socket_blocking_syscall_end();
                 }
                 sockrestart_end_listen_wait(sock);
-                // Drain the notify pipe so a single poke does not leave the
+                // Quieten the bell so a single poke does not leave the
                 // next poll instantly readable and spin the retry loop. The
                 // wake itself needs no interpretation: the retry re-runs the
                 // accept and then socket_blocking_syscall_begin's pre-sleep
                 // pending check, which is what actually reports the signal.
-                if (npfd == 2 && nready > 0 && (pfd[1].revents & POLLIN)) {
-                    char drain[64];
-                    while (read(notify_pipe[0], drain, sizeof drain) > 0)
-                        continue;
-                }
+                if (npfd == 2 && nready > 0 && (pfd[1].revents & POLLIN))
+                    poll_bell_quiet(bell);
                 bool resumed = sockrestart_should_restart_listen_wait(1);
                 if (nready < 0 && poll_errno == EINTR &&
                         !resumed && socket_guest_signal_pending()) {
@@ -1864,12 +1859,11 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         // Unpublish before closing so a concurrent deliver_signal (which reads
         // the fd under sighand->lock) can never poke a closed or reused fd.
         // Done before restoring fail_errno: lock() can clobber errno.
-        if (notify_pipe[0] >= 0) {
+        if (bell >= 0) {
             lock(&current->sighand->lock, 0);
-            current->poll_notify_fd = -1;
+            current->poll_bell = -1;
             unlock(&current->sighand->lock);
-            close(notify_pipe[0]);
-            close(notify_pipe[1]);
+            close(bell);
         }
         if (client < 0)
             errno = fail_errno;
