@@ -219,14 +219,6 @@ struct fd {
             // connection, which shares its listener's port, never does).
             bool inet_bound;
             bool listening; // listen() called: SO_ACCEPTCONN (Darwin can't report it)
-            // The host description is kept nonblocking whenever a guest call
-            // that may block has run on it, so no guest task can ever wedge
-            // unkillably inside a host recvmsg/sendmsg (fs/sock/wait.c
-            // socket_force_host_nonblock; the guest's own O_NONBLOCK lives in
-            // fd->flags and is what sock_getflags reports). Cached to keep the
-            // I/O fast path off fcntl; cleared by anything that writes the host
-            // flags behind our back, which makes the next call re-force.
-            bool host_nonblock;
             // SO_ERROR is read-and-clear at the host level: the first getsockopt()
             // to observe a nonzero value resets it to 0 for every later reader.
             // iSH's own internal readiness probes (see socket_tcp_connect_write_ready
@@ -560,6 +552,12 @@ struct fd {
     // the padding before `dir`, so no other field moves and the struct keeps
     // its size.
     uint8_t host_stdio;
+    // realfs, what shares its reads, and sockets: the host's descriptor has
+    // O_NONBLOCK, given it so that no guest task sleeps in a host read or
+    // recvmsg where nothing can reach it, and keeps it (realfs_force_nonblock).
+    // The guest's own O_NONBLOCK is in `flags`, and is what F_GETFL says. In
+    // that same padding.
+    _Atomic bool host_nonblock;
     DIR *dir;
     struct inode_data *inode;
     ino_t fake_inode;

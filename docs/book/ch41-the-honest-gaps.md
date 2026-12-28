@@ -229,6 +229,9 @@ guest owns from `fd->flags`, and with them the open-time flags the host's
 the `O_LARGEFILE` a 64-bit Linux adds to every open. `fcntl_getfl_flags` covers
 the idiom and checks each flag against Linux, 64- and 32-bit.
 
+Since December 2026 the access mode is not asked of the host either: every write
+looks at it, and AOK knows what the file was opened for.
+
 Two correct decisions, one wrong seam. That is the characteristic shape of a
 bug in a system this size, and it is why Chapter 40's rules are about *checking*
 rather than about care.

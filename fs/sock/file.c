@@ -1300,19 +1300,14 @@ static void sock_show_fdinfo(struct fd *fd, struct proc_data *buf) {
     proc_printf(buf, "scm_fds: %u\n", fds);
 }
 
+// Always open for both, as Linux's are, and the rest is the guest's own. The
+// host's O_NONBLOCK is not: sys_accept4_common keeps listening sockets
+// host-nonblocking forever so a guest accept can never wedge inside the host
+// accept(), and socket_force_host_nonblock does it to any that is read or
+// written. Nor is the host asked, since this is looked at by every call that
+// finds nothing there.
 static int sock_getflags(struct fd *fd) {
-    if (fd->real_fd < 0)
-        return fd->flags;
-    int flags = realfs_getflags(fd);
-    if (flags < 0)
-        return flags;
-    // The host O_NONBLOCK can deliberately diverge from the guest's:
-    // sys_accept4_common keeps listening sockets host-nonblocking forever so
-    // a guest accept can never wedge inside the host accept(). fd->flags
-    // carries the guest's own O_NONBLOCK for the open file description
-    // (maintained by realfs_setflags via f_install/F_SETFL/FIONBIO), so
-    // report that one, not the host's.
-    return (flags & ~O_NONBLOCK_) | (fd->flags & O_NONBLOCK_);
+    return O_RDWR_ | (fd->flags & (O_APPEND_ | O_NONBLOCK_));
 }
 
 static int sock_setflags(struct fd *fd, dword_t flags) {
@@ -1320,12 +1315,6 @@ static int sock_setflags(struct fd *fd, dword_t flags) {
         fd->flags = (fd->flags & ~(O_APPEND_ | O_NONBLOCK_)) | (flags & (O_APPEND_ | O_NONBLOCK_));
         return 0;
     }
-    // The single choke point for guest F_SETFL and FIONBIO (kernel/fs.c
-    // set_nonblock routes through fd_setflags), and realfs_setflags writes the
-    // guest's flags straight onto the host description -- which drops the
-    // O_NONBLOCK socket_force_host_nonblock() put there. Drop the cache with
-    // it so the next call that can block re-forces.
-    fd->socket.host_nonblock = false;
     return realfs_setflags(fd, flags);
 }
 

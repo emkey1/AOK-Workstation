@@ -365,12 +365,27 @@ static void realfs_maybe_dump_apt_http_request(struct fd *fd, const void *buf, s
 }
 
 // Make sure the host descriptor does not block, for the reason realfs_read
-// gives. It was F_GETFL and F_SETFL before every read and every write; the
-// flag is nearly always already there, and then asking is enough.
-static void realfs_force_nonblock(int real_fd) {
-    int flags = fcntl(real_fd, F_GETFL, 0);
-    if (flags >= 0 && !(flags & O_NONBLOCK))
-        (void) fcntl(real_fd, F_SETFL, flags | O_NONBLOCK);
+// gives. Once: the description is the guest's alone, and realfs_setflags, which
+// writes its flags, leaves this one there. Asking the host before every read and
+// write cost a pipe's as much as the read itself when several threads did it.
+// The host's own standard streams are the exception, whose flags belong as much
+// to whoever started AOK (a shell takes O_NONBLOCK off its terminal), so those
+// are asked about each time. A regular file never waits, whatever it says.
+//
+// The lock keeps the flag and what is said of it here together: a guest's
+// F_SETFL read before this set the flag, and written after, would take it away
+// with host_nonblock saying it is there.
+static pthread_mutex_t host_flags_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void realfs_force_nonblock(struct fd *fd) {
+    if (atomic_load_explicit(&fd->host_nonblock, memory_order_acquire) || S_ISREG(fd->type) || fd->real_fd < 0)
+        return;
+    pthread_mutex_lock(&host_flags_lock);
+    int flags = fcntl(fd->real_fd, F_GETFL, 0);
+    if (flags >= 0 && ((flags & O_NONBLOCK) || fcntl(fd->real_fd, F_SETFL, flags | O_NONBLOCK) == 0) &&
+            fd->host_stdio == 0)
+        atomic_store_explicit(&fd->host_nonblock, true, memory_order_release);
+    pthread_mutex_unlock(&host_flags_lock);
 }
 
 static int realfs_wait_readable(int real_fd) {
@@ -932,7 +947,7 @@ static ssize_t realfs_read_waiting(struct fd *fd, void *buf, size_t bufsize, boo
     size_t read_size = bufsize;
 
     if (!wait)
-        realfs_force_nonblock(fd->real_fd);
+        realfs_force_nonblock(fd);
     if (!wait || (fd->flags & O_NONBLOCK_)) {
         realfs_trace_io_enter("read", fd, read_size);
         ssize_t res = realfs_read_host(fd, buf, read_size, look);
@@ -959,7 +974,7 @@ static ssize_t realfs_read_waiting(struct fd *fd, void *buf, size_t bufsize, boo
     // by SIGKILL, since the guest's own signal delivery never gets to run.
     // Observed as the exact cause of a real, SIGKILL-proof stress-ng
     // pipeherd hang (every stuck thread's backtrace stopped right here).
-    realfs_force_nonblock(fd->real_fd);
+    realfs_force_nonblock(fd);
 
     // ATTEMPT FIRST, wait second. The loop used to call realfs_wait_readable()
     // before ever touching the fd, and that wait reports EINTR the moment a
@@ -1027,7 +1042,7 @@ ssize_t realfs_write_waiting(struct fd *fd, const void *buf, size_t bufsize, boo
         return 0;
 
     if (!wait)
-        realfs_force_nonblock(fd->real_fd);
+        realfs_force_nonblock(fd);
     if (!wait || (fd->flags & O_NONBLOCK_)) {
         ssize_t res = realfs_write_host(fd->real_fd, buf, bufsize);
         if (res < 0)
@@ -1042,7 +1057,7 @@ ssize_t realfs_write_waiting(struct fd *fd, const void *buf, size_t bufsize, boo
     // See the matching comment in realfs_read(): force non-blocking
     // idempotently and never restore it, since restoring races against
     // sibling tasks sharing this same open file description (fork()).
-    realfs_force_nonblock(fd->real_fd);
+    realfs_force_nonblock(fd);
 
     // ATTEMPT FIRST, wait second -- the fix for a native shell intermittently
     // reporting "echo: write error: Interrupted system call" (build 554).
@@ -2022,15 +2037,18 @@ int realfs_fsync(struct fd *fd) {
 // and the host's F_GETFL never keeps.
 #define REALFS_GUEST_FLAGS (O_APPEND_ | O_NONBLOCK_ | O_DIRECTORY_ | O_NOFOLLOW_ | O_LARGEFILE_ | O_TMPFILE_)
 
+// The access mode is the one it was opened with, which every write looks at: asked
+// of the host it was a call that several threads wait for each other in.
 int realfs_getflags(struct fd *fd) {
-    // Not the host's, which are the description it duplicates.
-    if (fd->realfs_own_offset)
-        return fd->flags & (O_ACCMODE_ | REALFS_GUEST_FLAGS);
+    return fd->flags & (O_ACCMODE_ | REALFS_GUEST_FLAGS);
+}
+
+// What the host's descriptor was opened for, for one that came from outside.
+int realfs_host_accmode(struct fd *fd) {
     int flags = fcntl(fd->real_fd, F_GETFL);
     if (flags < 0)
         return errno_map();
-    return (open_flags_fake_from_real(flags) & ~REALFS_GUEST_FLAGS) |
-        (fd->flags & REALFS_GUEST_FLAGS);
+    return open_flags_fake_from_real(flags) & O_ACCMODE_;
 }
 
 int realfs_setflags(struct fd *fd, dword_t flags) {
@@ -2041,9 +2059,21 @@ int realfs_setflags(struct fd *fd, dword_t flags) {
         fd->flags = (fd->flags & ~(O_APPEND_ | O_NONBLOCK_)) | (flags & (O_APPEND_ | O_NONBLOCK_));
         return 0;
     }
-    int ret = fcntl(fd->real_fd, F_SETFL, open_flags_real_from_fake(flags));
-    if (ret < 0)
-        return errno_map();
+    // The host's O_NONBLOCK stays once it is there, whatever the guest's does:
+    // another thread may be about to read, having seen it (realfs_force_nonblock)
+    // or the guest's own, and would sleep in the host, where no signal reaches
+    // it. One that a guest gave a socket is not counted on, because a connect
+    // that is to wait does it in the host for some.
+    int host = open_flags_real_from_fake(flags);
+    pthread_mutex_lock(&host_flags_lock);
+    if (atomic_load_explicit(&fd->host_nonblock, memory_order_relaxed))
+        host |= O_NONBLOCK;
+    int err = fcntl(fd->real_fd, F_SETFL, host) < 0 ? errno_map() : 0;
+    if (err == 0 && (host & O_NONBLOCK) && fd->host_stdio == 0 && !S_ISSOCK(fd->type))
+        atomic_store_explicit(&fd->host_nonblock, true, memory_order_release);
+    pthread_mutex_unlock(&host_flags_lock);
+    if (err < 0)
+        return err;
     fd->flags = (fd->flags & ~(O_APPEND_ | O_NONBLOCK_)) | (flags & (O_APPEND_ | O_NONBLOCK_));
     return 0;
 }

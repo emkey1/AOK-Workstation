@@ -435,7 +435,7 @@ static struct fd *open_fd_from_actual_fd(int fd_no) {
     }
     fd->real_fd = fd_no;
     fd->dir = NULL;
-    int flags = realfs_getflags(fd);
+    int flags = realfs_host_accmode(fd);
     if (flags >= 0)
         fd->flags = flags;
     realfs_fstat(fd, &fd->stat);

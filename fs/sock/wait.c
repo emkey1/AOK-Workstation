@@ -399,20 +399,11 @@ void socket_blocking_syscall_end(void) {
 // The flag is a property of the open file description, so this deliberately
 // diverges from the guest's O_NONBLOCK; fd->flags carries the guest's own and
 // sock_getflags() reports that one, so the divergence is invisible. Same
-// treatment sys_accept4_common gives listening sockets. Cached because this
-// sits on the I/O fast path: the cache is cleared by sock_setflags() and by
-// sys_connect_common()'s host-flag restore, the two places that write the host
-// flags behind our back, so the next call re-forces.
+// treatment sys_accept4_common gives listening sockets. Asked of the host once
+// (fd->host_nonblock), and forgotten by sys_connect_common()'s host-flag
+// restore, which writes the host's flags itself, so the next call re-forces.
 void socket_force_host_nonblock(struct fd *sock) {
-    if (sock->socket.host_nonblock || sock->real_fd < 0)
-        return;
-    int host_fl = fcntl(sock->real_fd, F_GETFL, 0);
-    if (host_fl < 0)
-        return;
-    if (!(host_fl & O_NONBLOCK) &&
-            fcntl(sock->real_fd, F_SETFL, host_fl | O_NONBLOCK) < 0)
-        return;
-    sock->socket.host_nonblock = true;
+    realfs_force_nonblock(sock);
 }
 
 // A call that began trying again and has not been seen to give up: it got

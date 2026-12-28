@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-817 C programs in `tests/manual/`, of which **756 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+818 C programs in `tests/manual/`, of which **757 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -355,6 +355,7 @@ does not say what it is for.
 | `netlink_route.c` | yes | netlink_route.c — self-checking regression lock for AF_NETLINK rtnetlink dumps issued through the bare read()/write() (and readv()/writev()) path. |
 | `netns_basic.c` | yes | Network namespaces: a network of a process's own -- which, for a sandbox, means none. |
 | `netns_veth.c` | yes | A second interface in a network namespace: veth pairs and dummy links. |
+| `nonblock_flips.c` | yes | O_NONBLOCK turned on and off by one thread while another reads or writes the same pipe or socket: the call waits or says EAGAIN by the flag as it... |
 | `notify_parent_cldstop.c` | yes | notify_parent_cldstop.c -- a child's stop and continue, and a tracee's ptrace stops, are announced with SIGCHLD, whatever signal the child was... |
 | `ntsync_objects.c` | yes | ntsync_objects.c -- /dev/ntsync: Windows NT's semaphores, mutexes and events, which Wine uses for its waits and signals (kernel/ntsync.c). |
 | `null_call_siginfo.c` | yes | A call through NULL is SIGSEGV with si_code SEGV_MAPERR and si_addr 0, as it is on Linux on every architecture. |

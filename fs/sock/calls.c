@@ -1393,7 +1393,7 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
         // begin with, so it cannot be undoing socket_force_host_nonblock() --
         // but it is a host-flag write, so drop the cache rather than reason
         // about it from a distance.
-        sock->socket.host_nonblock = false;
+        sock->host_nonblock = false;
     }
     if (err < 0) {
         int host_errno = host_unreachable_errno((struct sockaddr *) &sockaddr, errno);
