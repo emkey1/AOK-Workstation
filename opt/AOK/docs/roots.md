@@ -185,7 +185,9 @@ its `apt` and its desktop work, sees your home and the same system you do
 ([native-companion.md](native-companion.md)).
 
 A script that lives in another root runs inside that root too, with that
-root's interpreter, when the mode is Run Inside Their Root.
+root's interpreter, when the mode is Run Inside Their Root. It can be named
+through a link that only leads somewhere in there (`/usr/bin/vi` ->
+`/etc/alternatives/vi`).
 
 ## `mount-root.sh`: turning a root into a real chroot target
 

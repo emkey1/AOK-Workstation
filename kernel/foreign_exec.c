@@ -438,6 +438,16 @@ bool foreign_exec_split(const char *path, char *root, size_t root_size, const ch
     return true;
 }
 
+bool foreign_exec_inside(const char *root) {
+    char path[MAX_PATH];
+    lock(&current->fs->lock, 0);
+    struct fd *dir = fd_retain(current->fs->root);
+    unlock(&current->fs->lock);
+    bool inside = generic_getpath(dir, path) == 0 && strcmp(path, root) == 0;
+    fd_close(dir);
+    return inside;
+}
+
 struct fd *foreign_exec_lookup_root_begin(const char *root) {
     struct fd *dir = fs_open_dir(root);
     if (IS_ERR(dir))

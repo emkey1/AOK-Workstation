@@ -51,6 +51,9 @@ int foreign_exec_enter_root(const char *root, struct foreign_exec *fx);
 struct fd *foreign_exec_lookup_root_begin(const char *root);
 void foreign_exec_lookup_root_end(struct fd *old_root);
 
+// Whether the task's root is ROOT ("/AOK/roots/<name>") already.
+bool foreign_exec_inside(const char *root);
+
 // The exec failed after foreign_exec_interp: put the task's root and cwd back.
 void foreign_exec_undo(struct foreign_exec *fx);
 // Release what FX holds, after success or failure.

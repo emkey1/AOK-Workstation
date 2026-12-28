@@ -319,21 +319,31 @@ static int __do_execve_body(const struct exec_file *exe, struct exec_args argv, 
     struct fd *fd = open_exec(exe->at, exe->name, exe->flags, &stat);
     // A program inside another root that does not open from here: look again
     // from inside that root (kernel/foreign_exec.c).
-    char foreign_root[MAX_PATH];
+    // Usually a link: /etc/alternatives/nethack is a path in there.
+    char foreign_root[MAX_PATH], foreign_file[MAX_PATH];
     const char *foreign_rest = NULL;
     if (IS_ERR(fd) && PTR_ERR(fd) == _ENOENT && exe->at == AT_PWD && exe->name[0] == '/' &&
             foreign_exec_split(exe->name, foreign_root, sizeof(foreign_root), &foreign_rest)) {
         if (foreign_exec_get_mode() == FOREIGN_EXEC_ROOT) {
             if (foreign_exec_enter_root(foreign_root, foreign) == 0) {
                 fd = open_exec(AT_PWD, foreign_rest, exe->flags, &stat);
+                // The task is in that root now, where the name it was given
+                // is not there: a script's interpreter has to be told the
+                // name in there, and AT_EXECFN says the same.
                 if (IS_ERR(fd))
                     foreign_exec_undo(foreign);
+                else
+                    file = foreign_rest;
             }
         } else {
             struct fd *old_root = foreign_exec_lookup_root_begin(foreign_root);
             if (!IS_ERR(old_root)) {
                 fd = open_exec(AT_PWD, foreign_rest, exe->flags, &stat);
                 foreign_exec_lookup_root_end(old_root);
+                // This one runs out here, where the name still leads nowhere.
+                // The file itself, with the links followed, can be opened.
+                if (!IS_ERR(fd) && generic_getpath(fd, foreign_file) == 0)
+                    file = foreign_file;
             }
         }
     }

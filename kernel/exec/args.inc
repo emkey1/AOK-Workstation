@@ -517,7 +517,8 @@ static int shebang_exec(struct fd *fd, const char *file, struct exec_args argv, 
     // against this root's files. The task moves in first, the interpreter is
     // opened there, and the script is named by its path in there. If the
     // root has no such interpreter the move is taken back and the exec goes
-    // on as it would have.
+    // on as it would have. A task already in that root stays as it is: `file`
+    // is the script's name in there.
     struct foreign_exec foreign = {0};
     char script_path[MAX_PATH], foreign_root[MAX_PATH];
     const char *foreign_rest = NULL;
@@ -525,7 +526,8 @@ static int shebang_exec(struct fd *fd, const char *file, struct exec_args argv, 
     struct fd *interpreter_fd = NULL;
     bool script_is_foreign = interpreter[0] == '/' &&
             generic_getpath(fd, script_path) == 0 &&
-            foreign_exec_split(script_path, foreign_root, sizeof(foreign_root), &foreign_rest);
+            foreign_exec_split(script_path, foreign_root, sizeof(foreign_root), &foreign_rest) &&
+            !foreign_exec_inside(foreign_root);
     if (script_is_foreign && foreign_exec_get_mode() == FOREIGN_EXEC_ROOT &&
             foreign_exec_enter_root(foreign_root, &foreign) == 0) {
         interpreter_fd = open_exec(AT_PWD, interpreter, 0, &interpreter_stat);

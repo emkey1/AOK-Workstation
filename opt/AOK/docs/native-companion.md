@@ -48,7 +48,11 @@ and, as for any root entered this way, `/proc`, `/sys`, `/dev`, `/run` and
   password, so a file in the shared `/home` has one owner and `sudo` asks the
   same question.
 - **A script that lives in the companion runs inside it**, with the
-  companion's interpreter, whatever its `#!` line names.
+  companion's interpreter, whatever its `#!` line names. So does a command
+  that is a link to a path of the companion's own, as Debian's alternatives
+  make `nethack` and `vim`. From this root such a link leads nowhere, so zsh
+  runs the command but `which` and completion do not list it, and `sh` says
+  "not found": there, use the path it leads to, under `/AOK/roots/<name>`.
 
 ## Costs
 

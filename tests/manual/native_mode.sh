@@ -211,10 +211,26 @@ case "${1:-}" in
     chmod 755 $O/usr/local/bin/nm_script $O/usr/local/bin/nm_env
     check foreign_script_inside "devuan /usr/local/bin/nm_script a" "$($O/usr/local/bin/nm_script a 2>&1)"
     check foreign_script_env "perl /usr/local/bin/nm_env" "$($O/usr/local/bin/nm_env 2>&1)"
+    # The same by a link that leads somewhere only in there, which is what
+    # /etc/alternatives makes of a command: vi, awk, nethack. The interpreter
+    # was handed the name from out here, and could not open it (2026-12-28).
+    mkdir -p $O/etc/alternatives
+    ln -sf /usr/local/bin/nm_script $O/etc/alternatives/nm_link
+    ln -sf /etc/alternatives/nm_link $O/usr/local/bin/nm_link
+    cp $O/usr/bin/printf $O/usr/local/bin/nm_prog
+    ln -sf /usr/local/bin/nm_prog $O/usr/local/bin/nm_elf
+    check foreign_link_is_dangling_here dangling "$([ -e $O/usr/local/bin/nm_link ] && echo leads || echo dangling)"
+    check foreign_link_script "devuan /usr/local/bin/nm_link a" "$($O/usr/local/bin/nm_link a 2>&1)"
+    check foreign_link_elf ran "$($O/usr/local/bin/nm_elf ran 2>&1)"
+    # A script that a program in there starts, which is in its own root.
+    check foreign_script_from_inside "devuan /usr/local/bin/nm_link b" \
+        "$($O/bin/sh -c '/usr/local/bin/nm_link b' 2>&1)"
     echo libs > /proc/ish/foreign_exec
+    check foreign_libs_link_script "aok-native $O/usr/local/bin/nm_script a" "$($O/usr/local/bin/nm_link a 2>&1)"
     check foreign_libs_script_here "aok-native $O/usr/local/bin/nm_script a" "$($O/usr/local/bin/nm_script a 2>&1)"
     echo root > /proc/ish/foreign_exec
-    rm -f $O/usr/local/bin/nm_script $O/usr/local/bin/nm_env
+    rm -f $O/usr/local/bin/nm_script $O/usr/local/bin/nm_env $O/usr/local/bin/nm_link \
+        $O/usr/local/bin/nm_elf $O/usr/local/bin/nm_prog $O/etc/alternatives/nm_link
     # setup-companion.sh offers an installed Devuan arm64 filesystem before
     # downloading one (issue #647), and the policy-rc.d it writes tells being
     # entered from here from being booted by whether / is pid 1's root.
