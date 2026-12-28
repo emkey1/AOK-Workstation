@@ -170,6 +170,26 @@ static void signal_handler_mask_set(const struct sigaction_ *action, int sig) {
     current->blocked = blocked & ~UNBLOCKABLE_MASK;
 }
 
+// The handler's frame cannot be written: its stack is gone, full or read-only. That
+// is a SIGSEGV of its own (Linux's force_sigsegv), and one the program may handle,
+// on another stack than this one: a stack that grew too far is told that way. It is
+// taken as the next signal. Only a SIGSEGV whose own handler has no stack, and one
+// ignored or blocked, ends the program.
+//
+// Call it with nothing of the task's registers or mask changed yet: the frame of
+// that SIGSEGV is of the code this signal interrupted.
+static void signal_frame_failed(struct sighand *sighand, int sig, guest_addr_t sp) {
+    struct sigaction_ *action = &sighand->action[SIGSEGV_];
+    if (sig == SIGSEGV_ || action->handler == SIG_IGN_ || sigset_has(current->blocked, SIGSEGV_)) {
+        *action = (struct sigaction_) {.handler = SIG_DFL_};
+        sigset_del(&current->blocked, SIGSEGV_);
+    }
+    if (action->handler == SIG_DFL_)
+        printk("WARNING: %d(%s) has no stack for its handler of signal %d at %#llx, and ends\n",
+               current->pid, current->comm, sig, (unsigned long long) sp);
+    deliver_signal_unlocked_locked(current, sighand, SIGSEGV_, (struct siginfo_) {.code = SI_KERNEL_}, false);
+}
+
 static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
     int sig = info->sig;
     STRACE("%d receiving signal %d\n", current->pid, sig);
@@ -213,7 +233,11 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
             do_exit_group(sig);
     }
 
-    struct sigaction_ *action = &sighand->action[info->sig];
+    // Once is before anything can go wrong with it, and only the handler goes: the
+    // flags and the mask stay to be read back, as on Linux.
+    const struct sigaction_ taken = sighand->action[info->sig], *action = &taken;
+    if (action->flags & SA_RESETHAND_)
+        sighand->action[info->sig].handler = SIG_DFL_;
 
     // A handler is about to run. If the syscall it interrupted was rewound to
     // restart, this is where Linux's handle_signal settles whether it still
@@ -263,18 +287,10 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
 
     guest_addr_t sp = current_user_sp(current);
     bool to_altstack = false;
-    if (guest_abi_is_64bit(current->abi)) {
-        // amd64 and arm64: architected behavior — the altstack is used
-        // only when the action asks for it.
-        if ((action->flags & SA_ONSTACK_) && current->altstack && !is_on_altstack(sp, current))
-            to_altstack = true;
-    } else {
-        // Preserve longstanding i386 behavior. Existing 32-bit userspace in
-        // this tree has historically run all handlers on the altstack when
-        // one is configured, regardless of SA_ONSTACK.
-        if (current->altstack && !is_on_altstack(sp, current))
-            to_altstack = true;
-    }
+    // Only when the action asks for it, on every architecture. i386 used to take the
+    // alternate stack for every handler, as soon as there was one.
+    if ((action->flags & SA_ONSTACK_) && current->altstack && !is_on_altstack(sp, current))
+        to_altstack = true;
     // amd64's red zone is skipped on the stack the signal interrupted, not
     // on an altstack it switches to (Linux's get_sigframe).
     if (current->abi == GUEST_ABI_AMD64 && !to_altstack && !xsave_extra && sp > 128)
@@ -288,6 +304,8 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
 
         sp -= sizeof(frame);
         sp &= ~0xfull; // AAPCS64: SP 16-byte aligned at all public interfaces
+        if (user_write(sp, &frame, sizeof(frame)))
+            return signal_frame_failed(sighand, info->sig, sp);
 
         current->cpu.arm64_sp = sp;
         current->cpu.arm64_pc = action->handler;
@@ -312,17 +330,6 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
 
         signal_handler_mask_set(action, info->sig);
 
-        if (user_write(sp, &frame, sizeof(frame))) {
-            // See the amd64 path below: kill like Linux force_sigsegv
-            // instead of self-deadlocking through deliver_signal.
-            printk("WARNING: failed to install arm64 frame for %d at %#llx, killing\n",
-                   info->sig, (unsigned long long) sp);
-            unlock(&sighand->lock);
-            do_exit_group(SIGSEGV_);
-        }
-
-        if (action->flags & SA_RESETHAND_)
-            *action = (struct sigaction_) {.handler = SIG_DFL_};
         return;
     }
 
@@ -332,6 +339,8 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
         sp -= sizeof(frame);
         sp &= ~0xfull; // RISC-V psABI: SP 16-byte aligned
         frame.v.datap = sp + offsetof(struct rt_sigframe_riscv64, v.vregs);
+        if (user_write(sp, &frame, sizeof(frame)))
+            return signal_frame_failed(sighand, info->sig, sp);
 
         current->cpu.riscv64_regs[riscv64_sp] = sp;
         current->cpu.riscv64_pc = action->handler;
@@ -348,15 +357,6 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
 
         signal_handler_mask_set(action, info->sig);
 
-        if (user_write(sp, &frame, sizeof(frame))) {
-            printk("WARNING: failed to install riscv64 frame for %d at %#llx, killing\n",
-                   info->sig, (unsigned long long) sp);
-            unlock(&sighand->lock);
-            do_exit_group(SIGSEGV_);
-        }
-
-        if (action->flags & SA_RESETHAND_)
-            *action = (struct sigaction_) {.handler = SIG_DFL_};
         return;
     }
 
@@ -370,6 +370,12 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
         // bctrl, with CTR and (ELFv2) r12 its address.
         guest_addr_t newsp = sp - PPC64_SIGNAL_FRAMESIZE;
         qword_t back_chain = current->cpu.ppc64_gpr[1];
+        // Not the abigap: it is the interrupted code's red zone (288 bytes
+        // below r1, where a leaf function keeps the registers it saves --
+        // musl's pthread_sigmask its r31), reserved and never written.
+        if (user_write(sp, &frame, offsetof(struct rt_sigframe_ppc64, abigap)) ||
+                user_put(newsp, back_chain))
+            return signal_frame_failed(sighand, info->sig, sp);
         current->cpu.ppc64_gpr[1] = newsp;
         current->cpu.ppc64_gpr[3] = info->sig;
         if (action->flags & SA_SIGINFO_) {
@@ -388,19 +394,6 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
 
         signal_handler_mask_set(action, info->sig);
 
-        // Not the abigap: it is the interrupted code's red zone (288 bytes
-        // below r1, where a leaf function keeps the registers it saves --
-        // musl's pthread_sigmask its r31), reserved and never written.
-        if (user_write(sp, &frame, offsetof(struct rt_sigframe_ppc64, abigap)) ||
-                user_put(newsp, back_chain)) {
-            printk("WARNING: failed to install ppc64 frame for %d at %#llx, killing\n",
-                   info->sig, (unsigned long long) sp);
-            unlock(&sighand->lock);
-            do_exit_group(SIGSEGV_);
-        }
-
-        if (action->flags & SA_RESETHAND_)
-            *action = (struct sigaction_) {.handler = SIG_DFL_};
         return;
     }
 
@@ -434,6 +427,10 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
         // copy in the ucontext.
         frame.uc.mcontext.fpstate = buf_fx ? buf_fx : sp + offsetof(struct rt_sigframe_amd64, uc.fpregs_mem);
 
+        if (x86_frame_overruns_altstack(to_altstack, sp) || user_write(sp, &frame, frame_size) ||
+                (buf_fx && x86_write_mathframe(buf_fx, false, &current->cpu)))
+            return signal_frame_failed(sighand, info->sig, sp);
+
         current->cpu.amd64_regs[amd64_rsp] = sp;
         current->cpu.esp = (dword_t) sp;
         current->cpu.amd64_rip = action->handler;
@@ -447,22 +444,8 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
 
         signal_handler_mask_set(action, info->sig);
 
-        if (x86_frame_overruns_altstack(to_altstack, sp) ||
-                user_write(sp, &frame, frame_size) || (buf_fx && x86_write_mathframe(buf_fx, false, &current->cpu))) {
-            // The handler can't run (the stack is unwritable or gone). Linux
-            // force_sigsegv kills with SIG_DFL here. Calling deliver_signal
-            // would self-deadlock: receive_signals already holds
-            // sighand->lock and deliver_signal takes it again.
-            printk("WARNING: failed to install amd64 frame for %d at %#llx, killing\n",
-                   info->sig, (unsigned long long) sp);
-            unlock(&sighand->lock);
-            do_exit_group(SIGSEGV_);
-        }
         x86_signal_handler_fpu_init(&current->cpu);
         x86_signal_handler_flags_init(&current->cpu);
-
-        if (action->flags & SA_RESETHAND_)
-            *action = (struct sigaction_) {.handler = SIG_DFL_};
         return;
     }
 
@@ -479,10 +462,6 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
         setup_sigframe(info, &frame.sigframe);
         frame_size = sizeof(frame.sigframe);
     }
-
-    // set up registers for signal handler
-    current->cpu.eax = info->sig;
-    current->cpu.eip = action->handler;
 
     if (xsave_extra) {
         // do as the kernel does
@@ -506,34 +485,32 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
     sp -= frame_size;
     // align sp + 4 on a 16-byte boundary because that's what the abi says
     sp = ((sp + 4) & ~0xf) - 4;
-    current->cpu.esp = sp;
-
-    signal_handler_mask_set(action, info->sig);
 
     // these have to be filled in after the location of the frame is known
     if (need_siginfo) {
         frame.rt_sigframe.pinfo = sp + offsetof(struct rt_sigframe_, info);
         frame.rt_sigframe.puc = sp + offsetof(struct rt_sigframe_, uc);
-        current->cpu.edx = frame.rt_sigframe.pinfo;
-        current->cpu.ecx = frame.rt_sigframe.puc;
     }
 
     // install frame
     if (x86_frame_overruns_altstack(to_altstack, sp) || user_write(sp, &frame, frame_size) ||
             (buf_fx ? x86_write_mathframe(buf_fx, true, &current->cpu)
-                    : user_write(fpstate_addr, &fpstate, sizeof(fpstate)))) {
-        // See the amd64 path above: kill like Linux force_sigsegv instead of
-        // re-taking sighand->lock via deliver_signal and self-deadlocking.
-        printk("WARNING: failed to install frame for %d at %#x, killing\n", info->sig, sp);
-        unlock(&sighand->lock);
-        do_exit_group(SIGSEGV_);
+                    : user_write(fpstate_addr, &fpstate, sizeof(fpstate))))
+        return signal_frame_failed(sighand, info->sig, sp);
+
+    // set up registers for signal handler
+    current->cpu.eax = info->sig;
+    current->cpu.eip = action->handler;
+    current->cpu.esp = sp;
+    if (need_siginfo) {
+        current->cpu.edx = frame.rt_sigframe.pinfo;
+        current->cpu.ecx = frame.rt_sigframe.puc;
     }
+
+    signal_handler_mask_set(action, info->sig);
     x86_signal_handler_fpu_init(&current->cpu);
     x86_signal_handler_flags_init(&current->cpu);
     i386_sreg_signal_enter(&current->cpu);
-
-    if (action->flags & SA_RESETHAND_)
-        *action = (struct sigaction_) {.handler = SIG_DFL_};
 }
 
 void signal_delivery_stop(int sig, struct siginfo_ *info) {

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-828 C programs in `tests/manual/`, of which **767 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+829 C programs in `tests/manual/`, of which **768 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -528,6 +528,7 @@ does not say what it is for.
 | `signal_group_blocked_eintr.c` | yes | A process-directed signal must not interrupt a thread that blocks it. |
 | `signal_handler_mask.c` | yes | signal_handler_mask.c -- a handler's mask is in force for the rest of the delivery pass that started it. |
 | `signal_ignored_restart.c` | yes | signal_ignored_restart.c -- a signal whose delivery does nothing (SIGCHLD left at SIG_DFL) never fails another thread's restartable syscall with... |
+| `signal_no_stack.c` | yes | A handler whose stack cannot be written is a SIGSEGV, which may have a handler too. |
 | `signal_poll.c` | yes | Signals interrupting poll, select, pselect and ppoll on a waiter thread, the masks pselect and ppoll install, and a pipe's write readiness through... |
 | `signal_process_target.c` | yes | Where a signal aimed at a PROCESS actually lands, and what a shared pending queue must preserve. |
 | `signal_process_wake_one.c` | yes | signal_process_wake_one.c -- a signal sent to a PROCESS interrupts the one thread that takes it, and no other. |

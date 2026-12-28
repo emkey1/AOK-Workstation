@@ -173,6 +173,7 @@ opened_for_reading.c           run
 sigaction_rules.c              run
 sigmask_race.c                 run
 signal_core.c                  run
+signal_no_stack.c              run
 fp_env.c                       run
 signal_restart.c               run
 signal_restart_coverage.c      run
