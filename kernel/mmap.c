@@ -2331,13 +2331,49 @@ dword_t sys_mbind_guest(guest_addr_t UNUSED(addr), qword_t UNUSED(len), int_t UN
     return 0;
 }
 
-long sys_get_mempolicy(int *UNUSED(mode), unsigned long *UNUSED(nodemask), unsigned long UNUSED(maxnode), void *UNUSED(addr), unsigned long UNUSED(flags)) {
+// One node, number 0, and the default policy everywhere: what Linux answers on a
+// machine with one, to a program that never set another. (Setting one is accepted
+// and changes nothing.) This used to say success and write nothing, which left the
+// caller reading its own uninitialised mode.
+#define MPOL_F_NODE_ 1
+#define MPOL_F_ADDR_ 2
+#define MPOL_F_MEMS_ALLOWED_ 4
+long sys_get_mempolicy_guest(guest_addr_t mode_addr, guest_addr_t nodemask_addr, qword_t maxnode,
+        guest_addr_t addr, qword_t flags) {
+    if (nodemask_addr != 0 && maxnode < 1)
+        return _EINVAL;
+    if (flags & ~(qword_t) (MPOL_F_NODE_ | MPOL_F_ADDR_ | MPOL_F_MEMS_ALLOWED_))
+        return _EINVAL;
+    bool allowed = flags & MPOL_F_MEMS_ALLOWED_;
+    if (allowed && (flags & (MPOL_F_NODE_ | MPOL_F_ADDR_)))
+        return _EINVAL;
+    if (flags & MPOL_F_ADDR_) {
+        mem_read_lock_quiesce_aware(current->mem);
+        bool mapped = mem_pt(current->mem, PAGE(addr)) != NULL || mem_lazy_find(current->mem, PAGE(addr)) != NULL;
+        mem_read_unlock_quiesce_aware(current->mem);
+        if (!mapped)
+            return _EFAULT;
+    } else if (!allowed && (addr != 0 || (flags & MPOL_F_NODE_))) {
+        return _EINVAL; // which node is only asked of an address
+    }
+    dword_t mode = 0; // MPOL_DEFAULT, or node 0
+    if (mode_addr != 0 && user_put(mode_addr, mode))
+        return _EFAULT;
+    if (nodemask_addr != 0) {
+        // copy_nodes_to_user: whole longs, cleared past the node there is.
+        size_t word = guest_abi_is_64bit(current->abi) ? 8 : 4;
+        qword_t bytes = (maxnode - 1 + word * 8 - 1) / (word * 8) * word;
+        if (bytes > PAGE_SIZE)
+            return _EINVAL;
+        byte_t nodes[PAGE_SIZE] = {allowed ? 1 : 0};
+        if (bytes != 0 && user_write(nodemask_addr, nodes, bytes))
+            return _EFAULT;
+    }
     return 0;
 }
 
-long sys_get_mempolicy_guest(guest_addr_t UNUSED(mode_addr), guest_addr_t UNUSED(nodemask_addr),
-        qword_t UNUSED(maxnode), guest_addr_t UNUSED(addr), qword_t UNUSED(flags)) {
-    return 0;
+dword_t sys_get_mempolicy(addr_t mode_addr, addr_t nodemask_addr, dword_t maxnode, addr_t addr, dword_t flags) {
+    return (dword_t) sys_get_mempolicy_guest(mode_addr, nodemask_addr, maxnode, addr, flags);
 }
 
 long sys_set_mempolicy(int UNUSED(mode), const unsigned long *UNUSED(nodemask), unsigned long UNUSED(maxnode)) {

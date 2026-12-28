@@ -205,6 +205,11 @@ static bool syscall_is_logged_stub(syscall_t syscall) {
     return syscall == (syscall_t) syscall_stub;
 }
 
+static bool syscall_is_stub(syscall_t syscall) {
+    return syscall == (syscall_t) syscall_stub || syscall == (syscall_t) syscall_stub_silent ||
+        syscall == (syscall_t) syscall_success_stub;
+}
+
 static bool syscall_result_is_errno(dword_t result) {
     sdword_t signed_result = (sdword_t) result;
     return signed_result < 0 && signed_result >= -4095;
@@ -1610,14 +1615,24 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
             ptrace_syscall_stop(cpu);
         return;
     }
-    if (!marshal_syscall_args_legacy(dispatch->numbering, syscall_num, raw_args, args)) {
+    // A call AOK does not have looks at none of its arguments, and answers ENOSYS (or
+    // success) whatever they are. perf_event_open and bpf take a pointer first, which
+    // on a 64-bit guest does not fit below: a program asking whether they are there
+    // was killed for asking.
+    if (syscall_is_stub(syscall)) {
+        memset(args, 0, sizeof(args));
+    } else if (!marshal_syscall_args_legacy(dispatch->numbering, syscall_num, raw_args, args)) {
         printk("ERROR: %d(%s) %s syscall %llu needs full-width args before it can be emulated "
                "(args %#llx %#llx %#llx %#llx %#llx %#llx)\n",
                current->pid, current->comm, dispatch->name, syscall_num,
                (unsigned long long) raw_args[0], (unsigned long long) raw_args[1],
                (unsigned long long) raw_args[2], (unsigned long long) raw_args[3],
                (unsigned long long) raw_args[4], (unsigned long long) raw_args[5]);
-        deliver_signal(current, SIGSYS_, SIGINFO_NIL);
+        // Not SIGSYS, for the reason given above for a number out of range.
+        dispatch->syscall_result(cpu, _ENOSYS);
+        if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
+                current->ptrace.syscall_stopped)
+            ptrace_syscall_stop(cpu);
         return;
     }
 

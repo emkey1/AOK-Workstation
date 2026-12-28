@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-831 C programs in `tests/manual/`, of which **770 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+833 C programs in `tests/manual/`, of which **772 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -67,6 +67,7 @@ does not say what it is for.
 | `blocked_wait_state.c` | yes | blocked_wait_state -- a task blocked in epoll_wait, msgrcv, msgsnd, semop, semtimedop, io_getevents or a FUSE request is asleep, as Linux says it is. |
 | `brk_mremap_edges.c` | yes | brk_mremap_edges.c -- the edges of brk, munmap and mremap: what stays mapped when the break comes down to the middle of a page, and what a call... |
 | `call_edges.c` | yes | Answers of older calls that were wrong in AOK, each found by asking Linux 6.18 the same thing (this passes there): |
+| `call_not_there.c` | yes | Asking whether a system call is there never ends the program. |
 | `capget_calls.c` | yes | capget(2): whose capabilities it tells, and what it says with no place to put them. |
 | `cat.c` | — | A minimal cat: a file named on the command line, or stdin, copied to stdout through stdio. |
 | `cgroup2_live.c` | yes | cgroup2's cgroup.procs, cgroup.threads and cgroup.events describe the live process table, and cgroup.events raises IN_MODIFY when it changes. |
@@ -228,6 +229,7 @@ does not say what it is for.
 | `futex_shared_mapping.c` | yes | futex_shared_mapping: a futex in shared memory is one futex, whichever mapping, descriptor or process reaches the word. |
 | `futex_timeout_duration.c` | yes | A futex timeout has to last as long as it was asked to last. |
 | `futex_validation.c` | yes | Three things futex(2) got wrong about its own arguments. |
+| `get_mempolicy_answers.c` | yes | get_mempolicy writes what it says it knows. |
 | `getdents.c` | — | The current directory's raw getdents64 records written to stdout, to compare their layout byte for byte. |
 | `getpeername_smallbuf.c` | yes | getpeername()/getsockname() with a small or zero-length caller buffer. |
 | `getppid_moves.c` | yes | getppid after everything that changes a process's parent, or which of its threads stands for it. The number is kept with the process and is not... |

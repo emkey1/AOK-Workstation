@@ -171,6 +171,8 @@ shared_between_threads.c       run
 pipe_whole_writes.c            run
 opened_for_reading.c           run
 sigaction_rules.c              run
+call_not_there.c               run
+get_mempolicy_answers.c        run
 sigmask_race.c                 run
 signal_core.c                  run
 signal_no_stack.c              run
