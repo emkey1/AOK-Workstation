@@ -477,6 +477,7 @@ pidns_basic.c                  run
 setns_sandbox.c                run
 netns_basic.c                  run
 netns_veth.c                   run
+tcp_cork.c                     run
 splice_short.c                 run
 connect_refused_adjacent.c     run
 connect_unspec.c               run

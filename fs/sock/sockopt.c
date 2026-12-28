@@ -298,6 +298,31 @@ static int setsockopt_netlink_level(struct fd *sock, dword_t option, char *value
     return _ENOPROTOOPT;
 }
 
+// Linux sends what TCP holds back when it is told to hold back no more: when
+// TCP_CORK is taken off, and when TCP_NODELAY is set, corked or not. Darwin only
+// notes it, and what was held stays until something else is sent or five seconds
+// have passed. nginx with tcp_nopush does this for every answer, and each file came
+// with its last part five seconds late. Sending nothing at all makes it look.
+static void tcp_send_held(struct fd *sock) {
+#if defined(__APPLE__)
+    int corked = 0, off = 0;
+    socklen_t len = sizeof(corked);
+    if (getsockopt(sock->real_fd, IPPROTO_TCP, TCP_NOPUSH, &corked, &len) < 0)
+        return;
+    if (corked)
+        (void) setsockopt(sock->real_fd, IPPROTO_TCP, TCP_NOPUSH, &off, sizeof(off));
+    int err = send(sock->real_fd, "", 0, MSG_DONTWAIT) < 0 ? errno : 0;
+    if (corked)
+        (void) setsockopt(sock->real_fd, IPPROTO_TCP, TCP_NOPUSH, &corked, sizeof(corked));
+    // An error of the connection's is the program's to hear of, and this took it.
+    if (err != 0 && err != ENOTCONN && err != EPIPE && err != EAGAIN && err != EINVAL &&
+            sock->socket.host_connect_error == 0)
+        sock->socket.host_connect_error = err;
+#else
+    (void) sock;
+#endif
+}
+
 static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t option,
         guest_addr_t value_addr, dword_t value_len, enum guest_abi abi) {
     STRACE("setsockopt(%d, %d, %d, %#llx, %d)", sock_fd, level, option,
@@ -753,6 +778,10 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     int err = setsockopt(sock->real_fd, real_level, real_opt, value, value_len);
     if (err < 0)
         return errno_map();
+    if (level == IPPROTO_TCP && sock->socket.type == SOCK_STREAM_ && !sock->socket.net_emul &&
+            value_len >= sizeof(int32_t) &&
+            (option == TCP_CORK_ ? *(int32_t *) value == 0 : option == TCP_NODELAY_ && *(int32_t *) value != 0))
+        tcp_send_held(sock);
     // Remembered as well: the host's default for the first is not Linux's, and
     // the others decide what recvmsg passes on.
     if (value_len >= sizeof(int32_t) &&
