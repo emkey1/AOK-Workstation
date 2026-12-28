@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "kernel/pid_ns.h"
 #include "kernel/calls.h"
 #include "kernel/errno.h"
 #include "kernel/fs.h"
@@ -329,7 +330,11 @@ int native_spawn_opts(const char *path, char *const argv[], char *const envp[],
         return err;
     }
 
-    dword_t pid = child->pid;
+    // As the caller knows it, which in a pid namespace is another number: the
+    // one wait and kill are to be given, and the one they answer with. A shell
+    // there was told the machine's, never knew its own child again, and waited
+    // for it for ever.
+    dword_t pid = (dword_t) current_pid_shown((pid_t_) child->pid);
     if (task_start(child) < 0) {
         task_never_ran_destroy(child);
         return _EAGAIN;
