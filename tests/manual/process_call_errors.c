@@ -328,6 +328,30 @@ int main(void) {
     char *sealed = mmap(NULL, page, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (syscall(462, sealed, page, 0) == 0)
         E(madvise(sealed, page, MADV_DONTNEED), -EPERM);
+    // Nor from a page before it, in a mapping small or large, and what is in it
+    // stays. Of a file it can: what is there then is the file's.
+    char image[] = "/tmp/process_call_errors.XXXXXX";
+    int image_fd = mkstemp(image);
+    unlink(image);
+    E(ftruncate(image_fd, 8 * page), 0);
+    for (int kind = 0; kind < 3; kind++) {
+        size_t size = kind == 1 ? 64 << 20 : 8 * page;
+        sealed = mmap(NULL, size, PROT_READ | PROT_WRITE, kind == 2 ? MAP_PRIVATE : MAP_PRIVATE | MAP_ANONYMOUS,
+                kind == 2 ? image_fd : -1, 0);
+        if (kind != 1)
+            memset(sealed, 'x', size);
+        E(mprotect(sealed, size, PROT_READ), 0);
+        if (syscall(462, sealed + 2 * page, page, 0) != 0)
+            break;
+        E(madvise(sealed, size, MADV_DONTNEED), kind == 2 ? 0 : -EPERM);
+        E(sealed[page], 0);
+        E(sealed[2 * page], kind == 0 ? 'x' : 0);
+        E(sealed[3 * page], kind == 0 ? 'x' : 0);
+        E(madvise(sealed, 2 * page, MADV_DONTNEED), 0);
+        E(madvise(sealed + 3 * page, size - 3 * page, MADV_DONTNEED), 0);
+        E(sealed[3 * page], 0);
+    }
+    close(image_fd);
 #ifdef SYS_arch_prctl
     // The CPUID instruction may be used, and that cannot be turned off here.
     E(syscall(SYS_arch_prctl, 0x1011, 0), 1);

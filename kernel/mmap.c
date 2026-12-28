@@ -1774,7 +1774,8 @@ static bool madvise_refused_when_locked(dword_t advice) {
 }
 
 // Refused with EPERM on sealed (mseal) memory the caller could not have cleared
-// by writing to it: a private mapping that is not writable.
+// by writing to it: private and of no file, and not writable. (Linux lets a
+// private mapping of a file go back to the file's own, 6.12 and 6.18 alike.)
 static bool madvise_refused_when_sealed(dword_t advice) {
     return advice == MADV_DONTNEED_ || advice == MADV_FREE_ || advice == MADV_REMOVE_ ||
             advice == MADV_DONTFORK_ || advice == MADV_WIPEONFORK_;
@@ -1940,10 +1941,16 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
     page_t forks_to = end; // how far MADV_DONTFORK got
     for (page_t page = start; page < end; ) {
         struct pt_entry *pt = mem_pt(mem, page);
-        if (seals && mem_range_sealed(mem, page, 1)) {
+        // Where what is done from here in one step has to end: at a seal, which
+        // the next pass refuses. The steps below went over one, and emptied it.
+        page_t until = end;
+        if (seals) {
             struct mem_lazy_map *lazy = pt == NULL ? mem_lazy_find(mem, page) : NULL;
             unsigned flags = pt != NULL ? pt->flags : lazy != NULL ? lazy->flags : P_WRITE;
-            if (!(flags & (P_WRITE | P_SHARED))) {
+            bool file = pt != NULL && !(pt->flags & P_ANONYMOUS);
+            if (!file && !(flags & (P_WRITE | P_SHARED)))
+                until = page + mem_unsealed_prefix(mem, page, end - page);
+            if (until == page) {
                 forks_to = page;
                 err = _EPERM;
                 break;
@@ -1978,7 +1985,7 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
                 err = _EINVAL;
                 break;
             }
-            page = lazy->end < end ? lazy->end : end;
+            page = lazy->end < until ? lazy->end : until;
             continue;
         }
         if (advice == MADV_DONTFORK_ || advice == MADV_DOFORK_) {
@@ -2068,7 +2075,7 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
 
         if (advice == MADV_DONTNEED_ && !(pt->flags & (P_ANONYMOUS | P_SHARED)) &&
                 pt->data->fd != NULL) {
-            page = madvise_reread_file(mem, page, end);
+            page = madvise_reread_file(mem, page, until);
             continue;
         }
         if ((advice != MADV_DONTNEED_ && advice != MADV_FREE_) ||
@@ -2087,7 +2094,7 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
         page_t run = page;
         do {
             page++;
-        } while (page < end &&
+        } while (page < until &&
                  (pt = mem_pt(mem, page)) != NULL &&
                  (pt->flags & P_ANONYMOUS) && !(pt->flags & P_SHARED) &&
                  (pt->flags & ~P_COW) == flags && !pt->locked);
