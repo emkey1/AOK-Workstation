@@ -390,9 +390,13 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         long t0 = now_ms();
-        errno = 0;
-        int n = klogctl_(SYSLOG_READ, buf, (int) sizeof buf);
-        int e = errno;
+        int n, e;
+        // A line of the kernel's own may come first, as in the wait above.
+        do {
+            errno = 0;
+            n = klogctl_(SYSLOG_READ, buf, (int) sizeof buf);
+            e = errno;
+        } while (n > 0);
         long waited = now_ms() - t0;
         int status = 0;
         waitpid(poker, &status, 0);
@@ -426,9 +430,17 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         long t0 = now_ms();
-        errno = 0;
-        int n = klogctl_(SYSLOG_READ, buf, (int) sizeof buf);
-        int e = errno;
+        int n, e;
+        // Past any line of the kernel's own: on an iPad the swap's reached this
+        // read before the test's did.
+        do {
+            errno = 0;
+            n = klogctl_(SYSLOG_READ, buf, (int) sizeof buf - 1);
+            e = errno;
+            if (n > 0)
+                buf[n] = '\0';
+        } while (n > 0 && strstr(buf, "syslog_read_blocks: after-the-restart") == NULL &&
+                 now_ms() - t0 < 10000);
         long waited = now_ms() - t0;
         int status = 0;
         waitpid(helper, &status, 0);
@@ -436,7 +448,6 @@ int main(int argc, char **argv) {
         ck("READ restarts across an SA_RESTART handler", n > 0 ? 1 : -e, 1);
         ck("  the handler ran", (long) usr1_count, 1);
         if (n > 0) {
-            buf[n] = '\0';
             ck("  and it returned the later message",
                strstr(buf, "syslog_read_blocks: after-the-restart") != NULL ? 1 : 0, 1);
         }
