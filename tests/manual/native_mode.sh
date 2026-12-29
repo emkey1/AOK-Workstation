@@ -171,6 +171,8 @@ case "${1:-}" in
     check companion_binds_updated "home tmp mnt etc/hosts etc/hostname etc/resolv.conf timezone" "$(names)"
     check companion_binds_comment_kept 1 "$(grep -c -x '# mine' /tmp/nm_ids/etc/aok-binds)"
     aok_companion_binds_old /tmp/nm_ids; check companion_binds_updated_once 1 "$?"
+    printf '%s\n' '# One a line, of: home tmp mnt media srv.' > /tmp/nm_ids/etc/aok-binds
+    (set -e; aok_companion_binds /tmp/nm_ids); check companion_binds_only_comments "$all" "$(names)"
     rm -r /tmp/nm_ids
     echo libs > /proc/ish/foreign_exec
     got=$($O/bin/sh -c '. /etc/os-release; echo "$ID"' 2>&1)

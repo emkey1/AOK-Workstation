@@ -118,7 +118,7 @@ aok_companion_binds() {
         [ ! -s "$_aok_f" ] || _aok_have=$(grep -v -x \
             -e '# Directories of the booted root to share into this one when it is' \
             -e '# entered from there (AOK-iSH: kernel/foreign_exec.c, mount-root.sh).' \
-            -e "$AOK_COMPANION_OLD_BINDS" "$_aok_f")
+            -e "$AOK_COMPANION_OLD_BINDS" "$_aok_f") || :   # (grep finds nothing more there)
         printf '%s\n' \
             '# What of the booted root to share into this one when it is entered from' \
             '# there (AOK-Workstation: kernel/foreign_exec.c, mount-root.sh). One a line, of:' \
