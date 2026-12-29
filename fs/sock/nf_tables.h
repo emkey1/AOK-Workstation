@@ -75,8 +75,12 @@ struct nf_chain {
     struct nf_blob *hook_raw, *userdata;
     bool counted;
     _Atomic uint64_t packets, bytes;
+    // In a list of `room`, with `front` of it before the first: they are put at either end.
     struct nf_rule **rules;
-    int n_rules, room;
+    int n_rules, room, front;
+    // The one this is a copy of, and what it had counted then, until it takes its place.
+    const struct nf_chain *was;
+    uint64_t was_packets, was_bytes;
     uint32_t refs;              // how many verdicts go to it
     // What is below it, itself included, once that was looked at: how many deep, and
     // how many jumps one packet can come to there.
@@ -202,6 +206,9 @@ bool nf_expr_is(const struct nf_expr *expr, const char *name);
 void nf_expr_free(struct nf_expr *expr);
 // Is there an extension of iptables' of this name?
 bool nf_xt_known(const char *name, uint32_t revision, bool target);
+// Rules and expressions one connection may be asked about on all its way. More than
+// anybody has; it is dropped then, for the lock is held all along.
+#define NF_WORK_MAX (1u << 22)
 enum net_nf_verdict nf_ruleset_ask(const struct nf_ruleset *set, enum net_nf_hook hook, struct net_nf_flow *flow);
 int nf_ruleset_ports(const struct nf_ruleset *set, uint16_t *ports, int max);
 

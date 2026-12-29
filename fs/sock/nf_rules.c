@@ -761,9 +761,6 @@ static int32_t xt_target(struct asked *ask, const struct nf_expr *expr) {
 // ---- a chain
 
 #define VERDICT_REJECT (NFT_CONTINUE_ - 100)
-// Rules and expressions one connection may be asked about on all its way. More than
-// anybody has; it is dropped then, for the lock is held all along.
-#define WORK_MAX (1u << 20)
 
 // What the chain says, or NFT_CONTINUE_ at its end.
 static int32_t chain_ask(struct asked *ask, const struct nf_chain *chain, int depth) {
@@ -771,13 +768,13 @@ static int32_t chain_ask(struct asked *ask, const struct nf_chain *chain, int de
     for (int r = 0; r < chain->n_rules; r++) {
         struct nf_rule *rule = chain->rules[r];
         bool on = true;
-        flow->work += 1 + (uint32_t) rule->n_exprs;
-        if (flow->work > WORK_MAX)
+        if (++flow->work > NF_WORK_MAX)
             return NF_DROP_;
         for (int e = 0; on && e < rule->n_exprs; e++) {
             struct nf_expr *expr = &rule->exprs[e];
             const struct nf_verdict *verdict = NULL;
             int32_t said = NFT_CONTINUE_;
+            flow->work++;
             switch (expr->kind->op) {
                 case OP_BITWISE: bitwise(ask, expr); break;
                 case OP_BYTEORDER: byteorder(ask, expr); break;

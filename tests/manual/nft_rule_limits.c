@@ -11,6 +11,9 @@
 //   many      jumps enough to never come to an end are refused, and rules enough
 //             to are dropped (on AOK alone: other kernels may well try)
 //   sets      50000 elements go in, are found, and go again, in no great time
+//   order     rules put first, last, before and after another, and taken away,
+//             are told in the order that makes
+//   long      a connection gets past 60000 rules that are for others
 //   old       iptables' conntrack match is as long as its revision says
 //   noise     rules made of random bytes and numbers (on AOK alone)
 //
@@ -484,6 +487,120 @@ static void sets(void) {
     TAKEN("where it has ended", says(2));
 }
 
+// What the chain says its rules are: their handles, and the numbers we gave them.
+#define ORDER_MAX 4096
+static int told_order(uint64_t *handles, uint32_t *numbers) {
+    int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_NETFILTER), n = 0;
+    batch_len = 0;
+    msg_begin(NFT_MSG_GETRULE | NFNL_SUBSYS_NFTABLES << 8, NLM_F_DUMP, NFPROTO_IPV4, 0);
+    put_str(NFTA_RULE_TABLE, "t");
+    put_str(NFTA_RULE_CHAIN, "out");
+    msg_end();
+    if (send(fd, batch, batch_len, 0) < 0)
+        n = -1;
+    static char buf[65536];
+    ssize_t got;
+    for (bool done = n < 0; !done && (got = recv(fd, buf, sizeof(buf), 0)) > 0;)
+        for (struct nlmsghdr *h = (struct nlmsghdr *) buf; NLMSG_OK(h, (unsigned) got); h = NLMSG_NEXT(h, got)) {
+            if ((done = h->nlmsg_type == NLMSG_DONE || h->nlmsg_type == NLMSG_ERROR) || n == ORDER_MAX)
+                break;
+            const char *at = (char *) NLMSG_DATA(h) + NLMSG_ALIGN(sizeof(struct nfgenmsg)), *end = (char *) h + h->nlmsg_len;
+            handles[n] = numbers[n] = 0;
+            while (at + sizeof(struct nlattr) <= end) {
+                const struct nlattr *a = (const struct nlattr *) at;
+                if (a->nla_len < sizeof(*a))
+                    break;
+                if ((a->nla_type & NLA_TYPE_MASK) == NFTA_RULE_HANDLE)
+                    for (int i = 0; i < 8; i++)
+                        handles[n] = handles[n] << 8 | (uint8_t) at[NLA_HDRLEN + i];
+                if ((a->nla_type & NLA_TYPE_MASK) == NFTA_RULE_USERDATA)
+                    memcpy(&numbers[n], at + NLA_HDRLEN, 4);
+                at += NLA_ALIGN(a->nla_len);
+            }
+            n++;
+        }
+    close(fd);
+    return n;
+}
+
+static uint32_t dice(uint32_t sides);
+static void order(void) {
+    static uint64_t handles[ORDER_MAX];
+    static uint32_t numbers[ORDER_MAX], want[ORDER_MAX];
+    int n = 0, wrong = 0, err = 0;
+    uint32_t last = 0;
+    fresh();
+    for (int round = 0; round < 150 && wrong == 0 && err == 0; round++) {
+        if (round != 0)
+            batch_start();
+        // One by where another is, whose handle was told, and then some at the ends.
+        const int kind = n == 0 ? 3 : (int) dice(3), at = n == 0 ? 0 : (int) dice(3) == 0 ? n - 1 : (int) dice((uint32_t) n);
+        for (int i = -1; i < 6; i++) {
+            const bool by = i < 0;
+            if (by && kind == 3)
+                continue;
+            if (by && kind == 2) {
+                msg_begin(NFT_MSG_DELRULE | NFNL_SUBSYS_NFTABLES << 8, NLM_F_ACK, NFPROTO_IPV4, 0);
+            } else {
+                const bool after = by ? kind == 1 : dice(2);
+                msg_begin(NFT_MSG_NEWRULE | NFNL_SUBSYS_NFTABLES << 8, NLM_F_CREATE | NLM_F_ACK | (after ? NLM_F_APPEND : 0), NFPROTO_IPV4, 0);
+                const int to = by ? at + after : after ? n : 0;
+                memmove(want + to + 1, want + to, (size_t) (n - to) * sizeof(want[0]));
+                want[to] = ++last;
+                n++;
+            }
+            put_str(NFTA_RULE_TABLE, "t");
+            put_str(NFTA_RULE_CHAIN, "out");
+            if (by) {
+                uint8_t handle[8];
+                for (int b = 0; b < 8; b++)
+                    handle[b] = (uint8_t) (handles[at] >> (56 - 8 * b));
+                put(kind == 2 ? NFTA_RULE_HANDLE : NFTA_RULE_POSITION, handle, 8);
+            }
+            if (by && kind == 2) {
+                memmove(want + at, want + at + 1, (size_t) (n - at - 1) * sizeof(want[0]));
+                n--;
+            } else {
+                nest_end(nest(NFTA_RULE_EXPRESSIONS));
+                put(NFTA_RULE_USERDATA, &last, 4);
+            }
+            msg_end();
+        }
+        err = batch_send();
+        const int told = told_order(handles, numbers);
+        wrong = told != n || memcmp(numbers, want, (size_t) n * sizeof(want[0])) != 0;
+    }
+    TAKEN("rules at every place", err);
+    answer("their order", -wrong, wrong == 0);
+}
+
+// Each is for one address there is not, and the last ones to be put are the first.
+static void many_others(void) {
+    fresh();
+    TAKEN("a chain", batch_send());
+    int err = 0;
+    double from = now();
+    for (uint32_t i = 0; i < 60000 && err == 0;) {
+        batch_start();
+        for (; i < 60000 && batch_len < sizeof(batch) - 1024; ) {
+            rule_begin("t", "out");
+            batch_msg->nlmsg_flags = NLM_F_REQUEST | NLM_F_CREATE;
+            load_payload(NFT_PAYLOAD_NETWORK_HEADER, 12, 4);
+            uint32_t who = htonl(0x0a000000 + i++);
+            cmp_eq(&who, 4);
+            expr_end(expr("counter"));
+            verdict(NF_DROP, NULL);
+            rule_end();
+        }
+        err = batch_send();
+    }
+    TAKEN("60000 rules for others", err);
+    double made = now();
+    TAKEN("gets past them", says(0));
+    if (show)
+        printf(NAME ": %.2f s, and %.4f s to get past\n", made - from, now() - made);
+}
+
 static int conntrack_rule(uint32_t revision, size_t len) {
     static const uint8_t info[256];
     fresh();
@@ -707,6 +824,8 @@ int main(int argc, char **argv) {
     verdicts();
     loops();
     sets();
+    order();
+    many_others();
     old();
     if (aok) {
         many();
