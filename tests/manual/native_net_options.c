@@ -29,6 +29,9 @@
 //   wget -q -T 1 /stall      status 4 after about a second -- the control for
 //                            the timeout: /ok with the same -T is status 0
 //   wget -t 2 -T 1 /stall    asked twice
+//   curl --cacert FILE       77, curl's own answer, for a file that is not there
+//                            and one with no certificate in it, and for a file
+//                            with one the server is asked: 7, nobody listens
 //   ssh to a closed port     "Connection refused", status 255. A non-blocking
 //                            connect's result is read back with
 //                            getsockopt(SO_ERROR), whose value came through as
@@ -58,6 +61,18 @@
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("native_net_options: " __VA_ARGS__); printf("\n"); failures++; } } while (0)
+
+#define CERTIFICATE \
+    "-----BEGIN CERTIFICATE-----\n" \
+    "MIIBeTCCAR+gAwIBAgIUQ631lTjXrmxk0uh8ckuM7GoyzA8wCgYIKoZIzj0EAwIw\n" \
+    "ETEPMA0GA1UEAwwGbm9ib2R5MCAXDTI2MTIyOTA4MjU1OVoYDzIxMjYxMjA1MDgy\n" \
+    "NTU5WjARMQ8wDQYDVQQDDAZub2JvZHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC\n" \
+    "AATBWx1henSfO2z9nQI7o9gJxbwwL/pgHTtLB85h3FvmdNgOsOKKDkAlpK66h5Aa\n" \
+    "DN+ApcGdvDgjFQAWNmOL9MO9o1MwUTAdBgNVHQ4EFgQU0bZ2D18kAHDn9E88W1s0\n" \
+    "5lhccS4wHwYDVR0jBBgwFoAU0bZ2D18kAHDn9E88W1s05lhccS4wDwYDVR0TAQH/\n" \
+    "BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiAHzy/PsWU8Xm0QiQJjbk4QGnYBp+6z\n" \
+    "9b7btfed9yakIQIhAPXnqZ6BAEz+P6C92vHDB3aTV3fMM5IG010BE3KJRP30\n" \
+    "-----END CERTIFICATE-----\n"
 
 static int listener;
 static int stalled;   // requests for /stall so far
@@ -266,6 +281,20 @@ int main(void) {
     rc = run(out, sizeof(out), &ms, "wget", "-q", "--spider", ok, (char *) NULL);
     CHECK(rc == 0, "wget --spider of a page that is there: status %d, wanted 0", rc);
     CHECK(stat("ok", &st) != 0, "wget --spider saved the page");
+    // (Whether a certificate is believed takes a server with one; that much was
+    // tried by hand, with a CA made for it.)
+    static const char pem[] = "native_net_options.pem";
+    static const char *const held[] = {NULL, "no certificate\n", CERTIFICATE};
+    for (int i = 0; i < 3; i++) {
+        FILE *f = held[i] != NULL ? fopen(pem, "w") : NULL;
+        if (f != NULL) {
+            fputs(held[i], f);
+            fclose(f);
+        }
+        rc = run(out, sizeof(out), &ms, "curl", "-sS", "--cacert", pem, "https://127.0.0.1:1/", (char *) NULL);
+        CHECK(rc == (i < 2 ? 77 : 7), "curl --cacert, file %d: status %d", i, rc);
+        unlink(pem);
+    }
     rc = run(out, sizeof(out), &ms, "wget", "-q", "--spider", missing, (char *) NULL);
     CHECK(rc == 8, "wget --spider of a 404: status %d, wanted 8", rc);
 

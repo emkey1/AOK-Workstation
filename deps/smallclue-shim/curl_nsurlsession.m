@@ -20,6 +20,7 @@
 // them, exactly as nlibc_sleep_us does.
 
 #import <Foundation/Foundation.h>
+#import <Security/Security.h>
 
 #include <errno.h>
 #include <pthread.h>
@@ -59,6 +60,11 @@ struct aok_curl_handle {
     long low_speed_limit;
     long low_speed_time;
     long ssl_verifypeer;
+    long noprogress;
+    curl_xferinfo_callback xferinfofn;
+    void *xferinfodata;
+    char *ca_pem;           // CURLOPT_CAINFO_BLOB, ours
+    size_t ca_pem_len;
     curl_write_callback writefn;
     void *writedata;
     // -I, -i, -D, -f.
@@ -155,6 +161,8 @@ static int aok_xfer_append(struct aok_curl_xfer *x, const void *bytes, size_t n)
 // releases it.
 @interface AOKCurlDelegate : NSObject <NSURLSessionDataDelegate>
 @property (nonatomic, assign) struct aok_curl_xfer *xfer;
+// SecCertificateRefs: what to trust, and nothing else. nil for the system's own.
+@property (nonatomic, copy) NSArray *anchors;
 @end
 
 @implementation AOKCurlDelegate
@@ -349,10 +357,56 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
             return;
         }
     }
+    if (self.anchors != nil &&
+        [challenge.protectionSpace.authenticationMethod
+            isEqualToString:NSURLAuthenticationMethodServerTrust]) {
+        // curl's --cacert takes the place of the certificates it came with, so a
+        // server the system trusts and the file does not is refused.
+        SecTrustRef trust = challenge.protectionSpace.serverTrust;
+        CFErrorRef why = NULL;
+        if (trust != NULL &&
+            SecTrustSetAnchorCertificates(trust, (__bridge CFArrayRef) self.anchors) == errSecSuccess &&
+            SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess &&
+            SecTrustEvaluateWithError(trust, &why)) {
+            completionHandler(NSURLSessionAuthChallengeUseCredential,
+                              [NSURLCredential credentialForTrust:trust]);
+            return;
+        }
+        NSError *error = CFBridgingRelease(why);
+        pthread_mutex_lock(&x->mu);
+        x->result = CURLE_PEER_FAILED_VERIFICATION;
+        snprintf(x->detail, sizeof(x->detail), "SSL certificate problem: %s",
+                 error.localizedDescription.UTF8String ?: "it cannot be verified");
+        pthread_mutex_unlock(&x->mu);
+        completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
+        return;
+    }
     completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
 }
 
 @end
+
+// The certificates of a PEM file. Empty if it has none that can be read.
+static NSArray *aok_curl_certificates(const char *pem, size_t len) {
+    NSMutableArray *found = [NSMutableArray array];
+    NSString *text = [[NSString alloc] initWithBytes:pem length:len encoding:NSISOLatin1StringEncoding];
+    NSScanner *scan = [NSScanner scannerWithString:text ?: @""];
+    scan.charactersToBeSkipped = nil;
+    NSString *const begin = @"-----BEGIN CERTIFICATE-----", *const end = @"-----END CERTIFICATE-----";
+    for (;;) {
+        NSString *body = nil;
+        [scan scanUpToString:begin intoString:NULL];
+        if (![scan scanString:begin intoString:NULL] || ![scan scanUpToString:end intoString:&body] ||
+            ![scan scanString:end intoString:NULL])
+            break;
+        NSData *der = [[NSData alloc] initWithBase64EncodedString:body
+                                                          options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        SecCertificateRef cert = der ? SecCertificateCreateWithData(NULL, (__bridge CFDataRef) der) : NULL;
+        if (cert != NULL)
+            [found addObject:CFBridgingRelease(cert)];
+    }
+    return found;
+}
 
 // -------------------------------------------------------------- the easy API
 
@@ -363,6 +417,7 @@ CURL *curl_easy_init(void) {
     h->followlocation = 0;
     h->maxredirs = -1;
     h->ssl_verifypeer = 1;
+    h->noprogress = 1;
     return h;
 }
 
@@ -390,6 +445,25 @@ CURLcode curl_easy_setopt(CURL *handle, CURLoption option, ...) {
         case CURLOPT_LOW_SPEED_LIMIT: h->low_speed_limit = va_arg(ap, long); break;
         case CURLOPT_LOW_SPEED_TIME:  h->low_speed_time = va_arg(ap, long); break;
         case CURLOPT_SSL_VERIFYPEER:  h->ssl_verifypeer = va_arg(ap, long); break;
+        case CURLOPT_NOPROGRESS:      h->noprogress = va_arg(ap, long); break;
+        case CURLOPT_XFERINFOFUNCTION: h->xferinfofn = va_arg(ap, curl_xferinfo_callback); break;
+        case CURLOPT_XFERINFODATA:    h->xferinfodata = va_arg(ap, void *); break;
+        case CURLOPT_CAINFO_BLOB: {
+            const struct curl_blob *blob = va_arg(ap, const struct curl_blob *);
+            free(h->ca_pem);
+            h->ca_pem = NULL;
+            h->ca_pem_len = 0;
+            if (blob != NULL) {
+                h->ca_pem = malloc(blob->len + 1);
+                if (h->ca_pem == NULL) {
+                    rc = CURLE_OUT_OF_MEMORY;
+                    break;
+                }
+                memcpy(h->ca_pem, blob->data, blob->len);
+                h->ca_pem_len = blob->len;
+            }
+            break;
+        }
         case CURLOPT_NOBODY:          h->nobody = va_arg(ap, long); break;
         case CURLOPT_HEADER:          h->header = va_arg(ap, long); break;
         case CURLOPT_FAILONERROR:     h->failonerror = va_arg(ap, long); break;
@@ -462,6 +536,7 @@ void curl_easy_cleanup(CURL *handle) {
     free(h->userpwd);
     free(h->accept_encoding);
     free(h->postfields);
+    free(h->ca_pem);
     free(h->info_url);
     free(h->info_content_type);
     free(h);
@@ -553,6 +628,7 @@ const char *curl_easy_strerror(CURLcode code) {
         case CURLE_UNKNOWN_OPTION:           return "An unknown option was passed in to libcurl";
         case CURLE_RECV_ERROR:               return "Failure when receiving data from the peer";
         case CURLE_PEER_FAILED_VERIFICATION: return "SSL peer certificate or SSH remote key was not OK";
+        case CURLE_SSL_CACERT_BADFILE:       return "Problem with the SSL CA cert (path? access rights?)";
     }
     return "Unknown error";
 }
@@ -678,6 +754,11 @@ CURLcode curl_easy_perform(CURL *handle) {
         if (!req)
             return err;
 
+        aok_curl_last_detail[0] = '\0';
+        NSArray *anchors = h->ca_pem != NULL ? aok_curl_certificates(h->ca_pem, h->ca_pem_len) : nil;
+        if (anchors != nil && anchors.count == 0)
+            return CURLE_SSL_CACERT_BADFILE;
+
         struct aok_curl_xfer *x = calloc(1, sizeof(*x));
         if (!x)
             return CURLE_OUT_OF_MEMORY;
@@ -718,13 +799,13 @@ CURLcode curl_easy_perform(CURL *handle) {
 
         AOKCurlDelegate *delegate = [AOKCurlDelegate new];
         delegate.xfer = x;
+        delegate.anchors = anchors;
         NSURLSession *session = [NSURLSession sessionWithConfiguration:config
                                                              delegate:delegate
                                                         delegateQueue:nil];
         NSURLSessionDataTask *task = [session dataTaskWithRequest:req];
         [task resume];
 
-        aok_curl_last_detail[0] = '\0';
         CURLcode result = CURLE_OK;
         for (;;) {
             unsigned char *chunk = NULL;
@@ -800,6 +881,17 @@ CURLcode curl_easy_perform(CURL *handle) {
                 pthread_mutex_lock(&x->mu);
                 result = x->result;
                 pthread_mutex_unlock(&x->mu);
+                break;
+            }
+
+            // The caller may want it over: SmallCLUE asks for ^C here.
+            if (h->xferinfofn != NULL && !h->noprogress &&
+                h->xferinfofn(h->xferinfodata, 0, h->info_size, 0, 0) != 0) {
+                pthread_mutex_lock(&x->mu);
+                x->detail[0] = '\0';
+                pthread_mutex_unlock(&x->mu);
+                [task cancel];
+                result = CURLE_ABORTED_BY_CALLBACK;
                 break;
             }
 

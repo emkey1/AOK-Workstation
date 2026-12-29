@@ -76,6 +76,7 @@ typedef enum {
     CURLE_UNKNOWN_OPTION = 48,
     CURLE_RECV_ERROR = 56,
     CURLE_PEER_FAILED_VERIFICATION = 60,
+    CURLE_SSL_CACERT_BADFILE = 77,
 } CURLcode;
 
 // Real libcurl numbers these by type so its varargs unpacking knows what to
@@ -106,6 +107,10 @@ typedef enum {
     CURLOPT_PROTOCOLS = 181,
     CURLOPT_REDIR_PROTOCOLS = 182,
     CURLOPT_TCP_KEEPALIVE = 213,
+    CURLOPT_XFERINFODATA = 10057,
+    CURLOPT_NOPROGRESS = 43,
+    CURLOPT_XFERINFOFUNCTION = 20219,
+    CURLOPT_CAINFO_BLOB = 40309,
     CURLOPT_PROTOCOLS_STR = 10318,
     CURLOPT_REDIR_PROTOCOLS_STR = 10319,
     // curl's -I, -i, -D and -f (2026-10-02, native mode).
@@ -136,6 +141,16 @@ typedef enum {
 #define CURLAUTH_BASIC (((unsigned long) 1) << 0)
 #define CURLAUTH_ANY   (~((unsigned long) 0))
 
+// PEM certificates to trust in place of the system's (CURLOPT_CAINFO_BLOB).
+// Always copied, whatever `flags` says.
+#define CURL_BLOB_COPY 1
+#define CURL_BLOB_NOCOPY 0
+struct curl_blob {
+    void *data;
+    size_t len;
+    unsigned int flags;
+};
+
 struct curl_slist {
     char *data;
     struct curl_slist *next;
@@ -143,6 +158,11 @@ struct curl_slist {
 
 typedef size_t (*curl_write_callback)(char *buffer, size_t size, size_t nitems,
                                       void *outstream);
+
+// Asked while a transfer goes on, on the caller's own thread; not 0 ends it with
+// CURLE_ABORTED_BY_CALLBACK. The totals are only of what came down.
+typedef int (*curl_xferinfo_callback)(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
+                                      curl_off_t ultotal, curl_off_t ulnow);
 
 CURL *curl_easy_init(void);
 CURLcode curl_easy_setopt(CURL *handle, CURLoption option, ...);
