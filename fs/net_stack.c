@@ -20,7 +20,12 @@
 // for our ends of the sockets, and for lwIP's timers while there is anything
 // they could be for.
 //
-// Locks: this one comes before fs/net_vif.c's, a tun's, net_emul's and a poll's.
+// The initial namespace's sockets are the host's own TCP and UDP ones, and are
+// joined over the host's loopback (fs/sock/net_main.c): there our end of a
+// connection is a TCP socket, and it takes a moment to be made.
+//
+// Locks: this one comes before fs/net_vif.c's, a tun's, net_emul's, net_main's and
+// a poll's.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -63,6 +68,7 @@
 #include "fs/poll.h"
 #include "fs/tun.h"
 #include "fs/sock/net_emul_far.h"
+#include "fs/sock/net_main.h"
 #include "util/list.h"
 #include "util/sync.h"
 
@@ -76,6 +82,8 @@
 #define NEIGHBOUR_FRESH_MS 60000
 #define SENDERS_MAX 64
 #define FAR_KEPT_MAX 1024
+// How long the host is given to join two sockets on its loopback.
+#define JOIN_MS 5000
 // How long after the last packet lwIP's other tables may still have something to
 // throw away (a reassembly, an address being asked for).
 #define QUIET_MS 75000
@@ -120,6 +128,7 @@ enum tie_state {TIE_IDLE, TIE_CONNECTING, TIE_CONNECTED, TIE_FAILED, TIE_RESET};
 struct net_stack_tie {
     _Atomic int state;
     bool told;                  // connect() has said that it is connected
+    bool host;                  // the machine's own: once connected, the host says how it is
     int error;                  // the last connect's, for one that waited
     struct fd *sock;
     struct conn *conn;          // NULL: none, or over
@@ -146,6 +155,14 @@ struct conn {
     size_t held_at, held_len;
     bool look;                  // something changed: see to it
     bool reset;                 // to be ended with a reset
+    // Of the machine's own network.
+    bool host, v6;
+    int door;                   // where the guest's socket is to connect, or -1
+    bool joining;               // our end is connecting to a listener
+    uint32_t join_at;
+    uint16_t host_port;         // the guest's on the host; or ours, of one that came in
+    bool named;                 // ...which has the far end's name (net_main_name)
+    bool broken;                // the far end broke it off: so do we, once all is delivered
 };
 
 struct listener {
@@ -163,6 +180,8 @@ struct sender {
     struct net_stack_ends ends;
     int fd;
     uint32_t id;
+    uint16_t port;              // on the machine's own network: the host's
+    int held;                   // ...and how many are connected to it
 };
 
 static lock_t stack_lock = LOCK_INITIALIZER_NAMED("net_stack");
@@ -170,7 +189,7 @@ static struct list stack_links = LIST_INITIALIZER(stack_links);
 static struct list conns = LIST_INITIALIZER(conns);
 static struct list listeners = LIST_INITIALIZER(listeners);
 static struct list senders = LIST_INITIALIZER(senders);
-static int n_senders;
+static int n_senders;           // that nobody holds
 static bool started, start_failed;
 static int wake_pipe[2] = {-1, -1};
 static bool thread_waits;               // in poll, on what it knew
@@ -275,7 +294,7 @@ static void next_hop(struct link *link, bool v6, const uint8_t *dst, uint8_t hop
     struct net_vif_way way;
     memset(hop, 0, 16);
     memcpy(hop, dst, v6 ? 16 : 4);
-    if (net_vif_way(link->ns, v6, dst, link->index, &way) == 0 && way.has_gateway)
+    if (net_vif_way(link->ns, v6, dst, &(struct net_vif_ask) {.oif = link->index}, &way) == 0 && way.has_gateway)
         memcpy(hop, way.gateway, 16);
 }
 
@@ -430,8 +449,10 @@ static void tie_wake(struct net_stack_tie *tie, int events) {
 // It could not connect, or broke off.
 static void tie_failed(struct net_stack_tie *tie, int error) {
     bool connecting = atomic_load(&tie->state) == TIE_CONNECTING;
-    tie->error = error;
     tie->conn = NULL;
+    if (tie->host && !connecting)
+        return;
+    tie->error = error;
     tie->sock->socket.host_connect_error = error;
     atomic_store(&tie->state, connecting ? TIE_FAILED : TIE_RESET);
     tie_wake(tie, POLL_READ | POLL_WRITE | POLL_ERR | POLL_HUP);
@@ -446,8 +467,17 @@ static void conn_free(struct conn *conn) {
         if (conn->reset || tcp_close(conn->pcb) != ERR_OK)
             tcp_abort(conn->pcb);
     }
+    if (conn->host && conn->fd >= 0 && conn->reset) {
+        // And so the guest's is told.
+        struct linger now = {.l_onoff = 1};
+        (void) setsockopt(conn->fd, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
+    }
     if (conn->fd >= 0)
         close(conn->fd);
+    if (conn->door >= 0)
+        close(conn->door);
+    if (conn->named)
+        net_main_unname(true, conn->v6, conn->host_port);
     if (conn->far_id != 0)
         far_let_go(conn->far_id);
     if (conn->tie != NULL)
@@ -469,7 +499,7 @@ static bool conn_deliver(struct conn *conn) {
             break;
         if (n < 0) {
             // The guest reads no more (shutdown), or has closed it.
-            if (conn->closed || !conn->adopted)
+            if (conn->closed || !conn->adopted || conn->host)
                 return false;
             n = (ssize_t) conn->rx_len;
         }
@@ -490,6 +520,8 @@ static bool conn_deliver(struct conn *conn) {
     }
     return true;
 }
+
+static void conn_join(struct conn *conn);
 
 static bool conn_takes(const struct conn *conn) {
     return conn->pcb != NULL && !conn->tx_end && conn->held_len == 0 &&
@@ -520,6 +552,10 @@ static void conn_collect(struct conn *conn) {
             continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             break;
+        if (n < 0 && conn->host) {
+            conn->reset = true;
+            break;
+        }
         if (n <= 0) {
             conn->tx_end = true;
             continue;
@@ -542,15 +578,116 @@ static void conn_collect(struct conn *conn) {
         tcp_output(conn->pcb);
 }
 
+static struct conn *conn_new(void) {
+    struct conn *conn = calloc(1, sizeof(*conn));
+    if (conn != NULL)
+        conn->fd = conn->door = -1;
+    return conn;
+}
+
+static void host_buffers(int fd) {
+    int size = 262144;
+    (void) setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+    (void) setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+    (void) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0)
+        (void) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}
+
+// ---- on the host's loopback
+
+// A socket there with a port of its own, or `*port`, which is left in it.
+static int loopback_socket(bool v6, int type, uint16_t *port) {
+    int fd = socket(v6 ? AF_INET6 : AF_INET, type, 0);
+    if (fd < 0)
+        return -1;
+    host_buffers(fd);
+    struct sockaddr_storage addr;
+    uint_t len;
+    net_main_loopback(v6, *port, &addr, &len);
+    socklen_t got = sizeof(addr);
+    if (bind(fd, (struct sockaddr *) &addr, len) < 0 || getsockname(fd, (struct sockaddr *) &addr, &got) < 0) {
+        close(fd);
+        return -1;
+    }
+    *port = net_main_port(&addr);
+    return fd;
+}
+
+// The guest's socket is to connect to a door of ours, which nobody else knows of.
+static bool conn_open_door(struct conn *conn, struct fd *sock) {
+    uint16_t port = 0;
+    conn->door = loopback_socket(conn->v6, SOCK_STREAM, &port);
+    if (conn->door < 0 || listen(conn->door, 4) < 0)
+        return false;
+    struct sockaddr_storage own, to;
+    socklen_t own_len = sizeof(own);
+    if (getsockname(sock->real_fd, (struct sockaddr *) &own, &own_len) < 0)
+        return false;
+    conn->host_port = net_main_port(&own);
+    uint_t len;
+    net_main_loopback_for(sock, conn->v6, port, &to, &len);
+    conn->join_at = sys_now();
+    return connect(sock->real_fd, (struct sockaddr *) &to, len) == 0 || errno == EINPROGRESS;
+}
+
+// How far the host has got with it.
+static void conn_join(struct conn *conn) {
+    while (conn->door >= 0) {
+        struct sockaddr_storage from;
+        socklen_t len = sizeof(from);
+        int fd = accept(conn->door, (struct sockaddr *) &from, &len);
+        if (fd < 0 && (errno == EINTR || errno == ECONNABORTED))
+            continue;
+        if (fd < 0)
+            break;
+        if (net_main_port(&from) != conn->host_port) {
+            close(fd);
+            continue;
+        }
+        conn->fd = fd;
+        host_buffers(fd);
+        net_main_no_delay(conn->fd);
+        close(conn->door);
+        conn->door = -1;
+        if (conn->tie != NULL) {
+            atomic_store(&conn->tie->state, TIE_CONNECTED);
+            tie_wake(conn->tie, POLL_WRITE);
+        }
+    }
+    if (conn->joining) {
+        struct pollfd made = {.fd = conn->fd, .events = POLLOUT};
+        if (poll(&made, 1, 0) > 0) {
+            int error = 0;
+            socklen_t len = sizeof(error);
+            conn->joining = false;
+            if (getsockopt(conn->fd, SOL_SOCKET, SO_ERROR, &error, &len) < 0 || error != 0)
+                conn->reset = true;
+            else
+                net_main_no_delay(conn->fd);
+        }
+    }
+    if ((conn->door >= 0 || conn->joining) && sys_now() - conn->join_at > JOIN_MS) {
+        conn->reset = true;
+        if (conn->tie != NULL)
+            tie_failed(conn->tie, ETIMEDOUT);
+    }
+}
+
 // Both ways, and whether that was the last of it.
 static void conn_see_to(struct conn *conn) {
     conn->look = false;
-    if (conn->fd < 0 && !conn->reset)
+    if (conn->host && !conn->reset)
+        conn_join(conn);
+    if ((conn->fd < 0 || conn->joining) && !conn->reset)
         return;     // still connecting
     if (!conn->reset && !conn_deliver(conn))
         conn->reset = true;
     if (!conn->reset)
         conn_collect(conn);
+    if (conn->broken && conn->rx_len == 0)
+        conn->reset = true;
     bool nobody = conn->closed || (!conn->adopted && conn->tx_end);
     if (nobody && conn->tx_end && conn->rx_len != 0)
         conn->reset = true;     // closed with something unread, as Linux ends it
@@ -624,6 +761,15 @@ static void conn_err_cb(void *arg, err_t err) {
     if (err == ERR_CLSD)
         return;
     bool connecting = conn->fd < 0;
+    if (conn->host && !connecting) {
+        // The host tells the guest, after the last of what had arrived.
+        conn->rx_fin = false;
+        conn->tx_end = conn->broken = true;
+        if (conn->tie != NULL)
+            conn->tie->conn = NULL;
+        conn->tie = NULL;
+        return;
+    }
     conn->error = err != ERR_RST ? ETIMEDOUT : connecting ? ECONNREFUSED : ECONNRESET;
     if (conn->tie != NULL) {
         tie_failed(conn->tie, conn->error);
@@ -643,16 +789,6 @@ static void conn_callbacks(struct conn *conn) {
     tcp_sent(conn->pcb, conn_sent_cb);
     tcp_err(conn->pcb, conn_err_cb);
     tcp_nagle_disable(conn->pcb);
-}
-
-static void host_buffers(int fd) {
-    int size = 262144;
-    (void) setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
-    (void) setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
-    (void) fcntl(fd, F_SETFD, FD_CLOEXEC);
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags >= 0)
-        (void) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
 // Connect the guest's descriptor to one of ours, which is returned. A listener
@@ -680,8 +816,13 @@ static int host_join(int guest_fd) {
 static err_t conn_connected_cb(void *arg, struct tcp_pcb *UNUSED(pcb), err_t UNUSED(err)) {
     struct conn *conn = arg;
     struct net_stack_tie *tie = conn->tie;
-    conn->fd = host_join(tie->sock->real_fd);
     conn->look = true;
+    if (conn->host) {
+        if (conn_open_door(conn, tie->sock))
+            return ERR_OK;
+    } else {
+        conn->fd = host_join(tie->sock->real_fd);
+    }
     if (conn->fd < 0) {
         conn->tie = NULL;
         tie_failed(tie, ENOBUFS);
@@ -763,6 +904,7 @@ static struct net_stack_tie *tie_new(struct fd *sock) {
     if (tie == NULL)
         return NULL;
     tie->sock = sock;
+    tie->host = sock->socket.net_ns == NULL;
     cond_init(&tie->done);
     return tie;
 }
@@ -785,10 +927,11 @@ int net_stack_connect(struct fd *sock, const struct net_stack_ends *ends, bool n
         res = _EALREADY;
         goto out;
     }
-    struct conn *conn = calloc(1, sizeof(*conn));
+    struct conn *conn = conn_new();
     if (conn == NULL)
         goto out;
-    conn->fd = -1;
+    conn->host = ends->ns == NULL;
+    conn->v6 = ends->v6;
     conn->nif = link_if(link, ends->v6, ends->src);
     ip_addr_t src, dst;
     to_ip(&src, ends->v6, ends->src, &conn->nif->nif);
@@ -799,6 +942,8 @@ int net_stack_connect(struct fd *sock, const struct net_stack_ends *ends, bool n
         goto out;
     }
     conn->adopted = true;
+    if (ends->ttl != 0)
+        conn->pcb->ttl = ends->ttl;
     ip_set_option(conn->pcb, SOF_REUSEADDR);
     tcp_bind_netif(conn->pcb, &conn->nif->nif);
     conn_callbacks(conn);
@@ -837,6 +982,24 @@ bool net_stack_no_connection(const struct fd *sock) {
         return false;
     int state = atomic_load(&tie->state);
     return state != TIE_CONNECTING && state != TIE_CONNECTED;
+}
+
+bool net_stack_connecting(const struct fd *sock) {
+    struct net_stack_tie *tie = atomic_load(&sock->socket.net_tie);
+    return tie != NULL && atomic_load(&tie->state) == TIE_CONNECTING;
+}
+
+int net_stack_ready(struct fd *sock, bool nonblock) {
+    struct net_stack_tie *tie = atomic_load(&sock->socket.net_tie);
+    if (tie == NULL || atomic_load(&tie->state) != TIE_CONNECTING)
+        return 0;
+    if (nonblock)
+        return _EAGAIN;
+    lock(&stack_lock, 0);
+    int err = tie_wait(tie);
+    tie->told = false;
+    unlock(&stack_lock);
+    return err == _EINPROGRESS ? _EAGAIN : err;
 }
 
 int net_stack_poll(struct fd *sock) {
@@ -879,6 +1042,31 @@ void net_stack_accepted(struct fd *sock, uint32_t far_id) {
     unlock(&stack_lock);
 }
 
+void net_stack_accepted_host(struct fd *sock, bool v6, uint16_t port) {
+    lock(&stack_lock, 0);
+    struct conn *conn;
+    list_for_each_entry(&conns, conn, links) {
+        if (!conn->host || conn->adopted || !conn->named || conn->v6 != v6 || conn->host_port != port)
+            continue;
+        struct net_stack_tie *tie = tie_new(sock);
+        if (tie == NULL)
+            break;
+        conn->adopted = true;
+        conn->named = false;    // (accept() took it)
+        tie->told = true;
+        atomic_store(&tie->state, TIE_CONNECTED);
+        atomic_store(&sock->socket.net_tie, tie);
+        if (!conn->broken) {
+            tie->conn = conn;
+            conn->tie = tie;
+        }
+        conn->look = true;
+        break;
+    }
+    stack_settle();
+    unlock(&stack_lock);
+}
+
 void net_stack_closing(struct fd *sock) {
     struct net_stack_tie *tie = atomic_load(&sock->socket.net_tie);
     if (tie == NULL)
@@ -912,6 +1100,34 @@ void net_stack_closing(struct fd *sock) {
 
 // ---- listening --------------------------------------------------------------------
 
+// A connection for somebody who listens on the host's loopback.
+static struct conn *conn_in_host(struct tcp_pcb *pcb, bool v6, const uint8_t *local, const uint8_t *remote, int index) {
+    struct sockaddr_storage to;
+    uint_t to_len;
+    if (!net_main_listener(v6, local, lwip_htons(pcb->local_port), &to, &to_len))
+        return NULL;
+    struct conn *conn = conn_new();
+    if (conn == NULL)
+        return NULL;
+    struct net_main_ends ends = {.tcp = true, .v6 = v6, .index = index,
+        .far_port = lwip_htons(pcb->remote_port), .local_port = lwip_htons(pcb->local_port)};
+    memcpy(ends.far, remote, 16);
+    memcpy(ends.local, local, 16);
+    conn->host = conn->joining = true;
+    conn->v6 = v6;
+    conn->join_at = sys_now();
+    conn->fd = loopback_socket(v6, SOCK_STREAM, &conn->host_port);
+    conn->named = conn->fd >= 0 && net_main_name(conn->host_port, &ends);
+    if (conn->named && (connect(conn->fd, (struct sockaddr *) &to, to_len) == 0 || errno == EINPROGRESS))
+        return conn;
+    if (conn->fd >= 0)
+        close(conn->fd);
+    if (conn->named)
+        net_main_unname(true, v6, conn->host_port);
+    free(conn);
+    return NULL;
+}
+
 static err_t accept_cb(void *arg, struct tcp_pcb *pcb, err_t err) {
     struct listener *listener = arg;
     if (pcb == NULL || err != ERR_OK)
@@ -919,12 +1135,23 @@ static err_t accept_cb(void *arg, struct tcp_pcb *pcb, err_t err) {
     uint8_t local[16], remote[16];
     bool v6 = from_ip(local, &pcb->local_ip);
     from_ip(remote, &pcb->remote_ip);
+    if (listener->nif->link->ns == NULL) {
+        struct conn *conn = conn_in_host(pcb, v6, local, remote, listener->nif->link->index);
+        if (conn == NULL)
+            return ERR_VAL;
+        conn->nif = listener->nif;
+        conn->pcb = pcb;
+        conn->look = true;
+        conn_callbacks(conn);
+        list_add(&conns, &conn->links);
+        return ERR_OK;
+    }
     uint32_t id;
     struct sockaddr_un to, from;
     uint_t to_len, from_len;
     if (!net_emul_listener(listener->nif->link->ns, v6, local, lwip_htons(pcb->local_port), &to, &to_len))
         return ERR_VAL;
-    struct conn *conn = calloc(1, sizeof(*conn));
+    struct conn *conn = conn_new();
     if (conn == NULL)
         return ERR_MEM;
     if (net_emul_far_bind(v6, remote, lwip_htons(pcb->remote_port), local, &id, &from, &from_len) < 0) {
@@ -970,8 +1197,10 @@ static void listener_sync(struct stack_if *nif, bool v6, const uint8_t *addr, ui
         if (listener->nif == nif && listener->port == port && listener->v6 == v6)
             found = listener;
     struct sockaddr_un un;
+    struct sockaddr_storage in;
     uint_t len;
-    bool wanted = net_emul_listener(nif->link->ns, v6, addr, port, &un, &len);
+    bool wanted = nif->link->ns == NULL ? net_main_listener(v6, addr, port, &in, &len) :
+        net_emul_listener(nif->link->ns, v6, addr, port, &un, &len);
     if (wanted == (found != NULL))
         return;
     if (!wanted) {
@@ -1009,10 +1238,43 @@ static void listener_sync(struct stack_if *nif, bool v6, const uint8_t *addr, ui
 
 static void sender_free(struct sender *sender) {
     list_remove(&sender->links);
-    n_senders--;
+    if (sender->held == 0)
+        n_senders--;
     close(sender->fd);
-    far_let_go(sender->id);
+    if (sender->ends.ns == NULL)
+        net_main_unname(false, sender->ends.v6, sender->port);
+    else
+        far_let_go(sender->id);
     free(sender);
+}
+
+// Too many that nobody holds: the one that has been of no use for longest goes.
+static void senders_trim(void) {
+    struct sender *sender, *oldest = NULL;
+    if (n_senders <= SENDERS_MAX)
+        return;
+    list_for_each_entry(&senders, sender, links)
+        if (sender->held == 0)
+            oldest = sender;
+    if (oldest != NULL)
+        sender_free(oldest);
+}
+
+// On the machine's own network it has a port of the host's loopback.
+static bool sender_bind_host(struct sender *sender) {
+    static uint32_t next;
+    sender->id = ++next != 0 ? next : ++next;
+    sender->fd = loopback_socket(sender->ends.v6, SOCK_DGRAM, &sender->port);
+    if (sender->fd < 0)
+        return false;
+    const struct net_stack_ends *ends = &sender->ends;
+    struct net_main_ends names = {.v6 = ends->v6, .index = ends->oif, .far_port = ends->dport, .local_port = ends->sport};
+    memcpy(names.far, ends->dst, 16);
+    memcpy(names.local, ends->src, 16);
+    if (net_main_name(sender->port, &names))
+        return true;
+    close(sender->fd);
+    return false;
 }
 
 // `ends` as the namespace sees them: dst is the one it came from.
@@ -1020,6 +1282,7 @@ static struct sender *sender_get(const struct net_stack_ends *ends) {
     struct sender *sender;
     list_for_each_entry(&senders, sender, links) {
         if (sender->ends.ns == ends->ns && sender->ends.v6 == ends->v6 && sender->ends.dport == ends->dport &&
+                (ends->ns != NULL || sender->ends.sport == ends->sport) &&
                 memcmp(sender->ends.dst, ends->dst, 16) == 0 && memcmp(sender->ends.src, ends->src, 16) == 0) {
             list_remove(&sender->links);
             list_add(&senders, &sender->links);
@@ -1030,6 +1293,16 @@ static struct sender *sender_get(const struct net_stack_ends *ends) {
     if (sender == NULL)
         return NULL;
     sender->ends = *ends;
+    if (ends->ns == NULL) {
+        if (!sender_bind_host(sender)) {
+            free(sender);
+            return NULL;
+        }
+        list_add(&senders, &sender->links);
+        n_senders++;
+        senders_trim();
+        return sender;
+    }
     struct sockaddr_un un;
     uint_t len;
     if (net_emul_far_bind(ends->v6, ends->dst, ends->dport, ends->src, &sender->id, &un, &len) < 0) {
@@ -1052,9 +1325,66 @@ static struct sender *sender_get(const struct net_stack_ends *ends) {
         return NULL;
     }
     list_add(&senders, &sender->links);
-    if (++n_senders > SENDERS_MAX)
-        sender_free(list_last_entry(&senders, struct sender, links));
+    n_senders++;
+    senders_trim();
     return sender;
+}
+
+// (No room there, and it is lost, as UDP's are.)
+static void sender_send(struct sender *sender, const void *data, size_t len, const struct sockaddr *to, uint_t to_len) {
+    if (sendto(sender->fd, data, len, MSG_DONTWAIT, to, to_len) >= 0 || sender->ends.ns != NULL ||
+            errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS || errno == ECONNREFUSED || errno == EMSGSIZE)
+        return;
+    // iOS takes an app's sockets away when it suspends it. The port is still the
+    // one that stands for the sender.
+    close(sender->fd);
+    sender->fd = loopback_socket(sender->ends.v6, SOCK_DGRAM, &sender->port);
+    if (sender->fd >= 0)
+        (void) !sendto(sender->fd, data, len, MSG_DONTWAIT, to, to_len);
+}
+
+int net_stack_door(const struct net_stack_ends *ends, uint32_t *door, uint16_t *port) {
+    lock(&stack_lock, 0);
+    struct sender *sender = sender_get(ends);
+    if (sender != NULL) {
+        if (sender->held++ == 0)
+            n_senders--;
+        *door = sender->id;
+        *port = sender->port;
+    }
+    unlock(&stack_lock);
+    return sender != NULL ? 0 : _ENOBUFS;
+}
+
+void net_stack_door_close(uint32_t door) {
+    struct sender *sender;
+    lock(&stack_lock, 0);
+    list_for_each_entry(&senders, sender, links) {
+        if (sender->ends.ns != NULL || sender->id != door)
+            continue;
+        if (--sender->held == 0) {
+            n_senders++;
+            senders_trim();
+        }
+        break;
+    }
+    unlock(&stack_lock);
+}
+
+int net_stack_udp_here(const struct net_stack_ends *ends, const void *data, size_t len) {
+    struct sockaddr_storage to;
+    uint_t to_len;
+    if (!net_main_dgram_binding(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, &to, &to_len))
+        return _ECONNREFUSED;
+    struct net_stack_ends there = {.oif = ends->oif, .v6 = ends->v6, .sport = ends->dport, .dport = ends->sport};
+    memcpy(there.src, ends->dst, 16);
+    memcpy(there.dst, ends->src, 16);
+    lock(&stack_lock, 0);
+    struct sender *sender = sender_get(&there);
+    if (sender != NULL)
+        sender_send(sender, data, len, (struct sockaddr *) &to, to_len);
+    unlock(&stack_lock);
+    return 0;
 }
 
 // lwIP hands every datagram here first: `p` is the whole packet, headers and
@@ -1070,13 +1400,16 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
         return 0;
     struct net_stack_ends ends = {
         .ns = ((struct stack_if *) nif->state)->link->ns,
+        .oif = ((struct stack_if *) nif->state)->link->index,
         .sport = header.dest, .dport = header.src,
     };
     ends.v6 = from_ip(ends.src, ip_current_dest_addr());
     from_ip(ends.dst, ip_current_src_addr());
     struct sockaddr_un to;
+    struct sockaddr_storage in;
     uint_t to_len;
-    if (!net_emul_dgram_binding(ends.ns, ends.v6, ends.src, ends.sport, &to, &to_len))
+    if (ends.ns == NULL ? !net_main_dgram_binding(ends.v6, ends.src, ends.sport, ends.dst, ends.dport, &in, &to_len) :
+            !net_emul_dgram_binding(ends.ns, ends.v6, ends.src, ends.sport, &to, &to_len))
         return 0;
     // (lwIP checks the sum of what it delivers itself, and this it does not.)
     if (header.chksum != 0 || ends.v6) {
@@ -1091,9 +1424,8 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
     len = (u16_t) (len - UDP_HLEN);
     pbuf_copy_partial(p, scratch, len, (u16_t) (at + UDP_HLEN));
     struct sender *sender = sender_get(&ends);
-    // (No room there, and it is lost, as UDP's are.)
     if (sender != NULL)
-        (void) !sendto(sender->fd, scratch, len, MSG_DONTWAIT, (struct sockaddr *) &to, to_len);
+        sender_send(sender, scratch, len, ends.ns == NULL ? (struct sockaddr *) &in : (struct sockaddr *) &to, to_len);
     pbuf_free(p);
     return 1;
 }
@@ -1127,6 +1459,7 @@ int net_stack_udp_send(const struct net_stack_ends *ends, const void *data, size
     // table, which would give it what arrives.)
     ip_set_option(pcb, SOF_BROADCAST);
     pcb->local_port = lwip_ntohs(ends->sport);
+    pcb->ttl = ends->ttl != 0 ? ends->ttl : UDP_TTL;
     udp_sendto_if_src(pcb, p, &dst, lwip_ntohs(ends->dport), &nif->nif, &src);
     pbuf_free(p);
     stack_settle();
@@ -1167,11 +1500,17 @@ static void icmp_error_in(struct link *link, bool v6, int error, bool final, con
         if (protocol != IP_PROTO_UDP) {
             if (len >= header + 6 && about[header] == (v6 ? 128 : 8)) {
                 memcpy(&id, about + header + 4, 2);
-                net_emul_icmp_error(ends.ns, v6, id, ends.dst, error);
+                if (ends.ns == NULL)
+                    net_main_icmp_error(v6, id, ends.dst, error);
+                else
+                    net_emul_icmp_error(ends.ns, v6, id, ends.dst, error);
             }
             return;
         }
-        net_emul_dgram_error(ends.ns, v6, ends.src, ends.sport, ends.dst, ends.dport, error);
+        if (ends.ns == NULL)
+            net_main_dgram_error(v6, ends.src, ends.sport, ends.dst, ends.dport, error);
+        else
+            net_emul_dgram_error(ends.ns, v6, ends.src, ends.sport, ends.dst, ends.dport, error);
         return;
     }
     if (protocol != IP_PROTO_TCP)
@@ -1179,7 +1518,7 @@ static void icmp_error_in(struct link *link, bool v6, int error, bool final, con
     // One that is connected goes on trying.
     struct conn *conn;
     list_for_each_entry(&conns, conn, links) {
-        if (conn->fd >= 0 || conn->tie == NULL || conn->pcb == NULL || conn->nif->link != link ||
+        if (conn->fd >= 0 || conn->door >= 0 || conn->tie == NULL || conn->pcb == NULL || conn->nif->link != link ||
                 conn->pcb->local_port != lwip_ntohs(ends.sport) || conn->pcb->remote_port != lwip_ntohs(ends.dport))
             continue;
         uint8_t remote[16];
@@ -1239,8 +1578,11 @@ static u8_t icmp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf 
             neighbour_heard(link, from, scratch + 26, true);
         }
     }
-    net_emul_icmp_arrived(link->ns, v6, scratch, len, from, to,
-            v6 ? IP6H_HOPLIM(ip6_current_header()) : IPH_TTL(ip4_current_header()));
+    const uint8_t ttl = v6 ? IP6H_HOPLIM(ip6_current_header()) : IPH_TTL(ip4_current_header());
+    if (link->ns != NULL)
+        net_emul_icmp_arrived(link->ns, v6, scratch, len, from, to, ttl);
+    else if (type == (v6 ? 129 : 0))
+        net_main_icmp_arrived(v6, scratch, len, from, to, ttl);
     if (error != 0)
         icmp_error_in(link, v6, error, final, scratch + 8, len - 8);
     // Routers' own business, which is fs/net_vif.c's here: lwIP is not to hear it.
@@ -1267,10 +1609,11 @@ int net_stack_icmp_send(const struct net_stack_ends *ends, const void *data, siz
     ip_addr_t src, dst;
     to_ip(&src, ends->v6, ends->src, &nif->nif);
     to_ip(&dst, ends->v6, ends->dst, &nif->nif);
+    const uint8_t ttl = ends->ttl != 0 ? ends->ttl : 64;
     if (ends->v6)
-        ip6_output_if_src(p, ip_2_ip6(&src), ip_2_ip6(&dst), 64, 0, IP6_NEXTH_ICMP6, &nif->nif);
+        ip6_output_if_src(p, ip_2_ip6(&src), ip_2_ip6(&dst), ttl, 0, IP6_NEXTH_ICMP6, &nif->nif);
     else
-        ip4_output_if_src(p, ip_2_ip4(&src), ip_2_ip4(&dst), 64, 0, IP_PROTO_ICMP, &nif->nif);
+        ip4_output_if_src(p, ip_2_ip4(&src), ip_2_ip4(&dst), ttl, 0, IP_PROTO_ICMP, &nif->nif);
     pbuf_free(p);
     stack_settle();
 out:
@@ -1483,7 +1826,7 @@ static void link_free(struct link *link) {
             pbuf_free(link->neighbours[i].waiting[w]);
     struct sender *sender, *tmp;
     list_for_each_entry_safe(&senders, sender, tmp, links)
-        if (sender->ends.ns == link->ns)
+        if (sender->ends.ns == link->ns && sender->held == 0)
             sender_free(sender);
     list_remove(&link->links);
     tun_unref(link->tun);
@@ -1665,6 +2008,10 @@ static void *stack_thread(void *UNUSED(arg)) {
         count = 1;
         list_for_each_entry(&conns, conn, links) {
             short events = (short) ((conn_takes(conn) ? POLLIN : 0) | (conn->rx_len != 0 ? POLLOUT : 0));
+            if (conn->door >= 0 && count < room)
+                fds[count++] = (struct pollfd) {.fd = conn->door, .events = POLLIN};
+            if (conn->joining)
+                events = POLLOUT;
             if (conn->fd >= 0 && events != 0 && count < room)
                 fds[count++] = (struct pollfd) {.fd = conn->fd, .events = events};
         }
@@ -1701,7 +2048,7 @@ static void *stack_thread(void *UNUSED(arg)) {
                 if (fds[i].revents == 0)
                     continue;
                 list_for_each_entry(&conns, conn, links)
-                    if (conn->fd == fds[i].fd)
+                    if (conn->fd == fds[i].fd || conn->door == fds[i].fd)
                         conn->look = true;
             }
         }
@@ -1720,6 +2067,9 @@ static void *stack_thread(void *UNUSED(arg)) {
         }
         if (now - slow_at >= 1000) {
             slow_at = now;
+            list_for_each_entry(&conns, conn, links)
+                if (conn->door >= 0 || conn->joining)
+                    conn->look = true;
             etharp_tmr();
             ip_reass_tmr();
             ip6_reass_tmr();

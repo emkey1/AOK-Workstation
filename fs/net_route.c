@@ -1,7 +1,9 @@
 #include "fs/net_route.h"
+#include "util/sync.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <time.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -714,4 +716,67 @@ int host_route6_collect(struct host_route6 **out, size_t *count_out) {
     *out = routes;
     *count_out = count;
     return 0;
+}
+
+#define HOST_REACH_FRESH_NS 1000000000ull
+static lock_t host_reach_lock = LOCK_INITIALIZER_NAMED("host_reach");
+static struct host_route_table host_reach4;
+static struct host_route6 *host_reach6;
+static size_t host_reach6_count;
+static uint64_t host_reach_at;
+
+bool host_reaches(bool v6, const uint8_t *dst, struct host_reach *reach) {
+    memset(reach, 0, sizeof(*reach));
+    reach->prefix = -1;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint64_t now = (uint64_t) ts.tv_sec * 1000000000ull + (uint64_t) ts.tv_nsec;
+    lock(&host_reach_lock, 0);
+    if (host_reach_at == 0 || now - host_reach_at >= HOST_REACH_FRESH_NS) {
+        host_route_table_free(&host_reach4);
+        free(host_reach6);
+        host_reach6 = NULL;
+        host_reach6_count = 0;
+        if (host_route_table_collect(&host_reach4) != 0)
+            memset(&host_reach4, 0, sizeof(host_reach4));
+        if (host_route6_collect(&host_reach6, &host_reach6_count) != 0)
+            host_reach6 = NULL, host_reach6_count = 0;
+        host_reach_at = now;
+    }
+    uint32_t addr;
+    memcpy(&addr, dst, sizeof(addr));
+    for (size_t i = 0; !v6 && i < host_reach4.count; i++) {
+        const struct host_route_entry *route = &host_reach4.entries[i];
+        if (route->prefsrc_be == addr && !route->is_default) {
+            reach->own = true;
+            reach->prefix = 32;
+            reach->ifindex = route->ifindex;
+            break;
+        }
+        if ((addr & route->mask_be) == route->destination_be && (int) route->prefix_len > reach->prefix) {
+            reach->prefix = route->prefix_len;
+            reach->ifindex = route->ifindex;
+            reach->has_gateway = route->gateway_be != 0;
+            memcpy(reach->gateway, &route->gateway_be, 4);
+            memcpy(reach->src, &route->prefsrc_be, 4);
+        }
+    }
+    for (size_t i = 0; v6 && i < host_reach6_count; i++) {
+        const struct host_route6 *route = &host_reach6[i];
+        bool in = true;
+        for (int b = 0; b < 16 && in; b++) {
+            const int bits = (int) route->prefix_len - b * 8;
+            const uint8_t mask = bits >= 8 ? 0xff : bits <= 0 ? 0 : (uint8_t) (0xff << (8 - bits));
+            in = (dst[b] & mask) == (route->destination[b] & mask);
+        }
+        if (in && (int) route->prefix_len > reach->prefix) {
+            reach->prefix = route->prefix_len;
+            reach->ifindex = route->ifindex;
+            reach->own = route->local;
+            reach->has_gateway = route->has_gateway;
+            memcpy(reach->gateway, route->gateway, 16);
+        }
+    }
+    unlock(&host_reach_lock);
+    return reach->prefix >= 0;
 }

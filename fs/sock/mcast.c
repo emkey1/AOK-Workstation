@@ -173,8 +173,7 @@ int sock_mcast_set(struct fd *sock, dword_t level, dword_t option, const char *v
         m.ifaddr = 0;
     if (plain && (op == JOIN || op == LEAVE) && sock->socket.type == SOCK_STREAM_)
         return _EPROTO;
-    char name[IF_NAMESIZE];
-    if (op != LEAVE && m.ifindex != 0 && if_indextoname(m.ifindex, name) == NULL)
+    if (op != LEAVE && m.ifindex != 0 && !net_main_has_index(m.ifindex))
         return _ENODEV;
     if (host_request(sock->real_fd, op, &m) < 0)
         return errno_map();

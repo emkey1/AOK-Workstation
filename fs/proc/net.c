@@ -75,10 +75,13 @@ static int net_iface_snapshot_(struct net_namespace *net_ns, struct net_iface_st
             out[0].has_mac = true;      // all zero, as a loopback's is
             out[0].has_stats = true;
         }
+    }
+    int before = net_ns != NULL ? 1 : net_iface_host_snapshot(out, max, recent);
+    if (net_ns != NULL || net_vif_any()) {
         struct net_vif_info vifs[PROC_NET_DEV_MAX_IFACES];
         int n = net_vif_list(net_ns, vifs, PROC_NET_DEV_MAX_IFACES);
-        for (int i = 0; out != NULL && i < n && i < PROC_NET_DEV_MAX_IFACES && 1 + i < max; i++) {
-            struct net_iface_stats *iface = &out[1 + i];
+        for (int i = 0; out != NULL && i < n && i < PROC_NET_DEV_MAX_IFACES && before + i < max; i++) {
+            struct net_iface_stats *iface = &out[before + i];
             memset(iface, 0, sizeof(*iface));
             snprintf(iface->name, sizeof(iface->name), "%s", vifs[i].name);
             iface->flags = (vifs[i].broadcast ? IFF_BROADCAST : IFF_POINTOPOINT) |
@@ -100,9 +103,9 @@ static int net_iface_snapshot_(struct net_namespace *net_ns, struct net_iface_st
             iface->tx_bytes = vifs[i].tx_bytes;
             iface->tx_packets = vifs[i].tx_packets;
         }
-        return 1 + n;
+        return before + n;
     }
-    return net_iface_host_snapshot(out, max, recent);
+    return before;
 }
 
 int net_iface_snapshot(struct net_iface_stats *out, int max) {
@@ -272,12 +275,9 @@ static bool entry_net_ns(struct proc_entry *entry, struct net_namespace **ns) {
 /*
  00000000000000000000000000000001 01 80 10 80       lo
  */
-static int net_show_if_inet6(struct net_namespace *net_ns, struct proc_data *buf) {
-    // A private network namespace: its loopback's ::1, once it has it.
-    if (net_ns != NULL) {
-        if (atomic_load(&net_ns->lo_addr6))
-            proc_printf(buf, "00000000000000000000000000000001 01 80 10 80       lo\n");
-        // Then the IPv6 addresses of its own links.
+// The IPv6 addresses of a namespace's own links.
+static void net_show_vif_inet6(struct net_namespace *net_ns, struct proc_data *buf) {
+    {
         struct net_vif_info vifs[PROC_NET_DEV_MAX_IFACES];
         int n = net_vif_list(net_ns, vifs, PROC_NET_DEV_MAX_IFACES);
         for (int i = 0; i < n && i < PROC_NET_DEV_MAX_IFACES; i++) {
@@ -292,6 +292,15 @@ static int net_show_if_inet6(struct net_namespace *net_ns, struct proc_data *buf
                 proc_printf(buf, "%s %02x %02x %02x 80 %8s\n", hex, vifs[i].index, a->prefix, scope, vifs[i].name);
             }
         }
+    }
+}
+
+static int net_show_if_inet6(struct net_namespace *net_ns, struct proc_data *buf) {
+    // A private network namespace: its loopback's ::1, once it has it.
+    if (net_ns != NULL) {
+        if (atomic_load(&net_ns->lo_addr6))
+            proc_printf(buf, "00000000000000000000000000000001 01 80 10 80       lo\n");
+        net_show_vif_inet6(net_ns, buf);
         return 0;
     }
     struct ifaddrs *addrs;
@@ -341,6 +350,7 @@ static int net_show_if_inet6(struct net_namespace *net_ns, struct proc_data *buf
         freeifaddrs(addrs);
     }
 
+    net_show_vif_inet6(NULL, buf);
     return 0;
 }
 
@@ -584,15 +594,16 @@ static int net_show_route(struct net_namespace *net_ns, struct proc_data *buf) {
     proc_printf(buf, "%-127s\n",
             "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT");
     struct host_route_table routes = {};
-    // A private network namespace lists the routes of its own links (the
-    // loopback's own are in the local table, which this never shows).
-    if (net_ns != NULL) {
-        struct net_vif_route vroutes[PROC_NET_DEV_MAX_IFACES * 2];
-        int n = net_vif_routes(net_ns, vroutes, PROC_NET_DEV_MAX_IFACES * 2);
-        for (int i = 0; i < n && i < PROC_NET_DEV_MAX_IFACES * 2; i++) {
+    // A namespace's own links have routes, and a private one has no others (the
+    // loopback's own are in the local table, which this never shows). It is the
+    // main table alone.
+    {
+        int n;
+        struct net_vif_route *vroutes = net_vif_routes(net_ns, &n);
+        for (int i = 0; i < n; i++) {
             const struct net_vif_route *r = &vroutes[i];
             struct net_vif_info vif;
-            if (r->v6 || net_vif_get(net_ns, r->oif, NULL, &vif) != 0)
+            if (r->v6 || r->table != NET_VIF_TABLE_MAIN || net_vif_get(net_ns, r->oif, NULL, &vif) != 0)
                 continue;
             uint32_t dst, gateway = 0, mask = r->prefix == 0 ? 0 : htonl(0xffffffffu << (32 - r->prefix));
             memcpy(&dst, r->dst, 4);
@@ -601,6 +612,7 @@ static int net_show_route(struct net_namespace *net_ns, struct proc_data *buf) {
             unsigned flags = 0x1 | (r->has_gateway ? 0x2 : 0);     // RTF_UP, RTF_GATEWAY
             net_print_route(buf, vif.name, dst, gateway, flags, mask, 0, r->metric);
         }
+        free(vroutes);
     }
     if (net_ns == NULL && host_route_table_collect(&routes) == 0) {
         for (size_t i = 0; i < routes.count; i++) {

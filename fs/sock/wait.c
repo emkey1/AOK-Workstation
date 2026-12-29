@@ -374,7 +374,31 @@ bool socket_call_is_blocking(struct fd *sock, int real_flags) {
 bool socket_should_retry_io_eagain(struct fd *sock, int real_flags) {
     if (errno != EAGAIN && errno != EWOULDBLOCK)
         return false;
-    return socket_call_is_blocking(sock, real_flags);
+    return socket_call_is_blocking(sock, real_flags) && !sock_failed_dgram(sock);
+}
+
+// Those asleep over a datagram socket here, whose errors are not all the host's:
+// a tun's come from the stack behind it.
+struct dgram_sleeper {
+    struct list links;
+    struct fd *sock;
+    int bell;
+};
+static lock_t sleepers_lock = LOCK_INITIALIZER;
+static struct list sleepers = LIST_INITIALIZER(sleepers);
+
+bool sock_failed_dgram(const struct fd *sock) {
+    return sock->socket.host_connect_error != 0 && sock->socket.type != SOCK_STREAM_ &&
+        (sock_net_emul_dgram(sock) || atomic_load(&sock->socket.net_main) != NULL);
+}
+
+void socket_wait_wake(struct fd *sock) {
+    struct dgram_sleeper *sleeper;
+    lock(&sleepers_lock, 0);
+    list_for_each_entry(&sleepers, sleeper, links)
+        if (sleeper->sock == sock)
+            poll_bell_ring(sleeper->bell);
+    unlock(&sleepers_lock);
 }
 
 bool socket_should_map_unix_eperm_to_eagain(struct fd *sock, int real_flags) {
@@ -503,6 +527,7 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
     // pay for a bell it will never wait on.
     int bell = -1;
     int err = 0;
+    struct dgram_sleeper sleeper = {.sock = sock, .bell = -1};
     for (;;) {
         int timeout = -1;
         if (wait != NULL && wait->has_deadline) {
@@ -548,7 +573,15 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
             lock(&current->sighand->lock, 0);
             current->poll_bell = bell;
             unlock(&current->sighand->lock);
+            if (sock_net_emul_dgram(sock) || (sock_is_udp(sock) || sock_is_icmp(sock))) {
+                sleeper.bell = bell;
+                lock(&sleepers_lock, 0);
+                list_add(&sleepers, &sleeper.links);
+                unlock(&sleepers_lock);
+            }
         }
+        if (sock_failed_dgram(sock))
+            break;      // (the caller finds it)
         bool nap = wait != NULL && wait->queue_full;
         if (nap && timeout > 2) {
             timeout = 2;
@@ -611,6 +644,11 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
             err = wait != NULL ? socket_intr_errno(sock, events, wait) : _EINTR;
             break;
         }
+    }
+    if (sleeper.bell >= 0) {
+        lock(&sleepers_lock, 0);
+        list_remove(&sleeper.links);
+        unlock(&sleepers_lock);
     }
     // Unpublish before closing so a concurrent deliver_signal (which reads the
     // fd under sighand->lock) can never poke a closed or reused fd. Done

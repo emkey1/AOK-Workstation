@@ -16,10 +16,32 @@ bool sock_is_icmp(const struct fd *sock) {
         (sock->socket.domain == AF_INET6_ && sock->socket.protocol == IPPROTO_ICMPV6);
 }
 
+// Is there a message for a raw ICMPv6 socket that passes its filter? Those that
+// do not are taken out. As sock_ping_heard.
+static int raw_heard(struct fd *sock) {
+    while (true) {
+        uint8_t head[8];
+        ssize_t n = recv(sock->real_fd, head, sizeof(head), MSG_PEEK | MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return errno == EAGAIN ? 0 : -1;
+        const bool unwanted = n > 0 && sock->socket.icmp6_filter_valid &&
+            (sock->socket.icmp6_filter[head[0] >> 5] & (1u << (head[0] & 31))) != 0;
+        if (!unwanted && !(n == sizeof(head) && head[0] == 128 && net_main_icmp_is_own(sock, head)))
+            return 1;
+        (void) recv(sock->real_fd, head, sizeof(head), MSG_DONTWAIT);
+    }
+}
+
 #if !defined(__APPLE__)
 
 bool sock_is_host_ping(const struct fd *UNUSED(sock)) {
     return false;
+}
+
+bool sock_hears_some(struct fd *sock) {
+    return sock->socket.type == SOCK_RAW_ && sock->socket.icmp6_filter_valid && !sock->socket.net_emul && sock_is_icmp(sock);
 }
 
 int sock_ping_named(struct fd *UNUSED(sock), uint16_t UNUSED(id)) {
@@ -30,14 +52,22 @@ int sock_ping_request(struct fd *UNUSED(sock), const struct iovec *UNUSED(iov), 
     return 0;
 }
 
-int sock_ping_heard(struct fd *UNUSED(sock)) {
-    return 1;
+int sock_ping_heard(struct fd *sock) {
+    return raw_heard(sock);
 }
 
 #else
 
 bool sock_is_host_ping(const struct fd *sock) {
     return sock->socket.type == SOCK_DGRAM_ && sock->real_fd >= 0 && !sock->socket.net_emul && sock_is_icmp(sock);
+}
+
+bool sock_hears_some(struct fd *sock) {
+    if (sock_is_host_ping(sock))
+        return true;
+    return sock->socket.type == SOCK_RAW_ && sock->socket.domain == AF_INET6_ && sock->real_fd >= 0 &&
+        !sock->socket.net_emul && sock_is_icmp(sock) &&
+        (sock->socket.icmp6_filter_valid || net_main_icmp_is_own(sock, NULL));
 }
 
 int sock_ping_named(struct fd *sock, uint16_t id) {
@@ -104,6 +134,8 @@ int sock_ping_request(struct fd *sock, const struct iovec *iov, size_t count) {
 }
 
 int sock_ping_heard(struct fd *sock) {
+    if (sock->socket.type == SOCK_RAW_)
+        return raw_heard(sock);
     const uint8_t reply = sock->socket.domain == AF_INET6_ ? 129 : 0;
     while (true) {
         uint8_t head[8];

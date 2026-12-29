@@ -175,6 +175,9 @@ struct fd {
             _Atomic uint16_t ping_id;
             // A TCP socket's connection through a tun (fs/net_stack.c).
             struct net_stack_tie *_Atomic net_tie;
+            // What the machine's own socket is to a tun beside the host's
+            // interfaces (fs/sock/net_main.c).
+            struct net_main_sock *_Atomic net_main;
             int domain;
             int type;
             int protocol;

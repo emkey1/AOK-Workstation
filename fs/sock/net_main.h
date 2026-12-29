@@ -1,0 +1,93 @@
+#ifndef FS_SOCK_NET_MAIN_H
+#define FS_SOCK_NET_MAIN_H
+
+// The machine's own sockets and a tun or tap of the initial network namespace
+// (fs/sock/net_main.c). An address is 16 bytes, an IPv4 one in the first four;
+// ports are in network order.
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include "misc.h"
+
+struct fd;
+
+// ---- for the calls on a socket. Each takes any socket, and while there is no
+// tun there does no more than look whether there is.
+
+// It can be reached from now on: a TCP socket that listens, or a UDP one with a
+// port. And no longer: before its host socket is closed.
+void net_main_open(struct fd *sock);
+// For a saved session: the address of one that is bound to a tun's, as the host
+// writes it. False for any other.
+bool net_main_ckpt_addr(struct fd *sock, void *addr, uint32_t *len);
+void net_main_close(struct fd *sock);
+// bind() to a host-format address: 1 when it is not one of our links'.
+int net_main_bind(struct fd *sock, const void *addr);
+// connect(): 0 when it is one of the host's, 2 when it goes on as one, `addr`
+// being by then where to; or 1, and *result is what the call says.
+int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonblock, int *result);
+// A UDP or ping socket was connected on the host, or lets go of its peer.
+void net_main_connected(struct fd *sock);
+void net_main_disconnected(struct fd *sock);
+// What the host says is its name, or its peer's, made what it is here.
+void net_main_local_name(const struct fd *sock, void *addr);
+void net_main_peer_name(const struct fd *sock, void *addr);
+// A datagram out: its length, or an error, or 1 << 30 for one that is the host's.
+#define NET_MAIN_HOSTS (1 << 30)
+int net_main_send(struct fd *sock, const struct msghdr *msg);
+// The same for an ICMP message, which is whole; `dest` NULL to a connected one's.
+int net_main_send_icmp(struct fd *sock, const struct iovec *iov, size_t count, const void *dest);
+// A datagram came in from the host address `addr`: whom it is from; and in the
+// host's control messages where it was sent to.
+void net_main_from(const struct fd *sock, void *addr);
+void net_main_control(const struct fd *sock, const void *from, struct msghdr *msg);
+// An ICMP message came in: its sender is put into the msg_name, if there is one,
+// and into the IP header a raw socket has before it; and its time to live.
+void net_main_icmp_from(struct fd *sock, struct msghdr *msg, size_t len, bool peek);
+// A socket of its own that sends beside a connected one: the address to bind.
+void net_main_beside(const struct fd *sock, struct sockaddr_storage *own);
+
+// Is this the number of an interface, the host's or one of ours?
+bool net_main_has_index(unsigned index);
+
+// ---- for fs/net_stack.c
+
+// Is this echo request the one the host was given to make the reply of a tun's
+// from? With no message: has the socket sent a ping by a tun?
+bool net_main_icmp_is_own(struct fd *sock, const uint8_t *msg);
+
+// Whether, and where on the host, somebody listens at `dst`, or has the UDP port
+// there for datagrams from `from`.
+bool net_main_listener(bool v6, const uint8_t *dst, uint16_t port, struct sockaddr_storage *to, uint_t *len);
+bool net_main_dgram_binding(bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port,
+        struct sockaddr_storage *to, uint_t *len);
+// What comes from this port of the host's loopback is from `far`, and for `local`,
+// by the link `index`. The second ends that, but for what is under way still.
+struct net_main_ends {
+    bool tcp, v6;
+    uint8_t far[16], local[16];
+    uint16_t far_port, local_port;
+    int index;
+};
+bool net_main_name(uint16_t host_port, const struct net_main_ends *ends);
+// accept() has a connection from the host address `addr`: whether it is one of
+// those, and then `addr` is made whom it is from. And its socket, once there is one.
+bool net_main_accepting(const struct fd *listener, void *addr, uint_t *addr_len,
+        struct net_main_ends *ends, uint16_t *host_port);
+void net_main_accepted(struct fd *sock, const struct net_main_ends *ends, uint16_t host_port);
+void net_main_unname(bool tcp, bool v6, uint16_t host_port);
+void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, int error);
+void net_main_icmp_arrived(bool v6, const uint8_t *msg, size_t len, const uint8_t *from, const uint8_t *to, uint8_t ttl);
+void net_main_icmp_error(bool v6, uint16_t id, const uint8_t *dst, int error);
+uint16_t net_main_port(const void *addr);
+void net_main_no_delay(int fd);
+// The host's loopback, as an address of one family.
+void net_main_loopback(bool v6, uint16_t port, struct sockaddr_storage *addr, uint_t *len);
+// ...and as `sock` has to be given it: an IPv6 socket has its own way to say an
+// IPv4 one.
+void net_main_loopback_for(const struct fd *sock, bool v6, uint16_t port, struct sockaddr_storage *addr, uint_t *len);
+
+#endif

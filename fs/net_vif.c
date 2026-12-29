@@ -5,9 +5,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "kernel/anonfd_ckpt.h"
 #include "kernel/errno.h"
 #include "util/list.h"
 #include "util/sync.h"
+#include "kernel/sysctl.h"
+#include "fs/net_route.h"
 #include "fs/net_stack.h"
 #include "fs/net_vif.h"
 
@@ -24,6 +27,7 @@ struct net_vif {
     uint8_t mac[6];
     struct net_vif *peer;       // a veth's other end
     struct tun *tun;            // a tun's or tap's. Owns a reference.
+    int disable_ipv6;           // net.ipv6.conf.NAME.disable_ipv6
     int n_addrs;
     struct net_vif_addr addrs[NET_VIF_MAX_ADDRS];
     uint64_t rx_packets, rx_bytes, tx_packets, tx_bytes;
@@ -35,13 +39,50 @@ struct net_vif_route_entry {
     struct net_vif_route route;
 };
 
+// The rules of a namespace that has been given some, or had some taken away: of
+// one family, in their order.
+struct net_vif_rules {
+    struct list links;
+    struct net_namespace *ns;
+    bool v6;
+    int count;
+    struct net_vif_rule rule[NET_VIF_RULES_MAX];
+};
+
 static lock_t vif_lock = LOCK_INITIALIZER;
+// Past any the host gives its own.
+#define VIF_FIRST_IN_MAIN 4096
+static struct list vif_rules = LIST_INITIALIZER(vif_rules);
 static struct list vifs = LIST_INITIALIZER(vifs);
 static struct list vif_routes = LIST_INITIALIZER(vif_routes);
-static atomic_int vif_count, vif_tun_count;
+static atomic_int vif_count, vif_tun_count, vif_main_count;
 
 bool net_vif_any(void) {
     return atomic_load_explicit(&vif_count, memory_order_relaxed) != 0;
+}
+
+bool net_vif_main(void) {
+    return atomic_load_explicit(&vif_main_count, memory_order_relaxed) != 0;
+}
+
+unsigned net_vif_main_index(const char *name) {
+    struct net_vif_info vif;
+    if (net_vif_get(NULL, 0, name, &vif) == 0)
+        return (unsigned) vif.index;
+    return host_ifindex_by_name(name);
+}
+
+bool net_vif_main_name(unsigned index, char name[NET_VIF_NAME_MAX]) {
+    struct net_vif_info vif;
+    if (index >= VIF_FIRST_IN_MAIN && net_vif_get(NULL, (int) index, NULL, &vif) == 0) {
+        memcpy(name, vif.name, NET_VIF_NAME_MAX);
+        return true;
+    }
+    char host[IF_NAMESIZE];
+    if (index == 0 || host_ifname_by_index(index, host) == NULL)
+        return false;
+    snprintf(name, NET_VIF_NAME_MAX, "%s", host);
+    return true;
 }
 
 static struct net_vif *vif_find_locked(struct net_namespace *ns, int index, const char *name) {
@@ -58,7 +99,7 @@ static struct net_vif *vif_find_locked(struct net_namespace *ns, int index, cons
 // The next free index in `ns`: after "lo" (1) in a private namespace; well
 // clear of the host's own in the initial one.
 static int vif_next_index_locked(struct net_namespace *ns) {
-    int index = ns == NULL ? 4096 : 2;
+    int index = ns == NULL ? VIF_FIRST_IN_MAIN : 2;
     struct net_vif *vif;
     bool taken = true;
     while (taken) {
@@ -124,6 +165,7 @@ static struct net_vif *vif_new_locked(struct net_namespace *ns, enum net_vif_kin
     snprintf(vif->name, sizeof(vif->name), "%s", name);
     vif->kind = kind;
     vif->mtu = 1500;
+    vif->disable_ipv6 = sysctl_ipv6_disabled_default(ns);
     vif_random_mac(vif->mac);
     list_add_tail(&vifs, &vif->links);
     atomic_fetch_add(&vif_count, 1);
@@ -146,12 +188,17 @@ static void vif_routes_drop_locked(struct net_namespace *ns, int index, int v6, 
     }
 }
 
+static struct net_vif_event *vif_tell_locked(enum net_vif_news news, struct net_namespace *ns, const struct net_vif *vif);
+
 static void vif_free_locked(struct net_vif *vif) {
+    vif_tell_locked(NET_VIF_NEWS_LINK_GONE, vif->ns, vif);
     vif_routes_drop_locked(vif->ns, vif->index, -1, NULL);
     list_remove(&vif->links);
     atomic_fetch_sub(&vif_count, 1);
     if (vif->tun != NULL) {
         atomic_fetch_sub(&vif_tun_count, 1);
+        if (vif->ns == NULL)
+            atomic_fetch_sub(&vif_main_count, 1);
         tun_link_gone(vif->tun);
     }
     free(vif);
@@ -227,6 +274,56 @@ int net_vif_get(struct net_namespace *ns, int index, const char *name, struct ne
     return vif != NULL ? 0 : _ENODEV;
 }
 
+// ---- telling whoever listens ------------------------------------------------------
+
+static struct net_vif_event *vif_events, **vif_events_end = &vif_events;
+
+static struct net_vif_event *vif_tell_locked(enum net_vif_news news, struct net_namespace *ns, const struct net_vif *vif) {
+    struct net_vif_event *event = calloc(1, sizeof(*event));
+    if (event == NULL)
+        return NULL;
+    event->news = news;
+    event->ns = ns;
+    if (vif != NULL)
+        vif_info(vif, &event->vif);
+    *vif_events_end = event;
+    vif_events_end = &event->next;
+    return event;
+}
+
+static void vif_tell_addr_locked(enum net_vif_news news, const struct net_vif *vif, const struct net_vif_addr *addr) {
+    struct net_vif_event *event = vif_tell_locked(news, vif->ns, vif);
+    if (event != NULL) {
+        event->vif.addrs[0] = *addr;
+        event->vif.n_addrs = 1;
+    }
+}
+
+static void vif_tell_route_locked(enum net_vif_news news, struct net_namespace *ns, const struct net_vif_route *route) {
+    struct net_vif_event *event = vif_tell_locked(news, ns, NULL);
+    if (event != NULL)
+        event->route = *route;
+}
+
+static void vif_tell_rule_locked(enum net_vif_news news, struct net_namespace *ns, const struct net_vif_rule *rule) {
+    struct net_vif_event *event = vif_tell_locked(news, ns, NULL);
+    if (event != NULL)
+        event->rule = *rule;
+}
+
+// Let go of the lock, and then say what happened under it.
+static void vif_unlock_and_tell(void) {
+    struct net_vif_event *event = vif_events, *next;
+    vif_events = NULL;
+    vif_events_end = &vif_events;
+    unlock(&vif_lock);
+    for (; event != NULL; event = next) {
+        next = event->next;
+        netlink_vif_event(event);
+        free(event);
+    }
+}
+
 // The subnet an address and prefix name.
 static void addr_mask(bool v6, const uint8_t *in, uint8_t prefix, uint8_t *out) {
     int bytes = v6 ? 16 : 4;
@@ -268,6 +365,8 @@ bool net_vif_addr_secondary(const struct net_vif_addr *addrs, int i) {
 // In the order Linux's table is read: IPv4's by place, the longer prefix of one
 // first, then the lower metric; and those alike as they were added.
 static bool route_before(const struct net_vif_route *a, const struct net_vif_route *b) {
+    if (a->table != b->table)
+        return a->table < b->table;
     if (a->v6 || b->v6)
         return !a->v6 && b->v6;
     int place = memcmp(a->dst, b->dst, 4);
@@ -286,48 +385,51 @@ static void routes_sort(struct net_vif_route *routes, int count) {
     }
 }
 
-int net_vif_routes(struct net_namespace *ns, struct net_vif_route *out, int max) {
-    if (!net_vif_any())
-        return 0;
-    int count = 0;
+static void vif_connected_route(const struct net_vif *vif, int i, struct net_vif_route *route) {
+    memset(route, 0, sizeof(*route));
+    route->v6 = vif->addrs[i].v6;
+    route->prefix = vif->addrs[i].prefix;
+    addr_mask(route->v6, vif->addrs[i].dst, route->prefix, route->dst);
+    memcpy(route->src, vif->addrs[i].addr, sizeof(route->src));
+    route->has_src = true;
+    route->oif = vif->index;
+    route->connected = true;
+    route->type = NET_VIF_RTN_UNICAST;
+    route->protocol = 2;                    // RTPROT_KERNEL
+    route->scope = route->v6 ? 0 : 253;     // RT_SCOPE_LINK
+    route->metric = route->v6 ? NET_VIF_METRIC6_CONNECTED : 0;
+    route->table = NET_VIF_TABLE_MAIN;
+}
+
+struct net_vif_route *net_vif_routes(struct net_namespace *ns, int *count_out) {
+    *count_out = 0;
+    struct net_vif_route *out = NULL;
     lock(&vif_lock, 0);
+    int most = 0, count = 0;
     struct net_vif *vif;
+    struct net_vif_route_entry *entry;
+    list_for_each_entry(&vifs, vif, links)
+        most += vif->ns == ns ? vif->n_addrs : 0;
+    list_for_each_entry(&vif_routes, entry, links)
+        most += entry->ns == ns;
+    if (most == 0 || (out = calloc((size_t) most, sizeof(*out))) == NULL) {
+        unlock(&vif_lock);
+        return NULL;
+    }
     list_for_each_entry(&vifs, vif, links) {
         if (vif->ns != ns || !vif->up)
             continue;
-        for (int i = 0; i < vif->n_addrs; i++) {
-            if (!addr_has_route(&vif->addrs[i]) || net_vif_addr_secondary(vif->addrs, i))
-                continue;
-            if (out != NULL && count < max) {
-                struct net_vif_route *route = &out[count];
-                memset(route, 0, sizeof(*route));
-                route->v6 = vif->addrs[i].v6;
-                route->prefix = vif->addrs[i].prefix;
-                addr_mask(route->v6, vif->addrs[i].dst, route->prefix, route->dst);
-                memcpy(route->src, vif->addrs[i].addr, sizeof(route->src));
-                route->has_src = true;
-                route->oif = vif->index;
-                route->connected = true;
-                route->type = NET_VIF_RTN_UNICAST;
-                route->protocol = 2;                    // RTPROT_KERNEL
-                route->scope = route->v6 ? 0 : 253;     // RT_SCOPE_LINK
-                route->metric = route->v6 ? NET_VIF_METRIC6_CONNECTED : 0;
-            }
-            count++;
-        }
+        for (int i = 0; i < vif->n_addrs; i++)
+            if (addr_has_route(&vif->addrs[i]) && !net_vif_addr_secondary(vif->addrs, i))
+                vif_connected_route(vif, i, &out[count++]);
     }
-    struct net_vif_route_entry *entry;
-    list_for_each_entry(&vif_routes, entry, links) {
-        if (entry->ns != ns)
-            continue;
-        if (out != NULL && count < max)
-            out[count] = entry->route;
-        count++;
-    }
+    list_for_each_entry(&vif_routes, entry, links)
+        if (entry->ns == ns)
+            out[count++] = entry->route;
     unlock(&vif_lock);
-    if (out != NULL)
-        routes_sort(out, count < max ? count : max);
-    return count;
+    routes_sort(out, count);
+    *count_out = count;
+    return out;
 }
 
 int net_vif_create(struct net_namespace *ns, enum net_vif_kind kind, const char *name,
@@ -387,7 +489,10 @@ int net_vif_create(struct net_namespace *ns, enum net_vif_kind kind, const char 
         vif->peer = peer;
         peer->peer = vif;
     }
-    unlock(&vif_lock);
+    if (peer != NULL)
+        vif_tell_locked(NET_VIF_NEWS_LINK, peer_ns, peer);
+    vif_tell_locked(NET_VIF_NEWS_LINK, ns, vif);
+    vif_unlock_and_tell();
     return 0;
 }
 
@@ -401,7 +506,7 @@ int net_vif_delete(struct net_namespace *ns, int index) {
     if (vif->peer != NULL)
         vif_free_locked(vif->peer);
     vif_free_locked(vif);
-    unlock(&vif_lock);
+    vif_unlock_and_tell();
     net_stack_links_changed();
     return 0;
 }
@@ -424,7 +529,7 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
         return _EINVAL;
     }
     struct net_vif *clash = vif_find_locked(where, 0, name);
-    if (clash != NULL && clash != vif) {
+    if ((clash != NULL && clash != vif) || (clash == NULL && where == NULL && host_ifindex_by_name(name) != 0)) {
         unlock(&vif_lock);
         return _EEXIST;
     }
@@ -444,6 +549,11 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
         vif->up = false;
         vif->n_addrs = 0;
         int old_index = vif->index;
+        if (vif->tun != NULL && ns == NULL)
+            atomic_fetch_sub(&vif_main_count, 1);
+        else if (vif->tun != NULL && change->to_ns == NULL)
+            atomic_fetch_add(&vif_main_count, 1);
+        vif_tell_locked(NET_VIF_NEWS_LINK_GONE, ns, vif);
         vif->ns = change->to_ns;
         vif->index = 0;
         struct net_vif *other;
@@ -451,7 +561,7 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
         list_for_each_entry(&vifs, other, links)
             if (other != vif && other->ns == change->to_ns && other->index == old_index)
                 free_there = false;
-        if ((change->to_ns == NULL && old_index < 4096) || (change->to_ns != NULL && old_index < 2))
+        if ((change->to_ns == NULL && old_index < VIF_FIRST_IN_MAIN) || (change->to_ns != NULL && old_index < 2))
             free_there = false;
         vif->index = free_there ? old_index : vif_next_index_locked(change->to_ns);
     } else if (change->up >= 0) {
@@ -461,9 +571,12 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
             // Its routes go with it, and its IPv6 addresses (addrconf_ifdown).
             vif_routes_drop_locked(ns, vif->index, -1, NULL);
             int kept = 0;
-            for (int i = 0; i < vif->n_addrs; i++)
+            for (int i = 0; i < vif->n_addrs; i++) {
                 if (!vif->addrs[i].v6)
                     vif->addrs[kept++] = vif->addrs[i];
+                else
+                    vif_tell_addr_locked(NET_VIF_NEWS_ADDR_GONE, vif, &vif->addrs[i]);
+            }
             vif->n_addrs = kept;
         }
         for (int i = 0; i < vif->n_addrs && !was_up; i++)
@@ -471,7 +584,8 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
     }
     if (vif->tun != NULL)
         tun_link_up(vif->tun, vif->up);
-    unlock(&vif_lock);
+    vif_tell_locked(NET_VIF_NEWS_LINK, vif->ns, vif);
+    vif_unlock_and_tell();
     net_stack_links_changed();
     return 0;
 }
@@ -480,6 +594,7 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
 // one, all its IPv4 routes (fib_inetaddr_event).
 static void vif_address_drop_locked(struct net_vif *vif, int which) {
     const struct net_vif_addr gone = vif->addrs[which];
+    vif_tell_addr_locked(NET_VIF_NEWS_ADDR_GONE, vif, &gone);
     memmove(&vif->addrs[which], &vif->addrs[which + 1],
             (size_t) (vif->n_addrs - which - 1) * sizeof(vif->addrs[0]));
     vif->n_addrs--;
@@ -512,17 +627,58 @@ int net_vif_address(struct net_namespace *ns, int index, bool add, const struct 
     if (add) {
         if (found >= 0)
             err = _EEXIST;
+        else if (addr->v6 && vif->disable_ipv6)
+            err = _EACCES;
         else if (vif->n_addrs == NET_VIF_MAX_ADDRS)
             err = _ENOSPC;
-        else
+        else {
             vif->addrs[vif->n_addrs++] = *addr;
+            vif_tell_addr_locked(NET_VIF_NEWS_ADDR, vif, addr);
+        }
     } else if (found < 0) {
         err = _EADDRNOTAVAIL;
     } else {
         // (In order, for the first of a subnet is its primary one.)
         vif_address_drop_locked(vif, found);
     }
+    vif_unlock_and_tell();
+    net_stack_links_changed();
+    return err;
+}
+
+int net_vif_after(struct net_namespace *ns, int index) {
+    int next = 0;
+    lock(&vif_lock, 0);
+    struct net_vif *vif;
+    list_for_each_entry(&vifs, vif, links)
+        if (vif->ns == ns && vif->index > index && (next == 0 || vif->index < next))
+            next = vif->index;
     unlock(&vif_lock);
+    return next;
+}
+
+int net_vif_ipv6_disabled(struct net_namespace *ns, int index) {
+    lock(&vif_lock, 0);
+    struct net_vif *vif = vif_find_locked(ns, index, NULL);
+    int disabled = vif != NULL ? vif->disable_ipv6 : _ENODEV;
+    unlock(&vif_lock);
+    return disabled;
+}
+
+int net_vif_disable_ipv6(struct net_namespace *ns, int index, int disable) {
+    int err = index == 0 ? 0 : _ENODEV;
+    lock(&vif_lock, 0);
+    struct net_vif *vif;
+    list_for_each_entry(&vifs, vif, links) {
+        if (vif->ns != ns || (index != 0 && vif->index != index))
+            continue;
+        err = 0;
+        vif->disable_ipv6 = disable;
+        for (int i = vif->n_addrs - 1; disable && i >= 0; i--)
+            if (vif->addrs[i].v6)
+                vif_address_drop_locked(vif, i);
+    }
+    vif_unlock_and_tell();
     net_stack_links_changed();
     return err;
 }
@@ -584,7 +740,9 @@ int net_vif_set_address4(struct net_namespace *ns, int index, enum net_vif_addr4
         if (vif->kind != NET_VIF_TUN && a->prefix < 31 && memcmp(a->broadcast, usual, 4) == 0)
             addr4_broadcast(a, a->broadcast);
     }
-    unlock(&vif_lock);
+    if (err == 0 && a != NULL && !(part == NET_VIF_ADDR4_LOCAL && memcmp(value, none, 4) == 0))
+        vif_tell_addr_locked(NET_VIF_NEWS_ADDR, vif, a);
+    vif_unlock_and_tell();
     net_stack_links_changed();
     return err;
 }
@@ -617,6 +775,8 @@ static struct net_vif *vif_reaching_locked(struct net_namespace *ns, bool v6, co
 // The address that made a route like this one: to the same place with the same
 // metric, or (`any`) one that a deletion asks for.
 static struct net_vif_addr *vif_connected_route_locked(struct net_namespace *ns, const struct net_vif_route *route, bool any) {
+    if (route->table != NET_VIF_TABLE_MAIN)
+        return NULL;
     if (!any && route->metric != (route->v6 ? NET_VIF_METRIC6_CONNECTED : 0))
         return NULL;
     struct net_vif *vif;
@@ -640,6 +800,25 @@ static int vif_route_check_locked(struct net_namespace *ns, struct net_vif_route
         if (!route->v6)
             return _EINVAL;
         memcpy(route->dst, masked, sizeof(masked));
+    }
+    // The initial namespace's, out of one of the host's interfaces, which it says
+    // or its gateway is behind: a way round a tun, for whatever is to go there.
+    if (ns == NULL && route->type == NET_VIF_RTN_UNICAST) {
+        struct net_vif *vif = route->oif != 0 ? vif_find_locked(ns, route->oif, NULL) :
+            route->has_gateway ? vif_reaching_locked(ns, route->v6, route->gateway) : NULL;
+        if (vif == NULL) {
+            struct host_reach reach;
+            char name[IF_NAMESIZE];
+            if (route->oif == 0 && route->has_gateway) {
+                if (!host_reaches(route->v6, route->gateway, &reach) || reach.prefix == 0)
+                    return route->v6 ? _EHOSTUNREACH : _ENETUNREACH;
+                route->oif = (int) reach.ifindex;
+            }
+            if (route->oif == 0 || host_ifname_by_index((unsigned) route->oif, name) == NULL)
+                return _ENODEV;
+            route->host = true;
+            return 0;
+        }
     }
     if (route->type != NET_VIF_RTN_UNICAST) {
         route->oif = 0;
@@ -673,7 +852,9 @@ int net_vif_route_change(struct net_namespace *ns, enum net_vif_route_how how, c
     if (asked->prefix > (asked->v6 ? 128 : 32))
         return _EINVAL;
     struct net_vif_route route = *asked;
-    route.connected = false;
+    route.connected = route.host = false;
+    if (route.table == 0)
+        route.table = NET_VIF_TABLE_MAIN;
     const bool adding = how != NET_VIF_ROUTE_DELETE;
     if (route.v6 && adding && route.metric == 0)
         route.metric = NET_VIF_METRIC6;
@@ -683,7 +864,7 @@ int net_vif_route_change(struct net_namespace *ns, enum net_vif_route_how how, c
     struct net_vif_route_entry *entry, *found = NULL, *last = NULL, *next = NULL;
     list_for_each_entry(&vif_routes, entry, links) {
         const struct net_vif_route *there = &entry->route;
-        if (err != 0 || entry->ns != ns || there->v6 != route.v6 || there->prefix != route.prefix ||
+        if (err != 0 || entry->ns != ns || there->table != route.table || there->v6 != route.v6 || there->prefix != route.prefix ||
                 !addr_eq(route.v6, there->dst, route.dst))
             continue;
         if (adding) {
@@ -702,8 +883,9 @@ int net_vif_route_change(struct net_namespace *ns, enum net_vif_route_how how, c
                     (!route.has_src || addr_eq(route.v6, there->src, route.src)))
                 err = _EEXIST;
         } else if ((route.metric == 0 || there->metric == route.metric) &&
-                (route.oif == 0 || there->oif == route.oif) &&
+                (route.oif == 0 || there->oif == route.oif) && (route.type == 0 || there->type == route.type) &&
                 (route.protocol == 0 || there->protocol == route.protocol) &&
+                (route.v6 || route.scope == NET_VIF_SCOPE_NOWHERE || there->scope == route.scope) &&
                 (!route.has_src || (there->has_src && addr_eq(route.v6, there->src, route.src))) &&
                 (!route.has_gateway || (there->has_gateway && addr_eq(route.v6, there->gateway, route.gateway)))) {
             found = entry;
@@ -714,12 +896,14 @@ int net_vif_route_change(struct net_namespace *ns, enum net_vif_route_how how, c
         // nothing
     } else if (!adding) {
         if (found == NULL) {
-            struct net_vif_addr *of = route.has_gateway ? NULL : vif_connected_route_locked(ns, &route, true);
+            const bool scope = route.v6 || route.scope == NET_VIF_SCOPE_NOWHERE || route.scope == NET_VIF_SCOPE_LINK;
+            struct net_vif_addr *of = route.has_gateway || !scope ? NULL : vif_connected_route_locked(ns, &route, true);
             if (of != NULL)
                 of->route_deleted = true;
             else
                 err = _ESRCH;
         } else {
+            vif_tell_route_locked(NET_VIF_NEWS_ROUTE_GONE, ns, &found->route);
             list_remove(&found->links);
             free(found);
         }
@@ -743,7 +927,9 @@ int net_vif_route_change(struct net_namespace *ns, enum net_vif_route_how how, c
         else
             list_add_tail(&vif_routes, &entry->links);
     }
-    unlock(&vif_lock);
+    if (err == 0 && adding)
+        vif_tell_route_locked(NET_VIF_NEWS_ROUTE, ns, &route);
+    vif_unlock_and_tell();
     return err;
 }
 
@@ -762,20 +948,24 @@ int net_vif_tun_create(struct net_namespace *ns, enum net_vif_kind kind, const c
     lock(&vif_lock, 0);
     vif_expand_name_locked(ns, name[0] != '\0' ? name : kind == NET_VIF_TUN ? "tun%d" : "tap%d", own);
     int err = 0;
-    struct net_vif *vif;
+    struct net_vif *vif = NULL;
     if (!vif_name_ok(own) || strcmp(own, "lo") == 0)
         err = _EINVAL;
-    else if (vif_find_locked(ns, 0, own) != NULL)
+    else if (vif_find_locked(ns, 0, own) != NULL || (ns == NULL && host_ifindex_by_name(own) != 0))
         err = _EBUSY;
     else if ((vif = vif_new_locked(ns, kind, own)) == NULL)
         err = _ENOMEM;
     else {
         vif->tun = tun;
         atomic_fetch_add(&vif_tun_count, 1);
+        if (ns == NULL)
+            atomic_fetch_add(&vif_main_count, 1);
         if (kind == NET_VIF_TUN)
             memset(vif->mac, 0, sizeof(vif->mac));
     }
-    unlock(&vif_lock);
+    if (err == 0)
+        vif_tell_locked(NET_VIF_NEWS_LINK, ns, vif);
+    vif_unlock_and_tell();
     net_stack_links_changed();
     return err;
 }
@@ -840,14 +1030,25 @@ void net_vif_tun_delete(struct tun *tun) {
     struct net_vif *vif = vif_of_tun_locked(tun);
     if (vif != NULL)
         vif_free_locked(vif);
-    unlock(&vif_lock);
+    vif_unlock_and_tell();
     net_stack_links_changed();
 }
 
 void net_vif_namespace_gone(struct net_namespace *ns) {
-    if (ns == NULL || !net_vif_any())
+    if (ns == NULL)
         return;
     lock(&vif_lock, 0);
+    struct net_vif_rules *rules, *next;
+    list_for_each_entry_safe(&vif_rules, rules, next, links) {
+        if (rules->ns == ns) {
+            list_remove(&rules->links);
+            free(rules);
+        }
+    }
+    if (!net_vif_any()) {
+        unlock(&vif_lock);
+        return;
+    }
     bool again = true;
     while (again) {
         again = false;
@@ -869,7 +1070,7 @@ void net_vif_namespace_gone(struct net_namespace *ns) {
             free(entry);
         }
     }
-    unlock(&vif_lock);
+    vif_unlock_and_tell();
     net_stack_links_changed();
 }
 
@@ -919,24 +1120,165 @@ static bool vif_source(const struct net_vif *vif, bool v6, const uint8_t *next_h
     return best != NULL;
 }
 
-// The longest prefix that reaches it, and of two alike the lower metric: a
-// connected subnet, or a route. (A link with no carrier routes nothing: its
-// routes are dead.) *out is the link, NULL for the namespace itself.
-static int vif_way_locked(struct net_namespace *ns, bool v6, const uint8_t *dst, int oif,
-        struct net_vif_way *way, struct net_vif **out) {
-    memset(way, 0, sizeof(*way));
-    *out = NULL;
-    if (vif_local_locked(ns, v6, dst)) {
-        way->local = true;
-        memcpy(way->src, dst, 16);
-        way->has_src = true;
-        return 0;
+// ---- which table -----------------------------------------------------------------
+
+static const struct net_vif_rule rules_usual[] = {
+    {.priority = 0, .table = NET_VIF_TABLE_LOCAL, .action = NET_VIF_FR_TO_TABLE, .protocol = 2, .suppress_prefix = -1},
+    {.priority = 32766, .table = NET_VIF_TABLE_MAIN, .action = NET_VIF_FR_TO_TABLE, .protocol = 2, .suppress_prefix = -1},
+    {.priority = 32767, .table = NET_VIF_TABLE_DEFAULT, .action = NET_VIF_FR_TO_TABLE, .protocol = 2, .suppress_prefix = -1},
+};
+// (IPv6 has no default table.)
+#define RULES_USUAL(v6) ((v6) ? 2 : 3)
+
+static struct net_vif_rules *vif_rules_locked(struct net_namespace *ns, bool v6) {
+    struct net_vif_rules *rules;
+    list_for_each_entry(&vif_rules, rules, links)
+        if (rules->ns == ns && rules->v6 == v6)
+            return rules;
+    return NULL;
+}
+
+static struct net_vif_rules *vif_rules_own_locked(struct net_namespace *ns, bool v6) {
+    struct net_vif_rules *rules = vif_rules_locked(ns, v6);
+    if (rules != NULL || (rules = calloc(1, sizeof(*rules))) == NULL)
+        return rules;
+    rules->ns = ns;
+    rules->v6 = v6;
+    rules->count = RULES_USUAL(v6);
+    memcpy(rules->rule, rules_usual, (size_t) rules->count * sizeof(rules->rule[0]));
+    for (int i = 0; i < rules->count; i++)
+        rules->rule[i].v6 = v6;
+    list_add(&vif_rules, &rules->links);
+    return rules;
+}
+
+int net_vif_rules(struct net_namespace *ns, bool v6, struct net_vif_rule *out, int max) {
+    lock(&vif_lock, 0);
+    const struct net_vif_rules *rules = vif_rules_locked(ns, v6);
+    const int count = rules != NULL ? rules->count : RULES_USUAL(v6);
+    for (int i = 0; i < count && i < max; i++) {
+        out[i] = rules != NULL ? rules->rule[i] : rules_usual[i];
+        out[i].v6 = v6;
     }
+    unlock(&vif_lock);
+    return count;
+}
+
+static bool rule_like(const struct net_vif_rule *a, const struct net_vif_rule *b) {
+    return a->invert == b->invert && a->priority == b->priority && a->table == b->table && a->mark == b->mark &&
+        a->mask == b->mask && a->action == b->action && a->tos == b->tos && a->src_len == b->src_len &&
+        a->dst_len == b->dst_len && memcmp(a->src, b->src, 16) == 0 && memcmp(a->dst, b->dst, 16) == 0 &&
+        strcmp(a->iif, b->iif) == 0 && strcmp(a->oif, b->oif) == 0 && a->suppress_prefix == b->suppress_prefix &&
+        a->has_uids == b->has_uids && a->uid_from == b->uid_from && a->uid_to == b->uid_to;
+}
+
+int net_vif_rule_add(struct net_namespace *ns, const struct net_vif_rule *asked, bool any_priority, bool exclusive) {
+    struct net_vif_rule rule = *asked;
+    int err = 0, at = 0;
+    lock(&vif_lock, 0);
+    struct net_vif_rules *rules = vif_rules_own_locked(ns, rule.v6);
+    if (rules == NULL) {
+        unlock(&vif_lock);
+        return _ENOMEM;
+    }
+    // One before the second there is (fib_default_rule_pref), so that they go in
+    // front of the main table's, the last first.
+    if (any_priority)
+        rule.priority = rules->count > 1 && rules->rule[1].priority != 0 ? rules->rule[1].priority - 1 : 0;
+    for (int i = 0; i < rules->count && exclusive; i++)
+        if (rule_like(&rules->rule[i], &rule))
+            err = _EEXIST;
+    if (err == 0 && rules->count == NET_VIF_RULES_MAX)
+        err = _ENOMEM;
+    if (err == 0) {
+        while (at < rules->count && rules->rule[at].priority <= rule.priority)
+            at++;
+        memmove(&rules->rule[at + 1], &rules->rule[at], (size_t) (rules->count - at) * sizeof(rule));
+        rules->rule[at] = rule;
+        rules->count++;
+        vif_tell_rule_locked(NET_VIF_NEWS_RULE, ns, &rule);
+    }
+    vif_unlock_and_tell();
+    return err;
+}
+
+int net_vif_rule_delete(struct net_namespace *ns, const struct net_vif_rule *asked, unsigned said) {
+    int err = _ENOENT;
+    lock(&vif_lock, 0);
+    struct net_vif_rules *rules = vif_rules_own_locked(ns, asked->v6);
+    if (rules == NULL)
+        err = _ENOMEM;
+    for (int i = 0; rules != NULL && i < rules->count; i++) {
+        const struct net_vif_rule *r = &rules->rule[i];
+        if ((asked->action != 0 && r->action != asked->action) || r->invert != asked->invert ||
+                ((said & NET_VIF_SAID_PRIORITY) && r->priority != asked->priority) ||
+                ((said & NET_VIF_SAID_TABLE) && r->table != asked->table) ||
+                ((said & NET_VIF_SAID_MARK) && r->mark != asked->mark) ||
+                ((said & NET_VIF_SAID_MASK) && r->mask != asked->mask) ||
+                ((said & NET_VIF_SAID_SUPPRESS) && r->suppress_prefix != asked->suppress_prefix) ||
+                ((said & NET_VIF_SAID_PROTOCOL) && r->protocol != asked->protocol) ||
+                ((said & NET_VIF_SAID_UIDS) && (!r->has_uids || r->uid_from != asked->uid_from || r->uid_to != asked->uid_to)) ||
+                (asked->iif[0] != '\0' && strcmp(r->iif, asked->iif) != 0) ||
+                (asked->oif[0] != '\0' && strcmp(r->oif, asked->oif) != 0) ||
+                (asked->tos != 0 && r->tos != asked->tos) ||
+                (asked->src_len != 0 && (r->src_len != asked->src_len || memcmp(r->src, asked->src, 16) != 0)) ||
+                (asked->dst_len != 0 && (r->dst_len != asked->dst_len || memcmp(r->dst, asked->dst, 16) != 0)))
+            continue;
+        vif_tell_rule_locked(NET_VIF_NEWS_RULE_GONE, ns, r);
+        memmove(&rules->rule[i], &rules->rule[i + 1], (size_t) (rules->count - i - 1) * sizeof(*r));
+        rules->count--;
+        err = 0;
+        break;
+    }
+    vif_unlock_and_tell();
+    return err;
+}
+
+static bool rule_matches_locked(struct net_namespace *ns, const struct net_vif_rule *rule, const uint8_t *dst,
+        const struct net_vif_ask *ask) {
+    static const uint8_t none[16];
+    bool match = ((ask->mark ^ rule->mark) & rule->mask) == 0 &&
+        // (What is sent from here comes in at nothing, which is called "lo".)
+        (rule->iif[0] == '\0' || strcmp(rule->iif, "lo") == 0) &&
+        (rule->dst_len == 0 || addr_in(rule->v6, dst, rule->dst, rule->dst_len)) &&
+        (rule->src_len == 0 || addr_in(rule->v6, ask->src != NULL ? ask->src : none, rule->src, rule->src_len)) &&
+        (!rule->has_uids || (ask->uid >= rule->uid_from && ask->uid <= rule->uid_to));
+    if (match && rule->oif[0] != '\0') {
+        const struct net_vif *vif = ask->oif != 0 ? vif_find_locked(ns, ask->oif, NULL) : NULL;
+        match = vif != NULL && strcmp(vif->name, rule->oif) == 0;
+    }
+    return match != rule->invert;
+}
+
+static void way_through_host(struct net_vif_way *way, const struct host_reach *reach) {
+    const uint32_t table = way->table;
+    memset(way, 0, sizeof(*way));
+    way->table = table;
+    way->host = true;
+    way->oif = (int) reach->ifindex;
+    way->protocol = 2;      // RTPROT_KERNEL
+    way->has_gateway = reach->has_gateway;
+    memcpy(way->gateway, reach->gateway, 16);
+    static const uint8_t none[16];
+    way->has_src = memcmp(reach->src, none, 16) != 0;
+    memcpy(way->src, reach->src, 16);
+}
+
+// The longest prefix of a table that reaches it, and of two alike the lower
+// metric: a connected subnet, or a route. (A link with no carrier routes nothing:
+// its routes are dead.) *out is the link, or NULL for one that goes nowhere or is
+// the host's; the result is the prefix, -1 for none, and *type what kind it is.
+static int vif_table_way_locked(struct net_namespace *ns, uint32_t table, bool v6, const uint8_t *dst, int oif,
+        struct net_vif_way *way, struct net_vif **out, uint8_t *type) {
     struct net_vif *best = NULL, *vif;
     int best_prefix = -1;
     const struct net_vif_route *best_route = NULL;
+    memset(way, 0, sizeof(*way));
+    way->table = table;
+    *out = NULL;
+    *type = NET_VIF_RTN_UNICAST;
     list_for_each_entry(&vifs, vif, links) {
-        if (vif->ns != ns || !vif_lower_up(vif) || (oif != 0 && vif->index != oif))
+        if (table != NET_VIF_TABLE_MAIN || vif->ns != ns || !vif_lower_up(vif) || (oif != 0 && vif->index != oif))
             continue;
         for (int i = 0; i < vif->n_addrs; i++) {
             const struct net_vif_addr *a = &vif->addrs[i];
@@ -954,11 +1296,11 @@ static int vif_way_locked(struct net_namespace *ns, bool v6, const uint8_t *dst,
     struct net_vif_route_entry *entry;
     list_for_each_entry(&vif_routes, entry, links) {
         const struct net_vif_route *route = &entry->route;
-        if (entry->ns != ns || route->v6 != v6 || (oif != 0 && route->oif != oif) || route->prefix < best_prefix ||
+        if (entry->ns != ns || route->table != table || route->v6 != v6 || (oif != 0 && route->oif != oif) || route->prefix < best_prefix ||
                 (route->prefix == best_prefix && route->metric >= way->metric) || !addr_in(v6, dst, route->dst, route->prefix))
             continue;
-        struct net_vif *through = route->oif != 0 ? vif_find_locked(ns, route->oif, NULL) : NULL;
-        if (route->type != NET_VIF_RTN_UNICAST || (through != NULL && vif_lower_up(through))) {
+        struct net_vif *through = route->oif != 0 && !route->host ? vif_find_locked(ns, route->oif, NULL) : NULL;
+        if (route->type != NET_VIF_RTN_UNICAST || route->host || (through != NULL && vif_lower_up(through))) {
             best = through;
             best_prefix = route->prefix;
             best_route = route;
@@ -967,15 +1309,24 @@ static int vif_way_locked(struct net_namespace *ns, bool v6, const uint8_t *dst,
             way->protocol = route->protocol;
         }
     }
-    if (best_route != NULL && best_route->type != NET_VIF_RTN_UNICAST)
-        return best_route->type == NET_VIF_RTN_BLACKHOLE ? _EINVAL :
-            best_route->type == NET_VIF_RTN_PROHIBIT ? _EACCES : _EHOSTUNREACH;
-    if (best == NULL) {
-        // A socket kept to one link sends out of it whatever the routes say.
-        if (oif == 0 || (best = vif_find_locked(ns, oif, NULL)) == NULL || !vif_lower_up(best))
-            return _ENETUNREACH;
+    // The host has routes of its own, which are in the main table too.
+    struct host_reach reach;
+    if (ns == NULL && table == NET_VIF_TABLE_MAIN && (best_route == NULL || !best_route->host) &&
+            oif == 0 && host_reaches(v6, dst, &reach) &&
+            // (Of two alike, the one that was asked for.)
+            reach.prefix >= best_prefix + (best_route != NULL)) {
+        way_through_host(way, &reach);
+        return reach.prefix;
     }
-    way->oif = best->index;
+    if (best_prefix < 0)
+        return -1;
+    if (best_route != NULL && (best_route->host || best_route->type != NET_VIF_RTN_UNICAST)) {
+        way->host = best_route->host;
+        *type = best_route->type;
+        if (!way->host)
+            return best_prefix;
+    }
+    way->oif = best != NULL ? best->index : best_route->oif;
     if (best_route != NULL && best_route->has_gateway) {
         way->has_gateway = true;
         memcpy(way->gateway, best_route->gateway, 16);
@@ -983,24 +1334,88 @@ static int vif_way_locked(struct net_namespace *ns, bool v6, const uint8_t *dst,
     if (best_route != NULL && best_route->has_src) {
         way->has_src = true;
         memcpy(way->src, best_route->src, 16);
-    } else {
+    } else if (best != NULL) {
         way->has_src = vif_source(best, v6, way->has_gateway ? way->gateway : dst, way->src);
     }
     *out = best;
+    return best_prefix;
+}
+
+// *out is the link, NULL for the namespace itself (or the host).
+static int vif_way_locked(struct net_namespace *ns, bool v6, const uint8_t *dst, const struct net_vif_ask *ask,
+        struct net_vif_way *way, struct net_vif **out) {
+    static const struct net_vif_ask anything;
+    static const uint8_t loopback6[16] = {[15] = 1};
+    if (ask == NULL)
+        ask = &anything;
+    memset(way, 0, sizeof(*way));
+    *out = NULL;
+    if (vif_local_locked(ns, v6, dst)) {
+        way->local = true;
+        way->table = NET_VIF_TABLE_LOCAL;
+        memcpy(way->src, dst, 16);
+        way->has_src = true;
+        return 0;
+    }
+    struct host_reach reach;
+    // A group, everybody, and the loopback are the host's own business.
+    if (ns == NULL && (v6 ? dst[0] == 0xff || memcmp(dst, loopback6, 16) == 0 : dst[0] >= 224 || dst[0] == 127 || dst[0] == 0) &&
+            (ask->oif == 0 || vif_find_locked(ns, ask->oif, NULL) == NULL)) {
+        way->host = true;
+        way->table = NET_VIF_TABLE_LOCAL;
+        return 0;
+    }
+    if (ns == NULL && host_reaches(v6, dst, &reach) && reach.own) {
+        way_through_host(way, &reach);
+        way->local = true;
+        way->table = NET_VIF_TABLE_LOCAL;
+        return 0;
+    }
+    const struct net_vif_rules *rules = vif_rules_locked(ns, v6);
+    const struct net_vif_rule *rule = rules != NULL ? rules->rule : rules_usual;
+    for (int n = rules != NULL ? rules->count : RULES_USUAL(v6); n > 0; n--, rule++) {
+        if (!rule_matches_locked(ns, rule, dst, ask))
+            continue;
+        uint8_t type = rule->action;
+        if (type == NET_VIF_FR_TO_TABLE) {
+            int prefix = vif_table_way_locked(ns, rule->table, v6, dst, ask->oif, way, out, &type);
+            if (prefix < 0 || type == NET_VIF_RTN_THROW || prefix <= rule->suppress_prefix)
+                continue;
+        }
+        if (type == NET_VIF_RTN_UNICAST)
+            return 0;
+        *out = NULL;
+        return type == NET_VIF_RTN_BLACKHOLE ? _EINVAL : type == NET_VIF_RTN_PROHIBIT ? _EACCES :
+            type == NET_VIF_RTN_UNREACHABLE && rules != NULL && rule->action == type ? _ENETUNREACH : _EHOSTUNREACH;
+    }
+    // A socket kept to one link sends out of it whatever the routes say.
+    memset(way, 0, sizeof(*way));
+    struct net_vif *only = ask->oif != 0 ? vif_find_locked(ns, ask->oif, NULL) : NULL;
+    *out = NULL;
+    if (only == NULL || !vif_lower_up(only)) {
+        // (The host says so itself, of what is to leave by it.)
+        way->host = ns == NULL && only == NULL;
+        return _ENETUNREACH;
+    }
+    way->table = NET_VIF_TABLE_MAIN;
+    way->oif = only->index;
+    way->has_src = vif_source(only, v6, dst, way->src);
+    *out = only;
     return 0;
 }
 
-int net_vif_way(struct net_namespace *ns, bool v6, const uint8_t *dst, int oif, struct net_vif_way *way) {
-    if (!net_vif_any())
+int net_vif_way(struct net_namespace *ns, bool v6, const uint8_t *dst, const struct net_vif_ask *ask, struct net_vif_way *way) {
+    memset(way, 0, sizeof(*way));
+    if (ns != NULL && !net_vif_any())
         return _ENETUNREACH;
     struct net_vif *vif;
     lock(&vif_lock, 0);
-    int err = vif_way_locked(ns, v6, dst, oif, way, &vif);
+    int err = vif_way_locked(ns, v6, dst, ask, way, &vif);
     unlock(&vif_lock);
     return err;
 }
 
-int net_vif_resolve(struct net_namespace *ns, bool v6, const uint8_t *dst,
+int net_vif_resolve(struct net_namespace *ns, bool v6, const uint8_t *dst, const struct net_vif_ask *ask,
         struct net_namespace **to, uint8_t *src, int *oif) {
     *oif = 0;
     if (!net_vif_any())
@@ -1008,7 +1423,7 @@ int net_vif_resolve(struct net_namespace *ns, bool v6, const uint8_t *dst,
     struct net_vif_way way;
     struct net_vif *out;
     lock(&vif_lock, 0);
-    int err = vif_way_locked(ns, v6, dst, 0, &way, &out);
+    int err = vif_way_locked(ns, v6, dst, ask, &way, &out);
     if (err == 0) {
         struct net_vif *peer = out != NULL ? out->peer : NULL;
         if (out == NULL)
@@ -1023,4 +1438,159 @@ int net_vif_resolve(struct net_namespace *ns, bool v6, const uint8_t *dst,
     }
     unlock(&vif_lock);
     return err;
+}
+
+// ---- a saved session ------------------------------------------------------------
+//
+// The machine's own network only: a session with a private namespace is not saved.
+
+struct vif_saved {
+    int32_t index, kind, up, disable_ipv6, n_addrs;
+    uint32_t mtu;
+    char name[NET_VIF_NAME_MAX];
+    uint8_t mac[6];
+    struct tun_saved tun;
+};
+
+int net_vif_ckpt_save(char **data, size_t *size) {
+    struct ckpt_blob blob = {0};
+    struct net_vif *vif;
+    struct net_vif_route_entry *route;
+    struct net_vif_rules *rules;
+    uint32_t links = 0, routes = 0, sets = 0;
+    lock(&vif_lock, 0);
+    list_for_each_entry(&vifs, vif, links)
+        links += vif->ns == NULL && vif->tun != NULL;
+    list_for_each_entry(&vif_routes, route, links)
+        routes += route->ns == NULL;
+    list_for_each_entry(&vif_rules, rules, links)
+        sets += rules->ns == NULL;
+    if (links + routes + sets != 0) {
+        ckpt_blob_put(&blob, &links, sizeof(links));
+        list_for_each_entry(&vifs, vif, links) {
+            if (vif->ns != NULL || vif->tun == NULL)
+                continue;
+            struct vif_saved saved = {.index = vif->index, .kind = vif->kind, .up = vif->up,
+                .disable_ipv6 = vif->disable_ipv6, .n_addrs = vif->n_addrs, .mtu = vif->mtu};
+            memcpy(saved.name, vif->name, sizeof(saved.name));
+            memcpy(saved.mac, vif->mac, sizeof(saved.mac));
+            tun_ckpt_get(vif->tun, &saved.tun);
+            ckpt_blob_put(&blob, &saved, sizeof(saved));
+            ckpt_blob_put(&blob, vif->addrs, (size_t) vif->n_addrs * sizeof(vif->addrs[0]));
+        }
+        ckpt_blob_put(&blob, &routes, sizeof(routes));
+        list_for_each_entry(&vif_routes, route, links)
+            if (route->ns == NULL)
+                ckpt_blob_put(&blob, &route->route, sizeof(route->route));
+        ckpt_blob_put(&blob, &sets, sizeof(sets));
+        list_for_each_entry(&vif_rules, rules, links)
+            if (rules->ns == NULL) {
+                const int32_t head[2] = {rules->v6, rules->count};
+                ckpt_blob_put(&blob, head, sizeof(head));
+                ckpt_blob_put(&blob, rules->rule, (size_t) rules->count * sizeof(rules->rule[0]));
+            }
+    }
+    unlock(&vif_lock);
+    if (blob.failed) {
+        free(blob.buf);
+        return _ENOMEM;
+    }
+    *data = blob.buf;
+    *size = blob.len;
+    return 0;
+}
+
+static int vif_ckpt_link_locked(struct ckpt_blob_rd *in) {
+    struct vif_saved saved;
+    struct net_vif_addr addrs[NET_VIF_MAX_ADDRS];
+    ckpt_blob_get(in, &saved, sizeof(saved));
+    if (in->bad || saved.n_addrs < 0 || saved.n_addrs > NET_VIF_MAX_ADDRS || saved.index < VIF_FIRST_IN_MAIN ||
+            (saved.kind != NET_VIF_TUN && saved.kind != NET_VIF_TAP) || vif_find_locked(NULL, saved.index, NULL) != NULL)
+        return _EINVAL;
+    ckpt_blob_get(in, addrs, (size_t) saved.n_addrs * sizeof(addrs[0]));
+    if (in->bad)
+        return _EINVAL;
+    saved.name[sizeof(saved.name) - 1] = '\0';
+    struct tun *tun = tun_ckpt_new(&saved.tun);
+    struct net_vif *vif = tun == NULL ? NULL : vif_new_locked(NULL, (enum net_vif_kind) saved.kind, saved.name);
+    if (vif == NULL) {
+        if (tun != NULL)
+            tun_unref(tun);
+        return _ENOMEM;
+    }
+    vif->index = saved.index;
+    vif->up = saved.up != 0;
+    vif->disable_ipv6 = saved.disable_ipv6;
+    vif->mtu = saved.mtu;
+    memcpy(vif->mac, saved.mac, sizeof(vif->mac));
+    vif->n_addrs = saved.n_addrs;
+    memcpy(vif->addrs, addrs, (size_t) saved.n_addrs * sizeof(addrs[0]));
+    vif->tun = tun;
+    atomic_fetch_add(&vif_tun_count, 1);
+    atomic_fetch_add(&vif_main_count, 1);
+    tun_link_up(tun, vif->up);
+    return 0;
+}
+
+int net_vif_ckpt_restore(const char *data, size_t size) {
+    if (size == 0)
+        return 0;
+    struct ckpt_blob_rd in = {.p = data, .left = size};
+    uint32_t links = 0, routes = 0, sets = 0;
+    int err = 0;
+    lock(&vif_lock, 0);
+    ckpt_blob_get(&in, &links, sizeof(links));
+    for (uint32_t i = 0; err == 0 && !in.bad && i < links; i++)
+        err = vif_ckpt_link_locked(&in);
+    ckpt_blob_get(&in, &routes, sizeof(routes));
+    for (uint32_t i = 0; err == 0 && !in.bad && i < routes; i++) {
+        struct net_vif_route_entry *entry = calloc(1, sizeof(*entry));
+        if (entry == NULL) {
+            err = _ENOMEM;
+            break;
+        }
+        ckpt_blob_get(&in, &entry->route, sizeof(entry->route));
+        list_add_tail(&vif_routes, &entry->links);
+    }
+    ckpt_blob_get(&in, &sets, sizeof(sets));
+    for (uint32_t i = 0; err == 0 && !in.bad && i < sets; i++) {
+        int32_t head[2] = {0};
+        ckpt_blob_get(&in, head, sizeof(head));
+        struct net_vif_rules *rules = calloc(1, sizeof(*rules));
+        if (rules == NULL || in.bad || head[1] < 0 || head[1] > NET_VIF_RULES_MAX) {
+            free(rules);
+            err = rules == NULL ? _ENOMEM : _EINVAL;
+            break;
+        }
+        rules->v6 = head[0] != 0;
+        rules->count = head[1];
+        ckpt_blob_get(&in, rules->rule, (size_t) rules->count * sizeof(rules->rule[0]));
+        list_add_tail(&vif_rules, &rules->links);
+    }
+    if (err == 0 && in.bad)
+        err = _EINVAL;
+    unlock(&vif_lock);
+    net_stack_links_changed();
+    return err;
+}
+
+// The restore failed, and what comes next is a boot.
+void net_vif_ckpt_undo(void) {
+    struct net_vif_route_entry *route, *next_route;
+    struct net_vif_rules *rules, *next_rules;
+    lock(&vif_lock, 0);
+    list_for_each_entry_safe(&vif_routes, route, next_route, links)
+        if (route->ns == NULL) {
+            list_remove(&route->links);
+            free(route);
+        }
+    list_for_each_entry_safe(&vif_rules, rules, next_rules, links)
+        if (rules->ns == NULL) {
+            list_remove(&rules->links);
+            free(rules);
+        }
+    unlock(&vif_lock);
+    int index;
+    while ((index = net_vif_after(NULL, 0)) != 0 && net_vif_delete(NULL, index) == 0)
+        ;
 }

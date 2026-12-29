@@ -303,9 +303,19 @@ truth from a reset. pasta answered the wrong kind of hangup by breaking off the
 connection it was forwarding (`tests/manual/tcp_ends.c`).
 
 With them pasta works as it comes from Alpine and Devuan: TCP, UDP and ping go
-out, and ports are forwarded in both directions. A tun on the
-machine's own network, which is what a VPN wants, is not carried yet: `TUNSETIFF`
-there is refused rather than giving a link that says it is up and moves nothing.
+out, and ports are forwarded in both directions.
+
+A tun on the machine's own network is the harder case, because the sockets there
+are the host's. Tailscale's is one. The host knows nothing of the tun, so
+`fs/sock/net_main.c` keeps beside each socket the names it has by it, and the
+traffic takes the host's loopback: a connection that the routes send by the tun is
+made to a listener of ours, and a far end that sends datagrams is stood for by a
+socket of ours whose port says who it is. `getpeername`, `accept`, `recvfrom` and
+`/proc/net` give the names and never the loopback's. What decides is what decides
+on Linux: `ip rule`, the route tables and the marks of `fs/net_route.c`, which is
+how `tailscaled` keeps its own packets off its own tun. An address that a tun has
+is one the host cannot bind, so that is noted beside the socket too, and the host's
+socket is bound to the loopback.
 
 ## 19.9 What the host gives and what it costs
 

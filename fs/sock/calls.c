@@ -551,7 +551,10 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
         in_port_t *port = &((struct sockaddr_in *) &sockaddr)->sin_port;
         const uint16_t id = *port;
         *port = 0;
-        if (bind(sock->real_fd, (void *) &sockaddr, sockaddr_len) < 0)
+        err = net_main_bind(sock, &sockaddr);
+        if (err < 0)
+            return err;
+        if (err == 1 && bind(sock->real_fd, (void *) &sockaddr, sockaddr_len) < 0)
             return errno_map();
         sock->socket.inet_bound = true;
         return sock_ping_named(sock, id);
@@ -570,6 +573,19 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
 #endif
 
     sock_udp_reuseaddr_share(sock);
+
+    // The address of a tun, which the host knows nothing of.
+    if (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) {
+        err = net_main_bind(sock, &sockaddr);
+        if (err < 0)
+            return err;
+        if (err == 0) {
+            if (sock_is_udp(sock))
+                net_main_open(sock);
+            sockrestart_note_bound(sock);
+            return 0;
+        }
+    }
 
     if (sock_bind_should_defer(sock, &sockaddr) &&
             sock_bind_probe_ok(sock, &sockaddr, sockaddr_len)) {
@@ -592,6 +608,8 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
             int nat_err = inet_nat_bind_fallback(sock,
                     (struct sockaddr_in *) &sockaddr, mapped_err);
             if (nat_err == 0) {
+                if (sock_is_udp(sock))
+                    net_main_open(sock);
                 sockrestart_note_bound(sock);
                 return 0;
             }
@@ -604,6 +622,8 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
         sock->socket.inet_bound = true;
     if (sock->socket.type == SOCK_DGRAM_)
         unix_listener_register(sock);
+    if (sock_is_udp(sock))
+        net_main_open(sock);
     sockrestart_note_bound(sock);
     return 0;
 }
@@ -1268,6 +1288,7 @@ static int sock_disconnect(struct fd *sock) {
     // it answers says nothing.
     struct sockaddr to = {.sa_family = AF_UNSPEC};
     connect(sock->real_fd, &to, sizeof(to));
+    net_main_disconnected(sock);
     sock->socket.inet_port0_peer = false;
     sock->socket.dgram_peer_set = false;
     if (sock->socket.unix_peer != NULL) {
@@ -1419,7 +1440,14 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
         }
     }
 
-    if (sock->socket.domain == AF_INET_ && !sock->socket.net_emul) {
+    // By a tun beside the machine's own interfaces?
+    int through_tun = net_main_connect(sock, &sockaddr, &sockaddr_len, (fd_getflags(sock) & O_NONBLOCK_) != 0, &err);
+    if (through_tun == 1)
+        return err;
+    if (through_tun == 2)
+        sock->socket.inet_nat_peer = false;
+
+    if (sock->socket.domain == AF_INET_ && !sock->socket.net_emul && !through_tun) {
         struct sockaddr_in guest_dest = *(struct sockaddr_in *) &sockaddr;
         if (inet_nat_rewrite_dest(sock, &sockaddr)) {
             // Remember the endpoint the guest THINKS it connected to, so
@@ -1581,6 +1609,8 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
     // Connected (or, nonblocking, as good as): who to, for getpeername.
     if (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)
         sock->socket.inet_port0_peer = port0_peer;
+    if (sock->socket.type != SOCK_STREAM_)
+        net_main_connected(sock);
     if (sock_is_icmp(sock) && !sock->socket.net_emul) {
         const struct sockaddr *dest = (const struct sockaddr *) &sockaddr;
         sock->socket.icmp_peer_port = dest->sa_family == AF_UNSPEC ? 0 : ((const struct sockaddr_in *) dest)->sin_port;
@@ -1734,6 +1764,7 @@ int_t sys_listen(fd_t sock_fd, int_t backlog) {
     sock->sockrestart.backlog = backlog;
     sockrestart_begin_listen(sock);
     unix_listener_register(sock);
+    net_main_open(sock);
     return err;
 }
 
@@ -1793,9 +1824,7 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         // non-listening socket is not readable, but Linux returns the error
         // right away.
         errno = 0;
-        client = accept(sock->real_fd,
-                        sockaddr_addr != 0 ? (void *) sockaddr : NULL,
-                        sockaddr_addr != 0 ? &sockaddr_len : NULL);
+        client = accept(sock->real_fd, (void *) sockaddr, &sockaddr_len);
         if (client < 0)
             return errno_map();
     } else TASK_MAY_BLOCK {
@@ -1865,9 +1894,7 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
             retry = false;
             sockrestart_begin_listen_wait(sock);
             errno = 0;
-            client = accept(sock->real_fd,
-                            sockaddr_addr != 0 ? (void *) sockaddr : NULL,
-                            sockaddr_addr != 0 ? &sockaddr_len : NULL);
+            client = accept(sock->real_fd, (void *) sockaddr, &sockaddr_len);
             int accept_errno = errno;
             sockrestart_end_listen_wait(sock);
             if (client >= 0)
@@ -2030,6 +2057,9 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         emul_peer_port = ((struct sockaddr_in *) emul_peer)->sin_port;
         emul_peer_v6 = net_emul_addr_bytes(emul_peer, emul_peer_bytes);
     }
+    struct net_main_ends main_ends;
+    uint16_t main_port = 0;
+    const bool by_tun = net_main_accepting(sock, sockaddr, &sockaddr_len, &main_ends, &main_port);
     if (sockaddr_addr != 0) {
         int err;
         if (sock->socket.net_emul) {
@@ -2065,6 +2095,8 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
     }
     if (client_fd != NULL)
         sockopt_kept_inherit(sock, client_fd);
+    if (client_fd != NULL && by_tun)
+        net_main_accepted(client_fd, &main_ends, main_port);
     // One that connected and has gone before this has a peer all the same.
     if (client_fd != NULL && sock->socket.domain == AF_LOCAL_)
         client_fd->socket.unix_peer_known = true;
@@ -2303,6 +2335,7 @@ static int_t sys_getsockname_common(fd_t sock_fd, guest_addr_t sockaddr_addr, gu
             sin->sin_port = sock->socket.inet_nat_bound_port;
         }
     }
+    net_main_local_name(sock, sockaddr);
 
     int err = sockaddr_write(sockaddr_addr, sockaddr, sockaddr_len, &real_len);
     if (err < 0)
@@ -2456,6 +2489,7 @@ int_t sys_getpeername_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_add
             sin->sin_port = sock->socket.inet_nat_peer_port;
         }
     }
+    net_main_peer_name(sock, sockaddr);
 
     int err = sockaddr_write(sockaddr_addr, sockaddr, sockaddr_len, &real_len);
     if (err < 0)
@@ -2717,6 +2751,12 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         if (err < 0)
             goto error;
     }
+    if (sock_is_icmp(sock)) {
+        struct iovec iov = {.iov_base = buffer, .iov_len = len};
+        err = net_main_send_icmp(sock, &iov, 1, sockaddr_addr != 0 ? &sockaddr : NULL);
+        if (err != NET_MAIN_HOSTS)
+            goto error;
+    }
 
     if (inet_dgram_send_wanted(sock, (int_t) flags, NULL)) {
         struct iovec iov = {.iov_base = buffer, .iov_len = len};
@@ -2747,6 +2787,9 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         free(buffer);
         return _EMSGSIZE;
     }
+    err = net_stack_ready(sock, !socket_call_is_blocking(sock, real_flags));
+    if (err < 0)
+        goto error;
     ssize_t res = 0;
     // A blocking send on a byte stream does not return until the whole request
     // is queued. The host used to run that loop for us; now that the host call
@@ -3010,6 +3053,11 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                 return _EFAULT;
         return (int_t) netlink_res;
     }
+    int ready = net_stack_ready(sock, !socket_call_is_blocking(sock, real_flags));
+    if (ready < 0) {
+        free(buffer);
+        return ready;
+    }
     ssize_t res = 0;
     // MSG_WAITALL must not be handed to a nonblocking host socket: Darwin
     // returns EAGAIN rather than a short read when it cannot fill the buffer
@@ -3024,7 +3072,7 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
-    const bool host_ping = sock_is_host_ping(sock);
+    const bool host_ping = sock_hears_some(sock);
     const size_t peek_skip = sock_peek_offset(sock, host_flags);
     TASK_MAY_BLOCK {
         while (1) {
@@ -3212,6 +3260,11 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     if (of_nothing || (len == 0 && !dgram_trunc && !unix_seqpacket))
         res = 0;
     sock_peek_moved(sock, (real_flags & MSG_PEEK) != 0, (size_t) res);
+    if (res > 0 && sock_is_icmp(sock) && !sock->socket.net_emul) {
+        struct iovec iov = {.iov_base = buffer, .iov_len = recv_cap};
+        struct msghdr one = {.msg_name = sockaddr_addr != 0 ? sockaddr : NULL, .msg_iov = &iov, .msg_iovlen = 1};
+        net_main_icmp_from(sock, &one, (size_t) res, (real_flags & MSG_PEEK) != 0);
+    }
     size_t copy_len = (size_t) res < len ? (size_t) res : len;
     if (copy_len > 0 && !discard && user_write(buffer_addr, buffer, copy_len)) {
         free(buffer);
@@ -3229,6 +3282,7 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
             net_emul_from_host(sock, &sockaddr, &sockaddr_len);
         else if (sock->socket.domain == AF_INET_)
             inet_nat_rewrite_src(sock, &sockaddr);
+        net_main_from(sock, &sockaddr);
         int err;
         if (sock->socket.domain == AF_LOCAL_)
             err = unix_sender_write(sock, unix_dgram ? &stripped_hdr : NULL,

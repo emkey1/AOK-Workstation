@@ -31,6 +31,7 @@ struct net_stack_ends {
     bool v6;
     uint8_t src[16], dst[16];
     uint16_t sport, dport;
+    uint8_t ttl;            // or the hop limit; 0 for the usual one
 };
 
 // connect() of a TCP socket, whose descriptor is bound and not connected. 0, or
@@ -45,12 +46,26 @@ int net_stack_poll(struct fd *sock);
 bool net_stack_no_peer(const struct fd *sock);
 // And has it none being made either?
 bool net_stack_no_connection(const struct fd *sock);
-// accept() returned `sock`, whose far end has this binding (fs/sock/net_emul.c).
+// Is one being made? And before something is sent or received: 0 when not, else
+// how it went, or EAGAIN for a call that does not wait.
+bool net_stack_connecting(const struct fd *sock);
+int net_stack_ready(struct fd *sock, bool nonblock);
+// accept() returned `sock`, whose far end has this binding (fs/sock/net_emul.c);
+// or, on the machine's own network, this port of the host's loopback.
 void net_stack_accepted(struct fd *sock, uint32_t far_id);
+void net_stack_accepted_host(struct fd *sock, bool v6, uint16_t port);
 // The last descriptor of it is closing, before the host's is.
 void net_stack_closing(struct fd *sock);
 
-// A datagram out: 0, or an error. `ttl` 0 for the usual.
+// The machine's own network: the port of the host's loopback that datagrams from
+// ends->dst for ends->src come from. It is kept until the door is closed.
+int net_stack_door(const struct net_stack_ends *ends, uint32_t *door, uint16_t *port);
+void net_stack_door_close(uint32_t door);
+// A datagram there from one address of ours to another: ECONNREFUSED when nobody
+// has the port.
+int net_stack_udp_here(const struct net_stack_ends *ends, const void *data, size_t len);
+
+// A datagram out: 0, or an error.
 int net_stack_udp_send(const struct net_stack_ends *ends, const void *data, size_t len);
 // An ICMP or ICMPv6 message, whole, with its checksum.
 int net_stack_icmp_send(const struct net_stack_ends *ends, const void *data, size_t len);

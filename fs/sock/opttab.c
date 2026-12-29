@@ -402,11 +402,10 @@ static int set_multicast_if(struct fd *sock, dword_t level, const char *value, d
     if (value_len < sizeof(int32_t))
         return _EINVAL;
     bool host = sock->real_fd >= 0 && !sock->socket.net_emul;
-    char name[IF_NAMESIZE];
     int32_t v = int_at(value);
     if (level == IPPROTO_IPV6) {
         unsigned index = (unsigned) v;
-        if (index != 0 && if_indextoname(index, name) == NULL)
+        if (index != 0 && !net_main_has_index(index))
             return _ENODEV;
         if (host)
             (void) setsockopt(sock->real_fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, &index, sizeof(index));
@@ -553,9 +552,8 @@ bool sockopt_table_set(struct fd *sock, dword_t level, dword_t option,
             *res = _EINVAL;
             return true;
         }
-        char name[IF_NAMESIZE];
         uint32_t index = ntohl((uint32_t) int_at(value));
-        *res = index != 0 && if_indextoname(index, name) == NULL ? _EADDRNOTAVAIL :
+        *res = index != 0 && !net_main_has_index(index) ? _EADDRNOTAVAIL :
             sockopt_keep(sock, level, option, int_at(value));
         return true;
     }

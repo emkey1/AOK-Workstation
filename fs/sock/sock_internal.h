@@ -44,9 +44,11 @@
 #include "fs/proc.h"
 #include "fs/poll.h"
 #include "fs/real.h"
+#include "fs/net_stack.h"
 #include "fs/net_vif.h"
 #include "fs/sock.h"
 #include "fs/sock_ckpt.h"
+#include "fs/sock/net_main.h"
 #include "util/timer.h"
 #include "debug.h"
 
@@ -161,10 +163,17 @@ struct audit_features_ {
 #define RTM_GETADDR_ 22
 #define RTM_NEWROUTE_ 24
 #define RTM_GETROUTE_ 26
+#define RTM_NEWRULE_ 32
+#define RTM_DELRULE_ 33
+#define RTM_GETRULE_ 34
 
 #define RTNLGRP_LINK_ 1
 #define RTNLGRP_IPV4_IFADDR_ 5
 #define RTNLGRP_IPV6_IFADDR_ 9
+#define RTNLGRP_IPV4_ROUTE_ 7
+#define RTNLGRP_IPV4_RULE_ 8
+#define RTNLGRP_IPV6_ROUTE_ 11
+#define RTNLGRP_IPV6_RULE_ 19
 
 #define IFLA_ADDRESS_ 1
 #define IFLA_BROADCAST_ 2
@@ -769,6 +778,10 @@ void socket_blocking_syscall_end(void);
 void socket_force_host_nonblock(struct fd *sock);
 int socket_intr_errno(struct fd *sock, short events, struct socket_io_wait *wait);
 int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait);
+// A datagram socket with an error to report that the host knows nothing of; and
+// its sleepers are to look for one.
+bool sock_failed_dgram(const struct fd *sock);
+void socket_wait_wake(struct fd *sock);
 // After a send that failed: a full queue is Linux's EAGAIN, and the host's ENOBUFS.
 void unix_dgram_queue_full(struct fd *sock, struct socket_io_wait *wait);
 void unix_host_buffers_init(struct fd *sock);
@@ -787,9 +800,12 @@ bool sock_net_private_inet(const struct fd *sock);
 unsigned net_vif_linux_flags(const struct net_vif_info *vif);
 int sock_net_dest_gate(const struct fd *sock, const void *addr);
 struct net_stack_ends;
+// What it was told to send with (IP_TTL, IPV6_UNICAST_HOPS), or 0.
+uint8_t sock_ttl(struct fd *sock, bool v6);
 bool net_emul_addr_bytes(const void *addr, uint8_t out[16]);
 void net_emul_write_addr(const struct fd *sock, void *addr, uint_t *addr_len,
         bool v6, const uint8_t *bytes, uint16_t port);
+void inet_write_addr(int domain, void *addr, uint_t *addr_len, bool v6, const uint8_t *bytes, uint16_t port);
 int sock_net_private_bind(struct fd *sock, void *addr, size_t addr_len);
 bool sock_net_emul_dgram(const struct fd *sock);
 int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard);
@@ -822,6 +838,8 @@ enum net_emul_to {
 };
 int net_emul_send_dest(struct fd *sock, bool have_addr, void *addr, uint_t *addr_len,
         enum net_emul_to *to, struct net_stack_ends *ends);
+// `src` and `dst` are what an ICMPv6 one covers besides.
+void net_emul_icmp_set_checksum(uint8_t *msg, size_t len, bool v6, const uint8_t *src, const uint8_t *dst);
 void net_emul_icmp_open(struct fd *sock);
 void net_emul_icmp_close(struct fd *sock);
 bool net_emul_is_ping(const struct fd *sock);

@@ -39,4 +39,20 @@ void tun_unref(struct tun *tun);
 enum tun_sent { TUN_SENT, TUN_LOST, TUN_FULL };
 enum tun_sent tun_send(struct tun *tun, const void *packet, size_t len);
 
+// For a saved session (kernel/checkpoint.c): what a tun is, whoever holds it; one
+// made of that, with nobody holding it; and a descriptor back on its own.
+struct tun_saved {
+    uint32_t type, flags;
+    uint32_t persist, no_carrier;
+    uint32_t owner, group;
+    int32_t sndbuf, vnet_hdr_len;
+    uint64_t rx_packets, rx_bytes, tx_packets, tx_bytes;
+};
+void tun_ckpt_get(struct tun *tun, struct tun_saved *out);
+struct tun *tun_ckpt_new(const struct tun_saved *saved);
+struct fd;
+bool tun_fd_is(const struct fd *fd);
+int tun_ckpt_index(struct fd *fd);              // of the link; 0 for none
+void tun_ckpt_attach(struct fd *fd, int index);
+
 #endif

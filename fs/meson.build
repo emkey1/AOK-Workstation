@@ -34,6 +34,7 @@ fs_src = files(
     'sock/msg.c',
     'sock/nat.c',
     'sock/net_emul.c',
+    'sock/net_main.c',
     'sock/netlink.c',
     'sock/rtnetlink.c',
     'sock/opttab.c',

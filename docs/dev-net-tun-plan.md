@@ -103,13 +103,19 @@ that asks how the machine is connected has to see the tun and its routes.
 Links in the initial namespace that carry traffic are refused today (veth); this
 part lifts that for tun.
 
-Tailscale also has a mode that needs no tun (`--tun=userspace-networking`, with
-a SOCKS and HTTP proxy for outgoing traffic). It works as it is (1.98.10 from
-Alpine on arm64, 2026-12-29): connections in and out, by relay and direct, both
-proxies, file transfer and `serve`, at 300 Mbit/s on an M5 Max.
-[networking.md](../opt/AOK/docs/networking.md#tailscale) says how. What this part
-adds is that programs reach the tailnet without being told of a proxy, and that
-a service sees who is calling.
+**As built (2026-12-29).** The UDP socket stays the host's, bound to the port it
+has, and each far end is stood for by a socket of ours on the host's loopback,
+whose names are kept beside it (`fs/sock/net_main.c`); a TCP socket stays the
+host's too, and connects to a listener of ours there. So neither changes kind,
+and `poll` and the rest see what they saw before. `ip rule`, route tables and
+marks decide what goes by the tun, as `tailscaled` sets them up. A saved session
+keeps the tuns of the machine's own network, with their addresses, routes, rules
+and descriptors. tests/manual/tun_first.c, tun_tcp.c, checkpoint_tun.c.
+
+Tailscale 1.98.10 runs plainly on it, with `--netfilter-mode=off`, there being no
+netfilter: names, ping, connections both ways with the caller's own address, at
+190 Mbit/s out and 390 in on an M5 Max.
+[networking.md](../opt/AOK/docs/networking.md#tailscale) says how.
 
 ## Order
 
@@ -119,7 +125,7 @@ a service sees who is calling.
 3. TCP out, then in; UDP; the tests run against a small program that plays the
    far end, and against Linux for the answers.
 4. pasta.
-5. The main network, then Tailscale.
+5. The main network, then Tailscale. (All five are done.)
 
 A saved session: one with a private network namespace is refused already, so
 parts 1 to 4 add nothing to it. Part 5 has to say what becomes of a connection

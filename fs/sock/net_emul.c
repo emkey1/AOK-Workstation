@@ -147,8 +147,12 @@ static bool net_emul_bytes_loopback(bool v6, const uint8_t *bytes) {
 // socket.
 void net_emul_write_addr(const struct fd *sock, void *addr, uint_t *addr_len,
         bool v6, const uint8_t *bytes, uint16_t port) {
+    inet_write_addr(sock->socket.domain, addr, addr_len, v6, bytes, port);
+}
+
+void inet_write_addr(int domain, void *addr, uint_t *addr_len, bool v6, const uint8_t *bytes, uint16_t port) {
     memset(addr, 0, sizeof(struct sockaddr_in6));
-    if (sock->socket.domain == AF_INET6_) {
+    if (domain == AF_INET6_) {
         struct sockaddr_in6 *in6 = addr;
 #ifdef __APPLE__
         in6->sin6_len = sizeof(*in6);
@@ -501,7 +505,8 @@ int net_emul_route(const struct fd *sock, const void *dest, struct net_namespace
             src[0] = 127, src[3] = 1;
         return 0;
     }
-    int err = net_vif_resolve(ns, *v6, dst, to, src, oif);
+    const struct net_vif_ask ask = {.mark = sock->socket.so_mark, .uid = current != NULL ? current->euid : 0};
+    int err = net_vif_resolve(ns, *v6, dst, &ask, to, src, oif);
     if (err < 0)
         return err;
     // A socket bound to one of its addresses sends from that one.
@@ -569,7 +574,7 @@ int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting
     }
     if (oif != 0) {
         *ends = (struct net_stack_ends) {
-            .ns = sock->socket.net_ns, .oif = oif, .v6 = v6, .dport = port,
+            .ns = sock->socket.net_ns, .oif = oif, .v6 = v6, .dport = port, .ttl = sock_ttl(sock, v6),
             .sport = ((struct sockaddr_in *) sock->socket.deferred_addr)->sin_port,
         };
         memcpy(ends->src, src, 16);
@@ -666,6 +671,7 @@ void net_emul_dgram_error(const struct net_namespace *ns, bool v6, const uint8_t
     if (sock != NULL && sock->socket.net_emul_peer_set && sock->socket.net_emul_dest_port == dport &&
             sock->socket.net_emul_peer_v6 == v6 && memcmp(sock->socket.net_emul_peer_addr, dst, v6 ? 16 : 4) == 0) {
         sock->socket.host_connect_error = error;
+        socket_wait_wake(sock);
         poll_wakeup(sock, POLL_READ | POLL_WRITE | POLL_ERR);
     }
     unlock(&net_emul_lock);
@@ -970,7 +976,7 @@ static uint16_t net_emul_checksum(const uint8_t *data, size_t len, uint32_t sum)
 }
 
 // (An ICMPv6 checksum covers the addresses it goes between: `src` and `dst`.)
-static void net_emul_icmp_set_checksum(uint8_t *msg, size_t len, bool v6, const uint8_t *src, const uint8_t *dst) {
+void net_emul_icmp_set_checksum(uint8_t *msg, size_t len, bool v6, const uint8_t *src, const uint8_t *dst) {
     msg[2] = msg[3] = 0;
     uint32_t pseudo = 0;
     if (v6) {
@@ -1224,6 +1230,7 @@ void net_emul_icmp_error(const struct net_namespace *ns, bool v6, uint16_t id, c
             continue;
         if (ring->peer_set && memcmp(ring->peer, dst, v6 ? 16 : 4) == 0) {
             sock->socket.host_connect_error = error;
+            socket_wait_wake(sock);
             poll_wakeup(sock, POLL_READ | POLL_WRITE | POLL_ERR);
         }
         break;
@@ -1296,7 +1303,7 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
     if (v6 || ping)
         net_emul_icmp_set_checksum(msg, len, v6, src, dst);
     if (oif != 0) {
-        struct net_stack_ends ends = {.ns = sock->socket.net_ns, .oif = oif, .v6 = dest_v6};
+        struct net_stack_ends ends = {.ns = sock->socket.net_ns, .oif = oif, .v6 = dest_v6, .ttl = sock_ttl(sock, dest_v6)};
         memcpy(ends.src, src, 16);
         memcpy(ends.dst, dst, 16);
         err = net_stack_icmp_send(&ends, msg, len);

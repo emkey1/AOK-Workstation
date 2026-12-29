@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-862 C programs in `tests/manual/`, of which **801 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+864 C programs in `tests/manual/`, of which **802 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -106,6 +106,7 @@ does not say what it is for.
 | `checkpoint_threads.c` | — | checkpoint_threads.c -- a multi-threaded process across a checkpoint. Driven by checkpoint_threads.sh. |
 | `checkpoint_timers.c` | — | checkpoint_timers.c -- timers, pending signals and interrupted sleeps across a checkpoint. Driven by checkpoint_timers.sh. |
 | `checkpoint_tty_descriptions.c` | — | checkpoint_tty_descriptions.c -- descriptors on a terminal, across a checkpoint. Driven by checkpoint_tty_descriptions.sh. |
+| `checkpoint_tun.c` | — | A tun of the machine's own network after a checkpoint and a restore: the descriptor still has its interface, which has its addresses, routes and... |
 | `chroot_dotdot.c` | yes | `..` at a process's root is the root: no walk leaves a chroot upward. |
 | `chroot_getcwd.c` | yes | chroot() rebases getcwd() to the process root (Linux semantics). |
 | `chroot_mountinfo.c` | yes | /proc/{self,<pid>}/mountinfo and /proc/mounts are relative to the task's root (Linux semantics). |
@@ -648,6 +649,7 @@ does not say what it is for.
 | `tty_line_discipline.c` | yes | Line-discipline editing and the non-canonical read timer. |
 | `tty_open_race.c` | yes | Processes that open the same unused terminal at the same moment must all get the SAME terminal. |
 | `tun_device.c` | yes | /dev/net/tun: an interface whose far end is a program. |
+| `tun_first.c` | yes | A tun in the network namespace a program was started in, where AOK's sockets are the host's own: a VPN's program as Tailscale is one. Sockets... |
 | `tun_tcp.c` | yes | TCP and UDP through a tun: what a program's sockets say and do when the far end is another program that reads and writes the packets. That one is... |
 | `udp_connect_port0.c` | yes | udp_connect_port0: a UDP socket may connect() to port 0, as Linux allows. |
 | `udp_send.c` | yes | Sends on a datagram socket that are more than one datagram handed over: UDP_SEGMENT, UDP_CORK and MSG_MORE, the control messages that say how one... |

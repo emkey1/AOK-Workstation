@@ -69,6 +69,18 @@ struct host_route6 {
 };
 int host_route6_collect(struct host_route6 **routes, size_t *count);
 
+// How the host would reach an address (16 bytes, an IPv4 one in the first four):
+// the longest prefix it has a route for, and whether the address is one of its
+// own. False when it would not. As it was a moment ago, at most.
+struct host_reach {
+    int prefix;
+    uint32_t ifindex;
+    bool own;
+    bool has_gateway;
+    uint8_t gateway[16], src[16];
+};
+bool host_reaches(bool v6, const uint8_t *dst, struct host_reach *reach);
+
 // The errno a guest is to see when the host refused, on the spot, to connect or
 // send to `to`. Darwin says EHOSTUNREACH when it has no route there. Linux says
 // ENETUNREACH, and keeps EHOSTUNREACH for a neighbour that does not answer:

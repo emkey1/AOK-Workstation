@@ -30,6 +30,9 @@ bool sock_urgent(struct fd *fd);
 // A ping socket on the machine's network (fs/sock/ping.c), whose host socket is
 // readable for more than it has to say.
 bool sock_is_host_ping(const struct fd *sock);
+// An ICMP socket that has to look at what the host has for it before it is
+// something to read (sock_ping_heard).
+bool sock_hears_some(struct fd *sock);
 void sock_urgent_passed(struct fd *fd, size_t n);
 ssize_t sock_host_recvmsg(struct fd *fd, struct msghdr *msg, int flags);
 // Netlink, for the kernel's own messages (kernel/mqueue.c's SIGEV_THREAD).

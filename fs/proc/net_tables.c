@@ -72,9 +72,9 @@ struct net_own_addr {
 // The IPv4 addresses of a network's own interfaces.
 static int net_own_addrs(struct net_namespace *ns, struct net_own_addr *out, int max) {
     int n = 0;
-    if (ns != NULL) {
-        if (atomic_load(&ns->lo_up) && n < max)
-            out[n++] = (struct net_own_addr) {INADDR_LOOPBACK, 8, true};
+    if (ns != NULL && atomic_load(&ns->lo_up) && n < max)
+        out[n++] = (struct net_own_addr) {INADDR_LOOPBACK, 8, true};
+    if (ns != NULL || net_vif_any()) {
         struct net_vif_info vifs[NET_MAX_IFACES];
         int count = net_vif_list(ns, vifs, NET_MAX_IFACES);
         for (int i = 0; i < count && i < NET_MAX_IFACES; i++) {
@@ -87,8 +87,9 @@ static int net_own_addrs(struct net_namespace *ns, struct net_own_addr *out, int
                 out[n++] = (struct net_own_addr) {ntohl(addr), a->prefix, a->prefix < 31};
             }
         }
-        return n;
     }
+    if (ns != NULL)
+        return n;
     struct ifaddrs *addrs;
     if (host_ifaddrs_get(&addrs) != 0)
         return 0;
@@ -157,17 +158,17 @@ int net_show_fib_trie(struct net_namespace *ns, struct proc_data *buf) {
         if (own[i].addr >> 24 == 127)
             net_leaf_add(&leaves, own[i].addr & mask, own[i].prefix, "host LOCAL");
     }
-    if (ns != NULL) {
-        struct net_vif_route routes[NET_MAX_IFACES * 2];
-        int count = net_vif_routes(ns, routes, NET_MAX_IFACES * 2);
-        for (int i = 0; i < count && i < NET_MAX_IFACES * 2; i++) {
-            uint32_t dst;
-            memcpy(&dst, routes[i].dst, sizeof(dst));
-            if (!routes[i].v6)
-                net_leaf_add(&leaves, ntohl(dst), routes[i].prefix,
-                        routes[i].has_gateway ? "universe UNICAST" : "link UNICAST");
-        }
-    } else {
+    int count;
+    struct net_vif_route *vroutes = net_vif_routes(ns, &count);
+    for (int i = 0; i < count; i++) {
+        uint32_t dst;
+        memcpy(&dst, vroutes[i].dst, sizeof(dst));
+        if (!vroutes[i].v6 && vroutes[i].table == NET_VIF_TABLE_MAIN)
+            net_leaf_add(&leaves, ntohl(dst), vroutes[i].prefix,
+                    vroutes[i].has_gateway ? "universe UNICAST" : "link UNICAST");
+    }
+    free(vroutes);
+    if (ns == NULL) {
         struct host_route_table routes = {0};
         if (host_route_table_collect(&routes) == 0) {
             for (size_t i = 0; i < routes.count; i++)
@@ -218,17 +219,18 @@ static void net_print_route6(struct proc_data *buf, const uint8_t *dst, unsigned
 
 int net_show_ipv6_route(struct net_namespace *ns, struct proc_data *buf) {
     static const uint8_t any[16], loopback[16] = {[15] = 1};
-    if (ns != NULL) {
-        struct net_vif_route routes[NET_MAX_IFACES * 2];
-        int count = net_vif_routes(ns, routes, NET_MAX_IFACES * 2);
+    {
+        int count;
+        struct net_vif_route *routes = net_vif_routes(ns, &count);
         struct net_vif_info vif;
-        for (int i = 0; i < count && i < NET_MAX_IFACES * 2; i++) {
+        for (int i = 0; i < count; i++) {
             if (routes[i].v6 && net_vif_get(ns, routes[i].oif, NULL, &vif) == 0)
                 net_print_route6(buf, routes[i].dst, routes[i].prefix,
                         routes[i].has_gateway ? routes[i].gateway : NULL, routes[i].metric,
                         routes[i].has_gateway ? RT6_GATEWAY : RT6_CONNECTED, vif.name);
         }
-        if (atomic_load(&ns->lo_addr6))
+        free(routes);
+        if (ns != NULL && atomic_load(&ns->lo_addr6))
             net_print_route6(buf, loopback, 128, NULL, 0, RT6_LOCAL, "lo");
         struct net_vif_info vifs[NET_MAX_IFACES];
         count = net_vif_list(ns, vifs, NET_MAX_IFACES);
@@ -236,7 +238,8 @@ int net_show_ipv6_route(struct net_namespace *ns, struct proc_data *buf) {
             for (int j = 0; vifs[i].up && j < vifs[i].n_addrs; j++)
                 if (vifs[i].addrs[j].v6)
                     net_print_route6(buf, vifs[i].addrs[j].addr, 128, NULL, 0, RT6_LOCAL, vifs[i].name);
-    } else {
+    }
+    if (ns == NULL) {
         struct host_route6 *routes = NULL;
         size_t count = 0;
         if (host_route6_collect(&routes, &count) == 0) {

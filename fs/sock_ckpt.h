@@ -56,6 +56,7 @@ struct sock_ckpt_desc {
     uint32_t netlink_groups;
     uint32_t nonblock;
     uint32_t addr_len;       // 0 when there is no address to put back
+    uint32_t by_tun;         // it is of a tun of ours, and not the host's (fs/sock/net_main.c)
     // Two things, by domain, because they are never both needed:
     //
     //   AF_INET/AF_INET6 -- the bound address in HOST layout, as getsockname

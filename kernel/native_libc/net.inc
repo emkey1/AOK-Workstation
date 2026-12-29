@@ -1622,14 +1622,22 @@ int nlibc_getifaddrs(struct ifaddrs **ifap) {
     // A program in a private network namespace has that namespace's
     // interfaces, which is "lo" (kernel/net_ns.h) and its veth and dummy
     // links (fs/net_vif.h), and not the host's. One block, as the host's own
-    // list is, so that freeifaddrs frees it.
+    // list is, so that freeifaddrs frees it. In the initial namespace the links
+    // are beside the host's, which are copied into the block before them.
     struct net_namespace *net_ns = current_net_ns();
-    if (net_ns != NULL) {
+    struct ifaddrs *host = NULL;
+    int n_host = 0;
+    if (net_ns != NULL || net_vif_any()) {
+        if (net_ns == NULL && host_ifaddrs_get(&host) != 0)
+            return -1;
+        for (const struct ifaddrs *at = host; at != NULL; at = at->ifa_next)
+            n_host++;
         struct nlibc_ifaddr_entry {
             struct ifaddrs ifa;
             struct sockaddr_storage addr, mask, broadcast;
 #ifdef __APPLE__
             struct sockaddr_dl dl;
+            struct if_data data;
 #endif
             char name[NET_VIF_NAME_MAX];
         };
@@ -1638,16 +1646,48 @@ int nlibc_getifaddrs(struct ifaddrs **ifap) {
         if (n_vifs > 64)
             n_vifs = 64;
         // A link entry an interface, and one an address.
-        int total = 1 + (atomic_load(&net_ns->lo_addr4) ? 1 : 0) + (atomic_load(&net_ns->lo_addr6) ? 1 : 0);
+        int total = net_ns == NULL ? n_host :
+            1 + (atomic_load(&net_ns->lo_addr4) ? 1 : 0) + (atomic_load(&net_ns->lo_addr6) ? 1 : 0);
         for (int i = 0; i < n_vifs; i++)
             total += 1 + vifs[i].n_addrs;
         struct nlibc_ifaddr_entry *entries = calloc((size_t) total, sizeof(*entries));
         if (entries == NULL) {
+            if (host != NULL)
+                freeifaddrs(host);
             errno = ENOMEM;
             return -1;
         }
         int used = 0;
-        for (int i = -1; i < n_vifs; i++) {
+        for (const struct ifaddrs *at = host; at != NULL; at = at->ifa_next) {
+            struct nlibc_ifaddr_entry *e = &entries[used++];
+            snprintf(e->name, sizeof(e->name), "%s", at->ifa_name != NULL ? at->ifa_name : "");
+            e->ifa.ifa_name = e->name;
+            e->ifa.ifa_flags = at->ifa_flags;
+            const struct sockaddr *from[3] = {at->ifa_addr, at->ifa_netmask, at->ifa_dstaddr};
+            struct sockaddr_storage *to[3] = {&e->addr, &e->mask, &e->broadcast};
+            struct sockaddr **said[3] = {&e->ifa.ifa_addr, &e->ifa.ifa_netmask, &e->ifa.ifa_dstaddr};
+            for (int k = 0; k < 3; k++) {
+                if (from[k] == NULL)
+                    continue;
+#ifdef __APPLE__
+                size_t size = from[k]->sa_len < sizeof(*to[k]) ? from[k]->sa_len : sizeof(*to[k]);
+#else
+                size_t size = from[k]->sa_family == AF_INET ? sizeof(struct sockaddr_in) :
+                    from[k]->sa_family == AF_INET6 ? sizeof(struct sockaddr_in6) : 20;     // sockaddr_ll
+#endif
+                memcpy(to[k], from[k], size);
+                *said[k] = (struct sockaddr *) to[k];
+            }
+#ifdef __APPLE__
+            if (at->ifa_data != NULL && at->ifa_addr != NULL && at->ifa_addr->sa_family == AF_LINK) {
+                memcpy(&e->data, at->ifa_data, sizeof(e->data));
+                e->ifa.ifa_data = &e->data;
+            }
+#endif
+        }
+        if (host != NULL)
+            freeifaddrs(host);
+        for (int i = net_ns != NULL ? -1 : 0; i < n_vifs; i++) {
             const char *name = i < 0 ? "lo" : vifs[i].name;
             unsigned flags = i < 0
                 ? IFF_LOOPBACK | (atomic_load(&net_ns->lo_up) ? IFF_UP | IFF_RUNNING : 0)
@@ -1758,7 +1798,7 @@ unsigned int nlibc_if_nametoindex(const char *name) {
         errno = ENXIO;
         return 0;
     }
-    return host_ifindex_by_name(name);
+    return net_vif_main_index(name);
 }
 void nlibc_freeifaddrs(struct ifaddrs *ifa) {
     if (ifa != NULL)

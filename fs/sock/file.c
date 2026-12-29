@@ -12,8 +12,8 @@ static int sock_ifreq_name_from_index(struct ifreq_ *ifreq) {
     unsigned ifindex = (unsigned) ifreq->ifr_ifru.ifindex;
     if (ifindex == 0)
         return _ENODEV;
-    char name[IF_NAMESIZE];
-    if (host_ifname_by_index(ifindex, name) == NULL)
+    char name[NET_VIF_NAME_MAX];
+    if (!net_vif_main_name(ifindex, name))
         return _ENODEV;
     memset(ifreq->ifr_name, 0, sizeof(ifreq->ifr_name));
     strncpy(ifreq->ifr_name, name, sizeof(ifreq->ifr_name) - 1);
@@ -256,6 +256,26 @@ static int sock_ifconf(void *arg) {
             break;
         }
         used += entry_size;
+    }
+    // And the links beside the host's.
+    struct net_vif_info vifs[NET_NS_MAX_VIFS];
+    int n_vifs = net_vif_list(NULL, vifs, NET_NS_MAX_VIFS);
+    for (int i = 0; i < n_vifs && i < NET_NS_MAX_VIFS; i++) {
+        for (int j = 0; j < vifs[i].n_addrs && err == 0; j++) {
+            if (vifs[i].addrs[j].v6 || !vifs[i].up)
+                continue;
+            struct guest_ifreq_addr64_ entry = {};
+            strcpy(entry.ifr_name, vifs[i].name);
+            entry.guest_addr.sin_family = AF_INET_;
+            memcpy(&entry.guest_addr.sin_addr, vifs[i].addrs[j].addr, 4);
+            total += entry_size;
+            if (guest_buf == 0 || used + entry_size > capacity)
+                continue;
+            if (user_write(guest_buf + used, &entry, entry_size))
+                err = _EFAULT;
+            else
+                used += entry_size;
+        }
     }
 
     freeifaddrs(addrs);
@@ -598,6 +618,8 @@ ssize_t sock_peek_past(struct fd *sock, struct msghdr *msg, size_t skip, int hos
 
 // Is this a TCP socket with no connection, made or being made?
 bool sock_tcp_unconnected(struct fd *fd) {
+    if (net_stack_connecting(fd))
+        return false;
     if (fd->socket.net_emul)
         return fd->socket.net_emul_dest_port == 0 || net_stack_no_connection(fd) || net_emul_pair_over(fd);
 #if defined(__APPLE__)
@@ -657,7 +679,7 @@ static int sock_poll(struct fd *fd) {
     if (through_tun >= 0)
         return through_tun;
     int types = realfs_poll(fd);
-    if ((types & POLL_READ) && sock_is_host_ping(fd)) {
+    if ((types & POLL_READ) && sock_hears_some(fd)) {
         int heard = sock_ping_heard(fd);
         if (heard == 0)
             types &= ~POLL_READ;
@@ -666,8 +688,8 @@ static int sock_poll(struct fd *fd) {
     }
     if (fd->socket.net_emul_pair != 0)
         return net_emul_pair_poll(fd, types);
-    if (fd->socket.net_emul && fd->socket.host_connect_error != 0 && sock_net_emul_dgram(fd))
-        types |= POLL_ERR;      // (net_emul_dgram_error)
+    if (sock_failed_dgram(fd))
+        types |= POLL_ERR;      // (net_emul_dgram_error, net_main_dgram_error)
     // A unix stream or seqpacket socket that is not connected -- never was,
     // or only bound, or its connect() failed -- is POLLOUT|POLLHUP on Linux
     // (unix_poll: a connection-based socket in TCP_CLOSE hangs up; measured
@@ -822,8 +844,10 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
     struct msghdr dgram_msg = {.msg_iov = dgram_iov, .msg_iovlen = 2};
     bool unix_seqpacket = sock_is_unix_seqpacket(fd);
     struct unix_seqpacket_hdr seq_hdr = {};
-    const bool host_ping = sock_is_host_ping(fd);
-    ssize_t res = 0;
+    const bool host_ping = sock_hears_some(fd);
+    ssize_t res = net_stack_ready(fd, !socket_call_is_blocking(fd, 0));
+    if (res < 0)
+        return res;
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
     socket_force_host_nonblock(fd);
@@ -863,8 +887,7 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
                 errno = 0;
                 break;
             }
-            if ((errno == EAGAIN || errno == EWOULDBLOCK) &&
-                    socket_call_is_blocking(fd, 0)) {
+            if (socket_should_retry_io_eagain(fd, 0)) {
                 int wait_err = socket_wait_ready(fd, POLLIN, &wait);
                 if (wait_err < 0) {
                     res = wait_err;
@@ -1005,7 +1028,9 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
         memcpy(own, buf, size);
         struct iovec iov = {.iov_base = own, .iov_len = size};
         ssize_t sent = sock_ping_request(fd, &iov, 1);
-        if (sent == 0) {
+        if (sent == 0)
+            sent = net_main_send_icmp(fd, &iov, 1, NULL);
+        if (sent == NET_MAIN_HOSTS) {
             sent = send(fd->real_fd, own, size, 0);
             if (sent < 0)
                 sent = errno_map();
@@ -1013,13 +1038,21 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
         free(own);
         return sent;
     }
+    if (sock_is_icmp(fd)) {
+        struct iovec iov = {.iov_base = (void *) buf, .iov_len = size};
+        int sent = net_main_send_icmp(fd, &iov, 1, NULL);
+        if (sent != NET_MAIN_HOSTS)
+            return sent;
+    }
     if (inet_dgram_send_wanted(fd, 0, NULL)) {
         struct iovec iov = {.iov_base = (void *) buf, .iov_len = size};
         return inet_dgram_send(fd, &iov, 1, emul_to ? &emul_dest : NULL, emul_dest_len, 0, NULL);
     }
     if (unix_dgram_too_long(fd, size))
         return _EMSGSIZE;
-    ssize_t res = 0;
+    ssize_t res = net_stack_ready(fd, !socket_call_is_blocking(fd, 0));
+    if (res < 0)
+        return res;
     // Plain write(2) on a socket is how most guests actually send, and a
     // blocking one must not come back short. See the sendto path: the host
     // call is nonblocking now so a fatal signal can reach a parked task, which
@@ -1128,7 +1161,7 @@ static bool net_ns_if_sets(int cmd) {
 
 static int net_ns_if_set(struct net_namespace *ns, int cmd, const char *name, const struct ifreq_ *ifreq) {
     // The queue's length is for the machine's own root (dev_ioctl), here too.
-    if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_) || cmd == SIOCSIFTXQLEN_)
+    if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_) || cmd == SIOCSIFTXQLEN_)
         return _EPERM;
     const bool lo = strcmp(name, "lo") == 0;
     struct net_vif_info vif;
@@ -1190,7 +1223,7 @@ static int net_ns_if_set6(struct net_namespace *ns, int cmd, const void *arg) {
         int_t index;
     } req;
     memcpy(&req, arg, sizeof(req));
-    if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+    if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
         return _EPERM;
     if (req.prefix > 128)
         return _EINVAL;
@@ -1295,13 +1328,13 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
                 return 0;
             }
             case SIOCSIFFLAGS_: {
-                if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+                if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
                     return _EPERM;
                 struct net_vif_change change = {.up = (ifreq->ifr_ifru.flags & IFF_UP_LINUX_) != 0};
                 return net_vif_change(ns, vif->index, &change);
             }
             case SIOCSIFMTU_: {
-                if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+                if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
                     return _EPERM;
                 if (ifreq->ifr_ifru.mtu <= 0)
                     return _EINVAL;
@@ -1341,7 +1374,7 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
         case SIOCSIFFLAGS_: {
             // `ip link set lo up` the old way (busybox, ifconfig): the same
             // as RTM_NEWLINK above, addresses included.
-            if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+            if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
                 return _EPERM;
             bool up = (ifreq->ifr_ifru.flags & IFF_UP_LINUX_) != 0;
             atomic_store(&ns->lo_up, up);
@@ -1353,7 +1386,7 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
         }
         case SIOCSIFMTU_:
             // "lo" keeps the size it has.
-            if (!ns_capable(ns->user_ns, CAP_NET_ADMIN_))
+            if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
                 return _EPERM;
             return ifreq->ifr_ifru.mtu == 65536 ? 0 : _EINVAL;
         case SIOCGIFTXQLEN_: ifreq->ifr_ifru.qlen = 1000; return 0;
@@ -1375,6 +1408,29 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
     return 0;
 }
 
+// In the initial namespace, is it about a link beside the host's interfaces?
+static bool sock_ioctl_names_vif(struct fd *fd, int cmd, const void *arg) {
+    if (!net_vif_any())
+        return false;
+    if (fd->socket.domain == AF_INET6_ && (cmd == SIOCSIFADDR_ || cmd == SIOCDIFADDR_)) {
+        int32_t index;
+        memcpy(&index, (const char *) arg + 20, sizeof(index));     // in6_ifreq
+        return net_vif_get(NULL, index, NULL, NULL) == 0;
+    }
+    switch (cmd) {
+        case SIOCGIFINDEX_: case SIOCGIFFLAGS_: case SIOCSIFFLAGS_: case SIOCGIFTXQLEN_: case SIOCGIFMTU_:
+        case SIOCSIFMTU_: case SIOCGIFMETRIC_: case SIOCGIFHWADDR_: case SIOCGIFADDR_: case SIOCGIFDSTADDR_:
+        case SIOCGIFBRDADDR_: case SIOCGIFNETMASK_:
+            break;
+        default:
+            if (!net_ns_if_sets(cmd))
+                return false;
+    }
+    char name[IFNAMSIZ_ + 1] = "";
+    memcpy(name, ((const struct ifreq_ *) arg)->ifr_name, IFNAMSIZ_);
+    return name[0] != '\0' && net_vif_get(NULL, 0, name, NULL) == 0;
+}
+
 static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
     if (cmd == SIOCGSKNS_) {
         // Which network namespace this socket lives in. AOK presents no
@@ -1391,7 +1447,7 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
             return PTR_ERR(ns);
         return f_install(ns, O_CLOEXEC_);
     }
-    if (fd->socket.net_ns != NULL) {
+    if (fd->socket.net_ns != NULL || sock_ioctl_names_vif(fd, cmd, arg)) {
         if (fd->socket.domain == AF_INET6_ && (cmd == SIOCSIFADDR_ || cmd == SIOCDIFADDR_))
             return net_ns_if_set6(fd->socket.net_ns, cmd, arg);
         bool handled;
@@ -1624,6 +1680,7 @@ static int sock_close(struct fd *fd) {
         fd->socket.ipv6_recverr_fd = -1;
     }
     net_stack_closing(fd);
+    net_main_close(fd);
     net_emul_unpaired(fd);
     if (fd->socket.net_emul)
         net_emul_release(fd);

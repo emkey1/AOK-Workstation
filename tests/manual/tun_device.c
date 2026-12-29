@@ -195,6 +195,14 @@ int main(void) {
     check("it stays", if_nametoindex("tun0") != 0, 1);
     f = open_tun();
     check("take it up again", attach(f, "tun0", IFF_TUN | IFF_NO_PI), 0);
+    // What it could take of a packet left half done. (0x20 and 0x40 are 6.2's.)
+    check("offloads: none", CALL(ioctl(f, TUNSETOFFLOAD, 0)), 0);
+    check("checksums", CALL(ioctl(f, TUNSETOFFLOAD, 1)), 0);
+    check("TCP segments", CALL(ioctl(f, TUNSETOFFLOAD, 1 | 2 | 4)), 0);
+    check("TCP segments without checksums", CALL(ioctl(f, TUNSETOFFLOAD, 2)), -EINVAL);
+    check("ECN without TCP segments", CALL(ioctl(f, TUNSETOFFLOAD, 1 | 8)), -EINVAL);
+    check("all", CALL(ioctl(f, TUNSETOFFLOAD, 0x1f)), 0);
+    check("one there is not", CALL(ioctl(f, TUNSETOFFLOAD, 1 | 0x1000)), -EINVAL);
     check("keep it no more", CALL(ioctl(f, TUNSETPERSIST, 0)), 0);
     close(f);
     check("now it went", if_nametoindex("tun0"), 0);

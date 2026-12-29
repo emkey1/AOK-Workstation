@@ -82,9 +82,17 @@ struct net_vif_route {
     bool onlink;        // the gateway is on the link whatever the addresses say
     uint32_t metric;
     uint8_t protocol, scope;    // RTPROT_*, RT_SCOPE_* as rtnetlink has them
-    uint8_t type;       // RTN_UNICAST, or one of the three that go nowhere
+    uint8_t type;       // RTN_UNICAST, or one of the four that go nowhere
     bool connected;     // made by an address, not by a request
+    uint32_t table;     // 0 is the main one
+    bool host;          // the initial namespace's: through an interface of the host's
 };
+#define NET_VIF_SCOPE_LINK 253
+#define NET_VIF_SCOPE_NOWHERE 255   // of a deletion: whichever the route has
+#define NET_VIF_TABLE_COMPAT 252    // what a table past 255 is called in 8 bits
+#define NET_VIF_TABLE_DEFAULT 253
+#define NET_VIF_TABLE_MAIN 254
+#define NET_VIF_TABLE_LOCAL 255
 
 // What rtnetlink makes of a metric nobody gave: IPv4's is 0.
 #define NET_VIF_METRIC6 1024
@@ -100,13 +108,57 @@ struct net_vif_way {
     bool has_src;
     uint32_t metric;
     uint8_t protocol;
+    uint32_t table;
+    // The initial namespace's: it is the host's to carry, and nothing else here
+    // is said of it.
+    bool host;
 };
 #define NET_VIF_RTN_UNICAST 1
 #define NET_VIF_RTN_BLACKHOLE 6     // EINVAL
 #define NET_VIF_RTN_UNREACHABLE 7   // EHOSTUNREACH
 #define NET_VIF_RTN_PROHIBIT 8      // EACCES
-// _ENETUNREACH for nowhere, or what a route says that goes nowhere. `oif` keeps it to one link, 0 for any.
-int net_vif_way(struct net_namespace *ns, bool v6, const uint8_t *dst, int oif, struct net_vif_way *way);
+#define NET_VIF_RTN_THROW 9         // as if this table had none
+// What else a rule can go by. `oif` keeps it to one link, 0 for any.
+struct net_vif_ask {
+    int oif;
+    uint32_t mark, uid;
+    const uint8_t *src;     // the address it is to leave from, or NULL
+};
+// _ENETUNREACH for nowhere, or what a route says that goes nowhere.
+int net_vif_way(struct net_namespace *ns, bool v6, const uint8_t *dst, const struct net_vif_ask *ask, struct net_vif_way *way);
+
+// Which table is asked, and in what order (`ip rule`). A namespace has Linux's
+// three until it is given others.
+struct net_vif_rule {
+    bool v6, invert;
+    uint32_t priority, table;
+    uint32_t mark, mask;
+    uint8_t action;             // NET_VIF_FR_TO_TABLE, or a NET_VIF_RTN_ that goes nowhere
+    uint8_t protocol, tos;
+    uint8_t src_len, dst_len, src[16], dst[16];
+    char iif[NET_VIF_NAME_MAX], oif[NET_VIF_NAME_MAX];
+    int32_t suppress_prefix;    // a route with no longer a prefix is passed over; -1
+    bool has_uids;
+    uint32_t uid_from, uid_to;
+};
+#define NET_VIF_FR_TO_TABLE 1
+#define NET_VIF_RULES_MAX 256
+// Into `out`, up to `max`; returns how many there are.
+int net_vif_rules(struct net_namespace *ns, bool v6, struct net_vif_rule *out, int max);
+// `any_priority`: none was given. A deletion takes the first that is like it in
+// what `said` has of it.
+enum net_vif_rule_said {
+    NET_VIF_SAID_PRIORITY = 1, NET_VIF_SAID_TABLE = 2, NET_VIF_SAID_MARK = 4, NET_VIF_SAID_MASK = 8,
+    NET_VIF_SAID_SUPPRESS = 16, NET_VIF_SAID_UIDS = 32, NET_VIF_SAID_PROTOCOL = 64,
+};
+int net_vif_rule_add(struct net_namespace *ns, const struct net_vif_rule *rule, bool any_priority, bool exclusive);
+int net_vif_rule_delete(struct net_namespace *ns, const struct net_vif_rule *rule, unsigned said);
+
+// The initial namespace's links with their addresses, its routes and its rules, for
+// a saved session; and there again, with nobody holding the tuns.
+int net_vif_ckpt_save(char **data, size_t *size);
+int net_vif_ckpt_restore(const char *data, size_t size);
+void net_vif_ckpt_undo(void);
 
 // Are there any at all? (Everything else is skipped while there are none.)
 bool net_vif_any(void);
@@ -116,8 +168,33 @@ bool net_vif_any(void);
 int net_vif_list(struct net_namespace *ns, struct net_vif_info *out, int max);
 // One, by index (or by name when index is 0): 0, or _ENODEV.
 int net_vif_get(struct net_namespace *ns, int index, const char *name, struct net_vif_info *out);
-// The routes of `ns`: connected ones first.
-int net_vif_routes(struct net_namespace *ns, struct net_vif_route *out, int max);
+// The number of the first link of `ns` after `index`; 0 for none.
+int net_vif_after(struct net_namespace *ns, int index);
+// The routes of `ns`, in all of its tables, for free() to free; NULL with none.
+struct net_vif_route *net_vif_routes(struct net_namespace *ns, int *count);
+// Has the initial namespace a tun or a tap? (What the machine's own sockets do
+// is looked at no further while it has none.)
+bool net_vif_main(void);
+// An interface of the initial namespace by name or number, whether it is a link
+// here or one of the host's. 0, and false, for none.
+unsigned net_vif_main_index(const char *name);
+bool net_vif_main_name(unsigned index, char name[NET_VIF_NAME_MAX]);
+
+// What changed, for whoever listens for it (fs/sock/rtnetlink.c). It is told
+// after the change, with none of this file's locks held.
+enum net_vif_news {
+    NET_VIF_NEWS_LINK, NET_VIF_NEWS_LINK_GONE, NET_VIF_NEWS_ADDR, NET_VIF_NEWS_ADDR_GONE,
+    NET_VIF_NEWS_ROUTE, NET_VIF_NEWS_ROUTE_GONE, NET_VIF_NEWS_RULE, NET_VIF_NEWS_RULE_GONE,
+};
+struct net_vif_event {
+    struct net_vif_event *next;
+    enum net_vif_news news;
+    struct net_namespace *ns;       // only to compare with
+    struct net_vif_info vif;        // a link, or that of an address, which is its first here
+    struct net_vif_route route;
+    struct net_vif_rule rule;
+};
+void netlink_vif_event(const struct net_vif_event *event);
 
 // RTM_NEWLINK with a kind: a dummy, or a veth whose peer is named
 // `peer_name` (one is made up when NULL) in `peer_ns`. 0 or a negative
@@ -140,6 +217,10 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
 // RTM_NEWADDR / RTM_DELADDR.
 // `any_peer`: a deletion that names the address alone, not its subnet.
 int net_vif_address(struct net_namespace *ns, int index, bool add, const struct net_vif_addr *addr, bool any_peer);
+// Whether a link has no IPv6, by its number (or _ENODEV); and what says so, of
+// all there are with 0. Its IPv6 addresses go, and it is given no more (EACCES).
+int net_vif_ipv6_disabled(struct net_namespace *ns, int index);
+int net_vif_disable_ipv6(struct net_namespace *ns, int index, int disable);
 // The old way (SIOCSIFADDR and the others): one part of the link's first IPv4
 // address. A new address makes the rest anew, and 0.0.0.0 takes it away; for the
 // others EADDRNOTAVAIL if there is none.
@@ -187,8 +268,9 @@ int net_vif_local_index(struct net_namespace *ns, bool v6, const uint8_t *addr);
 // address it leaves from; or _ENETUNREACH with no route, _EHOSTUNREACH when
 // the route leads nowhere that has the address (a dummy, a veth whose far
 // end is down or is not it). Through a tun or a tap it is 0 with *to NULL, and
-// *oif the link: whoever is there, it is fs/net_stack.c's to reach.
-int net_vif_resolve(struct net_namespace *ns, bool v6, const uint8_t *dst,
+// *oif the link: whoever is there, it is fs/net_stack.c's to reach. (Not for the
+// initial namespace, which is a NULL itself: net_vif_way.)
+int net_vif_resolve(struct net_namespace *ns, bool v6, const uint8_t *dst, const struct net_vif_ask *ask,
         struct net_namespace **to, uint8_t *src, int *oif);
 
 #endif

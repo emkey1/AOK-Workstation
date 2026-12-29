@@ -59,6 +59,19 @@
 #define TUN_VNET_HDR_LEN 10     // struct virtio_net_hdr
 #define TUN_PKT_STRIP_ 1
 
+#define TUN_F_CSUM_ 0x01
+#define TUN_F_TSO4_ 0x02
+#define TUN_F_TSO6_ 0x04
+#define TUN_F_TSO_ECN_ 0x08
+#define TUN_F_UFO_ 0x10
+
+#define VIRTIO_NET_HDR_F_NEEDS_CSUM_ 1
+#define VIRTIO_NET_HDR_GSO_NONE_ 0
+#define VIRTIO_NET_HDR_GSO_TCPV4_ 1
+#define VIRTIO_NET_HDR_GSO_UDP_ 3
+#define VIRTIO_NET_HDR_GSO_TCPV6_ 4
+#define VIRTIO_NET_HDR_GSO_ECN_ 0x80
+
 #define ETH_P_IP_ 0x0800
 #define ETH_P_IPV6_ 0x86dd
 #define ARPHRD_ETHER_ 1
@@ -392,18 +405,27 @@ static ssize_t tun_write(struct fd *fd, const void *buf, size_t bufsize) {
         len -= 4;
     }
     if (vnet_len != 0) {
-        // flags, gso_type, hdr_len, gso_size, csum_start, csum_offset. No
-        // segmentation is offered (TUNSETOFFLOAD), so none is taken.
-        uint16_t start, offset;
-        if (len < vnet_len || data[1] != 0) {
+        // flags, gso_type, hdr_len, gso_size, csum_start, csum_offset. Many
+        // segments in one (a gso_type) are taken as the one they came as: the
+        // stack has no use for them apart.
+        if (len < vnet_len) {
             res = _EINVAL;
             goto out;
         }
-        bool sum = data[0] & 1; // VIRTIO_NET_HDR_F_NEEDS_CSUM
+        const bool sum = data[0] & VIRTIO_NET_HDR_F_NEEDS_CSUM_;
+        const unsigned kind = data[1], type = kind & ~VIRTIO_NET_HDR_GSO_ECN_;
+        uint16_t header, size, start, offset;
+        memcpy(&header, data + 2, 2);
+        memcpy(&size, data + 4, 2);
         memcpy(&start, data + 6, 2);
         memcpy(&offset, data + 8, 2);
         data += vnet_len;
         len -= vnet_len;
+        if (header > len || (kind != VIRTIO_NET_HDR_GSO_NONE_ && (size == 0 ||
+                    (type != VIRTIO_NET_HDR_GSO_TCPV4_ && type != VIRTIO_NET_HDR_GSO_TCPV6_ && type != VIRTIO_NET_HDR_GSO_UDP_)))) {
+            res = _EINVAL;
+            goto out;
+        }
         if (sum) {
             summed = malloc(len + 1);
             if (summed == NULL) {
@@ -519,10 +541,6 @@ static int tun_attach(struct fd *fd, struct tun_ifreq *req) {
             return _EPERM;
         if (!(flags & (IFF_TUN_ | IFF_TAP_)))
             return _EINVAL;
-        // Nothing would carry its packets: the machine's own network is the
-        // host's (docs/dev-net-tun-plan.md, part 5).
-        if (file->ns == NULL)
-            return _EOPNOTSUPP;
         const unsigned type = flags & IFF_TUN_ ? IFF_TUN_ : IFF_TAP_;
         tun = tun_new(type);
         if (tun == NULL)
@@ -574,6 +592,15 @@ static ssize_t tun_ioctl_size(int cmd) {
     // The rest take a number, or are not there: EINVAL, which is this device's
     // own answer to a request it does not know, where others say ENOTTY.
     return 0;
+}
+
+static bool tun_offloads_known(dword_t offloads) {
+    if (!(offloads & TUN_F_CSUM_))
+        return offloads == 0;
+    offloads &= ~(TUN_F_CSUM_ | TUN_F_UFO_);
+    if (offloads & (TUN_F_TSO4_ | TUN_F_TSO6_))
+        offloads &= ~(TUN_F_TSO4_ | TUN_F_TSO6_ | TUN_F_TSO_ECN_);
+    return offloads == 0;
 }
 
 static int tun_ioctl(struct fd *fd, int cmd, void *arg) {
@@ -644,8 +671,10 @@ static int tun_ioctl(struct fd *fd, int cmd, void *arg) {
             break;
         }
         case TUNSETOFFLOAD_:
-            // None is done here, and a program that is told so does its own.
-            err = value != 0 ? _EINVAL : 0;
+            // What the program can take: checksums left to do, and segments
+            // not cut up yet. It is given neither, so there is nothing to keep.
+            // One that is not known is refused, which is how it is asked for.
+            err = tun_offloads_known(value) ? 0 : _EINVAL;
             break;
         case TUNSETNOCSUM_:
         case TUNSETDEBUG_:
@@ -707,3 +736,69 @@ struct dev_ops tun_dev = {
         .close = tun_close,
     },
 };
+
+// ---- a saved session ----------------------------------------------------------
+
+void tun_ckpt_get(struct tun *tun, struct tun_saved *out) {
+    lock(&tun->lock, 0);
+    *out = (struct tun_saved) {
+        .type = tun->type, .flags = tun->flags, .persist = tun->persist, .no_carrier = tun->no_carrier,
+        .owner = tun->owner, .group = tun->group, .sndbuf = tun->sndbuf, .vnet_hdr_len = tun->vnet_hdr_len,
+        .rx_packets = tun->rx_packets, .rx_bytes = tun->rx_bytes,
+        .tx_packets = tun->tx_packets, .tx_bytes = tun->tx_bytes,
+    };
+    unlock(&tun->lock);
+}
+
+struct tun *tun_ckpt_new(const struct tun_saved *saved) {
+    struct tun *tun = tun_new(saved->type);
+    if (tun == NULL)
+        return NULL;
+    tun->flags = saved->flags;
+    tun->persist = saved->persist != 0;
+    tun->no_carrier = saved->no_carrier != 0;
+    tun->owner = saved->owner;
+    tun->group = saved->group;
+    tun->sndbuf = saved->sndbuf;
+    tun->vnet_hdr_len = saved->vnet_hdr_len;
+    tun->rx_packets = saved->rx_packets, tun->rx_bytes = saved->rx_bytes;
+    tun->tx_packets = saved->tx_packets, tun->tx_bytes = saved->tx_bytes;
+    return tun;
+}
+
+bool tun_fd_is(const struct fd *fd) {
+    return fd->ops == &tun_dev.fd && fd->data != NULL;
+}
+
+int tun_ckpt_index(struct fd *fd) {
+    struct tun *tun = tun_get(fd);
+    if (tun == NULL)
+        return 0;
+    struct net_vif_info info;
+    int index = net_vif_tun_info(tun, &info) == 0 ? info.index : 0;
+    tun_unref(tun);
+    return index;
+}
+
+void tun_ckpt_attach(struct fd *fd, int index) {
+    struct tun_file *file = fd->data;
+    struct net_vif_info info;
+    enum net_vif_kind kind;
+    struct tun *tun = NULL;
+    if (index == 0 || net_vif_get(NULL, index, NULL, &info) < 0 ||
+            net_vif_tun_find(NULL, info.name, &kind, &tun) < 0 || tun == NULL)
+        return;
+    lock(&tun->lock, 0);
+    const bool taken = tun->attached;
+    tun->attached = true;
+    unlock(&tun->lock);
+    if (taken) {
+        tun_unref(tun);
+        return;
+    }
+    lock(&file->lock, 0);
+    file->tun = tun;
+    unlock(&file->lock);
+    tun_set_fd(tun, fd);
+    net_stack_links_changed();
+}

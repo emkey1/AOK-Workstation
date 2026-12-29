@@ -70,6 +70,12 @@ static bool address_is_ours(int family, const void *address) {
     size_t size = family == AF_INET ? 4 : 16;
     if (family == AF_INET && *(const byte_t *) address == 127)
         return true;
+    if (net_vif_main()) {
+        uint8_t bytes[16] = {0};
+        memcpy(bytes, address, size);
+        if (net_vif_local(NULL, family == AF_INET6, bytes))
+            return true;
+    }
     static struct {
         byte_t address[16];
         int family;
@@ -181,8 +187,7 @@ static int ctl_v4(struct inet_send_ctl *ctl, bool v6_socket, dword_t type, const
             if (len != sizeof(info))
                 return _EINVAL;
             memcpy(&info, data, sizeof(info));
-            char name[IF_NAMESIZE];
-            if (info.ipi_ifindex != 0 && if_indextoname((unsigned) info.ipi_ifindex, name) == NULL)
+            if (info.ipi_ifindex != 0 && !net_main_has_index((unsigned) info.ipi_ifindex))
                 return _ENODEV;
             if (info.ipi_spec_dst.s_addr != 0 && !address_is_ours(AF_INET, &info.ipi_spec_dst))
                 return _ENETUNREACH;
@@ -228,8 +233,7 @@ static int ctl_v6(struct inet_send_ctl *ctl, bool as_v4, dword_t type, const byt
             if (len < sizeof(info))
                 return _EINVAL;
             memcpy(&info, data, sizeof(info));
-            char name[IF_NAMESIZE];
-            if (info.ipi6_ifindex != 0 && if_indextoname(info.ipi6_ifindex, name) == NULL)
+            if (info.ipi6_ifindex != 0 && !net_main_has_index(info.ipi6_ifindex))
                 return _ENODEV;
             if (IN6_IS_ADDR_V4MAPPED(&info.ipi6_addr) ?
                     !address_is_ours(AF_INET, &info.ipi6_addr.s6_addr[12]) :
@@ -331,6 +335,7 @@ static ssize_t send_past_peer(struct fd *sock, const struct msghdr *msg, int fla
     socklen_t own_len = sizeof(own);
     if (getsockname(sock->real_fd, (struct sockaddr *) &own, &own_len) < 0)
         return -1;
+    net_main_beside(sock, &own);
     int other = socket(own.ss_family, SOCK_DGRAM, 0);
     if (other < 0)
         return -1;
@@ -375,6 +380,11 @@ ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags) {
         errno = EMSGSIZE;
         return -1;
     }
+    int through_tun = net_main_send(sock, msg);
+    if (through_tun != NET_MAIN_HOSTS) {
+        errno = 0;      // (an error is the guest's already)
+        return through_tun;
+    }
     ssize_t res = sendmsg(sock->real_fd, msg, flags);
     if (res < 0 && errno == EISCONN && msg->msg_name != NULL && sock_is_udp(sock) && !sock->socket.net_emul)
         res = send_past_peer(sock, msg, flags);
@@ -404,8 +414,8 @@ static ssize_t send_piece(struct fd *sock, struct msghdr *msg, int real_flags, b
             }
             continue;
         }
-        if (first)
-            return -1;
+        if (first || errno == 0)
+            return res;
         // The answer to an earlier datagram of this call, which on Linux is
         // the next call's to hear. Told once, it is gone, and sending this one
         // brings it about again.

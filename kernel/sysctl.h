@@ -25,6 +25,10 @@ extern sysctl_t sysctl_tcp_keepalive_probes;
 // net.ipv6.bindv6only, of the calling task's network namespace.
 bool sysctl_bindv6only(void);
 
+// net.ipv6.conf.default.disable_ipv6 of a namespace: what a new link has.
+struct net_namespace;
+int sysctl_ipv6_disabled_default(struct net_namespace *ns);
+
 // net.ipv4.tcp_congestion_control: what a new TCP socket has, one of
 // tcp_congestion_known's.
 const char *sysctl_tcp_congestion(void);

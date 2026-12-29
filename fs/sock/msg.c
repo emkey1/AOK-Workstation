@@ -794,6 +794,11 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         if (err < 0)
             goto out_free_iov;
     }
+    if (sock_is_icmp(sock)) {
+        err = net_main_send_icmp(sock, msg.msg_iov, (size_t) msg.msg_iovlen, msg.msg_name);
+        if (err != NET_MAIN_HOSTS)
+            goto out_free_iov;
+    }
 
     // msg_control
     uint8_t msg_control_buf[2048];
@@ -828,6 +833,10 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             goto out_free_iov;
         }
     }
+
+    err = net_stack_ready(sock, !socket_call_is_blocking(sock, real_flags));
+    if (err < 0)
+        goto out_free_iov;
 
     struct scm *scm = NULL;
     uint64_t dgram_scm_cookie = 0; // nonzero once a dgram parcel is registered
@@ -1333,6 +1342,7 @@ static void extra_orig_dst(struct extra_cmsgs *extra, struct fd *sock, const voi
     socklen_t len = sizeof(local);
     if (getsockname(sock->real_fd, (struct sockaddr *) &local, &len) < 0)
         return;
+    net_main_local_name(sock, &local);
     if (v6 && local.ss_family == AF_INET6) {
         struct sockaddr_in6_ dst = {.sin6_family = AF_INET6_};
         dst.sin6_port = ((struct sockaddr_in6 *) &local)->sin6_port;
@@ -1814,10 +1824,11 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         msg.msg_namelen = msg_fake.msg_namelen;
         // (Room for the path the host names a private network namespace's
         // sender by; see sys_recvfrom_common.)
-        if (sock->socket.net_emul && msg_name == msg_name_stack)
+        if ((sock->socket.net_emul || sock_is_udp(sock)) && msg_name == msg_name_stack)
             msg.msg_namelen = sizeof(msg_name_stack);
-    } else if (sock_net_emul_dgram(sock) && msg_fake.msg_controllen != 0) {
-        // (Asked of the host all the same: extra_emul_dst reads it.)
+    } else if ((sock_net_emul_dgram(sock) || sock_is_udp(sock)) && msg_fake.msg_controllen != 0) {
+        // (Asked of the host all the same: extra_emul_dst and net_main_control
+        // read it.)
         msg.msg_name = msg_name;
         msg.msg_namelen = sizeof(msg_name_stack);
     } else {
@@ -1912,6 +1923,15 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             return peer_err;
         }
     }
+    int ready = net_stack_ready(sock, !socket_call_is_blocking(sock, real_flags));
+    if (ready < 0) {
+        free_msghdr_iov(msg_iov, msg.msg_iovlen);
+        free(msg_iov_fake);
+        free(real_msg_control);
+        if (msg_name != msg_name_stack)
+            free(msg_name);
+        return ready;
+    }
 
     // AF_LOCAL datagrams arrive with an in-band cred header (see struct
     // unix_dgram_cred_hdr): receive through a shadow msghdr whose first iov
@@ -1973,7 +1993,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
-    const bool host_ping = sock_is_host_ping(sock);
+    const bool host_ping = sock_hears_some(sock);
     const size_t peek_skip = errqueue || (real_flags & MSG_OOB) ? 0 : sock_peek_offset(sock, host_flags);
     TASK_MAY_BLOCK {
         while (1) {
@@ -2093,6 +2113,10 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         res = 0;
     if (res > 0 && !errqueue)
         sock_peek_moved(sock, (real_flags & MSG_PEEK) != 0, (size_t) res);
+    if (res > 0 && !errqueue && sock_is_icmp(sock) && !sock->socket.net_emul)
+        net_main_icmp_from(sock, &msg, (size_t) res, (real_flags & MSG_PEEK) != 0);
+    if (res >= 0 && !errqueue)
+        net_main_control(sock, msg.msg_name, &msg);
     // (A stream has no messages to cut off. Darwin repeats the flag it was given.)
     if (sock->socket.type == SOCK_STREAM_ && !errqueue)
         msg.msg_flags &= ~MSG_TRUNC;
@@ -2275,6 +2299,7 @@ out_recvmsg_done:
             net_emul_from_host(sock, msg.msg_name, &msg.msg_namelen);
         else if (sock->socket.domain == AF_INET_)
             inet_nat_rewrite_src(sock, msg.msg_name);
+        net_main_from(sock, msg.msg_name);
         int err;
         if (sock->socket.domain == AF_LOCAL_)
             err = unix_sender_write(sock, unix_dgram ? &dgram_hdr : NULL,

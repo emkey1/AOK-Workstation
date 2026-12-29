@@ -2,7 +2,12 @@
 // end is another program that reads and writes the packets. That one is played
 // here by hand: each segment the kernel sends is looked at, and answered.
 //
-// In a network namespace of its own. Every answer is Linux 6.12's.
+// In a network namespace of its own, and then in the one it was started in, where
+// AOK's sockets are the host's and a tun is something beside them. Every answer is
+// Linux 6.12's.
+//
+// There, each packet has a virtio header before it as well, as WireGuard's program
+// asks for: it may leave a checksum to the kernel, and hand it many segments in one.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
@@ -20,6 +25,8 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/uio.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -31,12 +38,20 @@
 #define POLLRDHUP 0x2000
 #endif
 
+#ifndef TUN_F_CSUM
+#define TUN_F_CSUM 1
+#endif
+
+struct virtio { uint8_t flags, type; uint16_t header, size, start, offset; };
+static int vnet;                // the length of that header, or 0
+static struct virtio offload;   // what the next packet's says
+
 static int bad, tun, v6;
-static const char *part = "";
+static const char *part = "", *where = "";
 #define NAME "tun_tcp"
 #define CHECK(what, got, want) do { \
     long g_ = (long) (got), w_ = (long) (want); \
-    if (g_ != w_) { bad++; printf("%s: %s%s: %s: got %ld (%#lx), want %ld (%#lx)\n", NAME, part, v6 ? " (IPv6)" : "", what, g_, g_, w_, w_); } \
+    if (g_ != w_) { bad++; printf("%s: %s%s%s: %s: got %ld (%#lx), want %ld (%#lx)\n", NAME, where, part, v6 ? " (IPv6)" : "", what, g_, g_, w_, w_); } \
 } while (0)
 #define ERR(call) ((call) < 0 ? -errno : 0)
 
@@ -77,7 +92,9 @@ static int hear(struct seg *s, int ms) {
         struct pollfd p = {.fd = tun, .events = POLLIN};
         if (left < 0 || poll(&p, 1, left) <= 0)
             return 0;
-        int n = read(tun, in, sizeof(in));
+        struct virtio h_;
+        struct iovec v[2] = {{&h_, vnet}, {in, sizeof(in)}};
+        int n = readv(tun, v, 2) - vnet;
         if (n < 20 || (in[0] >> 4 == 6) != v6)
             continue;
         int h = v6 ? 40 : (in[0] & 15) * 4, al = v6 ? 16 : 4;
@@ -124,6 +141,13 @@ static int hear_flags(struct seg *s, int flags, int ms) {
     return 0;
 }
 
+static int hear_dgram(struct seg *s) {
+    while (hear(s, 2000))
+        if (s->proto == 17)
+            return 1;
+    return 0;
+}
+
 static void send_ip(int proto, int len) {   // the payload is in place
     int h = v6 ? 40 : 20;
     memset(out, 0, h);
@@ -145,7 +169,8 @@ static void send_ip(int proto, int len) {   // the payload is in place
         memcpy(out + 16, here, 4);
         put16(out + 10, fold(sum(out, h, 0)));
     }
-    if (write(tun, out, h + len) != h + len)
+    struct iovec v[2] = {{&offload, vnet}, {out, h + len}};
+    if (writev(tun, v, 2) != vnet + h + len)
         printf("%s: write of a packet: %s\n", NAME, strerror(errno)), bad++;
 }
 static void say(unsigned sport, unsigned dport, int flags, uint32_t seq, uint32_t ack, const void *data, int len) {
@@ -211,6 +236,11 @@ static int events(int s, int ms) {
     poll(&p, 1, ms);
     return p.revents;
 }
+// (AOK's sockets there hear a moment after the write of the packet has returned.)
+static void readable(int s) {
+    struct pollfd p = {.fd = s, .events = POLLIN};
+    poll(&p, 1, 2000);
+}
 static int so_error(int s) {
     int e = -1;
     socklen_t l = sizeof(e);
@@ -248,6 +278,24 @@ static void tell(struct end *e, int flags, const char *text) {
     say(e->dport, e->port, flags | ACK, e->seq, e->ack, text, n);
     e->seq += n + !!(flags & FIN);
 }
+// Many segments in one, and the sum of but the addresses.
+static void tell_much(struct end *e, const char *data, int n) {
+    uint8_t *t = out + (v6 ? 40 : 20);
+    int al = v6 ? 16 : 4;
+    memset(t, 0, 20);
+    put16(t, e->dport); put16(t + 2, e->port);
+    put32(t + 4, e->seq); put32(t + 8, e->ack);
+    t[12] = 5 << 4;
+    t[13] = ACK;
+    put16(t + 14, 60000);
+    memcpy(t + 20, data, n);
+    put16(t + 16, (uint16_t) ~fold(sum(far, al, sum(here, al, 0)) + 6 + 20 + n));
+    offload = (struct virtio) {.flags = 1, .type = v6 ? 4 : 1, .header = (v6 ? 40 : 20) + 20, .size = 1400,
+        .start = v6 ? 40 : 20, .offset = 16};
+    send_ip(6, 20 + n);
+    memset(&offload, 0, sizeof(offload));
+    e->seq += n;
+}
 // What comes next that is not a bare acknowledgement: its flags, or -1.
 static int next(struct end *e, struct seg *s, int ms) {
     while (hear(s, ms)) {
@@ -282,6 +330,7 @@ static void tests(void) {
     struct sockaddr_storage a;
     socklen_t l;
     char b[4096];
+    int slow = 0;
 
     part = "refused";
     int fd = sock(SOCK_STREAM | SOCK_NONBLOCK);
@@ -335,6 +384,28 @@ static void tests(void) {
     CHECK("a FIN", next(&e, &s, 2000) & FIN, FIN);
     tell(&e, 0, NULL);
 
+    // Two small ones: the second waits for the first to be acknowledged, and no
+    // longer than that.
+    part = "two small writes";
+    e = made(SOCK_NONBLOCK);
+    for (int i = 0; i < 5; i++) {
+        struct timespec t0, t1;
+        CHECK("send", send(e.fd, "one", 3, 0), 3);
+        CHECK("heard", next(&e, &s, 2000) == ACK && s.len == 3, 1);
+        CHECK("send", send(e.fd, "two", 3, 0), 3);
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        tell(&e, 0, NULL);
+        CHECK("heard", next(&e, &s, 2000) == ACK && s.len == 3, 1);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        long ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+        if (getenv("TIMES")) printf("%ld ms\n", ms);
+        slow += ms >= 30;
+        tell(&e, 0, NULL);
+    }
+    CHECK("slow", slow > 2, 0);
+    tell(&e, RST, NULL);
+    close(e.fd);
+
     part = "shutdown";
     e = made(SOCK_NONBLOCK);
     CHECK("send", send(e.fd, "ask", 3, 0), 3);
@@ -356,6 +427,7 @@ static void tests(void) {
     part = "reset";
     e = made(SOCK_NONBLOCK);
     tell(&e, 0, "last words");
+    readable(e.fd);
     CHECK("they come", events(e.fd, 2000), POLLIN | POLLOUT);
     tell(&e, RST, NULL);
     usleep(50000);
@@ -404,15 +476,15 @@ static void tests(void) {
 
     part = "listen";
     int ls = sock(SOCK_STREAM | SOCK_NONBLOCK);
-    l = name(&a, v6 ? (uint8_t *) &in6addr_any : (uint8_t *) "\0\0\0\0", 80);
+    l = name(&a, v6 ? (uint8_t *) &in6addr_any : (uint8_t *) "\0\0\0\0", 880);
     CHECK("bind", ERR(bind(ls, (void *) &a, l)), 0);
-    say(5555, 80, SYN, 0x20000000, 0, NULL, 0);
+    say(5555, 880, SYN, 0x20000000, 0, NULL, 0);
     CHECK("nobody listens yet", hear_flags(&s, RST | ACK, 2000) && s.ack == 0x20000001, 1);
     CHECK("listen", ERR(listen(ls, 5)), 0);
     CHECK("poll", events(ls, 0), 0);
-    say(5555, 80, SYN, 0x20000000, 0, NULL, 0);
+    say(5555, 880, SYN, 0x20000000, 0, NULL, 0);
     CHECK("SYN and ACK", hear_flags(&s, SYN | ACK, 2000) && s.ack == 0x20000001 && s.dport == 5555, 1);
-    e = (struct end) {.dport = 5555, .port = 80, .seq = 0x20000001, .ack = s.seq + 1};
+    e = (struct end) {.dport = 5555, .port = 880, .seq = 0x20000001, .ack = s.seq + 1};
     tell(&e, 0, NULL);
     tell(&e, 0, "request");
     CHECK("poll, one waits", events(ls, 2000), POLLIN);
@@ -421,7 +493,7 @@ static void tests(void) {
     CHECK("accept", e.fd >= 0 && is(&a, far) && port_of(&a) == 5555, 1);
     l = sizeof(a);
     getsockname(e.fd, (void *) &a, &l);
-    CHECK("getsockname", is(&a, here) && port_of(&a) == 80, 1);
+    CHECK("getsockname", is(&a, here) && port_of(&a) == 880, 1);
     l = sizeof(a);
     getpeername(e.fd, (void *) &a, &l);
     CHECK("getpeername", is(&a, far) && port_of(&a) == 5555, 1);
@@ -433,9 +505,9 @@ static void tests(void) {
     CHECK("reset", get(e.fd, b, sizeof(b), 2000), -ECONNRESET);
     close(e.fd);
     // Gone before it was accepted: it is accepted all the same.
-    say(5556, 80, SYN, 0x30000000, 0, NULL, 0);
+    say(5556, 880, SYN, 0x30000000, 0, NULL, 0);
     CHECK("another", hear_flags(&s, SYN | ACK, 2000), 1);
-    e = (struct end) {.dport = 5556, .port = 80, .seq = 0x30000001, .ack = s.seq + 1};
+    e = (struct end) {.dport = 5556, .port = 880, .seq = 0x30000001, .ack = s.seq + 1};
     tell(&e, 0, NULL);
     tell(&e, FIN, "gone");
     events(ls, 2000);
@@ -449,7 +521,7 @@ static void tests(void) {
     CHECK("a FIN", next(&e, &s, 2000) & FIN, FIN);
     tell(&e, 0, NULL);
     close(ls);
-    say(5557, 80, SYN, 0x40000000, 0, NULL, 0);
+    say(5557, 880, SYN, 0x40000000, 0, NULL, 0);
     CHECK("nobody listens any more", hear_flags(&s, RST | ACK, 2000), 1);
 
     // A megabyte each way, no more at a time than there is room for.
@@ -497,6 +569,31 @@ static void tests(void) {
     }
     CHECK("in", read_ == (long) sizeof(big) && !memcmp(big, back, sizeof(big)), 1);
     e.seq = base + (uint32_t) said;
+    if (vnet) {
+        part = "many segments in one";
+        for (int i = 0; i < 3; i++) {
+            tell_much(&e, big + i * 60000, i == 2 ? 30000 : 60000);
+            readable(e.fd);
+            CHECK("poll", events(e.fd, 2000), POLLIN | POLLOUT);
+            long want = i == 2 ? 30000 : 60000, n = 0;
+            for (long m; n < want && (m = get(e.fd, back + n, want - n, 1000)) > 0;)
+                n += m;
+            CHECK("recv", n == want && !memcmp(back, big + i * 60000, want), 1);
+        }
+        while (hear(&s, 20))
+            ;
+        part = "a virtio header";
+        struct { struct virtio h; uint8_t p[20]; } odd = {.p = {v6 ? 0x60 : 0x45}};
+        odd.h = (struct virtio) {.type = 1};
+        CHECK("segments of no size", ERR(write(tun, &odd, 30)), -EINVAL);
+        odd.h = (struct virtio) {.type = 2, .size = 1000};
+        CHECK("of an unknown kind", ERR(write(tun, &odd, 30)), -EINVAL);
+        odd.h = (struct virtio) {.header = 21};
+        CHECK("headers beyond the end", ERR(write(tun, &odd, 30)), -EINVAL);
+        odd.h = (struct virtio) {.flags = 1, .start = 10, .offset = 9};
+        CHECK("a sum beyond the end", ERR(write(tun, &odd, 30)), -EINVAL);
+        CHECK("shorter than the header", ERR(write(tun, &odd, 9)), -EINVAL);
+    }
     tell(&e, RST, NULL);
     close(e.fd);
 
@@ -505,31 +602,53 @@ static void tests(void) {
     fd = sock(SOCK_DGRAM | SOCK_NONBLOCK);
     CHECK("connect", dial(fd, 53), 0);
     CHECK("send", send(fd, "query", 5, 0), 5);
-    CHECK("heard", hear(&s, 2000) && s.proto == 17 && s.dport == 53 && s.len == 5, 1);
+    CHECK("heard", hear_dgram(&s) && s.dport == 53 && s.len == 5, 1);
     unreachable(v6 ? 4 : 3);
     CHECK("poll", events(fd, 2000), POLLOUT | POLLERR);
     CHECK("recv", get(fd, b, sizeof(b), 0), -ECONNREFUSED);
     CHECK("recv again", get(fd, b, sizeof(b), 0), -EAGAIN);
     CHECK("send", send(fd, "query", 5, 0), 5);
-    CHECK("heard again", hear(&s, 2000) && s.proto == 17, 1);
+    CHECK("heard again", hear_dgram(&s), 1);
     unreachable(v6 ? 4 : 3);
     events(fd, 0);
     usleep(50000);
     CHECK("send says it", send(fd, "query", 5, 0) < 0 ? -errno : 0, -ECONNREFUSED);
     close(fd);
+
+    // How far it may go is the program's to say.
+    part = "hop limit";
+    const int level = v6 ? IPPROTO_IPV6 : IPPROTO_IP, option = v6 ? IPV6_UNICAST_HOPS : IP_TTL;
+    for (int tcp = 0; tcp < 2; tcp++) {
+        fd = sock((tcp ? SOCK_STREAM : SOCK_DGRAM) | SOCK_NONBLOCK);
+        int hops = 7;
+        CHECK("set", ERR(setsockopt(fd, level, option, &hops, sizeof(hops))), 0);
+        hops = 0;
+        l = sizeof(hops);
+        CHECK("get", ERR(getsockopt(fd, level, option, &hops, &l)), 0);
+        CHECK("got", hops, 7);
+        dial(fd, PORT);
+        if (!tcp)
+            send(fd, "far", 3, 0);
+        CHECK("heard", tcp ? hear_flags(&s, SYN, 2000) : hear_dgram(&s), 1);
+        CHECK("in the packet", in[v6 ? 7 : 8], 7);
+        if (tcp)
+            say(PORT, s.sport, RST | ACK, 0, s.seq + 1, NULL, 0);
+        close(fd);
+    }
 }
 
-int main(void) {
-    setvbuf(stdout, NULL, _IONBF, 0);
+static int run(int own) {
     alarm(50);
-    if (unshare(CLONE_NEWNET) < 0) {
+    if (own && unshare(CLONE_NEWNET) < 0) {
         printf("%s: SKIP: no network namespace: %s\n", NAME, strerror(errno));
         return 77;
     }
+    vnet = own ? 0 : 10;
+    where = own ? "" : "the first namespace: ";
     struct ifreq r;
     memset(&r, 0, sizeof(r));
     tun = open("/dev/net/tun", O_RDWR);
-    r.ifr_flags = IFF_TUN | IFF_NO_PI;
+    r.ifr_flags = IFF_TUN | IFF_NO_PI | (vnet ? IFF_VNET_HDR : 0);
     strcpy(r.ifr_name, "t0");
     if (tun < 0 || ioctl(tun, TUNSETIFF, &r) < 0) {
         printf("%s: no tun: %s\n", NAME, strerror(errno));
@@ -561,7 +680,34 @@ int main(void) {
     inet_pton(AF_INET6, "fd09::1", here);
     inet_pton(AF_INET6, "fd09::2", far);
     tests();
-    if (bad == 0)
-        printf("%s: PASS\n", NAME);
+    // A link with no IPv6 has none of its addresses, and is given none.
+    part = "disable_ipv6";
+    static const char off[] = "/proc/sys/net/ipv6/conf/t0/disable_ipv6";
+    int f = open(off, O_WRONLY), fd = sock(SOCK_DGRAM);
+    struct sockaddr_storage a;
+    socklen_t l = name(&a, here, 0);
+    CHECK("write", ERR(write(f, "1", 1)), 0);
+    CHECK("bind", ERR(bind(fd, (void *) &a, l)), -EADDRNOTAVAIL);
+    CHECK("SIOCSIFADDR", ERR(ioctl(s6, SIOCSIFADDR, &six)), -EACCES);
+    CHECK("write 0", ERR(pwrite(f, "0", 1, 0)), 0);
+    CHECK("SIOCSIFADDR", ERR(ioctl(s6, SIOCSIFADDR, &six)), 0);
     return bad != 0;
+}
+
+int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    int res = 0;
+    for (int own = 1; own >= 0 && res != 77; own--) {
+        if (argc > 1 && atoi(argv[1]) != own)
+            continue;
+        pid_t pid = fork();
+        if (pid == 0)
+            exit(run(own));
+        int status = 0;
+        waitpid(pid, &status, 0);
+        res = WIFEXITED(status) && res == 0 ? WEXITSTATUS(status) : res ? res : 1;
+    }
+    if (res == 0)
+        printf("%s: PASS\n", NAME);
+    return res;
 }

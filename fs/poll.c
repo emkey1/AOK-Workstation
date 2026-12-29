@@ -18,6 +18,7 @@
 #include "kernel/fs.h"
 #include "fs/fd.h"
 #include "fs/host_fifo.h"
+#include "fs/net_stack.h"
 #include "fs/poll.h"
 #include "util/wait_spin.h"
 
@@ -657,6 +658,10 @@ static void poll_note_host_event_locked(struct poll *poll_, struct real_poll_eve
     if (owner == NULL || owner->poll != poll_)
         return;
     int host_events = poll_named(owner->fd, rpe_events(event, candidate));
+    // Joined to the stack behind a tun, and not connected yet for all the host
+    // says: poll_wakeup tells of it.
+    if (owner->fd->ops == &socket_fdops && net_stack_connecting(owner->fd))
+        host_events = 0;
     struct poll_fd *poll_fd;
     list_for_each_entry(&poll_->poll_fds, poll_fd, fds) {
         if (poll_fd->fd != owner->fd)
@@ -2504,7 +2509,7 @@ static int rpe_events(struct real_poll_event *rpe, struct poll_fd *pfd) {
         return pfd->fd->ops->poll(pfd->fd);
     // A ping socket: the host's hears every ping on the machine, and only its own
     // replies are something to read.
-    if (is_socket && rpe->real.filter == EVFILT_READ && pfd->fd->ops == &socket_fdops && sock_is_host_ping(pfd->fd))
+    if (is_socket && rpe->real.filter == EVFILT_READ && pfd->fd->ops == &socket_fdops && sock_hears_some(pfd->fd))
         return pfd->fd->ops->poll(pfd->fd) & (POLL_READ | POLL_ERR);
     if (is_socket && (rpe->real.flags & EV_EOF) && pfd->fd->ops->poll != NULL &&
             (rpe->real.filter == EVFILT_READ || rpe->real.filter == EVFILT_WRITE))

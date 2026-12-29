@@ -34,6 +34,8 @@ static int ckpt_describe_fd(struct ckpt_saved_fd *s) {
     }
     if (s->kind == CKPT_FD_NTSYNC_DEV)
         s->offset = ntsync_ckpt_dev_ident(s->fd);
+    if (s->kind == CKPT_FD_CHR && tun_fd_is(s->fd))
+        s->offset = (uint64_t) tun_ckpt_index(s->fd);
     if (s->kind == CKPT_FD_PIPE) {
         // A read end carries the contents.
         if (!(s->fd->flags & O_WRONLY_)) {
@@ -1336,6 +1338,19 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
             h.sysctl_size = size;
         }
         free(settings);
+    }
+    if (err == 0 && w.err == 0) {
+        char *links = NULL;
+        size_t size = 0;
+        int lerr = net_vif_ckpt_save(&links, &size);
+        if (lerr < 0) {
+            ckpt_refuse("could not write the network links (%d)", -lerr);
+            err = lerr;
+        } else {
+            wr(&w, links, size);
+            h.links_size = size;
+        }
+        free(links);
     }
     if (err == 0 && w.err == 0) {
         int terr = ckpt_tmpfs_save(&w, snap.tasks[0], &h.n_tmpfs);

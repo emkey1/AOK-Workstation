@@ -147,30 +147,33 @@ sideloading, leave the port open.
 
 ## Tailscale
 
-`tailscaled` wants a tunnel device on the machine's main
-network, which AOK-Workstation does not have yet: started plainly, it stops with
-"operation not supported". Its userspace mode needs no such device, and works.
-As root:
+From build 580 `tailscaled` runs as it does on any Linux machine: it makes its
+`tailscale0` interface with `/dev/net/tun`, and every program in the guest
+reaches the tailnet, by name too. As root:
 
 ```sh
 apk add tailscale          # Alpine; Tailscale's own site has it for Devuan
 mkdir -p /var/lib/tailscale /run/tailscale
-tailscaled --tun=userspace-networking \
-    --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1056 \
-    >/var/log/tailscaled.log 2>&1 &
-tailscale up --hostname=my-ipad      # prints a link: open it to sign in
+tailscaled >/var/log/tailscaled.log 2>&1 &
+tailscale up --hostname=my-ipad --netfilter-mode=off    # prints a link: open it to sign in
 ```
+
+`--netfilter-mode=off` is needed once, and remembered: there is no firewall in
+the guest for Tailscale to add its rules to, and it does not set up name
+resolution until that is settled. (`tailscale set --netfilter-mode=off` does it
+for a login you have already.)
 
 What you get:
 
 - **In:** whatever listens in the guest is reachable at its tailnet address, at
-  its own port. Ports below 1024 work too, because `tailscaled` hands the
-  connection over inside the guest. The service sees it coming from `127.0.0.1`.
-- **Out:** a program has to be told of the proxy, by name or number:
-  `ALL_PROXY=socks5h://localhost:1055` for those that read it, and
-  `ssh -o ProxyCommand='tailscale nc %h %p' user@host` for `ssh`. `ping` and the
-  rest see nothing of the tailnet; `tailscale ping host` does.
+  its own port, and sees who is really calling. A service that listens on
+  `127.0.0.1` alone is not reachable, as on Linux.
+- **Out:** `ssh`, `curl`, `ping` and the rest work with tailnet names and
+  addresses, with nothing to configure. The native `curl` and `wget` fetch
+  through iOS and do not see the tailnet; use the root's own.
 - `tailscale file cp`, `tailscale file get` and `tailscale serve --tcp` work.
+- **Not** as a subnet router or an exit node: packets are not passed on between
+  the tailnet and the device's own network.
 - **Tailscale SSH:** after `tailscale set --ssh`, `ssh root@my-ipad` from another
   of your machines gets a shell, with no `sshd` and no key. The user has to exist
   in the root you are running, or it answers "tailnet policy does not permit you
@@ -187,7 +190,25 @@ Things worth knowing:
 - **A large transfer leaves it big for a few minutes.** It keeps a 64 KB buffer
   for each packet on its way: 32 MB at rest was 480 MB after 360 MB of transfers
   at 300 Mbit/s, and 180 MB five minutes later, by itself.
-- It stops when iOS suspends the app, like everything else here.
+- **Names follow the device's network.** Tailscale writes its own resolver into
+  `/etc/resolv.conf`; while it does, AOK-Workstation keeps the device's
+  nameservers in `/etc/resolv.pre-tailscale-backup.conf`, where Tailscale looks
+  for them.
+- It stops when iOS suspends the app, like everything else here, and goes on
+  when you come back. A saved session keeps the interface with its addresses and
+  routes; connections through it are over, as those to the outside are.
+
+Its userspace mode needs no interface, and is the one for builds before 580:
+
+```sh
+tailscaled --tun=userspace-networking \
+    --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1056 \
+    >/var/log/tailscaled.log 2>&1 &
+```
+
+Services then see every caller as `127.0.0.1`, and a program has to be told of
+the proxy: `ALL_PROXY=socks5h://localhost:1055` for those that read it, and
+`ssh -o ProxyCommand='tailscale nc %h %p' user@host` for `ssh`.
 
 ## Sandboxes: a network of their own
 

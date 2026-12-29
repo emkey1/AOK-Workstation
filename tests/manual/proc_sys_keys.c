@@ -420,6 +420,35 @@ static void process_files(void) {
     prctl(PR_SET_THP_DISABLE, 0L, 0L, 0L, 0L);
 }
 
+// net.ipv4.conf and net.ipv6.conf, in a network namespace of its own.
+static void net_confs(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        if (unshare(CLONE_NEWNET) < 0)
+            _exit(0);
+        failures_total = 0;
+        #define CONF4 "/proc/sys/net/ipv4/conf/"
+        #define CONF6 "/proc/sys/net/ipv6/conf/"
+        ck("conf.all.forwarding", put(CONF4 "all/forwarding", "1"), 1);
+        ck_text("/proc/sys/net/ipv4/ip_forward", "1");
+        ck("ip_forward", put("/proc/sys/net/ipv4/ip_forward", "0"), 1);
+        ck_text(CONF4 "all/forwarding", "0");
+        ck_text(CONF4 "default/forwarding", "0");
+        ck("src_valid_mark", put(CONF4 "all/src_valid_mark", "1"), 1);
+        ck_text(CONF4 "all/src_valid_mark", "1");
+        ck_text(CONF4 "default/src_valid_mark", "0");
+        ck("disable_ipv6", put(CONF6 "all/disable_ipv6", "1"), 1);
+        ck_text(CONF6 "all/disable_ipv6", "1");
+        ck_text(CONF6 "default/disable_ipv6", "1");
+        ck("disable_ipv6, not a number", put(CONF6 "all/disable_ipv6", "x"), -EINVAL);
+        ck("a link there is not", put(CONF6 "none/disable_ipv6", "1"), -ENOENT);
+        _exit(failures_total != 0);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    ck("net.*.conf", status, 0);
+}
+
 int main(int argc, char **argv) {
     test_init(argc, argv);
     if (geteuid() != 0) {
@@ -431,5 +460,6 @@ int main(int argc, char **argv) {
     process_files();
     protected_links();
     acted_on();
+    net_confs();
     return finish_suite("proc_sys_keys");
 }

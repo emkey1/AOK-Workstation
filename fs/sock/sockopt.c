@@ -81,7 +81,7 @@ static int setsockopt_bindtodevice(struct fd *sock, char *value, dword_t value_l
 
     unsigned index = 0;
     if (name[0] != '\0') {
-        index = host_ifindex_by_name(name);
+        index = net_vif_main_index(name);
         // A name that matches no interface is ENODEV, not EINVAL: the
         // request was well formed, the device just is not there.
         if (index == 0)
@@ -89,6 +89,10 @@ static int setsockopt_bindtodevice(struct fd *sock, char *value, dword_t value_l
     }
     // A fake socket (netlink, the devlog sink) has no host fd and nothing
     // to bind; the name is still recorded so the get reports it.
+    // Nor has the host the link of a tun, whose traffic is not its own
+    // (fs/sock/net_main.c).
+    if (index != 0 && net_vif_get(NULL, (int) index, NULL, NULL) == 0)
+        index = 0;
     if (sock->real_fd >= 0 &&
             (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)) {
 #if defined(IP_BOUND_IF) && defined(IPV6_BOUND_IF)
@@ -535,8 +539,8 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         if (sock->socket.net_emul && level == IPPROTO_IPV6 && value_len >= sizeof(int32_t)) {
             int32_t v;
             memcpy(&v, value, sizeof(v));
-            if (option == IPV6_UNICAST_HOPS_ && (v < -1 || v > 255))
-                return _EINVAL;
+            if (option == IPV6_UNICAST_HOPS_)
+                return v < -1 || v > 255 ? _EINVAL : sockopt_keep(sock, level, option, v == -1 ? 64 : v);
             if (option == IPV6_RECVPKTINFO_)
                 return sockopt_keep(sock, level, option, v != 0);
         }
@@ -706,13 +710,17 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         // already structurally true.
         if (value_len < sizeof(dword_t))
             return _EINVAL;
-#ifdef IP_BOUND_IF
         dword_t ifindex = *(dword_t *) value;
-        setsockopt(sock->real_fd, IPPROTO_IP, IP_BOUND_IF, &ifindex, sizeof(ifindex));
         // It is SO_BINDTODEVICE by number, and either says what the other set.
-        char name[IF_NAMESIZE] = "";
-        if (ifindex == 0 || host_ifname_by_index(ifindex, name) == NULL)
+        char name[NET_VIF_NAME_MAX] = "";
+        if (!net_vif_main_name(ifindex, name))
             name[0] = '\0';
+        if (net_vif_get(NULL, (int) ifindex, NULL, NULL) == 0) {
+            snprintf(sock->socket.so_bindtodevice, sizeof(sock->socket.so_bindtodevice), "%s", name);
+            ifindex = 0;
+        }
+#ifdef IP_BOUND_IF
+        setsockopt(sock->real_fd, IPPROTO_IP, IP_BOUND_IF, &ifindex, sizeof(ifindex));
         snprintf(sock->socket.so_bindtodevice, sizeof(sock->socket.so_bindtodevice), "%s", name);
 #endif
         return 0;
@@ -855,6 +863,18 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
              (level == IPPROTO_IPV6 && option == IPV6_RECVPKTINFO_)))
         (void) sockopt_keep(sock, level, option, *(int32_t *) value);
     return 0;
+}
+
+uint8_t sock_ttl(struct fd *sock, bool v6) {
+    const dword_t level = v6 ? IPPROTO_IPV6 : IPPROTO_IP, option = v6 ? IPV6_UNICAST_HOPS_ : IP_TTL_;
+    int64_t kept = 0;
+    if (sockopt_kept_value(sock, level, option, &kept))
+        return (uint8_t) kept;
+    int ttl = 0;
+    socklen_t len = sizeof(ttl);
+    if (sock->socket.net_emul || getsockopt(sock->real_fd, (int) level, v6 ? IPV6_UNICAST_HOPS : IP_TTL, &ttl, &len) < 0 || ttl < 0)
+        return 0;
+    return (uint8_t) ttl;
 }
 
 int_t sys_setsockopt_guest(fd_t sock_fd, dword_t level, dword_t option, guest_addr_t value_addr, dword_t value_len) {
@@ -1035,7 +1055,7 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         value_len = 0;
     } else if (level == SOL_SOCKET_ && option == SO_BINDTOIFINDEX_) {
         dword_t index = sock->socket.so_bindtodevice[0] == '\0' ? 0 :
-            host_ifindex_by_name(sock->socket.so_bindtodevice);
+            net_vif_main_index(sock->socket.so_bindtodevice);
         sockopt_store_value(value, user_value_len, &value_len, &index, sizeof(index));
     } else if (level == IPPROTO_TCP && option == TCP_MAXSEG_ && sock->socket.tcp_maxseg == 0 &&
             sock->socket.type == SOCK_STREAM_ && !sock_has_peer(sock)) {
@@ -1052,6 +1072,12 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         if (level == IPPROTO_IPV6 && option == IPV6_V6ONLY_ && value_len >= sizeof(dword_t)) {
             dword_t on = sock->socket.net_emul_v6only;
             memcpy(value, &on, sizeof(on));
+        }
+        if (level == IPPROTO_IPV6 && option == IPV6_UNICAST_HOPS_ && value_len >= sizeof(dword_t)) {
+            int64_t hops = 64;
+            (void) sockopt_kept_value(sock, level, option, &hops);
+            const dword_t v = (dword_t) hops;
+            memcpy(value, &v, sizeof(v));
         }
     } else if (level == SOL_SOCKET_ && (option == SO_DOMAIN_ || option == SO_TYPE_ || option == SO_PROTOCOL_)) {
         dword_t value_p;
@@ -1368,7 +1394,7 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             6, // TCPS_TIME_WAIT
         };
         struct tcp_info_ info = {
-            .state = tcp_state_table[conn_info.tcpi_state],
+            .state = net_stack_connecting(sock) ? 2 : tcp_state_table[conn_info.tcpi_state],
             .options = conn_info.tcpi_options,
             .snd_wscale = conn_info.tcpi_snd_wscale,
             .rcv_wscale = conn_info.tcpi_rcv_wscale,

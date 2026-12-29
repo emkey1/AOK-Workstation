@@ -480,6 +480,7 @@ bool sock_inet_names(struct fd *sock, struct sockaddr_storage *local, struct soc
             ((struct sockaddr_in *) local)->sin_addr.s_addr = sock->socket.inet_nat_bound_addr;
             ((struct sockaddr_in *) local)->sin_port = sock->socket.inet_nat_bound_port;
         }
+        net_main_local_name(sock, local);
     }
 
     if (emulated) {
@@ -490,11 +491,13 @@ bool sock_inet_names(struct fd *sock, struct sockaddr_storage *local, struct soc
         return true;
     }
     socklen_t host_len = sizeof(*peer);
-    *has_peer = getpeername(sock->real_fd, (struct sockaddr *) peer, &host_len) == 0;
+    *has_peer = getpeername(sock->real_fd, (struct sockaddr *) peer, &host_len) == 0 || net_stack_connecting(sock);
     if (*has_peer && sock->socket.inet_nat_peer && peer->ss_family == AF_INET) {
         ((struct sockaddr_in *) peer)->sin_addr.s_addr = sock->socket.inet_nat_peer_addr;
         ((struct sockaddr_in *) peer)->sin_port = sock->socket.inet_nat_peer_port;
     }
+    if (*has_peer)
+        net_main_peer_name(sock, peer);
     return true;
 }
 
@@ -661,6 +664,8 @@ bool sock_bound_inet_info(struct fd *other, struct inet_bind_info *info) {
         return false;
     } else if (getsockname(other->real_fd, (struct sockaddr *) &addr, &addr_len) < 0) {
         return false;
+    } else {
+        net_main_local_name(other, &addr);
     }
     if (!inet_bind_info_from_sockaddr((const struct sockaddr *) &addr, info))
         return false;
@@ -735,6 +740,8 @@ bool sock_bound_inet_conflicts(struct fd *sock, const struct inet_bind_info *can
 }
 
 int sock_tcp_state(struct fd *sock) {
+    if (net_stack_connecting(sock))
+        return 2;
 #if defined(__APPLE__)
     struct tcp_connection_info conn_info;
     socklen_t conn_info_size = sizeof(conn_info);

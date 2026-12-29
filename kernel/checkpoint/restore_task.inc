@@ -403,6 +403,8 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
         }
         if (ntsync_dev_fd_is(fd))
             ntsync_ckpt_dev_join(fd, dev);
+    } else if (cf.kind == CKPT_FD_CHR && tun_fd_is(fd)) {
+        tun_ckpt_attach(fd, (int) cf.offset);
     } else {
         fd->offset = cf.offset;
     }
@@ -1440,7 +1442,7 @@ static int ckpt_restore_locked(const char *host_path) {
     notify_pause(true);
     file_flags_pause(true);
     struct cgroup_member *members = NULL;
-    char *sysv = NULL, *keys = NULL, *settings = NULL;
+    char *sysv = NULL, *keys = NULL, *settings = NULL, *links = NULL;
     bool sysv_made = false;
     unsigned n_members = 0;
     // What the restore builds as it goes: the shared standard streams, the
@@ -1580,6 +1582,17 @@ static int ckpt_restore_locked(const char *host_path) {
     }
     settings = malloc((size_t) h.sysctl_size + 1);
     err = settings == NULL ? _ENOMEM : rd(f, settings, (size_t) h.sysctl_size);
+    if (err < 0)
+        goto out;
+    // The machine's tuns, which descriptors are attached to and sockets bound to.
+    if (h.links_size > CKPT_SYSV_MAX) {
+        err = _EINVAL;
+        goto out;
+    }
+    links = malloc((size_t) h.links_size + 1);
+    err = links == NULL ? _ENOMEM : rd(f, links, (size_t) h.links_size);
+    if (err == 0)
+        err = net_vif_ckpt_restore(links, (size_t) h.links_size);
     if (err < 0)
         goto out;
     if ((err = ckpt_tmpfs_restore(f, h.n_tmpfs)) < 0)
@@ -1921,6 +1934,9 @@ out:
     for (uint32_t i = 0; i < st.memfd_count; i++)
         fd_close(st.memfds[i].fd);
     free(st.memfds);
+    free(links);
+    if (err < 0)
+        net_vif_ckpt_undo();
     for (uint32_t i = 0; i < st.ntsync_count; i++)
         ntsync_ckpt_dev_release(st.ntsyncs[i].dev);
     free(st.ntsyncs);

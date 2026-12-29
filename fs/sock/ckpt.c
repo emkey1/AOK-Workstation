@@ -362,7 +362,10 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
         return 0;
     }
 
-    if (sock->socket.bind_deferred) {
+    if (net_main_ckpt_addr(sock, out->addr, &out->addr_len)) {
+        out->by_tun = 1;
+        out->state = sock->socket.listening ? SOCK_CKPT_LISTEN : SOCK_CKPT_BOUND;
+    } else if (sock->socket.bind_deferred) {
         // Not on the host yet (see sock_bind_materialize), so what bind() was
         // told is the only record of where this socket goes.
         uint32_t len = sock->socket.deferred_addr_len;
@@ -881,7 +884,7 @@ struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, int *err) {
 #endif
     // Before the bind, which it decides about: an IPv6 port alone, or IPv4's too.
     host_option_put(s, 0, desc);
-    if (desc->addr_len != 0 &&
+    if (desc->addr_len != 0 && !desc->by_tun &&
             bind(s, (const struct sockaddr *) desc->addr,
                  (socklen_t) desc->addr_len) < 0) {
         int e = errno;
@@ -891,7 +894,7 @@ struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, int *err) {
         close(s);
         return sock_ckpt_hungup_fd(desc, err);
     }
-    if (desc->state == SOCK_CKPT_LISTEN &&
+    if (desc->state == SOCK_CKPT_LISTEN && !desc->by_tun &&
             listen(s, desc->backlog > 0 ? (int) desc->backlog : 128) < 0) {
         int e = errno;
         sock_ckpt_note_failure(desc, "listen", e);
@@ -912,10 +915,19 @@ struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, int *err) {
         *err = _ENOMEM;
         return NULL;
     }
+    if (desc->by_tun && (net_main_bind(fd, desc->addr) != 0 ||
+                (desc->state == SOCK_CKPT_LISTEN && listen(s, desc->backlog > 0 ? (int) desc->backlog : 128) < 0))) {
+        sock_ckpt_note_failure(desc, "bind", errno);
+        fd_close(fd);
+        return sock_ckpt_hungup_fd(desc, err);
+    }
     if (desc->state == SOCK_CKPT_LISTEN) {
         fd->socket.listening = true;
         fd->sockrestart.backlog = (int) desc->backlog;
         sockrestart_begin_listen(fd);
     }
+    // (There may be a tun it is reached by.)
+    if (desc->state == SOCK_CKPT_LISTEN || (desc->state == SOCK_CKPT_BOUND && desc->type == SOCK_DGRAM_))
+        net_main_open(fd);
     return fd;
 }
