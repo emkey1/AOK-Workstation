@@ -108,6 +108,38 @@ aok_companion_subids() {
     done
 }
 
+# aok_companion_binds DIR: what the companion at DIR shares of the native root.
+# Names already in its list stay.
+AOK_COMPANION_OLD_BINDS='# One a line, of: home tmp mnt media srv.'
+aok_companion_binds() {
+    _aok_f=$1/etc/aok-binds
+    _aok_have=
+    if [ ! -s "$_aok_f" ] || aok_companion_binds_old "$1"; then
+        [ ! -s "$_aok_f" ] || _aok_have=$(grep -v -x \
+            -e '# Directories of the booted root to share into this one when it is' \
+            -e '# entered from there (AOK-iSH: kernel/foreign_exec.c, mount-root.sh).' \
+            -e "$AOK_COMPANION_OLD_BINDS" "$_aok_f")
+        printf '%s\n' \
+            '# What of the booted root to share into this one when it is entered from' \
+            '# there (AOK-Workstation: kernel/foreign_exec.c, mount-root.sh). One a line, of:' \
+            '#   home tmp mnt media srv                      directories' \
+            '#   etc/hosts etc/hostname etc/resolv.conf      files' \
+            '#   timezone                                    /etc/localtime names the same zone' \
+            ${_aok_have:+"$_aok_have"} > "$_aok_f" || return 1
+    fi
+    for _aok_w in home tmp etc/hosts etc/hostname etc/resolv.conf timezone; do
+        grep -q -x "$_aok_w" "$_aok_f" || printf '%s\n' "$_aok_w" >> "$_aok_f"
+    done
+    chmod 644 "$_aok_f"
+}
+
+# Is that list one of the first companions' (2026-11-22), of directories only?
+# Its resolv.conf was a copy, right until the device changed networks: root's
+# containers found no names. A list without that line is as its owner wants it.
+aok_companion_binds_old() {
+    grep -q -x "$AOK_COMPANION_OLD_BINDS" "$1/etc/aok-binds" 2>/dev/null
+}
+
 # The path of COMMAND in the companion at DIR, or nothing.
 aok_companion_which() {
     for _aok_d in $AOK_COMPANION_BIN_DIRS; do

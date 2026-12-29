@@ -178,16 +178,7 @@ printf '# The companion filesystem of this native root: where apt and the Waylan
 chmod 644 "$AOK_COMPANION_ROOT_FILE"
 note "$AOK_COMPANION_ROOT_FILE names it"
 
-[ -s "$W/etc/aok-binds" ] || printf '%s\n' \
-    '# What of the booted root to share into this one when it is entered from' \
-    '# there (AOK-Workstation: kernel/foreign_exec.c, mount-root.sh). One a line, of:' \
-    '#   home tmp mnt media srv                      directories' \
-    '#   etc/hosts etc/hostname etc/resolv.conf      files' \
-    '#   timezone                                    /etc/localtime names the same zone' > "$W/etc/aok-binds"
-for want in home tmp etc/hosts etc/hostname etc/resolv.conf timezone; do
-    grep -q -x "$want" "$W/etc/aok-binds" 2>/dev/null || printf '%s\n' "$want" >> "$W/etc/aok-binds"
-done
-chmod 644 "$W/etc/aok-binds"
+aok_companion_binds "$W"
 note "its /etc/aok-binds shares this root's /home and /tmp, its hosts, hostname,"
 note "resolv.conf and time zone"
 [ -s /etc/resolv.conf ] || warn "this root has no /etc/resolv.conf; package downloads will fail until it does"

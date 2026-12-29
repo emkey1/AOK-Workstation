@@ -158,6 +158,19 @@ case "${1:-}" in
     aok_companion_subids /tmp/nm_ids tester; aok_companion_subids /tmp/nm_ids tester
     check companion_subuid "first:100000:65536 tester:165536:65536" "$(echo $(cat /tmp/nm_ids/etc/subuid))"
     check companion_subgid "tester:100000:65536" "$(cat /tmp/nm_ids/etc/subgid)"
+    # What it shares: a new list, one of the first companions', and one's own.
+    names() { echo $(grep -v '^#' /tmp/nm_ids/etc/aok-binds); }
+    all="home tmp etc/hosts etc/hostname etc/resolv.conf timezone"
+    aok_companion_binds /tmp/nm_ids; check companion_binds_new "$all" "$(names)"
+    aok_companion_binds_old /tmp/nm_ids; check companion_binds_new_is_not_old 1 "$?"
+    printf '%s\n' '# Directories of the booted root to share into this one when it is' \
+        '# entered from there (AOK-iSH: kernel/foreign_exec.c, mount-root.sh).' \
+        '# One a line, of: home tmp mnt media srv.' home tmp mnt '# mine' > /tmp/nm_ids/etc/aok-binds
+    aok_companion_binds_old /tmp/nm_ids; check companion_binds_old 0 "$?"
+    aok_companion_binds /tmp/nm_ids; aok_companion_binds /tmp/nm_ids
+    check companion_binds_updated "home tmp mnt etc/hosts etc/hostname etc/resolv.conf timezone" "$(names)"
+    check companion_binds_comment_kept 1 "$(grep -c -x '# mine' /tmp/nm_ids/etc/aok-binds)"
+    aok_companion_binds_old /tmp/nm_ids; check companion_binds_updated_once 1 "$?"
     rm -r /tmp/nm_ids
     echo libs > /proc/ish/foreign_exec
     got=$($O/bin/sh -c '. /etc/os-release; echo "$ID"' 2>&1)
