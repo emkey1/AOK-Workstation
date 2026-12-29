@@ -1584,7 +1584,7 @@ static int ckpt_restore_locked(const char *host_path) {
     err = settings == NULL ? _ENOMEM : rd(f, settings, (size_t) h.sysctl_size);
     if (err < 0)
         goto out;
-    // The machine's tuns, which descriptors are attached to and sockets bound to.
+    // The machine's links, which descriptors are attached to and sockets bound to.
     if (h.links_size > CKPT_SYSV_MAX) {
         err = _EINVAL;
         goto out;
@@ -1593,6 +1593,18 @@ static int ckpt_restore_locked(const char *host_path) {
     err = links == NULL ? _ENOMEM : rd(f, links, (size_t) h.links_size);
     if (err == 0)
         err = net_vif_ckpt_restore(links, (size_t) h.links_size);
+    if (err < 0)
+        goto out;
+    // And the rules on what goes by them.
+    if (h.rules_size > CKPT_SYSV_MAX) {
+        err = _EINVAL;
+        goto out;
+    }
+    free(links);
+    links = malloc((size_t) h.rules_size + 1);
+    err = links == NULL ? _ENOMEM : rd(f, links, (size_t) h.rules_size);
+    if (err == 0)
+        err = net_nf_ckpt_restore(links, (size_t) h.rules_size);
     if (err < 0)
         goto out;
     if ((err = ckpt_tmpfs_restore(f, h.n_tmpfs)) < 0)
@@ -1935,8 +1947,10 @@ out:
         fd_close(st.memfds[i].fd);
     free(st.memfds);
     free(links);
-    if (err < 0)
+    if (err < 0) {
         net_vif_ckpt_undo();
+        (void) net_nf_ckpt_restore(NULL, 0);
+    }
     for (uint32_t i = 0; i < st.ntsync_count; i++)
         ntsync_ckpt_dev_release(st.ntsyncs[i].dev);
     free(st.ntsyncs);

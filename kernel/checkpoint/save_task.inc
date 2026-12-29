@@ -1353,6 +1353,19 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
         free(links);
     }
     if (err == 0 && w.err == 0) {
+        char *rules = NULL;
+        size_t size = 0;
+        int nerr = net_nf_ckpt_save(&rules, &size);
+        if (nerr < 0) {
+            ckpt_refuse("could not write the packet filter's rules (%d)", -nerr);
+            err = nerr;
+        } else {
+            wr(&w, rules, size);
+            h.rules_size = size;
+        }
+        free(rules);
+    }
+    if (err == 0 && w.err == 0) {
         int terr = ckpt_tmpfs_save(&w, snap.tasks[0], &h.n_tmpfs);
         if (terr < 0) {
             ckpt_refuse("could not write the tmpfs contents (%d)", -terr);

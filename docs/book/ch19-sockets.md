@@ -263,9 +263,9 @@ routes, built from the host's own interface list. `en0` in the guest is `en0`
 on the device; only the loopback is renamed, to Linux's `lo`, at the one place
 every reader gets the list from, which keeps `SO_BINDTODEVICE`, `ping -I`, and
 everything that reads `/sys/class/net` (Chapter 18) consistent. Those
-links are the host's, so `ip link add` there is `EOPNOTSUPP`; inside a private
-network namespace the links are AOK's own — `lo`, and the veth pairs and dummy
-links of `fs/net_vif.c` — and the same files list those instead. Each process has
+links are the host's; the ones `ip link add` makes beside them, and all of those inside
+a private network namespace, are AOK's own — veth pairs, bridges, dummies, tuns and a
+namespace's `lo`, in `fs/net_vif.c` — and the same files list a namespace its own. Each process has
 them as `/proc/<pid>/net`, for its own network, so a container's can be read from
 outside it. The counters in `snmp` and `snmp6` are the host's, for the whole
 machine; Darwin gives an app neither its TCP counters nor its neighbours, so

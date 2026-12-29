@@ -1,5 +1,6 @@
 #include "fs/fasync.h"
 #include "fs/sock/sock_internal.h"
+#include "fs/net_fwd.h"
 #include "fs/net_stack.h"
 #include "kernel/anonfd_ckpt.h"
 #include "platform/platform.h"
@@ -113,6 +114,7 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
                 protocol != NETLINK_SOCK_DIAG_ &&
                 protocol != NETLINK_KOBJECT_UEVENT_ &&
                 protocol != NETLINK_AUDIT_ &&
+                protocol != NETLINK_NETFILTER_ &&
                 protocol != NETLINK_GENERIC_)
             return _EPROTONOSUPPORT;
         if (socket_type != SOCK_RAW_ && socket_type != SOCK_DGRAM_)
@@ -542,6 +544,9 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
     // as root and bound it after dropping privilege shared its port with
     // every process of the user it dropped to. Measured on Linux 6.14 as
     // root (tests/manual/reuseport_socket_owner.c).
+    if (sock->socket.net_ns == NULL && (sock->socket.type == SOCK_STREAM_ || sock_is_udp(sock)) &&
+            (((struct sockaddr *) &sockaddr)->sa_family == AF_INET || ((struct sockaddr *) &sockaddr)->sa_family == AF_INET6))
+        net_stack_publish_yield(sock->socket.type == SOCK_STREAM_, net_main_port(&sockaddr), 0);
     sock->socket.bind_euid = sock->open_creds.known ? sock->open_creds.fsuid : current->euid;
 
     // A ping socket's port is its id, which is no business of the host's.
@@ -1397,11 +1402,9 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
                 return 0;
             }
             // Somewhere it can go: its loopback, or across a veth.
-            struct net_namespace *to;
             bool dest_v6;
             uint8_t src[16], dst[16];
-            int oif;
-            int route_err = net_emul_route(sock, dest, &to, &dest_v6, src, dst, &oif);
+            int route_err = net_emul_route(sock, dest, &dest_v6, src, dst);
             if (route_err == _ENETUNREACH)
                 return route_err;
             if (sock->socket.net_emul_icmp) {
@@ -1429,14 +1432,14 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
         if (again <= 0)
             return again;
         net_emul_stream_port = ((const struct sockaddr_in *) dest)->sin_port;
-        struct net_stack_ends ends;
-        int emul_err = net_emul_dest(sock, &sockaddr, &sockaddr_len, true, &ends);
+        struct net_fwd_path path;
+        int emul_err = net_emul_dest(sock, &sockaddr, &sockaddr_len, true, &path);
         if (emul_err < 0)
             return emul_err;
         if (emul_err == 1) {
-            // Through a tun, where it takes as long as the far end does.
+            // Beyond the private namespaces, where it takes as long as the far end does.
             sock->socket.net_emul_dest_port = net_emul_stream_port;
-            return net_stack_connect(sock, &ends, nonblock);
+            return net_stack_connect_path(sock, &path, nonblock);
         }
     }
 
@@ -2723,10 +2726,10 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         // Loopback in a private network namespace: the destination is a
         // binding there, or nothing.
         enum net_emul_to to;
-        struct net_stack_ends ends;
-        err = net_emul_send_dest(sock, sockaddr_addr != 0, &sockaddr, &sockaddr_len, &to, &ends);
+        struct net_fwd_path path;
+        err = net_emul_send_dest(sock, sockaddr_addr != 0, &sockaddr, &sockaddr_len, &to, &path);
         if (err == 0 && to == NET_EMUL_TO_STACK)
-            err = net_stack_udp_send(&ends, buffer, len);
+            err = net_stack_udp_path(&path, buffer, len);
         if (err < 0)
             goto error;
         if (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_STACK) {

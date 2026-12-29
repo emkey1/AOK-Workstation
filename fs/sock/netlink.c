@@ -1,4 +1,5 @@
 #include "fs/sock/sock_internal.h"
+#include "fs/net_nf.h"
 
 uint32_t netlink_next_port_id(void) {
     static uint32_t next_port_id = 0x10000;
@@ -261,6 +262,13 @@ int netlink_append_nlmsg(struct fd *sock, uint16_t type, uint16_t flags,
     bool standalone = !(flags & NLM_F_MULTI_);
     return netlink_append_nlmsg_ex(sock, type, flags, seq, payload, payload_len,
             standalone, standalone);
+}
+
+// The next part of a dump is the first of another datagram.
+void netlink_append_break(struct fd *sock) {
+    lock(&sock->socket.netlink_reply_lock, 0);
+    (void) netlink_reply_seal_locked(sock);
+    unlock(&sock->socket.netlink_reply_lock);
 }
 
 int netlink_append_error(struct fd *sock, uint32_t seq,
@@ -1441,6 +1449,14 @@ int netlink_handle_sendmsg(struct fd *sock, const struct msghdr *msg) {
     // buffer once everything is consumed.
     int err = 0;
     offset = 0;
+    // (Whose requests may be a batch, that is one.)
+    if (sock->socket.protocol == NETLINK_NETFILTER_) {
+        netlink_answering = sock;
+        netlink_answer_admit = 0;
+        err = netlink_handle_netfilter(sock, req, req_len);
+        netlink_answering = NULL;
+        offset = req_len;
+    }
     while (offset + sizeof(struct nlmsghdr_) <= req_len) {
         struct nlmsghdr_ *hdr = (struct nlmsghdr_ *) (req + offset);
         // What is not a message ends the datagram, and nobody is told

@@ -1,12 +1,14 @@
 #ifndef FS_NET_VIF_H
 #define FS_NET_VIF_H
 
-// Virtual network interfaces: veth pairs and dummy links (fs/net_vif.c).
+// Virtual network interfaces: veth pairs, dummy links and bridges (fs/net_vif.c).
 //
 // A network namespace here has had "lo" and nothing else (kernel/net_ns.h).
 // These are the interfaces a namespace can be given besides: a veth is two
 // ends, each in a namespace, and what one end sends the other receives; a
-// dummy is an interface that holds addresses and carries nothing. Either may
+// dummy is an interface that holds addresses and carries nothing. A bridge
+// joins the links that have it as their master: who is behind one of them is
+// next to who is behind another, and to the bridge's own addresses. Any of them may
 // be in the initial namespace too, beside the host's own interfaces. A tun or
 // a tap has a program at its far end (fs/tun.h).
 //
@@ -14,8 +16,8 @@
 // a MAC and addresses; routes are a namespace's own, plus the connected one
 // every address on an up interface brings. There is no second network
 // behind any of it: what crosses a veth is the namespaces' own traffic, the
-// emulated sockets of fs/sock/net_emul.c talking to each other. Nothing is forwarded
-// further than the far end of one veth.
+// emulated sockets of fs/sock/net_emul.c talking to each other. What a namespace
+// forwards is followed a step at a time (net_vif_hop) by fs/net_fwd.c.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -31,6 +33,7 @@ enum net_vif_kind {
     NET_VIF_DUMMY = 2,
     NET_VIF_TUN = 3,    // IP packets: no address of its own, and point to point
     NET_VIF_TAP = 4,
+    NET_VIF_BRIDGE = 5,
 };
 
 struct net_vif_addr {
@@ -60,6 +63,8 @@ struct net_vif_info {
     uint8_t mac[6];
     int peer_index;     // a veth's other end, in its own namespace's numbers
     bool peer_here;     // ...which is this namespace
+    int peer_ns_id;     // ...or the number this one has for that (IFLA_LINK_NETNSID)
+    int master_index;   // the bridge it is a port of, or 0
     int n_addrs;
     struct net_vif_addr addrs[NET_VIF_MAX_ADDRS];
     uint64_t rx_packets, rx_bytes, tx_packets, tx_bytes;
@@ -168,11 +173,24 @@ bool net_vif_any(void);
 int net_vif_list(struct net_namespace *ns, struct net_vif_info *out, int max);
 // One, by index (or by name when index is 0): 0, or _ENODEV.
 int net_vif_get(struct net_namespace *ns, int index, const char *name, struct net_vif_info *out);
+// What /proc/sys/net/ipv4/conf and ipv6/conf have of one link beyond disable_ipv6:
+// numbers that are kept and told. _ENODEV for no such link.
+enum net_vif_conf {
+    NET_VIF_CONF4_ACCEPT_REDIRECTS, NET_VIF_CONF4_ACCEPT_SOURCE_ROUTE, NET_VIF_CONF4_ARP_ANNOUNCE,
+    NET_VIF_CONF4_ARP_FILTER, NET_VIF_CONF4_ARP_IGNORE, NET_VIF_CONF4_ARP_NOTIFY, NET_VIF_CONF4_FORWARDING,
+    NET_VIF_CONF4_PROXY_ARP, NET_VIF_CONF4_ROUTE_LOCALNET, NET_VIF_CONF4_RP_FILTER, NET_VIF_CONF4_SEND_REDIRECTS,
+    NET_VIF_CONF4_SRC_VALID_MARK,
+    NET_VIF_CONF6_ACCEPT_DAD, NET_VIF_CONF6_ACCEPT_RA, NET_VIF_CONF6_ACCEPT_REDIRECTS, NET_VIF_CONF6_AUTOCONF,
+    NET_VIF_CONF6_FORWARDING, NET_VIF_CONF6_HOP_LIMIT, NET_VIF_CONF6_USE_TEMPADDR,
+    NET_VIF_CONFS,
+};
+int net_vif_conf_get(struct net_namespace *ns, int index, enum net_vif_conf which, int *value);
+int net_vif_conf_set(struct net_namespace *ns, int index, enum net_vif_conf which, int value);
 // The number of the first link of `ns` after `index`; 0 for none.
 int net_vif_after(struct net_namespace *ns, int index);
 // The routes of `ns`, in all of its tables, for free() to free; NULL with none.
 struct net_vif_route *net_vif_routes(struct net_namespace *ns, int *count);
-// Has the initial namespace a tun or a tap? (What the machine's own sockets do
+// Has the initial namespace a link of ours? (What the machine's own sockets do
 // is looked at no further while it has none.)
 bool net_vif_main(void);
 // An interface of the initial namespace by name or number, whether it is a link
@@ -196,8 +214,8 @@ struct net_vif_event {
 };
 void netlink_vif_event(const struct net_vif_event *event);
 
-// RTM_NEWLINK with a kind: a dummy, or a veth whose peer is named
-// `peer_name` (one is made up when NULL) in `peer_ns`. 0 or a negative
+// RTM_NEWLINK with a kind: a dummy, a bridge, or a veth whose peer is named
+// `peer_name` (one is made up when NULL) in `peer_ns`. Its number, or a negative
 // errno: EEXIST for a name taken, EINVAL for a bad one.
 int net_vif_create(struct net_namespace *ns, enum net_vif_kind kind, const char *name,
         const char *peer_name, struct net_namespace *peer_ns);
@@ -209,6 +227,8 @@ struct net_vif_change {
     int up;                     // -1: as it is
     unsigned mtu;               // 0: as it is
     const uint8_t *mac;         // NULL: as it is
+    bool set_master;            // a port of `master` from now on, a bridge's number; 0 for none
+    int master;
     bool move;                  // to `to_ns`
     struct net_namespace *to_ns;
 };
@@ -257,20 +277,36 @@ int net_vif_tun_where(const struct tun *tun, struct net_namespace **ns, struct n
 // The last reference to `ns` is going: its interfaces, and a veth's peer
 // wherever it is, go with it.
 void net_vif_namespace_gone(struct net_namespace *ns);
+// The number `ns` has for another namespace that a veth of its own leads to, or did
+// (IFLA_LINK_NETNSID), or -1; and the next one after `number` that it has given, or -1.
+int net_vif_ns_number(const struct net_namespace *ns, const struct net_namespace *other);
+int net_vif_ns_number_next(const struct net_namespace *ns, int number);
 
 // Is `addr` an address of one of `ns`'s up interfaces?
 bool net_vif_local(struct net_namespace *ns, bool v6, const uint8_t *addr);
 // The interface of `ns`'s that has `addr`, by its index; 0 for none.
 int net_vif_local_index(struct net_namespace *ns, bool v6, const uint8_t *addr);
 
-// Where a packet from `ns` to `dst` goes: 0, with *to the namespace whose
-// address it is (`ns` itself for one of its own) and `src` (16 bytes) the
-// address it leaves from; or _ENETUNREACH with no route, _EHOSTUNREACH when
-// the route leads nowhere that has the address (a dummy, a veth whose far
-// end is down or is not it). Through a tun or a tap it is 0 with *to NULL, and
-// *oif the link: whoever is there, it is fs/net_stack.c's to reach. (Not for the
-// initial namespace, which is a NULL itself: net_vif_way.)
-int net_vif_resolve(struct net_namespace *ns, bool v6, const uint8_t *dst, const struct net_vif_ask *ask,
-        struct net_namespace **to, uint8_t *src, int *oif);
+// One step of the way of a packet that is in `ns`, for `dst`. The namespaces are
+// there to compare with and to ask this of; one of them may be gone by then, and then
+// it has no links.
+enum net_vif_hop_kind {
+    NET_VIF_HOP_HERE,       // it is an address of `ns`'s own
+    NET_VIF_HOP_NEXT,       // it goes out by `out`, and comes in to `to` by `in`
+    NET_VIF_HOP_HOST,       // out by an interface of the host's (`ns` is the initial one)
+    NET_VIF_HOP_TUN,        // out by a tun or a tap
+    NET_VIF_HOP_NOBODY,     // out by `out`, where nobody has the address it is sent to
+};
+struct net_vif_hop {
+    enum net_vif_hop_kind kind;
+    struct net_vif_way way;
+    int out, in;
+    char out_name[NET_VIF_NAME_MAX], in_name[NET_VIF_NAME_MAX];
+    uint8_t src[16];        // the address of `out`'s that it would have if it were sent from here
+    bool has_src;
+    struct net_namespace *to;
+    bool to_forwards;       // does `to` pass on what is not for it (ip_forward)?
+};
+int net_vif_hop(struct net_namespace *ns, bool v6, const uint8_t *dst, const struct net_vif_ask *ask, struct net_vif_hop *hop);
 
 #endif

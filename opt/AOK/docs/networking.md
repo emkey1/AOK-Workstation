@@ -230,8 +230,10 @@ the proxy: `ALL_PROXY=socks5h://localhost:1055` for those that read it, and
 
 A process in a private network namespace — `unshare -n`, a bubblewrap
 sandbox, Codex CLI's — reaches none of this: not the device's network, not the
-loopback NAT, not the DNS relay. It has its own `lo`, and links you make
-between sandboxes. See [namespaces.md](namespaces.md).
+loopback NAT, not the DNS relay. It has its own `lo`, and the links you make to
+other sandboxes or to the machine's network, by which it can be let out. Podman's
+containers are such sandboxes, and are. See [namespaces.md](namespaces.md) and, for
+Podman in native mode, [native-companion.md](native-companion.md).
 
 ## The DNS relay at `127.0.0.53`
 

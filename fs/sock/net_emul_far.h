@@ -28,6 +28,12 @@ int net_emul_far_bind(bool v6, const uint8_t *addr, uint16_t port, const uint8_t
         uint32_t *id, struct sockaddr_un *un, uint_t *len);
 void net_emul_far_release(uint32_t id);
 
+// What an app may not connect to on the host (the lockdown port): 0, or _EPERM.
+int sock_net_host_gate(const void *addr);
+void inet_write_addr(int domain, void *addr, uint_t *addr_len, bool v6, const uint8_t *bytes, uint16_t port);
+bool net_emul_addr_bytes(const void *addr, uint8_t out[16]);
+void net_emul_icmp_set_checksum(uint8_t *msg, size_t len, bool v6, const uint8_t *src, const uint8_t *dst);
+
 // A host address nobody has.
 int net_emul_fresh_addr(struct sockaddr_un *un, uint_t *len);
 

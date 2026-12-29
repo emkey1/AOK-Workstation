@@ -485,6 +485,7 @@ netns_basic.c                  run
 netns_veth.c                   run
 netlink_strict.c               run
 netns_routes.c                 run
+net_bridge_nat.c               run
 tun_device.c                   run
 tun_tcp.c                      run
 tun_first.c                    run

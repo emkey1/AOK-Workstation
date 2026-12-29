@@ -36,7 +36,7 @@ inside it. `nsenter -t <pid> -U -m -p -n -u` joins a running sandbox.
 | user | your ids: uid 0 inside maps to your own uid outside, through `/proc/<pid>/uid_map` and `gid_map` |
 | mount | the mount tree: mounts made inside stay inside, and `pivot_root` works — see [roots.md](roots.md) for propagation |
 | pid | process numbers: the first process is 1, the rest count from 2, and nothing outside is visible or signalable |
-| network | the network: `lo`, plus any `veth`, `dummy` and `tun`/`tap` links you add |
+| network | the network: `lo`, plus any `veth`, `bridge`, `dummy` and `tun`/`tap` links you add, and `nftables` or `iptables` rules |
 | UTS, IPC | the hostname; System V IPC objects and POSIX message queues |
 | cgroup | where the process stands in `/sys/fs/cgroup`: its own cgroup reads as the root |
 | time | `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME`, moved by what `/proc/<pid>/timens_offsets` says |
@@ -47,7 +47,7 @@ Cgroup and time namespaces are new in 579.
 
 - **Root in a user namespace is root of that namespace only.** It may change
   ids among the ones its maps cover, `chroot`, set the namespace's hostname,
-  and mount `tmpfs`, `proc`, `sysfs`, `devpts`, FUSE and `overlay` in a mount
+  and mount `tmpfs`, `proc`, `sysfs`, `devpts`, `mqueue`, FUSE and `overlay` in a mount
   namespace it owns. Mounts it inherited are locked: it cannot unmount them or make a
   read-only one writable. Anything the machine itself guards — device nodes,
   sysctls, other people's files — stays refused. Where AOK is unsure, it
@@ -57,16 +57,26 @@ Cgroup and time namespaces are new in 579.
   and `wget`, which refuse from one. Inside it, once `lo` is up, servers
   listen, clients connect, and `ping 127.0.0.1` answers, all without touching
   the host. With iproute2 (`apk add iproute2` on Alpine; BusyBox's `ip` has no
-  `veth`) you can link two sandboxes:
+  `veth`) you can link two sandboxes, or a sandbox to the machine:
 
   ```sh
   ip link add va type veth peer name vb netns <pid>   # vb goes to <pid>'s namespace
   ip link add d0 type dummy
   ```
 
-  Traffic crosses one veth between two private namespaces. A veth end in the
-  machine's own namespace is refused ("RTNETLINK answers: Not supported"), and
-  there is no forwarding, bridging or NAT beyond that one link.
+- **Bridges, forwarding and address translation work (after 580).** One end of a
+  veth may be in the machine's own network, and as root you can put it in a bridge,
+  set `net.ipv4.ip_forward`, and translate addresses with `nft` or `iptables`, so
+  the sandbox reaches the internet by the device. This is what Podman does for a
+  container. What to know:
+  - Rules decide about new connections, as `ct state new` would. What belongs to
+    a connection that was let through, answers included, is not asked about again,
+    and a rule's counters count connections.
+  - A connection that a rule drops, or that a machine without `ip_forward` would
+    not pass on, fails at once with "Connection timed out".
+  - TCP, UDP and ping pass. `ping` from a container does not come back when its way
+    out is a VPN's tun.
+  - `iptables` has to be the `nft` one, which it is on Alpine and Devuan.
 - **pasta gives it a way out (from build 580).** `/dev/net/tun` works in a private
   network namespace, and `pasta`, from the `passt` package of Alpine and Devuan,
   uses it to pass connections on to the device's network, without root. As an
@@ -78,8 +88,7 @@ Cgroup and time namespaces are new in 579.
   ```
 
   Run by root, it changes to `nobody` and then may not finish; that is so on Linux
-  too. A tun in the machine's own network, which VPN clients make, is refused so
-  far.
+  too.
 - **systemd sandboxes for real now.** Services with `PrivateTmp=`,
   `ProtectSystem=`, `PrivateUsers=`, `PrivateNetwork=` and the like get the
   namespaces they ask for; before 559 that setup was quietly skipped.
@@ -87,8 +96,9 @@ Cgroup and time namespaces are new in 579.
   -u`) is charged at every level up to the machine, against the limit the
   sandbox's creator had, so raising it inside buys nothing.
 - **A sandbox is not in a saved session.** A plain save refuses while any
-  process is in a namespace of its own — that includes a systemd root whose
-  services use private mounts. **Save Anyway**, and the automatic save, leave
+  process is in a namespace of its own — that includes a container, and a systemd
+  root whose services use private mounts. (The machine's own links, bridges and
+  rules are saved.) **Save Anyway**, and the automatic save, leave
   such processes out and save the rest (562). See [suspend.md](suspend.md).
 - **`/AOK/fixes/codex` now undoes itself.** Before 559 it turned Codex's
   sandbox off; run on a newer build it takes that line out again. See

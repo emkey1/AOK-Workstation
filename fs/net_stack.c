@@ -24,6 +24,13 @@
 // joined over the host's loopback (fs/sock/net_main.c): there our end of a
 // connection is a TCP socket, and it takes a moment to be made.
 //
+// What goes from one namespace to another past the packet filter, or out by the
+// host's own network, takes no packets either (fs/net_fwd.c). For a connection the
+// other side is then a socket of the host's instead of lwIP's (`conn->wire`), and
+// bytes are carried from one to the other. A datagram's flow is remembered, with the
+// host socket it leaves by (`struct flow`), so that what comes back is known. And the
+// ports that rules send into a namespace are listened to here (`struct publish`).
+//
 // Locks: this one comes before fs/net_vif.c's, a tun's, net_emul's, net_main's and
 // a poll's.
 
@@ -63,6 +70,9 @@
 #include "kernel/random.h"
 #include "kernel/signal.h"
 #include "fs/fd.h"
+#include "fs/net_fwd.h"
+#include "fs/net_nf.h"
+#include "fs/net_route.h"
 #include "fs/net_stack.h"
 #include "fs/net_vif.h"
 #include "fs/poll.h"
@@ -87,6 +97,12 @@
 // How long after the last packet lwIP's other tables may still have something to
 // throw away (a reassembly, an address being asked for).
 #define QUIET_MS 75000
+// How much is read ahead of a guest that does not read.
+#define WIRE_AHEAD 262144
+#define FLOWS_MAX 512
+#define FLOW_ASKED_MS 30000
+#define FLOW_ANSWERED_MS 180000
+#define PUBLISH_MAX 1024
 
 struct link;
 
@@ -151,7 +167,7 @@ struct conn {
     bool rx_fin, rx_shut;       // the far end has finished, and the guest was told
     // The other way.
     bool tx_end, tx_fin;        // the guest has finished, and the far end was told
-    uint8_t *held;              // what lwIP would not take
+    uint8_t *held;              // what the far end would not take
     size_t held_at, held_len;
     bool look;                  // something changed: see to it
     bool reset;                 // to be ended with a reset
@@ -163,6 +179,38 @@ struct conn {
     uint16_t host_port;         // the guest's on the host; or ours, of one that came in
     bool named;                 // ...which has the far end's name (net_main_name)
     bool broken;                // the far end broke it off: so do we, once all is delivered
+    // One that is not lwIP's: the host's socket on the other side, or -1; and is it
+    // being connected?
+    int wire;
+    bool wire_joining;
+    bool relay;                 // the guest's is to be joined to `into`, once the door is through
+    struct net_stack_ends into;
+};
+
+// Datagrams from `from` that were changed on their way, or left by the host.
+struct flow {
+    struct list links;          // the last one used first
+    uint8_t protocol;
+    enum net_fwd_kind kind;
+    struct net_stack_ends from, to;
+    int fd;                     // that it leaves by, or -1
+    uint16_t id;                // of a ping, there
+    struct publish *publish;    // that it came in by, or NULL
+    struct sockaddr_storage client;
+    uint_t client_len;
+    bool answered;
+    uint32_t used_at;
+};
+
+// A port of the machine's that rules send elsewhere. `serial` is that of the guest's
+// socket that has it and whose host socket `fd` is another descriptor of, 0 for one
+// of our own.
+struct publish {
+    struct list links;
+    bool tcp, v6, wanted;
+    uint16_t port;              // network order
+    uint32_t serial;
+    int fd;
 };
 
 struct listener {
@@ -190,6 +238,13 @@ static struct list conns = LIST_INITIALIZER(conns);
 static struct list listeners = LIST_INITIALIZER(listeners);
 static struct list senders = LIST_INITIALIZER(senders);
 static int n_senders;           // that nobody holds
+static struct list flows = LIST_INITIALIZER(flows);
+static _Atomic int n_flows;
+static struct list publishes = LIST_INITIALIZER(publishes);
+static _Atomic int n_publishes;
+static _Atomic uint8_t publish_ports[8192];     // a bit for each that a rule is about
+static bool publish_look;               // they are to be gone through, at...
+static uint32_t publish_at;
 static bool started, start_failed;
 static int wake_pipe[2] = {-1, -1};
 static bool thread_waits;               // in poll, on what it knew
@@ -467,11 +522,14 @@ static void conn_free(struct conn *conn) {
         if (conn->reset || tcp_close(conn->pcb) != ERR_OK)
             tcp_abort(conn->pcb);
     }
-    if (conn->host && conn->fd >= 0 && conn->reset) {
-        // And so the guest's is told.
-        struct linger now = {.l_onoff = 1};
+    // And so the guest's is told, or the far end.
+    const struct linger now = {.l_onoff = 1};
+    if (conn->host && conn->fd >= 0 && conn->reset)
         (void) setsockopt(conn->fd, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
-    }
+    if (conn->wire >= 0 && conn->reset)
+        (void) setsockopt(conn->wire, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
+    if (conn->wire >= 0)
+        close(conn->wire);
     if (conn->fd >= 0)
         close(conn->fd);
     if (conn->door >= 0)
@@ -524,12 +582,108 @@ static bool conn_deliver(struct conn *conn) {
 static void conn_join(struct conn *conn);
 
 static bool conn_takes(const struct conn *conn) {
+    if (conn->wire >= 0)
+        return !conn->wire_joining && !conn->tx_end && conn->held_len == 0;
     return conn->pcb != NULL && !conn->tx_end && conn->held_len == 0 &&
         tcp_sndbuf(conn->pcb) != 0 && tcp_sndqueuelen(conn->pcb) < TCP_SND_QUEUELEN / 2;
 }
 
+// ---- by the host's network
+
+// The far end broke it off.
+static void wire_broke(struct conn *conn, int error) {
+    close(conn->wire);
+    conn->wire = -1;
+    conn->rx_fin = conn->tx_end = conn->tx_fin = true;
+    conn->held_len = 0;
+    conn->error = error;
+    if (conn->tie != NULL)
+        tie_failed(conn->tie, error);
+    conn->tie = NULL;
+}
+
+// What the far end has said, as long as there is somewhere to put it.
+static void wire_read(struct conn *conn) {
+    while (conn->wire >= 0 && !conn->rx_fin && conn->rx_len < WIRE_AHEAD) {
+        if (conn->rx_at + conn->rx_len == conn->rx_size) {
+            if (conn->rx_at != 0) {
+                memmove(conn->rx, conn->rx + conn->rx_at, conn->rx_len);
+                conn->rx_at = 0;
+            } else {
+                const size_t size = conn->rx_size != 0 ? conn->rx_size * 2 : 65536;
+                uint8_t *bigger = realloc(conn->rx, size);
+                if (bigger == NULL)
+                    return;
+                conn->rx = bigger;
+                conn->rx_size = size;
+            }
+        }
+        const size_t at = conn->rx_at + conn->rx_len;
+        const ssize_t n = recv(conn->wire, conn->rx + at, conn->rx_size - at, MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return;
+        if (n < 0)
+            wire_broke(conn, errno == ETIMEDOUT ? ETIMEDOUT : ECONNRESET);
+        else if (n == 0)
+            conn->rx_fin = true;
+        else
+            conn->rx_len += (size_t) n;
+    }
+}
+
+// And what the guest has. The rest is held when the host takes no more.
+static void wire_write(struct conn *conn) {
+    while (conn->wire >= 0 && !conn->tx_fin) {
+        if (conn->held_len != 0) {
+            const ssize_t n = send(conn->wire, conn->held + conn->held_at, conn->held_len, MSG_DONTWAIT);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS))
+                return;
+            if (n < 0) {
+                // (What it had said before is read first.)
+                conn->held_len = 0;
+                conn->tx_end = conn->tx_fin = true;
+                wire_read(conn);
+                if (conn->wire >= 0)
+                    wire_broke(conn, ECONNRESET);
+                return;
+            }
+            conn->held_at += (size_t) n;
+            conn->held_len -= (size_t) n;
+            continue;
+        }
+        if (conn->tx_end) {
+            (void) shutdown(conn->wire, SHUT_WR);
+            conn->tx_fin = true;
+            return;
+        }
+        if (conn->held == NULL && (conn->held = malloc(0xffff)) == NULL) {
+            conn->reset = true;
+            return;
+        }
+        const ssize_t n = recv(conn->fd, conn->held, 0xffff, MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return;
+        if (n <= 0) {
+            conn->tx_end = true;
+            continue;
+        }
+        conn->held_at = 0;
+        conn->held_len = (size_t) n;
+    }
+}
+
 // To the far end, what the guest has said and as much as lwIP takes.
 static void conn_collect(struct conn *conn) {
+    if (conn->wire >= 0) {
+        wire_write(conn);
+        return;
+    }
     bool wrote = false;
     while (conn->pcb != NULL && !conn->tx_fin) {
         if (conn->held_len != 0) {
@@ -581,7 +735,7 @@ static void conn_collect(struct conn *conn) {
 static struct conn *conn_new(void) {
     struct conn *conn = calloc(1, sizeof(*conn));
     if (conn != NULL)
-        conn->fd = conn->door = -1;
+        conn->fd = conn->door = conn->wire = -1;
     return conn;
 }
 
@@ -632,6 +786,9 @@ static bool conn_open_door(struct conn *conn, struct fd *sock) {
     return connect(sock->real_fd, (struct sockaddr *) &to, len) == 0 || errno == EINPROGRESS;
 }
 
+static bool conn_into(struct conn *conn, const struct net_stack_ends *ends);
+static int host_join(int guest_fd);
+
 // How far the host has got with it.
 static void conn_join(struct conn *conn) {
     while (conn->door >= 0) {
@@ -646,11 +803,27 @@ static void conn_join(struct conn *conn) {
             close(fd);
             continue;
         }
-        conn->fd = fd;
         host_buffers(fd);
-        net_main_no_delay(conn->fd);
+        net_main_no_delay(fd);
         close(conn->door);
         conn->door = -1;
+        if (conn->relay) {
+            // From here on the host says how it is: the other end may be somebody's
+            // else, who has a tie of its own.
+            struct net_stack_tie *tie = conn->tie;
+            conn->wire = fd;
+            conn->tie = NULL;
+            if (tie != NULL)
+                tie->conn = NULL;
+            if (!conn_into(conn, &conn->into))
+                conn->reset = true;
+            if (tie != NULL) {
+                atomic_store(&tie->state, TIE_CONNECTED);
+                tie_wake(tie, POLL_WRITE);
+            }
+            break;
+        }
+        conn->fd = fd;
         if (conn->tie != NULL) {
             atomic_store(&conn->tie->state, TIE_CONNECTED);
             tie_wake(conn->tie, POLL_WRITE);
@@ -668,6 +841,30 @@ static void conn_join(struct conn *conn) {
                 net_main_no_delay(conn->fd);
         }
     }
+    if (conn->wire_joining) {
+        struct pollfd made = {.fd = conn->wire, .events = POLLOUT};
+        if (poll(&made, 1, 0) > 0) {
+            int error = 0;
+            socklen_t len = sizeof(error);
+            struct net_stack_tie *tie = conn->tie;
+            conn->wire_joining = false;
+            if (getsockopt(conn->wire, SOL_SOCKET, SO_ERROR, &error, &len) < 0)
+                error = errno;
+            if (error == 0) {
+                net_main_no_delay(conn->wire);
+                conn->fd = host_join(tie->sock->real_fd);
+                error = conn->fd < 0 ? ENOBUFS : 0;
+            }
+            if (error != 0) {
+                conn->reset = true;
+                conn->tie = NULL;
+                tie_failed(tie, error);
+            } else {
+                atomic_store(&tie->state, TIE_CONNECTED);
+                tie_wake(tie, POLL_WRITE);
+            }
+        }
+    }
     if ((conn->door >= 0 || conn->joining) && sys_now() - conn->join_at > JOIN_MS) {
         conn->reset = true;
         if (conn->tie != NULL)
@@ -678,10 +875,12 @@ static void conn_join(struct conn *conn) {
 // Both ways, and whether that was the last of it.
 static void conn_see_to(struct conn *conn) {
     conn->look = false;
-    if (conn->host && !conn->reset)
+    if ((conn->door >= 0 || conn->joining || conn->wire_joining) && !conn->reset)
         conn_join(conn);
     if ((conn->fd < 0 || conn->joining) && !conn->reset)
         return;     // still connecting
+    if (!conn->reset)
+        wire_read(conn);
     if (!conn->reset && !conn_deliver(conn))
         conn->reset = true;
     if (!conn->reset)
@@ -691,7 +890,7 @@ static void conn_see_to(struct conn *conn) {
     bool nobody = conn->closed || (!conn->adopted && conn->tx_end);
     if (nobody && conn->tx_end && conn->rx_len != 0)
         conn->reset = true;     // closed with something unread, as Linux ends it
-    bool sent = conn->pcb == NULL || conn->tx_fin;
+    bool sent = (conn->pcb == NULL && conn->wire < 0) || conn->tx_fin;
     if (conn->reset || (sent && (nobody || conn->rx_shut))) {
         if (conn->tie != NULL && conn->reset)
             tie_failed(conn->tie, ENOMEM);
@@ -930,7 +1129,7 @@ int net_stack_connect(struct fd *sock, const struct net_stack_ends *ends, bool n
     struct conn *conn = conn_new();
     if (conn == NULL)
         goto out;
-    conn->host = ends->ns == NULL;
+    conn->host = sock->socket.net_ns == NULL;
     conn->v6 = ends->v6;
     conn->nif = link_if(link, ends->v6, ends->src);
     ip_addr_t src, dst;
@@ -964,6 +1163,109 @@ int net_stack_connect(struct fd *sock, const struct net_stack_ends *ends, bool n
         res = err == ERR_USE ? _EADDRNOTAVAIL : err == ERR_RTE ? _ENETUNREACH : _ENOMEM;
         goto out;
     }
+    stack_settle();
+    res = nonblock ? _EINPROGRESS : tie_wait(tie);
+out:
+    unlock(&stack_lock);
+    return res;
+}
+
+// A socket of the host's, connected or on its way there.
+static int host_connect(int fd, const struct sockaddr_storage *to, uint_t len) {
+    if (fd < 0)
+        return errno_map();
+    return connect(fd, (const struct sockaddr *) to, len) == 0 || errno == EINPROGRESS ? 0 : errno_map();
+}
+
+static int wire_connect(struct conn *conn, const struct net_fwd_path *path) {
+    const struct net_stack_ends *ends = &path->ends;
+    struct sockaddr_storage to;
+    uint_t len;
+    if (path->kind == NET_FWD_MAIN) {
+        if (net_main_listener(ends->v6, ends->dst, ends->dport, &to, &len)) {
+            // One of the guest's, whose accept() asks who this is.
+            struct net_main_ends names = {.tcp = true, .v6 = ends->v6, .index = ends->oif, .far_port = ends->sport, .local_port = ends->dport};
+            memcpy(names.far, ends->src, 16);
+            memcpy(names.local, ends->dst, 16);
+            conn->wire = loopback_socket(ends->v6, SOCK_STREAM, &conn->host_port);
+            conn->named = conn->wire >= 0 && net_main_name(conn->host_port, &names);
+            return conn->wire < 0 || conn->named ? host_connect(conn->wire, &to, len) : _ENOMEM;
+        }
+        // Or whoever else has the port, where the host has the address too.
+        struct host_reach reach;
+        if (!host_reaches(ends->v6, ends->dst, &reach) || !reach.own)
+            return _ECONNREFUSED;
+    }
+    inet_write_addr(ends->v6 ? AF_INET6_ : AF_INET_, &to, &len, ends->v6, ends->dst, ends->dport);
+    const int refused = sock_net_host_gate(&to);
+    if (refused < 0)
+        return refused;
+    conn->wire = socket(ends->v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
+    if (conn->wire >= 0) {
+        host_buffers(conn->wire);
+        if (ends->ttl != 0) {
+            const int ttl = ends->ttl;
+            (void) setsockopt(conn->wire, ends->v6 ? IPPROTO_IPV6 : IPPROTO_IP, ends->v6 ? IPV6_UNICAST_HOPS : IP_TTL, &ttl, sizeof(ttl));
+        }
+    }
+    return host_connect(conn->wire, &to, len);
+}
+
+static bool stack_start(void);
+
+int net_stack_connect_path(struct fd *sock, const struct net_fwd_path *path, bool nonblock) {
+    if (path->kind == NET_FWD_TUN)
+        return net_stack_connect(sock, &path->ends, nonblock);
+    int res = _ENOMEM;
+    lock(&stack_lock, 0);
+    struct net_stack_tie *tie = atomic_load(&sock->socket.net_tie);
+    if (!stack_start())
+        goto out;
+    if (tie == NULL) {
+        tie = tie_new(sock);
+        if (tie == NULL)
+            goto out;
+        atomic_store(&sock->socket.net_tie, tie);
+    }
+    if (tie->conn != NULL) {        // another thread's, in the meantime
+        res = _EALREADY;
+        goto out;
+    }
+    struct conn *conn = conn_new();
+    if (conn == NULL)
+        goto out;
+    conn->v6 = path->from.v6;
+    list_add(&conns, &conn->links);
+    conn->tie = tie;
+    tie->conn = conn;
+    tie->told = false;
+    tie->error = 0;
+    sock->socket.host_connect_error = 0;
+    atomic_store(&tie->state, TIE_CONNECTING);
+    traffic_at = sys_now();
+    traffic_ever = true;
+    if (sock->socket.net_ns == NULL) {
+        // To somebody in a namespace, and by a door of ours to here.
+        struct sockaddr_un un;
+        uint_t len;
+        conn->relay = true;
+        conn->into = path->ends;
+        if (!net_emul_listener(path->ends.ns, path->ends.v6, path->ends.dst, path->ends.dport, &un, &len))
+            res = _ECONNREFUSED;
+        else
+            res = conn_open_door(conn, sock) ? 0 : _ENOBUFS;
+    } else {
+        conn->adopted = true;
+        res = wire_connect(conn, path);
+        conn->wire_joining = true;
+    }
+    if (res < 0) {
+        atomic_store(&tie->state, TIE_IDLE);
+        conn->reset = true;
+        conn_free(conn);
+        goto out;
+    }
+    conn->look = true;
     stack_settle();
     res = nonblock ? _EINPROGRESS : tie_wait(tie);
 out:
@@ -1128,6 +1430,33 @@ static struct conn *conn_in_host(struct tcp_pcb *pcb, bool v6, const uint8_t *lo
     return NULL;
 }
 
+// Our end of it is connected to whoever listens in a namespace.
+static bool conn_into(struct conn *conn, const struct net_stack_ends *ends) {
+    struct sockaddr_un to, from;
+    uint_t to_len, from_len;
+    uint32_t id;
+    if (!net_emul_listener(ends->ns, ends->v6, ends->dst, ends->dport, &to, &to_len) ||
+            net_emul_far_bind(ends->v6, ends->src, ends->sport, ends->dst, &id, &from, &from_len) < 0)
+        return false;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    bool joined = false;
+    if (fd >= 0) {
+        host_buffers(fd);
+        unlink(from.sun_path);
+        joined = bind(fd, (struct sockaddr *) &from, from_len) == 0 && connect(fd, (struct sockaddr *) &to, to_len) == 0;
+        unlink(from.sun_path);
+    }
+    if (!joined) {
+        if (fd >= 0)
+            close(fd);
+        net_emul_far_release(id);
+        return false;
+    }
+    conn->fd = fd;
+    conn->far_id = id;
+    return true;
+}
+
 static err_t accept_cb(void *arg, struct tcp_pcb *pcb, err_t err) {
     struct listener *listener = arg;
     if (pcb == NULL || err != ERR_OK)
@@ -1146,35 +1475,18 @@ static err_t accept_cb(void *arg, struct tcp_pcb *pcb, err_t err) {
         list_add(&conns, &conn->links);
         return ERR_OK;
     }
-    uint32_t id;
-    struct sockaddr_un to, from;
-    uint_t to_len, from_len;
-    if (!net_emul_listener(listener->nif->link->ns, v6, local, lwip_htons(pcb->local_port), &to, &to_len))
-        return ERR_VAL;
     struct conn *conn = conn_new();
     if (conn == NULL)
         return ERR_MEM;
-    if (net_emul_far_bind(v6, remote, lwip_htons(pcb->remote_port), local, &id, &from, &from_len) < 0) {
-        free(conn);
-        return ERR_MEM;
-    }
-    conn->fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    bool joined = false;
-    if (conn->fd >= 0) {
-        host_buffers(conn->fd);
-        unlink(from.sun_path);
-        joined = bind(conn->fd, (struct sockaddr *) &from, from_len) == 0 &&
-            connect(conn->fd, (struct sockaddr *) &to, to_len) == 0;
-        unlink(from.sun_path);
-    }
-    if (!joined) {
-        if (conn->fd >= 0)
-            close(conn->fd);
-        net_emul_far_release(id);
+    struct net_stack_ends ends = {
+        .ns = listener->nif->link->ns, .v6 = v6, .sport = lwip_htons(pcb->remote_port), .dport = lwip_htons(pcb->local_port),
+    };
+    memcpy(ends.src, remote, 16);
+    memcpy(ends.dst, local, 16);
+    if (!conn_into(conn, &ends)) {
         free(conn);
         return ERR_VAL;
     }
-    conn->far_id = id;
     conn->nif = listener->nif;
     conn->pcb = pcb;
     conn_callbacks(conn);
@@ -1387,6 +1699,10 @@ int net_stack_udp_here(const struct net_stack_ends *ends, const void *data, size
     return 0;
 }
 
+static struct net_stack_ends ends_back(const struct net_stack_ends *ends);
+static struct flow *flow_find(uint8_t protocol, const struct net_stack_ends *ends, bool *answer);
+static void flow_answer(struct flow *flow, const void *data, size_t len);
+
 // lwIP hands every datagram here first: `p` is the whole packet, headers and
 // all. 0 leaves it to lwIP, which has nobody for it and says so.
 static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *p, const ip_addr_t *UNUSED(addr)) {
@@ -1408,7 +1724,13 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
     struct sockaddr_un to;
     struct sockaddr_storage in;
     uint_t to_len;
-    if (ends.ns == NULL ? !net_main_dgram_binding(ends.v6, ends.src, ends.sport, ends.dst, ends.dport, &in, &to_len) :
+    // (Or it is what comes back of a flow that went out by it.)
+    bool answer = false;
+    const struct net_stack_ends came = ends_back(&ends);
+    struct flow *flow = atomic_load(&n_flows) != 0 ? flow_find(IP_PROTO_UDP, &came, &answer) : NULL;
+    if (!answer)
+        flow = NULL;
+    if (flow != NULL ? false : ends.ns == NULL ? !net_main_dgram_binding(ends.v6, ends.src, ends.sport, ends.dst, ends.dport, &in, &to_len) :
             !net_emul_dgram_binding(ends.ns, ends.v6, ends.src, ends.sport, &to, &to_len))
         return 0;
     // (lwIP checks the sum of what it delivers itself, and this it does not.)
@@ -1423,6 +1745,11 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
     }
     len = (u16_t) (len - UDP_HLEN);
     pbuf_copy_partial(p, scratch, len, (u16_t) (at + UDP_HLEN));
+    if (flow != NULL) {
+        flow_answer(flow, scratch, len);
+        pbuf_free(p);
+        return 1;
+    }
     struct sender *sender = sender_get(&ends);
     if (sender != NULL)
         sender_send(sender, scratch, len, ends.ns == NULL ? (struct sockaddr *) &in : (struct sockaddr *) &to, to_len);
@@ -1430,25 +1757,20 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
     return 1;
 }
 
-int net_stack_udp_send(const struct net_stack_ends *ends, const void *data, size_t len) {
+static int udp_send_locked(const struct net_stack_ends *ends, const void *data, size_t len) {
     static struct udp_pcb *pcb;
     if (len > PACKET_MAX - UDP_HLEN - (ends->v6 ? 0 : IP_HLEN))
         return _EMSGSIZE;
-    int res = 0;
-    lock(&stack_lock, 0);
     struct link *link = link_by_index(ends->ns, ends->oif);
-    if (link == NULL) {
-        res = _ENETUNREACH;
-        goto out;
-    }
+    if (link == NULL)
+        return _ENETUNREACH;
     if (pcb == NULL)
         pcb = udp_new_ip_type(IPADDR_TYPE_ANY);
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t) len, PBUF_RAM);
     if (pcb == NULL || p == NULL) {
         if (p != NULL)
             pbuf_free(p);
-        res = _ENOBUFS;
-        goto out;
+        return _ENOBUFS;
     }
     pbuf_take(p, data, (u16_t) len);
     struct stack_if *nif = link_if(link, ends->v6, ends->src);
@@ -1463,9 +1785,563 @@ int net_stack_udp_send(const struct net_stack_ends *ends, const void *data, size
     udp_sendto_if_src(pcb, p, &dst, lwip_ntohs(ends->dport), &nif->nif, &src);
     pbuf_free(p);
     stack_settle();
-out:
+    return 0;
+}
+
+int net_stack_udp_send(const struct net_stack_ends *ends, const void *data, size_t len) {
+    lock(&stack_lock, 0);
+    const int res = udp_send_locked(ends, data, len);
     unlock(&stack_lock);
     return res;
+}
+
+// ---- datagrams' flows (fs/net_fwd.h) ---------------------------------------------
+
+static bool same_addr(const struct net_stack_ends *a, const uint8_t *one, const uint8_t *other) {
+    return memcmp(one, other, a->v6 ? 16 : 4) == 0;
+}
+
+static bool ends_same(const struct net_stack_ends *a, const struct net_stack_ends *b) {
+    return a->ns == b->ns && a->v6 == b->v6 && a->sport == b->sport && a->dport == b->dport && same_addr(a, a->src, b->src) && same_addr(a, a->dst, b->dst);
+}
+
+static struct net_stack_ends ends_back(const struct net_stack_ends *ends) {
+    struct net_stack_ends back = *ends;
+    memcpy(back.src, ends->dst, 16);
+    memcpy(back.dst, ends->src, 16);
+    back.sport = ends->dport;
+    back.dport = ends->sport;
+    return back;
+}
+
+static void flow_free(struct flow *flow) {
+    list_remove(&flow->links);
+    if (flow->fd >= 0)
+        close(flow->fd);
+    free(flow);
+    atomic_fetch_sub(&n_flows, 1);
+}
+
+// The one that a datagram with these ends is of; *answer: as what came back.
+static struct flow *flow_find(uint8_t protocol, const struct net_stack_ends *ends, bool *answer) {
+    struct flow *flow;
+    const struct net_stack_ends back = ends_back(ends);
+    list_for_each_entry(&flows, flow, links) {
+        if (flow->protocol != protocol)
+            continue;
+        *answer = flow->fd < 0 && ends_same(&flow->to, &back);
+        if (*answer || (flow->publish == NULL && ends_same(&flow->from, ends)))
+            return flow;
+    }
+    return NULL;
+}
+
+static struct flow *flow_new(uint8_t protocol, const struct net_fwd_path *path) {
+    if (atomic_load(&n_flows) >= FLOWS_MAX)
+        flow_free(list_last_entry(&flows, struct flow, links));
+    struct flow *flow = calloc(1, sizeof(*flow));
+    if (flow == NULL)
+        return NULL;
+    flow->protocol = protocol;
+    flow->kind = path->kind;
+    flow->from = path->from;
+    flow->to = path->ends;
+    flow->fd = -1;
+    // Its answers are to be told from another's: by another port, if need be.
+    struct flow *other;
+    bool answer;
+    struct net_stack_ends back = ends_back(&flow->to);
+    for (int tries = 0; tries < 100 && path->translated && (other = flow_find(protocol, &back, &answer)) != NULL && answer; tries++)
+        back.dport = flow->to.sport = lwip_htons((uint16_t) (32768 + net_stack_random() % 28000));
+    list_add(&flows, &flow->links);
+    atomic_fetch_add(&n_flows, 1);
+    stack_kick();
+    return flow;
+}
+
+static void flow_used(struct flow *flow) {
+    flow->used_at = sys_now();
+    list_remove(&flow->links);
+    list_add(&flows, &flow->links);
+}
+
+// To the socket that `ends` are for. False when there is none.
+static bool datagram_give(const struct net_stack_ends *ends, const void *data, size_t len) {
+    struct sockaddr_un un;
+    struct sockaddr_storage in;
+    uint_t to_len;
+    if (ends->ns == NULL ? !net_main_dgram_binding(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, &in, &to_len) :
+            !net_emul_dgram_binding(ends->ns, ends->v6, ends->dst, ends->dport, &un, &to_len))
+        return false;
+    const struct net_stack_ends there = ends_back(ends);
+    struct sender *sender = sender_get(&there);
+    if (sender != NULL)
+        sender_send(sender, data, len, ends->ns == NULL ? (struct sockaddr *) &in : (struct sockaddr *) &un, to_len);
+    return true;
+}
+
+static void datagram_failed(const struct net_stack_ends *from, int error) {
+    if (from->ns == NULL)
+        net_main_dgram_error(from->v6, from->src, from->sport, from->dst, from->dport, error);
+    else
+        net_emul_dgram_error(from->ns, from->v6, from->src, from->sport, from->dst, from->dport, error);
+}
+
+// A socket of the host's, connected to where it goes.
+static int flow_open(const struct net_stack_ends *to, uint8_t protocol) {
+    struct sockaddr_storage addr;
+    uint_t len;
+    inet_write_addr(to->v6 ? AF_INET6_ : AF_INET_, &addr, &len, to->v6, to->dst, protocol == IP_PROTO_UDP ? to->dport : 0);
+    const int refused = sock_net_host_gate(&addr);
+    if (refused < 0)
+        return refused;
+    int fd = socket(to->v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, protocol == IP_PROTO_UDP ? 0 : to->v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP);
+    if (fd < 0)
+        return errno_map();
+    host_buffers(fd);
+    if (to->ttl != 0) {
+        const int ttl = to->ttl;
+        (void) setsockopt(fd, to->v6 ? IPPROTO_IPV6 : IPPROTO_IP, to->v6 ? IPV6_UNICAST_HOPS : IP_TTL, &ttl, sizeof(ttl));
+    }
+    if (connect(fd, (struct sockaddr *) &addr, len) == 0)
+        return fd;
+    const int err = errno_map();
+    close(fd);
+    return err;
+}
+
+static int flow_send(struct flow *flow, const void *data, size_t len) {
+    flow_used(flow);
+    if (flow->kind == NET_FWD_TUN)
+        return udp_send_locked(&flow->to, data, len);
+    if (flow->fd < 0 && flow->kind != NET_FWD_OUTSIDE) {
+        if (datagram_give(&flow->to, data, len))
+            return 0;
+        struct host_reach reach;
+        if (flow->kind == NET_FWD_NS || !host_reaches(flow->to.v6, flow->to.dst, &reach) || !reach.own) {
+            datagram_failed(&flow->from, ECONNREFUSED);
+            return 0;
+        }
+        // (Not one of the guest's: whoever else on the host has the port.)
+    }
+    for (int tries = 0; tries < 2; tries++) {
+        if (flow->fd < 0) {
+            const int fd = flow_open(&flow->to, flow->protocol);
+            if (fd < 0)
+                return fd;
+            flow->fd = fd;
+            stack_kick();
+        }
+        if (send(flow->fd, data, len, MSG_DONTWAIT) >= 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS)
+            return 0;
+        if (errno == EMSGSIZE)
+            return _EMSGSIZE;
+        if (errno == ECONNREFUSED) {
+            datagram_failed(&flow->from, ECONNREFUSED);
+            continue;       // (Said of the one before.)
+        }
+        // iOS takes an app's sockets away when it suspends it.
+        close(flow->fd);
+        flow->fd = -1;
+    }
+    return 0;
+}
+
+// What came for the one that began it.
+static void flow_answer(struct flow *flow, const void *data, size_t len) {
+    flow->answered = true;
+    flow_used(flow);
+    if (flow->publish != NULL) {
+        (void) !sendto(flow->publish->fd, data, len, MSG_DONTWAIT, (struct sockaddr *) &flow->client, flow->client_len);
+        return;
+    }
+    const struct net_stack_ends back = ends_back(&flow->from);
+    (void) datagram_give(&back, data, len);
+}
+
+// An answer to a ping: the host's own header is taken off it, and its number put back.
+static void flow_echo(struct flow *flow, uint8_t *msg, size_t len) {
+    const bool v6 = flow->from.v6;
+    uint8_t ttl = 64;
+#if defined(__APPLE__)
+    if (!v6 && len >= 20 && msg[0] >> 4 == 4) {
+        const size_t header = (size_t) (msg[0] & 15) * 4;
+        if (len < header)
+            return;
+        ttl = msg[8];
+        msg += header;
+        len -= header;
+    }
+    if (len < 8 || memcmp(msg + 4, &flow->id, 2) != 0)
+        return;
+#endif
+    if (len < 8 || msg[0] != (v6 ? 129 : 0))
+        return;
+    memcpy(msg + 4, &flow->from.sport, 2);
+    net_emul_icmp_set_checksum(msg, len, v6, flow->from.dst, flow->from.src);
+    flow->answered = true;
+    flow_used(flow);
+    net_emul_icmp_arrived(flow->from.ns, v6, msg, len, flow->from.dst, flow->from.src, ttl);
+}
+
+static void flow_read(struct flow *flow) {
+    for (int i = 0; i < 64; i++) {
+        const ssize_t n = recv(flow->fd, scratch, sizeof(scratch), MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0) {
+            if (errno == ECONNREFUSED && flow->protocol == IP_PROTO_UDP) {
+                datagram_failed(&flow->from, ECONNREFUSED);
+            } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ECONNREFUSED && errno != EHOSTUNREACH && errno != ENETUNREACH) {
+                close(flow->fd);
+                flow->fd = -1;
+                flow->kind = NET_FWD_OUTSIDE;
+            }
+            return;
+        }
+        if (flow->protocol == IP_PROTO_UDP)
+            flow_answer(flow, scratch, (size_t) n);
+        else
+            flow_echo(flow, scratch, (size_t) n);
+    }
+}
+
+static void flows_expire(uint32_t now) {
+    struct flow *flow, *tmp;
+    list_for_each_entry_safe(&flows, flow, tmp, links)
+        if (now - flow->used_at > (flow->answered ? FLOW_ANSWERED_MS : FLOW_ASKED_MS))
+            flow_free(flow);
+}
+
+bool net_stack_udp_known(struct net_fwd_path *path) {
+    if (atomic_load(&n_flows) == 0)
+        return false;
+    bool answer;
+    lock(&stack_lock, 0);
+    const bool known = flow_find(IP_PROTO_UDP, &path->from, &answer) != NULL;
+    unlock(&stack_lock);
+    if (known)
+        path->kind = NET_FWD_KNOWN;
+    return known;
+}
+
+int net_stack_udp_path(const struct net_fwd_path *path, const void *data, size_t len) {
+    if (path->kind == NET_FWD_TUN && !path->translated && path->from.ns == path->ends.ns)
+        return net_stack_udp_send(&path->ends, data, len);
+    if (len > PACKET_MAX - UDP_HLEN - (path->from.v6 ? 0 : IP_HLEN))
+        return _EMSGSIZE;
+    int res = 0;
+    bool answer = false;
+    lock(&stack_lock, 0);
+    struct flow *flow = flow_find(IP_PROTO_UDP, &path->from, &answer);
+    if (flow != NULL && answer) {
+        flow_answer(flow, data, len);
+    } else if (flow != NULL) {
+        res = flow_send(flow, data, len);
+    } else if (path->kind == NET_FWD_KNOWN) {
+        // (Not any more: lost.)
+    } else if (!path->translated && path->kind != NET_FWD_OUTSIDE && path->kind != NET_FWD_TUN && datagram_give(&path->ends, data, len)) {
+        // Nothing to remember: its answer finds its own way.
+    } else if (!stack_start() || (flow = flow_new(IP_PROTO_UDP, path)) == NULL) {
+        res = _ENOBUFS;
+    } else {
+        res = flow_send(flow, data, len);
+    }
+    unlock(&stack_lock);
+    return res;
+}
+
+int net_stack_icmp_path(const struct net_fwd_path *path, const void *data, size_t len) {
+    if (path->kind == NET_FWD_TUN)
+        return net_stack_icmp_send(&path->ends, data, len);
+    const bool v6 = path->from.v6;
+    const uint8_t protocol = v6 ? IP6_NEXTH_ICMP6 : IP_PROTO_ICMP;
+    uint8_t *msg = malloc(len);
+    if (msg == NULL)
+        return _ENOMEM;
+    memcpy(msg, data, len);
+    int res = _ENOBUFS;
+    bool answer;
+    lock(&stack_lock, 0);
+    struct flow *flow = flow_find(protocol, &path->from, &answer);
+    if (flow == NULL && stack_start() && (flow = flow_new(protocol, path)) != NULL)
+        flow->id = (uint16_t) net_stack_random();
+    if (flow != NULL) {
+        memcpy(msg + 4, &flow->id, 2);
+        net_emul_icmp_set_checksum(msg, len, v6, flow->to.src, flow->to.dst);
+        res = flow_send(flow, msg, len);
+    }
+    unlock(&stack_lock);
+    free(msg);
+    return res;
+}
+
+// ---- published ports --------------------------------------------------------------------
+
+static bool port_published(uint16_t port) {
+    const unsigned n = lwip_ntohs(port);
+    return (atomic_load(&publish_ports[n / 8]) & 1u << n % 8) != 0;
+}
+
+static void publish_soon(uint32_t after) {
+    publish_look = true;
+    publish_at = sys_now() + after;
+    if (stack_start())
+        stack_kick();
+}
+
+void net_stack_publish_rules(void) {
+    static bool any;
+    uint16_t *ports = calloc(PUBLISH_MAX, sizeof(*ports));
+    if (ports == NULL)
+        return;
+    const int n = net_nf_ports(NULL, ports, PUBLISH_MAX);
+    lock(&stack_lock, 0);
+    uint8_t *bits = calloc(1, sizeof(publish_ports));
+    if (bits != NULL) {
+        for (int i = 0; i < n; i++)
+            bits[ports[i] / 8] |= (uint8_t) (1u << ports[i] % 8);
+        for (size_t i = 0; i < sizeof(publish_ports); i++)
+            atomic_store(&publish_ports[i], bits[i]);
+    }
+    // What was found out by the rules there were is not so any more.
+    struct flow *flow, *tmp;
+    list_for_each_entry_safe(&flows, flow, tmp, links)
+        if (flow->publish != NULL)
+            flow_free(flow);
+    if (n != 0 || any)
+        publish_soon(0);
+    any = n != 0;
+    unlock(&stack_lock);
+    free(bits);
+    free(ports);
+}
+
+void net_stack_publish_port(uint16_t port) {
+    if (!port_published(port))
+        return;
+    lock(&stack_lock, 0);
+    publish_soon(0);
+    unlock(&stack_lock);
+}
+
+static void publish_free(struct publish *publish) {
+    struct flow *flow, *tmp;
+    list_for_each_entry_safe(&flows, flow, tmp, links)
+        if (flow->publish == publish)
+            flow_free(flow);
+    list_remove(&publish->links);
+    close(publish->fd);
+    free(publish);
+    atomic_fetch_sub(&n_publishes, 1);
+}
+
+void net_stack_publish_yield(bool tcp, uint16_t port, uint32_t serial) {
+    if (atomic_load(&n_publishes) == 0 || !port_published(port))
+        return;
+    lock(&stack_lock, 0);
+    struct publish *publish, *tmp;
+    list_for_each_entry_safe(&publishes, publish, tmp, links) {
+        if (publish->serial != serial || publish->tcp != tcp || publish->port != port)
+            continue;
+        publish_free(publish);
+        // (It may come to nothing, and then the port is ours again.)
+        publish_soon(1000);
+    }
+    unlock(&stack_lock);
+}
+
+// Do the rules send what comes for this port of the machine's into a namespace?
+// `addr` is the one it is for, or NULL for any.
+static bool publish_probe(bool tcp, bool v6, const uint8_t *addr, uint16_t port) {
+    static const uint8_t far4[16] = {192, 0, 2, 1}, far6[16] = {0x20, 1, 0xd, 0xb8, [15] = 1};
+    static const uint8_t lo4[16] = {127, 0, 0, 1}, lo6[16] = {[15] = 1};
+    struct host_reach reach = {0};
+    const bool outside = host_reaches(v6, v6 ? far6 : far4, &reach);
+    for (int from_here = 0; from_here < 2; from_here++) {
+        if (addr == NULL && !from_here && !outside)
+            continue;
+        struct net_fwd_path path = {.from = {.v6 = v6, .sport = PP_HTONS(40000), .dport = port}};
+        memcpy(path.from.dst, addr != NULL ? addr : from_here ? (v6 ? lo6 : lo4) : reach.src, 16);
+        if (!from_here)
+            memcpy(path.from.src, v6 ? far6 : far4, 16);
+        const struct net_fwd_who who = {.arrives = !from_here, .oif = from_here ? 0 : (int) reach.ifindex};
+        if (net_fwd_walk(&path, tcp ? IP_PROTO_TCP : IP_PROTO_UDP, &who) == 0 && path.kind == NET_FWD_NS)
+            return true;
+    }
+    return false;
+}
+
+static void publish_add(bool tcp, bool v6, uint16_t port, uint32_t serial, int fd) {
+    struct publish *publish = calloc(1, sizeof(*publish));
+    if (publish == NULL) {
+        close(fd);
+        return;
+    }
+    (void) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    *publish = (struct publish) {.tcp = tcp, .v6 = v6, .wanted = true, .port = port, .serial = serial, .fd = fd};
+    list_add_tail(&publishes, &publish->links);
+    atomic_fetch_add(&n_publishes, 1);
+}
+
+// Whoever has one of the ports is not the one that is to hear of what comes there:
+// podman's conmon keeps it, and does nothing with it. And a port nobody has is ours.
+static void publish_sync(void) {
+    publish_look = false;
+    struct publish *publish, *tmp;
+    list_for_each_entry(&publishes, publish, links)
+        publish->wanted = false;
+    struct net_main_open_port open;
+    for (uint32_t after = 0; net_main_next_open(after, &open); after = open.serial) {
+        if (!port_published(open.port))
+            continue;
+        bool known = false;
+        list_for_each_entry(&publishes, publish, links)
+            known |= publish->serial == open.serial && (publish->wanted = true);
+        if (!known && publish_probe(open.tcp, open.v6, open.any ? NULL : open.addr, open.port)) {
+            const int fd = net_main_dup_open(open.serial);
+            if (fd >= 0)
+                publish_add(open.tcp, open.v6, open.port, open.serial, fd);
+        }
+    }
+    for (unsigned n = 1; n < 65536; n++) {
+        const uint16_t port = lwip_htons((uint16_t) n);
+        if (!port_published(port))
+            continue;
+        for (int tcp = 0; tcp < 2; tcp++) {
+            struct publish *own = NULL;
+            bool taken = false;
+            list_for_each_entry(&publishes, publish, links) {
+                if (publish->port != port || publish->tcp != (tcp != 0))
+                    continue;
+                if (publish->serial != 0)
+                    taken |= publish->wanted;
+                else
+                    own = publish;
+            }
+            if (taken || !publish_probe(tcp, false, NULL, port))
+                continue;
+            if (own != NULL) {
+                own->wanted = true;
+                continue;
+            }
+            const int fd = socket(AF_INET, tcp ? SOCK_STREAM : SOCK_DGRAM, 0);
+            if (fd < 0)
+                continue;
+            host_buffers(fd);
+            const int on = 1;
+            if (tcp)
+                (void) setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+            struct sockaddr_storage addr;
+            uint_t len;
+            static const uint8_t none[16];
+            inet_write_addr(AF_INET_, &addr, &len, false, none, port);
+            if (bind(fd, (struct sockaddr *) &addr, len) == 0 && (!tcp || listen(fd, 128) == 0))
+                publish_add(tcp, false, port, 0, fd);
+            else
+                close(fd);
+        }
+    }
+    list_for_each_entry_safe(&publishes, publish, tmp, links)
+        if (!publish->wanted)
+            publish_free(publish);
+}
+
+// From whom, and to which address of the machine's.
+static bool publish_path(const struct publish *publish, const struct sockaddr_storage *client, const struct sockaddr_storage *here,
+        struct net_fwd_path *path) {
+    memset(path, 0, sizeof(*path));
+    path->from.v6 = net_emul_addr_bytes(client, path->from.src);
+    path->from.sport = net_main_port(client);
+    path->from.dport = publish->port;
+    struct host_reach reach = {0};
+    const bool reached = host_reaches(path->from.v6, path->from.src, &reach);
+    if (here != NULL)
+        (void) net_emul_addr_bytes(here, path->from.dst);
+    else
+        memcpy(path->from.dst, reach.src, 16);
+    const struct sockaddr_storage *sa = client;
+    const bool own = net_main_is_loopback(sa) || (reached && reach.own);
+    if (here == NULL && net_main_is_loopback(sa))
+        memcpy(path->from.dst, path->from.src, 16);
+    const struct net_fwd_who who = {.arrives = !own, .oif = own ? 0 : (int) reach.ifindex};
+    return net_fwd_walk(path, publish->tcp ? IP_PROTO_TCP : IP_PROTO_UDP, &who) == 0 && path->kind == NET_FWD_NS;
+}
+
+static bool publish_accept(struct publish *publish) {
+    for (;;) {
+        struct sockaddr_storage client, here;
+        socklen_t len = sizeof(client), here_len = sizeof(here);
+        const int fd = accept(publish->fd, (struct sockaddr *) &client, &len);
+        if (fd < 0 && (errno == EINTR || errno == ECONNABORTED))
+            continue;
+        if (fd < 0)
+            return errno == EAGAIN || errno == EWOULDBLOCK || errno == EMFILE || errno == ENFILE;
+        struct net_fwd_path path;
+        struct conn *conn = conn_new();
+        if (conn == NULL) {
+            close(fd);
+            continue;
+        }
+        conn->wire = fd;
+        host_buffers(fd);
+        net_main_no_delay(fd);
+        list_add(&conns, &conn->links);
+        if (getsockname(fd, (struct sockaddr *) &here, &here_len) < 0 || !publish_path(publish, &client, &here, &path) ||
+                !conn_into(conn, &path.ends)) {
+            conn->reset = true;
+            conn_free(conn);
+            continue;
+        }
+        conn->look = true;
+    }
+}
+
+static bool publish_receive(struct publish *publish) {
+    for (int i = 0; i < 64; i++) {
+        struct sockaddr_storage client;
+        socklen_t len = sizeof(client);
+        memset(&client, 0, sizeof(client));
+        const ssize_t n = recvfrom(publish->fd, scratch, sizeof(scratch), MSG_DONTWAIT, (struct sockaddr *) &client, &len);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNREFUSED;
+        struct flow *flow, *found = NULL;
+        list_for_each_entry(&flows, flow, links)
+            if (flow->publish == publish && flow->client_len == len && memcmp(&flow->client, &client, len) == 0) {
+                found = flow;
+                break;
+            }
+        if (found == NULL) {
+            struct net_fwd_path path;
+            if (!publish_path(publish, &client, NULL, &path))
+                continue;
+            // (Told from the others by its answers, whether it was changed or not.)
+            path.translated = true;
+            if ((found = flow_new(IP_PROTO_UDP, &path)) == NULL)
+                continue;
+            found->publish = publish;
+            found->client = client;
+            found->client_len = len;
+        }
+        flow_used(found);
+        (void) datagram_give(&found->to, scratch, (size_t) n);
+    }
+    return true;
+}
+
+void net_stack_namespace_gone(const struct net_namespace *ns) {
+    lock(&stack_lock, 0);
+    struct flow *flow, *next;
+    list_for_each_entry_safe(&flows, flow, next, links)
+        if (flow->from.ns == ns || flow->to.ns == ns)
+            flow_free(flow);
+    struct sender *sender, *tmp;
+    list_for_each_entry_safe(&senders, sender, tmp, links)
+        if (sender->ends.ns == ns)
+            sender_free(sender);
+    unlock(&stack_lock);
 }
 
 // ---- ICMP ---------------------------------------------------------------------------
@@ -1989,8 +2865,13 @@ static void *stack_thread(void *UNUSED(arg)) {
         // What to wait for.
         size_t count = 1;
         struct conn *conn, *tmp;
+        struct flow *flow, *flow_tmp;
+        struct publish *publish, *publish_tmp;
+        if (publish_look && (int32_t) (sys_now() - publish_at) >= 0)
+            publish_sync();
         list_for_each_entry(&conns, conn, links)
-            count++;
+            count += 2;
+        count += (size_t) atomic_load(&n_flows) + (size_t) atomic_load(&n_publishes);
         if (count > room) {
             struct pollfd *more = realloc(fds, count * 2 * sizeof(*fds));
             if (more != NULL) {
@@ -2014,7 +2895,18 @@ static void *stack_thread(void *UNUSED(arg)) {
                 events = POLLOUT;
             if (conn->fd >= 0 && events != 0 && count < room)
                 fds[count++] = (struct pollfd) {.fd = conn->fd, .events = events};
+            if (conn->wire < 0)
+                continue;
+            events = conn->wire_joining ? POLLOUT : (short) ((!conn->rx_fin && conn->rx_len < WIRE_AHEAD ? POLLIN : 0) | (conn->held_len != 0 ? POLLOUT : 0));
+            if (events != 0 && count < room)
+                fds[count++] = (struct pollfd) {.fd = conn->wire, .events = events};
         }
+        list_for_each_entry(&flows, flow, links)
+            if (flow->fd >= 0 && count < room)
+                fds[count++] = (struct pollfd) {.fd = flow->fd, .events = POLLIN};
+        list_for_each_entry(&publishes, publish, links)
+            if (count < room)
+                fds[count++] = (struct pollfd) {.fd = publish->fd, .events = POLLIN};
         uint32_t now = sys_now();
         const bool tcp = tcp_active_pcbs != NULL, waiting = tcp_tw_pcbs != NULL;
         const bool slow = traffic_ever && now - traffic_at < QUIET_MS;
@@ -2032,6 +2924,13 @@ static void *stack_thread(void *UNUSED(arg)) {
             if (timeout < 0 || until < timeout)
                 timeout = until;
         }
+        if (atomic_load(&n_flows) != 0 && (timeout < 0 || timeout > 5000))
+            timeout = 5000;
+        if (publish_look) {
+            const int32_t until = (int32_t) (publish_at - sys_now());
+            if (timeout < 0 || until < timeout)
+                timeout = until < 0 ? 0 : until;
+        }
         thread_waits = true;
         unlock(&stack_lock);
         int ready = poll(fds, (nfds_t) count, timeout);
@@ -2048,10 +2947,26 @@ static void *stack_thread(void *UNUSED(arg)) {
                 if (fds[i].revents == 0)
                     continue;
                 list_for_each_entry(&conns, conn, links)
-                    if (conn->fd == fds[i].fd || conn->door == fds[i].fd)
+                    if (conn->fd == fds[i].fd || conn->door == fds[i].fd || conn->wire == fds[i].fd)
                         conn->look = true;
+                list_for_each_entry_safe(&flows, flow, flow_tmp, links)
+                    if (flow->fd == fds[i].fd) {
+                        flow_read(flow);
+                        break;
+                    }
+                list_for_each_entry_safe(&publishes, publish, publish_tmp, links)
+                    if (publish->fd == fds[i].fd) {
+                        if (!(publish->tcp ? publish_accept : publish_receive)(publish)) {
+                            // The app's sockets were taken away. The guest's are
+                            // there again when it next has to do with them.
+                            publish_free(publish);
+                            publish_soon(1000);
+                        }
+                        break;
+                    }
             }
         }
+        flows_expire(sys_now());
         list_for_each_entry_safe(&conns, conn, tmp, links)
             if (conn->look)
                 conn_see_to(conn);

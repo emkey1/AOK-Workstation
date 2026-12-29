@@ -28,6 +28,11 @@ bool sysctl_bindv6only(void);
 // net.ipv6.conf.default.disable_ipv6 of a namespace: what a new link has.
 struct net_namespace;
 int sysctl_ipv6_disabled_default(struct net_namespace *ns);
+// ...and of the rest of conf.default, by enum net_vif_conf (fs/net_vif.h).
+void sysctl_link_defaults(struct net_namespace *ns, int *conf);
+// Does the machine pass on what comes in by the host's interfaces: net.ipv4.ip_forward,
+// or net.ipv6.conf.all.forwarding? (Every link made here has that of its own.)
+bool sysctl_main_forwards(bool v6);
 
 // net.ipv4.tcp_congestion_control: what a new TCP socket has, one of
 // tcp_congestion_known's.

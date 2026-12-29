@@ -914,11 +914,12 @@ bool sysctl_ping_allowed(void) {
     return false;
 }
 
+static int sys_update_ip_forward(struct proc_data *data);
 static struct sys_key proc_sys_net_ipv4_keys[] = {
     {.name = "icmp_echo_ignore_all", .value = {0}, .max = 1},
     {.name = "icmp_echo_ignore_broadcasts", .value = {1}, .max = 1},
     {.name = "ip_default_ttl", .value = {64}, .min = 1, .max = 255},
-    {.name = "ip_forward", .value = {0}},
+    {.name = "ip_forward", .value = {0}, .update = sys_update_ip_forward},
     {.name = "ip_local_port_range", .count = 2, .min = 1, .max = 65535, .check = ip_local_port_range_check,
         .defaults = ip_local_port_range_defaults},
     {.name = "ip_nonlocal_bind", .value = {0}, .max = 1},
@@ -959,6 +960,16 @@ static struct sys_key *ip_forward_key(unsigned *slot) {
     *slot = NET_IPV4_BASE + i;
     return &proc_sys_net_ipv4_keys[i];
 }
+static int sys_update_ip_forward(struct proc_data *data) {
+    unsigned slot;
+    struct sys_key *key = ip_forward_key(&slot);
+    long value;
+    int err = sys_key_parse(key, data, &value);
+    if (err < 0 || (err = net_key_set(key, slot, &value)) < 0)
+        return err;
+    (void) net_vif_conf_set(current_net_ns(), 0, NET_VIF_CONF4_FORWARDING, value != 0);
+    return 0;
+}
 static int sys_show_ip_forwarding(struct proc_data *buf) {
     unsigned slot;
     struct sys_key *key = ip_forward_key(&slot);
@@ -975,6 +986,10 @@ static int sys_update_ip_forwarding(struct proc_data *data) {
 #define NET_IPV4_CONF_KEYS \
     {.name = "accept_redirects", .value = {1}}, \
     {.name = "accept_source_route", .value = {0}}, \
+    {.name = "arp_announce", .value = {0}}, \
+    {.name = "arp_filter", .value = {0}}, \
+    {.name = "arp_ignore", .value = {0}}, \
+    {.name = "arp_notify", .value = {0}}, \
     {.name = "forwarding", .show = sys_show_ip_forwarding, .update = sys_update_ip_forwarding}, \
     {.name = "proxy_arp", .value = {0}}, \
     {.name = "route_localnet", .value = {0}}, \
@@ -986,13 +1001,111 @@ static struct sys_key proc_sys_net_ipv4_default_keys[] = {NET_IPV4_CONF_KEYS};
 NET_KEYS_DIR(proc_sys_net_ipv4_all, NET_IPV4_ALL_BASE)
 NET_KEYS_DIR(proc_sys_net_ipv4_default, NET_IPV4_DEFAULT_BASE)
 
+// And of the links made here, each its own (fs/net_vif.c), which are in `ipv4` and in
+// `ipv6`. (disable_ipv6, the first of the latter, is more than a number.)
+static const struct { const char *name; enum net_vif_conf conf; } link_keys[2][13] = {
+    {
+        {"accept_redirects", NET_VIF_CONF4_ACCEPT_REDIRECTS},
+        {"accept_source_route", NET_VIF_CONF4_ACCEPT_SOURCE_ROUTE},
+        {"arp_announce", NET_VIF_CONF4_ARP_ANNOUNCE},
+        {"arp_filter", NET_VIF_CONF4_ARP_FILTER},
+        {"arp_ignore", NET_VIF_CONF4_ARP_IGNORE},
+        {"arp_notify", NET_VIF_CONF4_ARP_NOTIFY},
+        {"forwarding", NET_VIF_CONF4_FORWARDING},
+        {"proxy_arp", NET_VIF_CONF4_PROXY_ARP},
+        {"route_localnet", NET_VIF_CONF4_ROUTE_LOCALNET},
+        {"rp_filter", NET_VIF_CONF4_RP_FILTER},
+        {"send_redirects", NET_VIF_CONF4_SEND_REDIRECTS},
+        {"src_valid_mark", NET_VIF_CONF4_SRC_VALID_MARK},
+    }, {
+        {"disable_ipv6", NET_VIF_CONFS},
+        {"accept_dad", NET_VIF_CONF6_ACCEPT_DAD},
+        {"accept_ra", NET_VIF_CONF6_ACCEPT_RA},
+        {"accept_redirects", NET_VIF_CONF6_ACCEPT_REDIRECTS},
+        {"autoconf", NET_VIF_CONF6_AUTOCONF},
+        {"forwarding", NET_VIF_CONF6_FORWARDING},
+        {"hop_limit", NET_VIF_CONF6_HOP_LIMIT},
+        {"use_tempaddr", NET_VIF_CONF6_USE_TEMPADDR},
+    },
+};
+#define LINK_KEYS (sizeof(link_keys[0]) / sizeof(link_keys[0][0]))
+
+static int link_key_show(struct proc_entry *entry, struct proc_data *buf, bool v6) {
+    const unsigned at = (unsigned) entry->fd % LINK_KEYS;
+    const int link = entry->fd / (int) LINK_KEYS;
+    int value, err;
+    if (link_keys[v6][at].conf == NET_VIF_CONFS)
+        err = value = net_vif_ipv6_disabled(current_net_ns(), link);
+    else
+        err = net_vif_conf_get(current_net_ns(), link, link_keys[v6][at].conf, &value);
+    if (err == _ENODEV)
+        return _ENOENT;
+    proc_printf(buf, "%d\n", value);
+    return 0;
+}
+static int link_key_update(struct proc_entry *entry, struct proc_data *data, bool v6) {
+    const unsigned at = (unsigned) entry->fd % LINK_KEYS;
+    const int link = entry->fd / (int) LINK_KEYS;
+    long value;
+    if (!net_key_may_write())
+        return _EPERM;
+    int err = proc_sys_scalar_parse(data, INT32_MIN, INT32_MAX, &value);
+    if (err < 0)
+        return err;
+    if (link_keys[v6][at].conf == NET_VIF_CONFS)
+        err = net_vif_disable_ipv6(current_net_ns(), link, (int) value);
+    else
+        err = net_vif_conf_set(current_net_ns(), link, link_keys[v6][at].conf, (int) value);
+    return err == _ENODEV ? _ENOENT : err;
+}
+static void link_dir_getname(struct proc_entry *entry, char *buf) {
+    struct net_vif_info info;
+    if (net_vif_get(current_net_ns(), entry->fd, NULL, &info) == 0)
+        snprintf(buf, MAX_NAME, "%s", info.name);
+    else
+        snprintf(buf, MAX_NAME, "if%d", entry->fd);
+}
+#define LINK_KEYS_DIR(ident, v6) \
+    static void ident##_getname(struct proc_entry *entry, char *buf) { \
+        snprintf(buf, MAX_NAME, "%s", link_keys[v6][(unsigned) entry->fd % LINK_KEYS].name); \
+    } \
+    static int ident##_show(struct proc_entry *entry, struct proc_data *buf) { \
+        return link_key_show(entry, buf, v6); \
+    } \
+    static int ident##_update(struct proc_entry *entry, struct proc_data *data) { \
+        return link_key_update(entry, data, v6); \
+    } \
+    static struct proc_dir_entry ident##_entry = {NULL, S_IFREG | 0644, .getname = ident##_getname, \
+        .getowner = net_key_getowner, .show = ident##_show, .update = ident##_update}; \
+    static bool ident##_readdir(struct proc_entry *entry, unsigned long *index, struct proc_entry *next_entry) { \
+        if (*index >= LINK_KEYS || link_keys[v6][*index].name == NULL) \
+            return false; \
+        *next_entry = (struct proc_entry) {.meta = &ident##_entry, .fd = entry->fd * (int) LINK_KEYS + (int) *index}; \
+        (*index)++; \
+        return true; \
+    } \
+    static struct proc_dir_entry ident##_dir = {NULL, S_IFDIR, .getname = link_dir_getname, \
+        .getowner = net_key_getowner, .readdir = ident##_readdir}
+LINK_KEYS_DIR(ipv4_link, 0);
+LINK_KEYS_DIR(ipv6_link, 1);
+
+// The links after "all" and "default".
+static bool link_dirs_readdir(struct proc_dir_entry *dir, unsigned long *index, struct proc_entry *next_entry) {
+    int link = net_vif_after(current_net_ns(), (int) (*index - 2));
+    if (link == 0)
+        return false;
+    *next_entry = (struct proc_entry) {.meta = dir, .fd = link};
+    *index = (unsigned long) link + 2;
+    return true;
+}
+
 static struct proc_dir_entry proc_sys_net_ipv4_confs[] = {
     {"all", S_IFDIR, .getowner = net_key_getowner, .readdir = proc_sys_net_ipv4_all_readdir},
     {"default", S_IFDIR, .getowner = net_key_getowner, .readdir = proc_sys_net_ipv4_default_readdir},
 };
 static bool proc_sys_net_ipv4_conf_readdir(struct proc_entry *UNUSED(entry), unsigned long *index, struct proc_entry *next_entry) {
     if (*index >= 2)
-        return false;
+        return link_dirs_readdir(&ipv4_link_dir, index, next_entry);
     *next_entry = (struct proc_entry) {.meta = &proc_sys_net_ipv4_confs[*index], .index = *index};
     (*index)++;
     return true;
@@ -1026,16 +1139,24 @@ bool sysctl_bindv6only(void) {
 // net.ipv6.conf. Its disable_ipv6 does what it says: a link has no IPv6 address
 // then (fs/net_vif.c).
 static int sys_update_ipv6_disabled_all(struct proc_data *data);
+static int sys_update_ipv6_forwarding_all(struct proc_data *data);
 #define NET_IPV6_CONF_KEYS(...) \
     {.name = "disable_ipv6", .value = {0}, .min = INT32_MIN, .max = INT32_MAX, __VA_ARGS__}, \
+    {.name = "accept_dad", .value = {1}, .min = INT32_MIN, .max = INT32_MAX}, \
     {.name = "accept_ra", .value = {1}, .min = INT32_MIN, .max = INT32_MAX}, \
     {.name = "accept_redirects", .value = {1}, .min = INT32_MIN, .max = INT32_MAX}, \
     {.name = "autoconf", .value = {1}, .min = INT32_MIN, .max = INT32_MAX}, \
-    {.name = "forwarding", .value = {0}, .min = INT32_MIN, .max = INT32_MAX}, \
     {.name = "hop_limit", .value = {64}, .min = 1, .max = 255}, \
     {.name = "use_tempaddr", .value = {0}, .min = INT32_MIN, .max = INT32_MAX}
-static struct sys_key proc_sys_net_ipv6_all_keys[] = {NET_IPV6_CONF_KEYS(.update = sys_update_ipv6_disabled_all)};
-static struct sys_key proc_sys_net_ipv6_default_keys[] = {NET_IPV6_CONF_KEYS()};
+static struct sys_key proc_sys_net_ipv6_all_keys[] = {
+    NET_IPV6_CONF_KEYS(.update = sys_update_ipv6_disabled_all),
+    {.name = "forwarding", .value = {0}, .min = INT32_MIN, .max = INT32_MAX, .update = sys_update_ipv6_forwarding_all},
+};
+static struct sys_key proc_sys_net_ipv6_default_keys[] = {
+    NET_IPV6_CONF_KEYS(),
+    {.name = "forwarding", .value = {0}, .min = INT32_MIN, .max = INT32_MAX},
+};
+#define NET_IPV6_CONF_FORWARDING (sizeof(proc_sys_net_ipv6_all_keys) / sizeof(proc_sys_net_ipv6_all_keys[0]) - 1)
 NET_KEYS_DIR(proc_sys_net_ipv6_all, NET_IPV6_ALL_BASE)
 NET_KEYS_DIR(proc_sys_net_ipv6_default, NET_IPV6_DEFAULT_BASE)
 
@@ -1053,48 +1174,47 @@ static int sys_update_ipv6_disabled_all(struct proc_data *data) {
         return err;
     return net_vif_disable_ipv6(ns, 0, (int) value);
 }
+// (To "all" is to every link there is, and to what a new one has.)
+static int sys_update_ipv6_forwarding_all(struct proc_data *data) {
+    long value;
+    int err = proc_sys_scalar_parse(data, INT32_MIN, INT32_MAX, &value);
+    if (err < 0 ||
+            (err = net_key_set(&proc_sys_net_ipv6_all_keys[NET_IPV6_CONF_FORWARDING], NET_IPV6_ALL_BASE + NET_IPV6_CONF_FORWARDING, &value)) < 0 ||
+            (err = net_key_set(&proc_sys_net_ipv6_default_keys[NET_IPV6_CONF_FORWARDING], NET_IPV6_DEFAULT_BASE + NET_IPV6_CONF_FORWARDING, &value)) < 0)
+        return err;
+    (void) net_vif_conf_set(current_net_ns(), 0, NET_VIF_CONF6_FORWARDING, value != 0);
+    return 0;
+}
 int sysctl_ipv6_disabled_default(struct net_namespace *ns) {
     long values[SYS_KEY_VALUES];
     net_ns_key_values(ns, &proc_sys_net_ipv6_default_keys[0], NET_IPV6_DEFAULT_BASE, values);
     return (int) values[0];
 }
-
-// And of the links made here, each its own.
-static int ipv6_link_show(struct proc_entry *entry, struct proc_data *buf) {
-    int disabled = net_vif_ipv6_disabled(current_net_ns(), entry->fd);
-    if (disabled == _ENODEV)
-        return _ENOENT;
-    proc_printf(buf, "%d\n", disabled);
-    return 0;
+static long link_key_default(struct net_namespace *ns, bool v6, const char *name) {
+    long values[SYS_KEY_VALUES] = {0};
+    if (!v6 && strcmp(name, "forwarding") == 0) {
+        unsigned slot;
+        struct sys_key *key = ip_forward_key(&slot);
+        net_ns_key_values(ns, key, slot, values);
+        return values[0];
+    }
+    struct sys_key *keys = v6 ? proc_sys_net_ipv6_default_keys : proc_sys_net_ipv4_default_keys;
+    const unsigned count = v6 ? sizeof(proc_sys_net_ipv6_default_keys) / sizeof(keys[0]) : sizeof(proc_sys_net_ipv4_default_keys) / sizeof(keys[0]);
+    for (unsigned i = 0; i < count; i++)
+        if (strcmp(keys[i].name, name) == 0)
+            net_ns_key_values(ns, &keys[i], (v6 ? NET_IPV6_DEFAULT_BASE : NET_IPV4_DEFAULT_BASE) + i, values);
+    return values[0];
 }
-static int ipv6_link_update(struct proc_entry *entry, struct proc_data *data) {
-    long value;
-    if (!net_key_may_write())
-        return _EPERM;
-    int err = proc_sys_scalar_parse(data, INT32_MIN, INT32_MAX, &value);
-    if (err < 0)
-        return err;
-    err = net_vif_disable_ipv6(current_net_ns(), entry->fd, (int) value);
-    return err == _ENODEV ? _ENOENT : err;
+void sysctl_link_defaults(struct net_namespace *ns, int *conf) {
+    for (int v6 = 0; v6 < 2; v6++)
+        for (unsigned i = 0; i < LINK_KEYS && link_keys[v6][i].name != NULL; i++)
+            if (link_keys[v6][i].conf != NET_VIF_CONFS)
+                conf[link_keys[v6][i].conf] = (int) link_key_default(ns, v6 != 0, link_keys[v6][i].name);
 }
-static struct proc_dir_entry ipv6_link_entry = {"disable_ipv6", S_IFREG | 0644, .getowner = net_key_getowner,
-    .show = ipv6_link_show, .update = ipv6_link_update};
-static bool ipv6_link_readdir(struct proc_entry *entry, unsigned long *index, struct proc_entry *next_entry) {
-    if (*index != 0)
-        return false;
-    *next_entry = (struct proc_entry) {.meta = &ipv6_link_entry, .fd = entry->fd};
-    (*index)++;
-    return true;
+bool sysctl_main_forwards(bool v6) {
+    unsigned slot;
+    return sysctl_get(v6 ? &proc_sys_net_ipv6_all_keys[NET_IPV6_CONF_FORWARDING].value[0] : &ip_forward_key(&slot)->value[0]) != 0;
 }
-static void ipv6_link_getname(struct proc_entry *entry, char *buf) {
-    struct net_vif_info info;
-    if (net_vif_get(current_net_ns(), entry->fd, NULL, &info) == 0)
-        snprintf(buf, MAX_NAME, "%s", info.name);
-    else
-        snprintf(buf, MAX_NAME, "if%d", entry->fd);
-}
-static struct proc_dir_entry ipv6_link_dir = {NULL, S_IFDIR, .getname = ipv6_link_getname, .getowner = net_key_getowner,
-    .readdir = ipv6_link_readdir};
 
 static struct proc_dir_entry proc_sys_net_ipv6_confs[] = {
     {"all", S_IFDIR, .getowner = net_key_getowner, .readdir = proc_sys_net_ipv6_all_readdir},
@@ -1106,12 +1226,7 @@ static bool proc_sys_net_ipv6_conf_readdir(struct proc_entry *UNUSED(entry), uns
         (*index)++;
         return true;
     }
-    int link = net_vif_after(current_net_ns(), (int) (*index - 2));
-    if (link == 0)
-        return false;
-    *next_entry = (struct proc_entry) {.meta = &ipv6_link_dir, .fd = link};
-    *index = (unsigned long) link + 2;
-    return true;
+    return link_dirs_readdir(&ipv6_link_dir, index, next_entry);
 }
 static struct proc_dir_entry proc_sys_net_ipv6_conf = {"conf", S_IFDIR, .getowner = net_key_getowner, .readdir = proc_sys_net_ipv6_conf_readdir};
 static bool proc_sys_net_ipv6_dir_readdir(struct proc_entry *entry, unsigned long *index, struct proc_entry *next_entry) {

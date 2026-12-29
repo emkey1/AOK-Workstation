@@ -102,6 +102,7 @@
 #include "fs/overlay.h"
 #include "fs/path.h"
 #include "fs/tty.h"
+#include "fs/net_nf.h"
 #include "fs/net_vif.h"
 #include "fs/tun.h"
 #include "fs/sock_ckpt.h"
@@ -114,7 +115,7 @@
 #include "util/sync.h"
 
 #define CKPT_MAGIC "AOKCKPT"
-#define CKPT_VERSION 38  // 38: the devices a cgroup may use; 37: the machine's own tuns, and which descriptor has which; 36: threaded cgroups; 35: PR_SET_MDWE and PR_SET_IO_FLUSHER; 34: what /proc/stat says the machine has used; 33: what each task has used, and the deadline of any timed wait; 32: the timer slack, and what was written under /proc/sys; 31: coredump_filter; 30: fanotify; 29: Landlock, and the inode numbers of a tmpfs; 28: pids.max and its counts, sealed memory; 27: cgroups, and who is in them; 26: a tmpfs file's extended attributes and ACLs; 25: the mounts a program made, and a chroot is still one after a restore; 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
+#define CKPT_VERSION 39  // 39: every link of the machine's own network, and the packet filter's rules; 38: the devices a cgroup may use; 37: the machine's own tuns, and which descriptor has which; 36: threaded cgroups; 35: PR_SET_MDWE and PR_SET_IO_FLUSHER; 34: what /proc/stat says the machine has used; 33: what each task has used, and the deadline of any timed wait; 32: the timer slack, and what was written under /proc/sys; 31: coredump_filter; 30: fanotify; 29: Landlock, and the inode numbers of a tmpfs; 28: pids.max and its counts, sealed memory; 27: cgroups, and who is in them; 26: a tmpfs file's extended attributes and ACLs; 25: the mounts a program made, and a chroot is still one after a restore; 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
                          // 5: ckpt_map.kind, reservations saved as reservations
 // How long the freezer waits for a task to reach a syscall boundary.
 //
@@ -309,8 +310,10 @@ struct ckpt_header {
     uint64_t keys_size;
     // And of /proc/sys settings after those (sysctl_ckpt_save).
     uint64_t sysctl_size;
-    // And of the machine's tuns after those (net_vif_ckpt_save).
+    // And of the machine's own links after those (net_vif_ckpt_save).
     uint64_t links_size;
+    // And of the packet filter's rules after those (net_nf_ckpt_save).
+    uint64_t rules_size;
     // The guest's clocks at the freeze, and the host's wall clock with them
     // (struct guest_clock_reading). Without them a restored machine's clocks
     // restarted at zero, and every absolute CLOCK_MONOTONIC deadline in the

@@ -11,6 +11,7 @@
 #include <sys/types.h>
 
 struct fd;
+struct net_fwd_path;
 struct net_namespace;
 struct tun;
 
@@ -38,6 +39,9 @@ struct net_stack_ends {
 // what connect says. The rest of the calls take a socket that may have nothing
 // to do with any of this.
 int net_stack_connect(struct fd *sock, const struct net_stack_ends *ends, bool nonblock);
+// The same, to wherever fs/net_fwd.c found that it goes: out by the host, to one of
+// the machine's own sockets or, from one of those, to one of a private namespace.
+int net_stack_connect_path(struct fd *sock, const struct net_fwd_path *path, bool nonblock);
 // connect() again: 1 for a socket it says nothing of.
 int net_stack_connect_again(struct fd *sock, bool nonblock);
 // What poll says of it, or -1 to ask the host.
@@ -67,7 +71,24 @@ int net_stack_udp_here(const struct net_stack_ends *ends, const void *data, size
 
 // A datagram out: 0, or an error.
 int net_stack_udp_send(const struct net_stack_ends *ends, const void *data, size_t len);
+// Is it of a flow that is known, by its ends or as the answer to one? Then its path
+// is NET_FWD_KNOWN.
+bool net_stack_udp_known(struct net_fwd_path *path);
+int net_stack_udp_path(const struct net_fwd_path *path, const void *data, size_t len);
 // An ICMP or ICMPv6 message, whole, with its checksum.
 int net_stack_icmp_send(const struct net_stack_ends *ends, const void *data, size_t len);
+// An echo request that leaves by the host: its answer comes to path->from.
+int net_stack_icmp_path(const struct net_fwd_path *path, const void *data, size_t len);
+
+// The machine's ports that its rules send into a namespace are listened to here
+// (fs/net_fwd.h): the rules have changed, or somebody has begun or ceased to have
+// this port, or is about to bind it.
+void net_stack_publish_rules(void);
+void net_stack_publish_port(uint16_t port);
+// (With the number of a guest's socket: that one is about to be closed.)
+void net_stack_publish_yield(bool tcp, uint16_t port, uint32_t serial);
+
+// Its last reference is going.
+void net_stack_namespace_gone(const struct net_namespace *ns);
 
 #endif

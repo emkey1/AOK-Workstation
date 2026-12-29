@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-871 C programs in `tests/manual/`, of which **809 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+874 C programs in `tests/manual/`, of which **811 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -91,6 +91,7 @@ does not say what it is for.
 | `checkpoint_keys.c` | — | Keyrings after a checkpoint and a restore: the same numbers, contents and permissions, in the same keyrings, and each task with those it had. Run... |
 | `checkpoint_landlock.c` | — | checkpoint_landlock.c -- a Landlock sandbox across a checkpoint. Driven by checkpoint_landlock.sh: it needs ISH_GUEST_CHECKPOINT=1, and its second... |
 | `checkpoint_lazy_reservation.c` | yes | checkpoint_lazy_reservation.c -- reserved address space across a checkpoint. |
+| `checkpoint_links.c` | — | The links and the packet-filter rules of the machine's own network come back from a checkpoint: a bridge with a veth in it, the veth's other end,... |
 | `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore; run by checkpoint_mounts.sh. Every check is made twice, before the save (so what is expected... |
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |
 | `checkpoint_overlay.c` | — | What checkpoint_overlay.sh saves and restores: an overlay, and a program using it. Its directory (argv[1]) is on the root or on a tmpfs, and the... |
@@ -366,6 +367,7 @@ does not say what it is for.
 | `native_wait_state.c` | yes | A native program that waits is asleep to /proc/<pid>/stat, and so to ps, top and the load average, whatever it waits for. |
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
 | `native_zsh_describe_twice.c` | yes | native_zsh_describe_twice.c -- native zsh completion interrupted with its list unread, then used again |
+| `net_bridge_nat.c` | yes | A namespace that forwards for others: a bridge, address translation and packet-filter rules, which is what a container engine's default network is. |
 | `netlink_audit.c` | yes | netlink_audit.c — regression lock for minimal NETLINK_AUDIT support. |
 | `netlink_blocking_recv.c` | yes | netlink_blocking_recv.c -- a BLOCKING receive on an AF_NETLINK socket with nothing queued must wait, the way Linux's skb_recv_datagram does,... |
 | `netlink_opener_caps.c` | yes | netlink_opener_caps.c -- a request to change the network's configuration arrives on a netlink socket, and a socket is easily handed on or kept... |
@@ -602,6 +604,7 @@ does not say what it is for.
 | `statx_mnt_id_timerfd.c` | yes | systemd >= 260 boot prerequisites: statx STATX_MNT_ID and timerfd TFD_TIMER_CANCEL_ON_SET. |
 | `statx_same_as_fstatat.c` | yes | statx(2) says of a file what fstatat(2) says of it, and refuses what that refuses, for the same reason. |
 | `subreaper_not_inherited.c` | yes | PR_SET_CHILD_SUBREAPER is per-process and does not survive fork. |
+| `swap_code_page.c` | yes | Code that is swapped out must run once it is back. |
 | `swap_roundtrip.c` | yes | A page that goes out to swap must come back byte-for-byte. |
 | `swap_thrash_guard.c` | yes | The thrash guard stops background reclaim for ten seconds when what it put away comes straight back, and only then. |
 | `syscall_page_past_eof.c` | yes | A syscall that touches a file page past EOF fails the syscall; it does not take the host down. |

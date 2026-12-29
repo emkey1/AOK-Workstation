@@ -1,5 +1,7 @@
 #include "fs/sock/sock_internal.h"
 #include "fs/sock/net_emul_far.h"
+#include "fs/net_fwd.h"
+#include "fs/net_nf.h"
 #include "fs/net_stack.h"
 
 // ---- Network namespaces (kernel/net_ns.h) ----------------------------------
@@ -14,6 +16,9 @@ void net_ns_release(struct net_namespace *ns) {
     if (ns != NULL && atomic_fetch_sub(&ns->refcount, 1) == 1) {
         // Its interfaces go with it, and a veth's far end too (fs/net_vif.h).
         net_vif_namespace_gone(ns);
+        net_stack_namespace_gone(ns);
+        net_fwd_namespace_gone();
+        net_nf_namespace_gone(ns);
         user_ns_release(ns->user_ns);
         free(atomic_load(&ns->sysctls));
         free(ns);
@@ -71,7 +76,7 @@ static bool host_sockaddr_is_loopback(const void *addr) {
 #define LOCKDOWN_PORT 62078
 bool sock_refuse_lockdown = false;
 
-static int sock_lockdown_gate(const void *addr) {
+int sock_net_host_gate(const void *addr) {
     if (!sock_refuse_lockdown)
         return 0;
     const struct sockaddr *sa = addr;
@@ -98,7 +103,7 @@ static int sock_lockdown_gate(const void *addr) {
 // Every destination a program names (connect, sendto, sendmsg, sendmmsg) comes
 // through here first, so the lockdown refusal above is made here too.
 int sock_net_dest_gate(const struct fd *sock, const void *addr) {
-    int lockdown = sock_lockdown_gate(addr);
+    int lockdown = sock_net_host_gate(addr);
     if (lockdown < 0)
         return lockdown;
     // (A TCP or UDP socket there is translated instead: net_emul_dest.)
@@ -478,26 +483,15 @@ void net_emul_release(struct fd *sock) {
     sock->socket.net_emul_bound = false;
 }
 
-// A destination, given as a host-format inet address, as the host address
-// of the binding it names: `addr` is rewritten in place. ENETUNREACH for an
-// address that is not the namespace's loopback (or while "lo" is down);
-// ECONNREFUSED when nothing in the namespace is bound to the port. A socket
-// that has no port of its own yet is given one first.
-// Where traffic from `sock` to `dest` (host format) goes: *to the
-// namespace whose address it is, with `src` the address it leaves from and
-// `dst` the one it is for. Its own loopback, once "lo" is up; an address of
-// its own links; or across a veth (net_vif_resolve). ENETUNREACH with no
-// route; EHOSTUNREACH when the route reaches nobody who has it.
-// Through a tun *to is NULL, and *oif the link (fs/net_stack.h).
-int net_emul_route(const struct fd *sock, const void *dest, struct net_namespace **to,
-        bool *v6, uint8_t src[16], uint8_t dst[16], int *oif) {
+// How traffic from `sock` to `dest` (host format) leaves: `src` is the address it
+// has then, and `dst` the one it is for. ENETUNREACH with no route. Where it comes to
+// is for net_fwd_walk to say.
+int net_emul_route(const struct fd *sock, const void *dest, bool *v6, uint8_t src[16], uint8_t dst[16]) {
     struct net_namespace *ns = sock->socket.net_ns;
-    *oif = 0;
     *v6 = net_emul_addr_bytes(dest, dst);
     if (net_emul_bytes_loopback(*v6, dst)) {
         if (!atomic_load(&ns->lo_up))
             return _ENETUNREACH;
-        *to = ns;
         memset(src, 0, 16);
         if (*v6)
             src[15] = 1;
@@ -506,9 +500,13 @@ int net_emul_route(const struct fd *sock, const void *dest, struct net_namespace
         return 0;
     }
     const struct net_vif_ask ask = {.mark = sock->socket.so_mark, .uid = current != NULL ? current->euid : 0};
-    int err = net_vif_resolve(ns, *v6, dst, &ask, to, src, oif);
+    struct net_vif_hop hop;
+    int err = net_vif_hop(ns, *v6, dst, &ask, &hop);
     if (err < 0)
         return err;
+    if (!hop.has_src)
+        return _EHOSTUNREACH;
+    memcpy(src, hop.src, 16);
     // A socket bound to one of its addresses sends from that one.
     if (sock->socket.bind_deferred) {
         uint8_t bound[16];
@@ -553,17 +551,19 @@ static void net_emul_note_route(const struct fd *sock, bool v6, const uint8_t *s
     unlock(&net_emul_lock);
 }
 
-// `ends` is filled in for a destination through a tun, which has no host address:
-// 1, and it is for the caller to hand it to the stack.
-int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting, struct net_stack_ends *ends) {
+// A destination, given as a host-format inet address, as the host address of the
+// binding it comes to: `addr` is rewritten in place. ENETUNREACH with no route;
+// EHOSTUNREACH when the route reaches nobody who has it; ECONNREFUSED when nothing
+// there is bound to the port; or what the packet filter says. A socket that has no
+// port of its own yet is given one first. 1 when what it comes to is no binding: it is
+// for the caller to hand to the stack then, with `path`.
+int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting, struct net_fwd_path *path) {
     const struct sockaddr *sa = addr;
     if (sa->sa_family != AF_INET && sa->sa_family != AF_INET6)
         return _EAFNOSUPPORT;
-    struct net_namespace *to;
     bool v6;
     uint8_t src[16], dst[16];
-    int oif;
-    int err = net_emul_route(sock, addr, &to, &v6, src, dst, &oif);
+    int err = net_emul_route(sock, addr, &v6, src, dst);
     if (err < 0)
         return err;
     uint16_t port = ((const struct sockaddr_in *) sa)->sin_port;
@@ -572,22 +572,27 @@ int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting
         if (err < 0)
             return err;
     }
-    if (oif != 0) {
-        *ends = (struct net_stack_ends) {
-            .ns = sock->socket.net_ns, .oif = oif, .v6 = v6, .dport = port, .ttl = sock_ttl(sock, v6),
-            .sport = ((struct sockaddr_in *) sock->socket.deferred_addr)->sin_port,
-        };
-        memcpy(ends->src, src, 16);
-        memcpy(ends->dst, dst, 16);
-        if (connecting)
-            net_emul_connected(sock, v6, src, dst);
+    const bool dgram = sock_net_emul_dgram(sock);
+    *path = (struct net_fwd_path) {.from = {
+        .ns = sock->socket.net_ns, .v6 = v6, .dport = port, .ttl = sock_ttl(sock, v6),
+        .sport = ((struct sockaddr_in *) sock->socket.deferred_addr)->sin_port,
+    }};
+    memcpy(path->from.src, src, 16);
+    memcpy(path->from.dst, dst, 16);
+    if (dgram && net_stack_udp_known(path))
         return 1;
-    }
-    net_emul_note_route(sock, v6, src, dst);
+    const struct net_fwd_who who = net_fwd_own(sock->socket.so_mark, 0);
+    err = net_fwd_walk(path, dgram ? IPPROTO_UDP : IPPROTO_TCP, &who);
+    if (err < 0)
+        return err;
     if (connecting)
         net_emul_connected(sock, v6, src, dst);
+    if (path->kind != NET_FWD_NS || (dgram && path->translated))
+        return 1;
+    const struct net_stack_ends *ends = &path->ends;
+    net_emul_note_route(sock, v6, ends->src, ends->dst);
     lock(&net_emul_lock, 0);
-    struct net_emul_bind *entry = net_emul_find_locked(to, sock_net_emul_dgram(sock), port, v6, false, dst);
+    struct net_emul_bind *entry = net_emul_find_locked(ends->ns, dgram, ends->dport, v6, false, ends->dst);
     uint32_t id = entry != NULL ? entry->id : 0;
     unlock(&net_emul_lock);
     if (entry == NULL)
@@ -917,10 +922,10 @@ bool net_emul_pair_takes(struct fd *sock, int error) {
 // destination is left for NET_EMUL_TO_ADDR. A stream ignores an address: it is
 // connected. A datagram goes to the address given, or to the one connect()
 // recorded; one for a port nobody in the namespace is bound to is dropped:
-// reported sent and gone, as UDP's are. One that leaves through a tun is for
-// net_stack_udp_send, with `ends`.
+// reported sent and gone, as UDP's are. One that leaves the private namespaces,
+// or is changed on its way, is for net_stack_udp_path.
 int net_emul_send_dest(struct fd *sock, bool have_addr, void *addr, uint_t *addr_len,
-        enum net_emul_to *to, struct net_stack_ends *ends) {
+        enum net_emul_to *to, struct net_fwd_path *path) {
     *to = NET_EMUL_TO_PEER;
     if (!sock_net_emul_dgram(sock))
         return 0;
@@ -937,9 +942,9 @@ int net_emul_send_dest(struct fd *sock, bool have_addr, void *addr, uint_t *addr
                 sock->socket.net_emul_peer_set ? sock->socket.net_emul_peer_addr : lo4,
                 sock->socket.net_emul_dest_port);
     }
-    int err = net_emul_dest(sock, addr, addr_len, false, ends);
+    int err = net_emul_dest(sock, addr, addr_len, false, path);
     // (Nobody with the address, across a veth: gone, as UDP's are.)
-    if (err == _ECONNREFUSED || err == _EHOSTUNREACH) {
+    if (err == _ECONNREFUSED || err == _EHOSTUNREACH || err == _ETIMEDOUT) {
         *to = NET_EMUL_TO_NOBODY;
         return 0;
     }
@@ -1241,7 +1246,8 @@ void net_emul_icmp_error(const struct net_namespace *ns, bool v6, uint16_t id, c
 // A send on such a socket: `dest` is the host-format address given, or NULL
 // for a connected socket's. The length sent, or an error.
 //
-// Across a veth (fs/net_vif.h) the far namespace answers an echo request to
+// Across a veth (fs/net_vif.h), and wherever else it comes to a namespace
+// (fs/net_fwd.h), that one answers an echo request to
 // an address it has, and only the reply comes back: the request went out on
 // the link, where this socket does not hear it. To an address of its own
 // links a namespace answers itself, as on its loopback. To one on a link
@@ -1279,17 +1285,28 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
                 sock->socket.net_emul_peer_set ? sock->socket.net_emul_peer_addr : lo, 0);
         dest = &connected;
     }
-    struct net_namespace *to = NULL;
     bool dest_v6;
     uint8_t src[16], dst[16];
-    int oif;
-    int err = net_emul_route(sock, dest, &to, &dest_v6, src, dst, &oif);
+    int err = net_emul_route(sock, dest, &dest_v6, src, dst);
     if (err == _ENETUNREACH)
         return err;
     if (len < 8)
         return _EINVAL;
     if (len > 65507)
         return _EMSGSIZE;
+    if (err < 0)
+        return (ssize_t) len;
+    struct net_fwd_path path = {.from = {.ns = sock->socket.net_ns, .v6 = dest_v6, .ttl = sock_ttl(sock, dest_v6)}};
+    memcpy(path.from.src, src, 16);
+    memcpy(path.from.dst, dst, 16);
+    if (ping)
+        path.from.sport = ((struct sockaddr_in *) sock->socket.deferred_addr)->sin_port;
+    else
+        memcpy(&path.from.sport, (const uint8_t *) data + 4, 2);
+    const struct net_fwd_who who = net_fwd_own(sock->socket.so_mark, 0);
+    err = net_fwd_walk(&path, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, &who);
+    if (err == _EPERM)
+        return err;
     if (err < 0)
         return (ssize_t) len;
     uint8_t *msg = malloc(len);
@@ -1302,16 +1319,15 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
     // is otherwise the sender's.)
     if (v6 || ping)
         net_emul_icmp_set_checksum(msg, len, v6, src, dst);
-    if (oif != 0) {
-        struct net_stack_ends ends = {.ns = sock->socket.net_ns, .oif = oif, .v6 = dest_v6, .ttl = sock_ttl(sock, dest_v6)};
-        memcpy(ends.src, src, 16);
-        memcpy(ends.dst, dst, 16);
-        err = net_stack_icmp_send(&ends, msg, len);
+    uint8_t echo = v6 ? 128 : 8, reply = v6 ? 129 : 0;
+    if (path.kind == NET_FWD_TUN || path.kind == NET_FWD_OUTSIDE) {
+        // (The host takes echo requests only.)
+        err = path.kind == NET_FWD_TUN || (msg[0] == echo && msg[1] == 0) ? net_stack_icmp_path(&path, msg, len) : 0;
         free(msg);
         return err < 0 ? err : (ssize_t) len;
     }
-    net_emul_icmp_heard(to, v6, msg, len, src, dst, 64, true);
-    uint8_t echo = v6 ? 128 : 8, reply = v6 ? 129 : 0;
+    if (path.kind == NET_FWD_NS)
+        net_emul_icmp_heard(path.ends.ns, v6, msg, len, path.ends.src, path.ends.dst, 64, true);
     if (msg[0] == echo) {
         msg[0] = reply;
         net_emul_icmp_set_checksum(msg, len, v6, dst, src);

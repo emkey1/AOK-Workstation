@@ -1,5 +1,8 @@
 #include "fs/sock/sock_internal.h"
+#include "fs/net_fwd.h"
+#include "fs/net_nf.h"
 #include "fs/net_stack.h"
+#include "fs/sock/net_emul_far.h"
 #include "fs/sock/net_main.h"
 
 // ---- A tun beside the machine's own network ----------------------------------
@@ -22,6 +25,9 @@
 // What is left for this file is names: the host's say 127.0.0.1 where the guest's
 // are the far end's address and its own. A socket has its own (`struct
 // net_main_sock`), and `names` has those of the stack's ends, by their ports.
+//
+// Where one of ours goes, past the packet filter, is fs/net_fwd.c's to say; and once
+// there are rules it says so of the others too, that a rule may send elsewhere.
 //
 // Locks: main_lock is a leaf but for a poll's, and fs/net_stack.c takes it with
 // its own held.
@@ -50,6 +56,7 @@ struct ping {
 struct net_main_sock {
     struct list links;      // of those that can be reached
     struct fd *sock;
+    uint32_t serial;        // its number, while it can be reached
     // Its names here, for one that is bound to a link's address or connected
     // through one; and has it a peer that way?
     bool bound, has_local, has_peer, v6;
@@ -78,6 +85,7 @@ struct name {
 
 static lock_t main_lock = LOCK_INITIALIZER_NAMED("net_main");
 static struct list reachable = LIST_INITIALIZER(reachable);
+static uint32_t last_serial;
 static struct list pingers = LIST_INITIALIZER(pingers);
 static struct list names[NAMES_HASH];
 static _Atomic int n_names;
@@ -115,6 +123,12 @@ uint16_t net_main_port(const void *addr) {
 void net_main_no_delay(int fd) {
     int on = 1;
     (void) setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+}
+
+bool net_main_is_loopback(const void *addr) {
+    uint8_t bytes[16];
+    const bool v6 = net_emul_addr_bytes(addr, bytes);
+    return addr_loopback(v6, bytes);
 }
 
 bool net_main_has_index(unsigned index) {
@@ -294,12 +308,51 @@ void net_main_open(struct fd *sock) {
     } else {
         own->wildcard = addr_none(bytes);
     }
+    if (own->serial == 0)
+        own->serial = ++last_serial != 0 ? last_serial : ++last_serial;
+    const uint16_t port = own->port;
     own->host_addr_set = !addr_none(bytes) && !addr_loopback(v6, bytes);
     own->host_addr_v6 = v6;
     memcpy(own->host_addr, bytes, 16);
     if (list_empty(&own->links))
         list_add_tail(&reachable, &own->links);
     unlock(&main_lock);
+    net_stack_publish_port(port);
+}
+
+bool net_main_next_open(uint32_t after, struct net_main_open_port *open) {
+    struct net_main_sock *own, *next = NULL;
+    lock(&main_lock, 0);
+    list_for_each_entry(&reachable, own, links)
+        if (own->serial > after && !own->has_peer && !own->elsewhere && (next == NULL || own->serial < next->serial))
+            next = own;
+    if (next != NULL) {
+        *open = (struct net_main_open_port) {.serial = next->serial, .tcp = next->sock->socket.type == SOCK_STREAM_, .port = next->port};
+        open->any = next->wildcard && !next->has_local;
+        open->v6 = next->has_local ? next->v6 : next->host_addr_v6;
+        if (next->has_local)
+            memcpy(open->addr, next->local, 16);
+        else if (next->host_addr_set)
+            memcpy(open->addr, next->host_addr, 16);
+        else
+            loopback_bytes(open->v6, open->addr);
+    }
+    unlock(&main_lock);
+    return next != NULL;
+}
+
+int net_main_dup_open(uint32_t serial) {
+    int fd = -1;
+    struct net_main_sock *own;
+    lock(&main_lock, 0);
+    list_for_each_entry(&reachable, own, links)
+        if (own->serial == serial) {
+            socket_force_host_nonblock(own->sock);
+            fd = dup(own->sock->real_fd);
+            break;
+        }
+    unlock(&main_lock);
+    return fd;
 }
 
 static uint32_t let_go_locked(struct net_main_sock *own) {
@@ -347,6 +400,9 @@ void net_main_close(struct fd *sock) {
     struct net_main_sock *own = main_of(sock, false);
     if (own == NULL)
         return;
+    if (own->serial != 0)
+        net_stack_publish_yield(sock->socket.type == SOCK_STREAM_, own->port, own->serial);
+    const uint16_t port = own->serial != 0 ? own->port : 0;
     lock(&main_lock, 0);
     const uint32_t door = let_go_locked(own);
     list_remove(&own->links);
@@ -356,6 +412,8 @@ void net_main_close(struct fd *sock) {
         net_stack_door_close(door);
     free(own->pings);
     free(own);
+    if (port != 0)
+        net_stack_publish_port(port);
 }
 
 // Which link it is bound to (SO_BINDTODEVICE), 0 for none; false when that is one
@@ -418,6 +476,27 @@ static void own_address(struct fd *sock, bool v6, const struct sockaddr_storage 
         memcpy(src, bytes, 16);
 }
 
+// Whether there is anything here that is not the host's alone.
+static bool main_has(void) {
+    return net_vif_main() || net_nf_any(NULL, NET_NF_OUTPUT);
+}
+
+// Where it comes to from there. `err` is what main_way said, and the answer then is
+// NET_MAIN_HOSTS too for one that goes by the host as if there were no rules.
+static int main_path(const struct fd *sock, int err, uint8_t protocol, const struct net_vif_way *way, struct net_fwd_path *path) {
+    if (err == NET_MAIN_HOSTS && !net_nf_any(NULL, NET_NF_OUTPUT))
+        return err;
+    const bool hosts = err == NET_MAIN_HOSTS;
+    const struct net_fwd_who who = net_fwd_own(sock->socket.so_mark, hosts ? 0 : way->oif);
+    err = net_fwd_walk(path, protocol, &who);
+    if (!hosts)
+        return err;
+    if (err == _ENETUNREACH || err == _EHOSTUNREACH ||
+            (err == 0 && !path->translated && (path->kind == NET_FWD_MAIN || path->kind == NET_FWD_OUTSIDE)))
+        return NET_MAIN_HOSTS;
+    return err;
+}
+
 static void name_sock(struct net_main_sock *own, bool v6, const uint8_t *local, uint16_t local_port,
         const uint8_t *peer, uint16_t peer_port) {
     lock(&main_lock, 0);
@@ -477,7 +556,7 @@ bool net_main_ckpt_addr(struct fd *sock, void *addr, uint32_t *len) {
 }
 
 int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonblock, int *result) {
-    if (!sock_is_ours(sock) || (!net_vif_main() && main_of(sock, false) == NULL))
+    if (!sock_is_ours(sock) || (!main_has() && main_of(sock, false) == NULL))
         return 0;
     const bool tcp = sock->socket.type == SOCK_STREAM_;
     if (tcp && atomic_load(&sock->socket.net_tie) != NULL) {
@@ -491,7 +570,7 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
     if (tcp ? sock->socket.listening || !sock_tcp_unconnected(sock) : !sock_is_udp(sock) && !sock_is_icmp(sock))
         return 0;
     net_main_disconnected(sock);
-    if (!net_vif_main())
+    if (!main_has())
         return 0;
 
     uint8_t dst[16], src[16];
@@ -503,9 +582,9 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
     (void) getsockname(sock->real_fd, (struct sockaddr *) &host, &len);
     uint16_t own_port = 0;
     own_address(sock, v6, &host, src, &own_port);
-    struct net_vif_way way;
+    struct net_vif_way way = {0};
     int err = main_way(sock, v6, dst, src, 0, &way);
-    if (err == NET_MAIN_HOSTS)
+    if (err == NET_MAIN_HOSTS && (sock_is_icmp(sock) || port == 0 || !net_nf_any(NULL, NET_NF_OUTPUT)))
         return 0;
     *result = err;
     if (err < 0)
@@ -514,6 +593,7 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
         *result = _ECONNREFUSED;
         return 1;
     }
+    const int whose = err;
     struct net_main_sock *own = main_of(sock, true);
     *result = _ENOMEM;
     if (own == NULL)
@@ -535,6 +615,19 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
     struct net_stack_ends ends = {.oif = way.oif, .v6 = v6, .sport = own_port, .dport = port, .ttl = sock_ttl(sock, v6)};
     memcpy(ends.src, src, 16);
     memcpy(ends.dst, dst, 16);
+    struct net_fwd_path path = {.from = ends};
+    err = main_path(sock, whose, tcp ? IPPROTO_TCP : IPPROTO_UDP, &way, &path);
+    if (err == NET_MAIN_HOSTS)
+        return 0;
+    // (A datagram's is asked about again as it is sent.)
+    if (err < 0 && tcp) {
+        *result = err;
+        return 1;
+    }
+    if (whose == NET_MAIN_HOSTS && err == 0) {
+        memcpy(src, path.from.src, 16);
+        memcpy(ends.src, src, 16);
+    }
 
     if (!tcp) {
         // To the door that what comes from there comes by, for the host to let
@@ -555,16 +648,31 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
         return 2;
     }
 
-    if (way.local) {
+    if (path.kind == NET_FWD_OUTSIDE || (path.kind == NET_FWD_MAIN && whose == NET_MAIN_HOSTS)) {
+        // Sent elsewhere by a rule, where the host brings it.
+        const struct net_stack_ends *there = &path.ends;
+        uint16_t to_port = there->dport;
+        struct sockaddr_storage to;
+        uint_t to_len;
+        if (path.kind == NET_FWD_MAIN && net_main_listener(v6, there->dst, there->dport, &to, &to_len))
+            to_port = net_main_port(&to);
+        net_emul_write_addr(sock, addr, addr_len, v6, there->dst, to_port);
+        *result = sock_net_host_gate(addr);
+        if (*result < 0)
+            return 1;
+        name_sock(own, v6, src, own_port, dst, port);
+        return 2;
+    }
+    if (path.kind == NET_FWD_MAIN) {
         // To somebody here, whose accept() asks who this is.
         struct sockaddr_storage to;
         uint_t to_len;
         *result = _ECONNREFUSED;
-        if (!net_main_listener(v6, dst, port, &to, &to_len))
+        if (!net_main_listener(v6, path.ends.dst, path.ends.dport, &to, &to_len))
             return 1;
-        struct net_main_ends names_there = {.tcp = true, .v6 = v6, .far_port = own_port, .local_port = port};
-        memcpy(names_there.far, src, 16);
-        memcpy(names_there.local, dst, 16);
+        struct net_main_ends names_there = {.tcp = true, .v6 = v6, .far_port = own_port, .local_port = path.ends.dport};
+        memcpy(names_there.far, path.ends.src, 16);
+        memcpy(names_there.local, path.ends.dst, 16);
         *result = _ENOMEM;
         if (!net_main_name(local_host_port, &names_there))
             return 1;
@@ -576,7 +684,7 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
     }
     socket_force_host_nonblock(sock);
     name_sock(own, v6, src, own_port, dst, port);
-    *result = net_stack_connect(sock, &ends, nonblock);
+    *result = net_stack_connect_path(sock, &path, nonblock);
     return 1;
 }
 
@@ -726,7 +834,7 @@ static bool control_source(const struct msghdr *msg, bool v6, uint8_t src[16], i
 }
 
 int net_main_send(struct fd *sock, const struct msghdr *msg) {
-    if (!net_vif_main() || !sock_is_ours(sock) || !sock_is_udp(sock))
+    if (!main_has() || !sock_is_ours(sock) || !sock_is_udp(sock))
         return NET_MAIN_HOSTS;
     struct net_main_sock *own = main_of(sock, false);
     const bool connected = own != NULL && own->has_peer;
@@ -762,10 +870,12 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
     int oif = 0;
     if (!control_source(msg, v6, src, &oif))
         return NET_MAIN_HOSTS;
-    struct net_vif_way way;
+    struct net_vif_way way = {0};
     int err = main_way(sock, v6, dst, src, oif, &way);
-    if (err == NET_MAIN_HOSTS)
-        return connected && msg->msg_name == NULL ? _ENETUNREACH : NET_MAIN_HOSTS;
+    const int whose = err;
+    const int hosts = connected && msg->msg_name == NULL ? _ENETUNREACH : NET_MAIN_HOSTS;
+    if (err == NET_MAIN_HOSTS && (port == 0 || !net_nf_any(NULL, NET_NF_OUTPUT)))
+        return hosts;
     if (err < 0)
         return err;
     // What became of an earlier one is said first.
@@ -781,6 +891,13 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
     }
     if (own_port == 0)
         own_port = host_port(sock, &host);
+    struct net_fwd_path path = {.from = {.oif = way.oif, .v6 = v6, .sport = own_port, .dport = port, .ttl = sock_ttl(sock, v6)}};
+    memcpy(path.from.src, src, 16);
+    memcpy(path.from.dst, dst, 16);
+    if (!net_stack_udp_known(&path))
+        err = main_path(sock, whose, IPPROTO_UDP, &way, &path);
+    if (err == NET_MAIN_HOSTS)
+        return hosts;
 
     size_t len = sock_iov_requested(msg->msg_iov, (size_t) msg->msg_iovlen);
     uint8_t *whole = NULL;
@@ -793,16 +910,15 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
         for (size_t i = 0; i < (size_t) msg->msg_iovlen; at += msg->msg_iov[i++].iov_len)
             memcpy(whole + at, msg->msg_iov[i].iov_base, msg->msg_iov[i].iov_len);
     }
-    struct net_stack_ends ends = {.oif = way.oif, .v6 = v6, .sport = own_port, .dport = port, .ttl = sock_ttl(sock, v6)};
-    memcpy(ends.src, src, 16);
-    memcpy(ends.dst, dst, 16);
-    if (way.local) {
-        // (Nobody there: that is for the next call to say, and only of a peer.)
-        if (net_stack_udp_here(&ends, data, len) == _ECONNREFUSED)
-            net_main_dgram_error(v6, src, own_port, dst, port, ECONNREFUSED);
-    } else {
-        err = net_stack_udp_send(&ends, data, len);
-    }
+    // (Nobody there: that is for the next call to say, and only of a peer.)
+    if (err == 0 && path.kind == NET_FWD_MAIN && !path.translated)
+        err = net_stack_udp_here(&path.from, data, len);
+    else if (err == 0)
+        err = net_stack_udp_path(&path, data, len);
+    if (err == _ECONNREFUSED)
+        net_main_dgram_error(v6, path.from.src, own_port, dst, port, ECONNREFUSED);
+    if (err == _ECONNREFUSED || err == _EHOSTUNREACH || err == _ETIMEDOUT)
+        err = 0;
     free(whole);
     return err < 0 ? err : (int) len;
 }
@@ -890,6 +1006,13 @@ int net_main_send_icmp(struct fd *sock, const struct iovec *iov, size_t count, c
     int err = main_way(sock, v6, dst, src, 0, &way);
     if (err == NET_MAIN_HOSTS || err < 0)
         return err;
+    struct net_fwd_path path = {.from = {.oif = way.oif, .v6 = v6, .ttl = sock_ttl(sock, v6)}};
+    memcpy(path.from.src, src, 16);
+    memcpy(path.from.dst, dst, 16);
+    err = main_path(sock, 0, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, &way, &path);
+    if (err == _EPERM)
+        return err;
+    const bool nobody = err < 0;
     const size_t len = sock_iov_requested(iov, count);
     if (len < 8)
         return _EINVAL;
@@ -924,14 +1047,13 @@ int net_main_send_icmp(struct fd *sock, const struct iovec *iov, size_t count, c
     memcpy(ping->local, src, 16);
     unlock(&main_lock);
     free(pings);
-    if (way.local) {
-        // Its own answer, which comes at once.
+    if (nobody) {
+        err = 0;
+    } else if (path.kind == NET_FWD_MAIN || path.kind == NET_FWD_NS) {
+        // Its answer, which comes at once.
         net_main_icmp_arrived(v6, msg, len, dst, src, 64);
     } else {
-        struct net_stack_ends ends = {.oif = way.oif, .v6 = v6, .ttl = sock_ttl(sock, v6)};
-        memcpy(ends.src, src, 16);
-        memcpy(ends.dst, dst, 16);
-        err = net_stack_icmp_send(&ends, msg, len);
+        err = net_stack_icmp_path(&path, msg, len);
     }
     free(msg);
     return err < 0 ? err : (int) len;

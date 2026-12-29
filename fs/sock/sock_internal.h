@@ -179,6 +179,7 @@ struct audit_features_ {
 #define IFLA_BROADCAST_ 2
 #define IFLA_IFNAME_ 3
 #define IFLA_MTU_ 4
+#define IFLA_MASTER_ 10
 #define IFLA_TXQLEN_ 13
 #define IFLA_OPERSTATE_ 16
 #define IFLA_CARRIER_ 33
@@ -804,7 +805,7 @@ void sock_trace_iov_preview(struct fd *sock, const struct iovec *iov, size_t iov
 bool sock_net_private_inet(const struct fd *sock);
 unsigned net_vif_linux_flags(const struct net_vif_info *vif);
 int sock_net_dest_gate(const struct fd *sock, const void *addr);
-struct net_stack_ends;
+struct net_fwd_path;
 // What it was told to send with (IP_TTL, IPV6_UNICAST_HOPS), or 0.
 uint8_t sock_ttl(struct fd *sock, bool v6);
 bool net_emul_addr_bytes(const void *addr, uint8_t out[16]);
@@ -815,10 +816,9 @@ int sock_net_private_bind(struct fd *sock, void *addr, size_t addr_len);
 bool sock_net_emul_dgram(const struct fd *sock);
 int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard);
 void net_emul_release(struct fd *sock);
-int net_emul_route(const struct fd *sock, const void *dest, struct net_namespace **to,
-        bool *v6, uint8_t src[16], uint8_t dst[16], int *oif);
+int net_emul_route(const struct fd *sock, const void *dest, bool *v6, uint8_t src[16], uint8_t dst[16]);
 void net_emul_connected(struct fd *sock, bool v6, const uint8_t *src, const uint8_t *dst);
-int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting, struct net_stack_ends *ends);
+int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting, struct net_fwd_path *path);
 void net_emul_listening(const struct fd *sock);
 uint32_t net_emul_id_of(const void *addr, uint_t addr_len);
 void net_emul_from_host(const struct fd *sock, void *addr, uint_t *addr_len);
@@ -842,7 +842,7 @@ enum net_emul_to {
     NET_EMUL_TO_STACK,
 };
 int net_emul_send_dest(struct fd *sock, bool have_addr, void *addr, uint_t *addr_len,
-        enum net_emul_to *to, struct net_stack_ends *ends);
+        enum net_emul_to *to, struct net_fwd_path *path);
 // `src` and `dst` are what an ICMPv6 one covers besides.
 void net_emul_icmp_set_checksum(uint8_t *msg, size_t len, bool v6, const uint8_t *src, const uint8_t *dst);
 void net_emul_icmp_open(struct fd *sock);
@@ -871,6 +871,9 @@ int netlink_append_nlmsg(struct fd *sock, uint16_t type, uint16_t flags,
 int netlink_append_error(struct fd *sock, uint32_t seq,
         const struct nlmsghdr_ *req, int err_code);
 int netlink_append_done(struct fd *sock, uint32_t seq);
+void netlink_append_break(struct fd *sock);
+bool netlink_ns_capable(struct user_namespace *user_ns, unsigned cap);
+struct user_namespace *net_ns_owner(const struct net_namespace *ns);
 int netlink_append_done_ex(struct fd *sock, uint32_t seq, uint16_t flags, int32_t status);
 bool inet_bind_info_from_sockaddr(const struct sockaddr *sa, struct inet_bind_info *info);
 bool sock_host_v6only(struct fd *sock);

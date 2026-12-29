@@ -35,19 +35,21 @@ struct fd;
 //   - an abstract AF_UNIX name is the namespace's own: it neither finds nor
 //     collides with one bound outside. Pathname sockets are the
 //     filesystem's, as on Linux.
-//   - netlink: the route family answers for "lo" and the namespace's veth
-//     and dummy links (fs/net_vif.h), and takes RTM_NEWLINK/SETLINK/DELLINK,
+//   - netlink: the route family answers for "lo" and the namespace's veths,
+//     bridges, tuns and dummies (fs/net_vif.h), and takes RTM_NEWLINK/SETLINK/DELLINK,
 //     RTM_NEWADDR/DELADDR and RTM_NEWROUTE/DELROUTE for them from whoever has
 //     CAP_NET_ADMIN over the namespace; nothing is pushed to it, about the
 //     host's interfaces or its own; the socket-diag family lists nothing.
 //   - the interface ioctls know "lo" and those links.
 //
-// A veth's two ends may be in two private namespaces (never the initial
-// one), and then a TCP or UDP socket in one reaches a listener in the other
-// at an address the far end has, and ping is answered from there: the
-// emulated sockets above, with each binding knowing its address and the
-// namespace a destination resolves to (net_vif_resolve). Nothing is
-// forwarded beyond the far end of one veth.
+// A veth's ends may be in any two namespaces, the initial one included, and
+// either may be a bridge's port. A TCP or UDP socket in one namespace reaches a
+// listener in another, or the world outside, along the routes and links between
+// them, through whichever forward (net.ipv4.ip_forward), and past the rules of
+// each (fs/net_nf.h), which may drop it or translate its addresses. It is
+// connections that travel so, not packets: fs/net_fwd.h walks the way once, when
+// one is made, and the emulated sockets above, the host's or fs/net_stack.c's
+// are then joined directly.
 //
 // /proc/net and /sys/class/net describe the reader's own namespace, like
 // everything else here that lists interfaces.
@@ -65,6 +67,7 @@ struct net_namespace {
     struct net_sysctls *_Atomic sysctls;
     _Atomic unsigned tcp_congestion;
     _Atomic long ping_group[2];
+    struct net_nf *_Atomic nf;      // its nf_tables (fs/net_nf.h), NULL for none
 };
 
 // NULL-is-initial pointers throughout: retain and release accept NULL.

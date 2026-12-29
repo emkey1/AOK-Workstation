@@ -1,6 +1,7 @@
 #include <limits.h>
 #include "fs/fasync.h"
 #include "fs/sock/sock_internal.h"
+#include "fs/net_fwd.h"
 #include "fs/net_stack.h"
 
 #ifndef IOV_MAX
@@ -679,7 +680,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     }
     // Loopback in a private network namespace: as in sendto.
     bool net_emul_drop = false, to_stack = false;
-    struct net_stack_ends ends;
+    struct net_fwd_path path;
     // Connected to port 0, which the host could only stand in for: Linux
     // sends to port 0, where nothing listens, so this is sent as far as the
     // sender is told, and nothing reaches the stand-in (sys_connect_common).
@@ -688,7 +689,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     if (sock->socket.net_emul && !sock->socket.net_emul_icmp) {
         enum net_emul_to to;
         uint_t name_len = msg.msg_name != NULL ? msg.msg_namelen : 0;
-        int emul_err = net_emul_send_dest(sock, msg.msg_name != NULL, &msg_name, &name_len, &to, &ends);
+        int emul_err = net_emul_send_dest(sock, msg.msg_name != NULL, &msg_name, &name_len, &to, &path);
         if (emul_err < 0)
             return emul_err;
         net_emul_drop = to == NET_EMUL_TO_NOBODY;
@@ -780,7 +781,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             at += msg_iov[i].iov_len;
         }
         if (to_stack) {
-            err = net_stack_udp_send(&ends, whole, total);
+            err = net_stack_udp_path(&path, whole, total);
             if (err == 0)
                 err = (int_t) total;
         } else {

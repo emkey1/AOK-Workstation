@@ -128,23 +128,28 @@ with `PrivateTmp=`, `ProtectSystem=`, `ProtectHome=`, `ProtectProc=` or
 under them, and `/proc/sys/kernel/domainname` to get right, and all of
 logind, resolved, networkd, udevd and userdbd run inside one on Arch.
 
-So sandboxes run, and since the build after 580 so do containers, less their
-network. `unshare -m`, `-U`, `-r`, `-p` and
+So sandboxes run, and since the build after 580 so do containers. `unshare -m`, `-U`, `-r`, `-p` and
 `-n` work, for an ordinary user too; so does `bwrap` with everything Codex
-asks of it, and `codex sandbox -- /bin/echo x` prints `x`. As root,
-`podman run --network=host` starts a container, with crun or with runc, and
-`podman build` makes an image. What stood in the way at the end was small and
+asks of it, and `codex sandbox -- /bin/echo x` prints `x`. `podman run` starts a
+container, with crun or with runc, as root or not, and `podman build` makes an image;
+a native root does it from its companion. What stood in the way at the end was small and
 particular: the top of `/proc` has to be inode 1, or runc takes it for a forgery;
 the runtime's own program, bound read-only, has to say that it is read-only; and
 the list of devices a container may open is a program in the kernel, so there is a
-`bpf` that runs that one kind and no other (`kernel/bpf.c`). Podman's default
-network is what is missing: it wants a bridge, NAT and packet filters, and those are
-not here. Nobody has tried rootless Podman or Docker's daemon. Three other things
-containers want arrived after 578: control groups that keep a memory limit, freeze
-and kill, overlay mounts (Chapter 18), and a way out. What a namespace can be given is a veth pair to another namespace, so
-that two sandboxes talk to each other over 10.0.0.1 and 10.0.0.2 and nothing goes
-further than the far end of the pair; a dummy link; or, since 580, a tun or tap,
-with which pasta connects it to the machine's network (Section 19.8).
+`bpf` that runs that one kind and no other (`kernel/bpf.c`). Nobody has tried
+Docker's daemon.
+
+A container's network was the last piece: a bridge, one end of a veth pair in the
+machine's own network, address translation and packet filters. AOK has no packets to
+filter. A guest's connection is a host socket, or two emulated ones joined, so what
+is forwarded here is the *connection*: when one is made, `fs/net_fwd.c` walks the way
+its first packet would take, namespace by namespace, by each one's routes and past
+each one's nftables rules, which may translate or drop it, and then the two ends are
+joined directly. It costs nothing per byte, and it is where the gap is: a rule is
+asked once for each connection, never for what follows, and a counter counts
+connections. `iptables` works because Alpine's and Debian's are nftables underneath.
+Beside bridges, veths and dummies there are, since 580, tuns and taps, with which
+pasta connects a namespace to the machine's network without root (Section 19.8).
 
 This is not a missing feature with a ticket. The absence runs through the design
 — Chapter 10's task model, Chapter 16's global mount table, Chapter 21's

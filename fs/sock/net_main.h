@@ -84,6 +84,17 @@ void net_main_icmp_arrived(bool v6, const uint8_t *msg, size_t len, const uint8_
 void net_main_icmp_error(bool v6, uint16_t id, const uint8_t *dst, int error);
 uint16_t net_main_port(const void *addr);
 void net_main_no_delay(int fd);
+bool net_main_is_loopback(const void *addr);
+// The next that can be reached after the one with this number, 0 for the first; and
+// another descriptor of its host socket, or -1.
+struct net_main_open_port {
+    uint32_t serial;
+    bool tcp, v6, any;
+    uint8_t addr[16];
+    uint16_t port;
+};
+bool net_main_next_open(uint32_t after, struct net_main_open_port *open);
+int net_main_dup_open(uint32_t serial);
 // The host's loopback, as an address of one family.
 void net_main_loopback(bool v6, uint16_t port, struct sockaddr_storage *addr, uint_t *len);
 // ...and as `sock` has to be given it: an IPv6 socket has its own way to say an

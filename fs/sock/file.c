@@ -2,6 +2,7 @@
 #include <sys/event.h>
 #endif
 #include "fs/sock/sock_internal.h"
+#include "fs/net_fwd.h"
 #include "fs/net_stack.h"
 
 lock_t peer_lock = LOCK_INITIALIZER;
@@ -1035,10 +1036,10 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
         return net_emul_icmp_send(fd, buf, size, NULL);
     if (fd->socket.net_emul && sock_net_emul_dgram(fd)) {
         enum net_emul_to to;
-        struct net_stack_ends ends;
-        int emul_err = net_emul_send_dest(fd, false, &emul_dest, &emul_dest_len, &to, &ends);
+        struct net_fwd_path path;
+        int emul_err = net_emul_send_dest(fd, false, &emul_dest, &emul_dest_len, &to, &path);
         if (emul_err == 0 && to == NET_EMUL_TO_STACK)
-            emul_err = net_stack_udp_send(&ends, buf, size);
+            emul_err = net_stack_udp_path(&path, buf, size);
         if (emul_err < 0)
             return emul_err;
         if (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_STACK)
