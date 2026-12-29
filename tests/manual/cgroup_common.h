@@ -101,13 +101,15 @@ static void reads(const char *rel, const char *want) {
 }
 
 // The number after `key` in a file of "key number" lines, or -1.
-static long field(const char *rel, const char *key) {
+// long long: a guest that has used 2,147 seconds of processor is past a 32-bit
+// long in microseconds, which i386's suite is when it compiles every test.
+static long long field(const char *rel, const char *key) {
     const char *text = get(rel);
     size_t len = strlen(key);
     for (const char *line = text; line != NULL && *line != '\0'; line = strchr(line, '\n')) {
         line += *line == '\n';
         if (strncmp(line, key, len) == 0 && line[len] == ' ')
-            return atol(line + len + 1);
+            return atoll(line + len + 1);
     }
     return -1;
 }
