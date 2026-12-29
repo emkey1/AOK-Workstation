@@ -203,6 +203,11 @@ static void vif_routes_drop_locked(struct net_namespace *ns, int index, int v6, 
 static struct net_vif_event *vif_tell_locked(enum net_vif_news news, struct net_namespace *ns, const struct net_vif *vif);
 
 static void vif_free_locked(struct net_vif *vif) {
+    // The far end outlives this one by a moment, and is still described.
+    if (vif->peer != NULL) {
+        vif->peer->peer = NULL;
+        vif->peer = NULL;
+    }
     // Its ports are ports no more.
     struct net_vif *port;
     list_for_each_entry(&vifs, port, links) {
