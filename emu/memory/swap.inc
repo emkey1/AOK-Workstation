@@ -897,6 +897,16 @@ static int swap_fault_page_locked(struct mem *mem, page_t page) {
                     atomic_store_explicit(&e->swap_state, PT_RESIDENT, memory_order_release);
                 }
             }
+#if ENGINE_JIT
+            // Code translated while these pages were out ends in the fault its
+            // fetch met, and would meet it for ever: QEMU's own CPU loop hung
+            // so, in the code it had made. A block that ran into the first page
+            // starts in the one below it, as for pt_set_flags. What was made
+            // before they went out is dropped with it, and made again.
+            jit_invalidate_range(mem->mmu.jit, base > 0 ? base - 1 : 0, base + swap_pages_per_frame());
+            if (page < base || page >= base + swap_pages_per_frame())
+                jit_invalidate_range(mem->mmu.jit, page > 0 ? page - 1 : 0, page + 1);
+#endif
             // An entry an mremap moved out of this frame is not adjacent any
             // more, so this loop does not reach it and it stays PT_SWAPPED.
             // That is now a hint that is merely stale rather than a bug: its

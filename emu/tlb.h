@@ -103,7 +103,9 @@ struct tlb {
     // exec_ok_page (page + 1, 0 for none) is the last page found executable,
     // valid while mmu->changes still equals exec_ok_changes. At the end so the
     // generated offsets of everything above stay put.
-    bool fetch_denied;
+    // fetch_failed: one failed, for either reason, since this was last cleared
+    // (jit_block_compile_common).
+    bool fetch_denied, fetch_failed;
     page_t exec_ok_page;
     uint64_t exec_ok_changes;
 };

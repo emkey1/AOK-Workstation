@@ -147,9 +147,9 @@ CONFIGS="zram zswap memguard features"
 config_tests() {
     case "$1" in
         # A pool and NO file, so nothing can reach flash.
-        zram)     echo zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim,zram_refill,zswap_early,swap_thrash_guard ;;
+        zram)     echo zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim,zram_refill,zswap_early,swap_thrash_guard,swap_code_page ;;
         # The compressed tier in front of a real swap file.
-        zswap)    echo swap_roundtrip,zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim,zswap_early,swap_thrash_guard ;;
+        zswap)    echo swap_roundtrip,zswap_roundtrip,zswap_fork_cow,zram_idle_reclaim,zswap_early,swap_thrash_guard,swap_code_page ;;
         # The growth guard only exists when there is a budget to be near the end of.
         memguard) echo mem_guard_small_growth ;;
         # A second fakefs mount, so rename across devices is really across; the two

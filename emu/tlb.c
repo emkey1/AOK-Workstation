@@ -632,16 +632,18 @@ bool tlb_fetch(struct tlb *tlb, guest_addr_t addr, void *out, unsigned size) {
         if (tlb->exec_ok_page == page + 1 && tlb->exec_ok_changes == changes)
             continue;
         if (!mmu_page_executable(tlb->mmu, page)) {
-            tlb->fetch_denied = true;
+            tlb->fetch_denied = tlb->fetch_failed = true;
             tlb->segfault_addr = page == first ? addr : (guest_addr_t) page << PAGE_BITS;
             return false;
         }
         tlb->exec_ok_page = page + 1;
         tlb->exec_ok_changes = changes;
     }
-    if (fetch_snapshot.active)
-        return tlb_fetch_snapshotted(tlb, addr, out, size);
-    return tlb_read(tlb, addr, out, size);
+    bool ok = fetch_snapshot.active ? tlb_fetch_snapshotted(tlb, addr, out, size) :
+            tlb_read(tlb, addr, out, size);
+    if (!ok)
+        tlb->fetch_failed = true;
+    return ok;
 }
 
 void tlb_free(struct tlb *tlb) {

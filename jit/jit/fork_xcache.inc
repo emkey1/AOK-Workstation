@@ -141,7 +141,7 @@ static struct jit_block *jit_inherit(struct jit *jit, guest_addr_t ip) {
         if (trylockr(&pmem->lock) == 0) {
             if (trylock(&pjit->lock) == 0) {
                 struct jit_block *block = jit_lookup(pjit, ip);
-                if (block != NULL && !block->is_jetsam && jit_same_code(mem, pmem, block))
+                if (block != NULL && !block->is_jetsam && !block->fetch_failed && jit_same_code(mem, pmem, block))
                     copy = jit_block_clone(block);
                 unlock(&pjit->lock);
             }
@@ -164,7 +164,7 @@ static struct jit_block *jit_inherit(struct jit *jit, guest_addr_t ip) {
 // arriving from another address space did not go through.
 static void jit_donate(struct jit *jit, const struct jit_block *block) {
     struct jit_lineage *origin = jit->origin;
-    if (origin == NULL || !jit_inherit_enabled())
+    if (origin == NULL || block->fetch_failed || !jit_inherit_enabled())
         return;
     pthread_mutex_lock(&origin->lock);
     struct jit *pjit = origin->jit;
@@ -360,7 +360,7 @@ static struct jit_block *jit_xcache_lookup(guest_addr_t ip, struct tlb *tlb) {
 }
 
 static void jit_xcache_store(const struct jit_block *block, struct tlb *tlb) {
-    if (block->no_share || jit_block_end(block) < block->addr)
+    if (block->no_share || block->fetch_failed || jit_block_end(block) < block->addr)
         return;
     unsigned len = (unsigned) (jit_block_end(block) - block->addr + 1) + XC_TAIL;
     size_t cost = xc_cost(block, len);

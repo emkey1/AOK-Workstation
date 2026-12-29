@@ -157,6 +157,11 @@ struct jit_block {
     // (jit.c): an hle_call gadget, chosen by which library the mapping is, or
     // a block carrying ISH_JIT_PROFILE's counters.
     bool no_share;
+    // Made while a page of its code was not there: it ends in that fault, or
+    // was made without looking past it. This address space drops it when the
+    // page comes (swap_fault_page_locked, pt_unmap, pt_set_flags); a copy in
+    // another, where the page may be there already, would fault for ever.
+    bool fetch_failed;
     // The code[] slot holding this block's own address (i386 call gadgets),
     // or 0; a copy of the block must point it at itself.
     unsigned patch_ip;

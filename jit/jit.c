@@ -465,6 +465,7 @@ static struct jit_block *jit_block_compile_common(guest_addr_t ip, struct tlb *t
     // HLE (jit/hle.c): if this block starts at a fingerprinted libc function
     // and the feature is enabled, the whole block is one hle_call gadget --
     // skip per-instruction translation entirely.
+    tlb->fetch_failed = false;
     bool hle_block = (arm64 || riscv64) && hle_try_emit(&state, tlb, ip, riscv64);
     while (!hle_block) {
         if (!gen_step(&state, tlb))
@@ -515,6 +516,7 @@ static struct jit_block *jit_block_compile_common(guest_addr_t ip, struct tlb *t
     else
         assert(state.ip - ip <= PAGE_SIZE);
     state.block->no_share = hle_block || state.jitprof != NULL;
+    state.block->fetch_failed = tlb->fetch_failed;
     return state.block;
 }
 
