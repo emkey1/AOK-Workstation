@@ -171,6 +171,10 @@ What you get:
   `ssh -o ProxyCommand='tailscale nc %h %p' user@host` for `ssh`. `ping` and the
   rest see nothing of the tailnet; `tailscale ping host` does.
 - `tailscale file cp`, `tailscale file get` and `tailscale serve --tcp` work.
+- **Tailscale SSH:** after `tailscale set --ssh`, `ssh root@my-ipad` from another
+  of your machines gets a shell, with no `sshd` and no key. The user has to exist
+  in the root you are running, or it answers "tailnet policy does not permit you
+  to SSH as user". Tailscale may ask you to approve the login in a browser.
 
 Things worth knowing:
 
