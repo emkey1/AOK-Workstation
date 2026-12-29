@@ -1066,7 +1066,8 @@ static bool hle_copy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_
     if (dst == src || n == 0)
         return true;
     if (dst < src || src + n <= dst) {
-        // Forward: safe when dst is below src or the ranges don't overlap.
+        // Forward: safe when dst is below src or the ranges don't overlap. A
+        // span may still overlap itself, hence memmove and not memcpy.
         while (n > 0) {
             uint64_t span = n;
             uint64_t sp = hle_to_page_end(src), dp = hle_to_page_end(dst);
@@ -1076,12 +1077,12 @@ static bool hle_copy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_
             if (sh == NULL) return hle_fault(cpu, tlb, entry_ip, false);
             void *dh = __tlb_write_ptr(tlb, dst);
             if (dh == NULL) return hle_fault(cpu, tlb, entry_ip, true);
-            memcpy(dh, sh, span);
+            memmove(dh, sh, span);
             src += span; dst += span; n -= span;
         }
     } else {
         // Overlapping with dst above src: copy back-to-front, still one
-        // native memcpy per (min-aligned) span.
+        // native memmove per (min-aligned) span.
         guest_addr_t s = src + n, d = dst + n;
         while (n > 0) {
             // Span backward is bounded by each address's offset within its
