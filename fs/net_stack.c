@@ -99,6 +99,8 @@
 #define QUIET_MS 75000
 // How much is read ahead of a guest that does not read.
 #define WIRE_AHEAD 262144
+// And what goes the other way before anybody else has a turn.
+#define WIRE_TURN 262144
 #define FLOWS_MAX 512
 #define FLOW_ASKED_MS 30000
 #define FLOW_ANSWERED_MS 180000
@@ -211,6 +213,8 @@ struct publish {
     uint16_t port;              // network order
     uint32_t serial;
     int fd;
+    bool rests;                 // until `rested_at`: there was no descriptor to be had
+    uint32_t rested_at;
 };
 
 struct listener {
@@ -634,7 +638,10 @@ static void wire_read(struct conn *conn) {
 }
 
 // And what the guest has. The rest is held when the host takes no more.
+// (Somebody here may take it as fast as it comes, and the lock is held: after its turn
+// there is more to be read from `fd`, which our thread waits for as ever.)
 static void wire_write(struct conn *conn) {
+    size_t sent = 0;
     while (conn->wire >= 0 && !conn->tx_fin) {
         if (conn->held_len != 0) {
             const ssize_t n = send(conn->wire, conn->held + conn->held_at, conn->held_len, MSG_DONTWAIT);
@@ -653,8 +660,11 @@ static void wire_write(struct conn *conn) {
             }
             conn->held_at += (size_t) n;
             conn->held_len -= (size_t) n;
+            sent += (size_t) n;
             continue;
         }
+        if (sent >= WIRE_TURN)
+            return;
         if (conn->tx_end) {
             (void) shutdown(conn->wire, SHUT_WR);
             conn->tx_fin = true;
@@ -2151,15 +2161,23 @@ void net_stack_publish_yield(bool tcp, uint16_t port, uint32_t serial) {
     unlock(&stack_lock);
 }
 
+static bool addr_is_loopback(bool v6, const uint8_t *addr) {
+    static const uint8_t lo6[16] = {[15] = 1};
+    return v6 ? memcmp(addr, lo6, 16) == 0 : addr[0] == 127;
+}
+
 // Do the rules send what comes for this port of the machine's into a namespace?
-// `addr` is the one it is for, or NULL for any.
-static bool publish_probe(bool tcp, bool v6, const uint8_t *addr, uint16_t port) {
+// `addr` is the one it is for, or NULL for any. When a program here has the port
+// (`shared`) they are to do so wherever it comes from: who takes a connection cannot
+// give it to the other one, and it is better off with a server that is there.
+static bool publish_probe(bool tcp, bool v6, const uint8_t *addr, uint16_t port, bool shared) {
     static const uint8_t far4[16] = {192, 0, 2, 1}, far6[16] = {0x20, 1, 0xd, 0xb8, [15] = 1};
     static const uint8_t lo4[16] = {127, 0, 0, 1}, lo6[16] = {[15] = 1};
     struct host_reach reach = {0};
-    const bool outside = host_reaches(v6, v6 ? far6 : far4, &reach);
+    const bool outside = host_reaches(v6, v6 ? far6 : far4, &reach) && (addr == NULL || !addr_is_loopback(v6, addr));
+    bool any = false;
     for (int from_here = 0; from_here < 2; from_here++) {
-        if (addr == NULL && !from_here && !outside)
+        if (!from_here && !outside)
             continue;
         struct net_fwd_path path = {.from = {.v6 = v6, .sport = PP_HTONS(40000), .dport = port}};
         memcpy(path.from.dst, addr != NULL ? addr : from_here ? (v6 ? lo6 : lo4) : reach.src, 16);
@@ -2167,9 +2185,11 @@ static bool publish_probe(bool tcp, bool v6, const uint8_t *addr, uint16_t port)
             memcpy(path.from.src, v6 ? far6 : far4, 16);
         const struct net_fwd_who who = {.arrives = !from_here, .oif = from_here ? 0 : (int) reach.ifindex};
         if (net_fwd_walk(&path, tcp ? IP_PROTO_TCP : IP_PROTO_UDP, &who) == 0 && path.kind == NET_FWD_NS)
-            return true;
+            any = true;
+        else if (shared)
+            return false;
     }
-    return false;
+    return any;
 }
 
 static void publish_add(bool tcp, bool v6, uint16_t port, uint32_t serial, int fd) {
@@ -2198,7 +2218,7 @@ static void publish_sync(void) {
         bool known = false;
         list_for_each_entry(&publishes, publish, links)
             known |= publish->serial == open.serial && (publish->wanted = true);
-        if (!known && publish_probe(open.tcp, open.v6, open.any ? NULL : open.addr, open.port)) {
+        if (!known && publish_probe(open.tcp, open.v6, open.any ? NULL : open.addr, open.port, true)) {
             const int fd = net_main_dup_open(open.serial);
             if (fd >= 0)
                 publish_add(open.tcp, open.v6, open.port, open.serial, fd);
@@ -2219,7 +2239,7 @@ static void publish_sync(void) {
                 else
                     own = publish;
             }
-            if (taken || !publish_probe(tcp, false, NULL, port))
+            if (taken || !publish_probe(tcp, false, NULL, port, false))
                 continue;
             if (own != NULL) {
                 own->wanted = true;
@@ -2268,15 +2288,23 @@ static bool publish_path(const struct publish *publish, const struct sockaddr_st
     return net_fwd_walk(path, publish->tcp ? IP_PROTO_TCP : IP_PROTO_UDP, &who) == 0 && path->kind == NET_FWD_NS;
 }
 
+#define PUBLISH_REST_MS 200
+
 static bool publish_accept(struct publish *publish) {
-    for (;;) {
+    for (int i = 0; i < 64; i++) {
         struct sockaddr_storage client, here;
         socklen_t len = sizeof(client), here_len = sizeof(here);
         const int fd = accept(publish->fd, (struct sockaddr *) &client, &len);
         if (fd < 0 && (errno == EINTR || errno == ECONNABORTED))
             continue;
+        if (fd < 0 && (errno == EMFILE || errno == ENFILE)) {
+            // It stays there to be taken, and saying so all the time is no help.
+            publish->rests = true;
+            publish->rested_at = sys_now() + PUBLISH_REST_MS;
+            return true;
+        }
         if (fd < 0)
-            return errno == EAGAIN || errno == EWOULDBLOCK || errno == EMFILE || errno == ENFILE;
+            return errno == EAGAIN || errno == EWOULDBLOCK;
         struct net_fwd_path path;
         struct conn *conn = conn_new();
         if (conn == NULL) {
@@ -2295,6 +2323,7 @@ static bool publish_accept(struct publish *publish) {
         }
         conn->look = true;
     }
+    return true;
 }
 
 static bool publish_receive(struct publish *publish) {
@@ -2904,10 +2933,17 @@ static void *stack_thread(void *UNUSED(arg)) {
         list_for_each_entry(&flows, flow, links)
             if (flow->fd >= 0 && count < room)
                 fds[count++] = (struct pollfd) {.fd = flow->fd, .events = POLLIN};
-        list_for_each_entry(&publishes, publish, links)
+        uint32_t now = sys_now();
+        int rest = -1;
+        list_for_each_entry(&publishes, publish, links) {
+            if (publish->rests && (int32_t) (publish->rested_at - now) > 0) {
+                rest = PUBLISH_REST_MS;
+                continue;
+            }
+            publish->rests = false;
             if (count < room)
                 fds[count++] = (struct pollfd) {.fd = publish->fd, .events = POLLIN};
-        uint32_t now = sys_now();
+        }
         const bool tcp = tcp_active_pcbs != NULL, waiting = tcp_tw_pcbs != NULL;
         const bool slow = traffic_ever && now - traffic_at < QUIET_MS;
         if (!tcp && !waiting)
@@ -2916,9 +2952,12 @@ static void *stack_thread(void *UNUSED(arg)) {
             slow_at = now;
         // (Those that only wait for their time to pass can wait for a while.)
         const uint32_t step = tcp ? TCP_TMR_INTERVAL : 5000;
-        int timeout = -1;
-        if (tcp || waiting)
-            timeout = now - tcp_at >= step ? 0 : (int) (step - (now - tcp_at));
+        int timeout = rest;
+        if (tcp || waiting) {
+            const int until = now - tcp_at >= step ? 0 : (int) (step - (now - tcp_at));
+            if (timeout < 0 || until < timeout)
+                timeout = until;
+        }
         if (slow) {
             int until = now - slow_at >= 1000 ? 0 : (int) (1000 - (now - slow_at));
             if (timeout < 0 || until < timeout)

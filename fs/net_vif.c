@@ -28,6 +28,7 @@ struct net_vif {
     struct net_vif *peer;       // a veth's other end
     struct net_vif *master;     // the bridge it is a port of
     int saved_master;           // its number, while a session is being restored
+    int saved_peer;             // ...and its other end's
     struct tun *tun;            // a tun's or tap's. Owns a reference.
     int disable_ipv6;           // net.ipv6.conf.NAME.disable_ipv6
     int conf[NET_VIF_CONFS];    // and the rest of it, and net.ipv4.conf.NAME
@@ -636,6 +637,11 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
         return _ENODEV;
     }
     struct net_namespace *where = change->move ? change->to_ns : ns;
+    // (A bridge stays with its ports.)
+    if (vif->kind == NET_VIF_BRIDGE && where != ns) {
+        unlock(&vif_lock);
+        return _EINVAL;
+    }
     char name[NET_VIF_NAME_MAX];
     if (change->name != NULL && change->name[0] != '\0' && strcmp(change->name, vif->name) != 0)
         vif_expand_name_locked(where, change->name, name);
@@ -1689,7 +1695,7 @@ static int vif_ckpt_link_locked(struct ckpt_blob_rd *in) {
     struct net_vif_addr addrs[NET_VIF_MAX_ADDRS];
     ckpt_blob_get(in, &saved, sizeof(saved));
     if (in->bad || saved.n_addrs < 0 || saved.n_addrs > NET_VIF_MAX_ADDRS || saved.index < VIF_FIRST_IN_MAIN ||
-            saved.kind < 0 || saved.kind > NET_VIF_BRIDGE || vif_find_locked(NULL, saved.index, NULL) != NULL)
+            saved.kind < NET_VIF_VETH || saved.kind > NET_VIF_BRIDGE || vif_find_locked(NULL, saved.index, NULL) != NULL)
         return _EINVAL;
     ckpt_blob_get(in, addrs, (size_t) saved.n_addrs * sizeof(addrs[0]));
     if (in->bad)
@@ -1711,14 +1717,19 @@ static int vif_ckpt_link_locked(struct ckpt_blob_rd *in) {
     vif->n_addrs = saved.n_addrs;
     memcpy(vif->addrs, addrs, (size_t) saved.n_addrs * sizeof(addrs[0]));
     memcpy(vif->conf, saved.conf, sizeof(vif->conf));
-    // (The second of a pair, or of a bridge and its port, finds the first.)
+    // (The second of a pair, or of a bridge and its port, finds the first. Only one that
+    // says the same of it, and a bridge is no port: what was saved may be damaged.)
     struct net_vif *other = saved.peer != 0 ? vif_find_locked(NULL, saved.peer, NULL) : NULL;
-    if (other != NULL && other->kind == NET_VIF_VETH) {
+    if (other != NULL && other != vif && other->kind == NET_VIF_VETH && vif->kind == NET_VIF_VETH && other->peer == NULL &&
+            other->saved_peer == vif->index) {
         vif->peer = other;
         other->peer = vif;
     }
-    vif->saved_master = saved.master;
+    vif->saved_peer = saved.peer;
+    vif->saved_master = vif->kind != NET_VIF_BRIDGE && vif->kind != NET_VIF_TUN ? saved.master : 0;
     list_for_each_entry(&vifs, other, links) {
+        if (other->ns != NULL)
+            continue;
         if (other->saved_master == vif->index && vif->kind == NET_VIF_BRIDGE)
             other->master = vif;
         if (vif->saved_master == other->index && other->kind == NET_VIF_BRIDGE)
