@@ -318,7 +318,11 @@ most of the interesting logic in `kernel/swap.c` is about declining to work.
   not helping and background reclaim pauses. The pause must **expire** rather
   than wait to be cleared by evidence: while it holds, nothing is evicted, so
   there is no evidence to be had, and it latched for the life of the process
-  until a cooldown was added.
+  until a cooldown was added. It also has to be judged on enough. It was once judged
+  on every half-second pass alone, and 144 KB coming back stopped all reclaim
+  for ten seconds, just as the app had left the screen and iOS was looking at
+  its size. It takes a megabyte put away within ten seconds now, and leaving the
+  screen starts it afresh.
 - **A suspension gate.** No new eviction I/O may start while iOS is suspending
   the app — a write in flight across suspension is the `0xdead10cc` class.
 - **A release check.** If several sweeps free bytes without moving

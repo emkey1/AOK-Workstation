@@ -1206,6 +1206,22 @@ static enum swap_dest swap_kswapd_dest(bool pressured, bool background) {
 #define SWAP_THRASH_COOLDOWN_PASSES 20
 static unsigned swap_thrash_cooldown;   // kswapd thread only
 
+// How much has to have gone out before the ratio says anything, and how many
+// passes it may take to come together (ten seconds). It used to be judged for
+// each pass by itself, however little that had moved: on an M4 iPad 144 KB back
+// of 240 KB out stopped reclaim for ten seconds, and just after the app had
+// left the screen, when it has seconds to shrink in. Less than this in ten
+// seconds costs too little to be worth stopping.
+#define SWAP_THRASH_MIN_PAGES    (1024 * 1024 / PAGE_SIZE)
+#define SWAP_THRASH_WINDOW_PASSES 20
+static uint64_t swap_thrash_in, swap_thrash_out;    // kswapd thread only
+static unsigned swap_thrash_passes;                 // kswapd thread only
+
+static void swap_thrash_window_reset(void) {
+    swap_thrash_in = swap_thrash_out = 0;
+    swap_thrash_passes = 0;
+}
+
 // The empty-sweep backoff, which is what makes "no watermark" affordable.
 //
 // RAM-only reclaim no longer waits for pressure, so kswapd can find itself
@@ -1284,8 +1300,17 @@ static void swap_thrash_check(uint64_t in_delta, uint64_t out_delta) {
         }
         return;
     }
-    if (out_delta == 0)
-        return;                        // nothing was evicted; nothing to judge
+    swap_thrash_in += in_delta;
+    swap_thrash_out += out_delta;
+    swap_thrash_passes++;
+    if (swap_thrash_out < SWAP_THRASH_MIN_PAGES) {
+        if (swap_thrash_passes >= SWAP_THRASH_WINDOW_PASSES)
+            swap_thrash_window_reset();
+        return;                        // too little was evicted to judge
+    }
+    in_delta = swap_thrash_in;
+    out_delta = swap_thrash_out;
+    swap_thrash_window_reset();
     // A ratio, not a rate: the question is "were those pages cold", which is
     // scale-free. The aging clock is the per-frame answer to the same question;
     // this is the whole-system backstop for when the clock is fooled, which it
@@ -1295,7 +1320,9 @@ static void swap_thrash_check(uint64_t in_delta, uint64_t out_delta) {
     atomic_store_explicit(&swap_thrashing, true, memory_order_relaxed);
     swap_thrash_cooldown = SWAP_THRASH_COOLDOWN_PASSES;
     atomic_fetch_add_explicit(&swap_stat_thrash_backoffs, 1, memory_order_relaxed);
-    printk("swap: pages are coming straight back; pausing background reclaim\n");
+    printk("swap: %llu KB came straight back of %llu KB put away; pausing background reclaim\n",
+           (unsigned long long) in_delta * (PAGE_SIZE / 1024),
+           (unsigned long long) out_delta * (PAGE_SIZE / 1024));
 }
 
 static void *swap_kswapd_main(void *UNUSED_ARG) {
@@ -1313,6 +1340,7 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
     atomic_store_explicit(&swap_kswapd_alive, true, memory_order_release);
     uint64_t last_in = 0, last_out = 0;
     unsigned last_urgency = HOST_MEM_PRESSURE_NORMAL;
+    bool was_background = false;
     while (!atomic_load_explicit(&swap_kswapd_stop, memory_order_acquire)) {
         struct timespec nap = { .tv_sec = SWAP_KSWAPD_INTERVAL_MS / 1000,
                                 .tv_nsec = (long) (SWAP_KSWAPD_INTERVAL_MS % 1000) * 1000000L };
@@ -1321,9 +1349,25 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
             break;
         atomic_fetch_add_explicit(&swap_stat_kswapd_passes, 1, memory_order_relaxed);
 
-        // Judge the last pass before deciding whether to do another.
         uint64_t in_now = atomic_load_explicit(&swap_stat_pswpin, memory_order_relaxed);
         uint64_t out_now = atomic_load_explicit(&swap_stat_pswpout, memory_order_relaxed);
+        // What was in use on the screen says nothing about what is off it, and
+        // there may be only seconds: start afresh as the app leaves, and leave
+        // this pass, which was the screen's, out of it.
+        bool background = atomic_load_explicit(&swap_background, memory_order_relaxed);
+        if (background && !was_background) {
+            swap_thrash_window_reset();
+            last_in = in_now;
+            last_out = out_now;
+            if (swap_thrash_cooldown > 0) {
+                swap_thrash_cooldown = 0;
+                atomic_store_explicit(&swap_thrashing, false, memory_order_relaxed);
+                printk("swap: background reclaim resuming, off the screen\n");
+            }
+        }
+        was_background = background;
+
+        // Judge the last pass before deciding whether to do another.
         swap_thrash_check(in_now - last_in, out_now - last_out);
         last_in = in_now;
         last_out = out_now;
@@ -1346,7 +1390,6 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
         if (gated)
             continue;
         bool pressured = swap_kswapd_under_pressure();
-        bool background = atomic_load_explicit(&swap_background, memory_order_relaxed);
         unsigned urgency = background ? HOST_MEM_PRESSURE_CRITICAL + 1
                                       : host_mem_pressure_level();
         if (urgency > last_urgency)
