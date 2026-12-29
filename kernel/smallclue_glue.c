@@ -91,6 +91,10 @@ int smallclueSha1sumCommand(int argc, char **argv) {
 int smallclueSha256sumCommand(int argc, char **argv) {
     (void) argc; (void) argv; return smallclue_not_built("sha256sum");
 }
+// ssh calls this one, from the same file, before its first use of libcrypto.
+// Only in the PSCAL apps does it do anything.
+void smallclueStartCrypto(void);
+void smallclueStartCrypto(void) {}
 #endif
 
 // The ssh family (ssh/scp/sftp/ssh-keygen/ssh-copy-id) is real now, from the
