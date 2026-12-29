@@ -33,7 +33,8 @@ AOK VM，姊妹应用（完整的虚拟机：基于 QEMU 与 AOK gadget 引擎�
 - 通过 iOS 系统 API 暴露客户机文件的 File Provider 支持。
 - **FUSE**：提供 `/dev/fuse` 与 `fuse` 文件系统类型（协议 7.33），因此客户机的 `libfuse2`/`libfuse3` 守护进程无需修改即可挂载并提供文件系统。以 root 身份时 libfuse 直接调用 `mount(2)`；普通用户则与 Linux 上一样，经由发行版的 `fusermount3`。参见 `/AOK/docs/fuse.md`。
 - **沙箱、容器与访问控制**（579）：overlayfs、POSIX ACL、Landlock、密钥环、fanotify，以及真正生效的 cgroup v2 内存、CPU 与进程数限制。参见 `/AOK/docs/roots.md` 与 `/AOK/docs/namespaces.md`。
-- **命名空间**（559，实验性）：user、mount、pid 与 network 命名空间，579 起还有 cgroup 与 time 命名空间，因此 `unshare`、bubblewrap 以及 Codex CLI 的命令沙箱（`codex sandbox`）能够启动并真正起到隔离作用，systemd 的 `PrivateTmp=` 等设置也是真实生效的。私有网络命名空间有自己的回环接口和 `veth`/`dummy` 链路，并且永远不会接触到宿主的网络。参见 `/AOK/docs/namespaces.md`。
+- **命名空间**（559，实验性）：user、mount、pid 与 network 命名空间，579 起还有 cgroup 与 time 命名空间，因此 `unshare`、bubblewrap 以及 Codex CLI 的命令沙箱（`codex sandbox`）能够启动并真正起到隔离作用，systemd 的 `PrivateTmp=` 等设置也是真实生效的。私有网络命名空间有自己的回环接口和 `veth`/`dummy` 链路，并且自身永远不会接触到宿主的网络；从 580 起其中也有 `/dev/net/tun`，因此 `pasta`（Alpine 与 Devuan 的 `passt` 软件包）可以把它连接出去。参见 `/AOK/docs/namespaces.md`。
+- **`/dev/net/tun`**（580）：自行创建网络接口的程序可以运行，无论是在本机网络还是私有网络中，因此 Tailscale 可以在 AOK-Workstation 内工作。参见 `/AOK/docs/networking.md`。
 - **Apple 快捷指令（Shortcuts）操作**（iOS 16+）：无需打开应用即可通过原生 zsh 在客户机中执行命令并把输出返回给快捷指令的 "Run Command" 操作，以及带有 Siri 短语的 "Open AOK-Workstation" 目标页面。参见 `/AOK/docs/shortcuts.md`。
 - **`/dev/url`**：一个字符设备，客户机往里写一个 URL，就把它交给 iOS 打开——包括 `shortcuts://` 链接，因此客户机脚本可以驱动一个快捷指令。参见 `app/URLDevice.m`。
 - **`/dev/notification`**：往里写一个 JSON 对象，例如 `{"title":"make","body":"done"}`，iOS 就把它显示为一条通知，这样耗时的编译或 cron 任务完成时可以告诉你。参见 `/AOK/docs/notifications.md`。

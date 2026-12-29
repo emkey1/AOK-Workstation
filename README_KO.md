@@ -34,7 +34,8 @@ AOK VM, 자매 앱(완전한 가상 머신: QEMU 와 AOK gadget 엔진으로 만
 - iOS를 통해 게스트 파일을 노출하는 File Provider 지원.
 - **FUSE**: `/dev/fuse` 와 `fuse` 파일시스템 타입(프로토콜 7.33)을 제공하므로, 게스트의 `libfuse2`/`libfuse3` 데몬이 수정 없이 파일시스템을 마운트하고 제공합니다. root 일 때 libfuse 는 `mount(2)` 를 직접 호출하고, 일반 사용자는 리눅스와 마찬가지로 배포판의 `fusermount3` 를 거칩니다. `/AOK/docs/fuse.md` 참고.
 - **샌드박스, 컨테이너, 접근 제어**(579): overlayfs, POSIX ACL, Landlock, 키링, fanotify, 그리고 메모리·CPU·프로세스 한도가 실제로 적용되는 cgroup v2. `/AOK/docs/roots.md` 와 `/AOK/docs/namespaces.md` 를 보세요.
-- **네임스페이스**(559, 실험적): user, mount, pid, network 네임스페이스와 579부터 cgroup, time 네임스페이스. 그래서 `unshare`, bubblewrap, Codex CLI 의 명령 샌드박스(`codex sandbox`)가 시작되고 실제로 격리하며, systemd 의 `PrivateTmp=` 등도 실제로 동작합니다. 비공개 네트워크 네임스페이스는 자체 루프백과 `veth`/`dummy` 링크를 가지며, 호스트의 네트워크에는 절대 닿지 않습니다. `/AOK/docs/namespaces.md` 참고.
+- **네임스페이스**(559, 실험적): user, mount, pid, network 네임스페이스와 579부터 cgroup, time 네임스페이스. 그래서 `unshare`, bubblewrap, Codex CLI 의 명령 샌드박스(`codex sandbox`)가 시작되고 실제로 격리하며, systemd 의 `PrivateTmp=` 등도 실제로 동작합니다. 비공개 네트워크 네임스페이스는 자체 루프백과 `veth`/`dummy` 링크를 가지며, 스스로는 호스트의 네트워크에 절대 닿지 않습니다. 580부터는 그 안에서도 `/dev/net/tun` 을 쓸 수 있어 `pasta`(Alpine 과 Devuan 의 `passt` 패키지)가 바깥으로 연결해 줍니다. `/AOK/docs/namespaces.md` 참고.
+- **`/dev/net/tun`**(580): 자체 네트워크 인터페이스를 만드는 프로그램이 기기의 네트워크와 비공개 네트워크 양쪽에서 동작하므로, AOK-Workstation 안에서 Tailscale 을 쓸 수 있습니다. `/AOK/docs/networking.md` 참고.
 - **Apple 단축어(Shortcuts) 액션** (iOS 16+): 앱을 열지 않고도 네이티브 zsh로 게스트에서 명령을 실행하고 그 출력을 단축어로 돌려주는 "Run Command" 액션과, Siri 문구가 지원되는 "Open AOK-Workstation" 대상들. `/AOK/docs/shortcuts.md` 참고.
 - **`/dev/url`**: 게스트가 URL을 써 넣으면 그 URL을 iOS가 열도록 넘겨주는 문자 장치. `shortcuts://` 링크도 되므로 게스트 스크립트가 단축어를 실행할 수 있습니다. `app/URLDevice.m` 참고.
 - **`/dev/notification`**: `{"title":"make","body":"done"}` 같은 JSON 객체를 써 넣으면 iOS가 알림으로 보여 주므로, 오래 걸리는 빌드나 cron 작업이 끝났을 때 알려 줄 수 있습니다. `/AOK/docs/notifications.md` 참고.
