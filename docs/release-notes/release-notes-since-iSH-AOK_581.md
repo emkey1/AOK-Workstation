@@ -1,12 +1,16 @@
-# Release Notes Since `builds/iSH-AOK_581`
+# Release Notes Since `builds/iSH-AOK_580`
 
-Not released yet. Containers run: Podman, with its network, as root or not, and from
+Version 1.3.3, build 581. Not released yet: it waits for the Podman work. Containers run: Podman, with its network, as root or not, and from
 native mode after `sudo apt install podman`.
 
 ## Before you update
 
-**Saved sessions from 581 will not restore.** An image is tied to the build that saved
+**Saved sessions from 580 will not restore.** An image is tied to the build that saved
 it. The guest boots fresh, and the resume picker marks such an image "can't be restored".
+
+**Update if you use compressed memory or swap.** With either on, 580 could hang a program
+that generates code; see Fixed. If you turned them off because of that, you can turn them on
+again in Settings > Workstation, and restart the app.
 
 ## New
 
@@ -27,6 +31,15 @@ it. The guest boots fresh, and the resume picker marks such an image "can't be r
   packet: `/AOK/docs/namespaces.md`.
 - **A native root has control groups** at `/sys/fs/cgroup`, and each account has a
   `/run/user/<uid>` that is empty after every start (`XDG_RUNTIME_DIR`).
+
+## Fixed
+
+- **A program that generates code no longer hangs when that code has been compressed or
+  swapped out.** Node, QEMU and other programs that write their own machine code could stop
+  for good, with one thread at 100% of a processor, on arm64 and riscv64 guests. It needs
+  compressed memory or swap, which are both off by default. The fault is older than 580, but
+  580 compresses memory sooner, so it showed more.
+- **Deleting one end of a `veth` pair** read a byte of memory that had been freed.
 
 ## Known problems
 
