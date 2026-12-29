@@ -1394,7 +1394,7 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             6, // TCPS_TIME_WAIT
         };
         struct tcp_info_ info = {
-            .state = net_stack_connecting(sock) ? 2 : tcp_state_table[conn_info.tcpi_state],
+            .state = net_stack_connecting(sock) ? 2 : tcp_state_table[sock_darwin_tcp_state(sock, conn_info.tcpi_state)],
             .options = conn_info.tcpi_options,
             .snd_wscale = conn_info.tcpi_snd_wscale,
             .rcv_wscale = conn_info.tcpi_rcv_wscale,

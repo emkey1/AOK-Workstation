@@ -761,8 +761,9 @@ int sock_tcp_state(struct fd *sock) {
             5,  // TCPS_FIN_WAIT_2
             6,  // TCPS_TIME_WAIT
         };
-        if (conn_info.tcpi_state < sizeof(tcp_state_table))
-            return tcp_state_table[conn_info.tcpi_state];
+        const int state = sock_darwin_tcp_state(sock, conn_info.tcpi_state);
+        if (state < (int) sizeof(tcp_state_table))
+            return tcp_state_table[state];
     }
 #elif defined(__linux__)
     // A Linux host numbers its states exactly as the guest expects, and knows

@@ -32,6 +32,18 @@ static bool private;
 static int q, f[2];
 static struct sockaddr_in at = {.sin_family = AF_INET};
 
+// For a run that stops: what it was at. (One did, on an iPad on 2026-12-29, and
+// left nothing to go by.)
+static const char *volatile at_what = "the start", *volatile at_step = "";
+
+static void stopped(int sig) {
+    const char *const said[] = {"tcp_ends: stopped ", where != NULL ? where : "", ", at: ", at_what, ": ", at_step, "\n"};
+    for (size_t i = 0; i < sizeof(said) / sizeof(said[0]); i++)
+        (void) !write(1, said[i], strlen(said[i]));
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 static long res(long r) {
     return r < 0 ? -errno : r;
 }
@@ -53,6 +65,8 @@ static int polled(int s) {
 }
 
 static void ck(const char *what, const char *step, long got, long want) {
+    at_what = what;
+    at_step = step;
     if (got != want) {
         printf("%s: %s: %s: got %ld (%#lx), want %ld (%#lx)\n", where, what, step, got, got, want, want);
         failures++;
@@ -60,10 +74,13 @@ static void ck(const char *what, const char *step, long got, long want) {
 }
 
 static void connected(void) {
+    at_step = "done, and then connect";
     f[0] = socket(AF_INET, SOCK_STREAM, 0);
     if (connect(f[0], (struct sockaddr *) &at, sizeof(at)) < 0)
         perror("connect");
+    at_step = "done, and then accept";
     f[1] = accept(q, NULL, NULL);
+    at_step = "done, and the next accepted";
 }
 
 struct ends {
@@ -257,9 +274,11 @@ static void all(const char *name) {
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGALRM, stopped);
     alarm(60);
     pid_t pid = fork();
     if (pid == 0) {
+        alarm(50);      // (a child has none of its parent's)
         char map[64];
         const unsigned uid = geteuid(), gid = getegid();
         if (unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0)
@@ -282,6 +301,7 @@ int main(void) {
         _exit(failures != 0);
     }
     int status;
+    at_what = "waiting for the namespace's part";
     waitpid(pid, &status, 0);
     if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
         printf("tcp_ends: note: no namespaces here, so only the machine's network\n");

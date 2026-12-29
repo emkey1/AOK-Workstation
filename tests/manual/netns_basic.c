@@ -626,15 +626,31 @@ int main(void) {
 
     // Loopback inside a namespace, and the machine's loopback outside it.
     {
-        int machine = socket(AF_INET, SOCK_STREAM, 0);
-        struct sockaddr_in any = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}, got = {0};
-        socklen_t got_len = sizeof(got);
-        if (bind(machine, (struct sockaddr *) &any, sizeof(any)) != 0 || listen(machine, 4) != 0 ||
-                getsockname(machine, (struct sockaddr *) &got, &got_len) != 0) {
-            printf(NAME ": FAIL setup: the machine's listener: %s\n", strerror(errno));
-            return 1;
+        // A listener, and the port after its own bound and not listened to: so
+        // it refuses, and nobody else takes it. Guests of one host share its
+        // loopback, and another's listener was once found there.
+        int machine, after;
+        for (int tries = 0;; tries++) {
+            machine = socket(AF_INET, SOCK_STREAM, 0);
+            after = socket(AF_INET, SOCK_STREAM, 0);
+            struct sockaddr_in any = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}, got = {0};
+            socklen_t got_len = sizeof(got);
+            if (bind(machine, (struct sockaddr *) &any, sizeof(any)) != 0 || listen(machine, 4) != 0 ||
+                    getsockname(machine, (struct sockaddr *) &got, &got_len) != 0) {
+                printf(NAME ": FAIL setup: the machine's listener: %s\n", strerror(errno));
+                return 1;
+            }
+            machine_tcp_port = ntohs(got.sin_port);
+            any.sin_port = htons((uint16_t) (machine_tcp_port + 1));
+            if (machine_tcp_port < 65535 && bind(after, (struct sockaddr *) &any, sizeof(any)) == 0)
+                break;
+            if (tries == 100) {
+                printf(NAME ": FAIL setup: no two ports in a row: %s\n", strerror(errno));
+                return 1;
+            }
+            close(machine);
+            close(after);
         }
-        machine_tcp_port = ntohs(got.sin_port);
         int up[2], down[2];
         if (pipe(up) != 0 || pipe(down) != 0)
             return 1;
@@ -668,6 +684,7 @@ int main(void) {
         }
         close(up[0]);
         close(machine);
+        close(after);
     }
 
     // A datagram socket on the machine's loopback, for the old-socket case.

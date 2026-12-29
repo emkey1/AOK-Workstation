@@ -477,7 +477,14 @@ static void tests(void) {
     part = "listen";
     int ls = sock(SOCK_STREAM | SOCK_NONBLOCK);
     l = name(&a, v6 ? (uint8_t *) &in6addr_any : (uint8_t *) "\0\0\0\0", 880);
-    CHECK("bind", ERR(bind(ls, (void *) &a, l)), 0);
+    // (On the machine's own network the port is the host's, which another guest
+    // that runs this may have just now.)
+    int bound = ERR(bind(ls, (void *) &a, l));
+    for (int tries = 0; bound == -EADDRINUSE && tries < 200; tries++) {
+        usleep(50000);
+        bound = ERR(bind(ls, (void *) &a, l));
+    }
+    CHECK("bind", bound, 0);
     say(5555, 880, SYN, 0x20000000, 0, NULL, 0);
     CHECK("nobody listens yet", hear_flags(&s, RST | ACK, 2000) && s.ack == 0x20000001, 1);
     CHECK("listen", ERR(listen(ls, 5)), 0);

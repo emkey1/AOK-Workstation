@@ -536,6 +536,30 @@ ssize_t sock_host_recvmsg(struct fd *fd, struct msghdr *msg, int flags) {
     return recvmsg(fd->real_fd, msg, flags);
 }
 
+#if defined(__APPLE__)
+// iCloud Private Relay takes over a connection to port 80: the socket is iOS's
+// networkserviceproxy's from the connect on (a "flow divert"), and its TCP never
+// leaves TCPS_CLOSED, neither while the relay is asked nor once it is connected
+// and carries data. Taken at its word it was a socket nobody had connected, and
+// poll said POLLOUT|POLLHUP of it at once, where a connecting one says nothing:
+// programs wrote too early, had an error, and gave up, and plain HTTP did not
+// work on a device with the relay on. So CLOSED is asked about: a socket with a
+// peer is connected, and one that was told to connect and has nothing to say yet
+// is connecting. (A connection that failed does say so: the host's poll has
+// POLLHUP for it, and goes on having it once the error has been read.)
+int sock_darwin_tcp_state(struct fd *fd, int state) {
+    enum { closed, syn_sent = 2, established = 4 };     // netinet/tcp_fsm.h, which iOS does not ship
+    if (state != closed || fd->socket.listening)
+        return state;
+    struct sockaddr_storage peer;
+    socklen_t len = sizeof(peer);
+    if (getpeername(fd->real_fd, (struct sockaddr *) &peer, &len) == 0)
+        return established;
+    struct pollfd now = {.fd = fd->real_fd, .events = POLLIN | POLLOUT};
+    return atomic_load(&fd->socket.host_connecting) && !host_poll_now(&now) ? syn_sent : closed;
+}
+#endif
+
 // Whether a TCP socket is in no connection and none is being made.
 static bool sock_tcp_is_closed(struct fd *fd) {
 #if defined(__APPLE__)
@@ -544,7 +568,7 @@ static bool sock_tcp_is_closed(struct fd *fd) {
     struct tcp_connection_info info;
     socklen_t len = sizeof(info);
     return getsockopt(fd->real_fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &len) == 0 &&
-        info.tcpi_state == 0; // TCPS_CLOSED (netinet/tcp_fsm.h, which iOS does not ship)
+        sock_darwin_tcp_state(fd, info.tcpi_state) == 0; // TCPS_CLOSED
 #else
     (void) fd; // a Linux host has said so itself
     return false;

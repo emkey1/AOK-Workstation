@@ -754,6 +754,11 @@ void sock_debug_guest_sockaddr(const char *op, struct fd *sock,
 bool sock_trace_enabled(void);
 void sock_x11_event(const char *op, struct fd *sock, ssize_t result, int err, size_t requested);
 bool sock_tcp_unconnected(struct fd *fd);
+#if defined(__APPLE__)
+// The state of a host TCP socket, a TCPS_* number, of the one that
+// TCP_CONNECTION_INFO says.
+int sock_darwin_tcp_state(struct fd *fd, int state);
+#endif
 // SO_PEEK_OFF. Where the next peek of a stream starts; a peek there, as recvmsg,
 // which says EAGAIN when all there is has been peeked at (*nap: a wait is to look
 // again soon, since the host calls that socket readable); and what `n` bytes read

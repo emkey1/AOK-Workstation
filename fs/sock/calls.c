@@ -1521,7 +1521,15 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
         }
     }
 
+    const bool host_tcp = sock->socket.type == SOCK_STREAM_ && sock->socket.domain != AF_LOCAL_;
+    if (host_tcp)
+        atomic_store(&sock->socket.host_connecting, true);
     err = connect(sock->real_fd, (void *) &sockaddr, sockaddr_len);
+    if (host_tcp && err < 0 && errno != EINPROGRESS && errno != EALREADY && errno != EINTR) {
+        const int connect_errno = errno;
+        atomic_store(&sock->socket.host_connecting, false);
+        errno = connect_errno;
+    }
     if (forced_nonblocking_connect) {
         (void) fcntl(sock->real_fd, F_SETFL, saved_host_flags);
         // This restore only runs when the host flags had no O_NONBLOCK to

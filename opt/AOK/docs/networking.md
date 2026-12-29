@@ -134,6 +134,18 @@ reset by peer"), which is what Linux says of a connection the network took and
 what a client that reconnects is waiting for. Before, `ssh` and anything else
 that had been waiting in `poll` were told "Bad file descriptor".
 
+## Plain HTTP and iCloud Private Relay
+
+With iCloud Private Relay on, iOS sends every connection an app makes to port 80
+through the relay, AOK-Workstation's included; HTTPS and the other ports go
+straight out. The server then sees one of the relay's addresses and not yours,
+and connecting takes a little longer.
+
+Build 579 took such a connection for a failed one: `apt` with `http://` sources
+and the root's own `curl http://…` stopped at once with "Could not connect",
+while HTTPS was fine. On that build use `https://` sources, or turn off
+Settings > *your name* > iCloud > Private Relay.
+
 ## Port 62078 in the App Store version
 
 From build 569, the App Store and TestFlight versions refuse every connection

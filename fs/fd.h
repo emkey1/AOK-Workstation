@@ -252,6 +252,9 @@ struct fd {
             // guest-facing getsockopt(SO_ERROR) handler in preference to a
             // since-reset host value of 0.
             int host_connect_error;
+            // The host has been asked to connect a TCP socket, and has not
+            // refused at once: see sock_darwin_tcp_state (fs/sock/file.c).
+            _Atomic bool host_connecting;
             // Set once the ENOTCONN->ECONNRESET translation in fs/sock/file.c has
             // fired: iOS killed this connected socket when the device slept and
             // it is never coming back. Without it the translation re-delivered
