@@ -390,6 +390,13 @@ static int cgroup2_write_procs(struct tmp_dirent *dirent, char *text, const stru
     return err;
 }
 
+struct cgroup *cgroup2_fd_cgroup(struct fd *fd) {
+    if (fd->ops != &tmpfs_fdops || !tmpfs_is_cgroup2_mount(fd->mount) || !S_ISDIR(fd->type))
+        return NULL;
+    struct cgroup *cg = cgroup2_dir_cgroup(fd->tmpfs.dirent);
+    return cg == NULL ? NULL : cgroup_retain(cg);
+}
+
 int cgroup2_fork_into(struct fd *fd, bool thread, struct cgroup **into) {
     *into = NULL;
     if (fd_is_opath_held(fd))
@@ -528,6 +535,7 @@ struct cgroup2_ckpt_dir {
     uint32_t n_files;       // (each a header, name and value) and the pids
     uint32_t n_xattrs;
     uint32_t n_pids;
+    uint32_t devices_size;  // and the programs that say what devices it may use
     uint32_t mode, uid, gid;
     struct cgroup_saved cgroup;
 };
@@ -577,6 +585,11 @@ static void cgroup2_ckpt_save_dir(struct cgroup2_blob *b, struct tmp_dirent *dir
         .mode = dir->inode->stat.mode, .uid = dir->inode->stat.uid, .gid = dir->inode->stat.gid,
     };
     cgroup_save(cg, &rec.cgroup);
+    char *devices;
+    size_t devices_size;
+    if (cgroup_devices_save(cg, &devices, &devices_size) < 0)
+        b->failed = true;
+    rec.devices_size = (uint32_t) devices_size;
     struct tmp_dirent *child;
     list_for_each_entry(&dir->children, child, dir)
         rec.n_files += child->inode->cgroup_file != NULL;
@@ -600,6 +613,8 @@ static void cgroup2_ckpt_save_dir(struct cgroup2_blob *b, struct tmp_dirent *dir
         cgroup2_blob_add(b, x->value, x->size);
     }
     cgroup2_blob_add(b, pids, rec.n_pids * sizeof(*pids));
+    cgroup2_blob_add(b, devices, devices_size);
+    free(devices);
     unlock(&dir->inode->lock);
     free(pids);
     list_for_each_entry(&dir->children, child, dir)
@@ -740,6 +755,10 @@ static int cgroup2_ckpt_restore_dir(struct cgroup2_reader *r, struct tmp_dirent 
             cgroup2_take(r, &member->pid, sizeof(member->pid));
             member->cgroup = cgroup_retain(cg);
         }
+    }
+    if (err == 0) {
+        const char *devices = r->at;
+        err = cgroup2_take(r, NULL, rec.devices_size) ? cgroup_devices_restore(cg, devices, rec.devices_size) : _EINVAL;
     }
 out:
     tmp_dirent_release(dir);

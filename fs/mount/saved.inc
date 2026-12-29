@@ -47,6 +47,9 @@ int mounts_saved(struct mount_saved **out, size_t *count_out) {
         if (!mount_in_view(mount) || mnt_ns_of_point_locked(mount->point) != &init_mnt_ns)
             continue;
         struct mount *origin = mount->bind_origin;
+        // Nor is a namespace, so what keeps one is not either.
+        if (mount->fs == &nsfs)
+            continue;
         // (A folder shared from iOS is as the app's settings have it now.)
         if (strncmp(mount->fs->name, "ios", 3) != 0) {
             struct mount_saved *s = &saved[n++];

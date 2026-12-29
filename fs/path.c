@@ -394,7 +394,7 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                 bool traversing = *p != '\0';
                 struct statbuf stat;
                 int err = mount_stat_owner(mount, possible_symlink, &stat);
-                int search_err = err >= 0 && traversing && S_ISDIR(stat.mode) ?
+                int search_err = err >= 0 && traversing && S_ISDIR(stat.mode) && !(flags & N_IN_HAND) ?
                         access_check_file(&stat, AC_X, mount, possible_symlink, NULL) : 0;
                 mount_release(mount);
                 if (err >= 0) {
@@ -598,7 +598,7 @@ int path_normalize_proc_link(struct fd *at, const char *path, char *out, int fla
                 // looking at permissions rather than at the fd it passed.
                 if (!S_ISDIR(at_stat.mode))
                     return _ENOTDIR;
-                int perm_err = descends ? access_check_file(&at_stat, AC_X, at->mount, NULL, at) : 0;
+                int perm_err = descends && !(flags & N_IN_HAND) ? access_check_file(&at_stat, AC_X, at->mount, NULL, at) : 0;
                 if (perm_err < 0)
                     return perm_err;
             }

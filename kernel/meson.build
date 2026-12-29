@@ -54,6 +54,7 @@ kernel_src = files(
     'random.c',
     'misc.c',
     'keys.c',
+    'bpf.c',
     'landlock.c',
     'seccomp.c',
     'aio.c',

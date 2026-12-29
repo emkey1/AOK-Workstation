@@ -128,13 +128,20 @@ with `PrivateTmp=`, `ProtectSystem=`, `ProtectHome=`, `ProtectProc=` or
 under them, and `/proc/sys/kernel/domainname` to get right, and all of
 logind, resolved, networkd, udevd and userdbd run inside one on Arch.
 
-So sandboxes run, and containers do not. `unshare -m`, `-U`, `-r`, `-p` and
+So sandboxes run, and since the build after 580 so do containers, less their
+network. `unshare -m`, `-U`, `-r`, `-p` and
 `-n` work, for an ordinary user too; so does `bwrap` with everything Codex
-asks of it, and `codex sandbox -- /bin/echo x` prints `x`. No Docker and no
-rootless podman has been made to run: they want bridges, NAT and packet filters,
-and those are not here. Three other things they want arrived after 578: control
-groups that keep a memory limit, freeze and kill, overlay mounts (Chapter 18), and
-a way out. What a namespace can be given is a veth pair to another namespace, so
+asks of it, and `codex sandbox -- /bin/echo x` prints `x`. As root,
+`podman run --network=host` starts a container, with crun or with runc, and
+`podman build` makes an image. What stood in the way at the end was small and
+particular: the top of `/proc` has to be inode 1, or runc takes it for a forgery;
+the runtime's own program, bound read-only, has to say that it is read-only; and
+the list of devices a container may open is a program in the kernel, so there is a
+`bpf` that runs that one kind and no other (`kernel/bpf.c`). Podman's default
+network is what is missing: it wants a bridge, NAT and packet filters, and those are
+not here. Nobody has tried rootless Podman or Docker's daemon. Three other things
+containers want arrived after 578: control groups that keep a memory limit, freeze
+and kill, overlay mounts (Chapter 18), and a way out. What a namespace can be given is a veth pair to another namespace, so
 that two sandboxes talk to each other over 10.0.0.1 and 10.0.0.2 and nothing goes
 further than the far end of the pair; a dummy link; or, since 580, a tun or tap,
 with which pasta connects it to the machine's network (Section 19.8).

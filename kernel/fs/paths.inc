@@ -86,7 +86,18 @@ static int access_check_once(struct statbuf *stat, int check, struct mount *moun
     return 0;
 }
 
+static int access_check_modes(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd);
 int access_check_file(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd) {
+    int err = access_check_modes(stat, check, mount, path, fd);
+    // The file's own say comes first, then the cgroup's of a device
+    // (devcgroup_inode_permission), whatever is wanted of it, even nothing.
+    if (err == 0 && (S_ISCHR(stat->mode) || S_ISBLK(stat->mode)) && !(check & (AC_OWNER | AC_TIMES)))
+        err = cgroup_device_check(S_ISBLK(stat->mode), stat->rdev,
+                (check & AC_R ? DEVICE_READ : 0) | (check & AC_W ? DEVICE_WRITE : 0));
+    return err;
+}
+
+static int access_check_modes(struct statbuf *stat, int check, struct mount *mount, const char *path, struct fd *fd) {
     if (fusefs_decides(mount))
         return fusefs_permission(mount, path, fd, stat, check);
     if (check & (AC_W | AC_TIMES)) {
@@ -614,7 +625,7 @@ static dword_t sys_linkat_empty_path(fd_t src_at_f, struct fd *src_at, struct fd
     // descriptor already IS the object it names: an O_PATH|O_NOFOLLOW
     // descriptor on a symlink links the symlink itself.
     return generic_linkat(AT_PWD, src, dst_at, dst,
-            N_SYMLINK_NOFOLLOW | N_REALROOT | N_DETACHED_OK);
+            N_SYMLINK_NOFOLLOW | N_REALROOT | N_DETACHED_OK | N_IN_HAND);
 }
 
 static dword_t sys_linkat_common(fd_t src_at_f, guest_addr_t src_addr, fd_t dst_at_f, guest_addr_t dst_addr, int_t flags) {

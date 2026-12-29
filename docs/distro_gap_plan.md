@@ -27,7 +27,7 @@ From reading the source and the systemd documentation, before any run:
 | cgroup2 has no `cgroup.kill` or `cgroup.freeze` (fixed 2026-12-25), and lists cpu, io, memory (fixed) and pids (fixed 2026-12-26) controllers without any of their files | systemd, container tools |
 | No overlayfs (fixed 2026-12-25) | Docker and Podman, by default |
 | No Landlock (fixed 2026-12-26) | pacman's download sandbox (`fix-pacman.sh` works around it) |
-| No `io_uring` or `bpf` | mostly optional; programs fall back |
+| No `io_uring`, and no `bpf` (the device programs of a cgroup since 2026-12-29) | mostly optional; programs fall back, but crun and runc do not |
 | `systemctl poweroff` left the guest running, seen once (docs/TODO.md); Debian 13 powered off every time | every systemd distribution |
 
 ## What the script found on Devuan
@@ -74,7 +74,7 @@ What is left, in the order worth doing:
 | --- | --- | --- |
 | fanotify | udev in future | In since 2026-12-26 |
 | `unshare -C` and `-T` | containers | Missing (fixed) |
-| `/sys/fs/fuse/connections`, hugetlbfs, `bpf`, `clone3` | systemd falls back or skips the unit | Missing, harmless (`open_tree` and `add_key` were here; fixed) |
+| `/sys/fs/fuse/connections`, hugetlbfs, `clone3` | systemd falls back or skips the unit | Missing, harmless (`open_tree`, `add_key` and `bpf` were here; fixed) |
 
 ## What Debian 14, Ubuntu 26.10 and Fedora 45 found
 
@@ -107,7 +107,7 @@ What is left:
 | `cpu.max` | `CPUQuota=` limits nothing | Built 2026-12-26 (`cgroup_cpu`) |
 | `add_key`, `keyctl` | systemd before every unit, `su`, `sudo` | Fixed 2026-12-27: real keyrings (kernel/keys.c), kept by saved sessions. Before, `keyctl` said yes and kept nothing |
 | `clone3` with CLONE_INTO_CGROUP | systemd, which falls back | Fixed |
-| `bpf` | systemd, which falls back | Missing, harmless |
+| `bpf` | systemd, which falls back; crun and runc, which do not | Device programs of a cgroup since 2026-12-29 (tests/manual/cgroup_devices.c); nothing else |
 | `/dev/hugepages`, `/sys/kernel/debug`, `tracing` and `config`, `/sys/fs/fuse/connections` | systemd skips the mounts | Missing, harmless |
 | `chattr +i` | kept and enforced (2026-12-27) | Fixed |
 | No `/dev/tty0` | `systemd-vconsole-setup` is skipped | Right: there is no console to set up |
@@ -116,7 +116,8 @@ What is left:
 from 5.11 to 5.14 is in, since the same day (tests/manual/linux_5_14_calls.c has
 the last of it: MADV_POPULATE_READ and _WRITE, PTRACE_GET_RSEQ_CONFIGURATION,
 SO_NETNS_COOKIE, SO_PREFER_BUSY_POLL, PR_SCHED_CORE), but for the cgroup files
-listed in docs/TODO.md and what io_uring and bpf gained, which AOK has none of.
+listed in docs/TODO.md and what io_uring and bpf gained: AOK has no io_uring, and of
+bpf only the device programs of a cgroup.
 So nothing found stood in the way of 5.14, the oldest kernel systemd does not
 call old, and AOK says it is that since 2026-12-27 (the build after 579).
 

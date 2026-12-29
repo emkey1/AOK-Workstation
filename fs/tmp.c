@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include "kernel/pid_ns.h"
 #include "kernel/user_ns.h"
+#include "kernel/bpf.h"
 #include "kernel/calls.h"
 #include "kernel/task.h"
 #include "kernel/errno.h"

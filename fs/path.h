@@ -123,6 +123,11 @@ struct statbuf;
 // symlink followed from a mount that is not the root's, and any link that
 // names a file are all EXDEV. A bind mount is a mount like any other.
 #define N_NO_XDEV 32768
+// N_IN_HAND: the path is that of a file somebody already has, where Linux goes to
+// the file itself and passes no directory: a link in /proc/<pid>/fd, whoever may
+// search what the file is in. runc's container starts as its own user by opening
+// a FIFO in a directory that is root's alone. The file's own permissions are asked.
+#define N_IN_HAND 65536
 
 // Normalizes the path specified and writes the result into the out buffer.
 //

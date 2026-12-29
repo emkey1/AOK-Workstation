@@ -508,18 +508,6 @@ struct fd {
             off_t data_pos;
         } proc;
         struct {
-            // Open /dev/kmsg fds, linked into the global kernel-log watch
-            // list (fs/mem.c) so a newly logged line can poll_wakeup them --
-            // `dmesg --follow` and systemd-journald both epoll this rather
-            // than sitting in a blocking read.
-            struct list link;
-            // The sequence number of the record at fd->offset. Every record
-            // /dev/kmsg emits carries one, and the reader just counts up: it
-            // is recovered from the byte position only at open and lseek,
-            // where the position can jump (kernel/log.c, ish_log_line_seek).
-            uint64_t seq;
-        } kmsg;
-        struct {
             int num;
             // What its terminal's node was when it was opened: a handle on it
             // outlives the terminal, whose number may be another's by then.
@@ -697,6 +685,21 @@ struct fd {
     // program that runs from it, keeps there from being any.
     bool writes_inode;
     atomic_bool runs_inode;
+    // An open /dev/kmsg (fs/mem.c). Not in the union with what a filesystem
+    // keeps: a device's node is on one, which fstat and close go on asking, and
+    // with a node on a tmpfs (what a container has for its /dev) they found
+    // this in place of the file and crashed. At the end, as mnt_id.
+    struct {
+        // Linked into the global kernel-log watch list so a newly logged line
+        // can poll_wakeup it -- `dmesg --follow` and systemd-journald both
+        // epoll this rather than sitting in a blocking read.
+        struct list link;
+        // The sequence number of the record at fd->offset. Every record
+        // /dev/kmsg emits carries one, and the reader just counts up: it
+        // is recovered from the byte position only at open and lseek,
+        // where the position can jump (kernel/log.c, ish_log_line_seek).
+        uint64_t seq;
+    } kmsg;
 };
 // Of a file about to be run: nobody is to write to it for as long as this is open.
 // ETXTBSY if somebody can already.

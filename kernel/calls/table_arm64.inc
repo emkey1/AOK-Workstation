@@ -391,12 +391,7 @@ static syscall_t arm64_syscall_table[470] = {
     [274] = (syscall_t) sys_sched_setattr,
     [275] = (syscall_t) sys_sched_getattr,
     [277] = (syscall_t) sys_seccomp, // really handle_asm_generic_native_syscall
-    // bpf: systemd probes this at unit-start time for cgroup BPF device/IP
-    // accounting programs and explicitly falls back (logging its own
-    // "BPF firewalling not supported by kernel" diagnostic) on ENOSYS --
-    // another benign-fallback stub, not a functionality gap. Seen as PID 1
-    // spamming "ERROR: arm64 stub syscall 280" 8x in a row during boot.
-    [280] = (syscall_t) syscall_stub_silent, // bpf
+    [280] = (syscall_t) sys_bpf,
     [282] = (syscall_t) syscall_stub, // userfaultfd
     [284] = (syscall_t) sys_mlock2, // dispatched natively (full-width); entry needed to pass the NULL check
     [286] = (syscall_t) sys_preadv2_guest, // preadv2

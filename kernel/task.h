@@ -36,9 +36,8 @@ struct ipc_namespace;
 // dev-hugepages.mount, dev-mqueue.mount, sys-kernel-debug.mount and
 // sys-kernel-tracing.mount, every boot, in an openSUSE guest.
 //
-// Nothing gains or loses a capability by this: every capability AOK checks is
-// well below 38, so the three newest are held and dropped like any other but
-// never asked about.
+// Nothing gains or loses a capability by this: of the three newest AOK asks only
+// about CAP_BPF (kernel/bpf.c), and the others are held and dropped like any other.
 #define CAP_LAST_CAP_ 40
 #define CAP_FULL_LOW_ 0xffffffffu
 #define CAP_FULL_HIGH_ ((1u << (CAP_LAST_CAP_ - 31)) - 1)
@@ -1583,6 +1582,7 @@ noreturn void reboot_pid_ns(struct pid_namespace *ns);
 #define CAP_SETFCAP_     31
 #define CAP_MAC_OVERRIDE_ 32
 #define CAP_SYSLOG_      34
+#define CAP_BPF_         39
 #define CAP_CHECKPOINT_RESTORE_ 40
 #define CAP_WAKE_ALARM_  35
 

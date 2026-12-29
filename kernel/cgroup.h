@@ -118,7 +118,14 @@ void cgroup2_mount_put_back_root(struct mount *mount, const char *path);
 // for the one the caller is in already.
 int cgroup2_fork_into(struct fd *fd, bool thread, struct cgroup **into);
 
+// fs/tmp.c, bpf(2)'s: the cgroup whose directory `fd` is, a reference. NULL if it is
+// something else.
+struct cgroup *cgroup2_fd_cgroup(struct fd *fd);
+
 // ---- processes ----
+// The calling thread's cgroup, a reference. Unlike the rest here this needs no
+// pids_lock and takes none, for who has a lock that goes after it.
+struct cgroup *cgroup_of_current(void);
 // fork. First, with nothing held: `task` is counted against pids.max, or refused
 // with EAGAIN, and *kills is where the kills had got to. Then, under pids_lock,
 // the child joins its parent's cgroup (the parent being the thread that forks): true if that was killed meanwhile, so the

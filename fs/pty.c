@@ -268,8 +268,62 @@ static bool devpts_pty_exists(int pty_num) {
     return exists;
 }
 
+// The file that makes a terminal, which every devpts has on Linux: a container's
+// /dev/ptmx is a link to it. ptmxmode= is who may open it, and with none only root.
+#define DEVPTS_PTMX (-3)
+struct devpts_mount {
+    mode_t_ mode;
+    uid_t_ uid, gid;
+};
+
+static int devpts_mount(struct mount *mount) {
+    struct devpts_mount *own = calloc(1, sizeof(*own));
+    if (own == NULL)
+        return _ENOMEM;
+    if (current != NULL) {
+        own->uid = current->fsuid;
+        own->gid = current->fsgid;
+    }
+    const char *option = mount->info != NULL ? strstr(mount->info, "ptmxmode=") : NULL;
+    if (option != NULL)
+        own->mode = (mode_t_) strtoul(option + strlen("ptmxmode="), NULL, 8) & 07777;
+    mount->data = own;
+    return 0;
+}
+
+static int devpts_umount(struct mount *mount) {
+    free(mount->data);
+    mount->data = NULL;
+    return 0;
+}
+
+static void devpts_stat_ptmx(struct mount *mount, struct statbuf *stat) {
+    const struct devpts_mount *own = mount->data;
+    stat->mode = S_IFCHR | own->mode;
+    stat->uid = own->uid;
+    stat->gid = own->gid;
+    stat->inode = 2;
+    stat->nlink = 1;
+    stat->rdev = dev_make(TTY_ALTERNATE_MAJOR, DEV_PTMX_MINOR);
+}
+
+static int devpts_setattr_ptmx(struct mount *mount, struct attr attr) {
+    struct devpts_mount *own = mount->data;
+    if (attr.type == attr_size)
+        return _EINVAL;
+    lock(&ttys_lock, 0);
+    if (attr.type == attr_uid)
+        own->uid = attr.uid;
+    else if (attr.type == attr_gid)
+        own->gid = attr.gid;
+    else if (attr.type == attr_mode)
+        own->mode = attr.mode & 07777;
+    unlock(&ttys_lock);
+    return 0;
+}
+
 // this has a slightly weird error returning convention
-// I'm lucky that ENOENT is -2 and not -1
+// I'm lucky that ENOENT is -2 and not -1, nor DEVPTS_PTMX
 static int devpts_get_pty_num(const char *path) {
     if (path[0] == '\0')
         return -1; // root
@@ -278,6 +332,8 @@ static int devpts_get_pty_num(const char *path) {
 
     // there's one path component here, which had better be a pty number
     const char *name = path + 1; // skip the initial /
+    if (strcmp(name, "ptmx") == 0)
+        return DEVPTS_PTMX;
     if (!isdigits(name))
         return _ENOENT;
     // it's not possible to correctly use atoi
@@ -298,7 +354,7 @@ static struct fd *devpts_open(struct mount *UNUSED(mount), const char *path, int
     if (fd == NULL)
         return ERR_PTR(_ENOMEM);
     fd->devpts.num = pty_num;
-    if (pty_num != -1) {
+    if (pty_num >= 0) {
         lock(&ttys_lock, 0);
         struct tty *tty = devpts_tty(pty_num);
         if (tty != NULL) {
@@ -321,6 +377,8 @@ static struct fd *devpts_open(struct mount *UNUSED(mount), const char *path, int
 static int devpts_getpath(struct fd *fd, char *buf) {
     if (fd->devpts.num == -1)
         memcpy(buf, "", 1);
+    else if (fd->devpts.num == DEVPTS_PTMX)
+        strcpy(buf, "/ptmx");
     else
         snprintf(buf, MAX_PATH, "/%d", fd->devpts.num);
     return 0;
@@ -337,6 +395,7 @@ static int devpts_stat_num(int pty_num, const struct fd *opened, struct statbuf 
         return 0;
     }
     stat->inode = pty_num + 3;
+    stat->nlink = 1;
     stat->rdev = dev_make(TTY_PSEUDO_SLAVE_MAJOR, pty_num);
     int err = 0;
     lock(&ttys_lock, 0);
@@ -404,24 +463,36 @@ static int devpts_setattr_num(int pty_num, struct fd *opened, struct attr attr) 
 }
 
 static int devpts_fstat(struct fd *fd, struct statbuf *stat) {
+    if (fd->devpts.num == DEVPTS_PTMX) {
+        devpts_stat_ptmx(fd->mount, stat);
+        return 0;
+    }
     return devpts_stat_num(fd->devpts.num, fd, stat);
 }
 
-static int devpts_stat(struct mount *UNUSED(mount), const char *path, struct statbuf *stat) {
+static int devpts_stat(struct mount *mount, const char *path, struct statbuf *stat) {
     int pty_num = devpts_get_pty_num(path);
+    if (pty_num == DEVPTS_PTMX) {
+        devpts_stat_ptmx(mount, stat);
+        return 0;
+    }
     if (pty_num == _ENOENT)
         return _ENOENT;
     return devpts_stat_num(pty_num, NULL, stat);
 }
 
-static int devpts_setattr(struct mount *UNUSED(mount), const char *path, struct attr attr) {
+static int devpts_setattr(struct mount *mount, const char *path, struct attr attr) {
     int pty_num = devpts_get_pty_num(path);
+    if (pty_num == DEVPTS_PTMX)
+        return devpts_setattr_ptmx(mount, attr);
     if (pty_num == _ENOENT)
         return _ENOENT;
     return devpts_setattr_num(pty_num, NULL, attr);
 }
 
 static int devpts_fsetattr(struct fd *fd, struct attr attr) {
+    if (fd->devpts.num == DEVPTS_PTMX)
+        return devpts_setattr_ptmx(fd->mount, attr);
     return devpts_setattr_num(fd->devpts.num, fd, attr);
 }
 
@@ -429,22 +500,30 @@ static int devpts_readdir(struct fd *fd, struct dir_entry *entry) {
     if (fd->devpts.num != -1)
         return _ENOTDIR;
 
-    int pty_num = fd->offset;
+    // ptmx, and then the terminals, each a place after its number.
+    if (fd->offset == 0) {
+        fd->offset = 1;
+        strcpy(entry->name, "ptmx");
+        entry->inode = 2;
+        entry->type = DT_CHR;
+        return 1;
+    }
+    int pty_num = fd->offset - 1;
     while (pty_num < MAX_PTYS && !devpts_pty_exists(pty_num))
         pty_num++;
     if (pty_num >= MAX_PTYS)
         return 0;
-    fd->offset = pty_num + 1;
+    fd->offset = pty_num + 2;
     snprintf(entry->name, sizeof(entry->name), "%d", pty_num);
     entry->inode = pty_num + 3;
     entry->type = DT_CHR;
-   // if (minor == DEV_PTMX_MINOR) 
-       //ptmx_open(fd);
     return 1;
 }
 
 const struct fs_ops devptsfs = {
     .name = "devpts", .magic = 0x1cd1,
+    .mount = devpts_mount,
+    .umount = devpts_umount,
     .open = devpts_open,
     .getpath = devpts_getpath,
     .stat = devpts_stat,

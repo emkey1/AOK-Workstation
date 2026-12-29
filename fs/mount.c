@@ -424,6 +424,15 @@ bool mount_path_through_bind(struct mount *bind, const struct mount *origin, cha
     return done;
 }
 
+// Has this bind left the mount table, by umount -l or because nothing ever
+// placed it, while something still holds it? No path leads through it then.
+bool mount_bind_gone(const struct mount *bind) {
+    lock(&mounts_lock, 0);
+    bool gone = bind->lazy_umount;
+    unlock(&mounts_lock);
+    return gone;
+}
+
 // Put the point of the mount with ID `id` in front of `path`, a path on that
 // mount, in place; `path` is a MAX_PATH buffer. False, leaving `path` alone,
 // when no mount in the table has that ID any more, when it is detached, or

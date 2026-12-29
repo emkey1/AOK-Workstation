@@ -4,6 +4,7 @@
 #include "debug.h"
 #include "app/DiagnosticsBridge.h"
 #include "jit/jit.h"
+#include "kernel/bpf.h"
 #include "kernel/calls.h"
 #include "kernel/missing_calls.h"
 #include "kernel/ppc64_syscalls.h"

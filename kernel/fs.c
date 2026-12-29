@@ -6,6 +6,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include "kernel/user_ns.h"
+#include "kernel/bpf.h"
 #include "kernel/calls.h"
 #include "kernel/checkpoint.h"
 #include "kernel/errno.h"
