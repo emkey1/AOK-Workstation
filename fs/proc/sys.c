@@ -894,8 +894,10 @@ static int sys_update_ping_group_range(struct proc_data *data) {
     if (low == USER_NS_INVALID_ID || high == USER_NS_INVALID_ID)
         return _EINVAL;
     // An empty range is written so.
-    if (values[0] > values[1] || low > high)
-        low = 1, high = 0;
+    if (values[0] > values[1] || low > high) {
+        low = 1;
+        high = 0;
+    }
     atomic_store(&ping_group()[0], low);
     atomic_store(&ping_group()[1], high);
     return 0;
