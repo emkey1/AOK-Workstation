@@ -708,6 +708,8 @@ ssize_t nlibc_readv(int fd, const struct iovec *iov, int count);
 ssize_t nlibc_writev(int fd, const struct iovec *iov, int count);
 ssize_t nlibc_pread(int fd, void *buf, size_t n, off_t off);
 ssize_t nlibc_pwrite(int fd, const void *buf, size_t n, off_t off);
+ssize_t nlibc_preadv(int fd, const struct iovec *iov, int count, off_t off);
+ssize_t nlibc_pwritev(int fd, const struct iovec *iov, int count, off_t off);
 int nlibc_gethostname(char *name, size_t len);
 int nlibc_getentropy(void *buf, size_t len);
 char *nlibc_mkdtemp(char *template);
@@ -1239,6 +1241,8 @@ void _longjmp(jmp_buf, int) __attribute__((__noreturn__));
 #define writev                   nlibc_writev
 #define pread                    nlibc_pread
 #define pwrite                   nlibc_pwrite
+#define preadv                   nlibc_preadv
+#define pwritev                  nlibc_pwritev
 #define gethostname              nlibc_gethostname
 #define getentropy               nlibc_getentropy
 #define mkdtemp                  nlibc_mkdtemp

@@ -1199,6 +1199,41 @@ ssize_t nlibc_pwrite(int fd_no, const void *buf, size_t n, off_t off) {
             guest_buf, n, off));
 }
 
+// Rust's standard library asks for these two by name since 1.100.
+ssize_t nlibc_preadv(int fd_no, const struct iovec *iov, int count, off_t off) {
+    if (iov == NULL || count < 0)
+        return nlibc_fail(_EINVAL);
+    ssize_t total = 0;
+    for (int i = 0; i < count; i++) {
+        if (iov[i].iov_len == 0)
+            continue;
+        ssize_t n = nlibc_pread(fd_no, iov[i].iov_base, iov[i].iov_len, off + (off_t) total);
+        if (n < 0)
+            return total > 0 ? total : -1;
+        total += n;
+        if ((size_t) n < iov[i].iov_len)
+            break;
+    }
+    return total;
+}
+
+ssize_t nlibc_pwritev(int fd_no, const struct iovec *iov, int count, off_t off) {
+    if (iov == NULL || count < 0)
+        return nlibc_fail(_EINVAL);
+    ssize_t total = 0;
+    for (int i = 0; i < count; i++) {
+        if (iov[i].iov_len == 0)
+            continue;
+        ssize_t n = nlibc_pwrite(fd_no, iov[i].iov_base, iov[i].iov_len, off + (off_t) total);
+        if (n < 0)
+            return total > 0 ? total : -1;
+        total += n;
+        if ((size_t) n < iov[i].iov_len)
+            break;
+    }
+    return total;
+}
+
 // ------------------------------------------------------------------ identity
 
 int nlibc_gethostname(char *name, size_t len) {
