@@ -861,7 +861,7 @@ static void BootMountSharedFakefs(void) {
 }
 
 // /proc, /sys, /dev/pts and the user's iOS mounts.
-static void BootMountKernelFilesystems(void) {
+static void BootMountKernelFilesystems(BOOL nativeRoot) {
     do_mount(&procfs, "proc", "/proc", "", 0);
     // Mount sysfs on /sys like the CLI does (main.c). Without it, tools that
     // read /sys/devices/system/cpu -- e.g. htop 3.4+ for its CPU count -- see
@@ -869,6 +869,8 @@ static void BootMountKernelFilesystems(void) {
     // and /proc/stat are correct. The guest's own init does not reliably mount
     // it (e.g. Alpine's OpenRC sysfs service does not run under the AOK boot).
     do_mount(&sysfs, "sysfs", "/sys", "", 0);
+    if (nativeRoot)
+        native_root_mount_cgroups(); // what a distribution's init would mount
     do_mount(&devptsfs, "devpts", "/dev/pts", "", 0);
 
     iosfs_init(); // let it mount any filesystems from user defaults
@@ -1402,7 +1404,7 @@ static intptr_t BootStartInit(NSString *bootRoot, NSString *guestABI, BOOL swapE
     BootMountPersist();
     BootMountOtherRoots();
     BootMountSharedFakefs();
-    BootMountKernelFilesystems();
+    BootMountKernelFilesystems(nativeRoot);
     [self scheduleDnsRefresh:@"boot"];
     BootInstallHostHooks();
     err = BootResumeSuspendedSession(bootRoot);

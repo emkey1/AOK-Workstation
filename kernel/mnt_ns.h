@@ -36,6 +36,17 @@ struct mnt_namespace {
     unsigned long inode; // its identity in /proc/<pid>/ns/mnt. Immutable.
     char root[48];       // "" for the initial namespace. Immutable.
     size_t root_len;
+    // Where a process that joins it finds its root, below `root`: "" but in a
+    // namespace made in another installed root (foreign_exec_is_root), and there
+    // that root, or whose root was pivoted from inside a chroot, and there the
+    // new root. NULL is "". Guarded by mounts_lock.
+    //
+    // Linux has no such thing, and puts whoever joins at the tree's root: outside
+    // the container, in what the runtime was chrooted out of. Its answer is not to
+    // run Podman in a chroot. Ours has to run there -- a native root's companion
+    // is one (kernel/foreign_exec.c) -- and `podman exec` ran its command in the
+    // native root.
+    char *home;
     // The user namespace it was made in (kernel/user_ns.h), NULL for the
     // initial one: CAP_SYS_ADMIN there is what mounting here takes. Owns a
     // reference. Immutable.
@@ -90,5 +101,9 @@ struct mount_placed *mnt_ns_placed_locked(const struct mnt_namespace *ns, size_t
 
 // Is `point` (a normalized real-root path) inside `ns`'s tree?
 bool mnt_ns_has_point(const struct mnt_namespace *ns, const char *point);
+
+// The real-root path of `ns`'s root as a process that joins it sees it
+// (`home`), "" for the initial one's. `out` has room for MAX_PATH.
+void mnt_ns_home_path(const struct mnt_namespace *ns, char *out);
 
 #endif

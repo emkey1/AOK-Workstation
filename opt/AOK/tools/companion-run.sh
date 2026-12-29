@@ -62,9 +62,15 @@ path=$(aok_companion_which "$AOK_COMPANION_DIR" "$cmd") ||
     die "$cmd: not in the companion filesystem (${AOK_COMPANION_DIR##*/})"
 # A companion set up before AOK-Workstation had its own package source gets it
 # here, once, at its first apt as root (aok-apt.sh, which says so when it does).
+# One set up before accounts got ids for containers gets those.
 case "$cmd" in
     apt|apt-get)
-        [ "$(id -u)" = 0 ] && sh /AOK/tools/aok-apt.sh --root "$AOK_COMPANION_DIR" --once -q >&2
+        if [ "$(id -u)" = 0 ]; then
+            sh /AOK/tools/aok-apt.sh --root "$AOK_COMPANION_DIR" --once -q >&2
+            for login in $(awk -F: '$3 >= 1000 && $3 < 65000 { print $1 }' "$AOK_COMPANION_DIR/etc/passwd"); do
+                aok_companion_subids "$AOK_COMPANION_DIR" "$login"
+            done
+        fi
         ;;
 esac
 aok_companion_env

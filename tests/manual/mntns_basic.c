@@ -32,6 +32,8 @@
 //                stacked on top, is where no lookup goes), getcwd says "/",
 //                and then the unmount takes the old root and leaves the new
 //                one's tree
+//   in a chroot  the caller's root, a mount below the namespace's own, is what
+//                is replaced (EINVAL if it is not a mount point)
 //   move         MS_MOVE takes what is mounted in a mount along with it, and
 //                a mount cannot be moved into its own tree (ELOOP)
 //   covered      mountinfo lists a mount that another covers; a namespace
@@ -464,6 +466,78 @@ static void case_pivot_dot(void) {
     wait_ok(pid, "pivot_root(\".\", \".\")");
 }
 
+// pivot_root from inside a chroot: the root that is replaced is the caller's,
+// which has to be a mount point. The rest of the namespace stays where it is.
+static void case_pivot_in_chroot(void) {
+    char outer[128];
+    path_in(outer, sizeof(outer), "chrootroot");
+    mkdir(outer, 0755);
+    int up[2], down[2];
+    CHECK(pipe(up) == 0 && pipe(down) == 0, "pipe");
+    pid_t pid = fork();
+    if (pid == 0) {
+        char path[200], cwd[64], c = 'x';
+        CHILD_CHECK(unshare(CLONE_NEWNS) == 0, "unshare(CLONE_NEWNS) failed");
+        private_tree();
+        CHILD_CHECK(mount("outer", outer, "tmpfs", 0, NULL) == 0, "mount tmpfs for the chroot failed");
+        snprintf(path, sizeof(path), "%s/plain", outer);
+        CHILD_CHECK(mkdir(path, 0755) == 0, "cannot make a plain directory in the chroot");
+        snprintf(path, sizeof(path), "%s/plain/new", outer);
+        CHILD_CHECK(mkdir(path, 0755) == 0, "cannot make the new root's directory");
+        CHILD_CHECK(mount("new", path, "tmpfs", 0, NULL) == 0, "mount tmpfs for the new root failed");
+        snprintf(path, sizeof(path), "%s/plain/new/marker", outer);
+        CHILD_CHECK(touch(path) == 0, "cannot create a file in the new root");
+        snprintf(path, sizeof(path), "%s/plain/new/sub", outer);
+        CHILD_CHECK(mkdir(path, 0755) == 0 && mount("sub", path, "tmpfs", 0, NULL) == 0, "mount in the new root failed");
+        snprintf(path, sizeof(path), "%s/plain/new/sub/insub", outer);
+        CHILD_CHECK(touch(path) == 0, "cannot create a file in the new root's mount");
+        // The caller's root a directory that is not a mount point: refused.
+        pid_t plain = fork();
+        if (plain == 0) {
+            snprintf(path, sizeof(path), "%s/plain", outer);
+            CHILD_CHECK(chroot(path) == 0 && chdir("/new") == 0, "chroot to a plain directory failed");
+            CHILD_CHECK(syscall(SYS_pivot_root, ".", ".") == -1 && errno == EINVAL,
+                    "pivot_root with a root that is not a mount point: %s", strerror(errno));
+            _exit(0);
+        }
+        int status = -1;
+        CHILD_CHECK(waitpid(plain, &status, 0) == plain && status == 0, "the plain chroot's checks failed");
+        CHILD_CHECK(chroot(outer) == 0 && chdir("/plain/new") == 0, "chroot failed");
+        CHILD_CHECK(syscall(SYS_pivot_root, ".", ".") == 0, "pivot_root(\".\", \".\") in a chroot failed: %s", strerror(errno));
+        CHILD_CHECK(exists("/marker") && exists("/sub/insub"), "the new root is not at \"/\"");
+        CHILD_CHECK(getcwd(cwd, sizeof(cwd)) != NULL && strcmp(cwd, "/") == 0, "the working directory is not \"/\"");
+        CHILD_CHECK(umount2(".", MNT_DETACH) == 0, "the lazy unmount of the old root failed");
+        CHILD_CHECK(exists("/marker") && exists("/sub/insub") && !exists("/plain"), "the unmount left the wrong tree");
+        CHILD_CHECK(write(up[1], &c, 1) == 1 && read(down[0], &c, 1) == 1, "pipes");
+        _exit(0);
+    }
+    close(up[1]);
+    char c = 0;
+    if (read(up[0], &c, 1) == 1) {
+        // Whoever joins finds what the container sees. (Linux: the namespace's
+        // own root, outside the chroot -- see mnt_namespace.home.)
+        pid_t join = fork();
+        if (join == 0) {
+            char path[64];
+            snprintf(path, sizeof(path), "/proc/%d/ns/mnt", (int) pid);
+            int fd = open(path, O_RDONLY);
+            int aok = access("/proc/ish", F_OK) == 0;
+            CHILD_CHECK(fd >= 0 && setns(fd, CLONE_NEWNS) == 0, "setns failed: %s", strerror(errno));
+            if (aok)
+                CHILD_CHECK(exists("/marker") && exists("/sub/insub") && !exists("/etc"), "setns: the root is not the container's");
+            else
+                CHILD_CHECK(!exists("/marker"), "setns: the root is the container's, not the namespace's");
+            _exit(0);
+        }
+        wait_ok(join, "joining it");
+        CHECK(write(down[1], &c, 1) == 1, "pipe");
+    }
+    close(up[0]);
+    close(down[0]);
+    close(down[1]);
+    wait_ok(pid, "pivot_root in a chroot");
+}
+
 static int write_file(const char *path, const char *text) {
     int fd = open(path, O_WRONLY);
     if (fd < 0)
@@ -471,6 +545,43 @@ static int write_file(const char *path, const char *text) {
     ssize_t n = write(fd, text, strlen(text));
     close(fd);
     return n == (ssize_t) strlen(text) ? 0 : -1;
+}
+
+// The same by who made a user namespace in the chroot, whose copy of the tree is
+// locked: the lock is the place's, so the old root can be unmounted still, and
+// the new one cannot. (Linux makes no user namespace in a chroot, so this enters
+// the chroot second.)
+static void case_pivot_in_chroot_locked(void) {
+    char outer[128];
+    path_in(outer, sizeof(outer), "lockedroot");
+    mkdir(outer, 0755);
+    pid_t pid = fork();
+    if (pid == 0) {
+        char path[200];
+        CHILD_CHECK(unshare(CLONE_NEWNS) == 0, "unshare(CLONE_NEWNS) failed");
+        private_tree();
+        CHILD_CHECK(mount("outer", outer, "tmpfs", 0, NULL) == 0, "mount tmpfs for the chroot failed");
+        snprintf(path, sizeof(path), "%s/new", outer);
+        CHILD_CHECK(mkdir(path, 0755) == 0, "cannot make the new root's directory");
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) < 0) {
+            printf("mntns_basic: no user namespace here (%s): the locked pivot is not checked\n", strerror(errno));
+            _exit(0);
+        }
+        CHILD_CHECK(write_file("/proc/self/setgroups", "deny") == 0 && write_file("/proc/self/uid_map", "0 0 1") == 0 &&
+                write_file("/proc/self/gid_map", "0 0 1") == 0, "cannot write the id maps");
+        CHILD_CHECK(umount2(outer, MNT_DETACH) == -1 && errno == EINVAL, "a locked mount was unmounted");
+        CHILD_CHECK(mount("new", path, "tmpfs", 0, NULL) == 0, "mount tmpfs for the new root failed");
+        snprintf(path, sizeof(path), "%s/new/old", outer);
+        CHILD_CHECK(mkdir(path, 0755) == 0, "cannot make the directory for the old root");
+        CHILD_CHECK(chroot(outer) == 0 && chdir("/new") == 0, "chroot failed");
+        CHILD_CHECK(syscall(SYS_pivot_root, ".", "old") == 0, "pivot_root over a locked root failed");
+        CHILD_CHECK(chdir("/") == 0 && exists("/old/new"), "the old root is not at /old");
+        CHILD_CHECK(umount2("/old", MNT_DETACH) == 0, "the old root cannot be unmounted");
+        CHILD_CHECK(!exists("/old/new"), "the old root is still there");
+        CHILD_CHECK(umount2("/", MNT_DETACH) == -1 && errno == EINVAL, "the new root, now the locked one, was unmounted");
+        _exit(0);
+    }
+    wait_ok(pid, "pivot_root over a locked root");
 }
 
 int main(void) {
@@ -521,6 +632,8 @@ int main(void) {
     case_readonly_bind();
     case_pivot_root();
     case_pivot_dot();
+    case_pivot_in_chroot();
+    case_pivot_in_chroot_locked();
     case_move();
     case_covered();
 

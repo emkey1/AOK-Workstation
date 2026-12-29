@@ -11,6 +11,7 @@
 #include "fs/poll.h"
 #include "kernel/binfmt_misc.h"
 #include "kernel/fanotify.h"
+#include "kernel/foreign_exec.h"
 #include "kernel/mnt_ns.h"
 #include "kernel/user_ns.h"
 #include "kernel/ipc_ns.h" // ns_alloc_inum

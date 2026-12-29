@@ -35,6 +35,12 @@ int native_root_make_dirs(void);
 // remembered across launches.
 int native_root_mount_zoneinfo(void);
 
+// The control groups at /sys/fs/cgroup, as a distribution's init has them: a
+// native root has no init that would, and Podman in its companion needs them.
+// Call once /sys is mounted. 0 (also where something is mounted there), or an
+// errno.
+int native_root_mount_cgroups(void);
+
 // Make TASK -- the first process -- an arm64 one before anything runs. A task
 // with no guest image is i386 by default (kernel/task.c), so a native root
 // reported `uname -m` as i686 and handed native programs 32-bit struct layouts

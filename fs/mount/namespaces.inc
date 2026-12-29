@@ -62,7 +62,9 @@ static bool mount_sb_admin(const struct mount *mount) {
 static bool fs_type_unprivileged_ok(const char *type) {
     return strcmp(type, "tmpfs") == 0 || strcmp(type, "proc") == 0 ||
         strcmp(type, "sysfs") == 0 || strcmp(type, "devpts") == 0 ||
-        strcmp(type, "fuse") == 0 || strcmp(type, "overlay") == 0;
+        strcmp(type, "fuse") == 0 || strcmp(type, "overlay") == 0 ||
+        // The message queues are the IPC namespace's: its administrator's.
+        (strcmp(type, "mqueue") == 0 && ns_capable(ipc_ns_current()->user_ns, CAP_SYS_ADMIN_));
 }
 
 bool mnt_ns_has_point(const struct mnt_namespace *ns, const char *point) {
@@ -123,7 +125,14 @@ void mnt_ns_release(struct mnt_namespace *ns) {
     unlock(&mounts_lock);
     proc_mountinfo_notify_changed();
     user_ns_release(ns->user_ns);
+    free(ns->home);
     free(ns);
+}
+
+void mnt_ns_home_path(const struct mnt_namespace *ns, char *out) {
+    lock(&mounts_lock, 0);
+    snprintf(out, MAX_PATH, "%s%s", ns->root, ns->home != NULL ? ns->home : "");
+    unlock(&mounts_lock);
 }
 
 // `mount`, which is in `from`, as it appears in `to`: a bind of the same
@@ -213,14 +222,22 @@ struct mnt_namespace *mnt_ns_copy(struct mnt_namespace *from, struct user_namesp
     mount_staging_point(ns->root, sizeof(ns->root));
     ns->root_len = strlen(ns->root);
 
+    // Whoever makes it in another installed root is to find it again there.
+    char made_in[MAX_PATH];
+    bool in_root = current != NULL && current->fs != NULL && fs_root_path(current->fs, made_in) >= 0 &&
+        mnt_ns_has_point(from, made_in) && foreign_exec_is_root(made_in + from->root_len);
+
     lock(&mounts_lock, 0);
     // From the tail: shallowest first, and of mounts stacked on one point the
     // lowest first, so that inserting each (which puts it ahead of the others
     // at its point) leaves the stack in the order it was. The copies land
     // elsewhere in the list and are not in `from`, so the walk passes them.
     int err = 0;
+    const char *home = in_root ? made_in + from->root_len : from->home;
+    if (home != NULL && (ns->home = strdup(home)) == NULL)
+        err = _ENOMEM;
     struct list *item = mounts.prev;
-    while (item != &mounts) {
+    while (err >= 0 && item != &mounts) {
         struct list *prev = item->prev;
         struct mount *mount = list_entry(item, struct mount, mounts);
         if (mount_in_ns_locked(mount, from)) {
@@ -355,7 +372,9 @@ int mnt_ns_move_fs(struct fs_info *fs, struct mnt_namespace *from, struct mnt_na
     // The namespace's own root for a root that has no counterpart there, and
     // for every setns: Linux's mntns_install sets both to the tree's root.
     if (new_root == NULL) {
-        new_root = generic_open_realroot(to->root_len != 0 ? to->root : "/",
+        char home[MAX_PATH];
+        mnt_ns_home_path(to, home);
+        new_root = generic_open_realroot(home[0] != '\0' ? home : "/",
                 O_RDONLY_ | O_DIRECTORY_ | O_NOACCESS_CHECK_, 0);
         if (IS_ERR(new_root)) {
             int err = (int) PTR_ERR(new_root);
@@ -391,13 +410,18 @@ int mnt_ns_move_fs(struct fs_info *fs, struct mnt_namespace *from, struct mnt_na
     return 0;
 }
 
+// Is `point` the directory `base`, or below it?
+static bool point_is_under(const char *point, const char *base, size_t base_len) {
+    return strncmp(point, base, base_len) == 0 && (point[base_len] == '/' || point[base_len] == '\0');
+}
+
 // pivot_root: the mount at new_root becomes the root of the caller's
 // namespace, and what was the root, with everything else in the tree, hangs
 // at put_old inside it. In a table of points that is every point in the
 // namespace rewritten at once:
 //
-//     under new_root:   <ns><new_root><x>  ->  <ns><x>
-//     everything else:  <ns><y>            ->  <ns><put_old below new_root><y>
+//     under new_root:   <root><new_root><x>  ->  <root><x>
+//     everything else:  <root><y>            ->  <root><put_old below new_root><y>
 //
 // Descriptors follow by themselves, since a descriptor's path is its mount's
 // point plus the path inside it. put_old may be new_root itself --
@@ -411,6 +435,12 @@ int mnt_ns_move_fs(struct fs_info *fs, struct mnt_namespace *from, struct mnt_na
 // fchdir to an old-root descriptor, and its MS_SLAVE|MS_REC on ".", find it
 // there.
 //
+// The root that is replaced is the caller's, which chroot may have put below
+// the namespace's own: it has to be a mount point too, and then only what is
+// mounted under it changes place, as Linux swaps the two mounts where the
+// caller's root is mounted. A container started from inside a chroot -- Podman
+// in a native root's companion -- needs that.
+//
 // The caller's root and working directory move to the new root where they
 // were the old one, as Linux's chroot_fs_refs does for it. (Linux does that
 // for every process in the namespace; other processes here keep the old
@@ -423,26 +453,27 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
     // it. Linux says EINVAL for a root that is the kernel's own rootfs.
     if (ns->root_len == 0)
         return _EINVAL;
-    size_t new_len = strlen(new_root);
-    if (!mnt_ns_has_point(ns, new_root) || !mnt_ns_has_point(ns, put_old))
-        return _EINVAL;
-    // put_old must be at or underneath new_root.
-    if (strncmp(put_old, new_root, new_len) != 0 || (put_old[new_len] != '/' && put_old[new_len] != '\0'))
-        return _EINVAL;
-    // new_root must not be the current root.
-    if (new_len == ns->root_len)
-        return _EBUSY;
-    const char *old_below_new = put_old + new_len; // "" or "/dir..."
-
-    // The caller's root must be the namespace's root (a mount point, as
-    // pivot_root wants it); and the directory that will be its root, held
-    // before any point changes, while new_root still names it.
-    char root_path[MAX_PATH], pwd_path[MAX_PATH] = "";
+    char root_path[MAX_PATH];
     int err = fs_root_path(current->fs, root_path);
     if (err < 0)
         return err;
-    if (strcmp(root_path, ns->root) != 0)
+    size_t root_len = strlen(root_path);
+    if (!mnt_ns_has_point(ns, root_path))
         return _EINVAL;
+    size_t new_len = strlen(new_root);
+    if (!point_is_under(new_root, root_path, root_len) || !point_is_under(put_old, root_path, root_len))
+        return _EINVAL;
+    // put_old must be at or underneath new_root.
+    if (!point_is_under(put_old, new_root, new_len))
+        return _EINVAL;
+    // new_root must not be the current root.
+    if (new_len == root_len)
+        return _EBUSY;
+    const char *old_below_new = put_old + new_len; // "" or "/dir..."
+
+    // The directory that will be the caller's root, held before any point
+    // changes, while new_root still names it.
+    char pwd_path[MAX_PATH] = "";
     lock(&current->fs->lock, 0);
     struct fd *pwd = current->fs->pwd != NULL ? fd_retain(current->fs->pwd) : NULL;
     unlock(&current->fs->lock);
@@ -455,16 +486,24 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
     if (IS_ERR(root_fd))
         return (int) PTR_ERR(root_fd);
 
+    char *home = NULL;
+    if (root_len != ns->root_len && (home = strdup(root_path + ns->root_len)) == NULL) {
+        fd_close(root_fd);
+        return _ENOMEM;
+    }
+
     lock(&mounts_lock, 0);
-    // new_root has to be a mount point.
-    struct mount *mount, *new_mount = NULL, *old_holder = NULL;
+    // new_root has to be a mount point, and so does the caller's root.
+    struct mount *mount, *new_mount = NULL, *old_holder = NULL, *root_mount = NULL;
     bool is_point = false, new_is_locked = false;
     size_t count = 0;
     size_t put_old_len = strlen(put_old);
     list_for_each_entry(&mounts, mount, mounts) {
-        if (!mount_in_ns_locked(mount, ns))
+        if (!mount_in_ns_locked(mount, ns) || !point_is_under(mount->point, root_path, root_len))
             continue;
         count++;
+        if (root_mount == NULL && strcmp(mount->point, root_path) == 0)
+            root_mount = mount;
         // (The first match is the one on top there.)
         if (strcmp(mount->point, new_root) == 0 && !is_point) {
             is_point = true;
@@ -477,18 +516,22 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
                 (put_old[mount->point_len] == '/' || put_old[mount->point_len] == '\0'))
             old_holder = mount;
     }
-    if (!is_point || new_is_locked) {
+    if (!is_point || new_is_locked || root_mount == NULL) {
         unlock(&mounts_lock);
+        free(home);
         fd_close(root_fd);
         return _EINVAL;
     }
     // Not while what moves would have to be propagated: the mount put_old
-    // is on, and the one the new root is mounted on, may not be shared
+    // is on, and the ones the new root and the old are mounted on, may not be shared
     // (which is why a sandbox makes its tree private or slave first).
     struct mount *new_parent = mount_parent_locked(new_mount);
+    struct mount *root_parent = root_len != ns->root_len ? mount_parent_locked(root_mount) : NULL;
     if ((old_holder != NULL && old_holder->shared_id != 0) ||
-            (new_parent != NULL && new_parent->shared_id != 0)) {
+            (new_parent != NULL && new_parent->shared_id != 0) ||
+            (root_parent != NULL && root_parent->shared_id != 0)) {
         unlock(&mounts_lock);
+        free(home);
         fd_close(root_fd);
         return _EINVAL;
     }
@@ -508,28 +551,27 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
     size_t n = 0;
     for (struct list *item = mounts.prev; err == 0 && item != &mounts; item = item->prev) {
         mount = list_entry(item, struct mount, mounts);
-        if (!mount_in_ns_locked(mount, ns))
+        if (!mount_in_ns_locked(mount, ns) || !point_is_under(mount->point, root_path, root_len))
             continue;
-        bool under = strncmp(mount->point, new_root, new_len) == 0 &&
-            (mount->point[new_len] == '/' || mount->point[new_len] == '\0');
-        const char *rest = under ? mount->point + new_len : mount->point + ns->root_len;
-        size_t len = ns->root_len + (under ? 0 : strlen(old_prefix)) + strlen(rest);
+        bool under = point_is_under(mount->point, new_root, new_len);
+        const char *rest = under ? mount->point + new_len : mount->point + root_len;
+        size_t len = root_len + (under ? 0 : strlen(old_prefix)) + strlen(rest);
         char *point = len < MAX_PATH ? malloc(len + 1) : NULL;
         if (point == NULL) {
             err = len < MAX_PATH ? _ENOMEM : _ENAMETOOLONG;
             break;
         }
-        snprintf(point, len + 1, "%s%s%s", ns->root, under ? "" : old_prefix, rest);
+        snprintf(point, len + 1, "%s%s%s", root_path, under ? "" : old_prefix, rest);
         // (A stacked old root's mounts are listed where they are stacked.)
         if (stacked && !under) {
-            size_t listed_len = ns->root_len + strlen(rest);
+            size_t listed_len = root_len + strlen(rest);
             listed[n] = malloc(listed_len + 1);
             if (listed[n] == NULL) {
                 free(point);
                 err = _ENOMEM;
                 break;
             }
-            snprintf(listed[n], listed_len + 1, "%s%s", ns->root, rest);
+            snprintf(listed[n], listed_len + 1, "%s%s", root_path, rest);
         }
         moved[n] = mount;
         points[n] = point;
@@ -547,8 +589,15 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
         free(listed);
         free(under_new);
         unlock(&mounts_lock);
+        free(home);
         fd_close(root_fd);
         return err;
+    }
+    // The mount that is where the old root was covers what the old one did: a
+    // lock goes with the place, and the old root may be unmounted.
+    if (root_mount->locked) {
+        root_mount->locked = false;
+        new_mount->locked = true;
     }
     // Nothing can fail from here. The new root's tree first, then the old
     // one's, so that an old root put at "/" (put_old == new_root) is the one
@@ -559,15 +608,16 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
     // had stays parked for good.)
     list_for_each_entry(&mounts, mount, mounts) {
         if (mount->covered_by == 0 || mount->covered_point == NULL ||
-                !mnt_ns_has_point(ns, mount->covered_point))
+                !mnt_ns_has_point(ns, mount->covered_point) ||
+                !point_is_under(mount->covered_point, root_path, root_len))
             continue;
         const char *was = mount->covered_point;
-        bool under = strncmp(was, new_root, new_len) == 0 && (was[new_len] == '/' || was[new_len] == '\0');
-        const char *rest = under ? was + new_len : was + ns->root_len;
-        size_t len = ns->root_len + (under ? 0 : strlen(old_prefix)) + strlen(rest);
+        bool under = point_is_under(was, new_root, new_len);
+        const char *rest = under ? was + new_len : was + root_len;
+        size_t len = root_len + (under ? 0 : strlen(old_prefix)) + strlen(rest);
         char *point = len < MAX_PATH ? malloc(len + 1) : NULL;
         if (point != NULL)
-            snprintf(point, len + 1, "%s%s%s", ns->root, under ? "" : old_prefix, rest);
+            snprintf(point, len + 1, "%s%s%s", root_path, under ? "" : old_prefix, rest);
         free((void *) was);
         mount->covered_point = point;
     }
@@ -589,7 +639,7 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
                 moved[i]->stacked_point = listed[i];
                 listed[i] = NULL;
                 // The old root itself: stacked over the new one.
-                if (moved[i]->point_len == ns->root_len + strlen(hidden))
+                if (moved[i]->point_len == root_len + strlen(hidden))
                     moved[i]->pivot_over = new_mount->id;
             }
             mount_list_insert(moved[i]);
@@ -601,6 +651,8 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
     char **new_points = old_points != NULL ? calloc(n, sizeof(*new_points)) : NULL;
     for (size_t i = 0; new_points != NULL && i < n; i++)
         new_points[i] = strdup(moved[i]->covered_point != NULL ? moved[i]->covered_point : moved[i]->point);
+    free(ns->home);
+    ns->home = home;
     unlock(&mounts_lock);
     // A filesystem with something keyed to its point hears of the move
     // (fs_ops.relocated), outside the lock as for MS_MOVE.
@@ -626,7 +678,7 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
 
     // The caller's root was the old root: it is the new one now. So is its
     // working directory, if that was the old root too.
-    struct fd *pwd_fd = strcmp(pwd_path, ns->root) == 0 ? fd_retain(root_fd) : NULL;
+    struct fd *pwd_fd = strcmp(pwd_path, root_path) == 0 ? fd_retain(root_fd) : NULL;
     lock(&current->fs->lock, 0);
     struct fd *dead_root = current->fs->root;
     current->fs->root = root_fd;

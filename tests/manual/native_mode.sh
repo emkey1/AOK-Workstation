@@ -149,6 +149,16 @@ case "${1:-}" in
     # preloads its shims (it was missing until 2026-11-26).
     check foreign_root_bundled_bound yes \
         "$($O/bin/sh -c '[ -d /AOK/bundled/devuan6-aarch64 ] && echo yes || echo no' 2>&1)"
+    check foreign_root_cgroup_bound yes \
+        "$($O/bin/sh -c '[ -e /sys/fs/cgroup/cgroup.controllers ] && echo yes || echo no' 2>&1)"
+    # The companion's ids for containers: given once, and a range that is there
+    # stays, with the next one after it.
+    . /AOK/tools/companion-root.sh
+    mkdir -p /tmp/nm_ids/etc; echo "first:100000:65536" > /tmp/nm_ids/etc/subuid
+    aok_companion_subids /tmp/nm_ids tester; aok_companion_subids /tmp/nm_ids tester
+    check companion_subuid "first:100000:65536 tester:165536:65536" "$(echo $(cat /tmp/nm_ids/etc/subuid))"
+    check companion_subgid "tester:100000:65536" "$(cat /tmp/nm_ids/etc/subgid)"
+    rm -r /tmp/nm_ids
     echo libs > /proc/ish/foreign_exec
     got=$($O/bin/sh -c '. /etc/os-release; echo "$ID"' 2>&1)
     check foreign_libs_here aok-native "$got"
@@ -343,6 +353,11 @@ case "$groups" in
     *) fail user_groups "$groups" ;;
 esac
 check home_mode "700 1000" "$(stat -c '%a %u' /home/tester 2>&1)"
+# What a login keeps only while the app runs, and the control groups: Podman in
+# the companion wants both.
+check runtime_dir "700 1000" "$(stat -c '%a %u' /run/user/1000 2>&1)"
+check runtime_dir_env /run/user/1000 "$(su - tester -c 'echo $XDG_RUNTIME_DIR' 2>&1 | tail -1)"
+check cgroup_mounted "cgroup2 /sys/fs/cgroup" "$(awk '$2 == "/sys/fs/cgroup" { print $3, $2 }' /proc/mounts)"
 # A second account, as Settings -> Default User -> Add User makes one (the
 # gate's main run passes ISH_NATIVE_USER=tester2): the next uid, and the same
 # groups, home and sudo as the first.

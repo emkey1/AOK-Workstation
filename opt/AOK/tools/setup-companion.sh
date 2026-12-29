@@ -40,7 +40,7 @@
 #     its programs see your files, and the same system you do;
 #   - each account gets the same name, uid, gid, home, shell and password
 #     there, so a file in the shared /home has one owner, and sudo asks the
-#     same question;
+#     same question, and ids for containers (/etc/subuid, /etc/subgid);
 #   - /usr/sbin/policy-rc.d there says no to starting services while it is
 #     entered from another root, not booted (booted, services start as usual);
 #   - its package lists are fetched (apt-get update) if it has none.
@@ -288,6 +288,9 @@ for login in $USERS; do
             rm -f "$W/etc/group.aok-new"
         fi
     done
+
+    # Ids for its containers.
+    aok_companion_subids "$W" "$login"
 done
 [ "$made" -gt 0 ] || note "(nothing to add)"
 

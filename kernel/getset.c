@@ -5,6 +5,7 @@
 #include "kernel/user_ns.h"
 #include "kernel/pid_ns.h"
 #include "kernel/mnt_ns.h"
+#include "kernel/foreign_exec.h"
 #include "kernel/ipc_ns.h" // ns_alloc_inum
 #include "fs/proc.h"
 #include "fs/stat.h"
@@ -237,15 +238,19 @@ bool capable_wrt_inode(const struct statbuf *stat, unsigned cap) {
 }
 
 // Is the calling task's root somewhere other than the root of its mount
-// namespace? (Linux's current_chrooted.)
+// namespace? (Linux's current_chrooted.) Another installed root is a root of
+// its own here (foreign_exec_is_root): Podman without root, in a native root's
+// companion, needs the user namespace that a chroot would not be given.
 static bool current_chrooted(void) {
     char root[MAX_PATH];
     if (current->fs == NULL || fs_root_path(current->fs, root) < 0)
         return true;
     struct mnt_namespace *mnt_ns = mnt_ns_current();
     if (mnt_ns->root_len == 0)
-        return strcmp(root, "/") != 0 && root[0] != '\0';
-    return strcmp(root, mnt_ns->root) != 0;
+        return strcmp(root, "/") != 0 && root[0] != '\0' && !foreign_exec_is_root(root);
+    char home[MAX_PATH];
+    mnt_ns_home_path(mnt_ns, home);
+    return strcmp(root, home) != 0;
 }
 
 struct user_namespace *user_ns_new(void) {
@@ -483,6 +488,16 @@ bool task_ptrace_may_access(struct task *target, unsigned mode) {
     if (!landlock_may_trace(target))
         return false;
     if (current_capable(CAP_SYS_PTRACE_))
+        return true;
+    // CAP_SYS_PTRACE held in a user namespace reaches the processes in that
+    // namespace: `podman build` without root has pasta open the network
+    // namespace of a process that has more capabilities than it kept. Only
+    // those that were started there, though. One that came in from outside
+    // (setns) still has in its memory what it read there; Linux makes it
+    // undumpable for that, and asks for the capability where it was started.
+    // (Only the pointers are compared, as in may_signal_task.)
+    if (current->user_ns != NULL && target->user_ns == current->user_ns && target->group != NULL &&
+            atomic_load(&target->group->exec_in_user_ns) && ns_capable(current->user_ns, CAP_SYS_PTRACE_))
         return true;
     uid_t_ uid = (mode & PTRACE_MODE_FSCREDS_) ? current->fsuid : current->uid;
     uid_t_ gid = (mode & PTRACE_MODE_FSCREDS_) ? current->fsgid : current->gid;

@@ -96,6 +96,18 @@ aok_companion_candidates() {
     done
 }
 
+# aok_companion_subids DIR LOGIN: ids for LOGIN's containers in the companion at
+# DIR (podman without sudo), as useradd gives them: 65536 that no account has.
+# A range that is there stays.
+aok_companion_subids() {
+    for _aok_f in subuid subgid; do
+        [ -e "$1/etc/$_aok_f" ] || : > "$1/etc/$_aok_f" || return 1
+        ! grep -q "^$2:" "$1/etc/$_aok_f" || continue
+        _aok_top=$(awk -F: '$2 + $3 > top { top = $2 + $3 } END { print (top > 100000 ? top : 100000) }' "$1/etc/$_aok_f")
+        printf '%s:%s:65536\n' "$2" "$_aok_top" >> "$1/etc/$_aok_f"
+    done
+}
+
 # The path of COMMAND in the companion at DIR, or nothing.
 aok_companion_which() {
     for _aok_d in $AOK_COMPANION_BIN_DIRS; do

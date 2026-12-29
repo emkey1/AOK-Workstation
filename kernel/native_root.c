@@ -549,6 +549,18 @@ static void write_etc(void) {
                  companion_tools[i], companion_tools[i]);
         write_file(path, script, 0755, true);
     }
+    write_file("/etc/profile.d/15-aok-runtime-dir.sh",
+               "# Written by AOK-Workstation only when it is missing. The directory the app makes\n"
+               "# at every launch for each account with a uid of 1000 or more, for what a\n"
+               "# session keeps only while it runs.\n"
+               "if [ -z \"${XDG_RUNTIME_DIR:-}\" ]; then\n"
+               "    _aok_r=/run/user/$(id -u)\n"
+               "    if [ -d \"$_aok_r\" ] && [ -O \"$_aok_r\" ]; then\n"
+               "        XDG_RUNTIME_DIR=$_aok_r\n"
+               "        export XDG_RUNTIME_DIR\n"
+               "    fi\n"
+               "    unset _aok_r\n"
+               "fi\n", 0644, true);
     write_file("/etc/profile.d/20-aok-companion.sh",
                "# Written by AOK-Workstation only when it is missing. What apt installs lives in\n"
                "# this native root's companion filesystem (/etc/aok-companion-root names\n"
@@ -678,6 +690,40 @@ int native_root_make_dirs(void) {
     return 0;
 }
 
+// /run/user/UID, 0700 and UID's, which is what XDG_RUNTIME_DIR names.
+static void make_runtime_dir(int uid) {
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "/run/user/%d", uid);
+    ensure_dir("/run/user", 0755);
+    if (path_exists(path))
+        return;
+    generic_mkdirat(AT_PWD, path, 0700);
+    generic_setattrat(AT_PWD, path, make_attr(mode, 0700), false);
+    generic_setattrat(AT_PWD, path, make_attr(uid, uid), false);
+    generic_setattrat(AT_PWD, path, make_attr(gid, uid), false);
+}
+
+// One for each account that is a person's, as a distribution's logind makes at
+// login: /run is empty at every boot, and what is kept there is to go with it.
+// Podman without root keeps its idea of what is running there, and in /tmp,
+// which stays, where there is no such directory -- and then refused to start
+// after the app had been restarted, until it was deleted by hand.
+static void make_runtime_dirs(void) {
+    char *text = read_file("/etc/passwd", NULL);
+    if (text == NULL)
+        return;
+    for (char *line = text; line != NULL && *line != '\0'; ) {
+        char *end = strchr(line, '\n');
+        if (end != NULL)
+            *end = '\0';
+        int uid;
+        if (sscanf(line, "%*[^:]:%*[^:]:%d:", &uid) == 1 && uid >= 1000 && uid < 65000)
+            make_runtime_dir(uid);
+        line = end != NULL ? end + 1 : NULL;
+    }
+    free(text);
+}
+
 // Defined below, where append_line() and db_has() are.
 static void write_sshd_files(void);
 
@@ -698,6 +744,7 @@ int native_root_provision(void) {
 
     write_etc();
     write_sshd_files();
+    make_runtime_dirs();
 
     // The sshd binaries are 21 MB unpacked, so they are installed only for a
     // root whose owner has asked for sshd -- and then at the first boot of
@@ -738,6 +785,13 @@ int native_root_mount_zoneinfo(void) {
     if (err == 0)
         mount_set_display_source("/usr/share/zoneinfo", "zoneinfo");
     return err;
+}
+
+int native_root_mount_cgroups(void) {
+    if (mount_exists_at_point("/sys/fs/cgroup"))
+        return 0;
+    return do_mount(&cgroup2fs, "cgroup2", "/sys/fs/cgroup", "",
+            MS_NOSUID_ | MS_NODEV_ | MS_NOEXEC_);
 }
 
 // ------------------------------------------------------------- the account
@@ -904,6 +958,7 @@ int native_root_add_user(const char *name, const char *password) {
         return err;
     add_to_group("users", name);
     add_to_group("sudo", name);
+    make_runtime_dir(uid);
 
     char home[MAX_PATH];
     snprintf(home, sizeof(home), "/home/%s", name);

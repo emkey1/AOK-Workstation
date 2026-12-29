@@ -14,8 +14,9 @@
 //
 //   ROOT  the program runs INSIDE its root: the task is chrooted into
 //         /AOK/roots/<name> before the loader is opened, with /proc, /sys,
-//         /dev, /dev/pts, /run, /AOK/native, /AOK/docs, /AOK/tools and
-//         /AOK/bundled bound into it first, as mount-root.sh binds them. It
+//         /sys/fs/cgroup, /dev, /dev/pts, /dev/shm, /run, /AOK/native,
+//         /AOK/docs, /AOK/tools and /AOK/bundled bound into it first, as
+//         mount-root.sh binds them. It
 //         finds its own /etc, its /usr/share data, its libraries --
 //         everything -- and so does anything it starts. It sees that root's
 //         home and /tmp, not these, unless the root asks for these in its
@@ -81,6 +82,11 @@ int foreign_exec_parse_mode(const char *text, size_t len) {
     return -1;
 }
 
+bool foreign_exec_is_root(const char *path) {
+    size_t plen = strlen(ROOTS_PREFIX);
+    return strncmp(path, ROOTS_PREFIX, plen) == 0 && path[plen] != '\0' && strchr(path + plen, '/') == NULL;
+}
+
 // The root EXE lives in, as "/AOK/roots/<name>", or false if it is not in one.
 static bool foreign_root_of(struct fd *exe, char *root, size_t size) {
     char path[MAX_PATH];
@@ -106,12 +112,14 @@ static bool is_dir(const char *path) {
 }
 
 // What mount-root.sh binds into a root, in the order that lets the later
-// ones land inside the earlier (dev before dev/pts).
+// ones land inside the earlier (dev before dev/pts). The cgroups and /dev/shm
+// are mounts of their own where there is an init, which binding /sys and /dev
+// does not bring: Podman wants the first.
 // AOK/bundled too: without it a native mode's companion desktop ran the
 // distribution's wayvnc, no pixman shim, and a wf-panel it compiled itself
 // (A10X, 2026-11-26).
 static const char *const root_binds[] = {
-    "proc", "sys", "dev", "dev/pts", "run", "AOK/native", "AOK/docs", "AOK/tools", "AOK/bundled",
+    "proc", "sys", "sys/fs/cgroup", "dev", "dev/pts", "dev/shm", "run", "AOK/native", "AOK/docs", "AOK/tools", "AOK/bundled",
 };
 
 // These binds are for the tasks of ROOT alone (mount_set_scope): they put the

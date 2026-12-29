@@ -19,6 +19,10 @@
 //   - a process that set PR_SET_DUMPABLE(0), or that dropped from root to the
 //     caller's uid (a change of effective ids makes it undumpable), is denied
 //     like another user's -- until it execs an ordinary program again.
+//   - root of a user namespace (CAP_SYS_PTRACE there) may inspect even an
+//     undumpable process of that namespace which was started there, but not one
+//     whose program came from outside: its memory may hold what was read there.
+//     Without the capability, neither.
 //
 // Run as root (the AOK CLI) this forks a root victim and drops a prober to an
 // unprivileged uid in-process; run unprivileged (camd, the suite's user leg)
@@ -29,6 +33,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <signal.h>
+#include <sched.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/stat.h>
@@ -308,6 +313,81 @@ static pid_t spawn_reexec(void) {
     return c == 1 ? pid : -pid;
 }
 
+#define CAP_SYS_PTRACE_BIT 19
+struct cap_hdr { unsigned version; int pid; };
+struct cap_data { unsigned effective, permitted, inheritable; };
+
+static int put_text(const char *path, const char *text) {
+    int fd = open(path, O_WRONLY);
+    ssize_t n = fd < 0 ? -1 : write(fd, text, strlen(text));
+    if (fd >= 0)
+        close(fd);
+    return n == (ssize_t) strlen(text) ? 0 : -1;
+}
+
+// In a user namespace of the caller's own, as its root.
+static void in_user_namespace(void) {
+    char map[2][64];
+    snprintf(map[0], sizeof map[0], "0 %d 1", (int) geteuid());
+    snprintf(map[1], sizeof map[1], "0 %d 1", (int) getegid());
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (unshare(CLONE_NEWUSER) < 0) {
+            test_logf("no user namespace here (errno %d): its legs skipped\n", errno);
+            _exit(0);
+        }
+        // Not dumpable, its /proc files are not its own to write.
+        if (put_text("/proc/self/setgroups", "deny") < 0 || put_text("/proc/self/uid_map", map[0]) < 0 ||
+                put_text("/proc/self/gid_map", map[1]) < 0) {
+            printf("FAIL id maps errno=%d\n", errno);
+            _exit(1);
+        }
+        pid_t outside = spawn_victim(setup_undumpable, NULL);
+        int p[2];
+        if (pipe(p) < 0)
+            _exit(1);
+        pid_t inside = fork();
+        if (inside == 0) {
+            char fdarg[16];
+            snprintf(fdarg, sizeof fdarg, "%d", p[1]);
+            execl(self_path, self_path, "--undumpable-victim", fdarg, (char *) NULL);
+            _exit(127);
+        }
+        close(p[1]);
+        char c = -1;
+        check("the victim in the namespace reported in", read(p[0], &c, 1) == 1 && c == 0, c, 0);
+        static const char *files[] = {"maps", "environ", "ns/net", "ns/mnt"};
+        for (int with = 1; with >= 0; with--) {
+            if (!with) {
+                struct cap_hdr hdr = {0x20080522, 0};
+                struct cap_data data[2];
+                if (syscall(SYS_capget, &hdr, data) < 0)
+                    failf("capget", (uint64_t) -1, (uint64_t) errno, 0, 0, 0, 0);
+                data[0].effective &= ~(1u << CAP_SYS_PTRACE_BIT);
+                if (syscall(SYS_capset, &hdr, data) < 0)
+                    failf("capset", (uint64_t) -1, (uint64_t) errno, 0, 0, 0, 0);
+            }
+            for (unsigned i = 0; i < sizeof files / sizeof *files; i++) {
+                char label[128];
+                int e = open_errno(procp(inside, files[i])), want = with ? 0 : EACCES;
+                snprintf(label, sizeof label, "namespace root %s CAP_SYS_PTRACE: %s of its own process", with ? "with" : "without", files[i]);
+                check(label, e == want, e, want);
+                e = open_errno(procp(outside, files[i]));
+                snprintf(label, sizeof label, "namespace root %s CAP_SYS_PTRACE: %s of one from outside", with ? "with" : "without", files[i]);
+                check(label, e == EACCES, e, EACCES);
+            }
+        }
+        kill(inside, SIGKILL);
+        kill(outside, SIGKILL);
+        fflush(stdout);
+        _exit(failures_total > 0 ? 1 : 0);
+    }
+    int status;
+    if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        failures_total++;
+}
+
 static void reap(pid_t pid) {
     if (pid <= 0)
         return;
@@ -341,6 +421,8 @@ static void prober(pid_t root_victim, int root_fd, pid_t dropped_victim) {
     if (re > 0)
         expect_allowed("undumpable, then exec'd", re, 0);
     reap(re < 0 ? -re : re);
+
+    in_user_namespace();
 }
 
 int main(int argc, char **argv) {
@@ -352,6 +434,13 @@ int main(int argc, char **argv) {
         if (write(fd, &c, 1) != 1)
             return 1;
         close(fd);
+        for (;;)
+            pause();
+    }
+    if (argc == 3 && strcmp(argv[1], "--undumpable-victim") == 0) {
+        char c = (char) setup_undumpable();
+        if (write(atoi(argv[2]), &c, 1) != 1)
+            return 1;
         for (;;)
             pause();
     }

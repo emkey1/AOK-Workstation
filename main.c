@@ -516,6 +516,7 @@ static void setup_host_mounts(void) {
             fprintf(stderr, "ISH_NATIVE_ROOT: cannot provision this root (%d)\n", nerr);
         native_root_adopt_abi(current);
         native_root_mount_zoneinfo();
+        native_root_mount_cgroups();
         // Added unless an account by that name exists, so the first one is
         // the everyday account (uid 1000), as the first-start prompt makes it,
         // and a later one gets the next uid, as Settings' Add User does.

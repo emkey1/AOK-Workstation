@@ -37,7 +37,8 @@ root each time it is entered:
 | `/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf` | the same system name, addresses and DNS |
 | the time zone | its `/etc/localtime` names the zone this root's does |
 
-and, as for any root entered this way, `/proc`, `/sys`, `/dev`, `/run` and
+and, as for any root entered this way, `/proc`, `/sys` with the control groups,
+`/dev`, `/run` and
 `/AOK/native`, `/AOK/docs`, `/AOK/tools`, `/AOK/bundled`.
 
 - **It starts in your directory** when that is under `/home` or `/tmp`:
@@ -53,6 +54,36 @@ and, as for any root entered this way, `/proc`, `/sys`, `/dev`, `/run` and
   make `nethack` and `vim`. From this root such a link leads nowhere, so zsh
   runs the command but `which` and completion do not list it, and `sh` says
   "not found": there, use the path it leads to, under `/AOK/roots/<name>`.
+
+## Containers with Podman
+
+```sh
+sudo apt install podman
+podman run --rm docker.io/library/alpine echo hello      # in a new login
+podman run -d --name web -p 8080:80 docker.io/library/nginx
+curl http://127.0.0.1:8080/
+```
+
+It works as yourself and as root; each has its own images and containers. `sudo`
+does not look in the companion yet, so as root give the whole path: `sudo
+/AOK/roots/<name>/usr/bin/podman`, where `cat /etc/aok-companion-root` says the
+name. A container has a network of its own that reaches the internet,
+`-p` publishes a port on the device, where other machines on your network find
+it, and containers on a network made with `podman network create` find each
+other by name. `podman build` works too.
+
+- **A published port has to be 1024 or higher**, for iOS's sake
+  ([networking.md](networking.md)).
+- **Give an image's whole name**, `docker.io/library/nginx`: Debian's Podman has no
+  default registry, only short names for a few images such as `alpine`.
+- **Everything in a container is emulated**, arm64 images fastest. An image for
+  `linux/amd64` runs too, with `--platform linux/amd64 --security-opt
+  seccomp=unconfined`: Podman's own filter for system calls knows arm64's only, and
+  ends the program ("Bad system call").
+- **Containers stop with the app**, and a session that has one running is not
+  saved: [namespaces.md](namespaces.md).
+- **Log in again after installing it**, for `podman` to be found.
+- **A warning that `"/" is not a shared mount`** is harmless.
 
 ## Costs
 
@@ -143,6 +174,7 @@ In the native root, all written only when missing:
 |---|---|
 | `/usr/bin/apt`, `apt-get`, `apt-cache`, `apt-mark`, `dpkg`, `dpkg-query` | one line each: hand the command to the companion (`/AOK/tools/companion-run.sh`) |
 | `/etc/profile.d/20-aok-companion.sh` | puts the companion's `bin` directories after this root's on `PATH` |
+| `/etc/profile.d/15-aok-runtime-dir.sh` | sets `XDG_RUNTIME_DIR` to your `/run/user/<uid>`, which the app makes at each launch |
 | `/etc/aok-companion-root` | the companion's name |
 
 In the companion: `/etc/apt/sources.list.d/aok.sources`, AOK-Workstation's

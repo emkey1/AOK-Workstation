@@ -51,6 +51,13 @@ int foreign_exec_enter_root(const char *root, struct foreign_exec *fx);
 struct fd *foreign_exec_lookup_root_begin(const char *root);
 void foreign_exec_lookup_root_end(struct fd *old_root);
 
+// Is PATH the root of another installed root, "/AOK/roots/<name>"? A task whose
+// root that is runs in a distribution of its own, not in a jail: the kernel put
+// it there because it ran a program of that root's (or mount-root.sh did). Who
+// is there may make user namespaces, which Linux refuses in any chroot, and
+// joins one made there at that root (mnt_namespace.home).
+bool foreign_exec_is_root(const char *path);
+
 // Whether the task's root is ROOT ("/AOK/roots/<name>") already.
 bool foreign_exec_inside(const char *root);
 

@@ -12,6 +12,7 @@
 #include "kernel/pid_ns.h"
 #include "kernel/calls.h"
 #include "kernel/task.h"
+#include "kernel/user_ns.h"
 #include "kernel/signal.h"
 #include "kernel/ptrace.h"
 #include "kernel/seccomp.h"
@@ -562,8 +563,9 @@ static struct seccomp_filter *prepare_user_filter(guest_addr_t uprog, bool log) 
         return ERR_PTR(_EINVAL);
     // Linux asks this before it reads the program: installing a filter takes
     // no_new_privs or CAP_SYS_ADMIN, so an unprivileged process cannot change
-    // how a set-id program it goes on to exec behaves.
-    if (!current->no_new_privs && !current_capable(CAP_SYS_ADMIN_))
+    // how a set-id program it goes on to exec behaves. The capability is the
+    // caller's own user namespace's: a container's runtime without root.
+    if (!current->no_new_privs && !ns_capable(current_user_ns(), CAP_SYS_ADMIN_))
         return ERR_PTR(_EACCES);
     if (insns_addr == 0)
         return ERR_PTR(_EINVAL);

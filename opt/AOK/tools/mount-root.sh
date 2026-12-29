@@ -55,7 +55,7 @@ ROOTS_DIR=${ROOTS_DIR:-/AOK/roots}
 # (SHELL=/AOK/native/zsh), sudo, ssh -- work inside the root as outside it,
 # and AOK/docs for md. AOK/bundled for the prebuilt programs and shims the
 # desktop scripts use (the faster wf-panel, wayvnc, the pixman shim).
-BIND_DIRS="proc sys dev dev/pts run AOK/native AOK/docs AOK/tools AOK/bundled AOK/tests AOK/fakefs"
+BIND_DIRS="proc sys sys/fs/cgroup dev dev/pts dev/shm run AOK/native AOK/docs AOK/tools AOK/bundled AOK/tests AOK/fakefs"
 
 log()  { printf '\n\033[1;36m==>\033[0m \033[1m%s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -187,7 +187,7 @@ teardown_mounts() {
     root=$1
     log "Tearing down $root"
     # Reverse order: dev/pts before dev, etc.
-    for d in $EXTRA_FILE_BINDS_ALLOWED $EXTRA_BINDS_ALLOWED AOK/fakefs AOK/tests AOK/bundled AOK/tools AOK/docs AOK/native run dev/pts dev sys proc; do
+    for d in $EXTRA_FILE_BINDS_ALLOWED $EXTRA_BINDS_ALLOWED AOK/fakefs AOK/tests AOK/bundled AOK/tools AOK/docs AOK/native run dev/shm dev/pts dev sys/fs/cgroup sys proc; do
         umount_one_dir "$root/$d"
     done
 }
