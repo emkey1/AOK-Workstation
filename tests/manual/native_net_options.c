@@ -32,6 +32,12 @@
 //   curl --cacert FILE       77, curl's own answer, for a file that is not there
 //                            and one with no certificate in it, and for a file
 //                            with one the server is asked: 7, nobody listens
+//   curl -G --data-urlencode the server is asked for exactly what curl asks for,
+//                            names, files and plain -d among it. The option was
+//                            taken for a -d with no value and read address 0,
+//                            which ended AOK itself (ytfzf's search, 579)
+//   curl --data-nonsense     status 2, as for any option there is not
+//   curl --proto =http URL   the list is the option's, not another URL
 //   ssh to a closed port     "Connection refused", status 255. A non-blocking
 //                            connect's result is read back with
 //                            getsockopt(SO_ERROR), whose value came through as
@@ -97,6 +103,18 @@ static void *serve(void *unused) {
             // Kept open and never answered; the descriptor is left to the
             // end of the test.
             __sync_fetch_and_add(&stalled, 1);
+            continue;
+        }
+        char echo[1200];
+        if (strstr(req, " /echo") != NULL) {
+            // The request line, back.
+            int line = (int) strcspn(req, "\r");
+            if (line > 1000)
+                line = 1000;
+            int size = snprintf(echo, sizeof(echo), "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                                "Content-Length: %d\r\nConnection: close\r\n\r\n%.*s", line, line, req);
+            (void) !write(c, echo, (size_t) size);
+            close(c);
             continue;
         }
         const char *reply = strstr(req, " /ok ") != NULL
@@ -295,6 +313,27 @@ int main(void) {
         CHECK(rc == (i < 2 ? 77 : 7), "curl --cacert, file %d: status %d", i, rc);
         unlink(pem);
     }
+    // What curl 8.7.1 asked a server of its own for, given the same.
+    char echo_url[96];
+    snprintf(echo_url, sizeof(echo_url), "http://127.0.0.1:%d/echo", ntohs(addr.sin_port));
+    static const char data_file[] = "native_net_options.data";
+    FILE *data = fopen(data_file, "w");
+    if (data != NULL) {
+        fputs("a b\n&c\n", data);
+        fclose(data);
+    }
+    rc = run(out, sizeof(out), &ms, "curl", "-sS", "-G", "--data-urlencode", "q=hello world=\xc3\xa9",
+             "--data-urlencode", "a+/~_-.", "--data-urlencode", "=x=y", "--data-urlencode", "f@native_net_options.data",
+             "--data-urlencode=e=", "-d", "z=1", echo_url, (char *) NULL);
+    static const char asked[] = "GET /echo?q=hello+world%3D%C3%A9&a%2B%2F~_-.&x%3Dy&f=a+b%0A%26c%0A&e=&z=1 HTTP/1.1";
+    CHECK(rc == 0 && strcmp(out, asked) == 0, "curl -G --data-urlencode: status %d, asked for \"%.300s\"", rc, out);
+    unlink(data_file);
+    rc = run(out, sizeof(out), &ms, "curl", "-sS", "--data-urlencode", "f@native_net_options.data", echo_url, (char *) NULL);
+    CHECK(rc == 26, "curl --data-urlencode of a file that is not there: status %d, wanted 26", rc);
+    rc = run(out, sizeof(out), &ms, "curl", "-sS", "--data-nonsense", echo_url, (char *) NULL);
+    CHECK(rc == 2, "curl --data-nonsense: status %d, wanted 2", rc);
+    rc = run(out, sizeof(out), &ms, "curl", "-sS", "--proto", "=http", ok, (char *) NULL);
+    CHECK(rc == 0 && strcmp(out, "hello\n") == 0, "curl --proto =http: status %d (\"%.200s\")", rc, out);
     rc = run(out, sizeof(out), &ms, "wget", "-q", "--spider", missing, (char *) NULL);
     CHECK(rc == 8, "wget --spider of a 404: status %d, wanted 8", rc);
 
