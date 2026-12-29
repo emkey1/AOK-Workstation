@@ -74,16 +74,22 @@ static void one_wake(void) {
     futex(&nobody, FUTEX_WAKE, 1);
 }
 
-static int zero_fd, null_fd;
+// An open file each. The use count of one they share goes from core to core
+// with every call, on Linux too: on an iPad with an M4 four threads reading one
+// file, the fourth of them on a core of the slower kind, did 1.2 times what one
+// did, and 3.3 times with a file each.
+static int zero_fds[4], null_fds[4];
+static atomic_int next_file;
+static __thread int my_file;
 
 static void one_read(void) {
     char c;
-    if (read(zero_fd, &c, 1) != 1)
+    if (read(zero_fds[my_file], &c, 1) != 1)
         failures++;
 }
 
 static void one_write(void) {
-    if (write(null_fd, "", 1) != 1)
+    if (write(null_fds[my_file], "", 1) != 1)
         failures++;
 }
 
@@ -100,6 +106,7 @@ static void one_mask(void) {
 static void *calls(void *arg) {
     void (*one)(void) = arg;
     long n = 0;
+    my_file = next_file++;
     while (!go)
         sched_yield();
     while (!done) {
@@ -113,7 +120,7 @@ static void *calls(void *arg) {
 
 static double rate(void (*one)(void), int threads) {
     pthread_t t[8];
-    go = done = 0;
+    go = done = next_file = 0;
     total = 0;
     for (int i = 0; i < threads; i++)
         pthread_create(&t[i], NULL, calls, (void *) one);
@@ -253,8 +260,10 @@ int main(void) {
         int watch = inotify_init();
         if (inotify_add_watch(watch, "/etc", IN_ALL_EVENTS) < 0)
             failures++;
-        zero_fd = open("/dev/zero", O_RDONLY);
-        null_fd = open("/dev/null", O_WRONLY);
+        for (int i = 0; i < 4; i++) {
+            zero_fds[i] = open("/dev/zero", O_RDONLY);
+            null_fds[i] = open("/dev/null", O_WRONLY);
+        }
         check_rate("clock_gettime", one_clock, 0.8);
         check_rate("futex wake", one_wake, 0.8);
         // (0.6 to 0.9 with the locks.)
