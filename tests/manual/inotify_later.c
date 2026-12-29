@@ -16,9 +16,15 @@
 #include <sys/inotify.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static int failures, in, fd;
+
+// By number: musl has the function from Alpine 3.24 on only.
+static int exchange(const char *one, const char *other) {
+    return (int) syscall(SYS_renameat2, AT_FDCWD, one, AT_FDCWD, other, 2 /* RENAME_EXCHANGE */);
+}
 
 // What a read and a write of the open file are told as, all events together.
 static unsigned use(void) {
@@ -127,9 +133,9 @@ int main(void) {
     // Exchanged with one in the watched directory.
     int g = open("b/g", O_RDWR | O_CREAT, 0600);
     close(g);
-    if (renameat2(AT_FDCWD, "a/f", AT_FDCWD, "b/g", RENAME_EXCHANGE) == 0) {
+    if (exchange("a/f", "b/g") == 0) {
         expect("exchanged into the watched directory", both);
-        ok(renameat2(AT_FDCWD, "a/f", AT_FDCWD, "b/g", RENAME_EXCHANGE), "exchange back");
+        ok(exchange("a/f", "b/g"), "exchange back");
         expect("exchanged back", 0);
     } else {
         printf("  no RENAME_EXCHANGE here: %s\n", strerror(errno));
