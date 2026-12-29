@@ -1295,6 +1295,9 @@ int proc_show_mountinfo(struct proc_entry *entry, struct proc_data *buf) {
         // the same directory. Linux: "229 39 254:3 /bp-src /tmp/bp-dst".
         const char *root = mount->bind_origin != NULL && !mount_is_devtmpfs_in_place(mount) ?
             mount->bind_prefix : "/";
+        // And a bound namespace's is the namespace: "net:[4026532201]".
+        if (mount->fs == &nsfs)
+            root = mount->bind_origin != NULL ? mount->bind_origin->source : mount->source;
         // A cgroup2 mount shows a cgroup, and which one depends on where the
         // reader's cgroup namespace has its root.
         char cgroup_root_path[MAX_PATH + 1];

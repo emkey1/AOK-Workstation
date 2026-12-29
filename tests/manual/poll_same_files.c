@@ -243,6 +243,16 @@ static void changing(unsigned seed, int rounds) {
             memcpy(looked, named, sizeof(named));
             found = ask(looked, count, 0);
         }
+        // A file named twice can be told of after the wait has looked at its first
+        // entry and before its second, and then only the second says so (Linux's
+        // do_poll goes round them the same way): one of them has to.
+        if (will != NULL)
+            for (int i = 0; i < count; i++)
+                for (int j = 0; j < count && waited[i].revents == 0; j++)
+                    if (named[j].fd == named[i].fd && named[j].events == named[i].events && waited[j].revents != 0) {
+                        waited[i].revents = waited[j].revents;
+                        got++;
+                    }
         int same = got == found;
         for (int i = 0; i < count; i++)
             same = same && looked[i].revents == waited[i].revents;

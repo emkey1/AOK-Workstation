@@ -1110,6 +1110,10 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
     case 447: // memfd_secret(flags)
         amd64_syscall_result_dword(cpu, (dword_t) sys_memfd_secret((dword_t) raw_args[0]));
         return true;
+    case 321: // bpf(cmd, attr, size)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_bpf_guest((dword_t) raw_args[0],
+                raw_args[1], (dword_t) raw_args[2]));
+        return true;
     case 444: // landlock_create_ruleset(attr, size, flags)
         amd64_syscall_result_dword(cpu, (dword_t) sys_landlock_create_ruleset(raw_args[0],
                 raw_args[1], (dword_t) raw_args[2]));

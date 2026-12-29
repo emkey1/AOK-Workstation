@@ -426,6 +426,7 @@ static syscall_t i386_syscall_table[] = {
     [354] = (syscall_t) sys_seccomp,
     [355] = (syscall_t) sys_getrandom,
     [356] = (syscall_t) sys_memfd_create,
+    [357] = (syscall_t) sys_bpf,
     [358] = (syscall_t) sys_execveat,
     [359] = (syscall_t) sys_socket,
     [360] = (syscall_t) sys_socketpair,

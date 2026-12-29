@@ -11,6 +11,7 @@
 #include <time.h>
 #include "debug.h"
 #include "emu/memory.h"
+#include "kernel/bpf.h"
 #include "kernel/calls.h"
 #include "kernel/cgroup.h"
 #include "kernel/checkpoint.h"
@@ -82,6 +83,8 @@ struct cgroup {
     // it: see pids_charge.
     int64_t pids, pids_max, pids_peak, pids_events, pids_events_local;
     bool pids_refused;                  // and dmesg has said so
+
+    struct cgroup_devices *devices;     // kernel/bpf.c's, and its lock
 };
 
 static struct cgroup root_cgroup = {
@@ -107,6 +110,10 @@ static _Atomic int mem_users;           // cgroups whose children have memory.*
 struct cgroup *cgroup_retain(struct cgroup *cg) {
     atomic_fetch_add_explicit(&cg->refs, 1, memory_order_relaxed);
     return cg;
+}
+
+struct cgroup_devices **cgroup_devices_slot(struct cgroup *cg) {
+    return &cg->devices;
 }
 
 void cgroup_release(struct cgroup *cg) {
@@ -233,10 +240,23 @@ static struct cgroup *domain_of(struct cgroup *cg) {
     return cg;
 }
 
+// Held, with pids_lock, by whoever moves a task that may be running, for the two
+// stores alone: a leaf, so that the task can read them where pids_lock is too late.
+static lock_t moved_lock = LOCK_INITIALIZER;
+
 static void task_cgroup_set_locked(struct task *task, struct cgroup *cg) {
+    lock(&moved_lock, 0);
     struct cgroup *was = task->cgroup;
     task->cgroup = cg->threaded ? cgroup_retain(cg) : NULL;
+    unlock(&moved_lock);
     cgroup_release(was);
+}
+
+struct cgroup *cgroup_of_current(void) {
+    lock(&moved_lock, 0);
+    struct cgroup *cg = cgroup_of_task(current);
+    unlock(&moved_lock);
+    return cg;
 }
 
 void cgroup_path_of_task(struct task *task, char *buf, size_t size) {
@@ -712,6 +732,9 @@ int cgroup_remove(struct cgroup *cg) {
         swap_max_set(cg, MEM_NO_LIMIT);
     }
     unlock(&pids_lock);
+    // It is dead by now, so nothing is attached to it after this.
+    if (err == 0)
+        cgroup_devices_drop(cg);
     return err;
 }
 
@@ -882,8 +905,10 @@ int cgroup_move(pid_t_ pid, bool only_thread, struct cgroup *to) {
         }
         checkpoint_lot_unlock();
         if (domain_of(to) != group_cgroup(group)) {
+            lock(&moved_lock, 0);
             struct cgroup *was = group->cgroup;
             group->cgroup = cgroup_retain(domain_of(to));
+            unlock(&moved_lock);
             cgroup_release(was);
         }
     }

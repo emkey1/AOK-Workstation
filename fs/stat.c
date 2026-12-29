@@ -411,7 +411,7 @@ static int stat_normalized(char *path, struct statbuf *stat, bool *is_mount_root
 // See kernel/fs.h.
 int generic_lstat_realroot(const char *path_raw, struct statbuf *stat) {
     char path[MAX_PATH];
-    int err = path_normalize(AT_PWD, path_raw, path, N_SYMLINK_NOFOLLOW | N_REALROOT | N_DETACHED_OK);
+    int err = path_normalize(AT_PWD, path_raw, path, N_SYMLINK_NOFOLLOW | N_REALROOT | N_DETACHED_OK | N_IN_HAND);
     if (err < 0)
         return err;
     return stat_normalized(path, stat, NULL, NULL);

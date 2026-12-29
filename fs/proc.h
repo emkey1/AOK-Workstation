@@ -135,6 +135,11 @@ struct fd *proc_ns_open(int pid, const char *name);
 // type, and the UTS or IPC namespace it holds (NULL for the other kinds, of
 // which there is only the initial one). `ns` is borrowed from the fd.
 bool proc_ns_fd_info(struct fd *fd, unsigned *nstype, void **ns);
+// A namespace bound to a file (`mount --bind /proc/self/ns/net /run/netns/x`), which
+// is how one is kept with nobody in it: a mount of nsfs, holding it. The mount's
+// source is what a link to the namespace says ("net:[4026532201]").
+extern const struct fs_ops nsfs;
+int nsfs_mount(struct fd *ns_fd, const char *point, int flags);
 // Whether a namespace fd refers to the system's own namespace of its kind --
 // every kind but UTS and IPC has only that one. What a checkpoint can carry.
 bool proc_ns_fd_is_initial(struct fd *fd);

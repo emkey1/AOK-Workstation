@@ -3369,6 +3369,11 @@ int_t sys_shutdown(fd_t sock_fd, dword_t how) {
         // records this in the first place.
         if (errno == ENOTCONN && sock->socket.listening)
             return 0;
+        // And unix_shutdown has no such answer at all: with the other end gone,
+        // a second time, or before there was one. runc does it to a socket pair
+        // the container's first process may have finished with.
+        if (errno == ENOTCONN && sock->socket.domain == AF_LOCAL_)
+            return 0;
         return errno_map();
     }
     return 0;

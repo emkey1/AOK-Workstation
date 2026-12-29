@@ -471,6 +471,10 @@ proc_maps_objects.c            run
 mount_lazy_detached.c          run root
 mntns_basic.c                  run root
 mount_propagation.c            run
+container_runtime_start.c      run
+opath_reopen.c                 run root
+ns_bind.c                      run root
+devpts_ptmx.c                  run root
 mount_cover_setattr.c          run root
 userns_basic.c                 run root
 userns_nproc.c                 run
@@ -616,11 +620,13 @@ cgroup_cpu.c                   run root
 cgroup_memory.c                run root
 cgroup_threaded.c              run root
 cgroup_pids.c                  run root
+cgroup_devices.c               run root
 overlayfs.c                    run root
 name_replace_race.c            run
 rename_flags.c                 run
 opath_symlink_change.c         run
 unix_peercred_before_accept.c  run
+unix_shutdown_gone.c           run
 mmap_truncate_sigbus.c         run
 mmap_private_follows_file.c    run
 heap_reserve_by_address.c      run

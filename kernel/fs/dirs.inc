@@ -331,6 +331,15 @@ static int statfs_resolve(const char *path_raw, char *path) {
     return path_normalize(AT_PWD, path_raw, path, N_SYMLINK_FOLLOW);
 }
 
+// The mount a descriptor is on, as statfs is to describe it: the bind it was
+// opened through, whose settings are its own, and not the origin that has the
+// files (fd->mount). Every mount of a mount namespace is a bind. crun starts
+// itself again from a read-only one, and knows that it has by ST_RDONLY here:
+// told the origin's settings, it started itself again for ever.
+static struct mount *fd_statfs_mount(struct fd *fd) {
+    return fd->bind_mount != NULL ? fd->bind_mount : fd->mount;
+}
+
 // `fd` is the descriptor asked about, NULL when it was a path: the anonymous
 // ones share a mount and are on filesystems of their own.
 static int mount_or_fd_statfs(struct mount *mount, struct fd *fd, struct statfsbuf *buf) {
@@ -340,23 +349,30 @@ static int mount_or_fd_statfs(struct mount *mount, struct fd *fd, struct statfsb
 }
 
 // A path that ends at a /proc link to what has no path ("pipe:[12]",
-// "net:[4026531840]") is about that, not about /proc. A descriptor of it, or
-// NULL when the path is any other; *fd is what mount_or_fd_statfs is to be told.
+// "net:[4026531840]") is about that, not about /proc; and one that ends at a
+// link to a file is about that file, on the mount it was opened on, which the
+// link's text need not lead to (it may be gone). A descriptor of it, or NULL
+// when the path is any other; *fd is what mount_or_fd_statfs is to be told.
 static struct fd *statfs_held(const char *path_raw, struct mount **mount, struct fd **fd) {
     *fd = NULL;
-    if ((*mount)->fs != &procfs)
-        return NULL;
+    if ((*mount)->fs != &procfs) {
+        char path[MAX_PATH], link[MAX_PATH];
+        if (path_normalize_proc_link(AT_PWD, path_raw, path, N_SYMLINK_FOLLOW, link) < 0 ||
+                !proc_link_names_file(link))
+            return NULL;
+    }
     struct fd *held = generic_open(path_raw, O_PATH_, 0);
     if (IS_ERR(held))
         return NULL;
     struct fd *target = fd_is_opath_held(held) ? fd_opath_held_target(held) : held;
-    if (target->mount == NULL || target->mount == *mount) {
+    struct mount *on = target->mount == NULL ? NULL : fd_statfs_mount(target);
+    if (on == NULL || on == *mount) {
         fd_close(held);
         return NULL;
     }
-    mount_retain(target->mount);
+    mount_retain(on);
     mount_release(*mount);
-    *mount = target->mount;
+    *mount = on;
     *fd = target;
     return held;
 }
@@ -539,14 +555,14 @@ dword_t sys_fstatfs(fd_t f, addr_t buf_addr) {
     struct fd *fd = fstatfs_fd(f);
     if (fd == NULL)
         return _EBADF;
-    return statfs_mount(fd->mount, fd, buf_addr);
+    return statfs_mount(fd_statfs_mount(fd), fd, buf_addr);
 }
 
 dword_t sys_fstatfs_amd64_guest(fd_t f, guest_addr_t buf_addr) {
     struct fd *fd = fstatfs_fd(f);
     if (fd == NULL)
         return _EBADF;
-    return statfs_mount_amd64(fd->mount, fd, buf_addr);
+    return statfs_mount_amd64(fd_statfs_mount(fd), fd, buf_addr);
 }
 dword_t sys_fstatfs_amd64(fd_t f, addr_t buf_addr) {
     return sys_fstatfs_amd64_guest(f, buf_addr);
@@ -558,7 +574,7 @@ dword_t sys_fstatfs64(fd_t f, dword_t buf_size, addr_t buf_addr) {
     struct fd *fd = fstatfs_fd(f);
     if (fd == NULL)
         return _EBADF;
-    return statfs64_mount(fd->mount, fd, buf_addr);
+    return statfs64_mount(fd_statfs_mount(fd), fd, buf_addr);
 }
 
 dword_t sys_flock(fd_t f, dword_t operation) {

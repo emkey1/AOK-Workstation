@@ -461,9 +461,10 @@ fd_t sys_fsmount_guest(fd_t f, dword_t flags, dword_t attr_flags) {
     // as the one walk that may enter it (N_DETACHED_OK): this descriptor is
     // how the caller reaches the mount at all.
     struct fd *dirfd = generic_openat_norm(AT_PWD, data->point,
-            O_RDONLY_ | O_DIRECTORY_ | O_CLOEXEC_ | O_NOACCESS_CHECK_, 0, N_REALROOT | N_DETACHED_OK);
+            O_PATH_ | O_DIRECTORY_, 0, N_REALROOT | N_DETACHED_OK);
     if (IS_ERR(dirfd))
         return PTR_ERR(dirfd);
+    dirfd->flags = O_PATH_;
     dirfd->owned_mount = data->mount_id;
     data->mounted = true;
     return f_install(dirfd, O_CLOEXEC_);

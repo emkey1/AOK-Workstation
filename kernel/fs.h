@@ -76,7 +76,8 @@ struct fd *generic_open_realroot(const char *path, int flags, int mode);
 // the descriptor reports -- only while that path still names that file. NULL
 // when it does not: the file was unlinked or never had a path (a memfd), the
 // name now belongs to another file, or the path would not open. What such a
-// descriptor gets instead is the caller's to decide. See fs/generic.c.
+// descriptor gets instead is the caller's to decide. EROFS for a write to a
+// file on a read-only bind that is gone. See fs/generic.c.
 struct fd *generic_reopen_by_path(struct fd *fd, int flags);
 // A new description of the regular file `fd` holds, opened with `flags`,
 // without a path: through the filesystem's fd_ops->reopen, for the files
@@ -501,6 +502,7 @@ int proc_mountinfo_parent_id(struct mount *target);
 // fs/mount.c.
 bool mount_path_through_bind(struct mount *bind, const struct mount *origin, char *path,
                              bool *detached);
+bool mount_bind_gone(const struct mount *bind);
 // Put the point of the mount with ID `id` in front of `path`, a path on it;
 // false if there is no such mount any more, or it is detached. Takes
 // mounts_lock. See fs/mount.c.

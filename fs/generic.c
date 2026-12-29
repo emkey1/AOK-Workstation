@@ -17,6 +17,7 @@
 #include "kernel/task.h"
 #include "kernel/sysctl.h"
 #include "kernel/user_ns.h"
+#include "kernel/bpf.h"
 #include "kernel/errno.h"
 
 // The caller holds a reference on the task, so never a plain lock: see
@@ -319,6 +320,37 @@ static int open_asked(struct fd *fd, int flags) {
     return err;
 }
 
+static bool same_file(const struct statbuf *a, const struct statbuf *b);
+static bool path_names_file(const char *path, const struct statbuf *held);
+
+// One of /proc's own files or directories, or a device or a FIFO that is held as a
+// handle, or a device held for less than is asked now. The handle runc opens /proc/self/setgroups and the
+// sysctls with is an O_PATH one, which it then opens through its link, as systemd
+// does a terminal; handed back as it was, reading it was EBADF and writing it
+// EACCES. An error is the answer, and no reason to try another way.
+static struct fd *procfd_reopen_special(struct fd *fd, int flags) {
+    char path[MAX_PATH];
+    struct statbuf held, got;
+    if (fd->mount == NULL)
+        return NULL;
+    bool ours = fd->mount->fs == &procfs && (S_ISREG(fd->type) || S_ISDIR(fd->type));
+    bool device = S_ISFIFO(fd->type) ? (fd->flags & O_PATH_) != 0 : (S_ISCHR(fd->type) || S_ISBLK(fd->type)) &&
+        ((fd->flags & O_PATH_) || !procfd_accmode_ok(fd_getflags(fd), flags));
+    if ((!ours && !device) || generic_getpath(fd, path) < 0 || generic_fstat(fd, &held) < 0 ||
+            !path_names_file(path, &held))
+        return NULL;
+    flags &= ~(O_CLOEXEC_ | O_NOFOLLOW_ | O_CREAT_ | O_EXCL_);
+    struct fd *reopened = generic_open_realroot(path, flags | O_NOFOLLOW_, 0);
+    if (IS_ERR(reopened))
+        return reopened;
+    if (ours && (generic_fstat(reopened, &got) < 0 || !same_file(&got, &held))) {
+        fd_close(reopened);
+        return NULL;
+    }
+    reopened->flags = flags & ~(O_TRUNC_ | O_NOCTTY_);
+    return reopened;
+}
+
 static struct fd *procfd_openat(const char *link, int flags) {
     // O_NOFOLLOW must fail the open with ELOOP and O_PATH|O_NOFOLLOW must
     // open the magic symlink itself; both operate on the link, not the
@@ -374,6 +406,8 @@ static struct fd *procfd_openat(const char *link, int flags) {
     // path still names the file, and otherwise -- a memfd, an unlinked file --
     // through the filesystem, which makes a description of its own for it.
     struct fd *reopened = procfd_reopen_regular(fd, flags);
+    if (reopened == NULL)
+        reopened = procfd_reopen_special(fd, flags);
     if (reopened == NULL && fd->mount != NULL && fd->mount->fs != &procfs) {
         reopened = generic_reopen_pathless(fd, flags, true);
         if (reopened != NULL && !IS_ERR(reopened)) {
@@ -1491,7 +1525,7 @@ struct fd *generic_open(const char *path, int flags, int mode) {
 // that description did not have -- an O_RDWR reopen of an O_RDONLY
 // descriptor was EACCES where Linux opens the file afresh.
 struct fd *generic_open_realroot(const char *path, int flags, int mode) {
-    return generic_openat_norm(AT_PWD, path, flags, mode, N_REALROOT | N_DETACHED_OK);
+    return generic_openat_norm(AT_PWD, path, flags, mode, N_REALROOT | N_DETACHED_OK | N_IN_HAND);
 }
 
 static bool same_file(const struct statbuf *a, const struct statbuf *b) {
@@ -1542,9 +1576,36 @@ void generic_mark_deleted(struct fd *fd, char *path, size_t size) {
 // names the file the descriptor holds; a symlink there now is not it. The
 // stored path is fully normalized (chroot prefix included), so it is opened
 // against the real root, or a chrooted caller would re-prefix it.
+//
+// The path of a file on a bind that is gone (umount -l, or a copy open_tree()
+// made and nothing placed) is its path on the bind's origin, and opened by that
+// it is on the origin. But it is the bind's file still, with the bind's
+// settings: crun runs itself from a read-only copy so that a container given
+// /proc/<pid>/exe cannot write to its program, and by that link it could.
+static struct fd *reopened_on_bind(struct fd *reopened, struct fd *held, int mount_flags) {
+    if (reopened->bind_mount != NULL)
+        mount_release(reopened->bind_mount);
+    mount_retain(held->bind_mount);
+    reopened->bind_mount = held->bind_mount;
+    if (reopened->written_mount != NULL) {
+        reopened->written_mount->writers--;
+        reopened->written_mount = held->bind_mount;
+        reopened->written_mount->writers++;
+    }
+    reopened->mount_flags = mount_flags;
+    reopened->mnt_id = held->mnt_id;
+    reopened->mnt_root = held->mnt_root;
+    return reopened;
+}
+
 struct fd *generic_reopen_by_path(struct fd *fd, int flags) {
     char path[MAX_PATH];
     struct statbuf held, got;
+    bool bind_gone = fd->bind_mount != NULL && mount_bind_gone(fd->bind_mount);
+    int bind_flags = bind_gone ? fd->bind_mount->flags | fd->mount->flags : 0;
+    if (mount_flags_readonly(bind_flags) && (flags & (O_WRONLY_ | O_RDWR_ | O_TRUNC_)) &&
+            !(flags & O_PATH_) && S_ISREG(fd->type))
+        return ERR_PTR(_EROFS);
     if (generic_getpath(fd, path) < 0 || generic_fstat(fd, &held) < 0 ||
             !path_names_file(path, &held))
         return NULL;
@@ -1558,7 +1619,7 @@ struct fd *generic_reopen_by_path(struct fd *fd, int flags) {
     // The caller's flags, which F_GETFL reports -- not the O_NOFOLLOW this
     // lookup added (a directory reopened through /proc said O_NOFOLLOW).
     reopened->flags = flags;
-    return reopened;
+    return bind_gone ? reopened_on_bind(reopened, fd, bind_flags) : reopened;
 }
 
 // See kernel/fs.h. What generic_openat_path does for a file it has found by
@@ -2376,6 +2437,9 @@ int generic_mknodat(struct fd *at, const char *path_raw, mode_t_ mode, dev_t_ de
     // open(O_CREAT)/mkdir/unlink/etc. on the same path.
     bool fs_blocks = mount->fs->may_block; // see generic_openat
     err = landlock_refusal(landlock_check_make(guest_path, mode), mount, path, true);
+    // The cgroup's say on a device, asked as late: a name that is taken is EEXIST.
+    if (err >= 0 && (S_ISBLK(mode) || S_ISCHR(mode)) && !whiteout)
+        err = landlock_refusal(cgroup_device_check(S_ISBLK(mode), dev, DEVICE_MKNOD), mount, path, true);
     if (err < 0) {
         mount_release(mount);
         return err;

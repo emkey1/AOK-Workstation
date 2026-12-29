@@ -2766,6 +2766,121 @@ static struct fd *proc_ns_fd_for_index(unsigned index, unsigned long inode, void
     return fd;
 }
 
+// ---- nsfs ----
+
+struct nsfs_file {
+    unsigned index;
+    unsigned long inode;
+    void *ns;           // a reference
+};
+
+static void *proc_ns_retain(unsigned index, void *ns) {
+    if (ns == NULL)
+        return NULL;
+    switch (proc_ns_types[index].nstype) {
+        case CLONE_NEWUTS_: return uts_ns_retain(ns);
+        case CLONE_NEWIPC_: return ipc_ns_retain(ns);
+        case CLONE_NEWNS_: return mnt_ns_retain(ns);
+        case CLONE_NEWUSER_: return user_ns_retain(ns);
+        case CLONE_NEWPID_: return pid_ns_retain(ns);
+        case CLONE_NEWNET_: return net_ns_retain(ns);
+        case CLONE_NEWCGROUP_: return cgroup_ns_retain(ns);
+        case CLONE_NEWTIME_: return time_ns_retain(ns);
+    }
+    return NULL;
+}
+
+static int nsfs_stat(struct mount *mount, const char *path, struct statbuf *stat) {
+    const struct nsfs_file *file = mount->data;
+    if (path[0] != '\0')
+        return _ENOTDIR;
+    stat->mode = S_IFREG | 0444;
+    stat->inode = file->inode;
+    stat->nlink = 1;
+    stat->dev = FAKE_DEV_MINOR_NSFS;
+    return 0;
+}
+
+static int nsfs_fstat(struct fd *fd, struct statbuf *stat) {
+    return nsfs_stat(fd->mount, "", stat);
+}
+
+// The same descriptor /proc/<pid>/ns/<kind> opens to, but one that has a path.
+static struct fd *nsfs_open(struct mount *mount, const char *path, int flags, int UNUSED(mode)) {
+    const struct nsfs_file *file = mount->data;
+    if (path[0] != '\0')
+        return ERR_PTR(_ENOTDIR);
+    if (flags & (O_WRONLY_ | O_RDWR_))
+        return ERR_PTR(_EPERM);
+    struct fd *fd = fd_create(&proc_ns_fdops);
+    if (fd == NULL)
+        return ERR_PTR(_ENOMEM);
+    fd->stat.mode = S_IFREG | 0444;
+    fd->stat.inode = file->inode;
+    fd->nsfs.type_index = file->index;
+    fd->nsfs.ns = proc_ns_retain(file->index, file->ns);
+    return fd;
+}
+
+static int nsfs_getpath(struct fd *UNUSED(fd), char *buf) {
+    buf[0] = '\0';
+    return 0;
+}
+
+static int nsfs_umount(struct mount *mount) {
+    struct nsfs_file *file = mount->data;
+    if (file != NULL) {
+        proc_ns_release(file->index, file->ns);
+        free(file);
+    }
+    mount->data = NULL;
+    return 0;
+}
+
+const struct fs_ops nsfs = {
+    .name = "nsfs", .magic = 0x6e736673,
+    .umount = nsfs_umount,
+    .open = nsfs_open,
+    .getpath = nsfs_getpath,
+    .stat = nsfs_stat,
+    .fstat = nsfs_fstat,
+};
+
+int nsfs_mount(struct fd *ns_fd, const char *point, int flags) {
+    char name[64];
+    if (!proc_ns_fd_link(ns_fd, name, sizeof(name)))
+        return _EINVAL;
+    unsigned index = ns_fd->nsfs.type_index;
+    // One mount namespace is not kept in another it is older than, or they could
+    // keep each other for good (Linux's mnt_ns_loop).
+    if (proc_ns_types[index].nstype == CLONE_NEWNS_ &&
+            mnt_ns_or_init(current->mnt_ns)->inode >= ns_fd->stat.inode)
+        return _EINVAL;
+    struct nsfs_file *file = malloc(sizeof(*file));
+    if (file == NULL)
+        return _ENOMEM;
+    *file = (struct nsfs_file) {index, ns_fd->stat.inode, proc_ns_retain(index, ns_fd->nsfs.ns)};
+    lock(&mounts_lock, 0);
+    int err = do_mount(&nsfs, name, point, "", flags);
+    if (err >= 0) {
+        struct mount *mount;
+        list_for_each_entry(&mounts, mount, mounts) {
+            if (mount->fs == &nsfs && mount->data == NULL && mount->bind_origin == NULL &&
+                    strcmp(mount->point, point) == 0) {
+                mount->data = file;
+                mount->display_source = strdup("nsfs");
+                break;
+            }
+        }
+    }
+    unlock(&mounts_lock);
+    if (err < 0) {
+        proc_ns_release(index, file->ns);
+        free(file);
+    }
+    return err;
+}
+
 bool proc_ns_fd_link(struct fd *fd, char *buf, size_t size) {
     if (fd->ops != &proc_ns_fdops || fd->nsfs.type_index >= PROC_NS_TYPES_LEN)
         return false;

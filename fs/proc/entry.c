@@ -89,6 +89,11 @@ int proc_entry_stat(struct proc_entry *entry, struct statbuf *stat) {
 }
 
 qword_t proc_entry_inode(struct proc_entry *entry) {
+    // PROC_ROOT_INO. runc takes a /proc for a real one by it, and starts no
+    // container on any other ("unsafe procfs detected").
+    if (entry->meta == &proc_root)
+        return 1;
+
     // Keep procfs inode numbers unique enough to avoid bogus cycles, but also
     // small enough to fit the legacy 32-bit stat ABI that userspace still hits.
     uint32_t hash = 2166136261U;
@@ -110,9 +115,10 @@ qword_t proc_entry_inode(struct proc_entry *entry) {
     FNV_MIX_VALUE(entry->pid);
     FNV_MIX_VALUE(entry->fd);
 
-    // Avoid returning 0, which some callers treat as invalid or "not present".
-    if (hash == 0)
-        hash = 1;
+    // Not 0, which some callers treat as invalid or "not present", nor the
+    // root's.
+    if (hash <= 1)
+        hash += 2;
     return hash;
 #undef FNV_MIX_VALUE
 #undef FNV_MIX_BYTE

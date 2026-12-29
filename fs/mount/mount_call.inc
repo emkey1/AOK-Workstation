@@ -458,6 +458,30 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
     // -- callers pass NULL for it -- so resolving one would be resolving
     // nothing. MS_REMOUNT|MS_BIND is the common shape here: it means "change
     // the flags on the bind mounted at this point", not "make a bind".
+    if ((flags & MS_BIND_) && !(flags & MS_REMOUNT_)) {
+        // A namespace's file is not found by a path: it is the namespace, for as
+        // long as this mount holds it, whatever becomes of the process.
+        struct statbuf named;
+        err = generic_statat(AT_PWD, source, &named, 0);
+        if (err < 0)
+            return err;
+        if (named.dev == FAKE_DEV_MINOR_NSFS && S_ISREG(named.mode)) {
+            if (S_ISDIR(stat.mode))
+                return _ENOTDIR;
+            struct fd *ns = generic_openat(AT_PWD, source, O_RDONLY_, 0);
+            if (IS_ERR(ns))
+                return PTR_ERR(ns);
+            err = nsfs_mount(ns, point, flags & MS_FLAGS);
+            fd_close(ns);
+            if (err >= 0) {
+                lock(&mounts_lock, 0);
+                mount_propagate_at_locked(point, false);
+                unlock(&mounts_lock);
+                proc_mountinfo_notify_changed();
+            }
+            return err;
+        }
+    }
     if ((flags & (MS_MOVE_ | MS_BIND_)) && !(flags & MS_REMOUNT_)) {
         err = path_normalize(AT_PWD, source, op_source, N_SYMLINK_FOLLOW);
         if (err < 0)
@@ -721,6 +745,20 @@ dword_t sys_mount(addr_t source_addr, addr_t point_addr, addr_t type_addr, dword
 #define MNT_EXPIRE_ 4
 #define UMOUNT_NOFOLLOW_ 8
 
+// Is `path`, as a caller gave it, relative to a working directory on a mount
+// that is gone? What it names is on no mount of any namespace, though the path
+// it comes to is that of the same file on the mount's origin.
+static bool on_gone_mount(const char *path) {
+    if (path[0] == '/')
+        return false;
+    lock(&current->fs->lock, 0);
+    struct fd *pwd = fd_retain(current->fs->pwd);
+    unlock(&current->fs->lock);
+    bool gone = pwd->bind_mount != NULL && mount_bind_gone(pwd->bind_mount);
+    fd_close(pwd);
+    return gone;
+}
+
 dword_t sys_umount2_guest(guest_addr_t target_addr, dword_t flags) {
     // Linux requires CAP_SYS_ADMIN for every door into the mount table.
     // The app's own boot-time mounts go through do_mount() directly and are
@@ -744,11 +782,19 @@ dword_t sys_umount2_guest(guest_addr_t target_addr, dword_t flags) {
         return err < 0 ? err : landlock_check_mounting();
     }
 
-    lock(&mounts_lock, 0);
-    guest_umount = true;
-    err = do_umount_flags(target, (flags & MNT_DETACH_) != 0);
-    guest_umount = false;
-    unlock(&mounts_lock);
+    // check_mnt(): a mount of the caller's namespace, or EINVAL. "." in a
+    // directory whose mount is gone is a path on that mount's origin, which is
+    // another namespace's: after pivot_root(".", ".") crun unmounts "." until it
+    // is refused, and the second time that unmounted the machine's own root,
+    // with its /proc and everything else.
+    err = _EINVAL;
+    if (mnt_ns_has_point(mnt_ns_current(), target) && !on_gone_mount(target_raw)) {
+        lock(&mounts_lock, 0);
+        guest_umount = true;
+        err = do_umount_flags(target, (flags & MNT_DETACH_) != 0);
+        guest_umount = false;
+        unlock(&mounts_lock);
+    }
     if (err >= 0)
         proc_mountinfo_notify_changed();
     // Nothing is mounted there; is there such a file at all?

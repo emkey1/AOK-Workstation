@@ -11,6 +11,9 @@
 //     pair     in /th, and its second thread in the threaded /th/t, which is
 //              limited to that one: starts another there, and is refused
 //
+// /ck/run may not open /dev/full (1:7), which a device program says: its loader
+// still has it open, and takes it off by that at the end.
+//
 // /ck/run may have 3 tasks and has them, and has refused one more. /ck/run/empty
 // has a limit of none below it, and /ck a memory.high.
 //
@@ -32,6 +35,15 @@
 #include <unistd.h>
 
 #define CG "/root/ckpt_cg"
+#if defined(__x86_64__)
+#define NR_bpf 321
+#elif defined(__i386__)
+#define NR_bpf 357
+#elif defined(__powerpc64__)
+#define NR_bpf 361
+#else
+#define NR_bpf 280
+#endif
 static const char *when = "before";
 static volatile int *shared;
 static pid_t dead;
@@ -107,6 +119,33 @@ static void checks(pid_t counter, pid_t hog, int held) {
     int was = shared[0];
     usleep(200000);
     check("stands-still", shared[0] == was, "it ran");
+}
+
+// A bpf(2) program that allows every device but 1:7, and the calls to put it on a
+// cgroup (8) and take it off (9).
+static int devices_load(void) {
+    static const struct { unsigned char code, regs; short off; int imm; } prog[] = {
+        {0x61, 0x12, 4, 0}, {0x61, 0x13, 8, 0}, {0xb7, 0, 0, 1},
+        {0x55, 2, 2, 1}, {0x55, 3, 1, 7}, {0xb7, 0, 0, 0}, {0x95, 0, 0, 0}};
+    struct { unsigned type, n; unsigned long long insns, license; unsigned rest[24]; } attr;
+    memset(&attr, 0, sizeof(attr));
+    attr.type = 15, attr.n = 7, attr.insns = (unsigned long) prog, attr.license = (unsigned long) "GPL";
+    return (int) syscall(NR_bpf, 5, &attr, sizeof(attr));
+}
+static int devices_put(int cmd, int prog) {
+    int cg = open(CG "/ck/run", O_RDONLY);
+    unsigned attr[32] = {cg, prog, 6, cmd == 8 ? 2 : 0};
+    int r = (int) syscall(NR_bpf, cmd, attr, sizeof(attr));
+    close(cg);
+    return r;
+}
+static void check_devices(int refused) {
+    int full = open("/dev/full", O_RDONLY), err = full < 0 ? errno : 0, zero = open("/dev/zero", O_RDONLY);
+    char text[32];
+    snprintf(text, sizeof(text), "%d (%d), %d", full, err, zero);
+    check(refused ? "device-refused" : "device-allowed", refused ? err == EPERM : full >= 0, text);
+    check("other-device", zero >= 0, text);
+    close(full), close(zero);
 }
 
 static void *nothing(void *arg) {
@@ -274,6 +313,9 @@ int main(void) {
     fork_twice();
     checks(counter, hog, held);
     check_pair(pair);
+    int devices = devices_load();
+    devices_put(8, devices);
+    check_devices(1);
     long used = check_quota(1, 1), periods = cpu_stat("nr_throttled ");
 
     close(open("/realmnt/ready", O_WRONLY | O_CREAT, 0644));
@@ -283,6 +325,9 @@ int main(void) {
     when = "after";
     checks(counter, hog, held);
     check_pair(pair);
+    check_devices(1);
+    check("device-program-kept", devices_put(9, devices) == 0, strerror(errno));
+    check_devices(0);
     put(CG "/th/cgroup.kill", "1");
     check_quota(used, periods);
     put(CG "/ck/slow/cgroup.kill", "1");
