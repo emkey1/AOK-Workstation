@@ -163,6 +163,10 @@ the guest for Tailscale to add its rules to, and it does not set up name
 resolution until that is settled. (`tailscale set --netfilter-mode=off` does it
 for a login you have already.)
 
+On Devuan the package brings `iptables`, which cannot start here either, and
+`tailscaled` stops with "could not get iptables version". Start it with
+`TS_DEBUG_FIREWALL_MODE=nftables tailscaled …` instead.
+
 What you get:
 
 - **In:** whatever listens in the guest is reachable at its tailnet address, at
