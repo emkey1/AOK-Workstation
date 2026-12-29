@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-878 C programs in `tests/manual/`, of which **814 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+879 C programs in `tests/manual/`, of which **815 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -282,6 +282,7 @@ does not say what it is for.
 | `jit_fork_inherit.c` | yes | A forked child runs the code its memory holds, whatever the parent's JIT has. |
 | `jit_idle_drop.c` | yes | A program that runs nothing gives its translated code back, and one whose code is taken while it runs does not notice. |
 | `jit_null_dispatch.c` | yes | A dispatch through a null gadget or code pointer (PC=0) is recovered on the guest's own thread: the guest carries on, with its state intact. |
+| `jit_rewrite_threads.c` | yes | A thread that rewrites its code must not hold up the others. |
 | `jit_writer_starvation.c` | yes | A compute-bound thread must not stall its siblings for seconds. |
 | `kcmp.c` | yes | kcmp(2): compare whether two processes share a kernel resource. systemd uses KCMP_FILE heavily (fd-store dedup, serialization across re-exec); AOK... |
 | `keyctl_link.c` | yes | keyctl(KEYCTL_LINK, ...) must not ENOSYS: systemd-executor's setup_keyring() runs this for every service with the default KeyringMode=shared (link... |

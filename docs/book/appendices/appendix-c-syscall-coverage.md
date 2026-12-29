@@ -1044,7 +1044,7 @@ numbering (Chapter 7).
 | 242 | `sys_accept4` | implemented |  |
 | 243 | `sys_recvmmsg_amd64` | implemented |  |
 | 258 | `sys_riscv_hwprobe` | implemented | ENOSYS: glibc/apk fall back |
-| 259 | `sys_riscv_flush_icache` | implemented | JIT invalidates on guest writes: no-op |
+| 259 | `sys_riscv_flush_icache` | implemented | riscv64's is native |
 | 260 | `sys_wait4` | implemented |  |
 | 261 | `sys_prlimit64` | implemented |  |
 | 262 | `sys_fanotify_init` | implemented |  |

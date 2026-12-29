@@ -553,7 +553,8 @@ The dependency is recorded where it is cheapest to find. Every `struct pt_entry`
 carries `struct list blocks[2]` (Chapter 5), and every block records itself on
 the pages it was compiled from, so `jit_invalidate_page` can walk exactly the
 translations that page produced. `jit_invalidate_range` and `jit_invalidate_all`
-are the coarser hammers, and `memory.c` calls them in concert with the mmu
+(which goes by the blocks there are, not by the pages there could be: a riscv64
+`FENCE.I` took a tenth of a second while it did the second) are the coarser hammers, and `memory.c` calls them in concert with the mmu
 change counter.
 
 Invalidating is not freeing, because another thread may be executing the block
@@ -569,7 +570,11 @@ struct list jetsam;
 
 There is no RCU, so the grace period is built by hand. `jetsam_lock` is a
 reader-writer lock that every executing thread holds for read while inside
-`jit_enter`. A thread that wants to free raises `write_wanted` first, and every
+`jit_enter`. A thread that comes out of the JIT and finds retired blocks takes
+the lock for write if nobody is inside, and leaves them for the next one out if
+somebody is: nothing can find a retired block any more, so waiting costs only
+memory. When a megabyte has gathered (`JIT_JETSAM_KEEP`) the others are asked to
+come out. The thread that wants to free raises `write_wanted`, and every
 running engine checks it at each block boundary — that is what `jit_ret_chain`
 is doing when it loads `CPU_poked_ptr` — so readers exit promptly instead of
 being waited out. Then the writer takes the lock for write, frees the jetsam
@@ -588,6 +593,17 @@ burning CPU in guest code re-took the read lock between every one of the
 waiter's five-millisecond polls and the waiter ran its full five-second timeout
 out having freed nothing. A `pthread_create` beside a compute-bound thread cost
 six to seven seconds, one whole timeout, and looked exactly like slowness.
+
+Asking each time was dear in another way, found on 2026-12-29 by running Linux
+in QEMU inside AOK with two processors: 391 seconds to start, fetch a file and
+stop, against 190 with one. QEMU writes code and patches it all the time, so
+there was always something to free; the asking thread looked once every five
+milliseconds, and for all of those five each other thread went in, ran one
+block and came out again. A thread computing beside two that rewrote code kept
+a twenty-fifth of its speed (`tests/manual/jit_rewrite_threads.c`). Now it keeps
+nearly all of it, the wait begins with a look every few microseconds, and a
+thread on its way in lets a waiting writer go first for a moment. The same
+machine takes 59 seconds with two processors and 122 with one.
 
 Teardown is the one asymmetric case, and it is asymmetric because of a bug.
 `jit_teardown_lock` acquires the write lock and **never releases it** — because

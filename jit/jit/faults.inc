@@ -50,6 +50,7 @@ static inline void jit_crash_track_mutex_unlock(lock_t *mutex) {
 }
 
 static void jit_block_disconnect(struct jit *jit, struct jit_block *block);
+static void jit_block_retire(struct jit *jit, struct jit_block *block);
 static void jit_block_free(struct jit *jit, struct jit_block *block);
 static void jit_insert(struct jit *jit, struct jit_block *block);
 static void jit_free_jetsam(struct jit *jit);
@@ -468,11 +469,24 @@ static void jit_null_dispatch_now(void) {
 _Atomic long jit_jetsam_write_timeouts;
 
 static bool jetsam_write_lock_timed(struct jit *jit) {
-    static const struct timespec kDelay = {0, 5000000}; // 5ms per retry
-    for (int i = 0; i < 1000; i++) {                    // up to 5s total
+    // Every caller has raised write_wanted, so the threads in translated code
+    // are out of it after the block they are in, microseconds from now. Until
+    // 2026-12 this looked once every 5 ms, and for all of that time each of
+    // them was back in for one block and out again: with one other thread busy
+    // rewriting code, as QEMU's are, a process got a fraction of its work done
+    // (tests/manual/jit_rewrite_threads.c).
+    for (int i = 0; i < 64; i++) {
         if (wrlock_write_try(&jit->jetsam_lock))
             return true;
-        nanosleep(&kDelay, NULL);
+        sched_yield();
+    }
+    struct timespec delay = {0, 20000};
+    for (long waited = 0; waited < 5000000000; waited += delay.tv_nsec) {
+        if (wrlock_write_try(&jit->jetsam_lock))
+            return true;
+        nanosleep(&delay, NULL);
+        if (waited > 100 * delay.tv_nsec && delay.tv_nsec < 5000000)
+            delay.tv_nsec *= 2;
     }
     long n = atomic_fetch_add_explicit(&jit_jetsam_write_timeouts, 1,
                                        memory_order_relaxed) + 1;
@@ -507,7 +521,13 @@ static bool jetsam_write_lock_timed(struct jit *jit) {
 // Polling makes a lost wakeup self-healing: the next attempt simply takes the
 // free lock. Writers hold this for the length of jit_free_jetsam, so the spin
 // almost always wins outright and the sleep is the rare path.
+//
+// Somebody who wants to free blocks goes first: a thread that went in ahead of
+// it would run one block and come out again. For a moment only, since what the
+// other is waiting for may take long.
 static void jetsam_read_lock_polled(struct jit *jit) {
+    for (int i = 0; i < 64 && atomic_load_explicit(&jit->write_wanted, memory_order_relaxed) != 0; i++)
+        sched_yield();
     if (wrlock_read_try(&jit->jetsam_lock))
         return;
     static const struct timespec kDelay = {0, 200000}; // 200us
@@ -521,6 +541,9 @@ static void jetsam_read_lock_polled(struct jit *jit) {
     }
 }
 
+// How much retired code a process may keep while its threads are busy.
+#define JIT_JETSAM_KEEP (1 << 20)
+
 static void jit_cleanup_jetsam_if_needed(struct jit *jit) {
     if (jit == NULL)
         return;
@@ -531,33 +554,36 @@ static void jit_cleanup_jetsam_if_needed(struct jit *jit) {
     if (__atomic_load_n(&jit->jetsam.next, __ATOMIC_RELAXED) == &jit->jetsam)
         return;
 
-    lock(&jit->lock, 0);
-    if (list_empty(&jit->jetsam)) {
-        unlock(&jit->lock);
-        return;
+    // While others are in translated code this can wait: nothing finds a
+    // retired block any more, and the last of them out comes by here too. Only
+    // when a lot has gathered are they asked to come out for it. Asking each
+    // time stopped every thread of a program that rewrites its code, for each
+    // piece it rewrote.
+    bool ask = __atomic_load_n(&jit->jetsam_bytes, __ATOMIC_RELAXED) >= JIT_JETSAM_KEEP;
+    bool locked = false;
+    if (ask) {
+        // Raised and lowered rather than set and cleared: a sibling doing the
+        // same thing must not lower it out from under us while we are still
+        // waiting (see struct jit). If the wait times out the blocks stay for a
+        // later pass, rather than every thread staying in yield mode.
+        atomic_fetch_add_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
+        locked = jetsam_write_lock_timed(jit);
+        atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
+    } else if (wrlock_readers(&jit->jetsam_lock) == 0) {
+        locked = wrlock_write_try(&jit->jetsam_lock);
     }
-
-    // Raise write_wanted before taking the write lock so goroutines still in
-    // jit_enter exit promptly at the next block boundary and drop their read
-    // lock on jetsam_lock. Raised and lowered rather than set and cleared:
-    // a sibling doing the same thing must not lower it out from under us
-    // while we are still waiting (see struct jit).
-    unlock(&jit->lock);
-    atomic_fetch_add_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-    if (jetsam_write_lock_timed(jit)) {
-        lock(&jit->lock, 0);
+    if (!locked)
+        return;
+    lock(&jit->lock, 0);
+    // A sibling may have been here first.
+    if (!list_empty(&jit->jetsam)) {
         jit_free_jetsam(jit);
-        // Goroutines compare against cleanup_seq to detect stale last_block
+        // Threads compare against cleanup_seq to detect stale last_block
         // pointers after a cleanup pass.
         atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
-        atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-        wrlock_write_drop(&jit->jetsam_lock);
-        unlock(&jit->lock);
-    } else {
-        // If we time out, leave jetsam pending for a later pass rather than
-        // pinning all JIT goroutines in yield mode.
-        atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
     }
+    unlock(&jit->lock);
+    wrlock_write_drop(&jit->jetsam_lock);
 }
 
 // x86-guest-only (i386 and amd64): a stale JIT block can race a concurrent

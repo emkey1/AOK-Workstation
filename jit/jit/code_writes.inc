@@ -467,9 +467,7 @@ static void jit_insert_checked(struct jit *jit, struct jit_block *block, uint64_
         }
     }
     if (!keep || jit_code_write_raced(jit, keys, n, seq)) {
-        jit_block_disconnect(jit, block);
-        block->is_jetsam = true;
-        list_add(&jit->jetsam, &block->jetsam);
+        jit_block_retire(jit, block);
         jit_invalidated(jit);
     }
 }
@@ -500,7 +498,24 @@ void riscv64_fence_i(struct tlb *tlb) {
         jit_invalidate_all(jit);
 }
 
+// By the blocks there are, not by the pages there could be: a 64-bit address
+// space has so many that one FENCE.I took a tenth of a second, all of it with
+// the lock every thread needs.
 void jit_invalidate_all(struct jit *jit) {
-    struct mem *mem = container_of(jit->mmu, struct mem, mmu);
-    jit_invalidate_range(jit, 0, mem->page_limit);
+    lock(&jit->lock, 0);
+    bool invalidated = false;
+    for (size_t i = 0; i < jit->hash_size; i++) {
+        struct jit_block *block, *tmp;
+        if (list_null(&jit->hash[i]))
+            continue;
+        list_for_each_entry_safe(&jit->hash[i], block, tmp, chain) {
+            jit_block_retire(jit, block);
+            invalidated = true;
+        }
+    }
+    // No page has blocks now, so none from shared memory either.
+    jit_shared_free(jit);
+    if (invalidated)
+        jit_invalidated(jit);
+    unlock(&jit->lock);
 }

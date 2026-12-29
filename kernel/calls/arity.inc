@@ -320,7 +320,7 @@ static unsigned arm64_syscall_legacy_arg_count(qword_t syscall_num) {
     case 258: // riscv_hwprobe on riscv64 is handled natively (full-width
               // args); here only arm64's unused 258 arrives, ENOSYS, args
               // unread -- classify 0-arg so it can't SIGSYS
-    case 259: // riscv_flush_icache: no-op stub; start/end args are 64-bit
+    case 259: // riscv_flush_icache, likewise
     case 124: // sched_yield
     case 157: // setsid
     case 172: // getpid
@@ -512,7 +512,7 @@ static bool syscall_legacy_args_are_scalars(enum guest_abi abi, qword_t syscall_
         case 230: // mlockall
         case 231: // munlockall
         case 258: // arm64's unused 258 (ENOSYS; riscv_hwprobe is native)
-        case 259: // riscv_flush_icache (no-op stub; args unread)
+        case 259: // arm64's unused 259 (riscv_flush_icache is native)
         case 267: // syncfs
         case 432: // fsmount
         case 434: // pidfd_open

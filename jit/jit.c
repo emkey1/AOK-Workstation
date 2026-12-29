@@ -215,9 +215,7 @@ static bool jit_invalidate_page_locked(struct jit *jit, page_t page) {
             // makes the table's size matter: see jit_resize_page_hash.
             if (PAGE(i == 0 ? block->addr : jit_block_end(block)) != page)
                 continue;
-            jit_block_disconnect(jit, block);
-            block->is_jetsam = true;
-            list_add(&jit->jetsam, &block->jetsam);
+            jit_block_retire(jit, block);
             invalidated = true;
         }
     }
@@ -658,6 +656,16 @@ static void jit_block_disconnect(struct jit *jit, struct jit_block *block) {
     jit_block_unlink_predecessors(jit, block);
 }
 
+// Take a block out of use and leave it to be freed once nobody can be in it.
+// Caller holds jit->lock.
+static void jit_block_retire(struct jit *jit, struct jit_block *block) {
+    jit_block_disconnect(jit, block);
+    block->is_jetsam = true;
+    list_add(&jit->jetsam, &block->jetsam);
+    // Read without the lock by jit_cleanup_jetsam_if_needed.
+    __atomic_store_n(&jit->jetsam_bytes, jit->jetsam_bytes + jit_block_size(block), __ATOMIC_RELAXED);
+}
+
 // Bumped on every path that frees a block. Read by jit_entry_scratch_get()
 // (below) to decide whether a thread's cached block pointers may name freed
 // memory; see the long comment there for why this replaced a ~40 KB per-syscall
@@ -694,6 +702,7 @@ static void jit_free_jetsam(struct jit *jit) {
         jit_note_block_freed();
         free(block);
     }
+    __atomic_store_n(&jit->jetsam_bytes, 0, __ATOMIC_RELAXED);
 }
 
 void jit_idle_age(struct jit *jit) {
@@ -1380,9 +1389,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                    block->used);
             jit_loop_lock(jit, g);
             if (!block->is_jetsam) {
-                jit_block_disconnect(jit, block);
-                block->is_jetsam = true;
-                list_add(&jit->jetsam, &block->jetsam);
+                jit_block_retire(jit, block);
             }
             cache[cache_index] = NULL;
             jit_loop_unlock(jit, g);
@@ -1462,9 +1469,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                    (unsigned long long) block->addr, current ? current->pid : -1);
             jit_loop_lock(jit, g);
             if (!block->is_jetsam) {
-                jit_block_disconnect(jit, block);
-                block->is_jetsam = true;
-                list_add(&jit->jetsam, &block->jetsam);
+                jit_block_retire(jit, block);
             }
             cache[cache_index] = NULL;
             frame->last_block = NULL;
@@ -1605,9 +1610,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 last_retry_count++;
                 jit_loop_lock(jit, g);
                 if (!block->is_jetsam) {
-                    jit_block_disconnect(jit, block);
-                    block->is_jetsam = true;
-                    list_add(&jit->jetsam, &block->jetsam);
+                    jit_block_retire(jit, block);
                 }
                 cache[cache_index] = NULL;
                 frame->last_block = NULL;

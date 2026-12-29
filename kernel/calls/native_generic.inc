@@ -296,6 +296,11 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
                     (dword_t) raw_args[4])
             : (dword_t) _ENOSYS;
         break;
+    case 259: // riscv_flush_icache: likewise
+        result = current->abi == GUEST_ABI_RISCV64
+            ? sys_riscv_flush_icache_guest(raw_args[0], raw_args[1], raw_args[2])
+            : (dword_t) _ENOSYS;
+        break;
     case 291: result = sys_statx_amd64_guest((fd_t) raw_args[0], raw_args[1], (dword_t) raw_args[2], (dword_t) raw_args[3], raw_args[4]); break;
     // Socket family: all pointer-bearing (sockaddr/msghdr/optval), so the
     // legacy dword marshalling truncates the 64-bit guest pointers — which

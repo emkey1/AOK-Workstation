@@ -31,6 +31,8 @@ struct jit {
     // list of jit_blocks that should be freed soon (at the next RCU grace
     // period, if we had such a thing)
     struct list jetsam;
+    // What they come to. Changed under `lock`.
+    size_t jetsam_bytes;
 
     // A way to look up blocks in a page: page_hash_size buckets (a power of
     // two, grown with num_blocks -- see jit_insert), each listing the blocks

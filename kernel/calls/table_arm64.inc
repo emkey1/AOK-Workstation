@@ -120,7 +120,28 @@ static dword_t sys_riscv_hwprobe_guest(guest_addr_t pairs, qword_t pair_count,
     return 0;
 }
 static dword_t sys_riscv_flush_icache(void) {
-    return 0; // translated blocks are invalidated on guest code writes
+    return _ENOSYS; // arm64's unused number; riscv64's is below
+}
+
+// riscv_flush_icache(start, end, flags): what __builtin___clear_cache comes to
+// on riscv64. Until 2026-12 this did nothing, in the belief that every write to
+// code drops what was translated from it. Only the first to a page does, so a
+// function rewritten in place went on running as it was
+// (tests/manual/jit_rewrite_threads.c). Linux takes no notice of the range
+// yet and flushes everything, for every thread of the process unless told
+// SYS_RISCV_FLUSH_ICACHE_LOCAL; a range that is one is all that is asked for.
+static dword_t sys_riscv_flush_icache_guest(guest_addr_t start, guest_addr_t end, qword_t flags) {
+    if (flags & ~(qword_t) 1)
+        return _EINVAL;
+    struct jit *jit = current->cpu.mmu->jit;
+    if (jit == NULL)
+        return 0;
+    page_t limit = current->mem->page_limit;
+    if (start < end && PAGE(end - 1) < limit)
+        jit_invalidate_range(jit, PAGE(start), PAGE(end - 1) + 1);
+    else
+        jit_invalidate_all(jit);
+    return 0;
 }
 
 static syscall_t arm64_syscall_table[470] = {
@@ -462,7 +483,7 @@ static syscall_t arm64_syscall_table[470] = {
     // task can ever reach them). Real functions, not NULL: a NULL entry
     // takes the missing-syscall path before the native handler runs.
     [258] = (syscall_t) sys_riscv_hwprobe,      // ENOSYS: glibc/apk fall back
-    [259] = (syscall_t) sys_riscv_flush_icache, // JIT invalidates on guest writes: no-op
+    [259] = (syscall_t) sys_riscv_flush_icache, // riscv64's is native
     [260] = (syscall_t) sys_wait4,
     [261] = (syscall_t) sys_prlimit64,
     [269] = (syscall_t) sys_sendmmsg_amd64,

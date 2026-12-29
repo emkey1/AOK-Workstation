@@ -39,6 +39,13 @@ again in Settings > Workstation, and restart the app.
   for good, with one thread at 100% of a processor, on arm64 and riscv64 guests. It needs
   compressed memory or swap, which are both off by default. The fault is older than 580, but
   580 compresses memory sooner, so it showed more.
+- **A program that makes code while it runs no longer stops its own other threads** each
+  time. A Linux machine in QEMU with two processors takes 59 seconds to start, fetch a file
+  and stop, where it took 391 (M5 Max); with one, 122 where it took 190. Two are now the
+  better choice.
+- **riscv64: a function rewritten in place** could go on running as it was, because the
+  call that announces new code (`riscv_flush_icache`) did nothing. The instruction for it,
+  `fence.i`, took a tenth of a second each time.
 - **A signal could break a 64-bit x86 program.** Coming back from a signal handler, two
   registers (`rcx` and `r11`) were sometimes overwritten, about once in some thousand
   signals. A program with a timer, such as one written in Go or a profiler, could crash or
