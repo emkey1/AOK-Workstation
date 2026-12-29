@@ -115,6 +115,10 @@ iOS ends an app for its size, and most of AOK's was its own.
 
 ## Known limits
 
+- **With compressed memory or swap turned on, a program that generates code can hang**, at
+  100% of a processor: Node, QEMU and others like them. Both are off by default. The fault is
+  older than 580, but 580 compresses sooner. Until the next build, turn both off in
+  Settings > Workstation and restart the app.
 - A save is still refused while the Wayland desktop or a GPU program is running. FUSE
   mounts do not survive a resume. Tuns do.
 - `io_uring` and `bpf` are not there, nor are the firewall (`iptables`, `nftables`) and
