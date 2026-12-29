@@ -164,7 +164,7 @@ six of them were not linked from anywhere at all.
 | --- | --- |
 | [roots.md](roots.md) | installing, switching between and chrooting into several Linux root filesystems |
 | [persist.md](persist.md) | `/AOK/persist` and `/AOK/fakefs` — the two places that survive root switches, app updates and reinstalls |
-| [networking.md](networking.md) | reaching the device from another machine, what the guest can and cannot listen on, and the DNS relay |
+| [networking.md](networking.md) | reaching the device from another machine, what the guest can and cannot listen on, Tailscale, and the DNS relay |
 | [namespaces.md](namespaces.md) | sandboxes inside the guest — `unshare`, bubblewrap, Codex CLI's command sandbox — and what a private network is here |
 | [files-app-integration.md](files-app-integration.md) | the File Provider extension, and how AOK-Workstation appears in the iOS Files app — and `mount -t ios`, a Files folder inside the guest |
 | [shortcuts.md](shortcuts.md) | driving AOK-Workstation from Apple's Shortcuts app |

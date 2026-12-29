@@ -145,6 +145,46 @@ pymobiledevice3 and the like) cannot reach one from the App Store version.
 Nothing else on the network is affected. The builds on GitHub, for
 sideloading, leave the port open.
 
+## Tailscale
+
+`tailscaled` wants a tunnel device on the machine's main
+network, which AOK-Workstation does not have yet: started plainly, it stops with
+"operation not supported". Its userspace mode needs no such device, and works.
+As root:
+
+```sh
+apk add tailscale          # Alpine; Tailscale's own site has it for Devuan
+mkdir -p /var/lib/tailscale /run/tailscale
+tailscaled --tun=userspace-networking \
+    --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1056 \
+    >/var/log/tailscaled.log 2>&1 &
+tailscale up --hostname=my-ipad      # prints a link: open it to sign in
+```
+
+What you get:
+
+- **In:** whatever listens in the guest is reachable at its tailnet address, at
+  its own port. Ports below 1024 work too, because `tailscaled` hands the
+  connection over inside the guest. The service sees it coming from `127.0.0.1`.
+- **Out:** a program has to be told of the proxy, by name or number:
+  `ALL_PROXY=socks5h://localhost:1055` for those that read it, and
+  `ssh -o ProxyCommand='tailscale nc %h %p' user@host` for `ssh`. `ping` and the
+  rest see nothing of the tailnet; `tailscale ping host` does.
+- `tailscale file cp`, `tailscale file get` and `tailscale serve --tcp` work.
+
+Things worth knowing:
+
+- **If the device itself runs the Tailscale app,** programs in the guest reach
+  the tailnet through it already, with no proxy. `tailscaled` in the guest is for
+  a device that does not, or to give the guest an address of its own.
+- **After `tailscale logout` and a new sign-in, restart `tailscaled`** (seen with
+  1.98.10). It does not tell the new login which relay it uses, and other
+  machines then cannot open connections to it.
+- **A large transfer leaves it big for a few minutes.** It keeps a 64 KB buffer
+  for each packet on its way: 32 MB at rest was 480 MB after 360 MB of transfers
+  at 300 Mbit/s, and 180 MB five minutes later, by itself.
+- It stops when iOS suspends the app, like everything else here.
+
 ## Sandboxes: a network of their own
 
 A process in a private network namespace — `unshare -n`, a bubblewrap

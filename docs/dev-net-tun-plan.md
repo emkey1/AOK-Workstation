@@ -104,8 +104,12 @@ Links in the initial namespace that carry traffic are refused today (veth); this
 part lifts that for tun.
 
 Tailscale also has a mode that needs no tun (`--tun=userspace-networking`, with
-a SOCKS and HTTP proxy for outgoing traffic). That should be tried early, since
-it may work now.
+a SOCKS and HTTP proxy for outgoing traffic). It works as it is (1.98.10 from
+Alpine on arm64, 2026-12-29): connections in and out, by relay and direct, both
+proxies, file transfer and `serve`, at 300 Mbit/s on an M5 Max.
+[networking.md](../opt/AOK/docs/networking.md#tailscale) says how. What this part
+adds is that programs reach the tailnet without being told of a proxy, and that
+a service sees who is calling.
 
 ## Order
 
