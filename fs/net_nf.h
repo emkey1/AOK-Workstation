@@ -51,8 +51,9 @@ struct net_nf_flow {
     const char *in_name, *out_name;     // or NULL
     uint8_t src_type, dst_type;         // NET_NF_ADDR_*
     uint8_t masquerade[16];
-    // What was made of it.
+    // What was made of it, and how much work the rules have been on all its way.
     bool dnat, snat;
+    uint32_t work;
 };
 
 enum net_nf_verdict {NET_NF_ACCEPT, NET_NF_DROP, NET_NF_REJECT};

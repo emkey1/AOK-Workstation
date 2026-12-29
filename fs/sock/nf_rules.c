@@ -76,8 +76,24 @@ static bool reg_parse(const void *attrs, size_t len, uint16_t type, uint8_t *out
     return true;
 }
 
+// Can so many bytes be there? None is not a number of them.
+static int reg_check(uint8_t reg, uint32_t len) {
+    if (reg < 4 || len == 0)
+        return _EINVAL;
+    return len <= NFT_DATA_MAX && reg * 4u + len <= NFT_REGS * 4 ? 0 : _ERANGE;
+}
+
 static bool reg_holds(uint8_t reg, uint32_t len) {
-    return reg >= 4 && len <= NFT_DATA_MAX && reg * 4u + len <= NFT_REGS * 4;
+    return reg_check(reg, len) == 0;
+}
+
+int nf_lookup_fits(const struct nf_expr *expr, const struct nf_set *set) {
+    const int err = reg_check(expr->sreg, set->key_len);
+    if (err < 0 || !expr->has_dreg)
+        return err;
+    if (set->data_type == NFT_DATA_VERDICT_)
+        return expr->dreg == 0 ? 0 : _EINVAL;
+    return reg_check(expr->dreg, set->data_len);
 }
 
 // ---- iptables' extensions
@@ -86,7 +102,7 @@ struct xt_kind {
     const char *name;
     bool target;
     uint32_t revisions;     // a bit for each
-    size_t size;            // that is read of it, at the least
+    size_t size;            // that is read of it, at the least (xt_size)
 };
 static const struct xt_kind xt_kinds[] = {
     {"addrtype", false, 3, 8},
@@ -121,6 +137,15 @@ static const struct xt_kind *xt_find(const char *name, bool target) {
         if (xt_kinds[i].target == target && strcmp(xt_kinds[i].name, name) == 0)
             return &xt_kinds[i];
     return NULL;
+}
+
+// (A later one may have more to it.)
+static size_t xt_size(const struct xt_kind *kind, uint32_t revision) {
+    if (strcmp(kind->name, "conntrack") == 0)
+        return revision == 1 ? 152 : revision == 2 ? 154 : 162;
+    if (strcmp(kind->name, "addrtype") == 0)
+        return revision == 0 ? 12 : 8;
+    return kind->size;
 }
 
 bool nf_xt_known(const char *name, uint32_t revision, bool target) {
@@ -170,19 +195,32 @@ int nf_expr_parse(struct nf_expr *expr, const char *name, const struct nlattr_ *
         case OP_PAYLOAD:
             ok = nf_be32(a, n, 2, &expr->key) && nf_be32(a, n, 3, &expr->offset) && nf_be32(a, n, 4, &expr->len) &&
                 reg_parse(a, n, 1, &expr->dreg, &expr->has_dreg) && reg_parse(a, n, 5, &expr->sreg, &expr->has_sreg) &&
-                expr->has_dreg != expr->has_sreg && reg_holds(expr->has_dreg ? expr->dreg : expr->sreg, expr->len);
+                expr->has_dreg != expr->has_sreg;
+            if (ok && (err = reg_check(expr->has_dreg ? expr->dreg : expr->sreg, expr->len)) < 0)
+                return err;
             break;
         case OP_BITWISE:
             expr->op = 0;
             (void) nf_be32(a, n, 6, &expr->op);
             ok = reg_parse(a, n, 1, &expr->sreg, &expr->has_sreg) && expr->has_sreg && reg_parse(a, n, 2, &expr->dreg, &expr->has_dreg) &&
                 expr->has_dreg && nf_be32(a, n, 3, &expr->len) && reg_holds(expr->sreg, expr->len) && reg_holds(expr->dreg, expr->len) &&
-                reg_parse(a, n, 8, &expr->sreg2, &expr->has_sreg2) && expr->op <= 5 && expr->len % 4 == 0 &&
-                (!expr->has_sreg2 || reg_holds(expr->sreg2, expr->len));
-            if (ok && expr->op == 0 && ((err = nf_value(a, n, 4, expr->data, &value)) < 0 || (err = nf_value(a, n, 5, expr->more, &value)) < 0))
-                return err;
-            if (ok && expr->op != 0 && !expr->has_sreg2 && (err = nf_value(a, n, 7, expr->data, &value)) < 0)
-                return err;
+                reg_parse(a, n, 8, &expr->sreg2, &expr->has_sreg2) && expr->op <= 5 &&
+                (!expr->has_sreg2 || (expr->op >= 3 && reg_holds(expr->sreg2, expr->len)));
+            if (!ok)
+                break;
+            if (expr->op == 0) {
+                uint32_t more = 0;
+                if ((err = nf_value(a, n, 4, expr->data, &value)) < 0 || (err = nf_value(a, n, 5, expr->more, &more)) < 0)
+                    return err;
+                ok = value == expr->len && more == expr->len;
+            } else if (!expr->has_sreg2) {
+                if ((err = nf_value(a, n, 7, expr->data, &value)) < 0)
+                    return err;
+                // (By how many bits, or what with.)
+                uint32_t shift;
+                memcpy(&shift, expr->data, 4);
+                ok = expr->op <= 2 ? value == 4 && shift < 32 : value == expr->len;
+            }
             break;
         case OP_BYTEORDER:
             ok = reg_parse(a, n, 1, &expr->sreg, &expr->has_sreg) && expr->has_sreg && reg_parse(a, n, 2, &expr->dreg, &expr->has_dreg) &&
@@ -261,7 +299,7 @@ int nf_expr_parse(struct nf_expr *expr, const char *name, const struct nlattr_ *
                 return _ENOENT;
             if ((expr->info = nf_blob_of(info)) == NULL)
                 return _ENOMEM;
-            ok = expr->info->len >= xt_find(expr->name, target)->size;
+            ok = expr->info->len >= xt_size(xt_find(expr->name, target), expr->revision);
             break;
         }
         case OP_NOTHING:
@@ -426,12 +464,13 @@ static bool payload_get(const struct asked *ask, const struct nf_expr *expr) {
 }
 
 static void bitwise(struct asked *ask, const struct nf_expr *expr) {
-    const uint32_t words = expr->len / 4;
+    // (The rest of the last register is changed along with it.)
+    const uint32_t words = (expr->len + 3) / 4, len = words * 4;
     uint32_t in[NFT_DATA_MAX / 4], with[NFT_DATA_MAX / 4], more[NFT_DATA_MAX / 4], *out = &ask->reg[expr->dreg];
-    memcpy(in, &ask->reg[expr->sreg], expr->len);
+    memcpy(in, &ask->reg[expr->sreg], len);
     memcpy(more, expr->more, sizeof(more));
     if (expr->has_sreg2)
-        memcpy(with, &ask->reg[expr->sreg2], expr->len);
+        memcpy(with, &ask->reg[expr->sreg2], len);
     else
         memcpy(with, expr->data, sizeof(with));
     uint32_t shift, carry = 0;
@@ -463,14 +502,30 @@ static void byteorder(struct asked *ask, const struct nf_expr *expr) {
             out[i + b] = in[i + expr->offset - 1 - b];
 }
 
-// The element that has a key, or NULL. In a set of intervals each one begins at an
-// element and ends before the next.
-const struct nf_elem *nf_set_lookup(const struct nf_set *set, const uint8_t *key) {
-    const struct nf_elem *best = NULL, *other = NULL;
+// In a set of intervals each one begins at an element and ends before the next.
+const struct nf_elem *nf_set_lookup(const struct nf_set *set, const uint8_t *key, uint32_t *work) {
+    const struct nf_elem *best = NULL, *other = set->rest;
+    if (set->n_ranges == 0 && !(set->flags & NFT_SET_INTERVAL_)) {
+        best = nf_set_exact(set, key);
+        return best != NULL ? best : other;
+    }
+    if (set->n_ranges == 0 && set->sorted != NULL) {
+        int low = 0, high = set->n_sorted;
+        while (low < high) {
+            const int mid = low + (high - low) / 2;
+            if (memcmp(set->sorted[mid]->key, key, set->key_len) <= 0)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        best = low != 0 ? set->sorted[low - 1] : NULL;
+        return best != NULL && !(best->flags & NFT_SET_ELEM_INTERVAL_END_) ? best : other;
+    }
+    *work += (uint32_t) set->n_elems / 4;
     for (int i = 0; i < set->n_elems; i++) {
         const struct nf_elem *elem = set->elems[i];
         if (elem->flags & NFT_SET_ELEM_CATCHALL_) {
-            other = elem;
+            continue;
         } else if (elem->has_end) {
             // Each part of the key is in a range of its own.
             bool in = true;
@@ -609,7 +664,7 @@ static bool xt_match(const struct asked *ask, const struct nf_expr *expr) {
     if (strcmp(name, "state") == 0)
         return (get32(info) & 8) != 0;
     if (strcmp(name, "addrtype") == 0) {
-        const uint32_t flags = expr->revision == 0 ? (get32(info + 4) != 0) | (expr->info->len >= 12 && get32(info + 8) != 0) << 1 : get32(info + 4);
+        const uint32_t flags = expr->revision == 0 ? (get32(info + 4) != 0) | (get32(info + 8) != 0) << 1 : get32(info + 4);
         const uint16_t src = get16(info), dst = get16(info + 2);
         return (src == 0 || ((src & 1 << flow->src_type) != 0) != ((flags & 1) != 0)) &&
             (dst == 0 || ((dst & 1 << flow->dst_type) != 0) != ((flags & 2) != 0));
@@ -706,21 +761,9 @@ static int32_t xt_target(struct asked *ask, const struct nf_expr *expr) {
 // ---- a chain
 
 #define VERDICT_REJECT (NFT_CONTINUE_ - 100)
-#define DEPTH_MAX 16
-
-static int32_t chain_ask(struct asked *ask, const struct nf_chain *chain, int depth);
-
-static int32_t verdict_follow(struct asked *ask, const struct nf_verdict *verdict, int depth, bool *over) {
-    *over = true;
-    if (verdict->code != NFT_JUMP_ && verdict->code != NFT_GOTO_)
-        return verdict->code;
-    const struct nf_chain *to = nf_chain_find(ask->table, verdict->chain);
-    int32_t said = to != NULL && depth < DEPTH_MAX ? chain_ask(ask, to, depth + 1) : NF_DROP_;
-    if (verdict->code == NFT_JUMP_ && said == NFT_CONTINUE_)
-        *over = false;
-    // (Past the end of one that was gone to, what called this one goes on.)
-    return said;
-}
+// Rules and expressions one connection may be asked about on all its way. More than
+// anybody has; it is dropped then, for the lock is held all along.
+#define WORK_MAX (1u << 20)
 
 // What the chain says, or NFT_CONTINUE_ at its end.
 static int32_t chain_ask(struct asked *ask, const struct nf_chain *chain, int depth) {
@@ -728,6 +771,9 @@ static int32_t chain_ask(struct asked *ask, const struct nf_chain *chain, int de
     for (int r = 0; r < chain->n_rules; r++) {
         struct nf_rule *rule = chain->rules[r];
         bool on = true;
+        flow->work += 1 + (uint32_t) rule->n_exprs;
+        if (flow->work > WORK_MAX)
+            return NF_DROP_;
         for (int e = 0; on && e < rule->n_exprs; e++) {
             struct nf_expr *expr = &rule->exprs[e];
             const struct nf_verdict *verdict = NULL;
@@ -790,7 +836,7 @@ static int32_t chain_ask(struct asked *ask, const struct nf_chain *chain, int de
                     uint8_t key[NFT_DATA_MAX] = {0};
                     if (set != NULL && reg_holds(expr->sreg, set->key_len))
                         memcpy(key, &ask->reg[expr->sreg], set->key_len);
-                    const struct nf_elem *elem = set != NULL ? nf_set_lookup(set, key) : NULL;
+                    const struct nf_elem *elem = set != NULL ? nf_set_lookup(set, key, &flow->work) : NULL;
                     on = (elem != NULL) != expr->invert;
                     if (on && elem != NULL && expr->has_dreg) {
                         if (elem->verdict != NULL)
@@ -831,15 +877,20 @@ static int32_t chain_ask(struct asked *ask, const struct nf_chain *chain, int de
                 case OP_REJECT: said = VERDICT_REJECT; break;
                 case OP_NOTHING: break;
             }
-            if (verdict != NULL) {
-                bool over;
-                said = verdict_follow(ask, verdict, depth, &over);
-                if (said == NFT_BREAK_)
-                    on = false, said = NFT_CONTINUE_;
-                else if (said == NFT_RETURN_)
-                    return NFT_CONTINUE_;
-                else if (over)
+            if (verdict != NULL && (verdict->code == NFT_JUMP_ || verdict->code == NFT_GOTO_)) {
+                const struct nf_chain *to = nf_chain_find(ask->table, verdict->chain);
+                said = to != NULL && depth + 1 < NFT_DEPTH_MAX ? chain_ask(ask, to, depth + 1) : NF_DROP_;
+                // (Past the end of one that was gone to, what called this one goes on;
+                // from one that was jumped to it is the next rule.)
+                if (said != NFT_CONTINUE_ || verdict->code == NFT_GOTO_)
                     return said;
+                on = false;
+            } else if (verdict != NULL && verdict->code == NFT_BREAK_) {
+                on = false;
+            } else if (verdict != NULL && verdict->code == NFT_RETURN_) {
+                return NFT_CONTINUE_;
+            } else if (verdict != NULL && verdict->code != NFT_CONTINUE_) {
+                return verdict->code;
             } else if (said != NFT_CONTINUE_) {
                 return said;
             }
@@ -852,53 +903,32 @@ enum net_nf_verdict nf_ruleset_ask(const struct nf_ruleset *set, enum net_nf_hoo
     struct asked ask = {.flow = flow, .hook = hook};
     if (flow->len == 0)
         flow->len = (flow->v6 ? 40 : 20) + (flow->proto == IPPROTO_TCP ? 40 : 36);
-    // The chains that are there, by their priority; those alike in the order they
-    // were made.
-    int64_t after = INT64_MIN;
-    for (;;) {
-        int64_t next = INT64_MAX;
-        for (int pass = 0; pass < 2; pass++) {
-            for (int t = 0; t < set->n_tables; t++) {
-                const struct nf_table *table = set->tables[t];
-                if ((table->flags & 1) || (table->family != NFPROTO_INET_ && table->family != (flow->v6 ? NFPROTO_IPV6_ : NFPROTO_IPV4_)))
-                    continue;
-                for (int c = 0; c < table->n_chains; c++) {
-                    struct nf_chain *chain = table->chains[c];
-                    if (!chain->base || chain->hook != (uint32_t) hook || chain->priority <= after)
-                        continue;
-                    if (pass == 0) {
-                        if (chain->priority < next)
-                            next = chain->priority;
-                        continue;
-                    }
-                    if (chain->priority != next)
-                        continue;
-                    const bool nat = strcmp(chain->type, "nat") == 0;
-                    // One that has its new address is asked about no other.
-                    if (nat && (hook == NET_NF_PREROUTING || hook == NET_NF_OUTPUT ? flow->dnat : flow->snat))
-                        continue;
-                    ask.table = table;
-                    headers_make(&ask);
-                    int32_t said = chain_ask(&ask, chain, 0);
-                    if (said == NFT_CONTINUE_) {
-                        said = (int32_t) chain->policy;
-                        if (chain->counted) {
-                            atomic_fetch_add(&chain->packets, 1);
-                            atomic_fetch_add(&chain->bytes, flow->len);
-                        }
-                    }
-                    if (said == VERDICT_REJECT)
-                        return NET_NF_REJECT;
-                    // (Handed to a program that is not asked, or stolen: gone.)
-                    if (said != NF_ACCEPT_)
-                        return NET_NF_DROP;
-                }
+    for (int i = 0; i < set->hooks[hook].n; i++) {
+        const struct nf_table *table = set->hooks[hook].list[i].table;
+        struct nf_chain *chain = set->hooks[hook].list[i].chain;
+        flow->work++;
+        if ((table->flags & 1) || (table->family != NFPROTO_INET_ && table->family != (flow->v6 ? NFPROTO_IPV6_ : NFPROTO_IPV4_)))
+            continue;
+        // One that has its new address is asked about no other.
+        if (strcmp(chain->type, "nat") == 0 && (hook == NET_NF_PREROUTING || hook == NET_NF_OUTPUT ? flow->dnat : flow->snat))
+            continue;
+        ask.table = table;
+        headers_make(&ask);
+        int32_t said = chain_ask(&ask, chain, 0);
+        if (said == NFT_CONTINUE_) {
+            said = (int32_t) chain->policy;
+            if (chain->counted) {
+                atomic_fetch_add(&chain->packets, 1);
+                atomic_fetch_add(&chain->bytes, flow->len);
             }
-            if (next == INT64_MAX)
-                return NET_NF_ACCEPT;
         }
-        after = next;
+        if (said == VERDICT_REJECT)
+            return NET_NF_REJECT;
+        // (Handed to a program that is not asked, or stolen: gone.)
+        if (said != NF_ACCEPT_)
+            return NET_NF_DROP;
     }
+    return NET_NF_ACCEPT;
 }
 
 // ---- which ports rules are about

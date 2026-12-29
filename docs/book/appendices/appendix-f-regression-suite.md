@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-874 C programs in `tests/manual/`, of which **811 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+875 C programs in `tests/manual/`, of which **812 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -377,6 +377,7 @@ does not say what it is for.
 | `netns_basic.c` | yes | Network namespaces: a network of a process's own -- which, for a sandbox, means none. |
 | `netns_routes.c` | yes | The addresses and routes of a private network namespace, as iproute2, ifconfig and a VPN's client set them: a far end, a broadcast address and a... |
 | `netns_veth.c` | yes | A second interface in a network namespace: veth pairs and dummy links. |
+| `nft_rule_limits.c` | yes | nf_tables rules that are wrong, or endless, or many: what an ordinary user may send from a user namespace of their own, by hand, since nft sends... |
 | `nonblock_flips.c` | yes | O_NONBLOCK turned on and off by one thread while another reads or writes the same pipe or socket: the call waits or says EAGAIN by the flag as it... |
 | `notify_parent_cldstop.c` | yes | notify_parent_cldstop.c -- a child's stop and continue, and a tracee's ptrace stops, are announced with SIGCHLD, whatever signal the child was... |
 | `ns_bind.c` | yes | A namespace bound to a file is kept by the mount, with nobody in it: `ip netns add`, and what Podman makes for each container's network. It used... |

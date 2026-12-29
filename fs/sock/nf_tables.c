@@ -81,6 +81,173 @@ static void list_cut(void *list, int *n, int at) {
     (*n)--;
 }
 
+// ---- what is found by a hash
+
+// Who sends the names and the keys may not know where they go.
+static uint32_t hash_bytes(const void *data, size_t len, uint32_t more) {
+    static uint64_t seed;
+    static bool seeded;
+    if (!seeded) {
+        arc4random_buf(&seed, sizeof(seed));
+        seeded = true;
+    }
+    const uint8_t *at = data;
+    uint64_t hash = seed ^ more;
+    for (; len != 0; at += len < 8 ? len : 8, len -= len < 8 ? len : 8) {
+        uint64_t word = 0;
+        memcpy(&word, at, len < 8 ? len : 8);
+        const unsigned __int128 wide = (unsigned __int128) (hash ^ word) * (0x9e3779b97f4a7c15u ^ (seed << 1));
+        hash = (uint64_t) wide ^ (uint64_t) (wide >> 64);
+    }
+    return (uint32_t) (hash ^ hash >> 32);
+}
+
+static char name_gone;      // a slot that had one
+
+static uint32_t name_slot(const struct nf_names *names, const char *name) {
+    uint32_t at = hash_bytes(name, strlen(name), 0) & (names->room - 1);
+    while (names->slots[at] != NULL && (names->slots[at] == &name_gone || strcmp(names->slots[at], name) != 0))
+        at = (at + 1) & (names->room - 1);
+    return at;
+}
+
+static void *names_find(const struct nf_names *names, const char *name) {
+    return names->room != 0 ? names->slots[name_slot(names, name)] : NULL;
+}
+
+static bool names_add(struct nf_names *names, void *thing) {
+    if ((names->used + 1) * 4 > names->room * 3) {
+        uint32_t there = 0;
+        for (uint32_t i = 0; i < names->room; i++)
+            there += names->slots[i] != NULL && names->slots[i] != &name_gone;
+        struct nf_names more = {.room = 8, .used = there};
+        while ((there + 1) * 2 > more.room)
+            more.room *= 2;
+        if ((more.slots = calloc(more.room, sizeof(*more.slots))) == NULL)
+            return false;
+        for (uint32_t i = 0; i < names->room; i++)
+            if (names->slots[i] != NULL && names->slots[i] != &name_gone)
+                more.slots[name_slot(&more, names->slots[i])] = names->slots[i];
+        free(names->slots);
+        *names = more;
+    }
+    names->slots[name_slot(names, thing)] = thing;
+    names->used++;
+    return true;
+}
+
+static void names_cut(struct nf_names *names, const char *name) {
+    if (names->room != 0) {
+        const uint32_t at = name_slot(names, name);
+        if (names->slots[at] != NULL)
+            names->slots[at] = &name_gone;
+    }
+}
+
+// The slot of the element that is this one but for its data, or of none.
+static uint32_t elem_slot(const struct nf_set *set, const struct nf_elem *elem) {
+    uint32_t at = hash_bytes(elem->key, set->key_len, elem->flags) & (set->index_room - 1);
+    for (; set->index[at] != 0; at = (at + 1) & (set->index_room - 1)) {
+        if (set->index[at] == UINT32_MAX)
+            continue;
+        const struct nf_elem *each = set->elems[set->index[at] - 1];
+        if (each == elem || (each->flags == elem->flags && memcmp(each->key, elem->key, sizeof(elem->key)) == 0 &&
+                each->has_end == elem->has_end && memcmp(each->key_end, elem->key_end, sizeof(elem->key_end)) == 0))
+            break;
+    }
+    return at;
+}
+
+static int elem_at(const struct nf_set *set, const struct nf_elem *elem) {
+    return set->index_room != 0 ? (int) set->index[elem_slot(set, elem)] - 1 : -1;
+}
+
+const struct nf_elem *nf_set_exact(const struct nf_set *set, const uint8_t *key) {
+    if (set->index_room == 0)
+        return NULL;
+    uint32_t at = hash_bytes(key, set->key_len, 0) & (set->index_room - 1);
+    for (; set->index[at] != 0; at = (at + 1) & (set->index_room - 1)) {
+        const struct nf_elem *each = set->index[at] != UINT32_MAX ? set->elems[set->index[at] - 1] : NULL;
+        if (each != NULL && each->flags == 0 && !each->has_end && memcmp(each->key, key, set->key_len) == 0)
+            return each;
+    }
+    return NULL;
+}
+
+static void set_unsort(struct nf_set *set) {
+    free(set->sorted);
+    set->sorted = NULL;
+    set->n_sorted = 0;
+}
+
+// One that is not there yet.
+static bool set_add(struct nf_set *set, struct nf_elem *elem) {
+    if ((set->index_used + 1) * 4 > set->index_room * 3) {
+        uint32_t room = 8;
+        while (((uint32_t) set->n_elems + 1) * 2 > room)
+            room *= 2;
+        uint32_t *index = calloc(room, sizeof(*index));
+        if (index == NULL)
+            return false;
+        free(set->index);
+        set->index = index;
+        set->index_room = room;
+        set->index_used = (uint32_t) set->n_elems;
+        for (int e = 0; e < set->n_elems; e++) {
+            const struct nf_elem *each = set->elems[e];
+            uint32_t at = hash_bytes(each->key, set->key_len, each->flags) & (room - 1);
+            while (index[at] != 0)
+                at = (at + 1) & (room - 1);
+            index[at] = (uint32_t) e + 1;
+        }
+    }
+    if (!LIST_ADD(set->elems, set->n_elems, set->room, elem))
+        return false;
+    uint32_t at = hash_bytes(elem->key, set->key_len, elem->flags) & (set->index_room - 1);
+    while (set->index[at] != 0)
+        at = (at + 1) & (set->index_room - 1);
+    set->index[at] = (uint32_t) set->n_elems;
+    set->index_used++;
+    set->n_ranges += elem->has_end;
+    if (elem->flags & NFT_SET_ELEM_CATCHALL_)
+        set->rest = elem;
+    set_unsort(set);
+    return true;
+}
+
+// Takes one out, whose reference is the caller's then. The last one takes its place.
+static struct nf_elem *set_cut(struct nf_set *set, int which) {
+    struct nf_elem *elem = set->elems[which], *last = set->elems[set->n_elems - 1];
+    const uint32_t was = elem_slot(set, elem), moved = elem_slot(set, last);
+    set->index[moved] = (uint32_t) which + 1;
+    set->index[was] = UINT32_MAX;
+    set->elems[which] = last;
+    set->n_elems--;
+    set->n_ranges -= elem->has_end;
+    if (set->rest == elem)
+        set->rest = NULL;
+    set_unsort(set);
+    return elem;
+}
+
+static int by_key(const void *a, const void *b) {
+    const struct nf_elem *one = *(struct nf_elem *const *) a, *other = *(struct nf_elem *const *) b;
+    const int order = memcmp(one->key, other->key, sizeof(one->key));
+    // (One may end where the next one starts.)
+    return order != 0 ? order : (int) (other->flags & NFT_SET_ELEM_INTERVAL_END_) - (int) (one->flags & NFT_SET_ELEM_INTERVAL_END_);
+}
+
+// (Without the memory for it they are gone through one by one.)
+static void set_sort(struct nf_set *set) {
+    if (!(set->flags & NFT_SET_INTERVAL_) || set->sorted != NULL || set->n_ranges != 0 ||
+            (set->sorted = malloc(((size_t) set->n_elems + 1) * sizeof(*set->sorted))) == NULL)
+        return;
+    for (int e = 0; e < set->n_elems; e++)
+        if (!(set->elems[e]->flags & NFT_SET_ELEM_CATCHALL_))
+            set->sorted[set->n_sorted++] = set->elems[e];
+    qsort(set->sorted, (size_t) set->n_sorted, sizeof(*set->sorted), by_key);
+}
+
 // ---- what is kept, copied and freed
 
 static struct nf_blob *blob_new(const void *data, size_t len) {
@@ -130,6 +297,8 @@ static void set_free(struct nf_set *set) {
     for (int i = 0; i < set->n_elems; i++)
         elem_release(set->elems[i]);
     free(set->elems);
+    free(set->index);
+    free(set->sorted);
     free(set->userdata);
     free(set->desc);
     free(set);
@@ -153,8 +322,29 @@ static void table_free(struct nf_table *table) {
     free(table->chains);
     free(table->sets);
     free(table->objects);
+    free(table->chain_names.slots);
+    free(table->set_names.slots);
     free(table->userdata);
     free(table);
+}
+
+// (Freed if there is no room for it.)
+static bool table_add_chain(struct nf_table *table, struct nf_chain *chain) {
+    if (room_for(&table->chains, table->n_chains, &table->room_chains) && names_add(&table->chain_names, chain)) {
+        table->chains[table->n_chains++] = chain;
+        return true;
+    }
+    chain_free(chain);
+    return false;
+}
+
+static bool table_add_set(struct nf_table *table, struct nf_set *set) {
+    if (room_for(&table->sets, table->n_sets, &table->room_sets) && names_add(&table->set_names, set)) {
+        table->sets[table->n_sets++] = set;
+        return true;
+    }
+    set_free(set);
+    return false;
 }
 
 static void ruleset_free(struct nf_ruleset *set) {
@@ -162,8 +352,21 @@ static void ruleset_free(struct nf_ruleset *set) {
         return;
     for (int i = 0; i < set->n_tables; i++)
         table_free(set->tables[i]);
+    for (int h = 0; h < NET_NF_HOOKS; h++)
+        free(set->hooks[h].list);
     free(set->tables);
     free(set);
+}
+
+static void *copied(const void *from, size_t size, bool *ok) {
+    if (size == 0 || from == NULL)
+        return NULL;
+    void *to = malloc(size);
+    if (to != NULL)
+        memcpy(to, from, size);
+    else
+        *ok = false;
+    return to;
 }
 
 // A copy, whose rules, elements and objects are the same ones. What it could not
@@ -182,6 +385,9 @@ static struct nf_ruleset *ruleset_copy(const struct nf_ruleset *from) {
         *table = *old;
         table->chains = NULL, table->sets = NULL, table->objects = NULL;
         table->n_chains = table->room_chains = table->n_sets = table->room_sets = table->n_objects = table->room_objects = 0;
+        memset(&table->chain_names, 0, sizeof(table->chain_names));
+        memset(&table->set_names, 0, sizeof(table->set_names));
+        table->idle_chains = NULL, table->idle_sets = NULL;
         table->userdata = blob_copy(old->userdata);
         if (!LIST_ADD(to->tables, to->n_tables, to->room, table)) {
             table_free(table);
@@ -190,15 +396,15 @@ static struct nf_ruleset *ruleset_copy(const struct nf_ruleset *from) {
         for (int c = 0; ok && c < old->n_chains; c++) {
             const struct nf_chain *was = old->chains[c];
             struct nf_chain *chain = calloc(1, sizeof(*chain));
-            if (chain == NULL || !LIST_ADD(table->chains, table->n_chains, table->room_chains, chain)) {
-                free(chain);
+            if (chain != NULL)
+                memcpy(chain->name, was->name, sizeof(chain->name));
+            if (chain == NULL || !table_add_chain(table, chain)) {
                 ok = false;
                 break;
             }
-            memcpy(chain->name, was->name, sizeof(chain->name));
             memcpy(chain->type, was->type, sizeof(chain->type));
             chain->handle = was->handle, chain->flags = was->flags, chain->base = was->base, chain->hook = was->hook;
-            chain->priority = was->priority, chain->policy = was->policy, chain->counted = was->counted;
+            chain->priority = was->priority, chain->policy = was->policy, chain->counted = was->counted, chain->refs = was->refs;
             atomic_store(&chain->packets, atomic_load(&was->packets));
             atomic_store(&chain->bytes, atomic_load(&was->bytes));
             chain->hook_raw = blob_copy(was->hook_raw);
@@ -212,22 +418,25 @@ static struct nf_ruleset *ruleset_copy(const struct nf_ruleset *from) {
         for (int s = 0; ok && s < old->n_sets; s++) {
             const struct nf_set *was = old->sets[s];
             struct nf_set *set = malloc(sizeof(*set));
-            if (set == NULL || !LIST_ADD(table->sets, table->n_sets, table->room_sets, set)) {
-                free(set);
+            if (set == NULL) {
                 ok = false;
                 break;
             }
             *set = *was;
             set->id = 0;
-            set->elems = NULL;
-            set->n_elems = set->room = 0;
+            set->height = 0;
+            set->idle_next = NULL, set->idle = set->dead = false;
             set->userdata = blob_copy(was->userdata);
             set->desc = blob_copy(was->desc);
-            for (int e = 0; ok && e < was->n_elems; e++) {
-                ok = LIST_ADD(set->elems, set->n_elems, set->room, was->elems[e]);
-                if (ok)
-                    atomic_fetch_add(&was->elems[e]->refs, 1);
-            }
+            set->room = was->n_elems;
+            set->elems = copied(was->elems, (size_t) was->n_elems * sizeof(*set->elems), &ok);
+            set->index = copied(was->index, (size_t) was->index_room * sizeof(*set->index), &ok);
+            set->sorted = copied(was->sorted, (size_t) was->n_sorted * sizeof(*set->sorted), &ok);
+            if (set->elems == NULL)
+                set->n_elems = 0;
+            for (int e = 0; e < set->n_elems; e++)
+                atomic_fetch_add(&set->elems[e]->refs, 1);
+            ok &= table_add_set(table, set);
         }
         for (int o = 0; ok && o < old->n_objects; o++) {
             ok = LIST_ADD(table->objects, table->n_objects, table->room_objects, old->objects[o]);
@@ -245,24 +454,127 @@ static struct nf_ruleset *ruleset_copy(const struct nf_ruleset *from) {
 // ---- what is found
 
 struct nf_chain *nf_chain_find(const struct nf_table *table, const char *name) {
-    for (int i = 0; i < table->n_chains; i++)
-        if (strcmp(table->chains[i]->name, name) == 0)
-            return table->chains[i];
-    return NULL;
+    return names_find(&table->chain_names, name);
 }
 
 struct nf_set *nf_set_find(const struct nf_table *table, const char *name) {
-    for (int i = 0; i < table->n_sets; i++)
-        if (strcmp(table->sets[i]->name, name) == 0)
-            return table->sets[i];
-    return NULL;
+    return names_find(&table->set_names, name);
 }
 
-static int at_chain(const struct nf_table *table, const struct nf_chain *chain) {
-    for (int i = 0; i < table->n_chains; i++)
-        if (table->chains[i] == chain)
-            return i;
-    return -1;
+// Some have no name but in a rule, and go with the last one that has them.
+static bool chain_unnamed(const struct nf_chain *chain) {
+    return (chain->flags & 4) != 0;
+}
+
+static bool set_unnamed(const struct nf_set *set) {
+    return (set->flags & NFT_SET_ANONYMOUS_) != 0;
+}
+
+static void chain_idle(struct nf_table *table, struct nf_chain *chain) {
+    if (chain->idle || chain->refs != 0)
+        return;
+    chain->idle = true;
+    chain->idle_next = table->idle_chains;
+    table->idle_chains = chain;
+}
+
+static void set_idle(struct nf_table *table, struct nf_set *set) {
+    if (set->idle || set->refs != 0 || !set_unnamed(set))
+        return;
+    set->idle = true;
+    set->idle_next = table->idle_sets;
+    table->idle_sets = set;
+}
+
+// One more that goes to a chain, or looks up a set, or (`by` is -1) one less.
+static void verdict_count(struct nf_table *table, const struct nf_verdict *verdict, int by) {
+    struct nf_chain *to = verdict != NULL && verdict->chain[0] != '\0' ? nf_chain_find(table, verdict->chain) : NULL;
+    if (to != NULL) {
+        to->refs += (uint32_t) by;
+        chain_idle(table, to);
+    }
+}
+
+static void rule_count(struct nf_table *table, const struct nf_rule *rule, int by) {
+    for (int e = 0; e < rule->n_exprs; e++) {
+        const struct nf_expr *expr = &rule->exprs[e];
+        verdict_count(table, expr->verdict, by);
+        struct nf_set *set = nf_expr_is(expr, "lookup") ? nf_set_find(table, expr->name) : NULL;
+        if (set != NULL) {
+            set->refs += (uint32_t) by;
+            set_idle(table, set);
+        }
+    }
+}
+
+// A rule of the table's goes, and an element.
+static void rule_drop(struct nf_table *table, struct nf_rule *rule) {
+    rule_count(table, rule, -1);
+    rule_release(rule);
+}
+
+static void elem_drop(struct nf_table *table, struct nf_elem *elem) {
+    verdict_count(table, elem->verdict, -1);
+    elem_release(elem);
+}
+
+// What goes by itself, whoever may still mean to have it.
+static void chain_drop(struct nf_table *table, struct nf_chain *chain) {
+    names_cut(&table->chain_names, chain->name);
+    for (int r = 0; r < chain->n_rules; r++)
+        rule_drop(table, chain->rules[r]);
+    chain->n_rules = 0;
+}
+
+static void set_drop(struct nf_table *table, struct nf_set *set) {
+    names_cut(&table->set_names, set->name);
+    for (int e = 0; e < set->n_elems; e++)
+        elem_drop(table, set->elems[e]);
+    set->n_elems = 0;
+}
+
+// Those that nobody has go, and what only they had after them: the ones without a
+// name at the end of a batch, or (`all`) every chain. They are taken out of the lists
+// at the end, at once.
+static void table_sweep(struct nf_table *table, bool all) {
+    bool any = false;
+    while (table->idle_chains != NULL || (table->idle_sets != NULL && !all)) {
+        struct nf_chain *chain = table->idle_chains;
+        if (chain != NULL) {
+            table->idle_chains = chain->idle_next;
+            chain->idle = false;
+            if (chain->refs != 0 || (!all && !chain_unnamed(chain)))
+                continue;
+            chain_drop(table, chain);
+            chain->dead = any = true;
+            continue;
+        }
+        struct nf_set *set = table->idle_sets;
+        table->idle_sets = set->idle_next;
+        set->idle = false;
+        if (set->refs != 0)
+            continue;
+        set_drop(table, set);
+        set->dead = any = true;
+    }
+    if (!any)
+        return;
+    int kept = 0;
+    for (int c = 0; c < table->n_chains; c++) {
+        if (table->chains[c]->dead)
+            chain_free(table->chains[c]);
+        else
+            table->chains[kept++] = table->chains[c];
+    }
+    table->n_chains = kept;
+    kept = 0;
+    for (int i = 0; i < table->n_sets; i++) {
+        if (table->sets[i]->dead)
+            set_free(table->sets[i]);
+        else
+            table->sets[kept++] = table->sets[i];
+    }
+    table->n_sets = kept;
 }
 
 static struct nf_table *table_find(const struct nf_ruleset *set, uint8_t family, const char *name) {
@@ -351,7 +663,7 @@ int nf_verdict_parse(const struct nlattr_ *attr, struct nf_verdict **out, uint32
         if (err == _ENOENT)
             err = nf_be32(in, n, 3, chain_id) ? 0 : _EINVAL;
     } else if (made->code != NFT_CONTINUE_ && made->code != NFT_BREAK_ && made->code != NFT_RETURN_ &&
-            (code & 0xff) != NF_ACCEPT_ && (code & 0xff) != NF_DROP_ && (code & 0xff) != 3 /* NF_QUEUE */) {
+            made->code != NF_ACCEPT_ && made->code != NF_DROP_ && (code & 0xff) != 3 /* NF_QUEUE */) {
         err = _EINVAL;
     }
     if (err < 0) {
@@ -465,31 +777,6 @@ static int out_send(struct fd *sock, struct out *out) {
 
 // ---- telling what there is
 
-static uint32_t chain_use(const struct nf_table *table, const struct nf_chain *chain) {
-    uint32_t use = (uint32_t) chain->n_rules;
-    for (int c = 0; c < table->n_chains; c++)
-        for (int r = 0; r < table->chains[c]->n_rules; r++) {
-            const struct nf_rule *rule = table->chains[c]->rules[r];
-            for (int e = 0; e < rule->n_exprs; e++)
-                use += rule->exprs[e].verdict != NULL && strcmp(rule->exprs[e].verdict->chain, chain->name) == 0;
-        }
-    for (int s = 0; s < table->n_sets; s++)
-        for (int e = 0; e < table->sets[s]->n_elems; e++)
-            use += table->sets[s]->elems[e]->verdict != NULL && strcmp(table->sets[s]->elems[e]->verdict->chain, chain->name) == 0;
-    return use;
-}
-
-static uint32_t set_use(const struct nf_table *table, const struct nf_set *set) {
-    uint32_t use = 0;
-    for (int c = 0; c < table->n_chains; c++)
-        for (int r = 0; r < table->chains[c]->n_rules; r++) {
-            const struct nf_rule *rule = table->chains[c]->rules[r];
-            for (int e = 0; e < rule->n_exprs; e++)
-                use += nf_expr_is(&rule->exprs[e], "lookup") && strcmp(rule->exprs[e].name, set->name) == 0;
-        }
-    return use;
-}
-
 #define NFT_TYPE(msg) ((uint16_t) (NFNL_SUBSYS_NFTABLES_ << 8 | (msg)))
 
 static void tell_table(struct out *out, const struct nf_table *table, uint16_t flags, uint32_t seq, uint32_t gen) {
@@ -527,7 +814,7 @@ static void tell_chain(struct out *out, const struct nf_table *table, const stru
     }
     if (chain->flags != 0)
         put32(out, 10, chain->flags);
-    put32(out, 6, chain_use(table, chain));
+    put32(out, 6, (uint32_t) chain->n_rules + chain->refs);
     put_blob(out, 12, chain->userdata);
     message_end(out, at);
 }
@@ -813,7 +1100,8 @@ static int nft_get(const struct net_nf *nf, const struct request *req, bool dump
                 const void *of = inside(elem, &elem_len);
                 if ((err = nf_value(of, elem_len, 1, key, &key_len)) < 0)
                     return err;
-                const struct nf_elem *found = key_len == set->key_len ? nf_set_lookup(set, key) : NULL;
+                uint32_t work = 0;
+                const struct nf_elem *found = key_len == set->key_len ? nf_set_lookup(set, key, &work) : NULL;
                 if (found == NULL)
                     return _ENOENT;
                 const size_t at = message(out, NFT_TYPE(MSG_NEWSETELEM), 0, seq, table->family, gen);
@@ -981,9 +1269,12 @@ static int chain_new(struct change *change, const struct request *req) {
             // Another name for it, and those that jump to it go on doing so.
             if (nf_chain_find(table, name) != NULL)
                 return _EEXIST;
-            if (chain_use(table, chain) != (uint32_t) chain->n_rules)
+            if (chain->refs != 0)
                 return _EBUSY;
+            names_cut(&table->chain_names, chain->name);
             memcpy(chain->name, name, sizeof(name));
+            if (!names_add(&table->chain_names, chain))
+                return _ENOMEM;
         }
         if (policied)
             chain->policy = policy;
@@ -1032,12 +1323,14 @@ static int chain_new(struct change *change, const struct request *req) {
         const struct nlattr_ *userdata = netlink_attr_find(req->attrs, req->len, 12);
         if (userdata != NULL)
             chain->userdata = nf_blob_of(userdata);
-        if (err == 0 && !LIST_ADD(table->chains, table->n_chains, table->room_chains, chain))
-            err = _ENOMEM;
         if (err < 0) {
             chain_free(chain);
             return err;
         }
+        if (!table_add_chain(table, chain))
+            return _ENOMEM;
+        if (chain_unnamed(chain))
+            chain_idle(table, chain);
     }
     if (counters != NULL) {
         size_t n;
@@ -1064,26 +1357,23 @@ static int chain_delete(struct change *change, const struct request *req) {
     const bool numbered = nf_be64(req->attrs, req->len, 2, &handle);
     if (!numbered && nf_string(req->attrs, req->len, 3, name, sizeof(name)) < 0) {
         // All that can go: the ones nothing jumps to, until there are no more.
-        for (bool more = true; more;) {
-            more = false;
-            for (int c = table->n_chains - 1; c >= 0; c--) {
-                struct nf_chain *chain = table->chains[c];
-                if (chain_use(table, chain) != (uint32_t) chain->n_rules)
-                    continue;
-                list_cut(table->chains, &table->n_chains, c);
-                chain_free(chain);
-                more = true;
-            }
-        }
+        for (int c = 0; c < table->n_chains; c++)
+            chain_idle(table, table->chains[c]);
+        table_sweep(table, true);
         return 0;
     }
     for (int c = 0; c < table->n_chains; c++) {
         struct nf_chain *chain = table->chains[c];
         if (numbered ? chain->handle != handle : strcmp(chain->name, name) != 0)
             continue;
-        if (((req->hdr->nlmsg_flags & NLM_F_NONREC_NF_) && chain->n_rules != 0) ||
-                chain_use(table, chain) != (uint32_t) chain->n_rules)
+        if (((req->hdr->nlmsg_flags & NLM_F_NONREC_NF_) && chain->n_rules != 0) || chain->refs != 0)
             return _EBUSY;
+        chain_drop(table, chain);
+        for (struct nf_chain **at = &table->idle_chains; *at != NULL; at = &(*at)->idle_next)
+            if (*at == chain) {
+                *at = chain->idle_next;
+                break;
+            }
         list_cut(table->chains, &table->n_chains, c);
         chain_free(chain);
         return 0;
@@ -1091,29 +1381,79 @@ static int chain_delete(struct change *change, const struct request *req) {
     return _ENOENT;
 }
 
-// Can `from` come to `to`, by its rules' jumps and its maps'?
-static bool chain_reaches(const struct nf_table *table, const struct nf_chain *from, const struct nf_chain *to, int depth) {
-    if (from == to)
-        return true;
-    if (depth > 16)
-        return true;
-    for (int r = 0; r < from->n_rules; r++) {
-        const struct nf_rule *rule = from->rules[r];
+// How deep it goes below, and how many jumps a packet can come to there, each chain
+// and set looked at once. A loop is one that goes too deep.
+static int chain_weigh(const struct nf_table *table, struct nf_chain *chain, int level);
+
+static int verdict_weigh(const struct nf_table *table, const struct nf_verdict *verdict, int level, int *height, uint32_t *jumps) {
+    struct nf_chain *to = verdict != NULL && verdict->chain[0] != '\0' ? nf_chain_find(table, verdict->chain) : NULL;
+    if (to == NULL)
+        return 0;
+    const int err = chain_weigh(table, to, level + 1);
+    if (err < 0)
+        return err;
+    if (*height < to->height + 1)
+        *height = to->height + 1;
+    if (*jumps < to->jumps + 1)
+        *jumps = to->jumps + 1;
+    return 0;
+}
+
+static int chain_weigh(const struct nf_table *table, struct nf_chain *chain, int level) {
+    if (level + (chain->height != 0 ? chain->height : 1) > NFT_DEPTH_MAX)
+        return _EMLINK;
+    if (chain->height != 0)
+        return 0;
+    int height = 1, err = 0;
+    uint32_t jumps = 0;
+    for (int r = 0; r < chain->n_rules; r++) {
+        const struct nf_rule *rule = chain->rules[r];
         for (int e = 0; e < rule->n_exprs; e++) {
             const struct nf_expr *expr = &rule->exprs[e];
-            const struct nf_chain *next = expr->verdict != NULL && expr->verdict->chain[0] != '\0' ? nf_chain_find(table, expr->verdict->chain) : NULL;
-            if (next != NULL && chain_reaches(table, next, to, depth + 1))
-                return true;
-            const struct nf_set *set = expr->has_dreg && nf_expr_is(expr, "lookup") ? nf_set_find(table, expr->name) : NULL;
-            for (int i = 0; set != NULL && i < set->n_elems; i++) {
-                const struct nf_verdict *verdict = set->elems[i]->verdict;
-                next = verdict != NULL && verdict->chain[0] != '\0' ? nf_chain_find(table, verdict->chain) : NULL;
-                if (next != NULL && chain_reaches(table, next, to, depth + 1))
-                    return true;
+            uint32_t more = 0;
+            if ((err = verdict_weigh(table, expr->verdict, level, &height, &more)) < 0)
+                return err;
+            struct nf_set *set = expr->has_dreg && expr->dreg == 0 && nf_expr_is(expr, "lookup") ? nf_set_find(table, expr->name) : NULL;
+            if (set != NULL) {
+                if (set->height == 0) {
+                    int below = 1;
+                    set->jumps = 0;
+                    for (int i = 0; i < set->n_elems; i++)
+                        if ((err = verdict_weigh(table, set->elems[i]->verdict, level, &below, &set->jumps)) < 0)
+                            return err;
+                    set->height = below;
+                }
+                if (level + set->height > NFT_DEPTH_MAX)
+                    return _EMLINK;
+                if (height < set->height)
+                    height = set->height;
+                more = set->jumps;
             }
+            if ((jumps += more) > NFT_JUMPS_MAX)
+                return _EMLINK;
         }
     }
-    return false;
+    chain->height = height;
+    chain->jumps = jumps;
+    return 0;
+}
+
+// Do the chains that are asked come to an end?
+static int ruleset_weigh(const struct nf_ruleset *rules) {
+    for (int t = 0; t < rules->n_tables; t++) {
+        const struct nf_table *table = rules->tables[t];
+        uint32_t jumps = 0;
+        for (int c = 0; c < table->n_chains; c++) {
+            if (!table->chains[c]->base)
+                continue;
+            const int err = chain_weigh(table, table->chains[c], 0);
+            if (err < 0)
+                return err;
+            if ((jumps += table->chains[c]->jumps) > NFT_JUMPS_MAX)
+                return _EMLINK;
+        }
+    }
+    return 0;
 }
 
 // The chain a verdict goes to, which may be named by its number in the batch.
@@ -1171,7 +1511,7 @@ static int rule_parse(const struct nf_table *table, const struct request *req, s
                 err = _ENOENT;
             else if (expr->has_dreg && (expr->invert || !(set->flags & NFT_SET_MAP_)))
                 err = _EINVAL;
-            else
+            else if ((err = nf_lookup_fits(expr, set)) == 0)
                 memcpy(expr->name, set->name, sizeof(expr->name));
         }
         off += NLA_ALIGN(elem->nla_len);
@@ -1248,18 +1588,12 @@ static int rule_new(struct change *change, const struct request *req) {
     struct nf_rule *rule = NULL;
     if ((err = rule_parse(table, req, &rule)) < 0)
         return err;
-    for (int e = 0; e < rule->n_exprs; e++) {
-        const struct nf_verdict *verdict = rule->exprs[e].verdict;
-        const struct nf_chain *to = verdict != NULL && verdict->chain[0] != '\0' ? nf_chain_find(table, verdict->chain) : NULL;
-        if (to != NULL && chain_reaches(table, to, chain, 0)) {
-            rule_release(rule);
-            return _ELOOP;
-        }
-    }
     rule->handle = handle_next(change, req, 3, &table->last_handle);
     if (at >= 0) {
-        rule_release(chain->rules[at]);
+        struct nf_rule *was = chain->rules[at];
         chain->rules[at] = rule;
+        rule_count(table, rule, 1);
+        rule_drop(table, was);
     } else {
         if (!room_for(&chain->rules, chain->n_rules, &chain->room)) {
             rule_release(rule);
@@ -1272,6 +1606,7 @@ static int rule_new(struct change *change, const struct request *req) {
         memmove(chain->rules + at + 1, chain->rules + at, (size_t) (chain->n_rules - at) * sizeof(chain->rules[0]));
         chain->rules[at] = rule;
         chain->n_rules++;
+        rule_count(table, rule, 1);
     }
     if (echoed(req))
         tell_rule(&change->echo, table, chain, at, req->hdr->nlmsg_flags & (NLM_F_APPEND_NF_ | NLM_F_REPLACE_NF_), req->hdr->nlmsg_seq, change->generation);
@@ -1298,7 +1633,7 @@ static int rule_delete(struct change *change, const struct request *req) {
                     at = r;
         if (at < 0)
             return _ENOENT;
-        rule_release(chain->rules[at]);
+        rule_drop(table, chain->rules[at]);
         list_cut(chain->rules, &chain->n_rules, at);
         return 0;
     }
@@ -1307,7 +1642,7 @@ static int rule_delete(struct change *change, const struct request *req) {
         if (chain != NULL && table->chains[c] != chain)
             continue;
         for (int r = 0; r < table->chains[c]->n_rules; r++)
-            rule_release(table->chains[c]->rules[r]);
+            rule_drop(table, table->chains[c]->rules[r]);
         table->chains[c]->n_rules = 0;
     }
     return 0;
@@ -1338,13 +1673,12 @@ static int set_new(struct change *change, const struct request *req) {
         return _ENOENT;
     const char *number = strstr(name, "%d");
     if (number != NULL) {
-        // The first number that makes a name there is not.
+        // The first number that makes a name there is not, after the last one.
         char made[NFT_NAME_MAX + 16];
-        for (int i = 0;; i++) {
-            snprintf(made, sizeof(made), "%.*s%d%s", (int) (number - name), name, i, number + 2);
-            if (nf_set_find(table, made) == NULL)
-                break;
-        }
+        uint32_t *next = &table->number_next[hash_bytes(name, strlen(name), 1) % 8];
+        do
+            snprintf(made, sizeof(made), "%.*s%u%s", (int) (number - name), name, (*next)++ & 0x7fffffff, number + 2);
+        while (strlen(made) < sizeof(name) && nf_set_find(table, made) != NULL);
         if (strlen(made) >= sizeof(name))
             return _EINVAL;
         strcpy(name, made);
@@ -1389,10 +1723,9 @@ static int set_new(struct change *change, const struct request *req) {
         }
     }
     set->handle = handle_next(change, req, 16, &table->last_handle);
-    if (!LIST_ADD(table->sets, table->n_sets, table->room_sets, set)) {
-        set_free(set);
+    if (!table_add_set(table, set))
         return _ENOMEM;
-    }
+    set_idle(table, set);
     if (echoed(req))
         tell_set(&change->echo, table, set, 0, req->hdr->nlmsg_seq, change->generation);
     return 0;
@@ -1412,8 +1745,14 @@ static int set_delete(struct change *change, const struct request *req) {
         struct nf_set *set = table->sets[s];
         if (numbered ? set->handle != handle : strcmp(set->name, name) != 0)
             continue;
-        if (set_use(table, set) != 0)
+        if (set->refs != 0)
             return _EBUSY;
+        set_drop(table, set);
+        for (struct nf_set **at = &table->idle_sets; *at != NULL; at = &(*at)->idle_next)
+            if (*at == set) {
+                *at = set->idle_next;
+                break;
+            }
         list_cut(table->sets, &table->n_sets, s);
         set_free(set);
         return 0;
@@ -1431,7 +1770,12 @@ static int elem_parse(const struct nf_table *table, const struct nf_set *set, co
     (void) nf_be32(in, n, 3, &elem->flags);
     uint32_t len = 0;
     int err = 0;
-    if (!(elem->flags & NFT_SET_ELEM_CATCHALL_)) {
+    const uint32_t both = NFT_SET_ELEM_INTERVAL_END_ | NFT_SET_ELEM_CATCHALL_;
+    if (elem->flags & ~both)
+        err = _EOPNOTSUPP;
+    else if ((elem->flags & both) == both || ((elem->flags & NFT_SET_ELEM_INTERVAL_END_) && !(set->flags & NFT_SET_INTERVAL_)))
+        err = _EINVAL;
+    if (err == 0 && !(elem->flags & NFT_SET_ELEM_CATCHALL_)) {
         err = nf_value(in, n, 1, elem->key, &len);
         if (err == 0 && len != set->key_len)
             err = _EINVAL;
@@ -1478,16 +1822,6 @@ static int elem_parse(const struct nf_table *table, const struct nf_set *set, co
     return 0;
 }
 
-static int elem_at(const struct nf_set *set, const struct nf_elem *elem) {
-    for (int e = 0; e < set->n_elems; e++) {
-        const struct nf_elem *each = set->elems[e];
-        if (each->flags == elem->flags && memcmp(each->key, elem->key, sizeof(elem->key)) == 0 &&
-                each->has_end == elem->has_end && memcmp(each->key_end, elem->key_end, sizeof(elem->key_end)) == 0)
-            return e;
-    }
-    return -1;
-}
-
 static int elems_change(struct change *change, const struct request *req, bool add, bool may_be_gone) {
     struct nf_table *table;
     int err = table_named(change->rules, req, &table);
@@ -1509,8 +1843,13 @@ static int elems_change(struct change *change, const struct request *req, bool a
         if (add)
             return _EINVAL;
         for (int e = 0; e < set->n_elems; e++)
-            elem_release(set->elems[e]);
-        set->n_elems = 0;
+            elem_drop(table, set->elems[e]);
+        set->n_elems = set->n_ranges = 0;
+        set->rest = NULL;
+        set_unsort(set);
+        free(set->index);
+        set->index = NULL;
+        set->index_room = set->index_used = 0;
         return 0;
     }
     size_t n;
@@ -1524,10 +1863,11 @@ static int elems_change(struct change *change, const struct request *req, bool a
             return err;
         const int at = elem_at(set, elem);
         if (add && at < 0) {
-            if (!LIST_ADD(set->elems, set->n_elems, set->room, elem)) {
+            if (!set_add(set, elem)) {
                 elem_release(elem);
                 return _ENOMEM;
             }
+            verdict_count(table, elem->verdict, 1);
         } else {
             if (add) {
                 const struct nf_elem *was = set->elems[at];
@@ -1535,8 +1875,7 @@ static int elems_change(struct change *change, const struct request *req, bool a
                     (was->verdict == NULL || (was->verdict->code == elem->verdict->code && strcmp(was->verdict->chain, elem->verdict->chain) == 0));
                 err = (req->hdr->nlmsg_flags & NLM_F_EXCL_NF_) ? _EEXIST : same ? 0 : _EBUSY;
             } else if (at >= 0) {
-                elem_release(set->elems[at]);
-                list_cut(set->elems, &set->n_elems, at);
+                elem_drop(table, set_cut(set, at));
             } else if (!may_be_gone) {
                 err = _ENOENT;
             }
@@ -1631,59 +1970,67 @@ static int nft_change(struct change *change, const struct request *req) {
     return err == _ENOENT ? 0 : err;
 }
 
-// What had no name but in a rule goes with the last one that had it. The numbers of
-// the batch are over.
-static void ruleset_settle(struct nf_ruleset *rules) {
+static int by_priority(const void *a, const void *b) {
+    const struct nf_at_hook *one = a, *other = b;
+    const int32_t p = one->chain->priority, q = other->chain->priority;
+    return p != q ? (p < q ? -1 : 1) : one->made - other->made;
+}
+
+// As it will be asked: without what nobody has any more, and the numbers of the batch,
+// with its chains in their order; those alike in the order they were made.
+static bool ruleset_settle(struct nf_ruleset *rules) {
+    int n[NET_NF_HOOKS] = {0};
     for (int t = 0; t < rules->n_tables; t++) {
         struct nf_table *table = rules->tables[t];
-        for (bool more = true; more;) {
-            more = false;
-            for (int s = table->n_sets - 1; s >= 0; s--) {
-                struct nf_set *set = table->sets[s];
-                if (!(set->flags & NFT_SET_ANONYMOUS_) || set_use(table, set) != 0)
-                    continue;
-                list_cut(table->sets, &table->n_sets, s);
-                set_free(set);
-                more = true;
-            }
-            for (int c = table->n_chains - 1; c >= 0; c--) {
-                struct nf_chain *chain = table->chains[c];
-                if (!(chain->flags & 4) || chain_use(table, chain) != (uint32_t) chain->n_rules)
-                    continue;
-                list_cut(table->chains, &table->n_chains, at_chain(table, chain));
-                chain_free(chain);
-                more = true;
-            }
-        }
-        for (int s = 0; s < table->n_sets; s++)
+        table_sweep(table, false);
+        for (int s = 0; s < table->n_sets; s++) {
             table->sets[s]->id = 0;
+            set_sort(table->sets[s]);
+        }
+        const bool ip = table->family == NFPROTO_INET_ || table->family == NFPROTO_IPV4_ || table->family == NFPROTO_IPV6_;
         for (int c = 0; c < table->n_chains; c++) {
-            table->chains[c]->id = 0;
-            for (int r = 0; r < table->chains[c]->n_rules; r++)
-                table->chains[c]->rules[r]->id = 0;
+            struct nf_chain *chain = table->chains[c];
+            chain->id = 0;
+            for (int r = 0; r < chain->n_rules; r++)
+                chain->rules[r]->id = 0;
+            if (!ip || !chain->base)
+                continue;
+            struct nf_hook_chains *at = &rules->hooks[chain->hook];
+            const int had = n[chain->hook]++;
+            if (had == at->n) {
+                struct nf_at_hook *more = realloc(at->list, (size_t) (had * 2 + 4) * sizeof(*more));
+                if (more == NULL)
+                    return false;
+                at->list = more;
+                at->n = had * 2 + 4;
+            }
+            at->list[had] = (struct nf_at_hook) {.table = table, .chain = chain, .made = had};
         }
     }
-}
-
-static unsigned ruleset_hooks(const struct nf_ruleset *rules) {
-    unsigned hooks = 0;
-    for (int t = 0; t < rules->n_tables; t++) {
-        const uint8_t f = rules->tables[t]->family;
-        for (int c = 0; (f == NFPROTO_INET_ || f == NFPROTO_IPV4_ || f == NFPROTO_IPV6_) && c < rules->tables[t]->n_chains; c++)
-            if (rules->tables[t]->chains[c]->base)
-                hooks |= 1u << rules->tables[t]->chains[c]->hook;
+    for (int h = 0; h < NET_NF_HOOKS; h++) {
+        rules->hooks[h].n = n[h];
+        if (n[h] > 1)
+            qsort(rules->hooks[h].list, (size_t) n[h], sizeof(rules->hooks[h].list[0]), by_priority);
     }
-    return hooks;
+    return true;
 }
 
-static void ruleset_replace_locked(struct net_nf *nf, struct nf_ruleset *rules) {
-    ruleset_settle(rules);
+// False when there is no memory for it, and it is as it was.
+static bool ruleset_replace_locked(struct net_nf *nf, struct nf_ruleset *rules) {
+    if (!ruleset_settle(rules)) {
+        ruleset_free(rules);
+        return false;
+    }
     ruleset_free(nf->rules);
     nf->rules = rules;
     nf->generation++;
     if (nf->generation == 0)
         nf->generation = 1;
-    atomic_store(&nf->hooks, ruleset_hooks(rules));
+    unsigned hooks = 0;
+    for (int h = 0; h < NET_NF_HOOKS; h++)
+        hooks |= rules->hooks[h].n != 0 ? 1u << h : 0;
+    atomic_store(&nf->hooks, hooks);
+    return true;
 }
 
 // ---- datagrams
@@ -1695,6 +2042,35 @@ static const struct nlmsghdr_ *next_message(const void *req, size_t len, size_t 
     if (hdr->nlmsg_len < sizeof(*hdr) || hdr->nlmsg_len > len - *off)
         return NULL;
     *off += NLMSG_ALIGN(hdr->nlmsg_len);
+    return hdr;
+}
+
+static int batch_message(struct change *change, const struct nlmsghdr_ *hdr) {
+    struct request req;
+    if (hdr->nlmsg_type == NFNL_MSG_BATCH_BEGIN_ || !request_read(hdr, &req) || !(hdr->nlmsg_flags & NLM_F_REQUEST_) ||
+            hdr->nlmsg_type >> 8 != NFNL_SUBSYS_NFTABLES_)
+        return _EINVAL;
+    return nft_change(change, &req);
+}
+
+// After which of `n` messages, all of them good, are there chains that do not end?
+static const struct nlmsghdr_ *batch_culprit(const struct nf_ruleset *before, const void *data, size_t len, size_t start, int n) {
+    int good = 0, bad = n;
+    while (bad - good > 1) {
+        const int half = good + (bad - good) / 2;
+        struct change change = {.rules = ruleset_copy(before)};
+        if (change.rules == NULL)
+            break;
+        size_t off = start;
+        for (int i = 0; i < half; i++)
+            (void) batch_message(&change, next_message(data, len, &off));
+        *(ruleset_weigh(change.rules) < 0 ? &bad : &good) = half;
+        ruleset_free(change.rules);
+        free(change.echo.data);
+    }
+    const struct nlmsghdr_ *hdr = NULL;
+    for (int i = 0; i < bad; i++)
+        hdr = next_message(data, len, &start);
     return hdr;
 }
 
@@ -1723,39 +2099,44 @@ static int batch_run(struct fd *sock, struct net_namespace *ns, const void *data
         const struct nlmsghdr_ *hdr;
         int err;
     } *answers = NULL;
-    int n = 0, room = 0;
+    int n = 0, room = 0, messages = 0;
     bool failed = false, ended = false;
+    const size_t start = *off;
     const struct nlmsghdr_ *hdr;
     while ((hdr = next_message(data, len, off)) != NULL) {
         if (hdr->nlmsg_type == NFNL_MSG_BATCH_END_) {
             ended = true;
             break;
         }
-        if (hdr->nlmsg_type == NFNL_MSG_BATCH_BEGIN_)
-            err = _EINVAL;
-        else if (!request_read(hdr, &req) || !(hdr->nlmsg_flags & NLM_F_REQUEST_) || hdr->nlmsg_type >> 8 != NFNL_SUBSYS_NFTABLES_)
-            err = _EINVAL;
-        else
-            err = nft_change(&change, &req);
+        err = batch_message(&change, hdr);
+        messages++;
         if (err == 0 && !(hdr->nlmsg_flags & NLM_F_ACK_))
             continue;
         failed |= err < 0;
         if (n == room) {
-            struct answer *more = realloc(answers, (size_t) (room + 16) * sizeof(*answers));
+            struct answer *more = realloc(answers, (size_t) (room * 2 + 16) * sizeof(*answers));
             if (more == NULL) {
                 failed = true;
                 break;
             }
             answers = more;
-            room += 16;
+            room = room * 2 + 16;
         }
         answers[n++] = (struct answer) {.hdr = hdr, .err = err};
     }
+    // The chains are looked at as they will be, and what makes them endless is told of.
+    const struct nlmsghdr_ *culprit = NULL;
+    if (!failed && messages != 0 && ruleset_weigh(change.rules) < 0) {
+        failed = true;
+        culprit = batch_culprit(nf->rules, data, len, start, messages);
+    }
     // (One without an end was to see whether it could be done: nft -c.)
-    if (failed || !ended)
+    if (failed || !ended) {
         ruleset_free(change.rules);
-    else
-        ruleset_replace_locked(nf, change.rules);
+    } else if (!ruleset_replace_locked(nf, change.rules)) {
+        failed = true;
+        culprit = begin;
+    }
     unlock(&nf_lock);
     const bool changed = !failed && ended;
     if (changed)
@@ -1766,8 +2147,11 @@ static int batch_run(struct fd *sock, struct net_namespace *ns, const void *data
         err = out_send(sock, &change.echo);
     }
     free(change.echo.data);
+    if (culprit != NULL)
+        err = netlink_append_error(sock, culprit->nlmsg_seq, culprit, culprit == begin ? _ENOMEM : _EMLINK);
     for (int i = 0; err >= 0 && i < n; i++)
-        err = netlink_append_error(sock, answers[i].hdr->nlmsg_seq, answers[i].hdr, answers[i].err);
+        if (answers[i].hdr != culprit)
+            err = netlink_append_error(sock, answers[i].hdr->nlmsg_seq, answers[i].hdr, answers[i].err);
     free(answers);
     return err;
 }
@@ -1927,24 +2311,25 @@ int net_nf_ckpt_save(char **data, size_t *size) {
     return 0;
 }
 
+// What cannot be put back is left out and told of: the session is worth more.
 int net_nf_ckpt_restore(const char *data, size_t size) {
     struct change change = {.rules = calloc(1, sizeof(*change.rules)), .restoring = true};
     if (change.rules == NULL)
         return _ENOMEM;
     size_t off = 0;
-    int err = 0;
+    int left_out = 0, first = 0;
     const struct nlmsghdr_ *hdr;
-    while (err == 0 && (hdr = next_message(data, size, &off)) != NULL) {
+    while ((hdr = next_message(data, size, &off)) != NULL) {
         struct request req;
-        err = request_read(hdr, &req) ? nft_change(&change, &req) : _EINVAL;
+        const int err = request_read(hdr, &req) ? nft_change(&change, &req) : _EINVAL;
+        if (err < 0 && left_out++ == 0)
+            first = err;
     }
-    if (err < 0) {
-        ruleset_free(change.rules);
-        return err;
-    }
+    if (left_out != 0 || off < size)
+        printk("restore: %d of the packet filter's rules and sets could not be put back (error %d)\n", left_out + (off < size), first);
     lock(&nf_lock, 0);
-    ruleset_replace_locked(&main_nf, change.rules);
+    const bool ok = ruleset_replace_locked(&main_nf, change.rules);
     unlock(&nf_lock);
     net_fwd_changed(NULL);
-    return 0;
+    return ok ? 0 : _ENOMEM;
 }

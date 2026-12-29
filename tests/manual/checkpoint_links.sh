@@ -25,7 +25,7 @@ wait_image() {
 }
 for ROOT in "$@"; do
     WORK=$(mktemp -d "${TMPDIR:-/tmp}/ckptlinks.XXXXXX")
-    cp "$HERE/checkpoint_links.c" "$HERE/net_bridge_nat.c" "$WORK/"
+    cp "$HERE/checkpoint_links.c" "$HERE/net_bridge_nat.c" "$HERE/nft_batch.h" "$WORK/"
     ISH_REAL_MNT=$WORK "$ISH" -f "$ROOT" /bin/sh -c \
         'cc -O1 -w -o /root/ckpt_links /realmnt/checkpoint_links.c' < /dev/null > "$WORK/cc.log" 2>&1 ||
         { echo "FAIL $ROOT: did not compile"; cat "$WORK/cc.log"; bad=1; continue; }

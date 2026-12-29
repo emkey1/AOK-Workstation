@@ -62,6 +62,7 @@ struct nf_rule {
     struct nf_expr exprs[];
 };
 
+// (The name comes first in what is found by one.)
 struct nf_chain {
     char name[NFT_NAME_MAX];
     uint64_t handle;
@@ -76,6 +77,13 @@ struct nf_chain {
     _Atomic uint64_t packets, bytes;
     struct nf_rule **rules;
     int n_rules, room;
+    uint32_t refs;              // how many verdicts go to it
+    // What is below it, itself included, once that was looked at: how many deep, and
+    // how many jumps one packet can come to there.
+    int height;
+    uint32_t jumps;
+    bool idle, dead;
+    struct nf_chain *idle_next;
 };
 
 struct nf_elem {
@@ -97,6 +105,24 @@ struct nf_set {
     struct nf_blob *userdata, *desc;
     struct nf_elem **elems;
     int n_elems, room;
+    // Where each is in `elems`, by its key: 0 for none, or its place and one.
+    uint32_t *index;
+    uint32_t index_room, index_used;
+    struct nf_elem **sorted;    // of one with NFT_SET_INTERVAL: by their keys, or NULL
+    int n_sorted;
+    const struct nf_elem *rest; // the one for all other keys
+    int n_ranges;               // how many have a key_end
+    uint32_t refs;              // how many rules look it up
+    int height;                 // as a chain's, of those its elements go to
+    uint32_t jumps;
+    bool idle, dead;
+    struct nf_set *idle_next;
+};
+
+// Chains, or sets, by their names.
+struct nf_names {
+    void **slots;
+    uint32_t room, used;
 };
 
 struct nf_object {
@@ -119,13 +145,34 @@ struct nf_table {
     int n_sets, room_sets;
     struct nf_object **objects;
     int n_objects, room_objects;
+    struct nf_names chain_names, set_names;
+    uint32_t number_next[8];    // for the sets that are to have one in their name
+    // Of those that go with the last one that had them, some that nobody has.
+    struct nf_chain *idle_chains;
+    struct nf_set *idle_sets;
+};
+
+// The chains at a hook, in the order they are asked.
+struct nf_hook_chains {
+    struct nf_at_hook {
+        const struct nf_table *table;
+        struct nf_chain *chain;
+        int made;
+    } *list;
+    int n;
 };
 
 struct nf_ruleset {
     struct nf_table **tables;
     int n_tables, room;
     uint64_t last_handle;
+    struct nf_hook_chains hooks[NET_NF_HOOKS];
 };
+
+// How deep chains may go into each other, and how many jumps there may be on all
+// the ways through a table (Linux's limits).
+#define NFT_DEPTH_MAX 16
+#define NFT_JUMPS_MAX 65536
 
 struct nf_chain *nf_chain_find(const struct nf_table *table, const char *name);
 struct nf_set *nf_set_find(const struct nf_table *table, const char *name);
@@ -145,8 +192,12 @@ int nf_verdict_parse(const struct nlattr_ *attr, struct nf_verdict **out, uint32
 // NFTA_EXPR_NAME and NFTA_EXPR_DATA. ENOENT for a kind there is not.
 int nf_expr_parse(struct nf_expr *expr, const char *name, const struct nlattr_ *data);
 const char *nf_expr_name(const struct nf_expr *expr);
-// The element that has a key, or NULL.
-const struct nf_elem *nf_set_lookup(const struct nf_set *set, const uint8_t *key);
+// Are the registers of a `lookup` enough for the set's keys and data? 0, or an error.
+int nf_lookup_fits(const struct nf_expr *expr, const struct nf_set *set);
+// The element that has a key, or NULL. What it took is added to *work.
+const struct nf_elem *nf_set_lookup(const struct nf_set *set, const uint8_t *key, uint32_t *work);
+// The one with this very key and no end to it, of a set without ranges.
+const struct nf_elem *nf_set_exact(const struct nf_set *set, const uint8_t *key);
 bool nf_expr_is(const struct nf_expr *expr, const char *name);
 void nf_expr_free(struct nf_expr *expr);
 // Is there an extension of iptables' of this name?
