@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-865 C programs in `tests/manual/`, of which **803 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+871 C programs in `tests/manual/`, of which **809 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -73,6 +73,7 @@ does not say what it is for.
 | `cgroup2_live.c` | yes | cgroup2's cgroup.procs, cgroup.threads and cgroup.events describe the live process table, and cgroup.events raises IN_MODIFY when it changes. |
 | `cgroup2_rmdir.c` | yes | An empty cgroup must be removable with rmdir(2). |
 | `cgroup_cpu.c` | yes | cpu.max: a cgroup gets its quota of CPU time in every period and no more, what cpu.stat says about it, and cgroup.max.descendants and... |
+| `cgroup_devices.c` | yes | The devices a cgroup may use: bpf(2) with BPF_PROG_TYPE_CGROUP_DEVICE, which is how runc, crun and systemd say it on cgroup v2. A program is... |
 | `cgroup_freeze_kill.c` | yes | cgroup.freeze and cgroup.kill, and what cgroup2 allows and refuses. |
 | `cgroup_memory.c` | yes | memory.max, memory.high and the files that go with them. |
 | `cgroup_namespace.c` | yes | Cgroup namespaces (CLONE_NEWCGROUP), clone3's CLONE_INTO_CGROUP, and what the mount option nsdelegate makes of the first: unshare -C, systemd's... |
@@ -119,6 +120,7 @@ does not say what it is for.
 | `concurrent_exec_tlb.c` | yes | concurrent_exec_tlb.c — regression for the stale-TLB use-after-free on execve (issue #469: arm64 cargo/rustc SIGILL at pc 0, host SIGSEGV). |
 | `connect_refused_adjacent.c` | yes | A TCP connect to a loopback port nobody listens on is ECONNREFUSED, the first time as every time. |
 | `connect_unspec.c` | yes | connect(2) with AF_UNSPEC: a socket lets go of its peer. getaddrinfo and resolvers connect one datagram socket to one address after another this way. |
+| `container_runtime_start.c` | yes | What runc and crun ask of the kernel before they start a container. |
 | `copy_file_range.c` | yes | copy_file_range(): real data-copy behavior, including offset semantics. |
 | `copy_short.c` | yes | read(2) and write(2) with a buffer that is only partly there, and a TCP connect to port 0. |
 | `counter_ns.c` | yes | counter_ns.c -- the guest's cycle counter: x86 RDTSC (i386: EDX:EAX; amd64: RAX/RDX, their upper halves zero), arm64 MRS CNTVCT_EL0 with... |
@@ -132,6 +134,7 @@ does not say what it is for.
 | `crypto/chacha20_stream_test.c` | — | The ChaCha20 stream accelerator (system call 0xacc0) against OpenSSL's EVP_chacha20 on 200 random keys, nonces and lengths, and the two timed. |
 | `crypto/openssh_chachapoly_test.c` | — | Guest test for the bundled native-mode sshd's accelerated cipher: OpenSSH's chacha20-poly1305@openssh.com through AOK's crypto accelerator... |
 | `dev_node_handle.c` | yes | An open device node is that node to fstat, fchmod, futimens and close, whatever happens to its name. AOK keeps a node's file on the host only for... |
+| `devpts_ptmx.c` | yes | Every devpts has a ptmx, which opens as a new terminal's master: a container's /dev/ptmx is a link to it. ptmxmode= is its mode, and none is 0. |
 | `devtmpfs_mount.c` | yes | devtmpfs_mount.c — regression lock for mounting devtmpfs. |
 | `dir_tmpfs.c` | yes | Directory records, a faulting read, and two things tmpfs could not do. |
 | `dirfd_position.c` | yes | A directory's position is a cookie, and lseek has to report it. |
@@ -374,6 +377,7 @@ does not say what it is for.
 | `netns_veth.c` | yes | A second interface in a network namespace: veth pairs and dummy links. |
 | `nonblock_flips.c` | yes | O_NONBLOCK turned on and off by one thread while another reads or writes the same pipe or socket: the call waits or says EAGAIN by the flag as it... |
 | `notify_parent_cldstop.c` | yes | notify_parent_cldstop.c -- a child's stop and continue, and a tracee's ptrace stops, are announced with SIGCHLD, whatever signal the child was... |
+| `ns_bind.c` | yes | A namespace bound to a file is kept by the mount, with nobody in it: `ip netns add`, and what Podman makes for each container's network. It used... |
 | `ntsync_objects.c` | yes | ntsync_objects.c -- /dev/ntsync: Windows NT's semaphores, mutexes and events, which Wine uses for its waits and signals (kernel/ntsync.c). |
 | `null_call_siginfo.c` | yes | A call through NULL is SIGSEGV with si_code SEGV_MAPERR and si_addr 0, as it is on Linux on every architecture. |
 | `null_page_fault.c` | yes | A dereference of an unmapped low address must fault, and must NOT be quietly turned into a fresh zero page by the stack's MAP_GROWSDOWN region. |
@@ -382,6 +386,7 @@ does not say what it is for.
 | `opath_fd_calls.c` | yes | opath_fd_calls.c -- what an O_PATH descriptor is good for. It names a place and is not an open file: Linux lets it be closed, duplicated, stat'd,... |
 | `opath_open_flags.c` | yes | What an O_PATH open keeps of the flags it is given, and what fcntl answers on the descriptor it makes. |
 | `opath_proc_nameless.c` | yes | opath_proc_nameless.c -- O_PATH through /proc/self/fd/N on what has no name to reopen by: a pipe, a socket, an eventfd, a directory removed while... |
+| `opath_reopen.c` | yes | Opening what an O_PATH descriptor holds, through its link in /proc: Linux opens the file, for whatever is asked now. runc reads... |
 | `opath_symlink_change.c` | yes | Changing a symlink through a descriptor that holds it (O_PATH \| O_NOFOLLOW): by its /proc/self/fd link, and with AT_EMPTY_PATH. |
 | `opath_symlink_pidfd_wait.c` | yes | O_PATH symlink fds + waitid(P_PIDFD): the systemd >= 260 boot layer after statx_mnt_id_timerfd. |
 | `open_directory_only.c` | yes | O_DIRECTORY opens a directory or nothing, and never waits. |
@@ -670,6 +675,7 @@ does not say what it is for.
 | `unix_scm_before_accept.c` | yes | Linux lets an AF_UNIX SOCK_STREAM client pass file descriptors with SCM_RIGHTS as soon as connect(2) returns. The transport connection exists at... |
 | `unix_sender_name.c` | yes | The name of whoever sent a message on a unix socket, as recvfrom, recvmsg and accept give it, and a server that answers its clients there. |
 | `unix_seqpacket_msgs.c` | yes | unix_seqpacket_msgs: AF_UNIX SOCK_SEQPACKET delivers messages, not bytes. |
+| `unix_shutdown_gone.c` | yes | shutdown(2) on a local socket always succeeds: a second time, with the other end closed, or before there was one. runc shuts down its end of a... |
 | `unix_sock_host_isolation.c` | yes | Guest unix sockets, as the host backs them. |
 | `unix_socket_room.c` | yes | How much a unix socket holds before its writer waits, what it says when it is full, and how long a datagram may be. |
 | `unix_unconnected_poll.c` | — | unix_unconnected_poll.c -- poll() on a unix stream socket with no live peer never blocks. Linux reports POLLIN\|POLLHUP once a connected peer is... |

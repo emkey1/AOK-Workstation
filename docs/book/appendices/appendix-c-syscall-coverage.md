@@ -13,9 +13,9 @@ so a NULL check passes — editing it changes nothing.
 
 | table | entries | implemented | native dispatch | stubs |
 |---|--:|--:|--:|--:|
-| i386 | 418 | 409 | 0 | 9 |
-| amd64 | 345 | 328 | 8 | 9 |
-| arm64 / riscv64 | 325 | 282 | 10 | 33 |
+| i386 | 419 | 410 | 0 | 9 |
+| amd64 | 346 | 329 | 8 | 9 |
+| arm64 / riscv64 | 325 | 283 | 10 | 32 |
 
 riscv64 shares arm64's table: both are asm-generic ABIs with identical
 numbering (Chapter 7).
@@ -340,6 +340,7 @@ numbering (Chapter 7).
 | 354 | `sys_seccomp` | implemented |  |
 | 355 | `sys_getrandom` | implemented |  |
 | 356 | `sys_memfd_create` | implemented |  |
+| 357 | `sys_bpf` | implemented |  |
 | 358 | `sys_execveat` | implemented |  |
 | 359 | `sys_socket` | implemented |  |
 | 360 | `sys_socketpair` | implemented |  |
@@ -737,6 +738,7 @@ numbering (Chapter 7).
 | 317 | `sys_seccomp` | implemented | really handle_amd64_native_memory_syscall |
 | 318 | `sys_getrandom` | implemented |  |
 | 319 | `sys_memfd_create` | implemented |  |
+| 321 | `sys_bpf` | implemented |  |
 | 322 | `sys_execveat` | implemented |  |
 | 324 | `sys_membarrier` | implemented |  |
 | 325 | `sys_mlock2` | native dispatch | dispatched natively (full-width); entry needed to pass the NULL check |
@@ -1063,7 +1065,7 @@ numbering (Chapter 7).
 | 277 | `sys_seccomp` | implemented | really handle_asm_generic_native_syscall |
 | 278 | `sys_getrandom` | implemented |  |
 | 279 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
-| 280 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
+| 280 | `sys_bpf` | implemented |  |
 | 281 | `sys_execveat` | implemented |  |
 | 282 | `syscall_stub` | stub | returns ENOSYS, logged |
 | 283 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
