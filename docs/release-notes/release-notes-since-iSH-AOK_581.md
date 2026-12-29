@@ -1,7 +1,7 @@
 # Release Notes Since `builds/iSH-AOK_580`
 
-Version 1.3.3, build 581. Not released yet: it waits for the Podman work. Containers run: Podman, with its network, as root or not, and from
-native mode after `sudo apt install podman`.
+Version 1.3.3, build 581. Containers run: Podman, with its network, as root or not, and
+from native mode after `sudo apt install podman`.
 
 ## Before you update
 
@@ -22,8 +22,8 @@ again in Settings > Workstation, and restart the app.
     its port on the device, and containers on a network made with `podman network create`
     find each other by name.
   - **From native mode** too. `sudo apt install podman` puts it in the companion
-    filesystem, and `podman` is there at the next login, as `sudo podman` is. How to use it, and what does not
-    work, is in `/AOK/docs/native-companion.md`.
+    filesystem, and `podman` is there at the next login, as `sudo podman` is. How to use
+    it, and what does not work, is in `/AOK/docs/native-companion.md`.
   - Images for arm64 run fastest. One for amd64 runs with `--platform linux/amd64`,
     under Podman's usual limits on system calls.
 - **Bridges, NAT and packet filters.** `ip link add br0 type bridge`, `nft` and Alpine's
@@ -64,3 +64,23 @@ again in Settings > Workstation, and restart the app.
 
 - **A session with a running container cannot be saved.** Stop the container first.
 - **Docker's own daemon** has not been tried.
+
+## Tested
+
+- **The release gate** on a Mac with Apple silicon: Alpine arm64 (615 tests), amd64 (708),
+  i386 (687) and riscv64 (602), Devuan arm64 (615) and amd64 (708), and native mode (143).
+  Two tests that measure processor time failed once each on a busy machine
+  (`getrusage_group` on i386, `cgroup_threaded` on Devuan amd64); alone, each passed 15
+  times out of 15.
+- **On an M4 iPad Pro**, each root booted by the app, no failures: Alpine i386 (687),
+  x86_64 (708), aarch64 (615) and riscv64 (602), and Devuan 6 arm64 (628).
+- **No test is left out.** Those of features that are off by default ran in passes of
+  their own on every root. One cannot run on iOS, `jit_null_dispatch`.
+- **Saved sessions**: the save and restore tests, on a Mac.
+- **Podman** on Devuan arm64, with `crun` and `runc`, as root and not: images for arm64,
+  amd64, 386 and riscv64, `apt`, a published port and `podman build`.
+- **These tests found the fault in x86 signals** that is corrected here.
+- **It builds** with gcc and clang on Linux.
+
+**Not run:** anything on an iPhone, suspend and resume of this build on a device, and a
+container on the M4 iPad.
