@@ -511,7 +511,7 @@ dword_t ppc64_open_flags_to_internal(qword_t flags) {
     return out;
 }
 
-static dword_t internal_to_ppc64_open_flags(dword_t flags) {
+dword_t internal_to_ppc64_open_flags(dword_t flags) {
     dword_t out = flags & ~0x3c000u;
     if (flags & 0x10000) out |= 0x04000;
     if (flags & 0x20000) out |= 0x08000;
@@ -543,6 +543,22 @@ static qword_t ppc64_sockopt(qword_t level, qword_t name) {
     };
     if (level == 1 && name >= 16 && name <= 21)
         return generic[name - 16];
+    return name;
+}
+
+// Both the other way, for a powerpc filter shown another architecture's call
+// (kernel/seccomp_foreign.c).
+qword_t ppc64_mmap_flags_from_internal(qword_t flags) {
+    qword_t out = flags & ~(qword_t) 0x60c0;
+    if (flags & 0x4000) out |= 0x40;
+    if (flags & 0x2000) out |= 0x80;
+    return out;
+}
+
+qword_t ppc64_sockopt_from_internal(qword_t level, qword_t name) {
+    // 18, 19, 20, 21, 16, 17 are 16 to 21 there.
+    if (level == 1 && name >= 16 && name <= 21)
+        return name >= 18 ? name - 2 : name + 4;
     return name;
 }
 
@@ -608,6 +624,11 @@ static void ppc64_syscall_args(const struct cpu_state *cpu, qword_t args[6]) {
             args[2] = ppc64_sockopt(r[1], r[2]);
             break;
     }
+}
+
+void ppc64_call_as_amd64(const struct cpu_state *cpu, int *nr, qword_t args[6]) {
+    *nr = (int) ppc64_syscall_number(cpu);
+    ppc64_syscall_args(cpu, args);
 }
 
 static void ppc64_syscall_result_qword(struct cpu_state *cpu, qword_t result) {
@@ -713,7 +734,7 @@ dword_t arm64_open_flags_to_internal(qword_t flags) {
 
 // Exact inverse of the above, for results that carry open flags back OUT to
 // an aarch64 guest (fcntl F_GETFL). Same four relocated constants, mirrored.
-static dword_t internal_to_arm64_open_flags(dword_t flags) {
+dword_t internal_to_arm64_open_flags(dword_t flags) {
     dword_t out = flags & ~0x3c000u;
     if (flags & 0x10000) out |= 0x04000; // O_DIRECTORY
     if (flags & 0x20000) out |= 0x08000; // O_NOFOLLOW

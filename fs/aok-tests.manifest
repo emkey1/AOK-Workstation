@@ -34,6 +34,7 @@ x86/atomic_common.h
 test_common.h
 cgroup_common.h
 nft_batch.h
+seccomp_foreign_elf.h
 fanotify_events.h
 x86/priv_gp.expected.h
 x86/sse_align_gp.expected.h
@@ -271,6 +272,7 @@ fs_ctime_updates.c             run root
 proc_link_paths.c              run
 proc_ptrace_access.c           run
 seccomp_filter.c               run
+seccomp_foreign.c              run
 rlimit_enforce.c               run
 nx_enforce.c                   run
 aslr_layout.c                  run

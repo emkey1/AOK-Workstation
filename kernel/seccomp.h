@@ -65,6 +65,7 @@ int_t seccomp_prctl_get(void);
 // working across a restore.
 struct seccomp_ckpt_prog {
     bool log;
+    enum guest_abi abi; // whose calls it was written for
     unsigned len;
     // `len` classic BPF instructions, as the guest supplied them.
     const void *insns;

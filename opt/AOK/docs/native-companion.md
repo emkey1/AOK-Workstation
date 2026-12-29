@@ -75,9 +75,10 @@ other by name. `podman build` works too.
 - **Give an image's whole name**, `docker.io/library/nginx`: Debian's Podman has no
   default registry, only short names for a few images such as `alpine`.
 - **Everything in a container is emulated**, arm64 images fastest. An image for
-  `linux/amd64` runs too, with `--platform linux/amd64 --security-opt
-  seccomp=unconfined`: Podman's own filter for system calls knows arm64's only, and
-  ends the program ("Bad system call").
+  another processor runs too: `--platform linux/amd64`, `linux/386` or
+  `linux/riscv64`. Podman keeps one image of each name, so pulling one for
+  `linux/amd64` takes the place of the arm64 one; name the platform again to
+  go back.
 - **Containers stop with the app**, and a session that has one running is not
   saved: [namespaces.md](namespaces.md).
 - **Log in again after installing it**, for `podman` to be found.

@@ -16,6 +16,8 @@
 #include "kernel/signal.h"
 #include "kernel/ptrace.h"
 #include "kernel/seccomp.h"
+#include "kernel/seccomp_foreign.h"
+#include "kernel/native.h"
 #include "util/list.h"
 
 #define SECCOMP_SET_MODE_STRICT_  0
@@ -84,6 +86,10 @@ struct seccomp_filter {
     // SECCOMP_FILTER_FLAG_LOG: log every action but ALLOW that this filter
     // decides.
     bool log;
+    // Whose calls it was written for: the architecture of the program that
+    // installed it. A program of another machine is shown to it as Linux with
+    // qemu-user would (kernel/seccomp_foreign.h).
+    enum guest_abi abi;
     unsigned len;
     struct sock_filter_ insns[];
 };
@@ -295,13 +301,15 @@ unsigned seccomp_filter_count(const struct seccomp_filter *filter) {
     return n;
 }
 
-static struct seccomp_filter *filter_new(const struct sock_filter_ *insns, unsigned len, bool log) {
+static struct seccomp_filter *filter_new(const struct sock_filter_ *insns, unsigned len, bool log,
+        enum guest_abi abi) {
     struct seccomp_filter *f = malloc(sizeof(*f) + len * sizeof(struct sock_filter_));
     if (f == NULL)
         return NULL;
     atomic_init(&f->refcount, 1);
     f->prev = NULL;
     f->log = log;
+    f->abi = abi;
     f->len = len;
     memcpy(f->insns, insns, len * sizeof(struct sock_filter_));
     return f;
@@ -388,15 +396,76 @@ static void seccomp_send_sigsys(int nr, uint32_t arch, qword_t ip, uint32_t data
     deliver_signal(current, SIGSYS_, info);
 }
 
-static uint32_t run_filters(const struct seccomp_filter *f, const uint32_t data[16],
-                            const struct seccomp_filter **match) {
+// struct seccomp_data as 16 native-order words.
+static void fill_data(uint32_t data[16], int nr, enum guest_abi abi, qword_t ip,
+        const qword_t args[6]) {
+    data[0] = (uint32_t) nr;
+    data[1] = seccomp_arch(abi);
+    data[2] = (uint32_t) ip;
+    data[3] = (uint32_t) (ip >> 32);
+    // A 32-bit guest's arguments are 32-bit registers, zero-extended, as a
+    // 32-bit kernel's unsigned longs are.
+    for (int i = 0; i < 6; i++) {
+        data[4 + 2 * i] = (uint32_t) args[i];
+        data[5 + 2 * i] = abi == GUEST_ABI_I386 ? 0 : (uint32_t) (args[i] >> 32);
+    }
+}
+
+// The call as a filter of another machine sees it.
+struct foreign_view {
+    enum guest_abi abi;
+    enum seccomp_foreign kind;
+    uint32_t data[16];
+};
+
+static void foreign_view(struct foreign_view *view, enum guest_abi to, enum guest_abi from,
+        int nr, qword_t ip, const qword_t args[6]) {
+    qword_t shown[6];
+    memcpy(shown, args, sizeof(shown));
+    enum guest_abi flags_abi = from;
+    if (from == GUEST_ABI_PPC64) {
+        ppc64_call_as_amd64(&current->cpu, &nr, shown);
+        from = flags_abi = GUEST_ABI_AMD64;
+    } else if (native_program_running(current) != NULL) {
+        // It numbers its calls as arm64 does, and writes open's flags as the
+        // programs of the root it runs in do (kernel/calls/native_generic.inc).
+        flags_abi = current->abi;
+    }
+    view->abi = to;
+    view->kind = seccomp_foreign_call(from, to, flags_abi, &nr, shown);
+    if (view->kind == SECCOMP_FOREIGN_CALL)
+        fill_data(view->data, nr, to, ip, shown);
+}
+
+static uint32_t run_filters(const struct seccomp_filter *f, enum guest_abi abi, int nr,
+        qword_t ip, const qword_t args[6], const struct seccomp_filter **match) {
     // Fail closed: filter mode with no filter is a bug, not permission.
     if (f == NULL)
         return SECCOMP_RET_KILL_PROCESS_;
     uint32_t ret = SECCOMP_RET_ALLOW_;
     *match = NULL;
+    uint32_t data[16];
+    fill_data(data, nr, abi, ip, args);
+    struct foreign_view view;
+    bool viewed = false;
     for (; f != NULL; f = f->prev) {
-        uint32_t cur = bpf_run(f, data);
+        uint32_t cur;
+        if (seccomp_same_machine(f->abi, abi)) {
+            cur = bpf_run(f, data);
+        } else {
+            // One runtime's filters come together, so the last view will do.
+            if (!viewed || view.abi != f->abi) {
+                foreign_view(&view, f->abi, abi, nr, ip, args);
+                viewed = true;
+            }
+            if (view.kind == SECCOMP_FOREIGN_INTERNAL)
+                continue;
+            if (view.kind == SECCOMP_FOREIGN_CALL)
+                cur = bpf_run(f, view.data);
+            else
+                cur = SECCOMP_RET_ERRNO_ |
+                    (uint32_t) -(view.kind == SECCOMP_FOREIGN_FAULT ? _EFAULT : _ENOSYS);
+        }
         // The most restrictive action wins, compared as Linux compares them:
         // signed, so KILL_PROCESS (0x80000000) outranks everything.
         if ((int32_t) (cur & SECCOMP_RET_ACTION_FULL_) < (int32_t) (ret & SECCOMP_RET_ACTION_FULL_)) {
@@ -425,21 +494,9 @@ enum seccomp_verdict seccomp_syscall_enter(enum guest_abi abi, qword_t nr64,
     if (mode == SECCOMP_MODE_DEAD_)
         do_exit(current, SIGKILL_);
 
-    uint32_t data[16] = {
-        (uint32_t) nr, arch, (uint32_t) ip, (uint32_t) (ip >> 32),
-    };
-    // A 32-bit guest's arguments are 32-bit registers, zero-extended, as a
-    // 32-bit kernel's unsigned longs are.
-    bool narrow = abi == GUEST_ABI_I386;
-    for (int i = 0; i < 6; i++) {
-        qword_t a = narrow ? (qword_t) (dword_t) args[i] : args[i];
-        data[4 + 2 * i] = (uint32_t) a;
-        data[5 + 2 * i] = (uint32_t) (a >> 32);
-    }
-
     const struct seccomp_filter *match = NULL;
     const struct seccomp_filter *head = __atomic_load_n(&current->seccomp_filter, __ATOMIC_ACQUIRE);
-    uint32_t ret = run_filters(head, data, &match);
+    uint32_t ret = run_filters(head, abi, nr, ip, args, &match);
     uint32_t action = ret & SECCOMP_RET_ACTION_FULL_;
     uint32_t rdata = ret & SECCOMP_RET_DATA_;
     bool logged = match != NULL && match->log;
@@ -581,7 +638,8 @@ static struct seccomp_filter *prepare_user_filter(guest_addr_t uprog, bool log) 
         free(insns);
         return ERR_PTR(err);
     }
-    struct seccomp_filter *f = filter_new(insns, len, log);
+    struct seccomp_filter *f = filter_new(insns, len, log,
+            native_program_running(current) != NULL ? GUEST_ABI_ARM64 : current->abi);
     free(insns);
     return f != NULL ? f : ERR_PTR(_ENOMEM);
 }
@@ -744,7 +802,7 @@ unsigned seccomp_ckpt_export(const struct seccomp_filter *filter,
     for (; filter != NULL; filter = filter->prev) {
         i--;
         out[i] = (struct seccomp_ckpt_prog) {
-            .log = filter->log, .len = filter->len, .insns = filter->insns,
+            .log = filter->log, .abi = filter->abi, .len = filter->len, .insns = filter->insns,
         };
     }
     return n;
@@ -763,7 +821,7 @@ static struct seccomp_filter *import_find(const struct seccomp_filter *prev,
         const struct seccomp_ckpt_prog *p) {
     for (unsigned i = 0; i < import_seen_count; i++) {
         struct seccomp_filter *f = import_seen[i];
-        if (f->prev == prev && f->log == p->log && f->len == p->len &&
+        if (f->prev == prev && f->log == p->log && f->abi == p->abi && f->len == p->len &&
                 memcmp(f->insns, p->insns, p->len * sizeof(struct sock_filter_)) == 0)
             return f;
     }
@@ -788,7 +846,7 @@ struct seccomp_filter *seccomp_ckpt_import(const struct seccomp_ckpt_prog *progs
     struct seccomp_filter *head = NULL; // a reference we own, or NULL
     for (unsigned i = 0; i < count; i++) {
         const struct seccomp_ckpt_prog *p = &progs[i];
-        if (p->len == 0 || p->len > BPF_MAXINSNS_ ||
+        if (p->len == 0 || p->len > BPF_MAXINSNS_ || p->abi > GUEST_ABI_PPC64 ||
                 bpf_check(p->insns, p->len) < 0) {
             seccomp_filter_release(head);
             return NULL;
@@ -801,7 +859,7 @@ struct seccomp_filter *seccomp_ckpt_import(const struct seccomp_ckpt_prog *progs
             head = same;
             continue;
         }
-        struct seccomp_filter *f = filter_new(p->insns, p->len, p->log);
+        struct seccomp_filter *f = filter_new(p->insns, p->len, p->log, p->abi);
         if (f == NULL) {
             seccomp_filter_release(head);
             return NULL;

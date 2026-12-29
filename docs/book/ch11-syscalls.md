@@ -144,6 +144,25 @@ produce a line per process for a non-event. The judgement being made is: *this
 caller knows how to be told no*, which is exactly the judgement Chapter 40 says
 you must not make wrongly in the other direction.
 
+### A filter for another machine
+
+seccomp asks a filter about each call by number and architecture, and AOK runs
+programs of several architectures side by side. That made a question Linux never
+has to answer: what does an arm64 container runtime's filter see when the program
+it confines is amd64?
+
+On Linux that program runs under qemu-user, which is itself an arm64 program and
+makes arm64 calls. AOK has nothing in between, and showed the filter amd64's
+numbers under amd64's architecture. A runtime's filter kills on an architecture it
+does not list, so every amd64 image died with `SIGSYS`.
+
+So a filter remembers whose calls it was written for, and `kernel/seccomp_foreign.c`
+shows it the call that architecture's own C library would have made: amd64's
+`open(path, flags, mode)` is arm64's `openat(AT_FDCWD, path, flags, mode)`, with
+arm64's values for the flags. A call with no counterpart is refused with `ENOSYS`,
+because a filter that cannot be asked about a call must not let it pass. i386 and
+amd64 are one machine, as they are to Linux, and keep their own numbers.
+
 ## 11.4 The legacy marshaller
 
 Most syscall implementations in `kernel/` take `dword_t` arguments — 32 bits,

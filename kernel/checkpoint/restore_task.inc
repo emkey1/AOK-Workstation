@@ -566,7 +566,7 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
                 err = _ENOMEM;
                 break;
             }
-            progs[got] = (struct seccomp_ckpt_prog) {hdr.log != 0, hdr.len, insns};
+            progs[got] = (struct seccomp_ckpt_prog) {hdr.log != 0, hdr.abi, hdr.len, insns};
             if ((err = rd(f, insns, (size_t) hdr.len * 8)) < 0) {
                 got++;
                 break;

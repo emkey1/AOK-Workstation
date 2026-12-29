@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-876 C programs in `tests/manual/`, of which **813 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+878 C programs in `tests/manual/`, of which **814 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -198,6 +198,7 @@ does not say what it is for.
 | `file_handles.c` | yes | name_to_handle_at(2) and open_by_handle_at(2): a file by its number. |
 | `file_lock_who.c` | yes | Which lock is in the way, and what is a deadlock. |
 | `file_perms.c` | yes | Ownership and sticky-bit enforcement on metadata changes and deletions. |
+| `foreign_calls/payload.c` | — | The programs seccomp_foreign.c starts under a filter written for another architecture: no libc, a few KiB each, one per architecture, kept built... |
 | `fork_reservation.c` | yes | fork of a process with a large, mostly untouched mapping. |
 | `fork_tgroup_reset.c` | yes | A forked child's process-wide resource ledger starts at zero. |
 | `forkexec.c` | — | fork, exec the command given in the child, wait for it in the parent: the smallest fork, exec and wait round trip. |
@@ -532,6 +533,7 @@ does not say what it is for.
 | `scm_rights_pidfd.c` | yes | scm_rights_pidfd.c — regression lock for passing host-backed-less fds (pidfd, and adhoc fds generally) over unix sockets via SCM_RIGHTS, on... |
 | `scm_rights_stress.c` | yes | AF_UNIX SCM_RIGHTS fd-passing must never desync AOK's two-channel bookkeeping (a host "sentinel" fd carrying the message + an internal struct-scm... |
 | `seccomp_filter.c` | yes | seccomp: strict mode and BPF filters actually confine. |
+| `seccomp_foreign.c` | yes | A seccomp filter written for one architecture and a program of another: what an arm64 container runtime's filter is asked about an amd64 image. |
 | `seccomp_tsync_clone.c` | yes | seccomp_tsync_clone.c -- SECCOMP_FILTER_FLAG_TSYNC reaches every thread of the process, including one that was being created while it ran. Once... |
 | `securebits_rules.c` | yes | securebits_rules.c -- prctl(PR_SET_SECUREBITS). The bits switch off the special treatment of uid 0 -- capabilities for root at exec (NOROOT), the... |
 | `sendfile_vhangup.c` | yes | amd64 sendfile real copy (+ no SIGSYS on 64-bit count), and vhangup wired. |

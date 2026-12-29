@@ -24,8 +24,8 @@ again in Settings > Workstation, and restart the app.
   - **From native mode** too. `sudo apt install podman` puts it in the companion
     filesystem, and `podman` is there at the next login, as `sudo podman` is. How to use it, and what does not
     work, is in `/AOK/docs/native-companion.md`.
-  - Images for arm64 run fastest. One for amd64 needs
-    `--platform linux/amd64 --security-opt seccomp=unconfined`.
+  - Images for arm64 run fastest. One for amd64 runs with `--platform linux/amd64`,
+    under Podman's usual limits on system calls.
 - **Bridges, NAT and packet filters.** `ip link add br0 type bridge`, `nft` and Alpine's
   and Debian's `iptables` work. A rule is asked about each new connection, not about each
   packet: `/AOK/docs/namespaces.md`.
@@ -44,6 +44,10 @@ again in Settings > Workstation, and restart the app.
   signals. A program with a timer, such as one written in Go or a profiler, could crash or
   compute with a wrong value. A rarer form of it on 32-bit x86 is fixed too. arm64 and
   riscv64 guests were not affected. The fault is years old, and 580 has it.
+- **A program for another processor was killed ("Bad system call") by a system-call filter
+  that did not know its architecture.** A filter now sees such a program's calls as those
+  of the processor the filter was written for, as on Linux with QEMU. Containers from amd64
+  images were the ones that showed it.
 - **Deleting one end of a `veth` pair** read a byte of memory that had been freed.
 - **A companion filesystem set up with the first version of native mode** kept the DNS
   servers of the network it was set up on. It follows the device's now, from the next

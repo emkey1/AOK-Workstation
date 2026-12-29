@@ -57,6 +57,7 @@ kernel_src = files(
     'bpf.c',
     'landlock.c',
     'seccomp.c',
+    'seccomp_foreign.c',
     'aio.c',
     'eventfd.c',
     'ntsync.c',

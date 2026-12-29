@@ -563,7 +563,7 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
             w->err = _ENOMEM;
         } else {
             for (unsigned i = 0; i < n; i++) {
-                struct ckpt_seccomp_prog hdr = {progs[i].log ? 1 : 0, progs[i].len};
+                struct ckpt_seccomp_prog hdr = {progs[i].log ? 1 : 0, progs[i].abi, progs[i].len};
                 wr(w, &hdr, sizeof(hdr));
                 wr(w, progs[i].insns, (size_t) progs[i].len * 8);
             }

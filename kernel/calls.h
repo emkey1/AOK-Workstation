@@ -320,6 +320,14 @@ fd_t sys_open_by_handle_at(fd_t mount_f, addr_t handle_addr, dword_t flags);
 // sys_openat2_guest's arm64 open_how.flags translation.
 dword_t arm64_open_flags_to_internal(qword_t flags);
 dword_t ppc64_open_flags_to_internal(qword_t flags);
+// And back, and powerpc's own values for mmap's flags and SOL_SOCKET's options.
+dword_t internal_to_arm64_open_flags(dword_t flags);
+dword_t internal_to_ppc64_open_flags(dword_t flags);
+qword_t ppc64_mmap_flags_from_internal(qword_t flags);
+qword_t ppc64_sockopt_from_internal(qword_t level, qword_t name);
+// The call in a ppc64 task's registers as the amd64 one that serves it.
+struct cpu_state;
+void ppc64_call_as_amd64(const struct cpu_state *cpu, int *nr, qword_t args[6]);
 // The reverse, as the calling task's ABI spells them.
 dword_t open_flags_shown(dword_t flags);
 dword_t sys_close(fd_t fd);
