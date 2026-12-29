@@ -40,6 +40,9 @@ again in Settings > Workstation, and restart the app.
   compressed memory or swap, which are both off by default. The fault is older than 580, but
   580 compresses memory sooner, so it showed more.
 - **Deleting one end of a `veth` pair** read a byte of memory that had been freed.
+- **A companion filesystem set up with the first version of native mode** kept the DNS
+  servers of the network it was set up on. It follows the device's now, from the next
+  `sudo apt`.
 
 ## Known problems
 
