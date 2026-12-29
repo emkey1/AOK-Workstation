@@ -1081,11 +1081,16 @@ long swap_direct_reclaim(struct task *task, struct mem *mem, uint64_t want_bytes
 // cold after three visits, so how many spaces a pass covers decides how long that
 // takes: at 8 a pass, a desktop's thirty took 25 s to be called idle and ten
 // minutes to give up 300 MB.
+//
+// Off the screen a pass covers them all, up to a number no desktop comes to. It
+// was 32, and with 70 processes on an M4 iPad each had its turn every second or
+// third pass, so the largest gave up 128 MB in 11 to 20 s and more. 32 of them
+// take some 35 ms; what bounds a pass is `target`.
 struct swap_pace {
     uint64_t slice, target;
     unsigned spaces;
 };
-#define SWAP_KSWAPD_MAX_SPACES 32
+#define SWAP_KSWAPD_MAX_SPACES 256
 static const struct swap_pace swap_pace_file = { 4ull << 20, 16ull << 20, 8 };
 static const struct swap_pace swap_pace_pool = { 8ull << 20, 32ull << 20, 16 };
 static const struct swap_pace swap_pace_background =

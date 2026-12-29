@@ -15,6 +15,8 @@
 //      80 at most. With ISH_GUEST_MEM_PRESSURE=warn, as when iOS has said memory
 //      is low, the same is asked without leaving the screen. 2 and 3 are not:
 //      the throttle on a process that is growing may use the file then.
+//      A hundred and twenty more processes stand by, as many on a desktop do: a
+//      pass that visited 32 came to this one every fourth or fifth time.
 //   5. It all reads back as it was.
 //
 //     ISH_GUEST_MEM_BUDGET_MB=1200 ISH_GUEST_MEM_HEADROOM_MB=100 ...
@@ -39,6 +41,7 @@
 #define NOISE_MB  32
 #define FAST_MB   128
 #define FAST_SECS 20
+#define CROWD     120
 
 // The first number on the line that starts with `name`, blanks before it or not.
 static unsigned long long field(const char *path, const char *name) {
@@ -186,6 +189,17 @@ int main(int argc, char **argv) {
     test_check(noise_kb < 1024 || warned,
                "%llu KB of %d MB that does not compress was put in the pool", noise_kb, NOISE_MB);
 
+    // Before this process has the memory, or they would share it.
+    pid_t crowd[CROWD];
+    for (int i = 0; i < CROWD; i++) {
+        char c = 'n';
+        crowd[i] = sleeper(64 * 1024, 512, 1000 + i, ready[1], go);
+        if (crowd[i] < 0 || read(ready[0], &c, 1) != 1 || c != 'y') {
+            printf("zswap_early: FAIL (process %d of %d more could not start)\n", i, CROWD);
+            return 1;
+        }
+    }
+
     unsigned char *mine = region(FAST_MB * MB);
     if (!test_check(mine != NULL, "mapping %d MB: %s", FAST_MB, strerror(errno)))
         return finish_suite("zswap_early");
@@ -216,6 +230,11 @@ int main(int argc, char **argv) {
         int status = -1;
         waitpid(child[i], &status, 0);
         test_check(status == 0, "child %d's memory reads back (status %#x)", i, status);
+    }
+    for (int i = 0; i < CROWD; i++) {
+        int status = -1;
+        waitpid(crowd[i], &status, 0);
+        test_check(status == 0, "process %d of the others reads back (status %#x)", i, status);
     }
     return finish_suite("zswap_early");
 }
