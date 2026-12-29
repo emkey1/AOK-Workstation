@@ -60,14 +60,12 @@ and, as for any root entered this way, `/proc`, `/sys` with the control groups,
 ```sh
 sudo apt install podman
 podman run --rm docker.io/library/alpine echo hello      # in a new login
-podman run -d --name web -p 8080:80 docker.io/library/nginx
+sudo podman run -d --name web -p 8080:80 docker.io/library/nginx
 curl http://127.0.0.1:8080/
 ```
 
-It works as yourself and as root; each has its own images and containers. `sudo`
-does not look in the companion yet, so as root give the whole path: `sudo
-/AOK/roots/<name>/usr/bin/podman`, where `cat /etc/aok-companion-root` says the
-name. A container has a network of its own that reaches the internet,
+Both ways work, with `sudo` and as yourself; each has its own images and
+containers. A container has a network of its own that reaches the internet,
 `-p` publishes a port on the device, where other machines on your network find
 it, and containers on a network made with `podman network create` find each
 other by name. `podman build` works too.

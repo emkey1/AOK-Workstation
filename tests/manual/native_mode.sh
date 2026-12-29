@@ -380,6 +380,19 @@ check login_f "tester /home/tester -zsh unset " "$got"
 got=$(su - tester -c 'id -u; echo $HOME' 2>&1 | tr '\n' ' ')
 check su_login "1000 /home/tester " "$got"
 check sudo_as_user 1000 "$(sudo -n -u tester id -u 2>&1)"
+# sudo's own PATH ends in the companion's directories, or `sudo podman` is not
+# found -- when root says which that is, and nobody else can.
+if [ ! -e /etc/aok-companion-root ]; then
+    check sudo_path_no_companion 0 "$(sudo -n sh -c 'echo $PATH' 2>&1 | grep -c /AOK/roots)"
+    printf '# test\nOther\n' > /etc/aok-companion-root; chmod 644 /etc/aok-companion-root
+    got=$(sudo -n sh -c 'echo $PATH' 2>&1)
+    case "$got" in /usr/local/bin:*:/AOK/roots/Other/usr/bin:*) pass sudo_path_companion ;; *) fail sudo_path_companion "$got" ;; esac
+    chmod 666 /etc/aok-companion-root
+    check sudo_path_companion_writable 0 "$(sudo -n sh -c 'echo $PATH' 2>&1 | grep -c /AOK/roots)"
+    printf '../x\n' > /etc/aok-companion-root; chmod 644 /etc/aok-companion-root
+    check sudo_path_companion_not_a_name 0 "$(sudo -n sh -c 'echo $PATH' 2>&1 | grep -c /AOK/roots)"
+    rm /etc/aok-companion-root
+fi
 if grep -q '^tester2:' /etc/passwd; then
     check user2_login_f "tester2 /home/tester2" "$(printf 'id -un; pwd\n' | login -f tester2 2>&1 | tr '\n' ' ' | sed 's/ $//')"
     check user2_sudo_as 1001 "$(sudo -n -u tester2 id -u 2>&1)"

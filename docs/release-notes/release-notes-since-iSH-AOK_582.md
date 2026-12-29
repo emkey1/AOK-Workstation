@@ -18,7 +18,7 @@ it. The guest boots fresh, and the resume picker marks such an image "can't be r
     its port on the device, and containers on a network made with `podman network create`
     find each other by name.
   - **From native mode** too. `sudo apt install podman` puts it in the companion
-    filesystem, and `podman` is there at the next login. How to use it, and what does not
+    filesystem, and `podman` is there at the next login, as `sudo podman` is. How to use it, and what does not
     work, is in `/AOK/docs/native-companion.md`.
   - Images for arm64 run fastest. One for amd64 needs
     `--platform linux/amd64 --security-opt seccomp=unconfined`.
