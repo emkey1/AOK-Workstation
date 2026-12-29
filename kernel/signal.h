@@ -490,6 +490,10 @@ void notify_parent_cldstop(struct task *parent, struct siginfo_ info);
 dword_t sys_rt_sigaction(dword_t signum, addr_t action_addr, addr_t oldaction_addr, dword_t sigset_size);
 dword_t sys_rt_sigaction_guest(dword_t signum, guest_addr_t action_addr, guest_addr_t oldaction_addr, dword_t sigset_size);
 dword_t sys_sigaction(dword_t signum, addr_t action_addr, addr_t oldaction_addr);
+// 0 when the frame's registers are back, else an errno. Never the result
+// register: that is the interrupted code's, and can hold anything. Taken for
+// the call's answer, a small negative one had rcx and r11 of an amd64 program
+// overwritten as by a SYSCALL (tests/manual/sigreturn_registers.c).
 dword_t sys_rt_sigreturn(void);
 qword_t sys_rt_sigreturn_amd64(void);
 qword_t sys_rt_sigreturn_arm64(void);

@@ -116,7 +116,7 @@ dword_t sys_rt_sigreturn(void) {
     unlock(&current->sighand->lock);
     if (gp_error >= 0)
         i386_sigreturn_gpf(cpu, (word_t) gp_error);
-    return cpu->eax;
+    return 0;
 }
 
 qword_t sys_rt_sigreturn_amd64(void) {
@@ -158,7 +158,7 @@ qword_t sys_rt_sigreturn_amd64(void) {
             err = ss & 0xfffc;
         i386_sigreturn_gpf(cpu, err);
     }
-    return cpu->amd64_regs[amd64_rax];
+    return 0;
 }
 
 dword_t sys_sigreturn(void) {
@@ -181,5 +181,5 @@ dword_t sys_sigreturn(void) {
     unlock(&current->sighand->lock);
     if (gp_error >= 0)
         i386_sigreturn_gpf(cpu, (word_t) gp_error);
-    return cpu->eax;
+    return 0;
 }

@@ -510,7 +510,7 @@ qword_t sys_rt_sigreturn_arm64(void) {
             frame.uc.stack.size, frame.uc.stack.flags);
     sigmask_set(frame.uc.sigmask);
     unlock(&current->sighand->lock);
-    return cpu->arm64_regs[arm64_x0];
+    return 0;
 }
 
 
@@ -597,7 +597,7 @@ qword_t sys_rt_sigreturn_riscv64(void) {
             frame.uc.stack.size, frame.uc.stack.flags);
     sigmask_set(frame.uc.sigmask);
     unlock(&current->sighand->lock);
-    return cpu->riscv64_regs[riscv64_a0];
+    return 0;
 }
 
 // XER and CR as one register each, from and to the words the gadgets keep

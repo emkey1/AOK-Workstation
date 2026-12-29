@@ -39,6 +39,11 @@ again in Settings > Workstation, and restart the app.
   for good, with one thread at 100% of a processor, on arm64 and riscv64 guests. It needs
   compressed memory or swap, which are both off by default. The fault is older than 580, but
   580 compresses memory sooner, so it showed more.
+- **A signal could break a 64-bit x86 program.** Coming back from a signal handler, two
+  registers (`rcx` and `r11`) were sometimes overwritten, about once in some thousand
+  signals. A program with a timer, such as one written in Go or a profiler, could crash or
+  compute with a wrong value. A rarer form of it on 32-bit x86 is fixed too. arm64 and
+  riscv64 guests were not affected. The fault is years old, and 580 has it.
 - **Deleting one end of a `veth` pair** read a byte of memory that had been freed.
 - **A companion filesystem set up with the first version of native mode** kept the DNS
   servers of the network it was set up on. It follows the device's now, from the next

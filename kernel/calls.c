@@ -1509,8 +1509,7 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
     if (dispatch->numbering == GUEST_ABI_AMD64 && syscall_num == 15) {
         qword_t result = dispatch->abi == GUEST_ABI_PPC64 ? sys_rt_sigreturn_ppc64()
                                                           : sys_rt_sigreturn_amd64();
-        sqword_t signed_result = (sqword_t) result;
-        if (signed_result < 0 && signed_result >= -4095)
+        if (result != 0)
             amd64_syscall_result_qword(cpu, result);
         amd64_trace_track_child(syscall_num, result);
         amd64_tty_process_trace(syscall_num, raw_args, result);
@@ -1642,6 +1641,16 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
            __atomic_load_n(&current->locks_held.count, __ATOMIC_RELAXED),
            dispatch->name, syscall_num);
     dword_t result = syscall(args[0], args[1], args[2], args[3], args[4], args[5]);
+    // The registers are the interrupted code's now, eax with them: it is no
+    // result to look for a restart in (kernel/signal.h).
+    if (unlikely(dispatch->numbering == GUEST_ABI_I386 && result == 0 &&
+                syscall_is_sigreturn(dispatch->numbering, syscall_num))) {
+        if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
+                current->ptrace.syscall_stopped)
+            ptrace_syscall_stop(cpu);
+        STRACE(" = sigreturn\n");
+        return;
+    }
     qword_t trace_result = syscall_result_is_errno(result) ?
         (qword_t) (sqword_t) syscall_result_errno(result) : (qword_t) result;
     amd64_trace_track_child(syscall_num, trace_result);

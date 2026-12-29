@@ -30,8 +30,7 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
             sigreturn_result = sys_rt_sigreturn_riscv64();
         else
             sigreturn_result = sys_rt_sigreturn_arm64();
-        sqword_t signed_result = (sqword_t) sigreturn_result;
-        if (signed_result < 0 && signed_result >= -4095)
+        if (sigreturn_result != 0)
             asm_generic_syscall_result_qword(cpu, sigreturn_result);
         return true;
     }
