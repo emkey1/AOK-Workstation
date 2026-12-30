@@ -95,7 +95,7 @@ Cgroup and time namespaces are new in 579.
 - **A sandbox counts against your process limit.** `RLIMIT_NPROC` (`ulimit
   -u`) is charged at every level up to the machine, against the limit the
   sandbox's creator had, so raising it inside buys nothing.
-- **A sandbox is in a saved session**, from the build after 581: its processes, with
+- **A sandbox is in a saved session**, from build 582: its processes, with
   their namespaces, mounts, network links and firewall rules, are as they were. That goes
   for containers, and for a systemd root whose services use private mounts. Up to 581 a
   plain save refused, and **Save Anyway** and the automatic save left such processes out

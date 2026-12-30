@@ -256,7 +256,7 @@ own programs still get the answers to what they ask.
 
 ## Raw packets
 
-After build 581, programs that read and write network packets themselves
+From build 582, programs that read and write network packets themselves
 (`AF_PACKET` sockets) run: `arping`, DHCP clients such as busybox's `udhcpc`, and
 programs that capture packets. They need root.
 

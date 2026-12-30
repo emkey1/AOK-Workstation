@@ -104,9 +104,9 @@ program got a copy of its own and never saw what the others wrote.) A file that
 was deleted while a program had it open comes back with its contents, up to
 1 GB each. System V semaphores and message queues come back from build 579,
 with their ids and what was in them. Those of another IPC namespace came back only in
-builds after 581.
+build 582.
 
-Sandboxes and containers come back, from the build after 581: a process in a namespace
+Sandboxes and containers come back, from build 582: a process in a namespace
 of its own is in it again, with the mounts, the network, the host name and the user IDs
 it had there. So a session with Docker or Podman containers running can be saved, and so
 can a systemd root whose services have a `PrivateTmp=`. See

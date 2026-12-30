@@ -13,7 +13,7 @@ drawn on the screen, or by both.
 
 ## A controller of your own
 
-*This needs a build after 581. It has been tested with iOS's virtual controller
+*This needs build 582 or later. It has been tested with iOS's virtual controller
 only, not yet with a real one. If you have one, please
 [tell us](https://github.com/emkey1/AOK-Workstation/issues) which it is and how
 it does, with what `dmesg | grep gamepad` says.*
@@ -49,7 +49,7 @@ and `dmesg | grep gamepad` says which controller is which.
 
 ## Two players
 
-*This needs a build after 581.*
+*This needs build 582 or later.*
 
 - **Two controllers:** connect both, then start the game. The first connected
   is player 1.
@@ -147,7 +147,7 @@ echo "emit 1 304 1" > /proc/ish/input   # A down
 echo "emit 0 0 0"   > /proc/ish/input   # report
 ```
 
-After build 581, `gamepad 1` adds a second pad, `emit 1 TYPE CODE VALUE` works
+From build 582, `gamepad 1` adds a second pad, `emit 1 TYPE CODE VALUE` works
 it, and `unplug 1` takes it away. That makes no node in `/dev/input`, as a
 controller does; `mknod /dev/input/event1 c 13 65` makes one.
 

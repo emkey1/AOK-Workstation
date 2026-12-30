@@ -162,9 +162,9 @@ Pages say which build a feature needs, as "from build 579" or "new in 567".
 | 1.3 | 550 to 567 |
 | 1.3.1 | 568 to 573 |
 | 1.3.2 | 574 to 578 |
-| 1.3.3 | 579 to 581 |
+| 1.3.3 | 579 to 582 |
 
-"After build 581" means a change made since that build: the next one has it.
+"After build 582" means a change made since that build: the next one has it.
 
 ## The rest of this documentation set
 
@@ -214,8 +214,8 @@ six of them were not linked from anywhere at all.
 | [native-setup.md](native-setup.md) | putting the native programs on your `PATH` |
 | [binfmt-misc.md](binfmt-misc.md) | teaching the kernel to run other formats through an interpreter |
 | [crypto-accel.md](crypto-accel.md) | routing OpenSSL through the host's crypto instructions |
-| [containers.md](containers.md) | Docker and Podman: installing them, what works, and what to know (Docker is new after 581) |
-| [virtual-machines.md](virtual-machines.md) | Linux in QEMU: the settings for an older device and for a fast one (new after 581) |
+| [containers.md](containers.md) | Docker and Podman: installing them, what works, and what to know (Docker is new in 582) |
+| [virtual-machines.md](virtual-machines.md) | Linux in QEMU: the settings for an older device and for a fast one (new in 582) |
 | [benchmarks.md](benchmarks.md) | the bundled microbenchmarks, and how to run them |
 | [tuning-knobs.md](tuning-knobs.md) | `ISH_GUEST_CPU_COUNT` and friends, for the CLI build and Xcode schemes — plus the resource limits and hardening enforced unconditionally |
 

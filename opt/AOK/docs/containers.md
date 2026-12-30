@@ -2,7 +2,7 @@
 
 Docker and Podman run in AOK-Workstation from your filesystem's own packages, with nothing
 to set up in AOK-Workstation itself. Podman needs build 581 (version 1.3.3) or later;
-Docker needs a build after 581.
+Docker needs build 582 or later.
 
 They do the same work. **Podman** has no daemon and runs as yourself or as root.
 **Docker** has a daemon that runs as root, and is what most instructions on the web are
@@ -59,7 +59,7 @@ For Podman in native mode, see [native-companion.md](native-companion.md).
 
 ## containerd with nerdctl, and CRI-O
 
-Alpine has packages of both. They need a build after 581.
+Alpine has packages of both. They need build 582 or later.
 
 **nerdctl** takes Docker's commands and talks to containerd, without Docker's daemon:
 
@@ -86,7 +86,7 @@ containers, logs, `exec` and host ports work. Kubernetes itself has not been tri
 Three runtimes have been tried, with a small WASI program:
 
 - **Wasmtime** and **iwasm** (WAMR): `apk add wasmtime iwasm`, then `wasmtime run hello.wasm`
-  or `iwasm hello.wasm`. iwasm needs a build after 581.
+  or `iwasm hello.wasm`. iwasm needs build 582 or later.
 - **WasmEdge under Podman**, which runs a WebAssembly image as a container:
   `sudo apt install podman libwasmedge0`. An image is the program and nothing else:
 
@@ -113,7 +113,7 @@ faster than in iwasm, which interprets.
 - **Containers stop with the app, unless the session is saved.** With
   [Suspend to Disk](suspend.md) on, a saved session has its containers in it: they go on
   where they were, on the same networks and ports, and `docker` and `podman` know them
-  still. Connections that were open are closed. This needs a build after 581; before that
+  still. Connections that were open are closed. This needs build 582 or later; before that
   a session with a container running was not saved. Without it, `--restart always` starts
   one again with Docker's daemon.
 - **`--cpu-shares` is taken and does nothing.** Which thread runs is for iOS to say.

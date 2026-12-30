@@ -1,5 +1,9 @@
 # Release Notes Since `builds/iSH-AOK_581`
 
+Version 1.3.3, build 582. Docker runs, a saved session keeps its containers, and game
+controllers work, for testing. It also ends a freeze that every build since July could run
+into, when a program's threads passed signals on while its children ended.
+
 ## New
 
 - **Game controllers, for testing.** Pair an Xbox, PlayStation, Switch Pro or MFi controller with

@@ -50,7 +50,7 @@ and, as for any root entered this way, `/proc`, `/sys` with the control groups,
 - **Your account is the same**: same name, uid, gid, home, shell and
   password, so a file in the shared `/home` has one owner and `sudo` asks the
   same question.
-- **What you compile runs** (after build 581). `gcc hello.c -o hello && ./hello` works in your
+- **What you compile runs** (from build 582). `gcc hello.c -o hello && ./hello` works in your
   home: a program that needs the companion's loader runs inside the companion,
   as `gcc` did, and so does a script whose `#!` line names something only the
   companion has. A program in a folder the two do not share, `/opt` or `/root`,
@@ -79,7 +79,7 @@ containers. A container has a network of its own that reaches the internet,
 `-p` publishes a port on the device, where other machines on your network find
 it, and containers on a network made with `podman network create` find each
 other by name. `podman build` works too. `podman stats`, `--memory`, `--cpus` and
-`--pids-limit` need no `sudo` from the build after 581: a login has a cgroup of its own.
+`--pids-limit` need no `sudo` from build 582: a login has a cgroup of its own.
 
 - **What holds for containers everywhere** (ports, images for other processors, saved
   sessions) is in [containers.md](containers.md).
