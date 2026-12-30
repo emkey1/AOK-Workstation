@@ -4,6 +4,14 @@ Version 1.3.3, build 582. Docker runs, a saved session keeps its containers, and
 controllers work, for testing. It also ends a freeze that every build since July could run
 into, when a program's threads passed signals on while its children ended.
 
+## Before you update
+
+**Saved sessions from 581 will not restore.** An image is tied to the build that saved
+it. The guest boots fresh, and the resume picker marks such an image "can't be restored".
+
+**Scripts that use signal numbers** with the native zsh, dash or tools: the numbers are
+Linux's now; see Fixed.
+
 ## New
 
 - **Game controllers, for testing.** Pair an Xbox, PlayStation, Switch Pro or MFi controller with
