@@ -2,6 +2,7 @@
 #define KERNEL_NATIVE_ROOT_H
 
 #include <stdbool.h>
+#include "misc.h"
 
 // Native mode: a root with no Linux distribution in it, whose /bin and
 // /usr/bin point into /AOK/native. See kernel/native_root.c and
@@ -42,8 +43,17 @@ int native_root_mount_zoneinfo(void);
 // The control groups at /sys/fs/cgroup, as a distribution's init has them: a
 // native root has no init that would, and Podman in its companion needs them.
 // Call once /sys is mounted. 0 (also where something is mounted there), or an
-// errno.
+// errno. Each account that is a person's gets a cgroup of its own there, to make
+// others in: without one, Podman run by it leaves containers in the root cgroup,
+// which has no memory or process counts to tell and takes no limits. Called again
+// it makes those that are gone: a session that could not be resumed takes them along.
 int native_root_mount_cgroups(void);
+
+// The calling process has just gone from root to UID and nothing else: `login`,
+// sshd and su do, for a session of UID's. It is put in that account's cgroup, as
+// systemd-logind does through PAM, which a native root's programs have not got.
+// Not from any cgroup but the root, and nothing on a root that is not native.
+void native_root_login(uid_t_ uid);
 
 // Make TASK -- the first process -- an arm64 one before anything runs. A task
 // with no guest image is i386 by default (kernel/task.c), so a native root

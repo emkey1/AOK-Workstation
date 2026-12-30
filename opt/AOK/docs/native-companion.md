@@ -78,7 +78,8 @@ Both ways work, with `sudo` and as yourself; each has its own images and
 containers. A container has a network of its own that reaches the internet,
 `-p` publishes a port on the device, where other machines on your network find
 it, and containers on a network made with `podman network create` find each
-other by name. `podman build` works too.
+other by name. `podman build` works too. `podman stats`, `--memory`, `--cpus` and
+`--pids-limit` need no `sudo` from the build after 581: a login has a cgroup of its own.
 
 - **What holds for containers everywhere** (ports, images for other processors, saved
   sessions) is in [containers.md](containers.md).

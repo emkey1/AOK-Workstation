@@ -25,6 +25,7 @@
 // the CLI and the app provision identically.
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +36,7 @@
 #include "fs/path.h"
 #include "fs/real.h"
 #include "kernel/calls.h"
+#include "kernel/cgroup.h"
 #include "kernel/abi.h"
 #include "kernel/errno.h"
 #include "kernel/fs.h"
@@ -690,6 +692,8 @@ int native_root_make_dirs(void) {
     return 0;
 }
 
+static void for_each_person(void (*make)(int uid));
+
 // /run/user/UID, 0700 and UID's, which is what XDG_RUNTIME_DIR names.
 static void make_runtime_dir(int uid) {
     char path[MAX_PATH];
@@ -709,6 +713,10 @@ static void make_runtime_dir(int uid) {
 // which stays, where there is no such directory -- and then refused to start
 // after the app had been restarted, until it was deleted by hand.
 void native_root_make_runtime_dirs(void) {
+    for_each_person(make_runtime_dir);
+}
+
+static void for_each_person(void (*make)(int uid)) {
     char *text = read_file("/etc/passwd", NULL);
     if (text == NULL)
         return;
@@ -718,7 +726,7 @@ void native_root_make_runtime_dirs(void) {
             *end = '\0';
         int uid;
         if (sscanf(line, "%*[^:]:%*[^:]:%d:", &uid) == 1 && uid >= 1000 && uid < 65000)
-            make_runtime_dir(uid);
+            make(uid);
         line = end != NULL ? end + 1 : NULL;
     }
     free(text);
@@ -787,11 +795,78 @@ int native_root_mount_zoneinfo(void) {
     return err;
 }
 
+#define CGROUPS "/sys/fs/cgroup"
+
+// Whether this boot gave the accounts cgroups, for native_root_login.
+static atomic_bool login_cgroups;
+
+static void cgroup_give_controllers(const char *dir) {
+    char path[MAX_PATH];
+    snprintf(path, sizeof(path), "%s/cgroup.subtree_control", dir);
+    struct fd *fd = generic_open(path, O_WRONLY_, 0);
+    if (IS_ERR(fd))
+        return;
+    static const char all[] = "+cpu +io +memory +pids";
+    generic_write(fd, all, sizeof(all) - 1);
+    fd_close(fd);
+}
+
+// A cgroup handed to UID as Linux's "Delegation" has it: the directory, and the
+// files that say who is in it and what those below it get, but not its limits.
+static void cgroup_delegate(const char *dir, int uid) {
+    static const char *const files[] = {"", "/cgroup.procs", "/cgroup.threads", "/cgroup.subtree_control"};
+    generic_mkdirat(AT_PWD, dir, 0755);
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        char path[MAX_PATH];
+        snprintf(path, sizeof(path), "%s%s", dir, files[i]);
+        generic_setattrat(AT_PWD, path, make_attr(uid, uid), false);
+        generic_setattrat(AT_PWD, path, make_attr(gid, uid), false);
+    }
+}
+
+// /user-UID, which is that account's, and in it `session`, where its logins are
+// (native_root_login). Two of them, because one that gives its children
+// controllers can have no processes of its own.
+static void make_user_cgroups(int uid) {
+    char user[64], session[80];
+    snprintf(user, sizeof(user), CGROUPS "/user-%d", uid);
+    snprintf(session, sizeof(session), "%s/session", user);
+    cgroup_delegate(user, uid);
+    cgroup_give_controllers(user);
+    cgroup_delegate(session, uid);
+}
+
 int native_root_mount_cgroups(void) {
-    if (mount_exists_at_point("/sys/fs/cgroup"))
-        return 0;
-    return do_mount(&cgroup2fs, "cgroup2", "/sys/fs/cgroup", "",
-            MS_NOSUID_ | MS_NODEV_ | MS_NOEXEC_);
+    if (!mount_exists_at_point(CGROUPS)) {
+        int err = do_mount(&cgroup2fs, "cgroup2", CGROUPS, "",
+                MS_NOSUID_ | MS_NODEV_ | MS_NOEXEC_);
+        if (err < 0)
+            return err;
+    } else if (!atomic_load(&login_cgroups)) {
+        return 0; // somebody else's
+    }
+    cgroup_give_controllers(CGROUPS);
+    for_each_person(make_user_cgroups);
+    atomic_store(&login_cgroups, true);
+    return 0;
+}
+
+void native_root_login(uid_t_ uid) {
+    if (!atomic_load_explicit(&login_cgroups, memory_order_relaxed) || uid < 1000 || uid >= 65000 ||
+            current->user_ns != NULL || current->pid_ns != NULL)
+        return;
+    struct cgroup *from = cgroup_of_current();
+    const bool outside = from == cgroup_root;
+    cgroup_release(from);
+    if (!outside)
+        return;
+    char path[64];
+    snprintf(path, sizeof(path), "/user-%u/session", uid);
+    struct cgroup *to = cgroup2_saved_cgroup(path);
+    if (to == NULL)
+        return;
+    cgroup_move(0, false, to);
+    cgroup_release(to);
 }
 
 // ------------------------------------------------------------- the account
@@ -959,6 +1034,8 @@ int native_root_add_user(const char *name, const char *password) {
     add_to_group("users", name);
     add_to_group("sudo", name);
     make_runtime_dir(uid);
+    if (atomic_load(&login_cgroups))
+        make_user_cgroups(uid);
 
     char home[MAX_PATH];
     snprintf(home, sizeof(home), "/home/%s", name);

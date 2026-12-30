@@ -42,6 +42,13 @@
 
 ## Fixed
 
+- **`podman stats` and memory limits work without `sudo` in native mode.** Your logins are in a
+  cgroup of your own, `/sys/fs/cgroup/user-1000`, as systemd arranges on Linux, so Podman can
+  make one for each container. Before, `stats` could not tell a container's memory and
+  processes from the machine's. A container made earlier gets one when it is next started.
+- **`/dev/shm` is empty after a start**, as on Linux, unless a session is resumed. In native mode
+  it is a directory on disk, and the first `podman` after a restart said "acquiring lock 0
+  for container ...: file exists" of every container.
 - **AOK-Workstation no longer freezes when a signal and the end of a program meet.** In a
   program that starts others from several threads, one thread passing a signal on to
   another while a child ended could stop everything for good: each held what the other

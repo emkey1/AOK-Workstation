@@ -503,7 +503,8 @@ static void BootRepairCoreNodes(void) {
 }
 
 // An empty /run, as every boot starts with: mv the last one to
-// /tmp/old-run/[timestamp], create new /run and link to /var/run.
+// /tmp/old-run/[timestamp], create new /run and link to /var/run. And an empty
+// /dev/shm, which goes with it.
 static void BootEmptyRun(void) {
     generic_mkdirat(AT_PWD, "/tmp/old-run", 0755);
     const char *rename = getRenameRunDirString();
@@ -511,6 +512,7 @@ static void BootEmptyRun(void) {
     generic_mkdirat(AT_PWD, "/run", 0755);
     generic_unlinkat(AT_PWD, "/var/run");
     generic_symlinkat("/run", AT_PWD, "/var/run");
+    empty_dev_shm();
 }
 
 // The app's own devices: 0, or the failure recorded for the first that will
@@ -1426,8 +1428,10 @@ static intptr_t BootStartInit(NSString *bootRoot, NSString *guestABI, BOOL swapE
     if (keepRun) {
         // It could not be resumed, so this is a boot like any other.
         BootEmptyRun();
-        if (nativeRoot)
+        if (nativeRoot) {
             native_root_make_runtime_dirs();
+            native_root_mount_cgroups();
+        }
         [self scheduleDnsRefresh:@"boot"];   // /etc/resolv.conf may be a link into /run
     }
     err = BootStartInit(bootRoot, guestABI, swapEnabled, swapSizeMB);

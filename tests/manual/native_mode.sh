@@ -46,6 +46,11 @@ case "${1:-}" in
     ln -s /AOK/native/smallclue /usr/bin/gone-from-the-build
     echo /usr/bin/gone-from-the-build >> /etc/aok-native.links
     echo "# my edit" >> /etc/profile
+    # What a boot finds gone, a tmpfs being what Linux has there.
+    mkdir -p /dev/shm/left/below
+    echo x > /dev/shm/left/below/file
+    echo x > /dev/shm/libpod_lock
+    ln -s /etc/passwd /dev/shm/link
     exit 0
     ;;
 --install-init)
@@ -397,6 +402,7 @@ if grep -q "^# my edit" /etc/profile; then
     if [ -e /usr/bin/gone-from-the-build ]; then fail reprovision_removes_stale "still there"; else pass reprovision_removes_stale; fi
     pass reprovision_keeps_etc_edits
 fi
+check dev_shm_emptied "" "$(ls -A /dev/shm 2>&1)"
 
 # ---- the everyday account (ISH_NATIVE_USER=tester) ---------------------------
 check user_uid 1000 "$(id -u tester 2>/dev/null)"
@@ -411,6 +417,21 @@ check home_mode "700 1000" "$(stat -c '%a %u' /home/tester 2>&1)"
 check runtime_dir "700 1000" "$(stat -c '%a %u' /run/user/1000 2>&1)"
 check runtime_dir_env /run/user/1000 "$(su - tester -c 'echo $XDG_RUNTIME_DIR' 2>&1 | tail -1)"
 check cgroup_mounted "cgroup2 /sys/fs/cgroup" "$(awk '$2 == "/sys/fs/cgroup" { print $3, $2 }' /proc/mounts)"
+# A login is in a cgroup of its account's, where it can make others and give them
+# limits; that one's own limits are root's. Podman without root needs it, or what
+# it runs is in the root cgroup, with no memory or process counts to tell.
+check cgroup_root "0::/" "$(cat /proc/self/cgroup)"
+check cgroup_login "0::/user-1000/session" "$(su - tester -c 'cat /proc/self/cgroup' 2>&1 | tail -1)"
+cat > /tmp/nm_cgroup.sh <<'EOF'
+cd /sys/fs/cgroup/user-1000 || exit
+mkdir box && echo 50000000 > box/memory.max && echo $$ > box/cgroup.procs || exit
+[ "$(cat box/pids.current)" -ge 1 ] && [ "$(cat box/memory.max)" -gt 0 ] && cat box/memory.stat > /dev/null || exit
+( echo 1000000 > memory.max ) 2> /dev/null && echo "its own limit" && exit
+( echo $$ > ../cgroup.procs ) 2> /dev/null && echo "left for the root" && exit
+echo $$ > session/cgroup.procs && rmdir box && echo ok
+EOF
+check cgroup_delegated ok "$(su - tester -c 'sh /tmp/nm_cgroup.sh' 2>&1 | tail -1)"
+rm -f /tmp/nm_cgroup.sh
 # A second account, as Settings -> Default User -> Add User makes one (the
 # gate's main run passes ISH_NATIVE_USER=tester2): the next uid, and the same
 # groups, home and sudo as the first.

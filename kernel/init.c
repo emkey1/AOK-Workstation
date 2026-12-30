@@ -122,6 +122,48 @@ void ensure_dev_fd_links(void) {
     }
 }
 
+static void empty_dir(const char *path, int depth) {
+    // From the start again after each batch, since what is read is going.
+    char (*names)[DIR_ENTRY_NAME_SIZE] = depth < 32 ? malloc(64 * sizeof(*names)) : NULL;
+    unsigned n = 0, gone = names != NULL;
+    while (gone != 0) {
+        struct fd *dir = generic_open(path, O_RDONLY_ | O_DIRECTORY_ | O_NOFOLLOW_, 0);
+        if (IS_ERR(dir))
+            break;
+        struct dir_entry entry;
+        n = 0;
+        while (n < 64 && dir->ops->readdir(dir, &entry) > 0) {
+            if (strcmp(entry.name, ".") == 0 || strcmp(entry.name, "..") == 0)
+                continue;
+            strcpy(names[n++], entry.name);
+        }
+        fd_close(dir);
+        gone = 0;
+        for (unsigned i = 0; i < n; i++) {
+            char child[MAX_PATH];
+            if ((size_t) snprintf(child, sizeof(child), "%s/%s", path, names[i]) >= sizeof(child))
+                continue;
+            int err = generic_unlinkat(AT_PWD, child);
+            if (err == _EISDIR || err == _EPERM) {
+                empty_dir(child, depth + 1);
+                err = generic_rmdirat(AT_PWD, child);
+            }
+            gone += err == 0;
+        }
+    }
+    free(names);
+}
+
+// On Linux /dev/shm is a tmpfs, so what is in it goes with the machine. A root
+// whose init mounts one has that here too; in any other, a native root's above all,
+// it is a directory on disk, and what was in it outlived the app. Podman's locks are
+// kept there and what it knows of its containers in /run: with one kept and the
+// other gone, the first `podman` after a restart said of every container
+// "acquiring lock 0 for container ...: file exists".
+void empty_dev_shm(void) {
+    empty_dir("/dev/shm", 0);
+}
+
 void ensure_root_fstab_entry(void) {
     static const char entry[] =
         "# Added by AOK-Workstation: the root, which the rootfs image did not describe.\n"

@@ -6,6 +6,7 @@
 #include "kernel/pid_ns.h"
 #include "kernel/mnt_ns.h"
 #include "kernel/foreign_exec.h"
+#include "kernel/native_root.h"
 #include "kernel/ipc_ns.h" // ns_alloc_inum
 #include "fs/proc.h"
 #include "fs/stat.h"
@@ -699,6 +700,12 @@ dword_t sys_geteuid32(void) {
     return current_uid_shown(current->euid);
 }
 
+// See native_root_login. sshd and su may have taken the effective id first.
+static void note_login(uid_t_ old_ruid) {
+    if (old_ruid == 0 && current->uid != 0 && current->euid == current->uid && current->suid == current->uid)
+        native_root_login(current->uid);
+}
+
 int_t sys_setuid(uid_t_ uid) {
     STRACE("setuid(%d)", uid);
     if (uid == (uid_t_) -1 || !arg_kuid(&uid))
@@ -718,6 +725,7 @@ int_t sys_setuid(uid_t_ uid) {
     current->fsuid = uid;
     cap_emulate_setxuid(old_ruid, old_euid, old_suid);
     cred_change_commit(&change);
+    note_login(old_ruid);
     return 0;
 }
 
@@ -756,6 +764,7 @@ static dword_t setresuid_kernel(uid_t_ ruid, uid_t_ euid, uid_t_ suid) {
         current->fsuid = euid;
     cap_emulate_setxuid(old_ruid, old_euid, old_suid);
     cred_change_commit(&change);
+    note_login(old_ruid);
     return 0;
 }
 

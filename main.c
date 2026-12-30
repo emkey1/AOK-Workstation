@@ -515,6 +515,7 @@ static void setup_host_mounts(void) {
         if (nerr < 0)
             fprintf(stderr, "ISH_NATIVE_ROOT: cannot provision this root (%d)\n", nerr);
         native_root_adopt_abi(current);
+        empty_dev_shm();
         native_root_mount_zoneinfo();
         native_root_mount_cgroups();
         // Added unless an account by that name exists, so the first one is

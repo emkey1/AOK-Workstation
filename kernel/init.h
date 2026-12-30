@@ -13,6 +13,9 @@ int mount_root(const struct fs_ops *fs, const char *source);
 // current task. See the definition for why a rootfs image never declares it.
 void ensure_root_fstab_entry(void);
 void ensure_dev_fd_links(void);
+// Empty /dev/shm, which is a directory of the root: for a boot that starts a new
+// session. See the definition.
+void empty_dev_shm(void);
 void set_console_device(int major, int minor);
 void get_console_device(int *major, int *minor);
 // The rlimits a brand-new process starts with. See kernel/init.c.
