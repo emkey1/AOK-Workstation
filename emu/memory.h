@@ -647,6 +647,14 @@ struct data {
     // never arises.
     _Atomic uint32_t *frame_slot;
 
+    // One word per host frame: when it was last seen in use or went out, and how
+    // long it has to lie unused before it may go out again (SWAP_WAIT_* in
+    // emu/memory/swap.inc). 0, as calloc leaves it, is a frame that has never
+    // come back too soon. Lives and dies with frame_slot, and is
+    // written where that is: by the evictor under the barrier, by swap-in under
+    // the frame lock.
+    _Atomic uint32_t *frame_wait;
+
     uintptr_t shared_key;
     // With it, the segment's key and id, which /proc/<pid>/maps shows.
     uint32_t shm_key;
@@ -1136,7 +1144,12 @@ long swap_evict_bytes(struct mem *mem, uint64_t want_bytes);
 // two sweeps unused, and only into the compressed pool, never to the file.
 // *more is set when it stopped with frames left to try, so 0 released does not
 // mean there is nothing cold.
-long swap_evict_cold(struct mem *mem, uint64_t want_bytes, bool *more);
+// A frame that kept coming back too soon has to have lain unused for longer,
+// unless `hurry`: the app is off the screen, or iOS says that memory is low.
+long swap_evict_cold(struct mem *mem, uint64_t want_bytes, bool hurry, bool *more);
+// Bytes that have come back since the start: after less than half a minute unused,
+// but for those that went in a hurry, and within ten seconds, all of them.
+void swap_return_stats(uint64_t *soon, uint64_t *straight_back);
 // The address-space barrier, from kernel/mmap.c (see its definition for why a
 // plain write_lock is not enough: it quiesces the other threads of this mem).
 void mem_write_lock_pokes_external(struct mem *mem);

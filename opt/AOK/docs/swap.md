@@ -208,9 +208,14 @@ Every counter there is described in [proc-ish.md](proc-ish.md).
   fixed amount within 24 hours, so a runaway guest cannot quietly grind through
   the write endurance of your device. `/proc/ish/swap` shows the window and how
   much of it is spent.
-- **It pauses itself when paging is not helping.** If pages come straight back
-  after being evicted — thrashing — the background sweep backs off for a while
-  rather than churning. That is the `thrashing` line.
+- **It learns what you use.** Memory goes out after some seconds unused. If it is
+  wanted again within half a minute, it has to lie unused for longer before it goes
+  the next time, so what is used at least that often stays. Off the screen, or when
+  memory is short, everything unused goes.
+- **It pauses itself when paging is not helping.** If much of what went out is
+  wanted again within ten seconds — thrashing — the background sweep stops for
+  ten more rather than churning. That is the `thrashing` line; the kernel's log
+  mentions the first time only.
 - **Pages shared by a forked family are not evicted.** Only memory reachable
   from a single address space is paged out today, so a process that forked and
   did not exec keeps its shared image resident. Fork-heavy workloads therefore

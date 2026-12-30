@@ -367,7 +367,8 @@ cat /proc/ish/mem_compress  # what compressing a given process would buy
 | `bytes_written` / `write_window` | what paging has cost so far, against the 24-hour budget |
 | `budget_refusals` | evictions declined because that budget is spent |
 | `kswapd` | the background sweeper: passes made, bytes reclaimed |
-| `thrashing` | pages coming straight back, so reclaim has paused itself |
+| `thrashing` | much of what went out was wanted again within ten seconds, so reclaim has paused itself for ten more; how often, and over how much the last time |
+| `back_too_soon` | how much was wanted again after less than 30 seconds unused. Such memory is left alone for longer the next time |
 | `background` | whether the app is off the screen, and its size when it last left and when iOS stopped it |
 | `release_works` | whether releasing a page actually moves the memory the OS charges us for |
 | `direct_reclaim` | bytes freed for an allocation that would otherwise have failed |

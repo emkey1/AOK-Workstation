@@ -216,6 +216,79 @@ void swap_prototype_failures(unsigned long *adv, unsigned long *prot, int *adv_e
 // Another: the frame has never held anything, so there is nothing to give back.
 #define SWAP_AGE_EMPTY 0xfe
 
+// How long a frame must lie unused before it goes to the pool, once it has been
+// wanted again too soon.
+//
+// Two passes are some seconds, and what a program uses every ten or twenty
+// seconds has gone out by then every time. Nothing remembered that. An A10X iPad
+// with a desktop and one QEMU machine put 4.5 GB away in 9 hours, 89% of it came
+// back, and 24 MB was away at the end of them.
+//
+// So a frame remembers. Each time it is wanted again after less than half a
+// minute unused it has to lie unused longer before it goes again: 15 s, then 30,
+// by which it does not go. After a longer time it was worth putting away, at some
+// 50 us for the round trip, and the wait comes down again. So what is used every
+// half minute stays, and all else goes.
+//
+// It is the time unused that counts, not the time away. By that, the longer wait
+// makes the time away shorter, and memory used every 45 s ended up staying too:
+// 17 MB of 120 less compressed, and it is the size iOS goes by.
+//
+// Only for reclaim nobody is waiting for. Off the screen, when iOS says memory
+// is low, and for an allocation that would fail, it goes by the two passes
+// alone; and a frame taken so is not judged by when it comes back.
+//
+// frame_wait: seconds in the high 28 bits, SWAP_WAIT_HURRY, and the level: 0,
+// or how many times 15 s.
+#define SWAP_WAIT_LEVEL    7u
+#define SWAP_WAIT_LEVEL_MAX 2u
+#define SWAP_WAIT_HURRY    8u
+#define SWAP_WAIT_SHIFT    4
+#define SWAP_WAIT_STEP     15u          // seconds, for each level
+#define SWAP_WAIT_SOON     (SWAP_WAIT_STEP * SWAP_WAIT_LEVEL_MAX)
+// What the thrash guard counts (kernel/swap.c).
+#define SWAP_WAIT_STRAIGHT_BACK 10u
+
+static _Atomic uint64_t swap_stat_soon, swap_stat_straight_back;
+
+static uint32_t swap_seconds(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t) ts.tv_sec & (UINT32_MAX >> SWAP_WAIT_SHIFT);
+}
+static uint32_t swap_wait_since(uint32_t word, uint32_t now) {
+    return (now - (word >> SWAP_WAIT_SHIFT)) & (UINT32_MAX >> SWAP_WAIT_SHIFT);
+}
+static uint32_t swap_wait_word(uint32_t now, uint32_t flags) {
+    return now << SWAP_WAIT_SHIFT | flags;
+}
+
+// A frame has come back. Called under its frame lock.
+static void swap_wait_came_back(struct data *data, size_t f) {
+    uint32_t word = atomic_load_explicit(&data->frame_wait[f], memory_order_relaxed);
+    // Unused since a pass last saw it in use, or, with no wait of its own, since
+    // it went out some seconds after that.
+    uint32_t now = swap_seconds(), unused = swap_wait_since(word, now);
+    uint32_t level = word & SWAP_WAIT_LEVEL;
+    if (unused < SWAP_WAIT_STRAIGHT_BACK)
+        swap_stat_straight_back++;
+    if (!(word & SWAP_WAIT_HURRY)) {
+        if (unused < SWAP_WAIT_SOON) {
+            swap_stat_soon++;
+            if (level < SWAP_WAIT_LEVEL_MAX)
+                level++;
+        } else if (level > 0) {
+            level--;
+        }
+    }
+    atomic_store_explicit(&data->frame_wait[f], swap_wait_word(now, level), memory_order_relaxed);
+}
+
+void swap_return_stats(uint64_t *soon, uint64_t *straight_back) {
+    if (soon) *soon = swap_stat_soon * mem_frame_size();
+    if (straight_back) *straight_back = swap_stat_straight_back * mem_frame_size();
+}
+
 // A frame is one HOST page: the unit the host will actually release. On Apple
 // silicon that is 16 KiB, so four guest pages, which is why the eviction below
 // only ever considers four consecutive guest pages at a time.
@@ -289,7 +362,7 @@ static bool swap_frame_is_empty(const char *host) {
 }
 
 static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
-                                bool pool_only,
+                                bool pool_only, bool hurry, uint32_t now,
                                 struct data **data_out, size_t *offset_out) {
     size_t per = swap_pages_per_frame();
     struct data *data = NULL;
@@ -331,7 +404,7 @@ static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
             // in pt_map drops the pair together, so this and frame_refs are
             // never separately absent -- the test is here because the swap-in
             // path dereferences it and must not have to wonder.
-            if (data->frame_slot == NULL)
+            if (data->frame_slot == NULL || data->frame_wait == NULL)
                 return false;
             // Is the frame OUT already? Asked of the frame, not of the entries'
             // swap_state bytes, which are a conservative hint: after a forked
@@ -394,8 +467,18 @@ static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
     // cold memory sitting there: Linux's direct reclaim raises its scan
     // priority in the same situation and for the same reason.
     unsigned age = mem_pt(mem, base)->age;
+    // The frame's own wait. It is timed from when a pass last saw the frame in
+    // use, so a frame that has none is never written to here.
+    _Atomic uint32_t *wait = &data->frame_wait[first_offset / swap_frame_size()];
+    uint32_t word = atomic_load_explicit(wait, memory_order_relaxed);
+    uint32_t level = word & SWAP_WAIT_LEVEL;
+    if (touched && level != 0)
+        atomic_store_explicit(wait, swap_wait_word(now, level), memory_order_relaxed);
     if (touched || age < min_age || age == SWAP_AGE_EMPTY ||
             (pool_only && age == SWAP_AGE_POOR))
+        return false;
+    if (!hurry && level != 0 &&
+            swap_wait_since(word, now) < SWAP_WAIT_STEP * level)
         return false;
     if (swap_frame_is_empty((const char *) data->data + first_offset)) {
         for (size_t i = 0; i < per; i++)
@@ -448,7 +531,7 @@ static pthread_mutex_t *swap_frame_lock_for(struct data *data, size_t frame_inde
 // 0, or why the frame stayed: _ENOSPC when there is no room for any frame,
 // _E2BIG when this one does not compress and there is nowhere else for it.
 static int swap_evict_frame(struct mem *mem, page_t base, struct data *data, size_t offset,
-                            bool pool_only) {
+                            bool pool_only, bool hurry, uint32_t now) {
     size_t frame = swap_frame_size();
     char *host = (char *) data->data + offset;
 
@@ -480,6 +563,13 @@ static int swap_evict_frame(struct mem *mem, page_t base, struct data *data, siz
     // address space that reaches it -- so there is no second party to race
     // with. Swap-in is the asymmetric case, because a fork after eviction can
     // create one.
+    // A frame with a wait keeps the time a pass last saw it in use. One without
+    // has none to keep, and one taken in a hurry is not judged by it.
+    _Atomic uint32_t *wait = &data->frame_wait[offset / frame];
+    uint32_t level = atomic_load_explicit(wait, memory_order_relaxed) & SWAP_WAIT_LEVEL;
+    if (hurry || level == 0)
+        atomic_store_explicit(wait, swap_wait_word(now, level | (hurry ? SWAP_WAIT_HURRY : 0)),
+                memory_order_relaxed);
     atomic_store_explicit(&data->frame_slot[offset / frame], slot,
             memory_order_release);
     for (size_t i = 0; i < swap_pages_per_frame(); i++) {
@@ -619,7 +709,7 @@ void swap_prototype_ledger(unsigned long long *before, unsigned long long *after
 // with its threads stopped, to free nothing.
 #define SWAP_POOR_LIMIT 4       // times want_bytes
 static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min_age,
-                              bool judge, bool pool_only, bool *more) {
+                              bool judge, bool pool_only, bool hurry, bool *more) {
     if (mem == NULL)
         return _EINVAL;
     // The switch is consulted HERE and nowhere on the fault path. Turning swap
@@ -631,6 +721,7 @@ static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min
     size_t per = swap_pages_per_frame();
     long released = 0;
     uint64_t poor = 0;
+    uint32_t now = swap_seconds();
     if (swap_area_ram_only())
         pool_only = true;
 
@@ -676,8 +767,8 @@ static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min
         struct data *data;
         size_t offset;
         int err = -1;
-        if (swap_frame_eligible(mem, page, min_age, pool_only, &data, &offset))
-            err = swap_evict_frame(mem, page, data, offset, pool_only);
+        if (swap_frame_eligible(mem, page, min_age, pool_only, hurry, now, &data, &offset))
+            err = swap_evict_frame(mem, page, data, offset, pool_only, hurry, now);
         if (err == 0) {
             released += (long) swap_frame_size();
             page += per;
@@ -742,7 +833,7 @@ static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min
 }
 
 long swap_evict_mem(struct mem *mem) {
-    return swap_evict_common(mem, 0, SWAP_AGE_CANDIDATE, false, false, NULL);
+    return swap_evict_common(mem, 0, SWAP_AGE_CANDIDATE, false, false, true, NULL);
 }
 
 long swap_evict_bytes(struct mem *mem, uint64_t want_bytes) {
@@ -772,13 +863,13 @@ long swap_evict_bytes(struct mem *mem, uint64_t want_bytes) {
     // programs do) never gets a second pass. Measured: a guest that held
     // 1168 MiB against a 512 MB budget fell back to the guard's own 288 MiB
     // when the first pass was the only one.
-    long released = swap_evict_common(mem, want_bytes, SWAP_AGE_CANDIDATE, true, false, NULL);
+    long released = swap_evict_common(mem, want_bytes, SWAP_AGE_CANDIDATE, true, false, true, NULL);
     if (released == 0)
-        released = swap_evict_common(mem, want_bytes, 0, true, false, NULL);
+        released = swap_evict_common(mem, want_bytes, 0, true, false, true, NULL);
     return released;
 }
 
-long swap_evict_cold(struct mem *mem, uint64_t want_bytes, bool *more) {
+long swap_evict_cold(struct mem *mem, uint64_t want_bytes, bool hurry, bool *more) {
     if (mem == NULL)
         return _EINVAL;
     if (!swap_enabled())
@@ -787,7 +878,7 @@ long swap_evict_cold(struct mem *mem, uint64_t want_bytes, bool *more) {
         return 0;
     // No second pass at age 0. Nothing is waiting for this memory, and that pass
     // takes what the guest used a moment ago.
-    return swap_evict_common(mem, want_bytes, SWAP_AGE_CANDIDATE, true, true, more);
+    return swap_evict_common(mem, want_bytes, SWAP_AGE_CANDIDATE, true, true, hurry, more);
 }
 
 // Bring one evicted frame back, with the address-space WRITE lock already held.
@@ -851,6 +942,7 @@ static int swap_fault_page_locked(struct mem *mem, page_t page) {
                 // another frame's eviction take this slot and overwrite it
                 // while entries here still named it.
                 swap_slot_free(slot);
+                swap_wait_came_back(data, f);
                 swap_stat_faulted++;
                 swap_stat_in += frame;
             }

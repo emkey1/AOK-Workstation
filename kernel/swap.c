@@ -1107,6 +1107,7 @@ static _Atomic uint64_t swap_stat_kswapd_passes;
 static _Atomic uint64_t swap_stat_kswapd_sweeps;
 static _Atomic uint64_t swap_stat_kswapd_bytes;
 static _Atomic uint64_t swap_stat_thrash_backoffs;
+static _Atomic uint64_t swap_stat_thrash_out;     // bytes the last pause was judged on
 static _Atomic uint64_t swap_stat_ledger_backoffs;
 static _Atomic bool swap_thrashing;
 
@@ -1151,7 +1152,8 @@ static bool swap_kswapd_under_pressure(void) {
 // What keeps that honest is not a headroom test but three mechanisms:
 //
 //   * the aging clock, which offers only frames that have read cold across
-//     several sweeps, so hot memory is never a candidate;
+//     several sweeps, so hot memory is never a candidate, and holds a frame
+//     longer each time it is wanted again too soon (SWAP_WAIT_*);
 //   * the thrash guard, which pauses reclaim outright when evicted pages come
 //     straight back, whatever the headroom says;
 //   * the empty-sweep backoff in the kswapd loop, so a guest with nothing cold
@@ -1191,12 +1193,19 @@ static enum swap_dest swap_kswapd_dest(bool pressured, bool background) {
 // more of them is worse than useless: it spends the write budget and the user's
 // flash to move memory that is in use.
 //
-// Compared as a RATIO of what came in to what went out over the same window,
-// not as an absolute rate, because the interesting quantity is "did we choose
-// cold pages" and that is scale-free. The aging clock is the per-frame answer
-// to the same question; this is the whole-system backstop for when the clock is
-// being fooled -- which it can be, since its signal is only stamped on a TLB
-// fill.
+// Compared as a RATIO of what came straight back to what went out over the same
+// window, not as an absolute rate, because the interesting quantity is "did we
+// choose cold pages" and that is scale-free. The aging clock and each frame's
+// own wait (emu/memory/swap.inc) are the per-frame answer to the same question;
+// this is the whole-system backstop for when they are being fooled -- which the
+// clock can be, since its signal is only stamped on a TLB fill -- and for
+// reclaim in a hurry, which does not ask a frame's wait.
+//
+// Straight back is within ten seconds of going out. It used to be whatever came
+// in during the window, and most of that had been away for minutes: an iPad
+// paused reclaim 167 times in nine hours, over such as "14176 KB came straight
+// back of 3200 KB put away".
+//
 // Passes to stay paused before trying again. The pause has to EXPIRE rather
 // than wait to be cleared by evidence, because while it holds there is no
 // evidence to be had: nothing is evicted, so out_delta is 0, so the ratio below
@@ -1299,10 +1308,8 @@ static void swap_ledger_check(void) {
 
 static void swap_thrash_check(uint64_t in_delta, uint64_t out_delta) {
     if (swap_thrash_cooldown > 0) {
-        if (--swap_thrash_cooldown == 0) {
+        if (--swap_thrash_cooldown == 0)
             atomic_store_explicit(&swap_thrashing, false, memory_order_relaxed);
-            printk("swap: background reclaim resuming\n");
-        }
         return;
     }
     swap_thrash_in += in_delta;
@@ -1324,10 +1331,13 @@ static void swap_thrash_check(uint64_t in_delta, uint64_t out_delta) {
         return;
     atomic_store_explicit(&swap_thrashing, true, memory_order_relaxed);
     swap_thrash_cooldown = SWAP_THRASH_COOLDOWN_PASSES;
-    atomic_fetch_add_explicit(&swap_stat_thrash_backoffs, 1, memory_order_relaxed);
-    printk("swap: %llu KB came straight back of %llu KB put away; pausing background reclaim\n",
-           (unsigned long long) in_delta * (PAGE_SIZE / 1024),
-           (unsigned long long) out_delta * (PAGE_SIZE / 1024));
+    atomic_store_explicit(&swap_stat_thrash_out, out_delta * PAGE_SIZE, memory_order_relaxed);
+    // Said once. It is no fault, and can happen all day.
+    if (atomic_fetch_add_explicit(&swap_stat_thrash_backoffs, 1, memory_order_relaxed) == 0)
+        printk("swap: %llu KB was wanted again at once of %llu KB put away; background reclaim "
+               "pauses for ten seconds when that happens, and /proc/ish/swap counts how often\n",
+               (unsigned long long) in_delta * (PAGE_SIZE / 1024),
+               (unsigned long long) out_delta * (PAGE_SIZE / 1024));
 }
 
 static void *swap_kswapd_main(void *UNUSED_ARG) {
@@ -1354,7 +1364,9 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
             break;
         atomic_fetch_add_explicit(&swap_stat_kswapd_passes, 1, memory_order_relaxed);
 
-        uint64_t in_now = atomic_load_explicit(&swap_stat_pswpin, memory_order_relaxed);
+        uint64_t in_now;
+        swap_return_stats(NULL, &in_now);
+        in_now /= PAGE_SIZE;
         uint64_t out_now = atomic_load_explicit(&swap_stat_pswpout, memory_order_relaxed);
         // What was in use on the screen says nothing about what is off it, and
         // there may be only seconds: start afresh as the app leaves, and leave
@@ -1367,7 +1379,6 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
             if (swap_thrash_cooldown > 0) {
                 swap_thrash_cooldown = 0;
                 atomic_store_explicit(&swap_thrashing, false, memory_order_relaxed);
-                printk("swap: background reclaim resuming, off the screen\n");
             }
         }
         was_background = background;
@@ -1492,7 +1503,7 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
             uint64_t want = room < pace->slice ? room : pace->slice;
             long released = want == 0 ? 0 :
                 dest == SWAP_TO_ANY ? swap_evict_bytes(&mm->mem, want) :
-                swap_evict_cold(&mm->mem, want, &more);
+                swap_evict_cold(&mm->mem, want, urgency != HOST_MEM_PRESSURE_NORMAL, &more);
             mem_ref_cnt_mod(&mm->mem, -1);
             if (released > 0)
                 got += (uint64_t) released;
@@ -1800,6 +1811,8 @@ void swap_get_stats(struct swap_stats *out) {
     out->kswapd_sweeps = atomic_load_explicit(&swap_stat_kswapd_sweeps, memory_order_relaxed);
     out->kswapd_reclaimed_bytes = atomic_load_explicit(&swap_stat_kswapd_bytes, memory_order_relaxed);
     out->thrash_backoffs = atomic_load_explicit(&swap_stat_thrash_backoffs, memory_order_relaxed);
+    out->thrash_last_bytes = atomic_load_explicit(&swap_stat_thrash_out, memory_order_relaxed);
+    swap_return_stats(&out->returned_soon_bytes, NULL);
     out->release_ineffective = swap_release_ineffective();
     out->release_verdict = swap_release_verdict();
     out->ledger_backoffs = atomic_load_explicit(&swap_stat_ledger_backoffs, memory_order_relaxed);
@@ -1856,7 +1869,8 @@ size_t swap_status_text(char *buf, size_t size) {
         "write_window     %llu of %llu bytes used in the last 24h\n"
         "budget_refusals  %llu  (evictions refused, the window is spent)\n"
         "kswapd           %s, %llu passes, %llu sweeps, %llu bytes reclaimed\n"
-        "thrashing        %s  (%llu backoffs)\n"
+        "thrashing        %s  (%llu backoffs, the last over %llu KB put away)\n"
+        "back_too_soon    %llu KB  (wanted again after less than 30 seconds, of %llu KB put away in all)\n"
         "release_works    %s  (%llu sweeps moved no footprint, %llu backoffs)\n"
         "background       %s  (last went from %llu MB to %llu MB off the screen)\n"
         "direct_reclaim   %llu  (bytes freed for an allocation that would have failed)\n"
@@ -1888,6 +1902,9 @@ size_t swap_status_text(char *buf, size_t size) {
         (unsigned long long) s.kswapd_reclaimed_bytes,
         s.thrashing ? "yes" : "no",
         (unsigned long long) s.thrash_backoffs,
+        (unsigned long long) s.thrash_last_bytes / 1024,
+        (unsigned long long) s.returned_soon_bytes / 1024,
+        (unsigned long long) s.pswpout_pages * (PAGE_SIZE / 1024),
         s.release_ineffective ? "NO -- reclaim paused" :
             s.release_verdict == 0 ? "not measured yet" :
             s.release_verdict == 2 ? "last sweep released nothing" : "yes",

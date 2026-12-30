@@ -314,6 +314,14 @@ most of the interesting logic in `kernel/swap.c` is about declining to work.
   written inside a rolling 24-hour window. A runaway guest cannot quietly grind
   through the device's write endurance; `/proc/ish/swap` reports the window and
   what is left of it.
+- **A wait of its own for each frame.** Two sweeps unused make a frame cold, and
+  that is some seconds, so whatever a program uses every twenty went out and came
+  back every time. An A10X iPad compressed 4.5 GB in nine hours, 89% of it came
+  back, and 24 MB was compressed at the end of them. A frame that is wanted again
+  after less than half a minute unused now has to lie unused for 15 seconds before
+  it goes again, then 30, and one that was unused for longer takes that back
+  (`SWAP_WAIT_*` in `emu/memory/swap.inc`). Off the screen and under pressure the
+  wait is not asked.
 - **A thrash guard.** If pages come straight back after being evicted, paging is
   not helping and background reclaim pauses. The pause must **expire** rather
   than wait to be cleared by evidence: while it holds, nothing is evicted, so
@@ -322,7 +330,9 @@ most of the interesting logic in `kernel/swap.c` is about declining to work.
   on every half-second pass alone, and 144 KB coming back stopped all reclaim
   for ten seconds, just as the app had left the screen and iOS was looking at
   its size. It takes a megabyte put away within ten seconds now, and leaving the
-  screen starts it afresh.
+  screen starts it afresh. And straight back means within ten seconds of going
+  out: it counted whatever came back meanwhile, most of which had been away for
+  minutes, and stopped reclaim for no reason.
 - **A suspension gate.** No new eviction I/O may start while iOS is suspending
   the app — a write in flight across suspension is the `0xdead10cc` class.
 - **A release check.** If several sweeps free bytes without moving

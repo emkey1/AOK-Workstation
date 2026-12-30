@@ -293,6 +293,8 @@ struct swap_stats {
     bool thrashing;            // background reclaim paused: pages come straight back
     bool release_ineffective;  // reclaim paused: released pages stay in the footprint
     uint64_t kswapd_passes, kswapd_sweeps, kswapd_reclaimed_bytes, thrash_backoffs;
+    uint64_t thrash_last_bytes;        // put away before the last of them
+    uint64_t returned_soon_bytes;      // wanted again after less than 30 s unused
     uint64_t ledger_backoffs, ledger_refused;
     unsigned release_verdict;  // 0 not measured, 1 ledger moved, 2 it did not
     // The app's footprint as it last left the screen, and at its latest since

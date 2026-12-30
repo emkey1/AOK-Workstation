@@ -409,6 +409,7 @@ zram_idle_reclaim.c            run
 zram_refill.c                  run root
 zswap_early.c                  run root
 swap_thrash_guard.c            run root
+swap_learns.c                  run root
 swap_code_page.c               run root
 ptrace_thread_follow.c         run
 ptrace_detach_survives.c       run

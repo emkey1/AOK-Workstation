@@ -174,7 +174,7 @@ static int proc_ish_show_swap(struct proc_entry *UNUSED(entry), struct proc_data
     // added, and every count in it is a %llu that can widen (a 16 GB area, a
     // 24h write window). snprintf would truncate in silence, which for a
     // diagnostic file is the worst possible failure.
-    char text[2048];
+    char text[3072];
     swap_status_text(text, sizeof(text));
     proc_printf(buf, "%s", text);
     // Braces, because there are three of them. Without them only the first

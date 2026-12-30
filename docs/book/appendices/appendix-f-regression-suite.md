@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-879 C programs in `tests/manual/`, of which **815 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+880 C programs in `tests/manual/`, of which **816 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -610,6 +610,7 @@ does not say what it is for.
 | `statx_same_as_fstatat.c` | yes | statx(2) says of a file what fstatat(2) says of it, and refuses what that refuses, for the same reason. |
 | `subreaper_not_inherited.c` | yes | PR_SET_CHILD_SUBREAPER is per-process and does not survive fork. |
 | `swap_code_page.c` | yes | Code that is swapped out must run once it is back. |
+| `swap_learns.c` | yes | Memory that is used again soon after it was compressed is left alone for longer the next time. |
 | `swap_roundtrip.c` | yes | A page that goes out to swap must come back byte-for-byte. |
 | `swap_thrash_guard.c` | yes | The thrash guard stops background reclaim for ten seconds when what it put away comes straight back, and only then. |
 | `syscall_page_past_eof.c` | yes | A syscall that touches a file page past EOF fails the syscall; it does not take the host down. |

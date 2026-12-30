@@ -1047,15 +1047,18 @@ int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t of
         // mapping is in host memory", with no loop over the frames on a path
         // that runs whether or not swap is ever enabled.
         data->frame_slot = calloc(frames, sizeof(*data->frame_slot));
-        // The two are used as a pair and are meaningless apart: frame_refs
-        // says a frame may be released, frame_slot says where its bytes went.
-        // Half of the pair is worse than neither, so a partial allocation
-        // drops both and the mapping is simply never evicted.
-        if (data->frame_refs == NULL || data->frame_slot == NULL) {
+        data->frame_wait = calloc(frames, sizeof(*data->frame_wait));
+        // They are used together and are meaningless apart: frame_refs says a
+        // frame may be released, frame_slot says where its bytes went, and
+        // frame_wait when it may go. Some of them is worse than none, so a
+        // partial allocation drops all and the mapping is simply never evicted.
+        if (data->frame_refs == NULL || data->frame_slot == NULL || data->frame_wait == NULL) {
             free(data->frame_refs);
             free(data->frame_slot);
+            free(data->frame_wait);
             data->frame_refs = NULL;
             data->frame_slot = NULL;
+            data->frame_wait = NULL;
         }
     }
 
@@ -1102,6 +1105,7 @@ int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t of
             free(data->host_page_prot);
             free(data->frame_refs);
             free(data->frame_slot);
+            free(data->frame_wait);
             free(data);
             return _ENOMEM;
         }
@@ -1308,6 +1312,7 @@ static void data_destroy(struct mem *mem, struct data *data) {
     free(data->host_page_prot);
     free(data->frame_refs);
     free(data->frame_slot);
+    free(data->frame_wait);
     free(data);
 }
 
