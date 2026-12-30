@@ -28,3 +28,6 @@
   done, where they got a third.
 - **`ulimit -f` holds for `pwrite` too**, and an append is measured at the end of the file. A
   program could write past the limit with either.
+- **`bmm` measures floating point.** The float loop of `bmm2` and of `/AOK/native/bmm` spent
+  most of its time moving the sum between two kinds of register. Its times are shorter now
+  and do not compare with older ones; the integer times are as they were.

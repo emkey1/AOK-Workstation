@@ -36,15 +36,20 @@ The count can also come from `ISH_BENCH_ITERATIONS` / `ISH_BENCH_THREADS`.
 
 Running one of these against the guest-built binary of the same workload is
 the measurement the benchmark exists for -- identical code, with and without
-emulation. On an M4 Mac with an arm64 guest, 20M iterations:
+emulation. On an M4 iPad with an arm64 guest, the default 1e9 iterations:
 
 | | integer loop | float loop |
 |---|---|---|
-| guest `bmm2` (`-O2`, emulated) | 0.191 s | 0.370 s |
-| `/AOK/native/bmm` | 0.024 s | 0.211 s |
+| guest `bmm2` (`-O2`, emulated) | 1.98 s | 3.30 s |
+| `/AOK/native/bmm` | 0.23 s | 0.58 s |
 
-Two things to keep in mind when reading those numbers:
+Three things to keep in mind when reading those numbers:
 
+- Float times of `bmm2` and of the native `bmm` from build 581 and before do not
+  compare with later ones. What keeps the compiler from removing the loop moved
+  the sum to an integer register and back every time round, which made the native
+  loop five times slower and the emulated one 1.8 times, so emulation looked
+  better at floating point than it is.
 - The native build uses AOK-Workstation's own compiler flags, so it corresponds to
   the `-O2` variants (`bmm2`/`bmt2`). Against the `-O0` builds it is not a
   like-for-like comparison.

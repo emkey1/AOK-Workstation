@@ -38,6 +38,21 @@
 // Same barrier bmm.c uses: keeps the accumulator opaque so an optimizing
 // build cannot fold the loop into a closed form, while adding no instructions.
 #define KEEP(x) __asm__ volatile("" : "+r"(x))
+// The same for a double, in a register of its own kind: "+r" moved the sum to an
+// integer register and back every time round, five times the work of the loop.
+#if defined(__aarch64__)
+#define KEEP_FP(x) __asm__ volatile("" : "+w"(x))
+#elif defined(__x86_64__) || defined(__SSE2_MATH__)
+#define KEEP_FP(x) __asm__ volatile("" : "+x"(x))
+#elif defined(__i386__)
+#define KEEP_FP(x) __asm__ volatile("" : "+t"(x))
+#elif defined(__riscv_flen)
+#define KEEP_FP(x) __asm__ volatile("" : "+f"(x))
+#elif defined(__powerpc64__)
+#define KEEP_FP(x) __asm__ volatile("" : "+d"(x))
+#else
+#define KEEP_FP(x) __asm__ volatile("" : "+m"(x))
+#endif
 
 #define BENCH_DEFAULT_ITERATIONS 1000000000LL
 #define BENCH_DEFAULT_THREADS    10000
@@ -93,7 +108,7 @@ int native_bmm_main(int argc, char *const argv[], char *const envp[]) {
     double fsum = 0.0;
     for (double i = 0.0; i < (double) iterations; ++i) {
         fsum += i;
-        KEEP(fsum);
+        KEEP_FP(fsum);
     }
     t1 = bench_now();
     native_printf(1, "Floating point sum: %f\n", fsum);
