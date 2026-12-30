@@ -705,7 +705,9 @@ static int sock_poll(struct fd *fd) {
         return through_tun;
     int types = realfs_poll(fd);
     if ((types & POLL_READ) && sock_hears_some(fd)) {
+        sock_hearing(fd, true);
         int heard = sock_ping_heard(fd);
+        sock_hearing(fd, false);
         if (heard == 0)
             types &= ~POLL_READ;
         else if (heard < 0 && fd->socket.host_connect_error == 0)
@@ -869,7 +871,6 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
     struct msghdr dgram_msg = {.msg_iov = dgram_iov, .msg_iovlen = 2};
     bool unix_seqpacket = sock_is_unix_seqpacket(fd);
     struct unix_seqpacket_hdr seq_hdr = {};
-    const bool host_ping = sock_hears_some(fd);
     ssize_t res = net_stack_ready(fd, !socket_call_is_blocking(fd, 0));
     if (res < 0)
         return res;
@@ -878,6 +879,10 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
     socket_force_host_nonblock(fd);
     TASK_MAY_BLOCK {
         while (1) {
+            // (Asked each time round: a rule may come while this waits.)
+            const bool host_ping = sock_hears_some(fd);
+            if (host_ping)
+                sock_hearing(fd, true);
             errno = 0;
             if (unix_dgram) {
                 res = recvmsg(fd->real_fd, &dgram_msg, 0);
@@ -892,6 +897,8 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
             } else {
                 res = read(fd->real_fd, buf, size);
             }
+            if (host_ping)
+                sock_hearing(fd, false);
             if (res >= 0)
                 break;
             if (sock_io_drop_peer_gone(fd, &peer_gone_dropped))

@@ -178,6 +178,7 @@ struct fd {
             // What the machine's own socket is to a tun beside the host's
             // interfaces (fs/sock/net_main.c).
             struct net_main_sock *_Atomic net_main;
+            _Atomic uint32_t net_hears;     // its number in fs/net_fwd.c, or 0
             int domain;
             int type;
             int protocol;

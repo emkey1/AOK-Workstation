@@ -146,8 +146,8 @@ raw_input(struct pbuf *p, struct netif *inp)
   if (IP_HDR_GET_VERSION(p->payload) == 6)
 #endif /* LWIP_IPV4 */
   {
-    struct ip6_hdr *ip6hdr = (struct ip6_hdr *)p->payload;
-    proto = IP6H_NEXTH(ip6hdr);
+    /* AOK: not the first header's, which may be of options or a fragment */
+    proto = ip_data.current_ip6_proto;
   }
 #if LWIP_IPV4
   else

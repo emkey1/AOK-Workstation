@@ -42,6 +42,7 @@ struct net_nf_flow {
     uint32_t uid, gid;
     bool has_owner;
     size_t len;
+    bool look;                          // it will be asked about again: not counted yet
     // As it was sent, before anything was made of it.
     uint8_t first_src[16], first_dst[16];
     uint16_t first_sport, first_dport;

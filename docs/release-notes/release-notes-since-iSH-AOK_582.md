@@ -48,3 +48,12 @@
   question came by, and a program in a private network can bind to one
   (`SO_BINDTODEVICE`), which was refused. This is for servers such as `dnsmasq`; busybox's
   `udhcpd` needs a kind of socket that is still missing.
+- **Firewall rules on `input` hold.** `nft add rule inet filter input tcp dport 2222 drop`
+  was accepted and did nothing: the port still answered to the local network, over
+  Tailscale and on the device itself. If you have such rules from an earlier build, the
+  ports they name were open. Rules on `output` and `forward` worked. Two differences from
+  Linux remain. A dropped TCP connection from outside is cut off at once instead of getting
+  no answer, and pings to the device's own address are still answered, by iOS.
+- **UDP over IPv6 with extension headers arrives** on a tun or a tap. It was lost.
+- **An answer by loopback in a private network is no longer lost** when an IPv4 program asks
+  a server that listens on IPv6 and IPv4 with one socket.

@@ -16,6 +16,7 @@
 
 #pragma GCC diagnostic ignored "-Wunused-function"
 
+static int nft_family = NFPROTO_IPV4;
 static char batch[262144];
 static size_t batch_len;
 static struct nlmsghdr *batch_msg;
@@ -84,13 +85,13 @@ static int batch_send(void) {
 }
 
 static void nft_table(int msg, const char *table) {
-    msg_begin(msg | NFNL_SUBSYS_NFTABLES << 8, (msg == NFT_MSG_NEWTABLE ? NLM_F_CREATE : 0) | NLM_F_ACK, NFPROTO_IPV4, 0);
+    msg_begin(msg | NFNL_SUBSYS_NFTABLES << 8, (msg == NFT_MSG_NEWTABLE ? NLM_F_CREATE : 0) | NLM_F_ACK, nft_family, 0);
     put_str(NFTA_TABLE_NAME, table);
     msg_end();
 }
 
 static void nft_chain(const char *table, const char *chain, const char *type, int hook, int prio) {
-    msg_begin(NFT_MSG_NEWCHAIN | NFNL_SUBSYS_NFTABLES << 8, NLM_F_CREATE | NLM_F_ACK, NFPROTO_IPV4, 0);
+    msg_begin(NFT_MSG_NEWCHAIN | NFNL_SUBSYS_NFTABLES << 8, NLM_F_CREATE | NLM_F_ACK, nft_family, 0);
     put_str(NFTA_CHAIN_TABLE, table);
     put_str(NFTA_CHAIN_NAME, chain);
     struct nlattr *h = nest(NFTA_CHAIN_HOOK);
@@ -103,7 +104,7 @@ static void nft_chain(const char *table, const char *chain, const char *type, in
 
 static struct nlattr *rule_list;
 static void rule_begin(const char *table, const char *chain) {
-    msg_begin(NFT_MSG_NEWRULE | NFNL_SUBSYS_NFTABLES << 8, NLM_F_CREATE | NLM_F_APPEND | NLM_F_ACK, NFPROTO_IPV4, 0);
+    msg_begin(NFT_MSG_NEWRULE | NFNL_SUBSYS_NFTABLES << 8, NLM_F_CREATE | NLM_F_APPEND | NLM_F_ACK, nft_family, 0);
     put_str(NFTA_RULE_TABLE, table);
     put_str(NFTA_RULE_CHAIN, chain);
     rule_list = nest(NFTA_RULE_EXPRESSIONS);

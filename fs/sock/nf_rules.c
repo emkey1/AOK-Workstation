@@ -793,6 +793,8 @@ static int32_t chain_ask(struct asked *ask, const struct nf_chain *chain, int de
                     break;
                 }
                 case OP_COUNTER:
+                    if (flow->look)
+                        break;
                     atomic_fetch_add(&expr->packets, 1);
                     atomic_fetch_add(&expr->bytes, flow->len);
                     break;
@@ -914,7 +916,7 @@ enum net_nf_verdict nf_ruleset_ask(const struct nf_ruleset *set, enum net_nf_hoo
         int32_t said = chain_ask(&ask, chain, 0);
         if (said == NFT_CONTINUE_) {
             said = (int32_t) chain->policy;
-            if (chain->counted) {
+            if (chain->counted && !flow->look) {
                 atomic_fetch_add(&chain->packets, 1);
                 atomic_fetch_add(&chain->bytes, flow->len);
             }

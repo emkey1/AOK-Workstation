@@ -1828,6 +1828,7 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
     // error path needs it (a timed accept is never restarted).
     bool has_deadline = false;
     struct timespec deadline = {0};
+another:
     if (!sock->socket.listening) {
         // Not a listening socket: the host accept() fails immediately
         // (EINVAL/EOPNOTSUPP) and can never block, so take the direct path.
@@ -1868,8 +1869,9 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
         socklen_t rcvtimeo_len = sizeof(rcvtimeo);
         if (getsockopt(sock->real_fd, SOL_SOCKET, SO_RCVTIMEO, &rcvtimeo, &rcvtimeo_len) < 0)
             rcvtimeo = (struct timeval) {0, 0};
+        const bool waited = has_deadline;
         has_deadline = !guest_nonblock && (rcvtimeo.tv_sec != 0 || rcvtimeo.tv_usec != 0);
-        if (has_deadline)
+        if (has_deadline && !waited)
             deadline = timed_wait_deadline((struct timespec) {rcvtimeo.tv_sec, (long) rcvtimeo.tv_usec * 1000});
 
         // A SIGUSR1 poke alone is NOT enough to wake this sleep. SIGUSR1 does
@@ -2035,6 +2037,16 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
             mapped = has_deadline ? signal_eintr_no_restart(mapped)
                                   : signal_restart_or_eintr(mapped);
         return mapped;
+    }
+
+    // One that the packet filter drops was never here. (The host has said hello for us
+    // already, so what the other side sees is that it is cut off.)
+    if (net_main_refuses(sock, client, sockaddr)) {
+        const struct linger now = {.l_onoff = 1};
+        (void) setsockopt(client, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
+        close(client);
+        sockaddr_len = sizeof(sockaddr);
+        goto another;
     }
 
     // BSD accepted sockets inherit O_NONBLOCK from the listener (which is
@@ -3083,7 +3095,6 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
-    const bool host_ping = sock_hears_some(sock);
     const size_t peek_skip = sock_peek_offset(sock, host_flags);
     TASK_MAY_BLOCK {
         while (1) {
@@ -3099,7 +3110,9 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
             // take EINTR there for a dead peer (Xwayland dropped its window
             // manager this way, and labwc crashed). The host socket is
             // non-blocking, so the call cannot sleep for a poke to end.
-            bool host_call_guarded = !unix_seqpacket && socket_call_is_blocking(sock, real_flags);
+            // (Asked each time round: a rule may come while this waits.)
+            const bool host_ping = sock_hears_some(sock);
+            bool host_call_guarded = !unix_seqpacket && !host_ping && socket_call_is_blocking(sock, real_flags);
             if (host_call_guarded && !socket_blocking_syscall_begin(&oldmask)) {
                 // A failed begin may be nothing but an unwound host SIGUSR1
                 // poke, with no guest signal behind it -- the case fs/real.c's
@@ -3117,6 +3130,8 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                 errno = 0;
                 break;
             }
+            if (host_ping)
+                sock_hearing(sock, true);
             errno = 0;
             if (unix_seqpacket) {
                 struct iovec room = {.iov_base = buffer, .iov_len = recv_cap};
@@ -3143,6 +3158,8 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                                sockaddr_addr != 0 ? (void *) sockaddr : NULL,
                                sockaddr_len_addr != 0 ? &sockaddr_len : NULL);
             }
+            if (host_ping)
+                sock_hearing(sock, false);
             if (host_call_guarded)
                 socket_blocking_syscall_end();
             if (res >= 0) {

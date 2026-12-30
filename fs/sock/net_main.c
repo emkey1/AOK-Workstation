@@ -479,16 +479,23 @@ static void own_address(struct fd *sock, bool v6, const struct sockaddr_storage 
 
 // Whether there is anything here that is not the host's alone.
 static bool main_has(void) {
-    return net_vif_main() || net_nf_any(NULL, NET_NF_OUTPUT);
+    return net_vif_main() || net_nf_any(NULL, NET_NF_OUTPUT) || net_nf_any(NULL, NET_NF_INPUT);
+}
+
+// Whether the rules have anything to say of what goes by the host. (A datagram is let in
+// by who hears it, and a connection that will not be is not made.)
+static bool main_asks(bool tcp) {
+    return net_nf_any(NULL, NET_NF_OUTPUT) || (tcp && net_nf_any(NULL, NET_NF_INPUT));
 }
 
 // Where it comes to from there. `err` is what main_way said, and the answer then is
 // NET_MAIN_HOSTS too for one that goes by the host as if there were no rules.
 static int main_path(const struct fd *sock, int err, uint8_t protocol, const struct net_vif_way *way, struct net_fwd_path *path) {
-    if (err == NET_MAIN_HOSTS && !net_nf_any(NULL, NET_NF_OUTPUT))
+    if (err == NET_MAIN_HOSTS && !main_asks(protocol == IPPROTO_TCP))
         return err;
     const bool hosts = err == NET_MAIN_HOSTS;
-    const struct net_fwd_who who = net_fwd_own(sock->socket.so_mark, hosts ? 0 : way->oif);
+    struct net_fwd_who who = net_fwd_own(sock->socket.so_mark, hosts ? 0 : way->oif);
+    who.by_host = hosts;
     err = net_fwd_walk(path, protocol, &who);
     if (!hosts)
         return err;
@@ -597,7 +604,7 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
     own_address(sock, v6, &host, src, &own_port);
     struct net_vif_way way = {0};
     int err = main_way(sock, v6, dst, src, 0, &way);
-    if (err == NET_MAIN_HOSTS && (sock_is_icmp(sock) || port == 0 || !net_nf_any(NULL, NET_NF_OUTPUT)))
+    if (err == NET_MAIN_HOSTS && (sock_is_icmp(sock) || port == 0 || !main_asks(tcp)))
         return 0;
     *result = err;
     if (err < 0)
@@ -708,6 +715,89 @@ bool net_main_accepting(const struct fd *listener, void *addr, uint_t *addr_len,
     *host_port = net_main_port(addr);
     net_emul_write_addr(listener, addr, addr_len, ends->v6, ends->far, ends->far_port);
     return true;
+}
+
+// Who sent it, to which address and port of ours, and by which interface. False for what
+// comes by a tun or from a private network, which was asked about on its way.
+static bool host_came(struct fd *sock, bool tcp, int host, const void *from, struct net_stack_ends *came) {
+    struct net_main_ends named;
+    const struct sockaddr *sa = from;
+    if ((sa->sa_family != AF_INET && sa->sa_family != AF_INET6) || name_of(tcp, from, &named, false))
+        return false;
+    memset(came, 0, sizeof(*came));
+    came->v6 = net_emul_addr_bytes(from, came->src);
+    came->sport = net_main_port(from);
+    struct sockaddr_storage here;
+    socklen_t len = sizeof(here);
+    memset(&here, 0, sizeof(here));
+    (void) getsockname(host, (struct sockaddr *) &here, &len);
+    uint8_t own[16];
+    came->dport = net_main_port(&here);
+    own_address(sock, came->v6, &here, own, &came->dport);
+    struct host_reach reach = {0};
+    const bool lo = addr_loopback(came->v6, came->src), reached = !lo && host_reaches(came->v6, came->src, &reach);
+    came->oif = lo || (reached && reach.own) ? NET_NS_LO_INDEX : (int) reach.ifindex;
+    if (net_emul_addr_bytes(&here, came->dst) != came->v6 || addr_none(came->dst))
+        memcpy(came->dst, came->oif == NET_NS_LO_INDEX ? came->src : reach.src, 16);
+    return true;
+}
+
+bool net_main_refuses(struct fd *listener, int host, const void *from) {
+    struct net_stack_ends came;
+    return net_nf_any(NULL, NET_NF_HOOKS) && sock_is_ours(listener) && host_came(listener, true, host, from, &came) &&
+        net_fwd_arrives(&came, IPPROTO_TCP, 0) < 0;
+}
+
+bool net_main_asks(const struct fd *sock) {
+    return (net_nf_any(NULL, NET_NF_INPUT) || net_nf_any(NULL, NET_NF_PREROUTING)) && sock_is_ours(sock) && sock_is_udp(sock);
+}
+
+static uint32_t sock_hears(struct fd *sock) {
+    static _Atomic uint32_t last;
+    uint32_t hears = atomic_load(&sock->socket.net_hears);
+    if (hears != 0)
+        return hears;
+    while ((hears = atomic_fetch_add(&last, 1) + 1) == 0)
+        ;
+    uint32_t none = 0;
+    return atomic_compare_exchange_strong(&sock->socket.net_hears, &none, hears) ? hears : none;
+}
+
+int net_main_heard(struct fd *sock) {
+    while (true) {
+        struct sockaddr_storage from;
+        char byte;
+        struct iovec iov = {.iov_base = &byte, .iov_len = 1};
+        struct msghdr one = {.msg_name = &from, .msg_namelen = sizeof(from), .msg_iov = &iov, .msg_iovlen = 1};
+        memset(&from, 0, sizeof(from));
+        const ssize_t n = recvmsg(sock->real_fd, &one, MSG_PEEK | MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            return errno == EAGAIN ? 0 : -1;
+        struct net_stack_ends came;
+        if (!host_came(sock, false, sock->real_fd, &from, &came) || net_fwd_arrives(&came, IPPROTO_UDP, sock_hears(sock)) == 0)
+            return 1;
+        (void) recv(sock->real_fd, &byte, 1, MSG_DONTWAIT);
+    }
+}
+
+void net_main_said(struct fd *sock, const struct msghdr *msg) {
+    if (!net_main_asks(sock))
+        return;
+    struct sockaddr_storage peer;
+    socklen_t len = sizeof(peer);
+    const void *to = msg->msg_name;
+    if (to == NULL) {
+        if (getpeername(sock->real_fd, (struct sockaddr *) &peer, &len) < 0)
+            return;
+        to = &peer;
+    }
+    uint8_t dst[16];
+    const bool v6 = net_emul_addr_bytes(to, dst);
+    if (addr_none(dst))
+        loopback_bytes(v6, dst);
+    net_fwd_said(sock_hears(sock), v6, dst, net_main_port(to));
 }
 
 void net_main_accepted(struct fd *sock, const struct net_main_ends *ends, uint16_t host_port) {

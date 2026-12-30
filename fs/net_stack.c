@@ -1714,6 +1714,35 @@ static struct net_stack_ends ends_back(const struct net_stack_ends *ends);
 static struct flow *flow_find(uint8_t protocol, const struct net_stack_ends *ends, bool *answer);
 static void flow_answer(struct flow *flow, const void *data, size_t len);
 
+// Every TCP packet is here before lwIP has it: whole, and behind whatever headers. When it
+// is somebody who wants to connect, the rules are asked, and lwIP is to have a listener.
+static u8_t tcp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *p, const ip_addr_t *UNUSED(addr)) {
+    struct stack_if *nif = ip_current_input_netif()->state;
+    const u16_t at = ip_current_header_tot_len();
+    struct tcp_hdr header;
+    if (p->tot_len < at + TCP_HLEN || pbuf_copy_partial(p, &header, TCP_HLEN, at) != TCP_HLEN ||
+            (TCPH_FLAGS(&header) & (TCP_SYN | TCP_ACK | TCP_RST)) != TCP_SYN)
+        return 0;
+    struct net_stack_ends came = {.ns = nif->link->ns, .oif = nif->link->index, .sport = header.src, .dport = header.dest};
+    came.v6 = from_ip(came.src, ip_current_src_addr());
+    from_ip(came.dst, ip_current_dest_addr());
+    // (Asked again by one that did not hear the answer.)
+    for (const struct tcp_pcb *pcb = tcp_active_pcbs; pcb != NULL; pcb = pcb->next)
+        if (pcb->local_port == lwip_ntohs(came.dport) && pcb->remote_port == lwip_ntohs(came.sport) && pcb->netif_idx == netif_get_index(&nif->nif) &&
+                ip_addr_eq(&pcb->remote_ip, ip_current_src_addr()) && ip_addr_eq(&pcb->local_ip, ip_current_dest_addr()))
+            return 0;
+    const int said = net_fwd_arrives(&came, IP_PROTO_TCP, 0);
+    if (said < 0) {
+        if (said == _ECONNREFUSED)
+            tcp_rst_netif(&nif->nif, 0, lwip_ntohl(header.seqno) + 1, ip_current_dest_addr(), ip_current_src_addr(),
+                    lwip_ntohs(came.dport), lwip_ntohs(came.sport));
+        pbuf_free(p);
+        return 1;
+    }
+    listener_sync(nif, came.v6, came.dst, came.dport);
+    return 0;
+}
+
 // lwIP hands every datagram here first: `p` is the whole packet, headers and
 // all. 0 leaves it to lwIP, which has nobody for it and says so.
 static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *p, const ip_addr_t *UNUSED(addr)) {
@@ -1741,6 +1770,14 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
     struct flow *flow = atomic_load(&n_flows) != 0 ? flow_find(IP_PROTO_UDP, &came, &answer) : NULL;
     if (!answer)
         flow = NULL;
+    // (One that is refused goes on to lwIP, which has nobody for it and says so.)
+    const int said = flow != NULL ? 0 : net_fwd_arrives(&came, IP_PROTO_UDP, 0);
+    if (said == _ECONNREFUSED)
+        return 0;
+    if (said < 0) {
+        pbuf_free(p);
+        return 1;
+    }
     if (flow != NULL ? false : ends.ns == NULL ? !net_main_dgram_binding(ends.v6, ends.src, ends.sport, ends.dst, ends.dport, ends.oif, &in, &to_len) :
             !net_emul_dgram_binding(ends.ns, ends.v6, ends.src, ends.sport, ends.oif, &to, &to_len))
         return 0;
@@ -2472,6 +2509,18 @@ static u8_t icmp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf 
     bool v6 = from_ip(from, ip_current_src_addr());
     from_ip(to, ip_current_dest_addr());
     const uint8_t type = scratch[0], code = scratch[1];
+    // Who pings is asked about. (Not errors, which are about what was sent, nor who asks
+    // for a hardware address: with that away, so is the link.)
+    if (type == (v6 ? 128 : 8)) {
+        struct net_stack_ends came = {.ns = link->ns, .oif = link->index, .v6 = v6};
+        memcpy(came.src, from, 16);
+        memcpy(came.dst, to, 16);
+        memcpy(&came.sport, scratch + 4, 2);
+        if (net_fwd_arrives(&came, v6 ? IP6_NEXTH_ICMP6 : IP_PROTO_ICMP, 0) < 0) {
+            pbuf_free(p);
+            return 1;
+        }
+    }
     bool final;
     int error = icmp_errno(v6, type, code, &final);
     if (v6 && link->tap) {
@@ -2583,8 +2632,7 @@ static bool source_valid(const struct link *link, uint32_t src, uint32_t dst) {
     return link->n_ifs > 1 || (dst != IPADDR_BROADCAST && (to[0] & 0xf0) != 224);
 }
 
-// The interface an IP packet is for, and a listener for it if it opens a
-// connection.
+// The interface an IP packet is for.
 static struct stack_if *ip_for(struct link *link, const uint8_t *ip, size_t len) {
     if (len < 20)
         return NULL;
@@ -2598,13 +2646,6 @@ static struct stack_if *ip_for(struct link *link, const uint8_t *ip, size_t len)
     memcpy(ends, ip + 12, sizeof(ends));
     if (nif == NULL || (!v6 && !source_valid(link, ends[0], ends[1])))
         return NULL;
-    const size_t header = v6 ? 40 : (size_t) (ip[0] & 15) * 4;
-    const bool tcp = v6 ? ip[6] == IP_PROTO_TCP : ip[9] == IP_PROTO_TCP && ((ip[6] & 0x1f) | ip[7]) == 0;
-    if (tcp && len >= header + TCP_HLEN && (ip[header + 13] & (TCP_SYN | TCP_ACK | TCP_RST)) == TCP_SYN) {
-        uint16_t port;
-        memcpy(&port, ip + header + 2, 2);
-        listener_sync(nif, v6, dst, port);
-    }
     return nif;
 }
 
@@ -2909,14 +2950,17 @@ static bool stack_start(void) {
     }
     lwip_init();
     struct raw_pcb *raw = raw_new_ip_type(IPADDR_TYPE_ANY, IP_PROTO_UDP);
+    struct raw_pcb *tcp = raw_new_ip_type(IPADDR_TYPE_ANY, IP_PROTO_TCP);
     struct raw_pcb *icmp = raw_new_ip_type(IPADDR_TYPE_V4, IP_PROTO_ICMP);
     struct raw_pcb *icmp6 = raw_new_ip_type(IPADDR_TYPE_V6, IP6_NEXTH_ICMP6);
-    if (raw == NULL || icmp == NULL || icmp6 == NULL)
+    if (raw == NULL || tcp == NULL || icmp == NULL || icmp6 == NULL)
         return false;
     raw_recv(raw, udp_in, NULL);
+    raw_recv(tcp, tcp_in, NULL);
     raw_recv(icmp, icmp_in, NULL);
     raw_recv(icmp6, icmp_in, NULL);
     raw_bind(raw, IP_ANY_TYPE);
+    raw_bind(tcp, IP_ANY_TYPE);
     raw_bind(icmp, IP4_ADDR_ANY);
     raw_bind(icmp6, IP6_ADDR_ANY);
     // None of the guest's signals are for it.

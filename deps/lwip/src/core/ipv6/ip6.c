@@ -1051,6 +1051,7 @@ options_done:
 
 #if LWIP_RAW
   /* p points to IPv6 header again for raw_input. */
+  ip_data.current_ip6_proto = *nexth; /* AOK */
   pbuf_add_header_force(p, hlen_tot);
   /* raw input did not eat the packet? */
   raw_status = raw_input(p, inp);

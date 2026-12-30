@@ -9,7 +9,8 @@
 // packets: the way is walked once, when a connection is made, and what it comes to
 // is joined to its beginning (fs/net_stack.c). An answer goes back by the same
 // join, and is asked about nowhere: what Linux's connection tracking does with
-// `ct state established` is so for every connection.
+// `ct state established` is so for every connection. Datagrams have no connection,
+// and who has written to whom is remembered for a while (fs/net_fwd.c).
 
 #include "fs/net_stack.h"
 
@@ -29,6 +30,7 @@ struct net_fwd_who {
     bool has_owner;
     int oif;            // the link it is kept to, 0 for any
     bool arrives;       // from outside, by the host's interface `oif`
+    bool by_host;       // the host carries it, and who hears it asks net_fwd_arrives
 };
 
 struct net_fwd_path {
@@ -45,6 +47,12 @@ struct net_fwd_path {
 // address; _ECONNREFUSED for a rule that says so; _EPERM for one that drops it as it
 // is sent, and _ETIMEDOUT for one that does later on.
 int net_fwd_walk(struct net_fwd_path *path, uint8_t protocol, const struct net_fwd_who *who);
+// What the rules of its namespace say of one that has come, by the link `came->oif`, to
+// an address there: 0, _ECONNREFUSED or _ETIMEDOUT, as above. `hears` is 0, or the socket
+// that a datagram is for whose own address is not known (net_fwd_said).
+int net_fwd_arrives(const struct net_stack_ends *came, uint8_t protocol, uint32_t hears);
+// The socket `hears` has sent a datagram there, and what comes from there answers it.
+void net_fwd_said(uint32_t hears, bool v6, const uint8_t *to, uint16_t port);
 // The calling task's own, for a socket with this mark.
 struct net_fwd_who net_fwd_own(uint32_t mark, int oif);
 

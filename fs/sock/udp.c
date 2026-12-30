@@ -385,6 +385,7 @@ ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags) {
         errno = 0;      // (an error is the guest's already)
         return through_tun;
     }
+    net_main_said(sock, msg);
     ssize_t res = sendmsg(sock->real_fd, msg, flags);
     if (res < 0 && errno == EISCONN && msg->msg_name != NULL && sock_is_udp(sock) && !sock->socket.net_emul)
         res = send_past_peer(sock, msg, flags);

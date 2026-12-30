@@ -172,9 +172,10 @@ tailscaled >/var/log/tailscaled.log 2>&1 &
 tailscale up --hostname=my-ipad --netfilter-mode=off    # prints a link: open it to sign in
 ```
 
-`--netfilter-mode=off` is needed once, and remembered: there is no firewall in
-the guest for Tailscale to add its rules to, and it does not set up name
-resolution until that is settled. (`tailscale set --netfilter-mode=off` does it
+`--netfilter-mode=off` is needed once, and remembered: it keeps Tailscale from
+adding firewall rules of its own, which has not been made to work here, and it
+does not set up name resolution until that is settled. Rules you add yourself hold
+for what comes over Tailscale; see [below](#a-firewall). (`tailscale set --netfilter-mode=off` does it
 for a login you have already.)
 
 On Devuan the package brings `iptables`, which cannot start here either, and
@@ -227,6 +228,31 @@ tailscaled --tun=userspace-networking \
 Services then see every caller as `127.0.0.1`, and a program has to be told of
 the proxy: `ALL_PROXY=socks5h://localhost:1055` for those that read it, and
 `ssh -o ProxyCommand='tailscale nc %h %p' user@host` for `ssh`.
+
+## A firewall
+
+`nft`, and the `iptables` of Alpine and Devuan, which is nftables underneath, set
+rules for what comes in and goes out. As root:
+
+```sh
+nft add table inet filter
+nft 'add chain inet filter input { type filter hook input priority 0; policy drop; }'
+nft add rule inet filter input ct state established,related accept
+nft add rule inet filter input iifname lo accept
+nft add rule inet filter input tcp dport 2222 accept
+```
+
+Now only port 2222 can be reached, from the local network and over Tailscale. Your
+own programs still get the answers to what they ask.
+
+- **Up to build 581, `input` rules were accepted and did nothing** for what came
+  from outside.
+- **They are about the guest's programs.** The device's own services, and its answers
+  to `ping`, are iOS's.
+- **A dropped TCP connection is cut off at once.** On Linux the caller would wait for
+  an answer that never comes; here iOS has already said hello.
+- **They last until you leave the app for good.** Like on Linux, rules are gone after a
+  restart; put them in a file and load it with `nft -f`.
 
 ## Sandboxes: a network of their own
 

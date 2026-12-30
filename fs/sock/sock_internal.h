@@ -970,8 +970,11 @@ int sock_ping_named(struct fd *sock, uint16_t id);
 // What it is about to send, made what Linux would send, or refused.
 int sock_ping_request(struct fd *sock, const struct iovec *iov, size_t count);
 // Whether the next message to be received is one of its replies: 1 or 0, or -1
-// with errno. What it would not have heard on Linux is dropped.
+// with errno. What it would not have heard on Linux is dropped. So for a UDP socket
+// that the packet filter has rules about (net_main_heard).
 int sock_ping_heard(struct fd *sock);
+// Around that and the receive that has what it saw. (Neither blocks.)
+void sock_hearing(const struct fd *sock, bool begin);
 // sendmsg(2) on a UDP socket's host one, with what Linux does and it does not.
 ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags);
 void udp_host_buffers_init(struct fd *sock);

@@ -147,7 +147,9 @@ its first packet would take, namespace by namespace, by each one's routes and pa
 each one's nftables rules, which may translate or drop it, and then the two ends are
 joined directly. It costs nothing per byte, and it is where the gap is: a rule is
 asked once for each connection, never for what follows, and a counter counts
-connections. `iptables` works because Alpine's and Debian's are nftables underneath.
+connections. What arrives from outside is asked about where it is first heard of: in the
+IP stack for a tun, at `accept()` for a connection the host has taken, and as a datagram
+is received. `iptables` works because Alpine's and Debian's are nftables underneath.
 Beside bridges, veths and dummies there are, since 580, tuns and taps, with which
 pasta connects a namespace to the machine's network without root (Section 19.8).
 

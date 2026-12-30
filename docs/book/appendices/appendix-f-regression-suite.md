@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-883 C programs in `tests/manual/`, of which **819 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+885 C programs in `tests/manual/`, of which **821 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -155,7 +155,7 @@ does not say what it is for.
 | `epoll_quiet_set.c` | yes | epoll_quiet_set: an epoll set of many quiet files and one busy one, which is what wineserver, a web server and every event loop with idle... |
 | `epoll_takes_turns.c` | yes | epoll_wait with room for a few of many ready files goes round all of them. |
 | `evdev_gamepad.c` | yes | The virtual gamepad as an evdev device: /dev/input/event0 (13:64) and its /sys/class/input description, as a game finds and reads it. |
-| `evdev_hotplug.c` | yes | Gamepads that come and go, and one worked from two places at once: a second pad's node, sysfs entries and events, what its readers see when it is unplugged, and how two sources share a button, a stick and a trigger. |
+| `evdev_hotplug.c` | yes | Gamepads that come and go, and one worked from two places at once. |
 | `eventfd_interrupt.c` | yes | A signal interrupting a blocked eventfd read or poll: EINTR without SA_RESTART, the read restarted with it, on the main thread and on a waiter thread. |
 | `exec_cred_ids.c` | yes | exec_cred_ids.c -- what an exec leaves in the saved and filesystem ids, and in AT_SECURE, set-id file or not. |
 | `exec_de_thread.c` | yes | execve from a non-leader thread (Linux's de_thread). |
@@ -380,6 +380,7 @@ does not say what it is for.
 | `netns_basic.c` | yes | Network namespaces: a network of a process's own -- which, for a sandbox, means none. |
 | `netns_routes.c` | yes | The addresses and routes of a private network namespace, as iproute2, ifconfig and a VPN's client set them: a far end, a broadcast address and a... |
 | `netns_veth.c` | yes | A second interface in a network namespace: veth pairs and dummy links. |
+| `nf_input.c` | yes | What the packet filter's `input` rules say holds for all that arrives: by a tun, over IPv4 and IPv6, whole, behind options and in fragments; and... |
 | `nft_rule_limits.c` | yes | nf_tables rules that are wrong, or endless, or many: what an ordinary user may send from a user namespace of their own, by hand, since nft sends... |
 | `nonblock_flips.c` | yes | O_NONBLOCK turned on and off by one thread while another reads or writes the same pipe or socket: the call waits or says EAGAIN by the flag as it... |
 | `notify_parent_cldstop.c` | yes | notify_parent_cldstop.c -- a child's stop and continue, and a tracee's ptrace stops, are announced with SIGCHLD, whatever signal the child was... |

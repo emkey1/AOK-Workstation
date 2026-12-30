@@ -77,6 +77,14 @@ bool net_main_name(uint16_t host_port, const struct net_main_ends *ends);
 // those, and then `addr` is made whom it is from. And its socket, once there is one.
 bool net_main_accepting(const struct fd *listener, void *addr, uint_t *addr_len,
         struct net_main_ends *ends, uint16_t *host_port);
+// Do the rules turn away the connection `host` that `listener` has accepted from there?
+bool net_main_refuses(struct fd *listener, int host, const void *from);
+// Whether a UDP socket's datagrams from the host are asked about; and whether there is one
+// to be received, as sock_ping_heard has it: those the rules drop are taken out.
+bool net_main_asks(const struct fd *sock);
+int net_main_heard(struct fd *sock);
+// It sends this by the host: what answers it is let in.
+void net_main_said(struct fd *sock, const struct msghdr *msg);
 void net_main_accepted(struct fd *sock, const struct net_main_ends *ends, uint16_t host_port);
 void net_main_unname(bool tcp, bool v6, uint16_t host_port);
 void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, int error);

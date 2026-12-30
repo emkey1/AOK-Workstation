@@ -131,6 +131,10 @@ struct ip_globals
 #endif /* LWIP_IPV6 */
   /** Total header length of current_ip4/6_header (i.e. after this, the UDP/TCP header starts) */
   u16_t current_ip_header_tot_len;
+#if LWIP_IPV6
+  /** AOK: what comes after an IPv6 packet's headers, all of them */
+  u8_t current_ip6_proto;
+#endif /* LWIP_IPV6 */
   /** Source IP address of current_header */
   ip_addr_t current_iphdr_src;
   /** Destination IP address of current_header */

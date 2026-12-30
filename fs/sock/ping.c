@@ -34,6 +34,19 @@ static int raw_heard(struct fd *sock) {
     }
 }
 
+// One looks at a time, and has what it saw: another may not take it first, and leave
+// one that has not been looked at.
+void sock_hearing(const struct fd *sock, bool begin) {
+    static pthread_mutex_t turns[16] = {
+        [0 ... 15] = PTHREAD_MUTEX_INITIALIZER,
+    };
+    pthread_mutex_t *turn = &turns[((uintptr_t) sock >> 6) % 16];
+    if (begin)
+        pthread_mutex_lock(turn);
+    else
+        pthread_mutex_unlock(turn);
+}
+
 #if !defined(__APPLE__)
 
 bool sock_is_host_ping(const struct fd *UNUSED(sock)) {
@@ -41,6 +54,8 @@ bool sock_is_host_ping(const struct fd *UNUSED(sock)) {
 }
 
 bool sock_hears_some(struct fd *sock) {
+    if (net_main_asks(sock))
+        return true;
     return sock->socket.type == SOCK_RAW_ && sock->socket.icmp6_filter_valid && !sock->socket.net_emul && sock_is_icmp(sock);
 }
 
@@ -53,6 +68,8 @@ int sock_ping_request(struct fd *UNUSED(sock), const struct iovec *UNUSED(iov), 
 }
 
 int sock_ping_heard(struct fd *sock) {
+    if (sock_is_udp(sock))
+        return net_main_heard(sock);
     return raw_heard(sock);
 }
 
@@ -63,7 +80,7 @@ bool sock_is_host_ping(const struct fd *sock) {
 }
 
 bool sock_hears_some(struct fd *sock) {
-    if (sock_is_host_ping(sock))
+    if (sock_is_host_ping(sock) || net_main_asks(sock))
         return true;
     return sock->socket.type == SOCK_RAW_ && sock->socket.domain == AF_INET6_ && sock->real_fd >= 0 &&
         !sock->socket.net_emul && sock_is_icmp(sock) &&
@@ -134,6 +151,8 @@ int sock_ping_request(struct fd *sock, const struct iovec *iov, size_t count) {
 }
 
 int sock_ping_heard(struct fd *sock) {
+    if (sock_is_udp(sock))
+        return net_main_heard(sock);
     if (sock->socket.type == SOCK_RAW_)
         return raw_heard(sock);
     const uint8_t reply = sock->socket.domain == AF_INET6_ ? 129 : 0;

@@ -788,9 +788,8 @@ void net_emul_from_host(const struct fd *sock, void *addr, uint_t *addr_len) {
         }
         unlock(&net_emul_lock);
     }
-    // Where it sent from: loopback in the socket's family, until it is known
-    // to have come across a veth.
-    if (!route_set || net_emul_bytes_loopback(route_v6, src)) {
+    // Where it sent from: loopback in the socket's family, until that is known.
+    if (!route_set || (route_v6 && sock->socket.domain != AF_INET6_)) {
         route_v6 = sock->socket.domain == AF_INET6_;
         memset(src, 0, 16);
         if (route_v6)

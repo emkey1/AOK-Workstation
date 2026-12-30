@@ -1994,14 +1994,15 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
-    const bool host_ping = sock_hears_some(sock);
     const size_t peek_skip = errqueue || (real_flags & MSG_OOB) ? 0 : sock_peek_offset(sock, host_flags);
     TASK_MAY_BLOCK {
         while (1) {
             sigset_t oldmask;
             // Not around a SEQPACKET read, nor a non-blocking call; see
             // sys_recvfrom_common.
-            bool host_call_guarded = !unix_seqpacket && socket_call_is_blocking(sock, real_flags);
+            // (Asked each time round: a rule may come while this waits.)
+            const bool host_ping = sock_hears_some(sock);
+            bool host_call_guarded = !unix_seqpacket && !host_ping && socket_call_is_blocking(sock, real_flags);
             if (host_call_guarded && !socket_blocking_syscall_begin(&oldmask)) {
                 // A stray poke is not an interruption; see sys_recvfrom_common.
                 if (!socket_guest_signal_pending())
@@ -2010,6 +2011,8 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                 errno = 0;
                 break;
             }
+            if (host_ping)
+                sock_hearing(sock, true);
             errno = 0;
             struct msghdr *attempt = resume_iov != NULL ? &resume_msg : host_msg;
             if (errqueue) {
@@ -2030,6 +2033,8 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             } else {
                 res = sock_host_recvmsg(sock, attempt, host_flags);
             }
+            if (host_ping)
+                sock_hearing(sock, false);
             if (host_call_guarded)
                 socket_blocking_syscall_end();
             if (res >= 0) {
