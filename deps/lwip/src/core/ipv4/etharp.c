@@ -534,8 +534,8 @@ etharp_remove_static_entry(const ip4_addr_t *ipaddr)
   LWIP_DEBUGF(ETHARP_DEBUG | LWIP_DBG_TRACE, ("etharp_remove_static_entry: %"U16_F".%"U16_F".%"U16_F".%"U16_F"\n",
               ip4_addr1_16(ipaddr), ip4_addr2_16(ipaddr), ip4_addr3_16(ipaddr), ip4_addr4_16(ipaddr)));
 
-  /* find or create ARP entry */
-  i = etharp_find_entry(ipaddr, ETHARP_FLAG_FIND_ONLY, NULL);
+  /* find or create ARP entry (AOK: of the interface it was added to) */
+  i = etharp_find_entry(ipaddr, ETHARP_FLAG_FIND_ONLY, ip4_route(ipaddr));
   /* bail out if no entry could be found */
   if (i < 0) {
     return (err_t)i;

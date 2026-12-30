@@ -59,6 +59,7 @@
 #include "lwip/nd6.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
+#include "lwip/prot/iana.h"
 #include "lwip/raw.h"
 #include "lwip/timeouts.h"
 #include "lwip/udp.h"
@@ -1260,7 +1261,7 @@ int net_stack_connect_path(struct fd *sock, const struct net_fwd_path *path, boo
         uint_t len;
         conn->relay = true;
         conn->into = path->ends;
-        if (!net_emul_listener(path->ends.ns, path->ends.v6, path->ends.dst, path->ends.dport, &un, &len))
+        if (!net_emul_listener(path->ends.ns, path->ends.v6, path->ends.dst, path->ends.dport, path->ends.oif, &un, &len))
             res = _ECONNREFUSED;
         else
             res = conn_open_door(conn, sock) ? 0 : _ENOBUFS;
@@ -1445,8 +1446,8 @@ static bool conn_into(struct conn *conn, const struct net_stack_ends *ends) {
     struct sockaddr_un to, from;
     uint_t to_len, from_len;
     uint32_t id;
-    if (!net_emul_listener(ends->ns, ends->v6, ends->dst, ends->dport, &to, &to_len) ||
-            net_emul_far_bind(ends->v6, ends->src, ends->sport, ends->dst, &id, &from, &from_len) < 0)
+    if (!net_emul_listener(ends->ns, ends->v6, ends->dst, ends->dport, ends->oif, &to, &to_len) ||
+            net_emul_far_bind(ends->v6, ends->src, ends->sport, ends->dst, ends->oif, &id, &from, &from_len) < 0)
         return false;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     bool joined = false;
@@ -1522,7 +1523,7 @@ static void listener_sync(struct stack_if *nif, bool v6, const uint8_t *addr, ui
     struct sockaddr_storage in;
     uint_t len;
     bool wanted = nif->link->ns == NULL ? net_main_listener(v6, addr, port, &in, &len) :
-        net_emul_listener(nif->link->ns, v6, addr, port, &un, &len);
+        net_emul_listener(nif->link->ns, v6, addr, port, nif->link->index, &un, &len);
     if (wanted == (found != NULL))
         return;
     if (!wanted) {
@@ -1603,7 +1604,7 @@ static bool sender_bind_host(struct sender *sender) {
 static struct sender *sender_get(const struct net_stack_ends *ends) {
     struct sender *sender;
     list_for_each_entry(&senders, sender, links) {
-        if (sender->ends.ns == ends->ns && sender->ends.v6 == ends->v6 && sender->ends.dport == ends->dport &&
+        if (sender->ends.ns == ends->ns && sender->ends.oif == ends->oif && sender->ends.v6 == ends->v6 && sender->ends.dport == ends->dport &&
                 (ends->ns != NULL || sender->ends.sport == ends->sport) &&
                 memcmp(sender->ends.dst, ends->dst, 16) == 0 && memcmp(sender->ends.src, ends->src, 16) == 0) {
             list_remove(&sender->links);
@@ -1627,7 +1628,7 @@ static struct sender *sender_get(const struct net_stack_ends *ends) {
     }
     struct sockaddr_un un;
     uint_t len;
-    if (net_emul_far_bind(ends->v6, ends->dst, ends->dport, ends->src, &sender->id, &un, &len) < 0) {
+    if (net_emul_far_bind(ends->v6, ends->dst, ends->dport, ends->src, ends->oif, &sender->id, &un, &len) < 0) {
         free(sender);
         return NULL;
     }
@@ -1696,7 +1697,7 @@ void net_stack_door_close(uint32_t door) {
 int net_stack_udp_here(const struct net_stack_ends *ends, const void *data, size_t len) {
     struct sockaddr_storage to;
     uint_t to_len;
-    if (!net_main_dgram_binding(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, &to, &to_len))
+    if (!net_main_dgram_binding(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, 0, &to, &to_len))
         return _ECONNREFUSED;
     struct net_stack_ends there = {.oif = ends->oif, .v6 = ends->v6, .sport = ends->dport, .dport = ends->sport};
     memcpy(there.src, ends->dst, 16);
@@ -1740,8 +1741,8 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
     struct flow *flow = atomic_load(&n_flows) != 0 ? flow_find(IP_PROTO_UDP, &came, &answer) : NULL;
     if (!answer)
         flow = NULL;
-    if (flow != NULL ? false : ends.ns == NULL ? !net_main_dgram_binding(ends.v6, ends.src, ends.sport, ends.dst, ends.dport, &in, &to_len) :
-            !net_emul_dgram_binding(ends.ns, ends.v6, ends.src, ends.sport, &to, &to_len))
+    if (flow != NULL ? false : ends.ns == NULL ? !net_main_dgram_binding(ends.v6, ends.src, ends.sport, ends.dst, ends.dport, ends.oif, &in, &to_len) :
+            !net_emul_dgram_binding(ends.ns, ends.v6, ends.src, ends.sport, ends.oif, &to, &to_len))
         return 0;
     // (lwIP checks the sum of what it delivers itself, and this it does not.)
     if (header.chksum != 0 || ends.v6) {
@@ -1880,8 +1881,8 @@ static bool datagram_give(const struct net_stack_ends *ends, const void *data, s
     struct sockaddr_un un;
     struct sockaddr_storage in;
     uint_t to_len;
-    if (ends->ns == NULL ? !net_main_dgram_binding(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, &in, &to_len) :
-            !net_emul_dgram_binding(ends->ns, ends->v6, ends->dst, ends->dport, &un, &to_len))
+    if (ends->ns == NULL ? !net_main_dgram_binding(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, ends->oif, &in, &to_len) :
+            !net_emul_dgram_binding(ends->ns, ends->v6, ends->dst, ends->dport, ends->oif, &un, &to_len))
         return false;
     const struct net_stack_ends there = ends_back(ends);
     struct sender *sender = sender_get(&there);
@@ -2555,12 +2556,31 @@ static struct stack_if *link_for(struct link *link, bool v6, const uint8_t *addr
         return addr[0] == 0xff ? link->ifs[0] : NULL;
     ip4_addr_t dst;
     memcpy(&dst.addr, addr, 4);
-    if (ip4_addr_ismulticast(&dst))
-        return link->n_ifs > 1 ? link->ifs[1] : NULL;
+    // (A link with no address hears what is for everybody.)
+    if (ip4_addr_ismulticast(&dst) || dst.addr == IPADDR_ANY || dst.addr == IPADDR_BROADCAST)
+        return link->ifs[link->n_ifs > 1 ? 1 : 0];
     for (int i = 1; i < link->n_ifs; i++)
         if (ip4_addr_isbroadcast(&dst, &link->ifs[i]->nif))
             return link->ifs[i];
     return NULL;
+}
+
+// Whether an IPv4 packet may be from there, as Linux has it (ip_route_input_slow).
+// 0.0.0.0 is a machine that has no address yet, whose DHCP client asks everybody.
+static bool source_valid(const struct link *link, uint32_t src, uint32_t dst) {
+    const uint8_t *from = (const uint8_t *) &src, *to = (const uint8_t *) &dst;
+    if (src == IPADDR_ANY)
+        return dst == IPADDR_BROADCAST || dst == IPADDR_ANY || (to[0] == 224 && to[1] == 0 && to[2] == 0);
+    if (from[0] == 0 || to[0] == 0 || src == IPADDR_BROADCAST || (from[0] & 0xf0) == 224)
+        return false;
+    const ip4_addr_t one = {.addr = src};
+    const struct link *each;
+    list_for_each_entry(&stack_links, each, links)
+        for (int i = 1; each->ns == link->ns && i < each->n_ifs; i++)
+            if (ip4_addr_isbroadcast(&one, &each->ifs[i]->nif))
+                return false;
+    // (Nothing can be sent back by a link with no address, so nothing is heard.)
+    return link->n_ifs > 1 || (dst != IPADDR_BROADCAST && (to[0] & 0xf0) != 224);
 }
 
 // The interface an IP packet is for, and a listener for it if it opens a
@@ -2574,7 +2594,9 @@ static struct stack_if *ip_for(struct link *link, const uint8_t *ip, size_t len)
     uint8_t dst[16] = {0};
     memcpy(dst, ip + (v6 ? 24 : 16), v6 ? 16 : 4);
     struct stack_if *nif = link_for(link, v6, dst);
-    if (nif == NULL)
+    uint32_t ends[2];
+    memcpy(ends, ip + 12, sizeof(ends));
+    if (nif == NULL || (!v6 && !source_valid(link, ends[0], ends[1])))
         return NULL;
     const size_t header = v6 ? 40 : (size_t) (ip[0] & 15) * 4;
     const bool tcp = v6 ? ip[6] == IP_PROTO_TCP : ip[9] == IP_PROTO_TCP && ((ip[6] & 0x1f) | ip[7]) == 0;
@@ -2654,6 +2676,68 @@ out:
     unlock(&stack_lock);
 }
 
+// ---- the ARP table (SIOCSARP and the others) --------------------------------------------
+
+// One that a program tells, as a DHCP server does before it answers a client that has
+// not taken its address yet: as if that had said so itself.
+static void arp_told(struct stack_if *nif, const uint8_t addr[4], const uint8_t mac[6]) {
+    struct etharp_hdr said = {
+        .hwtype = PP_HTONS(LWIP_IANA_HWTYPE_ETHERNET), .proto = PP_HTONS(ETHTYPE_IP),
+        .hwlen = ETH_HWADDR_LEN, .protolen = sizeof(ip4_addr_t), .opcode = PP_HTONS(ARP_REPLY),
+    };
+    memcpy(&said.shwaddr, mac, 6);
+    memcpy(&said.sipaddr, addr, 4);
+    memcpy(&said.dhwaddr, nif->nif.hwaddr, 6);
+    memcpy(&said.dipaddr, nif->addr4, 4);
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, sizeof(said), PBUF_RAM);
+    if (p == NULL)
+        return;
+    pbuf_take(p, &said, sizeof(said));
+    etharp_input(p, &nif->nif);
+}
+
+int net_stack_arp(const struct net_namespace *ns, int index, enum net_stack_arp_call call, const uint8_t addr[4], uint8_t mac[6], bool *permanent) {
+    int res = _ENXIO;
+    ip4_addr_t ip;
+    memcpy(&ip.addr, addr, 4);
+    lock(&stack_lock, 0);
+    struct link *link, *found = NULL;
+    list_for_each_entry(&stack_links, link, links)
+        if (link->ns == ns && link->index == index && link->tap)
+            found = link;
+    if (found != NULL && call == NET_STACK_ARP_SET)
+        res = 0;
+    // (lwIP's table has one for each address of ours that it is written to from.)
+    for (int i = 1; found != NULL && i < found->n_ifs; i++) {
+        struct stack_if *nif = found->ifs[i];
+        struct eth_addr one, *eth;
+        const ip4_addr_t *known;
+        answer_netif = &nif->nif;
+        if (call == NET_STACK_ARP_SET) {
+            memcpy(&one, mac, 6);
+            etharp_add_static_entry(&ip, &one);
+            if (!*permanent) {
+                etharp_remove_static_entry(&ip);
+                arp_told(nif, addr, mac);
+            }
+        } else if (etharp_find_addr(&nif->nif, &ip, &eth, &known) >= 0) {
+            res = 0;
+            one = *eth;
+            memcpy(mac, &one, 6);
+            // (It takes away only what is there for good, and says so by that.)
+            *permanent = etharp_remove_static_entry(&ip) == ERR_OK;
+            if (*permanent == (call == NET_STACK_ARP_GET))
+                etharp_add_static_entry(&ip, &one);
+            if (!*permanent && call == NET_STACK_ARP_DELETE)
+                etharp_remove_static_entry(&ip);
+        }
+        answer_netif = NULL;
+    }
+    stack_settle();
+    unlock(&stack_lock);
+    return res;
+}
+
 // ---- links ----------------------------------------------------------------------------
 
 static err_t if_init(struct netif *nif) {
@@ -2663,9 +2747,11 @@ static err_t if_init(struct netif *nif) {
     nif->output = packet_out4;
     nif->output_ip6 = packet_out6;
     nif->linkoutput = frame_out;
+    // (A tun's subnet has a broadcast address too.)
+    nif->flags |= NETIF_FLAG_BROADCAST;
     if (stack_if->link->tap) {
         nif->hwaddr_len = 6;
-        nif->flags |= NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+        nif->flags |= NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
     }
     return ERR_OK;
 }
@@ -2790,7 +2876,9 @@ static bool link_sync(struct link *link, const struct net_vif_info *info) {
         // Set as they are, not by netif_set_addr, which would go through every
         // connection there is that has the old one.
         memcpy(&ip_2_ip4(&nif->nif.ip_addr)->addr, addr->addr, 4);
-        ip_2_ip4(&nif->nif.netmask)->addr = lwip_htonl(addr->prefix == 0 ? 0 : 0xffffffffu << (32 - addr->prefix));
+        // (All that lwIP asks of it is what a broadcast is, and a /31 has none.)
+        const int prefix = addr->prefix == 31 ? 32 : addr->prefix;
+        ip_2_ip4(&nif->nif.netmask)->addr = lwip_htonl(prefix == 0 ? 0 : 0xffffffffu << (32 - prefix));
     }
     for (int i = n6; i < LWIP_IPV6_NUM_ADDRESSES; i++)
         first->ip6_addr_state[i] = IP6_ADDR_INVALID;

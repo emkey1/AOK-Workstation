@@ -48,7 +48,7 @@
 #define IPV6_FRAG_COPYHEADER 1      // two 64-bit pointers do not fit in a fragment header
 #define ARP_TABLE_SIZE 64
 #define ARP_QUEUEING 1
-#define ETHARP_SUPPORT_STATIC_ENTRIES 0
+#define ETHARP_SUPPORT_STATIC_ENTRIES 1
 #define ETHARP_TABLE_MATCH_NETIF 1
 
 // A tun's packets may be as large as IP allows, and pasta's are.
@@ -86,6 +86,9 @@ struct netif *net_stack_answer_netif(void);
 #define LWIP_HOOK_IP4_ROUTE_SRC(src, dest) net_stack_answer_netif()
 #define LWIP_HOOK_IP6_ROUTE(src, dest) net_stack_answer_netif()
 #define LWIP_HOOK_ETHARP_GET_GW(netif, dest) (dest)
+// A machine with no address yet sends from 0.0.0.0, and an interface with none hears
+// it: which packets those are is for fs/net_stack.c to say (source_valid, link_for).
+#define LWIP_IP_ACCEPT_UDP_PORT(port) 1
 #define LWIP_HOOK_TCP_ISN(local_ip, local_port, remote_ip, remote_port) net_stack_random()
 
 #endif

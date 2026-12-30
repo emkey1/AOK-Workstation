@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-882 C programs in `tests/manual/`, of which **818 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+883 C programs in `tests/manual/`, of which **819 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -627,6 +627,7 @@ does not say what it is for.
 | `sysv_ipc.c` | yes | SysV message queues + semaphores (fakeroot's IPC substrate). |
 | `sysv_ipc_perms.c` | yes | sysv_ipc_perms.c -- the mode of a SysV semaphore set, message queue or shared memory segment is asked by the *ctl calls as well as by semop,... |
 | `sysv_msg_limits.c` | yes | sysv_msg_limits.c -- what bounds a System V message queue. msg_qbytes bounds the bytes queued, and the same number bounds the messages: an empty... |
+| `tap_broadcast.c` | yes | A packet from a machine that has no address yet, as a DHCP client's first are. |
 | `taskstats_genl.c` | yes | taskstats_genl.c — self-checking regression lock for generic netlink (NETLINK_GENERIC) and the TASKSTATS family, iotop's only per-pid data source... |
 | `tcp_cork.c` | yes | tcp_cork.c -- what TCP holds back goes out when TCP_CORK is taken off, or TCP_NODELAY is set. |
 | `tcp_ends.c` | yes | tcp_ends.c -- what a TCP socket says as its connection ends, in a private network namespace and on the machine's loopback. |

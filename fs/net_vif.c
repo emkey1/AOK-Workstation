@@ -1262,6 +1262,38 @@ static bool vif_source(const struct net_vif *vif, bool v6, const uint8_t *next_h
     return best != NULL;
 }
 
+bool net_vif_subnet_broadcast(struct net_namespace *ns, const uint8_t *addr) {
+    bool is = false;
+    struct net_vif *vif;
+    if (!net_vif_any())
+        return false;
+    lock(&vif_lock, 0);
+    list_for_each_entry(&vifs, vif, links) {
+        for (int i = 0; vif->ns == ns && vif->up && i < vif->n_addrs && !is; i++) {
+            const struct net_vif_addr *a = &vif->addrs[i];
+            static const uint8_t none[4];
+            uint8_t all[4];
+            if (a->v6 || a->prefix >= 31)
+                continue;
+            addr4_broadcast(a, all);
+            is = memcmp(addr, all, 4) == 0 || (memcmp(a->broadcast, none, 4) != 0 && memcmp(addr, a->broadcast, 4) == 0);
+        }
+    }
+    unlock(&vif_lock);
+    return is;
+}
+
+bool net_vif_source(struct net_namespace *ns, int index, bool v6, const uint8_t *to, uint8_t src[16]) {
+    memset(src, 0, 16);
+    if (!net_vif_any())
+        return false;
+    lock(&vif_lock, 0);
+    const struct net_vif *vif = vif_find_locked(ns, index, NULL);
+    const bool found = vif != NULL && vif_source(vif, v6, to, src);
+    unlock(&vif_lock);
+    return found;
+}
+
 // ---- which table -----------------------------------------------------------------
 
 static const struct net_vif_rule rules_usual[] = {

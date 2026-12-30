@@ -1363,17 +1363,17 @@ static void extra_orig_dst(struct extra_cmsgs *extra, struct fd *sock, const voi
 static void extra_emul_dst(struct extra_cmsgs *extra, struct fd *sock, const struct msghdr *msg) {
     const unsigned wants = sock->socket.wants;
     bool v6;
-    uint8_t dst[16];
+    uint8_t dst[16], local[16];
     int index;
     if (!(wants & (SOCK_WANTS_DST4 | SOCK_WANTS_DST6 | SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6)) ||
-            msg->msg_name == NULL || !net_emul_dgram_to(sock, msg->msg_name, msg->msg_namelen, &v6, dst, &index))
+            msg->msg_name == NULL || !net_emul_dgram_to(sock, msg->msg_name, msg->msg_namelen, &v6, dst, local, &index))
         return;
     if (!v6 && (wants & SOCK_WANTS_DST4))
         extra_orig_dst(extra, sock, dst, false);
     if (!v6 && (wants & SOCK_WANTS_PKTINFO4)) {
         uint8_t info[12];
         memcpy(info, &index, 4);
-        memcpy(info + 4, dst, 4);
+        memcpy(info + 4, local, 4);
         memcpy(info + 8, dst, 4);
         extra_add(extra, IPPROTO_IP, IP_PKTINFO_, info, sizeof(info));
     }

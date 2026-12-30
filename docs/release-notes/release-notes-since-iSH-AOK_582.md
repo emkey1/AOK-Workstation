@@ -31,3 +31,8 @@
 - **`bmm` measures floating point.** The float loop of `bmm2` and of `/AOK/native/bmm` spent
   most of its time moving the sum between two kinds of register. Its times are shorter now
   and do not compare with older ones; the integer times are as they were.
+- **A DHCP server on a tap hears a machine that has no address yet**, such as a virtual
+  machine asking for its first one, and can answer it. It is told which interface the
+  question came by, and a program in a private network can bind to one
+  (`SO_BINDTODEVICE`), which was refused. This is for servers such as `dnsmasq`; busybox's
+  `udhcpd` needs a kind of socket that is still missing.

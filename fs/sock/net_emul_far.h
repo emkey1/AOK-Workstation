@@ -15,16 +15,17 @@
 struct fd;
 struct net_namespace;
 
-// The TCP socket that listens at `dst`, and the UDP one that is bound there.
-bool net_emul_listener(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port,
+// The TCP socket that listens at `dst`, and the UDP one that is bound there, for what
+// comes in by the link `iif` (0: by the loopback).
+bool net_emul_listener(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, int iif,
         struct sockaddr_un *un, uint_t *len);
-bool net_emul_dgram_binding(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port,
+bool net_emul_dgram_binding(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, int iif,
         struct sockaddr_un *un, uint_t *len);
 
 // A binding for a far end that is no socket here: whoever is sent something from
 // a host socket bound to it reads `addr` and `port` as its peer's, and `to` as
-// its own. Nothing finds it as a destination.
-int net_emul_far_bind(bool v6, const uint8_t *addr, uint16_t port, const uint8_t *to,
+// its own, and that it came by the link `iif`. Nothing finds it as a destination.
+int net_emul_far_bind(bool v6, const uint8_t *addr, uint16_t port, const uint8_t *to, int iif,
         uint32_t *id, struct sockaddr_un *un, uint_t *len);
 void net_emul_far_release(uint32_t id);
 

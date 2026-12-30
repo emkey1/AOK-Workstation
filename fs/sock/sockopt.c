@@ -479,20 +479,25 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     // INDEX, so the name is resolved here. The guest sees the host's own
     // interface names except the loopback's (host_ifindex_by_name). An empty
     // name unbinds, which is how Linux clears it.
-    // A socket of a private network namespace (kernel/net_ns.h) has "lo" to
-    // be bound to and no group to join: none of this reaches the host's
-    // interfaces.
+    // A socket of a private network namespace (kernel/net_ns.h) has the
+    // namespace's links to be bound to and no group to join: none of this
+    // reaches the host's interfaces.
     if (sock_net_private_inet(sock)) {
         if (level == SOL_SOCKET_ && option == SO_BINDTODEVICE_) {
             char name[IFNAMSIZ_ + 1] = "";
-            memcpy(name, value, value_len < IFNAMSIZ_ ? value_len : IFNAMSIZ_);
-            return name[0] == '\0' || strcmp(name, "lo") == 0 ? 0 : _ENODEV;
+            struct net_vif_info info = {0};
+            memcpy(name, value, value_len < IFNAMSIZ_ ? value_len : IFNAMSIZ_ - 1);
+            if (strcmp(name, "lo") == 0)
+                info.index = NET_NS_LO_INDEX;
+            else if (name[0] != '\0' && net_vif_get(sock->socket.net_ns, 0, name, &info) < 0)
+                return _ENODEV;
+            return net_emul_bind_device(sock, info.index);
         }
         if (level == SOL_SOCKET_ && option == SO_BINDTOIFINDEX_) {
             int32_t index = 0;
             if (value_len >= sizeof(index))
                 memcpy(&index, value, sizeof(index));
-            return index == 0 || index == NET_NS_LO_INDEX ? 0 : _ENODEV;
+            return net_emul_bind_device(sock, index);
         }
         if (sock_mcast_option(level, option))
             return _ENODEV;
@@ -1054,8 +1059,8 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         // SO_GET_FILTER, by its other name: none is attached.
         value_len = 0;
     } else if (level == SOL_SOCKET_ && option == SO_BINDTOIFINDEX_) {
-        dword_t index = sock->socket.so_bindtodevice[0] == '\0' ? 0 :
-            net_vif_main_index(sock->socket.so_bindtodevice);
+        dword_t index = sock_net_private_inet(sock) ? (dword_t) net_emul_device(sock) :
+            sock->socket.so_bindtodevice[0] == '\0' ? 0 : net_vif_main_index(sock->socket.so_bindtodevice);
         sockopt_store_value(value, user_value_len, &value_len, &index, sizeof(index));
     } else if (level == IPPROTO_TCP && option == TCP_MAXSEG_ && sock->socket.tcp_maxseg == 0 &&
             sock->socket.type == SOCK_STREAM_ && !sock_has_peer(sock)) {

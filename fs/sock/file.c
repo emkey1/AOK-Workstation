@@ -1456,7 +1456,71 @@ static bool sock_ioctl_names_vif(struct fd *fd, int cmd, const void *arg) {
     return name[0] != '\0' && net_vif_get(NULL, 0, name, NULL) == 0;
 }
 
+// The old way to the ARP table, which a DHCP server tells of a client that is about to
+// have an address and cannot be asked for it yet (dnsmasq). Of the host's interfaces
+// nothing is known, and nothing can be told.
+struct arpreq_ {
+    struct sockaddr_in_ pa;
+    struct sockaddr_ ha;
+    int32_t flags;
+    struct sockaddr_in_ netmask;
+    char dev[IFNAMSIZ_];
+};
+_Static_assert(sizeof(struct arpreq_) == 68, "struct arpreq is the same on every guest");
+#define ATF_COM_ 0x02
+#define ATF_PERM_ 0x04
+#define ATF_PUBL_ 0x08
+#define ATF_NETMASK_ 0x20
+#define ATF_DONTPUB_ 0x40
+
+static int sock_arp_ioctl(struct net_namespace *ns, int cmd, struct arpreq_ *req) {
+    if (cmd != SIOCGARP_ && !ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
+        return _EPERM;
+    if (req->pa.sin_family != AF_INET_)
+        return _EPFNOSUPPORT;
+    if (!(req->flags & ATF_PUBL_) && (req->flags & (ATF_NETMASK_ | ATF_DONTPUB_)))
+        return _EINVAL;
+    if (req->flags & ATF_PUBL_)
+        return _EOPNOTSUPP;     // (To answer for somebody else.)
+    char name[IFNAMSIZ_ + 1] = "";
+    memcpy(name, req->dev, IFNAMSIZ_);
+    struct net_vif_info vif = {0};
+    uint8_t addr[16] = {0};
+    memcpy(addr, &req->pa.sin_addr, 4);
+    if (name[0] == '\0') {
+        struct net_vif_way way;
+        if (cmd == SIOCGARP_)
+            return _ENODEV;
+        int err = net_vif_way(ns, false, addr, NULL, &way);
+        if (err < 0 && !way.host)
+            return err;
+        if (way.host || way.oif == 0 || net_vif_get(ns, way.oif, NULL, &vif) < 0)
+            return cmd == SIOCSARP_ ? _EPERM : _ENXIO;
+    } else if (net_vif_get(ns, 0, name, &vif) < 0) {
+        if (ns != NULL ? strcmp(name, "lo") != 0 : net_vif_main_index(name) == 0)
+            return _ENODEV;
+        return cmd == SIOCSARP_ ? _EPERM : _ENXIO;
+    }
+    const uint16_t type = vif.ether ? ARPHRD_ETHER_ : ARPHRD_NONE_;
+    if (cmd != SIOCGARP_ && (req->flags & ATF_COM_) && req->ha.family != 0 && req->ha.family != type)
+        return _EINVAL;
+    bool permanent = (req->flags & ATF_PERM_) != 0;
+    uint8_t mac[6];
+    memcpy(mac, req->ha.data, 6);
+    int err = net_stack_arp(ns, vif.index, cmd == SIOCSARP_ ? NET_STACK_ARP_SET : cmd == SIOCDARP_ ? NET_STACK_ARP_DELETE : NET_STACK_ARP_GET,
+            addr, mac, &permanent);
+    if (err < 0 || cmd != SIOCGARP_)
+        return err;
+    memset(&req->ha, 0, sizeof(req->ha));
+    req->ha.family = type;
+    memcpy(req->ha.data, mac, 6);
+    req->flags = ATF_COM_ | (permanent ? ATF_PERM_ : 0);
+    return 0;
+}
+
 static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
+    if ((cmd == SIOCSARP_ || cmd == SIOCDARP_ || cmd == SIOCGARP_) && fd->socket.domain == AF_INET_)
+        return sock_arp_ioctl(fd->socket.net_ns, cmd, arg);
     if (cmd == SIOCGSKNS_) {
         // Which network namespace this socket lives in. AOK presents no
         // network namespaces at all, as a kernel built without CONFIG_NET_NS
@@ -1597,6 +1661,8 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
 
 static ssize_t sock_ioctl_size(int cmd) {
     switch (cmd) {
+        case SIOCSARP_: case SIOCDARP_: case SIOCGARP_:
+            return sizeof(struct arpreq_);
         case SIOCGSKNS_:
             return 0;   // no argument; the answer is the returned descriptor
         case SIOCOUTQ_:

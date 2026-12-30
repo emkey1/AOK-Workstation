@@ -60,9 +60,9 @@ bool net_main_has_index(unsigned index);
 bool net_main_icmp_is_own(struct fd *sock, const uint8_t *msg);
 
 // Whether, and where on the host, somebody listens at `dst`, or has the UDP port
-// there for datagrams from `from`.
+// there for datagrams from `from` (that came in by the link `iif`, or 0).
 bool net_main_listener(bool v6, const uint8_t *dst, uint16_t port, struct sockaddr_storage *to, uint_t *len);
-bool net_main_dgram_binding(bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port,
+bool net_main_dgram_binding(bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port, int iif,
         struct sockaddr_storage *to, uint_t *len);
 // What comes from this port of the host's loopback is from `far`, and for `local`,
 // by the link `index`. The second ends that, but for what is under way still.

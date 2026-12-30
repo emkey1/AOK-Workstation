@@ -464,7 +464,8 @@ static void own_address(struct fd *sock, bool v6, const struct sockaddr_storage 
     struct net_main_sock *own = main_of(sock, false);
     memset(src, 0, 16);
     if (own != NULL && own->bound) {
-        if (own->v6 == v6)
+        // (Heard at one that is for many, and not sent from there.)
+        if (own->v6 == v6 && !net_emul_for_many(NULL, v6, own->local))
             memcpy(src, own->local, 16);
         *port = own->local_port;
         return;
@@ -510,12 +511,24 @@ static void name_sock(struct net_main_sock *own, bool v6, const uint8_t *local, 
     unlock(&main_lock);
 }
 
+// A broadcast address of our links': a subnet's, or everybody's for one bound to a link
+// (the host's sockets have no such address to be bound to).
+static bool bound_to_many(const struct fd *sock, bool v6, const uint8_t *addr) {
+    static const uint8_t all[4] = {255, 255, 255, 255};
+    int index;
+    if (v6)
+        return false;
+    if (memcmp(addr, all, 4) == 0)
+        return bound_link(sock, &index) && index != 0;
+    return net_vif_subnet_broadcast(NULL, addr);
+}
+
 int net_main_bind(struct fd *sock, const void *addr) {
     if (!net_vif_main() || !sock_is_ours(sock))
         return 1;
     uint8_t bytes[16];
     const bool v6 = net_emul_addr_bytes(addr, bytes);
-    if (addr_none(bytes) || addr_loopback(v6, bytes) || !net_vif_local(NULL, v6, bytes))
+    if (addr_none(bytes) || addr_loopback(v6, bytes) || (!net_vif_local(NULL, v6, bytes) && !bound_to_many(sock, v6, bytes)))
         return 1;
     if (sock->socket.bind_deferred)
         return _EINVAL;
@@ -735,13 +748,17 @@ void net_main_peer_name(const struct fd *sock, void *addr) {
 // The one a packet for `dst` is for: one bound there before one that takes any
 // address, and one connected to where it is from before one that is not.
 static struct net_main_sock *reach_locked(bool tcp, bool v6, const uint8_t *dst, uint16_t port,
-        const uint8_t *from, uint16_t from_port) {
+        const uint8_t *from, uint16_t from_port, const char *link) {
     struct net_main_sock *own, *best = NULL;
     int best_score = -1;
     list_for_each_entry(&reachable, own, links) {
         if (own->port != port || (own->sock->socket.type == SOCK_STREAM_) != tcp || own->elsewhere)
             continue;
-        int score = 0;
+        // (One bound to a link hears that one alone, and is asked before one that is not.)
+        const char *device = own->sock->socket.so_bindtodevice;
+        if (link != NULL && device[0] != '\0' && strcmp(device, link) != 0)
+            continue;
+        int score = device[0] != '\0' ? 4 : 0;
         if (own->has_local) {
             if (own->v6 != v6 || !addr_is(v6, own->local, dst))
                 continue;
@@ -762,11 +779,13 @@ static struct net_main_sock *reach_locked(bool tcp, bool v6, const uint8_t *dst,
     return best;
 }
 
-static bool reach(bool tcp, bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port,
+static bool reach(bool tcp, bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port, int iif,
         struct sockaddr_storage *to, uint_t *len) {
     char device[sizeof(((struct fd *) NULL)->socket.so_bindtodevice)] = "";
+    struct net_vif_info info;
+    const bool known = iif != 0 && net_vif_get(NULL, iif, NULL, &info) == 0;
     lock(&main_lock, 0);
-    struct net_main_sock *own = reach_locked(tcp, v6, dst, port, from, from_port);
+    struct net_main_sock *own = reach_locked(tcp, v6, dst, port, from, from_port, known ? info.name : NULL);
     if (own != NULL) {
         net_main_loopback(v6, own->host_port, to, len);
         if (own->host_addr_set && own->host_addr_v6 == v6)
@@ -775,17 +794,16 @@ static bool reach(bool tcp, bool v6, const uint8_t *dst, uint16_t port, const ui
     }
     unlock(&main_lock);
     // (One bound to an interface of the host's hears that one only.)
-    struct net_vif_info info;
     return own != NULL && (device[0] == '\0' || net_vif_get(NULL, 0, device, &info) == 0);
 }
 
 bool net_main_listener(bool v6, const uint8_t *dst, uint16_t port, struct sockaddr_storage *to, uint_t *len) {
-    return reach(true, v6, dst, port, NULL, 0, to, len);
+    return reach(true, v6, dst, port, NULL, 0, 0, to, len);
 }
 
-bool net_main_dgram_binding(bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port,
+bool net_main_dgram_binding(bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port, int iif,
         struct sockaddr_storage *to, uint_t *len) {
-    return reach(false, v6, dst, port, from, from_port, to, len);
+    return reach(false, v6, dst, port, from, from_port, iif, to, len);
 }
 
 static void sock_failed(struct fd *sock, int error) {
@@ -796,7 +814,7 @@ static void sock_failed(struct fd *sock, int error) {
 
 void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, int error) {
     lock(&main_lock, 0);
-    struct net_main_sock *own = reach_locked(false, v6, src, sport, dst, dport);
+    struct net_main_sock *own = reach_locked(false, v6, src, sport, dst, dport, NULL);
     if (own != NULL && own->has_peer)
         sock_failed(own->sock, error);
     unlock(&main_lock);
@@ -939,8 +957,13 @@ void net_main_control(const struct fd *sock, const void *from, struct msghdr *ms
     for (struct cmsghdr *c = CMSG_FIRSTHDR(msg); c != NULL; c = CMSG_NXTHDR(msg, c)) {
         uint8_t *data = CMSG_DATA(c);
         if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_PKTINFO && c->cmsg_len >= CMSG_LEN(12) && !ends.v6) {
+            // (The address to answer from, and the one it was sent to.)
+            uint8_t local[16];
+            memcpy(local, ends.local, 16);
+            if (net_emul_for_many(NULL, false, ends.local))
+                net_vif_source(NULL, ends.index, false, ends.far, local);
             memcpy(data, &index, 4);
-            memcpy(data + 4, ends.local, 4);
+            memcpy(data + 4, local, 4);
             memcpy(data + 8, ends.local, 4);
         } else if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == HOST_IPV6_PKTINFO && c->cmsg_len >= CMSG_LEN(20)) {
             if (ends.v6)

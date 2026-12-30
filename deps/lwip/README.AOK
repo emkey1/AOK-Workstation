@@ -6,7 +6,9 @@ IPv4, IPv6 and Ethernet. Its sockets layer, applications, drivers and tests are
 left out. AOK's configuration of it is deps/lwip-shim, and fs/net_stack.c is what
 uses it.
 
-One change, in src/core/tcp.c, at the three places marked "AOK": whether a port
+Two changes. In src/core/tcp.c, at the three places marked "AOK": whether a port
 or a pair of ends is taken is asked of the connections bound to the same
 interface. lwIP has one table for the whole program, and here two interfaces may
-be of two network namespaces that have the same address.
+be of two network namespaces that have the same address. In
+src/core/ipv4/etharp.c a static entry is removed from the interface it was added to,
+and not from whichever has the address first.

@@ -21,6 +21,10 @@ void net_stack_links_changed(void);
 
 // A packet, or a tap's frame, that a program wrote.
 void net_stack_input(struct tun *tun, const void *data, size_t len);
+// The hardware address of a neighbour on a tap: told (for good, or until it is asked
+// again), read, or forgotten. _ENXIO for one that is not known.
+enum net_stack_arp_call { NET_STACK_ARP_SET, NET_STACK_ARP_GET, NET_STACK_ARP_DELETE };
+int net_stack_arp(const struct net_namespace *ns, int index, enum net_stack_arp_call call, const uint8_t addr[4], uint8_t mac[6], bool *permanent);
 // A tun that had taken no more has room again.
 void net_stack_room(struct tun *tun);
 

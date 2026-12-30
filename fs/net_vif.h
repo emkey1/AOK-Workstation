@@ -286,6 +286,10 @@ int net_vif_ns_number_next(const struct net_namespace *ns, int number);
 bool net_vif_local(struct net_namespace *ns, bool v6, const uint8_t *addr);
 // The interface of `ns`'s that has `addr`, by its index; 0 for none.
 int net_vif_local_index(struct net_namespace *ns, bool v6, const uint8_t *addr);
+// Is the IPv4 address the broadcast address of a subnet of one of its links?
+bool net_vif_subnet_broadcast(struct net_namespace *ns, const uint8_t *addr);
+// The address of `ns`'s that an answer to `to` by this link leaves from. False for none.
+bool net_vif_source(struct net_namespace *ns, int index, bool v6, const uint8_t *to, uint8_t src[16]);
 
 // One step of the way of a packet that is in `ns`, for `dst`. The namespaces are
 // there to compare with and to ask this of; one of them may be gone by then, and then

@@ -152,6 +152,9 @@ struct audit_features_ {
 #define SIOCGIFTXQLEN_ 0x8942
 #define SIOCSIFTXQLEN_ 0x8943
 #define SIOCGIFHWADDR_ 0x8927
+#define SIOCDARP_ 0x8953
+#define SIOCGARP_ 0x8954
+#define SIOCSARP_ 0x8955
 
 #define IFNAMSIZ_ 16
 
@@ -823,10 +826,15 @@ void net_emul_listening(const struct fd *sock);
 uint32_t net_emul_id_of(const void *addr, uint_t addr_len);
 void net_emul_from_host(const struct fd *sock, void *addr, uint_t *addr_len);
 bool net_emul_peer_dst(const void *addr, uint_t addr_len, bool *v6, uint8_t dst[16]);
-// Where a datagram from the host address `addr` was sent to, and the interface it
-// came in by. False when that is not known.
+// Where a datagram from the host address `addr` was sent to, the address an answer
+// leaves from (`local`), and the interface it came in by. False when that is not known.
 bool net_emul_dgram_to(const struct fd *sock, const void *addr, uint_t addr_len, bool *v6, uint8_t dst[16],
-        int *ifindex);
+        uint8_t local[16], int *ifindex);
+// Is the address no one's but for many: a group's, everybody's, a subnet's broadcast?
+bool net_emul_for_many(const struct net_namespace *ns, bool v6, const uint8_t *addr);
+// SO_BINDTODEVICE there: the link, 0 for none; and binding to it (_ENODEV).
+int net_emul_device(const struct fd *sock);
+int net_emul_bind_device(struct fd *sock, int index);
 // The two ends of a TCP connection, `id` being the client's binding (end 0; the
 // accepted socket is 1); what a poll says of one, given what the host says; and
 // what a close, a shutdown and a write to nobody make of it.
