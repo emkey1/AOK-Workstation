@@ -100,9 +100,12 @@ static inline void mem_pt_untouch(struct mem *mem, struct pt_entry *entry) {
 
 // Brought into memory without the guest touching it: mlock and mlockall
 // populate what they lock, and Linux counts a populated page as resident --
-// except one the process may not access, which neither populates.
+// except one the process may not access, which neither populates. (A page that
+// has no host memory yet, MEM_BACK_LATER_MIN_PAGES, counts too, and gets it when
+// it is touched. One with a name is a device's.)
 static void mem_pt_populated(struct mem *mem, struct pt_entry *entry) {
-    if ((entry->flags & P_RWX) != 0 && entry->data != NULL && entry->data->data != NULL)
+    if ((entry->flags & P_RWX) != 0 && entry->data != NULL &&
+            (entry->data->data != NULL || entry->data->name == NULL))
         mem_pt_touch(mem, entry);
 }
 

@@ -176,6 +176,7 @@ nonblock_flips.c               run
 dup_together.c                 run
 setpgid_order.c                 run
 shared_between_threads.c       run
+thread_stack_memory.c          run
 pipe_whole_writes.c            run
 opened_for_reading.c           run
 sigaction_rules.c              run

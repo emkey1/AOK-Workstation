@@ -588,7 +588,12 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
         bool eager = lock != NULL && lock->lock == PT_LOCKED && (prot & P_RWX);
         if (eager || !mem_lazy_reserve(current->mem, page, pages,
                                        prot | (lock != NULL ? mem_lazy_lock_marks(lock->lock) : 0))) {
-            if ((err = pt_map_nothing(current->mem, page, pages, prot)) < 0)
+            // A thread's stack gets host memory where it is touched.
+            bool later = (flags & MMAP_STACK) && !(flags & MMAP_SHARED) && (prot & P_RWX) &&
+                    pages >= MEM_BACK_LATER_MIN_PAGES;
+            err = later ? pt_map_back_later(current->mem, page, pages, prot)
+                        : pt_map_nothing(current->mem, page, pages, prot);
+            if (err < 0)
                 return err;
         }
     } else {
@@ -2083,6 +2088,13 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
             page++; // shared / other advice: nothing to discard
             continue;
         }
+        // Without host memory nothing has been written, and it stays so: glibc
+        // discards a whole stack when its thread ends, and that must not give
+        // it memory from end to end.
+        if (pt->data->data == NULL && !mem_page_is_touched(pt)) {
+            page++;
+            continue;
+        }
         // Coalesce a run of same-flag private anonymous pages and replace them
         // with fresh zero-filled anonymous memory in one shot. pt_map_nothing
         // unmaps the old mapping internally (and only after its own allocation
@@ -2097,7 +2109,8 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
         } while (page < until &&
                  (pt = mem_pt(mem, page)) != NULL &&
                  (pt->flags & P_ANONYMOUS) && !(pt->flags & P_SHARED) &&
-                 (pt->flags & ~P_COW) == flags && !pt->locked);
+                 (pt->flags & ~P_COW) == flags && !pt->locked &&
+                 (pt->data->data != NULL || mem_page_is_touched(pt)));
         err = pt_map_nothing(mem, run, page - run, flags);
         if (err < 0)
             break;

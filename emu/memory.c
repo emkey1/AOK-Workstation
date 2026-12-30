@@ -1449,6 +1449,12 @@ int pt_unmap_always(struct mem *mem, page_t start, pages_t pages) {
     return ret;
 }
 
+int pt_map_back_later(struct mem *mem, page_t start, pages_t pages, unsigned flags) {
+    if (pages == 0) return 0;
+    assert(!(flags & P_SHARED));
+    return pt_map(mem, start, pages, NULL, 0, flags | P_ANONYMOUS);
+}
+
 int pt_map_nothing(struct mem *mem, page_t start, pages_t pages, unsigned flags) {
     if (pages == 0) return 0;
     if (pages > SIZE_MAX / PAGE_SIZE)
@@ -1711,6 +1717,20 @@ static int mem_materialize_shared_data(struct data *data) {
     return err;
 }
 
+// A special mapping with no memory behind it -- the i386 [vvar] -- is out of
+// a debugger's reach altogether: Linux maps [vvar] VM_IO|VM_PFNMAP, and a
+// forced read or write of it is EIO. MEASURED on 6.12, x86_64 and i386.
+static bool mem_entry_is_special_io(const struct pt_entry *entry) {
+    return entry->data->data == NULL && entry->data->name != NULL;
+}
+
+// Private anonymous memory nothing has touched yet, and so no host memory:
+// MEM_BACK_LATER_MIN_PAGES in emu/memory.h.
+static bool mem_entry_is_unbacked(const struct pt_entry *entry) {
+    return entry->data->data == NULL && entry->data->name == NULL &&
+            (entry->flags & (P_ANONYMOUS | P_SHARED)) == P_ANONYMOUS;
+}
+
 #include "emu/memory/packing.inc"
 
 // Linux's mprotect populates a locked private mapping it makes writable:
@@ -1751,7 +1771,13 @@ int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags) {
         // If they later become accessible, allocate a real host page here --
         // except for a SHARED one, whose backing belongs to every mapper and
         // so has to be filled in on the struct they share. See above.
-        if (entry->data->data == NULL && (new_flags & P_RWX) != 0) {
+        //
+        // A thread's stack made usable all at once waits for its first touch
+        // (MEM_BACK_LATER_MIN_PAGES), and goes on waiting whatever is done to
+        // its protection: only the flags change, below.
+        bool later = mem_entry_is_unbacked(entry) &&
+                (pages >= MEM_BACK_LATER_MIN_PAGES || (old_flags & P_RWX) != 0);
+        if (entry->data->data == NULL && (new_flags & P_RWX) != 0 && !later) {
             if (entry->flags & P_SHARED) {
                 int err = mem_materialize_shared_data(entry->data);
                 if (err < 0)
@@ -1837,6 +1863,13 @@ int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags) {
         }
         if (mem_mprotect_populates(entry->locked, (unsigned) old_flags, (unsigned) new_flags))
             mem_pt_populated(mem, entry);
+    }
+    // The top of a stack is used at once, by whoever starts the thread, and the
+    // lock that takes is held now. No harm if it fails: the touch asks again.
+    if (pages >= MEM_BACK_LATER_MIN_PAGES && (flags & P_WRITE)) {
+        struct pt_entry *top = mem_pt(mem, start + pages - 1);
+        if (top != NULL && mem_entry_is_unbacked(top))
+            mem_back_page(mem, start + pages - 1);
     }
     mem_changed(mem);
 #if ENGINE_JIT
@@ -2088,13 +2121,6 @@ enum mem_write_way {
     MEM_WRITE_FORCED_IN_PLACE, // write it where it is WITHOUT granting write
 };
 
-// A special mapping with no memory behind it -- the i386 [vvar] -- is out of
-// a debugger's reach altogether: Linux maps [vvar] VM_IO|VM_PFNMAP, and a
-// forced read or write of it is EIO. MEASURED on 6.12, x86_64 and i386.
-static bool mem_entry_is_special_io(const struct pt_entry *entry) {
-    return entry->data->data == NULL && entry->data->name != NULL;
-}
-
 static enum mem_write_way mem_write_way(const struct pt_entry *entry, int type) {
     if (type == MEM_WRITE_PTRACE && mem_entry_is_secret(entry))
         return MEM_WRITE_REFUSED;
@@ -2249,6 +2275,21 @@ void *mem_ptr_may_fault(struct mem *mem, guest_addr_t addr, int type, bool *may_
         }
         write_to_read_lock(&mem->lock);
 
+        entry = mem_pt(mem, page);
+    }
+
+    if (entry != NULL && mem_entry_is_unbacked(entry) && (entry->flags & P_RWX) != 0 &&
+            type != MEM_READ_PTRACE) {
+        // The first touch of a stack's page. Before the write path: a fork has
+        // marked it copy-on-write, and there is nothing to copy. (A debugger's
+        // read gets mem_zero_page.)
+        read_to_write_lock(&mem->lock);
+        entry = mem_pt(mem, page);
+        if (entry != NULL && mem_entry_is_unbacked(entry) && (entry->flags & P_RWX) != 0) {
+            mem_back_page(mem, page);
+            task_count_minflt();
+        }
+        write_to_read_lock(&mem->lock);
         entry = mem_pt(mem, page);
     }
 
@@ -2434,6 +2475,12 @@ void *mem_ptr_fault(struct mem *mem, guest_addr_t addr, int type) {
             write_unlock(&mem->lock);
             return NULL;
         }
+    }
+
+    if (entry != NULL && mem_entry_is_unbacked(entry) && (entry->flags & P_RWX) != 0) {
+        mem_back_page(mem, page);       // as in mem_ptr_may_fault
+        task_count_minflt();
+        entry = mem_pt(mem, page);
     }
 
     if (entry != NULL && (type == MEM_WRITE || type == MEM_WRITE_PTRACE)) {

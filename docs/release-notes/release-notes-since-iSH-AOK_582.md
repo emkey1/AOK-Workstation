@@ -10,6 +10,11 @@
   runs with the companion's libraries, and a script still does not run.
   - In 581, `/AOK/roots/Devuan/usr/bin/env ./hello` does it.
   - `gcc` called by its whole path, `/AOK/roots/Devuan/usr/bin/gcc`, finds its own parts.
+- **Thousands of threads no longer use up the app's address space.** Every thread took 8 MB
+  of it for its stack, used or not, and kept it until it was joined. An M4 iPad has
+  some 60 GB, for all the app's programs together: `./bmt` of `/AOK/tools/iSH_benchmark.tgz` stopped at
+  7,765 of its 10,000 threads, and while it held them no other program could start. A stack
+  takes memory where it is used now. Making a thread is also about five times as fast.
 - **Compressed memory no longer moves the same memory in and out all day.** An A10X iPad put
   away 4.5 GB in nine hours, and 89% of it came back. Memory that is wanted again within
   half a minute now has to lie unused for longer before it goes the next time. With a QEMU

@@ -248,7 +248,10 @@ static void reply(uint64_t unique, int error, const void *body, size_t body_len)
     out->unique = unique;
     if (body_len > 0)
         memcpy(buf + sizeof(*out), body, body_len);
-    if (write(devfd, buf, out->len) < 0)
+    // ENOENT: whoever asked is gone. A close does not wait for the answer to its
+    // FUSE_RELEASE, so the umount can end the session first, and the next read
+    // says so. (A live request refused this way leaves its caller waiting.)
+    if (write(devfd, buf, out->len) < 0 && errno != ENOENT)
         _exit(3);
 }
 static void reply_entry(uint64_t unique, uint64_t nodeid) {
@@ -1098,6 +1101,8 @@ int main(int argc, char **argv) {
     is_ok("umount", umount(mnt));
     int wstatus = 0;
     is_ok("daemon.reaped", waitpid(daemon_pid, &wstatus, 0) == daemon_pid ? 0 : -1);
+    if (wstatus != 0)
+        printf("  the daemon's wait status is %#x\n", wstatus);
     check("daemon.clean_exit", WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
 
     // ---- what the daemon saw -------------------------------------------

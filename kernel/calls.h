@@ -133,6 +133,7 @@ guest_addr_t sys_brk_guest(guest_addr_t new_brk);
 #define MMAP_32BIT 0x40
 // The same value on every guest architecture (asm-generic, which x86 shares).
 #define MMAP_LOCKED 0x2000
+#define MMAP_STACK 0x20000
 #define MMAP_FIXED_NOREPLACE 0x100000
 // Every flag from before MAP_SHARED_VALIDATE (Linux's LEGACY_MAP_MASK): the two
 // types, 32BIT and ABOVE4G, FIXED to LOCKED, NORESERVE to HUGETLB, and the huge

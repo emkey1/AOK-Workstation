@@ -16,6 +16,23 @@ struct jit;
 struct pt_directory_chunk;
 struct data;
 
+// Private anonymous pages with entries but no host memory: struct data::data is
+// NULL, and they read as zeroes. A PROT_NONE mapping starts so, and so does a
+// thread's stack (mmap with MAP_STACK, or PROT_NONE made usable by an mprotect
+// of this many pages): the first touch gives host memory to the pages around it
+// that have none, MEM_BACK_PAGES at most (mem_back_page, emu/memory.c).
+//
+// Why: a stack is 8 MB of which a thread uses some KB at the top, and host
+// address space is not free. An M4 iPad has some 60 GB for every process in
+// here together (measured, with the extended-virtual-addressing entitlement),
+// so a program with 7,765 threads it had not joined yet (bmt of
+// tools/iSH_benchmark.tgz) had all of it, and then no process could fork.
+//
+// Not for every mapping: each touch of new pages takes the write lock, which
+// stops the process's other threads, and a heap is touched all over.
+#define MEM_BACK_LATER_MIN_PAGES ((1024u * 1024) >> PAGE_BITS)
+#define MEM_BACK_PAGES 32u
+
 // A reserved-but-unmaterialised anonymous range: address space the guest has
 // mapped, for which no page-table entries exist yet.
 //
@@ -947,6 +964,8 @@ page_t pt_find_hole_in(struct mem *mem, pages_t size, page_t lo, page_t hi);
 // too. Long-standing, and unrelated to `memory`.
 int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t offset, unsigned flags);
 // Map empty space into fake memory
+// Map private anonymous pages without host memory: see MEM_BACK_LATER_MIN_PAGES.
+int pt_map_back_later(struct mem *mem, page_t start, pages_t pages, unsigned flags);
 int pt_map_nothing(struct mem *mem, page_t page, pages_t pages, unsigned flags);
 // Move an existing mapped range into a hole. Reserved pages in it stay
 // reserved at the destination (see struct mem_lazy_map).

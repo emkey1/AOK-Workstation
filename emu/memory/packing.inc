@@ -95,6 +95,52 @@ static bool mem_page_packing_enabled(void) {
     return !mem_quarantine_freed_pages();
 }
 
+// Give `page`, which has none (mem_entry_is_unbacked), host memory, and with it
+// the pages around it that have none and are the same otherwise, up to
+// MEM_BACK_PAGES. Caller holds the write lock. On an error nothing has changed.
+static int mem_back_page(struct mem *mem, page_t page) {
+    struct pt_entry *entry = mem_pt(mem, page);
+    unsigned flags = entry->flags;
+    uint8_t lock = entry->locked;
+    page_t first = page, last = page;
+    // One page at a time for ISH_MEM_QUARANTINE, as in mem_page_packing_enabled.
+    if (!mem_quarantine_freed_pages()) {
+        page_t base = page & ~(page_t) (MEM_BACK_PAGES - 1);
+        for (page_t p = base; p < base + MEM_BACK_PAGES; p++) {
+            struct pt_entry *e = mem_pt(mem, p);
+            bool same = e != NULL && mem_entry_is_unbacked(e) && e->flags == flags &&
+                    e->locked == lock;
+            if (p < page)
+                first = same ? (first < page ? first : p) : page;
+            else if (p > page && same && last == p - 1)
+                last = p;
+        }
+    }
+    // Resident without memory: what mlock populated (mem_pt_populated).
+    uint64_t resident = 0;
+    for (page_t p = first; p <= last; p++)
+        if (mem_page_is_touched(mem_pt(mem, p)))
+            resident |= (uint64_t) 1 << (p - first);
+    pages_t pages = (pages_t) (last - first + 1);
+    void *memory = mmap(NULL, (size_t) pages * PAGE_SIZE, PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    // Not copy-on-write any more, if a fork had made it that: it is new.
+    int err = pt_map(mem, first, pages, memory, 0, flags & ~P_COW);
+    if (err < 0) {
+        if (memory != MAP_FAILED)
+            munmap(memory, (size_t) pages * PAGE_SIZE);
+        return err;
+    }
+    for (page_t p = first; p <= last; p++) {
+        struct pt_entry *e = mem_pt(mem, p);
+        if (lock != 0)
+            mem_pt_set_lock(mem, e, lock);
+        if (resident & ((uint64_t) 1 << (p - first)))
+            mem_pt_touch(mem, e);
+    }
+    return 0;
+}
+
 // May `p` join a copy-on-write group whose faulting page has flags `flags`?
 //
 // Flag EQUALITY, not a subset test, and that is what keeps the group invisible
