@@ -979,6 +979,9 @@ BOOL ISHApplyShortcutActivityToConnectedScene(NSUserActivity *activity) {
     [ISHDiagnosticsStore recordBreadcrumb:@"scene.didEnterBackground"
                                   details:@{@"session": scene.session.persistentIdentifier ?: @""}];
     // The suspend guard watches the scenes itself (SuspendGuard.m).
+    // Going to the background is a launch that lived: from here iOS may end
+    // the app at any time, which is not the launch failing.
+    ISHLaunchGuardSurvived(@"background");
 }
 
 - (void)sceneWillEnterForeground:(UIScene *)scene {

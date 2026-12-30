@@ -22,6 +22,10 @@ static NSString *const kDiagnosticsBreadcrumbsFile = @"breadcrumbs.json";
 static NSString *const kDiagnosticsLaunchJournalFile = @"launch-journal.json";
 static NSString *const kDiagnosticsGuestFatalFile = @"guest-fatal-event.json";
 static NSString *const kDiagnosticsGuestExitsFile = @"guest-exits.json";
+static NSString *const kDiagnosticsLaunchGuardFile = @"launch-guard.json";
+NSString *const ISHAutomaticRecoveryKey = @"recoveryAutomatic";
+// Early ends in a row that turn Recovery Mode on.
+static const NSInteger kLaunchGuardEarlyEndLimit = 2;
 
 static NSString *MetricKitISO8601StringFromDate(NSDate *date) {
     if (date == nil)
@@ -183,6 +187,98 @@ void ISHDiagnosticsRecordGuestExitSyncDetailed(int pid, int ppid, int tgid, cons
         }
         DiagnosticsWriteJSONObject(url, entries);
     }
+}
+
+// ---- The launch guard (see Diagnostics.h) ----------------------------------
+// launch-guard.json holds two things: "armed", set when a counted launch
+// begins and cleared when it survives, so finding it set at the next launch
+// means that one ended early; and "earlyEnds", how many have in a row. It is
+// written synchronously, because the launch it describes may end a moment
+// later. The launch journal says how far the early end got; the guard copies
+// its last stage into the breadcrumb, since this launch replaces the journal.
+
+@interface ISHDiagnosticsStore (Queue)
++ (dispatch_queue_t)queue;
+@end
+
+static NSURL *DiagnosticsLaunchGuardURL(void) {
+    NSURL *directoryURL = DiagnosticsDirectoryURL();
+    if (directoryURL == nil)
+        return nil;
+    return [directoryURL URLByAppendingPathComponent:kDiagnosticsLaunchGuardFile isDirectory:NO];
+}
+
+static NSDictionary<NSString *, id> *LaunchGuardRead(void) {
+    NSData *data = [NSData dataWithContentsOfURL:DiagnosticsLaunchGuardURL()];
+    if (data.length == 0)
+        return @{};
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    return [object isKindOfClass:[NSDictionary class]] ? object : @{};
+}
+
+static void LaunchGuardWrite(NSDictionary<NSString *, id> *guard) {
+    NSURL *url = DiagnosticsLaunchGuardURL();
+    if (url == nil)
+        return;
+    DiagnosticsEnsureDirectoryExists();
+    NSData *data = [NSJSONSerialization dataWithJSONObject:guard options:0 error:nil];
+    [data writeToURL:url options:NSDataWritingAtomic error:nil];
+}
+
+BOOL ISHLaunchGuardBegin(NSString *skipReason) {
+    BOOL counts = skipReason == nil;
+    NSDictionary<NSString *, id> *previousJournal = [ISHDiagnosticsStore currentLaunchJournal];
+    __block NSInteger earlyEnds = 0;
+    __block BOOL previousEndedEarly = NO;
+    __block BOOL recover = NO;
+    dispatch_sync(ISHDiagnosticsStore.queue, ^{
+        NSDictionary<NSString *, id> *guard = LaunchGuardRead();
+        previousEndedEarly = [guard[@"armed"] isKindOfClass:[NSNumber class]] && [guard[@"armed"] boolValue];
+        BOOL previousCarried = [guard[@"carried"] isKindOfClass:[NSNumber class]] && [guard[@"carried"] boolValue];
+        NSInteger previousEarlyEnds = [guard[@"earlyEnds"] isKindOfClass:[NSNumber class]] ? [guard[@"earlyEnds"] integerValue] : 0;
+        if (previousEndedEarly)
+            earlyEnds = previousEarlyEnds + 1;
+        else if (previousCarried)
+            earlyEnds = previousEarlyEnds;
+        if (!counts) {
+            // Neither judged nor a break in the run: a test or debugger launch
+            // between two real ones carries the count over to the next.
+            LaunchGuardWrite(@{@"armed": @NO, @"carried": @YES, @"earlyEnds": @(earlyEnds), @"skipped": skipReason});
+            return;
+        }
+        recover = earlyEnds >= kLaunchGuardEarlyEndLimit;
+        // A launch in recovery boots nothing, so it is not judged; leaving
+        // recovery starts the count again.
+        LaunchGuardWrite(@{@"armed": @(!recover),
+                           @"earlyEnds": @(recover ? 0 : earlyEnds),
+                           @"startedAt": DiagnosticsISO8601StringFromDate([NSDate date]) ?: @""});
+    });
+    if (previousEndedEarly) {
+        NSMutableDictionary<NSString *, id> *details = [NSMutableDictionary dictionary];
+        details[@"earlyEnds"] = @(earlyEnds);
+        details[@"counted"] = @(counts);
+        details[@"recovery"] = @(recover);
+        if ([previousJournal[@"lastStage"] isKindOfClass:[NSString class]])
+            details[@"previousLastStage"] = previousJournal[@"lastStage"];
+        if ([previousJournal[@"startedAt"] isKindOfClass:[NSString class]])
+            details[@"previousStartedAt"] = previousJournal[@"startedAt"];
+        [ISHDiagnosticsStore recordBreadcrumb:@"launchGuard.previousEndedEarly" details:details];
+    }
+    if (recover) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"recovery"];
+        [NSUserDefaults.standardUserDefaults setInteger:earlyEnds forKey:ISHAutomaticRecoveryKey];
+    }
+    return recover;
+}
+
+void ISHLaunchGuardSurvived(NSString *reason) {
+    dispatch_async(ISHDiagnosticsStore.queue, ^{
+        NSDictionary<NSString *, id> *guard = LaunchGuardRead();
+        if (![guard[@"armed"] isKindOfClass:[NSNumber class]] || ![guard[@"armed"] boolValue])
+            return;
+        LaunchGuardWrite(@{@"armed": @NO, @"earlyEnds": @0});
+        ISHAppendDiagnosticsBreadcrumb(@"launchGuard.survived", @{@"reason": reason ?: @""});
+    });
 }
 
 void ISHScheduleLaunchJournalCompletion(NSDictionary<NSString *, id> *details) {

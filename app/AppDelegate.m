@@ -16,6 +16,7 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 #import <SystemConfiguration/SystemConfiguration.h>
@@ -530,7 +531,53 @@ static TerminalViewController *CreateTerminalViewController(void) {
     return self;
 }
 
+// Why the launch guard should not judge this launch (Diagnostics.h), or nil.
+// Not one under a debugger, whose Stop ends it; not one from a test harness,
+// which ends it on purpose (every harness passes an ISH_ variable); and not
+// one that boots nothing anyway. A launch in the background cannot be told
+// apart here: in a scene-based app applicationState is Background during
+// willFinishLaunching for every launch (seen on the iOS 26.5 simulator).
+// Those are covered instead by the background task in willFinishLaunching.
+static NSString *LaunchGuardSkipReason(void) {
+    struct kinfo_proc info = {0};
+    size_t size = sizeof(info);
+    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    if (sysctl(mib, 4, &info, &size, NULL, 0) == 0 && (info.kp_proc.p_flag & P_TRACED))
+        return @"debugger";
+    for (NSString *name in NSProcessInfo.processInfo.environment)
+        if ([name hasPrefix:@"ISH_"])
+            return name;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([defaults boolForKey:@"recovery"])
+        return @"recovery";
+    if ([defaults boolForKey:kPreferenceOpenDiagnosticsOnLaunchKey])
+        return @"diagnostics";
+    return nil;
+}
+
 - (BOOL)application:(UIApplication *)application willFinishLaunchingWithOptions:(NSDictionary<UIApplicationLaunchOptionsKey,id> *)launchOptions {
+    // First, before anything can boot: two launches in a row that ended early
+    // turn Recovery Mode on for this one. The 10 seconds start once the main
+    // run loop does, so a boot that hangs it never counts as having lived.
+    // A launch in the background (a location relaunch) could be suspended
+    // before the 10 seconds and ended later, which would look like an early
+    // end; the background task keeps it running for them, and if iOS ends
+    // that time first, the launch lived long enough to be suspended.
+    ISHLaunchGuardBegin(LaunchGuardSkipReason());
+    static UIBackgroundTaskIdentifier launchGuardTask;
+    launchGuardTask = [application beginBackgroundTaskWithName:@"launch guard" expirationHandler:^{
+        ISHLaunchGuardSurvived(@"background time ended");
+        [application endBackgroundTask:launchGuardTask];
+        launchGuardTask = UIBackgroundTaskInvalid;
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (10 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        ISHLaunchGuardSurvived(@"10 s");
+        if (launchGuardTask != UIBackgroundTaskInvalid) {
+            [application endBackgroundTask:launchGuardTask];
+            launchGuardTask = UIBackgroundTaskInvalid;
+        }
+    });
     [ISHDiagnosticsStore recordLaunchStage:@"application.willFinishLaunching"
                                    details:launchOptions.count != 0 ? @{@"launchOptions": launchOptions.description} : nil];
     [ISHDiagnosticsStore recordBreadcrumb:@"application.willFinishLaunching"

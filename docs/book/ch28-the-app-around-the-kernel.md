@@ -143,6 +143,18 @@ It records:
 - **Breadcrumbs** — named events with details, kept in a ring.
 - **A launch journal** with stages, so a crash during startup names the stage it
   reached rather than a stack in `dyld`.
+- **A launch guard** (after build 582), which acts on that instead of only recording
+  it. The guest boots in `willFinishLaunching`, before any scene connects, so
+  a filesystem or saved session that crashes the boot crashes every launch, and
+  a Home Screen action could not help: iOS hands a scene-based app its quick
+  action only at the scene. So `launch-guard.json` is armed first thing, before
+  the boot, and cleared once the launch has run 10 seconds or gone to the
+  background. Found still armed, the last launch ended early; after two in a
+  row the next starts in Recovery Mode and says why. Launches under a debugger
+  or from a test harness (any `ISH_` variable) are not judged. A launch in the
+  background cannot be told apart at that point (a scene-based app reads as in
+  the background during `willFinishLaunching` every time), so a background task
+  keeps every launch running for its 10 seconds.
 - **Guest fatal events and recent guest exits**, so a report can distinguish "a
   guest process died" from "the app died".
 - **MetricKit payloads**, persisted when iOS delivers them, which is how crashes

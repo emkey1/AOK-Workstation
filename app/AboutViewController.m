@@ -194,6 +194,26 @@ UIViewController *ISHCreateDesktopSetupViewController(void) {
         _didPresentInitialDiagnostics = YES;
         [self showDiagnostics:self.diagnosticsCell ?: self];
     }
+    [self _explainAutomaticRecoveryIfNeeded];
+}
+
+// The launch guard turned Recovery Mode on (Diagnostics.h): say why, once,
+// since nobody chose it.
+- (void)_explainAutomaticRecoveryIfNeeded {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSInteger earlyEnds = [defaults integerForKey:ISHAutomaticRecoveryKey];
+    if (!self.recoveryMode || earlyEnds <= 0 || self.presentedViewController != nil)
+        return;
+    [defaults removeObjectForKey:ISHAutomaticRecoveryKey];
+    NSString *message = [NSString stringWithFormat:NSLocalizedString(@"AOK-Workstation closed before it finished starting the last %ld times it was opened. To break the loop, it started in Recovery Mode this time and did not start the filesystem.\n\nChange what is needed here, such as the filesystem or the launch command. Diagnostics shows how far the last launch got. Then tap Exit.", @"Alert after the app turned Recovery Mode on by itself; %ld is the number of launches that ended early"),
+                         (long) earlyEnds];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Started in Recovery Mode", @"Alert title after the app turned Recovery Mode on by itself")
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", @"Dismiss button")
+                                              style:UIAlertActionStyleDefault
+                                            handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (IBAction)dismiss:(id)sender {
@@ -206,6 +226,7 @@ UIViewController *ISHCreateDesktopSetupViewController(void) {
     // on the next line. An app may not terminate itself (ISHPresentFinalScreen
     // says why), so this says what to do instead.
     [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"recovery"];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:ISHAutomaticRecoveryKey];
     ISHPresentFinalScreen(NSLocalizedString(@"Recovery Mode is off", @"Final screen title after leaving recovery mode"),
                           NSLocalizedString(@"Close AOK-Workstation and open it again to start normally.",
                                             @"Final screen message after leaving recovery mode"));
