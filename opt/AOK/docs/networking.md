@@ -254,6 +254,18 @@ own programs still get the answers to what they ask.
 - **They last until you leave the app for good.** Like on Linux, rules are gone after a
   restart; put them in a file and load it with `nft -f`.
 
+## Raw packets
+
+After build 581, programs that read and write network packets themselves
+(`AF_PACKET` sockets) run: `arping`, DHCP clients such as busybox's `udhcpc`, and
+programs that capture packets. They need root.
+
+- **They see the interfaces made here**: a tun or a tap, such as Tailscale's, and the
+  links and bridges of containers and sandboxes.
+- **Not Wi-Fi or cellular.** iOS does not show an app what passes there, so to such a
+  program those interfaces are down.
+- **TCP between two programs in AOK-Workstation is not shown.** It never becomes packets.
+
 ## Sandboxes: a network of their own
 
 A process in a private network namespace — `unshare -n`, a bubblewrap

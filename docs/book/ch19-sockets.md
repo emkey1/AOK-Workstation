@@ -317,6 +317,16 @@ how `tailscaled` keeps its own packets off its own tun. An address that a tun ha
 is one the host cannot bind, so that is noted beside the socket too, and the host's
 socket is bound to the loopback.
 
+A program can also ask for the packets themselves. `fs/sock/packet.c` has
+`AF_PACKET` sockets on taps, tuns, veths and bridges, with their filters and the
+shared rings that libpcap reads (`packet_ring.c`). They could only follow the
+rest: until there were links with packets on them, there was nothing to capture.
+And they are where the arrangement shows. TCP between two programs here is an
+`AF_UNIX` pair and a table entry, so a capture has none of it, and on iOS's own
+interfaces the app is shown nothing, so those are reported as down. That is the
+answer a DHCP client can act on; an interface that is up and silent would have it
+wait.
+
 ## 19.9 What the host gives and what it costs
 
 This chapter is the clearest case in the book of a recurring trade.

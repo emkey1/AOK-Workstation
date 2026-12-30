@@ -83,9 +83,9 @@
   now stays what a program that has it open looks into, as on Linux.
 - **`podman top` lists the container's processes**, and not all of the machine's. A `/proc`
   now shows the processes of the container it was mounted in, whoever looks at it.
-- **`podman stats` without root says less that is wrong**: the top cgroup has its `memory.stat`. As
-  on Linux, a container started without root and without a cgroup of its own still has
-  no figures of its own there.
+- **The top cgroup has its `memory.stat`.** In a Devuan or Alpine root, a container started
+  without root still has no figures of its own in `podman stats`, as on Linux without
+  systemd.
 - **A FIFO that is gone when a session is resumed no longer ends the resume.** Whoever had it
   open gets one without a name, with what was in it.
 - **A server's socket is reachable after a resume when a client had just left.** It could lose
