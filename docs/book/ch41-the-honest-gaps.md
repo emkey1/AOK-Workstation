@@ -136,8 +136,8 @@ a native root does it from its companion. What stood in the way at the end was s
 particular: the top of `/proc` has to be inode 1, or runc takes it for a forgery;
 the runtime's own program, bound read-only, has to say that it is read-only; and
 the list of devices a container may open is a program in the kernel, so there is a
-`bpf` that runs that one kind and no other (`kernel/bpf.c`). Nobody has tried
-Docker's daemon.
+`bpf` that runs that one kind and no other (`kernel/bpf.c`). Docker's daemon runs too,
+in builds after 581.
 
 A container's network was the last piece: a bridge, one end of a veth pair in the
 machine's own network, address translation and packet filters. AOK has no packets to

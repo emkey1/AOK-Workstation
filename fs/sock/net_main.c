@@ -899,7 +899,7 @@ bool net_main_dgram_binding(bool v6, const uint8_t *dst, uint16_t port, const ui
 static void sock_failed(struct fd *sock, int error) {
     sock->socket.host_connect_error = error;
     socket_wait_wake(sock);
-    poll_wakeup(sock, POLL_READ | POLL_WRITE | POLL_ERR);
+    poll_wakeup_for_host(sock, POLL_ERR);
 }
 
 void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, int error) {

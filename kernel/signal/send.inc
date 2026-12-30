@@ -133,7 +133,8 @@ static void send_signal_with_sighand(struct task *task, struct sighand *sighand,
     signal_prepare_stop_cont(sighand, task, sig, NULL, 0);
     // A traced task ignores nothing but SIGKILL: its tracer is shown the
     // signal at delivery and decides (signal_traced_not_ignored).
-    bool ignored = signal_action(sighand, sig) == SIGNAL_IGNORE &&
+    bool ignored = (signal_action(sighand, sig) == SIGNAL_IGNORE ||
+            signal_init_ignores(task, sighand, sig, &info)) &&
         !signal_traced_not_ignored(task, sig);
     bool synchronously_consumed = sigset_has(task->blocked | task->waiting, sig);
     if (should_trace_signal_task(task)) {

@@ -1722,6 +1722,8 @@ static bool net_ns_admin(struct net_namespace *ns) {
     return netlink_ns_capable(net_ns_owner(ns), CAP_NET_ADMIN_);
 }
 
+static bool net_ns_attr_name(const struct nlattr_ *attr, char *out, size_t size);
+
 // The link a request names: by ifi_index, or by IFLA_IFNAME when that is 0.
 // 0 for "lo", the vif's index, -1 for none, or -2 when it names nothing.
 static int net_ns_request_link(struct net_namespace *ns, const struct ifinfomsg_ *req,
@@ -1735,11 +1737,9 @@ static int net_ns_request_link(struct net_namespace *ns, const struct ifinfomsg_
         return -2;
     if (netlink_attr_streq(name, "lo"))
         return 0;
-    char text[NET_VIF_NAME_MAX] = "";
-    size_t n = name->nla_len - sizeof(*name);
-    if (n >= sizeof(text))
+    char text[NET_VIF_NAME_MAX];
+    if (!net_ns_attr_name(name, text, sizeof(text)))
         return -1;
-    memcpy(text, name + 1, n);
     return net_vif_get(ns, 0, text, vif) == 0 ? vif->index : -1;
 }
 

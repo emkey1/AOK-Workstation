@@ -203,7 +203,9 @@ int poll_del_fd(struct poll *poll, struct fd *fd, fd_t guest_fd);
 void poll_wakeup(struct fd *fd, int events);
 // The same for what the host would have said, and may not have had time to
 // before it stopped being so of the host's file: an edge-triggered watch of one
-// takes only the host's word (poll_fd.host_edges), and this is given as that.
+// takes only the host's word (poll_fd.host_edges), and this is given as that. Name
+// only what is sure to be so when it is read: the wait reports it, and with it all
+// that the file says then.
 void poll_wakeup_for_host(struct fd *fd, int events);
 
 // Forget what the host has said of this file and no wait has reported yet: it was

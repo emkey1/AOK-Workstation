@@ -67,8 +67,8 @@ Cgroup and time namespaces are new in 579.
 - **Bridges, forwarding and address translation work** (from build 581, version 1.3.3). One end of a
   veth may be in the machine's own network, and as root you can put it in a bridge,
   set `net.ipv4.ip_forward`, and translate addresses with `nft` or `iptables`, so
-  the sandbox reaches the internet by the device. This is what Podman does for a
-  container. What to know:
+  the sandbox reaches the internet by the device. This is what Podman and Docker
+  do for a container ([containers.md](containers.md)). What to know:
   - Rules decide about new connections, as `ct state new` would. What belongs to
     a connection that was let through, answers included, is not asked about again,
     and a rule's counters count connections.

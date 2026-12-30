@@ -1374,10 +1374,10 @@ dword_t sys_unshare(dword_t flags) {
     // it can fail.
     struct pid_namespace *new_pid = NULL;
     if (flags & CLONE_NEWPID_) {
-        struct pid_namespace *below = current->pid_ns_for_children != NULL ?
-            current->pid_ns_for_children : current->pid_ns;
-        int pid_err = 0;
-        new_pid = pid_ns_new(below, owner, &pid_err);
+        // (One made already, for the children to come, allows no second: copy_pid_ns.)
+        int pid_err = _EINVAL;
+        if (current->pid_ns_for_children == NULL)
+            new_pid = pid_ns_new(current->pid_ns, owner, &pid_err);
         if (new_pid == NULL) {
             user_ns_release(new_user);
             return pid_err;

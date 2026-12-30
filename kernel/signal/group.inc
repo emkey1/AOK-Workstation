@@ -167,7 +167,8 @@ static void deliver_signal_to_group_locked(struct sighand *sighand, struct task 
     // is held by the shim with the signal blocked and the disposition left at
     // SIG_DFL, and that blocked bit is what keeps its SIGCHLD from being
     // dropped as ignored.
-    bool ignored = signal_action(sighand, sig) == SIGNAL_IGNORE &&
+    bool ignored = (signal_action(sighand, sig) == SIGNAL_IGNORE ||
+            signal_init_ignores(target, sighand, sig, &info)) &&
         !signal_traced_not_ignored(target, sig);
     if (ignored && !sigset_has(target->blocked | target->waiting, sig))
         return;

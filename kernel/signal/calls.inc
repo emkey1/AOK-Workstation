@@ -705,7 +705,8 @@ static bool signal_send_refused_full(struct task *task, int sig, const struct si
     if (sighand == NULL || task->zombie || task->exiting)
         return false;
     lock(&sighand->lock, 0);
-    bool ignored = signal_action(sighand, sig) == SIGNAL_IGNORE &&
+    bool ignored = (signal_action(sighand, sig) == SIGNAL_IGNORE ||
+            signal_init_ignores(task, sighand, sig, info)) &&
         !signal_traced_not_ignored(task, sig) &&
         !sigset_has(task->blocked | task->waiting, sig);
     bool full = !ignored && signal_queue_full_locked(task, sighand, signal_queue_limit(task));
@@ -722,21 +723,11 @@ static int signal_send_checked(struct task *task, dword_t sig, struct siginfo_ i
     // signalled as the credentials allow, as group_send_sig_info does.)
     if (!may_signal_task(task, sig))
         return _EPERM;
-    // The init of the sender's own pid namespace takes from inside only the
-    // signals it has a handler for: nothing in a namespace can kill or stop
-    // what the namespace hangs from (Linux's SIGNAL_UNKILLABLE) -- the init
-    // itself included, whose `kill -9 $$` does nothing.
-    if (sig != 0 && task_is_init_seen_from_inside(task)) {
-        struct sighand *sighand = task->sighand;
-        bool handled = false;
-        if (sighand != NULL && sig != SIGKILL_ && sig != SIGSTOP_) {
-            lock(&sighand->lock, 0);
-            handled = signal_action(sighand, (int) sig) == SIGNAL_CALL_HANDLER;
-            unlock(&sighand->lock);
-        }
-        if (!handled)
-            return 0;
-    }
+    // Nothing in a namespace can kill or stop what the namespace hangs from: the
+    // init itself included, whose `kill -9 $$` does nothing. (What the other
+    // signals do to it: signal_init_ignores.)
+    if ((sig == SIGKILL_ || sig == SIGSTOP_) && task_is_init_seen_from_inside(task))
+        return 0;
     // The sender: its number in its own pid namespace (task_tgid_vnr, which
     // prepare_kill_siginfo puts there), or 0 for a receiver that cannot see
     // it -- the one change send_signal_locked makes. Not translated into the

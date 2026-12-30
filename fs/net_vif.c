@@ -1459,8 +1459,9 @@ static int vif_table_way_locked(struct net_namespace *ns, uint32_t table, bool v
             if (a->v6 == v6 && addr_has_route(a) && a->prefix > best_prefix && addr_in(v6, dst, a->dst, a->prefix)) {
                 best = vif;
                 best_prefix = a->prefix;
-                uint8_t all[4];
-                addr4_broadcast(a, all);
+                uint8_t all[4] = {0};
+                if (!v6)
+                    addr4_broadcast(a, all);
                 way->broadcast = !v6 && a->prefix < 31 && (memcmp(dst, a->broadcast, 4) == 0 || memcmp(dst, all, 4) == 0);
                 way->protocol = 2;      // RTPROT_KERNEL
                 way->metric = v6 ? NET_VIF_METRIC6_CONNECTED : 0;

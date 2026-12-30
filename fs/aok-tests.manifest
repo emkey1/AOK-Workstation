@@ -494,6 +494,8 @@ netns_veth.c                   run
 netlink_strict.c               run
 netns_routes.c                 run
 net_bridge_nat.c               run
+vif_connect_edge.c             run root
+docker_daemon_asks.c           run
 nft_rule_limits.c              run
 tun_device.c                   run
 tap_broadcast.c                run

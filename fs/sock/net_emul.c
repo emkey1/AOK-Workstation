@@ -543,9 +543,19 @@ static int net_emul_way_device(const struct fd *sock, bool v6, const uint8_t *ds
 int net_emul_route(const struct fd *sock, const void *dest, bool *v6, uint8_t src[16], uint8_t dst[16]) {
     struct net_namespace *ns = sock->socket.net_ns;
     *v6 = net_emul_addr_bytes(dest, dst);
+    // A socket bound to an address sends from that one.
+    uint8_t bound[16];
+    static const uint8_t zero[16];
+    // (One bound to a broadcast address or a group hears there, and does not send from it.)
+    const bool own = sock->socket.bind_deferred && net_emul_addr_bytes(sock->socket.deferred_addr, bound) == *v6 &&
+        memcmp(bound, zero, 16) != 0 && !net_emul_for_many(ns, *v6, bound);
     if (net_emul_bytes_loopback(*v6, dst)) {
         if (!atomic_load(&ns->lo_up))
             return _ENETUNREACH;
+        if (own) {
+            memcpy(src, bound, 16);     // (127.0.0.11 too: Docker's name server is there)
+            return 0;
+        }
         memset(src, 0, 16);
         if (*v6)
             src[15] = 1;
@@ -561,16 +571,8 @@ int net_emul_route(const struct fd *sock, const void *dest, bool *v6, uint8_t sr
     if (!hop.has_src)
         return _EHOSTUNREACH;
     memcpy(src, hop.src, 16);
-    // A socket bound to one of its addresses sends from that one.
-    if (sock->socket.bind_deferred) {
-        uint8_t bound[16];
-        bool bound_v6 = net_emul_addr_bytes(sock->socket.deferred_addr, bound);
-        static const uint8_t zero[16];
-        // (One bound to a broadcast address or a group hears there, and does not send from it.)
-        if (bound_v6 == *v6 && memcmp(bound, zero, 16) != 0 && !net_emul_bytes_loopback(bound_v6, bound) &&
-                !net_emul_for_many(ns, bound_v6, bound))
-            memcpy(src, bound, 16);
-    }
+    if (own && !net_emul_bytes_loopback(*v6, bound))
+        memcpy(src, bound, 16);
     return 0;
 }
 
@@ -591,7 +593,23 @@ void net_emul_connected(struct fd *sock, bool v6, const uint8_t *src, const uint
         uint_t len = 0;
         net_emul_write_addr(sock, sock->socket.deferred_addr, &len, v6, src, port);
         sock->socket.deferred_addr_len = (socklen_t) len;
+        sock->socket.net_emul_src_filled = true;
     }
+}
+
+// connect() to AF_UNSPEC: no far end, and no address of its own but one it was bound
+// to. glibc's getaddrinfo asks one socket the way to an IPv6 address and then to an
+// IPv4 one, and aborts the program when the second answer is the first.
+void net_emul_disconnected(struct fd *sock) {
+    sock->socket.net_emul_dest_port = 0;
+    if (!sock->socket.net_emul_src_filled || !sock->socket.bind_deferred)
+        return;
+    static const uint8_t zero[16];
+    uint16_t port = ((struct sockaddr_in *) sock->socket.deferred_addr)->sin_port;
+    uint_t len = 0;
+    net_emul_write_addr(sock, sock->socket.deferred_addr, &len, sock->socket.domain == AF_INET6_, zero, port);
+    sock->socket.deferred_addr_len = (socklen_t) len;
+    sock->socket.net_emul_src_filled = false;
 }
 
 // Record on `sock`'s own binding where its traffic is going.
@@ -735,7 +753,7 @@ void net_emul_dgram_error(const struct net_namespace *ns, bool v6, const uint8_t
             sock->socket.net_emul_peer_v6 == v6 && memcmp(sock->socket.net_emul_peer_addr, dst, v6 ? 16 : 4) == 0) {
         sock->socket.host_connect_error = error;
         socket_wait_wake(sock);
-        poll_wakeup(sock, POLL_READ | POLL_WRITE | POLL_ERR);
+        poll_wakeup_for_host(sock, POLL_ERR);
     }
     unlock(&net_emul_lock);
 }
@@ -978,7 +996,7 @@ bool net_emul_pair_takes(struct fd *sock, int error) {
     if (!net_emul_pair_far(sock, &shut))
         return (shut & 1) != 0;
     atomic_store(&sock->socket.net_emul_reset, true);
-    poll_wakeup(sock, POLL_READ | POLL_WRITE | POLL_RDHUP | POLL_HUP);
+    poll_wakeup_for_host(sock, POLL_HUP);
     return true;
 }
 
@@ -1301,7 +1319,7 @@ void net_emul_icmp_error(const struct net_namespace *ns, bool v6, uint16_t id, c
         if (ring->peer_set && memcmp(ring->peer, dst, v6 ? 16 : 4) == 0) {
             sock->socket.host_connect_error = error;
             socket_wait_wake(sock);
-            poll_wakeup(sock, POLL_READ | POLL_WRITE | POLL_ERR);
+            poll_wakeup_for_host(sock, POLL_ERR);
         }
         break;
     }

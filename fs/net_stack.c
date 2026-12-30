@@ -501,9 +501,11 @@ static void neighbours_tick(struct link *link) {
 
 // ---- TCP connections --------------------------------------------------------------
 
+// (`events` as the host's word: what the host said of its own half was not kept,
+// while this was not connected, and an edge-triggered watch takes no other.)
 static void tie_wake(struct net_stack_tie *tie, int events) {
     notify(&tie->done);
-    poll_wakeup(tie->sock, events);
+    poll_wakeup_for_host(tie->sock, events);
 }
 
 // It could not connect, or broke off.
@@ -515,7 +517,7 @@ static void tie_failed(struct net_stack_tie *tie, int error) {
     tie->error = error;
     tie->sock->socket.host_connect_error = error;
     atomic_store(&tie->state, connecting ? TIE_FAILED : TIE_RESET);
-    tie_wake(tie, POLL_READ | POLL_WRITE | POLL_ERR | POLL_HUP);
+    tie_wake(tie, POLL_HUP);    // (and the rest as the socket says it)
 }
 
 static void conn_free(struct conn *conn) {

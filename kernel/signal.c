@@ -199,6 +199,10 @@ static void receive_signal(struct sighand *sighand, struct siginfo_ *info) {
                signal_action(sighand, sig), current->blocked, current->pending, current->waiting);
     }
 
+    // (One that was blocked as it was sent: see deliver_signal_to_group_locked.)
+    if (signal_init_ignores(current, sighand, sig, info))
+        return;
+
     switch (signal_action(sighand, sig)) {
         case SIGNAL_IGNORE:
             return;

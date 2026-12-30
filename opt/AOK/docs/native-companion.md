@@ -80,19 +80,9 @@ containers. A container has a network of its own that reaches the internet,
 it, and containers on a network made with `podman network create` find each
 other by name. `podman build` works too.
 
-- **A published port has to be 1024 or higher**, for iOS's sake
-  ([networking.md](networking.md)).
-- **Give an image's whole name**, `docker.io/library/nginx`: Debian's Podman has no
-  default registry, only short names for a few images such as `alpine`.
-- **Everything in a container is emulated**, arm64 images fastest. An image for
-  another processor runs too: `--platform linux/amd64`, `linux/386` or
-  `linux/riscv64`. Podman keeps one image of each name, so pulling one for
-  `linux/amd64` takes the place of the arm64 one; name the platform again to
-  go back.
-- **Containers stop with the app**, and a session that has one running is not
-  saved: [namespaces.md](namespaces.md).
+- **What holds for containers everywhere** (ports, images for other processors, saved
+  sessions) is in [containers.md](containers.md).
 - **Log in again after installing it**, for `podman` to be found.
-- **A warning that `"/" is not a shared mount`** is harmless.
 
 ## Costs
 

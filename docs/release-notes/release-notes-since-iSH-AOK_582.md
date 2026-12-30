@@ -12,7 +12,25 @@
     you have one, please tell us which it is and how it does, at
     https://github.com/emkey1/AOK-Workstation/issues, with what `dmesg | grep gamepad` says.
 
+- **Docker runs**, its own daemon and all: `sudo apt install docker.io docker-cli`, then
+  `sudo service docker start` and `sudo docker run --rm alpine echo hello`. Images build, containers
+  on one network find each other by name, ports can be published, and `docker-compose`
+  works. Tried with Docker 26 on Devuan and Docker 29 on Alpine, with nginx, Redis,
+  PostgreSQL and Python images. See `/AOK/docs/containers.md`, new, which covers Podman too.
+
 ## Fixed
+
+- **Programs that wait with an edge-triggered `epoll`** (nginx, Node, and all written in Go)
+  no longer wait for ever for a connection to a container to be made.
+- **An interface whose name has 15 characters is found by name.** `ip link show` listed it and
+  then did not know it.
+- **`iptables` in a container's network no longer aborts** when a rule names a UDP port. The
+  cause, a UDP socket that kept its IPv6 address when it was connected to an IPv4 one,
+  could abort anything that looks up a host name there.
+- **What a server on 127.0.0.11 or another loopback address sends in a private network comes
+  from that address**, and not from 127.0.0.1.
+- **The first process of a container is not ended by a signal it has no handler for**, as on
+  Linux: `docker stop` and `podman stop` of a plain `sleep` wait their ten seconds and then kill it.
 
 - **What you compile in native mode runs.** `gcc hello.c -o hello && ./hello` in your home
   said "no such file or directory": `gcc` comes from the companion filesystem, and the

@@ -139,6 +139,8 @@ struct fd {
             // datagram socket's destination, in network order, or 0.
             bool net_emul;
             bool net_emul_bound;
+            // Its own address was filled in by a connect, and a disconnect takes it out.
+            bool net_emul_src_filled;
             uint16_t net_emul_dest_port;
             uint32_t net_emul_id;
             // A raw ICMP socket there (also net_emul): nothing is bound or

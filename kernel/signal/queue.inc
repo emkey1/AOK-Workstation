@@ -216,6 +216,24 @@ int signal_action(struct sighand *sighand, int sig) {
     }
 }
 
+// The first process of a pid namespace is ended and stopped by no signal's default
+// action, whoever sent it (Linux's SIGNAL_UNKILLABLE): `docker stop` of a container
+// that runs a plain `sleep` waits its ten seconds, and then sends SIGKILL. That and
+// SIGSTOP do reach it, from outside (signal_send_checked). So does a fault of its
+// own. Call with sighand->lock held.
+static bool signal_init_ignores(struct task *task, struct sighand *sighand, int sig,
+        const struct siginfo_ *info) {
+    struct pid_namespace *ns = task->pid_ns;
+    if (ns == NULL || task->tgid != atomic_load(&ns->init_pid) || sig == SIGKILL_ || sig == SIGSTOP_)
+        return false;
+    const sigset_t_ faults = sig_mask(SIGILL_) | sig_mask(SIGTRAP_) | sig_mask(SIGFPE_) |
+        sig_mask(SIGSEGV_) | sig_mask(SIGBUS_) | sig_mask(SIGSYS_);
+    if (sigset_has(faults, sig) && info->code > 0)
+        return false;
+    int action = signal_action(sighand, sig);
+    return action == SIGNAL_KILL || action == SIGNAL_STOP;
+}
+
 // Wake a sibling blocked in poll_wait by its bell, in addition to the SIGUSR1
 // poke. SIGUSR1 is shared with the TLB/quiesce shootdown poke and does not
 // queue, so under load the guest-signal SIGUSR1 can be coalesced with a poke or

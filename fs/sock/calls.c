@@ -1284,7 +1284,7 @@ static bool sock_can_disconnect(struct fd *sock) {
 
 static int sock_disconnect(struct fd *sock) {
     if (sock->socket.net_emul) {
-        sock->socket.net_emul_dest_port = 0;
+        net_emul_disconnected(sock);
         return 0;
     }
     if (sock->socket.type == SOCK_STREAM_)
@@ -1396,7 +1396,7 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
             // A datagram socket's connect is a note of where to send: no
             // receiver need exist yet, so there is nothing to ask the host.
             if (dest->sa_family == AF_UNSPEC) {
-                sock->socket.net_emul_dest_port = 0;
+                net_emul_disconnected(sock);
                 if (sock->socket.net_emul_icmp)
                     net_emul_icmp_named(sock, 0);
                 return 0;

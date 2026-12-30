@@ -355,6 +355,68 @@ static void tcp_send_held(struct fd *sock) {
 #endif
 }
 
+// SO_ATTACH_FILTER and SO_DETACH_FILTER on a TCP or UDP socket. The one filter there
+// is lets nothing in ("ret 0"): Docker 28 and later holds a published port shut with
+// it, from the moment it has the port to the moment the container can answer. The
+// host cannot be told to drop packets, so what comes meanwhile waits at the host:
+// a connection, which on Linux would try again until it is let in, is there when the
+// filter goes, and datagrams are thrown away then. Another program is still refused.
+static int setsockopt_filter(struct fd *sock, dword_t option, const char *value, dword_t value_len,
+        enum guest_abi abi) {
+    int64_t locked = 0, attached = 0;
+    (void) sockopt_kept_value(sock, SOL_SOCKET_, SO_LOCK_FILTER_, &locked);
+    (void) sockopt_kept_value(sock, SOL_SOCKET_, SO_ATTACH_FILTER_, &attached);
+    if (option == SO_DETACH_FILTER_) {
+        if (value_len < sizeof(dword_t))
+            return _EINVAL;
+        if (locked)
+            return _EPERM;
+        if (!attached)
+            return _ENOENT;
+        char byte;
+        if (sock->socket.type == SOCK_DGRAM_)
+            while (recv(sock->real_fd, &byte, sizeof(byte), MSG_DONTWAIT) >= 0)
+                ;
+        return sockopt_keep(sock, SOL_SOCKET_, SO_ATTACH_FILTER_, 0);
+    }
+    // struct sock_fprog: a count, and where the instructions are.
+    uint16_t count;
+    guest_addr_t where;
+    if (guest_abi_is_64bit(abi)) {
+        struct { uint16_t len, pad[3]; uint64_t filter; } prog;
+        if (value_len != sizeof(prog))
+            return _EINVAL;
+        memcpy(&prog, value, sizeof(prog));
+        count = prog.len;
+        where = (guest_addr_t) prog.filter;
+    } else {
+        struct { uint16_t len, pad; uint32_t filter; } prog;
+        if (value_len != sizeof(prog))
+            return _EINVAL;
+        memcpy(&prog, value, sizeof(prog));
+        count = prog.len;
+        where = prog.filter;
+    }
+    if (locked)
+        return _EPERM;
+    if (count == 0 || count > 4096 || where == 0)
+        return _EINVAL;
+    struct { uint16_t code; uint8_t jt, jf; uint32_t k; } first;
+    if (user_read(where, &first, sizeof(first)))
+        return _EFAULT;
+    const uint16_t ret_k = 0x06;
+    if (count == 1 && first.code != ret_k && first.code != (0x06 | 0x10))
+        return _EINVAL;     // (the last one has to return)
+    if (count != 1 || first.code != ret_k || first.k != 0)
+        return _ENOPROTOOPT;
+    return sockopt_keep(sock, SOL_SOCKET_, SO_ATTACH_FILTER_, 1);
+}
+
+static bool sock_takes_filter(const struct fd *sock) {
+    return (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
+        (sock->socket.type == SOCK_STREAM_ || sock->socket.type == SOCK_DGRAM_);
+}
+
 static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t option,
         guest_addr_t value_addr, dword_t value_len, enum guest_abi abi) {
     STRACE("setsockopt(%d, %d, %d, %#llx, %d)", sock_fd, level, option,
@@ -382,6 +444,9 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     } else if (level == IPPROTO_IP && value_len == 0 && ip_option_takes_byte(option, 1)) {
         return _EINVAL;
     }
+
+    if (level == SOL_SOCKET_ && (option == SO_ATTACH_FILTER_ || option == SO_DETACH_FILTER_) && sock_takes_filter(sock))
+        return setsockopt_filter(sock, option, value, value_len, abi);
 
     int table_err;
     if (sockopt_table_set(sock, level, option, value, value_len, &table_err))
@@ -1047,6 +1112,16 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     int table_err;
     if (level == SOL_SOCKET_ && (option == SO_PEERNAME_ || option == SO_PEERPIDFD_ || option == SO_PEERGROUPS_))
         return getsockopt_peer(sock_fd, sock, option, value_addr, len_addr, user_value_len);
+    int64_t filtered = 0;
+    if (level == SOL_SOCKET_ && option == SO_ATTACH_FILTER_ && sock_takes_filter(sock) &&
+            sockopt_kept_value(sock, level, option, &filtered) && filtered) {
+        // SO_GET_FILTER, by its other name. The length is in instructions, both ways.
+        const struct { uint16_t code; uint8_t jt, jf; uint32_t k; } drop = {.code = 0x06};
+        const dword_t one = 1;
+        if (user_value_len != 0 && user_write(value_addr, &drop, sizeof(drop)))
+            return _EFAULT;
+        return user_put(len_addr, one) ? _EFAULT : 0;
+    }
     if (sockopt_table_get(sock, level, option, kept, &kept_len, &table_err)) {
         if (table_err < 0)
             return table_err;
@@ -1056,7 +1131,7 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         sock_meminfo(sock, mem);
         sockopt_store_value(value, user_value_len, &value_len, mem, sizeof(mem));
     } else if (level == SOL_SOCKET_ && option == SO_ATTACH_FILTER_) {
-        // SO_GET_FILTER, by its other name: none is attached.
+        // SO_GET_FILTER: none is attached.
         value_len = 0;
     } else if (level == SOL_SOCKET_ && option == SO_BINDTOIFINDEX_) {
         dword_t index = sock_net_private_inet(sock) ? (dword_t) net_emul_device(sock) :

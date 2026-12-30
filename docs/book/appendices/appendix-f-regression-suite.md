@@ -371,6 +371,8 @@ does not say what it is for.
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
 | `native_zsh_describe_twice.c` | yes | native_zsh_describe_twice.c -- native zsh completion interrupted with its list unread, then used again |
 | `net_bridge_nat.c` | yes | A namespace that forwards for others: a bridge, address translation and packet-filter rules, which is what a container engine's default network is. |
+| `vif_connect_edge.c` | yes | Connections by a veth watched with an edge-triggered epoll, as Go, nginx and Node wait, on the machine's own network and a private one: told of once when made, when refused, and when data comes. A link is found by a name of 15 characters, as Docker's bridges have. |
+| `docker_daemon_asks.c` | yes | What Docker's daemon asks around a container: the link of a covered file, signals to a pid namespace's first process, a UDP socket's own address when it is connected again, the address an answer from 127.0.0.11 comes from, and the socket filter that drops everything. |
 | `netlink_audit.c` | yes | netlink_audit.c — regression lock for minimal NETLINK_AUDIT support. |
 | `netlink_blocking_recv.c` | yes | netlink_blocking_recv.c -- a BLOCKING receive on an AF_NETLINK socket with nothing queued must wait, the way Linux's skb_recv_datagram does,... |
 | `netlink_opener_caps.c` | yes | netlink_opener_caps.c -- a request to change the network's configuration arrives on a netlink socket, and a socket is easily handed on or kept... |

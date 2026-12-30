@@ -1551,6 +1551,24 @@ bool generic_path_names_fd(const char *path, struct fd *fd) {
     return generic_fstat(fd, &held) >= 0 && path_names_file(path, &held);
 }
 
+// Whether the file `fd` holds still has its name in its own filesystem: what is there
+// by that path is then something mounted over it, and it is not deleted. runc and
+// Docker bind a container's /etc/hosts by the descriptor of the file it covers, and
+// read the link afterwards to see that it is where they meant.
+static bool covered_file_is_there(struct fd *fd) {
+    char path[MAX_PATH];
+    struct statbuf held, named;
+    if (fd_is_opath_held(fd))
+        fd = fd->opath_held.target;
+    if (fd_is_opath_link(fd) || fd->mount == NULL || fd->mount->fs->stat == NULL ||
+            generic_fstat(fd, &held) < 0 || fd->mount->fs->getpath(fd, path) < 0 || path[0] != '/' ||
+            fd->mount->fs->stat(fd->mount, path, &named) < 0)
+        return false;
+    if (named.dev == 0)
+        named.dev = fd->mount->fake_dev;
+    return same_file(&named, &held);
+}
+
 // See kernel/fs.h. Only a path: a name that is not one ("pipe:[12]") has no
 // file to have lost, and one the filesystem marks itself (a memfd's
 // "/memfd:x (deleted)") is left as it is.
@@ -1564,7 +1582,7 @@ void generic_mark_deleted(struct fd *fd, char *path, size_t size) {
     // A message queue's name is in no directory a path walk reaches.
     if (mqueue_fd_linked(fd))
         return;
-    if (!generic_path_names_fd(path, fd))
+    if (!generic_path_names_fd(path, fd) && !covered_file_is_there(fd))
         memcpy(path + len, suffix, slen + 1);
 }
 

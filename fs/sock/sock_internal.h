@@ -821,6 +821,7 @@ int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard);
 void net_emul_release(struct fd *sock);
 int net_emul_route(const struct fd *sock, const void *dest, bool *v6, uint8_t src[16], uint8_t dst[16]);
 void net_emul_connected(struct fd *sock, bool v6, const uint8_t *src, const uint8_t *dst);
+void net_emul_disconnected(struct fd *sock);
 int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting, struct net_fwd_path *path);
 void net_emul_listening(const struct fd *sock);
 uint32_t net_emul_id_of(const void *addr, uint_t addr_len);
