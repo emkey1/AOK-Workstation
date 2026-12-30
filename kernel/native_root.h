@@ -27,6 +27,10 @@ int native_root_provision(void);
 // needs /AOK/native to link to. native_root_provision() does this too.
 int native_root_make_dirs(void);
 
+// /run/user/UID for each account that is a person's. native_root_provision() does
+// this too; a boot that empties /run after it calls this again.
+void native_root_make_runtime_dirs(void);
+
 // Mount the host's own time zone database read-only at /usr/share/zoneinfo,
 // unless the root already has one there. The files are TZif on every Apple
 // platform, the same format a distro's tzdata installs, so /etc/localtime and

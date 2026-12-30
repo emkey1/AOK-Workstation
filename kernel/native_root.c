@@ -708,7 +708,7 @@ static void make_runtime_dir(int uid) {
 // Podman without root keeps its idea of what is running there, and in /tmp,
 // which stays, where there is no such directory -- and then refused to start
 // after the app had been restarted, until it was deleted by hand.
-static void make_runtime_dirs(void) {
+void native_root_make_runtime_dirs(void) {
     char *text = read_file("/etc/passwd", NULL);
     if (text == NULL)
         return;
@@ -744,7 +744,7 @@ int native_root_provision(void) {
 
     write_etc();
     write_sshd_files();
-    make_runtime_dirs();
+    native_root_make_runtime_dirs();
 
     // The sshd binaries are 21 MB unpacked, so they are installed only for a
     // root whose owner has asked for sshd -- and then at the first boot of

@@ -495,19 +495,22 @@ static void BootRepairCoreNodes(void) {
     // Permissions and type metadata on / have been broken for a while, let's fix them.
     generic_setattrat(AT_PWD, "/", (struct attr) {.type = attr_mode, .mode = S_IFDIR|0755}, false);
     
-    // mv current /run to /tmp/run-old/[timestamp], create new /run and link to /var/run
+    // The battery is published by sysfs itself now (/sys/class/power_supply,
+    // fs/proc/root.c). What used to be here built BAT0 as directories and
+    // symlinks inside the root's own /sys, which the sysfs mount below hid on
+    // every boot.
+    generic_mkdirat(AT_PWD, "/AOK", 0555);
+}
+
+// An empty /run, as every boot starts with: mv the last one to
+// /tmp/old-run/[timestamp], create new /run and link to /var/run.
+static void BootEmptyRun(void) {
     generic_mkdirat(AT_PWD, "/tmp/old-run", 0755);
     const char *rename = getRenameRunDirString();
     generic_renameat(AT_PWD, "/run", AT_PWD, rename, 0);
     generic_mkdirat(AT_PWD, "/run", 0755);
     generic_unlinkat(AT_PWD, "/var/run");
     generic_symlinkat("/run", AT_PWD, "/var/run");
-    
-    // The battery is published by sysfs itself now (/sys/class/power_supply,
-    // fs/proc/root.c). What used to be here built BAT0 as directories and
-    // symlinks inside the root's own /sys, which the sysfs mount below hid on
-    // every boot.
-    generic_mkdirat(AT_PWD, "/AOK", 0555);
 }
 
 // The app's own devices: 0, or the failure recorded for the first that will
@@ -897,6 +900,16 @@ static void BootInstallHostHooks(void) {
 // What BootResumeSuspendedSession returns when this launch boots fresh.
 static const intptr_t BootNotResumed = 1;
 
+// The saved session this launch is to resume, or nil to boot fresh.
+static NSString *BootSessionToResume(void) {
+    if (ishSessionResumeDecided)
+        return ishSessionResumeChoice;
+    for (NSDictionary *slot in ISHSessionSlots())   // newest first
+        if (ISHSessionSlotResumable(slot))
+            return slot[@"path"];
+    return nil;
+}
+
 // Resume the suspended session this launch settled on, if there is one: 0
 // when it is resumed and the boot is done, the failure recorded, or
 // BootNotResumed to boot fresh.
@@ -934,19 +947,9 @@ static intptr_t BootResumeSuspendedSession(NSString *bootRoot) {
     // never asked (a Shortcut, a background entry point -- nobody is looking at
     // a dialog there) falls back to the newest slot this root can resume, which
     // is what a single suspend.img used to mean.
-    NSString *resumeImage = nil;
-    if (ishSessionResumeDecided) {
-        resumeImage = ishSessionResumeChoice;
-    } else {
-        for (NSDictionary *slot in ISHSessionSlots()) {   // newest first
-            if (ISHSessionSlotResumable(slot)) {
-                resumeImage = slot[@"path"];
-                break;
-            }
-        }
-        if (resumeImage != nil)
-            ISHSessionSetCurrentSlot(resumeImage);
-    }
+    NSString *resumeImage = BootSessionToResume();
+    if (!ishSessionResumeDecided && resumeImage != nil)
+        ISHSessionSetCurrentSlot(resumeImage);
     // Where this launch's saves go, the guest's own `suspend` included: the slot
     // the choice pinned -- the resumed image after "Resume and Delete" or a
     // launch nobody asked -- or a fresh one. After "Resume and Save" nothing is
@@ -1399,6 +1402,14 @@ static intptr_t BootStartInit(NSString *bootRoot, NSString *guestABI, BOOL swapE
     FsInitialize();
 
     BootRepairCoreNodes();
+    // A session that is resumed has its files in /run, where that is a directory
+    // of the root and not a tmpfs (a native root's always is): Podman's idea of what
+    // is running, and what its containers have mounted from there. Emptied all the
+    // same, it came back to a machine that had been restarted.
+    NSString *toResume = UserPreferences.shared.shouldSuspendToDisk ? BootSessionToResume() : nil;
+    BOOL keepRun = toResume != nil && [NSFileManager.defaultManager fileExistsAtPath:toResume];
+    if (!keepRun)
+        BootEmptyRun();
     err = BootRegisterAppDevices(bootRoot, guestABI);
     if (err < 0)
         return err;
@@ -1412,6 +1423,13 @@ static intptr_t BootStartInit(NSString *bootRoot, NSString *guestABI, BOOL swapE
     err = BootResumeSuspendedSession(bootRoot);
     if (err != BootNotResumed)
         return err;
+    if (keepRun) {
+        // It could not be resumed, so this is a boot like any other.
+        BootEmptyRun();
+        if (nativeRoot)
+            native_root_make_runtime_dirs();
+        [self scheduleDnsRefresh:@"boot"];   // /etc/resolv.conf may be a link into /run
+    }
     err = BootStartInit(bootRoot, guestABI, swapEnabled, swapSizeMB);
     if (err < 0)
         return err;

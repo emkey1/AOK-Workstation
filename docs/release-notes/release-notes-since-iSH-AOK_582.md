@@ -33,6 +33,10 @@
 
 ## Fixed
 
+- **A resumed session keeps its files in `/run`.** Where `/run` is a directory of the root and
+  not a tmpfs, as in native mode, it was emptied when the app started, also to resume a
+  session. Podman then took the machine for restarted and its running containers for
+  stopped, and pid files and the like were gone for other programs.
 - **Programs that wait with an edge-triggered `epoll`** (nginx, Node, and all written in Go)
   no longer wait for ever for a connection to a container to be made.
 - **An interface whose name has 15 characters is found by name.** `ip link show` listed it and
