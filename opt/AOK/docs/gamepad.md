@@ -13,7 +13,10 @@ drawn on the screen, or by both.
 
 ## A controller of your own
 
-*This needs a build after 581.*
+*This needs a build after 581. It has been tested with iOS's virtual controller
+only, not yet with a real one. If you have one, please
+[tell us](https://github.com/emkey1/AOK-Workstation/issues) which it is and how
+it does, with what `dmesg | grep gamepad` says.*
 
 Connect it to the device as for any iPad game: pair it in **iOS Settings →
 Bluetooth**, or plug it in. An Xbox, PlayStation, Switch Pro or MFi controller

@@ -2,12 +2,15 @@
 
 ## New
 
-- **Game controllers work.** Pair an Xbox, PlayStation, Switch Pro or MFi controller with
+- **Game controllers, for testing.** Pair an Xbox, PlayStation, Switch Pro or MFi controller with
   the iPad or iPhone, or plug it in, and games in AOK-Workstation have it, with nothing to
   set up. Up to four can be connected, one a player. The first works the same gamepad as the
   on-screen controls, and both can be used at once; or make the on-screen
   one player 2 (**Gamepad Player** in the display menu), so that one controller is enough
   for two players. See `/AOK/docs/gamepad.md`.
+  - **Not yet tried with a real controller**, only with iOS's virtual one: we have none. If
+    you have one, please tell us which it is and how it does, at
+    https://github.com/emkey1/AOK-Workstation/issues, with what `dmesg | grep gamepad` says.
 
 ## Fixed
 
