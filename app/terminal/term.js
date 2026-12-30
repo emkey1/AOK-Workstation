@@ -19,6 +19,25 @@ window.onload = async function() {
     // Scrolling on the alternate screen sends arrow keys, like xterm's
     // alternate scroll mode (DECSET 1007, which can still turn it off).
     term.getPrefs().set('scroll-wheel-may-send-arrow-keys', true);
+    // Show iTerm2 inline images (OSC 1337 File=...;inline=1, as imgcat and
+    // chafa -f iterm write) without hterm's Allow/Block prompt every time.
+    // The same preference would also let the escape's other form, a file
+    // transfer (inline=0 or unset), through without asking: hterm turns that
+    // into a download link and clicks it, and nothing here handles a download,
+    // so the link could navigate the terminal page itself away. Those are
+    // refused below instead. An image is shown only through <img>, so SVG
+    // in one runs no script.
+    term.getPrefs().set('allow-images-inline', true);
+    const displayImage = hterm.Terminal.prototype.displayImage;
+    hterm.Terminal.prototype.displayImage = function(options, onLoad, onError) {
+        if (!options.inline) {
+            this.showOverlay('File transfers are not supported');
+            if (onError)
+                onError(new Error('file transfer refused'));
+            return;
+        }
+        return displayImage.call(this, options, onLoad, onError);
+    };
 
     term.onTerminalReady = onTerminalReady;
     term.decorate(document.getElementById('terminal'));
