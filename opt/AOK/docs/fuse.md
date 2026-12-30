@@ -58,20 +58,20 @@ gids and pids as that namespace has them.
 
 ## Things worth knowing
 
-- **A daemon can take over the umask** (after build 578). `FUSE_CAP_DONT_MASK` is
+- **A daemon can take over the umask** (from build 579, version 1.3.3). `FUSE_CAP_DONT_MASK` is
   offered, and every request that creates something carries the caller's umask.
   Before that, a daemon that asked for it, fuse-overlayfs among them, ended at
   once. Splicing is libfuse's own.
-- **Extended attributes and ACLs work** (after build 578), so `setcap`, `cp -a`,
+- **Extended attributes and ACLs work** (from build 579, version 1.3.3), so `setcap`, `cp -a`,
   `tar --xattrs` and `rsync -aAX` do on a mount whose daemon keeps them. An ACL
   is handed to the daemon as it is. It is enforced only for a daemon that asks
   for `FUSE_CAP_POSIX_ACL`, as fuse-overlayfs does; for any other only the mode
   counts. A daemon that answers `ENOSYS` is not asked again.
-- **The daemon says who may do what** (after build 578), as on Linux, so with
+- **The daemon says who may do what** (from build 579, version 1.3.3), as on Linux, so with
   `sshfs` it is the server that lets you open a file or refuses. With
   `-o default_permissions`, or a daemon that asks for ACLs, the file modes you see
   are what counts. Up to 578 they counted on every mount.
-- **fuse-overlayfs works** (after build 578). For layers, the kernel's own
+- **fuse-overlayfs works** (from build 579, version 1.3.3). For layers, the kernel's own
   overlay is faster and needs no daemon: `mount -t overlay`
   ([namespaces](namespaces.md)).
 - **Programs stored on a FUSE mount run.** `mmap` works — private mappings,
@@ -101,7 +101,7 @@ gids and pids as that namespace has them.
   `ENOTCONN` too, until you unmount it — the same behaviour Linux gives you.
   Unmounting makes the daemon's next read return `ENODEV`, which is how
   libfuse's event loop knows to exit.
-- **Names and attributes are kept for as long as you say** (after build 578).
+- **Names and attributes are kept for as long as you say** (from build 579, version 1.3.3).
   `entry_timeout` and `attr_timeout` work as on Linux, and
   `fuse_lowlevel_notify_inval_entry`, `_inval_inode` and `_delete` take back
   what was said. A file stays looked up while AOK remembers a name of it, and

@@ -14,16 +14,16 @@ cat /proc/ish/BAT0_status    # Charging / Discharging / Full
 cat /proc/ish/BAT0           # both of those plus low-power mode, one per line
 cat /proc/ish/thermal_state  # nominal / fair / serious / critical
 cat /proc/ish/timezone       # the device's time zone, e.g. Europe/London
-cat /proc/ish/languages      # the device's languages, most preferred first
+cat /proc/ish/languages      # the device's languages, most preferred first (build 558)
 cat /proc/ish/UIDevice       # the UIDevice the app sees: model, OS, orientation
 cat /proc/ish/applets        # the Workspace applets that are open
 cat /proc/ish/arch           # every process's guest architecture, one line each
 cat /proc/ish/host_ports     # Mach port usage -- a leak diagnostic
-cat /proc/ish/host_fds       # the host descriptors behind the guest's open files, and the host's limit
-cat /proc/ish/fault_reports  # which program faults dmesg reports: unhandled (default), all, none
-cat /proc/ish/missing        # system calls programs made that AOK does not have
+cat /proc/ish/host_fds       # the host descriptors behind the guest's open files, and the host's limit (build 559)
+cat /proc/ish/fault_reports  # which program faults dmesg reports: unhandled (default), all, none (build 559)
+cat /proc/ish/missing        # system calls programs made that AOK does not have (build 579)
 cat /proc/ish/host_vm        # where the app's own memory is -- GPU included
-cat /proc/ish/gpu_memory     # which program holds which GPU memory
+cat /proc/ish/gpu_memory     # which program holds which GPU memory (build 580)
 cat /proc/ish/hle            # 1 when libc calls are run as host code
 ```
 
@@ -104,6 +104,8 @@ echo unhandled > /proc/ish/fault_reports  # back to the default
 limit has dropped. For the CLI, `ISH_FAULT_REPORTS=all` sets it from the start.
 
 ## What a program asked for and AOK does not have
+
+*This needs build 579 (version 1.3.3) or later.*
 
 A program that makes a system call AOK lacks is told so (`ENOSYS`), and most
 programs then do without. `missing` lists those calls, so that a program which
@@ -212,7 +214,7 @@ stored name stayed put. A few notable ones:
 | `theme`, `font_family`, `font_size`, `line_height` | [Appearance](themes.md) |
 | `enable_hle`, `enable_crypto_accel`, `enable_pix_accel` | the accelerators — HLE on by default, the other two opt-in |
 | `enable_multicore`, `enable_extralocking` | emulator behaviour |
-| `shared_ssh_host_key` | Same Key in Every Filesystem — see [networking.md](networking.md#one-host-key-for-every-root) |
+| `shared_ssh_host_key` | Same Key in Every Filesystem — see [networking.md](networking.md#one-host-key-for-every-root); from build 579 |
 | `enable_jit_cache` | Cache Translated Code — see [the JIT](#the-jit-from-the-guest) below |
 | `terminal_bottom_padding` | Appearance → Bottom Padding, in points — see [themes.md](themes.md) |
 | `launch_command`, `boot_command` | what a session starts |
@@ -241,7 +243,7 @@ Most of `/proc/ish` is read-only. The exceptions:
 | `workspace` | `0666` | ask the app to open a [Workspace](workspace.md) tool; writable by an ordinary user, because opening a window is not an administrative act |
 | `roots` | `0644` | the installed [root filesystems](roots.md); root-only, because switching them is |
 | `foreign_exec` | `0644` | what a program from another root runs as when its loader is not here: `root`, `libs` or `off` — Settings → Other Filesystems → **Programs From Other Roots**; see [roots.md](roots.md#running-another-roots-programs-by-path) |
-| `input` | `0644` | the input devices, one `eventN name` per line; root may `emit TYPE CODE VALUE` to the [gamepad](gamepad.md) |
+| `input` | `0644` | the input devices, one `eventN name` per line; root may `emit TYPE CODE VALUE` to the [gamepad](gamepad.md); from build 575 |
 | `checkpoint` | `0644` | save or suspend the whole session; see [suspend.md](suspend.md) |
 | `snapshot` | `0644` | `echo <name>` clones the booted root to a sibling root; only with `ISH_GUEST_SNAPSHOT` set |
 | `swap`, `mem_compress` | `0644` | the pager and the compression estimate below |
@@ -308,7 +310,7 @@ echo 0 > /proc/ish/hle             # off, for blocks translated from now on
 cat /proc/ish/jit_inherit          # 1: a forked child reuses its parent's translations
 cat /proc/ish/arm64_mops           # 1: arm64 programs are told about FEAT_MOPS
 cat /proc/ish/jit_cache            # 0: translations are not kept across programs (the default)
-cat /proc/ish/jit_idle             # 60: a program that has not run for 60 s gives its translations back
+cat /proc/ish/jit_idle             # 60: a program that has not run for 60 s gives its translations back (build 580)
 echo drop > /proc/ish/jit_idle     # all of them now, to see what the app is without them
 echo 1 > /proc/ish/jit_timing      # zero the counters and start counting
 make -j4                           # ...the workload you are asking about
@@ -369,7 +371,7 @@ cat /proc/ish/mem_compress  # what compressing a given process would buy
 | `kswapd` | the background sweeper: passes made, bytes reclaimed |
 | `thrashing` | much of what went out was wanted again within ten seconds, so reclaim has paused itself for ten more; how often, and over how much the last time |
 | `back_too_soon` | how much was wanted again after less than 30 seconds unused. Such memory is left alone for longer the next time |
-| `background` | whether the app is off the screen, and its size when it last left and when iOS stopped it |
+| `background` | whether the app is off the screen, and its size when it last left and when iOS stopped it (from build 580) |
 | `release_works` | whether releasing a page actually moves the memory the OS charges us for |
 | `direct_reclaim` | bytes freed for an allocation that would otherwise have failed |
 | `alloc_failures` / `no_area` | evictions refused because the area is full, or absent |

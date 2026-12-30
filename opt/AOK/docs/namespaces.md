@@ -64,7 +64,7 @@ Cgroup and time namespaces are new in 579.
   ip link add d0 type dummy
   ```
 
-- **Bridges, forwarding and address translation work (after 580).** One end of a
+- **Bridges, forwarding and address translation work** (from build 581, version 1.3.3). One end of a
   veth may be in the machine's own network, and as root you can put it in a bridge,
   set `net.ipv4.ip_forward`, and translate addresses with `nft` or `iptables`, so
   the sandbox reaches the internet by the device. This is what Podman does for a

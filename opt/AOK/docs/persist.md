@@ -60,6 +60,8 @@ not to disappear under it.
 
 ## Your `~/.ssh` in every root: `ssh-stash.sh`
 
+*This needs build 566 (version 1.3) or later.*
+
 Keys, `config` and `known_hosts` live in each root's own home directory, so a
 public key you put in one root's `authorized_keys` is not in the next. Save it
 once and bring it back anywhere:

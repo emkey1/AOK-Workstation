@@ -73,7 +73,7 @@ Focus, text size, [Snippets](snippets.md) and the dock all act on the tab
 showing. Saved layouts and [suspend to disk](suspend.md) keep every tab, in
 order, with the one that was showing still selected.
 
-The window menu's **Notify When Done** sends a notification when the command
+The window menu's **Notify When Done** (from build 571, version 1.3.1) sends a notification when the command
 running in that terminal finishes, or the next one if none is running
 ([notifications.md](notifications.md#notify-when-done)).
 
@@ -113,6 +113,8 @@ Sound from guest programs does not pass through it.
 
 ## Sound
 
+*This needs build 571 (version 1.3.1) or later.*
+
 **Sound** (the Status group in Utilities, the Launcher, or `ws-sound`) shows
 what guest programs are doing with audio ([audio.md](audio.md)) and puts
 controls over it:
@@ -135,6 +137,8 @@ controls over it:
 Allow recording, the volume and Mute are kept.
 
 ## Notifications
+
+*This needs build 571 (version 1.3.1) or later.*
 
 **Notifications** (the Status group in Utilities, the Launcher, or
 `ws-notifications`) lists what guest programs have sent to
@@ -172,6 +176,8 @@ and say whether AVFoundation can play them), and streams from the web:
   `ws-videoplayer ~/channels.m3u`.
 
 ## Media Converter
+
+*This needs build 565 (version 1.3) or later.*
 
 Converts a video to HEVC or H.264 on the device's hardware encoder, or a video's
 sound or an audio file to AAC, ALAC or WAV, the Workspace side of
@@ -392,6 +398,8 @@ names, and its packages resolve, but no one has run a session on it.
 
 ### Other desktops: Wayfire and Xfce
 
+*This needs build 558 (version 1.3) or later.*
+
 Two fuller desktops install beside the default one, and either can be the one
 the Wayland window starts:
 
@@ -400,7 +408,7 @@ sudo sh /AOK/tools/setup-wayfire.sh   # Wayfire, composited on the GPU
 sudo sh /AOK/tools/setup-xfce.sh      # the Xfce 4.20 desktop
 sh /AOK/tools/select-desktop.sh       # which one starts, and what is installed
 sudo sh /AOK/tools/select-desktop.sh labwc   # back to the default
-sudo sh /AOK/tools/select-desktop.sh --remove sway   # remove a desktop's own packages
+sudo sh /AOK/tools/select-desktop.sh --remove sway   # remove a desktop's own packages (build 562)
 ```
 
 Each setup script installs the base desktop first if it is missing, and makes
@@ -459,6 +467,8 @@ desktops. Their settings are in `~/.config/wayfire.ini` and in
 each is written on the desktop's first session and never replaced after that.
 
 ### A desktop AOK does not set up
+
+*This needs build 567 (version 1.3) or later.*
 
 `select-desktop.sh --command` makes the Wayland window start a command of your
 own in place of the four, for trying a desktop AOK does not install, such as
@@ -554,7 +564,7 @@ itself would say ES 2.0. ES 3.0 lacks only transform feedback here, so
 transform feedback would misdraw on the GPU. Set `MESA_GLES_VERSION_OVERRIDE`
 yourself to choose otherwise.)
 
-A program started from the desktop's menu tries the GPU first: it starts on
+A program started from the desktop's menu tries the GPU first (from build 575, version 1.3.2): it starts on
 zink, and if it quits within ten seconds with a failure, usually because it
 wants more OpenGL than that, it starts again in software. This covers
 Wayfire's and labwc's menus, fuzzel, wofi and the file manager. It doesn't

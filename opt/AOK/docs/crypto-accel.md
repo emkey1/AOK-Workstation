@@ -68,7 +68,7 @@ cannot reach them and nothing here accelerates them. Everything below describes
 guest programs that link the guest's OpenSSL. See
 [native-programs.md](native-programs.md) for what runs natively and how to tell.
 
-**Native mode's sshd needs only the toggle.** The `sshd` that Settings -> sshd
+**Native mode's sshd needs only the toggle** (from build 566, version 1.3). The `sshd` that Settings -> sshd
 runs in a native root is an emulated guest program, also without OpenSSL, but
 built to call the accelerator itself for chacha20-poly1305: the ChaCha20 and
 the Poly1305 both, which a provider never reaches, since OpenSSH computes the

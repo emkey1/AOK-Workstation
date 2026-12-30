@@ -71,6 +71,8 @@ substituted. It is the single most common cause.
 
 ## One host key for every root
 
+*This needs build 579 (version 1.3.3) or later.*
+
 An ssh server is recognised by its host key, and each root makes its own. Boot
 another root and the same device, at the same address, shows another key, so
 `ssh` on your laptop stops with "REMOTE HOST IDENTIFICATION HAS CHANGED".

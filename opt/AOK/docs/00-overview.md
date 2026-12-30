@@ -152,6 +152,20 @@ name or licence.
 In-App Purchases paid through your Apple Account. A tip unlocks nothing: every
 feature is free, with or without one.
 
+## Which build has what
+
+Pages say which build a feature needs, as "from build 579" or "new in 567".
+`cat /proc/ish/version` says which one you have. The builds and their versions:
+
+| version | builds |
+| --- | --- |
+| 1.3 | 550 to 567 |
+| 1.3.1 | 568 to 573 |
+| 1.3.2 | 574 to 578 |
+| 1.3.3 | 579 to 581 |
+
+"After build 581" means a change made since that build: the next one has it.
+
 ## The rest of this documentation set
 
 Everything under `/AOK/docs`, in the order most people want it. Two thirds of
@@ -168,7 +182,7 @@ six of them were not linked from anywhere at all.
 | [namespaces.md](namespaces.md) | sandboxes inside the guest — `unshare`, bubblewrap, Codex CLI's command sandbox — and what a private network is here |
 | [files-app-integration.md](files-app-integration.md) | the File Provider extension, and how AOK-Workstation appears in the iOS Files app — and `mount -t ios`, a Files folder inside the guest |
 | [shortcuts.md](shortcuts.md) | driving AOK-Workstation from Apple's Shortcuts app |
-| [notifications.md](notifications.md) | `/dev/notification`: a notification from a script, such as when a build finishes |
+| [notifications.md](notifications.md) | `/dev/notification`: a notification from a script, such as when a build finishes (new in 571) |
 | [swap.md](swap.md) | the simulated swap area — turning it on, what it costs, and what it will not do |
 | [suspend.md](suspend.md) | suspend to disk — keeping the session across the app being killed |
 
@@ -220,6 +234,6 @@ browser is exactly who it was written for. Start at
 | [proc-ish.md](proc-ish.md) | `/proc/ish` — the build, the settings, the JIT switches, the app's own memory, and the guest-side preference surface |
 | [guest-cpus.md](guest-cpus.md) | what each guest CPU reports to software — x86's AVX and AVX-512, arm64's MOPS, riscv64's RVA23 and vector unit |
 | [fuse.md](fuse.md) | the FUSE implementation, `/dev/fuse`, and what it supports |
-| [audio.md](audio.md) | sound in the guest: `/dev/dsp` playback, `/dev/mic` capture, and ALSA `/dev/snd` (`aplay`/`arecord`) |
-| [gamepad.md](gamepad.md) | the game controller at `/dev/input/event0` and the Wayland display's On-Screen Gamepad |
+| [audio.md](audio.md) | sound in the guest: `/dev/dsp` playback, `/dev/mic` capture, and ALSA `/dev/snd` (`aplay`/`arecord`, new in 571) |
+| [gamepad.md](gamepad.md) | the game controller at `/dev/input/event0` and the Wayland display's On-Screen Gamepad (new in 575) |
 | [riscv64-vendor-extensions.md](riscv64-vendor-extensions.md) | how non-standard riscv64 vendor extensions are handled |

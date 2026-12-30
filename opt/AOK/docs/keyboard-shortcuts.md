@@ -30,7 +30,7 @@ Two exceptions:
 - In a text view you are **editing** (MotePad, a prompt), ⌘← and ⌘→ move to the
   start and end of the line instead, as they do in every iPad text editor. ⌃⌥←
   and ⌃⌥→ still switch desktops there.
-- Inside a **Wayland desktop**, in a window or on its own Desktop, ⌃⌥ with an
+- Inside a **Wayland desktop** (from build 578, version 1.3.2), in a window or on its own Desktop, ⌃⌥ with an
   arrow or a digit goes to the Linux desktop and switches *its* desktops (see
   below). Outside it, the same keys switch Workspace's; ⌘← and ⌘→ do so from
   either. One habit, two levels.
@@ -112,6 +112,8 @@ The key row above the on-screen keyboard is configurable too: see
 
 ### Input methods: Chinese, Japanese, Korean
 
+*This needs build 558 (version 1.3) or later.*
+
 The terminal takes typing through an input method — Pinyin and the other
 Chinese keyboards, Japanese — on the on-screen keyboard and on a hardware
 keyboard. The text being composed is drawn underlined at the cursor,
@@ -152,6 +154,8 @@ terminal. To have programs answer in your language too, see
 | ⌃⌥F / ⌃⌥E / ⌃⌥O / ⌃⌥V / ⌃⌥H | open the File / Edit / Format / View / Help menu |
 
 ## motepad (the terminal editor)
+
+*The keys as listed are those of build 579 (version 1.3.3) and later.*
 
 The terminal half of MotePad uses Control keys, since Command never reaches a
 program in the terminal ([motepad.md](motepad.md)):
@@ -200,7 +204,7 @@ labwc and the programs on it get Control, Option (as Alt) and Shift as they
 would on a PC. The window's own key row has a ❖ key for Super, which a Mac
 keyboard has no key for.
 
-Any keyboard layout works: the desktop gets the character a key types, not
+Any keyboard layout works (from build 566, version 1.3): the desktop gets the character a key types, not
 where the key is, so a Danish keyboard's æ, ø and å, accented letters and other
 scripts all arrive as typed. The symbols other layouts put on Option, such as a
 Danish keyboard's { (⌥8), @ and $, arrive as those symbols, not as Alt

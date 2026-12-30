@@ -168,7 +168,7 @@ has the trade-offs. A program that already works -- a static one, or a dynamic o
 whose loader exists here -- is never touched.
 
 A root can ask to see more of the booted one when it is entered this way, or
-through `mount-root.sh`, by naming it in its `/etc/aok-binds`, one a line:
+through `mount-root.sh`, by naming it in its `/etc/aok-binds` (from build 566, version 1.3), one a line:
 
 - the directories `home`, `tmp`, `mnt`, `media` and `srv`, bound in at the
   same path;
@@ -311,7 +311,7 @@ bubblewrap sandbox, a systemd service with private mounts) is spared it — see
 ## Overlay mounts: try something without changing the original
 
 An overlay shows directories you only read, with one on top that takes every
-change (after build 578). As root:
+change (from build 579, version 1.3.3). As root:
 
 ```sh
 mkdir -p /tmp/o/changes /tmp/o/work /tmp/o/view
@@ -369,6 +369,8 @@ needs nothing under musl. Programs that refuse to start without a UTF-8 locale,
 such as `btop`, now start.
 
 ### Your own language: `setup-locale.sh`
+
+*This needs build 558 (version 1.3) or later.*
 
 `C.UTF-8` shows Chinese, Japanese or any other text correctly, but programs
 still talk in English. To switch a root to the device's language:

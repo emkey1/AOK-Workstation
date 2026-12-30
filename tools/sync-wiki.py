@@ -51,6 +51,7 @@ MANIFEST = os.path.join(REPO, "docs", "wiki-pages.manifest")
 STATE = os.path.join(REPO, "docs", ".wiki-sync")
 WIKI_URL = "https://github.com/emkey1/AOK-Workstation.wiki.git"
 BOOK_URL = "https://github.com/emkey1/AOK-Workstation/blob/working/docs/book"
+DOCS_URL = "https://github.com/emkey1/AOK-Workstation/blob/working/opt/AOK/docs"
 
 INDEX_BEGIN = "<!-- AOK-DOCS-INDEX:BEGIN -->"
 INDEX_END = "<!-- AOK-DOCS-INDEX:END -->"
@@ -112,9 +113,13 @@ def render(source, text, by_source):
         # wiki page that does not exist. The book is deliberately not published.
         if target.startswith("book/"):
             return "](%s/%s%s)" % (BOOK_URL, target[len("book/"):], anchor)
+        # Nor is a doc that is not in the manifest: a bare "namespaces.md"
+        # would be a link to a wiki page nobody made.
+        if os.path.exists(os.path.join(DOCS, target)):
+            return "](%s/%s%s)" % (DOCS_URL, target, anchor)
         return m.group(0)
 
-    text = re.sub(r"\]\(([0-9A-Za-z._/-]+\.md)(#[0-9A-Za-z-]+)?\)", link, text)
+    text = re.sub(r"\]\(([0-9A-Za-z._/-]+\.md)(#[0-9A-Za-z_-]+)?\)", link, text)
     return text.rstrip("\n") + FOOTER.format(source=source)
 
 

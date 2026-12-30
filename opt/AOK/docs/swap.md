@@ -97,7 +97,7 @@ two shapes — the combination decides:
   frames are compressed and kept in RAM, and *nothing is ever written to
   storage*. A frame that will not compress simply stays resident, which is the
   correct answer. This is the shape Linux calls zram.
-- **Compression on, swap on.** The pool sits in front of the file. Cold frames
+- **Compression on, swap on.** (Compressing early needs build 580, version 1.3.3.) The pool sits in front of the file. Cold frames
   are compressed long before memory is short, and nothing goes to flash until it
   is: then what does not compress, or does not fit, is written to the file. This
   is the shape Linux calls zswap.
@@ -154,7 +154,8 @@ ISH_GUEST_SWAP_MB=512 ISH_GUEST_ZSWAP_MB=128 ./ish -f build/alpine /bin/sh
 ## From the guest
 
 In the app, root can change the same settings from a shell. They apply the next
-time AOK-Workstation starts, as they do from Settings:
+time AOK-Workstation starts, as they do from Settings (the two
+`compressed_memory` names need build 579, version 1.3.3):
 
 ```sh
 echo true > /proc/ish/defaults/enable_swap
@@ -208,7 +209,7 @@ Every counter there is described in [proc-ish.md](proc-ish.md).
   fixed amount within 24 hours, so a runaway guest cannot quietly grind through
   the write endurance of your device. `/proc/ish/swap` shows the window and how
   much of it is spent.
-- **It learns what you use.** Memory goes out after some seconds unused. If it is
+- **It learns what you use** (after build 581). Memory goes out after some seconds unused. If it is
   wanted again within half a minute, it has to lie unused for longer before it goes
   the next time, so what is used at least that often stays. Off the screen, or when
   memory is short, everything unused goes.

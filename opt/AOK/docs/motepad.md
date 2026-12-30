@@ -28,6 +28,8 @@ than being something you have to check for.
 
 ## Keys
 
+*The keys as listed are those of build 579 (version 1.3.3) and later.*
+
 | key | what it does |
 |---|---|
 | `Ctrl-S` | save; without a filename it asks for one |

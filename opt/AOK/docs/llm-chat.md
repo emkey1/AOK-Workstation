@@ -49,7 +49,7 @@ opens the destination's editor, with **Choose Model…** (the server's own list)
 and **Test Connection**, both run against that destination; **Add
 Destination…** starts a new one from a provider preset.
 
-Choose Model lists every model the server offers, with a search field: each
+Choose Model lists every model the server offers, with a search field (from build 570, version 1.3.1): each
 word you type must appear in the model's id or the server's name for it, so
 `qwen coder` finds the Qwen Coder models. A server that marks models as free,
 as OpenRouter does, also gets an **All / Free** switch at the top. Free there
@@ -254,7 +254,7 @@ Type these in the message field:
 | `/mcp` | the MCP server list |
 | `/skills` | the skills found, and which the model is given |
 | `/models`, `/model NAME` | list the server's models; switch this destination to one |
-| `/models WORDS`, `/models free` | list only the models matching every word; only the free ones (both together work too) |
+| `/models WORDS`, `/models free` | list only the models matching every word; only the free ones (both together work too); from build 570 |
 
 ## Persistence
 
@@ -265,7 +265,7 @@ chats existed is carried in as your first chat; the old
 `/AOK/persist/llm-chat.json` is copied, not moved, so an older build still
 finds it where it left it.
 
-A reply is saved while it is still arriving: every two seconds, and whenever
+A reply is saved while it is still arriving (from build 570, version 1.3.1): every two seconds, and whenever
 the app leaves the front. If AOK is ended partway, the chat opens with what had
 arrived, marked **(interrupted)**; ask the model to carry on from there.
 
