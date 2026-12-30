@@ -514,6 +514,39 @@ got=$( (git init -q /tmp/nm_repo && cd /tmp/nm_repo &&
         git checkout -q main; git log --oneline | wc -l) 2>&1 | tr -d ' ' | tr '\n' ' ')
 check git_basic "a 2 " "$got"
 
+# Who commits: ~/.gitconfig, -c, or nobody and then no commit. The repository's settings and the
+# user's are two files, and what is asked of one does not touch the other.
+rm -rf /tmp/nm_id
+mkdir -p /tmp/nm_id/home /tmp/nm_id/none
+got=$(cd /tmp/nm_id && export HOME=/tmp/nm_id/home &&
+      git config --global user.name Global && git config --global user.email g@example.com &&
+      git init -q r && cd r && git config user.name Local && git config user.name Local2 &&
+      echo "$(git config --global user.name) $(git config user.name)" &&
+      git config --unset user.name && git config user.name 2>&1)
+check git_config_global "Global Local2 Global" "$(echo $got)"
+got=$(cd /tmp/nm_id/r && export HOME=/tmp/nm_id/none && echo a > f && git add f &&
+      { git commit -qm one 2> ../err; echo "$?"; git rev-parse --verify HEAD > /dev/null 2>&1 || echo none
+        grep -c 'git config --global user.email' ../err
+        git -c user.name=C -c user.email=c@example.com commit -qm one && git log -1 --format='%an <%ae>'; })
+check git_no_identity "128 none 1 C <c@example.com>" "$(echo $got)"
+# Several users' gits are one process here, and libgit2 looks for ~/.gitconfig once for a process.
+# The first git is still writing, to a pipe nobody reads, when the second one commits.
+got=$(cd /tmp/nm_id/r && export HOME=/tmp/nm_id/home && head -c 1000000 /dev/zero > big &&
+      git add big && git commit -qm big &&
+      { { HOME=/tmp/nm_id/none git cat-file -p HEAD:big 2> /dev/null; echo done > ../first; } | sleep 3 & } &&
+      sleep 1 && git commit -q --allow-empty -m two && { [ -e ../first ] && echo "first git ended"
+        git log -1 --format=%an; })
+check git_own_home Global "$got"
+wait
+# A push to a branch that is named, and one that is forced.
+got=$(cd /tmp/nm_id/r && export HOME=/tmp/nm_id/home && git init -q --bare ../b.git &&
+      git remote add origin /tmp/nm_id/b.git && b=$(git rev-parse --abbrev-ref HEAD) &&
+      git push -q origin "$b" && [ "$(git -C ../b.git rev-parse "$b")" = "$(git rev-parse HEAD)" ] && echo pushed &&
+      git reset -q --hard HEAD~1 && { git push -q origin "$b" 2> /dev/null || echo refused; } &&
+      git push -q -f origin "$b" && [ "$(git -C ../b.git rev-parse "$b")" = "$(git rev-parse HEAD)" ] && echo forced)
+check git_push_named "pushed refused forced" "$(echo $got)"
+rm -rf /tmp/nm_id
+
 # ---- time --------------------------------------------------------------------
 # The applet itself: --setup-reprovision put a script of the user's at
 # /usr/bin/date.

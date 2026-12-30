@@ -102,6 +102,14 @@
   Linux remain. A dropped TCP connection from outside is cut off at once instead of getting
   no answer, and pings to the device's own address are still answered, by iOS.
 - **UDP over IPv6 with extension headers arrives** on a tun or a tap. It was lost.
+- **Native mode's `git` can push to a server with a login.** It asks for the user name and
+  password, as `git` does, where it failed without asking. It does not remember them;
+  `GIT_USERNAME` with `GIT_PASSWORD`, or `GIT_TOKEN`, still save the typing.
+  - `git config --global` works, and so does `git -c key=value`, which was ignored.
+  - A commit with no `user.name` and `user.email` set is refused with git's own message. It was
+    made in the name of "PSCAL User <pscal@example.com>". If you have such a commit,
+    `git log` shows it.
+  - `git push origin main` no longer reads the branch's name from memory that is out of use.
 - **An answer by loopback in a private network is no longer lost** when an IPv4 program asks
   a server that listens on IPv6 and IPv4 with one socket.
 - **A child's `SIGCHLD` is there when a wait returns the child.** It came a moment later, so on
