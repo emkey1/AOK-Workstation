@@ -220,11 +220,21 @@ static inline dword_t cpuid_leaf1_ebx(void) {
 // also catches the quieter failure: an instruction the decoder accepts and then
 // discards, which is how FXSAVE and STMXCSR spent a long time doing nothing at
 // all on the i386 guest while fxsr and sse were advertised.
+//
+// FSGSBASE (bit 0): RDFSBASE and its kind, which are the amd64 JIT's gadgets on
+// an aarch64 host. A 32-bit program sees the bit and has no such instructions,
+// as on a processor.
+#if defined(__aarch64__)
+#define CPUID_LEAF7_EBX_FSGSBASE (1u << 0)
+#else
+#define CPUID_LEAF7_EBX_FSGSBASE 0u
+#endif
 static inline dword_t cpuid_leaf7_ebx_features(void) {
 #if !CPUID_ADVERTISE_VECTOR_STATE
-    return 0;
+    return CPUID_LEAF7_EBX_FSGSBASE;
 #else
-    return (1u << 3)    // bmi1
+    return CPUID_LEAF7_EBX_FSGSBASE
+        | (1u << 3)     // bmi1
         | (1u << 5)     // avx2
         | (1u << 8)     // bmi2
         | (1u << 16)    // avx512f

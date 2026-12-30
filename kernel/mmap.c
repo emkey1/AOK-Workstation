@@ -1476,7 +1476,8 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
     }
 
     if (!(flags & MREMAP_MAYMOVE_)) {
-        amd64_vm_failure_trace("mremap", _ENOMEM, addr, old_len, new_len, flags, 0, 0);
+        // Said nothing about: musl's pthread_getattr_np finds the end of the
+        // stack by asking this of every page of it.
         res = _ENOMEM;
         goto out;
     }

@@ -227,7 +227,7 @@ int sock_net_private_bind(struct fd *sock, void *addr, size_t addr_len) {
         net_emul_icmp_named(sock, id);
         return 0;
     }
-    if (*port != 0 && ntohs(*port) < 1024 && !ns_capable(ns->user_ns, CAP_NET_BIND_SERVICE_))
+    if (*port != 0 && ntohs(*port) < sysctl_unprivileged_port_start(ns) && !ns_capable(ns->user_ns, CAP_NET_BIND_SERVICE_))
         return _EACCES;
     if (sock->socket.net_emul) {
         // Recorded first, so that the binding fills the port into it.

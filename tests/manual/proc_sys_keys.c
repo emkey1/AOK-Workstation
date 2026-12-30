@@ -207,6 +207,57 @@ static long try_ping(const char *arg) {
     return 0;
 }
 
+static long try_port(const char *port) {
+    struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = htons((uint16_t) atoi(port)),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    return sock >= 0 && bind(sock, (struct sockaddr *) &at, sizeof(at)) == 0 ? 0 : -errno;
+}
+
+// The kilobytes of [stack] a program has as it starts.
+static long stack_kb(void) {
+    char line[512];
+    unsigned long from = 0, to = 0;
+    FILE *maps = fopen("/proc/self/maps", "r");
+    while (maps != NULL && fgets(line, sizeof(line), maps) != NULL)
+        if (strstr(line, "[stack]") != NULL)
+            sscanf(line, "%lx-%lx", &from, &to);
+    if (maps != NULL)
+        fclose(maps);
+    return (long) ((to - from) / 1024);
+}
+
+// The stack a program starts with is 128 KiB more than what exec put on it, as
+// far as RLIMIT_STACK allows.
+static void first_stack(const char *self) {
+    static const struct { const char *label; rlim_t limit; long least, most; } want[] = {
+        {"[stack] at first, KiB", 8 << 20, 132, 400},
+        {"[stack] at first, limit 100 KiB", 100 << 10, 32, 100},
+    };
+    for (int i = 0; i < 2; i++) {
+        int ends[2];
+        long got = -1;
+        if (pipe(ends) < 0)
+            return;
+        pid_t child = fork();
+        if (child == 0) {
+            struct rlimit limit = {want[i].limit, want[i].limit};
+            setrlimit(RLIMIT_STACK, &limit);
+            dup2(ends[1], 9);
+            execl(self, self, "--stack", (char *) NULL);
+            _exit(1);
+        }
+        close(ends[1]);
+        if (read(ends[0], &got, sizeof(got)) != sizeof(got))
+            got = -1;
+        close(ends[0]);
+        waitpid(child, NULL, 0);
+        if (got < want[i].least || got > want[i].most)
+            ck(want[i].label, got, want[i].least);
+        test_logf("  %-58s got=%ld\n", want[i].label, got);
+    }
+}
+
 static void acted_on(void) {
     ck("dmesg_restrict 1", put("/proc/sys/kernel/dmesg_restrict", "1"), 1);
     ck("the log, for a user", as_user(try_klog, ""), -EPERM);
@@ -237,6 +288,25 @@ static void acted_on(void) {
     ck_text("/proc/sys/net/ipv4/ping_group_range", "1\t0");
     ck("... out of it", as_user(try_ping, ""), -EACCES);
     put("/proc/sys/net/ipv4/ping_group_range", was);
+
+    #define PORTS "/proc/sys/net/ipv4/ip_unprivileged_port_start"
+    snprintf(was, sizeof(was), "%s", text(PORTS));
+    put(PORTS, "1024");
+    ck("a user binds port 987", as_user(try_port, "987"), -EACCES);
+    ck("ip_unprivileged_port_start", put(PORTS, "987"), 3);
+    ck("... binds 987 now", as_user(try_port, "987"), 0);
+    ck("... and not 986", as_user(try_port, "986"), -EACCES);
+    ck("... past the ports handed out", put(PORTS, "65000"), -EINVAL);
+    ck("... too high", put(PORTS, "65536"), -EINVAL);
+    put(PORTS, was);
+
+    #define IRQS "/proc/irq/default_smp_affinity"
+    snprintf(was, sizeof(was), "%s", text(IRQS));
+    ck("default_smp_affinity", put(IRQS, "1"), 1);
+    ck("... kept", strtol(text(IRQS), NULL, 16), 1);
+    ck("... of no processor", put(IRQS, "0"), -EINVAL);
+    ck("... not a number", put(IRQS, "x"), -EINVAL);
+    put(IRQS, was);
 
     ck("tcp_keepalive_time", put("/proc/sys/net/ipv4/tcp_keepalive_time", "600"), 3);
     ck("tcp_keepalive_intvl", put("/proc/sys/net/ipv4/tcp_keepalive_intvl", "61"), 2);
@@ -422,6 +492,7 @@ static void process_files(void) {
 
 // net.ipv4.conf and net.ipv6.conf, in a network namespace of its own.
 static void net_confs(void) {
+    fflush(stdout);
     pid_t child = fork();
     if (child == 0) {
         if (unshare(CLONE_NEWNET) < 0)
@@ -432,6 +503,7 @@ static void net_confs(void) {
         ck("conf.all.forwarding", put(CONF4 "all/forwarding", "1"), 1);
         ck_text("/proc/sys/net/ipv4/ip_forward", "1");
         ck("ip_forward", put("/proc/sys/net/ipv4/ip_forward", "0"), 1);
+        ck_text("/proc/sys/net/ipv4/ip_unprivileged_port_start", "1024");
         ck_text(CONF4 "all/forwarding", "0");
         ck_text(CONF4 "default/forwarding", "0");
         ck("src_valid_mark", put(CONF4 "all/src_valid_mark", "1"), 1);
@@ -442,6 +514,7 @@ static void net_confs(void) {
         ck_text(CONF6 "default/disable_ipv6", "1");
         ck("disable_ipv6, not a number", put(CONF6 "all/disable_ipv6", "x"), -EINVAL);
         ck("a link there is not", put(CONF6 "none/disable_ipv6", "1"), -ENOENT);
+        fflush(stdout);
         _exit(failures_total != 0);
     }
     int status = 0;
@@ -450,12 +523,17 @@ static void net_confs(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--stack") == 0) {
+        long kb = stack_kb();
+        return write(9, &kb, sizeof(kb)) != sizeof(kb);
+    }
     test_init(argc, argv);
     if (geteuid() != 0) {
         printf("proc_sys_keys: SKIP (needs root)\n");
         return 0;
     }
     numbers();
+    first_stack("/proc/self/exe");
     pipes();
     process_files();
     protected_links();

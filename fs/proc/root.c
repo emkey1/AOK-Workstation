@@ -1,4 +1,5 @@
 #include <sys/stat.h>
+#include <ctype.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,7 +110,7 @@ static void format_cpuid_flags(char *buf, size_t size) {
     // Leaf 7 in Linux's word order (subleaf 0's EBX, subleaf 1's EAX,
     // subleaf 0's ECX), with Linux's names; only bits AOK can set are named.
     static const char *const leaf7_ebx_names[32] = {
-        [3] = "bmi1", [5] = "avx2", [8] = "bmi2", [16] = "avx512f", [17] = "avx512dq",
+        [0] = "fsgsbase", [3] = "bmi1", [5] = "avx2", [8] = "bmi2", [16] = "avx512f", [17] = "avx512dq",
         [21] = "avx512ifma", [28] = "avx512cd", [29] = "sha_ni", [30] = "avx512bw", [31] = "avx512vl",
     };
     static const char *const leaf7_1_eax_names[32] = {
@@ -1014,6 +1015,50 @@ static int proc_show_interrupts(struct proc_entry *UNUSED(entry), struct proc_da
     return 0;
 }
 
+// /proc/irq: the CPUs a new interrupt would go to, all of them until something
+// is written, and no interrupts. CRI-O reads it to start.
+static _Atomic uint64_t irq_affinity;
+static uint64_t irq_online(void) {
+    unsigned cpus = get_cpu_count();
+    return cpus >= 64 ? UINT64_MAX : ((uint64_t) 1 << cpus) - 1;
+}
+static int proc_show_irq_affinity(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    uint64_t mask = atomic_load(&irq_affinity) & irq_online();
+    if (mask == 0)
+        mask = irq_online();
+    int digits = (int) (get_cpu_count() + 3) / 4;
+    if (digits > 8)
+        proc_printf(buf, "%0*x,%08x\n", digits > 16 ? 8 : digits - 8, (unsigned) (mask >> 32), (unsigned) mask);
+    else
+        proc_printf(buf, "%0*x\n", digits, (unsigned) mask);
+    return 0;
+}
+// Hexadecimal, with or without a comma between each 32 bits.
+static int proc_update_irq_affinity(struct proc_entry *UNUSED(entry), struct proc_data *data) {
+    uint64_t mask = 0;
+    size_t n = data->size, digits = 0;
+    while (n > 0 && isspace((unsigned char) data->data[n - 1]))
+        n--;
+    for (size_t i = 0; i < n; i++) {
+        const char c = data->data[i];
+        if (c == ',')
+            continue;
+        if (!isxdigit((unsigned char) c))
+            return _EINVAL;
+        if (mask >> 60 != 0)
+            return _EOVERFLOW;
+        mask = mask << 4 | (uint64_t) (isdigit((unsigned char) c) ? c - '0' : (c | 0x20) - 'a' + 10);
+        digits++;
+    }
+    if (digits == 0 || (mask & irq_online()) == 0)
+        return _EINVAL;
+    atomic_store(&irq_affinity, mask);
+    return 0;
+}
+static struct proc_children proc_irq_children = PROC_CHILDREN({
+    {"default_smp_affinity", S_IFREG | 0644, .show = proc_show_irq_affinity, .update = proc_update_irq_affinity},
+});
+
 static void proc_print_escaped(struct proc_data *buf, const char *str) {
     for (size_t i = 0; str[i]; i++) {
         switch (str[i]) {
@@ -1378,6 +1423,7 @@ struct proc_dir_entry proc_root_entries[] = {
     {"diskstats", .show = proc_show_diskstats},
     {"filesystems", .show = proc_show_filesystems},
     {"interrupts", .show = proc_show_interrupts},
+    {"irq", S_IFDIR, .children = &proc_irq_children},
     {"ish", S_IFDIR, .children = &proc_ish_children},
     {"key-users", .show = proc_show_key_users},
     {"keys", .show = proc_show_keys},

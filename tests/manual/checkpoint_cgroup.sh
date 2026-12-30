@@ -49,7 +49,7 @@ for ROOT in "$@"; do
     after=$(grep -c "^OK .* after" "$WORK/run.log")
     guest 'rmdir /root/ckpt_cg; rm /root/ckpt_cgroup' > /dev/null 2>&1
     if grep -q "^DONE" "$WORK/run.log" && ! grep -hE "^(BAD|FAIL)" "$WORK/save.log" "$WORK/run.log" &&
-            [ "$before" -eq 38 ] && [ "$after" -eq 49 ]; then
+            [ "$before" -eq 39 ] && [ "$after" -eq 50 ]; then
         echo "PASS $ROOT: $after checks after the restore"
         rm -r "${WORK:?}"
     else

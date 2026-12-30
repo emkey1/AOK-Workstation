@@ -44,6 +44,7 @@ enum mem_event { EV_MAX, EV_OOM, EV_OOM_KILL, EV_OOM_GROUP_KILL, EV_HIGH, EV_COU
 struct cgroup_cpu {
     uint64_t user, system;              // used here and below, ever
     uint64_t quota, period, burst;      // cpu.max; UINT64_MAX for no quota
+    uint32_t shares;                    // cpu.weight, 1024 to 100 of it; kept only
     int64_t left;                       // of the quota; below 0 when overdrawn
     uint64_t seen, used;                // user + system at the last look; used this period
     uint64_t period_end, held_since;    // CLOCK_MONOTONIC, ns
@@ -668,6 +669,7 @@ struct cgroup *cgroup_create(struct cgroup *parent, const char *name) {
     cg->max_descendants = cg->max_depth = INT_MAX;
     cg->cpu.quota = UINT64_MAX;
     cg->cpu.period = 100000;
+    cg->cpu.shares = 1024;
     atomic_init(&cg->swap_max, MEM_NO_LIMIT);
     cg->pids_max = PIDS_NO_LIMIT;
     list_init(&cg->children);
@@ -1997,6 +1999,8 @@ static const struct cgroup_file files[] = {
     {"cpu.stat", 0444, ANYWHERE, show_cpu_stat, NULL},
     {"cpu.max", 0644, CPU, show_cpu_max, write_cpu_max},
     {"cpu.max.burst", 0644, CPU, show_cpu_burst, write_cpu_burst},
+    {"cpu.weight", 0644, CPU, show_cpu_weight, write_cpu_weight},
+    {"cpu.weight.nice", 0644, CPU, show_cpu_weight_nice, write_cpu_weight_nice},
     {"memory.current", 0444, MEMORY, show_mem_current, NULL},
     {"memory.high", 0644, MEMORY, show_mem_high, write_mem_high},
     {"memory.max", 0644, MEMORY, show_mem_max, write_mem_max},
@@ -2123,6 +2127,7 @@ void cgroup_save(struct cgroup *cg, struct cgroup_saved *saved) {
     saved->cpu_quota = c->quota;
     saved->cpu_period = c->period;
     saved->cpu_burst = c->burst;
+    saved->cpu_shares = c->shares;
     saved->cpu_nr_periods = c->nr_periods;
     saved->cpu_nr_held = c->nr_held;
     saved->cpu_held_usec = c->held_usec;
@@ -2193,6 +2198,7 @@ void cgroup_restore(struct cgroup *cg, const struct cgroup_saved *saved) {
     cg->max_depth = saved->max_depth;
     struct cgroup_cpu *c = &cg->cpu;
     cpu_max_set_locked(cg, saved->cpu_quota, saved->cpu_period, saved->cpu_burst);
+    c->shares = saved->cpu_shares;
     c->user += saved->cpu_user;
     c->system += saved->cpu_system;
     c->seen = c->user + c->system;

@@ -2213,6 +2213,44 @@ amd64_xm_store store32, 4
     str  x9, [x14, x8, lsl 3]
     gret_nomem 1
 
+# RDFSBASE, RDGSBASE, WRFSBASE and WRGSBASE (F3 0F AE /0 to /3, register
+# form): [reg | (1 for 64 bits, from REX.W) << 4]. 32 bits are zero-extended,
+# both ways. A base that is not canonical is #GP(0).
+.macro amd64_rdbase name, field
+.gadget amd64_rd\name\()base
+    ldr  x8, [_ip]
+    ldr  x9, [_cpu, \field]
+    add  x14, _cpu, CPU_amd64_regs
+    tbnz x8, 4, 1f
+    mov  w9, w9
+1:  and  x8, x8, 0xf
+    str  x9, [x14, x8, lsl 3]
+    gret_nomem 1
+.endm
+.macro amd64_wrbase name, field
+.gadget amd64_wr\name\()base
+    ldr  x8, [_ip]
+    add  x14, _cpu, CPU_amd64_regs
+    and  x10, x8, 0xf
+    ldr  x9, [x14, x10, lsl 3]
+    tbnz x8, 4, 1f
+    mov  w9, w9
+1:  sbfx x10, x9, 0, 48
+    cmp  x10, x9
+    b.ne 2f
+    str  x9, [_cpu, \field]
+    gret_nomem 1
+2:  str  xzr, [_cpu, CPU_segfault_addr]
+    strb wzr, [_cpu, CPU_segfault_was_write]
+    strb wzr, [_cpu, CPU_segfault_reported]
+    mov  x0, INT_GPF
+    b    jit_exit
+.endm
+amd64_rdbase fs, CPU_tls_ptr
+amd64_rdbase gs, CPU_amd64_gs_base
+amd64_wrbase fs, CPU_tls_ptr
+amd64_wrbase gs, CPU_amd64_gs_base
+
 .gadget amd64_ldmxcsr_m
     x87_settle_first
     ldr  x8, [_ip]

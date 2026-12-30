@@ -375,6 +375,9 @@ static qword_t exec_hwcap2(void) {
     qword_t hwcap2 = 0;
     if (current->abi == GUEST_ABI_ARM64)
         hwcap2 = (1u << 7) | (1u << 8) | (1u << 13) | (arm64_mops_advertised() ? 1ull << 43 : 0);
+    // HWCAP2_FSGSBASE: the kernel lets a program set its FS and GS bases itself.
+    if (current->abi == GUEST_ABI_AMD64 && (cpuid_leaf7_ebx_features() & 1))
+        hwcap2 = 1u << 1;
     if (current->abi == GUEST_ABI_PPC64)
         hwcap2 = 0x80000000u | 0x08000000u;
     return hwcap2;
@@ -386,6 +389,30 @@ static bool exec_put_word(guest_addr_t p, size_t word, qword_t value) {
         return user_put(p, value) == 0;
     dword_t value32 = (dword_t) value;
     return user_put(p, value32) == 0;
+}
+
+// The 128 KiB below what is on a new image's stack, which Linux's
+// setup_arg_pages makes part of the stack from the start, as far as
+// RLIMIT_STACK allows. Nothing is used until it is touched, but what is there
+// counts as stack: musl's pthread_getattr_np finds the size of the first
+// thread's by asking which pages are mapped, and WAMR (iwasm) protects the lowest
+// three of those as a guard, which with a stack of four pages was the one in use.
+static void exec_extend_stack(struct task *save, page_t stack_page, guest_addr_t sp) {
+    struct mem *mem = save->mem;
+    write_lock(&mem->lock);
+    page_t bottom = PAGE(sp);
+    while (bottom > 1 && mem_pt(mem, bottom - 1) != NULL)
+        bottom--;
+    pages_t pages = (128 * 1024) >> PAGE_BITS;
+    page_t limit = atomic_load(&mem->stack_limit_pages);
+    const page_t used = stack_page + 1 - bottom;
+    if (limit != 0 && used + pages > limit)
+        pages = limit > used ? (pages_t) (limit - used) : 0;
+    struct pt_entry *top = mem_pt(mem, stack_page);
+    // Without it the stack grows as it is touched, so a failure is no matter.
+    if (pages > 0 && bottom > pages && top != NULL && pt_is_hole(mem, bottom - pages, pages))
+        (void) pt_map_nothing(mem, bottom - pages, pages, top->flags & (P_RWX | P_GROWSDOWN));
+    write_unlock(&mem->lock);
 }
 
 // What starts a new image's stack, written upward from `p` as Linux's
@@ -979,6 +1006,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
             goto beyond_hope;
     }
 
+    exec_extend_stack(save, stack_page, sp);
     save->mm->stack_start = sp;
     exec_start_thread(save, entry, sp);
 

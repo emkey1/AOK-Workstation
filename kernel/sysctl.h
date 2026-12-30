@@ -25,8 +25,12 @@ extern sysctl_t sysctl_tcp_keepalive_probes;
 // net.ipv6.bindv6only, of the calling task's network namespace.
 bool sysctl_bindv6only(void);
 
-// net.ipv6.conf.default.disable_ipv6 of a namespace: what a new link has.
 struct net_namespace;
+// net.ipv4.ip_unprivileged_port_start of a namespace: the ports below it take
+// CAP_NET_BIND_SERVICE.
+long sysctl_unprivileged_port_start(struct net_namespace *ns);
+
+// net.ipv6.conf.default.disable_ipv6 of a namespace: what a new link has.
 int sysctl_ipv6_disabled_default(struct net_namespace *ns);
 // ...and of the rest of conf.default, by enum net_vif_conf (fs/net_vif.h).
 void sysctl_link_defaults(struct net_namespace *ns, int *conf);

@@ -57,6 +57,48 @@ mount` is harmless.
 
 For Podman in native mode, see [native-companion.md](native-companion.md).
 
+## containerd with nerdctl, and CRI-O
+
+Alpine has packages of both. They need a build after 581.
+
+**nerdctl** takes Docker's commands and talks to containerd, without Docker's daemon:
+
+```sh
+apk add containerd nerdctl runc cni-plugins iptables
+containerd > /var/log/containerd.log 2>&1 &
+export CNI_PATH=/usr/libexec/cni
+nerdctl run --rm alpine echo hello
+nerdctl run -d --name web -p 8080:80 nginx:alpine
+```
+
+Networks, published ports, `exec`, and the memory and CPU limits work. `nerdctl build`
+also wants `buildkit` installed and `buildkitd` running, and has not been tried. Debian
+has containerd and no nerdctl.
+
+**CRI-O** is what Kubernetes starts its containers with, and `crictl` drives it by hand
+(`apk add cri-o cri-tools cni-plugins crun conmon`). Start it as
+`crio --cgroup-manager cgroupfs --conmon-cgroup pod`, since there is no systemd, and give
+it a network in `/etc/cni/net.d` first: until there is one, a pod waits for ever. Pods, their
+containers, logs, `exec` and host ports work. Kubernetes itself has not been tried.
+
+## WebAssembly
+
+Three runtimes have been tried, with a small WASI program:
+
+- **Wasmtime** and **iwasm** (WAMR): `apk add wasmtime iwasm`, then `wasmtime run hello.wasm`
+  or `iwasm hello.wasm`. iwasm needs a build after 581.
+- **WasmEdge under Podman**, which runs a WebAssembly image as a container:
+  `sudo apt install podman libwasmedge0`. An image is the program and nothing else:
+
+```sh
+printf 'FROM scratch\nCOPY hello.wasm /\nCMD ["/hello.wasm"]\n' > Containerfile
+sudo podman build -t hello-wasm .
+sudo podman run --rm --annotation run.oci.handler=wasm localhost/hello-wasm
+```
+
+Wasmtime turns a module into machine code first, so what computes a lot runs several times
+faster than in iwasm, which interprets.
+
 ## Good to know
 
 - **A published port has to be 1024 or higher**, for iOS's sake, and is open to other
@@ -74,8 +116,11 @@ For Podman in native mode, see [native-companion.md](native-companion.md).
   still. Connections that were open are closed. This needs a build after 581; before that
   a session with a container running was not saved. Without it, `--restart always` starts
   one again with Docker's daemon.
+- **`--cpu-shares` is taken and does nothing.** Which thread runs is for iOS to say.
+  `--cpus` is kept.
 - **Containers share the kernel**, AOK's, so nothing in one can load a kernel module or use
-  `/dev/kvm`. For a kernel of its own, see [virtual-machines.md](virtual-machines.md).
+  `/dev/kvm`. Firecracker, Kata Containers and Cloud Hypervisor need that, and Firecracker
+  ends at once. For a kernel of its own, see [virtual-machines.md](virtual-machines.md).
 - **`docker stop` of a plain program such as `sleep` takes ten seconds**, as on Linux: the
   first process of a container only hears the signals it has a handler for. `--init` or
   `-t 1` helps.

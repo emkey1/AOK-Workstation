@@ -531,7 +531,8 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
     if (sock_net_private_inet(sock))
         return sock_net_private_bind(sock, &sockaddr, sockaddr_len);
 
-    // CAP_NET_BIND_SERVICE: ports below 1024 are privileged on Linux. We had no
+    // CAP_NET_BIND_SERVICE: ports below 1024 (net.ipv4.ip_unprivileged_port_start)
+    // are privileged on Linux. We had no
     // check at all, so uid 1000 could bind 127.0.0.1:80 or :53 and serve
     // guest-local traffic there -- and because the NAT fallback below rescues a
     // privileged-port bind the host refuses, it worked even though the host
@@ -540,7 +541,7 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
     if (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) {
         struct inet_bind_info want = {};
         if (inet_bind_info_from_sockaddr((const struct sockaddr *) &sockaddr, &want) && !sock_is_icmp(sock) &&
-                want.port != 0 && ntohs(want.port) < 1024 &&
+                want.port != 0 && ntohs(want.port) < sysctl_unprivileged_port_start(NULL) &&
                 !current_capable(CAP_NET_BIND_SERVICE_))
             return _EACCES;
     }

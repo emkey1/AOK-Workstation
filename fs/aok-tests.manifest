@@ -782,6 +782,7 @@ x86/amd64_odd_shapes.c         run=amd64
 x86/amd64_addr32.c             run=amd64
 x86/amd64_cmpxchg16b.c         run=amd64
 x86/amd64_0fae.c               run=amd64
+x86/amd64_fsgsbase.c           run=amd64
 x86/amd64_iret.c               run=amd64
 x86/amd64_time64_enosys.c      run=amd64
 x86/amd64_x87_cache.c          run=amd64

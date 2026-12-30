@@ -433,11 +433,15 @@ comes, so a cgroup may go over by a few pages, or by what one system call wrote.
 What is not charged is as important to know. The pages of files are not, nor
 files on a tmpfs, nor what a program under `/AOK/native` allocates, because that
 is host memory. What AOK could store and
-not keep has no file at all: `cpu.weight` (the host decides which thread runs),
-`memory.low` and `memory.min`, the pressure files, and everything of the io
+not keep has no file at all: `cpu.idle`, `memory.low` and `memory.min`, the pressure files, and everything of the io
 controller, which is still only a name that systemd is glad to see. A native
 program's own threads are host threads, so `pids.max` counts the program as one
 task, and `cpu.max` counts and holds only its first thread.
+
+One file breaks that rule. `cpu.weight` is kept and reported and does nothing, as
+`nice` is, because the host decides which thread runs. It was absent too, until a
+container runtime that writes it into every container it makes could make none:
+CRI-O's pods, and Docker's and Podman's `--cpu-shares`.
 
 ## 10.10 Reporting faithfully what you do not implement
 

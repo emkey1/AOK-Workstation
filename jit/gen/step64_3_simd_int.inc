@@ -514,8 +514,26 @@
         return true;
     }
 #endif
-    // The rest of 0F AE, as an AMD Ryzen takes it (camd): LOCK, F3 (RDFSBASE
-    // and its kind: no FSGSBASE here) and 0x66 on any of the arms above are
+    // RDFSBASE, RDGSBASE, WRFSBASE and WRGSBASE (F3 0F AE /0 to /3, register
+    // form), as Linux has let programs use them since 5.9: math.S.
+    if (insn.two_byte_opcode && insn.has_modrm && insn.op2 == 0xae && insn.rep_mode == amd64_jit_repz &&
+            !insn.lock_prefix && amd64_modrm_mod(insn.modrm) == 3 && amd64_modrm_reg(insn.modrm) < 4) {
+        extern void gadget_amd64_rdfsbase(void), gadget_amd64_rdgsbase(void),
+            gadget_amd64_wrfsbase(void), gadget_amd64_wrgsbase(void);
+        static void (*const base_gadgets[4])(void) = {
+            gadget_amd64_rdfsbase, gadget_amd64_rdgsbase, gadget_amd64_wrfsbase, gadget_amd64_wrgsbase,
+        };
+        next_ip = state->amd64_ip + 1;
+        state->amd64_ip = next_ip;
+        gen_amd64_flush_reg_cache(state);
+        gen_amd64_flush_rip(state);     // WR's #GP is this instruction's
+        gen(state, (unsigned long) base_gadgets[amd64_modrm_reg(insn.modrm)]);
+        gen(state, (unsigned long) (amd64_modrm_rm(insn.modrm) | (insn.rex.b ? 8 : 0) | (insn.rex.w ? 16 : 0)));
+        gen_amd64_defer_rip(state, next_ip);
+        return true;
+    }
+    // The rest of 0F AE, as an AMD Ryzen takes it (camd): LOCK, F3 on a memory
+    // operand or past /3 and 0x66 on any of the arms above are
     // #UD; a fence with a segment prefix is still a fence; CLFLUSH, and
     // CLFLUSHOPT (66), check the line is readable (math.S amd64_clflush);
     // CLWB is #UD, not being advertised.

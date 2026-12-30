@@ -268,6 +268,15 @@ static int p_avx2(void) {
     return 0;
 }
 
+#ifdef __x86_64__
+static int p_fsgsbase(void) {
+    unsigned long base;     // rdfsbase
+    __asm__ volatile(".byte 0xf3,0x48,0x0f,0xae,0xc0" : "=a"(base));
+    (void) base;
+    return 0;
+}
+#endif
+
 static int p_bmi1(void) {
     unsigned x = 1, r;
     __asm__ volatile("andnl %1,%1,%0" : "=r"(r) : "r"(x) : "cc");
@@ -495,6 +504,9 @@ static const struct feature features[] = {
     { "avx",                1, 0, 'c', 28, p_avx,        0 },
     { "f16c",               1, 0, 'c', 29, p_f16c,       0 },
     // leaf 7 subleaf 0, ebx
+#ifdef __x86_64__
+    { "fsgsbase",           7, 0, 'b',  0, p_fsgsbase,   F_AMD64_ONLY },
+#endif
     { "bmi1",               7, 0, 'b',  3, p_bmi1,       0 },
     { "avx2",               7, 0, 'b',  5, p_avx2,       0 },
     { "bmi2",               7, 0, 'b',  8, p_bmi2,       0 },

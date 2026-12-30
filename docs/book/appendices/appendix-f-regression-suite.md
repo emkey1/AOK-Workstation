@@ -741,6 +741,7 @@ does not say what it is for.
 | `x86/amd64_fault_regs.c` | yes | A page fault inside an amd64 memory move whose base and destination are in the JIT's register cache (x20-x27 for rax..rdi; math.S amd64_sld/sst... |
 | `x86/amd64_ff_indirect.c` | yes | FF /2 /4 /6 shapes the JIT used to hand to C (amd64_jit_ff_group): CALL and JMP through memory with a 0x66 prefix (the TLS general-dynamic... |
 | `x86/amd64_flag_liveness.c` | — | Random straight-line x86-64 sequences mixing flag producers (add/sub/and/ or/xor/cmp/adc/sbb reg,reg and reg,imm8 at 64 and 32 bits, inc/dec, shl/... |
+| `x86/amd64_fsgsbase.c` | yes | amd64_fsgsbase -- RDFSBASE, RDGSBASE, WRFSBASE and WRGSBASE, which a program may use where AT_HWCAP2 has bit 1 (Linux 5.9 and later, on a... |
 | `x86/amd64_gs_base.c` | yes | amd64 GS segment base: the 65 prefix, ARCH_SET_GS and ARCH_GET_GS. |
 | `x86/amd64_incdec.c` | yes | INC (FF /0) and DEC (FF /1) on a REGISTER operand -- the amd64 form that in long mode is the ONLY way to spell `inc`/`dec` of a register, because... |
 | `x86/amd64_iret.c` | yes | IRETD and IRETW on amd64 (IRETQ is amd64_segment_regs' and gpf_siginfo's): IRETD pops five 4-byte slots, so its RIP and RSP are below 4 GiB --... |

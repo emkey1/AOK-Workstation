@@ -86,6 +86,7 @@ static void checks(pid_t counter, pid_t hog, int held) {
     reads(CG "/ck/cgroup.subtree_control", "cpu memory pids\n");
     reads(CG "/ck/slow/cpu.max", "10000 100000\n");
     reads(CG "/ck/slow/cpu.max.burst", "2000\n");
+    reads(CG "/ck/slow/cpu.weight", "250\n");
     reads(CG "/ck/memory.high", "268435456\n");
     reads(CG "/ck/run/empty/cgroup.max.descendants", "0\n");
     reads(CG "/ck/run/empty/cgroup.max.depth", "7\n");
@@ -244,6 +245,7 @@ int main(void) {
     mkdir(CG "/ck/slow", 0755);
     put(CG "/ck/slow/cpu.max", "10000 100000");
     put(CG "/ck/slow/cpu.max.burst", "2000");
+    put(CG "/ck/slow/cpu.weight", "250");
     mkdir(CG "/ck/run", 0755);
     mkdir(CG "/ck/cold", 0755);
     mkdir(CG "/ck/small", 0755);

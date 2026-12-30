@@ -81,6 +81,8 @@ struct sys_key {
     // What it is until something is written, where that is not `value`.
     void (*defaults)(long *values);
     _Atomic bool written;
+    // What a new network namespace has, where that is not what the initial one has.
+    long fresh;
     int (*show)(struct proc_data *buf);
     int (*update)(struct proc_data *data);
 };
@@ -291,7 +293,10 @@ int net_sysctls_ckpt_restore(struct net_namespace *ns, struct ckpt_blob_rd *in) 
 static void net_ns_key_values(struct net_namespace *ns, struct sys_key *key, unsigned slot, long *values) {
     struct net_sysctls *own = ns != NULL ? atomic_load(&ns->sysctls) : NULL;
     if (own == NULL || !atomic_load(&own->set[slot])) {
-        sys_key_values(key, values);
+        if (ns != NULL && key->fresh != 0)
+            values[0] = key->fresh;
+        else
+            sys_key_values(key, values);
         return;
     }
     int count = key->count != 0 ? key->count : 1;
@@ -889,8 +894,29 @@ static void ip_local_port_range_defaults(long *values) {
     }
 #endif
 }
+static struct sys_key *net_ipv4_key(const char *name, unsigned *slot);
 static int ip_local_port_range_check(long *values) {
-    return values[0] > values[1] ? _EINVAL : 0;
+    return values[0] > values[1] || values[0] < sysctl_unprivileged_port_start(current_net_ns()) ? _EINVAL : 0;
+}
+
+// net.ipv4.ip_unprivileged_port_start: the first port anybody may bind, below
+// which it takes CAP_NET_BIND_SERVICE. runc 1.4 and Docker set it to 0 in a
+// container's own network. It may not pass the first port handed out, nor a new
+// namespace have any but 1024, whatever the initial one was set to.
+#define UNPRIVILEGED_PORT_START 1024
+static int ip_unprivileged_port_start_check(long *values) {
+    unsigned slot;
+    struct sys_key *range = net_ipv4_key("ip_local_port_range", &slot);
+    long ports[SYS_KEY_VALUES];
+    net_key_values(range, slot, ports);
+    return values[0] > ports[0] ? _EINVAL : 0;
+}
+long sysctl_unprivileged_port_start(struct net_namespace *ns) {
+    unsigned slot;
+    struct sys_key *key = net_ipv4_key("ip_unprivileged_port_start", &slot);
+    long values[SYS_KEY_VALUES];
+    net_ns_key_values(ns, key, slot, values);
+    return values[0];
 }
 
 // Who may make an ICMP socket without privilege: two group ids and the ones
@@ -952,6 +978,8 @@ static struct sys_key proc_sys_net_ipv4_keys[] = {
     {.name = "ip_local_port_range", .count = 2, .min = 1, .max = 65535, .check = ip_local_port_range_check,
         .defaults = ip_local_port_range_defaults},
     {.name = "ip_nonlocal_bind", .value = {0}, .max = 1},
+    {.name = "ip_unprivileged_port_start", .value = {UNPRIVILEGED_PORT_START}, .max = 65535,
+        .check = ip_unprivileged_port_start_check, .fresh = UNPRIVILEGED_PORT_START},
     {.name = "ping_group_range", .show = sys_show_ping_group_range, .update = sys_update_ping_group_range},
     {.name = "tcp_allowed_congestion_control", .mode = 0444, .show = sys_show_tcp_congestion_known},
     {.name = "tcp_available_congestion_control", .mode = 0444, .show = sys_show_tcp_congestion_known},
@@ -980,14 +1008,18 @@ static struct sys_key proc_sys_net_ipv4_keys[] = {
 _Static_assert(sizeof(proc_sys_net_ipv4_keys) / sizeof(proc_sys_net_ipv4_keys[0]) <= NET_IPV6_BASE - NET_IPV4_BASE, "net.ipv4");
 NET_KEYS_DIR(proc_sys_net_ipv4, NET_IPV4_BASE)
 
-// net.ipv4.conf.all.forwarding is ip_forward by another name, and a write to
-// either is one to every link's and to what a new one has.
-static struct sys_key *ip_forward_key(unsigned *slot) {
+static struct sys_key *net_ipv4_key(const char *name, unsigned *slot) {
     unsigned i = 0;
-    while (strcmp(proc_sys_net_ipv4_keys[i].name, "ip_forward") != 0)
+    while (strcmp(proc_sys_net_ipv4_keys[i].name, name) != 0)
         i++;
     *slot = NET_IPV4_BASE + i;
     return &proc_sys_net_ipv4_keys[i];
+}
+
+// net.ipv4.conf.all.forwarding is ip_forward by another name, and a write to
+// either is one to every link's and to what a new one has.
+static struct sys_key *ip_forward_key(unsigned *slot) {
+    return net_ipv4_key("ip_forward", slot);
 }
 static int sys_update_ip_forward(struct proc_data *data) {
     unsigned slot;

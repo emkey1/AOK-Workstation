@@ -67,6 +67,35 @@ static void test_values(void) {
     puts_to("c/cpu.max", "max 100000", 0);
 }
 
+// cpu.weight and cpu.weight.nice are one setting. (Whether it divides the time is
+// not asked: on AOK the host does that, and this is kept only.)
+static void test_weight(void) {
+    static const struct { const char *file, *in; int err; const char *weight, *nice; } w[] = {
+        {"cpu.weight", "200\n", 0, "200\n", "-3\n"}, {"cpu.weight", "79", 0, "79\n", "1\n"},
+        {"cpu.weight", "0", ERANGE, "79\n", "1\n"}, {"cpu.weight", "10001", ERANGE, "79\n", "1\n"},
+        {"cpu.weight", "abc", EINVAL, "79\n", "1\n"}, {"cpu.weight", "-1", EINVAL, "79\n", "1\n"},
+        {"cpu.weight", "1", 0, "1\n", "19\n"}, {"cpu.weight", "10000", 0, "10000\n", "-20\n"},
+        {"cpu.weight.nice", "5", 0, "33\n", "5\n"}, {"cpu.weight.nice", "-20", 0, "8668\n", "-20\n"},
+        {"cpu.weight.nice", "19", 0, "1\n", "19\n"}, {"cpu.weight.nice", "20", ERANGE, "1\n", "19\n"},
+        {"cpu.weight.nice", "-21", ERANGE, "1\n", "19\n"}, {"cpu.weight.nice", "x", EINVAL, "1\n", "19\n"},
+        {"cpu.weight", "300", 0, "300\n", "-5\n"},
+    };
+    check(!there("../cpu.weight"), "the root cgroup has no cpu.weight");
+    reads("c/cpu.weight", "100\n");
+    reads("c/cpu.weight.nice", "0\n");
+    for (unsigned i = 0; i < sizeof(w) / sizeof(w[0]); i++) {
+        char path[64];
+        snprintf(path, sizeof(path), "c/%s", w[i].file);
+        puts_to(path, w[i].in, w[i].err);
+        reads("c/cpu.weight", w[i].weight);
+        reads("c/cpu.weight.nice", w[i].nice);
+    }
+    puts_to("cgroup.subtree_control", "-cpu", 0);
+    check(!there("c/cpu.weight"), "no cpu.weight after -cpu");
+    puts_to("cgroup.subtree_control", "+cpu", 0);
+    reads("c/cpu.weight", "100\n");
+}
+
 // What `cg` uses in `ms` of a program that would use all it can get, in percent
 // of one CPU.
 static long share(const char *cg, unsigned ms) {
@@ -199,6 +228,7 @@ int main(int argc, char **argv) {
     check(mkdir(in_base("c"), 0755) == 0 && mkdir(in_base("c/d"), 0755) == 0, "make c and c/d");
     test_files();
     test_values();
+    test_weight();
     test_quota();
     test_shared();
     test_kept();

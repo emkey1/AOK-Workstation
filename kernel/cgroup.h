@@ -194,6 +194,7 @@ struct cgroup_saved {
     int32_t max_descendants, max_depth;
     uint64_t cpu_user, cpu_system;
     uint64_t cpu_quota, cpu_period, cpu_burst; // microseconds, UINT64_MAX for no quota
+    uint64_t cpu_shares; // 1024 to a cpu.weight of 100
     uint64_t cpu_nr_periods, cpu_nr_held, cpu_held_usec, cpu_nr_bursts, cpu_burst_usec;
 };
 struct cgroup_member {

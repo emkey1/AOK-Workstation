@@ -24,6 +24,13 @@
   of these were refused, or left out by **Save Anyway**. Open connections are closed, as
   before.
 
+- **More container tools run**: containerd with `nerdctl`, and CRI-O with `crictl`, both from
+  Alpine's packages, and WebAssembly images under Podman with `libwasmedge0`. `containers.md`
+  has the commands.
+- **Programs on amd64 may set their FS and GS bases themselves** (RDFSBASE, WRGSBASE and
+  the two others, which Linux allows since 5.9). WebAssembly's `iwasm` ended with "Illegal
+  instruction".
+
 ## Fixed
 
 - **Programs that wait with an edge-triggered `epoll`** (nginx, Node, and all written in Go)
@@ -37,6 +44,15 @@
   from that address**, and not from 127.0.0.1.
 - **The first process of a container is not ended by a signal it has no handler for**, as on
   Linux: `docker stop` and `podman stop` of a plain `sleep` wait their ten seconds and then kill it.
+
+- **`net.ipv4.ip_unprivileged_port_start` is there**, and holds: a program that is not root
+  may bind the ports from there up. runc 1.4 sets it in every container's network and
+  started none without it.
+- **A cgroup has `cpu.weight`, and `/proc/irq/default_smp_affinity` can be read**, so CRI-O
+  starts and `--cpu-shares` no longer ends a container. The weight is kept and has no effect,
+  like `nice`: iOS decides which thread runs.
+- **A program's stack is 128 KB from the start**, as on Linux, and not one page. Programs on Alpine
+  that look for its end took what they were using for the guard below it; `iwasm` crashed.
 
 - **`podman run --read-only` and `--tmpfs /run` work with crun**, Debian's default. They ended with
   "stat `run/lock`: No such file or directory". A directory that something is mounted over

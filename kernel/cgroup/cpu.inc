@@ -241,6 +241,7 @@ static void cpu_max_set_locked(struct cgroup *cg, uint64_t quota, uint64_t perio
 
 static void cpu_reset_locked(struct cgroup *cg) {
     cpu_max_set_locked(cg, CPU_NO_LIMIT, CPU_PERIOD_DEFAULT_US, 0);
+    cg->cpu.shares = 1024;
     cg->cpu.nr_periods = cg->cpu.nr_held = cg->cpu.held_usec = cg->cpu.nr_bursts = cg->cpu.burst_usec = 0;
 }
 
@@ -313,6 +314,76 @@ static void show_cpu_max(struct cgroup *cg, struct text *t) {
 
 static void show_cpu_burst(struct cgroup *cg, struct text *t) {
     text_add(t, "%lld\n", (long long) pids_figure((int64_t *) &cg->cpu.burst));
+}
+
+// cpu.weight, and cpu.weight.nice, which is the same said as a niceness. Which
+// thread runs is for the host to say, so this is kept and reported and changes
+// nothing, as a niceness is (sys_setpriority). It is here because a container
+// runtime writes it whether or not anybody asked for shares: without the file
+// CRI-O starts no pod, and `--cpu-shares` stops a container of Podman's or Docker's.
+//
+// It is kept as Linux keeps it, 1024 to 100 of cpu.weight, or a niceness set
+// would not read back the same.
+static const uint32_t nice_shares[40] = {
+    88761, 71755, 56483, 46273, 36291, 29154, 23254, 18705, 14949, 11916,
+    9548, 7620, 6100, 4904, 3906, 3121, 2501, 1991, 1586, 1277,
+    1024, 820, 655, 526, 423, 335, 272, 215, 172, 137,
+    110, 87, 70, 56, 45, 36, 29, 23, 18, 15,
+};
+
+static int cpu_shares_set(struct cgroup *cg, uint32_t shares) {
+    int err = 0;
+    complex_lockt(&pids_lock, 0);
+    if (cg->dead || !has_cpu(cg))
+        err = _ENODEV;
+    else
+        cg->cpu.shares = shares;
+    unlock(&pids_lock);
+    return err;
+}
+static uint32_t cpu_shares(struct cgroup *cg) {
+    complex_lockt(&pids_lock, 0);
+    uint32_t shares = cg->cpu.shares;
+    unlock(&pids_lock);
+    return shares;
+}
+
+static int write_cpu_weight(struct cgroup *cg, char *text) {
+    char *s = strip(text), *end;
+    if (!isdigit((unsigned char) *s))
+        return _EINVAL;
+    errno = 0;
+    unsigned long long weight = strtoull(s, &end, 0);
+    if (*end != '\0')
+        return _EINVAL;
+    if (errno == ERANGE || weight < 1 || weight > 10000)
+        return _ERANGE;
+    return cpu_shares_set(cg, (uint32_t) ((weight * 1024 + 50) / 100));
+}
+static void show_cpu_weight(struct cgroup *cg, struct text *t) {
+    unsigned weight = (cpu_shares(cg) * 100 + 512) / 1024;
+    text_add(t, "%u\n", weight < 1 ? 1 : weight > 10000 ? 10000 : weight);
+}
+
+static int write_cpu_weight_nice(struct cgroup *cg, char *text) {
+    char *s = strip(text), *end;
+    if (!isdigit((unsigned char) s[*s == '-']))
+        return _EINVAL;
+    errno = 0;
+    long long nice = strtoll(s, &end, 0);
+    if (*end != '\0')
+        return _EINVAL;
+    if (errno == ERANGE || nice < -20 || nice > 19)
+        return _ERANGE;
+    return cpu_shares_set(cg, nice_shares[nice + 20]);
+}
+// The nearest there is.
+static void show_cpu_weight_nice(struct cgroup *cg, struct text *t) {
+    const int shares = (int) cpu_shares(cg);
+    int at = 0;
+    while (at + 1 < 40 && abs((int) nice_shares[at + 1] - shares) < abs((int) nice_shares[at] - shares))
+        at++;
+    text_add(t, "%d\n", at - 20);
 }
 
 static void show_cpu_stat(struct cgroup *cg, struct text *t) {
