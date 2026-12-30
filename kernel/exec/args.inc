@@ -538,6 +538,34 @@ static int shebang_exec(struct fd *fd, const char *file, struct exec_args argv, 
             file = foreign_rest;
         }
     }
+    // A script of this root's whose interpreter only its companion has, as
+    // ~/plot.py with #!/usr/bin/python3 once apt has installed Python. Where
+    // the script cannot be seen from in there it stays an error: the
+    // interpreter would not find it.
+    struct statbuf script_stat;
+    if (!script_is_foreign && interpreter[0] == '/' && foreign_exec_get_mode() != FOREIGN_EXEC_OFF) {
+        interpreter_fd = open_exec(AT_PWD, interpreter, 0, &interpreter_stat);
+        if (IS_ERR(interpreter_fd)) {
+            bool missing = PTR_ERR(interpreter_fd) == _ENOENT;
+            interpreter_fd = NULL;
+            if (missing && generic_getpath(fd, script_path) == 0 &&
+                    generic_statat(AT_PWD, script_path, &script_stat, 0) == 0 &&
+                    foreign_exec_companion(foreign_root, sizeof(foreign_root))) {
+                if (foreign_exec_get_mode() == FOREIGN_EXEC_LIBS) {
+                    script_is_foreign = true;
+                } else if (foreign_exec_enter_root(foreign_root, &foreign) == 0) {
+                    if (foreign_exec_sees(script_path, &script_stat))
+                        interpreter_fd = open_exec(AT_PWD, interpreter, 0, &interpreter_stat);
+                    if (interpreter_fd == NULL || IS_ERR(interpreter_fd)) {
+                        foreign_exec_undo(&foreign);
+                        interpreter_fd = NULL;
+                    } else if (!foreign_exec_sees(file, &script_stat)) {
+                        file = script_path;     // the cwd did not come along
+                    }
+                }
+            }
+        }
+    }
 
     // Bolt: Cache lengths to avoid redundant O(N) traversals
     size_t interpreter_len = strlen(interpreter);

@@ -29,7 +29,13 @@
 //         them.
 //
 // Only a program that would otherwise have failed is touched: one whose
-// loader is missing here, and which lives in another root. A script is the
+// loader is missing here, and which lives in another root -- or here, in a
+// native root with a companion (/etc/aok-companion-root), whose gcc made it:
+// `gcc hello.c && ./a.out` is a program in the /home both share, for a loader
+// only the companion has. It goes by the same mode, but for one that cannot be
+// seen from inside the companion, in /opt or /root, which gets the companion's
+// libraries only. A script whose interpreter only the companion has goes the
+// same way. A script that lives in another root is the
 // exception, in ROOT mode: one that lives in another root runs inside it
 // whether or not this root has the interpreter its #! line names
 // (shebang_exec, kernel/exec.c), because what it goes on to name is that
@@ -109,6 +115,46 @@ static bool foreign_root_of(struct fd *exe, char *root, size_t size) {
 static bool is_dir(const char *path) {
     struct statbuf stat;
     return generic_statat(AT_PWD, path, &stat, 0) == 0 && S_ISDIR(stat.mode);
+}
+
+// The booted root's companion, as "/AOK/roots/<name>". Root names it, in a file
+// that counts only when nobody else can write it, as for sudo's PATH
+// (deps/smallclue/src/core.c). From inside another root there is none: the
+// other roots are not mounted there.
+#define COMPANION_FILE "/etc/aok-companion-root"
+bool foreign_exec_companion(char *root, size_t size) {
+    struct fd *fd = generic_open(COMPANION_FILE, O_RDONLY_ | O_NOFOLLOW_ | O_NONBLOCK_, 0);
+    if (IS_ERR(fd))
+        return false;
+    struct statbuf stat;
+    char buf[1024];
+    ssize_t n = -1;
+    if (fd->mount->fs->fstat(fd, &stat) == 0 && S_ISREG(stat.mode) && stat.uid == 0 &&
+            (stat.mode & 022) == 0)
+        n = generic_read(fd, buf, sizeof(buf) - 1);
+    fd_close(fd);
+    if (n <= 0)
+        return false;
+    buf[n] = '\0';
+    for (char *line = buf, *next; line != NULL; line = next) {
+        next = strchr(line, '\n');
+        if (next != NULL)
+            *next++ = '\0';
+        line[strcspn(line, "\r")] = '\0';
+        if (line[0] == '\0' || line[0] == '#')
+            continue;
+        if (strchr(line, '/') != NULL || strcmp(line, ".") == 0 || strcmp(line, "..") == 0 ||
+                snprintf(root, size, ROOTS_PREFIX "%s", line) >= (int) size)
+            return false;
+        return is_dir(root);
+    }
+    return false;
+}
+
+bool foreign_exec_sees(const char *path, const struct statbuf *stat) {
+    struct statbuf there;
+    return generic_statat(AT_PWD, path, &there, 0) == 0 &&
+            there.dev == stat->dev && there.inode == stat->inode;
 }
 
 // What mount-root.sh binds into a root, in the order that lets the later
@@ -337,9 +383,25 @@ static char *library_path(const char *root) {
 struct fd *foreign_exec_interp(struct fd *exe, const char *interp, struct foreign_exec *fx) {
     enum foreign_exec_mode mode = foreign_exec_get_mode();
     char root[MAX_PATH];
-    if (mode == FOREIGN_EXEC_OFF || interp == NULL || interp[0] != '/' ||
-            !foreign_root_of(exe, root, sizeof(root)))
+    if (mode == FOREIGN_EXEC_OFF || interp == NULL || interp[0] != '/')
         return ERR_PTR(_ENOENT);
+    if (!foreign_root_of(exe, root, sizeof(root))) {
+        // One of this root's own, for a loader the companion may have.
+        char path[MAX_PATH];
+        struct statbuf stat;
+        if (!foreign_exec_companion(root, sizeof(root)) || generic_getpath(exe, path) < 0 ||
+                generic_statat(AT_PWD, path, &stat, 0) < 0)
+            return ERR_PTR(_ENOENT);
+        if (mode == FOREIGN_EXEC_ROOT) {
+            int err = foreign_exec_enter_root(root, fx);
+            if (err < 0)
+                return ERR_PTR(err);
+            if (!foreign_exec_sees(path, &stat)) {
+                foreign_exec_undo(fx);
+                mode = FOREIGN_EXEC_LIBS;
+            }
+        }
+    }
 
     if (mode == FOREIGN_EXEC_LIBS) {
         char path[MAX_PATH];
@@ -454,6 +516,14 @@ bool foreign_exec_inside(const char *root) {
     bool inside = generic_getpath(dir, path) == 0 && strcmp(path, root) == 0;
     fd_close(dir);
     return inside;
+}
+
+size_t foreign_exec_outside_prefix(const char *path) {
+    char root[MAX_PATH];
+    const char *rest;
+    if (!foreign_exec_split(path, root, sizeof(root), &rest) || !foreign_exec_inside(root))
+        return 0;
+    return (size_t) (rest - path);
 }
 
 struct fd *foreign_exec_lookup_root_begin(const char *root) {

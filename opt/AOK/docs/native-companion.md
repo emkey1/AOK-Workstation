@@ -48,6 +48,11 @@ and, as for any root entered this way, `/proc`, `/sys` with the control groups,
 - **Your account is the same**: same name, uid, gid, home, shell and
   password, so a file in the shared `/home` has one owner and `sudo` asks the
   same question.
+- **What you compile runs.** `gcc hello.c -o hello && ./hello` works in your
+  home: a program that needs the companion's loader runs inside the companion,
+  as `gcc` did, and so does a script whose `#!` line names something only the
+  companion has. A program in a folder the two do not share, `/opt` or `/root`,
+  runs in this root with the companion's libraries; a script there does not run.
 - **A script that lives in the companion runs inside it**, with the
   companion's interpreter, whatever its `#!` line names. So does a command
   that is a link to a path of the companion's own, as Debian's alternatives

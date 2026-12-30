@@ -603,6 +603,13 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
         }
     }
 
+    // Inside its own root now, where the name it was started by from out here
+    // is not there. gcc looks for cc1 beside argv[0], and as
+    // /AOK/roots/Devuan/usr/bin/gcc found none.
+    file += foreign_exec_outside_prefix(file);
+    if (argv.count > 0)
+        argv.args += foreign_exec_outside_prefix(argv.args);
+
     // LD_LIBRARY_PATH for a program borrowing another root's libraries -- or
     // that path taken back out again for any other program.
     {

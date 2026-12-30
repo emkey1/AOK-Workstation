@@ -250,6 +250,44 @@ case "${1:-}" in
     # A script that a program in there starts, which is in its own root.
     check foreign_script_from_inside "devuan /usr/local/bin/nm_link b" \
         "$($O/bin/sh -c '/usr/local/bin/nm_link b' 2>&1)"
+    # A program of this root's own whose loader only the companion has, which is
+    # what the companion's gcc makes: `make && ./bmm` in ~ was "no such file or
+    # directory" (A10X, 2026-12-30). In /tmp, which both see, it runs in there.
+    # So does a script for an interpreter that only the companion has.
+    mkdir -p /tmp/nm_own /opt/nm_own
+    cp $O/usr/bin/printf /tmp/nm_own/prog; cp $O/bin/cat $O/bin/pwd /opt/nm_own/
+    cp $O/usr/bin/perl $O/usr/local/bin/nm_interp
+    printf '#!/usr/local/bin/nm_interp\nprint "$0 $ARGV[0]\\n"; print "devuan\\n" if -e "/etc/devuan_version";\n' > /tmp/nm_own/script
+    chmod 755 /tmp/nm_own/script
+    cp /tmp/nm_own/script /opt/nm_own/script
+    cd /tmp/nm_own
+    [ -e /etc/aok-companion-root ] && fail foreign_own_setup "there is a companion already"
+    check foreign_own_no_companion 127 "$(./prog ran > /dev/null 2>&1; echo $?)"
+    printf '# test\nOther\n' > /etc/aok-companion-root; chmod 666 /etc/aok-companion-root
+    check foreign_own_writable_record 127 "$(./prog ran > /dev/null 2>&1; echo $?)"
+    chmod 644 /etc/aok-companion-root
+    check foreign_own_runs ran "$(./prog ran 2>&1)"
+    check foreign_own_script "./script a devuan" "$(echo $(./script a 2>&1))"
+    # By a name that means nothing in there: a link, in a directory not shared.
+    cd /opt/nm_own
+    ln -s /tmp/nm_own/script link
+    check foreign_own_script_by_link "/tmp/nm_own/script a devuan" "$(echo $(./link a 2>&1))"
+    # What a program in there is told it is called is its name in there: gcc by
+    # its whole path found no cc1, which it looks for beside argv[0].
+    check foreign_argv0 /usr/bin/perl "$($O/usr/bin/perl -e 'open F, "/proc/self/cmdline"; print((split /\0/, <F>)[0])' 2>&1)"
+    # Not seen from in there: it runs here, with the companion's libraries.
+    check foreign_own_unshared_cwd /opt/nm_own "$(./pwd 2>&1)"
+    check foreign_own_unshared_root 1 "$(./cat /etc/os-release 2>&1 | grep -c '^ID=aok-native')"
+    check foreign_own_unshared_script 127 "$(./script a > /dev/null 2>&1; echo $?)"
+    cd /tmp/nm_own
+    echo libs > /proc/ish/foreign_exec
+    check foreign_own_libs ran "$(./prog ran 2>&1)"
+    echo off > /proc/ish/foreign_exec
+    check foreign_own_off 127 "$(./prog ran > /dev/null 2>&1; echo $?)"
+    echo root > /proc/ish/foreign_exec
+    cd /tmp
+    rm -r /tmp/nm_own /opt/nm_own
+    rm -f $O/usr/local/bin/nm_interp /etc/aok-companion-root
     echo libs > /proc/ish/foreign_exec
     check foreign_libs_link_script "aok-native $O/usr/local/bin/nm_script a" "$($O/usr/local/bin/nm_link a 2>&1)"
     check foreign_libs_script_here "aok-native $O/usr/local/bin/nm_script a" "$($O/usr/local/bin/nm_script a 2>&1)"

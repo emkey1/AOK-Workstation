@@ -58,8 +58,17 @@ void foreign_exec_lookup_root_end(struct fd *old_root);
 // joins one made there at that root (mnt_namespace.home).
 bool foreign_exec_is_root(const char *path);
 
+// The booted native root's companion, as "/AOK/roots/<name>"; false without one.
+struct statbuf;
+bool foreign_exec_companion(char *root, size_t size);
+// Whether PATH, from the root the task is in now, is the file STAT is of.
+bool foreign_exec_sees(const char *path, const struct statbuf *stat);
+
 // Whether the task's root is ROOT ("/AOK/roots/<name>") already.
 bool foreign_exec_inside(const char *root);
+// How much of PATH, /AOK/roots/<name>/rest, is the root the task is inside: up
+// to /rest. 0 for any other path, and for a task that is not in that root.
+size_t foreign_exec_outside_prefix(const char *path);
 
 // The exec failed after foreign_exec_interp: put the task's root and cwd back.
 void foreign_exec_undo(struct foreign_exec *fx);
