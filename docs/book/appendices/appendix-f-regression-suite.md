@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-881 C programs in `tests/manual/`, of which **817 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+882 C programs in `tests/manual/`, of which **818 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -427,6 +427,7 @@ does not say what it is for.
 | `poll_same_files.c` | yes | poll and select, called again and again for the same files, or nearly. |
 | `poll_select_ready.c` | yes | poll and select where something is ready at once, which are answered without getting ready to wait: every entry reported, those that are not ready... |
 | `poll_shutwr_dgram.c` | yes | What a socket reports when the host says "hung up" and Linux does not. |
+| `positioned_io.c` | yes | pread and pwrite by many threads of one open file, and at the edges. |
 | `posix_acl.c` | yes | posix_acl.c -- POSIX access control lists: what setfacl and getfacl do. |
 | `posix_timer_exec.c` | yes | POSIX timers (timer_create) do not survive execve. |
 | `posix_timer_fork.c` | yes | posix_timer_fork.c — POSIX timers (timer_create) must NOT be inherited across fork(). AOK's tgroup_copy shallow-copied the parent's posix_timers[]... |

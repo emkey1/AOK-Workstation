@@ -415,16 +415,7 @@ static ssize_t overlay_pwrite(struct fd *fd, const void *buf, size_t size, off_t
     struct ovl_file *file = fd->ovl;
     if (file->real == NULL)
         return S_ISDIR(fd->type) ? _EBADF : _ESPIPE;
-    if (fd->pwrite_append != FD_PWRITE_APPEND_DEFAULT) {
-        // For this one call, so nobody else's may come between.
-        lock(&file->io, 0);
-        struct fd *real = file->real;
-        real->pwrite_append = fd->pwrite_append;
-        ssize_t res = real->ops->pwrite != NULL ? real->ops->pwrite(real, buf, size, off) : _EINVAL;
-        real->pwrite_append = FD_PWRITE_APPEND_DEFAULT;
-        unlock(&file->io);
-        return res;
-    }
+    // The append rule of this call is the thread's, and so the real file's too.
     struct fd *real = ovl_file_real(file);
     ssize_t res = real->ops->pwrite != NULL ? real->ops->pwrite(real, buf, size, off) : _EINVAL;
     fd_close(real);

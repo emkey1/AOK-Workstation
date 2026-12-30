@@ -47,10 +47,12 @@ void fd_open_creds_stamp(struct fd *fd) {
     fd->open_creds.user_ns_level = current->user_ns != NULL ? current->user_ns->level : 0;
 }
 
+__thread enum fd_pwrite_append fd_pwrite_append_now;
+
 bool fd_pwrite_appends(const struct fd *fd) {
-    if (fd->pwrite_append == FD_PWRITE_APPEND_FORCE)
+    if (fd_pwrite_append_now == FD_PWRITE_APPEND_FORCE)
         return true;
-    if (fd->pwrite_append == FD_PWRITE_APPEND_NEVER)
+    if (fd_pwrite_append_now == FD_PWRITE_APPEND_NEVER)
         return false;
     return (fd->flags & O_APPEND_) != 0;
 }

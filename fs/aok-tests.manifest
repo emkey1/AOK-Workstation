@@ -384,6 +384,7 @@ futex_pi.c                     run
 threads_indirect_calls.c       run
 jit_rewrite_threads.c          run
 parallel_calls.c               run
+positioned_io.c                run
 parallel_opens.c               run
 futex_requeue_pi.c             run
 exec_standin_trap.c            run

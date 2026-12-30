@@ -622,10 +622,6 @@ struct fd {
     // position and flags, and every read, write and seek goes by position
     // instead. At the end, for the same reason as mnt_id.
     bool realfs_own_offset;
-    // pwritev2's RWF_APPEND / RWF_NOAPPEND for the one call in progress (set
-    // and cleared under `lock`); see fd_pwrite_appends.
-    enum fd_pwrite_append { FD_PWRITE_APPEND_DEFAULT, FD_PWRITE_APPEND_FORCE,
-        FD_PWRITE_APPEND_NEVER } pwrite_append;
     // realfs/fakefs: a host named FIFO's reader/writer accounting, which
     // Darwin does not report (fs/host_fifo.c). NULL for anything else. At the
     // end, for the same reason as mnt_id.
@@ -713,8 +709,12 @@ pid_t_ fd_getown(struct fd *fd);
 // Whether a positioned write (an fd_ops pwrite) goes to end of file. Linux
 // appends on an O_APPEND description whatever offset it was given (man 2
 // pwrite, BUGS); pwritev2's RWF_APPEND and RWF_NOAPPEND override that for one
-// call (fd->pwrite_append). musl 1.2.6 sends every pwrite() as
-// pwritev2(..., RWF_NOAPPEND) to get POSIX's write-at-the-offset.
+// call, which is the calling thread's (fd_pwrite_append_now, set around the op).
+// musl 1.2.6 sends every pwrite() as pwritev2(..., RWF_NOAPPEND) to get POSIX's
+// write-at-the-offset.
+enum fd_pwrite_append { FD_PWRITE_APPEND_DEFAULT, FD_PWRITE_APPEND_FORCE,
+    FD_PWRITE_APPEND_NEVER };
+extern __thread enum fd_pwrite_append fd_pwrite_append_now;
 bool fd_pwrite_appends(const struct fd *fd);
 
 typedef sdword_t fd_t;

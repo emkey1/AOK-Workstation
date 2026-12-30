@@ -67,6 +67,13 @@ static ssize_t null_read(struct fd *UNUSED(fd), void *UNUSED(buf), size_t UNUSED
 static ssize_t null_write(struct fd *UNUSED(fd), const void *UNUSED(buf), size_t bufsize) {
     return bufsize;
 }
+// The same wherever one looks, so a pread needs no position to be moved.
+static ssize_t null_pread(struct fd *fd, void *buf, size_t bufsize, off_t UNUSED(off)) {
+    return fd->ops->read(fd, buf, bufsize);
+}
+static ssize_t null_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t UNUSED(off)) {
+    return fd->ops->write(fd, buf, bufsize);
+}
 static off_t_ null_lseek(struct fd *UNUSED(fd), off_t_ UNUSED(off), int UNUSED(whence)) {
     return 0;
 }
@@ -74,6 +81,8 @@ struct dev_ops null_dev = {
     .open = null_open,
     .fd.read = null_read,
     .fd.write = null_write,
+    .fd.pread = null_pread,
+    .fd.pwrite = null_pwrite,
     .fd.lseek = null_lseek,
     .fd.poll = ready_poll,
     .fd.epoll_refuses = true,
@@ -104,6 +113,8 @@ struct dev_ops zero_dev = {
     .open = null_open,
     .fd.read = zero_read,
     .fd.write = zero_write,
+    .fd.pread = null_pread,
+    .fd.pwrite = null_pwrite,
     .fd.lseek = null_lseek,
     .fd.poll = ready_poll,
     .fd.epoll_refuses = true,
@@ -121,6 +132,8 @@ struct dev_ops full_dev = {
     .open = null_open,
     .fd.read = zero_read,
     .fd.write = full_write,
+    .fd.pread = null_pread,
+    .fd.pwrite = null_pwrite,
     .fd.lseek = null_lseek,
     .fd.poll = ready_poll,
     .fd.epoll_refuses = true,
@@ -168,6 +181,8 @@ struct dev_ops random_dev = {
     .open = null_open,
     .fd.read = random_read,
     .fd.write = null_write,
+    .fd.pread = null_pread,
+    .fd.pwrite = null_pwrite,
     .fd.lseek = null_lseek,
     .fd.poll = ready_poll,
     .fd.ioctl_size = random_ioctl_size,

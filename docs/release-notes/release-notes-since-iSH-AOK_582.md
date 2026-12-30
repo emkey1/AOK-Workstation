@@ -23,3 +23,8 @@
   and when iOS says memory is low, everything unused still goes at once.
 - **The kernel's log no longer fills with "came straight back"**, twice a minute. It says so
   once; `/proc/ish/swap` counts how often, and has a new line, `back_too_soon`.
+- **Threads that read or write different places of one file no longer take turns**, as
+  databases do with `pread` and `pwrite`. Four threads now get 1.3 times the calls of one
+  done, where they got a third.
+- **`ulimit -f` holds for `pwrite` too**, and an append is measured at the end of the file. A
+  program could write past the limit with either.

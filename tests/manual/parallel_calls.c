@@ -28,6 +28,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
@@ -79,6 +80,7 @@ static void one_wake(void) {
 // file, the fourth of them on a core of the slower kind, did 1.2 times what one
 // did, and 3.3 times with a file each.
 static int zero_fds[4], null_fds[4];
+static int shared_fd, shared_zero;
 static atomic_int next_file;
 static __thread int my_file;
 
@@ -90,6 +92,22 @@ static void one_read(void) {
 
 static void one_write(void) {
     if (write(null_fds[my_file], "", 1) != 1)
+        failures++;
+}
+
+// One open file and a place in it for each thread, as a database has.
+static void one_pread(void) {
+    char c;
+    if (pread(shared_fd, &c, 1, my_file * 65536) != 1)
+        failures++;
+}
+static void one_pwrite(void) {
+    if (pwrite(shared_fd, "", 1, my_file * 65536) != 1)
+        failures++;
+}
+static void one_pread_zero(void) {
+    char c;
+    if (pread(shared_zero, &c, 1, my_file) != 1)
         failures++;
 }
 
@@ -269,6 +287,17 @@ int main(void) {
         // (0.6 to 0.9 with the locks.)
         check_rate("read", one_read, 1.2);
         check_rate("write", one_write, 1.2);
+        char path[] = "parallel_calls.XXXXXX";
+        shared_fd = mkstemp(path);
+        unlink(path);
+        shared_zero = open("/dev/zero", O_RDONLY);
+        if (shared_fd < 0 || ftruncate(shared_fd, 4 * 65536) != 0 || shared_zero < 0)
+            failures++;
+        // (0.35 with the file's lock; the host shares one file less well: 1.3 on
+        // an M6 without it, 0.83 on an M4 iPad.)
+        check_rate("pread of one file", one_pread, 0.6);
+        check_rate("pwrite of one file", one_pwrite, 0.6);
+        check_rate("pread of one /dev/zero", one_pread_zero, 1.2);
         check_rate("getppid", one_getppid, 1.2);
         check_rate("rt_sigprocmask", one_mask, 1.2);
         check("getrusage", "processes", usage_rate, NULL, 1.2);

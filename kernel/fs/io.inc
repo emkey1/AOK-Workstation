@@ -285,30 +285,33 @@ static void path_remove_privs(struct fd *at, const char *path) {
         generic_setattrat_force(at, path, make_attr(mode, stat.mode & ~strip & ~S_IFMT), true);
 }
 
-static int fsize_limit_check(struct fd *fd, size_t *size) {
+// Whether a write of *size bytes may go at `off`, or at the position if that is
+// negative, under the process's RLIMIT_FSIZE; one that reaches past the limit is
+// shortened to it. An append goes at the end, wherever it was asked to.
+static int fsize_limit_check(struct fd *fd, off_t_ off, bool appends, size_t *size) {
     // The default is unlimited, so nothing below is on the ordinary write
     // path: only a process that actually set `ulimit -f` pays for the seek.
     rlim_t_ limit = rlimit(RLIMIT_FSIZE_);
-    if (limit == RLIM_INFINITY_)
+    if (limit == RLIM_INFINITY_ || *size == 0)
         return 0;
     if (!S_ISREG(fd->type))
         return 0;
-    // fd->offset is not where a regular file's position lives -- the fd ops
-    // keep it on the host descriptor and sys_write_buf never writes it back
-    // for the ->write branch. Reading the stale copy meant every write
-    // believed it was starting at 0, so a limited file could be extended 64
-    // bytes at a time forever instead of refusing once it was full.
-    if (fd->ops->lseek == NULL)
-        return 0;
-    off_t_ pos = fd->ops->lseek(fd, 0, LSEEK_CUR);
-    if (pos < 0)
-        return 0;
-    off_t offset = (off_t) pos;
-    if ((uint64_t) offset >= limit) {
+    if (appends) {
+        struct statbuf stat = {};
+        if (generic_fstat(fd, &stat) < 0)
+            return 0;
+        off = (off_t_) stat.size;
+    } else if (off < 0) {
+        // Not fd->offset: the ops keep a regular file's position on the host
+        // descriptor, and every write seemed to start at 0.
+        if (fd->ops->lseek == NULL || (off = fd->ops->lseek(fd, 0, LSEEK_CUR)) < 0)
+            return 0;
+    }
+    if ((uint64_t) off >= limit) {
         send_signal(current, SIGXFSZ_, SIGINFO_NIL);
         return _EFBIG;
     }
-    uint64_t room = limit - (uint64_t) offset;
+    uint64_t room = limit - (uint64_t) off;
     if (*size > room)
         *size = (size_t) room;
     return 0;
@@ -328,7 +331,7 @@ static ssize_t sys_write_buf(fd_t fd_no, void *buf, size_t size, bool *decides_r
         return fd_cannot(fd, O_RDONLY_);
     // The limit is asked of where the write goes, so with the position held.
     bool pos_locked = fd_pos_lock(fd);
-    ssize_t res = fsize_limit_check(fd, &size);
+    ssize_t res = fsize_limit_check(fd, -1, (fd->flags & O_APPEND_) != 0, &size);
     if (res < 0) {
         fd_pos_unlock(fd, pos_locked);
         return res;
@@ -577,6 +580,69 @@ dword_t sys_writev_amd64_guest(fd_t fd_no, guest_addr_t iovec_addr, dword_t iove
     return sys_writev_common(fd_no, iovec_addr, iovec_count, GUEST_ABI_AMD64);
 }
 
+// Read or write at a place of its own, for pread, pwrite and their relatives.
+//
+// A file that reads by place needs no lock for it, as on Linux: read() has
+// always called the same ops with no more than the position held. The file's
+// lock was taken around every one of these, so threads reading different places
+// of one file, as databases do, took turns (tests/manual/parallel_calls.c).
+//
+// Without such an op the position is moved and put back, and nobody else may
+// move it meanwhile (sys_lseek takes the same two locks, in this order).
+static ssize_t fd_move_and(struct fd *fd, void *in, const void *out, size_t size, off_t_ off) {
+    // An eventfd, an inotify instance: there are no positions in one.
+    if (fd->ops->lseek == NULL || (in != NULL ? fd->ops->read == NULL : fd->ops->write == NULL))
+        return _ESPIPE;
+    bool pos_locked = fd_pos_lock(fd);
+    lock(&fd->lock, 0);
+    off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
+    ssize_t res = fd->ops->lseek(fd, off, LSEEK_SET);
+    if (res >= 0) {
+        res = in != NULL ? fd->ops->read(fd, in, size) : fd->ops->write(fd, out, size);
+        fd->ops->lseek(fd, saved_off, LSEEK_SET);
+    }
+    unlock(&fd->lock);
+    fd_pos_unlock(fd, pos_locked);
+    return res;
+}
+
+static ssize_t fd_read_at(struct fd *fd, void *buf, size_t size, off_t_ off) {
+    task_may_block_start();
+    uint64_t delay_start = io_delay_start(fd);
+    ssize_t res = fd->ops->pread != NULL ? fd->ops->pread(fd, buf, size, off)
+                                         : fd_move_and(fd, buf, NULL, size, off);
+    io_delay_end(delay_start);
+    task_may_block_end();
+    io_account_read(fd, res);
+    return res;
+}
+
+static ssize_t fd_write_at(struct fd *fd, const void *buf, size_t size, off_t_ off,
+        enum fd_pwrite_append append) {
+    task_may_block_start();
+    uint64_t delay_start = io_delay_start(fd);
+    ssize_t res;
+    if (fd->ops->pwrite != NULL) {
+        fd_pwrite_append_now = append;
+        // The end is looked up and then written at, so one append at a time.
+        bool appends = fd_pwrite_appends(fd);
+        if (appends)
+            lock(&fd->lock, 0);
+        res = fsize_limit_check(fd, off, appends, &size);
+        if (res == 0)
+            res = fd->ops->pwrite(fd, buf, size, off);
+        if (appends)
+            unlock(&fd->lock);
+        fd_pwrite_append_now = FD_PWRITE_APPEND_DEFAULT;
+    } else {
+        res = fd_move_and(fd, NULL, buf, size, off);
+    }
+    io_delay_end(delay_start);
+    task_may_block_end();
+    io_account_write(fd, res);
+    return res;
+}
+
 // preadv/pwritev: positioned scatter-gather, built from the same pieces
 // as readv/writev above (single bounce buffer) with the positioned I/O
 // core of sys_pread/sys_pwrite. Every 64-bit ABI's libc still splits the
@@ -613,24 +679,7 @@ static dword_t sys_preadv_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t io
     io_size = (size_t) res;
     if ((res = fanotify_ask(fd, FAN_ACCESS_PERM_)) < 0)
         goto out;
-    task_may_block_start();
-    lock(&fd->lock, 0);
-    uint64_t delay_start = io_delay_start(fd);
-    if (fd->ops->pread) {
-        res = fd->ops->pread(fd, buf, io_size, off);
-    } else if (fd->ops->lseek && fd->ops->read) {
-        off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
-        if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
-            res = fd->ops->read(fd, buf, io_size);
-            fd->ops->lseek(fd, saved_off, LSEEK_SET);
-        }
-    } else {
-        res = _ESPIPE;
-    }
-    io_delay_end(delay_start);
-    unlock(&fd->lock);
-    task_may_block_end();
-    io_account_read(fd, res);
+    res = fd_read_at(fd, buf, io_size, off);
     if (res > 0) {
         notify_fd(fd, FAN_ACCESS_);
         size_t remaining = (size_t) res;
@@ -713,26 +762,7 @@ static dword_t sys_pwritev_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t i
         goto out;
     }
     file_remove_privs(fd);
-    task_may_block_start();
-    lock(&fd->lock, 0);
-    fd->pwrite_append = append;
-    uint64_t delay_start = io_delay_start(fd);
-    if (fd->ops->pwrite) {
-        res = fd->ops->pwrite(fd, buf, offset, off);
-    } else if (fd->ops->lseek && fd->ops->write) {
-        off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
-        if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
-            res = fd->ops->write(fd, buf, offset);
-            fd->ops->lseek(fd, saved_off, LSEEK_SET);
-        }
-    } else {
-        res = _ESPIPE;
-    }
-    fd->pwrite_append = FD_PWRITE_APPEND_DEFAULT;
-    io_delay_end(delay_start);
-    unlock(&fd->lock);
-    task_may_block_end();
-    io_account_write(fd, res);
+    res = fd_write_at(fd, buf, offset, off, append);
     if (res > 0)
         notify_fd(fd, FAN_MODIFY_);
 out:
@@ -777,7 +807,7 @@ static dword_t sys_preadv2_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t i
 
 // Writes honour the flags that change where or how durably data lands:
 // RWF_APPEND writes at end of file and RWF_NOAPPEND at the offset even on an
-// O_APPEND description (both through fd->pwrite_append; with both, append
+// O_APPEND description (both through fd_pwrite_append_now; with both, append
 // wins, as Linux's kiocb_set_rw_flags has it), and RWF_DSYNC / RWF_SYNC sync
 // after the write. RWF_HIPRI is a polling hint and is ignored. RWF_NOWAIT
 // (AOK cannot promise not to block), RWF_ATOMIC and unknown bits are
@@ -907,6 +937,8 @@ dword_t sys_pread_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off)
            (long long) off);
     if (size > MAX_RW_COUNT)
         size = MAX_RW_COUNT;
+    if (off < 0)
+        return _EINVAL;
     struct fd *fd = f_get_io(f);
     if (fd == NULL || fd_only_for(fd, O_WRONLY_))
         return _EBADF;
@@ -928,59 +960,16 @@ dword_t sys_pread_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off)
         if (buf != stack_buf) free(buf);
         return (dword_t) res;
     }
-    task_may_block_start();
-    lock(&fd->lock, 0);
-    uint64_t delay_start = io_delay_start(fd);
-    if (fd->ops->pread) {
-        res = fd->ops->pread(fd, buf, size, off);
-    } else if (fd->ops->lseek == NULL || fd->ops->read == NULL) {
-        // An eventfd, an inotify instance: there are no positions in one.
-        res = _ESPIPE;
-    } else {
-        off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
-        if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) < 0) {
-            io_delay_end(delay_start);
-            goto out;
-        }
-        res = fd->ops->read(fd, buf, size);
-        // This really shouldn't fail. The lseek man page lists these reasons:
-        // EBADF, ESPIPE: can't happen because the last lseek wouldn't have succeeded.
-        // EOVERFLOW: can't happen for LSEEK_SET.
-        // EINVAL: can't happen other than typoing LSEEK_SET, because we know saved_off is not negative.
-        off_t_ lseek_res = fd->ops->lseek(fd, saved_off, LSEEK_SET);
-        assert(lseek_res >= 0);
-    }
-    io_delay_end(delay_start);
-    io_account_read(fd, res);
+    res = fd_read_at(fd, buf, size, off);
     if (res >= 0) {
         buf[res] = '\0';
         STRACE(" \"%.99s\"", buf);
     }
-out:
-    unlock(&fd->lock);
-    task_may_block_end();
     if (res > 0)
         notify_fd(fd, FAN_ACCESS_);
-    // The copy-out happens AFTER fd->lock is dropped, and that is not tidiness.
-    //
-    // user_write takes the memory read lock, which is quiesce-aware: if a
-    // sibling thread is mid-munmap it has raised quiesce_requested, and this
-    // thread parks on a condvar until that finishes. Parking there while
-    // holding fd->lock deadlocks the whole emulator:
-    //
-    //   this thread   holds fd->lock, parked waiting for the quiesce
-    //   pread threads blocked on fd->lock, so they never reach a checkpoint
-    //   the munmap    waiting for every reader to drain, which they cannot
-    //
-    // Sampled exactly that on a hung pread_stack_thread_race: three threads in
-    // sys_pread_guest blocked on this mutex, one inside it parked in
-    // mem_quiesce_park, three more parked in task_wait_for_mem_quiesce, and
-    // sys_munmap_guest waiting on the structural lock. Nothing was running.
-    //
-    // sys_pwrite_guest had the ordering right all along -- it does its
-    // user_read before taking fd->lock -- so this was the one outlier. The
-    // data is already in a local buffer by now, so the lock buys nothing here
-    // anyway.
+    // Copied out with no lock of the file's held: user_write waits while another
+    // thread changes the address space, and that one waits for every thread that
+    // is waiting for such a lock (tests/manual/pread_stack_thread_race.c).
     if (res >= 0 && user_write(buf_addr, buf, res))
         res = _EFAULT;
     if (buf != stack_buf) free(buf);
@@ -996,6 +985,8 @@ dword_t sys_pwrite_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off
            (long long) off);
     if (size > MAX_RW_COUNT)
         size = MAX_RW_COUNT;
+    if (off < 0)
+        return _EINVAL;
     struct fd *fd = f_get_io(f);
     if (fd == NULL || fd_only_for(fd, O_RDONLY_))
         return _EBADF;
@@ -1016,31 +1007,7 @@ dword_t sys_pwrite_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off
     }
     
     file_remove_privs(fd);
-    lock(&fd->lock, 0);
-    ssize_t res;
-    uint64_t delay_start = io_delay_start(fd);
-
-    TASK_MAY_BLOCK {
-        if (fd->ops->pwrite) {
-            res = fd->ops->pwrite(fd, buf, size, off);
-        } else if (fd->ops->lseek == NULL || fd->ops->write == NULL) {
-            res = _ESPIPE;
-        } else {
-            off_t_ saved_off = fd->ops->lseek(fd, 0, LSEEK_CUR);
-            if ((res = fd->ops->lseek(fd, off, LSEEK_SET)) >= 0) {
-                res = fd->ops->write(fd, buf, size);
-                // This really shouldn't fail. The lseek man page lists these reasons:
-                // EBADF, ESPIPE: can't happen because the last lseek wouldn't have succeeded.
-                // EOVERFLOW: can't happen for LSEEK_SET.
-                // EINVAL: can't happen other than typoing LSEEK_SET, because we know saved_off is not negative.
-                off_t_ lseek_res = fd->ops->lseek(fd, saved_off, LSEEK_SET);
-                assert(lseek_res >= 0);
-            }
-        }
-    }
-    unlock(&fd->lock);
-    io_delay_end(delay_start);
-    io_account_write(fd, res);
+    ssize_t res = fd_write_at(fd, buf, size, off, FD_PWRITE_APPEND_DEFAULT);
     if (res > 0)
         notify_fd(fd, FAN_MODIFY_);
     if (buf != stack_buf) free(buf);
