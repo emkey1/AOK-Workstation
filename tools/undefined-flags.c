@@ -109,7 +109,21 @@ skip:
             }
             break;
         }
-        case 0x66: goto skip;
+        case 0x66: case 0xf2: goto skip;
+
+        // F3 is a prefix to skip like 66 and F2, except before 0F BC/BD.
+        // There AOK decodes TZCNT and LZCNT (BMI1 and ABM are in its CPUID),
+        // which define CF (source zero) and ZF (result zero) and leave only
+        // OF, SF, AF and PF undefined. Skipping the prefix would take the
+        // BSF/BSR mask above, which includes CF, and hide a wrong CF.
+        // Upstream iSH skips F3 unconditionally (ish-app/ish#2705), because
+        // it has no TZCNT/LZCNT.
+        case 0xf3: {
+            byte_t next[2];
+            if (tlb_read(tlb, ip, next, sizeof(next)) && next[0] == 0x0f && (next[1] == 0xbc || next[1] == 0xbd))
+                return O|S|A|P; // tzcnt/lzcnt
+            goto skip;
+        }
     }
     return 0;
 }
