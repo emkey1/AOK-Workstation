@@ -48,4 +48,5 @@ suspend.md                     Suspend-to-Disk            Suspend to disk
 swap.md                        Swap                       Swap
 themes.md                      Themes                     Themes
 tuning-knobs.md                Tuning-Knobs               Runtime tuning
+virtual-machines.md            Virtual-Machines           Virtual machines
 workspace.md                   Workspace                  Workspace

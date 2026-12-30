@@ -200,6 +200,7 @@ six of them were not linked from anywhere at all.
 | [native-setup.md](native-setup.md) | putting the native programs on your `PATH` |
 | [binfmt-misc.md](binfmt-misc.md) | teaching the kernel to run other formats through an interpreter |
 | [crypto-accel.md](crypto-accel.md) | routing OpenSSL through the host's crypto instructions |
+| [virtual-machines.md](virtual-machines.md) | Linux in QEMU: the settings for an older device and for a fast one (new after 581) |
 | [benchmarks.md](benchmarks.md) | the bundled microbenchmarks, and how to run them |
 | [tuning-knobs.md](tuning-knobs.md) | `ISH_GUEST_CPU_COUNT` and friends, for the CLI build and Xcode schemes — plus the resource limits and hardening enforced unconditionally |
 

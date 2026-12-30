@@ -24,6 +24,7 @@ networking.md
 fuse.md
 audio.md
 namespaces.md
+virtual-machines.md
 crypto-accel.md
 native-programs.md
 native-setup.md
