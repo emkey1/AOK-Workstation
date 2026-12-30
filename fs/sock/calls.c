@@ -620,7 +620,7 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
         return 0;
     }
 
-    err = bind(sock->real_fd, (void *) &sockaddr, sockaddr_len);
+    err = udp_host_bind(sock, &sockaddr, sockaddr_len);
     if (err < 0) {
         int mapped_err = errno_map();
         if (sock->socket.domain == AF_INET_ &&

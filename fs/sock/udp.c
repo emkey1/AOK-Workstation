@@ -372,6 +372,61 @@ static ssize_t send_past_peer(struct fd *sock, const struct msghdr *msg, int fla
 #endif
 }
 
+// bind() on the host. For the port of a socket that takes IPv4 as well, Darwin
+// looks only at the IPv6 sockets, and gives it one that an IPv4 socket has: that
+// one then got all that came for this one by IPv4. (It is so for UDP alone, and
+// an IPv4 socket is never given the port of such a one.) So an IPv4 socket picks
+// the port, and keeps it until this one has it too, which Darwin allows.
+int udp_host_bind(struct fd *sock, const void *addr, socklen_t len) {
+#if defined(__APPLE__)
+    struct sockaddr_in6 six;
+    if (sock_is_udp(sock) && len >= sizeof(six) && ((const struct sockaddr *) addr)->sa_family == AF_INET6) {
+        memcpy(&six, addr, sizeof(six));
+        bool pick = six.sin6_port == 0 && IN6_IS_ADDR_UNSPECIFIED(&six.sin6_addr) && !sock_host_v6only(sock);
+        // Another IPv6 socket can have the port that was picked.
+        for (int tries = 0; pick && tries < 16; tries++) {
+            int four = socket(AF_INET, SOCK_DGRAM, 0);
+            if (four < 0)
+                break;
+            struct sockaddr_in any = {.sin_family = AF_INET};
+            socklen_t any_len = sizeof(any);
+            int res = -1;
+            pick = bind(four, (struct sockaddr *) &any, sizeof(any)) == 0 &&
+                getsockname(four, (struct sockaddr *) &any, &any_len) == 0;
+            if (pick) {
+                six.sin6_port = any.sin_port;
+                res = bind(sock->real_fd, (struct sockaddr *) &six, sizeof(six));
+            }
+            int saved_errno = errno;
+            close(four);
+            errno = saved_errno;
+            if (pick && (res == 0 || errno != EADDRINUSE))
+                return res;
+        }
+    }
+#endif
+    return bind(sock->real_fd, addr, len);
+}
+
+// The port that a first send gives a socket without one, from the same.
+static void udp_host_autobind(struct fd *sock) {
+#if defined(__APPLE__)
+    if (sock->socket.domain != AF_INET6_ || !sock_is_udp(sock) || sock->socket.net_emul || sock->socket.udp_has_port)
+        return;
+    struct sockaddr_in6 own = {0};
+    socklen_t len = sizeof(own);
+    int saved_errno = errno;
+    if (getsockname(sock->real_fd, (struct sockaddr *) &own, &len) == 0 && own.sin6_port == 0) {
+        own = (struct sockaddr_in6) {.sin6_family = AF_INET6};
+        (void) udp_host_bind(sock, &own, sizeof(own));
+    }
+    sock->socket.udp_has_port = true;
+    errno = saved_errno;
+#else
+    (void) sock;
+#endif
+}
+
 ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags) {
     size_t len = 0;
     for (size_t i = 0; i < (size_t) msg->msg_iovlen; i++)
@@ -385,6 +440,7 @@ ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags) {
         errno = 0;      // (an error is the guest's already)
         return through_tun;
     }
+    udp_host_autobind(sock);
     net_main_said(sock, msg);
     ssize_t res = sendmsg(sock->real_fd, msg, flags);
     if (res < 0 && errno == EISCONN && msg->msg_name != NULL && sock_is_udp(sock) && !sock->socket.net_emul)

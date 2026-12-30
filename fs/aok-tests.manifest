@@ -347,6 +347,7 @@ sgid_inherit.c                 run root
 sockopt_conventions.c          run
 sockopt_table.c                run
 udp_send.c                     run
+udp_dual_port.c                run
 tty_canon_queue.c              run
 timer_conventions.c            run
 timer_lateness.c               run

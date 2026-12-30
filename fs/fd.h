@@ -247,6 +247,9 @@ struct fd {
             // the port from then on, listening or not (an accepted
             // connection, which shares its listener's port, never does).
             bool inet_bound;
+            // UDP over IPv6: it has a port, so a send need not see to that
+            // (udp_host_autobind, fs/sock/udp.c).
+            bool udp_has_port;
             bool listening; // listen() called: SO_ACCEPTCONN (Darwin can't report it)
             // SO_ERROR is read-and-clear at the host level: the first getsockopt()
             // to observe a nonzero value resets it to 0 for every later reader.

@@ -1009,6 +1009,7 @@ int sock_ping_heard(struct fd *sock);
 void sock_hearing(const struct fd *sock, bool begin);
 // sendmsg(2) on a UDP socket's host one, with what Linux does and it does not.
 ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags);
+int udp_host_bind(struct fd *sock, const void *addr, socklen_t len);
 void udp_host_buffers_init(struct fd *sock);
 // The host's SO_SNDBUF for a guest's: never less than the largest datagram.
 int udp_host_sndbuf(int asked);

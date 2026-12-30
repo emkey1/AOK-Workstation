@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-897 C programs in `tests/manual/`, of which **831 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+898 C programs in `tests/manual/`, of which **832 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -681,6 +681,7 @@ does not say what it is for.
 | `tun_first.c` | yes | A tun in the network namespace a program was started in, where AOK's sockets are the host's own: a VPN's program as Tailscale is one. Sockets... |
 | `tun_tcp.c` | yes | TCP and UDP through a tun: what a program's sockets say and do when the far end is another program that reads and writes the packets. That one is... |
 | `udp_connect_port0.c` | yes | udp_connect_port0: a UDP socket may connect() to port 0, as Linux allows. |
+| `udp_dual_port.c` | yes | A UDP socket that takes IPv4 as well as IPv6 and asks for any port is given one that no IPv4 socket has. |
 | `udp_send.c` | yes | Sends on a datagram socket that are more than one datagram handed over: UDP_SEGMENT, UDP_CORK and MSG_MORE, the control messages that say how one... |
 | `udp_suspend_rebuild.c` | — | A bound UDP socket through an iOS suspension (fs/sockrestart.c). iOS defuncts every TCP and UDP socket of a suspended app; a defunct UDP socket... |
 | `uid_drop_regress.c` | — | Dropping uid and gid as root sticks: setuid, seteuid, setgid and setegid cannot get the old ids back, with or without PR_SET_KEEPCAPS. |

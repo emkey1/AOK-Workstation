@@ -304,7 +304,7 @@ static uint16_t host_port(struct fd *sock, struct sockaddr_storage *addr) {
     static const uint8_t none[16];
     uint_t size;
     net_emul_write_addr(sock, addr, &size, sock->socket.domain == AF_INET6_, none, 0);
-    if (bind(sock->real_fd, (struct sockaddr *) addr, size) < 0)
+    if (udp_host_bind(sock, addr, size) < 0)
         return 0;
     len = sizeof(*addr);
     return getsockname(sock->real_fd, (struct sockaddr *) addr, &len) < 0 ? 0 : net_main_port(addr);

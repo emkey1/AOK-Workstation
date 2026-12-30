@@ -162,3 +162,6 @@
   with build 580.
 - **The native zsh works when it is started as `sh` or `ksh`**, by a link of your own. In
   `$(...)`, a pipe or a subshell it found no command by its name.
+- **A UDP server that takes IPv6 and IPv4 with one socket hears IPv4** when it lets the system
+  pick its port. iOS sometimes gave it a port that an IPv4 socket had already, and then
+  that one got what was meant for it.
