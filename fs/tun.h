@@ -51,8 +51,15 @@ struct tun_saved {
 void tun_ckpt_get(struct tun *tun, struct tun_saved *out);
 struct tun *tun_ckpt_new(const struct tun_saved *saved);
 struct fd;
+struct net_namespace;
 bool tun_fd_is(const struct fd *fd);
 int tun_ckpt_index(struct fd *fd);              // of the link; 0 for none
-void tun_ckpt_attach(struct fd *fd, int index);
+void tun_ckpt_attach(struct fd *fd, struct net_namespace *ns, int index);
+// The network namespace the descriptor was opened in; what it is attached to may
+// have been moved to another, which is that one's to find (tun_ckpt_link_ns).
+struct net_namespace *tun_ckpt_net_ns(struct fd *fd);
+struct net_namespace *tun_ckpt_link_ns(struct fd *fd);
+// It was opened in `ns`.
+void tun_ckpt_set_net_ns(struct fd *fd, struct net_namespace *ns);
 
 #endif

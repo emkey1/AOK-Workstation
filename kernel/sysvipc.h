@@ -26,6 +26,7 @@ bool ipc_owner_ok(uid_t_ uid, uid_t_ cuid);
 struct mm;
 struct mem;
 struct shm_ckpt {
+    uint64_t ns;        // its IPC namespace's number (ckpt_ns_ipc)
     int32_t id;
     uint32_t key;
     uint64_t size;
@@ -37,19 +38,24 @@ struct shm_ckpt {
 };
 struct shm_ckpt_region {
     uint64_t addr, pages;
+    uint64_t ns;
     int32_t id;
     uint32_t reserved;
 };
-// The nth segment, oldest first, and what struct data's shared_key says for a
+struct ipc_namespace;
+// The namespace with this number in the session that is restored, or NULL
+// (kernel/checkpoint/namespaces.inc). The initial one's is its own.
+struct ipc_namespace *ckpt_ns_ipc(uint64_t inode);
+// The nth segment of a namespace, oldest first, and what struct data's shared_key says for a
 // mapping of it. False past the last.
-bool shm_ckpt_nth(unsigned n, struct shm_ckpt *out, uintptr_t *shared_key);
+bool shm_ckpt_nth(struct ipc_namespace *ns, unsigned n, struct shm_ckpt *out, uintptr_t *shared_key);
 // Its page-rounded length.
 uint64_t shm_ckpt_length(const struct shm_ckpt *s);
-ssize_t shm_ckpt_io(int id, void *buf, size_t len, uint64_t off, bool write);
+ssize_t shm_ckpt_io(struct ipc_namespace *ns, int id, void *buf, size_t len, uint64_t off, bool write);
 int shm_ckpt_new(const struct shm_ckpt *s);
 // Pages of the segment from `offset`, mapped with these P_* flags. mem locked
 // for writing.
-int shm_ckpt_map(int id, struct mem *mem, page_t start, pages_t pages,
+int shm_ckpt_map(struct ipc_namespace *ns, int id, struct mem *mem, page_t start, pages_t pages,
         uint64_t offset, unsigned flags);
 // Fills at most `max` and returns how many there are.
 unsigned shm_ckpt_regions(struct mm *mm, struct shm_ckpt_region *out, unsigned max);
@@ -57,11 +63,12 @@ int shm_ckpt_region_new(struct mm *mm, const struct shm_ckpt_region *r);
 // Every segment in the initial namespace removed, for a restore that failed.
 void shm_ckpt_discard(void);
 
-// The initial namespace's semaphore sets and message queues across a checkpoint,
+// A namespace's semaphore sets and message queues across a checkpoint,
 // as bytes, malloc'd: every set with the undo values each process holds, every
 // queue with its messages. A task that waited on one asks again when it goes on.
 struct tgroup;
-int sysv_ckpt_save(char **data, size_t *size);
+struct ckpt_blob;
+int sysv_ckpt_save(struct ipc_namespace *const *nss, unsigned n, char **data, size_t *size);
 // `group_of` says which process has this pid now, NULL for none: what one that did
 // not come back had promised to undo is undone.
 int sysv_ckpt_restore(const char *data, size_t size, struct tgroup *(*group_of)(void *ctx, uint32_t pid), void *ctx);
@@ -70,10 +77,10 @@ void sysv_ckpt_discard(void);
 // The two halves, in kernel/sysvsem.c and kernel/sysvmsg.c.
 struct ckpt_blob;
 struct ckpt_blob_rd;
-void sem_ckpt_save(struct ckpt_blob *b);
-int sem_ckpt_restore(struct ckpt_blob_rd *r, struct tgroup *(*group_of)(void *ctx, uint32_t pid), void *ctx);
-void msg_ckpt_save(struct ckpt_blob *b);
-int msg_ckpt_restore(struct ckpt_blob_rd *r);
+void sem_ckpt_save(struct ipc_namespace *ns, struct ckpt_blob *b);
+int sem_ckpt_restore(struct ipc_namespace *ns, struct ckpt_blob_rd *r, struct tgroup *(*group_of)(void *ctx, uint32_t pid), void *ctx);
+void msg_ckpt_save(struct ipc_namespace *ns, struct ckpt_blob *b);
+int msg_ckpt_restore(struct ipc_namespace *ns, struct ckpt_blob_rd *r);
 
 // Guest-ABI SysV ipc64_perm layouts, shared by shm (kernel/ipc.c) and
 // message queues (kernel/sysvmsg.c). The "amd64" layout is the common

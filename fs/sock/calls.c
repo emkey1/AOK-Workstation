@@ -106,6 +106,46 @@ bool unix_seqpacket_fallback_needed(int domain, int type, int protocol, int err)
     }
 }
 
+// The kernel's half of a socket in a private network namespace: a TCP or UDP one,
+// whose host socket is of the unix family, or an ICMP one, fed through a pair.
+struct fd *sock_net_private_new(int domain, int type, int protocol, bool icmp) {
+    int size = 262144;
+    if (icmp) {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) < 0)
+            return ERR_PTR(errno_map());
+        (void) setsockopt(pair[1], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+        (void) setsockopt(pair[0], SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+        struct fd *fd = sock_fd_adopt(pair[0], domain, type, protocol);
+        if (fd == NULL) {
+            close(pair[0]);
+            close(pair[1]);
+            return ERR_PTR(_ENOMEM);
+        }
+        fd->socket.net_emul = true;
+        fd->socket.net_emul_icmp = true;
+        fd->socket.net_emul_icmp_fd = pair[1];
+        fd->socket.net_emul_icmp_from = calloc(1, sizeof(*fd->socket.net_emul_icmp_from));
+        net_emul_icmp_open(fd);
+        return fd;
+    }
+    int sock = socket(AF_UNIX, (type & SOCKET_TYPE_MASK) == SOCK_STREAM_ ? SOCK_STREAM : SOCK_DGRAM, 0);
+    if (sock < 0)
+        return ERR_PTR(errno_map());
+    // Room for a datagram as large as UDP's, and a stream buffer
+    // like TCP's rather than a unix socket's 8K.
+    (void) setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+    (void) setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+    struct fd *fd = sock_fd_adopt(sock, domain, type, protocol);
+    if (fd == NULL) {
+        close(sock);
+        return ERR_PTR(_ENOMEM);
+    }
+    fd->socket.net_emul = true;
+    fd->socket.net_emul_v6only = domain == AF_INET6_ && sysctl_bindv6only();
+    return fd;
+}
+
 int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
     STRACE("socket(%d, %d, %d)", domain, type, protocol);
     if (domain == AF_NETLINK_) {
@@ -212,37 +252,12 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
     if (plain_type == SOCK_DGRAM_ && !sysctl_ping_allowed() &&
             ((domain == AF_INET_ && protocol == IPPROTO_ICMP) || (domain == AF_INET6_ && protocol == IPPROTO_ICMPV6)))
         return _EACCES;
-    if (net_icmp && (plain_type == SOCK_RAW_ || plain_type == SOCK_DGRAM_)) {
-        int pair[2];
-        if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) < 0)
-            return errno_map();
-        int size = 262144;
-        (void) setsockopt(pair[1], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
-        (void) setsockopt(pair[0], SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
-        struct fd *fd = sock_fd_adopt(pair[0], (int) domain, (int) type, (int) protocol);
-        if (fd == NULL) {
-            close(pair[0]);
-            close(pair[1]);
-            return _ENOMEM;
-        }
-        fd->socket.net_emul = true;
-        fd->socket.net_emul_icmp = true;
-        fd->socket.net_emul_icmp_fd = pair[1];
-        fd->socket.net_emul_icmp_from = calloc(1, sizeof(*fd->socket.net_emul_icmp_from));
-        net_emul_icmp_open(fd);
-        return f_install(fd, type & ~SOCKET_TYPE_MASK);
+    if (net_emul || (net_icmp && (plain_type == SOCK_RAW_ || plain_type == SOCK_DGRAM_))) {
+        struct fd *fd = sock_net_private_new((int) domain, (int) type, (int) protocol, net_icmp);
+        return IS_ERR(fd) ? (int_t) PTR_ERR(fd) : f_install(fd, type & ~SOCKET_TYPE_MASK);
     }
     int sock;
-    if (net_emul) {
-        sock = socket(AF_UNIX, plain_type == SOCK_STREAM_ ? SOCK_STREAM : SOCK_DGRAM, 0);
-        if (sock >= 0) {
-            // Room for a datagram as large as UDP's, and a stream buffer
-            // like TCP's rather than a unix socket's 8K.
-            int size = 262144;
-            (void) setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
-            (void) setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
-        }
-    } else if (seqpacket_denied_by_host(domain, type, protocol)) {
+    if (seqpacket_denied_by_host(domain, type, protocol)) {
         sock = -1;
         errno = EPERM;
     } else {
@@ -261,7 +276,7 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
                 domain, type, protocol, sock);
 
 #ifdef __APPLE__
-    if (domain == AF_INET_ && plain_type == SOCK_DGRAM_ && !net_emul) {
+    if (domain == AF_INET_ && plain_type == SOCK_DGRAM_) {
         // in some cases, such as ICMP, datagram sockets on mac can default to
         // including the IP header like raw sockets
         int one = 1;
@@ -269,16 +284,6 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
     }
 #endif
 
-    if (net_emul) {
-        struct fd *fd = sock_fd_adopt(sock, (int) domain, (int) type, (int) protocol);
-        if (fd == NULL) {
-            close(sock);
-            return _ENOMEM;
-        }
-        fd->socket.net_emul = true;
-        fd->socket.net_emul_v6only = domain == AF_INET6_ && sysctl_bindv6only();
-        return f_install(fd, type & ~SOCKET_TYPE_MASK);
-    }
     sock_apply_sysctls(sock, (int) domain, (int) type, (int) protocol);
     return sock_fd_create(sock, domain, type, protocol);
 }
@@ -316,6 +321,8 @@ void release_unix_names(struct fd *fd) {
     }
     inode_release_if_exist(fd->socket.unix_name_inode);
     fd->socket.unix_name_inode = NULL;
+    free(fd->socket.unix_name_at);
+    fd->socket.unix_name_at = NULL;
     if (fd->socket.unix_name_abstract != NULL) {
         unix_abstract_release(fd->socket.unix_name_abstract);
         fd->socket.unix_name_abstract = NULL;
@@ -1746,6 +1753,7 @@ int_t sys_listen(fd_t sock_fd, int_t backlog) {
             return errno_map();
         net_emul_listening(sock);
         sock->socket.listening = true;
+        sock->sockrestart.backlog = backlog;    // for a saved session
         return 0;
     }
 #if defined(__APPLE__)

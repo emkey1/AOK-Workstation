@@ -434,6 +434,8 @@ bool pty_master_is_open(int num);
 #define MAX_PTYS (1 << 12)
 unsigned pty_count(void);
 // Replay the guest's unlockpt() on a master rebuilt by the checkpoint.
+// The number the next one that is made gets, if it is free.
+void pty_want(int num);
 void pty_unlock_slave_of(struct tty *master);
 // The slave's owner and mode, through its master (fs/pty.c). false when the
 // master has no slave.

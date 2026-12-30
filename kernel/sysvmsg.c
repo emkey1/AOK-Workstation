@@ -642,8 +642,7 @@ struct msg_ckpt {
     int64_t stime, rtime, ctime;
 };
 
-void msg_ckpt_save(struct ckpt_blob *b) {
-    struct ipc_namespace *ns = &init_ipc_ns;
+void msg_ckpt_save(struct ipc_namespace *ns, struct ckpt_blob *b) {
     lock(&ns->msg_lock, 0);
     int32_t next_id = ns->msg_next_id;
     uint32_t n_queues = 0;
@@ -710,8 +709,7 @@ static int msg_ckpt_restore_queue(struct ckpt_blob_rd *r, struct ipc_namespace *
     return r->bad ? _EINVAL : 0;
 }
 
-int msg_ckpt_restore(struct ckpt_blob_rd *r) {
-    struct ipc_namespace *ns = &init_ipc_ns;
+int msg_ckpt_restore(struct ipc_namespace *ns, struct ckpt_blob_rd *r) {
     int32_t next_id;
     uint32_t n_queues;
     ckpt_blob_get(r, &next_id, sizeof(next_id));

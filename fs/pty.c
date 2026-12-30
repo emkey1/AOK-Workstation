@@ -132,10 +132,21 @@ const struct tty_driver_ops pty_slave_ops = {
 };
 DEFINE_TTY_DRIVER(pty_slave, &pty_slave_ops, TTY_PSEUDO_SLAVE_MAJOR, MAX_PTYS);
 
+static int pty_wanted; // ttys_lock
+
+void pty_want(int num) {
+    lock(&ttys_lock, 0);
+    pty_wanted = num;
+    unlock(&ttys_lock);
+}
+
 static int pty_reserve_next() {
     int pty_num;
     lock(&ttys_lock, 0);
-    for (pty_num = 1; pty_num < MAX_PTYS; pty_num++) {
+    const int wanted = pty_wanted;
+    pty_wanted = 0;
+    pty_num = wanted > 0 && wanted < MAX_PTYS && pty_slave.ttys[wanted] == NULL ? wanted : 1;
+    for (; pty_num < MAX_PTYS; pty_num++) {
         if (pty_slave.ttys[pty_num] == NULL)
             break;
     }

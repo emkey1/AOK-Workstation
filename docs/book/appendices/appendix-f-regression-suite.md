@@ -93,6 +93,7 @@ does not say what it is for.
 | `checkpoint_lazy_reservation.c` | yes | checkpoint_lazy_reservation.c -- reserved address space across a checkpoint. |
 | `checkpoint_links.c` | — | The links and the packet-filter rules of the machine's own network come back from a checkpoint: a bridge with a veth in it, the veth's other end,... |
 | `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore; run by checkpoint_mounts.sh. Every check is made twice, before the save (so what is expected... |
+| `checkpoint_namespaces.c` | — | Containers after a checkpoint and a restore: processes in namespaces of their own, with everything that is in one. Run by checkpoint_namespaces.sh,... |
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |
 | `checkpoint_overlay.c` | — | What checkpoint_overlay.sh saves and restores: an overlay, and a program using it. Its directory (argv[1]) is on the root or on a tmpfs, and the... |
 | `checkpoint_past_eof.c` | — | checkpoint_past_eof.c -- a file mapping longer than its file, across a checkpoint. Driven by checkpoint_past_eof.sh: it needs... |
@@ -331,6 +332,7 @@ does not say what it is for.
 | `mount_flags.c` | yes | mount_flags.c — self-checking regression lock for the mount(2) flag work. Asserts the behavior AOK now implements: |
 | `mount_lazy_detached.c` | yes | A lazily unmounted mount is still what a cwd or a dirfd inside it reaches. |
 | `mount_list_calls.c` | yes | statmount and listmount (457, 458): a mount's details by its unique id, and the ids of the mounts below one. They do what reading... |
+| `mount_over_open_dir.c` | yes | A directory that something is mounted over is still what a descriptor of it, and a working directory, lead into: crun copies what an image has in /run... |
 | `mount_propagation.c` | yes | Mount propagation: shared, slave, private and unbindable mounts. |
 | `mount_stdev.c` | yes | st_dev semantics for virtual filesystem mounts (tmpfs, proc, binds). |
 | `mount_tree_calls.c` | yes | open_tree, open_tree_attr and fspick (428, 467, 433), with move_mount: take a mount, or a copy of one that is nowhere yet, by descriptor, and put... |

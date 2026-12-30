@@ -340,35 +340,6 @@ unsigned checkpoint_gpu_holders(char *names, size_t size) {
     return count;
 }
 
-// In a mount, user, pid, network, cgroup or time namespace of its own: a sandbox
-// (bwrap, codex), or a systemd service with PrivateTmp= and the like. None of
-// the six is in an image, and the writer refuses such a task (ckpt_write_task);
-// a leave-out save leaves it out instead, like a GPU program.
-static bool ckpt_task_sandboxed(const struct task *t) {
-    return t->mnt_ns != NULL || t->user_ns != NULL || t->pid_ns != NULL ||
-            t->pid_ns_for_children != NULL || t->net_ns != NULL || t->cgroup_ns != NULL ||
-            t->time_ns != NULL || t->time_ns_for_children != NULL;
-}
-
-unsigned checkpoint_sandboxed(char *names, size_t size) {
-    if (names != NULL && size != 0)
-        names[0] = '\0';
-    struct task_snapshot snap = {0};
-    if (task_snapshot_collect(&snap, true) < 0)
-        return 0;
-    unsigned count = 0;
-    for (unsigned i = 0; i < snap.count; i++) {
-        struct task *t = snap.tasks[i];
-        if (t->zombie || !ckpt_task_sandboxed(t))
-            continue;
-        count++;
-        if (names != NULL && size != 0)
-            ckpt_note_name(names, size, t->comm);
-    }
-    task_snapshot_release(&snap);
-    return count;
-}
-
 static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size) {
     // Descriptors with no file behind them, identified by what they ARE rather
     // than by what they look like. Before this they reached the standard-
@@ -400,6 +371,8 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
         return CKPT_FD_LANDLOCK;
     if (bpf_prog_fd_is(fd))
         return CKPT_FD_BPF_PROG;
+    if (mq_fd_ckpt_is(fd))
+        return CKPT_FD_MQUEUE;
     if (ntsync_obj_fd_is(fd))
         return CKPT_FD_NTSYNC;
     // A namespace fd. atop's logging daemon keeps one open (fd 5, from
@@ -407,14 +380,8 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
     // was refused: "fd 5 is a special file on unknown with no restore rule".
     unsigned nstype;
     void *nsref;
-    if (proc_ns_fd_info(fd, &nstype, &nsref)) {
-        if (!proc_ns_fd_is_initial(fd)) {
-            ckpt_refuse("fd %d holds a private UTS or IPC namespace, which a "
-                        "restore cannot recreate", num);
-            return 0;
-        }
+    if (proc_ns_fd_info(fd, &nstype, &nsref))
         return CKPT_FD_NSFS;
-    }
 
     const char *family = fd->ops != NULL && fd->ops->name != NULL
             ? fd->ops->name : "unknown";
@@ -486,6 +453,11 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
     // which is the opposite of what putting it on /dev/null was for.
     if (S_ISCHR(fd->type) && generic_getpath_backing(fd, path) >= 0 && path[0] == '/')
         return ntsync_dev_fd_is(fd) ? CKPT_FD_NTSYNC_DEV : CKPT_FD_CHR;
+    // A FIFO, a socket or a symbolic link opened with O_PATH: its name, and nothing
+    // of what is in it. containerd holds each of its FIFOs so.
+    if ((fd->flags & O_PATH_) && !S_ISREG(fd->type) && !S_ISDIR(fd->type) &&
+            generic_getpath_backing(fd, path) >= 0 && path[0] == '/' && mount_path_is_saved(path))
+        return CKPT_FD_FILE;
     // A pipe: what has to travel is which ends are its, the direction of each
     // and whatever bytes are still in flight.
     if (pipe_fd_is(fd))
@@ -503,8 +475,11 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
     // model, and the only one available. fs/sock_ckpt.h carries the rules,
     // including what becomes of a connection that cannot be resumed.
     if (S_ISSOCK(fd->type) && fd->ops != NULL && fd->ops->name != NULL &&
-            strcmp(fd->ops->name, "socket") == 0)
+            strcmp(fd->ops->name, "socket") == 0) {
+        const char *at = sock_ckpt_name_at(fd);
+        snprintf(path, MAX_PATH, "%s", at != NULL ? at : "");
         return CKPT_FD_SOCKET;
+    }
     if (!S_ISREG(fd->type) && !S_ISDIR(fd->type)) {
         ckpt_refuse("fd %d is a %s on %s with no restore rule",
                     num, S_ISFIFO(fd->type) ? "named pipe" :
@@ -517,9 +492,9 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
         ckpt_refuse("fd %d on %s has no path to re-open", num, family);
         return 0;
     }
-    // In a mount umount -l has detached: its path is a staging point
+    // In a mount that does not go with the session: its path is a staging point
     // (kernel/fs.h), which a fresh boot does not have.
-    if (mount_staging_point_len(path, strlen(path)) != 0) {
+    if (!mount_path_is_saved(path)) {
         ckpt_refuse("fd %d on %s is in a detached mount", num, family);
         return 0;
     }

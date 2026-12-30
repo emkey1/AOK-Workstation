@@ -7,6 +7,8 @@
 #include <string.h>
 #include "kernel/anonfd_ckpt.h"
 #include "kernel/errno.h"
+#include "kernel/net_ns.h"
+#include "kernel/ns_ckpt.h"
 #include "util/list.h"
 #include "util/sync.h"
 #include "kernel/sysctl.h"
@@ -29,6 +31,7 @@ struct net_vif {
     struct net_vif *master;     // the bridge it is a port of
     int saved_master;           // its number, while a session is being restored
     int saved_peer;             // ...and its other end's
+    struct net_namespace *saved_peer_ns; // ...and whose that is (compared, never followed)
     struct tun *tun;            // a tun's or tap's. Owns a reference.
     int disable_ipv6;           // net.ipv6.conf.NAME.disable_ipv6
     int conf[NET_VIF_CONFS];    // and the rest of it, and net.ipv4.conf.NAME
@@ -1657,9 +1660,11 @@ int net_vif_hop(struct net_namespace *ns, bool v6, const uint8_t *dst, const str
 
 // ---- a saved session ------------------------------------------------------------
 //
-// The machine's own network only: a session with a private namespace is not saved.
+// The machine's own network, and each private one that goes with the session
+// (kernel/ns_ckpt.h).
 
 struct vif_saved {
+    uint64_t ns, peer_ns;
     int32_t index, kind, up, disable_ipv6, n_addrs, peer, master, conf[NET_VIF_CONFS];
     uint32_t mtu;
     char name[NET_VIF_NAME_MAX];
@@ -1667,9 +1672,15 @@ struct vif_saved {
     struct tun_saved tun;
 };
 
-// (A veth that leads out of it is not: its far end's namespace is not there again.)
+// (A veth that leads to a namespace left behind is not: its far end is not there again.)
+static bool vif_ns_saved(const struct net_namespace *ns) {
+    return ns == NULL || ckpt_ns_net_saved(ns);
+}
 static bool vif_is_saved(const struct net_vif *vif) {
-    return vif->ns == NULL && (vif->peer == NULL || vif->peer->ns == NULL);
+    return vif_ns_saved(vif->ns) && (vif->peer == NULL || vif_ns_saved(vif->peer->ns));
+}
+static uint64_t vif_ns_number(const struct net_namespace *ns) {
+    return ns != NULL ? ns->inode : 0;
 }
 
 int net_vif_ckpt_save(char **data, size_t *size) {
@@ -1682,15 +1693,16 @@ int net_vif_ckpt_save(char **data, size_t *size) {
     list_for_each_entry(&vifs, vif, links)
         links += vif_is_saved(vif);
     list_for_each_entry(&vif_routes, route, links)
-        routes += route->ns == NULL;
+        routes += vif_ns_saved(route->ns);
     list_for_each_entry(&vif_rules, rules, links)
-        sets += rules->ns == NULL;
+        sets += vif_ns_saved(rules->ns);
     if (links + routes + sets != 0) {
         ckpt_blob_put(&blob, &links, sizeof(links));
         list_for_each_entry(&vifs, vif, links) {
             if (!vif_is_saved(vif))
                 continue;
-            struct vif_saved saved = {.index = vif->index, .kind = vif->kind, .up = vif->up,
+            struct vif_saved saved = {.ns = vif_ns_number(vif->ns),
+                .peer_ns = vif->peer != NULL ? vif_ns_number(vif->peer->ns) : 0, .index = vif->index, .kind = vif->kind, .up = vif->up,
                 .disable_ipv6 = vif->disable_ipv6, .n_addrs = vif->n_addrs, .mtu = vif->mtu,
                 .peer = vif->peer != NULL ? vif->peer->index : 0, .master = vif->master != NULL ? vif->master->index : 0};
             memcpy(saved.conf, vif->conf, sizeof(saved.conf));
@@ -1703,11 +1715,16 @@ int net_vif_ckpt_save(char **data, size_t *size) {
         }
         ckpt_blob_put(&blob, &routes, sizeof(routes));
         list_for_each_entry(&vif_routes, route, links)
-            if (route->ns == NULL)
+            if (vif_ns_saved(route->ns)) {
+                const uint64_t ns = vif_ns_number(route->ns);
+                ckpt_blob_put(&blob, &ns, sizeof(ns));
                 ckpt_blob_put(&blob, &route->route, sizeof(route->route));
+            }
         ckpt_blob_put(&blob, &sets, sizeof(sets));
         list_for_each_entry(&vif_rules, rules, links)
-            if (rules->ns == NULL) {
+            if (vif_ns_saved(rules->ns)) {
+                const uint64_t ns = vif_ns_number(rules->ns);
+                ckpt_blob_put(&blob, &ns, sizeof(ns));
                 const int32_t head[2] = {rules->v6, rules->count};
                 ckpt_blob_put(&blob, head, sizeof(head));
                 ckpt_blob_put(&blob, rules->rule, (size_t) rules->count * sizeof(rules->rule[0]));
@@ -1727,8 +1744,10 @@ static int vif_ckpt_link_locked(struct ckpt_blob_rd *in) {
     struct vif_saved saved;
     struct net_vif_addr addrs[NET_VIF_MAX_ADDRS];
     ckpt_blob_get(in, &saved, sizeof(saved));
-    if (in->bad || saved.n_addrs < 0 || saved.n_addrs > NET_VIF_MAX_ADDRS || saved.index < VIF_FIRST_IN_MAIN ||
-            saved.kind < NET_VIF_VETH || saved.kind > NET_VIF_BRIDGE || vif_find_locked(NULL, saved.index, NULL) != NULL)
+    struct net_namespace *ns, *peer_ns;
+    if (in->bad || !ckpt_ns_net(saved.ns, &ns) || !ckpt_ns_net(saved.peer_ns, &peer_ns) ||
+            saved.n_addrs < 0 || saved.n_addrs > NET_VIF_MAX_ADDRS || saved.index < (ns == NULL ? VIF_FIRST_IN_MAIN : 1) ||
+            saved.kind < NET_VIF_VETH || saved.kind > NET_VIF_BRIDGE || vif_find_locked(ns, saved.index, NULL) != NULL)
         return _EINVAL;
     ckpt_blob_get(in, addrs, (size_t) saved.n_addrs * sizeof(addrs[0]));
     if (in->bad)
@@ -1736,7 +1755,7 @@ static int vif_ckpt_link_locked(struct ckpt_blob_rd *in) {
     saved.name[sizeof(saved.name) - 1] = '\0';
     const bool is_tun = saved.kind == NET_VIF_TUN || saved.kind == NET_VIF_TAP;
     struct tun *tun = is_tun ? tun_ckpt_new(&saved.tun) : NULL;
-    struct net_vif *vif = is_tun && tun == NULL ? NULL : vif_new_locked(NULL, (enum net_vif_kind) saved.kind, saved.name);
+    struct net_vif *vif = is_tun && tun == NULL ? NULL : vif_new_locked(ns, (enum net_vif_kind) saved.kind, saved.name);
     if (vif == NULL) {
         if (tun != NULL)
             tun_unref(tun);
@@ -1752,16 +1771,17 @@ static int vif_ckpt_link_locked(struct ckpt_blob_rd *in) {
     memcpy(vif->conf, saved.conf, sizeof(vif->conf));
     // (The second of a pair, or of a bridge and its port, finds the first. Only one that
     // says the same of it, and a bridge is no port: what was saved may be damaged.)
-    struct net_vif *other = saved.peer != 0 ? vif_find_locked(NULL, saved.peer, NULL) : NULL;
+    struct net_vif *other = saved.peer != 0 ? vif_find_locked(peer_ns, saved.peer, NULL) : NULL;
     if (other != NULL && other != vif && other->kind == NET_VIF_VETH && vif->kind == NET_VIF_VETH && other->peer == NULL &&
-            other->saved_peer == vif->index) {
+            other->saved_peer == vif->index && other->saved_peer_ns == ns) {
         vif->peer = other;
         other->peer = vif;
     }
     vif->saved_peer = saved.peer;
+    vif->saved_peer_ns = peer_ns;
     vif->saved_master = vif->kind != NET_VIF_BRIDGE && vif->kind != NET_VIF_TUN ? saved.master : 0;
     list_for_each_entry(&vifs, other, links) {
-        if (other->ns != NULL)
+        if (other->ns != ns)
             continue;
         if (other->saved_master == vif->index && vif->kind == NET_VIF_BRIDGE)
             other->master = vif;
@@ -1789,8 +1809,11 @@ int net_vif_ckpt_restore(const char *data, size_t size) {
     ckpt_blob_get(&in, &routes, sizeof(routes));
     for (uint32_t i = 0; err == 0 && !in.bad && i < routes; i++) {
         struct net_vif_route_entry *entry = calloc(1, sizeof(*entry));
-        if (entry == NULL) {
-            err = _ENOMEM;
+        uint64_t ns = 0;
+        ckpt_blob_get(&in, &ns, sizeof(ns));
+        if (entry == NULL || !ckpt_ns_net(ns, &entry->ns)) {
+            err = entry == NULL ? _ENOMEM : _EINVAL;
+            free(entry);
             break;
         }
         ckpt_blob_get(&in, &entry->route, sizeof(entry->route));
@@ -1799,9 +1822,11 @@ int net_vif_ckpt_restore(const char *data, size_t size) {
     ckpt_blob_get(&in, &sets, sizeof(sets));
     for (uint32_t i = 0; err == 0 && !in.bad && i < sets; i++) {
         int32_t head[2] = {0};
+        uint64_t ns = 0;
+        ckpt_blob_get(&in, &ns, sizeof(ns));
         ckpt_blob_get(&in, head, sizeof(head));
         struct net_vif_rules *rules = calloc(1, sizeof(*rules));
-        if (rules == NULL || in.bad || head[1] < 0 || head[1] > NET_VIF_RULES_MAX) {
+        if (rules == NULL || in.bad || !ckpt_ns_net(ns, &rules->ns) || head[1] < 0 || head[1] > NET_VIF_RULES_MAX) {
             free(rules);
             err = rules == NULL ? _ENOMEM : _EINVAL;
             break;

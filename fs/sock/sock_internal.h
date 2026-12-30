@@ -806,6 +806,7 @@ void sock_trace_sockaddr(const char *label, int real_fd);
 void sock_trace_write_preview(struct fd *sock, const void *buf, size_t size);
 void sock_trace_iov_preview(struct fd *sock, const struct iovec *iov, size_t iovlen);
 bool sock_net_private_inet(const struct fd *sock);
+struct fd *sock_net_private_new(int domain, int type, int protocol, bool icmp);
 unsigned net_vif_linux_flags(const struct net_vif_info *vif);
 int sock_net_dest_gate(const struct fd *sock, const void *addr);
 struct net_fwd_path;

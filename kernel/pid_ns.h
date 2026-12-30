@@ -89,6 +89,11 @@ pid_t_ current_pid_shown_or_zero(pid_t_ pid);
 // `pid` as `task` itself knows it: what it was told its own or a relative's
 // pid is.
 pid_t_ task_pid_shown(struct task *task, pid_t_ pid);
+// Across a checkpoint: the number machine pid `pid` has in `ns`, 0 for none; and the
+// task that is `pid` has the number `nr` there again (pids_lock held; a namespace
+// before the ones inside it).
+pid_t_ pid_ns_ckpt_number(const struct pid_namespace *ns, pid_t_ pid);
+void pid_ns_ckpt_set_number(struct pid_namespace *ns, pid_t_ pid, pid_t_ nr);
 // May the calling task see `task`? (Caller holds pids_lock or a reference.)
 bool task_visible(struct task *task);
 // Is `task` the init process of a namespace the calling task is in (its own

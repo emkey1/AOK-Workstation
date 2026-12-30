@@ -825,8 +825,7 @@ void proc_sysvipc_show_shm(struct proc_data *buf) {
 //
 // Everything else is stopped while these run, so an id found stays found.
 
-bool shm_ckpt_nth(unsigned n, struct shm_ckpt *out, uintptr_t *shared_key) {
-    struct ipc_namespace *ns = &init_ipc_ns;
+bool shm_ckpt_nth(struct ipc_namespace *ns, unsigned n, struct shm_ckpt *out, uintptr_t *shared_key) {
     bool found = false;
     lock(&ns->shm_lock, 0);
     struct shm_segment *s;
@@ -834,7 +833,7 @@ bool shm_ckpt_nth(unsigned n, struct shm_ckpt *out, uintptr_t *shared_key) {
         if (n-- != 0)
             continue;
         *out = (struct shm_ckpt) {
-            .id = s->id, .key = s->key, .size = s->size, .mode = s->mode,
+            .ns = ns->inode, .id = s->id, .key = s->key, .size = s->size, .mode = s->mode,
             .uid = s->uid, .gid = s->gid, .cuid = s->cuid, .cgid = s->cgid,
             .cpid = s->cpid, .lpid = s->lpid,
             .atime = s->atime, .dtime = s->dtime, .ctime = s->ctime,
@@ -852,16 +851,17 @@ uint64_t shm_ckpt_length(const struct shm_ckpt *s) {
     return (uint64_t) PAGE_ROUND_UP(s->size) * PAGE_SIZE;
 }
 
-static struct shm_segment *shm_ckpt_find(int id) {
-    struct ipc_namespace *ns = &init_ipc_ns;
+static struct shm_segment *shm_ckpt_find(struct ipc_namespace *ns, int id) {
+    if (ns == NULL)
+        return NULL;
     lock(&ns->shm_lock, 0);
     struct shm_segment *s = shm_segment_find_by_id(ns, id);
     unlock(&ns->shm_lock);
     return s;
 }
 
-ssize_t shm_ckpt_io(int id, void *buf, size_t len, uint64_t off, bool write) {
-    struct shm_segment *s = shm_ckpt_find(id);
+ssize_t shm_ckpt_io(struct ipc_namespace *ns, int id, void *buf, size_t len, uint64_t off, bool write) {
+    struct shm_segment *s = shm_ckpt_find(ns, id);
     if (s == NULL)
         return _EINVAL;
     ssize_t n = write ? pwrite(s->fd, buf, len, (off_t) off)
@@ -872,7 +872,9 @@ ssize_t shm_ckpt_io(int id, void *buf, size_t len, uint64_t off, bool write) {
 int shm_ckpt_new(const struct shm_ckpt *c) {
     if (c->size == 0 || c->size > SIZE_MAX / 2)
         return _EINVAL;
-    struct ipc_namespace *ns = &init_ipc_ns;
+    struct ipc_namespace *ns = ckpt_ns_ipc(c->ns);
+    if (ns == NULL)
+        return _EINVAL;
     struct shm_segment *segment = calloc(1, sizeof(*segment));
     if (segment == NULL)
         return _ENOMEM;
@@ -902,9 +904,9 @@ int shm_ckpt_new(const struct shm_ckpt *c) {
     return 0;
 }
 
-int shm_ckpt_map(int id, struct mem *mem, page_t start, pages_t pages,
+int shm_ckpt_map(struct ipc_namespace *ns, int id, struct mem *mem, page_t start, pages_t pages,
         uint64_t offset, unsigned flags) {
-    struct shm_segment *s = shm_ckpt_find(id);
+    struct shm_segment *s = shm_ckpt_find(ns, id);
     if (s == NULL || offset > s->alloc_size ||
             (uint64_t) pages * PAGE_SIZE > s->alloc_size - offset)
         return _EINVAL;
@@ -926,14 +928,10 @@ unsigned shm_ckpt_regions(struct mm *mm, struct shm_ckpt_region *out, unsigned m
     unsigned n = 0;
     struct shm_region *region;
     list_for_each_entry(&mm->shm_regions, region, mm_regions) {
-        // Another namespace's segments do not travel, and its mappings come
-        // back as memory of their own.
-        if (region->segment->ns != &init_ipc_ns)
-            continue;
         if (n < max)
             out[n] = (struct shm_ckpt_region) {
                 .addr = region->addr, .pages = region->pages,
-                .id = region->segment->id,
+                .ns = region->segment->ns->inode, .id = region->segment->id,
             };
         n++;
     }
@@ -941,7 +939,7 @@ unsigned shm_ckpt_regions(struct mm *mm, struct shm_ckpt_region *out, unsigned m
 }
 
 int shm_ckpt_region_new(struct mm *mm, const struct shm_ckpt_region *r) {
-    struct shm_segment *s = shm_ckpt_find(r->id);
+    struct shm_segment *s = shm_ckpt_find(ckpt_ns_ipc(r->ns), r->id);
     if (s == NULL)
         return _EINVAL;
     struct shm_region *region = malloc(sizeof(*region));
@@ -962,10 +960,14 @@ void shm_ckpt_discard(void) {
     shm_ns_teardown(&init_ipc_ns);
 }
 
-int sysv_ckpt_save(char **data, size_t *size) {
+int sysv_ckpt_save(struct ipc_namespace *const *nss, unsigned n, char **data, size_t *size) {
     struct ckpt_blob b = {0};
-    sem_ckpt_save(&b);
-    msg_ckpt_save(&b);
+    for (unsigned i = 0; i < n; i++) {
+        const uint64_t inode = nss[i]->inode;
+        ckpt_blob_put(&b, &inode, sizeof(inode));
+        sem_ckpt_save(nss[i], &b);
+        msg_ckpt_save(nss[i], &b);
+    }
     if (b.failed) {
         free(b.buf);
         return _ENOMEM;
@@ -977,8 +979,18 @@ int sysv_ckpt_save(char **data, size_t *size) {
 
 int sysv_ckpt_restore(const char *data, size_t size, struct tgroup *(*group_of)(void *, uint32_t), void *ctx) {
     struct ckpt_blob_rd r = {.p = data, .left = size};
-    int err = sem_ckpt_restore(&r, group_of, ctx);
-    return err < 0 ? err : msg_ckpt_restore(&r);
+    int err = 0;
+    while (err == 0 && !r.bad && r.left != 0) {
+        uint64_t inode = 0;
+        ckpt_blob_get(&r, &inode, sizeof(inode));
+        struct ipc_namespace *ns = ckpt_ns_ipc(inode);
+        if (r.bad || ns == NULL)
+            return _EINVAL;
+        err = sem_ckpt_restore(ns, &r, group_of, ctx);
+        if (err == 0)
+            err = msg_ckpt_restore(ns, &r);
+    }
+    return err;
 }
 
 void sysv_ckpt_discard(void) {

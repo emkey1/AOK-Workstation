@@ -89,15 +89,12 @@ average counts the machine, which on Linux it does too.
 A mount namespace here is not everything Linux's is. Propagation is real
 (559): peer groups, slaves, and mounts and unmounts repeated through them,
 across namespaces and into mounts that something else covers — but
-`mountinfo` has no `propagate_from`. A process in a mount, user, pid or
-network namespace of its own cannot be saved. Since 559 a plain Save refuses
-and says which process; until 562 Save Anyway and the automatic save refused
-too, so on a systemd root, where logind and other services run with
-`PrivateTmp=` and its kin, no session could be saved at all. Now a sandboxed
-process is unsaveable the way a GPU program is (Section 41.9): the app asks
-first ("Some programs can't be saved"), and Save Anyway or the automatic save
-leaves it out with its process group and descendants, and the namespace's
-region of the mount table goes with them. And on its own a mount namespace
+`mountinfo` has no `propagate_from`. Until 581 a process in a mount, user, pid
+or network namespace of its own could not be saved, so a session with a
+container in it, or a systemd root whose services run with `PrivateTmp=`, was
+refused or saved without them. Now the namespaces are in the image with
+everything that is in one, and a container is where it was after a restore,
+with the engine that watches it. And on its own a mount namespace
 confines nothing — a process in one is still root over the one machine, which
 is why a sandbox asks for a user namespace as well.
 

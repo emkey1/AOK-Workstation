@@ -10,6 +10,7 @@ struct ckpt_restored_backing {
                                // NULL for an O_TMPFILE file, opened through `wr`
     page_t page;               // CKPT_BACK_ANON: where in st->holder
     uint64_t size;
+    struct ipc_namespace *shm_ns;
     int shm_id;
     bool noted;
 };
@@ -23,7 +24,7 @@ static ssize_t ckpt_write_file(struct ckpt_restore_state *UNUSED(st),
 }
 static ssize_t ckpt_write_shm(struct ckpt_restore_state *UNUSED(st),
         struct ckpt_restored_backing *b, const void *buf, size_t len, uint64_t off) {
-    return shm_ckpt_io(b->shm_id, (void *) buf, len, off, true);
+    return shm_ckpt_io(b->shm_ns, b->shm_id, (void *) buf, len, off, true);
 }
 static ssize_t ckpt_write_holder(struct ckpt_restore_state *st,
         struct ckpt_restored_backing *b, const void *buf, size_t len, uint64_t off) {
@@ -62,6 +63,19 @@ static int ckpt_read_contents(FILE *f, struct ckpt_restore_state *st,
     return err;
 }
 
+// By a path as the image has them: from the machine's own root, and maybe in a
+// container's tree, where no walk from here leads.
+static void ckpt_unlink_real(const char *path) {
+    char trimmed[MAX_PATH + 1];
+    snprintf(trimmed, sizeof(trimmed), "%s", path);
+    struct mount *mount = find_mount_and_trim_path(trimmed);
+    if (mount == NULL)
+        return;
+    if (mount->fs->unlink != NULL)
+        mount->fs->unlink(mount, trimmed);
+    mount_release(mount);
+}
+
 // A deleted file, made again: at the name it had when that is free, so that
 // /proc/<pid>/fd and maps say what they said, and otherwise beside it. It keeps
 // the name while the restore runs, and loses it in ckpt_backings_done.
@@ -93,7 +107,7 @@ static int ckpt_remake_deleted(struct ckpt_restored_backing *b, const char *path
         return (int) PTR_ERR(fd);
     b->wr = fd;
     if (!nameless && (b->path = strdup(tries[t])) == NULL) {
-        generic_unlinkat(AT_PWD, tries[t]);
+        ckpt_unlink_real(tries[t]);
         return _ENOMEM;
     }
     int (*set)(struct fd *, struct attr) = fd->mount->fs->fsetattr;
@@ -186,6 +200,7 @@ static int ckpt_restore_backing(FILE *f, struct ckpt_restore_state *st, uint32_t
         return ckpt_read_contents(f, st, b, ckpt_write_holder);
     }
     case CKPT_BACK_SYSV:
+        b->shm_ns = ckpt_ns_ipc(rec.shm.ns);
         b->shm_id = rec.shm.id;
         if (rec.size != shm_ckpt_length(&rec.shm))
             return _EINVAL;
@@ -237,7 +252,7 @@ static int ckpt_map_backing(struct ckpt_restore_state *st, struct mem *mem,
     if (pt_unmap_always(mem, start, pages) < 0)
         return _EINVAL;
     if (b->kind == CKPT_BACK_SYSV)
-        return shm_ckpt_map(b->shm_id, mem, start, pages, m->offset, m->flags);
+        return shm_ckpt_map(b->shm_ns, b->shm_id, mem, start, pages, m->offset, m->flags);
     if (b->kind == CKPT_BACK_ANON) {
         if (PGOFFSET(m->offset) != 0 || m->offset > b->size ||
                 m->pages > (b->size - m->offset) >> PAGE_BITS)
@@ -285,7 +300,7 @@ static void ckpt_backings_done(struct ckpt_restore_state *st, bool failed) {
     for (uint32_t i = 0; i < st->n_backings; i++) {
         struct ckpt_restored_backing *b = &st->backings[i];
         if (b->kind == CKPT_BACK_DELETED && b->path != NULL)
-            generic_unlinkat(AT_PWD, b->path);
+            ckpt_unlink_real(b->path);
         if (b->wr != NULL)
             fd_close(b->wr);
         if (b->rd != NULL)

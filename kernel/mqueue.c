@@ -21,7 +21,9 @@
 #include "kernel/pid_ns.h"
 #include "kernel/calls.h"
 #include "kernel/fs.h"
+#include "kernel/anonfd_ckpt.h"
 #include "kernel/ipc_ns.h"
+#include "kernel/ns_ckpt.h"
 #include "kernel/resource.h"
 #include "kernel/signal.h"
 #include "kernel/task.h"
@@ -62,6 +64,7 @@ struct mqueue {
     lock_t lock;
     cond_t cond;                // blocked senders and receivers
     struct list ns_link;        // in ns->mq_queues while it has its name
+    struct list all_link;       // in mq_all; guarded by mq_users_lock
     bool linked;
     char name[MAX_NAME];
 
@@ -141,6 +144,8 @@ struct mq_user {
 static lock_t mq_users_lock = LOCK_INITIALIZER;
 static struct mq_user *mq_users;
 static size_t mq_nusers, mq_users_cap;
+// Every queue there is, named or only open: what a checkpoint saves.
+static struct list mq_all = {&mq_all, &mq_all};
 
 static struct mq_user *mq_user_find(uid_t_ uid, bool create) {
     for (size_t i = 0; i < mq_nusers; i++)
@@ -211,6 +216,9 @@ static void mq_release(struct mqueue *q) {
     if (q->notify_sock != NULL)
         fd_close(q->notify_sock);
     mq_uncharge(q->charged_uid, q->charged_bytes);
+    lock(&mq_users_lock, 0);
+    list_remove(&q->all_link);
+    unlock(&mq_users_lock);
     // Linux counts a queue against queues_max until it is gone, not until
     // its name is.
     lock(&q->ns->mq_lock, 0);
@@ -296,6 +304,9 @@ static int mq_create_locked(struct ipc_namespace *ns, const char *name, mode_t_ 
     q->linked = true;
     list_add_tail(&ns->mq_queues, &q->ns_link);
     ns->mq_queues_count++;
+    lock(&mq_users_lock, 0);
+    list_add_tail(&mq_all, &q->all_link);
+    unlock(&mq_users_lock);
     *out = q;
     return 0;
 }
@@ -1354,6 +1365,240 @@ static struct mount mqueue_internal_mount = {
     .point = "",
     .refcount = 1,
 };
+
+// ----------------------------------------------------------- checkpoint
+//
+// Every queue goes with the session, and comes back before any descriptor: with its
+// messages, and with who is to be told of the next one. A queue's inode number, which
+// is no other queue's, is what a descriptor's record names it by.
+
+struct mq_ckpt {
+    uint64_t ns;            // its IPC namespace's number
+    uint64_t inode;
+    uint32_t linked, mode, uid, gid, charged_uid, n_msgs;
+    int64_t maxmsg, msgsize;
+    int64_t times[3][2];    // atime, mtime, ctime
+    int32_t notify_tgid;    // 0: nobody, or not the program it was
+    int32_t notify_method, notify_signo;
+    int32_t notify_sock;    // the number the process has it at, -1 for none
+    uint64_t notify_value;
+    char notify_cookie[NOTIFY_COOKIE_LEN_];
+    char name[MAX_NAME];
+};
+
+// The process registered on `q`, still the program it was; pids_lock is held.
+static struct task *mq_notify_owner(const struct mqueue *q) {
+    struct task *owner = q->notify_tgid != 0 ? pid_get_task_global((dword_t) q->notify_tgid) : NULL;
+    return owner != NULL && owner->exec_gen == q->notify_exec_gen && owner->start_time_ticks == q->notify_start ?
+        owner : NULL;
+}
+
+static int mq_ckpt_sock_number(struct task *owner, const struct fd *sock) {
+    struct fdtable *files = owner->files;
+    int at = -1;
+    if (files == NULL)
+        return -1;
+    lock(&files->lock, 0);
+    for (unsigned i = 0; i < files->size && at < 0; i++)
+        if (files->files[i] == sock)
+            at = (int) i;
+    unlock(&files->lock);
+    return at;
+}
+
+void mq_ckpt_save(struct ipc_namespace *const *nss, unsigned n_ns, struct ckpt_blob *b) {
+    complex_lockt(&pids_lock, 0);
+    lock(&mq_users_lock, 0);
+    uint32_t count = (uint32_t) list_size(&mq_all);
+    ckpt_blob_put(b, &count, sizeof(count));
+    struct mqueue *q;
+    list_for_each_entry(&mq_all, q, all_link) {
+        lock(&q->lock, 0);
+        struct mq_ckpt rec = {
+            .inode = q->inode, .linked = q->linked, .mode = q->mode, .uid = q->uid, .gid = q->gid,
+            .charged_uid = q->charged_uid, .n_msgs = (uint32_t) list_size(&q->msgs),
+            .maxmsg = q->maxmsg, .msgsize = q->msgsize, .notify_sock = -1,
+            .times = {{q->atime.tv_sec, q->atime.tv_nsec}, {q->mtime.tv_sec, q->mtime.tv_nsec},
+                {q->ctime.tv_sec, q->ctime.tv_nsec}},
+        };
+        strcpy(rec.name, q->name);
+        // (One that is only open can have outlived its namespace.)
+        for (unsigned i = 0; i < n_ns; i++)
+            if (nss[i] == q->ns)
+                rec.ns = q->ns->inode;
+        rec.linked &= rec.ns != 0;
+        struct task *owner = mq_notify_owner(q);
+        if (owner != NULL) {
+            rec.notify_tgid = q->notify_tgid;
+            rec.notify_method = q->notify_method;
+            rec.notify_signo = q->notify_signo;
+            memcpy(&rec.notify_value, &q->notify_value, sizeof(q->notify_value));
+            memcpy(rec.notify_cookie, q->notify_cookie, sizeof(rec.notify_cookie));
+            if (q->notify_sock != NULL && (rec.notify_sock = mq_ckpt_sock_number(owner, q->notify_sock)) < 0)
+                rec.notify_tgid = 0;
+        }
+        ckpt_blob_put(b, &rec, sizeof(rec));
+        struct mq_msg *msg;
+        list_for_each_entry(&q->msgs, msg, link) {
+            const uint64_t head[2] = {msg->prio, msg->len};
+            ckpt_blob_put(b, head, sizeof(head));
+            ckpt_blob_put(b, msg->data, msg->len);
+        }
+        unlock(&q->lock);
+    }
+    unlock(&mq_users_lock);
+    unlock(&pids_lock);
+}
+
+// Those a restore made, each with a reference till it is over: a queue with no name has
+// none of its own before its descriptors are back.
+static struct mq_ckpt_made { struct mqueue *q; int32_t notify_sock; } *mq_ckpt_made;
+static uint32_t mq_ckpt_n_made;
+
+static int mq_ckpt_restore_queue(struct ckpt_blob_rd *in) {
+    struct mq_ckpt rec;
+    ckpt_blob_get(in, &rec, sizeof(rec));
+    struct ipc_namespace *ns = in->bad ? NULL : ckpt_ns_ipc(rec.ns);
+    if (ns == NULL || rec.maxmsg <= 0 || rec.maxmsg > HARD_MSGMAX_ || rec.msgsize <= 0 ||
+            rec.msgsize > HARD_MSGSIZEMAX_ || rec.n_msgs > rec.maxmsg)
+        return _EINVAL;
+    struct mqueue *q = calloc(1, sizeof(*q));
+    if (q == NULL)
+        return _ENOMEM;
+    atomic_init(&q->refs, 1);
+    q->ns = ns;
+    ipc_ns_hold(ns);
+    lock_init(&q->lock, "mqueue\0");
+    cond_init(&q->cond);
+    lock_init(&q->fds_lock, "mqueue.fds\0");
+    list_init(&q->msgs);
+    list_init(&q->fds);
+    memcpy(q->name, rec.name, sizeof(q->name));
+    q->name[sizeof(q->name) - 1] = '\0';
+    q->mode = (mode_t_) rec.mode;
+    q->uid = rec.uid;
+    q->gid = rec.gid;
+    q->inode = rec.inode;
+    struct timespec *times[] = {&q->atime, &q->mtime, &q->ctime};
+    for (int i = 0; i < 3; i++)
+        *times[i] = (struct timespec) {.tv_sec = (time_t) rec.times[i][0], .tv_nsec = (long) rec.times[i][1]};
+    q->maxmsg = (long) rec.maxmsg;
+    q->msgsize = (long) rec.msgsize;
+    q->charged_uid = rec.charged_uid;
+    q->charged_bytes = (size_t) rec.maxmsg * ((size_t) rec.msgsize + MQ_SLOT_OVERHEAD_);
+    q->notify_tgid = rec.notify_tgid;
+    q->notify_method = rec.notify_method;
+    q->notify_signo = rec.notify_signo;
+    memcpy(&q->notify_value, &rec.notify_value, sizeof(q->notify_value));
+    memcpy(q->notify_cookie, rec.notify_cookie, sizeof(q->notify_cookie));
+    lock(&ns->mq_lock, 0);
+    ns->mq_queues_count++;
+    if (rec.linked) {
+        q->linked = true;
+        list_add_tail(&ns->mq_queues, &q->ns_link);
+        mq_retain(q);
+    }
+    unlock(&ns->mq_lock);
+    lock(&mq_users_lock, 0);
+    // (Charged before the save: the limit is not asked again.)
+    struct mq_user *user = mq_user_find(q->charged_uid, true);
+    if (user != NULL)
+        user->bytes += q->charged_bytes;
+    list_add_tail(&mq_all, &q->all_link);
+    unlock(&mq_users_lock);
+    if (atomic_load(&mq_next_inode) <= rec.inode)
+        atomic_store(&mq_next_inode, rec.inode + 1);
+    mq_ckpt_made[mq_ckpt_n_made++] = (struct mq_ckpt_made) {q, rec.notify_sock};
+    for (uint32_t i = 0; i < rec.n_msgs; i++) {
+        uint64_t head[2] = {0};
+        ckpt_blob_get(in, head, sizeof(head));
+        if (in->bad || head[1] > (uint64_t) rec.msgsize)
+            return _EINVAL;
+        struct mq_msg *msg = malloc(sizeof(*msg) + (size_t) head[1]);
+        if (msg == NULL)
+            return _ENOMEM;
+        msg->prio = (dword_t) head[0];
+        msg->len = (size_t) head[1];
+        ckpt_blob_get(in, msg->data, msg->len);
+        list_add_tail(&q->msgs, &msg->link);
+        q->curmsgs++;
+        q->qsize += msg->len;
+    }
+    return in->bad ? _EINVAL : 0;
+}
+
+int mq_ckpt_restore(struct ckpt_blob_rd *in) {
+    uint32_t count = 0;
+    ckpt_blob_get(in, &count, sizeof(count));
+    if (in->bad || count > in->left / sizeof(struct mq_ckpt))
+        return _EINVAL;
+    mq_ckpt_made = calloc((size_t) count + 1, sizeof(*mq_ckpt_made));
+    int err = mq_ckpt_made == NULL ? _ENOMEM : 0;
+    while (err == 0 && count-- > 0)
+        err = mq_ckpt_restore_queue(in);
+    return err;
+}
+
+void mq_ckpt_restore_done(bool failed) {
+    complex_lockt(&pids_lock, 0);
+    for (uint32_t i = 0; i < mq_ckpt_n_made; i++) {
+        struct mqueue *q = mq_ckpt_made[i].q;
+        struct task *owner = !failed && q->notify_tgid != 0 ? pid_get_task_global((dword_t) q->notify_tgid) : NULL;
+        struct fd *sock = NULL;
+        if (owner != NULL && q->notify_method == SIGEV_THREAD_) {
+            struct fdtable *files = owner->files;
+            const int32_t at = mq_ckpt_made[i].notify_sock;
+            lock(&files->lock, 0);
+            sock = at >= 0 && (unsigned) at < files->size ? files->files[at] : NULL;
+            if (sock != NULL && netlink_fd_check(sock) == 0)
+                fd_retain(sock);
+            else
+                sock = NULL;
+            unlock(&files->lock);
+            if (sock == NULL)
+                owner = NULL;
+        }
+        lock(&q->lock, 0);
+        if (owner == NULL) {
+            q->notify_tgid = 0;
+        } else {
+            q->notify_exec_gen = owner->exec_gen;
+            q->notify_start = owner->start_time_ticks;
+            q->notify_sock = sock;
+        }
+        unlock(&q->lock);
+    }
+    unlock(&pids_lock);
+    if (failed)
+        mqueue_ns_teardown(&init_ipc_ns);
+    for (uint32_t i = 0; i < mq_ckpt_n_made; i++)
+        mq_release(mq_ckpt_made[i].q);
+    free(mq_ckpt_made);
+    mq_ckpt_made = NULL;
+    mq_ckpt_n_made = 0;
+}
+
+// (One opened through a mount of the filesystem comes back by its path, while it has one.)
+bool mq_fd_ckpt_is(struct fd *fd) {
+    const struct mqueue *q = mq_fd_queue(fd);
+    return q != NULL && (fd->mount == &mqueue_internal_mount || !q->linked);
+}
+
+void mq_fd_ckpt_describe(struct fd *fd, struct mq_fd_ckpt *out) {
+    *out = (struct mq_fd_ckpt) {.inode = mq_fd_queue(fd)->inode, .offset = fd->offset};
+}
+
+struct fd *mq_fd_ckpt_rebuild(const struct mq_fd_ckpt *in) {
+    for (uint32_t i = 0; i < mq_ckpt_n_made; i++) {
+        if (mq_ckpt_made[i].q->inode != in->inode)
+            continue;
+        struct fd *fd = mq_fd_new(mq_ckpt_made[i].q, 0, true);
+        if (!IS_ERR(fd))
+            fd->offset = (unsigned long) in->offset;
+        return fd;
+    }
+    return ERR_PTR(_EINVAL);
+}
 
 // /proc/sys/fs/mqueue: the calling task's namespace's limits.
 unsigned *mqueue_sysctl(const char *name) {

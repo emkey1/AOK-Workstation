@@ -1,3 +1,4 @@
+#include "kernel/ns_ckpt.h"
 #include "debug.h"
 #include "kernel/net_ns.h"
 #include "kernel/task.h"
@@ -30,7 +31,6 @@
 #define CLONE_VFORK_ 0x00004000
 #define CLONE_PARENT_ 0x00008000
 #define CLONE_THREAD_ 0x00010000
-#define CLONE_NEWNS_ 0x00020000
 #define CLONE_SYSVSEM_ 0x00040000
 #define CLONE_SETTLS_ 0x00080000
 #define CLONE_PARENT_SETTID_ 0x00100000
@@ -42,13 +42,6 @@
 // clone(2) cannot express this flag at all -- its low byte is the exit
 // signal. Only unshare(2) and clone3(2) can ask for one, and clone3 hands it
 // on apart from the rest (sys_clone_common_'s new_time).
-#define CLONE_NEWTIME_ 0x00000080
-#define CLONE_NEWCGROUP_ 0x02000000
-#define CLONE_NEWUTS_ 0x04000000
-#define CLONE_NEWIPC_ 0x08000000
-#define CLONE_NEWUSER_ 0x10000000
-#define CLONE_NEWPID_ 0x20000000
-#define CLONE_NEWNET_ 0x40000000
 #define CLONE_IO_ 0x80000000
 // CLONE_IO is purely a hint that parent and child should share an io_context
 // for I/O scheduler accounting (CFQ/BFQ); iSH has no io_context/io scheduler

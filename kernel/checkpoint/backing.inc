@@ -307,7 +307,7 @@ static ssize_t ckpt_read_fd(struct ckpt_writer *UNUSED(w), const struct ckpt_bac
 }
 static ssize_t ckpt_read_shm(struct ckpt_writer *UNUSED(w), const struct ckpt_backing *b,
         void *buf, size_t len, uint64_t off) {
-    return shm_ckpt_io(b->shm.id, buf, len, off, false);
+    return shm_ckpt_io(ckpt_ns_saved_ipc(b->shm.ns), b->shm.id, buf, len, off, false);
 }
 static ssize_t ckpt_read_data(struct ckpt_writer *w, const struct ckpt_backing *b,
         void *buf, size_t len, uint64_t off) {
@@ -410,11 +410,12 @@ static int ckpt_save_backings(struct ckpt_writer *w, struct task **tasks, unsign
     w->gathering = true;
     struct ckpt_backing b = {.cls = CKPT_CLASS_SYSV, .kind = CKPT_BACK_SYSV};
     uintptr_t key;
-    for (unsigned n = 0; w->err == 0 && shm_ckpt_nth(n, &b.shm, &key); n++) {
-        b.key[0] = key;
-        b.size = shm_ckpt_length(&b.shm);
-        ckpt_backing_add(w, &b);
-    }
+    for (unsigned i = 0; i < ckpt_ns_saved.n_ipc; i++)
+        for (unsigned n = 0; w->err == 0 && shm_ckpt_nth(ckpt_ns_saved.ipc[i], n, &b.shm, &key); n++) {
+            b.key[0] = key;
+            b.size = shm_ckpt_length(&b.shm);
+            ckpt_backing_add(w, &b);
+        }
     for (int pass = 0; pass < 2; pass++) {
         w->last_data = NULL;
         for (unsigned i = 0; i < count && w->err == 0; i++)

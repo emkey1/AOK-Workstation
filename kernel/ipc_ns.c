@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include "kernel/ipc_ns.h"
+#include "kernel/ns_ckpt.h"
 #include "kernel/task.h"
 #include "kernel/user_ns.h"
 
@@ -30,10 +31,16 @@ struct ipc_namespace init_ipc_ns = {
 
 // Past the initial namespaces' fixed numbers (PROC_DYNAMIC_FIRST and the
 // first handful of its range), where Linux's nsfs numbers new ones.
-static _Atomic unsigned long next_ns_inum = 4026532200ul;
+static _Atomic unsigned long next_ns_inum = NS_INUM_FIRST_PRIVATE;
 
 unsigned long ns_alloc_inum(void) {
     return atomic_fetch_add(&next_ns_inum, 1);
+}
+
+void ns_inum_taken(unsigned long inode) {
+    unsigned long next = atomic_load(&next_ns_inum);
+    while (next <= inode && !atomic_compare_exchange_weak(&next_ns_inum, &next, inode + 1))
+        ;
 }
 
 struct ipc_namespace *ipc_ns_current(void) {

@@ -8,6 +8,7 @@
 #include <mach/mach.h>
 #endif
 #include "kernel/net_ns.h"
+#include "kernel/ns_ckpt.h"
 #include "kernel/pid_ns.h"
 #include "kernel/time_ns.h"
 #include "kernel/user_ns.h"
@@ -2366,19 +2367,8 @@ static bool proc_pid_task_readdir(struct proc_entry *entry, unsigned long *index
     return true;
 }
 
-// The CLONE_NEW* flag each kind of namespace corresponds to, which is what
-// NS_GET_NSTYPE reports. Defined here rather than shared with kernel/fork.c's
-// copies because that file's are its own argument-validation constants; these
-// are wire values handed to the guest.
-#define CLONE_NEWTIME_ 0x00000080
-#define CLONE_NEWNS_ 0x00020000
-#define CLONE_NEWCGROUP_ 0x02000000
-#define CLONE_NEWUTS_ 0x04000000
-#define CLONE_NEWIPC_ 0x08000000
-#define CLONE_NEWUSER_ 0x10000000
-#define CLONE_NEWPID_ 0x20000000
-#define CLONE_NEWNET_ 0x40000000
-
+// The CLONE_NEW* flag each kind of namespace corresponds to (kernel/ns_ckpt.h) is
+// what NS_GET_NSTYPE reports.
 struct proc_ns_type {
     const char *name;
     unsigned long inode;            // the initial one's, Linux's fixed number
@@ -2846,6 +2836,59 @@ const struct fs_ops nsfs = {
     .fstat = nsfs_fstat,
 };
 
+// Mounted, with `file` behind it. mounts_lock is held.
+static int nsfs_mount_file_locked(struct nsfs_file *file, const char *point, int flags) {
+    char name[64];
+    snprintf(name, sizeof(name), "%s:[%lu]", proc_ns_kind_name(file->index), file->inode);
+    int err = do_mount(&nsfs, name, point, "", flags);
+    if (err < 0)
+        return err;
+    struct mount *mount;
+    list_for_each_entry(&mounts, mount, mounts) {
+        if (mount->fs == &nsfs && mount->data == NULL && mount->bind_origin == NULL &&
+                strcmp(mount->point, point) == 0) {
+            mount->data = file;
+            mount->display_source = strdup("nsfs");
+            break;
+        }
+    }
+    return err;
+}
+
+struct fd *proc_ns_ckpt_fd(unsigned nstype, uint64_t inode, void *ns) {
+    return proc_ns_fd_for_index(proc_ns_index_of(nstype), (unsigned long) inode, ns);
+}
+
+bool nsfs_mount_info(const void *mount_data, unsigned *nstype, void **ns) {
+    const struct nsfs_file *file = mount_data;
+    if (file == NULL)
+        return false;
+    *nstype = proc_ns_types[file->index].nstype;
+    *ns = file->ns;
+    return true;
+}
+
+uint64_t nsfs_mount_inode(const void *mount_data) {
+    const struct nsfs_file *file = mount_data;
+    return file->inode;
+}
+
+int nsfs_ckpt_mount(unsigned nstype, uint64_t inode, void *ns, const char *point, int flags) {
+    struct nsfs_file *file = malloc(sizeof(*file));
+    if (file == NULL)
+        return _ENOMEM;
+    const unsigned index = proc_ns_index_of(nstype);
+    *file = (struct nsfs_file) {.index = index, .inode = (unsigned long) inode, .ns = proc_ns_retain(index, ns)};
+    lock(&mounts_lock, 0);
+    int err = nsfs_mount_file_locked(file, point, flags);
+    unlock(&mounts_lock);
+    if (err < 0) {
+        proc_ns_release(index, file->ns);
+        free(file);
+    }
+    return err;
+}
+
 int nsfs_mount(struct fd *ns_fd, const char *point, int flags) {
     char name[64];
     if (!proc_ns_fd_link(ns_fd, name, sizeof(name)))
@@ -2861,18 +2904,7 @@ int nsfs_mount(struct fd *ns_fd, const char *point, int flags) {
         return _ENOMEM;
     *file = (struct nsfs_file) {index, ns_fd->stat.inode, proc_ns_retain(index, ns_fd->nsfs.ns)};
     lock(&mounts_lock, 0);
-    int err = do_mount(&nsfs, name, point, "", flags);
-    if (err >= 0) {
-        struct mount *mount;
-        list_for_each_entry(&mounts, mount, mounts) {
-            if (mount->fs == &nsfs && mount->data == NULL && mount->bind_origin == NULL &&
-                    strcmp(mount->point, point) == 0) {
-                mount->data = file;
-                mount->display_source = strdup("nsfs");
-                break;
-            }
-        }
-    }
+    int err = nsfs_mount_file_locked(file, point, flags);
     unlock(&mounts_lock);
     if (err < 0) {
         proc_ns_release(index, file->ns);

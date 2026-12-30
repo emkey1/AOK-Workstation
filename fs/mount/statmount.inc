@@ -9,7 +9,6 @@
 // again anyway, so the unique one is the same number out of that range.
 // Measured on Linux 6.18: tests/manual/mount_list_calls.c.
 
-#define CLONE_NEWNS_ 0x00020000
 
 struct mnt_id_req_ {
     dword_t size;

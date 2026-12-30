@@ -19,13 +19,12 @@
 # desktop as "already running".
 # And S, a process in a mount namespace of its own -- a sandbox, or a systemd
 # service with PrivateTmp= -- with a private tmpfs on /tmp and two stacked on
-# /mnt (a covered mount, in its namespace only). None of a namespace is in an
-# image; a plain save refused it, and so did a leave-out one, so a systemd
-# root could not be saved at all. Now it is left out like a GPU program, and
-# none of its mounts comes back in the initial tree.
+# /mnt (a covered mount, in its namespace only). It is kept, namespace and all
+# (checkpoint_namespaces.sh has the rest of that), and none of its mounts comes
+# back in the initial tree.
 # And T, which holds secret memory (memfd_secret): never written out, though its
 # descriptor is closed and only the mapping says so.
-# After the restore: G, its child, M, all of J, S and T are gone, K is alive, and
+# After the restore: G, its child, M, all of J and T are gone, K and S are alive, and
 # the shell's waits return instead of hanging.  (Needs gcc and unshare in the
 # root.)
 set -e
@@ -122,7 +121,7 @@ if kill -0 $M 2>/dev/null; then echo "FAIL memfd: still here"; else echo "OK mem
 if kill -0 $T 2>/dev/null; then echo "FAIL secret: still here"; else echo "OK secret: left out"; fi
 n302=$(ps -e -o args= | grep -c -E '^sleep 30[23]$' || true)
 [ "$n302" -eq 0 ] && echo "OK group: left out whole" || echo "FAIL group: $n302 of the job left"
-if kill -0 $S 2>/dev/null; then echo "FAIL sandbox: still here"; else echo "OK sandbox: left out"; fi
+if grep -q aok-over /proc/$S/mountinfo 2>/dev/null; then echo "OK sandbox: kept, with its mounts"; else echo "FAIL sandbox: gone, or its mounts are"; fi
 if grep -q -E 'aok-(sandbox|under|over)' /proc/self/mountinfo; then
     echo "FAIL sbmounts: $(grep -E 'aok-(sandbox|under|over)' /proc/self/mountinfo | tr '\n' ' ')"
 else
@@ -135,8 +134,7 @@ wait $M
 echo "OK waitm: returned $?"
 wait $J
 echo "OK waitj: returned $?"
-wait $S
-echo "OK waits: returned $?"
+kill $S
 wait $T
 echo "OK waitt: returned $?"
 kill $K
@@ -157,7 +155,7 @@ save() {   # <extra env assignment or empty> [script]
 fail=0
 # The control: without the option, the save refuses and says why.
 save ""
-if [ -s "$WORK/img" ] || ! grep -q -E 'Wayland desktop or GPU program|namespace of its own|secret memory' "$WORK/img.log" 2>/dev/null; then
+if [ -s "$WORK/img" ] || ! grep -q -E 'Wayland desktop or GPU program|secret memory' "$WORK/img.log" 2>/dev/null; then
     echo "  FAIL    | a plain save did not refuse: $(cat "$WORK/img.log" 2>/dev/null)"; fail=1
 else
     echo "  OK refused: $(cat "$WORK/img.log")"
@@ -180,8 +178,8 @@ grep -E '^(OK|FAIL) sbsetup' "$WORK/save.out" | sed 's/^/  /'
 grep -q '^OK sbsetup' "$WORK/save.out" || { echo "  FAIL    | sbsetup"; fail=1; }
 out=$(ISH_REAL_MNT=$WORK ISH_RESTORE="$WORK/img" perl -e 'alarm 60; exec @ARGV' "$ISH" -f "$ROOT" < /dev/null 2>&1 || true)
 echo "$out" | grep -E '^(OK|FAIL)' | sed 's/^/  /'
-for k in holder memfd secret group sandbox sbmounts sbfile kept descendants wait waitm waitj waits waitt; do
+for k in holder memfd secret group sandbox sbmounts sbfile kept descendants wait waitm waitj waitt; do
     echo "$out" | grep -q "^OK $k" || { echo "  FAIL    | $k"; fail=1; }
 done
 [ $fail -eq 0 ] || { echo "FAIL"; exit 1; }
-echo "PASS: the GPU holder, its children, the big memfd, the secret memory and the sandbox were left out; the rest came back"
+echo "PASS: the GPU holder, its children, the big memfd and the secret memory were left out; the rest came back"

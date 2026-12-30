@@ -767,8 +767,7 @@ struct sem_ckpt {
     int64_t otime, ctime;
 };
 
-void sem_ckpt_save(struct ckpt_blob *b) {
-    struct ipc_namespace *ns = &init_ipc_ns;
+void sem_ckpt_save(struct ipc_namespace *ns, struct ckpt_blob *b) {
     lock(&ns->sem_lock, 0);
     int32_t next_id = ns->sem_next_id;
     uint32_t n_sets = 0;
@@ -853,8 +852,7 @@ static int sem_ckpt_restore_set(struct ckpt_blob_rd *r, struct ipc_namespace *ns
     return r->bad ? _EINVAL : 0;
 }
 
-int sem_ckpt_restore(struct ckpt_blob_rd *r, struct tgroup *(*group_of)(void *, uint32_t), void *ctx) {
-    struct ipc_namespace *ns = &init_ipc_ns;
+int sem_ckpt_restore(struct ipc_namespace *ns, struct ckpt_blob_rd *r, struct tgroup *(*group_of)(void *, uint32_t), void *ctx) {
     int32_t next_id;
     uint32_t n_sets;
     ckpt_blob_get(r, &next_id, sizeof(next_id));

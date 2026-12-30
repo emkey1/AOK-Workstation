@@ -43,6 +43,18 @@ int main(void) {
     unlink("/run/cktee");
     mkfifo("/run/cktee", 0600);
     int ictl = open("/run/ckinitctl", O_RDWR | O_NONBLOCK);
+    // One that checkpoint_fifo.sh removes once the session is saved, and one that has
+    // no name by then.
+    int lost[2][2];
+    static const char *const lost_names[] = {"/tmp/ckgone", "/run/cknameless"};
+    for (int i = 0; i < 2; i++) {
+        unlink(lost_names[i]);
+        mkfifo(lost_names[i], 0600);
+        lost[i][0] = open(lost_names[i], O_RDONLY | O_NONBLOCK);
+        lost[i][1] = open(lost_names[i], O_WRONLY);
+        write(lost[i][1], "kept|", 5);
+    }
+    unlink(lost_names[1]);
 
     int ready[2];
     pipe(ready);
@@ -86,6 +98,17 @@ int main(void) {
              (fl & O_ACCMODE) == O_RDWR, (fl & O_NONBLOCK) != 0, wr, rd, ib);
     check("INITCTL", (fl & O_ACCMODE) == O_RDWR && (fl & O_NONBLOCK) &&
                      wr == 4 && rd == 4 && strcmp(ib, "ping") == 0, d);
+
+    // GONE, NAMELESS
+    for (int i = 0; i < 2; i++) {
+        char lb[32] = {0};
+        write(lost[i][1], "more", 4);
+        ssize_t got = read(lost[i][0], lb, sizeof(lb) - 1);
+        ssize_t then = read(lost[i][0], d, sizeof(d));
+        int empty = then == -1 && errno == EAGAIN;
+        snprintf(d, sizeof(d), "read=%zd [%s] then empty=%d", got, lb, empty);
+        check(i == 0 ? "GONE" : "NAMELESS", strcmp(lb, "kept|more") == 0 && empty, d);
+    }
 
     // TEE
     char sb[32] = {0}, cb[32] = {0}, nb[32] = {0};

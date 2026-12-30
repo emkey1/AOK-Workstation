@@ -14,6 +14,7 @@ struct ckpt_restore_state {
     // Each task's root and working directory (ckpt_restore_dirs).
     struct ckpt_dirs { struct task *task; char *root, *cwd; } *dirs;
     uint32_t dirs_count;
+    char root[MAX_PATH + 1];    // the root of the task being restored right now
     // The native program the task being restored right now is, if it is one.
     // Read by the caller once ckpt_restore_task returns, so it can dispatch
     // the program rather than start a guest thread.
@@ -134,6 +135,7 @@ struct ckpt_restore_state {
         bool head;
         bool pty_slave;     // a CKPT_FD_PTY_SLAVE, not a terminal record
         uint32_t set;       // pty_slave: the holder's stdio set, the fallback
+        char *path;         // pty_slave: its name in a mount namespace, or NULL
     } *pending_ttys;
     uint32_t pending_tty_count, pending_tty_cap;
     // Each process's timers, read with its first task and armed only once
@@ -673,11 +675,23 @@ static struct fd *ckpt_rebuild_anon(struct ckpt_restore_state *st,
         return pidfd;
     }
     case CKPT_FD_NSFS: {
-        uint32_t nstype;
-        if (len != sizeof(nstype))
+        uint64_t which[2];
+        void *ns;
+        if (len != sizeof(which))
             return ERR_PTR(_EINVAL);
-        memcpy(&nstype, payload, sizeof(nstype));
-        return proc_ns_fd_initial(nstype);
+        memcpy(which, payload, sizeof(which));
+        const unsigned nstype = (unsigned) which[0];
+        if (!ckpt_ns_find(nstype, which[1], &ns))
+            return ERR_PTR(_EINVAL);
+        return ns == NULL ? proc_ns_fd_initial(nstype) :
+            proc_ns_ckpt_fd(nstype, which[1], ckpt_ns_retain(nstype, ns));
+    }
+    case CKPT_FD_MQUEUE: {
+        struct mq_fd_ckpt d;
+        if (len != sizeof(d))
+            return ERR_PTR(_EINVAL);
+        memcpy(&d, payload, sizeof(d));
+        return mq_fd_ckpt_rebuild(&d);
     }
     default:
         return ERR_PTR(_EINVAL);
@@ -687,7 +701,7 @@ static struct fd *ckpt_rebuild_anon(struct ckpt_restore_state *st,
 static bool ckpt_kind_is_anon(uint32_t kind) {
     return (kind >= CKPT_FD_EPOLL && kind <= CKPT_FD_MEMFD) || kind == CKPT_FD_NSFS ||
             kind == CKPT_FD_NTSYNC || kind == CKPT_FD_LANDLOCK || kind == CKPT_FD_BPF_PROG ||
-            kind == CKPT_FD_FANOTIFY;
+            kind == CKPT_FD_FANOTIFY || kind == CKPT_FD_MQUEUE;
 }
 
 // The epoll registrations, once every descriptor in the image exists. One
@@ -739,6 +753,35 @@ static void ckpt_restore_pidfds(struct ckpt_restore_state *st) {
 }
 
 
+// What stands in for a FIFO whose name is gone, with what was in it.
+static struct fd *ckpt_nameless_fifo(struct ckpt_restore_state *st,
+        const struct ckpt_fd *cf, const char *path, const char *payload) {
+    // One for all who had it open: a pipe, by a number no pipe has.
+    uint64_t name = 5381;
+    for (const char *c = path; *c != '\0'; c++)
+        name = name * 33 + (unsigned char) *c;
+    uint32_t which;
+    int err = ckpt_pipe_for(st, name | 1ull << 63, &which);
+    if (err < 0)
+        return ERR_PTR(err);
+    struct fifo_file *fifo = st->pipes[which].pipe;
+    struct fd *fd = pipe_end_create(fifo, name & 0xffffffff, (int) cf->flags & O_ACCMODE_);
+    if (fd == NULL)
+        return ERR_PTR(_ENOMEM);
+    if (!cf->fifo_awaits_writer)
+        fifo_file_had_writer(fifo, fd);
+    err = fd_setflags(fd, (int) cf->flags);
+    if (err >= 0 && cf->offset != 0 && !st->pipes[which].primed) {
+        st->pipes[which].primed = true;
+        err = fifo_file_prime(fifo, payload, (size_t) cf->offset);
+    }
+    if (err < 0) {
+        fd_close(fd);
+        return ERR_PTR(err);
+    }
+    return fd;
+}
+
 // A named FIFO, reopened by path. Never blocking to do it: a FIFO open waits
 // for the other end, which may be restored later or not at all, so it is
 // opened O_NONBLOCK and given its own flags back afterwards. A write-only end
@@ -750,14 +793,16 @@ static struct fd *ckpt_reopen_fifo(struct ckpt_restore_state *st,
     int access = (int) cf->flags & (O_WRONLY_ | O_RDWR_);
     int flags = ckpt_reopen_flags(cf->flags) | O_NONBLOCK_;
     bool deferred = false;
-    struct fd *fd = generic_open(path, flags, 0);
+    struct fd *fd = generic_open_realroot(path, flags, 0);
     if (IS_ERR(fd) && PTR_ERR(fd) == _ENXIO && access == O_WRONLY_) {
-        fd = generic_open(path, (flags & ~O_WRONLY_) | O_RDWR_, 0);
+        fd = generic_open_realroot(path, (flags & ~O_WRONLY_) | O_RDWR_, 0);
         deferred = true;
     }
     if (IS_ERR(fd))
         return fd;
     struct fifo_file *fifo = named_fifo_of(fd);
+    if (fifo != NULL && !cf->fifo_awaits_writer)
+        fifo_file_had_writer(fifo, fd);
     if (fifo != NULL && cf->offset != 0) {
         bool primed = false;
         for (uint32_t i = 0; i < st->fifos_primed_count; i++)

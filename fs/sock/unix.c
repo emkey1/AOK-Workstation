@@ -117,9 +117,10 @@ int unix_socket_get(const char *path_raw, struct fd *bind_fd, uint32_t *socket_i
     // -- and nothing longer. Once the listener is gone, the node is a stale
     // name: a lookup finds no id, draws a fresh one with no host socket behind
     // it, and is refused (unix_host_missing_is_refused), as on Linux.
-    if (bind_fd != NULL)
+    if (bind_fd != NULL) {
         bind_fd->socket.unix_name_inode = inode;
-    else
+        bind_fd->socket.unix_name_at = strdup(guest_path);
+    } else
         inode_release(inode);
     return 0;
 

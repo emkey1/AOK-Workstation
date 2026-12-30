@@ -15,6 +15,9 @@ int task_current_cpu(struct task *task);
 void rseq_fork(struct task *child, bool shares_mm);
 void rseq_exec(struct task *task);
 void rseq_exit(struct task *task);
+// One a checkpoint saved, for a task that has its address space. `cpu` is what its
+// area says.
+void rseq_ckpt_restore(struct task *task, guest_addr_t area, dword_t len, dword_t sig, int cpu);
 
 // Called as a signal is about to be delivered, before the handler's frame
 // saves the interrupted state: a thread inside its registered critical section

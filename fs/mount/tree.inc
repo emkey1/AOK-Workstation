@@ -122,7 +122,7 @@ static bool mount_point_below(const char *point, const char *top, size_t top_len
 // A mount nothing has placed yet: what fsmount() made, or part of a tree
 // open_tree() cloned. (Detached for neither of the other two reasons.)
 static bool mount_is_unplaced(const struct mount *mount) {
-    return mount->detached && mount->covered_by == 0 && !mount->lazy_umount;
+    return mount->detached && mount->covered_by == 0 && !mount->lazy_umount && !mount->aside;
 }
 // ...and the top of it, which is at the staging point itself.
 static bool mount_is_unplaced_top(const struct mount *mount) {

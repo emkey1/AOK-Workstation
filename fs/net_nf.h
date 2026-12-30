@@ -68,7 +68,7 @@ int net_nf_ports(struct net_namespace *ns, uint16_t *ports, int max);
 
 void net_nf_namespace_gone(struct net_namespace *ns);
 // The initial namespace's, for a saved session.
-int net_nf_ckpt_save(char **data, size_t *size);
+int net_nf_ckpt_save(struct net_namespace *const *nss, unsigned n, char **data, size_t *size);
 int net_nf_ckpt_restore(const char *data, size_t size);
 
 // A datagram to a NETLINK_NETFILTER socket, whole.

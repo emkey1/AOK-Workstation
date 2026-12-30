@@ -234,7 +234,7 @@ static void ovl_fs_free(struct ovl_fs *fs, void (*release)(struct mount *)) {
 // Finds a directory an option names.
 static int ovl_find_dir(const char *shown, bool realroot, struct ovl_layer *l, int *flags) {
     char path[MAX_PATH];
-    int norm = N_SYMLINK_FOLLOW | (realroot ? N_REALROOT : 0);
+    int norm = N_SYMLINK_FOLLOW | (realroot ? N_REALROOT | N_DETACHED_OK | N_IN_HAND : 0);
     int err = path_normalize(AT_PWD, shown, path, norm);
     if (err < 0)
         return err;
@@ -439,9 +439,11 @@ static void ovl_show_path(FILE *out, const char *path, enum ovl_style style) {
     }
 }
 
-// The options, as /proc/mounts shows them or -- `whole` -- to mount it again
-// with, every path from the root.
-static char *ovl_show(const struct ovl_fs *fs, bool whole) {
+// The options, as /proc/mounts shows them; or to mount it again with, every path from
+// the root of the machine, or as it was given.
+enum ovl_show_as { OVL_SHOW, OVL_SHOW_WHOLE, OVL_SHOW_NAMED };
+static char *ovl_show(const struct ovl_fs *fs, enum ovl_show_as as) {
+    const bool whole = as == OVL_SHOW_WHOLE, readable = as != OVL_SHOW;
     char *text = NULL;
     size_t size;
     FILE *out = open_memstream(&text, &size);
@@ -451,14 +453,14 @@ static char *ovl_show(const struct ovl_fs *fs, bool whole) {
         bool first = i == fs->has_upper;
         fputs(fs->plus ? first ? "lowerdir+=" : ",lowerdir+=" : first ? "lowerdir=" : ":", out);
         ovl_show_path(out, whole ? fs->layer[i].path : fs->layer[i].shown,
-                whole ? OVL_READABLE : fs->plus ? OVL_SHOWN : OVL_SHOWN_LIST);
+                readable ? OVL_READABLE : fs->plus ? OVL_SHOWN : OVL_SHOWN_LIST);
     }
     if (fs->has_upper) {
         fputs(",upperdir=", out);
         ovl_show_path(out, whole ? fs->layer[OVL_UPPER].path : fs->layer[OVL_UPPER].shown,
-                whole ? OVL_READABLE : OVL_SHOWN);
+                readable ? OVL_READABLE : OVL_SHOWN);
         fputs(",workdir=", out);
-        ovl_show_path(out, whole ? fs->work_path : fs->work_shown, whole ? OVL_READABLE : OVL_SHOWN);
+        ovl_show_path(out, whole ? fs->work_path : fs->work_shown, readable ? OVL_READABLE : OVL_SHOWN);
     }
     if (fs->redirect == OVL_REDIRECT_ON)
         fputs(",redirect_dir=on", out);
@@ -475,8 +477,39 @@ static char *ovl_show(const struct ovl_fs *fs, bool whole) {
     return text;
 }
 
-char *overlay_saved_options(struct mount *mount) {
-    return ovl_show(ovl_of(mount), true);
+char *overlay_saved_options(struct mount *mount, bool named) {
+    return ovl_show(ovl_of(mount), named ? OVL_SHOW_NAMED : OVL_SHOW_WHOLE);
+}
+
+struct user_namespace *overlay_mounter(struct mount *mount) {
+    return ovl_of(mount)->mounter;
+}
+
+static int ovl_rename(char **shown, char **name) {
+    if (*name == NULL)
+        return _EINVAL;
+    free(*shown);
+    *shown = *name;
+    *name = NULL;
+    return 0;
+}
+
+int overlay_prepare_as(const char *named, struct user_namespace *mounter) {
+    struct ovl_fs *fs = overlay_pending;
+    struct ovl_options o = {};
+    int err = ovl_parse(&o, named);
+    if (err >= 0 && (o.n_lower != fs->n - fs->has_upper || (o.upper != NULL) != fs->has_upper))
+        err = _EINVAL;
+    for (unsigned i = 0; err >= 0 && i < o.n_lower; i++)
+        err = ovl_rename(&fs->layer[fs->has_upper + i].shown, &o.lower[i]);
+    if (err >= 0 && fs->has_upper && (err = ovl_rename(&fs->layer[OVL_UPPER].shown, &o.upper)) >= 0)
+        err = ovl_rename(&fs->work_shown, &o.work);
+    ovl_options_free(&o);
+    if (err >= 0 && mounter != NULL && fs->mounter == NULL)
+        fs->mounter = user_ns_retain(mounter);
+    if (err < 0)
+        overlay_prepare_drop();
+    return err;
 }
 
 // With mounts_lock held, as do_mount is.
@@ -484,7 +517,7 @@ static int overlay_mount(struct mount *mount) {
     struct ovl_fs *fs = overlay_pending;
     if (fs == NULL)
         return _EINVAL;
-    char *info = ovl_show(fs, false);
+    char *info = ovl_show(fs, OVL_SHOW);
     if (info == NULL)
         return _ENOMEM;
     free((void *) mount->info);

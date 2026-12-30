@@ -221,6 +221,16 @@ bool cgroup2_saved_root_there(const char *path) {
     return true;
 }
 
+struct cgroup *cgroup2_saved_cgroup(const char *path) {
+    struct tmp_dirent *dir = cgroup2_saved_dir(path);
+    struct cgroup *cg = dir != NULL ? cgroup2_dir_cgroup(dir) : NULL;
+    if (cg != NULL)
+        cgroup_retain(cg);
+    if (dir != NULL)
+        tmp_dirent_release(dir);
+    return cg;
+}
+
 void cgroup2_mount_put_back_root(struct mount *mount, const char *path) {
     struct tmp_dirent *root = mount->data, *dir = cgroup2_saved_dir(path);
     if (dir == NULL)

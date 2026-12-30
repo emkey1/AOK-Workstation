@@ -780,13 +780,33 @@ int tun_ckpt_index(struct fd *fd) {
     return index;
 }
 
-void tun_ckpt_attach(struct fd *fd, int index) {
+struct net_namespace *tun_ckpt_net_ns(struct fd *fd) {
+    return ((struct tun_file *) fd->data)->ns;
+}
+struct net_namespace *tun_ckpt_link_ns(struct fd *fd) {
+    struct tun *tun = tun_get(fd);
+    struct net_namespace *ns = NULL;
+    struct net_vif_info info;
+    if (tun == NULL)
+        return NULL;
+    if (net_vif_tun_where(tun, &ns, &info) < 0)
+        ns = NULL;
+    tun_unref(tun);
+    return ns;
+}
+void tun_ckpt_set_net_ns(struct fd *fd, struct net_namespace *ns) {
+    struct tun_file *file = fd->data;
+    struct net_namespace *was = file->ns;
+    file->ns = net_ns_retain(ns);
+    net_ns_release(was);
+}
+void tun_ckpt_attach(struct fd *fd, struct net_namespace *ns, int index) {
     struct tun_file *file = fd->data;
     struct net_vif_info info;
     enum net_vif_kind kind;
     struct tun *tun = NULL;
-    if (index == 0 || net_vif_get(NULL, index, NULL, &info) < 0 ||
-            net_vif_tun_find(NULL, info.name, &kind, &tun) < 0 || tun == NULL)
+    if (index == 0 || net_vif_get(ns, index, NULL, &info) < 0 ||
+            net_vif_tun_find(ns, info.name, &kind, &tun) < 0 || tun == NULL)
         return;
     lock(&tun->lock, 0);
     const bool taken = tun->attached;

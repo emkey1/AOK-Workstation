@@ -51,6 +51,21 @@ static int link_refused(struct mount *mount, const char *path) {
     return (dir.mode & (S_ISVTX_ | 0002)) == (S_ISVTX_ | 0002) && dir.uid != link.uid ? _EACCES : 0;
 }
 
+// `..` out of a directory that is under a mount, or to one, is not under it any more
+// (mount_dir_covered): *o is the end of what the walk has so far, and *n what is left.
+static void path_from_aside(char *out, char **o, int *n, int flags) {
+    const size_t len = (size_t) (*o - out), staging = mount_staging_point_len(out, len);
+    if (staging == 0 || staging != len || (flags & (N_IN_ROOT | N_BENEATH)))
+        return;
+    char point[MAX_PATH];
+    **o = '\0';
+    if (!mount_aside_point(out, point))
+        return;
+    strcpy(out, point);
+    *o = out + strlen(out);
+    *n = MAX_PATH - 1 - (int) strlen(out);
+}
+
 static int __path_normalize(const char *root_path, const char *at_path, const char *path, char *out, int flags, int levels,
         char *proc_link) {
     // you must choose one
@@ -104,6 +119,7 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                 // ".."), and a symlink to "../..". A cwd left outside the
                 // root by chroot-without-chdir walks `..` freely, as on
                 // Linux; only reaching the root stops it.
+                path_from_aside(out, &o, &n, flags);
                 bool at_root = root_len != 0 && (size_t) (o - out) == root_len &&
                     memcmp(out, root_path, root_len) == 0;
                 // Nor above the root of a detached mount, which has no parent
@@ -123,6 +139,7 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                         o--;
                         n++;
                     } while (*o != '/');
+                    path_from_aside(out, &o, &n, flags);
                     // N_NO_XDEV: out of the root of a mount.
                     if ((flags & N_NO_XDEV) && path_prefix_mount_id(out, (size_t) (o - out)) != below)
                         return _EXDEV;
@@ -559,6 +576,12 @@ int path_normalize_proc_link(struct fd *at, const char *path, char *out, int fla
         // stress-ng --sockabuse passed a socket fd to utimensat).
         if (!path_is_normalized(at_path))
             return _ENOTDIR;
+        // `..` at the root of a walk is that root, but as what is over it: so runc opens
+        // what it has mounted on a directory.
+        const char *first = path + strspn(path, "/");
+        const bool over = in_root && first[0] == '.' && first[1] == '.' && (first[2] == '/' || first[2] == '\0');
+        if ((!absolute || in_root) && !over && !(flags & N_MOUNT_POINT))
+            mount_dir_covered(at, at_path);
         // The starting directory's OWN search bit is never a component of
         // `path`, so the component loop in __path_normalize never checks it --
         // it only checks what follows. Without this, openat(dirfd, "file")

@@ -78,6 +78,10 @@ void mnt_ns_release(struct mnt_namespace *ns);
 // taken off (Linux's MNT_LOCKED and MNT_LOCK_*).
 struct mnt_namespace *mnt_ns_copy(struct mnt_namespace *from, struct user_namespace *owner);
 
+// One of a session that is restored, with nothing in it yet: its number, root and
+// home are what they were.
+struct mnt_namespace *mnt_ns_ckpt_new(unsigned long inode, const char *root, const char *home,
+        struct user_namespace *owner);
 // Move `fs`'s root and working directory from where they are in `from` to
 // the same directories in `to` (for a copy), or to `to`'s root (setns, where
 // the two trees need have nothing in common: `same_place` false). A working

@@ -18,6 +18,8 @@
 #include "kernel/binfmt_misc.h"
 #include "kernel/sysctl.h"
 #include "kernel/net_ns.h"
+#include "kernel/ns_ckpt.h"
+#include "kernel/anonfd_ckpt.h"
 #include "kernel/user_ns.h"
 #include "fs/fd.h"
 #include "fs/net_vif.h"
@@ -258,6 +260,33 @@ struct net_sysctls {
     _Atomic bool set[NET_KEYS_MAX];
     _Atomic long value[NET_KEYS_MAX][SYS_KEY_VALUES];
 };
+
+void net_sysctls_ckpt_save(const struct net_namespace *ns, struct ckpt_blob *blob) {
+    const struct net_sysctls *own = atomic_load(&ns->sysctls);
+    const uint32_t size = own != NULL ? sizeof(*own) : 0;
+    ckpt_blob_put(blob, &size, sizeof(size));
+    if (own != NULL)
+        ckpt_blob_put(blob, own, sizeof(*own));
+}
+
+int net_sysctls_ckpt_restore(struct net_namespace *ns, struct ckpt_blob_rd *in) {
+    uint32_t size = 0;
+    ckpt_blob_get(in, &size, sizeof(size));
+    if (in->bad || (size != 0 && size != sizeof(struct net_sysctls)))
+        return _EINVAL;
+    if (size == 0)
+        return 0;
+    struct net_sysctls *own = malloc(sizeof(*own));
+    if (own == NULL)
+        return _ENOMEM;
+    ckpt_blob_get(in, own, sizeof(*own));
+    if (in->bad) {
+        free(own);
+        return _EINVAL;
+    }
+    atomic_store(&ns->sysctls, own);
+    return 0;
+}
 
 static void net_ns_key_values(struct net_namespace *ns, struct sys_key *key, unsigned slot, long *values) {
     struct net_sysctls *own = ns != NULL ? atomic_load(&ns->sysctls) : NULL;
@@ -1420,14 +1449,27 @@ static int sys_show_kernel_random_uuid(struct proc_entry *UNUSED(entry), struct 
 static bool boot_id_generated = false;
 static unsigned char boot_id[16];
 
-static int sys_show_kernel_random_boot_id(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+// A session that is restored is the boot it was saved in: Podman takes another ID to
+// mean that the machine has restarted, and all that ran gone.
+static const unsigned char *boot_id_get(void) {
     if (!boot_id_generated) {
         get_random((char *) boot_id, sizeof(boot_id));
         boot_id[6] = (boot_id[6] & 0x0f) | 0x40;
         boot_id[8] = (boot_id[8] & 0x3f) | 0x80;
         boot_id_generated = true;
     }
-    format_random_uuid(buf, boot_id);
+    return boot_id;
+}
+void boot_id_ckpt_save(unsigned char id[16]) {
+    memcpy(id, boot_id_get(), sizeof(boot_id));
+}
+void boot_id_ckpt_restore(const unsigned char id[16]) {
+    memcpy(boot_id, id, sizeof(boot_id));
+    boot_id_generated = true;
+}
+
+static int sys_show_kernel_random_boot_id(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
+    format_random_uuid(buf, boot_id_get());
     return 0;
 }
 

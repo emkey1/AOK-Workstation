@@ -6,6 +6,8 @@
 // found among those already built, or rebuilt, and installed in `files` at
 // its number. `named` and the failed_* notes are the caller's (see there).
 // 0, or the error that refuses the restore.
+static struct fd *ckpt_open_dir(const char *path);
+
 static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
         struct ckpt_restore_state *st, struct fdtable *files, struct ckpt_stdio_set *set,
         bool named[3], uint32_t *failed_fd, uint32_t *failed_kind,
@@ -66,6 +68,16 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
             }
         }
         struct fd *ffd = ckpt_reopen_fifo(st, &cf, path, payload);
+        if (IS_ERR(ffd) && PTR_ERR(ffd) != _ENOMEM) {
+            // As a file that is gone, below: it is not worth the session. But /dev/null
+            // is always readable, and who waits for a FIFO would never wait again.
+            char why[160];
+            snprintf(why, sizeof(why), "%s could not be reopened (%d); gave it a FIFO with no name",
+                     path, (int) PTR_ERR(ffd));
+            ckpt_note_restore(rec->pid, cf.fd, why);
+            printk("WARNING: checkpoint: pid %u fd %u: %s\n", rec->pid, cf.fd, why);
+            ffd = ckpt_nameless_fifo(st, &cf, path, payload);
+        }
         free(payload);
         if (IS_ERR(ffd)) {
             err = (int) PTR_ERR(ffd);
@@ -119,6 +131,8 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
                 accmode == O_RDONLY_ && cf.pipe_write_end ? O_WRONLY_ : accmode);
         if (end == NULL)
             return _ENOMEM;
+        // A pipe is made with both its ends: one with no writer now had one.
+        fifo_file_had_writer(pipe, end);
         // The description's own flags, O_NONBLOCK above all. A fresh pipe is
         // blocking, and nothing put them back: a restored tmux server wedged
         // on the first signal it got, because libevent drains its signal pipe
@@ -162,9 +176,12 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
         char pty_path[64];
         if (cf.kind == CKPT_FD_PTY_MASTER) {
             snprintf(pty_path, sizeof(pty_path), "/dev/ptmx");
+            pty_want((int) cf.offset);
         } else {
             int mapped = ckpt_pty_map_get(st, (int) cf.offset);
-            if (mapped < 0) {
+            // (Nor is the name it has in a mount namespace.)
+            const bool named = path[0] == '/' && mount_staging_point_len(path, strlen(path)) != 0;
+            if (mapped < 0 || named) {
                 // The master is not back YET, or not in the image at all,
                 // and only the end of the restore can tell which
                 // (ckpt_restore_pending_ttys). Deciding here gave an
@@ -181,6 +198,7 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
                         &st->pending_ttys[st->pending_tty_count - 1];
                 p->pty_slave = true;
                 p->set = (uint32_t) (set - st->sets);
+                p->path = named ? strdup(path) : NULL;
                 CKPT_TRACE("  fd %u: the master of pts %llu is not back yet; "
                            "after every task\n", cf.fd,
                            (unsigned long long) cf.offset);
@@ -281,7 +299,15 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
                            (unsigned long long) cf.offset, -qerr);
             }
         } else {
-            sock = sock_ckpt_rebuild(&desc, &sock_err);
+            // A name in a file system is as its own root has it.
+            struct fd *own_root = current->fs->root, *root = NULL;
+            if (desc.domain == AF_LOCAL_ && st->root[0] == '/' && st->root[1] != '\0' &&
+                    !IS_ERR(root = ckpt_open_dir(st->root)))
+                current->fs->root = root;
+            sock = sock_ckpt_rebuild(&desc, path, &sock_err);
+            current->fs->root = own_root;
+            if (root != NULL && !IS_ERR(root))
+                fd_close(root);
         }
         free(queued);
         if (sock == NULL) {
@@ -358,7 +384,8 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
             return _EINVAL;
         fd = ckpt_open_deleted(&st->backings[cf.pipe_inode], ckpt_reopen_flags(cf.flags));
     } else {
-        fd = generic_open(path, ckpt_reopen_flags(cf.flags), 0);
+        // (What the path led to is what is wanted, be it a link itself.)
+        fd = generic_open_realroot(path, ckpt_reopen_flags(cf.flags) | (cf.flags & O_PATH_ ? O_NOFOLLOW_ : 0), 0);
     }
     if (IS_ERR(fd)) {
         // A descriptor that cannot be reopened DEGRADES. It does not take
@@ -404,7 +431,11 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
         if (ntsync_dev_fd_is(fd))
             ntsync_ckpt_dev_join(fd, dev);
     } else if (cf.kind == CKPT_FD_CHR && tun_fd_is(fd)) {
-        tun_ckpt_attach(fd, (int) cf.offset);
+        struct net_namespace *ns;
+        if (ckpt_ns_net(cf.offset >> 32, &ns))
+            tun_ckpt_attach(fd, ns, (int) (uint32_t) cf.offset);
+        if (ckpt_ns_net(cf.pipe_inode, &ns))
+            tun_ckpt_set_net_ns(fd, ns);
     } else {
         fd->offset = cf.offset;
     }
@@ -498,6 +529,7 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
     char cwd[MAX_PATH + 1] = {0}, root[MAX_PATH + 1] = {0}, exe[MAX_PATH + 1] = {0};
     if ((err = rd(f, cwd, rec->cwd_len)) < 0) return err;
     if ((err = rd(f, root, rec->root_len)) < 0) return err;
+    strcpy(st->root, root);
     if ((err = rd(f, exe, rec->exe_len)) < 0) return err;
     // An executable that is a memfd (struct ckpt_task's exe_memfd_len), rebuilt
     // now since it is next in the file, and bound where the path would be.
@@ -605,6 +637,10 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
     atomic_store(&current->group->exec_in_user_ns, rec->exec_in_user_ns != 0);
     atomic_store(&current->group->coredump_filter_diff, rec->coredump_filter_diff);
     atomic_store(&current->group->thp_disabled, rec->thp_disabled != 0);
+    current->group->child_subreaper = rec->child_subreaper != 0;
+    current->group->membarrier_private_expedited = rec->membarrier_private_expedited != 0;
+    current->oom_score_adj = rec->oom_score_adj;
+    rseq_ckpt_restore(current, rec->rseq_area, rec->rseq_len, rec->rseq_sig, rec->rseq_cpu);
     if (current->mm != NULL)
         atomic_store(&current->mm->mdwe, rec->mdwe);
     current->io_flusher = rec->io_flusher != 0;
@@ -821,7 +857,7 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
         if (old != NULL)
             fd_close(old);
     } else if (exe[0] == '/') {
-        struct fd *exe_fd = generic_open(exe, O_RDONLY_, 0);
+        struct fd *exe_fd = generic_open_realroot(exe, O_RDONLY_, 0);
         if (!IS_ERR(exe_fd)) {
             struct fd *old = mm->exefile;
             mm->exefile = exe_fd;
@@ -1398,6 +1434,7 @@ static void ckpt_restore_unwind(struct task **built, unsigned nbuilt,
         first->timed_restart_valid = TIMED_RESTART_NONE;
         first->restart_nohand_pending = false;
         first->restart_sys_pending = false;
+        ckpt_ns_leave(first);
         first->ckpt_restored = false;
         first->clear_tid = 0;
         first->robust_list = 0;
@@ -1434,6 +1471,7 @@ static int ckpt_restore_locked(const char *host_path) {
     struct ckpt_header h;
     struct task **built = NULL;
     unsigned nbuilt = 0;
+    uint64_t (*task_ns)[CKPT_TASK_NS] = NULL;
     // The boot this process made before trying the image, for undoing the
     // clocks if the image cannot be restored.
     extern time_t boot_time;
@@ -1500,6 +1538,7 @@ static int ckpt_restore_locked(const char *host_path) {
     // change the image does not describe.
     h.hostname[sizeof(h.hostname) - 1] = '\0';
     h.domainname[sizeof(h.domainname) - 1] = '\0';
+    boot_id_ckpt_restore(h.boot_id);
     if (h.hostname[0] != '\0')
         uts_set_boot_hostname(h.hostname);
     if (h.domainname[0] != '\0') {
@@ -1534,6 +1573,10 @@ static int ckpt_restore_locked(const char *host_path) {
            (long long) (stopped_ns / 1000000000),
            (long long) (stopped_ns / 1000000 % 1000));
 
+    // The namespaces, which all that follows is in.
+    if ((err = ckpt_ns_restore(f, h.ns_size)) < 0)
+        goto out;
+
     // The tmpfs trees, before anything reads a task record: a restored
     // descriptor on /run/... is reopened by path, and a socket rebuilt by
     // sock_ckpt_rebuild binds a name whose directory has to exist.
@@ -1541,7 +1584,8 @@ static int ckpt_restore_locked(const char *host_path) {
     if ((err = ckpt_mounts_read(f, h.n_mounts, &mounts_in)) < 0)
         goto out;
     ckpt_mounts_await(&mounts_in);
-    ckpt_mounts_put_back(&mounts_in, false);
+    mounts_adopt(mounts_in.saved, mounts_in.count);
+    ckpt_mounts_put_back(&mounts_in, false, true);
     // The cgroups, which a descriptor or a working directory can be on.
     if (h.cgroups_size > CKPT_CGROUPS_MAX) {
         err = _EINVAL;
@@ -1557,6 +1601,8 @@ static int ckpt_restore_locked(const char *host_path) {
         if (err < 0)
             goto out;
     }
+    if ((err = ckpt_ns_make_cgroups()) < 0)
+        goto out;
     // The semaphores and message queues, which wait for the processes that have
     // something to undo.
     if (h.sysv_size > CKPT_SYSV_MAX) {
@@ -1607,15 +1653,17 @@ static int ckpt_restore_locked(const char *host_path) {
         err = net_nf_ckpt_restore(links, (size_t) h.rules_size);
     if (err < 0)
         goto out;
-    if ((err = ckpt_tmpfs_restore(f, h.n_tmpfs)) < 0)
+    if ((err = ckpt_tmpfs_restore(f, h.n_tmpfs, &mounts_in)) < 0)
         goto out;
-    ckpt_mounts_put_back(&mounts_in, true);
+    ckpt_mounts_put_back(&mounts_in, true, true);
+    mounts_put_back_ids();
     // Then what the tasks share: some of it is files in those trees.
     if ((err = ckpt_restore_backings(f, h.n_backings, &st)) < 0)
         goto out;
 
     built = calloc(h.n_tasks, sizeof(*built));
-    if (built == NULL) { err = _ENOMEM; goto out; }
+    task_ns = calloc(h.n_tasks, sizeof(*task_ns));
+    if (built == NULL || task_ns == NULL) { err = _ENOMEM; goto out; }
 
     struct task *first = current;
     for (uint32_t i = 0; i < h.n_tasks; i++) {
@@ -1692,6 +1740,7 @@ static int ckpt_restore_locked(const char *host_path) {
         task->ckpt_syscalls_traced = 0;
         task->start_time_ticks = rec.start_time_ticks;
         task_usage_ckpt_load(task, rec.departed || rec.zombie, &rec.usage);
+        memcpy(task_ns[nbuilt], rec.ns, sizeof(rec.ns));
         built[nbuilt++] = task;
 
         if (rec.departed) {
@@ -1798,6 +1847,10 @@ static int ckpt_restore_locked(const char *host_path) {
     ckpt_restore_fifos(&st);
     // Before the epoll registrations: an event loop may be watching the very
     // descriptor that was waiting for its terminal (tmux's is).
+    // (Which may be known by a name in a mount namespace.)
+    ckpt_mounts_of_ttys(&mounts_in, &st);
+    ckpt_mounts_put_back(&mounts_in, true, false);
+    mounts_put_back_ids();
     ckpt_restore_pending_ttys(&st);
     if ((err = ckpt_restore_epoll_regs(f, &h, &st)) < 0)
         goto out;
@@ -1806,6 +1859,11 @@ static int ckpt_restore_locked(const char *host_path) {
     // Last, with nothing left to open by a path from the machine's root.
     if ((err = ckpt_restore_dirs(&st, built, nbuilt)) < 0)
         goto out;
+    // And from here on each may do what it may do in its namespaces.
+    for (unsigned i = 0; i < nbuilt; i++)
+        if ((err = ckpt_ns_enter(built[i], task_ns[i])) < 0)
+            goto out;
+    ckpt_ns_number_tasks();
     // Everyone back in their cgroups, before any of them runs: one of a frozen
     // cgroup stops where it would have been stopped.
     for (unsigned i = 0; i < n_members; i++) {
@@ -1965,6 +2023,8 @@ out:
             if (!st.sockpairs[i].claimed[e] && st.sockpairs[i].end[e] != NULL)
                 fd_close(st.sockpairs[i].end[e]);
     free(st.sockpairs);
+    for (uint32_t i = 0; i < st.pending_tty_count; i++)
+        free(st.pending_ttys[i].path);
     free(st.pending_ttys);
     for (uint32_t i = 0; i < st.timers_count; i++)
         free(st.timers[i].posix);
@@ -2003,6 +2063,10 @@ out:
             current->start_time_ticks = 0;   // init, again: born at boot
     }
     free(built);
+    free(task_ns);
+    mq_ckpt_restore_done(err < 0);
+    mounts_put_back_done();
+    ckpt_ns_done();
     fclose(f);
     return err;
 }

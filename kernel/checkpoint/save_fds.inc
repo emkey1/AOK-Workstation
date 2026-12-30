@@ -65,9 +65,16 @@ static int ckpt_describe_anon(struct ckpt_saved_fd *s) {
         unsigned nstype = 0;
         void *nsref;
         proc_ns_fd_info(s->fd, &nstype, &nsref);
-        uint32_t kind = nstype;
-        len = sizeof(kind);
-        blob = ckpt_memdup(&kind, len);
+        const uint64_t which[2] = {nstype, ckpt_ns_number_of(nstype, nsref)};
+        len = sizeof(which);
+        blob = ckpt_memdup(which, len);
+        break;
+    }
+    case CKPT_FD_MQUEUE: {
+        struct mq_fd_ckpt d;
+        mq_fd_ckpt_describe(s->fd, &d);
+        len = sizeof(d);
+        blob = ckpt_memdup(&d, len);
         break;
     }
     case CKPT_FD_LANDLOCK:

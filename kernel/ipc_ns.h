@@ -79,5 +79,6 @@ void msg_ns_teardown(struct ipc_namespace *ns);
 // namespace has had, from the range Linux's nsfs hands out after the initial
 // namespaces' (kernel/ipc_ns.c).
 unsigned long ns_alloc_inum(void);
+#define NS_INUM_FIRST_PRIVATE 4026532200ul
 
 #endif

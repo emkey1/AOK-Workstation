@@ -128,6 +128,9 @@ struct statbuf;
 // search what the file is in. runc's container starts as its own user by opening
 // a FIFO in a directory that is root's alone. The file's own permissions are asked.
 #define N_IN_HAND 65536
+// N_MOUNT_POINT: what is mounted, mounted on, moved or unmounted, which is in view: a
+// working directory under a mount is then what is over it (mount_dir_covered).
+#define N_MOUNT_POINT 131072
 
 // Normalizes the path specified and writes the result into the out buffer.
 //

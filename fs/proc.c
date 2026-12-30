@@ -309,6 +309,7 @@ static struct fd *proc_open(struct mount *UNUSED(mount), const char *path, int f
 }
 
 void proc_mountinfo_notify_changed(void) {
+    mounts_changed();
     lock(&mountinfo_fds_lock, 0);
     struct fd *fd;
     list_for_each_entry(&mountinfo_fds, fd, proc.mountinfo_link)

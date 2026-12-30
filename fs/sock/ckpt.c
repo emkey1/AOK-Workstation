@@ -1,4 +1,6 @@
 #include "fs/sock/sock_internal.h"
+#include "fs/net_stack.h"
+#include "kernel/ns_ckpt.h"
 
 // A socket is described well enough to be BUILT again, never photographed --
 // the host object belongs to this process and does not outlive it. On iOS it
@@ -248,6 +250,14 @@ void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc)
     }
 }
 
+struct net_namespace *sock_ckpt_net_ns(const struct fd *fd) {
+    return fd->ops == &socket_fdops ? fd->socket.net_ns : NULL;
+}
+
+const char *sock_ckpt_name_at(const struct fd *fd) {
+    return fd->ops == &socket_fdops && fd->socket.domain == AF_LOCAL_ ? fd->socket.unix_name_at : NULL;
+}
+
 int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
     if (sock == NULL || sock->ops != &socket_fdops)
         return _EINVAL;
@@ -260,6 +270,7 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
         out->nonblock = (flags >= 0 && (flags & O_NONBLOCK)) ? 1 : 0;
     }
     sock_ckpt_capture_options(sock, out);
+    out->net_ns = sock->socket.net_ns != NULL ? sock->socket.net_ns->inode : 0;
 
     // Netlink is emulated end to end (real_fd < 0), so there is no host object
     // to have lost and the rebuild is exact -- port id included, because that
@@ -302,6 +313,13 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
         unlock(&peer_lock);
         if (peer != NULL)
             return 0;
+        // One whose other end has closed. An accepted one has its listener's name, and
+        // bound again it would be what that name reaches, and the listener not:
+        // dockerd's API was gone after a restore.
+        if (sock->socket.type != SOCK_DGRAM_ && sock->socket.unix_peer_known && !sock->socket.listening) {
+            out->state = SOCK_CKPT_HUNGUP;
+            return 0;
+        }
     }
     // Connected: the far end is a process somewhere else, which will not be
     // there on the way back.
@@ -347,7 +365,9 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
             memcpy(path, sock->socket.unix_name, name_len);
             path[name_len] = '\0';
             struct statbuf st;
-            if (generic_statat(AT_PWD, path, &st, AT_SYMLINK_NOFOLLOW_) >= 0 &&
+            const char *at = sock->socket.unix_name_at;
+            if ((at != NULL ? generic_lstat_realroot(at, &st) :
+                        generic_statat(AT_PWD, path, &st, AT_SYMLINK_NOFOLLOW_)) >= 0 &&
                     S_ISSOCK(st.mode)) {
                 out->node_known = 1;
                 out->node_mode = st.mode & 07777;
@@ -362,7 +382,24 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
         return 0;
     }
 
-    if (net_main_ckpt_addr(sock, out->addr, &out->addr_len)) {
+    if (sock_net_private_inet(sock)) {
+        // One of a private namespace's: what it is bound to is in the kernel alone.
+        out->net_emul = sock->socket.net_emul;
+        out->net_icmp = sock->socket.net_emul_icmp;
+        out->net_icmp_filter = sock->socket.net_emul_icmp_filter;
+        out->net_v6only = sock->socket.net_emul_v6only;
+        if (sock->socket.net_emul_peer_set && !sock->socket.net_emul_icmp) {
+            out->state = SOCK_CKPT_HUNGUP;
+            return 0;
+        }
+        out->state = SOCK_CKPT_FRESH;
+        if (sock->socket.bind_deferred) {
+            out->addr_len = sock->socket.deferred_addr_len < sizeof(out->addr) ?
+                sock->socket.deferred_addr_len : sizeof(out->addr);
+            memcpy(out->addr, sock->socket.deferred_addr, out->addr_len);
+            out->state = sock->socket.listening ? SOCK_CKPT_LISTEN : SOCK_CKPT_BOUND;
+        }
+    } else if (net_main_ckpt_addr(sock, out->addr, &out->addr_len)) {
         out->by_tun = 1;
         out->state = sock->socket.listening ? SOCK_CKPT_LISTEN : SOCK_CKPT_BOUND;
     } else if (sock->socket.bind_deferred) {
@@ -482,7 +519,23 @@ static void sock_ckpt_make_parents(const char *path) {
     }
 }
 
-static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, int *err) {
+// The directory `at` is in, made the working one, so that its last component alone
+// names it. The one there was, or NULL if it is not there.
+static struct fd *sock_ckpt_enter_parent(const char *at) {
+    char dir[MAX_PATH];
+    const char *slash = strrchr(at, '/');
+    if (slash == NULL || slash[1] == '\0' || (size_t) (slash - at) >= sizeof(dir))
+        return NULL;
+    snprintf(dir, sizeof(dir), "%.*s", slash == at ? 1 : (int) (slash - at), at);
+    struct fd *parent = generic_open_realroot(dir, O_RDONLY_ | O_DIRECTORY_, 0);
+    if (IS_ERR(parent))
+        return NULL;
+    struct fd *was = current->fs->pwd;
+    current->fs->pwd = parent;
+    return was;
+}
+
+static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, const char *at, int *err) {
     int real_domain = sock_family_to_real((int) desc->domain);
     int real_type = sock_type_to_real((int) desc->type, (int) desc->protocol);
     if (real_domain < 0 || real_type < 0 || desc->addr_len == 0 ||
@@ -514,6 +567,12 @@ static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, int 
 
     uint32_t socket_id;
     int e;
+    // Where it was, which its name may not lead to now: that can be relative, or by a
+    // descriptor (conmon's is /proc/self/fd/<n>/attach). With no such directory, as named.
+    const char *name = path;
+    struct fd *pwd = path[0] != '\0' && at[0] != '\0' ? sock_ckpt_enter_parent(at) : NULL;
+    if (pwd != NULL)
+        name = strrchr(at, '/') + 1;
     if (path[0] != '\0') {
         // The directory the socket lives in may not exist yet.
         //
@@ -524,16 +583,28 @@ static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, int 
         // the daemon that owns the socket would have made the directory itself
         // before binding. Recreated here for the same reason, one component at
         // a time.
-        sock_ckpt_make_parents(path);
+        if (pwd == NULL)
+            sock_ckpt_make_parents(path);
         struct statbuf stale = {};
-        if (generic_statat(AT_PWD, path, &stale, 0) >= 0 &&
+        if (generic_statat(AT_PWD, name, &stale, AT_SYMLINK_NOFOLLOW_) >= 0 &&
                 (stale.mode & S_IFMT) == S_IFSOCK)
-            generic_unlinkat(AT_PWD, path);
-        e = unix_socket_get(path, fd, &socket_id, NULL);
+            generic_unlinkat(AT_PWD, name);
+        e = unix_socket_get(name, fd, &socket_id, NULL);
     } else {
         // An abstract name has no filesystem node to be stale; it is simply
         // taken again.
         e = unix_abstract_get(path + 1, path_size - 1, fd, &socket_id, NULL);
+    }
+    // The node as the daemon left it, not as the replayed bind made it.
+    // Ownership first: that is the order chown(2) then chmod(2) leave it in.
+    if (e >= 0 && path[0] != '\0' && desc->node_known) {
+        generic_setattrat(AT_PWD, name, make_attr(uid, (uid_t_) desc->node_uid), false);
+        generic_setattrat(AT_PWD, name, make_attr(gid, (uid_t_) desc->node_gid), false);
+        generic_setattrat(AT_PWD, name, make_attr(mode, (mode_t_) desc->node_mode), false);
+    }
+    if (pwd != NULL) {
+        fd_close(current->fs->pwd);
+        current->fs->pwd = pwd;
     }
     if (e < 0) {
         sock_ckpt_note_failure(desc, "name", -e);
@@ -543,13 +614,6 @@ static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, int 
     }
     fd->socket.unix_name_len = (unsigned) path_size;
     memcpy(fd->socket.unix_name, path, path_size);
-    // The node as the daemon left it, not as the replayed bind made it.
-    // Ownership first: that is the order chown(2) then chmod(2) leave it in.
-    if (path[0] != '\0' && desc->node_known) {
-        generic_setattrat(AT_PWD, path, make_attr(uid, (uid_t_) desc->node_uid), false);
-        generic_setattrat(AT_PWD, path, make_attr(gid, (uid_t_) desc->node_gid), false);
-        generic_setattrat(AT_PWD, path, make_attr(mode, (mode_t_) desc->node_mode), false);
-    }
 
     struct sockaddr_un un = {};
     size_t host_len = 0;
@@ -589,7 +653,7 @@ static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, int 
     return fd;
 }
 
-int sock_ckpt_rebuild_pair(const struct sock_ckpt_desc *desc,
+static int sock_ckpt_rebuild_pair_here(const struct sock_ckpt_desc *desc,
                            struct fd **end0, struct fd **end1) {
     *end0 = *end1 = NULL;
     int real_domain = sock_family_to_real((int) desc->domain);
@@ -634,6 +698,12 @@ int sock_ckpt_rebuild_pair(const struct sock_ckpt_desc *desc,
 }
 
 void sock_ckpt_apply_pair_end(struct fd *sock, const struct sock_ckpt_desc *desc) {
+    // (The ends of one connected through a file can be in different ones.)
+    struct net_namespace *ns, *was = sock->socket.net_ns;
+    if (ckpt_ns_net(desc->net_ns, &ns) && ns != was) {
+        sock->socket.net_ns = net_ns_retain(ns);
+        net_ns_release(was);
+    }
     lock(&peer_lock, 0);
     sock->socket.unix_cred.pid = desc->cred_pid;
     sock->socket.unix_cred.uid = desc->cred_uid;
@@ -832,9 +902,48 @@ int sock_ckpt_requeue(struct fd *from_peer, const char *blob, size_t len) {
     return err;
 }
 
-struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, int *err) {
-    *err = 0;
-    sock_ckpt_failure[0] = '\0';
+// An inet socket of a private network namespace's, which is `current`'s for now.
+static struct fd *sock_ckpt_rebuild_private(const struct sock_ckpt_desc *desc, int *err) {
+    struct fd *fd = sock_net_private_new((int) desc->domain, (int) desc->type, (int) desc->protocol,
+                                         desc->net_icmp != 0);
+    if (IS_ERR(fd)) {
+        *err = (int) PTR_ERR(fd);
+        return NULL;
+    }
+    fd->socket.net_emul_v6only = desc->net_v6only != 0;
+    fd->socket.net_emul_icmp_filter = desc->net_icmp_filter;
+    // (Before the bind, which it decides about.)
+    memcpy(fd->socket.so_bindtodevice, desc->own.device, sizeof(fd->socket.so_bindtodevice));
+    fd->socket.reuseaddr = desc->own.reuseaddr != 0;
+    fd->socket.reuseport = desc->own.reuseport != 0;
+    int e = 0;
+    if (desc->addr_len != 0) {
+        char addr[SOCK_CKPT_ADDR_MAX];
+        memcpy(addr, desc->addr, sizeof(addr));
+        e = sock_net_private_bind(fd, addr, desc->addr_len);
+    }
+    if (e == 0 && desc->state == SOCK_CKPT_LISTEN) {
+        if (listen(fd->real_fd, desc->backlog > 0 ? (int) desc->backlog : 1) < 0)
+            e = errno_map();
+        net_emul_listening(fd);
+        fd->socket.listening = true;
+        fd->sockrestart.backlog = (int) desc->backlog;
+    }
+    if (e < 0) {
+        sock_ckpt_note_failure(desc, "bind", EADDRNOTAVAIL);
+        printk("WARNING: checkpoint: rebinding a socket of a private network failed: %d\n", e);
+        fd_close(fd);
+        return sock_ckpt_hungup_fd(desc, err);
+    }
+    if (desc->nonblock) {
+        int flags = fcntl(fd->real_fd, F_GETFL);
+        if (flags >= 0)
+            fcntl(fd->real_fd, F_SETFL, flags | O_NONBLOCK);
+    }
+    return fd;
+}
+
+static struct fd *sock_ckpt_rebuild_here(const struct sock_ckpt_desc *desc, const char *at, int *err) {
     if (desc->state == SOCK_CKPT_NETLINK) {
         struct fd *fd = adhoc_fd_create(&socket_fdops);
         if (fd == NULL) {
@@ -853,13 +962,17 @@ struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, int *err) {
         fd->socket.netlink_port_id = desc->netlink_port_id != 0
                 ? desc->netlink_port_id : netlink_next_port_id();
         fd->socket.netlink_groups = desc->netlink_groups;
-        netlink_notify_register(fd);
+        fd->socket.net_ns = net_ns_retain(current_net_ns());
+        if (fd->socket.net_ns == NULL) // (as sys_socket has it)
+            netlink_notify_register(fd);
         return fd;
     }
     if (desc->state == SOCK_CKPT_HUNGUP)
         return sock_ckpt_hungup_fd(desc, err);
     if (desc->domain == AF_LOCAL_)
-        return sock_ckpt_rebuild_unix(desc, err);
+        return sock_ckpt_rebuild_unix(desc, at, err);
+    if (desc->net_emul)
+        return sock_ckpt_rebuild_private(desc, err);
 
     int real_domain = sock_family_to_real((int) desc->domain);
     int real_type = sock_type_to_real((int) desc->type, (int) desc->protocol);
@@ -884,6 +997,10 @@ struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, int *err) {
 #endif
     // Before the bind, which it decides about: an IPv6 port alone, or IPv4's too.
     host_option_put(s, 0, desc);
+    // The rules are there already, and one may have had the port listened to.
+    if (desc->addr_len != 0 && (desc->domain == AF_INET_ || desc->domain == AF_INET6_))
+        net_stack_publish_yield(desc->type == SOCK_STREAM_,
+                net_main_port((const struct sockaddr_storage *) desc->addr), 0);
     if (desc->addr_len != 0 && !desc->by_tun &&
             bind(s, (const struct sockaddr *) desc->addr,
                  (socklen_t) desc->addr_len) < 0) {
@@ -930,4 +1047,30 @@ struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, int *err) {
     if (desc->state == SOCK_CKPT_LISTEN || (desc->state == SOCK_CKPT_BOUND && desc->type == SOCK_DGRAM_))
         net_main_open(fd);
     return fd;
+}
+
+// Each in the namespace it was in, which everything that makes a socket reads off the
+// task: the restore's, for as long as it takes.
+struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, const char *at, int *err) {
+    *err = 0;
+    sock_ckpt_failure[0] = '\0';
+    struct net_namespace *ns, *own = current->net_ns;
+    if (!ckpt_ns_net(desc->net_ns, &ns)) {
+        *err = _EINVAL;
+        return NULL;
+    }
+    current->net_ns = ns;
+    struct fd *fd = sock_ckpt_rebuild_here(desc, at, err);
+    current->net_ns = own;
+    return fd;
+}
+
+int sock_ckpt_rebuild_pair(const struct sock_ckpt_desc *desc, struct fd **end0, struct fd **end1) {
+    struct net_namespace *ns, *own = current->net_ns;
+    if (!ckpt_ns_net(desc->net_ns, &ns))
+        return _EINVAL;
+    current->net_ns = ns;
+    int err = sock_ckpt_rebuild_pair_here(desc, end0, end1);
+    current->net_ns = own;
+    return err;
 }

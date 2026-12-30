@@ -349,9 +349,9 @@ static int mount_bind_same_kind(const char *source, const char *point, bool want
     if (want_dir ? !S_ISDIR(stat.mode) : !S_ISREG(stat.mode))
         return want_dir ? _ENOTDIR : _EINVAL;
     char norm_source[MAX_PATH], norm_point[MAX_PATH];
-    if ((err = path_normalize(AT_PWD, source, norm_source, N_SYMLINK_FOLLOW)) < 0)
+    if ((err = path_normalize(AT_PWD, source, norm_source, N_SYMLINK_FOLLOW | N_MOUNT_POINT)) < 0)
         return err;
-    if ((err = path_normalize(AT_PWD, point, norm_point, N_SYMLINK_FOLLOW)) < 0)
+    if ((err = path_normalize(AT_PWD, point, norm_point, N_SYMLINK_FOLLOW | N_MOUNT_POINT)) < 0)
         return err;
     int settings;
     int locked = mount_locked_flags_at(norm_source, &settings);
@@ -431,7 +431,7 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
         return err;
 
     char point[MAX_PATH];
-    err = path_normalize(AT_PWD, point_raw, point, N_SYMLINK_FOLLOW);
+    err = path_normalize(AT_PWD, point_raw, point, N_SYMLINK_FOLLOW | N_MOUNT_POINT);
     if (err < 0)
         return err;
     // A point inside a detached mount -- reachable only from a cwd or dirfd
@@ -483,7 +483,7 @@ dword_t sys_mount_guest(guest_addr_t source_addr, guest_addr_t point_addr, guest
         }
     }
     if ((flags & (MS_MOVE_ | MS_BIND_)) && !(flags & MS_REMOUNT_)) {
-        err = path_normalize(AT_PWD, source, op_source, N_SYMLINK_FOLLOW);
+        err = path_normalize(AT_PWD, source, op_source, N_SYMLINK_FOLLOW | N_MOUNT_POINT);
         if (err < 0)
             return err;
         // Nor is anything bound or moved out of one.
@@ -773,7 +773,7 @@ dword_t sys_umount2_guest(guest_addr_t target_addr, dword_t flags) {
         return path_err;
     char target[MAX_PATH];
     int err = path_normalize(AT_PWD, target_raw, target,
-            flags & UMOUNT_NOFOLLOW_ ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW);
+            N_MOUNT_POINT | (flags & UMOUNT_NOFOLLOW_ ? N_SYMLINK_NOFOLLOW : N_SYMLINK_FOLLOW));
     if (err < 0)
         return err;
     if (landlock_limits_files()) {
@@ -835,7 +835,7 @@ dword_t sys_pivot_root_guest(guest_addr_t new_root_addr, guest_addr_t put_old_ad
             return err;
         if (!S_ISDIR(stat.mode))
             return _ENOTDIR;
-        err = path_normalize(AT_PWD, raw[i], norm[i], N_SYMLINK_FOLLOW);
+        err = path_normalize(AT_PWD, raw[i], norm[i], N_SYMLINK_FOLLOW | N_MOUNT_POINT);
         if (err < 0)
             return err;
     }

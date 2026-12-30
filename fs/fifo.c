@@ -515,6 +515,19 @@ char *fifo_file_peek(struct fifo_file *fifo, size_t *len) {
     return out;
 }
 
+bool fifo_file_awaits_writer(struct fifo_file *fifo, struct fd *fd) {
+    lock_brief(&fifo->lock, 0);
+    bool awaits = fd->fifo_version == fifo->w_counter;
+    unlock(&fifo->lock);
+    return awaits;
+}
+
+void fifo_file_had_writer(struct fifo_file *fifo, struct fd *fd) {
+    lock_brief(&fifo->lock, 0);
+    fd->fifo_version = fifo->w_counter - 1;
+    unlock(&fifo->lock);
+}
+
 int fifo_file_prime(struct fifo_file *fifo, const char *buf, size_t len) {
     if (len == 0)
         return 0;

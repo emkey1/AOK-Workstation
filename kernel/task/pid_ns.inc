@@ -118,6 +118,27 @@ int pid_ns_number_task(struct task *task) {
     return 0;
 }
 
+pid_t_ pid_ns_ckpt_number(const struct pid_namespace *ns, pid_t_ pid) {
+    if (pid <= 0 || pid > MAX_PID || pid_empty(&pids[pid]))
+        return 0;
+    const pid_t_ nr = ns->nr_of[pid];
+    return nr > 0 && nr <= MAX_PID && ns->by_nr[nr] == pid ? nr : 0;
+}
+
+void pid_ns_ckpt_set_number(struct pid_namespace *ns, pid_t_ pid, pid_t_ nr) {
+    // (A process that was left out has none.)
+    if (pid <= 0 || pid > MAX_PID || nr <= 0 || nr > MAX_PID || pid_empty(&pids[pid]))
+        return;
+    struct pid *slot = &pids[pid];
+    ns->nr_of[pid] = nr;
+    ns->by_nr[nr] = pid;
+    if (slot->numbered_ns == NULL || pid_ns_in(ns, slot->numbered_ns)) {
+        struct pid_namespace *was = slot->numbered_ns;
+        slot->numbered_ns = pid_ns_retain(ns);
+        pid_ns_release(was);
+    }
+}
+
 bool pid_ns_in(const struct pid_namespace *ns, const struct pid_namespace *ancestor) {
     for (;;) {
         if (ns == ancestor)

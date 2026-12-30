@@ -35,7 +35,9 @@ static int ckpt_describe_fd(struct ckpt_saved_fd *s) {
     if (s->kind == CKPT_FD_NTSYNC_DEV)
         s->offset = ntsync_ckpt_dev_ident(s->fd);
     if (s->kind == CKPT_FD_CHR && tun_fd_is(s->fd))
-        s->offset = (uint64_t) tun_ckpt_index(s->fd);
+        // Its link, in the namespace that one is in now; and see the writer.
+        s->offset = ckpt_ns_number_of(CLONE_NEWNET_, tun_ckpt_link_ns(s->fd)) << 32 |
+            (uint32_t) tun_ckpt_index(s->fd);
     if (s->kind == CKPT_FD_PIPE) {
         // A read end carries the contents.
         if (!(s->fd->flags & O_WRONLY_)) {
@@ -189,6 +191,7 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
             .start_time_ticks = task->start_time_ticks,
         };
         task_usage_ckpt_save(task, as_killed, &z.usage);
+        z.ns[CKPT_NS_PID] = ckpt_ns_number_of(CLONE_NEWPID_, task->pid_ns);
         memcpy(z.comm, task->comm, sizeof(z.comm));
         CKPT_TRACE("save pid %d (ppid %d) %s: %s, exit code %#x\n",
                    z.pid, z.ppid, z.comm, departed ? "DEPARTED LEADER" : "ZOMBIE",
@@ -360,6 +363,11 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         .exec_in_user_ns = atomic_load(&task->group->exec_in_user_ns) ? 1 : 0,
         .coredump_filter_diff = atomic_load(&task->group->coredump_filter_diff),
         .thp_disabled = atomic_load(&task->group->thp_disabled) ? 1 : 0,
+        .child_subreaper = task->group->child_subreaper ? 1 : 0,
+        .membarrier_private_expedited = task->group->membarrier_private_expedited ? 1 : 0,
+        .oom_score_adj = task->oom_score_adj,
+        .rseq_area = task->rseq_area, .rseq_len = task->rseq_len, .rseq_sig = task->rseq_sig,
+        .rseq_cpu = task->rseq_cpu,
         .mdwe = task->mm != NULL ? atomic_load(&task->mm->mdwe) : 0,
         .io_flusher = task->io_flusher,
         .timer_slack = task->timer_slack,
@@ -499,6 +507,8 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
                    rec.tty_kind == CKPT_TTY_PTS ? rec.tty_path : "");
     }
 
+    for (unsigned k = 0; k < CKPT_NS_COUNT; k++)
+        rec.ns[k] = ckpt_ns_number_of(ckpt_ns_type[k], ckpt_ns_of_task(task, k));
     wr(w, &rec, sizeof(rec));
     wr(w, cwd, rec.cwd_len);
     wr(w, root, rec.root_len);
@@ -508,48 +518,6 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
     free(exe_memfd);
     if (rec.ngroups > 0)
         wr(w, task->groups, rec.ngroups * sizeof(*task->groups));
-    // A mount namespace of its own is not in an image: the task's files are
-    // recorded by where they are on their filesystems, and a restore would
-    // put it back in the machine's own tree -- out of whatever it had been
-    // confined to. Refuse rather than do that.
-    // Nor a user namespace: restored outside it, a task that was root only
-    // in a namespace of its own would be whatever its ids say on the machine.
-    if (task->user_ns != NULL && w->err == 0) {
-        ckpt_refuse("pid %d is in a user namespace of its own (a sandbox), which a "
-                    "saved session does not carry", task->pid);
-        w->err = _EBUSY;
-    }
-    // Nor a pid namespace: restored, the task would be an ordinary process
-    // among all the others, seeing them and seen.
-    if ((task->pid_ns != NULL || task->pid_ns_for_children != NULL) && w->err == 0) {
-        ckpt_refuse("pid %d is in a pid namespace of its own (a sandbox), which a "
-                    "saved session does not carry", task->pid);
-        w->err = _EBUSY;
-    }
-    // Nor a network namespace: restored, its sockets would be the machine's.
-    if (task->net_ns != NULL && w->err == 0) {
-        ckpt_refuse("pid %d is in a network namespace of its own (a sandbox), which a "
-                    "saved session does not carry", task->pid);
-        w->err = _EBUSY;
-    }
-    // Nor a cgroup namespace: restored, the task would see the whole hierarchy.
-    if (task->cgroup_ns != NULL && w->err == 0) {
-        ckpt_refuse("pid %d is in a cgroup namespace of its own (a sandbox), which a "
-                    "saved session does not carry", task->pid);
-        w->err = _EBUSY;
-    }
-    // Nor a time namespace: restored, the task's clocks would jump by the
-    // offset it had, under every deadline it holds.
-    if ((task->time_ns != NULL || task->time_ns_for_children != NULL) && w->err == 0) {
-        ckpt_refuse("pid %d is in a time namespace of its own (a sandbox), which a "
-                    "saved session does not carry", task->pid);
-        w->err = _EBUSY;
-    }
-    if (task->mnt_ns != NULL && w->err == 0) {
-        ckpt_refuse("pid %d is in a mount namespace of its own (a sandbox, or a "
-                    "service with private mounts), which a saved session does not carry", task->pid);
-        w->err = _EBUSY;
-    }
     if (rec.seccomp_nprogs > 0) {
         // The task is frozen, so no sibling's TSYNC can change the chain
         // between the count above and this.
@@ -649,9 +617,14 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
             .async_flags = (s->fd->async.on ? CKPT_ASYNC_ON : 0) |
                 (s->fd->async.owner_tid ? CKPT_ASYNC_TID : 0),
             .pipe_inode = s->kind == CKPT_FD_PIPE ? s->fd->stat.inode :
-                          s->kind == CKPT_FD_DELETED ? s->backing : 0,
+                          s->kind == CKPT_FD_DELETED ? s->backing :
+                          // A tun's descriptor: the namespace it was opened in.
+                          s->kind == CKPT_FD_CHR && tun_fd_is(s->fd) ?
+                              ckpt_ns_number_of(CLONE_NEWNET_, tun_ckpt_net_ns(s->fd)) : 0,
             .pipe_write_end = s->kind == CKPT_FD_PIPE &&
                     (s->fd->flags & O_WRONLY_) ? 1 : 0,
+            .fifo_awaits_writer = s->kind == CKPT_FD_FIFO &&
+                    fifo_file_awaits_writer(named_fifo_of(s->fd), s->fd) ? 1 : 0,
             .pipe_capacity = s->kind == CKPT_FD_PIPE ?
                     (uint32_t) fifo_file_capacity(s->fd->fifo) : 0,
         };
@@ -884,14 +857,13 @@ static bool ckpt_task_as_killed(struct task *t) {
 
 // Whether anything a task holds would refuse the save: the GPU or the Wayland
 // view's input, a memfd too large to carry, a descriptor with no restore
-// rule, secret memory (memfd_secret), or a namespace of its own
-// (ckpt_task_sandboxed). Asked while frozen, before anything is written. The
+// rule, or secret memory (memfd_secret). Asked while frozen, before anything is written. The
 // descriptors are gathered with a reference and the table lock dropped before any is asked,
 // as the writer does (asking one can walk every task's table). A refusal the
 // classifier records while answering is put back: this is a question, not the
 // save.
 static bool ckpt_task_unsaveable(struct task *task) {
-    if (ckpt_task_sandboxed(task) || mem_maps_secret(task->mem))
+    if (mem_maps_secret(task->mem))
         return true;
     struct fdtable *files = task->files;
     if (files == NULL)
@@ -1088,29 +1060,6 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
     struct guest_cpu_usage_saved cpu_usage;
     guest_cpu_usage_save(&cpu_usage);
 
-    // A mount another was mounted over is not in an image either: a restore
-    // makes the mounts it knows of in an order of its own, and the one
-    // underneath would be gone for good when the one over it is unmounted.
-    lock(&mounts_lock, 0);
-    char covered_at[MAX_PATH] = "";
-    struct mount *covered;
-    list_for_each_entry(&mounts, covered, mounts) {
-        // The initial namespace's tree only: a mount namespace's own region
-        // goes with its tasks, which are refused or left out below.
-        if (covered->covered_by != 0 && !covered->lazy_umount && covered->covered_point != NULL &&
-                covered->point != NULL && mnt_ns_has_point(&init_mnt_ns, covered->point)) {
-            snprintf(covered_at, sizeof(covered_at), "%s", covered->covered_point);
-            break;
-        }
-    }
-    unlock(&mounts_lock);
-    if (covered_at[0] != '\0') {
-        ckpt_thaw_all();
-        ckpt_refuse("the mount at %s has another mounted over it, which a saved "
-                    "session does not carry", covered_at);
-        return _EBUSY;
-    }
-
     // Zombies and departed leaders included: the ordinary collection skips
     // both, and every zombie in a session used to be lost at a save.
     struct task_snapshot snap = {0};
@@ -1154,8 +1103,18 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
     ckpt_left_out = 0;
     ckpt_left_out_note[0] = '\0';
     ckpt_as_killed_count = 0;
-    if (flags & CKPT_SAVE_LEAVE_OUT)
+    // (Asked of a descriptor: is what it is in saved?)
+    int ns_err = ckpt_ns_collect(snap.tasks, snap.count);
+    if ((flags & CKPT_SAVE_LEAVE_OUT) && ns_err == 0) {
         ckpt_leave_out(&snap);
+        ns_err = ckpt_ns_collect(snap.tasks, snap.count);
+    }
+    if (ns_err < 0) {
+        task_snapshot_release(&snap);
+        ckpt_thaw_all();
+        ckpt_refuse("could not list the namespaces (%d)", -ns_err);
+        return ns_err;
+    }
     // The freeze let a task blocked in the GPU renderer through unparked; one
     // the image is about to describe must not still be running.
     for (unsigned i = 0; i < snap.count; i++) {
@@ -1264,6 +1223,7 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
     lock(&init_uts_ns.lock, 0);
     snprintf(h.hostname, sizeof(h.hostname), "%s", init_uts_ns.hostname);
     snprintf(h.domainname, sizeof(h.domainname), "%s", init_uts_ns.domainname);
+    boot_id_ckpt_save(h.boot_id);
     unlock(&init_uts_ns.lock);
     h.root_identity = ckpt_running_root(h.root_name, sizeof(h.root_name));
     // Written now and rewritten at the end: the page count and the stdio kind
@@ -1272,9 +1232,14 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
     long header_at = ftell(f);
     wr(&w, &h, sizeof(h));
 
+    // What everything after it names by number.
+    err = ckpt_ns_save(&w, &h.ns_size);
+    if (err < 0)
+        ckpt_refuse("could not write the namespaces (%d)", -err);
+
     // Before the tasks, because their descriptors name these paths and the
     // reopen on the far side needs the tree to already be there.
-    if (w.err == 0) {
+    if (err == 0 && w.err == 0) {
         int merr = ckpt_mounts_save(&w, &h.n_mounts);
         if (merr < 0) {
             ckpt_refuse("could not write the list of mounts (%d)", -merr);
@@ -1297,7 +1262,7 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
     if (err == 0 && w.err == 0) {
         char *sysv;
         size_t size;
-        int serr = sysv_ckpt_save(&sysv, &size);
+        int serr = sysv_ckpt_save(ckpt_ns_saved.ipc, ckpt_ns_saved.n_ipc, &sysv, &size);
         if (serr == 0 && size > CKPT_SYSV_MAX) {
             free(sysv);
             serr = _E2BIG;
@@ -1355,7 +1320,7 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
     if (err == 0 && w.err == 0) {
         char *rules = NULL;
         size_t size = 0;
-        int nerr = net_nf_ckpt_save(&rules, &size);
+        int nerr = net_nf_ckpt_save(ckpt_ns_saved.net, ckpt_ns_saved.n_net, &rules, &size);
         if (nerr < 0) {
             ckpt_refuse("could not write the packet filter's rules (%d)", -nerr);
             err = nerr;
@@ -1526,6 +1491,7 @@ static int ckpt_save(const char *host_path, unsigned flags) {
         return _EBUSY;
     }
     int err = ckpt_save_locked(host_path, flags);
+    ckpt_ns_saved_free();
     pthread_mutex_unlock(&ckpt_save_lock);
     return err;
 }

@@ -95,11 +95,11 @@ Cgroup and time namespaces are new in 579.
 - **A sandbox counts against your process limit.** `RLIMIT_NPROC` (`ulimit
   -u`) is charged at every level up to the machine, against the limit the
   sandbox's creator had, so raising it inside buys nothing.
-- **A sandbox is not in a saved session.** A plain save refuses while any
-  process is in a namespace of its own — that includes a container, and a systemd
-  root whose services use private mounts. (The machine's own links, bridges and
-  rules are saved.) **Save Anyway**, and the automatic save, leave
-  such processes out and save the rest (562). See [suspend.md](suspend.md).
+- **A sandbox is in a saved session**, from the build after 581: its processes, with
+  their namespaces, mounts, network links and firewall rules, are as they were. That goes
+  for containers, and for a systemd root whose services use private mounts. Up to 581 a
+  plain save refused, and **Save Anyway** and the automatic save left such processes out
+  (562). See [suspend.md](suspend.md).
 - **`/AOK/fixes/codex` now undoes itself.** Before 559 it turned Codex's
   sandbox off; run on a newer build it takes that line out again. See
   [roots.md](roots.md).

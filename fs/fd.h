@@ -192,6 +192,9 @@ struct fd {
             // What its maker was under, for a caller that may reach only the
             // abstract sockets of its own sandbox (kernel/landlock.h).
             struct landlock_domain *landlock;
+            // And where that is from the machine's root, however it was named (relative,
+            // by /proc/self/fd, in a mount namespace): a checkpoint binds it there again.
+            char *unix_name_at;
             uint8_t unix_name_len;
             char unix_name[UNIX_NAME_MAX_];
             struct fd *unix_peer; // locked by peer_lock, for simplicity
@@ -655,6 +658,12 @@ struct fd {
     // descriptor, by the ID of its top, or 0. Closing it takes the tree apart if
     // nothing has placed it (mount_tree_dissolve). At the end, as mnt_id.
     int owned_mount;
+    // What leads into this directory while something is mounted over it, a reference,
+    // and how many changes there had been to the mounts when that was last asked
+    // (mount_dir_covered). At the end, as mnt_id.
+    struct mount *aside;
+    bool aside_used;
+    unsigned aside_asked;
     // The description was opened under Landlock rules that do not let it be
     // truncated, or be asked a device's ioctls (kernel/landlock.c). It keeps
     // that whoever holds it.

@@ -106,6 +106,16 @@
 #include "fs/net_vif.h"
 #include "fs/tun.h"
 #include "fs/sock_ckpt.h"
+#include "kernel/ns_ckpt.h"
+#include "kernel/rseq.h"
+#include "kernel/mnt_ns.h"
+#include "kernel/user_ns.h"
+#include "kernel/pid_ns.h"
+#include "kernel/net_ns.h"
+#include "kernel/ipc_ns.h"
+#include "kernel/time_ns.h"
+#include "kernel/uts.h"
+#include "kernel/cgroup.h"
 #include "fs/real.h"
 #include "fs/fifo.h"
 #include "kernel/anonfd_ckpt.h"
@@ -115,7 +125,7 @@
 #include "util/sync.h"
 
 #define CKPT_MAGIC "AOKCKPT"
-#define CKPT_VERSION 40  // 40: whose calls a seccomp filter was written for; 39: every link of the machine's own network, and the packet filter's rules; 38: the devices a cgroup may use; 37: the machine's own tuns, and which descriptor has which; 36: threaded cgroups; 35: PR_SET_MDWE and PR_SET_IO_FLUSHER; 34: what /proc/stat says the machine has used; 33: what each task has used, and the deadline of any timed wait; 32: the timer slack, and what was written under /proc/sys; 31: coredump_filter; 30: fanotify; 29: Landlock, and the inode numbers of a tmpfs; 28: pids.max and its counts, sealed memory; 27: cgroups, and who is in them; 26: a tmpfs file's extended attributes and ACLs; 25: the mounts a program made, and a chroot is still one after a restore; 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
+#define CKPT_VERSION 41  // 41: namespaces of a program's own, with what is in them, and mounts that are covered or let go of; 40: whose calls a seccomp filter was written for; 39: every link of the machine's own network, and the packet filter's rules; 38: the devices a cgroup may use; 37: the machine's own tuns, and which descriptor has which; 36: threaded cgroups; 35: PR_SET_MDWE and PR_SET_IO_FLUSHER; 34: what /proc/stat says the machine has used; 33: what each task has used, and the deadline of any timed wait; 32: the timer slack, and what was written under /proc/sys; 31: coredump_filter; 30: fanotify; 29: Landlock, and the inode numbers of a tmpfs; 28: pids.max and its counts, sealed memory; 27: cgroups, and who is in them; 26: a tmpfs file's extended attributes and ACLs; 25: the mounts a program made, and a chroot is still one after a restore; 24: shared memory travels once and comes back shared, deleted files with their contents, empty pages not at all; 23: an executable that is a memfd travels as one; 22: a memfd's identity and position; 21: the capability bounding set; 20: NX -- 64-bit guests return from signals through a [sigpage], and the personality; 19: seccomp mode and filters, dumpable; 18: a queued signal says whether it is a POSIX timer's own; 17: no_new_privs; 16: the executable behind /proc/<pid>/exe, capabilities, supplementary groups; 15: the root it was saved from; 14: timers, queued signals, the deadline a frozen wait carries; timerfd as a deadline; 13: the guest's clocks, task start times, timerfd guest clock; 12: a terminal record names its terminal; 11: socket options and unix node attributes; 10: threads and shared objects; 9: socket pairs; 8: anon fds + epoll section; 7: pty slave owner; 6: tmpfs contents; 4: ckpt_task.native_standin_child
                          // 5: ckpt_map.kind, reservations saved as reservations
 // How long the freezer waits for a task to reach a syscall boundary.
 //
@@ -171,9 +181,8 @@ enum ckpt_fd_kind {
     // its filesystem -- with whatever was buffered in it following the record.
     CKPT_FD_FIFO,
     // A namespace fd (an open /proc/<pid>/ns/* link): which kind, a uint32
-    // CLONE_NEW* after the record. Rebuilt on the system's namespace of that
-    // kind -- the only one there is, except for a private UTS or IPC
-    // namespace, which is refused.
+    // CLONE_NEW* after the record. Rebuilt on that namespace, which is in the image
+    // if it is not the machine's (kernel/checkpoint/namespaces.inc).
     CKPT_FD_NSFS,
     // /dev/ntsync, reopened by its path and joined to its instance (`offset`
     // says which), and one of that instance's objects, rebuilt from the
@@ -190,6 +199,8 @@ enum ckpt_fd_kind {
     CKPT_FD_FANOTIFY,
     // A program of a cgroup's devices, described after the record (kernel/bpf.h).
     CKPT_FD_BPF_PROG,
+    // A POSIX message queue: a struct mq_fd_ckpt after the record.
+    CKPT_FD_MQUEUE,
 };
 
 // Which KIND of terminal a process's standard streams were on. The two are
@@ -265,6 +276,7 @@ static const char *ckpt_kind_name(uint32_t kind) {
         case CKPT_FD_DELETED: return "gone";
         case CKPT_FD_LANDLOCK: return "llock";
         case CKPT_FD_BPF_PROG: return "bpf";
+        case CKPT_FD_MQUEUE: return "mqueue";
         case CKPT_FD_FANOTIFY: return "fanotify";
         default: return "?";
     }
@@ -293,6 +305,7 @@ struct ckpt_header {
     // with it, two shells on one rootfs apparently on different machines.
     char hostname[UTS_NAME_LENGTH];
     char domainname[UTS_NAME_LENGTH];
+    unsigned char boot_id[16];
     // How many tmpfs mounts are described between this header and the first
     // task record. See the tmpfs contents section below.
     uint32_t n_tmpfs;
@@ -302,6 +315,8 @@ struct ckpt_header {
     uint32_t n_epoll_regs;
     // How many struct ckpt_backing_rec follow the tmpfs contents.
     uint32_t n_backings;
+    // How many bytes of namespaces come first of all (ckpt_ns_save).
+    uint64_t ns_size;
     // How many bytes of cgroups come after the mounts (cgroup2_ckpt_save).
     uint64_t cgroups_size;
     // And of semaphore sets and message queues after those (sysv_ckpt_save).
@@ -339,6 +354,9 @@ struct ckpt_header {
 
 struct ckpt_task {
     uint32_t pid, ppid, pgid, sid;
+    // The namespaces it is in, by number: see namespaces.inc.
+#define CKPT_TASK_NS 10
+    uint64_t ns[CKPT_TASK_NS];
     uint32_t n_maps, n_fds;
     uint32_t abi;
     // A zombie: no address space, no descriptors, nothing but an exit status
@@ -528,6 +546,13 @@ struct ckpt_task {
     uint32_t exec_in_user_ns;
     uint32_t coredump_filter_diff;
     uint32_t thp_disabled;
+    uint32_t child_subreaper;   // whose orphans come to it: a container's supervisor
+    uint32_t membarrier_private_expedited;
+    int32_t oom_score_adj;
+    // Its rseq area, and the CPU number that was in it.
+    int32_t rseq_cpu;
+    uint32_t rseq_len, rseq_sig;
+    uint64_t rseq_area;
     uint32_t mdwe;      // PR_SET_MDWE's, the address space's
     uint32_t io_flusher;
     uint64_t timer_slack, default_timer_slack;
@@ -623,6 +648,7 @@ struct ckpt_fd {
             uint64_t pipe_inode;
             uint32_t pipe_write_end;
             uint32_t pipe_capacity;
+            uint32_t fifo_awaits_writer; // fifo_file_awaits_writer
         };
         // CKPT_FD_PTY_MASTER: who owned its slave, and the slave's mode --
         // what login or sshd set with fchown/fchmod once they knew whose
@@ -795,6 +821,10 @@ static uint64_t ckpt_fingerprint(void) {
 #include "kernel/checkpoint/save_mounts.inc"
 
 #include "kernel/checkpoint/save_tmpfs.inc"
+
+static bool ckpt_task_as_killed(struct task *t);
+static bool ckpt_task_departed(struct task *t);
+#include "kernel/checkpoint/namespaces.inc"
 
 #include "kernel/checkpoint/save_fds.inc"
 

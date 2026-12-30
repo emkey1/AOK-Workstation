@@ -64,6 +64,10 @@ int fifo_file_set_capacity(struct fifo_file *fifo, size_t capacity);
 // node afresh, so without these a byte written and not yet read was lost.
 char *fifo_file_peek(struct fifo_file *fifo, size_t *len);
 int fifo_file_prime(struct fifo_file *fifo, const char *buf, size_t len);
+// Whether a read end is one no writer has come to since it was opened, which poll does
+// not call hung up; and one that is made anew told that there had been one.
+bool fifo_file_awaits_writer(struct fifo_file *fifo, struct fd *fd);
+void fifo_file_had_writer(struct fifo_file *fifo, struct fd *fd);
 // The buffer behind a named pipe's fd, from whichever filesystem backs it; NULL
 // if the fd is not one there. (fs/tmp.c, fs/fake.c, fs/overlay)
 struct fifo_file *tmpfs_fd_fifo(struct fd *fd);

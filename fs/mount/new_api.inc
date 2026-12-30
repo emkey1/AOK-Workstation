@@ -532,7 +532,7 @@ static int mount_name(fd_t dfd, const char *path, dword_t flags, struct mount_na
             err = _EINVAL;      // a pipe, a socket: on no mount a caller may name
     } else {
         bool follow = !(flags & AT_SYMLINK_NOFOLLOW_);
-        err = path_normalize(at, path, out->path, follow ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW);
+        err = path_normalize(at, path, out->path, N_MOUNT_POINT | (follow ? N_SYMLINK_FOLLOW : N_SYMLINK_NOFOLLOW));
         if (err >= 0) {
             char trimmed[MAX_PATH];
             strcpy(trimmed, out->path);

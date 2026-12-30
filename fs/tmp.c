@@ -1177,12 +1177,8 @@ uint64_t tmpfs_next_inode(uint64_t least) {
 }
 
 // Give a file just made the number it had. Nobody may have opened it since.
-void tmpfs_ckpt_set_inode(const char *guest_path, uint64_t ino) {
-    char path[MAX_PATH];
-    if (ino == 0 || path_normalize(AT_PWD, guest_path, path, N_SYMLINK_NOFOLLOW) < 0)
-        return;
-    struct mount *mount = find_mount_and_trim_path(path);
-    if (mount == NULL)
+void tmpfs_ckpt_set_inode(struct mount *mount, const char *path, uint64_t ino) {
+    if (ino == 0)
         return;
     struct tmp_dirent *dirent = mount->fs == &tmpfs ? tmpfs_lookup(mount, path) : ERR_PTR(_ENOENT);
     if (!IS_ERR(dirent)) {
@@ -1191,7 +1187,6 @@ void tmpfs_ckpt_set_inode(const char *guest_path, uint64_t ino) {
         unlock(&dirent->inode->lock);
         tmp_dirent_release(dirent);
     }
-    mount_release(mount);
 }
 
 static int tmpfs_unlink(struct mount *mount, const char *path) {

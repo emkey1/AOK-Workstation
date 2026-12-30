@@ -103,7 +103,14 @@ file's, a `memfd`'s and System V segments, which keep their ids. (Before, each
 program got a copy of its own and never saw what the others wrote.) A file that
 was deleted while a program had it open comes back with its contents, up to
 1 GB each. System V semaphores and message queues come back from build 579,
-with their ids and what was in them, except those of another IPC namespace.
+with their ids and what was in them. Those of another IPC namespace came back only in
+builds after 581.
+
+Sandboxes and containers come back, from the build after 581: a process in a namespace
+of its own is in it again, with the mounts, the network, the host name and the user IDs
+it had there. So a session with Docker or Podman containers running can be saved, and so
+can a systemd root whose services have a `PrivateTmp=`. See
+[containers.md](containers.md) and [namespaces.md](namespaces.md).
 
 The system consoles are re-attached the same way, each to its own: a getty on
 `tty3` comes back on `tty3`, not alongside everything else on the console.
@@ -155,16 +162,9 @@ refusal names the process and the reason, in `/proc/ish/checkpoint`:
 - **A native program that is not making any system calls**, because there is
   nowhere to stop it. A shell at a prompt is waiting on a read and is fine; a
   native program in a tight compute loop is not.
-- **A process in a namespace of its own** (559) — a bubblewrap or `codex
-  sandbox` sandbox, anything under `unshare`, or a systemd service with
-  private mounts such as `PrivateTmp=`. Restored outside its namespaces it
-  would no longer be confined, so a plain save is refused. Since 562 the app
-  asks first, as it does for the GPU: **Save Anyway** (or **Suspend Anyway**)
-  saves everything else and leaves each sandboxed process out, with its process
-  group and its children, and the automatic save does the same. Its mounts --
-  a service's private `/tmp`, say -- are not in the image either. See
-  [namespaces.md](namespaces.md).
-
+- **Up to build 581, a process in a namespace of its own** — a bubblewrap or `codex
+  sandbox` sandbox, a container, or a systemd service with private mounts.
+  **Save Anyway** (562) left those out and saved the rest.
 - **The Wayland desktop, or any program using the GPU.** What stands behind
   `/dev/dri/renderD128` and the Wayland view — Vulkan contexts, GPU memory, the
   presenter — lives in the app and cannot be written down. The refusal says so

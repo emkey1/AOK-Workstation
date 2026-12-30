@@ -111,6 +111,8 @@ void cgroup2_file_changed(struct cgroup *cg, const char *file);
 // again, and to show it.
 struct mount;
 const char *cgroup2_mount_saved_root(struct mount *mount);
+// The cgroup of that name, with a reference; NULL for none.
+struct cgroup *cgroup2_saved_cgroup(const char *path);
 bool cgroup2_saved_root_there(const char *path);
 void cgroup2_mount_put_back_root(struct mount *mount, const char *path);
 // fs/tmp.c, clone3's CLONE_INTO_CGROUP: the cgroup whose directory `fd` is, a

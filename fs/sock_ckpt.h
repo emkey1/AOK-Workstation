@@ -56,6 +56,10 @@ struct sock_ckpt_desc {
     uint32_t netlink_groups;
     uint32_t nonblock;
     uint32_t addr_len;       // 0 when there is no address to put back
+    // Its network namespace (its inode, 0 for the initial one), and for one with a
+    // private one's emulation (fs/sock/net_emul.c), what that keeps.
+    uint64_t net_ns;
+    uint32_t net_emul, net_icmp, net_icmp_filter, net_v6only;
     uint32_t by_tun;         // it is of a tun of ours, and not the host's (fs/sock/net_main.c)
     // Two things, by domain, because they are never both needed:
     //
@@ -129,6 +133,11 @@ struct sock_ckpt_desc {
 // Fill *out from a socket that is frozen. Returns 0, or a negative errno if
 // this descriptor is not a socket at all.
 int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out);
+// Where the node of one bound to a path is, from the machine's root; or NULL.
+const char *sock_ckpt_name_at(const struct fd *sock);
+// Its network namespace: NULL for the initial one, or for what is no socket.
+struct net_namespace;
+struct net_namespace *sock_ckpt_net_ns(const struct fd *fd);
 // Put a rebuilt socket's options back (the fields above). For every rebuilt
 // socket, whatever its state.
 void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc);
@@ -151,7 +160,8 @@ int sock_ckpt_requeue(struct fd *from_peer, const char *blob, size_t len);
 // at a particular number in a particular process. NULL with *err set on
 // failure; a socket that cannot be rebuilt comes back hung up rather than
 // failing.
-struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, int *err);
+// (`at` is sock_ckpt_name_at's answer, or "".)
+struct fd *sock_ckpt_rebuild(const struct sock_ckpt_desc *desc, const char *at, int *err);
 
 // Why the last sock_ckpt_rebuild could not put a bound or listening socket
 // back as it was (it came back hung up instead), or NULL when it could.

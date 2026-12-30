@@ -240,6 +240,19 @@ void rseq_exit(struct task *task) {
     rseq_forget(task);
 }
 
+void rseq_ckpt_restore(struct task *task, guest_addr_t area, dword_t len, dword_t sig, int cpu) {
+    // (It was made as a copy of its parent.)
+    rseq_forget(task);
+    if (area == 0 || task->mm == NULL || cpu < 0 || cpu >= 64)
+        return;
+    task->rseq_area = area;
+    task->rseq_len = len;
+    task->rseq_sig = sig;
+    task->rseq_cpu = cpu;
+    atomic_fetch_add(&task->mm->rseq_cpu_users[cpu], 1);
+    task->cpu.tsc_aux = (dword_t) cpu;
+}
+
 static guest_addr_t *rseq_ip(struct cpu_state *cpu, enum guest_abi abi, guest_addr_t *scratch) {
     switch (abi) {
         case GUEST_ABI_AMD64:

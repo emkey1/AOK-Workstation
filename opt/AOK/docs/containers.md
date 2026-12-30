@@ -68,9 +68,12 @@ For Podman in native mode, see [native-companion.md](native-companion.md).
   name the platform again to go back.
 - **Large images take a while.** Most of the time goes into unpacking. Those made on Alpine
   (`nginx:alpine`, `python:3-alpine`) are much smaller.
-- **Containers stop with the app**, and a session that has one running is not saved:
-  [namespaces.md](namespaces.md) and [suspend.md](suspend.md). With Docker,
-  `--restart always` starts one again with the daemon.
+- **Containers stop with the app, unless the session is saved.** With
+  [Suspend to Disk](suspend.md) on, a saved session has its containers in it: they go on
+  where they were, on the same networks and ports, and `docker` and `podman` know them
+  still. Connections that were open are closed. This needs a build after 581; before that
+  a session with a container running was not saved. Without it, `--restart always` starts
+  one again with Docker's daemon.
 - **Containers share the kernel**, AOK's, so nothing in one can load a kernel module or use
   `/dev/kvm`. For a kernel of its own, see [virtual-machines.md](virtual-machines.md).
 - **`docker stop` of a plain program such as `sleep` takes ten seconds**, as on Linux: the

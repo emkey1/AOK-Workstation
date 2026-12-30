@@ -56,6 +56,9 @@ int sysctl_ns_check(dword_t flags, bool new_time);
 // allocates *data, NULL when nothing has been.
 int sysctl_ckpt_save(char **data, size_t *size);
 int sysctl_ckpt_restore(char *data, size_t size);
+// /proc/sys/kernel/random/boot_id.
+void boot_id_ckpt_save(unsigned char id[16]);
+void boot_id_ckpt_restore(const unsigned char id[16]);
 
 // Descriptions open, for /proc/sys/fs/file-nr.
 extern _Atomic long open_files;

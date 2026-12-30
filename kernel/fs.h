@@ -356,6 +356,10 @@ struct mount {
     // fs/mount.c, mount_cover_below_locked.
     int covered_by;
     const char *covered_point;
+    // The directory of a descriptor that something was mounted over, for lookups
+    // from it: see mount_dir_covered. A bind at a staging point that its users
+    // hold, and what its files are named by is `attached_point`.
+    bool aside;
 
     // The old root after pivot_root(".", "."), and what is mounted in it. On
     // Linux it is stacked over the new root at "/", where no lookup goes
@@ -399,6 +403,9 @@ struct mount {
     int master_id;
     bool unbindable;
 
+    // While a session is being restored: the ID it had in it, or 0.
+    int saved_id;
+
     // How many of `refcount` are overlays that have a layer here (fs/overlay.c).
     // Linux gives each a mount of its own to keep, so they do not make this one
     // busy: it is unmounted, and lives on for them.
@@ -436,6 +443,11 @@ static inline size_t mount_staging_point_len(const char *path, size_t len) {
     while (end < len && path[end] != '/')
         end++;
     return end > dir_len + 1 ? end : 0;
+}
+// Is `path` a staging point itself, or the directory they are said to be in?
+static inline bool mount_staging_root_covers(const char *path) {
+    return strcmp(path, MOUNT_STAGING_DIR) == 0 ||
+        mount_staging_point_len(path, strlen(path)) == strlen(path);
 }
 
 // The ID of a mount no mountinfo lists: on Linux, the rootfs that the root
@@ -500,6 +512,13 @@ int proc_mountinfo_parent_id(struct mount *target);
 // has no path: with `detached` NULL that is false, and otherwise the path is
 // from the bind's root and *detached says so. Takes mounts_lock. See
 // fs/mount.c.
+// The directory `at` is, whose path is `at_path`, may be under a mount made since
+// at it or above it. A lookup from the descriptor starts in the directory on Linux,
+// whatever is over it: `at_path` is changed for a path that does.
+void mount_dir_covered(struct fd *at, char *at_path);
+// Where the directory is that such a path starts in: false for any other point.
+bool mount_aside_point(const char *staging, char *point);
+void mounts_changed(void); // one was made, moved or unmounted
 bool mount_path_through_bind(struct mount *bind, const struct mount *origin, char *path,
                              bool *detached);
 bool mount_bind_gone(const struct mount *bind);
@@ -571,24 +590,57 @@ int mount_bind_file(const char *source, const char *point);
 // /AOK/roots/<name>, and seen from the booted root they made
 // `rm -rf /AOK/roots/<name>` delete the booted root's own home directories.
 int mount_set_scope(const char *point, const char *root);
-// The mounts of the machine's own tree as a saved session describes them, in
-// the order they were made (fs/mount/saved.inc). Every string is allocated and
+// The mounts of the machine's own tree, and of the mount namespaces that go with a
+// saved session, as it describes them, each after those it is on or shows
+// (fs/mount/saved.inc). Every string is allocated and
 // none is NULL.
 enum { MOUNT_SAVED_TYPE, MOUNT_SAVED_POINT, MOUNT_SAVED_SOURCE, MOUNT_SAVED_SHOWN, MOUNT_SAVED_INFO,
-    MOUNT_SAVED_ORIGIN, MOUNT_SAVED_PREFIX, MOUNT_SAVED_SCOPE, MOUNT_SAVED_STRINGS };
+    MOUNT_SAVED_ORIGIN, MOUNT_SAVED_PREFIX, MOUNT_SAVED_SCOPE, MOUNT_SAVED_COVERED,
+    MOUNT_SAVED_NAMED, // an overlay's INFO with its directories as its mounter named them
+    MOUNT_SAVED_STRINGS };
 enum mount_saved_kind {
     MOUNT_SAVED_FS = 1, // a filesystem a program mounted
     MOUNT_SAVED_BIND,   // a bind: PREFIX on the filesystem mounted at ORIGIN
     MOUNT_SAVED_AWAIT,  // the boot's own, which the session was using
+    MOUNT_SAVED_NSFS,   // a namespace, kept by a file (nstype, ns)
     MOUNT_SAVED_STATE,  // no mount to make: how the one there was set, whoever made it
 };
 struct mount_saved {
     uint32_t kind;
     int32_t flags;
     int32_t shared, master, unbindable; // a STATE's: struct mount's propagation
+    int32_t locked, locked_flags;       // ...and what may not be changed of it
+    int32_t covered_by;                 // ...and the ID of what is mounted over it, at COVERED
+    int32_t id, origin;     // its ID, and a bind's origin's: numbers of the session's
+    int32_t on, over;       // the mount its point is on, and the one just below it at that point
+    uint32_t parked;        // a filesystem unmounted lazily that binds still show
+    uint32_t nstype;        // NSFS; NS is also an mqueue's IPC namespace, and an overlay's mounter's
+    uint64_t ns, sb_user_ns;
     char *str[MOUNT_SAVED_STRINGS];
 };
 int mounts_saved(struct mount_saved **out, size_t *count_out);
+// The mount with this ID, with a reference; NULL for none.
+struct mount *mount_with_id(int id);
+// Does it go with a session that is saved: is it in the machine's tree, or in a
+// saved mount namespace's, or does something there show it? mounts_lock is held.
+bool mount_is_saved_locked(const struct mount *mount);
+// The same of what a normalized path from the machine's root is in, for one that
+// starts at a staging point.
+bool mount_path_is_saved(const char *path);
+// The boot's own mounts are the ones the session had where they are.
+void mounts_adopt(const struct mount_saved *saved, size_t count);
+// Is the mount that had this ID there? And it itself, with a reference, or NULL.
+bool mount_put_back_there(int id);
+struct mount *mount_put_back_get(int id);
+// The topmost mount at `point` is the one that had this ID.
+void mount_put_back_mark(const char *point, int id, unsigned long sb_user_ns);
+// No ID of the session's means anything any more.
+void mounts_put_back_done(void);
+// The mounts put back have the IDs they had, and mountinfo their order. Once every one is
+// there and before anything that remembers a mount by its ID.
+void mounts_put_back_ids(void);
+// The staging points of a session that is restored are taken.
+void mount_staging_taken(const char *point);
 void mounts_saved_free(struct mount_saved *saved, size_t count);
 // Make one again: 1 when it was made, 0 when something is mounted there
 // already, _ENODEV when what it needs is not mounted (yet).
@@ -876,7 +928,7 @@ extern const struct fs_ops fakefs;
 extern const struct fs_ops devptsfs;
 extern const struct fs_ops tmpfs;
 uint64_t tmpfs_next_inode(uint64_t least);
-void tmpfs_ckpt_set_inode(const char *guest_path, uint64_t ino);
+void tmpfs_ckpt_set_inode(struct mount *mount, const char *path, uint64_t ino);
 extern const struct fs_ops devtmpfs;
 // O_TMPFILE on these: fs/generic.c's struct unnamed_ops.
 struct fd *fakefs_open_unnamed(struct mount *mount, const char *dir, int flags, int mode);

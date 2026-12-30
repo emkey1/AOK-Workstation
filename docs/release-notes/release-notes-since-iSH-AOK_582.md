@@ -17,6 +17,12 @@
   on one network find each other by name, ports can be published, and `docker-compose`
   works. Tried with Docker 26 on Devuan and Docker 29 on Alpine, with nginx, Redis,
   PostgreSQL and Python images. See `/AOK/docs/containers.md`, new, which covers Podman too.
+- **A saved session has its containers in it.** With **Suspend to Disk** on, Docker and Podman
+  containers go on where they were when the session is resumed, on the same networks and
+  ports, and `docker` and `podman` still know them. The same goes for sandboxes
+  (`bwrap`, `codex sandbox`) and for a systemd root whose services have private mounts. All
+  of these were refused, or left out by **Save Anyway**. Open connections are closed, as
+  before.
 
 ## Fixed
 
@@ -32,6 +38,13 @@
 - **The first process of a container is not ended by a signal it has no handler for**, as on
   Linux: `docker stop` and `podman stop` of a plain `sleep` wait their ten seconds and then kill it.
 
+- **`podman run --read-only` and `--tmpfs /run` work with crun**, Debian's default. They ended with
+  "stat `run/lock`: No such file or directory". A directory that something is mounted over
+  now stays what a program that has it open looks into, as on Linux.
+- **A FIFO that is gone when a session is resumed no longer ends the resume.** Whoever had it
+  open gets one without a name, with what was in it.
+- **A server's socket is reachable after a resume when a client had just left.** It could lose
+  its name to that client's connection, and then nobody could reach it.
 - **What you compile in native mode runs.** `gcc hello.c -o hello && ./hello` in your home
   said "no such file or directory": `gcc` comes from the companion filesystem, and the
   program it made needs that filesystem's loader. It runs inside the companion now, as

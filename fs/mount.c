@@ -15,6 +15,7 @@
 #include "kernel/mnt_ns.h"
 #include "kernel/user_ns.h"
 #include "kernel/ipc_ns.h" // ns_alloc_inum
+#include "kernel/ns_ckpt.h"
 
 // Sized for the static set below plus the two the iOS app registers at
 // startup (iosfs and iosfs_unsafe) with room to spare -- overflowing this
@@ -322,7 +323,7 @@ void mount_release_locked(struct mount *mount) {
     // The last user of a lazily-unmounted mount finishes the unmount. Nothing
     // else can be about to take a reference: it has not been reachable through
     // the mount table since the umount2 call.
-    if (mount->lazy_umount && mount->refcount == 0)
+    if ((mount->lazy_umount || mount->aside) && mount->refcount == 0)
         mount_destroy(mount);
 }
 
@@ -370,7 +371,7 @@ static int mount_new_id(void) {
 }
 
 // No lock: a mount's ID is set before it is published in the list and never
-// changes after, and /proc/self/mountinfo asks for IDs from inside its own
+// changes after (but for a restore's, before anything runs: mounts_put_back_ids), and /proc/self/mountinfo asks for IDs from inside its own
 // walk of the list, under mounts_lock.
 const char *mount_listed_point(const struct mount *mount) {
     if (mount->covered_by != 0 && mount->covered_point != NULL && !mount->lazy_umount)
@@ -411,11 +412,12 @@ bool mount_path_through_bind(struct mount *bind, const struct mount *origin, cha
     lock(&mounts_lock, 0);
     bool gone = bind->lazy_umount;
     if (!gone || detached != NULL) {
-        size_t point_len = gone ? 0 : bind->point_len;
+        const char *point = bind->aside && detached != NULL ? bind->attached_point : bind->point;
+        size_t point_len = gone ? 0 : strlen(point);
         size_t rest_len = strlen(path + prefix_len);
         if (point_len + rest_len < MAX_PATH) {
             memmove(path + point_len, path + prefix_len, rest_len + 1);
-            memcpy(path, bind->point, point_len);
+            memcpy(path, point, point_len);
             if (detached != NULL)
                 *detached = gone;
             done = true;
@@ -445,8 +447,8 @@ bool mount_path_by_id(int id, char *path) {
     list_for_each_entry(&mounts, mount, mounts) {
         if (mount->id != id)
             continue;
-        // Detached: its point is a staging point no restore will have.
-        if (mount->detached)
+        // Detached, and no part of what is saved: no restore will have its point.
+        if (mount->detached && !mount_is_saved_locked(mount))
             break;
         size_t len = strlen(path);
         if (mount->point_len + len < MAX_PATH) {
@@ -770,7 +772,12 @@ static void mount_staging_point(char *buf, size_t size) {
 // Put `mount` into `mounts` where it belongs: the list is kept longest point
 // first, so mount_find's first match is the deepest mount. Caller holds
 // mounts_lock.
+static _Atomic unsigned mounts_changes = 1;
+void mounts_changed(void) {
+    atomic_fetch_add(&mounts_changes, 1);
+}
 static void mount_list_insert(struct mount *mount) {
+    mounts_changed();
     struct mount *after;
     list_for_each_entry(&mounts, after, mounts) {
         if (after->point_len <= mount->point_len)
@@ -788,6 +795,69 @@ static void mount_list_insert(struct mount *mount) {
 #include "fs/mount/new_api.inc"
 
 #include "fs/mount/open_tree.inc"
+
+bool mount_aside_point(const char *staging, char *point) {
+    lock(&mounts_lock, 0);
+    struct mount *mount = mount_at_point_locked(staging);
+    const bool aside = mount != NULL && mount->aside;
+    if (aside)
+        strcpy(point, mount->attached_point);
+    unlock(&mounts_lock);
+    return aside;
+}
+
+void mount_dir_covered(struct fd *at, char *at_path) {
+    const unsigned changes = atomic_load(&mounts_changes);
+    if (__atomic_load_n(&at->aside_asked, __ATOMIC_ACQUIRE) == changes && !at->aside_used)
+        return;
+    if (!S_ISDIR(at->type) || at->mnt_id == 0)
+        return;
+    const char *base = strcmp(at_path, "/") == 0 ? "" : at_path;
+    const size_t len = strlen(base);
+    lock(&mounts_lock, 0);
+    if (at->aside_asked != changes) {
+        struct mount *holder = mount_by_id_locked(at->mnt_id), *top;
+        bool covered = false;
+        if (holder != NULL && mount_in_view(holder) && holder->stacked_point == NULL && holder->scope == NULL &&
+                holder->point_len <= len && strncmp(base, holder->point, holder->point_len) == 0 &&
+                (base[holder->point_len] == '\0' || base[holder->point_len] == '/'))
+            list_for_each_entry(&mounts, top, mounts) { // the longest point first, the newest of one
+                if (top == holder)
+                    break;
+                if (mount_in_view(top) && top->scope == NULL && top->stacked_point == NULL && top->point_len <= len &&
+                        strncmp(base, top->point, top->point_len) == 0 &&
+                        (base[top->point_len] == '\0' || base[top->point_len] == '/')) {
+                    covered = true;
+                    break;
+                }
+            }
+        if (covered && at->aside == NULL) {
+            char staging[MAX_PATH], prefix[MAX_PATH];
+            mount_staging_point(staging, sizeof(staging));
+            const int n = snprintf(prefix, sizeof(prefix), "%s%s", mount_fs_prefix(holder), base + holder->point_len);
+            char *whole = n >= 0 && (size_t) n < sizeof(prefix) ? strdup(prefix) : NULL;
+            char *shown = strdup(base);
+            struct mount *aside = whole != NULL && shown != NULL ? mount_clone_at_locked(holder, staging) : NULL;
+            if (aside == NULL) {
+                free(whole);
+                free(shown);
+            } else {
+                free((void *) aside->bind_prefix);
+                aside->bind_prefix = whole;
+                aside->attached_point = shown;
+                aside->detached = aside->aside = true;
+                aside->refcount++;
+                at->aside = aside;
+            }
+        }
+        at->aside_used = covered && at->aside != NULL;
+        // (Making one was a change, and none that covers a directory.)
+        __atomic_store_n(&at->aside_asked, changes, __ATOMIC_RELEASE);
+    }
+    if (at->aside_used)
+        strcpy(at_path, at->aside->point);
+    unlock(&mounts_lock);
+}
 
 #include "fs/mount/statmount.inc"
 

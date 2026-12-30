@@ -27,6 +27,7 @@
 #include "kernel/random.h"
 #include "kernel/task.h"
 #include "kernel/time.h"
+#include "kernel/ns_ckpt.h"
 #include "kernel/user_ns.h"
 #include "util/list.h"
 
@@ -1336,6 +1337,7 @@ struct key_ckpt {
     uint32_t revoked, dead, users, restricted;
     int64_t expiry, revoked_at;
     uint32_t desc_len, len, count, reserved;
+    uint64_t ns;    // the user namespace's number
     // then the description, the contents, the numbers of a keyring's keys
 };
 struct key_task_ckpt {
@@ -1348,29 +1350,42 @@ static int key_serial(const struct key *key) {
     return key != NULL ? key->serial : 0;
 }
 
+// A key made in a user namespace that is gone, or does not go with the session, is of no
+// use to anybody in it.
+static bool key_is_saved(const struct key *key, uint64_t *ns) {
+    return ckpt_ns_user_saved(key->ns, ns);
+}
+
 int keys_ckpt_save(struct task *const *tasks, unsigned count, char **data, size_t *size) {
     struct ckpt_blob blob = {0};
     lock(&keys_lock, 0);
     keys_sweep();
     uint32_t keys = 0, with = 0;
+    uint64_t ns;
     struct key *key;
     list_for_each_entry(&keys_all, key, all)
-        keys += key->ns == NULL;
+        keys += key_is_saved(key, &ns);
     ckpt_blob_put(&blob, &keys, sizeof(keys));
     list_for_each_entry(&keys_all, key, all) {
-        if (key->ns != NULL)
+        if (!key_is_saved(key, &ns))
             continue;
+        uint32_t links = 0;
+        uint64_t link_ns;
+        for (unsigned i = 0; i < key->count; i++)
+            links += key_is_saved(key->links[i], &link_ns);
         struct key_ckpt k = {
+            .ns = ns,
             .serial = key->serial, .type = key->type, .uid = key->uid, .gid = key->gid, .perm = key->perm,
             .revoked = key->revoked, .dead = key->dead, .users = key->users, .restricted = key->restricted,
             .expiry = key->expiry, .revoked_at = key->revoked_at,
-            .desc_len = (uint32_t) strlen(key->desc), .len = (uint32_t) key->len, .count = key->count,
+            .desc_len = (uint32_t) strlen(key->desc), .len = (uint32_t) key->len, .count = links,
         };
         ckpt_blob_put(&blob, &k, sizeof(k));
         ckpt_blob_put(&blob, key->desc, k.desc_len);
         ckpt_blob_put(&blob, key->data, k.len);
         for (unsigned i = 0; i < key->count; i++)
-            ckpt_blob_put(&blob, &key->links[i]->serial, sizeof(int32_t));
+            if (key_is_saved(key->links[i], &link_ns))
+                ckpt_blob_put(&blob, &key->links[i]->serial, sizeof(int32_t));
     }
     for (unsigned i = 0; i < count; i++)
         with += tasks[i]->keys.thread != NULL || tasks[i]->keys.process != NULL || tasks[i]->keys.session != NULL;
@@ -1393,12 +1408,19 @@ int keys_ckpt_save(struct task *const *tasks, unsigned count, char **data, size_
     return 0;
 }
 
+// Held, or NULL: it had none, or one that was not saved.
+static struct key *key_found(int32_t serial) {
+    struct key *key = serial != 0 ? key_find(serial) : NULL;
+    return key != NULL ? key_hold(key) : NULL;
+}
+
 // One key, its links still numbers, in `links`.
 static int key_from_ckpt(struct ckpt_blob_rd *r, int32_t **links, struct key **made) {
     struct key_ckpt k;
+    void *ns;
     ckpt_blob_get(r, &k, sizeof(k));
     if (r->bad || k.serial < 1 || k.type > KEY_LOGON || k.desc_len == 0 || k.desc_len >= KEY_DESC_MAX ||
-            k.len > KEY_USER_MAX || k.count > r->left / sizeof(int32_t) ||
+            k.len > KEY_USER_MAX || !ckpt_ns_find(CLONE_NEWUSER_, k.ns, &ns) || k.count > r->left / sizeof(int32_t) ||
             k.desc_len + k.len + k.count * sizeof(int32_t) > r->left)
         return _EINVAL;
     struct key *key = calloc(1, sizeof(*key));
@@ -1420,6 +1442,7 @@ static int key_from_ckpt(struct ckpt_blob_rd *r, int32_t **links, struct key **m
     if (k.len > 0)
         ckpt_blob_get(r, key->data, k.len);
     ckpt_blob_get(r, *links, k.count * sizeof(int32_t));
+    key->ns = ns;
     key->serial = k.serial;
     key->type = (enum key_type) k.type;
     key->uid = key->charged = k.uid;
@@ -1496,9 +1519,9 @@ int keys_ckpt_restore(const char *data, size_t size, struct task *(*task_of)(voi
             continue;
         struct task_keys was = task->keys;
         task->keys = (struct task_keys) {
-            .thread = t.thread != 0 ? key_hold(key_find(t.thread)) : NULL,
-            .process = t.process != 0 ? key_hold(key_find(t.process)) : NULL,
-            .session = t.session != 0 ? key_hold(key_find(t.session)) : NULL,
+            .thread = key_found(t.thread),
+            .process = key_found(t.process),
+            .session = key_found(t.session),
             .request_dest = t.request_dest, .fsuid = t.fsuid, .fsgid = t.fsgid,
         };
         key_put(was.thread);
@@ -1511,7 +1534,7 @@ int keys_ckpt_restore(const char *data, size_t size, struct task *(*task_of)(voi
             continue;
         struct key *key;
         list_for_each_entry(&keys_all, key, all) {
-            if (made[i]->users && key != made[i] && key->users && key->ns == NULL && key->uid == made[i]->uid &&
+            if (made[i]->users && key != made[i] && key->users && key->ns == made[i]->ns && key->uid == made[i]->uid &&
                     strcmp(key->desc, made[i]->desc) == 0) {
                 key->users = false;
                 key_put(key);

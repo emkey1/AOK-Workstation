@@ -24,8 +24,13 @@ bool overlay_escape_option(const char *key, const char *value, char *out, size_t
 
 // False for one mounted without an upperdir, which nothing makes writable.
 bool overlay_is_writable(const struct mount *mount);
-// Options that mount it again from anywhere: every path absolute. malloc'd.
-char *overlay_saved_options(struct mount *mount);
+// Options that mount it again from anywhere: every path absolute; or `named`, as they were
+// given. malloc'd.
+char *overlay_saved_options(struct mount *mount, bool named);
+// The user namespace whose rules its mounter was under, NULL for none; and of one
+// that is made again, those two of the one there was, before do_mount.
+struct user_namespace *overlay_mounter(struct mount *mount);
+int overlay_prepare_as(const char *named, struct user_namespace *mounter);
 // The FIFO behind an open one, NULL for anything else (as tmpfs_fd_fifo).
 struct fifo_file *overlay_fd_fifo(struct fd *fd);
 

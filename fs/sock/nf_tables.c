@@ -1,6 +1,8 @@
 #include "fs/sock/sock_internal.h"
 #include "fs/sock/nf_tables.h"
 #include "fs/net_fwd.h"
+#include "kernel/anonfd_ckpt.h"
+#include "kernel/ns_ckpt.h"
 
 // ---- NETLINK_NETFILTER: nf_tables' rules, kept and told ----------------------
 //
@@ -2383,40 +2385,64 @@ void net_nf_namespace_gone(struct net_namespace *ns) {
 
 // ---- a saved session's: the messages that would make them again
 
-int net_nf_ckpt_save(char **data, size_t *size) {
-    struct out out = {0};
+static void nf_ckpt_tell(struct out *out, struct net_nf *nf) {
     const uint16_t flags = NLM_F_REQUEST_ | NLM_F_CREATE_NF_ | NLM_F_APPEND_NF_;
-    lock(&main_nf.changing, 0);
-    const struct nf_ruleset *rules = main_nf.rules;
+    lock(&nf->changing, 0);
+    const struct nf_ruleset *rules = nf->rules;
     for (int t = 0; rules != NULL && t < rules->n_tables; t++) {
         const struct nf_table *table = rules->tables[t];
-        tell_table(&out, table, flags, 0, 0);
+        tell_table(out, table, flags, 0, 0);
         for (int c = 0; c < table->n_chains; c++)
-            tell_chain(&out, table, table->chains[c], flags, 0, 0);
+            tell_chain(out, table, table->chains[c], flags, 0, 0);
         for (int o = 0; o < table->n_objects; o++)
-            tell_object(&out, table, table->objects[o], flags, 0, 0);
+            tell_object(out, table, table->objects[o], flags, 0, 0);
         for (int s = 0; s < table->n_sets; s++) {
-            tell_set(&out, table, table->sets[s], flags, 0, 0);
-            tell_elems(&out, table, table->sets[s], flags, 0, 0);
+            tell_set(out, table, table->sets[s], flags, 0, 0);
+            tell_elems(out, table, table->sets[s], flags, 0, 0);
         }
         for (int c = 0; c < table->n_chains; c++)
             for (int r = 0; r < table->chains[c]->n_rules; r++) {
                 // (Each after the one before it, which is where the last one is.)
-                tell_rule(&out, table, table->chains[c], r, flags, 0, 0);
+                tell_rule(out, table, table->chains[c], r, flags, 0, 0);
             }
     }
-    unlock(&main_nf.changing);
-    if (out.failed) {
+    unlock(&nf->changing);
+}
+
+// One network's rules: whose, and how many bytes of messages follow.
+struct nf_ckpt_head {
+    uint64_t ns, size;
+};
+
+int net_nf_ckpt_save(struct net_namespace *const *nss, unsigned n, char **data, size_t *size) {
+    struct ckpt_blob blob = {0};
+    bool failed = false;
+    for (unsigned i = 0; i <= n && !failed; i++) {
+        struct net_namespace *ns = i < n ? nss[i] : NULL;
+        struct net_nf *nf = ns != NULL ? atomic_load(&ns->nf) : &main_nf;
+        if (nf == NULL)
+            continue;
+        struct out out = {0};
+        nf_ckpt_tell(&out, nf);
+        const struct nf_ckpt_head head = {ns != NULL ? ns->inode : 0, out.len};
+        if (out.len != 0) {
+            ckpt_blob_put(&blob, &head, sizeof(head));
+            ckpt_blob_put(&blob, out.data, out.len);
+        }
+        failed = out.failed;
         free(out.data);
+    }
+    if (failed || blob.failed) {
+        free(blob.buf);
         return _ENOMEM;
     }
-    *data = (char *) out.data;
-    *size = out.len;
+    *data = blob.buf;
+    *size = blob.len;
     return 0;
 }
 
 // What cannot be put back is left out and told of: the session is worth more.
-int net_nf_ckpt_restore(const char *data, size_t size) {
+static int nf_ckpt_make(struct net_namespace *ns, const char *data, size_t size) {
     struct change change = {.rules = calloc(1, sizeof(*change.rules)), .restoring = true};
     if (change.rules == NULL)
         return _ENOMEM;
@@ -2431,9 +2457,38 @@ int net_nf_ckpt_restore(const char *data, size_t size) {
     }
     if (left_out != 0 || off < size)
         printk("restore: %d of the packet filter's rules and sets could not be put back (error %d)\n", left_out + (off < size), first);
-    lock(&main_nf.changing, 0);
-    const bool ok = ruleset_replace(&main_nf, change.rules);
-    unlock(&main_nf.changing);
-    net_fwd_changed(NULL);
+    struct net_nf *nf = nf_to_change(ns);
+    if (nf == NULL) {
+        ruleset_free(change.rules);
+        return _ENOMEM;
+    }
+    const bool ok = ruleset_replace(nf, change.rules);
+    unlock(&nf->changing);
+    net_fwd_changed(ns);
     return ok ? 0 : _ENOMEM;
+}
+
+int net_nf_ckpt_restore(const char *data, size_t size) {
+    int err = 0;
+    bool machines = false;
+    size_t at = 0;
+    while (err == 0 && size - at >= sizeof(struct nf_ckpt_head)) {
+        struct nf_ckpt_head head;
+        struct net_namespace *ns;
+        memcpy(&head, data + at, sizeof(head));
+        at += sizeof(head);
+        if (head.size > size - at || !ckpt_ns_net(head.ns, &ns))
+            return _EINVAL;
+        // (As the messages were written: at the start of a buffer of their own.)
+        char *messages = malloc((size_t) head.size + 1);
+        if (messages == NULL)
+            return _ENOMEM;
+        memcpy(messages, data + at, (size_t) head.size);
+        at += (size_t) head.size;
+        err = nf_ckpt_make(ns, messages, (size_t) head.size);
+        free(messages);
+        machines |= ns == NULL;
+    }
+    // (Nothing: the machine's own are none.)
+    return err == 0 && !machines ? nf_ckpt_make(NULL, NULL, 0) : err;
 }

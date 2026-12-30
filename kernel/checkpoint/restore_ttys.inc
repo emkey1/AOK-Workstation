@@ -128,7 +128,7 @@ static int ckpt_restore_tty_record(struct ckpt_restore_state *st,
             path[0] == '/') {
         // A console that is not this process's own terminal: its device path
         // is the same in every run, so it is simply opened again.
-        fd = generic_open(path, ckpt_reopen_flags(cf->flags) | O_NOCTTY_, 0);
+        fd = generic_open_realroot(path, ckpt_reopen_flags(cf->flags) | O_NOCTTY_, 0);
         if (IS_ERR(fd))
             fd = NULL;
     }
@@ -165,6 +165,28 @@ static void ckpt_install_pending(struct ckpt_restore_state *st,
     fd_close(fd);
 }
 
+// A bind of a terminal (a container's /dev/console) shows it by its number.
+static void ckpt_mounts_of_ttys(const struct ckpt_mounts *mounts, const struct ckpt_restore_state *st) {
+    for (size_t i = 0; i < mounts->count; i++) {
+        struct mount_saved *s = &mounts->saved[i];
+        if (!ckpt_mount_of_tty(s) || s->str[MOUNT_SAVED_PREFIX][0] != '/')
+            continue;
+        for (uint32_t n = 0; n < st->pty_count; n++) {
+            char was[16], now[16];
+            snprintf(was, sizeof(was), "/%d", st->ptys[n].old_num);
+            if (strcmp(was, s->str[MOUNT_SAVED_PREFIX]) != 0)
+                continue;
+            snprintf(now, sizeof(now), "/%d", st->ptys[n].new_num);
+            char *copy = strdup(now);
+            if (copy != NULL) {
+                free(s->str[MOUNT_SAVED_PREFIX]);
+                s->str[MOUNT_SAVED_PREFIX] = copy;
+            }
+            break;
+        }
+    }
+}
+
 // A pty slave whose master was not back when its record was read. Every
 // master in the image is back now, so one with no entry in the map was not in
 // the image, and the slave falls back to its holder's terminal as it always
@@ -182,7 +204,14 @@ static void ckpt_restore_pending_pty_slave(struct ckpt_restore_state *st,
         struct cred_override saved_creds = cred_override_root();
         // O_NOCTTY: every session has its terminal by now (ckpt_join_terminal),
         // and a descriptor coming back must not make this one the holder's.
-        fd = generic_open(pts, ckpt_reopen_flags((uint32_t) head->flags) | O_NOCTTY_, 0);
+        const int flags = ckpt_reopen_flags((uint32_t) head->flags) | O_NOCTTY_;
+        fd = head->path != NULL ? generic_open_realroot(head->path, flags, 0) : ERR_PTR(_ENOENT);
+        if (!IS_ERR(fd) && (fd_tty(fd) == NULL || fd_tty(fd)->type != TTY_PSEUDO_SLAVE_MAJOR || fd_tty(fd)->num != mapped)) {
+            fd_close(fd);
+            fd = ERR_PTR(_ENOENT);
+        }
+        if (IS_ERR(fd))
+            fd = generic_open(pts, flags, 0);
         cred_override_end(&saved_creds);
         if (IS_ERR(fd)) {
             CKPT_TRACE("  pid %d fd %u: %s could not be opened again (%d)\n",
