@@ -313,4 +313,12 @@ struct net_vif_hop {
 };
 int net_vif_hop(struct net_namespace *ns, bool v6, const uint8_t *dst, const struct net_vif_ask *ask, struct net_vif_hop *hop);
 
+// An Ethernet frame that a packet socket (`from`) or the kernel (NULL) puts on a link,
+// a veth or a bridge: across it, by the ports that lead to whom it is for, and shown to
+// the packet sockets on every link it passes (fs/net_packet.h).
+struct fd;
+void net_vif_frame(struct net_namespace *ns, int index, const uint8_t *frame, size_t len, const struct fd *from);
+// Only shown there: what it carries gets to whom it is for in another way.
+void net_vif_frame_shown(struct net_namespace *ns, int index, const uint8_t *frame, size_t len);
+
 #endif

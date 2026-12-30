@@ -29,7 +29,8 @@ enum { UDP_CORK_ = 1, UDP_SEGMENT_ = 103 };
 #define LO 64       // local
 #define NL 128      // netlink
 #define EM 256      // IPv4, in a private network namespace: the host's is not an inet socket
-#define ANY_ 0xff
+#define PK 512       // packet
+#define ANY_ (0xff | PK)
 #define TCP_ (T4 | T6)
 #define UDP_ (U4 | U6)
 #define V6_ (T6 | U6 | R6)
@@ -184,6 +185,7 @@ static unsigned sock_kind(const struct fd *sock) {
     switch (sock->socket.domain) {
         case AF_LOCAL_: return LO;
         case AF_NETLINK_: return NL;
+        case PF_PACKET_: return PK;
         case AF_INET_: case AF_INET6_: break;
         default: return 0;
     }
@@ -393,7 +395,7 @@ static int level_missing(unsigned kind, dword_t level, bool get) {
         return 0;
     if (kind & LO)
         return _EOPNOTSUPP;
-    return get && !(kind & (NL | V6_)) ? _EOPNOTSUPP : _ENOPROTOOPT;
+    return get && !(kind & (NL | V6_ | PK)) ? _EOPNOTSUPP : _ENOPROTOOPT;
 }
 
 // IP_MULTICAST_IF and IPV6_MULTICAST_IF, on a datagram socket: the interface

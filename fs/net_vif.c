@@ -13,6 +13,7 @@
 #include "util/sync.h"
 #include "kernel/sysctl.h"
 #include "fs/net_route.h"
+#include "fs/net_packet.h"
 #include "fs/net_stack.h"
 #include "fs/net_vif.h"
 
@@ -1656,6 +1657,124 @@ int net_vif_hop(struct net_namespace *ns, bool v6, const uint8_t *dst, const str
     memcpy(hop->src, hop->way.src, 16);
     unlock(&vif_lock);
     return err;
+}
+
+// ---- frames ---------------------------------------------------------------------
+
+// The links a frame passes, in the order it does.
+struct vif_passed {
+    struct net_namespace *ns;
+    struct net_vif_info vif;
+    bool leaving;
+    bool ends;          // it is a namespace's own, and no port's
+};
+struct vif_passage {
+    struct vif_passed *at;
+    int count, room;
+};
+
+static void vif_passes_locked(struct vif_passage *way, const struct net_vif *vif, bool leaving) {
+    if (way->count == way->room) {
+        const int room = way->room == 0 ? 8 : way->room * 2;
+        struct vif_passed *more = realloc(way->at, (size_t) room * sizeof(*more));
+        if (more == NULL)
+            return;
+        way->at = more;
+        way->room = room;
+    }
+    struct vif_passed *at = &way->at[way->count++];
+    vif_info(vif, &at->vif);
+    at->ns = vif->ns;
+    at->leaving = leaving;
+    at->ends = !leaving && vif->master == NULL;
+}
+
+static bool mac_eq(const uint8_t *one, const uint8_t *other) {
+    return memcmp(one, other, 6) == 0;
+}
+
+// Is the hardware address behind this port of a bridge?
+static bool vif_behind_locked(const struct net_vif *port, const uint8_t *mac) {
+    return port->peer != NULL && mac_eq(port->peer->mac, mac);
+}
+
+// Out of a bridge by its ports, but for the one it came in by: by the one that whom it
+// is for is behind, and by all when it is for many or nobody known.
+static void vif_flood_locked(struct vif_passage *way, const struct net_vif *bridge, const struct net_vif *but, const uint8_t *to) {
+    struct net_vif *port, *only = NULL;
+    list_for_each_entry(&vifs, port, links)
+        if (!(to[0] & 1) && port->master == bridge && vif_behind_locked(port, to))
+            only = port;
+    list_for_each_entry(&vifs, port, links) {
+        if (port->master != bridge || port == but || !vif_lower_up(port) || (only != NULL && port != only))
+            continue;
+        vif_passes_locked(way, port, true);
+        if (port->peer != NULL && port->peer->up)
+            vif_passes_locked(way, port->peer, false);
+    }
+}
+
+// Who has an address is asked by broadcast, and answered by whoever has it on any link.
+static void vif_arp(const struct vif_passed *at, const uint8_t *frame, size_t len) {
+    static const uint8_t ask[8] = {0, 1, 8, 0, 6, 4, 0, 1};
+    const uint8_t *arp = frame + 14;
+    if (len < 14 + 28 || frame[12] != 8 || frame[13] != 6 || memcmp(arp, ask, sizeof(ask)) != 0 ||
+            !net_vif_local(at->ns, false, arp + 24))
+        return;
+    uint8_t answer[14 + 28];
+    memcpy(answer, arp + 8, 6);
+    memcpy(answer + 6, at->vif.mac, 6);
+    memcpy(answer + 12, frame + 12, 2);
+    memcpy(answer + 14, ask, 7);
+    answer[21] = 2;
+    memcpy(answer + 22, at->vif.mac, 6);
+    memcpy(answer + 28, arp + 24, 4);
+    memcpy(answer + 32, arp + 8, 10);
+    net_vif_frame(at->ns, at->vif.index, answer, sizeof(answer), NULL);
+}
+
+static void vif_frame(struct net_namespace *ns, int index, const uint8_t *frame, size_t len, const struct fd *from, bool arrives) {
+    struct vif_passage way = {0};
+    if (len < 14)
+        return;
+    lock(&vif_lock, 0);
+    struct net_vif *out = vif_find_locked(ns, index, NULL);
+    if (out != NULL && out->up && out->tun == NULL) {
+        vif_passes_locked(&way, out, true);
+        struct net_vif *peer = out->kind == NET_VIF_VETH ? out->peer : NULL;
+        if (peer != NULL && peer->up) {
+            vif_passes_locked(&way, peer, false);
+            struct net_vif *bridge = peer->master;
+            if (bridge != NULL && bridge->up) {
+                const bool own = mac_eq(bridge->mac, frame);
+                if (own || (frame[0] & 1))
+                    vif_passes_locked(&way, bridge, false);
+                if (!own)
+                    vif_flood_locked(&way, bridge, peer, frame);
+            }
+        } else if (out->kind == NET_VIF_BRIDGE) {
+            vif_flood_locked(&way, out, NULL, frame);
+        }
+    }
+    unlock(&vif_lock);
+    // (With no lock held: who hears of it may answer.)
+    for (int i = 0; i < way.count; i++)
+        net_packet_seen(way.at[i].ns, &way.at[i].vif, frame, len, way.at[i].leaving, i == 0 ? from : NULL);
+    for (int i = 0; i < way.count && arrives; i++) {
+        if (way.at[i].ends && ((frame[0] & 1) || mac_eq(way.at[i].vif.mac, frame))) {
+            vif_arp(&way.at[i], frame, len);
+            net_stack_frame_in(way.at[i].ns, way.at[i].vif.index, frame, len);
+        }
+    }
+    free(way.at);
+}
+
+void net_vif_frame(struct net_namespace *ns, int index, const uint8_t *frame, size_t len, const struct fd *from) {
+    vif_frame(ns, index, frame, len, from, true);
+}
+
+void net_vif_frame_shown(struct net_namespace *ns, int index, const uint8_t *frame, size_t len) {
+    vif_frame(ns, index, frame, len, NULL, false);
 }
 
 // ---- a saved session ------------------------------------------------------------

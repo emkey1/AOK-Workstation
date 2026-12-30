@@ -22,6 +22,7 @@
 #include "kernel/task.h"
 #include "kernel/user_ns.h"
 #include "fs/dev.h"
+#include "fs/net_packet.h"
 #include "fs/net_stack.h"
 #include "fs/net_vif.h"
 #include "fs/poll.h"
@@ -453,6 +454,12 @@ static ssize_t tun_write(struct fd *fd, const void *buf, size_t bufsize) {
     tun->rx_packets++;
     tun->rx_bytes += len;
     unlock(&tun->lock);
+    if (net_packet_any()) {
+        struct net_namespace *ns;
+        struct net_vif_info vif;
+        if (net_vif_tun_where(tun, &ns, &vif) == 0)
+            net_packet_seen(ns, &vif, data, len, false, NULL);
+    }
     net_stack_input(tun, data, len);
 out:
     free(summed);

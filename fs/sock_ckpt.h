@@ -44,6 +44,10 @@ enum sock_ckpt_state {
     // queued to read travels ahead of its record (sock_ckpt_queued) and is
     // sent back into it from the other end (sock_ckpt_requeue).
     SOCK_CKPT_PAIR,
+    // A packet socket (fs/sock/packet.c), with the address it was bound to. The link it
+    // heard belongs to the run that ended: it comes back told that the network is down,
+    // with no filter and no ring.
+    SOCK_CKPT_PACKET,
 };
 
 struct sock_ckpt_desc {

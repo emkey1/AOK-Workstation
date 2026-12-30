@@ -78,6 +78,9 @@ int net_stack_udp_send(const struct net_stack_ends *ends, const void *data, size
 // Is it of a flow that is known, by its ends or as the answer to one? Then its path
 // is NET_FWD_KNOWN.
 bool net_stack_udp_known(struct net_fwd_path *path);
+// An Ethernet frame came in to `ns` by a veth or a bridge, sent by a packet socket or
+// for many: a datagram in it goes to whom it is for.
+void net_stack_frame_in(struct net_namespace *ns, int index, const uint8_t *frame, size_t len);
 int net_stack_udp_path(const struct net_fwd_path *path, const void *data, size_t len);
 // An ICMP or ICMPv6 message, whole, with its checksum.
 int net_stack_icmp_send(const struct net_stack_ends *ends, const void *data, size_t len);

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-891 C programs in `tests/manual/`, of which **826 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+895 C programs in `tests/manual/`, of which **829 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -96,6 +96,7 @@ does not say what it is for.
 | `checkpoint_namespaces.c` | — | Containers after a checkpoint and a restore: processes in namespaces of their own, with everything that is in one. Run by... |
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |
 | `checkpoint_overlay.c` | — | What checkpoint_overlay.sh saves and restores: an overlay, and a program using it. Its directory (argv[1]) is on the root or on a tmpfs, and the... |
+| `checkpoint_packet.c` | — | checkpoint_packet.c -- a packet socket across a checkpoint. Driven by checkpoint_packet.sh. |
 | `checkpoint_past_eof.c` | — | checkpoint_past_eof.c -- a file mapping longer than its file, across a checkpoint. Driven by checkpoint_past_eof.sh: it needs... |
 | `checkpoint_pty_owner.c` | — | checkpoint_pty_owner.c -- a pty the guest made, owned by a user, across a checkpoint. Driven by checkpoint_pty_owner.sh. |
 | `checkpoint_reopen_flags.c` | — | checkpoint_reopen_flags.c -- a restore reopens descriptors; it must not replay the side effects of the open that made them. Driven by... |
@@ -407,6 +408,8 @@ does not say what it is for.
 | `orphan_pgrp_wait.c` | yes | Two things about who can be waited for, and who resumes a stopped job. |
 | `orphaned_pgrp.c` | yes | Which process groups are orphaned, and who hears of what. A background read is EIO, and not a stop, when the only member with a parent outside the... |
 | `overlayfs.c` | yes | overlayfs: reading through layers, copying up, whiteouts, renames, mounting. |
+| `packet_ring.c` | yes | The memory that a packet socket shares with whoever reads it (PACKET_RX_RING), which is how libpcap listens, and so tcpdump; PACKET_TX_RING,... |
+| `packet_socket.c` | yes | Packet sockets (AF_PACKET), and datagrams to everybody on a link. |
 | `parallel_calls.c` | yes | Threads of one program make system calls at the same time. |
 | `parallel_opens.c` | yes | Threads open files at the same time. |
 | `pdeath_signal.c` | yes | pdeath_signal.c -- PR_SET_PDEATHSIG: the signal a process asked for when its parent dies is sent when Linux sends it, and forgotten when Linux... |
@@ -716,6 +719,7 @@ does not say what it is for.
 | `wait_object_freed.c` | yes | What a thread waits on may be gone as soon as its wait is over, and a signal that arrives at that very moment must not touch it. |
 | `wake_mask_isolation.c` | yes | wake_mask_isolation.c -- one thread's interrupted wait must not change what any OTHER thread can be woken by. |
 | `wake_poke_lost.c` | yes | A blocking wait must end even when every wake poke to this task is lost. |
+| `wake_while_child_exits.c` | yes | wake_while_child_exits.c -- a thread hands a signal to a sibling that sleeps in wait4 while a child of the same process is on its way out. |
 | `wayfire_decoration_mode.c` | yes | wayfire_decoration_mode -- runs /AOK/tests/wayfire_decoration_mode.sh, which checks that start-wayland.sh gives Wayfire server-side title bars... |
 | `wayland_scm_shm.c` | yes | Wayland substrate: SCM_RIGHTS fd-passing shape + memfd seals, the two emulator bugs found bringing up a real Wayland compositor (wlroots/cage) +... |
 | `write_strips_setid.c` | yes | write_strips_setid.c -- which calls take the set-user-ID bit off a file. Linux drops it when an unprivileged process changes the file's contents,... |

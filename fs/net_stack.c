@@ -73,6 +73,7 @@
 #include "fs/fd.h"
 #include "fs/net_fwd.h"
 #include "fs/net_nf.h"
+#include "fs/net_packet.h"
 #include "fs/net_route.h"
 #include "fs/net_stack.h"
 #include "fs/net_vif.h"
@@ -342,6 +343,12 @@ static err_t link_send(struct link *link, struct pbuf *p) {
     pbuf_copy_partial(p, out_packet, p->tot_len, 0);
     traffic_at = sys_now();
     traffic_ever = true;
+    if (net_packet_any()) {
+        struct net_namespace *ns;
+        struct net_vif_info vif;
+        if (net_vif_tun_where(link->tun, &ns, &vif) == 0)
+            net_packet_seen(ns, &vif, out_packet, p->tot_len, true, NULL);
+    }
     return tun_send(link->tun, out_packet, p->tot_len) == TUN_FULL ? ERR_MEM : ERR_OK;
 }
 
@@ -542,7 +549,7 @@ static void conn_free(struct conn *conn) {
     if (conn->door >= 0)
         close(conn->door);
     if (conn->named)
-        net_main_unname(true, conn->v6, conn->host_port);
+        net_main_unname(true, conn->v6, conn->host_port, -1);
     if (conn->far_id != 0)
         far_let_go(conn->far_id);
     if (conn->tie != NULL)
@@ -1438,7 +1445,7 @@ static struct conn *conn_in_host(struct tcp_pcb *pcb, bool v6, const uint8_t *lo
     if (conn->fd >= 0)
         close(conn->fd);
     if (conn->named)
-        net_main_unname(true, v6, conn->host_port);
+        net_main_unname(true, v6, conn->host_port, -1);
     free(conn);
     return NULL;
 }
@@ -1565,11 +1572,12 @@ static void sender_free(struct sender *sender) {
     list_remove(&sender->links);
     if (sender->held == 0)
         n_senders--;
-    close(sender->fd);
-    if (sender->ends.ns == NULL)
-        net_main_unname(false, sender->ends.v6, sender->port);
-    else
+    if (sender->ends.ns == NULL) {
+        net_main_unname(false, sender->ends.v6, sender->port, sender->fd);
+    } else {
+        close(sender->fd);
         far_let_go(sender->id);
+    }
     free(sender);
 }
 
@@ -1747,6 +1755,7 @@ static u8_t tcp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
 
 // lwIP hands every datagram here first: `p` is the whole packet, headers and
 // all. 0 leaves it to lwIP, which has nobody for it and says so.
+static bool datagram_give(const struct net_stack_ends *ends, const void *data, size_t len);
 static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *p, const ip_addr_t *UNUSED(addr)) {
     struct netif *nif = ip_current_input_netif();
     const u16_t at = ip_current_header_tot_len();
@@ -1800,9 +1809,7 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
         pbuf_free(p);
         return 1;
     }
-    struct sender *sender = sender_get(&ends);
-    if (sender != NULL)
-        sender_send(sender, scratch, len, ends.ns == NULL ? (struct sockaddr *) &in : (struct sockaddr *) &to, to_len);
+    (void) datagram_give(&came, scratch, len);
     pbuf_free(p);
     return 1;
 }
@@ -1920,6 +1927,19 @@ static bool datagram_give(const struct net_stack_ends *ends, const void *data, s
     struct sockaddr_un un;
     struct sockaddr_storage in;
     uint_t to_len;
+    if (net_emul_for_many(ends->ns, ends->v6, ends->dst)) {
+        // Each of them has a copy.
+        const struct net_stack_ends there = ends_back(ends);
+        struct net_hearer *hearers;
+        const int count = ends->ns == NULL ? net_main_dgram_hearers(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, ends->oif, &hearers) :
+            net_emul_dgram_hearers(ends->ns, ends->v6, ends->dst, ends->dport, ends->oif, &hearers);
+        struct sender *sender = count > 0 ? sender_get(&there) : NULL;
+        for (int i = 0; i < count && sender != NULL; i++)
+            sender_send(sender, data, len, (struct sockaddr *) &hearers[i].at, hearers[i].len);
+        if (count > 0)
+            free(hearers);
+        return count > 0;
+    }
     if (ends->ns == NULL ? !net_main_dgram_binding(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, ends->oif, &in, &to_len) :
             !net_emul_dgram_binding(ends->ns, ends->v6, ends->dst, ends->dport, ends->oif, &un, &to_len))
         return false;
@@ -1960,8 +1980,19 @@ static int flow_open(const struct net_stack_ends *to, uint8_t protocol) {
     return err;
 }
 
+// Whether what is shown of it at one end (net_stack_udp_path) is not what comes to the other.
+static bool flow_changes(const struct flow *flow) {
+    return flow->kind == NET_FWD_OUTSIDE || memcmp(flow->from.dst, flow->to.dst, 16) != 0 || flow->from.dport != flow->to.dport;
+}
+
 static int flow_send(struct flow *flow, const void *data, size_t len) {
     flow_used(flow);
+    if (net_packet_any() && flow->kind == NET_FWD_NS && flow_changes(flow)) {
+        struct net_stack_ends sent_on = flow->to;
+        sent_on.ns = NULL;
+        sent_on.oif = 0;
+        net_packet_datagram(&sent_on, data, len, false);
+    }
     if (flow->kind == NET_FWD_TUN)
         return udp_send_locked(&flow->to, data, len);
     if (flow->fd < 0 && flow->kind != NET_FWD_OUTSIDE) {
@@ -2006,6 +2037,13 @@ static void flow_answer(struct flow *flow, const void *data, size_t len) {
         return;
     }
     const struct net_stack_ends back = ends_back(&flow->from);
+    if (net_packet_any() && back.ns != NULL && flow_changes(flow)) {
+        // (Seen from where it is sent on to this one.)
+        struct net_stack_ends sent_on = back;
+        sent_on.ns = NULL;
+        sent_on.oif = 0;
+        net_packet_datagram(&sent_on, data, len, false);
+    }
     (void) datagram_give(&back, data, len);
 }
 
@@ -2031,6 +2069,8 @@ static void flow_echo(struct flow *flow, uint8_t *msg, size_t len) {
     net_emul_icmp_set_checksum(msg, len, v6, flow->from.dst, flow->from.src);
     flow->answered = true;
     flow_used(flow);
+    if (flow->from.ns != NULL)
+        net_packet_passes(NULL, v6, flow->protocol, flow->from.dst, flow->from.src, 0, ttl, msg, len);
     net_emul_icmp_arrived(flow->from.ns, v6, msg, len, flow->from.dst, flow->from.src, ttl);
 }
 
@@ -2075,11 +2115,74 @@ bool net_stack_udp_known(struct net_fwd_path *path) {
     return known;
 }
 
+void net_stack_frame_in(struct net_namespace *ns, int index, const uint8_t *frame, size_t len) {
+    const uint8_t *ip = frame + ETH_HLEN_;
+    if (len < ETH_HLEN_ + IP_HLEN + UDP_HLEN)
+        return;
+    const unsigned type = (unsigned) frame[12] << 8 | frame[13];
+    const bool v6 = type == ETHTYPE_IPV6;
+    len -= ETH_HLEN_;
+    const size_t head = v6 ? 40 : (size_t) (ip[0] & 15) * 4;
+    if ((type != ETHTYPE_IP && !v6) || ip[0] >> 4 != (v6 ? 6 : 4) || head < IP_HLEN || len < head + UDP_HLEN || ip[v6 ? 6 : 9] != IP_PROTO_UDP)
+        return;
+    // (Pieces of one are not put together, and are nobody's.)
+    if (!v6 && ((ip[6] & 0x3f) != 0 || ip[7] != 0))
+        return;
+    const uint8_t *udp = ip + head;
+    const size_t size = (size_t) udp[4] << 8 | udp[5];
+    if (size < UDP_HLEN || size > len - head)
+        return;
+    struct net_stack_ends ends = {.ns = ns, .oif = index, .v6 = v6};
+    memcpy(ends.src, ip + (v6 ? 8 : 12), v6 ? 16 : 4);
+    memcpy(ends.dst, ip + (v6 ? 24 : 16), v6 ? 16 : 4);
+    memcpy(&ends.sport, udp, 2);
+    memcpy(&ends.dport, udp + 2, 2);
+    if ((!net_emul_for_many(ns, v6, ends.dst) && !net_vif_local(ns, v6, ends.dst)) || net_fwd_arrives(&ends, IP_PROTO_UDP, 0) < 0)
+        return;
+    lock(&stack_lock, 0);
+    (void) datagram_give(&ends, udp + UDP_HLEN, size - UDP_HLEN);
+    unlock(&stack_lock);
+}
+
+// To everybody on a link: as a frame, for whoever is there, and back to its own namespace.
+static int udp_to_many(const struct net_stack_ends *ends, const void *data, size_t len) {
+    uint8_t *udp = malloc(UDP_HLEN + len);
+    if (udp == NULL)
+        return _ENOBUFS;
+    const uint16_t size = htons((uint16_t) (UDP_HLEN + len));
+    memcpy(udp, &ends->sport, 2);
+    memcpy(udp + 2, &ends->dport, 2);
+    memcpy(udp + 4, &size, 2);
+    memset(udp + 6, 0, 2);
+    memcpy(udp + UDP_HLEN, data, len);
+    struct net_vif_info vif;
+    uint8_t macs[12], *frame = NULL;
+    size_t made;
+    if (net_vif_get(ends->ns, ends->oif, NULL, &vif) == 0) {
+        memset(macs, 0xff, 6);
+        memcpy(macs + 6, vif.mac, 6);
+        frame = net_packet_make(ends->v6, IP_PROTO_UDP, ends->src, ends->dst, ends->ttl, macs, udp, UDP_HLEN + len, &made);
+    }
+    free(udp);
+    if (frame == NULL)
+        return _ENOBUFS;
+    net_vif_frame(ends->ns, ends->oif, frame, made, NULL);
+    free(frame);
+    lock(&stack_lock, 0);
+    (void) datagram_give(ends, data, len);
+    unlock(&stack_lock);
+    return 0;
+}
+
 int net_stack_udp_path(const struct net_fwd_path *path, const void *data, size_t len) {
     if (path->kind == NET_FWD_TUN && !path->translated && path->from.ns == path->ends.ns)
         return net_stack_udp_send(&path->ends, data, len);
     if (len > PACKET_MAX - UDP_HLEN - (path->from.v6 ? 0 : IP_HLEN))
         return _EMSGSIZE;
+    if (path->kind == NET_FWD_MANY)
+        return udp_to_many(&path->ends, data, len);
+    if (net_packet_any())
+        net_packet_datagram(&path->from, data, len, false);
     int res = 0;
     bool answer = false;
     lock(&stack_lock, 0);

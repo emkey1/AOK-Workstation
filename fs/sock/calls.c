@@ -1,5 +1,6 @@
 #include "fs/fasync.h"
 #include "fs/sock/sock_internal.h"
+#include "fs/net_packet.h"
 #include "fs/net_fwd.h"
 #include "fs/net_stack.h"
 #include "kernel/anonfd_ckpt.h"
@@ -185,6 +186,11 @@ int_t sys_socket(dword_t domain, dword_t type, dword_t protocol) {
         if (fd->socket.net_ns == NULL)
             netlink_notify_register(fd);
         return f_install(fd, type & ~SOCKET_TYPE_MASK);
+    }
+    if (domain == PF_PACKET_) {
+        struct fd *fd;
+        const int err = packet_socket(type, protocol, &fd);
+        return err < 0 ? err : f_install(fd, type & ~SOCKET_TYPE_MASK);
     }
     // Three different failures were all reported as EINVAL, and a program
     // probing for what this kernel supports could not tell them apart. Linux
@@ -507,6 +513,10 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
     denied = sock_addr_refused(sock, sockaddr_addr, sockaddr_len, false);
     if (denied < 0)
         return denied;
+    if (sock->socket.domain == PF_PACKET_) {
+        uint8_t at[sizeof(struct sockaddr_storage)] = {0};
+        return user_read(sockaddr_addr, at, sockaddr_len) ? _EFAULT : packet_bind(sock, at, sockaddr_len);
+    }
     struct sockaddr_max_ sockaddr;
     // For AF_LOCAL this takes the name: the socket node's inode (held in
     // socket.unix_name_inode) or the abstract entry, released when the socket
@@ -1322,6 +1332,8 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
     struct fd *sock = sock_getfd(sock_fd, &sock_err);
     if (sock == NULL)
         return sock_err;
+    if (sock->socket.domain == PF_PACKET_)
+        return _EOPNOTSUPP;
     sock_debug_guest_sockaddr("connect", sock, sockaddr_addr, sockaddr_len);
     // Remember whether this is a /dev/log or initctl target; try a real connect
     // first and fall back to the built-in sink only if nothing is bound there.
@@ -1415,6 +1427,8 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
             int route_err = net_emul_route(sock, dest, &dest_v6, src, dst);
             if (route_err == _ENETUNREACH)
                 return route_err;
+            if (!dest_v6 && !sock->socket.net_emul_icmp && net_emul_for_many(sock->socket.net_ns, false, dst) && !sock_may_broadcast(sock, dst))
+                return _EACCES;
             if (sock->socket.net_emul_icmp) {
                 // (No port to remember: only that there is a destination.)
                 sock->socket.net_emul_dest_port = 1;
@@ -1733,6 +1747,8 @@ int_t sys_listen(fd_t sock_fd, int_t backlog) {
     struct fd *sock = sock_getfd(sock_fd, &sock_err);
     if (sock == NULL)
         return sock_err;
+    if (sock->socket.domain == PF_PACKET_)
+        return _EOPNOTSUPP;
     // A private network namespace carries nothing between its sockets yet
     // (kernel/net_ns.h), and a listener nobody could ever reach is refused
     // here rather than left waiting -- which is also what makes ECONNREFUSED
@@ -1809,6 +1825,8 @@ static int_t sys_accept4_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_
     struct fd *sock = sock_getfd(sock_fd, &sock_err);
     if (sock == NULL)
         return sock_err;
+    if (sock->socket.domain == PF_PACKET_)
+        return _EOPNOTSUPP;
     // The descriptor first, as Linux reserves it: at RLIMIT_NOFILE this is
     // EMFILE straight away, and a pending connection stays queued rather than
     // being taken and then closed for want of a slot (f_has_room).
@@ -2322,6 +2340,13 @@ static int_t sys_getsockname_common(fd_t sock_fd, guest_addr_t sockaddr_addr, gu
         return 0;
     }
 
+    if (sock->socket.domain == PF_PACKET_) {
+        struct sockaddr_ll_ name;
+        dword_t real_len;
+        packet_name(sock, &name, &real_len);
+        const int err = packet_addr_write(sockaddr_addr, &name, sockaddr_len, real_len);
+        return err < 0 ? err : user_put(sockaddr_len_addr, real_len) ? _EFAULT : 0;
+    }
     if (sock->socket.domain == AF_NETLINK_) {
         if (sockaddr_len < sizeof(struct sockaddr_nl_))
             return _EINVAL;
@@ -2393,6 +2418,8 @@ int_t sys_getpeername_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_add
     struct fd *sock = sock_getfd(sock_fd, &sock_err);
     if (sock == NULL)
         return sock_err;
+    if (sock->socket.domain == PF_PACKET_)
+        return _EOPNOTSUPP;
     dword_t sockaddr_len;
     if (user_get(sockaddr_len_addr, sockaddr_len))
         return _EFAULT;
@@ -2700,6 +2727,16 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
     bool sendto_devlog_fallback = sock->socket.domain == AF_LOCAL_ &&
         (guest_sockaddr_is_devlog(sockaddr_addr, sockaddr_len) ||
          guest_sockaddr_is_initctl(sockaddr_addr, sockaddr_len));
+    if (sock->socket.domain == PF_PACKET_) {
+        uint8_t to[sizeof(struct sockaddr_storage)] = {0};
+        err = sockaddr_addr == 0 ? 0 : sock_addr_refused(sock, sockaddr_addr, sockaddr_len, true);
+        if (err == 0 && sockaddr_addr != 0 && user_read(sockaddr_addr, to, sockaddr_len))
+            err = _EFAULT;
+        if (err == 0)
+            err = (int) packet_send(sock, buffer, len, sockaddr_addr != 0 ? to : NULL, sockaddr_len);
+        free(buffer);
+        return err;
+    }
     // A SEQPACKET send ignores an address, as sendmsg does.
     bool unix_seqpacket = sock_is_unix_seqpacket(sock);
     if (unix_seqpacket)
@@ -2753,6 +2790,8 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
             err = net_stack_udp_path(&path, buffer, len);
         if (err < 0)
             goto error;
+        if (net_packet_any() && (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_ADDR))
+            net_packet_datagram(&path.from, buffer, len, to == NET_EMUL_TO_NOBODY);
         if (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_STACK) {
             free(buffer);
             return len;
@@ -3047,6 +3086,24 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
     char sockaddr[sizeof(struct sockaddr_storage)];
     if (sockaddr_len > sizeof(sockaddr) || (sockaddr_addr != 0 && sock->socket.domain != AF_NETLINK_))
         sockaddr_len = sizeof(sockaddr);
+    if (sock->socket.domain == PF_PACKET_) {
+        struct iovec iov = {.iov_base = buffer, .iov_len = len};
+        struct msghdr msg = {.msg_name = sockaddr, .msg_namelen = sizeof(sockaddr), .msg_iov = &iov, .msg_iovlen = 1};
+        ssize_t got = 0;
+        TASK_MAY_BLOCK {
+            got = packet_recvmsg(sock, &msg, flags, NULL);
+        }
+        const size_t here = got < 0 ? 0 : (size_t) got < len ? (size_t) got : len;
+        const bool fault = here != 0 && user_write(buffer_addr, buffer, here);
+        free(buffer);
+        if (got < 0 || fault)
+            return fault ? _EFAULT : (int_t) got;
+        sockaddr_len = msg.msg_namelen;
+        const int err = sockaddr_addr == 0 ? 0 : packet_addr_write(sockaddr_addr, sockaddr, guest_sockaddr_len, sockaddr_len);
+        if (err < 0)
+            return err;
+        return sockaddr_len_addr != 0 && user_put(sockaddr_len_addr, sockaddr_len) ? _EFAULT : (int_t) got;
+    }
     if (sock->socket.domain == AF_NETLINK_) {
         struct iovec iov = {
             .iov_base = buffer,
@@ -3363,6 +3420,8 @@ int_t sys_shutdown(fd_t sock_fd, dword_t how) {
     struct fd *sock = sock_getfd(sock_fd, &sock_err);
     if (sock == NULL)
         return sock_err;
+    if (sock->socket.domain == PF_PACKET_)
+        return _EOPNOTSUPP;
     if (how > SHUT_RDWR)
         return _EINVAL;
     const bool tcp = sock->socket.type == SOCK_STREAM_ &&

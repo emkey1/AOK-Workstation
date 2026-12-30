@@ -31,6 +31,15 @@
   the two others, which Linux allows since 5.9). WebAssembly's `iwasm` ended with "Illegal
   instruction".
 
+- **Programs that work with raw network packets can run** (`AF_PACKET` sockets, which were
+  refused): DHCP clients, `arping`, and programs that capture packets. They see what
+  passes on taps, tuns, and the links and bridges of containers. busybox's `udhcpc` gets
+  an address across a bridge, and `arping` finds its neighbours; `tcpdump` itself has not
+  been tried yet.
+  - iOS does not show an app what passes on Wi-Fi or cellular, so those interfaces are
+    reported as down to such programs.
+  - TCP between two programs in AOK-Workstation is not shown.
+
 ## Fixed
 
 - **AOK-Workstation no longer freezes when a signal and the end of a program meet.** In a
@@ -101,14 +110,21 @@
 - **A DHCP server on a tap hears a machine that has no address yet**, such as a virtual
   machine asking for its first one, and can answer it. It is told which interface the
   question came by, and a program in a private network can bind to one
-  (`SO_BINDTODEVICE`), which was refused. This is for servers such as `dnsmasq`; busybox's
-  `udhcpd` needs a kind of socket that is still missing.
+  (`SO_BINDTODEVICE`), which was refused. This is for servers such as `dnsmasq`.
+- **A broadcast reaches everybody.** One sent to 255.255.255.255 or to a subnet's broadcast
+  address went to a single program, and across a container bridge to nobody. Every
+  program on the port hears it now, in every container on the bridge. As on Linux, a
+  program has to ask for it first (`SO_BROADCAST`).
 - **Firewall rules on `input` hold.** `nft add rule inet filter input tcp dport 2222 drop`
   was accepted and did nothing: the port still answered to the local network, over
   Tailscale and on the device itself. If you have such rules from an earlier build, the
   ports they name were open. Rules on `output` and `forward` worked. Two differences from
   Linux remain. A dropped TCP connection from outside is cut off at once instead of getting
   no answer, and pings to the device's own address are still answered, by iOS.
+- **What one program sends another over loopback is no longer taken for a packet from
+  elsewhere.** After many UDP packets from a tun or a tap, such as Tailscale's, a program
+  could be given a port that had stood for a far machine, and for a minute what it sent
+  seemed to come from there.
 - **UDP over IPv6 with extension headers arrives** on a tun or a tap. It was lost.
 - **Native mode's `git` can push to a server with a login.** It asks for the user name and
   password, as `git` does, where it failed without asking. It does not remember them;

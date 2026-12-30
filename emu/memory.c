@@ -1287,6 +1287,8 @@ static void data_destroy(struct mem *mem, struct data *data) {
     if (data->fd != NULL) {
         // The last reference to this mapping is going away; if it was holding
         // a memfd's write seal off, stop holding it.
+        if (data->packet_ring)
+            packet_unmapped(data->fd);
         if (data->memfd_shared_mapped)
             memfd_mapping_released(data->fd);
         // NOT fd_close: this runs under the address-space write lock with the

@@ -581,6 +581,25 @@ static int net_show_unix(struct net_namespace *ns, struct proc_data *buf) {
 
 NET_FILE(net_show_unix)
 
+static int net_show_packet(struct net_namespace *ns, struct proc_data *buf) {
+    struct sock_snapshot sockets = {};
+    int err = sock_snapshot_collect_in(&sockets, ns, PF_PACKET_, -1);
+    proc_printf(buf, "%-16s RefCnt Type Proto  Iface R Rmem   User   Inode\n", "sk");
+    for (unsigned i = 0; i < sockets.count && err >= 0; i++) {
+        struct fd *fd = sockets.fds[i];
+        uint16_t protocol;
+        int ifindex;
+        bool running;
+        packet_told(fd, &protocol, &ifindex, &running);
+        proc_printf(buf, "%016x %-6d %-4d %04x   %-5d %1d %-6u %-6u %-6lu\n", 0, 3, fd->socket.type, protocol, ifindex, running, 0u,
+                sock_uid(fd), sock_inode(fd));
+    }
+    sock_snapshot_release(&sockets);
+    return err < 0 ? err : 0;
+}
+
+NET_FILE(net_show_packet)
+
 // One line, padded as fib_route_seq_show pads it.
 static void net_print_route(struct proc_data *buf, const char *name, uint32_t destination, uint32_t gateway,
         unsigned flags, uint32_t mask, unsigned mtu, unsigned metric) {
@@ -749,6 +768,7 @@ struct proc_children proc_net_children = PROC_CHILDREN({
     {"netfilter", S_IFDIR, .readdir = net_empty_readdir, .of_root = true},
     {"netlink", .show = net_show_netlink_file, .of_root = true},
     {"netstat", .show = net_show_netstat_file, .of_root = true},
+    {"packet", .show = net_show_packet_file, .of_root = true},
     {"psched", .show = net_show_psched_file, .of_root = true},
     {"raw", .show = net_show_raw_file, .of_root = true},
     {"raw6", .show = net_show_raw6_file, .of_root = true},

@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
+#include <sys/socket.h>
 #include <sys/un.h>
 #include "misc.h"
 
@@ -21,6 +22,15 @@ bool net_emul_listener(const struct net_namespace *ns, bool v6, const uint8_t *d
         struct sockaddr_un *un, uint_t *len);
 bool net_emul_dgram_binding(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, int iif,
         struct sockaddr_un *un, uint_t *len);
+
+// Every UDP socket that hears what is sent to many at `dst`. How many; free() them if any.
+struct net_hearer {
+    struct sockaddr_storage at;
+    uint_t len;
+};
+int net_emul_dgram_hearers(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, int iif,
+        struct net_hearer **hearers);
+bool net_emul_for_many(const struct net_namespace *ns, bool v6, const uint8_t *addr);
 
 // A binding for a far end that is no socket here: whoever is sent something from
 // a host socket bound to it reads `addr` and `port` as its peer's, and `to` as

@@ -261,6 +261,32 @@ struct scm {
 #define AF_BRIDGE_ PF_BRIDGE_
 #define AF_NETLINK_ PF_NETLINK_
 #define AF_PACKET_ PF_PACKET_
+
+// Packet sockets (fs/sock/packet.c).
+struct sockaddr_ll_ {
+    uint16_t sll_family;
+    uint16_t sll_protocol;  // network order
+    int32_t sll_ifindex;
+    uint16_t sll_hatype;
+    uint8_t sll_pkttype;
+    uint8_t sll_halen;
+    uint8_t sll_addr[8];
+};
+#define ETH_P_802_2_ 0x0004
+#define ETH_P_ALL_ 0x0003
+enum { PACKET_HOST_, PACKET_BROADCAST_, PACKET_MULTICAST_, PACKET_OTHERHOST_, PACKET_OUTGOING_ };
+struct fd;
+void packet_told(const struct fd *sock, uint16_t *protocol, int *ifindex, bool *running);
+#define SOL_PACKET_ 263
+void packet_unmapped(struct fd *sock);
+enum {
+    PACKET_ADD_MEMBERSHIP_ = 1, PACKET_DROP_MEMBERSHIP_ = 2, PACKET_STATISTICS_ = 6, PACKET_COPY_THRESH_ = 7,
+    PACKET_AUXDATA_ = 8, PACKET_ORIGDEV_ = 9, PACKET_VERSION_ = 10, PACKET_RESERVE_ = 12, PACKET_LOSS_ = 14,
+    PACKET_RX_RING_ = 5, PACKET_HDRLEN_ = 11, PACKET_TX_RING_ = 13, PACKET_VNET_HDR_ = 15, PACKET_FANOUT_ = 18,
+    PACKET_ROLLOVER_STATS_ = 21, PACKET_FANOUT_DATA_ = 22, PACKET_VNET_HDR_SZ_ = 24,
+    PACKET_TIMESTAMP_ = 17, PACKET_TX_HAS_OFF_ = 19, PACKET_QDISC_BYPASS_ = 20, PACKET_IGNORE_OUTGOING_ = 23,
+    PACKET_OPTIONS_ = 25,
+};
 #define AF_INET6_ PF_INET6_
 static inline int sock_family_to_real(int fake) {
     switch (fake) {
@@ -285,6 +311,7 @@ static inline int sock_family_from_real(int fake) {
 #define SOCK_DGRAM_ 2
 #define SOCK_RAW_ 3
 #define SOCK_SEQPACKET_ 5
+#define SOCK_PACKET_ 10
 #define SOCK_NONBLOCK_ 0x800
 #define SOCK_CLOEXEC_ 0x80000
 

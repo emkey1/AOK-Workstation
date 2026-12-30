@@ -170,6 +170,8 @@ struct fd {
             // A raw ICMP socket's: where each message queued to it came from,
             // in order, for the address a receive reports (fs/sock/net_emul.c).
             struct net_emul_icmp_from *net_emul_icmp_from;
+            // A packet socket's (fs/sock/packet.c).
+            struct packet_sock *packet;
             // An ICMP socket's: the port connect() named, which is nothing to
             // it but what getpeername says; and a ping socket's id where the
             // host's sockets have none (fs/sock/ping.c). In network order.

@@ -276,6 +276,35 @@ static void twins(const char *own) {
     strcpy(told, "10.79.0.50");
 }
 
+// What comes by the loopback is from there, whoever a port stood for a moment before.
+// (AOK has a port of the host's for each far end that it hears of, 64 at most, and took
+// what a program sent from one that was given back for that far end's.)
+static void strangers(void) {
+    char got[120], want[60];
+    open_sock("0.0.0.0", 0);
+    for (int i = 0; i < 100; i++) {
+        put(addr("10.79.0.2"), addr("10.79.0.1"), 11000 + i, port, "far", 3);
+        snprintf(want, sizeof(want), "10.79.0.2:%d to 10.79.0.1, here 10.79.0.1", 11000 + i);
+        heard(got, sizeof(got), 2000);
+        check(strcmp(got, want) == 0, want, got);
+    }
+    int wrong = 0, tried = 0;
+    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    for (int p = 49152; p < 65536; p++) {
+        struct sockaddr_in own = {.sin_family = AF_INET, .sin_port = htons((uint16_t) p), .sin_addr = to.sin_addr};
+        int near = socket(AF_INET, SOCK_DGRAM, 0);
+        if (bind(near, (struct sockaddr *) &own, sizeof(own)) == 0 && sendto(near, "near", 4, 0, (struct sockaddr *) &to, sizeof(to)) == 4) {
+            tried++;
+            heard(got, sizeof(got), 2000);
+            wrong += from.sin_addr.s_addr != to.sin_addr.s_addr || from.sin_port != own.sin_port;
+        }
+        close(near);
+    }
+    close(sock);
+    number("near ones taken for a far one", wrong, 0);
+    check(tried > 1000, "near ones", "too few");
+}
+
 static void all(int own) {
     static char name[40];
     where = name;
@@ -289,6 +318,8 @@ static void all(int own) {
     answers();
     twins(own ? "own" : "private");
     beside();
+    if (own)
+        strangers();
     close(tun);
     device(IFF_TUN, "10.79.0.1");
     snprintf(name, sizeof(name), "%s tun", own ? "own" : "private");

@@ -694,6 +694,8 @@ struct data {
     // because the count has to come off when the mapping does, and that
     // happens here and nowhere else.
     bool memfd_shared_mapped;
+    // The rings of a packet socket (fs/sock/packet.c), which counts these.
+    bool packet_ring;
     // A shared mapping that may never be written: it was made of a memfd
     // already sealed against writing (Linux clears VM_MAYWRITE on it). So
     // mprotect cannot add PROT_WRITE and MADV_REMOVE cannot punch through

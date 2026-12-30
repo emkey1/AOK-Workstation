@@ -62,6 +62,9 @@ bool net_main_icmp_is_own(struct fd *sock, const uint8_t *msg);
 // Whether, and where on the host, somebody listens at `dst`, or has the UDP port
 // there for datagrams from `from` (that came in by the link `iif`, or 0).
 bool net_main_listener(bool v6, const uint8_t *dst, uint16_t port, struct sockaddr_storage *to, uint_t *len);
+struct net_hearer;
+int net_main_dgram_hearers(bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port, int iif,
+        struct net_hearer **hearers);
 bool net_main_dgram_binding(bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port, int iif,
         struct sockaddr_storage *to, uint_t *len);
 // What comes from this port of the host's loopback is from `far`, and for `local`,
@@ -86,7 +89,7 @@ int net_main_heard(struct fd *sock);
 // It sends this by the host: what answers it is let in.
 void net_main_said(struct fd *sock, const struct msghdr *msg);
 void net_main_accepted(struct fd *sock, const struct net_main_ends *ends, uint16_t host_port);
-void net_main_unname(bool tcp, bool v6, uint16_t host_port);
+void net_main_unname(bool tcp, bool v6, uint16_t host_port, int fd);
 void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, int error);
 void net_main_icmp_arrived(bool v6, const uint8_t *msg, size_t len, const uint8_t *from, const uint8_t *to, uint8_t ttl);
 void net_main_icmp_error(bool v6, uint16_t id, const uint8_t *dst, int error);

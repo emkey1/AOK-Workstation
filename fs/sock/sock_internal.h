@@ -128,6 +128,8 @@ struct audit_features_ {
 // A socket's network namespace, as an nsfs fd. Privileged on Linux -- it
 // needs CAP_SYS_ADMIN in the target namespace -- and EPERM without it.
 #define SIOCGSKNS_ 0x894c
+#define SIOCGSTAMP_ 0x8906
+#define SIOCGSTAMPNS_ 0x8907
 #define SIOCATMARK_ 0x8905
 #define SIOCOUTQNSD_ 0x894b
 #define SIOCSIFMTU_ 0x8922
@@ -834,6 +836,7 @@ bool net_emul_dgram_to(const struct fd *sock, const void *addr, uint_t addr_len,
         uint8_t local[16], int *ifindex);
 // Is the address no one's but for many: a group's, everybody's, a subnet's broadcast?
 bool net_emul_for_many(const struct net_namespace *ns, bool v6, const uint8_t *addr);
+bool sock_may_broadcast(const struct fd *sock, const uint8_t *dst);
 // SO_BINDTODEVICE there: the link, 0 for none; and binding to it (_ENODEV).
 int net_emul_device(const struct fd *sock);
 int net_emul_bind_device(struct fd *sock, int index);
@@ -867,6 +870,33 @@ bool net_emul_icmp_from_take(struct fd *sock, bool peek, bool *v6, uint8_t addr[
 void net_emul_icmp_from_report(struct fd *sock, bool have, bool v6, const uint8_t *addr,
         void *out, uint_t *out_len);
 ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const void *dest);
+
+// fs/sock/packet.c
+struct sock_filter_op;
+struct packet_aux {
+    uint32_t status, len, kept;
+    uint16_t net;
+    int64_t sec;
+    int32_t nsec;
+};
+int packet_socket(dword_t type, dword_t protocol, struct fd **out);
+void packet_close(struct fd *sock);
+int packet_bind(struct fd *sock, const void *addr, uint_t len);
+void packet_name(struct fd *sock, struct sockaddr_ll_ *name, uint_t *len);
+int packet_addr_write(guest_addr_t where, const void *name, uint_t room, uint_t len);
+int packet_error_take(struct fd *sock);
+bool packet_failed(const struct fd *sock);
+int packet_poll(struct fd *sock, int types);
+int packet_restore(dword_t type, const void *name, struct fd **out);
+int packet_stamp(const struct fd *sock, int64_t when[2]);
+int packet_mmap(struct fd *sock, struct mem *mem, page_t start, pages_t pages, off_t offset, int prot, int flags);
+ssize_t packet_recvmsg(struct fd *sock, struct msghdr *msg, int fake_flags, struct packet_aux *aux);
+dword_t packet_queued(struct fd *sock);
+ssize_t packet_send(struct fd *sock, const void *data, size_t len, const void *addr, uint_t addr_len);
+int packet_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count);
+int packet_option_set(struct fd *sock, dword_t option, const void *value, dword_t len);
+int packet_option_get(struct fd *sock, dword_t option, void *value, dword_t *len);
+bool packet_wants_aux(const struct fd *sock);
 bool seqpacket_denied_by_host(int domain, int type, int protocol);
 int sock_host_socket(int domain, int type, int protocol,
                             int real_domain, int real_type);

@@ -1,6 +1,7 @@
 #include <limits.h>
 #include "fs/fasync.h"
 #include "fs/sock/sock_internal.h"
+#include "fs/net_packet.h"
 #include "fs/net_fwd.h"
 #include "fs/net_stack.h"
 
@@ -655,7 +656,17 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     // msg_name. A SEQPACKET send ignores one, as Linux's does: the socket
     // is connected, and the message goes to its peer.
     struct sockaddr_max_ msg_name;
-    if (msg_fake.msg_name != 0 && inet_stream_ignores_dest(sock)) {
+    if (msg_fake.msg_name != 0 && sock->socket.domain == PF_PACKET_) {
+        int err = sock_addr_refused(sock, msg_fake.msg_name, msg_fake.msg_namelen, true);
+        if (err < 0)
+            return err;
+        _Static_assert(sizeof(msg_name) >= sizeof(struct sockaddr_ll_), "room for one");
+        const size_t most = msg_fake.msg_namelen < sizeof(msg_name) ? msg_fake.msg_namelen : sizeof(msg_name);
+        if (user_read(msg_fake.msg_name, &msg_name, most))
+            return _EFAULT;
+        msg.msg_name = &msg_name;
+        msg.msg_namelen = msg_fake.msg_namelen;
+    } else if (msg_fake.msg_name != 0 && inet_stream_ignores_dest(sock)) {
         // (read, all the same: see sys_sendto_common)
         int err = sock_addr_readable(msg_fake.msg_name, msg_fake.msg_namelen);
         if (err < 0)
@@ -679,7 +690,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         msg.msg_name = NULL;
     }
     // Loopback in a private network namespace: as in sendto.
-    bool net_emul_drop = false, to_stack = false;
+    bool net_emul_drop = false, to_stack = false, shown = false;
     struct net_fwd_path path;
     // Connected to port 0, which the host could only stand in for: Linux
     // sends to port 0, where nothing listens, so this is sent as far as the
@@ -693,6 +704,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         if (emul_err < 0)
             return emul_err;
         net_emul_drop = to == NET_EMUL_TO_NOBODY;
+        shown = net_packet_any() && (net_emul_drop || to == NET_EMUL_TO_ADDR);
         to_stack = to == NET_EMUL_TO_STACK;
         msg.msg_name = to == NET_EMUL_TO_ADDR ? &msg_name : NULL;
         msg.msg_namelen = to == NET_EMUL_TO_ADDR ? name_len : 0;
@@ -702,7 +714,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct guest_iovec_ *msg_iov_fake = read_guest_iovecs(&msg_fake, abi);
     if (IS_ERR(msg_iov_fake))
         return PTR_ERR(msg_iov_fake);
-    if (net_emul_drop) {
+    if (net_emul_drop && !shown) {
         // A datagram for a port nobody has: sent, as far as the sender is told.
         size_t total = 0;
         for (size_t i = 0; i < (size_t) msg_fake.msg_iovlen; i++)
@@ -767,7 +779,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     }
     // ICMP in a private network namespace: one message, answered here. And a
     // datagram that leaves it through a tun.
-    if (sock->socket.net_emul_icmp || to_stack) {
+    if (sock->socket.net_emul_icmp || to_stack || shown || sock->socket.domain == PF_PACKET_) {
         size_t total = 0;
         for (size_t i = 0; i < (size_t) msg.msg_iovlen; i++)
             total += msg_iov[i].iov_len;
@@ -780,15 +792,21 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             memcpy(whole + at, msg_iov[i].iov_base, msg_iov[i].iov_len);
             at += msg_iov[i].iov_len;
         }
-        if (to_stack) {
+        if (shown) {
+            net_packet_datagram(&path.from, whole, total, net_emul_drop);
+            err = (int_t) total;
+            // (And then it is sent, if it is for anybody.)
+        } else if (to_stack) {
             err = net_stack_udp_path(&path, whole, total);
             if (err == 0)
                 err = (int_t) total;
         } else {
-            err = (int_t) net_emul_icmp_send(sock, whole, total, msg.msg_name);
+            err = sock->socket.domain == PF_PACKET_ ? (int_t) packet_send(sock, whole, total, msg.msg_name, msg.msg_namelen) :
+                (int_t) net_emul_icmp_send(sock, whole, total, msg.msg_name);
         }
         free(whole);
-        goto out_free_iov;
+        if (!shown || net_emul_drop)
+            goto out_free_iov;
     }
     if (sock_is_host_ping(sock)) {
         err = sock_ping_request(sock, msg.msg_iov, (size_t) msg.msg_iovlen);
@@ -1643,16 +1661,41 @@ static int recvmsg_put_control(struct fd *sock, enum guest_abi abi, struct msghd
     return 0;
 }
 
+// What a packet socket has asked to be told with each packet.
+static int recvmsg_packet_control(struct fd *sock, enum guest_abi abi, const struct packet_aux *aux,
+        struct guest_msghdr_marshaled *msg_fake) {
+    struct extra_cmsgs extra = {0};
+    const struct { uint32_t status, len, kept; uint16_t mac, net, vlan_tci, vlan_tpid; } data = {
+        .status = aux->status, .len = aux->len, .kept = aux->kept, .net = aux->net,
+    };
+    if (sock->socket.wants & SOCK_WANTS_ANY_STAMP) {
+        const struct timeval at = {.tv_sec = aux->sec, .tv_usec = aux->nsec / 1000};
+        extra_timestamp(&extra, sock->socket.wants, abi, &at);
+    }
+    if (packet_wants_aux(sock))
+        extra_add(&extra, SOL_PACKET_, PACKET_AUXDATA_, &data, sizeof(data));
+    uint8_t buffer[256];
+    const size_t room = msg_fake->msg_controllen < sizeof(buffer) ? (size_t) msg_fake->msg_controllen : sizeof(buffer);
+    size_t used = 0;
+    for (unsigned i = 0; i < extra.count; i++)
+        if (!guest_cmsg_append(abi, buffer, room, &used, extra.msg[i].level, extra.msg[i].type, extra.msg[i].data, extra.msg[i].len))
+            msg_fake->msg_flags |= MSG_CTRUNC_;
+    msg_fake->msg_controllen = used;
+    return used != 0 && user_write(msg_fake->msg_control, buffer, used) ? _EFAULT : 0;
+}
+
 // recvmsg on a netlink socket, which is answered by netlink_handle_recvmsg
-// rather than a host socket. Frees what sys_recvmsg_guest_abi allocated and
+// rather than a host socket, and on a packet socket (packet_recvmsg). Frees what sys_recvmsg_guest_abi allocated and
 // returns its result.
 static int_t recvmsg_netlink(struct fd *sock, int_t flags, guest_addr_t msghdr_addr,
         enum guest_abi abi, struct msghdr *msg, struct guest_msghdr_marshaled *msg_fake,
         struct iovec *msg_iov, struct guest_iovec_ *msg_iov_fake, void *real_msg_control,
         char *msg_name, const char *msg_name_stack) {
+    const bool packet = sock->socket.domain == PF_PACKET_;
+    struct packet_aux aux = {0};
     ssize_t res = 0;
     TASK_MAY_BLOCK { // see the recvfrom path
-        res = netlink_handle_recvmsg(sock, msg, flags);
+        res = packet ? packet_recvmsg(sock, msg, flags, &aux) : netlink_handle_recvmsg(sock, msg, flags);
     }
     if (res >= 0) {
         size_t n = (size_t) res;
@@ -1681,7 +1724,8 @@ static int_t recvmsg_netlink(struct fd *sock, int_t flags, guest_addr_t msghdr_a
         return res;
     }
     if (msg->msg_name != NULL) {
-        int err = netlink_sockaddr_write(msg_fake->msg_name, msg->msg_name, &msg->msg_namelen);
+        int err = packet ? packet_addr_write(msg_fake->msg_name, msg->msg_name, msg_fake->msg_namelen, msg->msg_namelen) :
+            netlink_sockaddr_write(msg_fake->msg_name, msg->msg_name, &msg->msg_namelen);
         if (err < 0) {
             if (msg_name != msg_name_stack)
                 free(msg_name);
@@ -1689,11 +1733,16 @@ static int_t recvmsg_netlink(struct fd *sock, int_t flags, guest_addr_t msghdr_a
         }
     }
     msg_fake->msg_namelen = msg->msg_namelen;
-    msg_fake->msg_controllen = 0;
     msg_fake->msg_flags = sock_flags_from_real(msg->msg_flags);
     if (msg_name != msg_name_stack)
         free(msg_name);
-    int err = write_guest_msghdr(msghdr_addr, abi, msg_fake);
+    int err = 0;
+    if (packet)
+        err = recvmsg_packet_control(sock, abi, &aux, msg_fake);
+    else
+        msg_fake->msg_controllen = 0;
+    if (err == 0)
+        err = write_guest_msghdr(msghdr_addr, abi, msg_fake);
     if (err < 0)
         return err;
     return res;
@@ -1909,7 +1958,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         return 0;
     }
 
-    if (sock->socket.domain == AF_NETLINK_)
+    if (sock->socket.domain == AF_NETLINK_ || sock->socket.domain == PF_PACKET_)
         return recvmsg_netlink(sock, flags, msghdr_addr, abi, &msg, &msg_fake, msg_iov,
                 msg_iov_fake, real_msg_control, msg_name, msg_name_stack);
 

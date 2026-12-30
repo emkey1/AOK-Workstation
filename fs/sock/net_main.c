@@ -2,6 +2,7 @@
 #include "fs/net_fwd.h"
 #include "fs/net_nf.h"
 #include "fs/net_stack.h"
+#include "fs/net_packet.h"
 #include "fs/sock/net_emul_far.h"
 #include "fs/sock/net_main.h"
 
@@ -46,6 +47,9 @@
 // How long the name of an end that is gone is kept, for what came from it and
 // has not been read.
 #define NAME_KEPT_S 60
+// How many of them have their port kept as well. One that has not is forgotten: the
+// host may give the port to anybody, who would be taken for that end.
+#define PORTS_KEPT 64
 
 struct ping {
     bool used, arrived, v6;
@@ -81,6 +85,7 @@ struct name {
     uint16_t host_port;
     bool over;
     time_t over_at;
+    int fd;                 // that has the port when it is over, or -1
 };
 
 static lock_t main_lock = LOCK_INITIALIZER_NAMED("net_main");
@@ -89,6 +94,8 @@ static uint32_t last_serial;
 static struct list pingers = LIST_INITIALIZER(pingers);
 static struct list names[NAMES_HASH];
 static _Atomic int n_names;
+static struct name *kept[PORTS_KEPT];      // the names with a descriptor
+static unsigned next_kept;
 
 static size_t addr_size(bool v6) {
     return v6 ? 16 : 4;
@@ -172,6 +179,12 @@ static time_t now_s(void) {
 
 static void name_free_locked(struct name *name) {
     list_remove(&name->links);
+    if (name->fd >= 0) {
+        close(name->fd);
+        for (int i = 0; i < PORTS_KEPT; i++)
+            if (kept[i] == name)
+                kept[i] = NULL;
+    }
     free(name);
     atomic_fetch_sub(&n_names, 1);
 }
@@ -191,6 +204,7 @@ bool net_main_name(uint16_t host_port, const struct net_main_ends *ends) {
         return false;
     fresh->ends = *ends;
     fresh->host_port = host_port;
+    fresh->fd = -1;
     lock(&main_lock, 0);
     struct name *old = name_find_locked(ends->tcp, ends->v6, host_port);
     if (old != NULL)
@@ -211,14 +225,26 @@ bool net_main_name(uint16_t host_port, const struct net_main_ends *ends) {
     return true;
 }
 
-void net_main_unname(bool tcp, bool v6, uint16_t host_port) {
+// `fd` has the port, or is -1; it is closed when the name is forgotten.
+void net_main_unname(bool tcp, bool v6, uint16_t host_port, int fd) {
     lock(&main_lock, 0);
     struct name *name = name_find_locked(tcp, v6, host_port);
     if (name != NULL && !name->over) {
         name->over = true;
         name->over_at = now_s();
+        if (fd >= 0) {
+            // (In turn, so it is the oldest that goes.)
+            struct name **at = &kept[next_kept++ % PORTS_KEPT];
+            if (*at != NULL)
+                name_free_locked(*at);
+            *at = name;
+            name->fd = fd;
+            fd = -1;
+        }
     }
     unlock(&main_lock);
+    if (fd >= 0)
+        close(fd);
 }
 
 // The one a host address is of, if it is one of the stack's.
@@ -518,15 +544,14 @@ static void name_sock(struct net_main_sock *own, bool v6, const uint8_t *local, 
     unlock(&main_lock);
 }
 
-// A broadcast address of our links': a subnet's, or everybody's for one bound to a link
-// (the host's sockets have no such address to be bound to).
+// A broadcast address of our links': a subnet's, or everybody's (the host's sockets have
+// no such address to be bound to).
 static bool bound_to_many(const struct fd *sock, bool v6, const uint8_t *addr) {
     static const uint8_t all[4] = {255, 255, 255, 255};
-    int index;
     if (v6)
         return false;
     if (memcmp(addr, all, 4) == 0)
-        return bound_link(sock, &index) && index != 0;
+        return sock_is_udp(sock);
     return net_vif_subnet_broadcast(NULL, addr);
 }
 
@@ -609,6 +634,10 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
     *result = err;
     if (err < 0)
         return 1;
+    if (err == 0 && !v6 && sock_is_udp(sock) && net_emul_for_many(NULL, false, dst) && !sock_may_broadcast(sock, dst)) {
+        *result = _EACCES;
+        return 1;
+    }
     if (tcp && port == 0) {
         *result = _ECONNREFUSED;
         return 1;
@@ -835,38 +864,87 @@ void net_main_peer_name(const struct fd *sock, void *addr) {
 
 // ---- who can be reached --------------------------------------------------------
 
-// The one a packet for `dst` is for: one bound there before one that takes any
-// address, and one connected to where it is from before one that is not.
+// How well a packet for `dst` suits this one, or -1 for not at all: one bound there
+// suits it better than one that takes any address, and one connected to where it is from
+// better than one that is not.
+static int reach_score(const struct net_main_sock *own, bool tcp, bool v6, const uint8_t *dst, uint16_t port,
+        const uint8_t *from, uint16_t from_port, const char *link) {
+    if (own->port != port || (own->sock->socket.type == SOCK_STREAM_) != tcp || own->elsewhere)
+        return -1;
+    // (One bound to a link hears that one alone, and is asked before one that is not.)
+    const char *device = own->sock->socket.so_bindtodevice;
+    if (link != NULL && device[0] != '\0' && strcmp(device, link) != 0)
+        return -1;
+    int score = device[0] != '\0' ? 4 : 0;
+    if (own->has_local) {
+        if (own->v6 != v6 || !addr_is(v6, own->local, dst))
+            return -1;
+        score += 1;
+    } else if (!own->wildcard || (own->sock->socket.domain == AF_INET6_ ? !v6 && own->v6only : v6)) {
+        return -1;
+    }
+    if (own->has_peer) {
+        if (from == NULL || own->peer_port != from_port || !addr_is(v6, own->peer, from))
+            return -1;
+        score += 2;
+    }
+    return score;
+}
+
+// The one a packet for `dst` is for.
 static struct net_main_sock *reach_locked(bool tcp, bool v6, const uint8_t *dst, uint16_t port,
         const uint8_t *from, uint16_t from_port, const char *link) {
     struct net_main_sock *own, *best = NULL;
     int best_score = -1;
     list_for_each_entry(&reachable, own, links) {
-        if (own->port != port || (own->sock->socket.type == SOCK_STREAM_) != tcp || own->elsewhere)
-            continue;
-        // (One bound to a link hears that one alone, and is asked before one that is not.)
-        const char *device = own->sock->socket.so_bindtodevice;
-        if (link != NULL && device[0] != '\0' && strcmp(device, link) != 0)
-            continue;
-        int score = device[0] != '\0' ? 4 : 0;
-        if (own->has_local) {
-            if (own->v6 != v6 || !addr_is(v6, own->local, dst))
-                continue;
-            score += 1;
-        } else if (!own->wildcard || (own->sock->socket.domain == AF_INET6_ ? !v6 && own->v6only : v6)) {
-            continue;
-        }
-        if (own->has_peer) {
-            if (from == NULL || own->peer_port != from_port || !addr_is(v6, own->peer, from))
-                continue;
-            score += 2;
-        }
+        const int score = reach_score(own, tcp, v6, dst, port, from, from_port, link);
         if (score > best_score) {
             best = own;
             best_score = score;
         }
     }
     return best;
+}
+
+static void host_name_locked(const struct net_main_sock *own, bool v6, struct sockaddr_storage *to, uint_t *len) {
+    net_main_loopback(v6, own->host_port, to, len);
+    if (own->host_addr_set && own->host_addr_v6 == v6)
+        inet_write_addr(v6 ? AF_INET6_ : AF_INET_, to, len, v6, own->host_addr, own->host_port);
+}
+
+int net_main_dgram_hearers(bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port, int iif,
+        struct net_hearer **hearers) {
+    struct net_vif_info info;
+    if (iif == 0 || net_vif_get(NULL, iif, NULL, &info) < 0)
+        info.name[0] = '\0';
+    struct net_main_sock *own;
+    int count = 0, room = 0;
+    *hearers = NULL;
+    lock(&main_lock, 0);
+    list_for_each_entry(&reachable, own, links) {
+        if (reach_score(own, false, v6, dst, port, from, from_port, info.name) < 0)
+            continue;
+        if (count == room) {
+            struct net_hearer *more = realloc(*hearers, (size_t) (room = room * 2 + 4) * sizeof(*more));
+            if (more == NULL)
+                break;
+            *hearers = more;
+        }
+        struct net_hearer *one = &(*hearers)[count];
+        memset(one, 0, sizeof(*one));
+        host_name_locked(own, v6, &one->at, &one->len);
+        // (Those that share a port of the host's are one to it.)
+        bool known = false;
+        for (int i = 0; i < count && !known; i++)
+            known = (*hearers)[i].len == one->len && memcmp(&(*hearers)[i].at, &one->at, one->len) == 0;
+        count += !known;
+    }
+    unlock(&main_lock);
+    if (count == 0) {
+        free(*hearers);
+        *hearers = NULL;
+    }
+    return count;
 }
 
 static bool reach(bool tcp, bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, uint16_t from_port, int iif,
@@ -877,9 +955,7 @@ static bool reach(bool tcp, bool v6, const uint8_t *dst, uint16_t port, const ui
     lock(&main_lock, 0);
     struct net_main_sock *own = reach_locked(tcp, v6, dst, port, from, from_port, known ? info.name : NULL);
     if (own != NULL) {
-        net_main_loopback(v6, own->host_port, to, len);
-        if (own->host_addr_set && own->host_addr_v6 == v6)
-            inet_write_addr(v6 ? AF_INET6_ : AF_INET_, to, len, v6, own->host_addr, own->host_port);
+        host_name_locked(own, v6, to, len);
         memcpy(device, own->sock->socket.so_bindtodevice, sizeof(device));
     }
     unlock(&main_lock);
@@ -1002,7 +1078,13 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
     struct net_fwd_path path = {.from = {.oif = way.oif, .v6 = v6, .sport = own_port, .dport = port, .ttl = sock_ttl(sock, v6)}};
     memcpy(path.from.src, src, 16);
     memcpy(path.from.dst, dst, 16);
-    if (!net_stack_udp_known(&path))
+    const struct net_fwd_who who = net_fwd_own(sock->socket.so_mark, way.oif);
+    if (whose == 0 && way.oif != 0 && !v6 && net_emul_for_many(NULL, false, dst) && !sock_may_broadcast(sock, dst))
+        return _EACCES;
+    const int many = whose != 0 ? 0 : net_fwd_many(&path, &who);
+    if (many < 0)
+        return many;
+    if (many == 0 && !net_stack_udp_known(&path))
         err = main_path(sock, whose, IPPROTO_UDP, &way, &path);
     if (err == NET_MAIN_HOSTS)
         return hosts;
@@ -1164,8 +1246,18 @@ int net_main_send_icmp(struct fd *sock, const struct iovec *iov, size_t count, c
         err = 0;
     } else if (path.kind == NET_FWD_MAIN || path.kind == NET_FWD_NS) {
         // Its answer, which comes at once.
+        const uint8_t protocol = v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, asked = msg[0];
+        if (net_packet_any() && asked == (v6 ? 128 : 8)) {
+            net_packet_passes(NULL, v6, protocol, src, dst, 0, 64, msg, len);
+            msg[0] = v6 ? 129 : 0;
+            net_emul_icmp_set_checksum(msg, len, v6, dst, src);
+            net_packet_passes(path.ends.ns, v6, protocol, dst, src, 0, 64, msg, len);
+            msg[0] = asked;
+            net_emul_icmp_set_checksum(msg, len, v6, src, dst);
+        }
         net_main_icmp_arrived(v6, msg, len, dst, src, 64);
     } else {
+        net_packet_passes(NULL, v6, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, src, dst, 0, 64, msg, len);
         err = net_stack_icmp_path(&path, msg, len);
     }
     free(msg);

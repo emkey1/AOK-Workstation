@@ -9,6 +9,7 @@
 #include "fs/net_nf.h"
 #include "fs/net_route.h"
 #include "fs/net_vif.h"
+#include "fs/sock/net_emul_far.h"
 
 // ---- The way a connection goes: see fs/net_fwd.h -----------------------------
 //
@@ -285,6 +286,22 @@ struct net_fwd_who net_fwd_own(uint32_t mark, int oif) {
 static bool same_as(const struct net_nf_flow *flow, const struct net_stack_ends *from) {
     return flow->sport == from->sport && flow->dport == from->dport && memcmp(flow->src, from->src, 16) == 0 &&
         (memcmp(flow->dst, from->dst, 16) == 0 || addr_none(from->dst));
+}
+
+int net_fwd_many(struct net_fwd_path *path, const struct net_fwd_who *who) {
+    struct net_vif_info link;
+    const uint8_t *dst = path->from.dst;
+    // (Not for a group: who has joined one is not known across a link.)
+    if (path->from.v6 || (dst[0] & 0xf0) == 224 || who->oif == 0 || !net_emul_for_many(path->from.ns, false, dst) ||
+            net_vif_get(path->from.ns, who->oif, NULL, &link) < 0 || link.kind == NET_VIF_TUN || link.kind == NET_VIF_TAP)
+        return 0;
+    if (net_fwd_walk(path, IPPROTO_UDP, who) == _EPERM)
+        return _EPERM;
+    path->kind = NET_FWD_MANY;
+    path->translated = false;
+    path->ends = path->from;
+    path->ends.oif = who->oif;
+    return 1;
 }
 
 int net_fwd_arrives(const struct net_stack_ends *came, uint8_t protocol, uint32_t hears) {

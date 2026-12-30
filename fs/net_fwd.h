@@ -22,6 +22,7 @@ enum net_fwd_kind {
     NET_FWD_OUTSIDE,    // beyond the host's interfaces
     NET_FWD_TUN,        // whoever is behind a tun or a tap
     NET_FWD_KNOWN,      // a datagram of a flow there is already
+    NET_FWD_MANY,       // everybody on the link `ends.oif`: a broadcast
 };
 
 // What the rules ask of the one that sends.
@@ -47,6 +48,9 @@ struct net_fwd_path {
 // address; _ECONNREFUSED for a rule that says so; _EPERM for one that drops it as it
 // is sent, and _ETIMEDOUT for one that does later on.
 int net_fwd_walk(struct net_fwd_path *path, uint8_t protocol, const struct net_fwd_who *who);
+// Whether a datagram is for everybody on a veth or a bridge, `who->oif`: 1, with the path
+// made; 0 when it is not; _EPERM for a rule that drops it as it is sent.
+int net_fwd_many(struct net_fwd_path *path, const struct net_fwd_who *who);
 // What the rules of its namespace say of one that has come, by the link `came->oif`, to
 // an address there: 0, _ECONNREFUSED or _ETIMEDOUT, as above. `hears` is 0, or the socket
 // that a datagram is for whose own address is not known (net_fwd_said).

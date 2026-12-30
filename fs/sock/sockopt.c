@@ -1,3 +1,4 @@
+#include "fs/sock/filter.h"
 #include "fs/sock/sock_internal.h"
 
 void sock_init_emulation_defaults(struct fd *fd) {
@@ -371,6 +372,8 @@ static int setsockopt_filter(struct fd *sock, dword_t option, const char *value,
             return _EINVAL;
         if (locked)
             return _EPERM;
+        if (sock->socket.domain == PF_PACKET_)
+            return packet_filter_set(sock, NULL, 0);
         if (!attached)
             return _ENOENT;
         char byte;
@@ -401,6 +404,13 @@ static int setsockopt_filter(struct fd *sock, dword_t option, const char *value,
         return _EPERM;
     if (count == 0 || count > 4096 || where == 0)
         return _EINVAL;
+    if (sock->socket.domain == PF_PACKET_) {
+        struct sock_filter_op *ops = calloc(count, sizeof(*ops));
+        int err = ops == NULL ? _ENOMEM : user_read(where, ops, count * sizeof(*ops)) ? _EFAULT : sock_filter_check(ops, count);
+        if (err < 0)
+            free(ops);
+        return err < 0 ? err : packet_filter_set(sock, ops, count);
+    }
     struct { uint16_t code; uint8_t jt, jf; uint32_t k; } first;
     if (user_read(where, &first, sizeof(first)))
         return _EFAULT;
@@ -445,7 +455,10 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         return _EINVAL;
     }
 
-    if (level == SOL_SOCKET_ && (option == SO_ATTACH_FILTER_ || option == SO_DETACH_FILTER_) && sock_takes_filter(sock))
+    if (level == SOL_PACKET_ && sock->socket.domain == PF_PACKET_)
+        return packet_option_set(sock, option, value, value_len);
+    if (level == SOL_SOCKET_ && (option == SO_ATTACH_FILTER_ || option == SO_DETACH_FILTER_) &&
+            (sock->socket.domain == PF_PACKET_ || sock_takes_filter(sock)))
         return setsockopt_filter(sock, option, value, value_len, abi);
 
     int table_err;
@@ -1126,6 +1139,17 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         if (table_err < 0)
             return table_err;
         sockopt_store_value(value, user_value_len, &value_len, kept, kept_len);
+    } else if (level == SOL_PACKET_ && sock->socket.domain == PF_PACKET_) {
+        memset(kept, 0, sizeof(kept));
+        memcpy(kept, value, user_value_len < sizeof(int32_t) ? user_value_len : sizeof(int32_t));
+        kept_len = user_value_len;
+        const int err = packet_option_get(sock, option, kept, &kept_len);
+        if (err < 0)
+            return err;
+        sockopt_store_value(value, user_value_len, &value_len, kept, kept_len);
+    } else if (level == SOL_SOCKET_ && option == SO_ERROR_ && sock->socket.domain == PF_PACKET_) {
+        const int32_t error = -packet_error_take(sock);
+        sockopt_store_value(value, user_value_len, &value_len, &error, sizeof(error));
     } else if (level == SOL_SOCKET_ && option == SO_MEMINFO_) {
         dword_t mem[9];
         sock_meminfo(sock, mem);

@@ -146,7 +146,7 @@ What is left, beside the rows above for systemd's mounts:
 | `/proc/sys/fs/binfmt_misc` | systemd skips the mount | Missing, harmless |
 | `python3 -m venv` over the check's 60 seconds on amd64 | it takes 43 s alone, and 3 s on Linux | Speed, not a fault |
 | `systemd-hostnamed` had ended when it was looked at | nobody: its socket starts it again | Harmless |
-| AF_PACKET | Void's `dhclient`, which has nothing to do | Right: the device has its network already |
+| AF_PACKET | Void's `dhclient`, which has nothing to do | In since 2026-12-30; iOS's own interfaces are reported as down, so there is still nothing for it to do |
 
 Void's boot used to stop on both sides: the check held a file open for writing
 on `/`, which runit remounts read-only first. It holds none now.

@@ -502,6 +502,8 @@ docker_daemon_asks.c           run
 nft_rule_limits.c              run
 tun_device.c                   run
 tap_broadcast.c                run
+packet_socket.c                run
+packet_ring.c                  run
 nf_input.c                     run
 tun_tcp.c                      run
 tun_first.c                    run

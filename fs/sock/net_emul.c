@@ -1,4 +1,5 @@
 #include "fs/sock/sock_internal.h"
+#include "fs/net_packet.h"
 #include "fs/sock/net_emul_far.h"
 #include "fs/net_fwd.h"
 #include "fs/net_nf.h"
@@ -327,6 +328,10 @@ static struct net_emul_bind *net_emul_by_id_locked(uint32_t id) {
     return NULL;
 }
 
+static int net_emul_bind_score(const struct net_emul_bind *bind) {
+    return (bind->wildcard ? 0 : 2) + (bind->device != 0);
+}
+
 // The binding a destination of the given family (and address, or NULL)
 // finds when it comes in by the link `iif` (0: the loopback; negative: whatever the
 // link), or with `any` the first one of either family (is the port free for anyone?).
@@ -344,9 +349,10 @@ static struct net_emul_bind *net_emul_find_locked(const struct net_namespace *ns
             return bind;
         if (iif > 0 && bind->device != 0 && bind->device != iif)
             continue;
-        // (One that is bound to the link before one that is not.)
+        // (Of those that share a port, one bound to the address before one that is
+        // not, then one bound to the link; and the last that came.)
         struct net_emul_bind **as = bind->v6 == v6 && net_emul_bind_takes(bind, v6, dst) ? &found : !v6 && bind->dual ? &dual : NULL;
-        if (as != NULL && (*as == NULL || ((*as)->device == 0 && bind->device != 0)))
+        if (as != NULL && (*as == NULL || net_emul_bind_score(bind) > net_emul_bind_score(*as)))
             *as = bind;
     }
     return found != NULL ? found : dual;
@@ -355,8 +361,10 @@ static struct net_emul_bind *net_emul_find_locked(const struct net_namespace *ns
 // Would a new binding of the port collide with one that is there? Its own
 // family's always, unless the two name different addresses and neither is
 // the wildcard; the other family's when either of the two is dual.
-static bool net_emul_conflict_locked(const struct net_namespace *ns, bool dgram, uint16_t port,
+// Datagram sockets may share one when all of them ask to (SO_REUSEADDR, or SO_REUSEPORT).
+static bool net_emul_conflict_locked(const struct fd *sock, bool dgram, uint16_t port,
         bool v6, bool dual, bool wildcard, const uint8_t *addr, int device) {
+    const struct net_namespace *ns = sock->socket.net_ns;
     if (list_null(&net_emul_binds))
         list_init(&net_emul_binds);
     struct net_emul_bind *bind;
@@ -365,6 +373,9 @@ static bool net_emul_conflict_locked(const struct net_namespace *ns, bool dgram,
             continue;
         if (bind->device != 0 && device != 0 && bind->device != device)
             continue;       // each hears a link of its own
+        if (dgram && bind->sock != NULL && ((sock->socket.reuseaddr && bind->sock->socket.reuseaddr) ||
+                    (sock->socket.reuseport && bind->sock->socket.reuseport)))
+            continue;
         if (bind->dual || dual)
             return true;
         if (bind->v6 == v6 && net_emul_bind_takes(bind, v6, wildcard ? NULL : addr))
@@ -454,7 +465,7 @@ int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard) {
             if (net_emul_find_locked(sock->socket.net_ns, dgram, candidate, false, true, NULL, -1) == NULL)
                 port = candidate;
         }
-    } else if (net_emul_conflict_locked(sock->socket.net_ns, dgram, port, addr_v6, dual, wildcard, addr, device)) {
+    } else if (net_emul_conflict_locked(sock, dgram, port, addr_v6, dual, wildcard, addr, device)) {
         port = 0;
     }
     if (port == 0) {
@@ -626,6 +637,15 @@ static void net_emul_note_route(const struct fd *sock, bool v6, const uint8_t *s
     unlock(&net_emul_lock);
 }
 
+// To everybody on a link only a socket sends that said it would (SO_BROADCAST).
+bool sock_may_broadcast(const struct fd *sock, const uint8_t *dst) {
+    static const uint8_t none[4];
+    int on = 0;
+    socklen_t len = sizeof(on);
+    return (dst[0] & 0xf0) == 224 || memcmp(dst, none, 4) == 0 ||
+        getsockopt(sock->real_fd, SOL_SOCKET, SO_BROADCAST, &on, &len) < 0 || on != 0;
+}
+
 // A destination, given as a host-format inet address, as the host address of the
 // binding it comes to: `addr` is rewritten in place. ENETUNREACH with no route;
 // EHOSTUNREACH when the route reaches nobody who has it; ECONNREFUSED when nothing
@@ -654,6 +674,16 @@ int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting
     }};
     memcpy(path->from.src, src, 16);
     memcpy(path->from.dst, dst, 16);
+    struct net_vif_way way;
+    if (dgram && !v6 && net_emul_for_many(sock->socket.net_ns, false, dst) &&
+            net_vif_way(sock->socket.net_ns, false, dst, &(struct net_vif_ask) {.oif = net_emul_way_device(sock, false, dst)}, &way) == 0) {
+        if (!sock_may_broadcast(sock, dst))
+            return _EACCES;
+        const struct net_fwd_who sender = net_fwd_own(sock->socket.so_mark, way.oif);
+        err = connecting ? 0 : net_fwd_many(path, &sender);
+        if (err != 0)
+            return err;
+    }
     if (dgram && net_stack_udp_known(path))
         return 1;
     const struct net_fwd_who who = net_fwd_own(sock->socket.so_mark, net_emul_way_device(sock, v6, dst));
@@ -694,6 +724,35 @@ bool net_emul_listener(const struct net_namespace *ns, bool v6, const uint8_t *d
 bool net_emul_dgram_binding(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, int iif,
         struct sockaddr_un *un, uint_t *len) {
     return net_emul_found(ns, true, v6, dst, port, iif, un, len);
+}
+
+int net_emul_dgram_hearers(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, int iif,
+        struct net_hearer **hearers) {
+    int count = 0, room = 0;
+    struct net_emul_bind *bind;
+    *hearers = NULL;
+    lock(&net_emul_lock, 0);
+    if (list_null(&net_emul_binds))
+        list_init(&net_emul_binds);
+    list_for_each_entry(&net_emul_binds, bind, links) {
+        if (bind->ns != ns || !bind->dgram || bind->port != port || (bind->device != 0 && bind->device != iif) ||
+                !((bind->v6 == v6 && net_emul_bind_takes(bind, v6, dst)) || (!v6 && bind->dual)))
+            continue;
+        if (count == room) {
+            struct net_hearer *more = realloc(*hearers, (size_t) (room = room * 2 + 4) * sizeof(*more));
+            if (more == NULL)
+                break;
+            *hearers = more;
+        }
+        if (net_emul_host_addr(bind->id, (struct sockaddr_un *) &(*hearers)[count].at, &(*hearers)[count].len) >= 0)
+            count++;
+    }
+    unlock(&net_emul_lock);
+    if (count == 0) {
+        free(*hearers);
+        *hearers = NULL;
+    }
+    return count;
 }
 
 void net_emul_listening(const struct fd *sock) {
@@ -1402,6 +1461,8 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
     // is otherwise the sender's.)
     if (v6 || ping)
         net_emul_icmp_set_checksum(msg, len, v6, src, dst);
+    const uint8_t protocol = v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP;
+    net_packet_passes(path.from.ns, v6, protocol, src, dst, who.oif, 64, msg, len);
     uint8_t echo = v6 ? 128 : 8, reply = v6 ? 129 : 0;
     if (path.kind == NET_FWD_TUN || path.kind == NET_FWD_OUTSIDE) {
         // (The host takes echo requests only.)
@@ -1414,6 +1475,7 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
     if (msg[0] == echo) {
         msg[0] = reply;
         net_emul_icmp_set_checksum(msg, len, v6, dst, src);
+        net_packet_passes(path.kind == NET_FWD_MAIN ? NULL : path.ends.ns, v6, protocol, dst, src, 0, 64, msg, len);
         net_emul_icmp_heard(sock->socket.net_ns, v6, msg, len, dst, src, 64, false);
     }
     free(msg);

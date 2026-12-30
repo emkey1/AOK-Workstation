@@ -1,6 +1,7 @@
 #if defined(__APPLE__)
 #include <sys/event.h>
 #endif
+#include "fs/net_packet.h"
 #include "fs/sock/sock_internal.h"
 #include "fs/net_fwd.h"
 #include "fs/net_stack.h"
@@ -704,6 +705,8 @@ static int sock_poll(struct fd *fd) {
     if (through_tun >= 0)
         return through_tun;
     int types = realfs_poll(fd);
+    if (fd->socket.domain == PF_PACKET_)
+        return packet_poll(fd, types) | POLL_WRITE | (packet_failed(fd) ? POLL_ERR : 0);
     if ((types & POLL_READ) && sock_hears_some(fd)) {
         sock_hearing(fd, true);
         int heard = sock_ping_heard(fd);
@@ -826,6 +829,11 @@ static int sock_poll(struct fd *fd) {
 static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
     if (sock_is_initctl_sink(fd))
         return 0;
+    if (fd->socket.domain == PF_PACKET_) {
+        struct iovec iov = {.iov_base = buf, .iov_len = size};
+        struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1};
+        return size == 0 ? 0 : packet_recvmsg(fd, &msg, 0, NULL);
+    }
     if (fd->socket.domain == AF_NETLINK_) {
         // Mirror recvfrom()/recvmsg(): deliver the buffered netlink reply to a
         // bare read()/readv() too, waiting for one the same way when the
@@ -1041,6 +1049,8 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
     bool emul_to = false;
     if (fd->socket.net_emul_icmp)
         return net_emul_icmp_send(fd, buf, size, NULL);
+    if (fd->socket.domain == PF_PACKET_)
+        return packet_send(fd, buf, size, NULL, 0);
     if (fd->socket.net_emul && sock_net_emul_dgram(fd)) {
         enum net_emul_to to;
         struct net_fwd_path path;
@@ -1049,6 +1059,8 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
             emul_err = net_stack_udp_path(&path, buf, size);
         if (emul_err < 0)
             return emul_err;
+        if (net_packet_any() && to != NET_EMUL_TO_STACK)
+            net_packet_datagram(&path.from, buf, size, to == NET_EMUL_TO_NOBODY);
         if (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_STACK)
             return (ssize_t) size;
         emul_to = to == NET_EMUL_TO_ADDR;
@@ -1642,6 +1654,26 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
 #endif
         return 0;
     }
+    if (cmd == SIOCGSTAMP_ || cmd == SIOCGSTAMPNS_) {
+        // When the last packet that was read came.
+        int64_t when[2];
+        if (fd->socket.domain != PF_PACKET_)
+            return _ENOTTY;
+        const int err = packet_stamp(fd, when);
+        if (err < 0)
+            return err;
+        if (cmd == SIOCGSTAMP_)
+            when[1] /= 1000;
+        if (task_is_64bit(current))
+            memcpy(arg, when, sizeof(when));
+        else
+            memcpy(arg, (int32_t[]) {(int32_t) when[0], (int32_t) when[1]}, 8);
+        return 0;
+    }
+    if (cmd == FIONREAD_ && fd->socket.domain == PF_PACKET_) {
+        *(dword_t *) arg = packet_queued(fd);
+        return 0;
+    }
     if (cmd == FIONREAD_ && sock_is_unix_seqpacket(fd)) {
         int queued = unix_seqpacket_queued_bytes(fd);
         if (queued < 0)
@@ -1668,6 +1700,8 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
 
 static ssize_t sock_ioctl_size(int cmd) {
     switch (cmd) {
+        case SIOCGSTAMP_: case SIOCGSTAMPNS_:
+            return task_is_64bit(current) ? 16 : 8;
         case SIOCSARP_: case SIOCDARP_: case SIOCGARP_:
             return sizeof(struct arpreq_);
         case SIOCGSKNS_:
@@ -1784,6 +1818,7 @@ static int sock_close(struct fd *fd) {
         net_emul_release(fd);
     if (fd->socket.net_emul_icmp)
         net_emul_icmp_close(fd);
+    packet_close(fd);
     net_ns_release(fd->socket.net_ns);
     fd->socket.net_ns = NULL;
     sockopt_kept_free(fd);
@@ -1799,6 +1834,10 @@ static int sock_close(struct fd *fd) {
     return realfs_close(fd);
 }
 
+static int sock_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t pages, off_t offset, int prot, int flags) {
+    return fd->socket.domain == PF_PACKET_ ? packet_mmap(fd, mem, start, pages, offset, prot, flags) : _ENODEV;
+}
+
 const struct fd_ops socket_fdops = {
     .name = "socket",
     .read = sock_read,
@@ -1807,6 +1846,7 @@ const struct fd_ops socket_fdops = {
     .decides_restart = true,
     .close = sock_close,
     .poll = sock_poll,
+    .mmap = sock_mmap,
     .show_fdinfo = sock_show_fdinfo,
     .getflags = sock_getflags,
     .setflags = sock_setflags,

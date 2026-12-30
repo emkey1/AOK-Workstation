@@ -17,6 +17,7 @@ const char *sock_ckpt_state_name(uint32_t state) {
         case SOCK_CKPT_NETLINK: return "netlink";
         case SOCK_CKPT_HUNGUP: return "hungup";
         case SOCK_CKPT_PAIR: return "pair";
+        case SOCK_CKPT_PACKET: return "packet";
     }
     return "?";
 }
@@ -279,6 +280,15 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
         out->state = SOCK_CKPT_NETLINK;
         out->netlink_port_id = sock->socket.netlink_port_id;
         out->netlink_groups = sock->socket.netlink_groups;
+        return 0;
+    }
+    if (sock->socket.packet != NULL) {
+        struct sockaddr_ll_ name;
+        uint_t len;
+        packet_name(sock, &name, &len);
+        memcpy(out->addr, &name, sizeof(name));
+        out->addr_len = sizeof(name);
+        out->state = SOCK_CKPT_PACKET;
         return 0;
     }
     if (sock->real_fd < 0) {
@@ -966,6 +976,11 @@ static struct fd *sock_ckpt_rebuild_here(const struct sock_ckpt_desc *desc, cons
         if (fd->socket.net_ns == NULL) // (as sys_socket has it)
             netlink_notify_register(fd);
         return fd;
+    }
+    if (desc->state == SOCK_CKPT_PACKET) {
+        struct fd *fd = NULL;
+        *err = packet_restore(desc->type, desc->addr, &fd);
+        return *err < 0 ? NULL : fd;
     }
     if (desc->state == SOCK_CKPT_HUNGUP)
         return sock_ckpt_hungup_fd(desc, err);
