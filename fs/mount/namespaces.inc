@@ -60,7 +60,10 @@ static bool mount_sb_admin(const struct mount *mount) {
 // (fs/overlay.c, ovl_mounter_may_change). Never one that is a window onto storage -- that is how a
 // sandbox would mount its way to files it was not given.
 static bool fs_type_unprivileged_ok(const char *type) {
-    return strcmp(type, "tmpfs") == 0 || strcmp(type, "proc") == 0 ||
+    return strcmp(type, "tmpfs") == 0 ||
+        // It shows a pid namespace: for its administrator.
+        (strcmp(type, "proc") == 0 &&
+            ns_capable(current->pid_ns != NULL ? current->pid_ns->user_ns : NULL, CAP_SYS_ADMIN_)) ||
         strcmp(type, "sysfs") == 0 || strcmp(type, "devpts") == 0 ||
         strcmp(type, "fuse") == 0 || strcmp(type, "overlay") == 0 ||
         // The message queues are the IPC namespace's: its administrator's.

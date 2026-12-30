@@ -251,6 +251,8 @@ static int ckpt_ns_collect(struct task **tasks, unsigned count) {
                 ckpt_ns_add(type, ns);
             else if (strcmp(mount->fs->name, "mqueue") == 0)
                 ckpt_ns_add(CLONE_NEWIPC_, mount->data);
+            else if (mount->fs == &procfs)
+                ckpt_ns_add(CLONE_NEWPID_, proc_mount_pid_ns(mount));
         }
         unlock(&mounts_lock);
     } while (table->n != before && !table->failed);

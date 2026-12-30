@@ -149,7 +149,21 @@ bool pid_ns_in(const struct pid_namespace *ns, const struct pid_namespace *ances
     }
 }
 
+static __thread struct pid_ns_view pid_ns_view;
+
+struct pid_ns_view pid_ns_look_from(struct pid_namespace *ns) {
+    const struct pid_ns_view was = pid_ns_view;
+    pid_ns_view = (struct pid_ns_view) {.on = true, .ns = ns};
+    return was;
+}
+
+void pid_ns_look_back(struct pid_ns_view was) {
+    pid_ns_view = was;
+}
+
 struct pid_namespace *current_pid_ns(void) {
+    if (pid_ns_view.on)
+        return pid_ns_view.ns;
     return current != NULL ? current->pid_ns : NULL;
 }
 

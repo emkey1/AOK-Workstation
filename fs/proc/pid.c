@@ -33,7 +33,7 @@
 #include "kernel/seccomp.h"
 #include "util/sync.h"
 
-// A process's directory is named as the reader's pid namespace numbers it:
+// A process's directory is named as the pid namespace of its /proc numbers it:
 // the namespace's own init is "1" (kernel/pid_ns.h).
 static void proc_pid_getname(struct proc_entry *entry, char *buf) {
     snprintf(buf, 256, "%d", current_pid_shown(entry->pid));
@@ -446,7 +446,7 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     // task_tgid_nr(real_parent). See sys_getppid() for why ->pid is wrong here,
     // and task_process_parent for why a thread's own ->parent is.
     struct task *parent = task_process_parent(task);
-    // (0 for a parent the reader's pid namespace does not hold.)
+    // (0 for a parent the pid namespace of this /proc does not hold.)
     parent_pid = parent != NULL && task_visible(parent) ? parent->tgid : 0;
     thread_count = (long) proc_thread_count(task);
     pending = task->pending;
@@ -463,7 +463,7 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
 
     proc_state = proc_task_state_char_from_snapshot(pid, zombie, io_block, stopped, traced_stop);
 
-    // Every pid here as the reader's pid namespace numbers it.
+    // Every pid here as the pid namespace of this /proc numbers it.
     proc_printf(buf, "%d ", current_pid_shown(pid));
     proc_printf(buf, "(%.16s) ", comm);
     proc_printf(buf, "%c ", proc_state);
@@ -2855,6 +2855,11 @@ static int nsfs_mount_file_locked(struct nsfs_file *file, const char *point, int
     return err;
 }
 
+struct fd *proc_net_ns_fd(struct net_namespace *ns) {
+    const unsigned index = proc_ns_index_of(CLONE_NEWNET_);
+    return proc_ns_fd_for_index(index, ns != NULL ? ns->inode : proc_ns_types[index].inode, net_ns_retain(ns));
+}
+
 struct fd *proc_ns_ckpt_fd(unsigned nstype, uint64_t inode, void *ns) {
     return proc_ns_fd_for_index(proc_ns_index_of(nstype), (unsigned long) inode, ns);
 }
@@ -2976,7 +2981,7 @@ struct fd *proc_ns_open(int pid, const char *name) {
             break;
     if (i == PROC_NS_TYPES_LEN)
         return NULL;
-    struct task *task = pid_get_task_ref(pid);
+    struct task *task = pid_get_task_global_ref(pid);
     if (task == NULL)
         return ERR_PTR(_ENOENT);
     // Linux's proc_ns_get_link asks ptrace_may_access(READ_FSCREDS) before

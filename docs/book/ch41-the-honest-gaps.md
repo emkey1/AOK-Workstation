@@ -71,10 +71,9 @@ has its inherited mounts locked, and takes only tmpfs, proc, sysfs, devpts
 and FUSE (Chapter 20) as new filesystems. What a session save does with a
 process in one is below.
 
-A pid namespace here numbers its processes from 1 as Linux does, and differs
-in one place: `/proc` shows what the *reader's* namespace holds whichever
-mount it is read through (Linux ties that to the mount). The rest is as
-Linux's: a process group signalled from inside reaches every member the
+A pid namespace here numbers its processes from 1 as Linux does, and `/proc`
+shows the processes of the namespace it was mounted in, whoever reads it. The
+rest is as Linux's too: a process group signalled from inside reaches every member the
 caller's credentials allow, seen or not; a pid outside the namespace is
 `ESRCH` and absent from `/proc`, a parent, group or signal sender outside
 reads 0, `kill(-1)` reaches only the namespace, the init takes from inside

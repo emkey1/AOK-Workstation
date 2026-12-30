@@ -149,7 +149,11 @@ guest hands the kernel is confined without the call site's knowing, and what
 holds a machine number asks the `_global` forms; a number handed back is
 translated for whoever is being told, and reads 0 for a task they have no
 number for. `ps` in one shows 1, 2, 3, and `/proc/<pid>/status` lists the
-whole column in `NSpid`. When that pid 1 exits, everything left inside is
+whole column in `NSpid`. A `/proc` belongs to the namespace it was mounted in:
+each call into it looks from there and not from the reader's
+(`proc_mount` in `fs/proc.c`), so a program that enters a container's mounts and
+not its processes, as `podman top` does, sees the container's and has no
+`/proc/self`. When that pid 1 exits, everything left inside is
 killed. `CLONE_NEWNET` completes what a sandbox asks for, and is the plainest
 case of all: guest sockets are host sockets and the host has one network, so
 a private network namespace is a loopback interface, and whatever veth pair

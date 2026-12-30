@@ -237,6 +237,9 @@ int mounts_saved(struct mount_saved **out, size_t *count_out) {
         // A message queue filesystem is its IPC namespace's.
         if (s->kind == MOUNT_SAVED_FS && strcmp(mount->fs->name, "mqueue") == 0 && mount->data != NULL)
             s->ns = ((struct ipc_namespace *) mount->data)->inode;
+        // And a /proc its pid namespace's.
+        if (s->kind == MOUNT_SAVED_FS && mount->fs == &procfs && proc_mount_pid_ns(mount) != NULL)
+            s->ns = proc_mount_pid_ns(mount)->inode;
         // An overlay's options name directories, perhaps from a directory or a
         // root of the caller's.
         const bool overlay = origin == NULL && mount->fs == &overlayfs;
@@ -488,7 +491,9 @@ int mount_put_back(const struct mount_saved *s) {
                     (err = overlay_prepare_as(s->str[MOUNT_SAVED_NAMED], mounter)) < 0)
                 return err;
         }
-        void *ipc_ns = NULL;
+        void *ipc_ns = NULL, *pid_ns = NULL;
+        if (fs == &procfs && !ckpt_ns_find(CLONE_NEWPID_, s->ns, &pid_ns))
+            return _ENODEV;
         struct ipc_namespace *own_ipc_ns = current->ipc_ns;
         if (strcmp(fs->name, "mqueue") == 0 && ckpt_ns_find(CLONE_NEWIPC_, s->ns, &ipc_ns) && ipc_ns != NULL)
             current->ipc_ns = ipc_ns;
@@ -500,6 +505,15 @@ int mount_put_back(const struct mount_saved *s) {
             list_for_each_entry(&mounts, mount, mounts) {
                 if (mount->fs == &cgroup2fs && strcmp(mount->point, point) == 0) {
                     cgroup2_mount_put_back_root(mount, s->str[MOUNT_SAVED_PREFIX]);
+                    break;
+                }
+            }
+        }
+        if (err >= 0 && fs == &procfs) {
+            struct mount *mount;
+            list_for_each_entry(&mounts, mount, mounts) {
+                if (mount->fs == &procfs && strcmp(mount->point, point) == 0) {
+                    proc_mount_set_pid_ns(mount, pid_ns);
                     break;
                 }
             }

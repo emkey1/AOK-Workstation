@@ -5,6 +5,7 @@
 
 #include "kernel/landlock.h"
 #include "kernel/fs.h"
+#include "kernel/pid_ns.h"
 #include "kernel/calls.h"   // MS_READONLY_ and the other mount flags
 #include "fs/fuse.h"
 #include "fs/fd.h"
@@ -118,6 +119,23 @@ static struct fd *procfd_task_exe_retain(struct task *task) {
     return exe;
 }
 
+// `path`, in the /proc that `mount` is, with the machine's numbers of its processes for
+// that /proc's (path_normalize_proc_link). As it was if it names nobody there, by a number
+// nobody has.
+void proc_link_machine_numbers(struct mount *mount, char *path) {
+    struct pid_namespace *ns = proc_mount_pid_ns(mount);
+    int pid, tid, n = 0, m = 0;
+    if (ns == NULL || sscanf(path, "/%d%n", &pid, &n) != 1 || n == 0)
+        return;
+    char rest[MAX_PATH], numbers[64];
+    if (sscanf(path + n, "/task/%d%n", &tid, &m) == 1 && m > 0)
+        snprintf(numbers, sizeof(numbers), "/%d/task/%d", pid_ns_global(ns, pid), pid_ns_global(ns, tid));
+    else
+        snprintf(numbers, sizeof(numbers), "/%d", pid_ns_global(ns, pid));
+    strcpy(rest, path + n + m);
+    snprintf(path, MAX_PATH, "%s%s", numbers, rest);
+}
+
 // The file that `link`, a path in procfs as path_normalize_proc_link gives it,
 // is the link to: /proc/PID/fd/N, /proc/PID/exe or a file mapped by the process
 // (/proc/PID/map_files). A retained reference to the underlying struct fd -- for
@@ -148,7 +166,7 @@ static bool procfd_resolve(const char *link, struct fd **fd_out, int *err_out, b
     struct procfd_name name = {0};
     if (!procfd_parse(link, &name))
         return false;
-    struct task *task = pid_get_task_ref(name.pid);
+    struct task *task = pid_get_task_global_ref(name.pid);
     if (task == NULL)
         return false;
     // Another process's descriptors are not the caller's to open. A
@@ -221,11 +239,11 @@ bool proc_link_names_file(const char *path) {
 // a symlink (O_PATH | O_NOFOLLOW)? The walk that follows it is then at its end:
 // it jumps to that symlink and does not follow it in turn. (Reading the link's
 // text has already asked whether the caller may look at the process.)
-bool procfd_holds_symlink(const char *path) {
+bool procfd_holds_symlink(struct mount *mount, const char *path) {
     struct procfd_name name = {0};
     if (!procfd_parse(path, &name) || name.kind != PROCFD_FD)
         return false;
-    struct task *task = pid_get_task_ref(name.pid);
+    struct task *task = pid_get_task_global_ref(pid_ns_global(proc_mount_pid_ns(mount), name.pid));
     if (task == NULL)
         return false;
     struct fdtable *files = procfd_task_files_retain(task);
@@ -748,7 +766,7 @@ struct mount *opath_link_get_mount(struct fd *fd) {
 ssize_t opath_link_readlink(struct fd *fd, char *buf, size_t bufsize) {
     struct mount *mount = fd->opath_link.mount;
     if (mount->fs == &procfs)
-        return proc_readlink_shown(fd->opath_link.path, buf, bufsize);
+        return proc_readlink_shown(mount, fd->opath_link.path, buf, bufsize);
     return mount->fs->readlink(mount, fd->opath_link.path, buf, bufsize);
 }
 
@@ -2731,7 +2749,7 @@ static ssize_t readlinkat_common(struct fd *at, const char *path_raw, char *buf,
         return _ENOENT;
     err = _EINVAL;
     if (shown && mount->fs == &procfs)
-        err = proc_readlink_shown(path, buf, bufsize);
+        err = proc_readlink_shown(mount, path, buf, bufsize);
     else if (mount->fs->readlink)
         err = mount->fs->readlink(mount, path, buf, bufsize);
     mount_release(mount);

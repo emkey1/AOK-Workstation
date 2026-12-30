@@ -491,6 +491,7 @@ mount_cover_setattr.c          run root
 userns_basic.c                 run root
 userns_nproc.c                 run
 pidns_basic.c                  run
+proc_mount_pidns.c             run root
 setns_sandbox.c                run
 netns_basic.c                  run
 netns_veth.c                   run

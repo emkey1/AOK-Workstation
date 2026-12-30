@@ -152,6 +152,10 @@ static void test_limit(void) {
     check(used >= 16 * (long) MIB && used < 22 * (long) MIB, "m is charged about 16 MiB: %ld", used);
     check(below >= 16 * (long) MIB && below < 22 * (long) MIB, "and so is m/s: %ld", below);
     check(field("m/memory.stat", "anon") >= 16 * (long) MIB, "memory.stat says anon");
+    // The top one has that file too, for all of the machine, and no other.
+    check(field("../memory.stat", "anon") >= 16 * (long) MIB, "so does the top one's");
+    check(access(in_base("../memory.current"), F_OK) < 0 && access(in_base("../pids.current"), F_OK) < 0,
+          "the top one has no memory.current or pids.current");
     finish(pid);
     check(atol(get("m/memory.current")) < 4 * (long) MIB, "nothing is charged after it has gone");
     check(field("m/memory.events", "oom_kill") == kills, "and nothing was killed");

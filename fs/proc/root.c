@@ -797,8 +797,9 @@ static int proc_show_loadavg(struct proc_entry *UNUSED(entry), struct proc_data 
     get_guest_loadavg(loads);
     struct pid *last_pid = pid_get_last_allocated();
     int last_pid_id = last_pid ? last_pid->id : 0;
-    // (The last one its own pid namespace handed out, for a reader in one.)
-    struct pid_namespace *reader_ns = current_pid_ns();
+    // (The last one its own pid namespace handed out, for a reader in one, whichever
+    // /proc it reads this in.)
+    struct pid_namespace *reader_ns = current != NULL ? current->pid_ns : NULL;
     if (reader_ns != NULL)
         last_pid_id = reader_ns->last_nr;
     double load_1m = loads[0] / 65536.0;
@@ -816,8 +817,10 @@ static int proc_readlink_self(struct proc_entry *UNUSED(entry), char *buf) {
     // Linux's /proc/self points at the bare pid ("123"), with no trailing slash.
     // The path resolver appends "/rest" itself, so the slash was never needed and
     // only corrupted readlink("/proc/self") for callers that parse the pid.
-    snprintf(buf, MAX_PATH, "%d", current_pid_shown(current->pid));
-    return 0;
+    // Not there for a reader this /proc has no number for.
+    const pid_t_ self = current_pid_shown(current->pid);
+    snprintf(buf, MAX_PATH, "%d", self);
+    return self != 0 ? 0 : _ENOENT;
 }
 
 // The reader's own network: what it shows is in /proc/<pid>/net, for the network
@@ -833,8 +836,9 @@ static int proc_readlink_net(struct proc_entry *UNUSED(entry), char *buf) {
 // has no other way to name itself, and glibc's sched_getcpu and several
 // tracing libraries open it by name. It did not exist at all.
 static int proc_readlink_thread_self(struct proc_entry *UNUSED(entry), char *buf) {
-    snprintf(buf, MAX_PATH, "%d/task/%d", current_pid_shown(current->tgid), current_pid_shown(current->pid));
-    return 0;
+    const pid_t_ self = current_pid_shown(current->pid);
+    snprintf(buf, MAX_PATH, "%d/task/%d", current_pid_shown(current->tgid), self);
+    return self != 0 ? 0 : _ENOENT;
 }
 
 // /proc/modules. There are no loadable modules here and never will be, which
@@ -981,18 +985,25 @@ static int proc_show_cgroups(struct proc_entry *UNUSED(entry), struct proc_data 
     return 0;
 }
 
+// (The numbers in these are the reader's, whichever /proc it reads them in.)
+static void proc_show_sysvipc(void (*show)(struct proc_data *), struct proc_data *buf) {
+    const struct pid_ns_view was = pid_ns_look_from(current != NULL ? current->pid_ns : NULL);
+    show(buf);
+    pid_ns_look_back(was);
+}
+
 static int proc_show_sysvipc_sem(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_sysvipc_show_sem(buf);
+    proc_show_sysvipc(proc_sysvipc_show_sem, buf);
     return 0;
 }
 
 static int proc_show_sysvipc_msg(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_sysvipc_show_msg(buf);
+    proc_show_sysvipc(proc_sysvipc_show_msg, buf);
     return 0;
 }
 
 static int proc_show_sysvipc_shm(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_sysvipc_show_shm(buf);
+    proc_show_sysvipc(proc_sysvipc_show_shm, buf);
     return 0;
 }
 
@@ -1460,7 +1471,7 @@ static int proc_root_pid_compare(const void *lhs, const void *rhs) {
 // top show each thread of a program as another process (waybar: 13 rows for
 // one). A leader that exited before its other threads stays linked, so its
 // process is still listed, as on Linux.
-// And only what the reader's pid namespace holds (kernel/pid_ns.h).
+// And only what the pid namespace of this /proc holds (proc_mount in fs/proc.c).
 static bool proc_root_lists_task(struct task *task) {
     return task != NULL && task->group != NULL && task->group->leader == task && task_visible(task);
 }

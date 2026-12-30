@@ -3,6 +3,7 @@
 #include "kernel/calls.h"
 #include "kernel/cgroup.h"
 #include "kernel/fs.h"
+#include "kernel/pid_ns.h"
 #include "fs/overlay.h"
 #include "fs/path.h"
 #include "fs/real.h"

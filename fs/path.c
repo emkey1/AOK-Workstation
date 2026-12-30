@@ -257,9 +257,12 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
             if (mount->fs->readlink)
                 res = mount->fs->readlink(mount, possible_symlink, c, MAX_PATH - (c - out));
             if (magic && *p == '\0' && *(p - 1) != '/' && proc_link != NULL && *proc_link == '\0' &&
-                    proc_link_names_file(possible_symlink))
+                    proc_link_names_file(possible_symlink)) {
                 strcpy(proc_link, possible_symlink);
+                proc_link_machine_numbers(mount, proc_link);
+            }
             if (res >= 0) {
+                const bool jumped = magic && procfd_holds_symlink(mount, possible_symlink);
                 int refused = *p == '\0' && sysctl_get(&sysctl_protected_symlinks) ?
                     link_refused(mount, possible_symlink) : 0;
                 mount_release(mount);
@@ -282,7 +285,6 @@ static int __path_normalize(const char *root_path, const char *at_path, const ch
                     if (flags & (N_IN_ROOT | N_BENEATH | N_NO_XDEV))
                         return _EXDEV;
                 }
-                bool jumped = magic && procfd_holds_symlink(possible_symlink);
                 if (jumped && (*p != '\0' || *(p - 1) == '/'))
                     return _ENOTDIR;
                 // Linux's MAXSYMLINKS. Five was low enough that ordinary

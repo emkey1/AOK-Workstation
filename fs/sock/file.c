@@ -1541,16 +1541,10 @@ static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
     if ((cmd == SIOCSARP_ || cmd == SIOCDARP_ || cmd == SIOCGARP_) && fd->socket.domain == AF_INET_)
         return sock_arp_ioctl(fd->socket.net_ns, cmd, arg);
     if (cmd == SIOCGSKNS_) {
-        // Which network namespace this socket lives in. AOK presents no
-        // network namespaces at all, as a kernel built without CONFIG_NET_NS
-        // does (no /proc/<pid>/ns/net -- see fs/proc/pid.c for why systemd
-        // needs that), so proc_ns_open finds no "net" and this is EINVAL.
-        // lsns sees no ns/net either and does not ask.
+        // Which network namespace the socket is of, whichever the caller is in.
         if (!ns_capable(fd->socket.net_ns != NULL ? fd->socket.net_ns->user_ns : NULL, CAP_NET_ADMIN_))
             return _EPERM;
-        struct fd *ns = proc_ns_open(current->pid, "net");
-        if (ns == NULL || (IS_ERR(ns) && PTR_ERR(ns) == _ENOENT))
-            return _EINVAL;
+        struct fd *ns = proc_net_ns_fd(fd->socket.net_ns);
         if (IS_ERR(ns))
             return PTR_ERR(ns);
         return f_install(ns, O_CLOEXEC_);

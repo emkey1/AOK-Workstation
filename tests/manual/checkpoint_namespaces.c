@@ -620,6 +620,20 @@ static void check_kept(void) {
     close(up[1]);
 }
 
+// A container's /proc, looked at from the machine: its processes and nobody else's.
+static bool shows_its_own(int mnt) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        char line[64];
+        const bool in = setns(mnt, CLONE_NEWNS) == 0;
+        _exit(in && numbers_in_proc() == 3 && access("/proc/1/stat", R_OK) == 0 &&
+                readlink("/proc/self", line, sizeof(line)) < 0 && errno == ENOENT ? 0 : 1);
+    }
+    int status = 1;
+    waitpid(pid, &status, 0);
+    return status == 0;
+}
+
 static void check_machine(struct outside *c) {
     char name[64];
     good = 0;
@@ -628,6 +642,7 @@ static void check_machine(struct outside *c) {
     OK("pids", kill(c[0].pid, 0) == 0 && kill(c[1].pid, 0) == 0);
     int kept = open(BASE "/kept", O_RDONLY | O_CLOEXEC);
     OK("handle", enters(c[0].net, CLONE_NEWNET, "eth0") && enters(c[0].mnt, CLONE_NEWNS, "/deep/er/file"));
+    OK("its-proc", shows_its_own(c[0].mnt));
     OK("kept", enters(kept, CLONE_NEWNET, "ckns-kept") && if_nametoindex("ckns-kept") == 0);
     close(kept);
     OK("by-the-veth", says_who(inet_dial(c[0].ip, 80), "inet"));

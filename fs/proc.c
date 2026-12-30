@@ -19,10 +19,62 @@ static void proc_init_tree_once(void) {
     proc_root_init();
 }
 
-static int proc_mount(struct mount *UNUSED(mount)) {
+// Whose processes a /proc shows, and by which numbers: those of the pid namespace it was
+// mounted in, whoever reads it and from wherever. The machine's own has NULL.
+//
+// It went by the reader's namespace, which is the same thing for all who read their own.
+// Not for one that comes in from outside: `podman top` enters a container's mounts and not
+// its processes, reads /proc there, and listed the whole machine. Nor for a program in a
+// new pid namespace with the old /proc, which on Linux sees the outside until it mounts one.
+//
+// Every call in here looks from there (current_pid_ns).
+static int proc_mount(struct mount *mount) {
     pthread_once(&proc_tree_once, proc_init_tree_once);
+    mount->data = pid_ns_retain(current != NULL ? current->pid_ns : NULL);
     return 0;
 }
+
+static void *proc_release_pid_ns(void *ns) {
+    pid_ns_release(ns);
+    return NULL;
+}
+
+static int proc_umount(struct mount *mount) {
+    struct pid_namespace *ns = mount->data;
+    mount->data = NULL;
+    // The last to let go of a namespace closes its acct(2) file, and that asks for
+    // mounts_lock, which whoever unmounts holds.
+    pthread_t thread;
+    if (ns == NULL || ns->acct_file == NULL)
+        pid_ns_release(ns);
+    else if (pthread_create(&thread, NULL, proc_release_pid_ns, ns) == 0)
+        pthread_detach(thread);
+    return 0;
+}
+
+struct pid_namespace *proc_mount_pid_ns(const struct mount *mount) {
+    // (A bind has no data of its own.)
+    while (mount != NULL && mount->bind_origin != NULL)
+        mount = mount->bind_origin;
+    return mount != NULL && mount->fs == &procfs ? mount->data : NULL;
+}
+
+void proc_mount_set_pid_ns(struct mount *mount, struct pid_namespace *ns) {
+    struct pid_namespace *was = mount->data;
+    mount->data = pid_ns_retain(ns);
+    pid_ns_release(was);
+}
+
+static struct pid_ns_view proc_look(const struct mount *mount) {
+    return pid_ns_look_from(proc_mount_pid_ns(mount));
+}
+
+// `call`, as seen from the /proc that `mount` is.
+#define PROC_SEEN_FROM(mount, type, call) ({ \
+    const struct pid_ns_view was_ = proc_look(mount); \
+    const type result_ = (call); \
+    pid_ns_look_back(was_); \
+    result_; })
 
 static void proc_prepare_child_entry(struct proc_entry *parent, unsigned long index, struct proc_entry *child) {
     child->index = index;
@@ -65,7 +117,7 @@ static bool proc_lookup_task_dir(const char *component, struct proc_entry *next_
     }
     if (id > MAX_PID)
         return false;
-    // The number is the reader's pid namespace's (kernel/pid_ns.h); what the
+    // The number is this /proc's pid namespace's (proc_mount); what the
     // entry keeps is the machine's, which is what everything under it looks
     // the task up by again, whoever is reading by then.
     complex_lockt(&pids_lock, 0);
@@ -108,7 +160,7 @@ bool proc_permits_own(struct mount *mount, const char *path, struct fd *fd) {
     struct proc_entry entry = {0};
     if (fd != NULL)
         entry = fd->proc.entry;
-    else if (path == NULL || proc_lookup(path, &entry) < 0)
+    else if (path == NULL || PROC_SEEN_FROM(mount, int, proc_lookup(path, &entry)) < 0)
         return false;
     bool own = false;
     if (proc_pid_permits_own(entry.meta, entry.parent)) {
@@ -283,7 +335,7 @@ static bool proc_sysctl_refuses(struct proc_entry *entry, int flags) {
     return (accmode != O_WRONLY_ && !(mode & 0400)) || (accmode != O_RDONLY_ && !(mode & 0200));
 }
 
-static struct fd *proc_open(struct mount *UNUSED(mount), const char *path, int flags, int UNUSED(mode)) {
+static struct fd *proc_open_seen(const char *path, int flags) {
     struct proc_entry entry = {0};
     int err = proc_lookup(path, &entry);
     if (err < 0)
@@ -308,6 +360,13 @@ static struct fd *proc_open(struct mount *UNUSED(mount), const char *path, int f
     return fd;
 }
 
+static struct fd *proc_open(struct mount *mount, const char *path, int flags, int UNUSED(mode)) {
+    const struct pid_ns_view was = proc_look(mount);
+    struct fd *fd = proc_open_seen(path, flags);
+    pid_ns_look_back(was);
+    return fd;
+}
+
 void proc_mountinfo_notify_changed(void) {
     mounts_changed();
     lock(&mountinfo_fds_lock, 0);
@@ -322,7 +381,7 @@ void proc_mountinfo_notify_changed(void) {
     fanotify_mounts_changed();
 }
 
-static int proc_getpath(struct fd *fd, char *buf) {
+static int proc_getpath_seen(struct fd *fd, char *buf) {
     char *p = buf + MAX_PATH - 1;
     size_t n = 0;
     p[0] = '\0';
@@ -346,7 +405,11 @@ static int proc_getpath(struct fd *fd, char *buf) {
     return 0;
 }
 
-static int proc_stat(struct mount *UNUSED(mount), const char *path, struct statbuf *stat) {
+static int proc_getpath(struct fd *fd, char *buf) {
+    return PROC_SEEN_FROM(fd->mount, int, proc_getpath_seen(fd, buf));
+}
+
+static int proc_stat_seen(const char *path, struct statbuf *stat) {
     struct proc_entry entry = {0};
     extern time_t boot_time;
     int err = proc_lookup(path, &entry);
@@ -360,8 +423,12 @@ static int proc_stat(struct mount *UNUSED(mount), const char *path, struct statb
     return ret;
 }
 
+static int proc_stat(struct mount *mount, const char *path, struct statbuf *stat) {
+    return PROC_SEEN_FROM(mount, int, proc_stat_seen(path, stat));
+}
+
 static int proc_fstat(struct fd *fd, struct statbuf *stat) {
-    return proc_entry_stat(&fd->proc.entry, stat);
+    return PROC_SEEN_FROM(fd->mount, int, proc_entry_stat(&fd->proc.entry, stat));
 }
 
 static int proc_check_regular(struct fd *fd) {
@@ -449,7 +516,7 @@ static int proc_data_for_read(struct fd *fd, off_t off) {
     return proc_refresh_data(fd);
 }
 
-static off_t_ proc_seek(struct fd *fd, off_t_ off, int whence) {
+static off_t_ proc_seek_seen(struct fd *fd, off_t_ off, int whence) {
     int err = proc_check_regular(fd);
     if (err < 0)
         return err;
@@ -473,7 +540,11 @@ static off_t_ proc_seek(struct fd *fd, off_t_ off, int whence) {
     return fd->offset;
 }
 
-static ssize_t proc_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) {
+static off_t_ proc_seek(struct fd *fd, off_t_ off, int whence) {
+    return PROC_SEEN_FROM(fd->mount, off_t_, proc_seek_seen(fd, off, whence));
+}
+
+static ssize_t proc_pread_seen(struct fd *fd, void *buf, size_t bufsize, off_t off) {
     if (fd->proc.entry.meta->pread) {
         struct proc_data data = {buf, bufsize, bufsize, NULL};
         return fd->proc.entry.meta->pread(&fd->proc.entry, &data, off, fd->flags);
@@ -524,6 +595,10 @@ static ssize_t proc_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) {
     return n;
 }
 
+static ssize_t proc_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) {
+    return PROC_SEEN_FROM(fd->mount, ssize_t, proc_pread_seen(fd, buf, bufsize, off));
+}
+
 static void proc_buf_write(struct proc_data *buf, const void *data, size_t size, size_t off) {
     assert(off <= buf->size);
     size_t tidemark = off + size;
@@ -546,7 +621,7 @@ static void proc_buf_write(struct proc_data *buf, const void *data, size_t size,
     }
 }
 
-static ssize_t proc_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t off) {
+static ssize_t proc_pwrite_seen(struct fd *fd, const void *buf, size_t bufsize, off_t off) {
     mode_t_ mode = proc_entry_mode(&fd->proc.entry);
     if (S_ISDIR(mode))
         return _EISDIR;
@@ -584,7 +659,11 @@ static ssize_t proc_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t
     return bufsize;
 }
 
-static int proc_readdir(struct fd *fd, struct dir_entry *entry) {
+static ssize_t proc_pwrite(struct fd *fd, const void *buf, size_t bufsize, off_t off) {
+    return PROC_SEEN_FROM(fd->mount, ssize_t, proc_pwrite_seen(fd, buf, bufsize, off));
+}
+
+static int proc_readdir_seen(struct fd *fd, struct dir_entry *entry) {
     struct proc_entry proc_entry = {0};
     bool any_left = proc_dir_read(&fd->proc.entry, &fd->offset, &proc_entry);
     if (!any_left)
@@ -595,6 +674,10 @@ static int proc_readdir(struct fd *fd, struct dir_entry *entry) {
     entry->type = dir_entry_type_for_mode(proc_entry_mode(&proc_entry));
     proc_entry_cleanup(&proc_entry);
     return 1;
+}
+
+static int proc_readdir(struct fd *fd, struct dir_entry *entry) {
+    return PROC_SEEN_FROM(fd->mount, int, proc_readdir_seen(fd, entry));
 }
 
 static int proc_close(struct fd *fd) {
@@ -678,15 +761,15 @@ static ssize_t proc_readlink_common(const char *path, char *buf, size_t bufsize,
 }
 
 // The fs op, which fs/path.c calls to follow a link during a walk.
-static ssize_t proc_readlink(struct mount *UNUSED(mount), const char *path, char *buf, size_t bufsize) {
-    return proc_readlink_common(path, buf, bufsize, false);
+static ssize_t proc_readlink(struct mount *mount, const char *path, char *buf, size_t bufsize) {
+    return PROC_SEEN_FROM(mount, ssize_t, proc_readlink_common(path, buf, bufsize, false));
 }
 
-ssize_t proc_readlink_shown(const char *path, char *buf, size_t bufsize) {
-    return proc_readlink_common(path, buf, bufsize, true);
+ssize_t proc_readlink_shown(struct mount *mount, const char *path, char *buf, size_t bufsize) {
+    return PROC_SEEN_FROM(mount, ssize_t, proc_readlink_common(path, buf, bufsize, true));
 }
 
-static int proc_unlink(struct mount *UNUSED(mount), const char *path) {
+static int proc_unlink_seen(const char *path) {
     struct proc_entry entry = {0};
     int err = proc_lookup(path, &entry);
     if (err < 0)
@@ -696,6 +779,10 @@ static int proc_unlink(struct mount *UNUSED(mount), const char *path) {
         err = entry.meta->unlink(&entry);
     proc_entry_cleanup(&entry);
     return err;
+}
+
+static int proc_unlink(struct mount *mount, const char *path) {
+    return PROC_SEEN_FROM(mount, int, proc_unlink_seen(path));
 }
 
 void proc_buf_append(struct proc_data *buf, const void *data, size_t size) {
@@ -736,6 +823,7 @@ const struct fs_ops procfs = {
     .name = "proc", .magic = 0x9fa0,
     .may_block = true,
     .mount = proc_mount,
+    .umount = proc_umount,
     .open = proc_open,
     .getpath = proc_getpath,
     .stat = proc_stat,

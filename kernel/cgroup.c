@@ -1979,7 +1979,7 @@ static int write_subtree_control(struct cgroup *cg, char *text) {
 struct cgroup_file {
     const char *name;
     mode_t_ mode;
-    enum { ANYWHERE, NOT_ROOT, CPU, MEMORY, PIDS } where;
+    enum { ANYWHERE, NOT_ROOT, CPU, MEMORY, MEMORY_OR_ROOT, PIDS } where;
     void (*show)(struct cgroup *cg, struct text *t);
     int (*write)(struct cgroup *cg, char *text);
 };
@@ -2010,7 +2010,7 @@ static const struct cgroup_file files[] = {
     {"memory.oom.group", 0644, MEMORY, show_oom_group, write_oom_group},
     {"memory.swap.current", 0444, MEMORY, show_swap_current, NULL},
     {"memory.swap.max", 0644, MEMORY, show_swap_max, write_swap_max},
-    {"memory.stat", 0444, MEMORY, show_mem_stat, NULL},
+    {"memory.stat", 0444, MEMORY_OR_ROOT, show_mem_stat, NULL},
     {"pids.current", 0444, PIDS, show_pids_current, NULL},
     {"pids.max", 0644, PIDS, show_pids_max, write_pids_max},
     {"pids.peak", 0444, PIDS, show_pids_peak, NULL},
@@ -2034,7 +2034,9 @@ bool cgroup_file_present(const struct cgroup_file *file, struct cgroup *cg) {
     if (cg->dead)
         return false;
     return file->where == ANYWHERE || (file->where == NOT_ROOT && cg->parent != NULL) ||
-        (file->where == CPU && has_cpu(cg)) || (file->where == MEMORY && has_memory(cg)) || (file->where == PIDS && has_pids(cg));
+        (file->where == CPU && has_cpu(cg)) || (file->where == MEMORY && has_memory(cg)) ||
+        // (The one memory file the root has: the machine's.)
+        (file->where == MEMORY_OR_ROOT && (cg->parent == NULL || has_memory(cg))) || (file->where == PIDS && has_pids(cg));
 }
 
 ssize_t cgroup_file_read(const struct cgroup_file *file, struct cgroup *cg, char **text) {

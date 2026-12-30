@@ -130,6 +130,9 @@ struct fd *proc_map_file_retain(struct task *task, uint64_t start, uint64_t end)
 
 // open(2) on a /proc/pid/ns/* magic link: returns a namespace fd (NULL if
 // name is not a namespace entry -- caller falls back to path resolution).
+struct net_namespace;
+struct fd *proc_net_ns_fd(struct net_namespace *ns);
+// (`pid` is the machine's number.)
 struct fd *proc_ns_open(int pid, const char *name);
 // For setns(2): false if `fd` is not a namespace fd; otherwise its CLONE_NEW*
 // type, and the UTS or IPC namespace it holds (NULL for the other kinds, of
@@ -182,7 +185,12 @@ void proc_mountinfo_notify_changed(void);
 // procfs's readlink for readlink(2), as against for the path walk (the fs
 // op). The /proc/<pid>/{fd/N,cwd,root,exe} links answer these differently in
 // one case, a lazily unmounted bind: see generic_getpath_shown.
-ssize_t proc_readlink_shown(const char *path, char *buf, size_t bufsize);
+ssize_t proc_readlink_shown(struct mount *mount, const char *path, char *buf, size_t bufsize);
+// The pid namespace whose processes the /proc `mount` shows, NULL for the machine's
+// (proc_mount); and another for one that is put back in a restored session.
+struct pid_namespace;
+struct pid_namespace *proc_mount_pid_ns(const struct mount *mount);
+void proc_mount_set_pid_ns(struct mount *mount, struct pid_namespace *ns);
 int proc_show_mounts(struct proc_entry *entry, struct proc_data *buf);
 int proc_show_mountstats(struct proc_entry *entry, struct proc_data *buf);
 

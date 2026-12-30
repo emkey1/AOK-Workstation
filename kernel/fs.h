@@ -192,10 +192,11 @@ int generic_fstat(struct fd *fd, struct statbuf *stat);
 // Which file a descriptor is, as stat would name it, without asking a FUSE
 // daemon. Zeros where it cannot be told.
 void fd_identity(struct fd *fd, uint64_t *ino, dev_t_ *dev);
-bool procfd_holds_symlink(const char *path);
+bool procfd_holds_symlink(struct mount *mount, const char *path);
 // Is `path`, in procfs, a link to a file (/proc/<pid>/fd/N, exe, map_files/...)
 // or to a namespace, whose text is not to be walked?
 bool proc_link_names_file(const char *path);
+void proc_link_machine_numbers(struct mount *mount, char *path);
 // Whether the caller may follow a link in /proc/<pid>/map_files.
 bool current_may_follow_map_files(void);
 // stat of the file such a link holds (`link` as path_normalize_proc_link gives

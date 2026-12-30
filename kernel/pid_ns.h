@@ -73,8 +73,13 @@ struct pid_namespace *pid_ns_new(struct pid_namespace *parent, struct user_names
 // Is `ns` the namespace `ancestor`, or inside it?
 bool pid_ns_in(const struct pid_namespace *ns, const struct pid_namespace *ancestor);
 
-// The calling task's namespace, NULL for the initial one (and off a task).
+// The calling task's namespace, NULL for the initial one (and off a task) -- or, for a
+// call into /proc, the one that /proc was mounted in (fs/proc.c), whoever is reading.
 struct pid_namespace *current_pid_ns(void);
+// From here on this thread looks from `ns`, until what this returned is given back.
+struct pid_ns_view { bool on; struct pid_namespace *ns; };
+struct pid_ns_view pid_ns_look_from(struct pid_namespace *ns);
+void pid_ns_look_back(struct pid_ns_view was);
 // A machine number as tasks in `viewer` know it -- 0 for a task that has no
 // number there -- and the reverse (PID_NS_NO_PID for a number that names
 // nothing there). 0 and negative numbers are left alone: they are not pids.
