@@ -1583,8 +1583,12 @@ static void kill_prompt(pid_t pid, const char *comm, int rows, int cols) {
         snprintf(status_msg, sizeof(status_msg), "Bad signal %s", digits);
         return;
     }
-    // What was typed is Linux's number, and kill() here takes the host's.
-    int host_sig = ndig > 0 ? nlibc_signal_from_number(sig) : sig;
+    int host_sig = sig;
+#ifdef NLIBC_SIGNAL_NUMBERS
+    // In /AOK/native/ktop kill() takes the host's number, and Linux's was typed.
+    if (ndig > 0)
+        host_sig = nlibc_signal_from_number(sig);
+#endif
     if (kill(pid, host_sig) == 0)
         snprintf(status_msg, sizeof(status_msg), "Sent signal %d to %d (%s)",
                  sig, (int) pid, comm);
