@@ -43,6 +43,6 @@ chafa -f kitty -s 40x12 photo.jpg  # any format chafa reads, 40x12 cells
 ## iTerm2's inline images
 
 The terminal also shows images sent the way iTerm2 takes them (`imgcat`,
-`chafa -f iterm`). From build 582 they appear straight away; before, every
+`chafa -f iterm`). After build 582 they appear straight away; before, every
 image first asked to be allowed. That escape code can also carry a file to
 save rather than an image to show; the terminal refuses those and says so.

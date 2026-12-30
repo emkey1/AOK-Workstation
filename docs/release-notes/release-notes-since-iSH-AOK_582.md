@@ -43,9 +43,6 @@ into, when a program's threads passed signals on while its children ended.
   - iOS does not show an app what passes on Wi-Fi or cellular, so those interfaces are
     reported as down to such programs.
   - TCP between two programs in AOK-Workstation is not shown.
-- **iTerm2's inline images show without asking.** Images from `imgcat` or `chafa -f iterm`
-  used to wait behind an Allow or Block question each time. File transfers sent the same
-  way are refused, with a notice. See `/AOK/docs/terminal-images.md`.
 
 ## Fixed
 
