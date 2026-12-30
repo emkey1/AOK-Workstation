@@ -408,6 +408,12 @@ int nlibc_kill(pid_t pid, int sig);
  * host's would end the app. Routed rather than tolerated the way abort() is:
  * kill and signal are already here, so there is nothing to trade off. */
 int nlibc_raise(int sig);
+/* What a person reads or types is Linux's number for a signal, and what this
+ * program's constants say is the host's: the way out and the way in. */
+#define NLIBC_SIGNAL_NUMBERS 1
+int nlibc_signal_number(int sig);
+int nlibc_signal_from_number(int number);
+char *nlibc_strsignal(int sig);
 int nlibc_mknod(const char *path, mode_t mode, dev_t dev);
 int nlibc_mkstemp(char *template);
 int nlibc_utimes(const char *path, const struct timeval times[2]);
@@ -437,8 +443,7 @@ char *nlibc_asctime(const struct tm *tm);
  * reproducible; mbrtowc, mbrlen and wcrtomb with a NULL state, and mbtowc and
  * wctomb, keep one conversion state, so a half-read character could be
  * finished by another program's bytes; and lgamma writes its sign into one
- * signgam, which zsh/mathfunc's gamma reads straight after. strsignal is per
- * thread on Darwin already, and nl_langinfo answers from read-only locale
+ * signgam, which zsh/mathfunc's gamma reads straight after. nl_langinfo answers from read-only locale
  * data. A new image starts with all of it reset (nlibc_image_start). */
 char *nlibc_inet_ntoa(struct in_addr in);
 int nlibc_rand(void);
@@ -980,6 +985,7 @@ const char *nlibc_dlerror(void);
 #define chroot      nlibc_chroot
 #define kill        nlibc_kill
 #define raise       nlibc_raise
+#define strsignal   nlibc_strsignal
 #define mknod       nlibc_mknod
 #define mkstemp     nlibc_mkstemp
 /* OpenSSH's openbsd-compat/openbsd-compat.h carries an UNCONDITIONAL

@@ -81,11 +81,19 @@ static const struct nlibc_signalmap nlibc_signals[] = {
     { SIGURG, SIGURG_ },   { SIGXCPU, SIGXCPU_ },   { SIGXFSZ, SIGXFSZ_ },
     { SIGVTALRM, SIGVTALRM_ }, { SIGPROF, SIGPROF_ }, { SIGWINCH, SIGWINCH_ },
     { SIGIO, SIGIO_ },     { SIGSYS, SIGSYS_ },
+    // The two of each side that the other has no name for, paired so that every
+    // number from 1 to 31 has a partner. A child ended by SIGPWR was reported
+    // under its Linux number, 30, which a native program reads as SIGUSR1.
+#if defined(SIGEMT) && defined(SIGINFO)
+    { SIGEMT, SIGSTKFLT_ }, { SIGINFO, SIGPWR_ },
+#elif defined(SIGSTKFLT) && defined(SIGPWR)
+    { SIGSTKFLT, SIGSTKFLT_ }, { SIGPWR, SIGPWR_ },
+#endif
 };
 
-// 0 for a signal the other side has no name for -- Darwin's SIGEMT and SIGINFO
-// have no Linux number, and Linux's SIGSTKFLT and SIGPWR have no Darwin one.
-// The kernel rejects 0 with EINVAL, which is the honest answer.
+// 0 for a number that is no signal of the other side's: a real-time one, or
+// nonsense. rt_sigaction rejects 0 with EINVAL, which is the honest answer; for
+// kill(), where 0 means "send nothing", see nlibc_kill.
 static int nlibc_signal_to_guest(int host_sig) {
     for (size_t i = 0; i < NLIBC_MAP_COUNT(nlibc_signals); i++)
         if (nlibc_signals[i].host == host_sig)
@@ -97,6 +105,43 @@ static int nlibc_signal_to_host(int guest_sig) {
         if (nlibc_signals[i].guest == guest_sig)
             return nlibc_signals[i].host;
     return 0;
+}
+
+// The numbers people see and type are Linux's: `$?` of a child that SIGUSR1
+// ended is 138, `kill -19` stops, `trap ... 10` catches SIGUSR1. A native
+// program is compiled with the host's constants, so it asks here wherever a
+// number leaves it or comes in as text. A real-time signal has the same number
+// on both sides, and 0 stays 0.
+int nlibc_signal_number(int sig) {
+    int guest = nlibc_signal_to_guest(sig);
+    return guest != 0 ? guest : sig;
+}
+int nlibc_signal_from_number(int number) {
+    int host = nlibc_signal_to_host(number);
+    return host != 0 ? host : number;
+}
+
+// The host's own says "User defined signal 1: 30". These are glibc's words.
+char *nlibc_strsignal(int sig) {
+    static const char *const words[] = {
+        NULL, "Hangup", "Interrupt", "Quit", "Illegal instruction",
+        "Trace/breakpoint trap", "Aborted", "Bus error", "Floating point exception",
+        "Killed", "User defined signal 1", "Segmentation fault", "User defined signal 2",
+        "Broken pipe", "Alarm clock", "Terminated", "Stack fault", "Child exited",
+        "Continued", "Stopped (signal)", "Stopped", "Stopped (tty input)",
+        "Stopped (tty output)", "Urgent I/O condition", "CPU time limit exceeded",
+        "File size limit exceeded", "Virtual timer expired", "Profiling timer expired",
+        "Window changed", "I/O possible", "Power failure", "Bad system call",
+    };
+    static __thread char other[32];
+    int number = nlibc_signal_number(sig);
+    if (number > 0 && (size_t) number < NLIBC_MAP_COUNT(words))
+        return (char *) words[number];
+    if (number >= 34 && number <= 64)
+        snprintf(other, sizeof(other), "Real-time signal %d", number - 34);
+    else
+        snprintf(other, sizeof(other), "Unknown signal %d", number);
+    return other;
 }
 
 // ------------------------------------------------------------ descriptors

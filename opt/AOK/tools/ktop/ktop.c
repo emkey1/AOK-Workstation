@@ -1583,7 +1583,9 @@ static void kill_prompt(pid_t pid, const char *comm, int rows, int cols) {
         snprintf(status_msg, sizeof(status_msg), "Bad signal %s", digits);
         return;
     }
-    if (kill(pid, sig) == 0)
+    // What was typed is Linux's number, and kill() here takes the host's.
+    int host_sig = ndig > 0 ? nlibc_signal_from_number(sig) : sig;
+    if (kill(pid, host_sig) == 0)
         snprintf(status_msg, sizeof(status_msg), "Sent signal %d to %d (%s)",
                  sig, (int) pid, comm);
     else

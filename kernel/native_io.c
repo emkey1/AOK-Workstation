@@ -303,6 +303,12 @@ int native_spawn_opts(const char *path, char *const argv[], char *const envp[],
         return _ENOMEM;
     }
 
+    // The program's own mask, without what the shim holds blocked to run its
+    // handlers: opts->sigmask, where the caller did not say, is that. `system()`,
+    // popen() and SmallCLUE's and Nextvi's own spawns did not say, and `timeout`,
+    // which catches the signal it is to send, started a command that never got it.
+    sigset_t_ own_mask = current->blocked &
+            ~__atomic_load_n(&current->native_held, __ATOMIC_ACQUIRE);
     struct task *saved = current;
     struct task *child = task_fork_for_exec();
     if (child == NULL) {
@@ -315,6 +321,8 @@ int native_spawn_opts(const char *path, char *const argv[], char *const envp[],
     // it back immediately after -- the same trick kernel/init.c uses. The
     // pre-exec setup runs inside the same impersonation for the same reason.
     current = child;
+    if (child->blocked != own_mask)
+        sigmask_set_blocked(own_mask);
     int err = native_spawn_setup_child(opts);
     if (err >= 0)
         err = do_execve(path, argc, argv_packed, envp_packed);

@@ -152,3 +152,13 @@
   a busy device a handler could run for a child already dealt with, or a program that looked
   for the signal after `waitpid` did not find it. If the thread that started the child had
   ended by then, another thread's call was interrupted, or the signal was lost.
+- **Signals have Linux's numbers in the native programs.** The native zsh, dash and tools used
+  Apple's for some: `$?` of a program that `USR1` had ended was 158 instead of 138,
+  `kill -19` continued a program instead of stopping it, and `trap ... 10` did not catch
+  `USR1`. Names always worked. If a script of yours was written around the old numbers,
+  it needs the usual ones now.
+- **The native `timeout` ends the program it starts.** Given a program directly, as in
+  `timeout 5 sleep 60`, it let it run to its end and then said the time was up. This came
+  with build 580.
+- **The native zsh works when it is started as `sh` or `ksh`**, by a link of your own. In
+  `$(...)`, a pipe or a subshell it found no command by its name.

@@ -245,6 +245,8 @@ int nlibc_execlp(const char *file, const char *arg0, ...) {
     return res;
 }
 
+static int nlibc_wait_status_to_host(int status);
+
 int nlibc_system(const char *command) {
     if (command == NULL)
         return 1;   // a shell is available
@@ -259,7 +261,7 @@ int nlibc_system(const char *command) {
     int status = 0;
     if (nlibc_wait_for_child(pid, &status) < 0)
         return -1;
-    return status;
+    return nlibc_wait_status_to_host(status);
 }
 
 // NOT translating the wait OPTIONS, deliberately, and this is the note that
@@ -459,7 +461,7 @@ int nlibc_pclose(FILE *stream) {
     int status = 0;
     if (nlibc_wait_for_child(pid, &status) < 0)
         return -1;
-    return status;
+    return nlibc_wait_status_to_host(status);
 }
 
 // ------------------------------------------------- remaining host-libc holes
@@ -765,9 +767,12 @@ int nlibc_chroot(const char *path) {
     return (int) nlibc_ret(native_syscall(NATIVE_SYS_chroot, guest_path));
 }
 
+// A number this side has no signal for goes through as it is: `kill -34` sends
+// a real-time signal, and nonsense is the kernel's EINVAL. It was sent as 0,
+// which sends nothing and says that it went well.
 int nlibc_kill(pid_t pid, int sig) {
     return (int) nlibc_ret(native_syscall(NATIVE_SYS_kill, pid,
-            nlibc_signal_to_guest(sig)));
+            nlibc_signal_number(sig)));
 }
 
 // raise() is kill(getpid()) and nothing else, so routing it is free -- both

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-896 C programs in `tests/manual/`, of which **830 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+897 C programs in `tests/manual/`, of which **831 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -367,6 +367,7 @@ does not say what it is for.
 | `native_ps.c` | yes | The native ps has procps-ng's options, columns and layouts. It had a dozen options of its own, no terminal column, and refused `ps -ef --forest`,... |
 | `native_ptrace_group_stop.c` | yes | A NATIVE program that group-stops must report the stop to its tracer, the same way a translated one does. |
 | `native_sed.c` | yes | native_sed.c -- SmallCLUE's sed against GNU sed 4.9's answers. |
+| `native_signal_numbers.c` | yes | The numbers of signals in the native programs are Linux's, going out and coming in, and what they start can be killed. |
 | `native_stdio_lock.c` | yes | native_stdio_lock.c — regression lock for the orphaned-stdio-lock wedge (second instance of the 1d8eaae0d class, found 2026-08-27 as "terminal... |
 | `native_stty.c` | yes | native_stty.c -- SmallCLUE's stty against GNU coreutils 9's answers. |
 | `native_tar_quoting.c` | yes | native_tar_quoting.c -- SmallCLUE's tar names against GNU tar 1.35's. |

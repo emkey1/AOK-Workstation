@@ -590,6 +590,7 @@ native_applet_race.c           run
 native_tz_roots.c              run root
 native_libc_state.c            run
 native_wait_state.c            run
+native_signal_numbers.c        run
 native_abort.c                 run
 native_net_options.c           run
 unaligned_page_edge.c          run
