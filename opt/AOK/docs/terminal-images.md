@@ -1,6 +1,6 @@
 # Images in the terminal
 
-From build 565 the terminal draws images that programs send with **kitty's
+From build 565 (version 1.3) the terminal draws images that programs send with **kitty's
 graphics protocol** — the one `kitten icat`, `chafa`, `timg` and a number of
 file managers and image viewers use. The image appears where the cursor is,
 scrolls with the text, and goes when its lines are cleared.

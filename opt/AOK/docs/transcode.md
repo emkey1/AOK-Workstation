@@ -1,5 +1,7 @@
 # transcode: convert videos on the hardware encoder, and audio
 
+*Video needs build 565, audio build 567 (both version 1.3), or later.*
+
 `ffmpeg` in the guest works, but it encodes video in software, and that
 software is emulated: on a phone, converting to H.265 can run at well under
 1% of real time. `transcode` hands the whole job to the video encoder built

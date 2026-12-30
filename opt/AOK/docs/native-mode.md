@@ -1,5 +1,7 @@
 # Native mode: AOK-Workstation with no Linux distribution
 
+*This needs build 558 (version 1.3) or later.*
+
 Every other root you can install is a Linux distribution: Alpine, Devuan,
 Arch, each with its own programs, all run by the emulator. **Native mode** is
 the root without one. Its `/bin` and `/usr/bin` are the programs compiled into
@@ -51,6 +53,8 @@ Without a password the account still opens (terminals use `login -f`), but
 `sudo` needs one. Set it from the root Session Shell with `passwd <name>`.
 
 ## More accounts later
+
+*This needs build 566 (version 1.3) or later.*
 
 A native root has no `adduser`. **Settings → Default User → Add User…**
 (shown while a native root is booted) asks the same questions as the first
@@ -159,6 +163,8 @@ the services it was already running, so nothing starts twice.
 
 ## sshd
 
+*This needs build 566 (version 1.3) or later.*
+
 `ssh` out of a native root is a native program and always there. `sshd` --
 listening, so you can reach the root from another machine -- is a guest binary
 the app carries, because its privilege separation forks and goes on running on
@@ -236,6 +242,8 @@ shows as "still logged in"), and `finger` describes one account. The files are i
 distribution's `who` or `last` reads them too (`last -f /var/log/wtmp`).
 
 ## A desktop
+
+*This needs build 566 (version 1.3) or later.*
 
 A native root has no compositor and no package manager to install one with.
 The Wayland window still works, from this root's companion filesystem: Devuan

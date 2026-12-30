@@ -29,6 +29,8 @@ cat tune.wav > /dev/dsp
 
 ## `/dev/mic` — raw capture
 
+*This needs build 571 (version 1.3.1) or later.*
+
 Read-only, 0444. 48 kHz mono signed 16-bit little-endian, no ioctls. Every
 reader shares one capture stream; the first `open()` asks for microphone
 permission. Handy for quick tests, awkward for anything that needs a specific
@@ -39,6 +41,8 @@ dd if=/dev/mic of=rec.raw bs=4096 count=100
 ```
 
 ## `/dev/snd` — ALSA
+
+*This needs build 571 (version 1.3.1) or later.*
 
 This is the one most guest audio software speaks. Three nodes:
 
@@ -84,6 +88,8 @@ Notes:
   supported too; they do not have to go through alsa-lib.
 
 ## The Sound applet
+
+*This needs build 571 (version 1.3.1) or later.*
 
 In Workspace mode the **Sound** applet ([workspace.md](workspace.md#sound))
 lists the programs with any of these devices open, and has the controls:

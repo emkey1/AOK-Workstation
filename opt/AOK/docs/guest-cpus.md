@@ -14,7 +14,7 @@ To see what your root is being told:
 
 ```sh
 grep -m1 -E '^(flags|Features|isa)' /proc/cpuinfo   # one line, whichever guest you are
-uname -r                                            # 5.14.0-ish_aok: the kernel AOK-Workstation reports
+uname -r                                            # 5.14.0-ish_aok: the kernel AOK-Workstation reports (from build 580)
 ```
 
 ## x86: i386 and amd64
@@ -97,7 +97,7 @@ chose MOPS keeps working either way; the instructions always execute.
 `lrcpc` is ARMv8.3's `LDAPR`, the load-acquire a compiler uses for every
 acquire load once the CPU it targets has one. Such a program never asks
 whether it is there: Google's Antigravity CLI (`agy`) is built that way, and
-died with "Illegal instruction" at startup until the guest had it. `ilrcpc`
+died with "Illegal instruction" at startup until the guest had it (build 572). `ilrcpc`
 is ARMv8.4's `LDAPUR` and `STLUR`, the same load and store with an offset,
 which compilers use once they target v8.4; from build 573 they run, and the
 guest reports them.

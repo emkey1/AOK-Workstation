@@ -1,5 +1,9 @@
 # Notifications: `/dev/notification`
 
+*This needs build 571 (version 1.3.1) or later. Build 571 knows the fields
+`title`, `body`, `sound` (as `true`), `delay`, `id` and `present`; the others
+need build 573.*
+
 Write a JSON object to `/dev/notification` and iOS shows it as a notification,
 like any other app's — a banner, a sound, an entry in Notification Center. It
 is how a long build, a download or a cron job tells you it has finished while
@@ -19,6 +23,8 @@ jq -nc --arg t "$host" --arg b "$msg" '{title:$t, body:$b}' > /dev/notification
 ```
 
 ## Without JSON: `notify.sh`
+
+*This needs build 574 (version 1.3.2) or later.*
 
 `/AOK/tools/notify.sh` writes the JSON for you, with an option for each common
 field, and quotes whatever you give it:
@@ -79,6 +85,8 @@ non-empty title or body, so a title-only or body-only notification is fine.
 
 ## Clearing everything
 
+*This needs build 573 (version 1.3.1) or later.*
+
 `{"clear":true}` is a write that removes notifications instead of adding one:
 
 ```sh
@@ -131,6 +139,8 @@ A repeating notification keeps the same `id` by default only if you give it
 one; otherwise every write creates a separate repeating request.
 
 ## Buttons
+
+*This needs build 573 (version 1.3.1) or later.*
 
 `actions` is an array of up to 10 objects. `id` and `title` are required; the
 rest are optional:

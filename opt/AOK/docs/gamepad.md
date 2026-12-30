@@ -1,5 +1,7 @@
 # The gamepad: `/dev/input/event0`
 
+*This needs build 575 (version 1.3.2) or later.*
+
 AOK-Workstation gives the guest one game controller, **AOK-Workstation Virtual
 Gamepad**, at `/dev/input/event0`. It is an evdev device laid out like an Xbox
 pad: two sticks, a d-pad, A/B/X/Y, two bumpers, two analogue triggers, Back,

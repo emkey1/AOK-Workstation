@@ -1,5 +1,7 @@
 # apt in native mode: the companion filesystem
 
+*This needs build 566 (version 1.3) or later.*
+
 A [native-mode](native-mode.md) root has no distribution, so it has no
 package manager. It can keep a second filesystem that has one: its
 **companion**, Devuan 6 arm64, installed beside it and named `Devuan`, or a
@@ -48,12 +50,13 @@ and, as for any root entered this way, `/proc`, `/sys` with the control groups,
 - **Your account is the same**: same name, uid, gid, home, shell and
   password, so a file in the shared `/home` has one owner and `sudo` asks the
   same question.
-- **What you compile runs.** `gcc hello.c -o hello && ./hello` works in your
+- **What you compile runs** (after build 581). `gcc hello.c -o hello && ./hello` works in your
   home: a program that needs the companion's loader runs inside the companion,
   as `gcc` did, and so does a script whose `#!` line names something only the
   companion has. A program in a folder the two do not share, `/opt` or `/root`,
   runs in this root with the companion's libraries; a script there does not run.
-- **A script that lives in the companion runs inside it**, with the
+- **A script that lives in the companion runs inside it** (from build 580,
+  version 1.3.3), with the
   companion's interpreter, whatever its `#!` line names. So does a command
   that is a link to a path of the companion's own, as Debian's alternatives
   make `nethack` and `vim`. From this root such a link leads nowhere, so zsh
@@ -61,6 +64,8 @@ and, as for any root entered this way, `/proc`, `/sys` with the control groups,
   "not found": there, use the path it leads to, under `/AOK/roots/<name>`.
 
 ## Containers with Podman
+
+*This needs build 581 (version 1.3.3) or later.*
 
 ```sh
 sudo apt install podman
@@ -146,7 +151,7 @@ sudo sh /AOK/tools/setup-companion.sh --new         # install a new one, without
 sudo sh /AOK/tools/setup-companion.sh --user LOGIN  # give another account the companion
 ```
 
-With no companion yet and none named `Devuan`, it lists the Devuan arm64
+With no companion yet and none named `Devuan`, it lists (from build 577) the Devuan arm64
 filesystems you have installed and asks whether to use one instead of
 downloading another. One you also boot on its own works as a companion. Its
 files stay as they are; it gets this root's accounts, AOK-Workstation's
