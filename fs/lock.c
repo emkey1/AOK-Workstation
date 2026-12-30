@@ -161,7 +161,7 @@ static int file_lock_acquire(struct inode_data *inode, struct file_lock *request
     return 0;
 }
 
-#define OFF_T_MAX ~(1l << (sizeof(off_t) * 8 - 1))
+#define OFF_T_MAX INT64_MAX
 
 
 // Deadlock detection for F_SETLKW, which had none: two processes each holding

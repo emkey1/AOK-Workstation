@@ -19,13 +19,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+// (By its path: zsh started as `sh` finds nothing by name in a child, docs/TODO.md, and
+// its 127 for that was taken for one of the kill's whenever it came first.)
 static const char script[] =
-    "echo shell $$; sleep 0.2 & wait; echo waited $?; "
+    "echo shell $$; /bin/sleep 0.2 & wait; echo waited $?; "
     "(exit 3) & wait $!; echo job $?; "
     "(exit 4); echo subshell $?; /bin/sh -c 'exit 5'; echo command $?; "
     "true | (exit 6); echo pipeline $?; "
     "x=$(echo in; exit 7); echo substituted $x $?; "
-    "sleep 30 & kill $!; wait $! 2>/dev/null; echo killed $?";
+    "/bin/sleep 30 & kill $!; wait $!; echo killed $?";
 static const char want[] =
     "shell 1\nwaited 0\njob 3\nsubshell 4\ncommand 5\npipeline 6\nsubstituted in 7\nkilled 143\n";
 
@@ -41,7 +43,10 @@ static void put(const char *path, const char *text) {
 static int run(const char *shell) {
     char out[1024], map[64];
     int p[2];
-    if (pipe(p) < 0)
+    // What it says to stderr, shown when it goes wrong: whose 127 it was, the shell's or
+    // the child's, is only told there.
+    FILE *err = tmpfile();
+    if (err == NULL || pipe(p) < 0)
         return 1;
     pid_t pid = fork();
     if (pid == 0) {
@@ -56,7 +61,7 @@ static int run(const char *shell) {
         pid_t init = fork();
         if (init == 0) {
             dup2(p[1], 1);
-            dup2(open("/dev/null", O_WRONLY), 2);
+            dup2(fileno(err), 2);
             close(p[0]);
             close(p[1]);
             execl(shell, "sh", "-c", script, (char *) NULL);
@@ -83,12 +88,21 @@ static int run(const char *shell) {
     close(p[0]);
     int status;
     waitpid(pid, &status, 0);
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
-        return 77;
-    if (status == 0 && strcmp(out, want) == 0)
+    if (status == 0 && strcmp(out, want) == 0) {
+        fclose(err);
         return 0;
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 77) {
+        fclose(err);
+        return 77;
+    }
     printf("%s: %s, and said:\n%s", shell,
             WIFEXITED(status) && WEXITSTATUS(status) == 2 ? "did not end in 10 seconds" : "not as it should be", out);
+    rewind(err);
+    printf("and to stderr:\n");
+    while (fgets(out, sizeof(out), err) != NULL)
+        fputs(out, stdout);
+    fclose(err);
     return 1;
 }
 

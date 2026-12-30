@@ -1,6 +1,6 @@
 #!/bin/sh
 # suspend_script.sh -- opt/AOK/tools/suspend.sh says what happened to the save.
-#     tests/manual/suspend_script.sh [root]      (needs unshare and dash in root)
+#     tests/manual/suspend_script.sh [root]      (needs gcc and dash in root)
 # A write to /proc/ish/checkpoint only queues the save, which runs just after the
 # write returns, so the write succeeding says nothing about it. --save printed
 # "saved to FILE" for a save that was refused and wrote nothing, and a refused
@@ -43,20 +43,27 @@ want() {
         esac
     done
 }
-HOLD='unshare -m sleep 30 & k=$!; sleep 1;'
-RELEASE='kill $k'
+# (Secret memory is never written out, by design, so this stays refused. Processes with
+# mounts of their own were what it was, until those were saved.)
+cat > "$WORK/hold.c" <<'EOC'
+#include <sys/syscall.h>
+#include <unistd.h>
+int main(void) { return syscall(SYS_memfd_secret, 0) < 0 ? 1 : (int) sleep(30); }
+EOC
+HOLD='gcc -o /tmp/hold /realmnt/hold.c && { /tmp/hold & } ; k=$!; sleep 1;'
+RELEASE='kill $k; rm /tmp/hold'
 
 # Nothing in the way.
 out=$(guest "" "/realmnt/suspend.sh --save $WORK/saved; echo rc=\$?")
 want "--save" "$out" "saved to $WORK/saved" "rc=0" "!refused"
 [ -s "$WORK/saved" ] || { echo "  FAIL | --save: no image"; fail=1; }
 
-# A process no image can carry, refused only once the save runs.
+# A descriptor no image can carry, refused only once the save runs.
 out=$(guest "" "$HOLD /realmnt/suspend.sh --save $WORK/refused; echo rc=\$?; $RELEASE")
-want "--save refused" "$out" "refused" "namespace of its own" "rc=1" "!saved to"
+want "--save refused" "$out" "refused" "secret memory" "rc=1" "!saved to"
 [ ! -e "$WORK/refused" ] || { echo "  FAIL | --save refused: an image exists"; fail=1; }
 out=$(guest "ISH_SESSION=$WORK/sus-refused" "$HOLD /realmnt/suspend.sh; echo rc=\$?; $RELEASE")
-want "suspend refused" "$out" "refused" "namespace of its own" "rc=1"
+want "suspend refused" "$out" "refused" "secret memory" "rc=1"
 [ ! -e "$WORK/sus-refused" ] || { echo "  FAIL | suspend refused: an image exists"; fail=1; }
 
 # A copy, resumed: the shell comes back inside the script.
