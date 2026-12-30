@@ -510,7 +510,8 @@ etharp_add_static_entry(const ip4_addr_t *ipaddr, struct eth_addr *ethaddr)
               (u16_t)ethaddr->addr[0], (u16_t)ethaddr->addr[1], (u16_t)ethaddr->addr[2],
               (u16_t)ethaddr->addr[3], (u16_t)ethaddr->addr[4], (u16_t)ethaddr->addr[5]));
 
-  netif = ip4_route(ipaddr);
+  /* AOK: the interface that fs/net_stack.c names, not the first of that subnet */
+  netif = ip4_route_src(ipaddr, ipaddr);
   if (netif == NULL) {
     return ERR_RTE;
   }
@@ -535,7 +536,7 @@ etharp_remove_static_entry(const ip4_addr_t *ipaddr)
               ip4_addr1_16(ipaddr), ip4_addr2_16(ipaddr), ip4_addr3_16(ipaddr), ip4_addr4_16(ipaddr)));
 
   /* find or create ARP entry (AOK: of the interface it was added to) */
-  i = etharp_find_entry(ipaddr, ETHARP_FLAG_FIND_ONLY, ip4_route(ipaddr));
+  i = etharp_find_entry(ipaddr, ETHARP_FLAG_FIND_ONLY, ip4_route_src(ipaddr, ipaddr));
   /* bail out if no entry could be found */
   if (i < 0) {
     return (err_t)i;

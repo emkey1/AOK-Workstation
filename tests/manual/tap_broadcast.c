@@ -25,6 +25,7 @@
 static int failures, tun, tap, sock;
 static const char *where;
 static struct ifreq ifr;
+static char told[16] = "10.79.0.50";     // the address the client is to have
 static uint8_t mac[6];
 static const uint8_t client[6] = {2, 0, 0, 0x12, 0x34, 0x56};
 
@@ -101,7 +102,7 @@ static void device(int kind, const char *address) {
     tap = kind == IFF_TAP;
     tun = open("/dev/net/tun", O_RDWR | O_NONBLOCK);
     memset(&ifr, 0, sizeof(ifr));
-    strcpy(ifr.ifr_name, tap ? "bc_tap" : "bc_tun");
+    strcpy(ifr.ifr_name, tap ? "bc_tap%d" : "bc_tun%d");
     ifr.ifr_flags = (short) (kind | IFF_NO_PI);
     if (tun < 0 || ioctl(tun, TUNSETIFF, &ifr) < 0) {
         printf("tap_broadcast: SKIP: no tun here: %s\n", strerror(errno));
@@ -170,7 +171,7 @@ static char *sent(char *text, size_t size) {
     uint8_t f[2000];
     while (poll(&p, 1, 1000) == 1 && read(tun, f, sizeof(f)) >= 42) {
         // (Who has 10.79.0.2 is asked for a while yet, for the table before this.)
-        if (f[12] == 8 && f[13] == 6 && f[41] == 50)
+        if (f[12] == 8 && f[13] == 6 && f[41] == ntohl(addr(told)) % 256)
             return strcpy(text, "it asks who has the address");
         if (f[12] != 8 || f[13] != 0 || f[23] != 17)
             continue;
@@ -184,7 +185,7 @@ static char *sent(char *text, size_t size) {
 static long arp(unsigned long call, int flags, struct arpreq *req) {
     memset(req, 0, sizeof(*req));
     struct sockaddr_in *in = (struct sockaddr_in *) &req->arp_pa;
-    in->sin_family = AF_INET, in->sin_addr.s_addr = addr("10.79.0.50");
+    in->sin_family = AF_INET, in->sin_addr.s_addr = addr(told);
     req->arp_flags = flags;
     memcpy(req->arp_ha.sa_data, client, 6);
     strcpy(req->arp_dev, ifr.ifr_name);
@@ -217,9 +218,11 @@ static void answers(void) {
     number("reading it", arp(SIOCGARP, 0, &req), 0);
     number("what it is", memcmp(req.arp_ha.sa_data, client, 6), 0);
     number("its flags", req.arp_flags, ATF_COM);
-    to.sin_addr.s_addr = addr("10.79.0.50");
+    char want[80];
+    snprintf(want, sizeof(want), "the client, 10.79.0.1 to %s", told);
+    to.sin_addr.s_addr = addr(told);
     sendto(sock, "offer", 5, 0, (struct sockaddr *) &to, sizeof(to));
-    check(strcmp(sent(got, sizeof(got)), "the client, 10.79.0.1 to 10.79.0.50") == 0, "an answer to the address it is to have", got);
+    check(strcmp(sent(got, sizeof(got)), want) == 0, "an answer to the address it is to have", got);
     number("telling it for good", arp(SIOCSARP, ATF_PERM | ATF_COM, &req), 0);
     arp(SIOCGARP, 0, &req);
     number("its flags then", req.arp_flags, ATF_COM | ATF_PERM);
@@ -248,6 +251,31 @@ static void beside(void) {
     tun = first;
 }
 
+// With another link of the same subnet beside it, made after it: a hardware address was
+// told to that one, and a tun has none to tell, which ended AOK.
+static void twins(const char *own) {
+    static char name[60];
+    const char *was = where;
+    const int first = tun, first_tap = tap;
+    const struct ifreq first_ifr = ifr;
+    uint8_t first_mac[6];
+    memcpy(first_mac, mac, 6);
+    for (int kind = 0; kind < 2; kind++) {
+        device(kind == 0 ? IFF_TUN : IFF_TAP, "10.79.0.2");
+        const int second = tun;
+        tun = first, tap = first_tap, ifr = first_ifr;
+        memcpy(mac, first_mac, 6);
+        snprintf(name, sizeof(name), "%s tap beside a %s", own, kind == 0 ? "tun" : "tap");
+        where = name;
+        // (Linux remembers for a while that it has asked for the last.)
+        snprintf(told, sizeof(told), "10.79.0.%d", 51 + kind);
+        answers();
+        close(second);
+    }
+    where = was;
+    strcpy(told, "10.79.0.50");
+}
+
 static void all(int own) {
     static char name[40];
     where = name;
@@ -259,6 +287,7 @@ static void all(int own) {
     table("255.255.255.255", 1, 1);
     table("10.79.0.255", 0, 1);
     answers();
+    twins(own ? "own" : "private");
     beside();
     close(tun);
     device(IFF_TUN, "10.79.0.1");
