@@ -1,5 +1,14 @@
 # Release Notes Since `builds/iSH-AOK_581`
 
+## New
+
+- **Game controllers work.** Pair an Xbox, PlayStation, Switch Pro or MFi controller with
+  the iPad or iPhone, or plug it in, and games in AOK-Workstation have it, with nothing to
+  set up. Up to four can be connected, one a player. The first works the same gamepad as the
+  on-screen controls, and both can be used at once; or make the on-screen
+  one player 2 (**Gamepad Player** in the display menu), so that one controller is enough
+  for two players. See `/AOK/docs/gamepad.md`.
+
 ## Fixed
 
 - **What you compile in native mode runs.** `gcc hello.c -o hello && ./hello` in your home

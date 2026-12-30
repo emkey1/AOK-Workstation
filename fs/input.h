@@ -7,7 +7,7 @@
 
 // Linux input devices, the evdev interface: /dev/input/eventN, character major
 // 13, minors from 64. The host feeds events in -- the app's on-screen gamepad
-// today -- and guest programs read them exactly as from a device the kernel
+// and the controllers connected to the device -- and guest programs read them exactly as from a device the kernel
 // found: struct input_event records, the EVIOCG* ioctls, poll. libinput, SDL
 // and evtest take them for real hardware.
 //
@@ -15,11 +15,12 @@
 // and SDL find them: no udev daemon runs to tag them, so readers fall back to
 // the capability bitmaps there.
 //
-// One device for now, the virtual gamepad. The registry is shaped for more.
+// The devices are gamepads, one a player: pad N is eventN. The first is there
+// from boot; the others come and go with the controllers behind them.
 
 #define INPUT_MAJOR 13
 #define INPUT_EVDEV_MINOR_BASE 64
-#define INPUT_MAX_DEVICES 1
+#define INPUT_MAX_DEVICES 4
 
 // Event types and codes, as <linux/input-event-codes.h> numbers them.
 #define EV_SYN_ 0x00
@@ -77,8 +78,12 @@ struct input_device_desc {
     uint32_t propbits;
 };
 
-// Registers a device, returning its index (its eventN), or a negative errno.
-int input_device_register(const struct input_device_desc *desc);
+// Registers a device as eventN, N being `index`: 0, or a negative errno
+// (_EBUSY while that one is taken).
+int input_device_register(int index, const struct input_device_desc *desc);
+// Takes a device away, as when it is unplugged: whoever has it open reads
+// ENODEV from then on, and polls POLLERR | POLLHUP.
+void input_device_unregister(int index);
 // Queues one event for every reader of the device (every one but a grabber's
 // rivals while it holds EVIOCGRAB). Readers are woken at each SYN_REPORT, which
 // ends a packet. Callable from any host thread.
@@ -86,13 +91,31 @@ void input_device_emit(int index, uint16_t type, uint16_t code, int32_t value);
 bool input_device_present(int index);
 const struct input_device_desc *input_device_desc_at(int index);
 
-// The virtual gamepad: an Xbox-style layout under its own name -- A, B, X, Y,
+// A virtual gamepad: an Xbox-style layout under its own name -- A, B, X, Y,
 // both bumpers, Select, Start, Mode, both stick clicks; two sticks at
 // -32768..32767, two triggers at 0..255, and the d-pad as a hat. The codes are
 // xpad's, which SDL maps to a game controller without a database entry.
-// Registered once; returns its index.
-int input_gamepad_register(void);
-int input_gamepad_index(void); // -1 until registered
+// Pad 0 is the one player there always is; pads 1..3 are further players.
+// Registering one that is there already changes nothing. 0 or a negative errno.
+int input_gamepad_register(int pad);
+
+// What works a pad. Several can at once -- pad 0 is the on-screen pad's and
+// the first controller's -- so each source's state is kept apart and the pad
+// shows all of them together: a button is down while any source holds it, a
+// trigger and each direction of the d-pad likewise, and a stick is wherever
+// the source pushing it furthest has it. So neither lets go of what the other
+// holds, and a stick at rest does not fight one that is in use.
+enum input_pad_source {
+    INPUT_PAD_TOUCH,        // the on-screen pad and tilt steering
+    INPUT_PAD_CONTROLLER,   // a controller connected to the device
+    INPUT_PAD_SCRIPT,       // /proc/ish/input
+    INPUT_PAD_SOURCES,
+};
+// One event of a source's. Nothing reaches the guest until the source ends its
+// packet with SYN_REPORT. Callable from any host thread.
+void input_gamepad_feed(int pad, enum input_pad_source source, uint16_t type, uint16_t code, int32_t value);
+// The source lets go of everything.
+void input_gamepad_release(int pad, enum input_pad_source source);
 
 // The contents of a device's /sys/class/input files, snprintf-style (NULL, 0
 // gives the length), in the guest's long width where a bitmap is printed.

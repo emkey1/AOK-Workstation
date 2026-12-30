@@ -1695,10 +1695,17 @@ static int proc_ish_update_jit_fault(struct proc_entry *UNUSED(e), struct proc_d
 }
 
 // /proc/ish/input: the input devices (fs/input.c), and a way to drive them
-// without the app. Reading lists each device. Root writes `gamepad` to
-// register the virtual gamepad -- the app registers it at boot; the
-// command-line build only when asked -- and `emit TYPE CODE VALUE` to send the
-// gamepad one event, as the on-screen pad does (tests/manual/evdev_gamepad.c).
+// without the app. Reading lists each device. What root writes:
+//
+//   gamepad [N]                   register pad N (0 if not said) -- the app
+//                                 registers pad 0 at boot, the command-line
+//                                 build only when asked
+//   unplug N                      take pad N away again
+//   emit [N] TYPE CODE VALUE      one event of pad N, from a script
+//   controller N TYPE CODE VALUE  the same as from a controller connected to
+//                                 the device, whose state is kept apart
+//
+// (tests/manual/evdev_gamepad.c, evdev_hotplug.c.)
 static int proc_ish_show_input(struct proc_entry *UNUSED(e), struct proc_data *buf) {
     for (int i = 0; i < INPUT_MAX_DEVICES; i++) {
         const struct input_device_desc *d = input_device_desc_at(i);
@@ -1717,22 +1724,33 @@ static int proc_ish_update_input(struct proc_entry *UNUSED(e), struct proc_data 
     line[n] = '\0';
     while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == ' '))
         line[--n] = '\0';
-    if (strcmp(line, "gamepad") == 0) {
-        int index = input_gamepad_register();
-        return index < 0 ? index : 0;
+    char extra;
+    int pad = 0;
+    if (strcmp(line, "gamepad") == 0 || sscanf(line, "gamepad %d %c", &pad, &extra) == 1)
+        return input_gamepad_register(pad);
+    if (sscanf(line, "unplug %d %c", &pad, &extra) == 1) {
+        if (!input_device_present(pad))
+            return _ENODEV;
+        input_device_unregister(pad);
+        return 0;
     }
     unsigned type, code;
     int value;
-    char extra;
-    if (sscanf(line, "emit %u %u %d %c", &type, &code, &value, &extra) == 3) {
-        if (input_gamepad_index() < 0)
-            return _ENODEV;
-        if (type > 0xffff || code > 0xffff)
+    enum input_pad_source source = INPUT_PAD_SCRIPT;
+    pad = 0;
+    if (sscanf(line, "controller %d %u %u %d %c", &pad, &type, &code, &value, &extra) == 4) {
+        source = INPUT_PAD_CONTROLLER;
+    } else if (sscanf(line, "emit %d %u %u %d %c", &pad, &type, &code, &value, &extra) != 4) {
+        pad = 0;
+        if (sscanf(line, "emit %u %u %d %c", &type, &code, &value, &extra) != 3)
             return _EINVAL;
-        input_device_emit(input_gamepad_index(), (uint16_t) type, (uint16_t) code, value);
-        return 0;
     }
-    return _EINVAL;
+    if (type > 0xffff || code > 0xffff)
+        return _EINVAL;
+    if (!input_device_present(pad))
+        return _ENODEV;
+    input_gamepad_feed(pad, source, (uint16_t) type, (uint16_t) code, value);
+    return 0;
 }
 
 // /proc/ish/jit_inherit: 1 (the default; ISH_JIT_INHERIT=0 starts it at 0)

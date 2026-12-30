@@ -8,7 +8,61 @@ pad: two sticks, a d-pad, A/B/X/Y, two bumpers, two analogue triggers, Back,
 Start, Guide, and the two stick clicks. Games find it the way they find a pad
 plugged into a Linux PC, so a game that takes a controller needs nothing set up.
 
-The controls are on screen. In the Wayland display's menu (**⋯**), turn on
+It is worked by a real controller connected to your iPad or iPhone, by controls
+drawn on the screen, or by both.
+
+## A controller of your own
+
+*This needs a build after 581.*
+
+Connect it to the device as for any iPad game: pair it in **iOS Settings →
+Bluetooth**, or plug it in. An Xbox, PlayStation, Switch Pro or MFi controller
+that iOS takes as a game controller works, and there is nothing to turn on in
+AOK-Workstation. The first one connected works `event0`, before or after the
+game starts.
+
+Up to four can be connected, one for each player. The second is a pad of its
+own at `/dev/input/event1`, and so on to `event3`; each is there while its
+controller is connected and gone when it disconnects. Connect them **before**
+starting the game: some games look for controllers only then. A controller that
+connects again takes the first free place. `cat /proc/ish/input` lists the pads,
+and `dmesg | grep gamepad` says which controller is which.
+
+- **Every control works**, with sticks and triggers as fine as the controller
+  reports them. Menu is Start, Options (Create, View, −) is Back, and the
+  controller's logo button is Guide. While AOK-Workstation is in front it asks
+  iOS to leave those three to the game, so they take no screenshot and open no
+  menu of iOS's.
+- **It works wherever AOK-Workstation is in front**, in a terminal as well as in
+  the Wayland display. iOS gives a controller to the app in front only: when you
+  switch away, everything held is let go.
+- **The screen stays on** while a controller is in use, and for two minutes
+  after.
+- **With the on-screen gamepad on as well**, both work the first pad, unless
+  you make the on-screen one [player 2](#two-players). A button is
+  down while either holds it, and a stick goes by whichever is pushed further.
+  Turn [Tilt Steering](#tilt-steering) off when the device stands on a table or
+  in a stand: its angle would push the left stick by itself.
+
+## Two players
+
+*This needs a build after 581.*
+
+- **Two controllers:** connect both, then start the game. The first connected
+  is player 1.
+- **One controller and the screen:** turn the on-screen gamepad on, open the
+  display's menu again and tap **Gamepad Player** so it says 2. The on-screen
+  pad is then `event1`, a pad of its own, and the controller is player 1. Do it
+  before starting the game. The app remembers it; tap it again for player 1.
+
+While the on-screen pad is player 2, a second controller is player 3. If two
+were connected already, the on-screen pad shares player 2 with the second.
+Many games ask for the players' controllers in their own settings, or have
+each player press a button to join.
+
+## On the screen
+
+In the Wayland display's menu (**⋯**), turn on
 **On-Screen Gamepad**. The pad is drawn over the desktop: sticks low in each
 corner, the d-pad above the left stick, the face buttons above the right one,
 bumpers and triggers along the top with Back, Guide and Start between them, and
@@ -60,8 +114,8 @@ over from the tilt until it lifts.
 
 These are the codes Linux's own Xbox driver uses, so SDL needs no mapping file
 for it: SDL 2 lists it as a game controller with every button and axis mapped,
-with or without udev. The touch controls are digital, so a trigger is either 0
-or 255.
+with or without udev. The touch controls are digital, so there a trigger is
+either 0 or 255; a controller's triggers give everything between.
 
 The device is in sysfs as a Linux input device is
 (`/sys/class/input/event0`, `/sys/devices/virtual/input/input0` with its
@@ -76,12 +130,13 @@ no udev daemon is running.
 evtest /dev/input/event0
 ```
 
-Turn on the on-screen pad and press something.
+Press something on the controller, or turn on the on-screen pad and press
+something there.
 
-## Without the touch controls
+## From a script
 
 root can drive the pad from a script through `/proc/ish/input`, which is how
-the tests do it. `cat /proc/ish/input` lists the devices; `emit TYPE CODE
+the tests do it. `cat /proc/ish/input` lists the pads; `emit TYPE CODE
 VALUE` sends one event, and `emit 0 0 0` ends the packet:
 
 ```sh
@@ -89,11 +144,18 @@ echo "emit 1 304 1" > /proc/ish/input   # A down
 echo "emit 0 0 0"   > /proc/ish/input   # report
 ```
 
+After build 581, `gamepad 1` adds a second pad, `emit 1 TYPE CODE VALUE` works
+it, and `unplug 1` takes it away. That makes no node in `/dev/input`, as a
+controller does; `mknod /dev/input/event1 c 13 65` makes one.
+
 ## Limits
 
-- One pad. Two players need a second device, which there is not yet.
-- No rumble: the device has no force feedback, and says so.
-- A controller paired with the iPad is not passed through yet; only the touch
-  controls feed the pad.
-- Nothing announces the pad arriving, because it is there from boot; a program
-  that waits for a hot-plug event will not see one.
+- No rumble: the device has no force feedback, and says so. Nor are a
+  controller's motion sensors, touchpad, lights or paddles passed on.
+- No remotes, and no other device that iOS does not take for a full game
+  controller, with two sticks.
+- No udev event announces a second controller. A program that watches
+  `/dev/input` sees its node appear; one that waits for udev finds it when the
+  program is next started. The first pad is there from boot, so no program has
+  to wait for it.
+- Up to build 581 there was one pad, and only the touch controls worked it.

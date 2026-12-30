@@ -418,7 +418,12 @@ Games want a gamepad, and since 575 the app gives them one in this chapter's
 pattern: the display menu's **On-Screen Gamepad** draws sticks, a d-pad and
 buttons over the desktop, and the guest finds an Xbox-style pad at
 `/dev/input/event0`, an evdev node any SDL game reads without being told.
-Tilt steering works its left stick from the device's motion sensors.
+Tilt steering works its left stick from the device's motion sensors. A
+controller connected to the iPad works the same pad, and up to three more get
+pads of their own while they are connected (`app/GameControllers.m`). The
+on-screen pad can be the second player's instead. Where two share a pad, the
+kernel keeps what each source holds apart, so a thumb leaving the screen does
+not let go of a button held on the controller.
 `/AOK/docs/gamepad.md` is the user's side.
 
 ### What the desktop found, and what is still open

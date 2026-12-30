@@ -155,6 +155,7 @@ does not say what it is for.
 | `epoll_quiet_set.c` | yes | epoll_quiet_set: an epoll set of many quiet files and one busy one, which is what wineserver, a web server and every event loop with idle... |
 | `epoll_takes_turns.c` | yes | epoll_wait with room for a few of many ready files goes round all of them. |
 | `evdev_gamepad.c` | yes | The virtual gamepad as an evdev device: /dev/input/event0 (13:64) and its /sys/class/input description, as a game finds and reads it. |
+| `evdev_hotplug.c` | yes | Gamepads that come and go, and one worked from two places at once: a second pad's node, sysfs entries and events, what its readers see when it is unplugged, and how two sources share a button, a stick and a trigger. |
 | `eventfd_interrupt.c` | yes | A signal interrupting a blocked eventfd read or poll: EINTR without SA_RESTART, the read restarted with it, on the main thread and on a waiter thread. |
 | `exec_cred_ids.c` | yes | exec_cred_ids.c -- what an exec leaves in the saved and filesystem ids, and in AT_SECURE, set-id file or not. |
 | `exec_de_thread.c` | yes | execve from a non-leader thread (Linux's de_thread). |

@@ -25,6 +25,7 @@ static NSString *const kPreferenceAutoShowKeyboardKey = @"Auto Show Keyboard";
 static NSString *const kPreferenceKeepKeyboardHiddenInMouseModeKey = @"Keep Keyboard Hidden in Mouse Mode";
 static NSString *const kPreferenceDisplayTouchpadModeKey = @"Display Touchpad Mode";
 static NSString *const kPreferenceDisplayGamepadKey = @"Display Gamepad";
+static NSString *const kPreferenceDisplayGamepadPlayerKey = @"Display Gamepad Player";
 static NSString *const kPreferenceDisplayGamepadTiltKey = @"Display Gamepad Tilt";
 static NSString *const kPreferenceDisplayGamepadTiltCentreKey = @"Display Gamepad Tilt Centre";
 static NSString *const kPreferenceDisplayGamepadTiltReverseKey = @"Display Gamepad Tilt Reverse";
@@ -345,6 +346,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceKeepKeyboardHiddenInMouseModeKey: @(NO),
             kPreferenceDisplayTouchpadModeKey: @(NO),
             kPreferenceDisplayGamepadKey: @(NO),
+            kPreferenceDisplayGamepadPlayerKey: @(1),
             kPreferenceDisplayGamepadTiltKey: @(NO),
             kPreferenceDisplayGamepadTiltCentreKey: @(DISPLAY_TILT_DEFAULT_CENTRE_DEGREES),
             kPreferenceDisplayGamepadTiltReverseKey: @(0),
@@ -396,6 +398,7 @@ void amd64_jit_preference_set(bool enabled) {
             @"keep_keyboard_hidden_in_mouse_mode": kPreferenceKeepKeyboardHiddenInMouseModeKey,
             @"display_touchpad_mode": kPreferenceDisplayTouchpadModeKey,
             @"display_gamepad": kPreferenceDisplayGamepadKey,
+            @"display_gamepad_player": kPreferenceDisplayGamepadPlayerKey,
             @"display_gamepad_tilt": kPreferenceDisplayGamepadTiltKey,
             @"display_gamepad_tilt_centre": kPreferenceDisplayGamepadTiltCentreKey,
             @"display_gamepad_tilt_reverse": kPreferenceDisplayGamepadTiltReverseKey,
@@ -467,6 +470,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceKeepKeyboardHiddenInMouseModeKey: property(keepKeyboardHiddenInMouseMode),
             kPreferenceDisplayTouchpadModeKey: property(displayTouchpadMode),
             kPreferenceDisplayGamepadKey: property(displayGamepad),
+            kPreferenceDisplayGamepadPlayerKey: property(displayGamepadPlayer),
             kPreferenceDisplayGamepadTiltKey: property(displayGamepadTilt),
             kPreferenceDisplayGamepadTiltCentreKey: property(displayGamepadTiltCentre),
             kPreferenceDisplayGamepadTiltReverseKey: property(displayGamepadTiltReverse),
@@ -638,6 +642,19 @@ void amd64_jit_preference_set(bool enabled) {
 
 - (void)setDisplayGamepad:(BOOL)displayGamepad {
     [_defaults setBool:displayGamepad forKey:kPreferenceDisplayGamepadKey];
+}
+
+// MARK: displayGamepadPlayer
+- (NSInteger)displayGamepadPlayer {
+    return MAX(1, MIN(2, [_defaults integerForKey:kPreferenceDisplayGamepadPlayerKey]));
+}
+
+- (void)setDisplayGamepadPlayer:(NSInteger)displayGamepadPlayer {
+    [_defaults setInteger:MAX(1, MIN(2, displayGamepadPlayer)) forKey:kPreferenceDisplayGamepadPlayerKey];
+}
+
+- (BOOL)validateDisplayGamepadPlayer:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSNumber.class];
 }
 
 // MARK: displayGamepadTilt

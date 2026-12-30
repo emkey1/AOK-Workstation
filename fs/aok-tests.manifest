@@ -545,6 +545,7 @@ pwritev2_flags.c               run
 jit_fork_inherit.c             run
 jit_null_dispatch.c            run root
 evdev_gamepad.c                run root
+evdev_hotplug.c                run root
 ping_socket_connect.c          run
 wayfire_decoration_mode.c      run
 gl_launch_fallback.c           run

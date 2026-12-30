@@ -11,12 +11,15 @@
 //  which keeps the pointer working around the pad.
 //
 //  Events go straight to the kernel's device, one packet per change, from
-//  the main thread: input_device_emit() only takes a lock and queues.
+//  the main thread: input_gamepad_feed() only takes locks and queues. Which
+//  pad they work is GameControllers.m's to say: the first, which a controller
+//  connected to the device can work at the same time, or the second.
 //
 
 #import <CoreMotion/CoreMotion.h>
 #import "DisplayGamepadView.h"
 #include "DisplayTilt.h"
+#import "GameControllers.h"
 #import "UserPreferences.h"
 #include "debug.h"
 #include "fs/input.h"
@@ -271,9 +274,7 @@ typedef NS_ENUM(NSInteger, GamepadControlKind) {
 #pragma mark - What the controls send
 
 - (void)send:(uint16_t)type code:(uint16_t)code value:(int32_t)value {
-    int pad = input_gamepad_index();
-    if (pad >= 0)
-        input_device_emit(pad, type, code, value);
+    ISHGameControllersFeedTouch(type, code, value);
 }
 
 - (void)report {

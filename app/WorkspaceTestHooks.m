@@ -57,6 +57,11 @@
 //    alert                        the alert on screen: its title and message
 //    display-menu                 open a Wayland display's menu, as its corner
 //                                 (full screen) or ··· button does
+//    gamepad <command> [args]     a virtual controller, connected as a real one
+//                                 is: connect, disconnect, press Button_A,
+//                                 release Button_A, trigger Left_Trigger 0.5,
+//                                 stick Left_Thumbstick 1 0 (up is positive);
+//                                 touch 1|0 is the on-screen pad's own A
 //    wayland-full-screen          the root menu's Wayland Full Screen
 //    llm-send <text>              type into the LLM chat on screen and press
 //                                 Send (/commands too; the consent alert, if it
@@ -97,6 +102,7 @@
 #import "LLMChatAgent.h"
 #import "LLMChatInternal.h"
 #import "LLMChatSkills.h"
+#import "GameControllers.h"
 #include "kernel/checkpoint.h"
 
 // Debug builds only. The `tap` verb reaches UIAlertAction's `handler`, which is
@@ -574,6 +580,11 @@ static void ISHWorkspaceTestRun(NSString *line) {
         NSString *title = form != nil ? form.title : alert.title;
         NSString *message = form != nil ? form.displayedMessage : alert.message;
         ISHWorkspaceTestWriteResult(seq, @{@"ok": @YES, @"title": title ?: @"", @"message": message ?: @""});
+        return;
+    }
+    if ([verb isEqualToString:@"gamepad"] && args.count >= 1) {
+        NSString *error = ISHGameControllersTest(args[0], [args subarrayWithRange:NSMakeRange(1, args.count - 1)]);
+        answer(error == nil, error);
         return;
     }
     if ([verb isEqualToString:@"wayland-full-screen"]) {

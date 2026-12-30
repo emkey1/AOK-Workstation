@@ -4,7 +4,8 @@
 //
 //  The Display's on-screen gamepad: two sticks, a d-pad, A/B/X/Y, bumpers,
 //  triggers, Back, Start and Guide, drawn over the desktop and fed to the
-//  guest as the virtual gamepad, /dev/input/event0 (fs/input.c).
+//  guest as the virtual gamepad, /dev/input/event0 (fs/input.c), or as the
+//  second player's, event1.
 //
 
 #import <UIKit/UIKit.h>

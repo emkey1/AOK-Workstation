@@ -56,6 +56,7 @@
 #import "UIViewController+Extras.h"
 #import "WorkspaceViewController.h"
 #import "WorkspaceTestHooks.h"
+#import "GameControllers.h"
 #include "kernel/init.h"
 #include "kernel/native_root.h"
 #include "kernel/guest_sshd.h"
@@ -607,6 +608,7 @@ static UINavigationController *CreateAboutNavigationController(BOOL recoveryMode
     // tests/workspace/restore_test.sh's remote control; inert without
     // ISH_WORKSPACE_TEST=1 in the environment.
     ISHWorkspaceTestHooksStart();
+    ISHGameControllersStart();
     [ISHDiagnosticsStore recordLaunchStage:@"application.didFinishLaunching"
                                    details:launchOptions.count != 0 ? @{@"launchOptions": launchOptions.description} : nil];
     [ISHDiagnosticsStore recordBreadcrumb:@"application.didFinishLaunching"

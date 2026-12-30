@@ -40,7 +40,7 @@ struct evdev_client {
     struct fd *fd;
     int dev;
     int clock;            // CLOCK_REALTIME_, _MONOTONIC_ or _BOOTTIME_
-    bool revoked;
+    bool revoked;         // by EVIOCREVOKE, or the device is gone
     // Under fd->lock. `ready` counts the queued events that end in a
     // SYN_REPORT -- what a read may return.
     struct evdev_event queue[EVDEV_QUEUE];
@@ -48,7 +48,8 @@ struct evdev_client {
 };
 
 struct input_dev {
-    bool present;
+    _Atomic bool present;
+    bool made;            // the lock and the list are; under the registry's lock
     struct input_device_desc desc;
     char name[80];
     char phys[64];
@@ -61,7 +62,6 @@ struct input_dev {
 
 static struct input_dev input_devs[INPUT_MAX_DEVICES];
 static lock_t input_registry_lock = LOCK_INITIALIZER_NAMED("input_registry");
-static int input_gamepad = -1;
 
 static bool evbit_test(const uint64_t *bits, unsigned n) {
     return (bits[n / 64] >> (n % 64)) & 1;
@@ -73,23 +73,26 @@ static void evbit_set(uint64_t *bits, unsigned n, bool on) {
         bits[n / 64] &= ~((uint64_t) 1 << (n % 64));
 }
 
-int input_device_register(const struct input_device_desc *desc) {
+int input_device_register(int index, const struct input_device_desc *desc) {
+    if (index < 0 || index >= INPUT_MAX_DEVICES)
+        return _EINVAL;
     lock(&input_registry_lock, 0);
-    int index = -1;
-    for (int i = 0; i < INPUT_MAX_DEVICES; i++) {
-        if (!input_devs[i].present) {
-            index = i;
-            break;
-        }
-    }
-    if (index < 0) {
-        unlock(&input_registry_lock);
-        return _ENOSPC;
-    }
     struct input_dev *dev = &input_devs[index];
-    memset(dev, 0, sizeof(*dev));
-    lock_init(&dev->lock, "input_dev");
-    list_init(&dev->clients);
+    if (dev->present) {
+        unlock(&input_registry_lock);
+        return _EBUSY;
+    }
+    // The lock and the list are made once and stay: a client of the device
+    // that was here before may still be on its way out of them.
+    if (!dev->made) {
+        lock_init(&dev->lock, "input_dev");
+        list_init(&dev->clients);
+        dev->made = true;
+    }
+    lock(&dev->lock, 0);
+    dev->grab = NULL;
+    dev->packet_open = false;
+    memset(dev->key_state, 0, sizeof(dev->key_state));
     dev->desc = *desc;
     snprintf(dev->name, sizeof(dev->name), "%s", desc->name != NULL ? desc->name : "");
     snprintf(dev->phys, sizeof(dev->phys), "%s", desc->phys != NULL ? desc->phys : "");
@@ -100,8 +103,39 @@ int input_device_register(const struct input_device_desc *desc) {
         if ((dev->desc.absbits >> a) & 1)
             dev->desc.absinfo[a].value = 0;
     dev->present = true;
+    unlock(&dev->lock);
     unlock(&input_registry_lock);
-    return index;
+    return 0;
+}
+
+// Takes a client's device away from it: reads and ioctls are ENODEV, a blocked
+// read wakes to that, and poll says POLLERR | POLLHUP.
+static void evdev_client_cut(struct evdev_client *client) {
+    struct fd *fd = client->fd;
+    lock(&fd->lock, 0);
+    client->revoked = true;
+    notify(&fd->cond);
+    unlock(&fd->lock);
+    poll_wakeup(fd, POLL_READ | POLL_ERR | POLL_HUP);
+}
+
+void input_device_unregister(int index) {
+    if (!input_device_present(index))
+        return;
+    struct input_dev *dev = &input_devs[index];
+    lock(&input_registry_lock, 0);
+    lock(&dev->lock, 0);
+    dev->present = false;
+    dev->grab = NULL;
+    // The clients leave the list here, so that the next device at this index
+    // does not find them; their close sees that they are off it.
+    struct evdev_client *client, *next;
+    list_for_each_entry_safe(&dev->clients, client, next, link) {
+        list_remove(&client->link);
+        evdev_client_cut(client);
+    }
+    unlock(&dev->lock);
+    unlock(&input_registry_lock);
 }
 
 bool input_device_present(int index) {
@@ -159,7 +193,7 @@ void input_device_emit(int index, uint16_t type, uint16_t code, int32_t value) {
         return;
     struct input_dev *dev = &input_devs[index];
     lock(&dev->lock, 0);
-    if (!input_supports(dev, type, code))
+    if (!dev->present || !input_supports(dev, type, code))
         goto out;
     // The input core's filtering: a key or axis that did not change is not an
     // event, and an empty packet is not reported.
@@ -198,42 +232,126 @@ out:
     unlock(&dev->lock);
 }
 
-// ---- the gamepad -------------------------------------------------------------
+// ---- the gamepads ------------------------------------------------------------
 
-int input_gamepad_register(void) {
-    if (input_gamepad >= 0)
-        return input_gamepad;
+static const uint16_t pad_buttons[] = {
+    BTN_SOUTH_, BTN_EAST_, BTN_NORTH_, BTN_WEST_, BTN_TL_, BTN_TR_,
+    BTN_SELECT_, BTN_START_, BTN_MODE_, BTN_THUMBL_, BTN_THUMBR_,
+};
+#define PAD_BUTTONS (sizeof(pad_buttons) / sizeof(pad_buttons[0]))
+
+// xpad's ranges: sticks signed 16-bit with its fuzz and dead zone, triggers
+// 0..255, the d-pad a hat. Each stick is an X and the Y after it.
+enum { PAD_STICKS = 4 };
+static const struct {
+    uint16_t code;
+    struct input_absinfo_ info;
+} pad_axes[] = {
+    {ABS_X_, {0, -32768, 32767, 16, 128, 0}}, {ABS_Y_, {0, -32768, 32767, 16, 128, 0}},
+    {ABS_RX_, {0, -32768, 32767, 16, 128, 0}}, {ABS_RY_, {0, -32768, 32767, 16, 128, 0}},
+    {ABS_Z_, {0, 0, 255, 0, 0, 0}}, {ABS_RZ_, {0, 0, 255, 0, 0, 0}},
+    {ABS_HAT0X_, {0, -1, 1, 0, 0, 0}}, {ABS_HAT0Y_, {0, -1, 1, 0, 0, 0}},
+};
+#define PAD_AXES (sizeof(pad_axes) / sizeof(pad_axes[0]))
+
+// Each source's own state (fs/input.h), which a SYN_REPORT of its makes into
+// the pad's. The lock is taken before a device's.
+static struct {
+    bool down[INPUT_PAD_SOURCES][PAD_BUTTONS];
+    int32_t axis[INPUT_PAD_SOURCES][PAD_AXES];
+} pads[INPUT_MAX_DEVICES];
+static lock_t pads_lock = LOCK_INITIALIZER_NAMED("input_pads");
+
+int input_gamepad_register(int pad) {
+    if (pad < 0 || pad >= INPUT_MAX_DEVICES)
+        return _EINVAL;
+    char name[48] = "AOK-Workstation Virtual Gamepad", phys[32];
+    if (pad > 0)
+        snprintf(name, sizeof(name), "AOK-Workstation Virtual Gamepad %d", pad + 1);
+    snprintf(phys, sizeof(phys), "aok-gamepad/input%d", pad);
     struct input_device_desc desc = {
-        .name = "AOK-Workstation Virtual Gamepad",
-        .phys = "aok-gamepad/input0",
+        .name = name,
+        .phys = phys,
         .id = {.bustype = BUS_VIRTUAL_, .vendor = 0, .product = 0, .version = 1},
         .evbits = 1u << EV_SYN_ | 1u << EV_KEY_ | 1u << EV_ABS_,
     };
-    static const uint16_t buttons[] = {
-        BTN_SOUTH_, BTN_EAST_, BTN_NORTH_, BTN_WEST_, BTN_TL_, BTN_TR_,
-        BTN_SELECT_, BTN_START_, BTN_MODE_, BTN_THUMBL_, BTN_THUMBR_,
-    };
-    for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++)
-        evbit_set(desc.keybits, buttons[i], true);
-    // xpad's ranges: sticks signed 16-bit with its fuzz and dead zone,
-    // triggers 0..255, the d-pad a hat.
-    static const uint8_t sticks[] = {ABS_X_, ABS_Y_, ABS_RX_, ABS_RY_};
-    for (size_t i = 0; i < sizeof(sticks); i++)
-        desc.absinfo[sticks[i]] = (struct input_absinfo_) {0, -32768, 32767, 16, 128, 0};
-    desc.absinfo[ABS_Z_] = (struct input_absinfo_) {0, 0, 255, 0, 0, 0};
-    desc.absinfo[ABS_RZ_] = (struct input_absinfo_) {0, 0, 255, 0, 0, 0};
-    desc.absinfo[ABS_HAT0X_] = (struct input_absinfo_) {0, -1, 1, 0, 0, 0};
-    desc.absinfo[ABS_HAT0Y_] = (struct input_absinfo_) {0, -1, 1, 0, 0, 0};
-    desc.absbits = 1ull << ABS_X_ | 1ull << ABS_Y_ | 1ull << ABS_Z_ | 1ull << ABS_RX_ |
-                   1ull << ABS_RY_ | 1ull << ABS_RZ_ | 1ull << ABS_HAT0X_ | 1ull << ABS_HAT0Y_;
-    int index = input_device_register(&desc);
-    if (index >= 0)
-        input_gamepad = index;
-    return index;
+    for (size_t i = 0; i < PAD_BUTTONS; i++)
+        evbit_set(desc.keybits, pad_buttons[i], true);
+    for (size_t i = 0; i < PAD_AXES; i++) {
+        desc.absinfo[pad_axes[i].code] = pad_axes[i].info;
+        desc.absbits |= (uint64_t) 1 << pad_axes[i].code;
+    }
+    lock(&pads_lock, 0);
+    int err = input_device_register(pad, &desc);
+    if (err == 0)
+        memset(&pads[pad], 0, sizeof(pads[pad]));
+    unlock(&pads_lock);
+    return err == _EBUSY ? 0 : err;
 }
 
-int input_gamepad_index(void) {
-    return input_gamepad;
+// Under pads_lock. The sources together, sent to the device as one packet; it
+// drops what did not change, and the whole packet if nothing did.
+static void pad_report(int pad) {
+    for (size_t b = 0; b < PAD_BUTTONS; b++) {
+        bool down = false;
+        for (int s = 0; s < INPUT_PAD_SOURCES; s++)
+            down = down || pads[pad].down[s][b];
+        input_device_emit(pad, EV_KEY_, pad_buttons[b], down);
+    }
+    for (size_t a = 0; a < PAD_STICKS; a += 2) {
+        int furthest = 0;
+        int64_t most = -1;
+        for (int s = 0; s < INPUT_PAD_SOURCES; s++) {
+            int64_t x = pads[pad].axis[s][a], y = pads[pad].axis[s][a + 1];
+            if (x * x + y * y > most) {
+                most = x * x + y * y;
+                furthest = s;
+            }
+        }
+        input_device_emit(pad, EV_ABS_, pad_axes[a].code, pads[pad].axis[furthest][a]);
+        input_device_emit(pad, EV_ABS_, pad_axes[a + 1].code, pads[pad].axis[furthest][a + 1]);
+    }
+    for (size_t a = PAD_STICKS; a < PAD_AXES; a++) {
+        // Opposite ways on the d-pad come to neither.
+        int32_t sum = 0;
+        for (int s = 0; s < INPUT_PAD_SOURCES; s++) {
+            int32_t v = pads[pad].axis[s][a];
+            sum = pad_axes[a].info.minimum < 0 ? sum + v : v > sum ? v : sum;
+        }
+        input_device_emit(pad, EV_ABS_, pad_axes[a].code, sum);
+    }
+    input_device_emit(pad, EV_SYN_, SYN_REPORT_, 0);
+}
+
+void input_gamepad_feed(int pad, enum input_pad_source source, uint16_t type, uint16_t code, int32_t value) {
+    if (!input_device_present(pad) || (unsigned) source >= INPUT_PAD_SOURCES)
+        return;
+    lock(&pads_lock, 0);
+    if (type == EV_KEY_) {
+        for (size_t b = 0; b < PAD_BUTTONS; b++)
+            if (pad_buttons[b] == code)
+                pads[pad].down[source][b] = value != 0;
+    } else if (type == EV_ABS_) {
+        for (size_t a = 0; a < PAD_AXES; a++) {
+            const struct input_absinfo_ *info = &pad_axes[a].info;
+            if (pad_axes[a].code == code)
+                pads[pad].axis[source][a] = value < info->minimum ? info->minimum :
+                                            value > info->maximum ? info->maximum : value;
+        }
+    } else if (type == EV_SYN_ && code == SYN_REPORT_) {
+        pad_report(pad);
+    }
+    unlock(&pads_lock);
+}
+
+void input_gamepad_release(int pad, enum input_pad_source source) {
+    if (!input_device_present(pad) || (unsigned) source >= INPUT_PAD_SOURCES)
+        return;
+    lock(&pads_lock, 0);
+    memset(pads[pad].down[source], 0, sizeof(pads[pad].down[source]));
+    memset(pads[pad].axis[source], 0, sizeof(pads[pad].axis[source]));
+    pad_report(pad);
+    unlock(&pads_lock);
 }
 
 // ---- the evdev file ------------------------------------------------------------
@@ -263,6 +381,12 @@ static int evdev_open(int major, int minor, struct fd *fd) {
     fd->data = client;
     struct input_dev *dev = &input_devs[index];
     lock(&dev->lock, 0);
+    if (!dev->present) { // unplugged since
+        unlock(&dev->lock);
+        fd->data = NULL;
+        free(client);
+        return _ENODEV;
+    }
     list_add_tail(&dev->clients, &client->link);
     unlock(&dev->lock);
     return 0;
@@ -274,7 +398,8 @@ static int evdev_close(struct fd *fd) {
         return 0;
     struct input_dev *dev = &input_devs[client->dev];
     lock(&dev->lock, 0);
-    list_remove(&client->link);
+    if (!list_null(&client->link)) // it is off the list once unplugged
+        list_remove(&client->link);
     if (dev->grab == client)
         dev->grab = NULL;
     unlock(&dev->lock);
@@ -470,11 +595,7 @@ static int evdev_ioctl(struct fd *fd, int cmd, void *arg) {
         if (dev->grab == client)
             dev->grab = NULL;
         unlock(&dev->lock);
-        lock(&fd->lock, 0);
-        client->revoked = true;
-        notify(&fd->cond);
-        unlock(&fd->lock);
-        poll_wakeup(fd, POLL_READ | POLL_ERR | POLL_HUP);
+        evdev_client_cut(client);
         return 0;
     }
     if (ioc.nr == EVIOC_RMFF)

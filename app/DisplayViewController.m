@@ -4,6 +4,7 @@
 #import "DisplayRFBClient.h"
 #import "DisplayRFBView.h"
 #import "DisplayGamepadView.h"
+#import "GameControllers.h"
 #include "DisplayTilt.h"
 #import "ExternalDisplaySceneDelegate.h"
 #import "Terminal.h"
@@ -1592,6 +1593,16 @@ static NSString *DisplayScaleChoiceTitle(NSString *name, NSInteger value, NSInte
     // held to play; Set Tilt Center Here takes the angle it is held at now,
     // Reset Tilt Center goes back to 30.
     if (gamepad) {
+        // The second player, for someone playing beside a controller.
+        NSInteger player = UserPreferences.shared.displayGamepadPlayer;
+        [sheet addActionWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Gamepad Player: %@", @"Wayland display menu toggle: which player of a game the on-screen gamepad is; %@ is 1 or 2"), @(player).stringValue]
+                            style:UIAlertActionStyleDefault
+                          handler:^(__unused UIAlertAction *action) {
+            UserPreferences.shared.displayGamepadPlayer = player == 1 ? 2 : 1;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf menuPipTapped:sender];
+            });
+        }];
         BOOL tilt = UserPreferences.shared.displayGamepadTilt;
         [sheet addActionWithTitle:[NSString stringWithFormat:NSLocalizedString(@"Tilt Steering: %@", @"Wayland display menu toggle: tilting the device works the on-screen gamepad's left stick; %@ is On or Off"), tilt ? NSLocalizedString(@"On", @"Toggle state") : NSLocalizedString(@"Off", @"Toggle state")]
                             style:UIAlertActionStyleDefault
@@ -1928,6 +1939,7 @@ static NSString *const DisplayWorkspaceAttachNoticeHiddenKey = @"DisplayWorkspac
             [_gamepadView.leadingAnchor constraintEqualToAnchor:_displayView.leadingAnchor],
             [_gamepadView.trailingAnchor constraintEqualToAnchor:_displayView.trailingAnchor],
         ]];
+        ISHGameControllersClaimView(self.toolContentView);
         [self applyGamepadPreference];
         if (_menuPip != nil)
             [self.view bringSubviewToFront:_menuPip];

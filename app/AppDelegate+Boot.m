@@ -34,6 +34,7 @@
 #import "CurrentRoot.h"
 #import "Diagnostics.h"
 #import "DiagnosticsBridge.h"
+#import "GameControllers.h"
 #import "GuestFileBridge.h"
 #import "iOSFS.h"
 #import "SceneDelegate.h"
@@ -430,15 +431,16 @@ static void BootRepairCoreNodes(void) {
     // Network interfaces whose far end is a program (fs/tun.c).
     generic_mkdirat(AT_PWD, "/dev/net", 0755);
     EnsureCharacterDevice("/dev/net/tun", S_IFCHR|0666, dev_make(MISC_MAJOR, DEV_TUN_MINOR));
-    // The virtual gamepad (fs/input.c), which the Display's on-screen pad
-    // feeds. Registered here, before anything in the guest can look, so it is
+    // The virtual gamepad (fs/input.c), which the Display's on-screen pad and
+    // the first controller connected to the device feed. Registered here, before anything in the guest can look, so it is
     // there from boot as a plugged-in controller is: nothing in the guest
     // watches for one arriving later (no udev daemon sends the uevent).
-    int gamepad = input_gamepad_register();
-    if (gamepad >= 0) {
+    // Further controllers get pads of their own as they connect
+    // (app/GameControllers.m), after this has cleared the last run's nodes.
+    if (input_gamepad_register(0) == 0) {
         generic_mkdirat(AT_PWD, "/dev/input", 0755);
-        EnsureCharacterDevice("/dev/input/event0", S_IFCHR|0666,
-                              dev_make(INPUT_MAJOR, INPUT_EVDEV_MINOR_BASE + gamepad));
+        for (int pad = 0; pad < INPUT_MAX_DEVICES; pad++)
+            ISHGameControllerSyncNode(pad);
     }
     // The GPU render node (fs/virtgpu.c, #484), when the renderer is linked in.
     if (virtgpu_available()) {

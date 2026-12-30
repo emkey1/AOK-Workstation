@@ -1837,8 +1837,9 @@ static const struct sysfs_node_desc sysfs_node_descs[] = {
     {sysfs_class_drm, sysfs_class, "drm", SYSFS_DIR},
     {sysfs_class_drm_render, sysfs_class_drm, "renderD128", SYSFS_LNK},
 
-    // The input devices (fs/input.c): today the virtual gamepad, input0 with
-    // its event0, present only once registered. libudev enumerates
+    // The input devices (fs/input.c): the virtual gamepads, inputN with its
+    // eventN, present only while registered. Their names are generated the way
+    // cpuN's are, with node.cpu holding N. libudev enumerates
     // /sys/class/input; with no udev daemon to have tagged the device, SDL
     // decides it is a joystick from the capability bitmaps, read from the
     // parent of event0 -- so the shape matters, not only the files:
@@ -1852,7 +1853,7 @@ static const struct sysfs_node_desc sysfs_node_descs[] = {
     // only what is under them comes and goes.
     {sysfs_virtual, sysfs_devices, "virtual", SYSFS_DIR},
     {sysfs_virtual_input, sysfs_virtual, "input", SYSFS_DIR},
-    {sysfs_input_dir, sysfs_virtual_input, "input0", SYSFS_DIR},
+    {sysfs_input_dir, sysfs_virtual_input, NULL, SYSFS_DIR},
     {sysfs_input_name, sysfs_input_dir, "name", SYSFS_REG},
     {sysfs_input_phys, sysfs_input_dir, "phys", SYSFS_REG},
     {sysfs_input_uniq, sysfs_input_dir, "uniq", SYSFS_REG},
@@ -1875,15 +1876,15 @@ static const struct sysfs_node_desc sysfs_node_descs[] = {
     {sysfs_input_cap_snd, sysfs_input_caps, "snd", SYSFS_REG},
     {sysfs_input_cap_ff, sysfs_input_caps, "ff", SYSFS_REG},
     {sysfs_input_cap_sw, sysfs_input_caps, "sw", SYSFS_REG},
-    {sysfs_event_dir, sysfs_input_dir, "event0", SYSFS_DIR},
+    {sysfs_event_dir, sysfs_input_dir, NULL, SYSFS_DIR},
     {sysfs_event_dev, sysfs_event_dir, "dev", SYSFS_REG},
     {sysfs_event_uevent, sysfs_event_dir, "uevent", SYSFS_REG},
     {sysfs_event_device, sysfs_event_dir, "device", SYSFS_LNK},
     {sysfs_event_subsystem, sysfs_event_dir, "subsystem", SYSFS_LNK},
     {sysfs_class_input, sysfs_class, "input", SYSFS_DIR},
-    {sysfs_class_input_input, sysfs_class_input, "input0", SYSFS_LNK},
-    {sysfs_class_input_event, sysfs_class_input, "event0", SYSFS_LNK},
-    {sysfs_dev_char_input, sysfs_dev_char, "13:64", SYSFS_LNK},
+    {sysfs_class_input_input, sysfs_class_input, NULL, SYSFS_LNK},
+    {sysfs_class_input_event, sysfs_class_input, NULL, SYSFS_LNK},
+    {sysfs_dev_char_input, sysfs_dev_char, NULL, SYSFS_LNK},
 
     // /sys/class/net, which is where a lot of userland actually looks for
     // per-interface byte counters -- NOT /proc/net/dev. btop is one: its binary
@@ -2111,6 +2112,22 @@ static bool sysfs_power_supply_known(struct host_battery_status *battery) {
 static size_t sysfs_net_file_data(struct sysfs_node node, char *buf, size_t bufsize);
 static size_t sysfs_power_supply_file_data(struct sysfs_node node, char *buf, size_t bufsize);
 
+// The nodes there is one of for each input device, named after its number.
+// (An event directory is named so too, but its parent has only the one.)
+static bool sysfs_kind_per_input(enum sysfs_node_kind kind) {
+    return kind == sysfs_input_dir || kind == sysfs_class_input_input ||
+        kind == sysfs_class_input_event || kind == sysfs_dev_char_input;
+}
+
+// The number of the nth device there is, or -1: pad 1 can be gone while pad 2
+// is there.
+static int sysfs_input_nth(int nth) {
+    for (int i = 0; i < INPUT_MAX_DEVICES; i++)
+        if (input_device_present(i) && nth-- == 0)
+            return i;
+    return -1;
+}
+
 static int sysfs_node_multiplicity(enum sysfs_node_kind kind) {
     if (kind == sysfs_power_battery || kind == sysfs_power_mains) {
         struct host_battery_status battery;
@@ -2118,9 +2135,14 @@ static int sysfs_node_multiplicity(enum sysfs_node_kind kind) {
     }
     if (kind == sysfs_dev_char_drm || kind == sysfs_gpu_dir || kind == sysfs_class_drm)
         return virtgpu_available() ? 1 : 0;
-    if (kind == sysfs_virtual_input || kind == sysfs_class_input_input ||
-        kind == sysfs_class_input_event || kind == sysfs_dev_char_input)
-        return input_device_present(0) ? 1 : 0;
+    if (kind == sysfs_virtual_input)
+        return sysfs_input_nth(0) >= 0 ? 1 : 0;
+    if (sysfs_kind_per_input(kind)) {
+        int count = 0;
+        while (sysfs_input_nth(count) >= 0)
+            count++;
+        return count;
+    }
     if (kind == sysfs_cpu_dir)
         return sysfs_cpu_count();
     if (kind == sysfs_net_dir)
@@ -2140,6 +2162,12 @@ static bool sysfs_node_name(struct sysfs_node node, char *buf, size_t bufsize) {
                         GUEST_DISK_MAJOR, GUEST_DISK_MINOR) >= 0;
     if (node.kind == sysfs_cpu_dir)
         return snprintf(buf, bufsize, "cpu%d", node.cpu) >= 0;
+    if (node.kind == sysfs_input_dir || node.kind == sysfs_class_input_input)
+        return snprintf(buf, bufsize, "input%d", node.cpu) >= 0;
+    if (node.kind == sysfs_event_dir || node.kind == sysfs_class_input_event)
+        return snprintf(buf, bufsize, "event%d", node.cpu) >= 0;
+    if (node.kind == sysfs_dev_char_input)
+        return snprintf(buf, bufsize, "%d:%d", INPUT_MAJOR, INPUT_EVDEV_MINOR_BASE + node.cpu) >= 0;
     if (node.kind == sysfs_memory_block)
         return snprintf(buf, bufsize, "memory%d", node.cpu) >= 0;
     if (node.kind == sysfs_net_dir) {
@@ -2232,6 +2260,22 @@ static bool sysfs_lookup_child(struct sysfs_node parent, const char *name, size_
                 continue;
             *child_out = candidate;
             return true;
+        }
+
+        // Generated name: an input device's, compared the same way.
+        if (sysfs_kind_per_input(desc->kind) || desc->kind == sysfs_event_dir) {
+            for (int n = 0; n < INPUT_MAX_DEVICES; n++) {
+                if (!input_device_present(n) || (desc->kind == sysfs_event_dir && n != parent.cpu))
+                    continue;
+                struct sysfs_node candidate = sysfs_node_make(desc->kind, n, parent.index);
+                char devname[32];
+                if (sysfs_node_name(candidate, devname, sizeof(devname)) &&
+                        strlen(devname) == namelen && strncmp(devname, name, namelen) == 0) {
+                    *child_out = candidate;
+                    return true;
+                }
+            }
+            continue;
         }
 
         // Generated name: cpuN or indexN.
@@ -2400,27 +2444,27 @@ static size_t sysfs_file_data(struct sysfs_node node, char *buf, size_t bufsize)
             return snprintf(buf, bufsize, "MAJOR=%d\nMINOR=%d\nDEVNAME=dri/renderD128\n",
                             DRM_MAJOR, DEV_VIRTGPU_RENDER_MINOR);
 
-        case sysfs_input_name: return input_sysfs_format(0, INPUT_SYSFS_NAME, buf, bufsize);
-        case sysfs_input_phys: return input_sysfs_format(0, INPUT_SYSFS_PHYS, buf, bufsize);
-        case sysfs_input_uniq: return input_sysfs_format(0, INPUT_SYSFS_UNIQ, buf, bufsize);
-        case sysfs_input_properties: return input_sysfs_format(0, INPUT_SYSFS_PROPERTIES, buf, bufsize);
-        case sysfs_input_modalias: return input_sysfs_format(0, INPUT_SYSFS_MODALIAS, buf, bufsize);
-        case sysfs_input_uevent: return input_sysfs_format(0, INPUT_SYSFS_UEVENT, buf, bufsize);
-        case sysfs_input_bustype: return input_sysfs_format(0, INPUT_SYSFS_BUSTYPE, buf, bufsize);
-        case sysfs_input_vendor: return input_sysfs_format(0, INPUT_SYSFS_VENDOR, buf, bufsize);
-        case sysfs_input_product: return input_sysfs_format(0, INPUT_SYSFS_PRODUCT, buf, bufsize);
-        case sysfs_input_version: return input_sysfs_format(0, INPUT_SYSFS_VERSION, buf, bufsize);
-        case sysfs_input_cap_ev: return input_sysfs_format(0, INPUT_SYSFS_CAP_EV, buf, bufsize);
-        case sysfs_input_cap_key: return input_sysfs_format(0, INPUT_SYSFS_CAP_KEY, buf, bufsize);
-        case sysfs_input_cap_rel: return input_sysfs_format(0, INPUT_SYSFS_CAP_REL, buf, bufsize);
-        case sysfs_input_cap_abs: return input_sysfs_format(0, INPUT_SYSFS_CAP_ABS, buf, bufsize);
-        case sysfs_input_cap_msc: return input_sysfs_format(0, INPUT_SYSFS_CAP_MSC, buf, bufsize);
-        case sysfs_input_cap_led: return input_sysfs_format(0, INPUT_SYSFS_CAP_LED, buf, bufsize);
-        case sysfs_input_cap_snd: return input_sysfs_format(0, INPUT_SYSFS_CAP_SND, buf, bufsize);
-        case sysfs_input_cap_ff: return input_sysfs_format(0, INPUT_SYSFS_CAP_FF, buf, bufsize);
-        case sysfs_input_cap_sw: return input_sysfs_format(0, INPUT_SYSFS_CAP_SW, buf, bufsize);
-        case sysfs_event_dev: return input_sysfs_format(0, INPUT_SYSFS_EVENT_DEV, buf, bufsize);
-        case sysfs_event_uevent: return input_sysfs_format(0, INPUT_SYSFS_EVENT_UEVENT, buf, bufsize);
+        case sysfs_input_name: return input_sysfs_format(node.cpu, INPUT_SYSFS_NAME, buf, bufsize);
+        case sysfs_input_phys: return input_sysfs_format(node.cpu, INPUT_SYSFS_PHYS, buf, bufsize);
+        case sysfs_input_uniq: return input_sysfs_format(node.cpu, INPUT_SYSFS_UNIQ, buf, bufsize);
+        case sysfs_input_properties: return input_sysfs_format(node.cpu, INPUT_SYSFS_PROPERTIES, buf, bufsize);
+        case sysfs_input_modalias: return input_sysfs_format(node.cpu, INPUT_SYSFS_MODALIAS, buf, bufsize);
+        case sysfs_input_uevent: return input_sysfs_format(node.cpu, INPUT_SYSFS_UEVENT, buf, bufsize);
+        case sysfs_input_bustype: return input_sysfs_format(node.cpu, INPUT_SYSFS_BUSTYPE, buf, bufsize);
+        case sysfs_input_vendor: return input_sysfs_format(node.cpu, INPUT_SYSFS_VENDOR, buf, bufsize);
+        case sysfs_input_product: return input_sysfs_format(node.cpu, INPUT_SYSFS_PRODUCT, buf, bufsize);
+        case sysfs_input_version: return input_sysfs_format(node.cpu, INPUT_SYSFS_VERSION, buf, bufsize);
+        case sysfs_input_cap_ev: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_EV, buf, bufsize);
+        case sysfs_input_cap_key: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_KEY, buf, bufsize);
+        case sysfs_input_cap_rel: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_REL, buf, bufsize);
+        case sysfs_input_cap_abs: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_ABS, buf, bufsize);
+        case sysfs_input_cap_msc: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_MSC, buf, bufsize);
+        case sysfs_input_cap_led: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_LED, buf, bufsize);
+        case sysfs_input_cap_snd: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_SND, buf, bufsize);
+        case sysfs_input_cap_ff: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_FF, buf, bufsize);
+        case sysfs_input_cap_sw: return input_sysfs_format(node.cpu, INPUT_SYSFS_CAP_SW, buf, bufsize);
+        case sysfs_event_dev: return input_sysfs_format(node.cpu, INPUT_SYSFS_EVENT_DEV, buf, bufsize);
+        case sysfs_event_uevent: return input_sysfs_format(node.cpu, INPUT_SYSFS_EVENT_UEVENT, buf, bufsize);
 
         // Always a tty name: this file names a VIRTUAL CONSOLE, and tty1 is
         // the one AOK presents even when the console itself was redirected to
@@ -2793,14 +2837,15 @@ static ssize_t sysfs_readlink(struct mount *UNUSED(mount), const char *path,
             len = snprintf(target, sizeof(target), "../../../../../class/input");
             break;
         case sysfs_event_device:
-            len = snprintf(target, sizeof(target), "../../input0");
+            len = snprintf(target, sizeof(target), "../../input%d", node.cpu);
             break;
         case sysfs_class_input_input:
-            len = snprintf(target, sizeof(target), "../../devices/virtual/input/input0");
+            len = snprintf(target, sizeof(target), "../../devices/virtual/input/input%d", node.cpu);
             break;
         case sysfs_class_input_event:
         case sysfs_dev_char_input:
-            len = snprintf(target, sizeof(target), "../../devices/virtual/input/input0/event0");
+            len = snprintf(target, sizeof(target), "../../devices/virtual/input/input%d/event%d",
+                           node.cpu, node.cpu);
             break;
         default:
             return _EINVAL;
@@ -2838,8 +2883,8 @@ static int sysfs_getpath(struct fd *fd, char *buf) {
         const struct sysfs_node_desc *desc = sysfs_desc(node.kind);
         if (desc == NULL)
             return _EINVAL;
-        // Leaving a cpuN or indexM directory drops that coordinate.
-        int cpu = node.kind == sysfs_cpu_dir ? -1 : node.cpu;
+        // Leaving a cpuN, inputN or indexM directory drops that coordinate.
+        int cpu = node.kind == sysfs_cpu_dir || sysfs_kind_per_input(node.kind) ? -1 : node.cpu;
         int index = node.kind == sysfs_cache_index ? -1 : node.index;
         node = sysfs_node_make(desc->parent, cpu, index);
     }
@@ -2860,7 +2905,7 @@ static ssize_t sysfs_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) 
     if (S_ISDIR(sysfs_node_mode(node)))
         return _EISDIR;
 
-    char data[256];
+    char data[512];  // an input device's uevent is the longest
     size_t size = sysfs_file_data(node, data, sizeof(data));
     // snprintf reports what it WOULD have written; never read past the buffer.
     if (size >= sizeof(data))
@@ -2914,7 +2959,8 @@ static int sysfs_readdir(struct fd *fd, struct dir_entry *entry) {
         struct sysfs_node parent = node;
         if (desc != NULL && node.kind != sysfs_root) {
             int cpu = (node.kind == sysfs_cpu_dir || node.kind == sysfs_net_dir ||
-                       node.kind == sysfs_memory_block) ? -1 : node.cpu;
+                       node.kind == sysfs_memory_block ||
+                       sysfs_kind_per_input(node.kind)) ? -1 : node.cpu;
             int idx = node.kind == sysfs_cache_index ? -1 : node.index;
             parent = sysfs_node_make(desc->parent, cpu, idx);
         }
@@ -2941,7 +2987,12 @@ static int sysfs_readdir(struct fd *fd, struct dir_entry *entry) {
         if (desc->kind == sysfs_cpu_dir || desc->kind == sysfs_net_dir ||
                 desc->kind == sysfs_memory_block)
             child = sysfs_node_make(desc->kind, (int) remaining, node.index);
-        else if (desc->kind == sysfs_cache_index)
+        else if (sysfs_kind_per_input(desc->kind)) {
+            int n = sysfs_input_nth((int) remaining);
+            if (n < 0)
+                return 0; // unplugged since it was counted
+            child = sysfs_node_make(desc->kind, n, node.index);
+        } else if (desc->kind == sysfs_cache_index)
             child = sysfs_node_make(desc->kind, node.cpu, (int) remaining);
         else
             child = sysfs_node_make(desc->kind, node.cpu, node.index);
