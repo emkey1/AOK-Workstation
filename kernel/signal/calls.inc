@@ -9,7 +9,6 @@ struct sighand *sighand_new(void) {
     memset(sighand, 0, sizeof(struct sighand));
     sighand->refcount = 1;
     lock_init(&sighand->lock, "sighand_new\0");
-    lock_init(&sighand->wake_lock, "sighand_wake\0");
     list_init(&sighand->queue);
     return sighand;
 }

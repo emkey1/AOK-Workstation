@@ -469,22 +469,19 @@ static void signal_wake_task(struct task *task, struct sighand *sighand, int sig
     // is not lost. This avoids global timed polling in wait_for().
     //
     // sighand->lock is genuinely, fully unlocked for the duration of this
-    // release -- deliver_signal_unlocked_locked/deliver_signal_to_group_locked
-    // can now call this concurrently for the same sighand (a burst of
-    // simultaneous exits each raising SIGCHLD to the same parent, each
-    // wanting its own wake attempt -- see the "already_pending" comments on
-    // those two functions), and two such calls both reaching this exact
-    // unlock/relock dance at once would race the same non-recursive
-    // pthread_mutex_t: undefined behavior, and able to corrupt sighand->lock
-    // for good, wedging every future signal delivery to this whole group.
-    // wake_lock (acquired only while sighand->lock is NOT held, so it can
-    // never nest with it and reintroduce an ABBA hazard) serializes this
-    // dance so at most one thread is ever mid-wake for a given sighand.
+    // release, and another sender for the same sighand can come through here
+    // meanwhile. That is fine: each unlocks the lock only while holding it, and
+    // wake_waiting_task works under the woken task's own waiting_cond_lock.
+    //
+    // Nothing may be held here that another sender waits for. There used to be a
+    // lock that let one sender at a time through (sighand->wake_lock), and it
+    // stopped the whole machine: a thread handing a signal to a sibling in
+    // wait4 held it and waited for the lock that sibling sleeps under, pids_lock,
+    // while a child on its way out held pids_lock and waited for it to say
+    // SIGCHLD. tests/manual/wake_while_child_exits.c.
     memset(&sighand->lock.owner, 0, sizeof(sighand->lock.owner));
     pthread_mutex_unlock(&sighand->lock.m);
-    lock(&sighand->wake_lock, 0);
     wake_waiting_task(task, &interruption);
-    unlock(&sighand->wake_lock);
     pthread_mutex_lock(&sighand->lock.m);
     sighand->lock.owner = pthread_self();
 }
@@ -531,11 +528,8 @@ void task_wake_for_freeze(struct task *task) {
     __atomic_store_n(&task->wait_interrupted, true, __ATOMIC_RELEASE);
     pthread_kill(task->thread, SIGUSR1);
     cpu_poke(&task->cpu);
-    if (task->sighand != NULL) {
-        lock(&task->sighand->wake_lock, 0);
+    if (task->sighand != NULL)
         wake_waiting_task(task, NULL);
-        unlock(&task->sighand->wake_lock);
-    }
 }
 
 // Wake a task that now owes its tracer a PTRACE_EVENT_STOP (ptrace.trap_stop),
@@ -575,9 +569,7 @@ void task_wake_for_ptrace_trap(struct task *task, struct sighand *sighand) {
     unlock(&sighand->lock);
     if (live) {
         // A cond_t wait. Without sighand->lock, as signal_wake_task does it.
-        lock(&sighand->wake_lock, 0);
         wake_waiting_task(task, NULL);
-        unlock(&sighand->wake_lock);
     }
 }
 

@@ -101,28 +101,28 @@ locks that the sender must not hold.
 against the code paths that take `pids_lock` before `sighand->lock` — the
 established order, never the reverse.
 
-It also opens a hole, and the comment on the field invented to plug it is one of
-the most precise pieces of writing in the tree:
+It also means that `lock` is really unlocked for a moment, despite the "caller
+holds `sighand->lock`" contract. Two children that exit at once each deliver a
+SIGCHLD to the same parent, which is what every shell pipeline does, and the
+second can come through while the first is waking.
 
-> That leaves a real window where `lock` is genuinely, fully unlocked despite
-> the "caller holds sighand->lock" contract — a second, concurrent
-> `deliver_signal_*` call for the same sighand (e.g. two children exiting at
-> once, each delivering SIGCHLD to the same parent) can legitimately acquire
-> `lock` during that window and reach its own `signal_wake_task` call, which
-> then races the first call's manual unlock/relock of the exact same mutex —
-> undefined behavior for a plain, non-recursive `pthread_mutex_t`, and able to
-> corrupt `lock` for good.
-
-Two children exiting at the same time is not an exotic scenario; it is what a
-shell pipeline does. The fix is `wake_lock`, acquired *only while `lock` is not
-held*, so it can never nest with `lock` in a way that reintroduces the ABBA
-hazard. It ensures at most one thread is mid-wake for a given sighand at a time.
+For five months a second lock, `wake_lock`, let one sender through at a time, on
+the reasoning that two threads unlocking and relocking one mutex by hand is
+undefined behaviour. It is not: each unlocks only what it holds. The lock guarded
+nothing, and it closed a circle of its own. Waking a thread that sleeps in
+`wait4` needs the lock it sleeps under, which is `pids_lock`; so a thread handing
+a signal to such a sibling held `wake_lock` and waited for `pids_lock`, while a
+child on its way out held `pids_lock` and waited for `wake_lock` to announce
+itself. Every fork, exit, wait and kill then stopped for good. It was rare enough
+to be found only when a whole test suite stood still
+(`tests/manual/wake_while_child_exits.c` makes it happen within seconds). Now
+nothing is held there that another sender could want.
 
 The general lesson is worth extracting, because it applies well beyond signals:
 **a lock you temporarily release is a lock somebody else can take.** Code
 written under a "caller holds X" contract is not entitled to assume X was held
 continuously, and any function that drops and reacquires needs to say so at the
-top.
+top. And a lock added to make that safe is one more that somebody can wait for.
 
 ## 12.4 Reaching a thread that is not running
 

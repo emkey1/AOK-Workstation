@@ -33,6 +33,10 @@
 
 ## Fixed
 
+- **AOK-Workstation no longer freezes when a signal and the end of a program meet.** In a
+  program that starts others from several threads, one thread passing a signal on to
+  another while a child ended could stop everything for good: each held what the other
+  waited for. It was rare, and has been there since July.
 - **A resumed session keeps its files in `/run`.** Where `/run` is a directory of the root and
   not a tmpfs, as in native mode, it was emptied when the app started, also to resume a
   session. Podman then took the machine for restarted and its running containers for
