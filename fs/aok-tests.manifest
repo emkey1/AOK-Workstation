@@ -190,6 +190,7 @@ signal_restart.c               run
 signal_restart_coverage.c      run
 signal_restart_record.c        run
 signal_ignored_restart.c       run
+sigchld_before_wait.c          run
 signal_process_wake_one.c      run
 socket_error_queue.c            run
 sysv_get_permission.c           run

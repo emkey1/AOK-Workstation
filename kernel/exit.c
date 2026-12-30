@@ -335,10 +335,10 @@ static dword_t zombie_status(const struct task *task) {
     return task->group->doing_group_exit ? task->group->group_exit_code : task->exit_code;
 }
 
-// What an exit, or a reap, owes to other tasks: signals, which cannot be sent
-// under pids_lock because send_signal_to_process takes it, and released tasks,
-// which cannot be freed while the lists they were on are still being walked.
-// Collected under pids_lock and settled by exit_notes_settle after it.
+// What an exit, or a reap, owes to other tasks: signals, which wait until the
+// lists are no longer being walked, and released tasks, which cannot be freed
+// before. Collected under pids_lock. The signals go out before it is let go
+// (exit_notes_send_locked), the rest after it (exit_notes_settle).
 struct exit_signal_note {
     struct task *to;            // holds a reference
     int sig;
@@ -355,10 +355,14 @@ struct exit_notes {
     struct list dead;
 };
 
-static void exit_notes_init(struct exit_notes *notes) {
+static void exit_notes_init_signals(struct exit_notes *notes) {
     notes->signals = notes->inline_signals;
     notes->nsignals = 0;
     notes->cap = sizeof(notes->inline_signals) / sizeof(notes->inline_signals[0]);
+}
+
+static void exit_notes_init(struct exit_notes *notes) {
+    exit_notes_init_signals(notes);
     list_init(&notes->dead);
 }
 
@@ -388,23 +392,30 @@ static void exit_notes_signal(struct exit_notes *notes, struct task *to, int sig
     };
 }
 
-// Called without pids_lock. Returns whether `self` was among the released
-// tasks: do_exit's own struct is freed by do_exit itself, last.
-static bool exit_notes_settle(struct exit_notes *notes, struct task *self) {
+// Call last thing before pids_lock is let go, with no other lock held. Nobody can
+// wait for a zombie before that, so whoever is given one has had its signal: Linux
+// does both under tasklist_lock. Sent after it, the signal of a child that had been
+// reaped ran a handler installed since, or was not pending yet, and when the thread
+// it was for had ended meanwhile it cut a sibling's call short, or was dropped.
+static void exit_notes_send_locked(struct exit_notes *notes) {
     for (size_t i = 0; i < notes->nsignals; i++) {
         struct exit_signal_note *note = &notes->signals[i];
         // Process-directed, as do_exit's own SIGCHLD is: whichever thread of
         // the waiter is watching for it may take it. Sent to the waiting
         // thread itself, whose mask alone decides whether an ignored SIGCHLD
         // is queued.
-        send_signal_to_process(note->to, note->sig, note->info);
+        send_signal_to_process_pids_locked(note->to, note->sig, note->info);
         task_ref_cnt_mod(note->to, -1);
     }
     if (notes->signals != notes->inline_signals)
         free(notes->signals);
-    notes->signals = notes->inline_signals;
-    notes->nsignals = 0;
+    exit_notes_init_signals(notes);
+}
 
+// Called without pids_lock. Returns whether `self` was among the released
+// tasks: do_exit's own struct is freed by do_exit itself, last.
+static bool exit_notes_settle(struct exit_notes *notes, struct task *self) {
+    assert(notes->nsignals == 0);
     bool released_self = false;
     struct task *dead, *tmp;
     list_for_each_entry_safe(&notes->dead, dead, tmp, ptrace_siblings) {
@@ -1383,13 +1394,20 @@ noreturn void do_exit(struct task *task, int status) {
         task_unlink_locked(task);
         destroy_unlinked_task = true;
     }
-    
+
+    // Process-directed signals: the parent may be multithreaded, and the
+    // thread that happens to be `leader->parent` (whichever one called fork())
+    // need not be the thread that's watching for SIGCHLD (e.g. a dedicated
+    // signalfd reaper thread). Delivered to the whole group's shared queue so
+    // any sibling can observe/dequeue it, matching Linux CLONE_THREAD
+    // signal-sharing semantics.
+    exit_notes_send_locked(&notes);
     unlock(&pids_lock);
 
     // The first point past the locked region, so the append cannot deadlock
     // against anything do_exit was holding. Then the exit it held back is
-    // announced, into the same notes, settled below with the rest -- unless
-    // a thread zombie still holds it, whose release announces it.
+    // announced, into the same notes -- unless a thread zombie still holds it,
+    // whose release announces it.
     if (acct_pending) {
         acct_write(&acct_rec);
         complex_lockt(&pids_lock, 0);
@@ -1398,6 +1416,7 @@ noreturn void do_exit(struct task *task, int status) {
         if (dead_group->exit_notify_deferred && dead_group->traced_zombies == 0 &&
                 leader->parent != NULL)
             exit_notify_process_locked(leader, &notes);
+        exit_notes_send_locked(&notes);
         unlock(&pids_lock);
     }
     if (cgroup_left != NULL) {
@@ -1445,13 +1464,7 @@ noreturn void do_exit(struct task *task, int status) {
     if (orphan_pgid != 0)
         orphaned_pgrp_hang_up(orphan_pgid);
 
-    // Process-directed signals: the parent may be multithreaded, and the
-    // thread that happens to be `leader->parent` (whichever one called fork())
-    // need not be the thread that's watching for SIGCHLD (e.g. a dedicated
-    // signalfd reaper thread). Delivered to the whole group's shared queue so
-    // any sibling can observe/dequeue it, matching Linux CLONE_THREAD
-    // signal-sharing semantics. This task, if it was released, is freed last,
-    // below.
+    // This task, if it was released, is freed last, below.
     if (exit_notes_settle(&notes, task))
         destroy_unlinked_task = true;
 
@@ -2170,11 +2183,13 @@ found_something:
                current->pid, current->tgid, current->abi, current->comm,
                info->child.pid, decoded, options);
     }
+    exit_notes_send_locked(&notes);
     unlock(&pids_lock);
     exit_notes_settle(&notes, NULL);
     return 0;
 
 error:
+    exit_notes_send_locked(&notes);
     unlock(&pids_lock);
     exit_notes_settle(&notes, NULL);
     return err;

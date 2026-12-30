@@ -477,7 +477,13 @@ static int wait_for_internal(cond_t *cond, lock_t *lock, struct timespec *timeou
     bool old_should_mark_wait_interrupted = should_mark_wait_interrupted;
     if (interruptible)
         should_mark_wait_interrupted = true;
+    // The sleep lets go of the lock and takes it again, and so does its owner:
+    // wake_waiting_task asks whether the caller has the lock. A parent that had
+    // slept in wait and then sent a signal with pids_lock held was not named, and
+    // waited for ever for itself to let go of it.
+    lock->owner = zero_init(pthread_t);
     rc = cond_wait_with_optional_timeout(cond, lock, timeout, precise);
+    lock->owner = pthread_self();
     should_mark_wait_interrupted = old_should_mark_wait_interrupted;
 #if LOCK_DEBUG
 out:

@@ -312,7 +312,12 @@ int fdtable_unshare_current(void) {
     struct fdtable *new_table = fdtable_copy(table);
     if (IS_ERR(new_table))
         return (int) PTR_ERR(new_table);
+    // Under general_lock, as an exit gives its table up: whoever took a reference to
+    // the old one there may still be at it, with locks a close cannot be under
+    // (signalfd_wakeup_task), and must not be left with the last.
+    lock(&current->general_lock, 0);
     current->files = new_table;
+    unlock(&current->general_lock);
     fdtable_release(table);
     return 0;
 }

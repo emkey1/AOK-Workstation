@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-885 C programs in `tests/manual/`, of which **821 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+888 C programs in `tests/manual/`, of which **824 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -139,6 +139,7 @@ does not say what it is for.
 | `devtmpfs_mount.c` | yes | devtmpfs_mount.c — regression lock for mounting devtmpfs. |
 | `dir_tmpfs.c` | yes | Directory records, a faulting read, and two things tmpfs could not do. |
 | `dirfd_position.c` | yes | A directory's position is a cookie, and lseek has to report it. |
+| `docker_daemon_asks.c` | yes | What Docker's daemon and runc ask of the kernel around a container. |
 | `dup_together.c` | yes | Threads of one program duplicate, close and mark descriptors at the same time. |
 | `epoll_add_wakes.c` | yes | A thread asleep in epoll_wait hears at once of a file another thread adds, or arms again, that is ready already. |
 | `epoll_close_race.c` | yes | epoll_close_race: one process closes an epoll descriptor while another exits holding the last reference to files that epoll set watches. |
@@ -371,8 +372,6 @@ does not say what it is for.
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
 | `native_zsh_describe_twice.c` | yes | native_zsh_describe_twice.c -- native zsh completion interrupted with its list unread, then used again |
 | `net_bridge_nat.c` | yes | A namespace that forwards for others: a bridge, address translation and packet-filter rules, which is what a container engine's default network is. |
-| `vif_connect_edge.c` | yes | Connections by a veth watched with an edge-triggered epoll, as Go, nginx and Node wait, on the machine's own network and a private one: told of once when made, when refused, and when data comes. A link is found by a name of 15 characters, as Docker's bridges have. |
-| `docker_daemon_asks.c` | yes | What Docker's daemon asks around a container: the link of a covered file, signals to a pid namespace's first process, a UDP socket's own address when it is connected again, the address an answer from 127.0.0.11 comes from, and the socket filter that drops everything. |
 | `netlink_audit.c` | yes | netlink_audit.c — regression lock for minimal NETLINK_AUDIT support. |
 | `netlink_blocking_recv.c` | yes | netlink_blocking_recv.c -- a BLOCKING receive on an AF_NETLINK socket with nothing queued must wait, the way Linux's skb_recv_datagram does,... |
 | `netlink_opener_caps.c` | yes | netlink_opener_caps.c -- a request to change the network's configuration arrives on a netlink socket, and a socket is easily handed on or kept... |
@@ -552,6 +551,7 @@ does not say what it is for.
 | `shared_between_threads.c` | yes | What several threads use at once and only one of them may change at a time: the position of an open file, its flags, the lines of a /proc file and... |
 | `shm_rmid_attach.c` | yes | SysV shm: a segment marked IPC_RMID stays attachable for as long as it exists. |
 | `sigaction_rules.c` | yes | What sigaction(2) does besides setting a handler: a signal that is ignored from now on is dropped where it waits, blocked or not, on the process... |
+| `sigchld_before_wait.c` | yes | A child's SIGCHLD is there by the time a wait returns the child: Linux makes the child waitable and sends the signal under one lock. AOK sent it... |
 | `sigchld_disposition.c` | yes | What a parent's SIGCHLD disposition changes about its children. |
 | `sigmask_race.c` | yes | Signals sent while their thread is changing its mask. |
 | `signal.c` | — | A SIGILL handler with SA_SIGINFO catches a ud2 and prints the signal, its code and its address. |
@@ -707,6 +707,7 @@ does not say what it is for.
 | `vfork_exec_stale_jit.c` | yes | vfork_exec_stale_jit.c -- a task that execs while ANOTHER task still holds the address space it is leaving must not keep executing the old... |
 | `vfork_exec_stale_jit_peer.c` | yes | vfork_exec_stale_jit_peer.c -- the program vfork_exec_stale_jit.c execs. |
 | `vfork_fatal_signal.c` | yes | vfork_fatal_signal.c — the vfork(2) parent wait: what wakes it, what does not, and the lifetime of the handoff struct it waits on. |
+| `vif_connect_edge.c` | yes | A connection by a veth, watched with an edge-triggered epoll, which is how Go, nginx and Node wait: Docker's port proxy waited for ever for one to... |
 | `virtgpu_node.c` | yes | /dev/dri/renderD128, the virtio-gpu render node (fs/virtgpu.c, #484), as Mesa's Venus driver and libdrm see it -- without Mesa: the sysfs identity... |
 | `wait_child_order.c` | yes | wait_child_order.c -- wait(-1) finds a process's children oldest first, and children handed to a new parent join the end of its list, in their order. |
 | `wait_clone_child.c` | yes | wait_clone_child.c -- which children a wait is for: a child that announces its exit with anything but SIGCHLD is a "clone child", and only... |

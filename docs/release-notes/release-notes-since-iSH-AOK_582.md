@@ -75,3 +75,7 @@
 - **UDP over IPv6 with extension headers arrives** on a tun or a tap. It was lost.
 - **An answer by loopback in a private network is no longer lost** when an IPv4 program asks
   a server that listens on IPv6 and IPv4 with one socket.
+- **A child's `SIGCHLD` is there when a wait returns the child.** It came a moment later, so on
+  a busy device a handler could run for a child already dealt with, or a program that looked
+  for the signal after `waitpid` did not find it. If the thread that started the child had
+  ended by then, another thread's call was interrupted, or the signal was lost.

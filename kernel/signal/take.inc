@@ -453,6 +453,9 @@ static void signalfd_info_from_siginfo(struct signalfd_siginfo_ *out, struct sig
     }
 }
 
+// The task's general_lock is kept with it, until signalfd_task_files_release: a
+// task gives up its files or changes them for others only under that lock, so the
+// last reference is its own, and nothing is closed here, under the sender's locks.
 static struct fdtable *signalfd_task_files_retain(struct task *task) {
     struct fdtable *files = NULL;
     // trylock, not lock: this is called from the signal-delivery path while
@@ -469,8 +472,14 @@ static struct fdtable *signalfd_task_files_retain(struct task *task) {
         return NULL;
     if (!task->exiting && task->files != NULL)
         files = fdtable_retain(task->files);
-    unlock(&task->general_lock);
+    if (files == NULL)
+        unlock(&task->general_lock);
     return files;
+}
+
+static void signalfd_task_files_release(struct task *task, struct fdtable *files) {
+    fdtable_release(files);
+    unlock(&task->general_lock);
 }
 
 static void signalfd_wakeup_task(struct task *task, int sig) {
@@ -488,7 +497,7 @@ static void signalfd_wakeup_task(struct task *task, int sig) {
     // signal is already pending in task->pending, so the task will find it
     // when it next checks for signals.
     if (trylock(&files->lock) != 0) {
-        fdtable_release(files);
+        signalfd_task_files_release(task, files);
         return;
     }
     for (fd_t fd_no = 0; (unsigned) fd_no < files->size; fd_no++) {
@@ -509,7 +518,7 @@ static void signalfd_wakeup_task(struct task *task, int sig) {
         poll_wakeup_trylock(fd, POLL_READ);
     }
     unlock(&files->lock);
-    fdtable_release(files);
+    signalfd_task_files_release(task, files);
 }
 
 // Is anything this signalfd watches already queued? Both queues: a
