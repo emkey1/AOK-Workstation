@@ -53469,6 +53469,65 @@
         }
       }
     },
+    "AOK-Workstation closed before it finished starting the last %ld times it was opened. To break the loop, it started in Recovery Mode this time and did not start the filesystem.\n\nChange what is needed here, such as the filesystem or the launch command. Diagnostics shows how far the last launch got. Then tap Exit." : {
+      "comment" : "Alert after the app turned Recovery Mode on by itself; %ld is the number of launches that ended early",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation wurde bei den letzten %ld Starts beendet, bevor der Start abgeschlossen war. Um die Schleife zu durchbrechen, ist die App diesmal im Wiederherstellungsmodus gestartet und hat das Dateisystem nicht gestartet.\n\nÄndere hier, was nötig ist, etwa das Dateisystem oder den Startbefehl. „Diagnose“ zeigt, wie weit der letzte Start gekommen ist. Tippe dann auf „Beenden“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation se cerró antes de terminar de iniciarse las últimas %ld veces que se abrió. Para romper el bucle, esta vez se ha iniciado en el modo de recuperación y no ha iniciado el sistema de archivos.\n\nCambia aquí lo que haga falta, como el sistema de archivos o el comando de inicio. Diagnóstico muestra hasta dónde llegó el último inicio. Después, toca Salir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation s'est fermé avant la fin de son démarrage les %ld dernières fois qu'il a été ouvert. Pour rompre la boucle, il a démarré cette fois en mode de récupération, sans démarrer le système de fichiers.\n\nModifiez ici ce qu'il faut, par exemple le système de fichiers ou la commande de lancement. Diagnostics montre jusqu'où le dernier démarrage est allé. Touchez ensuite Quitter."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AOK-Workstation は、直近 %ld 回の起動で、起動が完了する前に終了しました。繰り返しを断ち切るため、今回はリカバリモードで起動し、ファイルシステムは起動していません。\n\nファイルシステムや起動コマンドなど、必要なものをここで変更してください。「診断」で、前回の起動がどこまで進んだかを確認できます。その後、「終了」をタップしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최근 %ld번 열었을 때 AOK-Workstation이 시작을 마치기 전에 종료되었습니다. 이 반복을 막기 위해 이번에는 복구 모드로 시작했으며 파일 시스템은 시작하지 않았습니다.\n\n파일 시스템이나 실행 명령 등 필요한 것을 여기에서 변경하십시오. 진단에서 마지막 실행이 어디까지 진행되었는지 볼 수 있습니다. 그런 다음 종료를 탭하십시오."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O AOK-Workstation fechou antes de terminar de iniciar nas últimas %ld vezes em que foi aberto. Para interromper o loop, desta vez ele iniciou no Modo de Recuperação e não iniciou o sistema de arquivos.\n\nAltere aqui o que for necessário, como o sistema de arquivos ou o comando de abertura. Diagnóstico mostra até onde a última abertura chegou. Depois, toque em Sair."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При последних запусках (%ld) приложение AOK-Workstation закрывалось, не успев запуститься до конца. Чтобы прервать этот цикл, на этот раз оно запустилось в режиме восстановления и не запускало файловую систему.\n\nИзмените здесь то, что нужно, например файловую систему или команду запуска. «Диагностика» показывает, до какого этапа дошёл последний запуск. Затем нажмите «Выйти»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近 %ld 次打开 AOK-Workstation 时，它都在启动完成前关闭了。为了打破循环，这次它以恢复模式启动，没有启动文件系统。\n\n请在此更改需要更改的内容，例如文件系统或启动命令。“诊断”会显示上次启动进行到哪一步。然后轻点“退出”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近 %ld 次打開 AOK-Workstation 時，它都在啟動完成前關閉了。為了打破循環，這次它以復原模式啟動，沒有啟動檔案系統。\n\n請在此更改需要更改的項目，例如檔案系統或啟動指令。「診斷」會顯示上次啟動進行到哪一步。然後點一下「離開」。"
+          }
+        }
+      }
+    },
     "AOK-Workstation could not write the session." : {
       "comment" : "alert message when saving the session failed\n   alert message when suspending the session failed\n   Session save failure message",
       "extractionState" : "manual",
@@ -82828,6 +82887,65 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已重新啟動而非恢復：%s\n"
+          }
+        }
+      }
+    },
+    "Started in Recovery Mode" : {
+      "comment" : "Alert title after the app turned Recovery Mode on by itself",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Wiederherstellungsmodus gestartet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciado en el modo de recuperación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Démarré en mode de récupération"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リカバリモードで起動しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구 모드로 시작됨"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciado no Modo de Recuperação"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запущено в режиме восстановления"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已以恢复模式启动"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已以復原模式啟動"
           }
         }
       }
