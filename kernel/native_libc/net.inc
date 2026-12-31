@@ -1436,7 +1436,8 @@ int nlibc_getaddrinfo(const char *node, const char *service,
     if (res == NULL)
         return NLIBC_EAI_FAIL;
     *res = NULL;
-    if (node == NULL)
+    // One of the two may be missing. No name means this machine; see below.
+    if (node == NULL && service == NULL)
         return NLIBC_EAI_NONAME;
 
     int family = hints != NULL ? hints->ai_family : AF_UNSPEC;
@@ -1480,7 +1481,26 @@ int nlibc_getaddrinfo(const char *node, const char *service,
     struct nlibc_addr addrs[NLIBC_DNS_MAX_ADDRS];
     memset(addrs, 0, sizeof(addrs));
     int count;
-    if (nlibc_parse_numeric(node, family, addrs[0].raw, &addrs[0].family) == 0) {
+    if (node == NULL) {
+        // To listen on (AI_PASSIVE), every address; to connect to, or to listen on for
+        // this machine alone, loopback. In glibc's order. This is how ssh finds where
+        // to listen for -L and -D, which failed here until 2026-12-31.
+        bool passive = hints != NULL && (hints->ai_flags & AI_PASSIVE);
+        struct nlibc_addr v4 = { .family = AF_INET }, v6 = { .family = AF_INET6 };
+        if (!passive) {
+            v4.raw[0] = 127, v4.raw[3] = 1;
+            v6.raw[15] = 1;
+        }
+        count = 0;
+        if (family == AF_UNSPEC || family == AF_INET6)
+            addrs[count++] = v6;
+        if (family == AF_UNSPEC || family == AF_INET)
+            addrs[count++] = v4;
+        if (passive && count == 2)
+            addrs[0] = v4, addrs[1] = v6;
+        if (count == 0)
+            return NLIBC_EAI_FAIL;
+    } else if (nlibc_parse_numeric(node, family, addrs[0].raw, &addrs[0].family) == 0) {
         count = 1;
     } else if (hints != NULL && (hints->ai_flags & AI_NUMERICHOST)) {
         return NLIBC_EAI_NONAME;

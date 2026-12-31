@@ -512,8 +512,12 @@ static int nlibc_posix_spawn_common(pid_t *pid_out, const char *file,
     }
 
     dword_t pid = 0;
-    int err = native_spawn_opts(path, argv,
-            envp != NULL ? envp : native_env_vector(), &opts, &pid);
+    char *const *env = envp != NULL ? envp : native_env_vector();
+    int err = native_spawn_opts(path, argv, env, &opts, &pid);
+    // scp and sftp run /usr/bin/ssh by that path. Where the distribution's own client is not
+    // installed there is still the native one, which goes by the name in argv[0].
+    if (err == _ENOENT && strcmp(path, "/usr/bin/ssh") == 0)
+        err = native_spawn_opts("/AOK/native/smallclue", argv, env, &opts, &pid);
     if (err < 0)
         return nlibc_host_errno(err);   // posix_spawn RETURNS the error; it
                                         // does not set errno

@@ -44,6 +44,8 @@
 //                            the guest's Linux number: 111, for which Darwin's
 //                            strerror has no text, so ssh said
 //                            "Unknown error: 111".
+//   scp, sftp to it          the same words. They run /usr/bin/ssh, and where a root
+//                            has none the native ssh stands in
 //
 // SKIPs where there is no native smallclue.
 #define _GNU_SOURCE
@@ -208,6 +210,21 @@ static void check_ssh_refused(char *out, size_t out_size) {
     CHECK(rc == 255, "ssh to a closed port: status %d, wanted 255 (\"%.300s\")", rc, out);
     CHECK(strstr(out, "Connection refused") != NULL,
           "ssh to a closed port: wanted \"Connection refused\" (\"%.300s\")", out);
+
+    // scp and sftp run /usr/bin/ssh. In a root without the distribution's client that was
+    // "posix_spawnp: No such file or directory"; now the native ssh stands in.
+    want_stderr = true;
+    run(out, out_size, &ms, "scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+        "-P", port, "/etc/passwd", "nobody@127.0.0.1:x", (char *) NULL);
+    CHECK(strstr(out, "Connection refused") != NULL,
+          "scp to a closed port: wanted \"Connection refused\" (\"%.300s\")", out);
+    char target[64];
+    snprintf(target, sizeof(target), "sftp://nobody@127.0.0.1:%s/", port);
+    run(out, out_size, &ms, "sftp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+        target, (char *) NULL);
+    want_stderr = false;
+    CHECK(strstr(out, "Connection refused") != NULL,
+          "sftp to a closed port: wanted \"Connection refused\" (\"%.300s\")", out);
 }
 
 int main(void) {

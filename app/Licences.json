@@ -17,7 +17,7 @@
   {"group": "components", "name": "MoltenVK", "version": "1.4.2", "licence": "Apache-2.0", "url": "https://github.com/KhronosGroup/MoltenVK", "texts": [["LICENSE", 6]]},
   {"group": "components", "name": "musl (in the bundled sshd)", "version": "1.2.5", "licence": "MIT", "url": "https://musl.libc.org", "texts": [["musl-1.2.5.COPYRIGHT", 33]]},
   {"group": "components", "name": "Nextvi", "version": "", "licence": "ISC", "url": "https://github.com/kyx0r/nextvi", "texts": [["LICENSE", 10]]},
-  {"group": "components", "name": "OpenSSH", "version": "10.6", "licence": "BSD-2-Clause AND BSD-3-Clause AND ISC AND others", "url": "https://www.openssh.com", "texts": [["LICENCE", 8]]},
+  {"group": "components", "name": "OpenSSH", "version": "10.7", "licence": "BSD-2-Clause AND BSD-3-Clause AND ISC AND others", "url": "https://www.openssh.com", "texts": [["LICENCE", 8]]},
   {"group": "components", "name": "Opus", "version": "1.5.2", "licence": "BSD-3-Clause", "url": "https://opus-codec.org", "texts": [["opus-1.5.2.COPYING", 19]]},
   {"group": "components", "name": "opusfile", "version": "0.12", "licence": "BSD-3-Clause", "url": "https://opus-codec.org", "texts": [["opusfile-0.12.COPYING", 20]]},
   {"group": "components", "name": "SmallCLUE", "version": "", "licence": "Apache-2.0", "url": "https://github.com/emkey1/smallclue", "texts": [["NOTICE", 5], ["LICENSE", 6], ["compat/sys/queue.h", 7]]},

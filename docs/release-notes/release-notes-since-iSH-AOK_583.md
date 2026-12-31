@@ -90,3 +90,10 @@
 - **Two floating-point records are right on ppc64le.** Rounding to an integer now records
   that the result was inexact, and `<` or `>` on a value that is not a number records that
   it was invalid.
+- **The native `ssh`, `scp`, `sftp` and `ssh-keygen` are OpenSSH 10.7p2.** That is
+  OpenSSH's release of 28 December, with its security fixes.
+- **The native `ssh -L` and `ssh -D` work.** They signed in and then ended with
+  "getaddrinfo: fatal error: name or service not known", unless the address to listen on was
+  written out.
+- **The native `scp` and `sftp` work without the distribution's own `ssh`.** They ended with
+  "posix_spawnp: No such file or directory" where `openssh-client` was not installed.
