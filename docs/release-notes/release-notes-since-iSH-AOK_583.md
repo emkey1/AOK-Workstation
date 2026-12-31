@@ -28,3 +28,7 @@
   took several rows of the screen counted as one, so `git log` on a phone began somewhere
   in the middle. Pages are counted in rows now, and go on inside a line that is longer than
   the screen.
+- **ppc64le programs no longer die with "Illegal instruction" in ordinary loops.** The
+  processor lacked the AltiVec multiply-and-add instructions, which the compiler uses when
+  a program sums an array, along with the 128-bit carries, `vpermxor` and the old pixel
+  instructions. All 19 are there now.

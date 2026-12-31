@@ -1465,6 +1465,195 @@ vminmaxd vminud, cmhi, 0
     str q0, [_cpu, x9]
     gret 3
 
+// The multiply-and-adds of bytes and halfwords, which gcc makes of an ordinary
+// summing loop. [vt][va][vb][vc], in v0, v1 and v2
+.macro v4_in
+    ldp x9, x10, [_ip]
+    ldp x11, x12, [_ip, #16]
+    ldr q0, [_cpu, x10]
+    ldr q1, [_cpu, x11]
+    ldr q2, [_cpu, x12]
+.endm
+// vmhaddshs, vmhraddshs: each signed product >> 15 (the r one rounded) + vc's
+// halfword, saturated once, at the end: sqdmulh would do it twice.
+.macro vmhadd name, shift
+.gadget \name
+    v4_in
+    smull v3.4s, v0.4h, v1.4h
+    smull2 v4.4s, v0.8h, v1.8h
+    \shift v3.4s, v3.4s, #15
+    \shift v4.4s, v4.4s, #15
+    saddw v3.4s, v3.4s, v2.4h
+    saddw2 v4.4s, v4.4s, v2.8h
+    sqxtn v0.4h, v3.4s
+    sqxtn2 v0.8h, v4.4s
+    str q0, [_cpu, x9]
+    gret 4
+.endm
+vmhadd vmhaddshs, sshr
+vmhadd vmhraddshs, srshr
+// vmladduhm: the low half of each product + vc's halfword
+.gadget vmladduhm
+    v4_in
+    mla v2.8h, v0.8h, v1.8h
+    str q2, [_cpu, x9]
+    gret 4
+// vmsumubm, vmsummbm: each word of vc + the four products of the bytes in it,
+// modulo 2^32. vmsummbm's va is signed and its vb is not, which fits a halfword.
+.gadget vmsumubm
+    v4_in
+    umull v3.8h, v0.8b, v1.8b
+    umull2 v4.8h, v0.16b, v1.16b
+    uaddlp v3.4s, v3.8h
+    uaddlp v4.4s, v4.8h
+    addp v3.4s, v3.4s, v4.4s
+    add v0.4s, v3.4s, v2.4s
+    str q0, [_cpu, x9]
+    gret 4
+.gadget vmsummbm
+    v4_in
+    sxtl v3.8h, v0.8b
+    sxtl2 v4.8h, v0.16b
+    uxtl v5.8h, v1.8b
+    uxtl2 v6.8h, v1.16b
+    mul v3.8h, v3.8h, v5.8h
+    mul v4.8h, v4.8h, v6.8h
+    saddlp v3.4s, v3.8h
+    saddlp v4.4s, v4.8h
+    addp v3.4s, v3.4s, v4.4s
+    add v0.4s, v3.4s, v2.4s
+    str q0, [_cpu, x9]
+    gret 4
+// vmsumuhm, vmsumshm: each word of vc + the two products of the halfwords in
+// it, modulo 2^32; vmsumuhs, vmsumshs: saturated, from the exact sum.
+.macro vmsumh_mod name, mul
+.gadget \name
+    v4_in
+    \mul v3.4s, v0.4h, v1.4h
+    \mul\()2 v4.4s, v0.8h, v1.8h
+    addp v3.4s, v3.4s, v4.4s
+    add v0.4s, v3.4s, v2.4s
+    str q0, [_cpu, x9]
+    gret 4
+.endm
+vmsumh_mod vmsumuhm, umull
+vmsumh_mod vmsumshm, smull
+.macro vmsumh_sat name, mul, pair, addw, narrow
+.gadget \name
+    v4_in
+    \mul v3.4s, v0.4h, v1.4h
+    \mul\()2 v4.4s, v0.8h, v1.8h
+    \pair v3.2d, v3.4s
+    \pair v4.2d, v4.4s
+    \addw v3.2d, v3.2d, v2.2s
+    \addw\()2 v4.2d, v4.2d, v2.4s
+    \narrow v0.2s, v3.2d
+    \narrow\()2 v0.4s, v4.2d
+    str q0, [_cpu, x9]
+    gret 4
+.endm
+vmsumh_sat vmsumuhs, umull, uaddlp, uaddw, uqxtn
+vmsumh_sat vmsumshs, smull, saddlp, saddw, sqxtn
+
+// The rest of the 128-bit sums: vaddcuq and vsubcuq are the carry out of
+// va + vb and va + ~vb + 1; the e forms take the carry in from vc's last bit
+// and give the sum (uqm) or the carry (cuq). x13:x14 = va, x15:x16 = vb.
+.macro vquad name, args, inv, carry
+.gadget \name
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    add x10, _cpu, x10
+    add x11, _cpu, x11
+    ldp x13, x14, [x10]
+    ldp x15, x16, [x11]
+    .if \inv
+    mvn x15, x15
+    mvn x16, x16
+    .endif
+    .if \args == 4
+    ldr x12, [_ip, #24]
+    ldr x12, [_cpu, x12]
+    and x12, x12, #1
+    .else
+    mov x12, #\inv
+    .endif
+    cmp x12, #1                         // C = the carry in
+    adcs x13, x13, x15
+    adcs x14, x14, x16
+    .if \carry
+    cset x13, cs
+    mov x14, #0
+    .endif
+    add x9, x9, _cpu
+    stp x13, x14, [x9]
+    gret \args
+.endm
+vquad vaddcuq, 3, 0, 1
+vquad vsubcuq, 3, 1, 1
+vquad vaddeuqm, 4, 0, 0
+vquad vaddecuq, 4, 0, 1
+vquad vsubeuqm, 4, 1, 0
+vquad vsubecuq, 4, 1, 1
+
+// vpermxor: each byte is va's byte named by the high half of vc's byte xor
+// vb's named by the low half, big-endian numbers, so index 15 - n here
+.gadget vpermxor
+    v4_in
+    mvn v2.16b, v2.16b
+    movi v5.16b, #15
+    ushr v3.16b, v2.16b, #4
+    and v4.16b, v2.16b, v5.16b
+    tbl v0.16b, {v0.16b}, v3.16b
+    tbl v1.16b, {v1.16b}, v4.16b
+    eor v0.16b, v0.16b, v1.16b
+    str q0, [_cpu, x9]
+    gret 4
+
+// The 1:5:5:5 pixels. vpkpx: a word's bits 24, 23-19, 15-11 and 7-3, packed as
+// vpkuwum packs. vupkhpx, vupklpx: the top bit fills a byte, and each five
+// bits stand in a byte of their own.
+.gadget vpkpx
+    v3_in
+    movi v5.4s, #0xfc, lsl #8
+    movi v6.4s, #0x1f
+    shl v7.4s, v6.4s, #5
+.irp r, 0, 1
+    ushr v2.4s, v\r\().4s, #9
+    ushr v3.4s, v\r\().4s, #6
+    ushr v4.4s, v\r\().4s, #3
+    and v2.16b, v2.16b, v5.16b
+    and v3.16b, v3.16b, v7.16b
+    and v4.16b, v4.16b, v6.16b
+    orr v2.16b, v2.16b, v3.16b
+    orr v\r\().16b, v2.16b, v4.16b
+.endr
+    xtn v2.4h, v1.4s
+    xtn2 v2.8h, v0.4s
+    str q2, [_cpu, x9]
+    gret 3
+.macro vupkpx name, op, narrow
+.gadget \name
+    ldp x9, x10, [_ip]
+    ldr q1, [_cpu, x10]
+    \op v0.4s, v1.\narrow               // the top bit, and the bits below it
+    movi v6.4s, #0x1f
+    movi v5.4s, #0xff, lsl #24
+    and v2.16b, v0.16b, v6.16b
+    ushr v3.4s, v0.4s, #5
+    ushr v4.4s, v0.4s, #10
+    and v3.16b, v3.16b, v6.16b
+    and v4.16b, v4.16b, v6.16b
+    and v0.16b, v0.16b, v5.16b
+    sli v2.4s, v3.4s, #8
+    shl v4.4s, v4.4s, #16
+    orr v0.16b, v0.16b, v4.16b
+    orr v0.16b, v0.16b, v2.16b
+    str q0, [_cpu, x9]
+    gret 2
+.endm
+vupkpx vupkhpx, sxtl2, 8h
+vupkpx vupklpx, sxtl, 4h
+
 // ---- VMX floating point ---------------------------------------------------------
 // The VMX (AltiVec) float instructions round to nearest whatever FPSCR[RN]
 // says, flush denormal operands and results to zero while VSCR[NJ] is set

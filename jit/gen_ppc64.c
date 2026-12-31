@@ -78,7 +78,7 @@
     _(vmrghb) _(vmrghh) _(vmrghw) _(vmrglb) _(vmrglh) _(vmrglw) \
     _(xxsel) _(vperm) _(xxpermdi) _(vmov) _(vconst) _(vspltb) _(vsplth) _(vspltw) \
     _(xvnegdp) _(xvabsdp) _(xvnabsdp) _(cr6) _(vgbbd) _(vslo) _(vsro) _(vsl) _(vsr) _(mfvscr) _(mtvscr) _(vbpermq) \
-    _(vmuleub) _(vmuloub) _(vmuleuh) _(vmulouh) _(vmuleuw) _(vmulouw) _(vmulesb) _(vmulosb) _(vmulesh) _(vmulosh) _(vmulesw) _(vmulosw) _(vpkuhum) _(vpkuwum) _(vpkudum) _(vpkshss) _(vpkswss) _(vpksdss) _(vpkshus) _(vpkswus) _(vpksdus) _(vpkuhus) _(vpkuwus) _(vpkudus) _(vsumsws) _(vsum2sws) _(vsum4ubs) _(vsum4sbs) _(vsum4shs) _(vadduqm) _(vsubuqm) _(vaddcuw) _(vsubcuw) _(vmrgew) _(vmrgow) _(vmaxsd) _(vmaxud) _(vminsd) _(vminud) _(vrld) _(vupkhsb) _(vupklsb) _(vupkhsh) _(vupklsh) _(vupkhsw) _(vupklsw) _(vpopcntb) _(vpopcnth) _(vpopcntw) _(vpopcntd) _(vclzb) _(vclzh) _(vclzw) _(vclzd) \
+    _(vmuleub) _(vmuloub) _(vmuleuh) _(vmulouh) _(vmuleuw) _(vmulouw) _(vmulesb) _(vmulosb) _(vmulesh) _(vmulosh) _(vmulesw) _(vmulosw) _(vpkuhum) _(vpkuwum) _(vpkudum) _(vpkshss) _(vpkswss) _(vpksdss) _(vpkshus) _(vpkswus) _(vpksdus) _(vpkuhus) _(vpkuwus) _(vpkudus) _(vsumsws) _(vsum2sws) _(vsum4ubs) _(vsum4sbs) _(vsum4shs) _(vmhaddshs) _(vmhraddshs) _(vmladduhm) _(vmsumubm) _(vmsummbm) _(vmsumuhm) _(vmsumuhs) _(vmsumshm) _(vmsumshs) _(vaddcuq) _(vsubcuq) _(vaddeuqm) _(vaddecuq) _(vsubeuqm) _(vsubecuq) _(vpermxor) _(vpkpx) _(vupkhpx) _(vupklpx) _(vadduqm) _(vsubuqm) _(vaddcuw) _(vsubcuw) _(vmrgew) _(vmrgow) _(vmaxsd) _(vmaxud) _(vminsd) _(vminud) _(vrld) _(vupkhsb) _(vupklsb) _(vupkhsh) _(vupklsh) _(vupkhsw) _(vupklsw) _(vpopcntb) _(vpopcnth) _(vpopcntw) _(vpopcntd) _(vclzb) _(vclzh) _(vclzw) _(vclzd) \
     _(xvadddp) _(xvaddsp) _(xvsubdp) _(xvsubsp) _(xvmuldp) _(xvmulsp) _(xvdivdp) _(xvdivsp) _(xvmaxdp) _(xvmaxsp) _(xvmindp) _(xvminsp) _(xvcmpeqdp) _(xvcmpeqsp) _(xvcmpgtdp) _(xvcmpgtsp) _(xvcmpgedp) _(xvcmpgesp) _(xvcpsgndp) _(xvcpsgnsp) _(xvmaddadp) _(xvmaddmdp) _(xvmaddasp) _(xvmaddmsp) _(xvmsubadp) _(xvmsubmdp) _(xvmsubasp) _(xvmsubmsp) _(xvnmaddadp) _(xvnmaddmdp) _(xvnmaddasp) _(xvnmaddmsp) _(xvnmsubadp) _(xvnmsubmdp) _(xvnmsubasp) _(xvnmsubmsp) _(xvsqrtdp) _(xvsqrtsp) _(xvabssp) _(xvnegsp) _(xvnabssp) _(xvrdpi) _(xvrdpiz) _(xvrdpip) _(xvrdpim) _(xvrdpic) _(xvrspi) _(xvrspiz) _(xvrspip) _(xvrspim) _(xvrspic) _(xvcvsxwsp) _(xvcvuxwsp) _(xvcvspsxws) _(xvcvspuxws) _(xvcvsxddp) _(xvcvuxddp) _(xvcvdpsxds) _(xvcvdpuxds) _(xvredp) _(xvresp) _(xvrsqrtedp) _(xvrsqrtesp) _(xvcvspdp) _(xvcvsxwdp) _(xvcvuxwdp) _(xvcvdpsp) _(xvcvdpsxws) \
     _(vsldoi1) _(vsldoi2) _(vsldoi3) _(vsldoi4) _(vsldoi5) _(vsldoi6) _(vsldoi7) _(vsldoi8) \
     _(vsldoi9) _(vsldoi10) _(vsldoi11) _(vsldoi12) _(vsldoi13) _(vsldoi14) _(vsldoi15)
@@ -916,8 +916,23 @@ static int gen_vmx(struct gen_state *state, uint32_t insn) {
             emit(state, G(xxsel)); emit(state, vsr(vt)); emit(state, vsr(va));
             emit(state, vsr(vb)); emit(state, vsr(vc));
             return 1;
-        case 43: // vperm
-            emit(state, G(vperm)); emit(state, vsr(vt)); emit(state, vsr(va));
+        case 32: g = G(vmhaddshs); goto v4;
+        case 33: g = G(vmhraddshs); goto v4;
+        case 34: g = G(vmladduhm); goto v4;
+        case 36: g = G(vmsumubm); goto v4;
+        case 37: g = G(vmsummbm); goto v4;
+        case 38: g = G(vmsumuhm); goto v4;
+        case 39: g = G(vmsumuhs); goto v4;
+        case 40: g = G(vmsumshm); goto v4;
+        case 41: g = G(vmsumshs); goto v4;
+        case 43: g = G(vperm); goto v4;
+        case 45: g = G(vpermxor); goto v4;
+        case 60: g = G(vaddeuqm); goto v4;
+        case 61: g = G(vaddecuq); goto v4;
+        case 62: g = G(vsubeuqm); goto v4;
+        case 63: g = G(vsubecuq); goto v4;
+        v4:
+            emit(state, g); emit(state, vsr(vt)); emit(state, vsr(va));
             emit(state, vsr(vb)); emit(state, vsr(vc));
             return 1;
         case 46: // vmaddfp vt = va * vc + vb
@@ -1080,6 +1095,11 @@ static int gen_vmx(struct gen_state *state, uint32_t insn) {
         case 1608: g = G(vsum4shs); goto v3;
         case 256: g = G(vadduqm); goto v3;
         case 1280: g = G(vsubuqm); goto v3;
+        case 320: g = G(vaddcuq); goto v3;
+        case 1344: g = G(vsubcuq); goto v3;
+        case 782: g = G(vpkpx); goto v3;
+        case 846: two(state, G(vupkhpx), vsr(vt), vsr(vb)); return 1;
+        case 974: two(state, G(vupklpx), vsr(vt), vsr(vb)); return 1;
         case 384: g = G(vaddcuw); goto v3;
         case 1408: g = G(vsubcuw); goto v3;
         case 1932: g = G(vmrgew); goto v3;

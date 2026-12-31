@@ -9,8 +9,10 @@ vslb vslh vslw vsld vsrb vsrh vsrw vsrd vsrab vsrah vsraw vsrad vrlb vrlh vrlw v
 vmrglw vcmpequb vcmpequh vcmpequw vcmpequd vcmpgtub vcmpgtuh vcmpgtuw vcmpgtud vcmpgtsb vcmpgtsh vcmpgtsw vcmpgtsd
 vslo vsro vsl vsr vbpermq vmuleub vmuloub vmuleuh vmulouh vmuleuw vmulouw vmulesb vmulosb vmulesh vmulosh vmulesw
 vmulosw vpkuhum vpkuwum vpkudum vpkshss vpkswss vpksdss vpkshus vpkswus vpksdus vpkuhus vpkuwus vpkudus vsumsws
-vsum2sws vsum4ubs vsum4sbs vsum4shs vadduqm vsubuqm vaddcuw vsubcuw vmrgew vmrgow vmaxsd vmaxud vminsd vminud'''.split()
-V2 = 'vupkhsb vupklsb vupkhsh vupklsh vupkhsw vupklsw vpopcntb vpopcnth vpopcntw vpopcntd vclzb vclzh vclzw vclzd vgbbd'.split()
+vsum2sws vsum4ubs vsum4sbs vsum4shs vpkpx vadduqm vsubuqm vaddcuq vsubcuq vaddcuw vsubcuw vmrgew vmrgow vmaxsd vmaxud vminsd vminud'''.split()
+V2 = 'vupkhsb vupklsb vupkhsh vupklsh vupkhsw vupklsw vpopcntb vpopcnth vpopcntw vpopcntd vclzb vclzh vclzw vclzd vgbbd vupkhpx vupklpx'.split()
+V4 = '''vperm vsel vpermxor vmhaddshs vmhraddshs vmladduhm vmsumubm vmsummbm vmsumuhm vmsumuhs vmsumshm vmsumshs
+vaddeuqm vaddecuq vsubeuqm vsubecuq'''.split()
 X3 = '''xxland xxlandc xxlor xxlxor xxlnor xxlorc xxlnand xxleqv xxmrghw xxmrglw xvadddp xvaddsp xvsubdp xvsubsp
 xvmuldp xvmulsp xvdivdp xvdivsp xvmaxdp xvmaxsp xvmindp xvminsp xvcmpeqdp xvcmpeqsp xvcmpgtdp xvcmpgtsp xvcmpgedp
 xvcmpgesp xvcpsgndp xvcpsgnsp xvmaddadp xvmaddmdp xvmaddasp xvmaddmsp xvmsubadp xvmsubmdp xvnmaddadp xvnmsubadp'''.split()
@@ -23,6 +25,8 @@ w('''#include <stdio.h>
 #include <stdint.h>
 static uint64_t s = 0x2545f4914f6cdd1dULL;
 static uint64_t rnd(void) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; }
+static void edge(uint64_t *v) { static const uint16_t e[] = {0x8000, 0x7fff, 0xffff, 0, 1, 0x8000, 0x80ff, 0x7f80};
+  for (int i = 0; i < 2; i++) { v[i] = 0; for (int k = 0; k < 4; k++) v[i] = v[i] << 16 | e[(rnd() >> 20) & 7]; } }
 static uint64_t fpv(void) { uint64_t r = rnd(); int k = r % 6; double d = k == 0 ? (double) (int32_t) r : k == 1 ? (double) (int64_t) r / 3e9 : k == 2 ? -0.5 : k == 3 ? 1e10 : (double) (r & 0xffff) / 7.0;
   if (r & 0x100) { float f = (float) d; uint32_t b; __builtin_memcpy(&b, &f, 4); return (uint64_t) b << 32 | b; }
   uint64_t b; __builtin_memcpy(&b, &d, 8); return b; }
@@ -37,6 +41,8 @@ int main(void) {
     int fp = it & 1;
     A[0] = fp ? fpv() : rnd(); A[1] = fp ? fpv() : rnd(); B[0] = fp ? fpv() : rnd(); B[1] = fp ? fpv() : rnd(); C[0] = rnd(); C[1] = rnd();
     if (it % 5 == 0) { B[0] = A[0]; B[1] ^= 0x1ULL << 40; }
+    if (it % 5 == 2) { edge(A); edge(B); edge(C); }
+    if (it % 5 == 3) { B[0] = ~A[0]; B[1] = ~A[1]; }
 ''')
 for op in V3:
     w('    __asm__ volatile(LD "%s 3,0,1\\n\\tstvx 3,0,%%3" IN); P("%s");\n' % (op, op))
@@ -44,7 +50,7 @@ for op in V3:
         w('    __asm__ volatile(LD "%s. 3,0,1\\n\\tmfcr 9\\n\\tstd 9,0(%%3)" : : "r"(A), "r"(B), "r"(C), "r"(R) : "memory", "v0", "v1", "v2", "v3", "cr6", "r9"); R[0] = (R[0] >> 4) & 15; R[1] = 0; P("%s.");\n' % (op, op))
 for op in V2:
     w('    __asm__ volatile(LD "%s 3,1\\n\\tstvx 3,0,%%3" IN); P("%s");\n' % (op, op))
-for op in ['vperm', 'vsel']:
+for op in V4:
     w('    __asm__ volatile(LD "%s 3,0,1,2\\n\\tstvx 3,0,%%3" IN); P("%s");\n' % (op, op))
 for sh in range(16):
     w('    __asm__ volatile(LD "vsldoi 3,0,1,%d\\n\\tstvx 3,0,%%3" IN); P("vsldoi%d");\n' % (sh, sh))
