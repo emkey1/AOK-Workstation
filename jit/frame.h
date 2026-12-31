@@ -11,7 +11,8 @@
 #define JIT_RETURN_CACHE_SIZE 4096
 #define JIT_RETURN_CACHE_HASH(x) ((x) & 0xFFF0) >> 4)
 
-// Key derivation for the LINK-REGISTER engines (riscv64 jalr, arm64 br/blr/ret)
+// Key derivation for the LINK-REGISTER engines (riscv64 jalr, arm64 br/blr/ret,
+// ppc64 blr/bctr)
 // which key this array by guest address -- see the ret_cache member below for
 // what each engine stores. Mixing in bits 12+ rather than taking a bare
 // bitfield the way i386 does, because this key is a guest CODE address and
@@ -24,8 +25,9 @@
 // 4-byte call sites still separate on bit 1 = ip[2] ^ ip[14].
 //
 // MUST match the gadgets bit for bit -- gadget_riscv64_jalr_cached
-// (jit/guest-riscv64/alu.S) and the ret_cache_dispatch macro
-// (jit/guest-arm64/control.S) both spell it:
+// (jit/guest-riscv64/alu.S), the ret_cache_dispatch macro
+// (jit/guest-arm64/control.S) and ppc64_jump_x8 (jit/guest-ppc64/core.S) all
+// spell it:
 //   eor xN, target, target, lsr #12   ->   (ip ^ (ip >> 12))
 //   ubfx xN, xN, #1, #12              ->   (... >> 1) & 0xfff
 // A one-bit disagreement is not a correctness bug (entries self-validate), it

@@ -2,7 +2,7 @@
 # Run the guest regression suite across every guest root, and report totals.
 #
 # This is the release gate. The rule it exists to enforce is that a release
-# runs the full suite on ALL FOUR architectures AND on real hardware -- and,
+# runs the full suite on EVERY architecture AND on real hardware -- and,
 # since 552, on a glibc root as well as the musl ones.
 #
 # That last part is the lesson of the 552 cycle. build/alpine-*-test are four
@@ -24,8 +24,16 @@
 # the write lock often enough to show it. It failed 8/8 on this leg while the
 # five-leg gate was green.
 #
+# The SEVENTH, build/alpine-ppc64-test, came in after 582. ppc64le had been a guest
+# since October with no leg of its own, and by the time somebody ran the suite there,
+# 14 tests failed: instructions gcc uses in plain loops, gamepads, and code written
+# over code, which went on running as it was.
+#
+# A root that is not there is a leg that did not run, and that is a failure too: it
+# used to be passed over without a word. tools/test-root.sh fetches them.
+#
 # Usage:
-#   tools/run-guest-gate.sh                 # every local root found, then e2e
+#   tools/run-guest-gate.sh                 # every local root, then e2e
 #   tools/run-guest-gate.sh --no-e2e        # skip the end-to-end suite
 #   tools/run-guest-gate.sh --only arm64    # one root, by name
 #   tools/run-guest-gate.sh --parallel      # run the local legs at once
@@ -57,7 +65,7 @@
 # leg is the belt to that pair of braces: it also catches a test that FAILS
 # rather than skips when it cannot have privilege.
 #
-# --parallel runs the six local legs concurrently instead of one after
+# --parallel runs the seven local legs concurrently instead of one after
 # another: roughly 45 minutes rather than three and a half hours on an 8-core
 # Mac, and the way this project has run multi-arch sweeps historically. The cost is load, and
 # load makes the timing-sensitive tests flake -- so treat a failure under
@@ -108,8 +116,12 @@ legs_run=0
 
 # Is this leg wanted, and does its root exist?
 leg_wanted() {
-    [ -d "$2" ] || return 1
     if [ -n "$ONLY" ] && [ "$ONLY" != "$1" ] && [ "$ONLY" != config ]; then return 1; fi
+    if [ ! -d "$2" ]; then
+        echo "  $1: NOT RUN (no $2 -- tools/test-root.sh $(basename "$2"))"
+        fail_total=$((fail_total + 1))
+        return 1
+    fi
     return 0
 }
 
@@ -427,13 +439,14 @@ run_leg() {
 echo "logs: $LOGDIR"
 echo
 
-LEG_NAMES="arm64 i386 amd64 riscv64 devuan-arm64 devuan-amd64"
+LEG_NAMES="arm64 i386 amd64 riscv64 ppc64 devuan-arm64 devuan-amd64"
 leg_root() {
     case "$1" in
         arm64)        echo "$REPO/build/alpine-arm64-test" ;;
         i386)         echo "$REPO/build/alpine-i386-test" ;;
         amd64)        echo "$REPO/build/alpine-amd64-test" ;;
         riscv64)      echo "$REPO/build/alpine-riscv64-test" ;;
+        ppc64)        echo "$REPO/build/alpine-ppc64-test" ;;
         devuan-arm64) echo "$REPO/build/devuan-arm64-test" ;;
         devuan-amd64) echo "$REPO/build/devuan-amd64-test" ;;
     esac
@@ -456,11 +469,12 @@ if [ "$PARALLEL" -eq 1 ]; then
     done
 else
 
-# The four architectures, on musl.
+# The architectures, on musl.
 run_leg arm64   "$REPO/build/alpine-arm64-test"
 run_leg i386    "$REPO/build/alpine-i386-test"
 run_leg amd64   "$REPO/build/alpine-amd64-test"
 run_leg riscv64 "$REPO/build/alpine-riscv64-test"
+run_leg ppc64   "$REPO/build/alpine-ppc64-test"
 
 # ...and the same kernel against a different libc. Not optional at release
 # time: see the header. Needs a toolchain in the root --

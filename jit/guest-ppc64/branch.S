@@ -1,6 +1,6 @@
 // ppc64 guest branch gadgets. A branch ends its block: a direct target is a
 // tagged word the frontend chains (core.S, ppc64_branch_dispatch), an
-// indirect one (LR, CTR) is stored as the pc and found by the frontend
+// indirect one (LR, CTR) is found in the return cache or by the frontend
 // (ppc64_jump_x8). Taken and fall-through words are the stream's last two.
 
 #include "gadgets.h"

@@ -1058,14 +1058,14 @@ JIT_LOOP_INLINE struct jit_block *jit_loop_compile(guest_addr_t ip, struct tlb *
 // levers is chosen at translation time (gen_step_arm64's BR/BLR/RET case,
 // riscv64's jalr, amd64_sret), so a mid-run flip only takes effect for newly
 // compiled blocks regardless -- publishing per-entry keeps the OFF arm free of
-// the store instead of making it pay for a cache nothing reads. i386 and ppc64
-// have no return cache keyed this way.
+// the store instead of making it pay for a cache nothing reads. ppc64 has no
+// such lever, and i386 no return cache keyed this way.
 JIT_LOOP_INLINE bool jit_loop_publishes_ret_cache(enum jit_loop_guest g) {
     switch (g) {
     case JIT_LOOP_I386:    return false;
     case JIT_LOOP_ARM64:   return (arm64_jit_fuse_mask() & JIT_FUSE_A64_RETCACHE) != 0;
     case JIT_LOOP_RISCV64: return (riscv64_jit_fuse_mask() & JIT_FUSE_RV_RETCACHE) != 0;
-    case JIT_LOOP_PPC64:   return false;
+    case JIT_LOOP_PPC64:   return true;
     case JIT_LOOP_AMD64:   return (amd64_jit_fuse_mask() & JIT_FUSE_AMD64_RETCACHE) != 0;
     }
     __builtin_unreachable();

@@ -1,5 +1,5 @@
-// ISH_JIT_PROFILE=<file>: the dynamic instruction mix of arm64 and riscv64
-// guest code, for deciding what to fuse or translate natively.
+// ISH_JIT_PROFILE=<file>: the dynamic instruction mix of arm64, riscv64
+// and ppc64 guest code, for deciding what to fuse or translate natively.
 //
 // Every guest instruction costs about the same under the gadget JIT (~1.5 ns
 // on an M5, whatever it does), so what a workload spends is set by how many
@@ -91,6 +91,7 @@ void jitprof_dump(void) {
         static const char *const names[] = {
             [JITPROF_ARM64] = "arm64", [JITPROF_RISCV64] = "riscv64",
             [JITPROF_I386] = "i386", [JITPROF_AMD64] = "amd64",
+            [JITPROF_PPC64] = "ppc64",
         };
         fprintf(f, "%s %llu %#llx", names[b->abi],
                 (unsigned long long) count, (unsigned long long) b->addr);

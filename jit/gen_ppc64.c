@@ -9,12 +9,13 @@
 #include <stdlib.h>
 #include "debug.h"
 #include "jit/gen.h"
+#include "jit/jitprof.h"
 #include "emu/cpu.h"
 #include "emu/interrupt.h"
 #include "emu/arch/ppc64/decode.h"
 
 #define PPC64_GADGETS(_) \
-    _(interrupt) _(sc) _(mov_const) _(b) _(bl) \
+    _(interrupt) _(sc) _(block_count) _(mov_const) _(b) _(bl) \
     _(add) _(subf) _(and) _(andc) _(or) _(orc) _(xor) _(nand) _(nor) _(eqv) \
     _(mulld) _(mulhd) _(mulhdu) _(mullw) _(mulhw) _(mulhwu) \
     _(divd) _(divdu) _(divw) _(divwu) _(modsd) _(modud) _(modsw) _(moduw) \
@@ -197,6 +198,11 @@ bool gen_start_ppc64(guest_addr_t addr, struct gen_state *state) {
     state->ppc64 = true;
     state->ppc64_ip = addr;
     state->ppc64_orig_ip = addr;
+    state->jitprof = jitprof_block_new(addr, JITPROF_PPC64);
+    if (unlikely(state->jitprof != NULL)) {
+        emit(state, G(block_count));
+        emit(state, (uint64_t) (uintptr_t) jitprof_counter(state->jitprof));
+    }
     return true;
 }
 
@@ -1220,6 +1226,8 @@ static int gen_step_ppc64_insn(struct gen_state *state, struct tlb *tlb) {
     guest_addr_t pc = state->ppc64_ip;
     guest_addr_t next = pc + 4;
     state->ppc64_ip = next;
+    if (unlikely(state->jitprof != NULL))
+        jitprof_note(state->jitprof, insn);
 
     unsigned rt = ppc_rt(insn), ra = ppc_ra(insn);
     int64_t si = ppc_si(insn);

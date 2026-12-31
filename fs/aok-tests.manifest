@@ -880,6 +880,7 @@ riscv64/riscv64_rvv_ctrl.c     run=riscv64
 riscv64/riscv64_fp_rules.c     run=riscv64
 riscv64/riscv64_amo_align.c    run=riscv64
 ppc64_vector_sums.c            run=ppc64
+ppc64_return_cache.c           run=ppc64
 ntsync_objects.c               run
 interface_names.c              run
 posix_acl.c                    run root

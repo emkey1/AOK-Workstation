@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-901 C programs in `tests/manual/`, of which **835 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+902 C programs in `tests/manual/`, of which **836 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -442,6 +442,7 @@ does not say what it is for.
 | `posix_acl.c` | yes | posix_acl.c -- POSIX access control lists: what setfacl and getfacl do. |
 | `posix_timer_exec.c` | yes | POSIX timers (timer_create) do not survive execve. |
 | `posix_timer_fork.c` | yes | posix_timer_fork.c — POSIX timers (timer_create) must NOT be inherited across fork(). AOK's tgroup_copy shallow-copied the parent's posix_timers[]... |
+| `ppc64_return_cache.c` | yes | ppc64_return_cache.c -- blr and bctrl find the code of the address they go to, and never code that was dropped. |
 | `ppc64_vector_sums.c` | yes | The AltiVec multiply-and-adds, and the other vector instructions the ppc64 guest came without: gcc -O2 makes vmsumubm and vmsumuhm of an ordinary... |
 | `prctl_capbset_drop.c` | yes | prctl(PR_CAPBSET_DROP) was entirely unimplemented -- fell through to the default EINVAL case. Real-world trigger: systemd's per-unit... |
 | `pread_stack_thread_race.c` | — | pread_stack_thread_race.c — stress repro attempt for a device crash: nvim's libuv worker thread (a CLONE_VM sibling of the main thread) SIGABRT'd... |

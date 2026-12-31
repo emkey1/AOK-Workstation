@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Report on an ISH_JIT_PROFILE file (jit/jitprof.c): the dynamic instruction
-mix of arm64, riscv64, i386 and amd64 guest code, how long the runs of SIMD/FP instructions
+mix of arm64, riscv64, ppc64, i386 and amd64 guest code, how long the runs of SIMD/FP instructions
 are, and the commonest adjacent pairs -- the numbers for deciding between
 fusing gadgets and translating runs natively.
 
@@ -27,6 +27,7 @@ MC_TRIPLES = {
     "amd64": ["-triple=x86_64"],
     "arm64": ["-triple=aarch64"],
     "riscv64": ["-triple=riscv64", "-mattr=+m,+a,+f,+d,+c,+zba,+zbb,+zbs,+zicsr,+zifencei"],
+    "ppc64": ["-triple=powerpc64le", "-mcpu=pwr8"],
 }
 
 
@@ -229,7 +230,24 @@ def x86_report(abi, recs, mc, top):
     print()
 
 
-CLASSIFY = {"arm64": arm64_class, "riscv64": riscv64_class}
+def ppc64_class(w):
+    op, xo = w >> 26, w >> 1 & 0x3ff
+    if op in (16, 18) or op == 19 and xo in (16, 528, 560):
+        return "branch"
+    if op == 4:
+        return "simd-vector"
+    if op == 31 and (xo & 0x1f == 0xe or xo & 0x1f == 0xc):
+        return "simd-ldst"
+    if op in (59, 60, 63):
+        return "fp-scalar"
+    if 48 <= op <= 55 or op == 31 and xo & 0x1f == 0x17 and xo >= 535:
+        return "fp-ldst"
+    if 32 <= op <= 47 or op in (56, 58, 62) or op == 31 and xo & 0x1f in (0x14, 0x15, 0x16, 0x17):
+        return "ldst"
+    return "dp-reg" if op in (19, 31) else "dp-imm"
+
+
+CLASSIFY = {"arm64": arm64_class, "riscv64": riscv64_class, "ppc64": ppc64_class}
 SIMD_FP = {"simd-vector", "simd-ldst", "fp-scalar", "fp-ldst"}
 # Register-only data processing: what a native translation of a straight run
 # could cover without touching the TLB or leaving the block.

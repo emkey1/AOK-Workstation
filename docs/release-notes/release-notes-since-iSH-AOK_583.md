@@ -40,3 +40,6 @@
   code over code, and went on running what was there before. Reading the processor's clock
   is also in order between threads now: one could see a time older than another had just
   passed it.
+- **Function calls are twice as fast on ppc64le.** Every return and every call through a
+  pointer went by way of AOK's slow path. They are level with the arm64 and riscv64 guests
+  now, and a sort takes a fifth less time.

@@ -88,12 +88,29 @@ ppc64_chain_poked:
     str x8, [_cpu, #CPU_ppc64_pc]
     b jit_ret
 
-// A branch to an address in a register (blr, bctr and their kin): the pc is
-// that address, and the frontend finds the block. x8 holds it.
+// A branch to an address in a register (blr, bctr and their kin). x8 holds it,
+// and any LR the branch writes is written. The block is found in the return
+// cache, which the frontend fills as it dispatches; its entry has to be for
+// this address and not retired. That is riscv64's jalr_cached
+// (guest-riscv64/alu.S, where the why of each test is), and the hash must be
+// LINKREG_RET_CACHE_HASH's (jit/frame.h). A miss is the frontend's to find.
 .global ppc64_jump_x8
 ppc64_jump_x8:
     and x8, x8, #~3
-    str x8, [_cpu, #CPU_ppc64_pc]
+    eor x9, x8, x8, lsr #12
+    ubfx x9, x9, #1, #12
+    mov x10, LOCAL_ret_cache
+    add x10, _cpu, x10
+    ldr x10, [x10, x9, lsl #3]
+    cbz x10, 1f
+    ldur x11, [x10, #(JIT_BLOCK_addr - JIT_BLOCK_code)]
+    cmp x11, x8
+    b.ne 1f
+    ldurb w11, [x10, #(JIT_BLOCK_is_jetsam - JIT_BLOCK_code)]
+    cbnz w11, 1f
+    mov _ip, x10
+    b ppc64_chain
+1:  str x8, [_cpu, #CPU_ppc64_pc]
     b jit_ret
 
 // ---- TLB helpers (jit/guest-tlb-helpers.h's, for ppc64's pc) ---------------
