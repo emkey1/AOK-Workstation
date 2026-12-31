@@ -938,7 +938,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
             {AX_PLATFORM, platform_addr},
             // Linux's x86 ARCH_DLINFO (5.14+): the most a signal frame
             // takes, which glibc's sysconf(_SC_MINSIGSTKSZ) reports.
-            {AX_MINSIGSTKSZ, (dword_t) x86_sigframe_max_size(true)},
+            {AX_MINSIGSTKSZ, (dword_t) signal_frame_max_size(GUEST_ABI_I386)},
             {0, 0}
         };
         sp -= vector_bytes;
@@ -957,6 +957,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
             // First, where Linux's ARCH_DLINFO puts it, and left out entirely
             // when there is no vDSO rather than handed over as 0.
             {AX_SYSINFO_EHDR, vdso64_base},
+            {AX_MINSIGSTKSZ, signal_frame_max_size(current->abi)},
             {AX_HWCAP, hwcap},
             {AX_PAGESZ, PAGE_SIZE},
             {AX_CLKTCK, 0x64},
@@ -980,21 +981,20 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
             {AX_DCACHEBSIZE, 128},
             {AX_ICACHEBSIZE, 128},
             {AX_UCACHEBSIZE, 0},
-            {AX_MINSIGSTKSZ, x86_sigframe_max_size(false)},   // (amd64's only: dropped below for the others)
+            {AX_BASE_PLATFORM, platform_addr},   // powerpc's: the CPU itself
             {0, 0}
         };
         // Leave out what this ABI's Linux does not write: the vDSO's entry
-        // when there is none, the cache sizes but on ppc64, AT_MINSIGSTKSZ
-        // but on amd64.
+        // when there is none, the cache sizes and AT_BASE_PLATFORM but on
+        // ppc64.
         size_t aux_n = 0;
         for (size_t i = 0; i < sizeof(aux) / sizeof(aux[0]); i++) {
             qword_t type = aux[i].type;
             if (type == AX_SYSINFO_EHDR && vdso64_base == 0)
                 continue;
-            if ((type == AX_DCACHEBSIZE || type == AX_ICACHEBSIZE || type == AX_UCACHEBSIZE) &&
+            if ((type == AX_DCACHEBSIZE || type == AX_ICACHEBSIZE || type == AX_UCACHEBSIZE ||
+                    type == AX_BASE_PLATFORM) &&
                     current->abi != GUEST_ABI_PPC64)
-                continue;
-            if (type == AX_MINSIGSTKSZ && current->abi != GUEST_ABI_AMD64)
                 continue;
             aux[aux_n++] = aux[i];
         }

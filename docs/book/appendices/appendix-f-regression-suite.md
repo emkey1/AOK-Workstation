@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-909 C programs in `tests/manual/`, of which **843 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+911 C programs in `tests/manual/`, of which **845 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -363,6 +363,7 @@ does not say what it is for.
 | `native_less.c` | yes | The built-in less takes its options as less does, from $LESS too, where the dash of the first one may be left out: systemd runs its pager with... |
 | `native_libc_state.c` | yes | native_libc_state.c -- native programs each have their own rand() stream. |
 | `native_ln.c` | yes | native_ln.c -- SmallCLUE's ln against GNU coreutils 9's behaviour. |
+| `native_login_records.c` | yes | The native programs read login records in the layout the guest's glibc writes: 400 bytes with 64-bit times on arm64, 384 with 32-bit times on the... |
 | `native_motepad.c` | yes | native_motepad.c -- the terminal text editor, driven through a pty. |
 | `native_net_options.c` | yes | The native ping and wget take the options Linux scripts pass them. |
 | `native_nice.c` | yes | The native nice changes the nice value of what it runs and nothing else. In a native program getpriority and setpriority reached iOS, where they... |
@@ -593,6 +594,7 @@ does not say what it is for.
 | `signal_restart_record.c` | yes | signal_restart_record.c -- whether a syscall cut short by a signal restarts is decided by that signal, never by an earlier syscall's interruption;... |
 | `signal_routing_perms.c` | yes | Where a queued signal goes, who is allowed to send one, and what signalfd says about it. |
 | `signal_sender_tgid.c` | yes | signal_sender_tgid.c -- a signal names the PROCESS that sent it, whichever of its threads did the sending; and rt_sigqueueinfo sends what its... |
+| `signal_stack_size.c` | yes | AT_MINSIGSTKSZ (glibc's sysconf(_SC_MINSIGSTKSZ)) on every architecture: at least what a signal's frame takes of the stack, measured. Linux has... |
 | `signal_stop_cont.c` | yes | SIGSTOP/SIGCONT mutual-cancellation (Linux prepare_signal semantics). |
 | `signal_stop_restart.c` | yes | A job-control stop is not an interruption. |
 | `signalfd_epoll_deadlock.c` | yes | signalfd_epoll_deadlock: an exiting child delivering SIGCHLD to its parent (send_signal_with_sighand -> deliver_signal_unlocked_locked ->... |

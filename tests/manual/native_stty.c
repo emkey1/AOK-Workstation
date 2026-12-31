@@ -148,20 +148,18 @@ int main(int argc, char **argv) {
     char want_g[512];
     int off = snprintf(want_g, sizeof(want_g), "%lx:%lx:%lx:%lx", (unsigned long)t.c_iflag,
                        (unsigned long)t.c_oflag, (unsigned long)t.c_cflag, (unsigned long)t.c_lflag);
-    for (int i = 0; i < 32; i++)
+#if defined(__powerpc64__)
+    int nccs = NCCS;    // musl's is 19 there, and GNU stty takes no other count
+#else
+    int nccs = 32;
+#endif
+    for (int i = 0; i < nccs; i++)
         off += snprintf(want_g + off, sizeof(want_g) - (size_t)off, ":%lx",
                         i < NCCS ? (unsigned long)t.c_cc[i] : 0UL);
     snprintf(want_g + off, sizeof(want_g) - (size_t)off, "\n");
     char saved[512];
     run_stty(saved, sizeof(saved), "-g", NULL);
-#if defined(__powerpc64__)
-    // SmallCLUE's stty keeps the asm-generic encoding, which -g prints and
-    // reads back; powerpc's termios has other flag values and c_cc slots, so
-    // there the two differ (docs/TODO.md, the ppc64le entry).
-    (void) want_g;
-#else
     check("save.matches_tcgetattr", strcmp(saved, want_g) == 0);
-#endif
     if (strcmp(saved, want_g) != 0) show_diff(want_g, saved);
     saved[strcspn(saved, "\n")] = '\0';
 

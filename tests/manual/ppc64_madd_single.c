@@ -12,7 +12,8 @@
 #if !defined(__powerpc64__)
 int main(int argc, char **argv) {
     test_init(argc, argv);
-    return skip_suite("ppc64_madd_single", "powerpc only");
+    printf("ppc64_madd_single: SKIP (powerpc only)\n");
+    return 0;
 }
 #else
 

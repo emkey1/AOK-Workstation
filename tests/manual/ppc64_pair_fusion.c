@@ -26,7 +26,8 @@
 #if !defined(__powerpc64__)
 int main(int argc, char **argv) {
     test_init(argc, argv);
-    return skip_suite("ppc64_pair_fusion", "powerpc only");
+    printf("ppc64_pair_fusion: SKIP (powerpc only)\n");
+    return 0;
 }
 #else
 

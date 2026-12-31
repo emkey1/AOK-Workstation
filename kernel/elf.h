@@ -133,6 +133,7 @@ struct aux64_ent {
 #define AX_EXECFN 31
 #define AX_SYSINFO 32
 #define AX_SYSINFO_EHDR 33
+#define AX_BASE_PLATFORM 24
 #define AX_MINSIGSTKSZ 51
 
 struct dyn_ent {

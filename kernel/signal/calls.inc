@@ -377,6 +377,13 @@ static bool is_on_altstack(guest_addr_t sp, struct task *task) {
     return sp > task->altstack && sp <= task->altstack + task->altstack_size;
 }
 
+// The least an altstack may be: each architecture's MINSIGSTKSZ. A signal
+// frame does not fit in less on arm64 or ppc64, and would be written over what
+// is below the stack.
+static size_t altstack_min_size(void) {
+    return current->abi == GUEST_ABI_PPC64 ? 8192 : current->abi == GUEST_ABI_ARM64 ? 5120 : MINSIGSTKSZ_;
+}
+
 static void restore_altstack(guest_addr_t sp, guest_addr_t stack, guest_addr_t size, dword_t flags) {
     if (is_on_altstack(sp, current))
         return;
@@ -385,7 +392,7 @@ static void restore_altstack(guest_addr_t sp, guest_addr_t stack, guest_addr_t s
         current->altstack_size = 0;
         return;
     }
-    if (size >= MINSIGSTKSZ_) {
+    if (size >= altstack_min_size()) {
         current->altstack = stack;
         current->altstack_size = size;
     }
@@ -466,7 +473,7 @@ dword_t sys_sigaltstack(guest_addr_t ss_addr, guest_addr_t old_ss_addr) {
             current->altstack = 0;
             current->altstack_size = 0;
         } else {
-            if (size < MINSIGSTKSZ_)
+            if (size < altstack_min_size())
                 return _ENOMEM;
             current->altstack = stack;
             current->altstack_size = size;

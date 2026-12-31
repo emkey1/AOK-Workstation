@@ -69,3 +69,12 @@
 - **Single-precision multiply-and-add is exact on ppc64le.** Now and then the last bit of a
   sum was wrong, because it was rounded twice, and the negated forms rounded the wrong way
   in the modes that round up or down.
+- **Programs are told how much stack a signal needs on every architecture.** arm64, riscv64
+  and ppc64le programs were told nothing, and arm64 and ppc64le ones could set aside a signal
+  stack too small to hold one, which then overwrote what was next to it. It is refused now,
+  as on Linux.
+- **`who`, `uptime`, `last` and zsh's `log` read login records on riscv64 and ppc64le.** The
+  native ones took a Debian or Ubuntu system's records there for the longer kind that arm64
+  has, and showed garbage or nobody.
+- **Native `stty -g` prints ppc64le's own numbers on ppc64le.** Settings saved with it and
+  with the system's own `stty` can be restored by either.

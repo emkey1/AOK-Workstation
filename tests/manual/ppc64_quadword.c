@@ -17,7 +17,8 @@
 #if !defined(__powerpc64__)
 int main(int argc, char **argv) {
     test_init(argc, argv);
-    return skip_suite("ppc64_quadword", "powerpc only");
+    printf("ppc64_quadword: SKIP (powerpc only)\n");
+    return 0;
 }
 #else
 

@@ -153,7 +153,7 @@ static void restore_i386_fpstate(struct fpstate_ *fpstate, struct cpu_state *cpu
 #define FP_XSTATE_MAGIC2_ 0x46505845u
 #define X86_MATHFRAME_SIZE_ (XSAVE_SIZE_ + 4)
 
-size_t x86_sigframe_max_size(bool ia32) {
+static size_t x86_sigframe_max_size(bool ia32) {
     size_t frame = ia32 ? (sizeof(struct rt_sigframe_) > sizeof(struct sigframe_) ?
             sizeof(struct rt_sigframe_) : sizeof(struct sigframe_)) : sizeof(struct rt_sigframe_amd64);
     return X86_MATHFRAME_SIZE_ + 63 + (ia32 ? I386_FPSTATE_LEGACY_SIZE : 0) + frame + 16 + 8;
@@ -734,4 +734,13 @@ qword_t sys_rt_sigreturn_ppc64(void) {
     // Every register is the frame's, r3 and CR0 with them: nothing is
     // written back as a result.
     return 0;
+}
+
+size_t signal_frame_max_size(int abi) {
+    switch ((enum guest_abi) abi) {
+        case GUEST_ABI_ARM64: return sizeof(struct rt_sigframe_arm64) + 16;
+        case GUEST_ABI_RISCV64: return sizeof(struct rt_sigframe_riscv64) + 16;
+        case GUEST_ABI_PPC64: return sizeof(struct rt_sigframe_ppc64) + PPC64_SIGNAL_FRAMESIZE + 16;
+        default: return x86_sigframe_max_size(abi == GUEST_ABI_I386);
+    }
 }

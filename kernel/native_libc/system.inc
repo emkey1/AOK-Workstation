@@ -1558,14 +1558,16 @@ struct group *nlibc_getgrent(void) {
 //          40  char    ut_id[4]
 //          44  char    ut_user[32]
 //          76  char    ut_host[256]
-//         340  int32   ut_tv.tv_sec, then int32 tv_usec   (i386, amd64)
-//         344  int64   ut_tv.tv_sec, then int64 tv_usec   (arm64, riscv64)
-//                                      384 bytes per record on x86, 400 on
-//                                      arm64 and riscv64
+//         340  int32   ut_tv.tv_sec, then int32 tv_usec   (but on arm64)
+//         344  int64   ut_tv.tv_sec, then int64 tv_usec   (arm64)
+//                                      400 bytes per record on arm64, 384 on
+//                                      the others
 //
-// Two sizes because glibc keeps 32-bit time fields in struct utmp only where
-// a 32-bit compat ABI shares the file (x86); arm64 and riscv64 have a long
-// ut_session and a struct timeval. Measured: four records from pututline on
+// Two sizes because glibc keeps 32-bit time fields in struct utmp where a
+// 32-bit ABI may share the file (its __WORDSIZE_TIME64_COMPAT32: x86, powerpc
+// and riscv); arm64 has a long ut_session and a struct timeval. musl's struct
+// is the 400-byte one everywhere, but its pututxline writes nothing.
+// Measured: four records from pututline on
 // Devuan arm64 made a 1600-byte file. This read 384 everywhere, so an arm64
 // root's utmp read as garbage from the second record on.
 //
@@ -1582,7 +1584,7 @@ struct group *nlibc_getgrent(void) {
 // in. SmallCLUE picks the size from uname; here the task's ABI says it.
 //
 // Byte order is the guest's, and the guest's is the host's: every AOK guest ABI
-// (i386, amd64, arm64, riscv64) is little-endian, as is every device this runs
+// (i386, amd64, arm64, riscv64, ppc64) is little-endian, as is every device this runs
 // on, so the int32 fields are memcpy'd rather than assembled.
 
 #define NLIBC_UTMP_RECORD_MAX 400
@@ -1642,7 +1644,7 @@ static FILE *nlibc_utmp_open(void) {
 }
 
 static bool nlibc_utmp_next(FILE *f, struct utmpx *out) {
-    bool wide = guest_abi_is_64bit(current->abi) && current->abi != GUEST_ABI_AMD64;
+    bool wide = current->abi == GUEST_ABI_ARM64;
     size_t size = wide ? 400 : 384;
     uint8_t rec[NLIBC_UTMP_RECORD_MAX];
     if (f == NULL || fread(rec, size, 1, f) != 1)
