@@ -97,3 +97,9 @@
   written out.
 - **The native `scp` and `sftp` work without the distribution's own `ssh`.** They ended with
   "posix_spawnp: No such file or directory" where `openssh-client` was not installed.
+- **The native `curl` reads options from a file (`-K`), takes `-Z`, and gives each URL its own
+  `-o`.** `ytfzf` needs all three to show its thumbnails. With `-Z` the downloads are still
+  made one after another. `--create-dirs`, which did nothing, now makes the directories, and
+  `--output-dir` and `--remote-name-all` are there.
+- **A download that fails no longer empties the file it was meant to replace.** The native
+  `curl -o` and `wget -O` opened the file before they knew whether anything would come.

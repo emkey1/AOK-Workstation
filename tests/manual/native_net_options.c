@@ -38,6 +38,11 @@
 //                            which ended AOK itself (ytfzf's search, 579)
 //   curl --data-nonsense     status 2, as for any option there is not
 //   curl --proto =http URL   the list is the option's, not another URL
+//   curl -K FILE, -Z         options from a file, with an output for each URL, as
+//                            ytfzf asks for its pictures. What there is for two
+//                            URLs and one -o, and for lines that are wrong, is
+//                            what curl 8.14.1 does
+//   curl -f -o FILE of a 404 leaves FILE as it was; it was emptied
 //   ssh to a closed port     "Connection refused", status 255. A non-blocking
 //                            connect's result is read back with
 //                            getsockopt(SO_ERROR), whose value came through as
@@ -179,6 +184,76 @@ static int run(char *out, size_t out_size, long *ms, const char *applet, ...) {
     if (ms != NULL)
         *ms = (end.tv_sec - start.tv_sec) * 1000 + (end.tv_nsec - start.tv_nsec) / 1000000;
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void write_file(const char *name, const char *text) {
+    FILE *f = fopen(name, "w");
+    if (f != NULL) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
+// Whether the file holds that and no more; removed either way. NULL: that it is not there.
+static bool held_and_gone(const char *name, const char *want) {
+    char got[256] = "";
+    FILE *f = fopen(name, "r");
+    if (f == NULL)
+        return want == NULL;
+    got[fread(got, 1, sizeof(got) - 1, f)] = '\0';
+    fclose(f);
+    unlink(name);
+    return want != NULL && strcmp(got, want) == 0;
+}
+
+// curl with a file of options, and with several URLs.
+static void check_curl_config(char *out, size_t out_size, const char *ok, const char *missing) {
+    static const char file[] = "options";
+    char text[1024];
+    long ms;
+    snprintf(text, sizeof(text), "# two of them\n\nurl=\"%s\"\noutput=\"a b\"\n  url: %s  # again\n-o c\n", ok, ok);
+    write_file(file, text);
+    int rc = run(out, out_size, &ms, "curl", "-fLZ", "-K", file, (char *) NULL);
+    CHECK(rc == 0 && out[0] == '\0', "curl -fLZ -K: status %d (\"%.200s\")", rc, out);
+    CHECK(held_and_gone("a b", "hello\n"), "curl -K: the first url's output is not its page");
+    CHECK(held_and_gone("c", "hello\n"), "curl -K: the second url's output is not its page");
+    // What is on the command line comes after what -K brought.
+    rc = run(out, out_size, &ms, "curl", "-sKoptions", ok, (char *) NULL);
+    CHECK(rc == 0 && strcmp(out, "hello\n") == 0, "curl -sKoptions URL: status %d (\"%.200s\")", rc, out);
+    CHECK(held_and_gone("a b", "hello\n") && held_and_gone("c", "hello\n"), "curl -sKoptions: outputs");
+
+    static const char *const wrong[] = {"output\n", "silent = yes\n", "nonsense\n", "output=\n", "config = options\n"};
+    for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+        snprintf(text, sizeof(text), "%surl = %s\n", wrong[i], ok);
+        write_file(file, text);
+        rc = run(out, out_size, &ms, "curl", "-s", "--config", file, (char *) NULL);
+        CHECK(rc == 26 && out[0] == '\0', "curl --config with \"%.20s\": status %d, wanted 26 (\"%.200s\")", wrong[i], rc, out);
+    }
+    unlink(file);
+    rc = run(out, out_size, &ms, "curl", "-s", "-K", file, ok, (char *) NULL);
+    CHECK(rc == 26, "curl -K of a file that is not there: status %d, wanted 26", rc);
+
+    // The first output is the first URL's, and one without an output goes to stdout.
+    rc = run(out, out_size, &ms, "curl", "-s", "-o", "a", ok, ok, (char *) NULL);
+    CHECK(rc == 0 && strcmp(out, "hello\n") == 0 && held_and_gone("a", "hello\n"),
+          "curl -o a URL URL: status %d (\"%.200s\")", rc, out);
+    rc = run(out, out_size, &ms, "curl", "-s", "-o", "a", "-O", ok, ok, (char *) NULL);
+    CHECK(rc == 0 && out[0] == '\0' && held_and_gone("a", "hello\n") && held_and_gone("ok", "hello\n"),
+          "curl -o a -O URL URL: status %d (\"%.200s\")", rc, out);
+    rc = run(out, out_size, &ms, "curl", "-s", "--create-dirs", "--output-dir", "x/y", "-O", ok, (char *) NULL);
+    CHECK(rc == 0 && held_and_gone("x/y/ok", "hello\n"), "curl --create-dirs --output-dir: status %d", rc);
+    rmdir("x/y");
+    rmdir("x");
+    rc = run(out, out_size, &ms, "curl", "-s", "-o", "x/y", ok, (char *) NULL);
+    CHECK(rc == 23, "curl -o in a directory that is not there: status %d, wanted 23", rc);
+
+    // The status is the last one's, and a page that did not come takes nothing away.
+    write_file("a", "kept\n");
+    rc = run(out, out_size, &ms, "curl", "-sf", "-o", "a", missing, "-o", "b", ok, (char *) NULL);
+    CHECK(rc == 0 && held_and_gone("b", "hello\n"), "curl -f of a 404 and a page: status %d, wanted 0", rc);
+    CHECK(held_and_gone("a", "kept\n"), "curl -f -o of a 404 changed the file that was there");
+    rc = run(out, out_size, &ms, "curl", "-sf", "-o", "a", missing, (char *) NULL);
+    CHECK(rc == 22 && held_and_gone("a", NULL), "curl -f -o of a 404: status %d, wanted 22 and no file", rc);
 }
 
 static int count_of(const char *hay, const char *needle) {
@@ -351,6 +426,7 @@ int main(void) {
     CHECK(rc == 2, "curl --data-nonsense: status %d, wanted 2", rc);
     rc = run(out, sizeof(out), &ms, "curl", "-sS", "--proto", "=http", ok, (char *) NULL);
     CHECK(rc == 0 && strcmp(out, "hello\n") == 0, "curl --proto =http: status %d (\"%.200s\")", rc, out);
+    check_curl_config(out, sizeof(out), ok, missing);
     rc = run(out, sizeof(out), &ms, "wget", "-q", "--spider", missing, (char *) NULL);
     CHECK(rc == 8, "wget --spider of a 404: status %d, wanted 8", rc);
 
