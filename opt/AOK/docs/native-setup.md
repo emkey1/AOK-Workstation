@@ -37,8 +37,8 @@ someone else, prefix it.
 
 That creates a symlink per applet in `/usr/local/native-bin` **and in
 `/usr/local/bin`**, puts `/usr/local/native-bin` first on your `PATH`, and
-switches the UID 1000 user's login shell to a native one. On a current build it links about 110 applets and skips a couple
-of dozen it knows do not work.
+switches the UID 1000 user's login shell to a native one. On a current build it links about 160 applets and skips a couple
+of dozen that do not work or that should not stand in for the distro's own.
 
 It links the **standalone** native programs too, not only SmallCLUE's applets —
 `zsh`, `dash`, `sh`, [`motepad`](motepad.md), [`ktop`](ktop.md), `wl-present`,

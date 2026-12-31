@@ -79,17 +79,33 @@ int pscal_openrsync_main(int argc, char **argv);
 // that decides the archive, so exactly one of the two definitions is ever
 // linked.
 #ifndef AOK_HAVE_CHECKSUMS
+int smallclueCksumCommand(int argc, char **argv);
 int smallclueMd5sumCommand(int argc, char **argv);
 int smallclueSha1sumCommand(int argc, char **argv);
+int smallclueSha224sumCommand(int argc, char **argv);
 int smallclueSha256sumCommand(int argc, char **argv);
+int smallclueSha384sumCommand(int argc, char **argv);
+int smallclueSha512sumCommand(int argc, char **argv);
+int smallclueCksumCommand(int argc, char **argv) {
+    (void) argc; (void) argv; return smallclue_not_built("cksum");
+}
 int smallclueMd5sumCommand(int argc, char **argv) {
     (void) argc; (void) argv; return smallclue_not_built("md5sum");
 }
 int smallclueSha1sumCommand(int argc, char **argv) {
     (void) argc; (void) argv; return smallclue_not_built("sha1sum");
 }
+int smallclueSha224sumCommand(int argc, char **argv) {
+    (void) argc; (void) argv; return smallclue_not_built("sha224sum");
+}
 int smallclueSha256sumCommand(int argc, char **argv) {
     (void) argc; (void) argv; return smallclue_not_built("sha256sum");
+}
+int smallclueSha384sumCommand(int argc, char **argv) {
+    (void) argc; (void) argv; return smallclue_not_built("sha384sum");
+}
+int smallclueSha512sumCommand(int argc, char **argv) {
+    (void) argc; (void) argv; return smallclue_not_built("sha512sum");
 }
 // ssh calls this one, from the same file, before its first use of libcrypto.
 // Only in the PSCAL apps does it do anything.

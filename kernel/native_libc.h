@@ -690,6 +690,9 @@ int nlibc_fremovexattr(int fd, const char *name, int options);
 #endif
 /* nice(3): the host's renices the thread the EMULATOR runs on. */
 int nlibc_nice(int incr);
+/* And these two the whole app, which iOS does not let raise it again. */
+int nlibc_getpriority(int which, id_t who);
+int nlibc_setpriority(int which, id_t who, int priority);
 pid_t nlibc_gettid(void);
 int nlibc_sched_yield(void);
 mode_t nlibc_umask(mode_t mask);
@@ -1220,6 +1223,8 @@ void _longjmp(jmp_buf, int) __attribute__((__noreturn__));
 #define removexattr              nlibc_removexattr
 #define fremovexattr             nlibc_fremovexattr
 #define nice                     nlibc_nice
+#define getpriority              nlibc_getpriority
+#define setpriority              nlibc_setpriority
 #define gettid                   nlibc_gettid
 #define sched_yield              nlibc_sched_yield
 #define umask                    nlibc_umask

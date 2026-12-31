@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-898 C programs in `tests/manual/`, of which **832 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+900 C programs in `tests/manual/`, of which **834 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -359,10 +359,12 @@ does not say what it is for.
 | `native_exec_cloexec.c` | yes | An exec closes every descriptor marked close-on-exec. AOK-Workstation's native dispatch (kernel/native.h) did not: it runs the program in place of... |
 | `native_file_locks.c` | yes | A native program's record locks are the kernel's, like any program's. They go through the shim's fcntl, which hands them on as an arm64 guest's;... |
 | `native_fnmatch_applets.c` | yes | native_fnmatch_applets.c -- SmallCLUE's pattern options against GNU's answers: find -name/-iname/-path, ls -I/--hide, grep --include/--exclude,... |
+| `native_less.c` | yes | The built-in less takes its options as less does, from $LESS too, where the dash of the first one may be left out: systemd runs its pager with... |
 | `native_libc_state.c` | yes | native_libc_state.c -- native programs each have their own rand() stream. |
 | `native_ln.c` | yes | native_ln.c -- SmallCLUE's ln against GNU coreutils 9's behaviour. |
 | `native_motepad.c` | yes | native_motepad.c -- the terminal text editor, driven through a pty. |
 | `native_net_options.c` | yes | The native ping and wget take the options Linux scripts pass them. |
+| `native_nice.c` | yes | The native nice changes the nice value of what it runs and nothing else. In a native program getpriority and setpriority reached iOS, where they... |
 | `native_pidns.c` | yes | native_pidns.c -- AOK's native shells in a pid namespace. |
 | `native_ps.c` | yes | The native ps has procps-ng's options, columns and layouts. It had a dozen options of its own, no terminal column, and refused `ps -ef --forest`,... |
 | `native_ptrace_group_stop.c` | yes | A NATIVE program that group-stops must report the stop to its tracer, the same way a translated one does. |

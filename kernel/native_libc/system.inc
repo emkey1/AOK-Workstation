@@ -842,24 +842,33 @@ int nlibc_fremovexattr(int fd_no, const char *name, int options) {
 // guest's own view of its nice level (what guest `ps` and `nice` report) never
 // moved. Wrong subject, in the same shape as the setegid entry further up.
 //
-// The request is issued to the GUEST so that it lands where a guest process's
-// priority lives, and so it follows automatically if AOK ever grows real
-// scheduling. The ANSWER is written here because AOK has no priorities today:
-// kernel/resource.c's sys_setpriority does nothing and sys_getpriority returns
-// a constant, since guest tasks run on host threads the app does not get to
-// renice. The guest's nice level is therefore 0 before the call and 0 after it,
-// and 0 is what a caller must be told.
+// So these go to AOK's kernel, which keeps a nice value for each task and shows
+// it. iOS decides which thread runs, so it has no other effect. `nice` and
+// `renice` call the two below, whose host versions change the app as a whole,
+// and iOS does not let an app raise its priority again.
 //
-// setpriority takes an ABSOLUTE nice value where nice() takes an increment. The
-// two coincide only because the current value is fixed at 0; the day that stops
-// being true, this has to read the current value first, and this paragraph is
-// the note saying so.
-int nlibc_nice(int incr) {
-    // PRIO_PROCESS is 0 on the guest as on Darwin, and `who` 0 means "me".
-    sqword_t res = native_syscall(NATIVE_SYS_setpriority, 0, 0, (dword_t) incr);
+// PRIO_PROCESS, PRIO_PGRP and PRIO_USER are 0, 1 and 2 on both, and `who` 0
+// means "me". The call answers 20 minus the value, so that no answer is negative.
+int nlibc_getpriority(int which, id_t who) {
+    sqword_t res = native_syscall(NATIVE_SYS_getpriority, (dword_t) which, who);
     if (res < 0)
         return nlibc_fail((int) res);
-    return 0;
+    return 20 - (int) res;
+}
+int nlibc_setpriority(int which, id_t who, int priority) {
+    return (int) nlibc_ret(native_syscall(NATIVE_SYS_setpriority, (dword_t) which, who, (dword_t) priority));
+}
+// nice() adds, and answers with the new value.
+int nlibc_nice(int incr) {
+    if (incr > 40)
+        incr = 40;
+    if (incr < -40)
+        incr = -40;
+    int now = 20 - (int) native_syscall(NATIVE_SYS_getpriority, 0, 0);
+    sqword_t res = native_syscall(NATIVE_SYS_setpriority, 0, 0, (dword_t) (now + incr));
+    if (res < 0)
+        return nlibc_fail(res == _EACCES ? _EPERM : (int) res);
+    return 20 - (int) native_syscall(NATIVE_SYS_getpriority, 0, 0);
 }
 pid_t nlibc_gettid(void) {
     return (pid_t) nlibc_ret(native_syscall(NATIVE_SYS_gettid));

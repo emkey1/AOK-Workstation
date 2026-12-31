@@ -67,6 +67,8 @@ PURE = {
     # state. Neither reads a device, a file or a clock -- a seeded sequence is
     # the same sequence on host and guest.
     "erand48", "seed48",
+    # The compiler's own 128-bit remainder, for `unsigned __int128 % n` (factor).
+    "__umodti3",
     # Compiler-generated bounds-checked forms of memccpy and strncat. Same
     # function plus a size the compiler knew; clang emits them under
     # _FORTIFY_SOURCE without the source ever naming them.
@@ -170,10 +172,13 @@ PURE = {
     #
     # Scoped to the digests deliberately. CommonCrypto as a whole is NOT pure
     # -- CCRandomGenerateBytes draws on the host, and the keychain and cipher
-    # APIs hold state -- so this is a list of nine functions, not a category.
+    # APIs hold state -- so this is a list of functions, not a category.
     "CC_MD5_Init", "CC_MD5_Update", "CC_MD5_Final",
     "CC_SHA1_Init", "CC_SHA1_Update", "CC_SHA1_Final",
+    "CC_SHA224_Init", "CC_SHA224_Update", "CC_SHA224_Final",
     "CC_SHA256_Init", "CC_SHA256_Update", "CC_SHA256_Final",
+    "CC_SHA384_Init", "CC_SHA384_Update", "CC_SHA384_Final",
+    "CC_SHA512_Init", "CC_SHA512_Update", "CC_SHA512_Final",
     # zlib's compression core, reached through deps/smallclue-shim/zlib.h,
     # which is how tar/gzip/gunzip/zcat exist without host I/O leaking into
     # them.
@@ -692,6 +697,12 @@ def main():
             print("check-native-libc: nothing built yet -- run ninja -C build, "
                   "or name an object or archive", file=sys.stderr)
             return 2
+
+    # A name that is not there would be read as code that calls nothing.
+    missing = [t for t in targets if not os.path.exists(t)]
+    if missing:
+        print("check-native-libc: no such file: " + " ".join(missing), file=sys.stderr)
+        return 2
 
     referenced, defined = set(), set()
     for path in targets:

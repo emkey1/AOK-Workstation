@@ -9,7 +9,7 @@ AOK-Workstation itself, [native programs](native-programs.md) that run as the iP
 own code with nothing translated, and its login shell is native zsh.
 
 Nothing is downloaded, and nothing is unpacked: the filesystem starts empty,
-and AOK-Workstation fills it in at every boot. What you get is a shell, about 140
+and AOK-Workstation fills it in at every boot. What you get is a shell, about 160
 everyday commands, ssh, git, curl, editors and a small service system, all
 fast. What you do not get is a package manager. When you need something
 native mode does not have, install a distribution beside it (see below).

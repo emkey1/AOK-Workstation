@@ -10,3 +10,17 @@
 - **iTerm2's inline images show without asking.** Images from `imgcat` or `chafa -f iterm`
   used to wait behind an Allow or Block question each time. File transfers sent the same
   way are refused, with a notice. See `/AOK/docs/terminal-images.md`.
+- **More built-in commands**: `arch`, `cksum`, `column`, `expand`, `factor`, `groups`,
+  `hexdump`, `join`, `mktemp`, `nice`, `nproc`, `sha224sum`, `sha384sum`, `sha512sum`, `shuf`,
+  `strings`, `sync`, `truncate`, `tsort`, `unexpand`, `uuidgen` and `xxd`. `patch` has `-R`,
+  `--dry-run` and its other usual options, and reads git's diffs. `hexdump` takes formats of
+  your own with `-e` and `-f`, as the one in util-linux does.
+
+## Fixed
+
+- **`systemctl` and `git` show colours and links in the built-in `less`.** Both pass `less`
+  its options in a form it did not know, so the page was full of `^[[0;1;32m` and
+  `^[]8;;file://`, long lines wrapped and pushed the top away, and a page with room to
+  spare still waited for `q`. `less` now has `-S`, which cuts long lines at the edge of the
+  screen, and `-F`, which ends when everything fits, besides `-R`, and takes them from
+  `$LESS` with or without the dash. A tester on an iPhone told us.

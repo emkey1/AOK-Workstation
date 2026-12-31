@@ -1,7 +1,7 @@
 // Just enough of OpenSSL's EVP digest API for deps/smallclue/src/checksum_app.c,
 // implemented on CommonCrypto.
 //
-// WHY THIS EXISTS. md5sum, sha1sum and sha256sum were the only applets AOK
+// WHY THIS EXISTS. md5sum, sha1sum and sha256sum (all there was then) were the only applets AOK
 // refused for a reason that was never really about the applet: checksum_app.c
 // is a 200-line wrapper around EVP, SmallCLUE gets EVP from OpenSSL because
 // libgit2 and OpenSSH already drag it in, and AOK links neither -- so three
@@ -13,7 +13,7 @@
 // gains a dependency. kernel/random.c already uses it for exactly that reason.
 //
 // SCOPE. This is not an OpenSSL compatibility layer and must not grow into
-// one. It covers the eleven names checksum_app.c uses and nothing else; a
+// one. It covers the names checksum_app.c uses and nothing else; a
 // second consumer wanting ciphers, HMAC or the algorithm-by-name lookup should
 // get the real library rather than an ever-widening imitation of it. Anything
 // missing is a compile error naming the symbol, which is the correct outcome.
@@ -35,19 +35,23 @@
 #define EVP_MAX_MD_SIZE 64
 
 // The "algorithm" handle. OpenSSL's is an opaque method table; here it only
-// has to say which of the three CommonCrypto contexts to drive, so it is an
+// has to say which of the CommonCrypto contexts to drive, so it is an
 // enum in a struct -- a struct rather than a bare enum so that `const EVP_MD *`
 // stays the type checksum_app.c declares.
 typedef struct { int aok_kind; } EVP_MD;
 
-enum { AOK_EVP_MD5 = 1, AOK_EVP_SHA1 = 2, AOK_EVP_SHA256 = 3 };
+enum {
+    AOK_EVP_MD5 = 1, AOK_EVP_SHA1 = 2, AOK_EVP_SHA256 = 3,
+    AOK_EVP_SHA224 = 4, AOK_EVP_SHA384 = 5, AOK_EVP_SHA512 = 6,
+};
 
 typedef struct {
     const EVP_MD *md;
     union {
         CC_MD5_CTX md5;
         CC_SHA1_CTX sha1;
-        CC_SHA256_CTX sha256;
+        CC_SHA256_CTX sha256;   // SHA-224's too
+        CC_SHA512_CTX sha512;   // SHA-384's too
     } u;
 } EVP_MD_CTX;
 
@@ -62,6 +66,31 @@ static inline const EVP_MD *EVP_sha1(void) {
 static inline const EVP_MD *EVP_sha256(void) {
     static const EVP_MD md = { AOK_EVP_SHA256 };
     return &md;
+}
+static inline const EVP_MD *EVP_sha224(void) {
+    static const EVP_MD md = { AOK_EVP_SHA224 };
+    return &md;
+}
+static inline const EVP_MD *EVP_sha384(void) {
+    static const EVP_MD md = { AOK_EVP_SHA384 };
+    return &md;
+}
+static inline const EVP_MD *EVP_sha512(void) {
+    static const EVP_MD md = { AOK_EVP_SHA512 };
+    return &md;
+}
+
+// The digest's length in bytes.
+static inline int EVP_MD_size(const EVP_MD *md) {
+    switch (md->aok_kind) {
+        case AOK_EVP_MD5:    return CC_MD5_DIGEST_LENGTH;
+        case AOK_EVP_SHA1:   return CC_SHA1_DIGEST_LENGTH;
+        case AOK_EVP_SHA224: return CC_SHA224_DIGEST_LENGTH;
+        case AOK_EVP_SHA256: return CC_SHA256_DIGEST_LENGTH;
+        case AOK_EVP_SHA384: return CC_SHA384_DIGEST_LENGTH;
+        case AOK_EVP_SHA512: return CC_SHA512_DIGEST_LENGTH;
+    }
+    return 0;
 }
 
 static inline EVP_MD_CTX *EVP_MD_CTX_new(void) {
@@ -90,6 +119,9 @@ static inline int EVP_DigestInit_ex(EVP_MD_CTX *ctx, const EVP_MD *md, void *eng
         case AOK_EVP_MD5:    return CC_MD5_Init(&ctx->u.md5) == 1;
         case AOK_EVP_SHA1:   return CC_SHA1_Init(&ctx->u.sha1) == 1;
         case AOK_EVP_SHA256: return CC_SHA256_Init(&ctx->u.sha256) == 1;
+        case AOK_EVP_SHA224: return CC_SHA224_Init(&ctx->u.sha256) == 1;
+        case AOK_EVP_SHA384: return CC_SHA384_Init(&ctx->u.sha512) == 1;
+        case AOK_EVP_SHA512: return CC_SHA512_Init(&ctx->u.sha512) == 1;
     }
     return 0;
 }
@@ -109,6 +141,9 @@ static inline int EVP_DigestUpdate(EVP_MD_CTX *ctx, const void *data, size_t len
             case AOK_EVP_MD5:    ok = CC_MD5_Update(&ctx->u.md5, p, (CC_LONG) chunk) == 1; break;
             case AOK_EVP_SHA1:   ok = CC_SHA1_Update(&ctx->u.sha1, p, (CC_LONG) chunk) == 1; break;
             case AOK_EVP_SHA256: ok = CC_SHA256_Update(&ctx->u.sha256, p, (CC_LONG) chunk) == 1; break;
+            case AOK_EVP_SHA224: ok = CC_SHA224_Update(&ctx->u.sha256, p, (CC_LONG) chunk) == 1; break;
+            case AOK_EVP_SHA384: ok = CC_SHA384_Update(&ctx->u.sha512, p, (CC_LONG) chunk) == 1; break;
+            case AOK_EVP_SHA512: ok = CC_SHA512_Update(&ctx->u.sha512, p, (CC_LONG) chunk) == 1; break;
             default: return 0;
         }
         if (!ok)
@@ -136,6 +171,18 @@ static inline int EVP_DigestFinal_ex(EVP_MD_CTX *ctx, unsigned char *out, unsign
         case AOK_EVP_SHA256:
             ok = CC_SHA256_Final(out, &ctx->u.sha256) == 1;
             len = CC_SHA256_DIGEST_LENGTH;
+            break;
+        case AOK_EVP_SHA224:
+            ok = CC_SHA224_Final(out, &ctx->u.sha256) == 1;
+            len = CC_SHA224_DIGEST_LENGTH;
+            break;
+        case AOK_EVP_SHA384:
+            ok = CC_SHA384_Final(out, &ctx->u.sha512) == 1;
+            len = CC_SHA384_DIGEST_LENGTH;
+            break;
+        case AOK_EVP_SHA512:
+            ok = CC_SHA512_Final(out, &ctx->u.sha512) == 1;
+            len = CC_SHA512_DIGEST_LENGTH;
             break;
         default:
             return 0;
