@@ -59,8 +59,8 @@ struct ntsync_wait_args_ {
 };
 _Static_assert(sizeof(struct ntsync_wait_args_) == 40, "ntsync_wait_args");
 
-// The commands, as every architecture but powerpc encodes them. powerpc has
-// its own direction bits (ntsync_cmd).
+// The commands, as every architecture but powerpc encodes them. (powerpc's
+// come here as these: ppc64_ioctl_to_gen.)
 #define NTSYNC_CMD(dir, nr, type) \
     ((dword_t) (dir) << 30 | (dword_t) sizeof(type) << 16 | (dword_t) 'N' << 8 | (nr))
 #define NTSYNC_W 1u
@@ -79,16 +79,6 @@ _Static_assert(sizeof(struct ntsync_wait_args_) == 40, "ntsync_wait_args");
 #define NTSYNC_SEM_READ_     NTSYNC_CMD(NTSYNC_R, 0x8b, struct ntsync_sem_args_)
 #define NTSYNC_MUTEX_READ_   NTSYNC_CMD(NTSYNC_R, 0x8c, struct ntsync_mutex_args_)
 #define NTSYNC_EVENT_READ_   NTSYNC_CMD(NTSYNC_R, 0x8d, struct ntsync_event_args_)
-
-// A command as the list above spells it. powerpc's _IOC has three direction
-// bits at 29 (read 2, write 4) over a 13-bit size.
-static dword_t ntsync_cmd(int cmd) {
-    dword_t c = (dword_t) cmd;
-    if (current == NULL || current->abi != GUEST_ABI_PPC64)
-        return c;
-    dword_t dir = c >> 29;
-    return ((dir & 2 ? NTSYNC_R : 0) | (dir & 4 ? NTSYNC_W : 0)) << 30 | (c & 0x1fffffff);
-}
 
 // ---- instances, objects and waits -----------------------------------------
 
@@ -533,11 +523,10 @@ static int ntsync_obj_read(struct ntsync_obj *obj, guest_addr_t arg, enum ntsync
     return user_put(arg, out) ? _EFAULT : res;
 }
 
-static int ntsync_obj_ioctl(struct fd *fd, int raw_cmd, void *argp) {
+static int ntsync_obj_ioctl(struct fd *fd, int cmd, void *argp) {
     struct ntsync_obj *obj = fd->data;
     guest_addr_t arg = (guest_addr_t) (uintptr_t) argp;
-    dword_t cmd = ntsync_cmd(raw_cmd);
-    switch (cmd) {
+    switch ((dword_t) cmd) {
         case NTSYNC_SEM_RELEASE_: return ntsync_sem_release(obj, arg);
         case NTSYNC_SEM_READ_: return ntsync_obj_read(obj, arg, NTSYNC_SEM);
         case NTSYNC_MUTEX_UNLOCK_: return ntsync_mutex_unlock(obj, arg);
@@ -635,7 +624,7 @@ static int ntsync_create(struct ntsync_dev *dev, guest_addr_t arg, enum ntsync_t
 static int ntsync_dev_ioctl(struct fd *fd, int cmd, void *argp) {
     struct ntsync_dev *dev = fd->data;
     guest_addr_t arg = (guest_addr_t) (uintptr_t) argp;
-    switch (ntsync_cmd(cmd)) {
+    switch ((dword_t) cmd) {
         case NTSYNC_CREATE_SEM_: return ntsync_create(dev, arg, NTSYNC_SEM);
         case NTSYNC_CREATE_MUTEX_: return ntsync_create(dev, arg, NTSYNC_MUTEX);
         case NTSYNC_CREATE_EVENT_: return ntsync_create(dev, arg, NTSYNC_EVENT);

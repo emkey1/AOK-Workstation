@@ -140,6 +140,10 @@ static const signed char ppc64_cc_to_gen[19] = {0, 1, 2, 3, 4, 6, 11, 5, 16, 7, 
 #define PPC64_TCSETS 0x802c7414
 #define PPC64_TCSETSW 0x802c7415
 #define PPC64_TCSETSF 0x802c7416
+#define PPC64_TCGETA 0x40147417
+#define PPC64_TCSETA 0x80147418
+#define PPC64_TCSETAW 0x80147419
+#define PPC64_TCSETAF 0x8014741c
 
 #endif
 

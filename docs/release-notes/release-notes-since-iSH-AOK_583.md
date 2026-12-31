@@ -32,3 +32,6 @@
   processor lacked the AltiVec multiply-and-add instructions, which the compiler uses when
   a program sums an array, along with the 128-bit carries, `vpermxor` and the old pixel
   instructions. All 19 are there now.
+- **Gamepads, `ntsync` and old terminal programs work on ppc64le.** That processor numbers its
+  device requests its own way. AOK translated the gamepad's and `ntsync`'s twice, so they
+  were refused, and did not have the older terminal calls (`TCGETA`) at all.

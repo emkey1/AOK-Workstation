@@ -21,8 +21,7 @@ CFLAG = 'CSTOPB CREAD PARENB PARODD HUPCL CLOCAL CMSPAR CRTSCTS'.split()
 LFLAG = 'ISIG ICANON XCASE ECHO ECHOE ECHOK ECHONL NOFLSH TOSTOP ECHOCTL ECHOPRT ECHOKE FLUSHO PENDIN IEXTEN EXTPROC'.split()
 CC = 'VINTR VQUIT VERASE VKILL VEOF VTIME VMIN VSWTC VSTART VSTOP VSUSP VEOL VREPRINT VDISCARD VWERASE VLNEXT VEOL2'.split()
 # The ioctls whose argument is the same on both: renumbered only. The termios
-# ones (TCGETS ...) are converted by kernel/fs.c, and TCGETA's struct termio
-# is not offered.
+# ones (TCGETS ..., TCGETA ...) are converted by kernel/fs/io.inc.
 IOCTLS = '''TCSBRK TCXONC TCFLSH TIOCEXCL TIOCNXCL TIOCSCTTY TIOCGPGRP TIOCSPGRP TIOCOUTQ TIOCSTI TIOCGWINSZ
 TIOCSWINSZ TIOCMGET TIOCMBIS TIOCMBIC TIOCMSET TIOCGSOFTCAR TIOCSSOFTCAR FIONREAD TIOCLINUX TIOCCONS TIOCGSERIAL
 TIOCSSERIAL TIOCPKT FIONBIO TIOCNOTTY TIOCSETD TIOCGETD TCSBRKP TIOCSBRK TIOCCBRK TIOCGSID TIOCGRS485 TIOCSRS485
@@ -61,7 +60,7 @@ for n in CC:
     if n in v and v[n][0] < 19:
         cc[v[n][0]] = v[n][1]
 o.append('static const signed char ppc64_cc_to_gen[19] = {%s};\n\n' % ', '.join(str(x) for x in cc))
-for n in ('TCGETS', 'TCSETS', 'TCSETSW', 'TCSETSF'):
+for n in ('TCGETS', 'TCSETS', 'TCSETSW', 'TCSETSF', 'TCGETA', 'TCSETA', 'TCSETAW', 'TCSETAF'):
     o.append('#define PPC64_%s %#x\n' % (n, v[n][0]))
 o.append('\n#endif\n')
 print(''.join(o))

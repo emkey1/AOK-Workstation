@@ -28,11 +28,24 @@
 
 struct old_termio {
     unsigned short iflag, oflag, cflag, lflag;
+#if defined(__powerpc64__)
+    unsigned char line, cc[10];
+#else
     unsigned char line, cc[8];
+#endif
 };
+// TCGETA, and what sets it: now, once written, and with the input dropped.
+#if defined(__powerpc64__)
+#define TCGETA_N _IOR('t', 23, struct old_termio)
+static const unsigned long tcseta[] = {_IOW('t', 24, struct old_termio),
+    _IOW('t', 25, struct old_termio), _IOW('t', 28, struct old_termio)};
+#else
+#define TCGETA_N 0x5405
+static const unsigned long tcseta[] = {0x5406, 0x5407, 0x5408};
+#endif
 #define FIGETBSZ_N 0x2
 #define FIOQSIZE_N 0x5460
-#define FICLONE_N 0x40049409
+#define FICLONE_N _IOW(0x94, 9, int)   // powerpc spells it another way
 #define F_CREATED_QUERY_N 1028
 #define F_GET_RW_HINT_N 1035
 #define F_SET_RW_HINT_N 1036
@@ -123,19 +136,20 @@ static void terminal(void) {
         struct old_termio old, back;
         struct termios t;
         memset(&old, 0xee, sizeof(old));
-        rc = ran(ioctl(f, 0x5405, &old));
+        rc = ran(ioctl(f, TCGETA_N, &old));
         test_check(rc == 0, "%s: TCGETA %d", name, rc);
         tcgetattr(s, &t);
         test_check(old.iflag == (unsigned short) t.c_iflag && old.lflag == (unsigned short) t.c_lflag && old.cc[VINTR] == t.c_cc[VINTR] && old.cc[VEOF] == t.c_cc[VEOF],
             "%s: TCGETA's answer", name);
-        for (unsigned long n = 0x5406; n <= 0x5408; n++) {
+        for (int k = 0; k < 3; k++) {
+            unsigned long n = tcseta[k];
             old.lflag ^= ECHO;
             rc = ran(ioctl(f, n, &old));
             test_check(rc == 0, "%s: %#lx %d", name, n, rc);
-            test_check(ioctl(f, 0x5405, &back) == 0 && back.lflag == old.lflag, "%s: %#lx kept", name, n);
+            test_check(ioctl(f, TCGETA_N, &back) == 0 && back.lflag == old.lflag, "%s: %#lx kept", name, n);
         }
         old.lflag ^= ECHO;
-        ioctl(f, 0x5406, &old);
+        ioctl(f, tcseta[0], &old);
         test_check(ioctl(f, TIOCGETD, &v) == 0 && v == 0, "%s: TIOCGETD %d", name, v);
         v = 0;
         rc = ran(ioctl(f, TIOCSETD, &v));

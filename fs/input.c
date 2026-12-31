@@ -493,8 +493,8 @@ static int evdev_poll(struct fd *fd) {
     return types;
 }
 
-// ioctl numbers carry their direction, size, type and number. powerpc lays
-// them out differently: 13 bits of size, and three of direction above them.
+// ioctl numbers carry their direction, size, type and number. (powerpc lays
+// them out differently, and they come here as the others': ppc64_ioctl_to_gen.)
 struct evdev_ioc {
     unsigned dir, size, type, nr;
 };
@@ -502,17 +502,13 @@ struct evdev_ioc {
 #define IOC_WRITE_ 2u
 
 static struct evdev_ioc evdev_decode(unsigned cmd) {
-    struct evdev_ioc ioc = {.nr = cmd & 0xff, .type = (cmd >> 8) & 0xff};
-    if (current != NULL && current->abi == GUEST_ABI_PPC64) {
-        ioc.size = (cmd >> 16) & 0x1fff;
-        unsigned dir = cmd >> 29;
-        ioc.dir = (dir & 2 ? IOC_READ_ : 0) | (dir & 4 ? IOC_WRITE_ : 0);
-    } else {
-        ioc.size = (cmd >> 16) & 0x3fff;
-        unsigned dir = cmd >> 30;
-        ioc.dir = (dir & 2 ? IOC_READ_ : 0) | (dir & 1 ? IOC_WRITE_ : 0);
-    }
-    return ioc;
+    unsigned dir = cmd >> 30;
+    return (struct evdev_ioc) {
+        .dir = (dir & 2 ? IOC_READ_ : 0) | (dir & 1 ? IOC_WRITE_ : 0),
+        .size = (cmd >> 16) & 0x3fff,
+        .type = (cmd >> 8) & 0xff,
+        .nr = cmd & 0xff,
+    };
 }
 
 #define EVIOC_GRAB 0x90

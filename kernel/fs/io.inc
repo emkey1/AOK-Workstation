@@ -1132,6 +1132,14 @@ struct ppc64_termios_ {
 };
 static_assert(sizeof(struct ppc64_termios_) == 44, "ppc64 termios");
 
+// The older one, whose c_cc is the first ten of the above.
+struct ppc64_termio_ {
+    word_t iflag, oflag, cflag, lflag;
+    byte_t line;
+    byte_t cc[10];
+};
+static_assert(sizeof(struct ppc64_termio_) == 20, "ppc64 termio");
+
 static dword_t ppc64_map_bits(dword_t x, const struct ppc64_pair *t, size_t n, bool to_gen) {
     dword_t out = 0;
     for (size_t i = 0; i < n; i++)
@@ -1197,7 +1205,9 @@ static void gen_termios_to_ppc64(const struct termios2_ *g, struct ppc64_termios
 
 // A powerpc request as the generic one: the tty ones from the table, any
 // other _IOC re-encoded (direction NONE 1, READ 2, WRITE 4 against NONE 0,
-// WRITE 1, READ 2; the size from 13 bits to 14), the rest as they are.
+// WRITE 1, READ 2; the size from 13 bits to 14), the rest as they are. This is
+// the one place that does it: every fd_ops.ioctl gets the generic number, and
+// one that converted again took a read for a write.
 static dword_t ppc64_ioctl_to_gen(dword_t cmd) {
     for (size_t i = 0; i < sizeof(ppc64_tty_ioctls) / sizeof(ppc64_tty_ioctls[0]); i++)
         if (ppc64_tty_ioctls[i].ppc == cmd)
@@ -1209,11 +1219,16 @@ static dword_t ppc64_ioctl_to_gen(dword_t cmd) {
     return gdir << 30 | ((cmd >> 16) & 0x1fff) << 16 | (cmd & 0xffff);
 }
 
-// TCGETS and the TCSETS family through the termios2 calls, converted.
-// *handled says whether cmd was one of them.
+// TCGETS, TCGETA and the calls that set what they get, through the termios2
+// calls, converted. *handled says whether cmd was one of them.
 static int ppc64_termios_ioctl(struct fd *fd, dword_t cmd, guest_addr_t arg, bool *handled) {
     dword_t gen;
+    bool older = false;
     switch (cmd) {
+        case PPC64_TCGETA: gen = TCGETS2_; older = true; break;
+        case PPC64_TCSETA: gen = TCSETS2_; older = true; break;
+        case PPC64_TCSETAW: gen = TCSETSW2_; older = true; break;
+        case PPC64_TCSETAF: gen = TCSETSF2_; older = true; break;
         case PPC64_TCGETS: gen = TCGETS2_; break;
         case PPC64_TCSETS: gen = TCSETS2_; break;
         case PPC64_TCSETSW: gen = TCSETSW2_; break;
@@ -1223,22 +1238,46 @@ static int ppc64_termios_ioctl(struct fd *fd, dword_t cmd, guest_addr_t arg, boo
             return 0;
     }
     *handled = true;
+    int denied = landlock_check_ioctl(fd, gen);
+    if (denied < 0)
+        return denied;
     if (fd->ops->ioctl_size == NULL || fd->ops->ioctl_size(gen) != sizeof(struct termios2_))
         return _ENOTTY;
     struct termios2_ t2;
     struct ppc64_termios_ pt;
-    if (gen == TCGETS2_) {
+    struct ppc64_termio_ old;
+    if (older && gen != TCGETS2_ && user_get(arg, old))
+        return _EFAULT;
+    if (older || gen == TCGETS2_) {
         memset(&t2, 0, sizeof(t2));
-        int err = fd->ops->ioctl(fd, gen, &t2);
+        int err = fd->ops->ioctl(fd, TCGETS2_, &t2);
         if (err < 0)
             return err;
         gen_termios_to_ppc64(&t2, &pt);
-        if (user_put(arg, pt))
-            return _EFAULT;
-        return err;
     }
-    if (user_get(arg, pt))
+    if (gen == TCGETS2_) {
+        if (!older)
+            return user_put(arg, pt) ? _EFAULT : 0;
+        memset(&old, 0, sizeof(old));
+        old.iflag = (word_t) pt.iflag;
+        old.oflag = (word_t) pt.oflag;
+        old.cflag = (word_t) pt.cflag;
+        old.lflag = (word_t) pt.lflag;
+        old.line = pt.line;
+        memcpy(old.cc, pt.cc, sizeof(old.cc));
+        return user_put(arg, old) ? _EFAULT : 0;
+    }
+    if (older) {
+        // The low halves of the flags; what it cannot hold stays as it is.
+        pt.iflag = (pt.iflag & 0xffff0000u) | old.iflag;
+        pt.oflag = (pt.oflag & 0xffff0000u) | old.oflag;
+        pt.cflag = (pt.cflag & 0xffff0000u) | old.cflag;
+        pt.lflag = (pt.lflag & 0xffff0000u) | old.lflag;
+        pt.line = old.line;
+        memcpy(pt.cc, old.cc, sizeof(old.cc));
+    } else if (user_get(arg, pt)) {
         return _EFAULT;
+    }
     ppc64_termios_to_gen(&pt, &t2);
     return fd->ops->ioctl(fd, gen, &t2);
 }
