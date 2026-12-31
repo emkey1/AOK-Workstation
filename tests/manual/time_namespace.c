@@ -241,6 +241,11 @@ static void *other_thread(void *arg) {
     return NULL;
 }
 
+static int vforked(void *arg) {
+    (void) arg;
+    return at(CLOCK_MONOTONIC).tv_sec - before[1] < 200 ? 0 : 1;
+}
+
 static void unshare_time(char **argv) {
     unsigned long first = own_ns();
     int outside = open("/proc/self/ns/time", O_RDONLY | O_CLOEXEC);
@@ -262,9 +267,10 @@ static void unshare_time(char **argv) {
     pthread_join(t, NULL);
 
     // In its parent's address space a child is in its parent's namespace.
-    pid_t pid = vfork();
-    if (pid == 0)
-        _exit(at(CLOCK_MONOTONIC).tv_sec - before[1] < 200 ? 0 : 1);
+    // Through clone: musl's vfork is a fork where it has no assembly for one
+    // (powerpc), and a fork does go to the new one.
+    static char stack[65536] __attribute__((aligned(16)));
+    pid_t pid = clone(vforked, stack + sizeof(stack), CLONE_VM | CLONE_VFORK | SIGCHLD, NULL);
     reap("vfork child's clock", pid);
     ck("a vfork does not use it", put(OFFSETS, "monotonic 1000 0\n"), 17);
 

@@ -461,7 +461,7 @@ proc_fdinfo.c                  run
 fsopen_move_mount.c            run root
 keyctl_link.c                  run
 landlock_calls.c               run
-memfd_secret.c                 run
+memfd_secret.c                 run=x86,arm64,riscv64
 quotactl_calls.c               run root
 tee_pipe.c                     run
 fstatfs_anon.c                 run

@@ -35,3 +35,8 @@
 - **Gamepads, `ntsync` and old terminal programs work on ppc64le.** That processor numbers its
   device requests its own way. AOK translated the gamepad's and `ntsync`'s twice, so they
   were refused, and did not have the older terminal calls (`TCGETA`) at all.
+- **Programs that write their own code run the new code on ppc64le.** AOK ignored the
+  instruction by which such a program (a JavaScript engine, say) announces that it wrote
+  code over code, and went on running what was there before. Reading the processor's clock
+  is also in order between threads now: one could see a time older than another had just
+  passed it.

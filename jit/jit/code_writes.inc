@@ -7,8 +7,9 @@
 // ---- x86 self-modifying code ----------------------------------------------
 //
 // x86 has no instruction-cache maintenance: a store to code is seen by the
-// next fetch, and programs rely on it (tests/manual/modify.c). arm64 and
-// riscv64 guests have to say so (arm64_ic_ivau, riscv64_fence_i below).
+// next fetch, and programs rely on it (tests/manual/modify.c). arm64, riscv64
+// and ppc64 guests have to say so (arm64_ic_ivau, riscv64_fence_i and
+// ppc64_icbi below).
 //
 // A store drops a page's blocks only on the TLB write MISS path (mmu_translate
 // -> mem_ptr -> jit_invalidate_page). Once a TLB entry is writable, later
@@ -486,6 +487,13 @@ void arm64_ic_ivau(struct tlb *tlb, uint64_t addr) {
     struct jit *jit = tlb->mmu->jit;
     if (jit != NULL)
         jit_invalidate_page(jit, PAGE(addr));
+}
+
+// icbi from the ppc64 guest (guest-ppc64/memory.S), for the same reason. It
+// says one 128-byte block, and AT_HWCAP does not offer ICACHE_SNOOP, by which
+// a program would take one icbi to do for any range.
+void ppc64_icbi(struct tlb *tlb, uint64_t addr) {
+    arm64_ic_ivau(tlb, addr);
 }
 
 // riscv64 FENCE.I (guest-riscv64/core.S's fence_i gadget): same bug class

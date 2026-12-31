@@ -48,6 +48,17 @@ static size_t make(unsigned char *p, unsigned n) {
     return sizeof code;
 }
 
+// Say that code was written there. gcc's __builtin___clear_cache makes nothing
+// at all on powerpc, so there it is what the Power ISA asks for.
+static void code_written(unsigned char *p, size_t size) {
+#ifdef __powerpc64__
+    __asm__ volatile("dcbst 0,%0\n\tsync\n\ticbi 0,%0\n\tsync\n\tisync" : : "r" (p) : "memory");
+    (void) size;    // less than a cache block, and the slots are aligned to one
+#else
+    __builtin___clear_cache((char *) p, (char *) p + size);
+#endif
+}
+
 static void *rewrite(void *arg) {
     unsigned char *page = arg;
     long done = 0;
@@ -55,7 +66,7 @@ static void *rewrite(void *arg) {
         unsigned n = (unsigned) (done * 7 % 2047);
         unsigned char *p = page + done % SLOTS * 128;
         size_t size = make(p, n);
-        __builtin___clear_cache((char *) p, (char *) p + size);
+        code_written(p, size);
         int (*volatile f)(void) = (int (*)(void)) (uintptr_t) p;
         if (f() != (int) n)
             wrong++;

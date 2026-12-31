@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/ioctl.h>
+#include <termios.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
@@ -369,6 +370,11 @@ static void device_ioctls(void) {
     test_check(before >= 0 && fd >= 0, "open: %s", strerror(errno));
     test_check_eq("an ioctl", E(ioctl(fd, TIOCGPTN, &n)), EACCES);
     test_check_eq("an unknown one", E(ioctl(fd, 0x12345678, &n)), EACCES);
+    // (On powerpc these two are converted on the way in, and were let through.)
+    struct termios t;
+    test_check_eq("tcgetattr", E(tcgetattr(fd, &t)), EACCES);
+    memset(&t, 0, sizeof(t));
+    test_check_eq("tcsetattr", E(tcsetattr(fd, TCSANOW, &t)), EACCES);
     test_check_eq("FIONBIO", E(ioctl(fd, FIONBIO, &n)), 0);
     test_check_eq("FIOCLEX", E(ioctl(fd, FIOCLEX)), 0);
     test_check_eq("on one from before", E(ioctl(before, TIOCGPTN, &n)), 0);

@@ -50,7 +50,7 @@
     _(stfd) _(stfdx) _(stfdu) _(stfdux) _(stfs) _(stfsx) _(stfsu) _(stfsux) _(stfiwx) \
     _(lxvd2x) _(lxvw4x) _(lvx) _(stxvd2x) _(stxvw4x) _(stvx) _(lxvdsx) \
     _(stvebx) _(stvehx) _(stvewx) _(lvsl) _(lvsr) \
-    _(dcbz) _(sync) \
+    _(dcbz) _(icbi) _(sync) \
     _(lbarx) _(lharx) _(lwarx) _(ldarx) _(stbcx) _(sthcx) _(stwcx) _(stdcx) \
     _(fadd) _(fsub) _(fmul) _(fdiv) _(fadds) _(fsubs) _(fmuls) _(fdivs) \
     _(xsmaxdp) _(xsmindp) \
@@ -499,7 +499,10 @@ static int gen_op31(struct gen_state *state, uint32_t insn) {
             return 1;
         case 54: case 86: case 246: case 278: // dcbst, dcbf, dcbtst, dcbt
             return 1;
-        case 982: // icbi: the JIT sees code written through the TLB's write path
+        case 982: // icbi: as for arm64's IC IVAU, the one sign that code was rewritten
+            emit(state, G(icbi));
+            emit(state, gpr0(ra));
+            emit(state, gpr(rb));
             return 1;
         case 4: // tw: TO 31 is trap, TO 0 nothing
         case 68: // td
@@ -527,7 +530,10 @@ static int gen_op19(struct gen_state *state, uint32_t insn, guest_addr_t next) {
         case 0: // mcrf
             two(state, G(mcrf), crf(ppc_bf(insn)), crf(ppc_bfa(insn)));
             return 1;
-        case 150: // isync
+        // isync: icbi has dropped the code by now, and mftb orders itself. An
+        // acquire load is a load, a branch on it and this, and the branch is
+        // where the order comes from (ppc64_chain's dmb).
+        case 150:
             return 1;
         case 257: g = G(crand); goto crop;
         case 449: g = G(cror); goto crop;

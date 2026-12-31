@@ -26,7 +26,7 @@ static const long results[] = {
     0, 1, 5, -1, -4, -11, -14, -38, -72, -85, -512, -513, -514, -516, -4094, -4095, -4096,
 };
 
-#if defined(__x86_64__) || defined(__i386__) || defined(__aarch64__) || defined(__riscv)
+#if defined(__x86_64__) || defined(__i386__) || defined(__aarch64__) || defined(__riscv) || defined(__powerpc64__)
 static volatile sig_atomic_t handled;
 
 static void handler(int sig, siginfo_t *info, void *context) {
@@ -40,6 +40,8 @@ static void handler(int sig, siginfo_t *info, void *context) {
     uc->uc_mcontext.pc += 4;
 #elif defined(__riscv)
     uc->uc_mcontext.__gregs[0] += 4;
+#elif defined(__powerpc64__)
+    uc->uc_mcontext.gp_regs[32] += 4;
 #endif
 }
 
@@ -168,6 +170,37 @@ static void round_with(long result) {
         : "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "t0", "t1", "t2", "t3", "t4", "t5",
           "t6", "memory");
     compare(result, names, want, got, NREGS);
+}
+#elif defined(__powerpc64__)
+// A system call that fails says so in cr0's SO bit there, and gives the number
+// positive: so the bit is set in every other round, whatever r3 holds.
+#define NREGS 13
+static const char *const names[NREGS] = {
+    "r3", "r0", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "ctr", "cr",
+};
+#define EACH(op, at) \
+    op " 4, 16(" at ")\n\t"  op " 5, 24(" at ")\n\t"  op " 6, 32(" at ")\n\t"  \
+    op " 7, 40(" at ")\n\t"  op " 8, 48(" at ")\n\t"  op " 9, 56(" at ")\n\t"  \
+    op " 10, 64(" at ")\n\t" op " 11, 72(" at ")\n\t" op " 12, 80(" at ")\n\t"
+static void round_with(long result) {
+    static int rounds;
+    unsigned long want[NREGS], got[NREGS];
+    for (int i = 1; i < NREGS; i++)
+        want[i] = 0x1111111111111111ul * (unsigned long) i;
+    int failed = rounds++ & 1;
+    want[0] = (unsigned long) (failed ? -result : result);
+    want[12] = failed ? 0x12481248 : 0x24812481;
+    register unsigned long *w __asm__("r14") = want, *g __asm__("r15") = got;
+    __asm__ volatile(
+        "ld 0, 88(14)\n\tmtctr 0\n\t"  "ld 0, 96(14)\n\tmtcr 0\n\t"
+        EACH("ld", "14") "ld 3, 0(14)\n\t" "ld 0, 8(14)\n\t"
+        "trap\n\t"
+        "std 3, 0(15)\n\t" "std 0, 8(15)\n\t" EACH("std", "15")
+        "mfctr 0\n\tstd 0, 88(15)\n\t" "mfcr 0\n\tstd 0, 96(15)\n\t"
+        : : "r" (w), "r" (g)
+        : "r0", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "ctr", "memory",
+          "cr0", "cr1", "cr2", "cr3", "cr4", "cr5", "cr6", "cr7");
+    compare((long) want[0], names, want, got, NREGS);
 }
 #endif
 

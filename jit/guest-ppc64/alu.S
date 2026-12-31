@@ -909,13 +909,17 @@ crop crorc, orc_
 
 // mftb, mfspr 268/269: the host's virtual counter, whose frequency
 // /proc/cpuinfo's "timebase" line gives. [rd]; mftbu takes the high word.
+// The ISB is host_counter_ns's (gadgets-generic.h): without it a thread read a
+// time older than one another had already handed it.
 .gadget mftb
     ldr x9, [_ip]
+    isb
     mrs x10, cntvct_el0
     str x10, [_cpu, x9]
     gret 1
 .gadget mftbu
     ldr x9, [_ip]
+    isb
     mrs x10, cntvct_el0
     lsr x10, x10, #32
     str x10, [_cpu, x9]

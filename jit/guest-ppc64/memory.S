@@ -317,6 +317,18 @@ ppc64_bytes_down:
     gret
     write_bullshit 1024, dcbz
 
+// icbi: drop what was translated from the page of that address. [ra][rb]
+.gadget icbi
+    ldp x9, x10, [_ip], #16
+    ea x
+    save_c
+    sub x0, _tlb, #TLB_entries
+    mov x1, x7
+    bl NAME(ppc64_icbi)
+    restore_c
+    gret
+.extern ppc64_icbi
+
 // sync, lwsync, eieio: guest threads run on host threads, so a real barrier
 .gadget sync
     dmb ish

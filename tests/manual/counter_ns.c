@@ -1,6 +1,7 @@
 // counter_ns.c -- the guest's cycle counter: x86 RDTSC (i386: EDX:EAX; amd64:
 // RAX/RDX, their upper halves zero), arm64 MRS CNTVCT_EL0 with CNTFRQ_EL0, or
-// riscv64 rdtime (cycle and instret read the same counter under AOK).
+// riscv64 rdtime (cycle and instret read the same counter under AOK); ppc64
+// mftb, at the rate /proc/cpuinfo gives as its timebase.
 // AOK makes it the host's system counter in nanoseconds (gadgets-generic.h
 // host_counter_ns), so: read in order (LFENCE; RDTSC, ISB; MRS, as Linux's
 // ordered reads are -- without the fence real hardware fails the next check
@@ -37,6 +38,10 @@ static uint64_t counter(void) {
     if (access("/proc/ish", F_OK) == 0 && (c < v || i < c))
         return 0;                      // under AOK all three are the one counter, read in order
     return v;
+#elif defined(__powerpc64__)
+    uint64_t v;
+    __asm__ volatile("isync\n mfspr %0, 268" : "=r"(v) :: "memory");
+    return v;
 #else
     return 0;
 #endif
@@ -46,6 +51,16 @@ static uint64_t freq(void) {
     uint64_t f;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
     return f;
+#elif defined(__powerpc64__)
+    static unsigned long long f;
+    char line[256];
+    FILE *info = f == 0 ? fopen("/proc/cpuinfo", "r") : NULL;
+    while (info != NULL && fgets(line, sizeof(line), info) != NULL)
+        if (sscanf(line, "timebase : %llu", &f) == 1)
+            break;
+    if (info != NULL)
+        fclose(info);
+    return f != 0 ? f : 1;             // none given
 #else
     return 1000000000ull;
 #endif
@@ -73,8 +88,8 @@ static void *passer(void *arg) {
 }
 
 int main(void) {
-#if !defined(__x86_64__) && !defined(__i386__) && !defined(__aarch64__) && !defined(__riscv)
-    printf("counter_ns: SKIP (x86, arm64 and riscv64 only)\n");
+#if !defined(__x86_64__) && !defined(__i386__) && !defined(__aarch64__) && !defined(__riscv) && !defined(__powerpc64__)
+    printf("counter_ns: SKIP (no counter written down for this architecture)\n");
     return 0;
 #endif
     // one thread: never backwards, and never stuck for a million reads
@@ -107,6 +122,8 @@ int main(void) {
     int rate_known = 1;
     if (aok)
         CHECK(freq() == 1000000000ull, "CNTFRQ %llu, want 1 GHz", (unsigned long long) freq());
+#elif defined(__powerpc64__)
+    int rate_known = aok || freq() != 1;   // qemu-user shows its host's cpuinfo
 #else
     int rate_known = aok;
 #endif
