@@ -241,7 +241,7 @@ ninja -C build
 아래의 경로를 `execve` 하면 게스트 이미지를 적재하는 대신 AOK-Workstation 내부의 함수로
 디스패치되며, 호출한 쪽은 그 차이를 알 수 없습니다. `/AOK/native` 에는
 레지스트리(`kernel/native.c`)에 등록된 프로그램마다 항목이 하나씩 있고 —
-`smallclue`, `sudo`, `su`, `passwd`, `motepad`, `ktop`, `wl-present`, `transcode`, `bmm`,
+`smallclue`, `sudo`, `su`, `passwd`, `motepad`, `ktop`, `wl-present`, `transcode`, `login-records`, `bmm`,
 `bmt`, `rust-probe`, `hx`, `bash`, `zsh`, `zsh-multio`, `dash`, `sh`, 각각 빌드에
 포함된 경우에만 — 나머지는 모두 그중 하나를 가리키는 심볼릭 링크입니다. busybox 와 똑같이 링크
 이름이 애플릿을 고릅니다:

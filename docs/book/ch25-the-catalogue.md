@@ -16,6 +16,7 @@ them:
 | `bash` | GNU bash, behind a build option that is off since 556 (Chapter 26) |
 | `zsh` | zsh, on by default |
 | `zsh-multio` | the byte pump behind zsh's MULTIOS redirections |
+| `login-records` | started by the app when a distribution boots: keeps the app's terminals in `/run/utmp`, which the boot scripts empty |
 | `dash`, `sh` | dash, on by default; `sh` is the same program by its POSIX name |
 | `rust-probe` | exercises the Rust-on-the-shim path |
 | `bmm`, `bmt` | the `/AOK/tools` benchmarks, as native programs |

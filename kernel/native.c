@@ -156,6 +156,11 @@ int native_transcode_main(int argc, char *const argv[], char *const envp[]);
 // for the same reason motepad is: one C file, no dependency beyond the shim.
 int native_ktop_main(int argc, char *const argv[], char *const envp[]);
 
+// Puts the app's terminals back into /run/utmp when the guest's boot scripts
+// have emptied it (kernel/native_login_records.c).
+int native_login_records_main(int argc, char *const argv[], char *const envp[]);
+char *native_login_records_ckpt_dump(void);
+
 static const struct native_program native_programs[] = {
     { .name = "smallclue", .main = smallclue_real_main },
     // Setuid-root, unlike the multicall entry above -- see native_suid_applet
@@ -171,6 +176,8 @@ static const struct native_program native_programs[] = {
     { .name = "ktop", .main = native_ktop_main },
     { .name = "wl-present", .main = native_wlpresent_main },
     { .name = "transcode", .main = native_transcode_main },
+    { .name = "login-records", .main = native_login_records_main,
+      .ckpt_dump = native_login_records_ckpt_dump },
     // The /AOK/tools benchmarks, so the same workload can be timed with and
     // without emulation. kernel/native_bench.c explains what that comparison
     // is, and what it is not.

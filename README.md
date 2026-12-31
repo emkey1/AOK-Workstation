@@ -241,7 +241,7 @@ A native program is host code compiled into the app. `execve` of a path under
 `/AOK/native` dispatches to a function inside AOK-Workstation rather than loading a
 guest image, and the caller cannot tell the difference. `/AOK/native` holds one
 entry per program in the registry (`kernel/native.c`) — `smallclue`, `sudo`,
-`su`, `passwd`, `motepad`, `ktop`, `wl-present`, `transcode`, `bmm`, `bmt`, `rust-probe`,
+`su`, `passwd`, `motepad`, `ktop`, `wl-present`, `transcode`, `login-records`, `bmm`, `bmt`, `rust-probe`,
 `hx`, `bash`, `zsh`, `zsh-multio`, `dash`, `sh`, each present only when the
 build includes it — and everything
 else is a symlink to one of those, the link name selecting the applet exactly as

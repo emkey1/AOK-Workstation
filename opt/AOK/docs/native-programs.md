@@ -13,7 +13,7 @@ You reach them through `/AOK/native`:
 
 ```sh
 ls /AOK/native
-# bmm  bmt  dash  hx  ktop  motepad  passwd  rust-probe  sh  smallclue  su  sudo  transcode  wl-present  zsh  zsh-multio
+# bmm  bmt  dash  hx  ktop  login-records  motepad  passwd  rust-probe  sh  smallclue  su  sudo  transcode  wl-present  zsh  zsh-multio
 ```
 
 What is actually there depends on how the build was configured, so read the
@@ -131,6 +131,7 @@ diagnostic rather than a program.
 | `/AOK/native/zsh` | zsh, with fork-by-relaunch; `zsh --version` for the exact one. The only native program that can describe its own state, so the only one a [suspend](suspend.md) brings back where it was |
 | `/AOK/native/dash`, `/AOK/native/sh` | dash, the POSIX shell most scripts are written against. BSD-licensed. Its fork-by-relaunch hands the child the parse *tree* rather than the command text, so quoting cannot be lost on the way. Your `/bin/sh` is untouched — but see [native-setup.md](native-setup.md), since the link step is what makes a bare `sh` mean this shell |
 | `/AOK/native/zsh-multio` | a helper for zsh's MULTIOS redirections, which need a process that is not the shell to hold the descriptors |
+| `/AOK/native/login-records` | started by the app when a distribution boots, and gone ten minutes later: it puts the app's terminals back into `/run/utmp`, which the distribution's boot scripts empty, so that `who` and `w` list them |
 | `/AOK/native/motepad` | a modeless terminal text editor, the counterpart to Workspace's MotePad applet — see [motepad.md](motepad.md) |
 | `/AOK/native/ktop` | the process viewer, with no build step — the same source that ships at `/AOK/tools/ktop`, compiled as host code. See [ktop.md](ktop.md) |
 | `/AOK/native/hx` | [helix](https://helix-editor.com), a modal editor with syntax highlighting and multiple selections. MPL-2.0, so like bash it has a build switch; registered as `hx`, which is what helix calls itself. Its grammars and themes are served from `/AOK/native/libs` |

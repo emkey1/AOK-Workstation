@@ -289,7 +289,7 @@ static void link_everything(struct link_set *made) {
             continue;
         const char *name = prog->name;
         if (strcmp(name, "smallclue") == 0 || strcmp(name, "rust-probe") == 0 ||
-            strcmp(name, "zsh-multio") == 0)
+            strcmp(name, "zsh-multio") == 0 || strcmp(name, "login-records") == 0)
             continue;
         char target[MAX_PATH], link[MAX_PATH];
         snprintf(target, sizeof(target), NATIVE_DIR "%s", name);

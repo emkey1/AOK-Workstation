@@ -106,9 +106,10 @@ ALSO_DIR=/usr/local/bin
 #   rust-probe   a diagnostic that exercises the Rust/kqueue path, not a
 #                command anybody types
 #   zsh-multio   an internal variant of zsh, not a second shell
+#   login-records  the app's own helper at boot, not a command anybody types
 #   smallclue    the multicall binary itself; its applets are linked by name
 #                further down, and a `smallclue` link would just be the banner
-PROGRAMS_EXCLUDED="smallclue rust-probe zsh-multio"
+PROGRAMS_EXCLUDED="smallclue rust-probe zsh-multio login-records"
 # Which of them becomes the login shell. Empty means "decide below", and the
 # decision is resolve_native_shell's: prefer zsh when it is there, otherwise
 # bash. It is written out there rather than here, so read it there -- this

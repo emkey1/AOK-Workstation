@@ -230,7 +230,7 @@ ninja -C build
 原生程序是编译进应用内部的宿主代码。对 `/AOK/native` 下的路径执行 `execve`，不会去
 加载一个客户机镜像，而是直接分发到 AOK-Workstation 内部的一个函数，调用方察觉不到区别。
 `/AOK/native` 中每个注册表（`kernel/native.c`）里的程序各占一项 —— `smallclue`、
-`sudo`、`su`、`passwd`、`motepad`、`ktop`、`wl-present`、`transcode`、`bmm`、`bmt`、`rust-probe`、
+`sudo`、`su`、`passwd`、`motepad`、`ktop`、`wl-present`、`transcode`、`login-records`、`bmm`、`bmt`、`rust-probe`、
 `hx`、`bash`、`zsh`、`zsh-multio`、`dash`、`sh`，各自仅在构建包含它时才存在 —— 其余全是
 指向它们的符号链接，和 busybox 一样由链接名选择 applet：
 

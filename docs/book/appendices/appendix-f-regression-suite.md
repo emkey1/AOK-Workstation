@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-914 C programs in `tests/manual/`, of which **848 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+915 C programs in `tests/manual/`, of which **849 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -364,6 +364,7 @@ does not say what it is for.
 | `native_less.c` | yes | The built-in less takes its options as less does, from $LESS too, where the dash of the first one may be left out: systemd runs its pager with... |
 | `native_libc_state.c` | yes | native_libc_state.c -- native programs each have their own rand() stream. |
 | `native_ln.c` | yes | native_ln.c -- SmallCLUE's ln against GNU coreutils 9's behaviour. |
+| `native_login_keep.c` | yes | The app's terminals stay in /run/utmp while a distribution boots. |
 | `native_login_records.c` | yes | The native programs read login records in the layout the guest's glibc writes: 400 bytes with 64-bit times on arm64, 384 with 32-bit times on the... |
 | `native_motepad.c` | yes | native_motepad.c -- the terminal text editor, driven through a pty. |
 | `native_net_options.c` | yes | The native ping and wget take the options Linux scripts pass them. |

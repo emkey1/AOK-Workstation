@@ -595,6 +595,7 @@ DEFAULT_TARGETS = ("build/libsmallclue.a", "build/libnextvi.a", "build/libgit2.a
                    # both pass today, so this is a gate against the next edit,
                    # not a backlog.
                    "build/libmotepad.a", "build/libktop.a",
+                   "build/libloginrecords.a",
                    # Optional -- present only when the Rust native program is
                    # configured. main() drops targets that do not exist, so a
                    # build without cargo checks the rest and says nothing.

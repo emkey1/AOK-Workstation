@@ -18,6 +18,9 @@
 
 ## Fixed
 
+- **`who` and `w` list the app's own terminal on Devuan.** The terminal opens while Devuan is
+  still starting, and its boot scripts then empty the list of who is logged in, so you were
+  missing from it until you logged in again. The app puts you back now.
 - **`systemctl` and `git` show colours and links in the built-in `less`.** Both pass `less`
   its options in a form it did not know, so the page was full of `^[[0;1;32m` and
   `^[]8;;file://`, long lines wrapped and pushed the top away, and a page with room to

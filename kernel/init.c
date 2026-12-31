@@ -632,6 +632,17 @@ int guest_process_spawn_user(const char *user, const char *command, const char *
     return 0;
 }
 
+int guest_program_start(const char *const *args, int argc) {
+    if (args == NULL || argc < 1)
+        return _EINVAL;
+    int null_fds[3];
+    for (int i = 0; i < 3; i++)
+        null_fds[i] = open("/dev/null", i == 0 ? O_RDONLY : O_WRONLY);
+    dword_t pid = 0;
+    bool own_pgroup = false;
+    return spawn_guest_child(args, argc, NULL, null_fds[0], null_fds[1], null_fds[2], &pid, &own_pgroup, NULL);
+}
+
 static void capture_child_kill(dword_t child_pid, bool own_pgroup);
 
 void guest_process_stop(struct guest_process *process) {

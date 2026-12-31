@@ -73,11 +73,11 @@ trips a package up, `--target-only` keeps everything in
 of ours is replaced without `--force`.
 
 It enumerates `/AOK/native` rather than
-naming them, so a program this build does not have is simply absent. Three names
+naming them, so a program this build does not have is simply absent. Four names
 are deliberately left out: `smallclue` itself (its applets are linked by name,
 so a bare `smallclue` link would only print the banner), `zsh-multio` (an
-internal helper, not a second shell), and `rust-probe` (a diagnostic nobody
-types). Exclusion there is not a judgement about whether the program works.
+internal helper, not a second shell), `login-records` (the app's own helper at
+boot), and `rust-probe` (a diagnostic nobody types). Exclusion there is not a judgement about whether the program works.
 
 Look before you leap — `--list` changes nothing and prints exactly what would
 happen:

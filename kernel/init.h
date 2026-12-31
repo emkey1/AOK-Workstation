@@ -111,6 +111,10 @@ struct guest_process {
 };
 int guest_process_spawn_user(const char *user, const char *command, const char *env,
                              struct guest_process *process);
+// A guest program of the app's own that is left to run and nobody talks to: its
+// standard streams are /dev/null, and init reaps it. args[0] is its path.
+// Returns 0 or a negative errno. Same threading rule as spawn.
+int guest_program_start(const char *const *args, int argc);
 // SIGKILLs the process and everything it started, closes the host ends and
 // reaps it (bounded to about three seconds). Same threading rule as spawn.
 void guest_process_stop(struct guest_process *process);

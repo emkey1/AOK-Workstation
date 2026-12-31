@@ -512,6 +512,11 @@ static void BootEmptyRun(void) {
     generic_mkdirat(AT_PWD, "/run", 0755);
     generic_unlinkat(AT_PWD, "/var/run");
     generic_symlinkat("/run", AT_PWD, "/var/run");
+    // login records nobody in a file that is not there, and the terminal's
+    // login can come before the boot script that makes it.
+    struct fd *utmp = generic_open("/run/utmp", O_WRONLY_ | O_CREAT_, 0644);
+    if (!IS_ERR(utmp))
+        fd_close(utmp);
     empty_dev_shm();
 }
 
@@ -1190,6 +1195,17 @@ static void BootStartSwap(BOOL swapEnabled, NSInteger swapSizeMB) {
                                              @"running": @(swap_enabled())}];
 }
 
+// A distribution's boot scripts empty /run/utmp, and the login of a terminal
+// that was opened beside init goes with it: login-records puts it back.
+static void BootKeepLoginRecords(void) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        static const char *const args[] = {"/AOK/native/login-records"};
+        int err = guest_program_start(args, 1);
+        if (err < 0)
+            printk("WARNING: could not start login-records: %d\n", err);
+    });
+}
+
 // init on the console: the configured boot command, or the fallback console.
 // 0, or the failure recorded.
 static intptr_t BootStartInit(NSString *bootRoot, NSString *guestABI, BOOL swapEnabled, NSInteger swapSizeMB) {
@@ -1437,6 +1453,8 @@ static intptr_t BootStartInit(NSString *bootRoot, NSString *guestABI, BOOL swapE
     err = BootStartInit(bootRoot, guestABI, swapEnabled, swapSizeMB);
     if (err < 0)
         return err;
+    if (!nativeRoot && !bootUsesNativeFakeInit)
+        BootKeepLoginRecords();
     } @finally {
         ISHAppGroupReleaseLock(rootLockFd);
     }

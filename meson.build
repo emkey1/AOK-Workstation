@@ -945,6 +945,14 @@ libtranscode = static_library('transcode', 'kernel/native_transcode.c',
         '-include', meson.current_source_dir() / 'kernel/native_libc.h',
     ])
 
+# login-records, on the same terms. SmallCLUE's utmp_rec.c does its reading and
+# writing, so the record layout is in one place.
+libloginrecords = static_library('loginrecords', 'kernel/native_login_records.c',
+    include_directories: [includes, smallclue_includes],
+    c_args: ish_c_args + [
+        '-include', meson.current_source_dir() / 'kernel/native_libc.h',
+    ])
+
 # ktop, on the same terms as motepad and from the SAME source file the guest
 # gets at /AOK/tools/ktop/ktop.c -- compiled a second time as host code rather
 # than copied, so /AOK/native/ktop cannot drift from the source the docs tell
@@ -1001,7 +1009,7 @@ liblwip = static_library('lwip', files(
 
 libish = library('ish', src,
     objects: librustnative,
-    link_whole: [libsmallclue, libnextvi, libbash, libzsh, libdash, libdash_aok, libopenssh, libmotepad, libktop, libwlpresent, libtranscode, liblwip] + libopenssh_special + libcurlshim + liblibgit2 + virgl_libs,
+    link_whole: [libsmallclue, libnextvi, libbash, libzsh, libdash, libdash_aok, libopenssh, libmotepad, libktop, libwlpresent, libtranscode, libloginrecords, liblwip] + libopenssh_special + libcurlshim + liblibgit2 + virgl_libs,
     include_directories: [includes, lwip_includes], c_args: ish_c_args)
 # SecureTransport, for libgit2's HTTPS (the app links it in app/App.xcconfig).
 libgit2_deps = have_libgit2 and not meson.is_cross_build() ? \
