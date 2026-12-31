@@ -25,7 +25,7 @@
 //     them, the slot's; and when a body between took a slow path that calls
 //     out (a TLB miss, a page crossing) or faulted.
 //
-// The separator is `csel x9, x9, x9, eq`: a gadget with no body in frag.h, so
+// The separator is `clrex`: a gadget with no body in frag.h and no operands, so
 // a run stops at it. (A nop puts nothing in the stream and keeps nothing
 // apart.) Every run here is between two of them, and so is every instruction
 // around it, and the cases use only caller-saved registers, so the compiler
@@ -63,7 +63,7 @@
 #if defined(__aarch64__)
 
 #define PG 4096
-#define SEP "csel x9, x9, x9, eq\n"
+#define SEP "clrex\n"
 #define CASEFN __attribute__((noinline, section("stitch_cases")))
 extern char __start_stitch_cases[], __stop_stitch_cases[];
 
@@ -188,7 +188,7 @@ struct st { uint64_t a, b, c, nzcv, p, mem[6]; };
                          :: "r"(s) : VCLOBBERS); \
     }
 #define VCLOBBERS "x3", "x4", "x5", "x6", "x7", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", \
-    "v0", "cc", "memory"
+    "v0", "v1", "v2", "v3", "v4", "cc", "memory"
 
 // 64-bit ALU, immediates and shifted registers
 #define R_alu64(I, T) I("add x13, x17, #5") I("sub x3, x13, x17") I("eor x13, x13, x3, lsl #3") \
@@ -241,8 +241,8 @@ struct st { uint64_t a, b, c, nzcv, p, mem[6]; };
 // forwarding: the same two gadgets forwarding into the first operand, the
 // second, and neither (the table has all three); then a 32-bit result into a
 // 64-bit read and back; then past a store, which leaves nothing to forward.
-// (Register 31 never reaches a body that forwards: the translator sends it to
-// the generic gadgets.)
+// (Register 31 reaches a body as a slot of its own, one that holds 0 or one
+// nothing reads: R_xzr.)
 #define R_fwshape(I, T) I("add x13, x17, #5") I("sub x3, x13, x17") T(SEP "str x3, [x5, #40]\n" SEP) \
     I("add x13, x17, #7") I("sub x3, x17, x13") T(SEP "str x3, [x5, #32]\n" SEP) \
     I("add x13, x17, #9") I("sub x3, x10, x17") T(SEP "str x3, [x5, #24]\n" SEP) \
@@ -299,6 +299,55 @@ struct st { uint64_t a, b, c, nzcv, p, mem[6]; };
     I("add x13, x17, #5") I("add x3, x17, #7") I("ldr x10, [x16]") I("add x13, x13, x3") \
     I("str x13, [x16, #8]") I("eor x3, x3, x13") I("ldr x10, [x9]") I("add x13, x13, x3") I("add x3, x3, x10")
 
+// ---- what compiled Java is made of
+// scalar floating point: a result forwarded into either operand, both, the addend
+// of a multiply-add, and read from the slot from further back
+#define R_fp64(I, T) I("scvtf d1, x17") I("fmul d2, d1, d1") I("fadd d3, d1, d2") I("fsub d3, d3, d1") \
+    I("fmadd d1, d3, d2, d1") I("fnmsub d2, d1, d3, d2") I("fmadd d3, d1, d1, d2") I("fdiv d2, d3, d1") \
+    I("fneg d1, d2") I("fabs d4, d2") I("fmax d2, d1, d4") I("fsqrt d3, d2") I("fnmul d3, d3, d2") \
+    I("frintm d1, d3") I("umov x13, v3.d[0]") I("umov x3, v1.d[0]")
+#define R_fp32(I, T) I("ucvtf s1, w17") I("fmul s2, s1, s1") I("fadd s3, s2, s1") I("fsub s1, s1, s3") \
+    I("fcvt d2, s1") I("fadd d3, d2, d2") I("fcvt s4, d3") I("fmin s2, s4, s1") I("fmov s1, s2") \
+    I("fmadd s3, s1, s2, s4") I("umov x13, v3.d[0]") I("umov x3, v1.d[0]")
+#define R_fpcvt(I, T) I("scvtf d1, w17") I("fcvtzs w13, d1") I("scvtf s2, x13") I("fcvtzu x3, s2") I("ucvtf d1, x3") \
+    I("scvtf d2, xzr") I("fadd d1, d1, d2") I("fcvtzs x3, d1") I("fcvtms w13, d1") I("fcvtzs xzr, d1") I("add x3, x3, x13")
+// flags from a compare into selects, FP and integer; an FP compare with its branch behind it
+#define R_fpsel(I, T) I("scvtf d1, x17") I("scvtf d2, x13") I("fcmp d1, d2") I("fcsel d3, d1, d2, mi") \
+    I("csel x3, x17, x13, gt") I("fcmpe d3, #0.0") I("csinc x13, x3, xzr, ne") I("fcmp d2, d3") I("cset w10, eq") \
+    I("add x3, x3, x10") I("umov x10, v3.d[0]") I("eor x3, x3, x10") I("fcmp d1, #0.0") I("b.le 1f") TWO_WAYS(T)
+// FP loads and stores: base and index forwarded, the value of a load straight after
+// it and later, a store of what was just made
+#define R_fpmem(I, T) I("ldr d1, [x5]") I("fmov d2, d1") I("add x10, x5, #8") I("ldr d3, [x10]") I("str d3, [x5, #16]") \
+    I("str q1, [x5, #24]") I("mov x10, #1") I("ldr s4, [x5, x10, lsl #2]") I("str s4, [x5, w10, uxtw #2]") \
+    I("ldr q1, [x5, x10, lsl #4]") I("str d1, [x5]") I("ldr s2, [x5, #4]") I("str s2, [x5, #12]") I("umov x3, v1.d[1]") I("umov x13, v2.d[0]")
+// selects, all four, on flags still in the host and on flags stored; a conditional
+// compare leaves the host's as anything, and what is behind it must load them
+#define R_sel(I, T) I("cmp x17, x13") I("csel x10, x17, x13, hi") I("csinc x3, x10, x17, lt") I("csinv w13, w3, w10, eq") \
+    I("csneg x3, x13, x3, vs") I("cmp w3, w17") I("ccmp x13, x17, #4, ne") I("csel x10, x3, x13, eq") \
+    I("ccmp w10, #7, #2, ne") I("cset x16, cs") I("cmn x3, #5") I("ccmp x3, xzr, #8, ge") I("adc x3, x10, x16") \
+    I("csetm x13, lt") I("eor x3, x3, x13") I("cmp x17, #3") I("csel x13, x13, x3, ls")
+#define R_dp(I, T) I("clz x13, x17") I("lsl x3, x17, x13") I("udiv x13, x3, x17") I("sdiv w10, w3, w17") I("rbit x13, x13") \
+    I("asr w3, w13, w10") I("lsr x13, x17, x3") I("ror x10, x17, x13") I("rev x3, x10") I("rev16 w13, w3") I("cls w10, w13") \
+    I("rev32 x3, x3") I("movk x3, #0x55, lsl #16") I("movk w13, #7") I("add x3, x3, x10") I("dmb ish") I("rev w10, w3") I("eor x13, x13, x10")
+// register 31: read as zero, written to nowhere
+#define R_xzr(I, T) I("add x13, x17, #3") I("mov x3, xzr") I("sub x10, xzr, x13") I("stp x10, xzr, [x5]") I("str xzr, [x5, #24]") \
+    I("ldr xzr, [x5]") I("ldp xzr, x3, [x5]") I("orr x13, xzr, x10, lsl #3") I("cmp xzr, x13") I("csinc x3, xzr, xzr, mi") \
+    I("msub x10, x13, x17, xzr") I("tst x10, xzr") I("cset w16, eq") I("add x3, x3, x16")
+// writeback, one register: a base forwarded from it is wrong, its value is not
+#define R_wb(I, T) I("ldr x13, [x5], #8") I("add x3, x13, x17") I("str x3, [x5, #8]!") I("ldr w10, [x5, #-4]!") \
+    I("strb w10, [x5], #4") I("add x5, x5, #4") I("ldr x16, [x5, #-8]!") I("ldrh w13, [x5], #2") I("sub x5, x5, #2") \
+    I("str x16, [x5, #8]") I("add x3, x3, x10") I("eor x13, x13, x16")
+// a word of memory counted up: three instructions, one step
+#define R_rmw(I, T) I("add x13, x17, #1") I("ldr x3, [x5]") I("add x3, x3, #7") I("str x3, [x5]") I("add x13, x13, x3") \
+    I("ldr w10, [x5, #8]") I("sub w10, w10, #3") I("str w10, [x5, #8]") I("eor x3, x3, x10") I("add x13, x13, x10")
+// a compare that keeps its result, a mask, a load compared, each with its branch
+#define R_subsb(I, T) I("add x13, x17, #1") I("subs w3, w13, #7") I("b.le 1f") TWO_WAYS(T)
+#define R_andsb(I, T) I("eor x13, x17, #4") I("ands x3, x13, #6") I("b.eq 1f") TWO_WAYS(T)
+#define R_tstb(I, T) I("add x13, x17, #1") I("add x3, x13, #2") I("tst x13, x3") I("b.ne 1f") TWO_WAYS(T)
+#define R_ldcmpb(I, T) I("add x13, x17, #1") I("add x3, x13, #2") I("ldr x10, [x5]") I("cmp x10, x13") I("b.hs 1f") TWO_WAYS(T)
+
+VCASE(fp64) VCASE(fp32) VCASE(fpcvt) VCASE(fpsel) VCASE(fpmem) VCASE(sel) VCASE(dp) VCASE(xzr) VCASE(wb) VCASE(rmw)
+VCASE(subsb) VCASE(andsb) VCASE(tstb) VCASE(ldcmpb)
 VCASE(alu64) VCASE(alu32) VCASE(ext) VCASE(flags) VCASE(mul) VCASE(const) VCASE(ldst) VCASE(ldx)
 VCASE(pair) VCASE(long) VCASE(cbz) VCASE(cbnzw) VCASE(tbnz) VCASE(cmpi) VCASE(cmpr32) VCASE(bcond)
 VCASE(b) VCASE(call) VCASE(br) VCASE(fwshape) VCASE(fwload) VCASE(fwstore) VCASE(fwmul) VCASE(fwflags)
@@ -318,6 +367,8 @@ static const struct {
     V(cmpr32, 1, 1) V(bcond, 1, 0) V(b, 1, 0) V(call, 2, 0) V(br, 1, 0) V(fwshape, 5, 0)
     V(fwload, 1, 0) V(fwstore, 1, 0) V(fwmul, 1, 0) V(fwflags, 1, 0) V(fwdeep, 1, 0) V(fwkill, 1, 0)
     V(fwdload, 1, 0) V(fwmany, 1, 0) V(fwdcb, 1, 0) V(fwdcmp, 1, 1) VF(fwmiss, 1, 0)
+    V(fp64, 1, 0) V(fp32, 1, 0) V(fpcvt, 1, 0) V(fpsel, 1, 0) V(fpmem, 1, 0) V(sel, 1, 0) V(dp, 1, 0)
+    V(xzr, 1, 0) V(wb, 1, 0) V(rmw, 1, 4) V(subsb, 1, 1) V(andsb, 1, 1) V(tstb, 1, 1) V(ldcmpb, 1, 2)
 #undef V
 #undef VF
 };
@@ -434,7 +485,7 @@ struct fargs { uint64_t *good, *bad, out[3]; };
         __asm__ volatile("ldr x17, [%0]\n" SEP "ldr x5, [%0, #8]\n" SEP "mov x3, #0x333\n" SEP "mov x13, #0x262\n" SEP \
                          before ".globl " #name "_f\n" #name "_f: " fault "\n" after \
                          SEP "str x3, [%0, #16]\n" SEP "str x13, [%0, #24]\n" SEP "str x5, [%0, #32]\n" SEP \
-                         :: "r"(fa) : "x3", "x5", "x9", "x10", "x17", "x13", "cc", "memory"); \
+                         :: "r"(fa) : "x3", "x5", "x9", "x10", "x17", "x13", "v1", "cc", "memory"); \
     }
 
 #define ADD10 "add x13, x13, #1\n add x13, x13, #1\n add x13, x13, #1\n add x13, x13, #1\n add x13, x13, #1\n" \
@@ -452,6 +503,12 @@ FCASE(f_fwbase, "add x13, x5, #8\n", "ldr x3, [x13]", "add x13, x3, #1\n")
 FCASE(f_fwval,  "ldr x13, [x17]\n", "str x13, [x5, #8]", "add x3, x13, #1\n")
 // results made before the body that faults, read after it from further back
 FCASE(f_held,   "add x13, x17, #8\n add x3, x17, #1\n", "ldr x10, [x5]", "add x13, x13, x3\n eor x3, x3, x10\n")
+// loads and a store with writeback: the base has not moved at the fault
+FCASE(f_ldpost, "add x13, x17, #1\n", "ldr x3, [x5], #8", "add x13, x13, x3\n")
+FCASE(f_strpre, "add x13, x17, #1\n", "str x13, [x5, #8]!", "add x3, x5, #1\n")
+// an FP load, between what is made and what reads it; an FP store of a value just made
+FCASE(f_vld,    "add x13, x17, #8\n", "ldr d1, [x5, #8]", "umov x3, v1.d[0]\n add x13, x13, x3\n")
+FCASE(f_vst,    "scvtf d1, x17\n", "str d1, [x5]", "umov x3, v1.d[0]\n add x13, x3, #0\n")
 
 static unsigned lines(const char *text) {
     unsigned n = 0;
@@ -551,6 +608,15 @@ static int faults(void) {
         // The two before it have committed what the two after it read.
         failures += fault_case("alu;alu;LD;alu<-3;alu<-3", f_held, f_held_f, f_held_text, good, bad, 0, NULL,
                 g + 1, g + 8, 0, (g + 1) ^ 0xb0, 2 * g + 9, b, r);
+        failures += fault_case("alu;LD post;alu", f_ldpost, f_ldpost_f, f_ldpost_text, good, bad, 0, NULL,
+                0x333, g + 1, 0, 0xb0, g + 1 + 0xb0, b + 8, r);
+        failures += fault_case("alu;ST pre;alu", f_strpre, f_strpre_f, f_strpre_text, good, bad, 8, NULL,
+                0x333, g + 1, 0, b + 9, g + 1, b + 8, r);
+        failures += fault_case("alu;VLD;umov;alu", f_vld, f_vld_f, f_vld_text, good, bad, 8, NULL,
+                0x333, g + 8, 0, 0xb1, g + 8 + 0xb1, b, r);
+        union { double d; uint64_t u; } fg = {.d = (double) (int64_t) g};
+        failures += fault_case("cvt;VST;umov;alu", f_vst, f_vst_f, f_vst_text, good, bad, 0, NULL,
+                0x333, 0x262, 0, fg.u, fg.u, b, r);
     }
     munmap(good, 2 * PG);
     return failures;

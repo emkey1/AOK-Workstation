@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-911 C programs in `tests/manual/`, of which **845 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+912 C programs in `tests/manual/`, of which **846 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -45,6 +45,7 @@ does not say what it is for.
 | `arm64/dc_zva.c` | yes | dc_zva.c — DC ZVA (data cache zero by VA) on an arm64 guest. |
 | `arm64/fcvt_half.c` | yes | FCVTL/FCVTL2 and FCVTN/FCVTN2 between half and single precision, on vectors. |
 | `arm64/hle_loop.c` | yes | Correctness test for the JIT copy/fill loop idiom recognition (jit/hle.c), arm64 guest. Each loop is written in inline asm so the exact recognized... |
+| `arm64/java_ospec.c` | yes | What HotSpot's compiled code leans on and the arm64 JIT once left to gadgets that decode at run time: scalar floating point, conversions,... |
 | `arm64/ldst_lspec.c` | yes | LDP/STP with writeback, and single-register loads and stores with writeback (post/pre-index) and register offsets (LSL/UXTX/SXTX, SXTW, UXTW) on... |
 | `arm64/pair_fusion.c` | yes | Fused pairs on the arm64 JIT (jit/guest-arm64/frag.h, pairs.h; the "pair" bit of /proc/ish/arm64_jit_fuse): two guest instructions that follow... |
 | `arm64/ptrace_singlestep.c` | yes | ptrace_singlestep (arm64-only): PTRACE_SINGLESTEP must execute exactly one guest instruction and stop, not run the tracee to completion. |

@@ -522,44 +522,11 @@ store_single_fast store64_fast,  64, str,  x17
 // Register offset: [gadget][rt_slot][rn_slot][rm_slot][shift][orig_ip], the
 // extend chosen by the gadget. x24 keeps rn's slot for the writeback.
 .macro load_single_wb name, bits, ldinsn, reg, pre
-.gadget \name
-    ldp x8, x24, [_ip]        // rt_slot, rn_slot
-    ldr x19, [_ip, #16]
-    add _ip, _ip, #32
-    ldr x10, [_cpu, x24]      // base
-    add x21, x10, x19         // base + imm: the written-back value
-.if \pre
-    mov x7, x21
-.else
-    mov x7, x10
-.endif
-    read_prep \bits, \name
-    \ldinsn \reg, [_addr]
-    str x17, [_cpu, x8]
-    str x21, [_cpu, x24]
-    gret
-    read_bullshit \bits, \name
+    f_gadget \name, f_load_wb, \bits, \ldinsn, \reg, \pre, _
 .endm
 
 .macro store_single_wb name, bits, stinsn, reg, pre
-.gadget \name
-    ldp x8, x24, [_ip]
-    ldr x19, [_ip, #16]
-    add _ip, _ip, #32
-    ldr x10, [_cpu, x24]
-    add x21, x10, x19
-    ldr x17, [_cpu, x8]       // value (survives write_prep's helpers)
-.if \pre
-    mov x7, x21
-.else
-    mov x7, x10
-.endif
-    write_prep \bits, \name
-    \stinsn \reg, [_addr]
-    write_done \bits, \name   // clobbers x9 only
-    str x21, [_cpu, x24]
-    gret
-    write_bullshit \bits, \name
+    f_gadget \name, f_store_wb, \bits, \stinsn, \reg, \pre, _
 .endm
 
 // ext: 0 = LSL/UXTX/SXTX (Rm as a whole X register), 1 = SXTW, 2 = UXTW.
@@ -576,50 +543,24 @@ store_single_fast store64_fast,  64, str,  x17
 
 // The SIMD/FP twins (ldr q0, [x1, x2, lsl #4]; ldr s0, [x1, w2, sxtw #2]):
 // [gadget][vt_slot][rn_slot][rm_slot][shift][orig_ip]. A narrower load
-// clears the rest of Vt; v31 only after the prep (see simd.S).
+// clears the rest of Vt.
 .macro vload_single_rx name, bits, ldinsn, vreg, ext
-.gadget \name
-    ldp x8, x9, [_ip]         // vt_slot, rn_slot
-    ldp x11, x12, [_ip, #16]  // rm_slot, shift
-    add _ip, _ip, #40
-    ldr x10, [_cpu, x9]
-    rx_index \ext
-    add x7, x10, x11
-    read_prep \bits, \name
-    .if \bits != 128
-        movi v31.16b, #0
-    .endif
-    \ldinsn \vreg, [_addr]
-    str q31, [_cpu, x8]
-    gret
-    read_bullshit \bits, \name
+    f_gadget \name, f_vload_rx, \bits, \ldinsn, \vreg, \ext, _
 .endm
 
 .macro vstore_single_rx name, bits, stinsn, vreg, ext
-.gadget \name
-    ldp x8, x9, [_ip]         // vt_slot, rn_slot
-    ldp x11, x12, [_ip, #16]  // rm_slot, shift
-    add _ip, _ip, #40
-    ldr x10, [_cpu, x9]
-    rx_index \ext
-    add x7, x10, x11
-    write_prep \bits, \name
-    ldr q31, [_cpu, x8]
-    \stinsn \vreg, [_addr]
-    write_done \bits, \name
-    gret
-    write_bullshit \bits, \name
+    f_gadget \name, f_vstore_rx, \bits, \stinsn, \vreg, \ext, _
 .endm
 
-vload_single_rx vload32_rxl, 32, ldr, s31, 0
-vload_single_rx vload32_rxs, 32, ldr, s31, 1
-vload_single_rx vload32_rxu, 32, ldr, s31, 2
-vload_single_rx vload64_rxl, 64, ldr, d31, 0
-vload_single_rx vload64_rxs, 64, ldr, d31, 1
-vload_single_rx vload64_rxu, 64, ldr, d31, 2
-vload_single_rx vload128_rxl, 128, ldr, q31, 0
-vload_single_rx vload128_rxs, 128, ldr, q31, 1
-vload_single_rx vload128_rxu, 128, ldr, q31, 2
+vload_single_rx vload32_rxl, 32, ldr, s30, 0
+vload_single_rx vload32_rxs, 32, ldr, s30, 1
+vload_single_rx vload32_rxu, 32, ldr, s30, 2
+vload_single_rx vload64_rxl, 64, ldr, d30, 0
+vload_single_rx vload64_rxs, 64, ldr, d30, 1
+vload_single_rx vload64_rxu, 64, ldr, d30, 2
+vload_single_rx vload128_rxl, 128, ldr, q30, 0
+vload_single_rx vload128_rxs, 128, ldr, q30, 1
+vload_single_rx vload128_rxu, 128, ldr, q30, 2
 vstore_single_rx vstore32_rxl, 32, str, s31, 0
 vstore_single_rx vstore32_rxs, 32, str, s31, 1
 vstore_single_rx vstore32_rxu, 32, str, s31, 2
@@ -733,34 +674,10 @@ store_single_rx store64_rxu, 64, str, x17, 2
 // matches the fast single gadgets above.
 
 // Code stream: [gadget][rt_slot | rn_slot<<16][offset][ip_ld][imm][ip_st]
-.macro rmw_alu_imm name, bits, op, opreg, immreg
-.gadget \name
-    ldp x8, x19, [_ip]        // [rt_slot | rn_slot<<16], offset
-    add _ip, _ip, #24         // past slots+offset+ip_ld: [-8] = ip_ld
-    ubfx x9, x8, #16, #16
-    ldr x10, [_cpu, x9]       // base
-    add x7, x10, x19
-    mov x21, x7               // guest address again for the store side
-    read_prep \bits, \name\()_rd
-    ldr \opreg, [_addr]
-    ldr x11, [_ip]            // imm (pre-shifted)
-    add _ip, _ip, #16         // past imm+ip_st: [-8] = ip_st
-    \op \opreg, \opreg, \immreg
-    and x9, x8, #0xffff
-    str x17, [_cpu, x9]       // commit Xt before the faultable store
-    mov x7, x21
-    write_prep \bits, \name\()_wr
-    str \opreg, [_addr]
-    write_done \bits, \name\()_wr
-    gret
-    read_bullshit \bits, \name\()_rd
-    write_bullshit \bits, \name\()_wr
-.endm
-
-rmw_alu_imm rmw_addi_fast64, 64, add, x17, x11
-rmw_alu_imm rmw_subi_fast64, 64, sub, x17, x11
-rmw_alu_imm rmw_addi_fast32, 32, add, w17, w11
-rmw_alu_imm rmw_subi_fast32, 32, sub, w17, w11
+f_gadget rmw_addi_fast64, f_rmw, 64, add, x, _, _
+f_gadget rmw_subi_fast64, f_rmw, 64, sub, x, _, _
+f_gadget rmw_addi_fast32, f_rmw, 32, add, w, _, _
+f_gadget rmw_subi_fast32, f_rmw, 32, sub, w, _, _
 
 // Code stream: [gadget][a_slot | b1_slot<<16][off1][ip1]
 //                      [b_slot | b2_slot<<16][off2][ip2]
@@ -813,29 +730,6 @@ ldld_op_st ldldsub_st_fast32, 32, sub, ldr, str, w17, w21
 ldld_op_st ldldand_st_fast32, 32, and, ldr, str, w17, w21
 ldld_op_st ldldorr_st_fast32, 32, orr, ldr, str, w17, w21
 ldld_op_st ldldeor_st_fast32, 32, eor, ldr, str, w17, w21
-
-// ---- LDR (literal): PC-relative load. The address is compile-time
-// known (PC + imm19*4, computed by gen_step_arm64), so the code stream
-// just carries it directly: [gadget][rt][absolute address].
-.macro load_literal name, bits, ldinsn, reg
-.gadget \name
-    ldr x20, [_ip]            // rt
-    ldr x7, [_ip, #8]         // absolute guest address
-    add _ip, _ip, #24         // rt + address + trailing orig_ip (fault restart)
-    read_prep \bits, \name
-    \ldinsn \reg, [_addr]
-    add x9, _cpu, #CPU_x0
-    cmp x20, #31
-    b.eq 5f
-    add x26, x9, x20, lsl #3
-    str x17, [x26]
-5:  gret
-    read_bullshit \bits, \name
-.endm
-
-load_literal load_lit32,   32, ldr,   w17
-load_literal load_lit64,   64, ldr,   x17
-load_literal load_lit_sw,  32, ldrsw, x17
 
 // ISH_JIT_PROFILE (jit/jitprof.c): count one entry of this block. Emitted
 // first in every block while profiling, so chained entries count too.

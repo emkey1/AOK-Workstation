@@ -41,6 +41,7 @@
 //                 next gadget's word (f_ip_past)
 //   load_flags    the guest's NZCV into the host's flags, and store_flags
 //   store_flags   back; they may use x16 and x17 and nothing else
+//   store_nzcv    the guest's NZCV from the host register whose number it takes
 //   _addr         the address of an access; read_prep BITS, ID, AHEAD and
 //                 write_prep turn it from a guest address into a host one,
 //                 read_bullshit/write_bullshit are their out-of-line halves,
@@ -81,7 +82,9 @@
 .ifc \fw,_
     ldr x\dst, [_cpu, \slotreg]
 .else
-.if \dst != \fw
+.if \fw == 30                  // an FP value, in v30 (f_fsrc): what UMOV reads
+    fmov x\dst, d30
+.elseif \dst != \fw
     mov x\dst, x\fw
 .endif
 .endif
@@ -348,7 +351,12 @@
 .ifc \reg,x12
     f_src 12, x10, \fn
 .else
-    mov w12, w\fn            // the 32-bit move: the low half, zero-extended
+    // the 32-bit move: the low half, zero-extended
+.if \fn == 30
+    fmov w12, s30
+.else
+    mov w12, w\fn
+.endif
 .endif
 .endif
     str x12, [_cpu, x8]
@@ -738,6 +746,450 @@
 1:  branch_leave 0
 .endm
 .macro f_fused_cmpr_stub id, last, cmpop, zr, r15, r13, cc, fn=_, fm=_
+.endm
+
+// ---- One-operand, compares, selects ---------------------------------------
+// (added for what HotSpot's C2 emits; docs/gadget_stitching_plan.md, step 6)
+
+// RBIT, REV16, REV32, REV, CLZ, CLS. [d_off][n_off]: op, r
+.macro f_alu1_body id, last, op, r, a3, a4, a5, fn=_, fm=_
+    ldp x9, x10, [_ip]
+    f_src 12, x10, \fn
+    \op \r\()12, \r\()12
+    str x12, [_cpu, x9]
+    f_end \last, 2
+.endm
+.macro f_alu1_stub id, last, op, r, a3, a4, a5, fn=_, fm=_
+.endm
+
+// MOVK: 16 bits put into what the register holds. [d_off][bits][mask]
+.macro f_movk_body id, last, a1, a2, a3, a4, a5, fn=_, fm=_
+    ldp x9, x11, [_ip]
+    ldr x14, [_ip, #16]
+    f_src 12, x9, \fn
+    and x12, x12, x14
+    orr x12, x12, x11
+    str x12, [_cpu, x9]
+    f_end \last, 3
+.endm
+.macro f_movk_stub id, last, a1, a2, a3, a4, a5, fn=_, fm=_
+.endm
+
+// CMP and CMN: the flags only. [n_off][imm] and [n_off][m_off]: op, r
+.macro f_cmp_imm_body id, last, op, r, a3, a4, a5, fn=_, fm=_
+    ldp x10, x11, [_ip]
+    f_src 12, x10, \fn
+    \op \r\()zr, \r\()12, \r\()11
+    store_flags
+    f_end \last, 2
+.endm
+.macro f_cmp_imm_stub id, last, op, r, a3, a4, a5, fn=_, fm=_
+.endm
+
+.macro f_cmp_reg_body id, last, op, r, a3, a4, a5, fn=_, fm=_
+    ldp x10, x11, [_ip]
+    f_src 13, x11, \fm
+    f_src 12, x10, \fn
+    \op \r\()zr, \r\()12, \r\()13
+    store_flags
+    f_end \last, 2
+.endm
+.macro f_cmp_reg_stub id, last, op, r, a3, a4, a5, fn=_, fm=_
+.endm
+
+// CSEL, CSINC, CSINV, CSNEG (CSET and the rest are these with XZR, which is a
+// slot that holds 0). `nf` as in f_adc, and as there the host's flags are the
+// guest's when this is done. [d_off][n_off][m_off]: op, r, cc, nf
+.macro f_csel_body id, last, op, r, cc, nf, a5, fn=_, fm=_
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    f_src 13, x11, \fm
+    f_src 12, x10, \fn
+.if \nf == 0
+    load_flags
+.endif
+    \op \r\()12, \r\()12, \r\()13, \cc
+    str x12, [_cpu, x9]
+    f_end \last, 3
+.endm
+.macro f_csel_stub id, last, op, r, cc, nf, a5, fn=_, fm=_
+.endm
+
+// CCMP: the compare's flags when the condition holds, else the given ones.
+// No branch: inside a stitched run a mispredicted one costs more than the
+// compare. The host's flags are NOT the guest's when this is done.
+// [n_off][m_off or imm][nzcv, in place]: r, cc, imm, nf
+.macro f_ccmp_body id, last, r, cc, imm, nf, a5, fn=_, fm=_
+    ldp x10, x11, [_ip]
+    ldr x14, [_ip, #16]
+.if \imm
+    mov x13, x11
+.else
+    f_src 13, x11, \fm
+.endif
+    f_src 12, x10, \fn
+.if \nf == 0
+    load_flags
+.endif
+    csetm w9, \cc
+    subs \r\()zr, \r\()12, \r\()13
+    mrs x11, nzcv
+    cmp w9, #0
+    csel w14, w11, w14, ne
+    store_nzcv 14
+    f_end \last, 3
+.endm
+.macro f_ccmp_stub id, last, r, cc, imm, nf, a5, fn=_, fm=_
+.endm
+
+// A barrier: all of DMB, DSB and ISB, and what an ordered load or store has
+// beside it. No parameters.
+.macro f_barrier_body id, last, a1, a2, a3, a4, a5, fn=_, fm=_
+    dmb ish
+.if \last
+    gret
+.endif
+.endm
+.macro f_barrier_stub id, last, a1, a2, a3, a4, a5, fn=_, fm=_
+.endm
+
+// ---- Loads and stores with writeback, one register (memory.S) ------------
+// The base is written back after the access, so a fault leaves it as it was.
+// [rt_slot][rn_slot][imm][orig_ip]: bits, insn, reg, pre
+.macro f_load_wb_body id, last, bits, ldinsn, reg, pre, a5, fn=_, fm=_
+    ldp x8, _frn, [_ip]
+    ldr _fofs, [_ip, #16]
+    f_ip_past \last
+    f_src 10, _frn, \fn
+    add _fnewb, x10, _fofs
+.if \pre
+    mov _addr, _fnewb
+.else
+    mov _addr, x10
+.endif
+    f_read_prep \last, \bits, \id
+    \ldinsn \reg, [_addr]
+    str x17, [_cpu, x8]
+    str _fnewb, [_cpu, _frn]
+    f_end_ahead \last
+.endm
+.macro f_load_wb_stub id, last, bits, ldinsn, reg, pre, a5, fn=_, fm=_
+    f_read_bullshit \last, \bits, \id
+.endm
+
+.macro f_store_wb_body id, last, bits, stinsn, reg, pre, a5, fn=_, fm=_
+    ldp x8, _frn, [_ip]
+    ldr _fofs, [_ip, #16]
+    f_ip_past \last
+    f_src 10, _frn, \fm
+    f_src 17, x8, \fn
+    add _fnewb, x10, _fofs
+.if \pre
+    mov _addr, _fnewb
+.else
+    mov _addr, x10
+.endif
+    f_write_prep \last, \bits, \id
+    \stinsn \reg, [_addr]
+    write_done \bits, \id
+    str _fnewb, [_cpu, _frn]
+    f_end_ahead \last
+.endm
+.macro f_store_wb_stub id, last, bits, stinsn, reg, pre, a5, fn=_, fm=_
+    f_write_bullshit \last, \bits, \id
+.endm
+
+// ldr; add/sub #imm; str back to the same place (memory.S's rmw_*, which has
+// the fault contract: _ip moves past each access's own address word before the
+// access). The new value stays in x17.
+// [rt_slot | rn_slot<<16][offset][ip_ld][imm][ip_st]: bits, op, r
+.macro f_rmw_body id, last, bits, op, r, a4, a5, fn=_, fm=_
+    ldp x8, _fofs, [_ip]
+    add _ip, _ip, #24         // [-8] = ip_ld
+    ubfx x9, x8, #16, #16
+    ldr x10, [_cpu, x9]
+    add _addr, x10, _fofs
+    mov _fnewb, _addr         // the guest address again, for the store
+    read_prep \bits, \id\()_rd
+    ldr \r\()17, [_addr]
+    ldr x11, [_ip]
+    add _ip, _ip, #16         // [-8] = ip_st
+    \op \r\()17, \r\()17, \r\()11
+    and x9, x8, #0xffff
+    str x17, [_cpu, x9]       // before the store, which can fault
+    mov _addr, _fnewb
+    write_prep \bits, \id\()_wr
+    str \r\()17, [_addr]
+    write_done \bits, \id\()_wr
+.if \last
+    gret
+.endif
+.endm
+.macro f_rmw_stub id, last, bits, op, r, a4, a5, fn=_, fm=_
+    read_bullshit \bits, \id\()_rd
+    write_bullshit \bits, \id\()_wr
+.endm
+
+// ---- Scalar floating point (fp.S) ----------------------------------------
+// The same shape on V slots. Every body that makes an FP value leaves the
+// whole slot's value in v30 (R_ 30), and one straight after it may take an
+// operand from there instead of from the slot it has just been stored in; from
+// further back it is loaded (no vector register is kept across a slow path's
+// call). d31 or v29 take the other operands, so v30's reader reads it last.
+// (Nothing with a body writes a V slot from an integer register, but were one
+// to, this would read the slot.)
+.macro f_fsrc dst, slotreg, fw
+.ifc \fw,30
+.if \dst != 30
+    mov v\dst\().16b, v30.16b
+.endif
+.else
+    ldr q\dst, [_cpu, \slotreg]
+.endif
+.endm
+
+// [d_off][n_off][m_off]: op, r (s or d)
+.macro f_fp2_body id, last, op, r, a3, a4, a5, fn=_, fm=_
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    f_fsrc 31, x11, \fm
+    f_fsrc 30, x10, \fn
+    \op \r\()30, \r\()30, \r\()31
+    str q30, [_cpu, x9]
+    f_end \last, 3
+.endm
+.macro f_fp2_stub id, last, op, r, a3, a4, a5, fn=_, fm=_
+.endm
+
+// [d_off][n_off]: op, the result's register, the source's
+.macro f_fp1_body id, last, op, rd, rs, a4, a5, fn=_, fm=_
+    ldp x9, x10, [_ip]
+    f_fsrc 30, x10, \fn
+    \op \rd, \rs
+    str q30, [_cpu, x9]
+    f_end \last, 2
+.endm
+.macro f_fp1_stub id, last, op, rd, rs, a4, a5, fn=_, fm=_
+.endm
+
+// FMADD and its kin; the second operand that can be forwarded is the addend,
+// a sum's running total. [d_off][n_off][m_off][a_off]: op, r
+.macro f_fp3_body id, last, op, r, a3, a4, a5, fn=_, fm=_
+    ldp x9, x10, [_ip]
+    ldp x11, x14, [_ip, #16]
+    f_fsrc 29, x14, \fm
+    ldr q31, [_cpu, x11]
+    f_fsrc 30, x10, \fn
+    \op \r\()30, \r\()30, \r\()31, \r\()29
+    str q30, [_cpu, x9]
+    f_end \last, 4
+.endm
+.macro f_fp3_stub id, last, op, r, a3, a4, a5, fn=_, fm=_
+.endm
+
+// Integer to FP, and FP to integer. [d_off][n_off]: op, the two registers
+.macro f_cvt_if_body id, last, op, fp, gp, a4, a5, fn=_, fm=_
+    ldp x9, x10, [_ip]
+    f_src 12, x10, \fn
+    \op \fp, \gp
+    str q30, [_cpu, x9]
+    f_end \last, 2
+.endm
+.macro f_cvt_if_stub id, last, op, fp, gp, a4, a5, fn=_, fm=_
+.endm
+
+.macro f_cvt_fi_body id, last, op, gp, fp, a4, a5, fn=_, fm=_
+    ldp x9, x10, [_ip]
+    f_fsrc 30, x10, \fn
+    \op \gp, \fp
+    str x12, [_cpu, x9]       // (a W result is zero-extended already)
+    f_end \last, 2
+.endm
+.macro f_cvt_fi_stub id, last, op, gp, fp, a4, a5, fn=_, fm=_
+.endm
+
+// FCMP and FCMPE, with a register or (`zero`) with 0.0. [n_off][m_off]:
+// op, r, zero
+.macro f_fcmp_body id, last, op, r, zero, a4, a5, fn=_, fm=_
+    ldp x10, x11, [_ip]
+.if \zero
+    f_fsrc 30, x10, \fn
+    \op \r\()30, #0.0
+.else
+    f_fsrc 31, x11, \fm
+    f_fsrc 30, x10, \fn
+    \op \r\()30, \r\()31
+.endif
+    store_flags
+    f_end \last, 2
+.endm
+.macro f_fcmp_stub id, last, op, r, zero, a4, a5, fn=_, fm=_
+.endm
+
+// FCSEL, as f_csel. [d_off][n_off][m_off]: r, cc, nf
+.macro f_fcsel_body id, last, r, cc, nf, a4, a5, fn=_, fm=_
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    f_fsrc 31, x11, \fm
+    f_fsrc 30, x10, \fn
+.if \nf == 0
+    load_flags
+.endif
+    fcsel \r\()30, \r\()30, \r\()31, \cc
+    str q30, [_cpu, x9]
+    f_end \last, 3
+.endm
+.macro f_fcsel_stub id, last, r, cc, nf, a4, a5, fn=_, fm=_
+.endm
+
+// Loads and stores of a V register, 32, 64 or 128 bits; a narrower load
+// clears the rest of it (the host's own load of s30 or d30 does). The value to
+// store is loaded after the prep, whose slow path keeps no vector register.
+// [vt_slot][rn_slot][offset][orig_ip]: bits, insn, reg
+.macro f_vload_body id, last, bits, ldinsn, reg, a4, a5, fn=_, fm=_
+    ldp x8, x9, [_ip]
+    ldr _fofs, [_ip, #16]
+    f_ip_past \last
+    f_src 10, x9, \fn
+    add _addr, x10, _fofs
+    f_read_prep \last, \bits, \id
+    \ldinsn \reg, [_addr]
+    str q30, [_cpu, x8]
+    f_end_ahead \last
+.endm
+.macro f_vload_stub id, last, bits, ldinsn, reg, a4, a5, fn=_, fm=_
+    f_read_bullshit \last, \bits, \id
+.endm
+
+.macro f_vstore_body id, last, bits, stinsn, reg, a4, a5, fn=_, fm=_
+    ldp x8, x9, [_ip]
+    ldr _fofs, [_ip, #16]
+    f_ip_past \last
+    f_src 10, x9, \fn
+    add _addr, x10, _fofs
+    f_write_prep \last, \bits, \id
+    ldr q31, [_cpu, x8]
+    \stinsn \reg, [_addr]
+    write_done \bits, \id
+    f_end_ahead \last
+.endm
+.macro f_vstore_stub id, last, bits, stinsn, reg, a4, a5, fn=_, fm=_
+    f_write_bullshit \last, \bits, \id
+.endm
+
+// [vt_slot][rn_slot][rm_slot][shift][orig_ip]: bits, insn, reg, ext
+.macro f_vload_rx_body id, last, bits, ldinsn, reg, ext, a5, fn=_, fm=_
+    ldp x8, x9, [_ip]
+    ldp x11, x13, [_ip, #16]
+    f_ip_past \last, 5
+    f_src 10, x9, \fn
+    rx_index \ext, \fm, x13
+    add _addr, x10, x11
+    f_read_prep \last, \bits, \id
+    \ldinsn \reg, [_addr]
+    str q30, [_cpu, x8]
+    f_end_ahead \last
+.endm
+.macro f_vload_rx_stub id, last, bits, ldinsn, reg, ext, a5, fn=_, fm=_
+    f_read_bullshit \last, \bits, \id
+.endm
+
+.macro f_vstore_rx_body id, last, bits, stinsn, reg, ext, a5, fn=_, fm=_
+    ldp x8, x9, [_ip]
+    ldp x11, x13, [_ip, #16]
+    f_ip_past \last, 5
+    f_src 10, x9, \fn
+    rx_index \ext, \fm, x13
+    add _addr, x10, x11
+    f_write_prep \last, \bits, \id
+    ldr q31, [_cpu, x8]
+    \stinsn \reg, [_addr]
+    write_done \bits, \id
+    f_end_ahead \last
+.endm
+.macro f_vstore_rx_stub id, last, bits, stinsn, reg, ext, a5, fn=_, fm=_
+    f_write_bullshit \last, \bits, \id
+.endm
+
+// ---- More compares with their branch (control.S) -------------------------
+// SUBS and ANDS that keep their result (an ANDS into register 31 is TST), and
+// a load compared: [rd | rn<<8][imm], [rd | rn<<8 | rm<<16], and
+// [Xt_slot | B_slot<<16 | Rn_slot<<32 | Rm_slot<<48][offset][orig_ip], each
+// then [taken][fallthrough]. The test for register 31 leaves the flags alone.
+.macro f_fused_opsi_body id, last, op, r, cc, a4, a5, fn=_, fm=_
+    ldp x8, x11, [_ip]
+    add _ip, _ip, #16
+    and x9, x8, #0x1f
+.ifc \fn,_
+    ubfx x10, x8, #8, #5
+.endif
+    add x14, _cpu, #F_X0
+.ifc \fn,_
+    ldr x15, [x14, x10, lsl #3]
+.else
+    mov x15, x\fn
+.endif
+    \op \r\()13, \r\()15, \r\()11
+    store_flags
+    eor x8, x9, #0x1f
+    cbz x8, 2f
+    str x13, [x14, x9, lsl #3]
+2:
+    b.\cc 1f
+    branch_leave (F_WAY_WORDS*8)
+1:  branch_leave 0
+.endm
+.macro f_fused_opsi_stub id, last, op, r, cc, a4, a5, fn=_, fm=_
+.endm
+
+.macro f_fused_opsr_body id, last, op, r, cc, a4, a5, fn=_, fm=_
+    ldr x8, [_ip]
+    add _ip, _ip, #8
+    and x9, x8, #0x1f
+    ubfx x10, x8, #8, #5
+    ubfx x16, x8, #16, #5
+    add x14, _cpu, #F_X0
+.ifc \fn,_
+    ldr x15, [x14, x10, lsl #3]
+.else
+    mov x15, x\fn
+.endif
+    ldr x13, [x14, x16, lsl #3]
+    \op \r\()13, \r\()15, \r\()13
+    store_flags
+    eor x8, x9, #0x1f
+    cbz x8, 2f
+    str x13, [x14, x9, lsl #3]
+2:
+    b.\cc 1f
+    branch_leave (F_WAY_WORDS*8)
+1:  branch_leave 0
+.endm
+.macro f_fused_opsr_stub id, last, op, r, cc, a4, a5, fn=_, fm=_
+.endm
+
+.macro f_fused_ldcmpr_body id, last, bits, r, cc, a4, a5, fn=_, fm=_
+    ldp x8, _fofs, [_ip]
+    add _ip, _ip, #24         // [-8] = orig_ip
+    ubfx x9, x8, #16, #16
+    ldr x10, [_cpu, x9]
+    add _addr, x10, _fofs
+    read_prep \bits, \id
+    ldr \r\()17, [_addr]
+    and x9, x8, #0xffff
+    str x17, [_cpu, x9]       // commit Xt: Rn or Rm may be it
+    ubfx x9, x8, #32, #16
+    ldr x15, [_cpu, x9]
+    lsr x9, x8, #48
+    ldr x13, [_cpu, x9]
+    subs \r\()zr, \r\()15, \r\()13
+    store_flags
+    b.\cc 1f
+    branch_leave (F_WAY_WORDS*8)
+1:  branch_leave 0
+.endm
+.macro f_fused_ldcmpr_stub id, last, bits, r, cc, a4, a5, fn=_, fm=_
+    read_bullshit \bits, \id
 .endm
 
 // A standalone gadget from a family, and a fused pair of two -- and, when the

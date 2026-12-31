@@ -51,7 +51,7 @@ Every share is of the dispatches with no fusion. Options:
   --test-runs LO HI FILE
                     instead of the report: write the runs of the blocks that
                     start at LO..HI (stitch_run --ranges prints them) that follow
-                    a `csel ..., eq`, tests/manual/arm64/stitch_run.c's separator --
+                    a `clrex`, tests/manual/arm64/stitch_run.c's separator --
                     jit/guest-arm64/stitch-test.tab
   --unseen G[,G...] profiles of these groups are never trained on: their loo
                     and cross are tables trained on the rest (programs no
@@ -236,11 +236,10 @@ if test_runs is not None:
                 steps.append((strip(name), False, shape_of(int(c))))
             for i, j in runs_of(steps):
                 key = key_of(steps, i, j)
-                # csel's step is its condition's gadget, then csel's
-                if j - i >= 2 and i > 0 and steps[i - 1][0] in ('cond_eq', 'csel') and key not in found:
+                if j - i >= 2 and i > 0 and steps[i - 1][0] == 'clrex' and key not in found:
                     found.append(key)
     if not found:
-        sys.exit('no runs after a csel in blocks at %#x..%#x' % (lo, hi))
+        sys.exit('no runs after a clrex in blocks at %#x..%#x' % (lo, hi))
     with open(out, 'w') as f:
         f.write('# The runs tests/manual/arm64/stitch_run.c stitches, so that it tests stitched\n')
         f.write('# gadgets whatever the profiles chose: %d, from a profile of the test.\n' % len(found))

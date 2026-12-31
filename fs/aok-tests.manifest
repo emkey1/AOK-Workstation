@@ -45,6 +45,7 @@ setup-regressions.sh
 arm64/simd_three_same.golden
 arm64/alu_ospec.golden
 arm64/ldst_lspec.golden
+arm64/java_ospec.golden
 jit_fuse_ab.sh
 jit_bench.c
 native_stdio_redirect.sh
@@ -844,6 +845,7 @@ arm64/simd_ext.c               run=arm64
 arm64/simd_half.c              run=arm64
 arm64/alu_ospec.c              run=arm64
 arm64/ldst_lspec.c             run=arm64
+arm64/java_ospec.c             run=arm64
 arm64/vldst_lspec.c            run=arm64
 arm64/smc_stale_block.c        run=arm64
 arm64/ret_retcache.c           run=arm64

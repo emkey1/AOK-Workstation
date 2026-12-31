@@ -137,18 +137,22 @@ _fval2  .req x25
 // both. -Darm64_gret=ldar restores the other spelling; a build using it says
 // " gret=ldar" in `uname -v`.
 //
-// WHERE the barrier is needed (2026-09-29): only after loading a chain link,
-// the one word in a code stream another thread patches (jit.c publishes it with
-// a release store). Every other gadget pointer is in the block already being
-// run, written before the block could be reached -- through a chain link, or
-// by the C loop under jit->lock -- and every read of the stream is addressed
-// through _ip, which the link's value produced. So in the default (dmb) build
-// gret itself carries no barrier, and arm64_chain (control.S) issues the one
-// `dmb ishld` when execution crosses into another block. Every branch gadget
-// reaches the next block through arm64_branch_dispatch/arm64_chain. Measured on
-// an M5 with the riscv64 engine (same gret): 10-25% less per instruction.
-// A future refinement could pick per host at startup, but that needs two full
-// gadget tables, and 1.7x on old devices is worth having now.
+// WHERE the barrier is needed: nowhere, in the default build. The one word in
+// a code stream that another thread patches is a chain link (jit.c publishes it
+// with a release store). Every read of the block it leads to -- the gadget
+// pointers, the parameters, the block's own header -- is addressed through
+// _ip, which the link's value produced: an address dependency, which orders
+// them after the link's load on every ARM core. So gret carries no barrier, and
+// since 2026-12-31 neither does the crossing into another block (control.S's
+// branch_dispatch and arm64_chain), which had kept a `dmb ishld` from
+// 2026-09-29. It cost 5% of what Java runs and 8% of javac on an M5 Max.
+//
+// That barrier also ordered the GUEST's own loads at every block boundary,
+// which nothing promised. What the guest is promised, its own instructions now
+// all do themselves: DMB/DSB/ISB and LDAR/LDAPR/STLR run a host `dmb ish`, the
+// atomics are host ldaxr/stlxr loops, and LDXR/LDXP, whose load is a plain one,
+// have a `dmb ishld` of their own (atomics.S). A gadget added for an acquire
+// must bring its own barrier.
 .macro gret pop=0
 #if defined(ISH_ARM64_GRET_LDAR)
 .if \pop != 0
@@ -163,7 +167,7 @@ _fval2  .req x25
     // stream, and each update on it is a cycle no out-of-order core can
     // overlap: with the write-back form it was two a gadget, and a guest
     // `add` took 2.4 cycles on an M4 whatever it depended on.
-    ldr x9, [_ip, \pop*8]    // no barrier: see arm64_chain (guest-arm64 gadgets.h)
+    ldr x9, [_ip, \pop*8]    // no barrier: see above
     add _ip, _ip, \pop*8 + 8
 #endif
     cbnz x9, 0f
@@ -263,6 +267,10 @@ _fval2  .req x25
 .macro store_flags
     mrs x17, nzcv
     str w17, [_cpu, #CPU_nzcv]
+.endm
+// The same from x<reg>, which holds them already.
+.macro store_nzcv reg
+    str w\reg, [_cpu, #CPU_nzcv]
 .endm
 
 // ---- Memory access (TLB fast path) --------------------------------------

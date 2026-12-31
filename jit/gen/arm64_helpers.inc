@@ -223,6 +223,35 @@ static void *gen_arm64_cond_gadget(unsigned cond) {
     return table[cond & 0xf];
 }
 
+// The conditional selects and compares with the condition in the gadget
+// (alu_spec.S's ospec_csel_* and ospec_ccmp*, fp.S's fspec_fcsel_*), by
+// condition and whether the host's flags are still the guest's. AL and NV
+// have none: the callers use the [cond gadget][consumer] pair.
+#define A64_CC14(X) X(eq) X(ne) X(cs) X(cc) X(mi) X(pl) X(vs) X(vc) X(hi) X(ls) X(ge) X(lt) X(gt) X(le)
+#define A64_CCG(cc, p, s) extern void gadget_arm64_##p##_##cc##s(void), gadget_arm64_##p##_##cc##s##_nf(void);
+#define A64_CCX(cc) A64_CCG(cc, ospec_csel, 32) A64_CCG(cc, ospec_csel, 64) \
+    A64_CCG(cc, ospec_csinc, 32) A64_CCG(cc, ospec_csinc, 64) A64_CCG(cc, ospec_csinv, 32) A64_CCG(cc, ospec_csinv, 64) \
+    A64_CCG(cc, ospec_csneg, 32) A64_CCG(cc, ospec_csneg, 64) A64_CCG(cc, ospec_ccmpr, 32) A64_CCG(cc, ospec_ccmpr, 64) \
+    A64_CCG(cc, ospec_ccmpi, 32) A64_CCG(cc, ospec_ccmpi, 64) A64_CCG(cc, fspec_fcsel_s, ) A64_CCG(cc, fspec_fcsel_d, )
+A64_CC14(A64_CCX)
+#undef A64_CCX
+#undef A64_CCG
+#define A64_CCP(cc, p, s) {gadget_arm64_##p##_##cc##s, gadget_arm64_##p##_##cc##s##_nf}
+#define A64_CSEL(cc) {{A64_CCP(cc, ospec_csel, 32), A64_CCP(cc, ospec_csel, 64)}, \
+    {A64_CCP(cc, ospec_csinc, 32), A64_CCP(cc, ospec_csinc, 64)}, {A64_CCP(cc, ospec_csinv, 32), A64_CCP(cc, ospec_csinv, 64)}, \
+    {A64_CCP(cc, ospec_csneg, 32), A64_CCP(cc, ospec_csneg, 64)}},
+static void (*const arm64_csel_table[14][4][2][2])(void) = { A64_CC14(A64_CSEL) }; // [cond][op][sf][flags live]
+#define A64_CCMP(cc) {{A64_CCP(cc, ospec_ccmpr, 32), A64_CCP(cc, ospec_ccmpr, 64)}, \
+    {A64_CCP(cc, ospec_ccmpi, 32), A64_CCP(cc, ospec_ccmpi, 64)}},
+static void (*const arm64_ccmp_table[14][2][2][2])(void) = { A64_CC14(A64_CCMP) }; // [cond][imm][sf][flags live]
+#define A64_FCSEL(cc) {A64_CCP(cc, fspec_fcsel_s, ), A64_CCP(cc, fspec_fcsel_d, )},
+static void (*const arm64_fcsel_table[14][2][2])(void) = { A64_CC14(A64_FCSEL) }; // [cond][double][flags live]
+#undef A64_CSEL
+#undef A64_CCMP
+#undef A64_FCSEL
+#undef A64_CCP
+#undef A64_CC14
+
 // SIMD/FP single-register load/store gadget by access size (log2 bytes,
 // 0..4 = B/H/S/D/Q). Same parameter format as the integer set — the
 // gadgets share ldst_single_setup/-writeback (gadgets.h).
@@ -252,13 +281,14 @@ static void *gen_arm64_vldst_single_gadget(unsigned size_log2, bool is_load) {
 // (0..4 = B/H/S/D/Q); opc<0> is the load bit. Returns size_log2 or -1
 // for the unallocated size=Q-with-size!=00 combinations.
 static uint64_t arm64_xsp_off(unsigned r);
+static uint64_t arm64_xz_src(unsigned r);
 static uint64_t arm64_v_off(unsigned v, unsigned byte);
 // The "lspec" fast SIMD load/store for the no-writeback forms, 32/64/128-bit
 // (jit/guest-arm64/simd.S vload_single_fast): [gadget][vt_slot][rn_slot]
 // [offset][orig_ip]. False when the pass is off or the size has no fast form,
 // and the caller emits the generic gadget.
-static bool gen_arm64_vldst_fast(struct gen_state *state, unsigned size_log2, bool is_load,
-        unsigned rt, unsigned rn, int64_t offset) {
+static bool gen_arm64_vldst_fast_slot(struct gen_state *state, unsigned size_log2, bool is_load,
+        unsigned rt, uint64_t rn_slot, int64_t offset) {
     if (!arm64_fuse_pass_enabled(JIT_FUSE_A64_LSPEC) || size_log2 < 2)
         return false;
     extern void gadget_arm64_vload32_fast(void), gadget_arm64_vload64_fast(void);
@@ -273,10 +303,14 @@ static bool gen_arm64_vldst_fast(struct gen_state *state, unsigned size_log2, bo
     };
     gen(state, (unsigned long) tab[is_load][size_log2 - 2]);
     gen(state, arm64_v_off(rt, 0));
-    gen(state, arm64_xsp_off(rn));
+    gen(state, rn_slot);
     gen(state, (uint64_t) offset);
     gen(state, state->arm64_orig_ip);
     return true;
+}
+static bool gen_arm64_vldst_fast(struct gen_state *state, unsigned size_log2, bool is_load,
+        unsigned rt, unsigned rn, int64_t offset) {
+    return gen_arm64_vldst_fast_slot(state, size_log2, is_load, rt, arm64_xsp_off(rn), offset);
 }
 
 static int gen_arm64_vldst_size(unsigned size, unsigned opc, bool *is_load) {
@@ -400,6 +434,15 @@ static bool gen_arm64_ospec(struct gen_state *state, void (*gadget)(void), unsig
 // Register 31 as SP (the add/sub immediate and load/store base forms).
 static uint64_t arm64_xsp_off(unsigned r) {
     return r == 31 ? offsetof(struct cpu_state, arm64_sp) : arm64_x_off(r);
+}
+// Register 31 as XZR, for a gadget fed slot offsets: a slot that holds 0 to
+// read, and one nothing reads to write (jit/frame.h).
+_Static_assert(offsetof(struct jit_frame, arm64_sink) < 0x10000, "ldp and stp pack a slot offset in 16 bits");
+static uint64_t arm64_xz_src(unsigned r) {
+    return r == 31 ? offsetof(struct jit_frame, arm64_zero) : arm64_x_off(r);
+}
+static uint64_t arm64_xz_dst(unsigned r) {
+    return r == 31 ? offsetof(struct jit_frame, arm64_sink) : arm64_x_off(r);
 }
 static uint64_t arm64_v_off(unsigned v, unsigned byte) {
     return offsetof(struct cpu_state, arm64_v) + 16 * (uint64_t) v + byte;

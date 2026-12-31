@@ -4,7 +4,7 @@
 // gen() and the gadget macros inline into each emission.
 
 // gen_step_arm64's arms for scalar floating point.
-static int gen_arm64_fp(struct gen_state *state, uint32_t insn) {
+static int gen_arm64_fp(struct gen_state *state, uint32_t insn, bool arm64_flags_were_live) {
     // ---- Scalar floating point (jit/guest-arm64/fp.S) ---------------------
     // S and D precision only; half (type=11) is arm64_6_half.inc's. The exact FMOV
     // general<->FP matches above run first, so the FP<->integer family here
@@ -143,7 +143,9 @@ static int gen_arm64_fp(struct gen_state *state, uint32_t insn) {
             return gen_arm64_undefined(state);
         }
         gen(state, (unsigned long) gadget);
-        gen(state, rd | ((uint64_t) rn << 8));
+        bool from_int = opcode == 2 || opcode == 3; // SCVTF, UCVTF
+        gen(state, from_int ? arm64_v_off(rd, 0) : arm64_xz_dst(rd));
+        gen(state, from_int ? arm64_xz_src(rn) : arm64_v_off(rn, 0));
         return 1;
     }
 
@@ -197,7 +199,8 @@ static int gen_arm64_fp(struct gen_state *state, uint32_t insn) {
             return gen_arm64_undefined(state);
         }
         gen(state, (unsigned long) gadget);
-        gen(state, rd | ((uint64_t) rn << 8));
+        gen(state, arm64_v_off(rd, 0));
+        gen(state, arm64_v_off(rn, 0));
         return 1;
     }
 
@@ -232,14 +235,20 @@ static int gen_arm64_fp(struct gen_state *state, uint32_t insn) {
             return gen_arm64_undefined(state);
         }
         gen(state, (unsigned long) t[opcode][type]);
-        gen(state, rd | ((uint64_t) rn << 8) | ((uint64_t) rm << 16));
+        gen(state, arm64_v_off(rd, 0));
+        gen(state, arm64_v_off(rn, 0));
+        gen(state, arm64_v_off(rm, 0));
         return 1;
     }
 
     // FCMP/FCMPE (register and #0.0 forms). FCMPE is the signalling compare
     // (see fp.S).
     if ((insn & 0xff203c00) == 0x1e202000) {
-        extern void gadget_arm64_fcmp_s(void), gadget_arm64_fcmp_d(void);
+        extern void gadget_arm64_fcmp_s(void), gadget_arm64_fcmp_d(void), gadget_arm64_fcmpz_s(void), gadget_arm64_fcmpz_d(void);
+        extern void gadget_arm64_fcmpe_s(void), gadget_arm64_fcmpe_d(void), gadget_arm64_fcmpez_s(void), gadget_arm64_fcmpez_d(void);
+        static void (*const cmp[2][2][2])(void) = { // [signalling][with zero][type]
+            {{gadget_arm64_fcmp_s, gadget_arm64_fcmp_d}, {gadget_arm64_fcmpz_s, gadget_arm64_fcmpz_d}},
+            {{gadget_arm64_fcmpe_s, gadget_arm64_fcmpe_d}, {gadget_arm64_fcmpez_s, gadget_arm64_fcmpez_d}}};
         unsigned type = (insn >> 22) & 0x3;
         unsigned rm = (insn >> 16) & 0x1f;
         unsigned rn = (insn >> 5) & 0x1f;
@@ -249,9 +258,10 @@ static int gen_arm64_fp(struct gen_state *state, uint32_t insn) {
             return gen_arm64_undefined(state);
         }
         bool signalling = (opcode2 & 0x10) != 0;
-        gen(state, (unsigned long) (type ? gadget_arm64_fcmp_d : gadget_arm64_fcmp_s));
-        gen(state, rn | ((uint64_t) rm << 8) | ((uint64_t) cmp0 << 16) |
-                ((uint64_t) signalling << 17));
+        gen(state, (unsigned long) cmp[signalling][cmp0][type]);
+        gen(state, arm64_v_off(rn, 0));
+        gen(state, arm64_v_off(rm, 0));
+        state->arm64_flags_live = true;
         return 1;
     }
 
@@ -284,6 +294,14 @@ static int gen_arm64_fp(struct gen_state *state, uint32_t insn) {
         unsigned rd = insn & 0x1f;
         if (type > 1) {
             return gen_arm64_undefined(state);
+        }
+        if (cond < 14) {
+            gen(state, (unsigned long) arm64_fcsel_table[cond][type][arm64_flags_were_live]);
+            gen(state, arm64_v_off(rd, 0));
+            gen(state, arm64_v_off(rn, 0));
+            gen(state, arm64_v_off(rm, 0));
+            state->arm64_flags_live = true; // (it reloads them when they were not)
+            return 1;
         }
         gen(state, (unsigned long) gen_arm64_cond_gadget(cond));
         gen(state, (unsigned long) (type ? gadget_arm64_fcsel_d : gadget_arm64_fcsel_s));
@@ -335,7 +353,10 @@ static int gen_arm64_fp(struct gen_state *state, uint32_t insn) {
             return gen_arm64_undefined(state);
         }
         gen(state, (unsigned long) t[o1][o0][type]);
-        gen(state, rd | ((uint64_t) rn << 8) | ((uint64_t) rm << 16) | ((uint64_t) ra << 24));
+        gen(state, arm64_v_off(rd, 0));
+        gen(state, arm64_v_off(rn, 0));
+        gen(state, arm64_v_off(rm, 0));
+        gen(state, arm64_v_off(ra, 0));
         return 1;
     }
     return ARM64_NOT_MINE;

@@ -152,6 +152,9 @@ shared_gadget_\\name:
     mrs x17, nzcv
     str x17, [_cpu, #8]
 .endm
+.macro store_nzcv reg
+    str x\reg, [_cpu, #8]
+.endm
 .macro load_flags
     ldr x17, [_cpu, #8]
     msr nzcv, x17

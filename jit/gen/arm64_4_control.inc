@@ -235,7 +235,7 @@ static int gen_arm64_branches(struct gen_state *state, uint32_t insn,
 
 // gen_step_arm64's arms for bitfields, EXTR, conditional select and compare,
 // and the 1-, 2- and 3-source data processing.
-static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
+static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn, bool arm64_flags_were_live) {
     // ---- Integer data-processing batch 2 (jit/guest-arm64/dpextra.S) -----
 
     // Bitfield: SBFM/BFM/UBFM (and all their aliases: LSL/LSR/ASR
@@ -273,8 +273,7 @@ static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
             void (*spec)(void) = opc == 0
                 ? (sf ? gadget_arm64_ospec_sbfm64 : gadget_arm64_ospec_sbfm32)
                 : (sf ? gadget_arm64_ospec_ubfm64 : gadget_arm64_ospec_ubfm32);
-            if (rd != 31 && rn != 31 &&
-                    gen_arm64_ospec(state, spec, 4, arm64_x_off(rd), arm64_x_off(rn), L, S))
+            if (gen_arm64_ospec(state, spec, 4, arm64_xz_dst(rd), arm64_xz_src(rn), L, S))
                 return 1;
             gen(state, (unsigned long) (opc == 0 ? gadget_arm64_sbfm : gadget_arm64_ubfm));
             gen(state, params);
@@ -322,6 +321,13 @@ static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
         unsigned cond = (insn >> 12) & 0xf;
         unsigned rn = (insn >> 5) & 0x1f;
         unsigned rd = insn & 0x1f;
+        if (cond < 14 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+            // The condition in the gadget, XZR's slot for CSET's operands.
+            gen_arm64_ospec(state, arm64_csel_table[cond][op][sf][arm64_flags_were_live], 3,
+                    arm64_xz_dst(rd), arm64_xz_src(rn), arm64_xz_src(rm), 0);
+            state->arm64_flags_live = true; // (it reloads them when they were not)
+            return 1;
+        }
         gen(state, (unsigned long) gen_arm64_cond_gadget(cond));
         gen(state, (unsigned long) gadget_arm64_csel);
         gen(state, rd | ((uint64_t) rn << 8) | ((uint64_t) rm << 16)
@@ -340,6 +346,11 @@ static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
         unsigned cond = (insn >> 12) & 0xf;
         unsigned rn = (insn >> 5) & 0x1f;
         unsigned nzcv = insn & 0xf;
+        if (cond < 14 && !is_cmn && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+            gen_arm64_ospec(state, arm64_ccmp_table[cond][is_imm][sf][arm64_flags_were_live], 3,
+                    arm64_xz_src(rn), is_imm ? val : arm64_xz_src(val), (uint64_t) nzcv << 28, 0);
+            return 1;
+        }
         gen(state, (unsigned long) gen_arm64_cond_gadget(cond));
         gen(state, (unsigned long) gadget_arm64_ccmp);
         gen(state, rn | ((uint64_t) val << 8) | ((uint64_t) is_imm << 16)
@@ -381,6 +392,23 @@ static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
         if (op < 0) {
             return gen_arm64_undefined(state);
         }
+        {
+            extern void gadget_arm64_ospec_udiv64(void), gadget_arm64_ospec_udiv32(void);
+            extern void gadget_arm64_ospec_sdiv64(void), gadget_arm64_ospec_sdiv32(void);
+            extern void gadget_arm64_ospec_lslv64(void), gadget_arm64_ospec_lslv32(void);
+            extern void gadget_arm64_ospec_lsrv64(void), gadget_arm64_ospec_lsrv32(void);
+            extern void gadget_arm64_ospec_asrv64(void), gadget_arm64_ospec_asrv32(void);
+            extern void gadget_arm64_ospec_rorv64(void), gadget_arm64_ospec_rorv32(void);
+            static void (*const t[6][2])(void) = { // [op][sf]
+                {gadget_arm64_ospec_udiv32, gadget_arm64_ospec_udiv64},
+                {gadget_arm64_ospec_sdiv32, gadget_arm64_ospec_sdiv64},
+                {gadget_arm64_ospec_lslv32, gadget_arm64_ospec_lslv64},
+                {gadget_arm64_ospec_lsrv32, gadget_arm64_ospec_lsrv64},
+                {gadget_arm64_ospec_asrv32, gadget_arm64_ospec_asrv64},
+                {gadget_arm64_ospec_rorv32, gadget_arm64_ospec_rorv64}};
+            if (gen_arm64_ospec(state, t[op][sf], 3, arm64_xz_dst(rd), arm64_xz_src(rn), arm64_xz_src(rm), 0))
+                return 1;
+        }
         gen(state, (unsigned long) gadget_arm64_dp2src);
         gen(state, rd | ((uint64_t) rn << 8) | ((uint64_t) rm << 16)
             | ((uint64_t) sf << 24) | ((uint64_t) op << 25));
@@ -399,6 +427,21 @@ static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
         // 2 REV32(x)/REV(w), 3 REV(x, 64-bit only), 4 CLZ, 5 CLS
         if (opcode2 != 0 || opcode > 5 || (opcode == 3 && !sf)) {
             return gen_arm64_undefined(state);
+        }
+        {
+            extern void gadget_arm64_ospec_rbit64(void), gadget_arm64_ospec_rbit32(void), gadget_arm64_ospec_rev16_64(void);
+            extern void gadget_arm64_ospec_rev16_32(void), gadget_arm64_ospec_rev32_64(void), gadget_arm64_ospec_rev32(void);
+            extern void gadget_arm64_ospec_rev64(void), gadget_arm64_ospec_clz64(void), gadget_arm64_ospec_clz32(void);
+            extern void gadget_arm64_ospec_cls64(void), gadget_arm64_ospec_cls32(void);
+            static void (*const t[6][2])(void) = { // [opcode][sf]
+                {gadget_arm64_ospec_rbit32, gadget_arm64_ospec_rbit64},
+                {gadget_arm64_ospec_rev16_32, gadget_arm64_ospec_rev16_64}, // REV16
+                {gadget_arm64_ospec_rev32, gadget_arm64_ospec_rev32_64},  // REV Wd, REV32 Xd
+                {NULL, gadget_arm64_ospec_rev64},
+                {gadget_arm64_ospec_clz32, gadget_arm64_ospec_clz64},
+                {gadget_arm64_ospec_cls32, gadget_arm64_ospec_cls64}};
+            if (gen_arm64_ospec(state, t[opcode][sf], 2, arm64_xz_dst(rd), arm64_xz_src(rn), 0, 0))
+                return 1;
         }
         gen(state, (unsigned long) gadget_arm64_dp1src);
         gen(state, rd | ((uint64_t) rn << 8) | ((uint64_t) sf << 16)
@@ -433,9 +476,9 @@ static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
         if (op < 0) {
             return gen_arm64_undefined(state);
         }
-        if (rd != 31 && rn != 31 && rm != 31 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
-            // Slot-fed forms of the common ones: MUL, MADD and MSUB with a
-            // real addend, UMULH/SMULH, UMULL/SMULL.
+        if (arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+            // Slot-fed forms of the common ones: MUL, MADD and MSUB (MNEG:
+            // XZR's slot is the addend), UMULH/SMULH, UMULL/SMULL.
             extern void gadget_arm64_ospec_mul64(void), gadget_arm64_ospec_mul32(void);
             extern void gadget_arm64_ospec_umulh(void), gadget_arm64_ospec_smulh(void);
             extern void gadget_arm64_ospec_madd64(void), gadget_arm64_ospec_madd32(void);
@@ -446,11 +489,9 @@ static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
             if (op == 0 && ra == 31)
                 spec = sf ? gadget_arm64_ospec_mul64 : gadget_arm64_ospec_mul32;
             else if (op == 0 || op == 1) {
-                if (ra != 31) {
-                    spec = op == 0 ? (sf ? gadget_arm64_ospec_madd64 : gadget_arm64_ospec_madd32)
-                                   : (sf ? gadget_arm64_ospec_msub64 : gadget_arm64_ospec_msub32);
-                    addend = true;
-                }
+                spec = op == 0 ? (sf ? gadget_arm64_ospec_madd64 : gadget_arm64_ospec_madd32)
+                               : (sf ? gadget_arm64_ospec_msub64 : gadget_arm64_ospec_msub32);
+                addend = true;
             } else if (op == 4)
                 spec = gadget_arm64_ospec_smulh; // (ra is ignored: must-be-ones in the encoding)
             else if (op == 7)
@@ -461,11 +502,11 @@ static int gen_arm64_dp_more(struct gen_state *state, uint32_t insn) {
                 spec = gadget_arm64_ospec_umull;
             if (spec != NULL) {
                 gen(state, (unsigned long) spec);
-                gen(state, arm64_x_off(rd));
-                gen(state, arm64_x_off(rn));
-                gen(state, arm64_x_off(rm));
+                gen(state, arm64_xz_dst(rd));
+                gen(state, arm64_xz_src(rn));
+                gen(state, arm64_xz_src(rm));
                 if (addend)
-                    gen(state, arm64_x_off(ra));
+                    gen(state, arm64_xz_src(ra));
                 return 1;
             }
         }
@@ -557,6 +598,10 @@ static int gen_arm64_system(struct gen_state *state, uint32_t insn) {
 
     // MRS/MSR TPIDR_EL0 — the TLS base register (see cpu_state.arm64_tpidr).
     if ((insn & 0xffffffe0) == 0xd53bd040) {
+        extern void gadget_arm64_vspec_umov64(void); // a move, from tpidr's slot
+        if (gen_arm64_ospec(state, gadget_arm64_vspec_umov64, 2, arm64_xz_dst(insn & 0x1f),
+                offsetof(struct cpu_state, arm64_tpidr), 0, 0))
+            return 1;
         extern void gadget_arm64_mrs_tpidr(void);
         gen(state, (unsigned long) gadget_arm64_mrs_tpidr);
         gen(state, insn & 0x1f);

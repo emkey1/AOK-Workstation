@@ -1863,6 +1863,4136 @@
 #define K_ospec_sbcsz32_nf 1
 #define OPS_ospec_sbcsz32_nf {1, PAIR_OP_SLOT}
 #define NP_ospec_sbcsz32_nf 2
+#define F_ospec_udiv64 f_alu_reg, udiv, x, 0, _, _
+#define R_ospec_udiv64 12
+#define HR_ospec_udiv64 1
+#define K_ospec_udiv64 2
+#define OPS_ospec_udiv64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_udiv64 3
+#define F_ospec_udiv32 f_alu_reg, udiv, w, 0, _, _
+#define R_ospec_udiv32 12
+#define HR_ospec_udiv32 1
+#define K_ospec_udiv32 2
+#define OPS_ospec_udiv32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_udiv32 3
+#define F_ospec_sdiv64 f_alu_reg, sdiv, x, 0, _, _
+#define R_ospec_sdiv64 12
+#define HR_ospec_sdiv64 1
+#define K_ospec_sdiv64 2
+#define OPS_ospec_sdiv64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_sdiv64 3
+#define F_ospec_sdiv32 f_alu_reg, sdiv, w, 0, _, _
+#define R_ospec_sdiv32 12
+#define HR_ospec_sdiv32 1
+#define K_ospec_sdiv32 2
+#define OPS_ospec_sdiv32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_sdiv32 3
+#define F_ospec_lslv64 f_alu_reg, lslv, x, 0, _, _
+#define R_ospec_lslv64 12
+#define HR_ospec_lslv64 1
+#define K_ospec_lslv64 2
+#define OPS_ospec_lslv64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_lslv64 3
+#define F_ospec_lslv32 f_alu_reg, lslv, w, 0, _, _
+#define R_ospec_lslv32 12
+#define HR_ospec_lslv32 1
+#define K_ospec_lslv32 2
+#define OPS_ospec_lslv32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_lslv32 3
+#define F_ospec_lsrv64 f_alu_reg, lsrv, x, 0, _, _
+#define R_ospec_lsrv64 12
+#define HR_ospec_lsrv64 1
+#define K_ospec_lsrv64 2
+#define OPS_ospec_lsrv64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_lsrv64 3
+#define F_ospec_lsrv32 f_alu_reg, lsrv, w, 0, _, _
+#define R_ospec_lsrv32 12
+#define HR_ospec_lsrv32 1
+#define K_ospec_lsrv32 2
+#define OPS_ospec_lsrv32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_lsrv32 3
+#define F_ospec_asrv64 f_alu_reg, asrv, x, 0, _, _
+#define R_ospec_asrv64 12
+#define HR_ospec_asrv64 1
+#define K_ospec_asrv64 2
+#define OPS_ospec_asrv64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_asrv64 3
+#define F_ospec_asrv32 f_alu_reg, asrv, w, 0, _, _
+#define R_ospec_asrv32 12
+#define HR_ospec_asrv32 1
+#define K_ospec_asrv32 2
+#define OPS_ospec_asrv32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_asrv32 3
+#define F_ospec_rorv64 f_alu_reg, rorv, x, 0, _, _
+#define R_ospec_rorv64 12
+#define HR_ospec_rorv64 1
+#define K_ospec_rorv64 2
+#define OPS_ospec_rorv64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_rorv64 3
+#define F_ospec_rorv32 f_alu_reg, rorv, w, 0, _, _
+#define R_ospec_rorv32 12
+#define HR_ospec_rorv32 1
+#define K_ospec_rorv32 2
+#define OPS_ospec_rorv32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_rorv32 3
+#define F_ospec_rbit64 f_alu1, rbit, x, _, _, _
+#define R_ospec_rbit64 12
+#define HR_ospec_rbit64 1
+#define K_ospec_rbit64 1
+#define OPS_ospec_rbit64 {1, PAIR_OP_SLOT}
+#define NP_ospec_rbit64 2
+#define F_ospec_rbit32 f_alu1, rbit, w, _, _, _
+#define R_ospec_rbit32 12
+#define HR_ospec_rbit32 1
+#define K_ospec_rbit32 1
+#define OPS_ospec_rbit32 {1, PAIR_OP_SLOT}
+#define NP_ospec_rbit32 2
+#define F_ospec_rev16_64 f_alu1, rev16, x, _, _, _
+#define R_ospec_rev16_64 12
+#define HR_ospec_rev16_64 1
+#define K_ospec_rev16_64 1
+#define OPS_ospec_rev16_64 {1, PAIR_OP_SLOT}
+#define NP_ospec_rev16_64 2
+#define F_ospec_rev16_32 f_alu1, rev16, w, _, _, _
+#define R_ospec_rev16_32 12
+#define HR_ospec_rev16_32 1
+#define K_ospec_rev16_32 1
+#define OPS_ospec_rev16_32 {1, PAIR_OP_SLOT}
+#define NP_ospec_rev16_32 2
+#define F_ospec_rev64 f_alu1, rev, x, _, _, _
+#define R_ospec_rev64 12
+#define HR_ospec_rev64 1
+#define K_ospec_rev64 1
+#define OPS_ospec_rev64 {1, PAIR_OP_SLOT}
+#define NP_ospec_rev64 2
+#define F_ospec_rev32 f_alu1, rev, w, _, _, _
+#define R_ospec_rev32 12
+#define HR_ospec_rev32 1
+#define K_ospec_rev32 1
+#define OPS_ospec_rev32 {1, PAIR_OP_SLOT}
+#define NP_ospec_rev32 2
+#define F_ospec_clz64 f_alu1, clz, x, _, _, _
+#define R_ospec_clz64 12
+#define HR_ospec_clz64 1
+#define K_ospec_clz64 1
+#define OPS_ospec_clz64 {1, PAIR_OP_SLOT}
+#define NP_ospec_clz64 2
+#define F_ospec_clz32 f_alu1, clz, w, _, _, _
+#define R_ospec_clz32 12
+#define HR_ospec_clz32 1
+#define K_ospec_clz32 1
+#define OPS_ospec_clz32 {1, PAIR_OP_SLOT}
+#define NP_ospec_clz32 2
+#define F_ospec_cls64 f_alu1, cls, x, _, _, _
+#define R_ospec_cls64 12
+#define HR_ospec_cls64 1
+#define K_ospec_cls64 1
+#define OPS_ospec_cls64 {1, PAIR_OP_SLOT}
+#define NP_ospec_cls64 2
+#define F_ospec_cls32 f_alu1, cls, w, _, _, _
+#define R_ospec_cls32 12
+#define HR_ospec_cls32 1
+#define K_ospec_cls32 1
+#define OPS_ospec_cls32 {1, PAIR_OP_SLOT}
+#define NP_ospec_cls32 2
+#define F_ospec_rev32_64 f_alu1, rev32, x, _, _, _
+#define R_ospec_rev32_64 12
+#define HR_ospec_rev32_64 1
+#define K_ospec_rev32_64 1
+#define OPS_ospec_rev32_64 {1, PAIR_OP_SLOT}
+#define NP_ospec_rev32_64 2
+#define F_ospec_csel_eq64 f_csel, csel, x, eq, 0, _
+#define R_ospec_csel_eq64 12
+#define HR_ospec_csel_eq64 1
+#define K_ospec_csel_eq64 2
+#define OPS_ospec_csel_eq64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_eq64 3
+#define F_ospec_csel_eq64_nf f_csel, csel, x, eq, 1, _
+#define R_ospec_csel_eq64_nf 12
+#define HR_ospec_csel_eq64_nf 1
+#define K_ospec_csel_eq64_nf 2
+#define OPS_ospec_csel_eq64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_eq64_nf 3
+#define F_ospec_csel_eq32 f_csel, csel, w, eq, 0, _
+#define R_ospec_csel_eq32 12
+#define HR_ospec_csel_eq32 1
+#define K_ospec_csel_eq32 2
+#define OPS_ospec_csel_eq32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_eq32 3
+#define F_ospec_csel_eq32_nf f_csel, csel, w, eq, 1, _
+#define R_ospec_csel_eq32_nf 12
+#define HR_ospec_csel_eq32_nf 1
+#define K_ospec_csel_eq32_nf 2
+#define OPS_ospec_csel_eq32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_eq32_nf 3
+#define F_ospec_csinc_eq64 f_csel, csinc, x, eq, 0, _
+#define R_ospec_csinc_eq64 12
+#define HR_ospec_csinc_eq64 1
+#define K_ospec_csinc_eq64 2
+#define OPS_ospec_csinc_eq64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_eq64 3
+#define F_ospec_csinc_eq64_nf f_csel, csinc, x, eq, 1, _
+#define R_ospec_csinc_eq64_nf 12
+#define HR_ospec_csinc_eq64_nf 1
+#define K_ospec_csinc_eq64_nf 2
+#define OPS_ospec_csinc_eq64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_eq64_nf 3
+#define F_ospec_csinc_eq32 f_csel, csinc, w, eq, 0, _
+#define R_ospec_csinc_eq32 12
+#define HR_ospec_csinc_eq32 1
+#define K_ospec_csinc_eq32 2
+#define OPS_ospec_csinc_eq32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_eq32 3
+#define F_ospec_csinc_eq32_nf f_csel, csinc, w, eq, 1, _
+#define R_ospec_csinc_eq32_nf 12
+#define HR_ospec_csinc_eq32_nf 1
+#define K_ospec_csinc_eq32_nf 2
+#define OPS_ospec_csinc_eq32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_eq32_nf 3
+#define F_ospec_csinv_eq64 f_csel, csinv, x, eq, 0, _
+#define R_ospec_csinv_eq64 12
+#define HR_ospec_csinv_eq64 1
+#define K_ospec_csinv_eq64 2
+#define OPS_ospec_csinv_eq64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_eq64 3
+#define F_ospec_csinv_eq64_nf f_csel, csinv, x, eq, 1, _
+#define R_ospec_csinv_eq64_nf 12
+#define HR_ospec_csinv_eq64_nf 1
+#define K_ospec_csinv_eq64_nf 2
+#define OPS_ospec_csinv_eq64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_eq64_nf 3
+#define F_ospec_csinv_eq32 f_csel, csinv, w, eq, 0, _
+#define R_ospec_csinv_eq32 12
+#define HR_ospec_csinv_eq32 1
+#define K_ospec_csinv_eq32 2
+#define OPS_ospec_csinv_eq32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_eq32 3
+#define F_ospec_csinv_eq32_nf f_csel, csinv, w, eq, 1, _
+#define R_ospec_csinv_eq32_nf 12
+#define HR_ospec_csinv_eq32_nf 1
+#define K_ospec_csinv_eq32_nf 2
+#define OPS_ospec_csinv_eq32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_eq32_nf 3
+#define F_ospec_csneg_eq64 f_csel, csneg, x, eq, 0, _
+#define R_ospec_csneg_eq64 12
+#define HR_ospec_csneg_eq64 1
+#define K_ospec_csneg_eq64 2
+#define OPS_ospec_csneg_eq64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_eq64 3
+#define F_ospec_csneg_eq64_nf f_csel, csneg, x, eq, 1, _
+#define R_ospec_csneg_eq64_nf 12
+#define HR_ospec_csneg_eq64_nf 1
+#define K_ospec_csneg_eq64_nf 2
+#define OPS_ospec_csneg_eq64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_eq64_nf 3
+#define F_ospec_csneg_eq32 f_csel, csneg, w, eq, 0, _
+#define R_ospec_csneg_eq32 12
+#define HR_ospec_csneg_eq32 1
+#define K_ospec_csneg_eq32 2
+#define OPS_ospec_csneg_eq32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_eq32 3
+#define F_ospec_csneg_eq32_nf f_csel, csneg, w, eq, 1, _
+#define R_ospec_csneg_eq32_nf 12
+#define HR_ospec_csneg_eq32_nf 1
+#define K_ospec_csneg_eq32_nf 2
+#define OPS_ospec_csneg_eq32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_eq32_nf 3
+#define F_ospec_ccmpr_eq64 f_ccmp, x, eq, 0, 0, _
+#define R_ospec_ccmpr_eq64 _
+#define HR_ospec_ccmpr_eq64 0
+#define K_ospec_ccmpr_eq64 2
+#define OPS_ospec_ccmpr_eq64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_eq64 3
+#define F_ospec_ccmpr_eq64_nf f_ccmp, x, eq, 0, 1, _
+#define R_ospec_ccmpr_eq64_nf _
+#define HR_ospec_ccmpr_eq64_nf 0
+#define K_ospec_ccmpr_eq64_nf 2
+#define OPS_ospec_ccmpr_eq64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_eq64_nf 3
+#define F_ospec_ccmpr_eq32 f_ccmp, w, eq, 0, 0, _
+#define R_ospec_ccmpr_eq32 _
+#define HR_ospec_ccmpr_eq32 0
+#define K_ospec_ccmpr_eq32 2
+#define OPS_ospec_ccmpr_eq32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_eq32 3
+#define F_ospec_ccmpr_eq32_nf f_ccmp, w, eq, 0, 1, _
+#define R_ospec_ccmpr_eq32_nf _
+#define HR_ospec_ccmpr_eq32_nf 0
+#define K_ospec_ccmpr_eq32_nf 2
+#define OPS_ospec_ccmpr_eq32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_eq32_nf 3
+#define F_ospec_ccmpi_eq64 f_ccmp, x, eq, 1, 0, _
+#define R_ospec_ccmpi_eq64 _
+#define HR_ospec_ccmpi_eq64 0
+#define K_ospec_ccmpi_eq64 1
+#define OPS_ospec_ccmpi_eq64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_eq64 3
+#define F_ospec_ccmpi_eq64_nf f_ccmp, x, eq, 1, 1, _
+#define R_ospec_ccmpi_eq64_nf _
+#define HR_ospec_ccmpi_eq64_nf 0
+#define K_ospec_ccmpi_eq64_nf 1
+#define OPS_ospec_ccmpi_eq64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_eq64_nf 3
+#define F_ospec_ccmpi_eq32 f_ccmp, w, eq, 1, 0, _
+#define R_ospec_ccmpi_eq32 _
+#define HR_ospec_ccmpi_eq32 0
+#define K_ospec_ccmpi_eq32 1
+#define OPS_ospec_ccmpi_eq32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_eq32 3
+#define F_ospec_ccmpi_eq32_nf f_ccmp, w, eq, 1, 1, _
+#define R_ospec_ccmpi_eq32_nf _
+#define HR_ospec_ccmpi_eq32_nf 0
+#define K_ospec_ccmpi_eq32_nf 1
+#define OPS_ospec_ccmpi_eq32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_eq32_nf 3
+#define F_ospec_csel_ne64 f_csel, csel, x, ne, 0, _
+#define R_ospec_csel_ne64 12
+#define HR_ospec_csel_ne64 1
+#define K_ospec_csel_ne64 2
+#define OPS_ospec_csel_ne64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ne64 3
+#define F_ospec_csel_ne64_nf f_csel, csel, x, ne, 1, _
+#define R_ospec_csel_ne64_nf 12
+#define HR_ospec_csel_ne64_nf 1
+#define K_ospec_csel_ne64_nf 2
+#define OPS_ospec_csel_ne64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ne64_nf 3
+#define F_ospec_csel_ne32 f_csel, csel, w, ne, 0, _
+#define R_ospec_csel_ne32 12
+#define HR_ospec_csel_ne32 1
+#define K_ospec_csel_ne32 2
+#define OPS_ospec_csel_ne32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ne32 3
+#define F_ospec_csel_ne32_nf f_csel, csel, w, ne, 1, _
+#define R_ospec_csel_ne32_nf 12
+#define HR_ospec_csel_ne32_nf 1
+#define K_ospec_csel_ne32_nf 2
+#define OPS_ospec_csel_ne32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ne32_nf 3
+#define F_ospec_csinc_ne64 f_csel, csinc, x, ne, 0, _
+#define R_ospec_csinc_ne64 12
+#define HR_ospec_csinc_ne64 1
+#define K_ospec_csinc_ne64 2
+#define OPS_ospec_csinc_ne64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ne64 3
+#define F_ospec_csinc_ne64_nf f_csel, csinc, x, ne, 1, _
+#define R_ospec_csinc_ne64_nf 12
+#define HR_ospec_csinc_ne64_nf 1
+#define K_ospec_csinc_ne64_nf 2
+#define OPS_ospec_csinc_ne64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ne64_nf 3
+#define F_ospec_csinc_ne32 f_csel, csinc, w, ne, 0, _
+#define R_ospec_csinc_ne32 12
+#define HR_ospec_csinc_ne32 1
+#define K_ospec_csinc_ne32 2
+#define OPS_ospec_csinc_ne32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ne32 3
+#define F_ospec_csinc_ne32_nf f_csel, csinc, w, ne, 1, _
+#define R_ospec_csinc_ne32_nf 12
+#define HR_ospec_csinc_ne32_nf 1
+#define K_ospec_csinc_ne32_nf 2
+#define OPS_ospec_csinc_ne32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ne32_nf 3
+#define F_ospec_csinv_ne64 f_csel, csinv, x, ne, 0, _
+#define R_ospec_csinv_ne64 12
+#define HR_ospec_csinv_ne64 1
+#define K_ospec_csinv_ne64 2
+#define OPS_ospec_csinv_ne64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ne64 3
+#define F_ospec_csinv_ne64_nf f_csel, csinv, x, ne, 1, _
+#define R_ospec_csinv_ne64_nf 12
+#define HR_ospec_csinv_ne64_nf 1
+#define K_ospec_csinv_ne64_nf 2
+#define OPS_ospec_csinv_ne64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ne64_nf 3
+#define F_ospec_csinv_ne32 f_csel, csinv, w, ne, 0, _
+#define R_ospec_csinv_ne32 12
+#define HR_ospec_csinv_ne32 1
+#define K_ospec_csinv_ne32 2
+#define OPS_ospec_csinv_ne32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ne32 3
+#define F_ospec_csinv_ne32_nf f_csel, csinv, w, ne, 1, _
+#define R_ospec_csinv_ne32_nf 12
+#define HR_ospec_csinv_ne32_nf 1
+#define K_ospec_csinv_ne32_nf 2
+#define OPS_ospec_csinv_ne32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ne32_nf 3
+#define F_ospec_csneg_ne64 f_csel, csneg, x, ne, 0, _
+#define R_ospec_csneg_ne64 12
+#define HR_ospec_csneg_ne64 1
+#define K_ospec_csneg_ne64 2
+#define OPS_ospec_csneg_ne64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ne64 3
+#define F_ospec_csneg_ne64_nf f_csel, csneg, x, ne, 1, _
+#define R_ospec_csneg_ne64_nf 12
+#define HR_ospec_csneg_ne64_nf 1
+#define K_ospec_csneg_ne64_nf 2
+#define OPS_ospec_csneg_ne64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ne64_nf 3
+#define F_ospec_csneg_ne32 f_csel, csneg, w, ne, 0, _
+#define R_ospec_csneg_ne32 12
+#define HR_ospec_csneg_ne32 1
+#define K_ospec_csneg_ne32 2
+#define OPS_ospec_csneg_ne32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ne32 3
+#define F_ospec_csneg_ne32_nf f_csel, csneg, w, ne, 1, _
+#define R_ospec_csneg_ne32_nf 12
+#define HR_ospec_csneg_ne32_nf 1
+#define K_ospec_csneg_ne32_nf 2
+#define OPS_ospec_csneg_ne32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ne32_nf 3
+#define F_ospec_ccmpr_ne64 f_ccmp, x, ne, 0, 0, _
+#define R_ospec_ccmpr_ne64 _
+#define HR_ospec_ccmpr_ne64 0
+#define K_ospec_ccmpr_ne64 2
+#define OPS_ospec_ccmpr_ne64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ne64 3
+#define F_ospec_ccmpr_ne64_nf f_ccmp, x, ne, 0, 1, _
+#define R_ospec_ccmpr_ne64_nf _
+#define HR_ospec_ccmpr_ne64_nf 0
+#define K_ospec_ccmpr_ne64_nf 2
+#define OPS_ospec_ccmpr_ne64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ne64_nf 3
+#define F_ospec_ccmpr_ne32 f_ccmp, w, ne, 0, 0, _
+#define R_ospec_ccmpr_ne32 _
+#define HR_ospec_ccmpr_ne32 0
+#define K_ospec_ccmpr_ne32 2
+#define OPS_ospec_ccmpr_ne32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ne32 3
+#define F_ospec_ccmpr_ne32_nf f_ccmp, w, ne, 0, 1, _
+#define R_ospec_ccmpr_ne32_nf _
+#define HR_ospec_ccmpr_ne32_nf 0
+#define K_ospec_ccmpr_ne32_nf 2
+#define OPS_ospec_ccmpr_ne32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ne32_nf 3
+#define F_ospec_ccmpi_ne64 f_ccmp, x, ne, 1, 0, _
+#define R_ospec_ccmpi_ne64 _
+#define HR_ospec_ccmpi_ne64 0
+#define K_ospec_ccmpi_ne64 1
+#define OPS_ospec_ccmpi_ne64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ne64 3
+#define F_ospec_ccmpi_ne64_nf f_ccmp, x, ne, 1, 1, _
+#define R_ospec_ccmpi_ne64_nf _
+#define HR_ospec_ccmpi_ne64_nf 0
+#define K_ospec_ccmpi_ne64_nf 1
+#define OPS_ospec_ccmpi_ne64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ne64_nf 3
+#define F_ospec_ccmpi_ne32 f_ccmp, w, ne, 1, 0, _
+#define R_ospec_ccmpi_ne32 _
+#define HR_ospec_ccmpi_ne32 0
+#define K_ospec_ccmpi_ne32 1
+#define OPS_ospec_ccmpi_ne32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ne32 3
+#define F_ospec_ccmpi_ne32_nf f_ccmp, w, ne, 1, 1, _
+#define R_ospec_ccmpi_ne32_nf _
+#define HR_ospec_ccmpi_ne32_nf 0
+#define K_ospec_ccmpi_ne32_nf 1
+#define OPS_ospec_ccmpi_ne32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ne32_nf 3
+#define F_ospec_csel_cs64 f_csel, csel, x, cs, 0, _
+#define R_ospec_csel_cs64 12
+#define HR_ospec_csel_cs64 1
+#define K_ospec_csel_cs64 2
+#define OPS_ospec_csel_cs64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_cs64 3
+#define F_ospec_csel_cs64_nf f_csel, csel, x, cs, 1, _
+#define R_ospec_csel_cs64_nf 12
+#define HR_ospec_csel_cs64_nf 1
+#define K_ospec_csel_cs64_nf 2
+#define OPS_ospec_csel_cs64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_cs64_nf 3
+#define F_ospec_csel_cs32 f_csel, csel, w, cs, 0, _
+#define R_ospec_csel_cs32 12
+#define HR_ospec_csel_cs32 1
+#define K_ospec_csel_cs32 2
+#define OPS_ospec_csel_cs32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_cs32 3
+#define F_ospec_csel_cs32_nf f_csel, csel, w, cs, 1, _
+#define R_ospec_csel_cs32_nf 12
+#define HR_ospec_csel_cs32_nf 1
+#define K_ospec_csel_cs32_nf 2
+#define OPS_ospec_csel_cs32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_cs32_nf 3
+#define F_ospec_csinc_cs64 f_csel, csinc, x, cs, 0, _
+#define R_ospec_csinc_cs64 12
+#define HR_ospec_csinc_cs64 1
+#define K_ospec_csinc_cs64 2
+#define OPS_ospec_csinc_cs64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_cs64 3
+#define F_ospec_csinc_cs64_nf f_csel, csinc, x, cs, 1, _
+#define R_ospec_csinc_cs64_nf 12
+#define HR_ospec_csinc_cs64_nf 1
+#define K_ospec_csinc_cs64_nf 2
+#define OPS_ospec_csinc_cs64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_cs64_nf 3
+#define F_ospec_csinc_cs32 f_csel, csinc, w, cs, 0, _
+#define R_ospec_csinc_cs32 12
+#define HR_ospec_csinc_cs32 1
+#define K_ospec_csinc_cs32 2
+#define OPS_ospec_csinc_cs32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_cs32 3
+#define F_ospec_csinc_cs32_nf f_csel, csinc, w, cs, 1, _
+#define R_ospec_csinc_cs32_nf 12
+#define HR_ospec_csinc_cs32_nf 1
+#define K_ospec_csinc_cs32_nf 2
+#define OPS_ospec_csinc_cs32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_cs32_nf 3
+#define F_ospec_csinv_cs64 f_csel, csinv, x, cs, 0, _
+#define R_ospec_csinv_cs64 12
+#define HR_ospec_csinv_cs64 1
+#define K_ospec_csinv_cs64 2
+#define OPS_ospec_csinv_cs64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_cs64 3
+#define F_ospec_csinv_cs64_nf f_csel, csinv, x, cs, 1, _
+#define R_ospec_csinv_cs64_nf 12
+#define HR_ospec_csinv_cs64_nf 1
+#define K_ospec_csinv_cs64_nf 2
+#define OPS_ospec_csinv_cs64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_cs64_nf 3
+#define F_ospec_csinv_cs32 f_csel, csinv, w, cs, 0, _
+#define R_ospec_csinv_cs32 12
+#define HR_ospec_csinv_cs32 1
+#define K_ospec_csinv_cs32 2
+#define OPS_ospec_csinv_cs32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_cs32 3
+#define F_ospec_csinv_cs32_nf f_csel, csinv, w, cs, 1, _
+#define R_ospec_csinv_cs32_nf 12
+#define HR_ospec_csinv_cs32_nf 1
+#define K_ospec_csinv_cs32_nf 2
+#define OPS_ospec_csinv_cs32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_cs32_nf 3
+#define F_ospec_csneg_cs64 f_csel, csneg, x, cs, 0, _
+#define R_ospec_csneg_cs64 12
+#define HR_ospec_csneg_cs64 1
+#define K_ospec_csneg_cs64 2
+#define OPS_ospec_csneg_cs64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_cs64 3
+#define F_ospec_csneg_cs64_nf f_csel, csneg, x, cs, 1, _
+#define R_ospec_csneg_cs64_nf 12
+#define HR_ospec_csneg_cs64_nf 1
+#define K_ospec_csneg_cs64_nf 2
+#define OPS_ospec_csneg_cs64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_cs64_nf 3
+#define F_ospec_csneg_cs32 f_csel, csneg, w, cs, 0, _
+#define R_ospec_csneg_cs32 12
+#define HR_ospec_csneg_cs32 1
+#define K_ospec_csneg_cs32 2
+#define OPS_ospec_csneg_cs32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_cs32 3
+#define F_ospec_csneg_cs32_nf f_csel, csneg, w, cs, 1, _
+#define R_ospec_csneg_cs32_nf 12
+#define HR_ospec_csneg_cs32_nf 1
+#define K_ospec_csneg_cs32_nf 2
+#define OPS_ospec_csneg_cs32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_cs32_nf 3
+#define F_ospec_ccmpr_cs64 f_ccmp, x, cs, 0, 0, _
+#define R_ospec_ccmpr_cs64 _
+#define HR_ospec_ccmpr_cs64 0
+#define K_ospec_ccmpr_cs64 2
+#define OPS_ospec_ccmpr_cs64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_cs64 3
+#define F_ospec_ccmpr_cs64_nf f_ccmp, x, cs, 0, 1, _
+#define R_ospec_ccmpr_cs64_nf _
+#define HR_ospec_ccmpr_cs64_nf 0
+#define K_ospec_ccmpr_cs64_nf 2
+#define OPS_ospec_ccmpr_cs64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_cs64_nf 3
+#define F_ospec_ccmpr_cs32 f_ccmp, w, cs, 0, 0, _
+#define R_ospec_ccmpr_cs32 _
+#define HR_ospec_ccmpr_cs32 0
+#define K_ospec_ccmpr_cs32 2
+#define OPS_ospec_ccmpr_cs32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_cs32 3
+#define F_ospec_ccmpr_cs32_nf f_ccmp, w, cs, 0, 1, _
+#define R_ospec_ccmpr_cs32_nf _
+#define HR_ospec_ccmpr_cs32_nf 0
+#define K_ospec_ccmpr_cs32_nf 2
+#define OPS_ospec_ccmpr_cs32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_cs32_nf 3
+#define F_ospec_ccmpi_cs64 f_ccmp, x, cs, 1, 0, _
+#define R_ospec_ccmpi_cs64 _
+#define HR_ospec_ccmpi_cs64 0
+#define K_ospec_ccmpi_cs64 1
+#define OPS_ospec_ccmpi_cs64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_cs64 3
+#define F_ospec_ccmpi_cs64_nf f_ccmp, x, cs, 1, 1, _
+#define R_ospec_ccmpi_cs64_nf _
+#define HR_ospec_ccmpi_cs64_nf 0
+#define K_ospec_ccmpi_cs64_nf 1
+#define OPS_ospec_ccmpi_cs64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_cs64_nf 3
+#define F_ospec_ccmpi_cs32 f_ccmp, w, cs, 1, 0, _
+#define R_ospec_ccmpi_cs32 _
+#define HR_ospec_ccmpi_cs32 0
+#define K_ospec_ccmpi_cs32 1
+#define OPS_ospec_ccmpi_cs32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_cs32 3
+#define F_ospec_ccmpi_cs32_nf f_ccmp, w, cs, 1, 1, _
+#define R_ospec_ccmpi_cs32_nf _
+#define HR_ospec_ccmpi_cs32_nf 0
+#define K_ospec_ccmpi_cs32_nf 1
+#define OPS_ospec_ccmpi_cs32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_cs32_nf 3
+#define F_ospec_csel_cc64 f_csel, csel, x, cc, 0, _
+#define R_ospec_csel_cc64 12
+#define HR_ospec_csel_cc64 1
+#define K_ospec_csel_cc64 2
+#define OPS_ospec_csel_cc64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_cc64 3
+#define F_ospec_csel_cc64_nf f_csel, csel, x, cc, 1, _
+#define R_ospec_csel_cc64_nf 12
+#define HR_ospec_csel_cc64_nf 1
+#define K_ospec_csel_cc64_nf 2
+#define OPS_ospec_csel_cc64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_cc64_nf 3
+#define F_ospec_csel_cc32 f_csel, csel, w, cc, 0, _
+#define R_ospec_csel_cc32 12
+#define HR_ospec_csel_cc32 1
+#define K_ospec_csel_cc32 2
+#define OPS_ospec_csel_cc32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_cc32 3
+#define F_ospec_csel_cc32_nf f_csel, csel, w, cc, 1, _
+#define R_ospec_csel_cc32_nf 12
+#define HR_ospec_csel_cc32_nf 1
+#define K_ospec_csel_cc32_nf 2
+#define OPS_ospec_csel_cc32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_cc32_nf 3
+#define F_ospec_csinc_cc64 f_csel, csinc, x, cc, 0, _
+#define R_ospec_csinc_cc64 12
+#define HR_ospec_csinc_cc64 1
+#define K_ospec_csinc_cc64 2
+#define OPS_ospec_csinc_cc64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_cc64 3
+#define F_ospec_csinc_cc64_nf f_csel, csinc, x, cc, 1, _
+#define R_ospec_csinc_cc64_nf 12
+#define HR_ospec_csinc_cc64_nf 1
+#define K_ospec_csinc_cc64_nf 2
+#define OPS_ospec_csinc_cc64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_cc64_nf 3
+#define F_ospec_csinc_cc32 f_csel, csinc, w, cc, 0, _
+#define R_ospec_csinc_cc32 12
+#define HR_ospec_csinc_cc32 1
+#define K_ospec_csinc_cc32 2
+#define OPS_ospec_csinc_cc32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_cc32 3
+#define F_ospec_csinc_cc32_nf f_csel, csinc, w, cc, 1, _
+#define R_ospec_csinc_cc32_nf 12
+#define HR_ospec_csinc_cc32_nf 1
+#define K_ospec_csinc_cc32_nf 2
+#define OPS_ospec_csinc_cc32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_cc32_nf 3
+#define F_ospec_csinv_cc64 f_csel, csinv, x, cc, 0, _
+#define R_ospec_csinv_cc64 12
+#define HR_ospec_csinv_cc64 1
+#define K_ospec_csinv_cc64 2
+#define OPS_ospec_csinv_cc64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_cc64 3
+#define F_ospec_csinv_cc64_nf f_csel, csinv, x, cc, 1, _
+#define R_ospec_csinv_cc64_nf 12
+#define HR_ospec_csinv_cc64_nf 1
+#define K_ospec_csinv_cc64_nf 2
+#define OPS_ospec_csinv_cc64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_cc64_nf 3
+#define F_ospec_csinv_cc32 f_csel, csinv, w, cc, 0, _
+#define R_ospec_csinv_cc32 12
+#define HR_ospec_csinv_cc32 1
+#define K_ospec_csinv_cc32 2
+#define OPS_ospec_csinv_cc32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_cc32 3
+#define F_ospec_csinv_cc32_nf f_csel, csinv, w, cc, 1, _
+#define R_ospec_csinv_cc32_nf 12
+#define HR_ospec_csinv_cc32_nf 1
+#define K_ospec_csinv_cc32_nf 2
+#define OPS_ospec_csinv_cc32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_cc32_nf 3
+#define F_ospec_csneg_cc64 f_csel, csneg, x, cc, 0, _
+#define R_ospec_csneg_cc64 12
+#define HR_ospec_csneg_cc64 1
+#define K_ospec_csneg_cc64 2
+#define OPS_ospec_csneg_cc64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_cc64 3
+#define F_ospec_csneg_cc64_nf f_csel, csneg, x, cc, 1, _
+#define R_ospec_csneg_cc64_nf 12
+#define HR_ospec_csneg_cc64_nf 1
+#define K_ospec_csneg_cc64_nf 2
+#define OPS_ospec_csneg_cc64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_cc64_nf 3
+#define F_ospec_csneg_cc32 f_csel, csneg, w, cc, 0, _
+#define R_ospec_csneg_cc32 12
+#define HR_ospec_csneg_cc32 1
+#define K_ospec_csneg_cc32 2
+#define OPS_ospec_csneg_cc32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_cc32 3
+#define F_ospec_csneg_cc32_nf f_csel, csneg, w, cc, 1, _
+#define R_ospec_csneg_cc32_nf 12
+#define HR_ospec_csneg_cc32_nf 1
+#define K_ospec_csneg_cc32_nf 2
+#define OPS_ospec_csneg_cc32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_cc32_nf 3
+#define F_ospec_ccmpr_cc64 f_ccmp, x, cc, 0, 0, _
+#define R_ospec_ccmpr_cc64 _
+#define HR_ospec_ccmpr_cc64 0
+#define K_ospec_ccmpr_cc64 2
+#define OPS_ospec_ccmpr_cc64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_cc64 3
+#define F_ospec_ccmpr_cc64_nf f_ccmp, x, cc, 0, 1, _
+#define R_ospec_ccmpr_cc64_nf _
+#define HR_ospec_ccmpr_cc64_nf 0
+#define K_ospec_ccmpr_cc64_nf 2
+#define OPS_ospec_ccmpr_cc64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_cc64_nf 3
+#define F_ospec_ccmpr_cc32 f_ccmp, w, cc, 0, 0, _
+#define R_ospec_ccmpr_cc32 _
+#define HR_ospec_ccmpr_cc32 0
+#define K_ospec_ccmpr_cc32 2
+#define OPS_ospec_ccmpr_cc32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_cc32 3
+#define F_ospec_ccmpr_cc32_nf f_ccmp, w, cc, 0, 1, _
+#define R_ospec_ccmpr_cc32_nf _
+#define HR_ospec_ccmpr_cc32_nf 0
+#define K_ospec_ccmpr_cc32_nf 2
+#define OPS_ospec_ccmpr_cc32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_cc32_nf 3
+#define F_ospec_ccmpi_cc64 f_ccmp, x, cc, 1, 0, _
+#define R_ospec_ccmpi_cc64 _
+#define HR_ospec_ccmpi_cc64 0
+#define K_ospec_ccmpi_cc64 1
+#define OPS_ospec_ccmpi_cc64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_cc64 3
+#define F_ospec_ccmpi_cc64_nf f_ccmp, x, cc, 1, 1, _
+#define R_ospec_ccmpi_cc64_nf _
+#define HR_ospec_ccmpi_cc64_nf 0
+#define K_ospec_ccmpi_cc64_nf 1
+#define OPS_ospec_ccmpi_cc64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_cc64_nf 3
+#define F_ospec_ccmpi_cc32 f_ccmp, w, cc, 1, 0, _
+#define R_ospec_ccmpi_cc32 _
+#define HR_ospec_ccmpi_cc32 0
+#define K_ospec_ccmpi_cc32 1
+#define OPS_ospec_ccmpi_cc32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_cc32 3
+#define F_ospec_ccmpi_cc32_nf f_ccmp, w, cc, 1, 1, _
+#define R_ospec_ccmpi_cc32_nf _
+#define HR_ospec_ccmpi_cc32_nf 0
+#define K_ospec_ccmpi_cc32_nf 1
+#define OPS_ospec_ccmpi_cc32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_cc32_nf 3
+#define F_ospec_csel_mi64 f_csel, csel, x, mi, 0, _
+#define R_ospec_csel_mi64 12
+#define HR_ospec_csel_mi64 1
+#define K_ospec_csel_mi64 2
+#define OPS_ospec_csel_mi64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_mi64 3
+#define F_ospec_csel_mi64_nf f_csel, csel, x, mi, 1, _
+#define R_ospec_csel_mi64_nf 12
+#define HR_ospec_csel_mi64_nf 1
+#define K_ospec_csel_mi64_nf 2
+#define OPS_ospec_csel_mi64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_mi64_nf 3
+#define F_ospec_csel_mi32 f_csel, csel, w, mi, 0, _
+#define R_ospec_csel_mi32 12
+#define HR_ospec_csel_mi32 1
+#define K_ospec_csel_mi32 2
+#define OPS_ospec_csel_mi32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_mi32 3
+#define F_ospec_csel_mi32_nf f_csel, csel, w, mi, 1, _
+#define R_ospec_csel_mi32_nf 12
+#define HR_ospec_csel_mi32_nf 1
+#define K_ospec_csel_mi32_nf 2
+#define OPS_ospec_csel_mi32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_mi32_nf 3
+#define F_ospec_csinc_mi64 f_csel, csinc, x, mi, 0, _
+#define R_ospec_csinc_mi64 12
+#define HR_ospec_csinc_mi64 1
+#define K_ospec_csinc_mi64 2
+#define OPS_ospec_csinc_mi64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_mi64 3
+#define F_ospec_csinc_mi64_nf f_csel, csinc, x, mi, 1, _
+#define R_ospec_csinc_mi64_nf 12
+#define HR_ospec_csinc_mi64_nf 1
+#define K_ospec_csinc_mi64_nf 2
+#define OPS_ospec_csinc_mi64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_mi64_nf 3
+#define F_ospec_csinc_mi32 f_csel, csinc, w, mi, 0, _
+#define R_ospec_csinc_mi32 12
+#define HR_ospec_csinc_mi32 1
+#define K_ospec_csinc_mi32 2
+#define OPS_ospec_csinc_mi32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_mi32 3
+#define F_ospec_csinc_mi32_nf f_csel, csinc, w, mi, 1, _
+#define R_ospec_csinc_mi32_nf 12
+#define HR_ospec_csinc_mi32_nf 1
+#define K_ospec_csinc_mi32_nf 2
+#define OPS_ospec_csinc_mi32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_mi32_nf 3
+#define F_ospec_csinv_mi64 f_csel, csinv, x, mi, 0, _
+#define R_ospec_csinv_mi64 12
+#define HR_ospec_csinv_mi64 1
+#define K_ospec_csinv_mi64 2
+#define OPS_ospec_csinv_mi64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_mi64 3
+#define F_ospec_csinv_mi64_nf f_csel, csinv, x, mi, 1, _
+#define R_ospec_csinv_mi64_nf 12
+#define HR_ospec_csinv_mi64_nf 1
+#define K_ospec_csinv_mi64_nf 2
+#define OPS_ospec_csinv_mi64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_mi64_nf 3
+#define F_ospec_csinv_mi32 f_csel, csinv, w, mi, 0, _
+#define R_ospec_csinv_mi32 12
+#define HR_ospec_csinv_mi32 1
+#define K_ospec_csinv_mi32 2
+#define OPS_ospec_csinv_mi32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_mi32 3
+#define F_ospec_csinv_mi32_nf f_csel, csinv, w, mi, 1, _
+#define R_ospec_csinv_mi32_nf 12
+#define HR_ospec_csinv_mi32_nf 1
+#define K_ospec_csinv_mi32_nf 2
+#define OPS_ospec_csinv_mi32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_mi32_nf 3
+#define F_ospec_csneg_mi64 f_csel, csneg, x, mi, 0, _
+#define R_ospec_csneg_mi64 12
+#define HR_ospec_csneg_mi64 1
+#define K_ospec_csneg_mi64 2
+#define OPS_ospec_csneg_mi64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_mi64 3
+#define F_ospec_csneg_mi64_nf f_csel, csneg, x, mi, 1, _
+#define R_ospec_csneg_mi64_nf 12
+#define HR_ospec_csneg_mi64_nf 1
+#define K_ospec_csneg_mi64_nf 2
+#define OPS_ospec_csneg_mi64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_mi64_nf 3
+#define F_ospec_csneg_mi32 f_csel, csneg, w, mi, 0, _
+#define R_ospec_csneg_mi32 12
+#define HR_ospec_csneg_mi32 1
+#define K_ospec_csneg_mi32 2
+#define OPS_ospec_csneg_mi32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_mi32 3
+#define F_ospec_csneg_mi32_nf f_csel, csneg, w, mi, 1, _
+#define R_ospec_csneg_mi32_nf 12
+#define HR_ospec_csneg_mi32_nf 1
+#define K_ospec_csneg_mi32_nf 2
+#define OPS_ospec_csneg_mi32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_mi32_nf 3
+#define F_ospec_ccmpr_mi64 f_ccmp, x, mi, 0, 0, _
+#define R_ospec_ccmpr_mi64 _
+#define HR_ospec_ccmpr_mi64 0
+#define K_ospec_ccmpr_mi64 2
+#define OPS_ospec_ccmpr_mi64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_mi64 3
+#define F_ospec_ccmpr_mi64_nf f_ccmp, x, mi, 0, 1, _
+#define R_ospec_ccmpr_mi64_nf _
+#define HR_ospec_ccmpr_mi64_nf 0
+#define K_ospec_ccmpr_mi64_nf 2
+#define OPS_ospec_ccmpr_mi64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_mi64_nf 3
+#define F_ospec_ccmpr_mi32 f_ccmp, w, mi, 0, 0, _
+#define R_ospec_ccmpr_mi32 _
+#define HR_ospec_ccmpr_mi32 0
+#define K_ospec_ccmpr_mi32 2
+#define OPS_ospec_ccmpr_mi32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_mi32 3
+#define F_ospec_ccmpr_mi32_nf f_ccmp, w, mi, 0, 1, _
+#define R_ospec_ccmpr_mi32_nf _
+#define HR_ospec_ccmpr_mi32_nf 0
+#define K_ospec_ccmpr_mi32_nf 2
+#define OPS_ospec_ccmpr_mi32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_mi32_nf 3
+#define F_ospec_ccmpi_mi64 f_ccmp, x, mi, 1, 0, _
+#define R_ospec_ccmpi_mi64 _
+#define HR_ospec_ccmpi_mi64 0
+#define K_ospec_ccmpi_mi64 1
+#define OPS_ospec_ccmpi_mi64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_mi64 3
+#define F_ospec_ccmpi_mi64_nf f_ccmp, x, mi, 1, 1, _
+#define R_ospec_ccmpi_mi64_nf _
+#define HR_ospec_ccmpi_mi64_nf 0
+#define K_ospec_ccmpi_mi64_nf 1
+#define OPS_ospec_ccmpi_mi64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_mi64_nf 3
+#define F_ospec_ccmpi_mi32 f_ccmp, w, mi, 1, 0, _
+#define R_ospec_ccmpi_mi32 _
+#define HR_ospec_ccmpi_mi32 0
+#define K_ospec_ccmpi_mi32 1
+#define OPS_ospec_ccmpi_mi32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_mi32 3
+#define F_ospec_ccmpi_mi32_nf f_ccmp, w, mi, 1, 1, _
+#define R_ospec_ccmpi_mi32_nf _
+#define HR_ospec_ccmpi_mi32_nf 0
+#define K_ospec_ccmpi_mi32_nf 1
+#define OPS_ospec_ccmpi_mi32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_mi32_nf 3
+#define F_ospec_csel_pl64 f_csel, csel, x, pl, 0, _
+#define R_ospec_csel_pl64 12
+#define HR_ospec_csel_pl64 1
+#define K_ospec_csel_pl64 2
+#define OPS_ospec_csel_pl64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_pl64 3
+#define F_ospec_csel_pl64_nf f_csel, csel, x, pl, 1, _
+#define R_ospec_csel_pl64_nf 12
+#define HR_ospec_csel_pl64_nf 1
+#define K_ospec_csel_pl64_nf 2
+#define OPS_ospec_csel_pl64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_pl64_nf 3
+#define F_ospec_csel_pl32 f_csel, csel, w, pl, 0, _
+#define R_ospec_csel_pl32 12
+#define HR_ospec_csel_pl32 1
+#define K_ospec_csel_pl32 2
+#define OPS_ospec_csel_pl32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_pl32 3
+#define F_ospec_csel_pl32_nf f_csel, csel, w, pl, 1, _
+#define R_ospec_csel_pl32_nf 12
+#define HR_ospec_csel_pl32_nf 1
+#define K_ospec_csel_pl32_nf 2
+#define OPS_ospec_csel_pl32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_pl32_nf 3
+#define F_ospec_csinc_pl64 f_csel, csinc, x, pl, 0, _
+#define R_ospec_csinc_pl64 12
+#define HR_ospec_csinc_pl64 1
+#define K_ospec_csinc_pl64 2
+#define OPS_ospec_csinc_pl64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_pl64 3
+#define F_ospec_csinc_pl64_nf f_csel, csinc, x, pl, 1, _
+#define R_ospec_csinc_pl64_nf 12
+#define HR_ospec_csinc_pl64_nf 1
+#define K_ospec_csinc_pl64_nf 2
+#define OPS_ospec_csinc_pl64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_pl64_nf 3
+#define F_ospec_csinc_pl32 f_csel, csinc, w, pl, 0, _
+#define R_ospec_csinc_pl32 12
+#define HR_ospec_csinc_pl32 1
+#define K_ospec_csinc_pl32 2
+#define OPS_ospec_csinc_pl32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_pl32 3
+#define F_ospec_csinc_pl32_nf f_csel, csinc, w, pl, 1, _
+#define R_ospec_csinc_pl32_nf 12
+#define HR_ospec_csinc_pl32_nf 1
+#define K_ospec_csinc_pl32_nf 2
+#define OPS_ospec_csinc_pl32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_pl32_nf 3
+#define F_ospec_csinv_pl64 f_csel, csinv, x, pl, 0, _
+#define R_ospec_csinv_pl64 12
+#define HR_ospec_csinv_pl64 1
+#define K_ospec_csinv_pl64 2
+#define OPS_ospec_csinv_pl64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_pl64 3
+#define F_ospec_csinv_pl64_nf f_csel, csinv, x, pl, 1, _
+#define R_ospec_csinv_pl64_nf 12
+#define HR_ospec_csinv_pl64_nf 1
+#define K_ospec_csinv_pl64_nf 2
+#define OPS_ospec_csinv_pl64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_pl64_nf 3
+#define F_ospec_csinv_pl32 f_csel, csinv, w, pl, 0, _
+#define R_ospec_csinv_pl32 12
+#define HR_ospec_csinv_pl32 1
+#define K_ospec_csinv_pl32 2
+#define OPS_ospec_csinv_pl32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_pl32 3
+#define F_ospec_csinv_pl32_nf f_csel, csinv, w, pl, 1, _
+#define R_ospec_csinv_pl32_nf 12
+#define HR_ospec_csinv_pl32_nf 1
+#define K_ospec_csinv_pl32_nf 2
+#define OPS_ospec_csinv_pl32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_pl32_nf 3
+#define F_ospec_csneg_pl64 f_csel, csneg, x, pl, 0, _
+#define R_ospec_csneg_pl64 12
+#define HR_ospec_csneg_pl64 1
+#define K_ospec_csneg_pl64 2
+#define OPS_ospec_csneg_pl64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_pl64 3
+#define F_ospec_csneg_pl64_nf f_csel, csneg, x, pl, 1, _
+#define R_ospec_csneg_pl64_nf 12
+#define HR_ospec_csneg_pl64_nf 1
+#define K_ospec_csneg_pl64_nf 2
+#define OPS_ospec_csneg_pl64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_pl64_nf 3
+#define F_ospec_csneg_pl32 f_csel, csneg, w, pl, 0, _
+#define R_ospec_csneg_pl32 12
+#define HR_ospec_csneg_pl32 1
+#define K_ospec_csneg_pl32 2
+#define OPS_ospec_csneg_pl32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_pl32 3
+#define F_ospec_csneg_pl32_nf f_csel, csneg, w, pl, 1, _
+#define R_ospec_csneg_pl32_nf 12
+#define HR_ospec_csneg_pl32_nf 1
+#define K_ospec_csneg_pl32_nf 2
+#define OPS_ospec_csneg_pl32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_pl32_nf 3
+#define F_ospec_ccmpr_pl64 f_ccmp, x, pl, 0, 0, _
+#define R_ospec_ccmpr_pl64 _
+#define HR_ospec_ccmpr_pl64 0
+#define K_ospec_ccmpr_pl64 2
+#define OPS_ospec_ccmpr_pl64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_pl64 3
+#define F_ospec_ccmpr_pl64_nf f_ccmp, x, pl, 0, 1, _
+#define R_ospec_ccmpr_pl64_nf _
+#define HR_ospec_ccmpr_pl64_nf 0
+#define K_ospec_ccmpr_pl64_nf 2
+#define OPS_ospec_ccmpr_pl64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_pl64_nf 3
+#define F_ospec_ccmpr_pl32 f_ccmp, w, pl, 0, 0, _
+#define R_ospec_ccmpr_pl32 _
+#define HR_ospec_ccmpr_pl32 0
+#define K_ospec_ccmpr_pl32 2
+#define OPS_ospec_ccmpr_pl32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_pl32 3
+#define F_ospec_ccmpr_pl32_nf f_ccmp, w, pl, 0, 1, _
+#define R_ospec_ccmpr_pl32_nf _
+#define HR_ospec_ccmpr_pl32_nf 0
+#define K_ospec_ccmpr_pl32_nf 2
+#define OPS_ospec_ccmpr_pl32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_pl32_nf 3
+#define F_ospec_ccmpi_pl64 f_ccmp, x, pl, 1, 0, _
+#define R_ospec_ccmpi_pl64 _
+#define HR_ospec_ccmpi_pl64 0
+#define K_ospec_ccmpi_pl64 1
+#define OPS_ospec_ccmpi_pl64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_pl64 3
+#define F_ospec_ccmpi_pl64_nf f_ccmp, x, pl, 1, 1, _
+#define R_ospec_ccmpi_pl64_nf _
+#define HR_ospec_ccmpi_pl64_nf 0
+#define K_ospec_ccmpi_pl64_nf 1
+#define OPS_ospec_ccmpi_pl64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_pl64_nf 3
+#define F_ospec_ccmpi_pl32 f_ccmp, w, pl, 1, 0, _
+#define R_ospec_ccmpi_pl32 _
+#define HR_ospec_ccmpi_pl32 0
+#define K_ospec_ccmpi_pl32 1
+#define OPS_ospec_ccmpi_pl32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_pl32 3
+#define F_ospec_ccmpi_pl32_nf f_ccmp, w, pl, 1, 1, _
+#define R_ospec_ccmpi_pl32_nf _
+#define HR_ospec_ccmpi_pl32_nf 0
+#define K_ospec_ccmpi_pl32_nf 1
+#define OPS_ospec_ccmpi_pl32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_pl32_nf 3
+#define F_ospec_csel_vs64 f_csel, csel, x, vs, 0, _
+#define R_ospec_csel_vs64 12
+#define HR_ospec_csel_vs64 1
+#define K_ospec_csel_vs64 2
+#define OPS_ospec_csel_vs64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_vs64 3
+#define F_ospec_csel_vs64_nf f_csel, csel, x, vs, 1, _
+#define R_ospec_csel_vs64_nf 12
+#define HR_ospec_csel_vs64_nf 1
+#define K_ospec_csel_vs64_nf 2
+#define OPS_ospec_csel_vs64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_vs64_nf 3
+#define F_ospec_csel_vs32 f_csel, csel, w, vs, 0, _
+#define R_ospec_csel_vs32 12
+#define HR_ospec_csel_vs32 1
+#define K_ospec_csel_vs32 2
+#define OPS_ospec_csel_vs32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_vs32 3
+#define F_ospec_csel_vs32_nf f_csel, csel, w, vs, 1, _
+#define R_ospec_csel_vs32_nf 12
+#define HR_ospec_csel_vs32_nf 1
+#define K_ospec_csel_vs32_nf 2
+#define OPS_ospec_csel_vs32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_vs32_nf 3
+#define F_ospec_csinc_vs64 f_csel, csinc, x, vs, 0, _
+#define R_ospec_csinc_vs64 12
+#define HR_ospec_csinc_vs64 1
+#define K_ospec_csinc_vs64 2
+#define OPS_ospec_csinc_vs64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_vs64 3
+#define F_ospec_csinc_vs64_nf f_csel, csinc, x, vs, 1, _
+#define R_ospec_csinc_vs64_nf 12
+#define HR_ospec_csinc_vs64_nf 1
+#define K_ospec_csinc_vs64_nf 2
+#define OPS_ospec_csinc_vs64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_vs64_nf 3
+#define F_ospec_csinc_vs32 f_csel, csinc, w, vs, 0, _
+#define R_ospec_csinc_vs32 12
+#define HR_ospec_csinc_vs32 1
+#define K_ospec_csinc_vs32 2
+#define OPS_ospec_csinc_vs32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_vs32 3
+#define F_ospec_csinc_vs32_nf f_csel, csinc, w, vs, 1, _
+#define R_ospec_csinc_vs32_nf 12
+#define HR_ospec_csinc_vs32_nf 1
+#define K_ospec_csinc_vs32_nf 2
+#define OPS_ospec_csinc_vs32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_vs32_nf 3
+#define F_ospec_csinv_vs64 f_csel, csinv, x, vs, 0, _
+#define R_ospec_csinv_vs64 12
+#define HR_ospec_csinv_vs64 1
+#define K_ospec_csinv_vs64 2
+#define OPS_ospec_csinv_vs64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_vs64 3
+#define F_ospec_csinv_vs64_nf f_csel, csinv, x, vs, 1, _
+#define R_ospec_csinv_vs64_nf 12
+#define HR_ospec_csinv_vs64_nf 1
+#define K_ospec_csinv_vs64_nf 2
+#define OPS_ospec_csinv_vs64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_vs64_nf 3
+#define F_ospec_csinv_vs32 f_csel, csinv, w, vs, 0, _
+#define R_ospec_csinv_vs32 12
+#define HR_ospec_csinv_vs32 1
+#define K_ospec_csinv_vs32 2
+#define OPS_ospec_csinv_vs32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_vs32 3
+#define F_ospec_csinv_vs32_nf f_csel, csinv, w, vs, 1, _
+#define R_ospec_csinv_vs32_nf 12
+#define HR_ospec_csinv_vs32_nf 1
+#define K_ospec_csinv_vs32_nf 2
+#define OPS_ospec_csinv_vs32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_vs32_nf 3
+#define F_ospec_csneg_vs64 f_csel, csneg, x, vs, 0, _
+#define R_ospec_csneg_vs64 12
+#define HR_ospec_csneg_vs64 1
+#define K_ospec_csneg_vs64 2
+#define OPS_ospec_csneg_vs64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_vs64 3
+#define F_ospec_csneg_vs64_nf f_csel, csneg, x, vs, 1, _
+#define R_ospec_csneg_vs64_nf 12
+#define HR_ospec_csneg_vs64_nf 1
+#define K_ospec_csneg_vs64_nf 2
+#define OPS_ospec_csneg_vs64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_vs64_nf 3
+#define F_ospec_csneg_vs32 f_csel, csneg, w, vs, 0, _
+#define R_ospec_csneg_vs32 12
+#define HR_ospec_csneg_vs32 1
+#define K_ospec_csneg_vs32 2
+#define OPS_ospec_csneg_vs32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_vs32 3
+#define F_ospec_csneg_vs32_nf f_csel, csneg, w, vs, 1, _
+#define R_ospec_csneg_vs32_nf 12
+#define HR_ospec_csneg_vs32_nf 1
+#define K_ospec_csneg_vs32_nf 2
+#define OPS_ospec_csneg_vs32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_vs32_nf 3
+#define F_ospec_ccmpr_vs64 f_ccmp, x, vs, 0, 0, _
+#define R_ospec_ccmpr_vs64 _
+#define HR_ospec_ccmpr_vs64 0
+#define K_ospec_ccmpr_vs64 2
+#define OPS_ospec_ccmpr_vs64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_vs64 3
+#define F_ospec_ccmpr_vs64_nf f_ccmp, x, vs, 0, 1, _
+#define R_ospec_ccmpr_vs64_nf _
+#define HR_ospec_ccmpr_vs64_nf 0
+#define K_ospec_ccmpr_vs64_nf 2
+#define OPS_ospec_ccmpr_vs64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_vs64_nf 3
+#define F_ospec_ccmpr_vs32 f_ccmp, w, vs, 0, 0, _
+#define R_ospec_ccmpr_vs32 _
+#define HR_ospec_ccmpr_vs32 0
+#define K_ospec_ccmpr_vs32 2
+#define OPS_ospec_ccmpr_vs32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_vs32 3
+#define F_ospec_ccmpr_vs32_nf f_ccmp, w, vs, 0, 1, _
+#define R_ospec_ccmpr_vs32_nf _
+#define HR_ospec_ccmpr_vs32_nf 0
+#define K_ospec_ccmpr_vs32_nf 2
+#define OPS_ospec_ccmpr_vs32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_vs32_nf 3
+#define F_ospec_ccmpi_vs64 f_ccmp, x, vs, 1, 0, _
+#define R_ospec_ccmpi_vs64 _
+#define HR_ospec_ccmpi_vs64 0
+#define K_ospec_ccmpi_vs64 1
+#define OPS_ospec_ccmpi_vs64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_vs64 3
+#define F_ospec_ccmpi_vs64_nf f_ccmp, x, vs, 1, 1, _
+#define R_ospec_ccmpi_vs64_nf _
+#define HR_ospec_ccmpi_vs64_nf 0
+#define K_ospec_ccmpi_vs64_nf 1
+#define OPS_ospec_ccmpi_vs64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_vs64_nf 3
+#define F_ospec_ccmpi_vs32 f_ccmp, w, vs, 1, 0, _
+#define R_ospec_ccmpi_vs32 _
+#define HR_ospec_ccmpi_vs32 0
+#define K_ospec_ccmpi_vs32 1
+#define OPS_ospec_ccmpi_vs32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_vs32 3
+#define F_ospec_ccmpi_vs32_nf f_ccmp, w, vs, 1, 1, _
+#define R_ospec_ccmpi_vs32_nf _
+#define HR_ospec_ccmpi_vs32_nf 0
+#define K_ospec_ccmpi_vs32_nf 1
+#define OPS_ospec_ccmpi_vs32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_vs32_nf 3
+#define F_ospec_csel_vc64 f_csel, csel, x, vc, 0, _
+#define R_ospec_csel_vc64 12
+#define HR_ospec_csel_vc64 1
+#define K_ospec_csel_vc64 2
+#define OPS_ospec_csel_vc64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_vc64 3
+#define F_ospec_csel_vc64_nf f_csel, csel, x, vc, 1, _
+#define R_ospec_csel_vc64_nf 12
+#define HR_ospec_csel_vc64_nf 1
+#define K_ospec_csel_vc64_nf 2
+#define OPS_ospec_csel_vc64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_vc64_nf 3
+#define F_ospec_csel_vc32 f_csel, csel, w, vc, 0, _
+#define R_ospec_csel_vc32 12
+#define HR_ospec_csel_vc32 1
+#define K_ospec_csel_vc32 2
+#define OPS_ospec_csel_vc32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_vc32 3
+#define F_ospec_csel_vc32_nf f_csel, csel, w, vc, 1, _
+#define R_ospec_csel_vc32_nf 12
+#define HR_ospec_csel_vc32_nf 1
+#define K_ospec_csel_vc32_nf 2
+#define OPS_ospec_csel_vc32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_vc32_nf 3
+#define F_ospec_csinc_vc64 f_csel, csinc, x, vc, 0, _
+#define R_ospec_csinc_vc64 12
+#define HR_ospec_csinc_vc64 1
+#define K_ospec_csinc_vc64 2
+#define OPS_ospec_csinc_vc64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_vc64 3
+#define F_ospec_csinc_vc64_nf f_csel, csinc, x, vc, 1, _
+#define R_ospec_csinc_vc64_nf 12
+#define HR_ospec_csinc_vc64_nf 1
+#define K_ospec_csinc_vc64_nf 2
+#define OPS_ospec_csinc_vc64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_vc64_nf 3
+#define F_ospec_csinc_vc32 f_csel, csinc, w, vc, 0, _
+#define R_ospec_csinc_vc32 12
+#define HR_ospec_csinc_vc32 1
+#define K_ospec_csinc_vc32 2
+#define OPS_ospec_csinc_vc32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_vc32 3
+#define F_ospec_csinc_vc32_nf f_csel, csinc, w, vc, 1, _
+#define R_ospec_csinc_vc32_nf 12
+#define HR_ospec_csinc_vc32_nf 1
+#define K_ospec_csinc_vc32_nf 2
+#define OPS_ospec_csinc_vc32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_vc32_nf 3
+#define F_ospec_csinv_vc64 f_csel, csinv, x, vc, 0, _
+#define R_ospec_csinv_vc64 12
+#define HR_ospec_csinv_vc64 1
+#define K_ospec_csinv_vc64 2
+#define OPS_ospec_csinv_vc64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_vc64 3
+#define F_ospec_csinv_vc64_nf f_csel, csinv, x, vc, 1, _
+#define R_ospec_csinv_vc64_nf 12
+#define HR_ospec_csinv_vc64_nf 1
+#define K_ospec_csinv_vc64_nf 2
+#define OPS_ospec_csinv_vc64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_vc64_nf 3
+#define F_ospec_csinv_vc32 f_csel, csinv, w, vc, 0, _
+#define R_ospec_csinv_vc32 12
+#define HR_ospec_csinv_vc32 1
+#define K_ospec_csinv_vc32 2
+#define OPS_ospec_csinv_vc32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_vc32 3
+#define F_ospec_csinv_vc32_nf f_csel, csinv, w, vc, 1, _
+#define R_ospec_csinv_vc32_nf 12
+#define HR_ospec_csinv_vc32_nf 1
+#define K_ospec_csinv_vc32_nf 2
+#define OPS_ospec_csinv_vc32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_vc32_nf 3
+#define F_ospec_csneg_vc64 f_csel, csneg, x, vc, 0, _
+#define R_ospec_csneg_vc64 12
+#define HR_ospec_csneg_vc64 1
+#define K_ospec_csneg_vc64 2
+#define OPS_ospec_csneg_vc64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_vc64 3
+#define F_ospec_csneg_vc64_nf f_csel, csneg, x, vc, 1, _
+#define R_ospec_csneg_vc64_nf 12
+#define HR_ospec_csneg_vc64_nf 1
+#define K_ospec_csneg_vc64_nf 2
+#define OPS_ospec_csneg_vc64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_vc64_nf 3
+#define F_ospec_csneg_vc32 f_csel, csneg, w, vc, 0, _
+#define R_ospec_csneg_vc32 12
+#define HR_ospec_csneg_vc32 1
+#define K_ospec_csneg_vc32 2
+#define OPS_ospec_csneg_vc32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_vc32 3
+#define F_ospec_csneg_vc32_nf f_csel, csneg, w, vc, 1, _
+#define R_ospec_csneg_vc32_nf 12
+#define HR_ospec_csneg_vc32_nf 1
+#define K_ospec_csneg_vc32_nf 2
+#define OPS_ospec_csneg_vc32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_vc32_nf 3
+#define F_ospec_ccmpr_vc64 f_ccmp, x, vc, 0, 0, _
+#define R_ospec_ccmpr_vc64 _
+#define HR_ospec_ccmpr_vc64 0
+#define K_ospec_ccmpr_vc64 2
+#define OPS_ospec_ccmpr_vc64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_vc64 3
+#define F_ospec_ccmpr_vc64_nf f_ccmp, x, vc, 0, 1, _
+#define R_ospec_ccmpr_vc64_nf _
+#define HR_ospec_ccmpr_vc64_nf 0
+#define K_ospec_ccmpr_vc64_nf 2
+#define OPS_ospec_ccmpr_vc64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_vc64_nf 3
+#define F_ospec_ccmpr_vc32 f_ccmp, w, vc, 0, 0, _
+#define R_ospec_ccmpr_vc32 _
+#define HR_ospec_ccmpr_vc32 0
+#define K_ospec_ccmpr_vc32 2
+#define OPS_ospec_ccmpr_vc32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_vc32 3
+#define F_ospec_ccmpr_vc32_nf f_ccmp, w, vc, 0, 1, _
+#define R_ospec_ccmpr_vc32_nf _
+#define HR_ospec_ccmpr_vc32_nf 0
+#define K_ospec_ccmpr_vc32_nf 2
+#define OPS_ospec_ccmpr_vc32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_vc32_nf 3
+#define F_ospec_ccmpi_vc64 f_ccmp, x, vc, 1, 0, _
+#define R_ospec_ccmpi_vc64 _
+#define HR_ospec_ccmpi_vc64 0
+#define K_ospec_ccmpi_vc64 1
+#define OPS_ospec_ccmpi_vc64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_vc64 3
+#define F_ospec_ccmpi_vc64_nf f_ccmp, x, vc, 1, 1, _
+#define R_ospec_ccmpi_vc64_nf _
+#define HR_ospec_ccmpi_vc64_nf 0
+#define K_ospec_ccmpi_vc64_nf 1
+#define OPS_ospec_ccmpi_vc64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_vc64_nf 3
+#define F_ospec_ccmpi_vc32 f_ccmp, w, vc, 1, 0, _
+#define R_ospec_ccmpi_vc32 _
+#define HR_ospec_ccmpi_vc32 0
+#define K_ospec_ccmpi_vc32 1
+#define OPS_ospec_ccmpi_vc32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_vc32 3
+#define F_ospec_ccmpi_vc32_nf f_ccmp, w, vc, 1, 1, _
+#define R_ospec_ccmpi_vc32_nf _
+#define HR_ospec_ccmpi_vc32_nf 0
+#define K_ospec_ccmpi_vc32_nf 1
+#define OPS_ospec_ccmpi_vc32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_vc32_nf 3
+#define F_ospec_csel_hi64 f_csel, csel, x, hi, 0, _
+#define R_ospec_csel_hi64 12
+#define HR_ospec_csel_hi64 1
+#define K_ospec_csel_hi64 2
+#define OPS_ospec_csel_hi64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_hi64 3
+#define F_ospec_csel_hi64_nf f_csel, csel, x, hi, 1, _
+#define R_ospec_csel_hi64_nf 12
+#define HR_ospec_csel_hi64_nf 1
+#define K_ospec_csel_hi64_nf 2
+#define OPS_ospec_csel_hi64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_hi64_nf 3
+#define F_ospec_csel_hi32 f_csel, csel, w, hi, 0, _
+#define R_ospec_csel_hi32 12
+#define HR_ospec_csel_hi32 1
+#define K_ospec_csel_hi32 2
+#define OPS_ospec_csel_hi32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_hi32 3
+#define F_ospec_csel_hi32_nf f_csel, csel, w, hi, 1, _
+#define R_ospec_csel_hi32_nf 12
+#define HR_ospec_csel_hi32_nf 1
+#define K_ospec_csel_hi32_nf 2
+#define OPS_ospec_csel_hi32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_hi32_nf 3
+#define F_ospec_csinc_hi64 f_csel, csinc, x, hi, 0, _
+#define R_ospec_csinc_hi64 12
+#define HR_ospec_csinc_hi64 1
+#define K_ospec_csinc_hi64 2
+#define OPS_ospec_csinc_hi64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_hi64 3
+#define F_ospec_csinc_hi64_nf f_csel, csinc, x, hi, 1, _
+#define R_ospec_csinc_hi64_nf 12
+#define HR_ospec_csinc_hi64_nf 1
+#define K_ospec_csinc_hi64_nf 2
+#define OPS_ospec_csinc_hi64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_hi64_nf 3
+#define F_ospec_csinc_hi32 f_csel, csinc, w, hi, 0, _
+#define R_ospec_csinc_hi32 12
+#define HR_ospec_csinc_hi32 1
+#define K_ospec_csinc_hi32 2
+#define OPS_ospec_csinc_hi32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_hi32 3
+#define F_ospec_csinc_hi32_nf f_csel, csinc, w, hi, 1, _
+#define R_ospec_csinc_hi32_nf 12
+#define HR_ospec_csinc_hi32_nf 1
+#define K_ospec_csinc_hi32_nf 2
+#define OPS_ospec_csinc_hi32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_hi32_nf 3
+#define F_ospec_csinv_hi64 f_csel, csinv, x, hi, 0, _
+#define R_ospec_csinv_hi64 12
+#define HR_ospec_csinv_hi64 1
+#define K_ospec_csinv_hi64 2
+#define OPS_ospec_csinv_hi64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_hi64 3
+#define F_ospec_csinv_hi64_nf f_csel, csinv, x, hi, 1, _
+#define R_ospec_csinv_hi64_nf 12
+#define HR_ospec_csinv_hi64_nf 1
+#define K_ospec_csinv_hi64_nf 2
+#define OPS_ospec_csinv_hi64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_hi64_nf 3
+#define F_ospec_csinv_hi32 f_csel, csinv, w, hi, 0, _
+#define R_ospec_csinv_hi32 12
+#define HR_ospec_csinv_hi32 1
+#define K_ospec_csinv_hi32 2
+#define OPS_ospec_csinv_hi32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_hi32 3
+#define F_ospec_csinv_hi32_nf f_csel, csinv, w, hi, 1, _
+#define R_ospec_csinv_hi32_nf 12
+#define HR_ospec_csinv_hi32_nf 1
+#define K_ospec_csinv_hi32_nf 2
+#define OPS_ospec_csinv_hi32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_hi32_nf 3
+#define F_ospec_csneg_hi64 f_csel, csneg, x, hi, 0, _
+#define R_ospec_csneg_hi64 12
+#define HR_ospec_csneg_hi64 1
+#define K_ospec_csneg_hi64 2
+#define OPS_ospec_csneg_hi64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_hi64 3
+#define F_ospec_csneg_hi64_nf f_csel, csneg, x, hi, 1, _
+#define R_ospec_csneg_hi64_nf 12
+#define HR_ospec_csneg_hi64_nf 1
+#define K_ospec_csneg_hi64_nf 2
+#define OPS_ospec_csneg_hi64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_hi64_nf 3
+#define F_ospec_csneg_hi32 f_csel, csneg, w, hi, 0, _
+#define R_ospec_csneg_hi32 12
+#define HR_ospec_csneg_hi32 1
+#define K_ospec_csneg_hi32 2
+#define OPS_ospec_csneg_hi32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_hi32 3
+#define F_ospec_csneg_hi32_nf f_csel, csneg, w, hi, 1, _
+#define R_ospec_csneg_hi32_nf 12
+#define HR_ospec_csneg_hi32_nf 1
+#define K_ospec_csneg_hi32_nf 2
+#define OPS_ospec_csneg_hi32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_hi32_nf 3
+#define F_ospec_ccmpr_hi64 f_ccmp, x, hi, 0, 0, _
+#define R_ospec_ccmpr_hi64 _
+#define HR_ospec_ccmpr_hi64 0
+#define K_ospec_ccmpr_hi64 2
+#define OPS_ospec_ccmpr_hi64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_hi64 3
+#define F_ospec_ccmpr_hi64_nf f_ccmp, x, hi, 0, 1, _
+#define R_ospec_ccmpr_hi64_nf _
+#define HR_ospec_ccmpr_hi64_nf 0
+#define K_ospec_ccmpr_hi64_nf 2
+#define OPS_ospec_ccmpr_hi64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_hi64_nf 3
+#define F_ospec_ccmpr_hi32 f_ccmp, w, hi, 0, 0, _
+#define R_ospec_ccmpr_hi32 _
+#define HR_ospec_ccmpr_hi32 0
+#define K_ospec_ccmpr_hi32 2
+#define OPS_ospec_ccmpr_hi32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_hi32 3
+#define F_ospec_ccmpr_hi32_nf f_ccmp, w, hi, 0, 1, _
+#define R_ospec_ccmpr_hi32_nf _
+#define HR_ospec_ccmpr_hi32_nf 0
+#define K_ospec_ccmpr_hi32_nf 2
+#define OPS_ospec_ccmpr_hi32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_hi32_nf 3
+#define F_ospec_ccmpi_hi64 f_ccmp, x, hi, 1, 0, _
+#define R_ospec_ccmpi_hi64 _
+#define HR_ospec_ccmpi_hi64 0
+#define K_ospec_ccmpi_hi64 1
+#define OPS_ospec_ccmpi_hi64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_hi64 3
+#define F_ospec_ccmpi_hi64_nf f_ccmp, x, hi, 1, 1, _
+#define R_ospec_ccmpi_hi64_nf _
+#define HR_ospec_ccmpi_hi64_nf 0
+#define K_ospec_ccmpi_hi64_nf 1
+#define OPS_ospec_ccmpi_hi64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_hi64_nf 3
+#define F_ospec_ccmpi_hi32 f_ccmp, w, hi, 1, 0, _
+#define R_ospec_ccmpi_hi32 _
+#define HR_ospec_ccmpi_hi32 0
+#define K_ospec_ccmpi_hi32 1
+#define OPS_ospec_ccmpi_hi32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_hi32 3
+#define F_ospec_ccmpi_hi32_nf f_ccmp, w, hi, 1, 1, _
+#define R_ospec_ccmpi_hi32_nf _
+#define HR_ospec_ccmpi_hi32_nf 0
+#define K_ospec_ccmpi_hi32_nf 1
+#define OPS_ospec_ccmpi_hi32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_hi32_nf 3
+#define F_ospec_csel_ls64 f_csel, csel, x, ls, 0, _
+#define R_ospec_csel_ls64 12
+#define HR_ospec_csel_ls64 1
+#define K_ospec_csel_ls64 2
+#define OPS_ospec_csel_ls64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ls64 3
+#define F_ospec_csel_ls64_nf f_csel, csel, x, ls, 1, _
+#define R_ospec_csel_ls64_nf 12
+#define HR_ospec_csel_ls64_nf 1
+#define K_ospec_csel_ls64_nf 2
+#define OPS_ospec_csel_ls64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ls64_nf 3
+#define F_ospec_csel_ls32 f_csel, csel, w, ls, 0, _
+#define R_ospec_csel_ls32 12
+#define HR_ospec_csel_ls32 1
+#define K_ospec_csel_ls32 2
+#define OPS_ospec_csel_ls32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ls32 3
+#define F_ospec_csel_ls32_nf f_csel, csel, w, ls, 1, _
+#define R_ospec_csel_ls32_nf 12
+#define HR_ospec_csel_ls32_nf 1
+#define K_ospec_csel_ls32_nf 2
+#define OPS_ospec_csel_ls32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ls32_nf 3
+#define F_ospec_csinc_ls64 f_csel, csinc, x, ls, 0, _
+#define R_ospec_csinc_ls64 12
+#define HR_ospec_csinc_ls64 1
+#define K_ospec_csinc_ls64 2
+#define OPS_ospec_csinc_ls64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ls64 3
+#define F_ospec_csinc_ls64_nf f_csel, csinc, x, ls, 1, _
+#define R_ospec_csinc_ls64_nf 12
+#define HR_ospec_csinc_ls64_nf 1
+#define K_ospec_csinc_ls64_nf 2
+#define OPS_ospec_csinc_ls64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ls64_nf 3
+#define F_ospec_csinc_ls32 f_csel, csinc, w, ls, 0, _
+#define R_ospec_csinc_ls32 12
+#define HR_ospec_csinc_ls32 1
+#define K_ospec_csinc_ls32 2
+#define OPS_ospec_csinc_ls32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ls32 3
+#define F_ospec_csinc_ls32_nf f_csel, csinc, w, ls, 1, _
+#define R_ospec_csinc_ls32_nf 12
+#define HR_ospec_csinc_ls32_nf 1
+#define K_ospec_csinc_ls32_nf 2
+#define OPS_ospec_csinc_ls32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ls32_nf 3
+#define F_ospec_csinv_ls64 f_csel, csinv, x, ls, 0, _
+#define R_ospec_csinv_ls64 12
+#define HR_ospec_csinv_ls64 1
+#define K_ospec_csinv_ls64 2
+#define OPS_ospec_csinv_ls64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ls64 3
+#define F_ospec_csinv_ls64_nf f_csel, csinv, x, ls, 1, _
+#define R_ospec_csinv_ls64_nf 12
+#define HR_ospec_csinv_ls64_nf 1
+#define K_ospec_csinv_ls64_nf 2
+#define OPS_ospec_csinv_ls64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ls64_nf 3
+#define F_ospec_csinv_ls32 f_csel, csinv, w, ls, 0, _
+#define R_ospec_csinv_ls32 12
+#define HR_ospec_csinv_ls32 1
+#define K_ospec_csinv_ls32 2
+#define OPS_ospec_csinv_ls32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ls32 3
+#define F_ospec_csinv_ls32_nf f_csel, csinv, w, ls, 1, _
+#define R_ospec_csinv_ls32_nf 12
+#define HR_ospec_csinv_ls32_nf 1
+#define K_ospec_csinv_ls32_nf 2
+#define OPS_ospec_csinv_ls32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ls32_nf 3
+#define F_ospec_csneg_ls64 f_csel, csneg, x, ls, 0, _
+#define R_ospec_csneg_ls64 12
+#define HR_ospec_csneg_ls64 1
+#define K_ospec_csneg_ls64 2
+#define OPS_ospec_csneg_ls64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ls64 3
+#define F_ospec_csneg_ls64_nf f_csel, csneg, x, ls, 1, _
+#define R_ospec_csneg_ls64_nf 12
+#define HR_ospec_csneg_ls64_nf 1
+#define K_ospec_csneg_ls64_nf 2
+#define OPS_ospec_csneg_ls64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ls64_nf 3
+#define F_ospec_csneg_ls32 f_csel, csneg, w, ls, 0, _
+#define R_ospec_csneg_ls32 12
+#define HR_ospec_csneg_ls32 1
+#define K_ospec_csneg_ls32 2
+#define OPS_ospec_csneg_ls32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ls32 3
+#define F_ospec_csneg_ls32_nf f_csel, csneg, w, ls, 1, _
+#define R_ospec_csneg_ls32_nf 12
+#define HR_ospec_csneg_ls32_nf 1
+#define K_ospec_csneg_ls32_nf 2
+#define OPS_ospec_csneg_ls32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ls32_nf 3
+#define F_ospec_ccmpr_ls64 f_ccmp, x, ls, 0, 0, _
+#define R_ospec_ccmpr_ls64 _
+#define HR_ospec_ccmpr_ls64 0
+#define K_ospec_ccmpr_ls64 2
+#define OPS_ospec_ccmpr_ls64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ls64 3
+#define F_ospec_ccmpr_ls64_nf f_ccmp, x, ls, 0, 1, _
+#define R_ospec_ccmpr_ls64_nf _
+#define HR_ospec_ccmpr_ls64_nf 0
+#define K_ospec_ccmpr_ls64_nf 2
+#define OPS_ospec_ccmpr_ls64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ls64_nf 3
+#define F_ospec_ccmpr_ls32 f_ccmp, w, ls, 0, 0, _
+#define R_ospec_ccmpr_ls32 _
+#define HR_ospec_ccmpr_ls32 0
+#define K_ospec_ccmpr_ls32 2
+#define OPS_ospec_ccmpr_ls32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ls32 3
+#define F_ospec_ccmpr_ls32_nf f_ccmp, w, ls, 0, 1, _
+#define R_ospec_ccmpr_ls32_nf _
+#define HR_ospec_ccmpr_ls32_nf 0
+#define K_ospec_ccmpr_ls32_nf 2
+#define OPS_ospec_ccmpr_ls32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ls32_nf 3
+#define F_ospec_ccmpi_ls64 f_ccmp, x, ls, 1, 0, _
+#define R_ospec_ccmpi_ls64 _
+#define HR_ospec_ccmpi_ls64 0
+#define K_ospec_ccmpi_ls64 1
+#define OPS_ospec_ccmpi_ls64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ls64 3
+#define F_ospec_ccmpi_ls64_nf f_ccmp, x, ls, 1, 1, _
+#define R_ospec_ccmpi_ls64_nf _
+#define HR_ospec_ccmpi_ls64_nf 0
+#define K_ospec_ccmpi_ls64_nf 1
+#define OPS_ospec_ccmpi_ls64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ls64_nf 3
+#define F_ospec_ccmpi_ls32 f_ccmp, w, ls, 1, 0, _
+#define R_ospec_ccmpi_ls32 _
+#define HR_ospec_ccmpi_ls32 0
+#define K_ospec_ccmpi_ls32 1
+#define OPS_ospec_ccmpi_ls32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ls32 3
+#define F_ospec_ccmpi_ls32_nf f_ccmp, w, ls, 1, 1, _
+#define R_ospec_ccmpi_ls32_nf _
+#define HR_ospec_ccmpi_ls32_nf 0
+#define K_ospec_ccmpi_ls32_nf 1
+#define OPS_ospec_ccmpi_ls32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ls32_nf 3
+#define F_ospec_csel_ge64 f_csel, csel, x, ge, 0, _
+#define R_ospec_csel_ge64 12
+#define HR_ospec_csel_ge64 1
+#define K_ospec_csel_ge64 2
+#define OPS_ospec_csel_ge64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ge64 3
+#define F_ospec_csel_ge64_nf f_csel, csel, x, ge, 1, _
+#define R_ospec_csel_ge64_nf 12
+#define HR_ospec_csel_ge64_nf 1
+#define K_ospec_csel_ge64_nf 2
+#define OPS_ospec_csel_ge64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ge64_nf 3
+#define F_ospec_csel_ge32 f_csel, csel, w, ge, 0, _
+#define R_ospec_csel_ge32 12
+#define HR_ospec_csel_ge32 1
+#define K_ospec_csel_ge32 2
+#define OPS_ospec_csel_ge32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ge32 3
+#define F_ospec_csel_ge32_nf f_csel, csel, w, ge, 1, _
+#define R_ospec_csel_ge32_nf 12
+#define HR_ospec_csel_ge32_nf 1
+#define K_ospec_csel_ge32_nf 2
+#define OPS_ospec_csel_ge32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_ge32_nf 3
+#define F_ospec_csinc_ge64 f_csel, csinc, x, ge, 0, _
+#define R_ospec_csinc_ge64 12
+#define HR_ospec_csinc_ge64 1
+#define K_ospec_csinc_ge64 2
+#define OPS_ospec_csinc_ge64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ge64 3
+#define F_ospec_csinc_ge64_nf f_csel, csinc, x, ge, 1, _
+#define R_ospec_csinc_ge64_nf 12
+#define HR_ospec_csinc_ge64_nf 1
+#define K_ospec_csinc_ge64_nf 2
+#define OPS_ospec_csinc_ge64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ge64_nf 3
+#define F_ospec_csinc_ge32 f_csel, csinc, w, ge, 0, _
+#define R_ospec_csinc_ge32 12
+#define HR_ospec_csinc_ge32 1
+#define K_ospec_csinc_ge32 2
+#define OPS_ospec_csinc_ge32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ge32 3
+#define F_ospec_csinc_ge32_nf f_csel, csinc, w, ge, 1, _
+#define R_ospec_csinc_ge32_nf 12
+#define HR_ospec_csinc_ge32_nf 1
+#define K_ospec_csinc_ge32_nf 2
+#define OPS_ospec_csinc_ge32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_ge32_nf 3
+#define F_ospec_csinv_ge64 f_csel, csinv, x, ge, 0, _
+#define R_ospec_csinv_ge64 12
+#define HR_ospec_csinv_ge64 1
+#define K_ospec_csinv_ge64 2
+#define OPS_ospec_csinv_ge64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ge64 3
+#define F_ospec_csinv_ge64_nf f_csel, csinv, x, ge, 1, _
+#define R_ospec_csinv_ge64_nf 12
+#define HR_ospec_csinv_ge64_nf 1
+#define K_ospec_csinv_ge64_nf 2
+#define OPS_ospec_csinv_ge64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ge64_nf 3
+#define F_ospec_csinv_ge32 f_csel, csinv, w, ge, 0, _
+#define R_ospec_csinv_ge32 12
+#define HR_ospec_csinv_ge32 1
+#define K_ospec_csinv_ge32 2
+#define OPS_ospec_csinv_ge32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ge32 3
+#define F_ospec_csinv_ge32_nf f_csel, csinv, w, ge, 1, _
+#define R_ospec_csinv_ge32_nf 12
+#define HR_ospec_csinv_ge32_nf 1
+#define K_ospec_csinv_ge32_nf 2
+#define OPS_ospec_csinv_ge32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_ge32_nf 3
+#define F_ospec_csneg_ge64 f_csel, csneg, x, ge, 0, _
+#define R_ospec_csneg_ge64 12
+#define HR_ospec_csneg_ge64 1
+#define K_ospec_csneg_ge64 2
+#define OPS_ospec_csneg_ge64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ge64 3
+#define F_ospec_csneg_ge64_nf f_csel, csneg, x, ge, 1, _
+#define R_ospec_csneg_ge64_nf 12
+#define HR_ospec_csneg_ge64_nf 1
+#define K_ospec_csneg_ge64_nf 2
+#define OPS_ospec_csneg_ge64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ge64_nf 3
+#define F_ospec_csneg_ge32 f_csel, csneg, w, ge, 0, _
+#define R_ospec_csneg_ge32 12
+#define HR_ospec_csneg_ge32 1
+#define K_ospec_csneg_ge32 2
+#define OPS_ospec_csneg_ge32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ge32 3
+#define F_ospec_csneg_ge32_nf f_csel, csneg, w, ge, 1, _
+#define R_ospec_csneg_ge32_nf 12
+#define HR_ospec_csneg_ge32_nf 1
+#define K_ospec_csneg_ge32_nf 2
+#define OPS_ospec_csneg_ge32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_ge32_nf 3
+#define F_ospec_ccmpr_ge64 f_ccmp, x, ge, 0, 0, _
+#define R_ospec_ccmpr_ge64 _
+#define HR_ospec_ccmpr_ge64 0
+#define K_ospec_ccmpr_ge64 2
+#define OPS_ospec_ccmpr_ge64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ge64 3
+#define F_ospec_ccmpr_ge64_nf f_ccmp, x, ge, 0, 1, _
+#define R_ospec_ccmpr_ge64_nf _
+#define HR_ospec_ccmpr_ge64_nf 0
+#define K_ospec_ccmpr_ge64_nf 2
+#define OPS_ospec_ccmpr_ge64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ge64_nf 3
+#define F_ospec_ccmpr_ge32 f_ccmp, w, ge, 0, 0, _
+#define R_ospec_ccmpr_ge32 _
+#define HR_ospec_ccmpr_ge32 0
+#define K_ospec_ccmpr_ge32 2
+#define OPS_ospec_ccmpr_ge32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ge32 3
+#define F_ospec_ccmpr_ge32_nf f_ccmp, w, ge, 0, 1, _
+#define R_ospec_ccmpr_ge32_nf _
+#define HR_ospec_ccmpr_ge32_nf 0
+#define K_ospec_ccmpr_ge32_nf 2
+#define OPS_ospec_ccmpr_ge32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_ge32_nf 3
+#define F_ospec_ccmpi_ge64 f_ccmp, x, ge, 1, 0, _
+#define R_ospec_ccmpi_ge64 _
+#define HR_ospec_ccmpi_ge64 0
+#define K_ospec_ccmpi_ge64 1
+#define OPS_ospec_ccmpi_ge64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ge64 3
+#define F_ospec_ccmpi_ge64_nf f_ccmp, x, ge, 1, 1, _
+#define R_ospec_ccmpi_ge64_nf _
+#define HR_ospec_ccmpi_ge64_nf 0
+#define K_ospec_ccmpi_ge64_nf 1
+#define OPS_ospec_ccmpi_ge64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ge64_nf 3
+#define F_ospec_ccmpi_ge32 f_ccmp, w, ge, 1, 0, _
+#define R_ospec_ccmpi_ge32 _
+#define HR_ospec_ccmpi_ge32 0
+#define K_ospec_ccmpi_ge32 1
+#define OPS_ospec_ccmpi_ge32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ge32 3
+#define F_ospec_ccmpi_ge32_nf f_ccmp, w, ge, 1, 1, _
+#define R_ospec_ccmpi_ge32_nf _
+#define HR_ospec_ccmpi_ge32_nf 0
+#define K_ospec_ccmpi_ge32_nf 1
+#define OPS_ospec_ccmpi_ge32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_ge32_nf 3
+#define F_ospec_csel_lt64 f_csel, csel, x, lt, 0, _
+#define R_ospec_csel_lt64 12
+#define HR_ospec_csel_lt64 1
+#define K_ospec_csel_lt64 2
+#define OPS_ospec_csel_lt64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_lt64 3
+#define F_ospec_csel_lt64_nf f_csel, csel, x, lt, 1, _
+#define R_ospec_csel_lt64_nf 12
+#define HR_ospec_csel_lt64_nf 1
+#define K_ospec_csel_lt64_nf 2
+#define OPS_ospec_csel_lt64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_lt64_nf 3
+#define F_ospec_csel_lt32 f_csel, csel, w, lt, 0, _
+#define R_ospec_csel_lt32 12
+#define HR_ospec_csel_lt32 1
+#define K_ospec_csel_lt32 2
+#define OPS_ospec_csel_lt32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_lt32 3
+#define F_ospec_csel_lt32_nf f_csel, csel, w, lt, 1, _
+#define R_ospec_csel_lt32_nf 12
+#define HR_ospec_csel_lt32_nf 1
+#define K_ospec_csel_lt32_nf 2
+#define OPS_ospec_csel_lt32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_lt32_nf 3
+#define F_ospec_csinc_lt64 f_csel, csinc, x, lt, 0, _
+#define R_ospec_csinc_lt64 12
+#define HR_ospec_csinc_lt64 1
+#define K_ospec_csinc_lt64 2
+#define OPS_ospec_csinc_lt64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_lt64 3
+#define F_ospec_csinc_lt64_nf f_csel, csinc, x, lt, 1, _
+#define R_ospec_csinc_lt64_nf 12
+#define HR_ospec_csinc_lt64_nf 1
+#define K_ospec_csinc_lt64_nf 2
+#define OPS_ospec_csinc_lt64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_lt64_nf 3
+#define F_ospec_csinc_lt32 f_csel, csinc, w, lt, 0, _
+#define R_ospec_csinc_lt32 12
+#define HR_ospec_csinc_lt32 1
+#define K_ospec_csinc_lt32 2
+#define OPS_ospec_csinc_lt32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_lt32 3
+#define F_ospec_csinc_lt32_nf f_csel, csinc, w, lt, 1, _
+#define R_ospec_csinc_lt32_nf 12
+#define HR_ospec_csinc_lt32_nf 1
+#define K_ospec_csinc_lt32_nf 2
+#define OPS_ospec_csinc_lt32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_lt32_nf 3
+#define F_ospec_csinv_lt64 f_csel, csinv, x, lt, 0, _
+#define R_ospec_csinv_lt64 12
+#define HR_ospec_csinv_lt64 1
+#define K_ospec_csinv_lt64 2
+#define OPS_ospec_csinv_lt64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_lt64 3
+#define F_ospec_csinv_lt64_nf f_csel, csinv, x, lt, 1, _
+#define R_ospec_csinv_lt64_nf 12
+#define HR_ospec_csinv_lt64_nf 1
+#define K_ospec_csinv_lt64_nf 2
+#define OPS_ospec_csinv_lt64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_lt64_nf 3
+#define F_ospec_csinv_lt32 f_csel, csinv, w, lt, 0, _
+#define R_ospec_csinv_lt32 12
+#define HR_ospec_csinv_lt32 1
+#define K_ospec_csinv_lt32 2
+#define OPS_ospec_csinv_lt32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_lt32 3
+#define F_ospec_csinv_lt32_nf f_csel, csinv, w, lt, 1, _
+#define R_ospec_csinv_lt32_nf 12
+#define HR_ospec_csinv_lt32_nf 1
+#define K_ospec_csinv_lt32_nf 2
+#define OPS_ospec_csinv_lt32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_lt32_nf 3
+#define F_ospec_csneg_lt64 f_csel, csneg, x, lt, 0, _
+#define R_ospec_csneg_lt64 12
+#define HR_ospec_csneg_lt64 1
+#define K_ospec_csneg_lt64 2
+#define OPS_ospec_csneg_lt64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_lt64 3
+#define F_ospec_csneg_lt64_nf f_csel, csneg, x, lt, 1, _
+#define R_ospec_csneg_lt64_nf 12
+#define HR_ospec_csneg_lt64_nf 1
+#define K_ospec_csneg_lt64_nf 2
+#define OPS_ospec_csneg_lt64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_lt64_nf 3
+#define F_ospec_csneg_lt32 f_csel, csneg, w, lt, 0, _
+#define R_ospec_csneg_lt32 12
+#define HR_ospec_csneg_lt32 1
+#define K_ospec_csneg_lt32 2
+#define OPS_ospec_csneg_lt32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_lt32 3
+#define F_ospec_csneg_lt32_nf f_csel, csneg, w, lt, 1, _
+#define R_ospec_csneg_lt32_nf 12
+#define HR_ospec_csneg_lt32_nf 1
+#define K_ospec_csneg_lt32_nf 2
+#define OPS_ospec_csneg_lt32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_lt32_nf 3
+#define F_ospec_ccmpr_lt64 f_ccmp, x, lt, 0, 0, _
+#define R_ospec_ccmpr_lt64 _
+#define HR_ospec_ccmpr_lt64 0
+#define K_ospec_ccmpr_lt64 2
+#define OPS_ospec_ccmpr_lt64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_lt64 3
+#define F_ospec_ccmpr_lt64_nf f_ccmp, x, lt, 0, 1, _
+#define R_ospec_ccmpr_lt64_nf _
+#define HR_ospec_ccmpr_lt64_nf 0
+#define K_ospec_ccmpr_lt64_nf 2
+#define OPS_ospec_ccmpr_lt64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_lt64_nf 3
+#define F_ospec_ccmpr_lt32 f_ccmp, w, lt, 0, 0, _
+#define R_ospec_ccmpr_lt32 _
+#define HR_ospec_ccmpr_lt32 0
+#define K_ospec_ccmpr_lt32 2
+#define OPS_ospec_ccmpr_lt32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_lt32 3
+#define F_ospec_ccmpr_lt32_nf f_ccmp, w, lt, 0, 1, _
+#define R_ospec_ccmpr_lt32_nf _
+#define HR_ospec_ccmpr_lt32_nf 0
+#define K_ospec_ccmpr_lt32_nf 2
+#define OPS_ospec_ccmpr_lt32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_lt32_nf 3
+#define F_ospec_ccmpi_lt64 f_ccmp, x, lt, 1, 0, _
+#define R_ospec_ccmpi_lt64 _
+#define HR_ospec_ccmpi_lt64 0
+#define K_ospec_ccmpi_lt64 1
+#define OPS_ospec_ccmpi_lt64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_lt64 3
+#define F_ospec_ccmpi_lt64_nf f_ccmp, x, lt, 1, 1, _
+#define R_ospec_ccmpi_lt64_nf _
+#define HR_ospec_ccmpi_lt64_nf 0
+#define K_ospec_ccmpi_lt64_nf 1
+#define OPS_ospec_ccmpi_lt64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_lt64_nf 3
+#define F_ospec_ccmpi_lt32 f_ccmp, w, lt, 1, 0, _
+#define R_ospec_ccmpi_lt32 _
+#define HR_ospec_ccmpi_lt32 0
+#define K_ospec_ccmpi_lt32 1
+#define OPS_ospec_ccmpi_lt32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_lt32 3
+#define F_ospec_ccmpi_lt32_nf f_ccmp, w, lt, 1, 1, _
+#define R_ospec_ccmpi_lt32_nf _
+#define HR_ospec_ccmpi_lt32_nf 0
+#define K_ospec_ccmpi_lt32_nf 1
+#define OPS_ospec_ccmpi_lt32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_lt32_nf 3
+#define F_ospec_csel_gt64 f_csel, csel, x, gt, 0, _
+#define R_ospec_csel_gt64 12
+#define HR_ospec_csel_gt64 1
+#define K_ospec_csel_gt64 2
+#define OPS_ospec_csel_gt64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_gt64 3
+#define F_ospec_csel_gt64_nf f_csel, csel, x, gt, 1, _
+#define R_ospec_csel_gt64_nf 12
+#define HR_ospec_csel_gt64_nf 1
+#define K_ospec_csel_gt64_nf 2
+#define OPS_ospec_csel_gt64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_gt64_nf 3
+#define F_ospec_csel_gt32 f_csel, csel, w, gt, 0, _
+#define R_ospec_csel_gt32 12
+#define HR_ospec_csel_gt32 1
+#define K_ospec_csel_gt32 2
+#define OPS_ospec_csel_gt32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_gt32 3
+#define F_ospec_csel_gt32_nf f_csel, csel, w, gt, 1, _
+#define R_ospec_csel_gt32_nf 12
+#define HR_ospec_csel_gt32_nf 1
+#define K_ospec_csel_gt32_nf 2
+#define OPS_ospec_csel_gt32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_gt32_nf 3
+#define F_ospec_csinc_gt64 f_csel, csinc, x, gt, 0, _
+#define R_ospec_csinc_gt64 12
+#define HR_ospec_csinc_gt64 1
+#define K_ospec_csinc_gt64 2
+#define OPS_ospec_csinc_gt64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_gt64 3
+#define F_ospec_csinc_gt64_nf f_csel, csinc, x, gt, 1, _
+#define R_ospec_csinc_gt64_nf 12
+#define HR_ospec_csinc_gt64_nf 1
+#define K_ospec_csinc_gt64_nf 2
+#define OPS_ospec_csinc_gt64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_gt64_nf 3
+#define F_ospec_csinc_gt32 f_csel, csinc, w, gt, 0, _
+#define R_ospec_csinc_gt32 12
+#define HR_ospec_csinc_gt32 1
+#define K_ospec_csinc_gt32 2
+#define OPS_ospec_csinc_gt32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_gt32 3
+#define F_ospec_csinc_gt32_nf f_csel, csinc, w, gt, 1, _
+#define R_ospec_csinc_gt32_nf 12
+#define HR_ospec_csinc_gt32_nf 1
+#define K_ospec_csinc_gt32_nf 2
+#define OPS_ospec_csinc_gt32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_gt32_nf 3
+#define F_ospec_csinv_gt64 f_csel, csinv, x, gt, 0, _
+#define R_ospec_csinv_gt64 12
+#define HR_ospec_csinv_gt64 1
+#define K_ospec_csinv_gt64 2
+#define OPS_ospec_csinv_gt64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_gt64 3
+#define F_ospec_csinv_gt64_nf f_csel, csinv, x, gt, 1, _
+#define R_ospec_csinv_gt64_nf 12
+#define HR_ospec_csinv_gt64_nf 1
+#define K_ospec_csinv_gt64_nf 2
+#define OPS_ospec_csinv_gt64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_gt64_nf 3
+#define F_ospec_csinv_gt32 f_csel, csinv, w, gt, 0, _
+#define R_ospec_csinv_gt32 12
+#define HR_ospec_csinv_gt32 1
+#define K_ospec_csinv_gt32 2
+#define OPS_ospec_csinv_gt32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_gt32 3
+#define F_ospec_csinv_gt32_nf f_csel, csinv, w, gt, 1, _
+#define R_ospec_csinv_gt32_nf 12
+#define HR_ospec_csinv_gt32_nf 1
+#define K_ospec_csinv_gt32_nf 2
+#define OPS_ospec_csinv_gt32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_gt32_nf 3
+#define F_ospec_csneg_gt64 f_csel, csneg, x, gt, 0, _
+#define R_ospec_csneg_gt64 12
+#define HR_ospec_csneg_gt64 1
+#define K_ospec_csneg_gt64 2
+#define OPS_ospec_csneg_gt64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_gt64 3
+#define F_ospec_csneg_gt64_nf f_csel, csneg, x, gt, 1, _
+#define R_ospec_csneg_gt64_nf 12
+#define HR_ospec_csneg_gt64_nf 1
+#define K_ospec_csneg_gt64_nf 2
+#define OPS_ospec_csneg_gt64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_gt64_nf 3
+#define F_ospec_csneg_gt32 f_csel, csneg, w, gt, 0, _
+#define R_ospec_csneg_gt32 12
+#define HR_ospec_csneg_gt32 1
+#define K_ospec_csneg_gt32 2
+#define OPS_ospec_csneg_gt32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_gt32 3
+#define F_ospec_csneg_gt32_nf f_csel, csneg, w, gt, 1, _
+#define R_ospec_csneg_gt32_nf 12
+#define HR_ospec_csneg_gt32_nf 1
+#define K_ospec_csneg_gt32_nf 2
+#define OPS_ospec_csneg_gt32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_gt32_nf 3
+#define F_ospec_ccmpr_gt64 f_ccmp, x, gt, 0, 0, _
+#define R_ospec_ccmpr_gt64 _
+#define HR_ospec_ccmpr_gt64 0
+#define K_ospec_ccmpr_gt64 2
+#define OPS_ospec_ccmpr_gt64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_gt64 3
+#define F_ospec_ccmpr_gt64_nf f_ccmp, x, gt, 0, 1, _
+#define R_ospec_ccmpr_gt64_nf _
+#define HR_ospec_ccmpr_gt64_nf 0
+#define K_ospec_ccmpr_gt64_nf 2
+#define OPS_ospec_ccmpr_gt64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_gt64_nf 3
+#define F_ospec_ccmpr_gt32 f_ccmp, w, gt, 0, 0, _
+#define R_ospec_ccmpr_gt32 _
+#define HR_ospec_ccmpr_gt32 0
+#define K_ospec_ccmpr_gt32 2
+#define OPS_ospec_ccmpr_gt32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_gt32 3
+#define F_ospec_ccmpr_gt32_nf f_ccmp, w, gt, 0, 1, _
+#define R_ospec_ccmpr_gt32_nf _
+#define HR_ospec_ccmpr_gt32_nf 0
+#define K_ospec_ccmpr_gt32_nf 2
+#define OPS_ospec_ccmpr_gt32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_gt32_nf 3
+#define F_ospec_ccmpi_gt64 f_ccmp, x, gt, 1, 0, _
+#define R_ospec_ccmpi_gt64 _
+#define HR_ospec_ccmpi_gt64 0
+#define K_ospec_ccmpi_gt64 1
+#define OPS_ospec_ccmpi_gt64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_gt64 3
+#define F_ospec_ccmpi_gt64_nf f_ccmp, x, gt, 1, 1, _
+#define R_ospec_ccmpi_gt64_nf _
+#define HR_ospec_ccmpi_gt64_nf 0
+#define K_ospec_ccmpi_gt64_nf 1
+#define OPS_ospec_ccmpi_gt64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_gt64_nf 3
+#define F_ospec_ccmpi_gt32 f_ccmp, w, gt, 1, 0, _
+#define R_ospec_ccmpi_gt32 _
+#define HR_ospec_ccmpi_gt32 0
+#define K_ospec_ccmpi_gt32 1
+#define OPS_ospec_ccmpi_gt32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_gt32 3
+#define F_ospec_ccmpi_gt32_nf f_ccmp, w, gt, 1, 1, _
+#define R_ospec_ccmpi_gt32_nf _
+#define HR_ospec_ccmpi_gt32_nf 0
+#define K_ospec_ccmpi_gt32_nf 1
+#define OPS_ospec_ccmpi_gt32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_gt32_nf 3
+#define F_ospec_csel_le64 f_csel, csel, x, le, 0, _
+#define R_ospec_csel_le64 12
+#define HR_ospec_csel_le64 1
+#define K_ospec_csel_le64 2
+#define OPS_ospec_csel_le64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_le64 3
+#define F_ospec_csel_le64_nf f_csel, csel, x, le, 1, _
+#define R_ospec_csel_le64_nf 12
+#define HR_ospec_csel_le64_nf 1
+#define K_ospec_csel_le64_nf 2
+#define OPS_ospec_csel_le64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_le64_nf 3
+#define F_ospec_csel_le32 f_csel, csel, w, le, 0, _
+#define R_ospec_csel_le32 12
+#define HR_ospec_csel_le32 1
+#define K_ospec_csel_le32 2
+#define OPS_ospec_csel_le32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_le32 3
+#define F_ospec_csel_le32_nf f_csel, csel, w, le, 1, _
+#define R_ospec_csel_le32_nf 12
+#define HR_ospec_csel_le32_nf 1
+#define K_ospec_csel_le32_nf 2
+#define OPS_ospec_csel_le32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csel_le32_nf 3
+#define F_ospec_csinc_le64 f_csel, csinc, x, le, 0, _
+#define R_ospec_csinc_le64 12
+#define HR_ospec_csinc_le64 1
+#define K_ospec_csinc_le64 2
+#define OPS_ospec_csinc_le64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_le64 3
+#define F_ospec_csinc_le64_nf f_csel, csinc, x, le, 1, _
+#define R_ospec_csinc_le64_nf 12
+#define HR_ospec_csinc_le64_nf 1
+#define K_ospec_csinc_le64_nf 2
+#define OPS_ospec_csinc_le64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_le64_nf 3
+#define F_ospec_csinc_le32 f_csel, csinc, w, le, 0, _
+#define R_ospec_csinc_le32 12
+#define HR_ospec_csinc_le32 1
+#define K_ospec_csinc_le32 2
+#define OPS_ospec_csinc_le32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_le32 3
+#define F_ospec_csinc_le32_nf f_csel, csinc, w, le, 1, _
+#define R_ospec_csinc_le32_nf 12
+#define HR_ospec_csinc_le32_nf 1
+#define K_ospec_csinc_le32_nf 2
+#define OPS_ospec_csinc_le32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinc_le32_nf 3
+#define F_ospec_csinv_le64 f_csel, csinv, x, le, 0, _
+#define R_ospec_csinv_le64 12
+#define HR_ospec_csinv_le64 1
+#define K_ospec_csinv_le64 2
+#define OPS_ospec_csinv_le64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_le64 3
+#define F_ospec_csinv_le64_nf f_csel, csinv, x, le, 1, _
+#define R_ospec_csinv_le64_nf 12
+#define HR_ospec_csinv_le64_nf 1
+#define K_ospec_csinv_le64_nf 2
+#define OPS_ospec_csinv_le64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_le64_nf 3
+#define F_ospec_csinv_le32 f_csel, csinv, w, le, 0, _
+#define R_ospec_csinv_le32 12
+#define HR_ospec_csinv_le32 1
+#define K_ospec_csinv_le32 2
+#define OPS_ospec_csinv_le32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_le32 3
+#define F_ospec_csinv_le32_nf f_csel, csinv, w, le, 1, _
+#define R_ospec_csinv_le32_nf 12
+#define HR_ospec_csinv_le32_nf 1
+#define K_ospec_csinv_le32_nf 2
+#define OPS_ospec_csinv_le32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csinv_le32_nf 3
+#define F_ospec_csneg_le64 f_csel, csneg, x, le, 0, _
+#define R_ospec_csneg_le64 12
+#define HR_ospec_csneg_le64 1
+#define K_ospec_csneg_le64 2
+#define OPS_ospec_csneg_le64 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_le64 3
+#define F_ospec_csneg_le64_nf f_csel, csneg, x, le, 1, _
+#define R_ospec_csneg_le64_nf 12
+#define HR_ospec_csneg_le64_nf 1
+#define K_ospec_csneg_le64_nf 2
+#define OPS_ospec_csneg_le64_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_le64_nf 3
+#define F_ospec_csneg_le32 f_csel, csneg, w, le, 0, _
+#define R_ospec_csneg_le32 12
+#define HR_ospec_csneg_le32 1
+#define K_ospec_csneg_le32 2
+#define OPS_ospec_csneg_le32 {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_le32 3
+#define F_ospec_csneg_le32_nf f_csel, csneg, w, le, 1, _
+#define R_ospec_csneg_le32_nf 12
+#define HR_ospec_csneg_le32_nf 1
+#define K_ospec_csneg_le32_nf 2
+#define OPS_ospec_csneg_le32_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_ospec_csneg_le32_nf 3
+#define F_ospec_ccmpr_le64 f_ccmp, x, le, 0, 0, _
+#define R_ospec_ccmpr_le64 _
+#define HR_ospec_ccmpr_le64 0
+#define K_ospec_ccmpr_le64 2
+#define OPS_ospec_ccmpr_le64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_le64 3
+#define F_ospec_ccmpr_le64_nf f_ccmp, x, le, 0, 1, _
+#define R_ospec_ccmpr_le64_nf _
+#define HR_ospec_ccmpr_le64_nf 0
+#define K_ospec_ccmpr_le64_nf 2
+#define OPS_ospec_ccmpr_le64_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_le64_nf 3
+#define F_ospec_ccmpr_le32 f_ccmp, w, le, 0, 0, _
+#define R_ospec_ccmpr_le32 _
+#define HR_ospec_ccmpr_le32 0
+#define K_ospec_ccmpr_le32 2
+#define OPS_ospec_ccmpr_le32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_le32 3
+#define F_ospec_ccmpr_le32_nf f_ccmp, w, le, 0, 1, _
+#define R_ospec_ccmpr_le32_nf _
+#define HR_ospec_ccmpr_le32_nf 0
+#define K_ospec_ccmpr_le32_nf 2
+#define OPS_ospec_ccmpr_le32_nf {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_ccmpr_le32_nf 3
+#define F_ospec_ccmpi_le64 f_ccmp, x, le, 1, 0, _
+#define R_ospec_ccmpi_le64 _
+#define HR_ospec_ccmpi_le64 0
+#define K_ospec_ccmpi_le64 1
+#define OPS_ospec_ccmpi_le64 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_le64 3
+#define F_ospec_ccmpi_le64_nf f_ccmp, x, le, 1, 1, _
+#define R_ospec_ccmpi_le64_nf _
+#define HR_ospec_ccmpi_le64_nf 0
+#define K_ospec_ccmpi_le64_nf 1
+#define OPS_ospec_ccmpi_le64_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_le64_nf 3
+#define F_ospec_ccmpi_le32 f_ccmp, w, le, 1, 0, _
+#define R_ospec_ccmpi_le32 _
+#define HR_ospec_ccmpi_le32 0
+#define K_ospec_ccmpi_le32 1
+#define OPS_ospec_ccmpi_le32 {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_le32 3
+#define F_ospec_ccmpi_le32_nf f_ccmp, w, le, 1, 1, _
+#define R_ospec_ccmpi_le32_nf _
+#define HR_ospec_ccmpi_le32_nf 0
+#define K_ospec_ccmpi_le32_nf 1
+#define OPS_ospec_ccmpi_le32_nf {0, PAIR_OP_SLOT}
+#define NP_ospec_ccmpi_le32_nf 3
+#define F_ospec_cmpi64 f_cmp_imm, subs, x, _, _, _
+#define R_ospec_cmpi64 _
+#define HR_ospec_cmpi64 0
+#define K_ospec_cmpi64 1
+#define OPS_ospec_cmpi64 {0, PAIR_OP_SLOT}
+#define NP_ospec_cmpi64 2
+#define F_ospec_cmpi32 f_cmp_imm, subs, w, _, _, _
+#define R_ospec_cmpi32 _
+#define HR_ospec_cmpi32 0
+#define K_ospec_cmpi32 1
+#define OPS_ospec_cmpi32 {0, PAIR_OP_SLOT}
+#define NP_ospec_cmpi32 2
+#define F_ospec_cmni64 f_cmp_imm, adds, x, _, _, _
+#define R_ospec_cmni64 _
+#define HR_ospec_cmni64 0
+#define K_ospec_cmni64 1
+#define OPS_ospec_cmni64 {0, PAIR_OP_SLOT}
+#define NP_ospec_cmni64 2
+#define F_ospec_cmni32 f_cmp_imm, adds, w, _, _, _
+#define R_ospec_cmni32 _
+#define HR_ospec_cmni32 0
+#define K_ospec_cmni32 1
+#define OPS_ospec_cmni32 {0, PAIR_OP_SLOT}
+#define NP_ospec_cmni32 2
+#define F_ospec_cmpr64 f_cmp_reg, subs, x, _, _, _
+#define R_ospec_cmpr64 _
+#define HR_ospec_cmpr64 0
+#define K_ospec_cmpr64 2
+#define OPS_ospec_cmpr64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_cmpr64 2
+#define F_ospec_cmpr32 f_cmp_reg, subs, w, _, _, _
+#define R_ospec_cmpr32 _
+#define HR_ospec_cmpr32 0
+#define K_ospec_cmpr32 2
+#define OPS_ospec_cmpr32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_cmpr32 2
+#define F_ospec_cmnr64 f_cmp_reg, adds, x, _, _, _
+#define R_ospec_cmnr64 _
+#define HR_ospec_cmnr64 0
+#define K_ospec_cmnr64 2
+#define OPS_ospec_cmnr64 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_cmnr64 2
+#define F_ospec_cmnr32 f_cmp_reg, adds, w, _, _, _
+#define R_ospec_cmnr32 _
+#define HR_ospec_cmnr32 0
+#define K_ospec_cmnr32 2
+#define OPS_ospec_cmnr32 {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_ospec_cmnr32 2
+#define F_movk_fast f_movk, _, _, _, _, _
+#define R_movk_fast 12
+#define HR_movk_fast 1
+#define K_movk_fast 1
+#define OPS_movk_fast {0, PAIR_OP_SLOT}
+#define NP_movk_fast 3
+#define F_barrier f_barrier, _, _, _, _, _
+#define R_barrier _
+#define HR_barrier 0
+#define K_barrier 0
+#define OPS_barrier {0, PAIR_OP_NONE}
+#define NP_barrier 0
+#define F_load8_post f_load_wb, 8, ldrb, w17, 0, _
+#define R_load8_post 17
+#define HR_load8_post 1
+#define K_load8_post 1
+#define OPS_load8_post {1, PAIR_OP_SLOT}
+#define NP_load8_post 4
+#define F_load8_pre f_load_wb, 8, ldrb, w17, 1, _
+#define R_load8_pre 17
+#define HR_load8_pre 1
+#define K_load8_pre 1
+#define OPS_load8_pre {1, PAIR_OP_SLOT}
+#define NP_load8_pre 4
+#define F_load16_post f_load_wb, 16, ldrh, w17, 0, _
+#define R_load16_post 17
+#define HR_load16_post 1
+#define K_load16_post 1
+#define OPS_load16_post {1, PAIR_OP_SLOT}
+#define NP_load16_post 4
+#define F_load16_pre f_load_wb, 16, ldrh, w17, 1, _
+#define R_load16_pre 17
+#define HR_load16_pre 1
+#define K_load16_pre 1
+#define OPS_load16_pre {1, PAIR_OP_SLOT}
+#define NP_load16_pre 4
+#define F_load32_post f_load_wb, 32, ldr, w17, 0, _
+#define R_load32_post 17
+#define HR_load32_post 1
+#define K_load32_post 1
+#define OPS_load32_post {1, PAIR_OP_SLOT}
+#define NP_load32_post 4
+#define F_load32_pre f_load_wb, 32, ldr, w17, 1, _
+#define R_load32_pre 17
+#define HR_load32_pre 1
+#define K_load32_pre 1
+#define OPS_load32_pre {1, PAIR_OP_SLOT}
+#define NP_load32_pre 4
+#define F_load64_post f_load_wb, 64, ldr, x17, 0, _
+#define R_load64_post 17
+#define HR_load64_post 1
+#define K_load64_post 1
+#define OPS_load64_post {1, PAIR_OP_SLOT}
+#define NP_load64_post 4
+#define F_load64_pre f_load_wb, 64, ldr, x17, 1, _
+#define R_load64_pre 17
+#define HR_load64_pre 1
+#define K_load64_pre 1
+#define OPS_load64_pre {1, PAIR_OP_SLOT}
+#define NP_load64_pre 4
+#define F_loads8_32_post f_load_wb, 8, ldrsb, w17, 0, _
+#define R_loads8_32_post 17
+#define HR_loads8_32_post 1
+#define K_loads8_32_post 1
+#define OPS_loads8_32_post {1, PAIR_OP_SLOT}
+#define NP_loads8_32_post 4
+#define F_loads8_32_pre f_load_wb, 8, ldrsb, w17, 1, _
+#define R_loads8_32_pre 17
+#define HR_loads8_32_pre 1
+#define K_loads8_32_pre 1
+#define OPS_loads8_32_pre {1, PAIR_OP_SLOT}
+#define NP_loads8_32_pre 4
+#define F_loads8_64_post f_load_wb, 8, ldrsb, x17, 0, _
+#define R_loads8_64_post 17
+#define HR_loads8_64_post 1
+#define K_loads8_64_post 1
+#define OPS_loads8_64_post {1, PAIR_OP_SLOT}
+#define NP_loads8_64_post 4
+#define F_loads8_64_pre f_load_wb, 8, ldrsb, x17, 1, _
+#define R_loads8_64_pre 17
+#define HR_loads8_64_pre 1
+#define K_loads8_64_pre 1
+#define OPS_loads8_64_pre {1, PAIR_OP_SLOT}
+#define NP_loads8_64_pre 4
+#define F_loads16_32_post f_load_wb, 16, ldrsh, w17, 0, _
+#define R_loads16_32_post 17
+#define HR_loads16_32_post 1
+#define K_loads16_32_post 1
+#define OPS_loads16_32_post {1, PAIR_OP_SLOT}
+#define NP_loads16_32_post 4
+#define F_loads16_32_pre f_load_wb, 16, ldrsh, w17, 1, _
+#define R_loads16_32_pre 17
+#define HR_loads16_32_pre 1
+#define K_loads16_32_pre 1
+#define OPS_loads16_32_pre {1, PAIR_OP_SLOT}
+#define NP_loads16_32_pre 4
+#define F_loads16_64_post f_load_wb, 16, ldrsh, x17, 0, _
+#define R_loads16_64_post 17
+#define HR_loads16_64_post 1
+#define K_loads16_64_post 1
+#define OPS_loads16_64_post {1, PAIR_OP_SLOT}
+#define NP_loads16_64_post 4
+#define F_loads16_64_pre f_load_wb, 16, ldrsh, x17, 1, _
+#define R_loads16_64_pre 17
+#define HR_loads16_64_pre 1
+#define K_loads16_64_pre 1
+#define OPS_loads16_64_pre {1, PAIR_OP_SLOT}
+#define NP_loads16_64_pre 4
+#define F_loads32_64_post f_load_wb, 32, ldrsw, x17, 0, _
+#define R_loads32_64_post 17
+#define HR_loads32_64_post 1
+#define K_loads32_64_post 1
+#define OPS_loads32_64_post {1, PAIR_OP_SLOT}
+#define NP_loads32_64_post 4
+#define F_loads32_64_pre f_load_wb, 32, ldrsw, x17, 1, _
+#define R_loads32_64_pre 17
+#define HR_loads32_64_pre 1
+#define K_loads32_64_pre 1
+#define OPS_loads32_64_pre {1, PAIR_OP_SLOT}
+#define NP_loads32_64_pre 4
+#define F_store8_post f_store_wb, 8, strb, w17, 0, _
+#define R_store8_post _
+#define HR_store8_post 0
+#define K_store8_post 2
+#define OPS_store8_post {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_store8_post 4
+#define F_store8_pre f_store_wb, 8, strb, w17, 1, _
+#define R_store8_pre _
+#define HR_store8_pre 0
+#define K_store8_pre 2
+#define OPS_store8_pre {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_store8_pre 4
+#define F_store16_post f_store_wb, 16, strh, w17, 0, _
+#define R_store16_post _
+#define HR_store16_post 0
+#define K_store16_post 2
+#define OPS_store16_post {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_store16_post 4
+#define F_store16_pre f_store_wb, 16, strh, w17, 1, _
+#define R_store16_pre _
+#define HR_store16_pre 0
+#define K_store16_pre 2
+#define OPS_store16_pre {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_store16_pre 4
+#define F_store32_post f_store_wb, 32, str, w17, 0, _
+#define R_store32_post _
+#define HR_store32_post 0
+#define K_store32_post 2
+#define OPS_store32_post {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_store32_post 4
+#define F_store32_pre f_store_wb, 32, str, w17, 1, _
+#define R_store32_pre _
+#define HR_store32_pre 0
+#define K_store32_pre 2
+#define OPS_store32_pre {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_store32_pre 4
+#define F_store64_post f_store_wb, 64, str, x17, 0, _
+#define R_store64_post _
+#define HR_store64_post 0
+#define K_store64_post 2
+#define OPS_store64_post {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_store64_post 4
+#define F_store64_pre f_store_wb, 64, str, x17, 1, _
+#define R_store64_pre _
+#define HR_store64_pre 0
+#define K_store64_pre 2
+#define OPS_store64_pre {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_store64_pre 4
+#define F_vload32_rxl f_vload_rx, 32, ldr, s30, 0, _
+#define R_vload32_rxl 30
+#define HR_vload32_rxl 1
+#define K_vload32_rxl 2
+#define OPS_vload32_rxl {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload32_rxl 5
+#define F_vload32_rxs f_vload_rx, 32, ldr, s30, 1, _
+#define R_vload32_rxs 30
+#define HR_vload32_rxs 1
+#define K_vload32_rxs 2
+#define OPS_vload32_rxs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload32_rxs 5
+#define F_vload32_rxu f_vload_rx, 32, ldr, s30, 2, _
+#define R_vload32_rxu 30
+#define HR_vload32_rxu 1
+#define K_vload32_rxu 2
+#define OPS_vload32_rxu {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload32_rxu 5
+#define F_vload64_rxl f_vload_rx, 64, ldr, d30, 0, _
+#define R_vload64_rxl 30
+#define HR_vload64_rxl 1
+#define K_vload64_rxl 2
+#define OPS_vload64_rxl {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload64_rxl 5
+#define F_vload64_rxs f_vload_rx, 64, ldr, d30, 1, _
+#define R_vload64_rxs 30
+#define HR_vload64_rxs 1
+#define K_vload64_rxs 2
+#define OPS_vload64_rxs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload64_rxs 5
+#define F_vload64_rxu f_vload_rx, 64, ldr, d30, 2, _
+#define R_vload64_rxu 30
+#define HR_vload64_rxu 1
+#define K_vload64_rxu 2
+#define OPS_vload64_rxu {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload64_rxu 5
+#define F_vload128_rxl f_vload_rx, 128, ldr, q30, 0, _
+#define R_vload128_rxl 30
+#define HR_vload128_rxl 1
+#define K_vload128_rxl 2
+#define OPS_vload128_rxl {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload128_rxl 5
+#define F_vload128_rxs f_vload_rx, 128, ldr, q30, 1, _
+#define R_vload128_rxs 30
+#define HR_vload128_rxs 1
+#define K_vload128_rxs 2
+#define OPS_vload128_rxs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload128_rxs 5
+#define F_vload128_rxu f_vload_rx, 128, ldr, q30, 2, _
+#define R_vload128_rxu 30
+#define HR_vload128_rxu 1
+#define K_vload128_rxu 2
+#define OPS_vload128_rxu {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vload128_rxu 5
+#define F_vstore32_rxl f_vstore_rx, 32, str, s31, 0, _
+#define R_vstore32_rxl _
+#define HR_vstore32_rxl 0
+#define K_vstore32_rxl 2
+#define OPS_vstore32_rxl {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore32_rxl 5
+#define F_vstore32_rxs f_vstore_rx, 32, str, s31, 1, _
+#define R_vstore32_rxs _
+#define HR_vstore32_rxs 0
+#define K_vstore32_rxs 2
+#define OPS_vstore32_rxs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore32_rxs 5
+#define F_vstore32_rxu f_vstore_rx, 32, str, s31, 2, _
+#define R_vstore32_rxu _
+#define HR_vstore32_rxu 0
+#define K_vstore32_rxu 2
+#define OPS_vstore32_rxu {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore32_rxu 5
+#define F_vstore64_rxl f_vstore_rx, 64, str, d31, 0, _
+#define R_vstore64_rxl _
+#define HR_vstore64_rxl 0
+#define K_vstore64_rxl 2
+#define OPS_vstore64_rxl {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore64_rxl 5
+#define F_vstore64_rxs f_vstore_rx, 64, str, d31, 1, _
+#define R_vstore64_rxs _
+#define HR_vstore64_rxs 0
+#define K_vstore64_rxs 2
+#define OPS_vstore64_rxs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore64_rxs 5
+#define F_vstore64_rxu f_vstore_rx, 64, str, d31, 2, _
+#define R_vstore64_rxu _
+#define HR_vstore64_rxu 0
+#define K_vstore64_rxu 2
+#define OPS_vstore64_rxu {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore64_rxu 5
+#define F_vstore128_rxl f_vstore_rx, 128, str, q31, 0, _
+#define R_vstore128_rxl _
+#define HR_vstore128_rxl 0
+#define K_vstore128_rxl 2
+#define OPS_vstore128_rxl {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore128_rxl 5
+#define F_vstore128_rxs f_vstore_rx, 128, str, q31, 1, _
+#define R_vstore128_rxs _
+#define HR_vstore128_rxs 0
+#define K_vstore128_rxs 2
+#define OPS_vstore128_rxs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore128_rxs 5
+#define F_vstore128_rxu f_vstore_rx, 128, str, q31, 2, _
+#define R_vstore128_rxu _
+#define HR_vstore128_rxu 0
+#define K_vstore128_rxu 2
+#define OPS_vstore128_rxu {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_vstore128_rxu 5
+#define F_rmw_addi_fast64 f_rmw, 64, add, x, _, _
+#define R_rmw_addi_fast64 17
+#define HR_rmw_addi_fast64 1
+#define K_rmw_addi_fast64 0
+#define OPS_rmw_addi_fast64 {0, PAIR_OP_NONE}
+#define NP_rmw_addi_fast64 5
+#define F_rmw_subi_fast64 f_rmw, 64, sub, x, _, _
+#define R_rmw_subi_fast64 17
+#define HR_rmw_subi_fast64 1
+#define K_rmw_subi_fast64 0
+#define OPS_rmw_subi_fast64 {0, PAIR_OP_NONE}
+#define NP_rmw_subi_fast64 5
+#define F_rmw_addi_fast32 f_rmw, 32, add, w, _, _
+#define R_rmw_addi_fast32 17
+#define HR_rmw_addi_fast32 1
+#define K_rmw_addi_fast32 0
+#define OPS_rmw_addi_fast32 {0, PAIR_OP_NONE}
+#define NP_rmw_addi_fast32 5
+#define F_rmw_subi_fast32 f_rmw, 32, sub, w, _, _
+#define R_rmw_subi_fast32 17
+#define HR_rmw_subi_fast32 1
+#define K_rmw_subi_fast32 0
+#define OPS_rmw_subi_fast32 {0, PAIR_OP_NONE}
+#define NP_rmw_subi_fast32 5
+#define F_vload32_fast f_vload, 32, ldr, s30, _, _
+#define R_vload32_fast 30
+#define HR_vload32_fast 1
+#define K_vload32_fast 1
+#define OPS_vload32_fast {1, PAIR_OP_SLOT}
+#define NP_vload32_fast 4
+#define F_vload64_fast f_vload, 64, ldr, d30, _, _
+#define R_vload64_fast 30
+#define HR_vload64_fast 1
+#define K_vload64_fast 1
+#define OPS_vload64_fast {1, PAIR_OP_SLOT}
+#define NP_vload64_fast 4
+#define F_vload128_fast f_vload, 128, ldr, q30, _, _
+#define R_vload128_fast 30
+#define HR_vload128_fast 1
+#define K_vload128_fast 1
+#define OPS_vload128_fast {1, PAIR_OP_SLOT}
+#define NP_vload128_fast 4
+#define F_vstore32_fast f_vstore, 32, str, s31, _, _
+#define R_vstore32_fast _
+#define HR_vstore32_fast 0
+#define K_vstore32_fast 1
+#define OPS_vstore32_fast {1, PAIR_OP_SLOT}
+#define NP_vstore32_fast 4
+#define F_vstore64_fast f_vstore, 64, str, d31, _, _
+#define R_vstore64_fast _
+#define HR_vstore64_fast 0
+#define K_vstore64_fast 1
+#define OPS_vstore64_fast {1, PAIR_OP_SLOT}
+#define NP_vstore64_fast 4
+#define F_vstore128_fast f_vstore, 128, str, q31, _, _
+#define R_vstore128_fast _
+#define HR_vstore128_fast 0
+#define K_vstore128_fast 1
+#define OPS_vstore128_fast {1, PAIR_OP_SLOT}
+#define NP_vstore128_fast 4
+#define F_fmul_s f_fp2, fmul, s, _, _, _
+#define R_fmul_s 30
+#define HR_fmul_s 1
+#define K_fmul_s 2
+#define OPS_fmul_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fmul_s 3
+#define F_fmul_d f_fp2, fmul, d, _, _, _
+#define R_fmul_d 30
+#define HR_fmul_d 1
+#define K_fmul_d 2
+#define OPS_fmul_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fmul_d 3
+#define F_fdiv_s f_fp2, fdiv, s, _, _, _
+#define R_fdiv_s 30
+#define HR_fdiv_s 1
+#define K_fdiv_s 2
+#define OPS_fdiv_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fdiv_s 3
+#define F_fdiv_d f_fp2, fdiv, d, _, _, _
+#define R_fdiv_d 30
+#define HR_fdiv_d 1
+#define K_fdiv_d 2
+#define OPS_fdiv_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fdiv_d 3
+#define F_fadd_s f_fp2, fadd, s, _, _, _
+#define R_fadd_s 30
+#define HR_fadd_s 1
+#define K_fadd_s 2
+#define OPS_fadd_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fadd_s 3
+#define F_fadd_d f_fp2, fadd, d, _, _, _
+#define R_fadd_d 30
+#define HR_fadd_d 1
+#define K_fadd_d 2
+#define OPS_fadd_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fadd_d 3
+#define F_fsub_s f_fp2, fsub, s, _, _, _
+#define R_fsub_s 30
+#define HR_fsub_s 1
+#define K_fsub_s 2
+#define OPS_fsub_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fsub_s 3
+#define F_fsub_d f_fp2, fsub, d, _, _, _
+#define R_fsub_d 30
+#define HR_fsub_d 1
+#define K_fsub_d 2
+#define OPS_fsub_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fsub_d 3
+#define F_fmax_s f_fp2, fmax, s, _, _, _
+#define R_fmax_s 30
+#define HR_fmax_s 1
+#define K_fmax_s 2
+#define OPS_fmax_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fmax_s 3
+#define F_fmax_d f_fp2, fmax, d, _, _, _
+#define R_fmax_d 30
+#define HR_fmax_d 1
+#define K_fmax_d 2
+#define OPS_fmax_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fmax_d 3
+#define F_fmin_s f_fp2, fmin, s, _, _, _
+#define R_fmin_s 30
+#define HR_fmin_s 1
+#define K_fmin_s 2
+#define OPS_fmin_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fmin_s 3
+#define F_fmin_d f_fp2, fmin, d, _, _, _
+#define R_fmin_d 30
+#define HR_fmin_d 1
+#define K_fmin_d 2
+#define OPS_fmin_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fmin_d 3
+#define F_fmaxnm_s f_fp2, fmaxnm, s, _, _, _
+#define R_fmaxnm_s 30
+#define HR_fmaxnm_s 1
+#define K_fmaxnm_s 2
+#define OPS_fmaxnm_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fmaxnm_s 3
+#define F_fmaxnm_d f_fp2, fmaxnm, d, _, _, _
+#define R_fmaxnm_d 30
+#define HR_fmaxnm_d 1
+#define K_fmaxnm_d 2
+#define OPS_fmaxnm_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fmaxnm_d 3
+#define F_fminnm_s f_fp2, fminnm, s, _, _, _
+#define R_fminnm_s 30
+#define HR_fminnm_s 1
+#define K_fminnm_s 2
+#define OPS_fminnm_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fminnm_s 3
+#define F_fminnm_d f_fp2, fminnm, d, _, _, _
+#define R_fminnm_d 30
+#define HR_fminnm_d 1
+#define K_fminnm_d 2
+#define OPS_fminnm_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fminnm_d 3
+#define F_fnmul_s f_fp2, fnmul, s, _, _, _
+#define R_fnmul_s 30
+#define HR_fnmul_s 1
+#define K_fnmul_s 2
+#define OPS_fnmul_s {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fnmul_s 3
+#define F_fnmul_d f_fp2, fnmul, d, _, _, _
+#define R_fnmul_d 30
+#define HR_fnmul_d 1
+#define K_fnmul_d 2
+#define OPS_fnmul_d {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fnmul_d 3
+#define F_fmov_s f_fp1, fmov, s30, s30, _, _
+#define R_fmov_s 30
+#define HR_fmov_s 1
+#define K_fmov_s 1
+#define OPS_fmov_s {1, PAIR_OP_SLOT}
+#define NP_fmov_s 2
+#define F_fmov_d f_fp1, fmov, d30, d30, _, _
+#define R_fmov_d 30
+#define HR_fmov_d 1
+#define K_fmov_d 1
+#define OPS_fmov_d {1, PAIR_OP_SLOT}
+#define NP_fmov_d 2
+#define F_fabs_s f_fp1, fabs, s30, s30, _, _
+#define R_fabs_s 30
+#define HR_fabs_s 1
+#define K_fabs_s 1
+#define OPS_fabs_s {1, PAIR_OP_SLOT}
+#define NP_fabs_s 2
+#define F_fabs_d f_fp1, fabs, d30, d30, _, _
+#define R_fabs_d 30
+#define HR_fabs_d 1
+#define K_fabs_d 1
+#define OPS_fabs_d {1, PAIR_OP_SLOT}
+#define NP_fabs_d 2
+#define F_fneg_s f_fp1, fneg, s30, s30, _, _
+#define R_fneg_s 30
+#define HR_fneg_s 1
+#define K_fneg_s 1
+#define OPS_fneg_s {1, PAIR_OP_SLOT}
+#define NP_fneg_s 2
+#define F_fneg_d f_fp1, fneg, d30, d30, _, _
+#define R_fneg_d 30
+#define HR_fneg_d 1
+#define K_fneg_d 1
+#define OPS_fneg_d {1, PAIR_OP_SLOT}
+#define NP_fneg_d 2
+#define F_fsqrt_s f_fp1, fsqrt, s30, s30, _, _
+#define R_fsqrt_s 30
+#define HR_fsqrt_s 1
+#define K_fsqrt_s 1
+#define OPS_fsqrt_s {1, PAIR_OP_SLOT}
+#define NP_fsqrt_s 2
+#define F_fsqrt_d f_fp1, fsqrt, d30, d30, _, _
+#define R_fsqrt_d 30
+#define HR_fsqrt_d 1
+#define K_fsqrt_d 1
+#define OPS_fsqrt_d {1, PAIR_OP_SLOT}
+#define NP_fsqrt_d 2
+#define F_fcvt_sd f_fp1, fcvt, d30, s30, _, _
+#define R_fcvt_sd 30
+#define HR_fcvt_sd 1
+#define K_fcvt_sd 1
+#define OPS_fcvt_sd {1, PAIR_OP_SLOT}
+#define NP_fcvt_sd 2
+#define F_fcvt_ds f_fp1, fcvt, s30, d30, _, _
+#define R_fcvt_ds 30
+#define HR_fcvt_ds 1
+#define K_fcvt_ds 1
+#define OPS_fcvt_ds {1, PAIR_OP_SLOT}
+#define NP_fcvt_ds 2
+#define F_fcvt_sh f_fp1, fcvt, h30, s30, _, _
+#define R_fcvt_sh 30
+#define HR_fcvt_sh 1
+#define K_fcvt_sh 1
+#define OPS_fcvt_sh {1, PAIR_OP_SLOT}
+#define NP_fcvt_sh 2
+#define F_fcvt_hs f_fp1, fcvt, s30, h30, _, _
+#define R_fcvt_hs 30
+#define HR_fcvt_hs 1
+#define K_fcvt_hs 1
+#define OPS_fcvt_hs {1, PAIR_OP_SLOT}
+#define NP_fcvt_hs 2
+#define F_fcvt_dh f_fp1, fcvt, h30, d30, _, _
+#define R_fcvt_dh 30
+#define HR_fcvt_dh 1
+#define K_fcvt_dh 1
+#define OPS_fcvt_dh {1, PAIR_OP_SLOT}
+#define NP_fcvt_dh 2
+#define F_fcvt_hd f_fp1, fcvt, d30, h30, _, _
+#define R_fcvt_hd 30
+#define HR_fcvt_hd 1
+#define K_fcvt_hd 1
+#define OPS_fcvt_hd {1, PAIR_OP_SLOT}
+#define NP_fcvt_hd 2
+#define F_frintz_s f_fp1, frintz, s30, s30, _, _
+#define R_frintz_s 30
+#define HR_frintz_s 1
+#define K_frintz_s 1
+#define OPS_frintz_s {1, PAIR_OP_SLOT}
+#define NP_frintz_s 2
+#define F_frintz_d f_fp1, frintz, d30, d30, _, _
+#define R_frintz_d 30
+#define HR_frintz_d 1
+#define K_frintz_d 1
+#define OPS_frintz_d {1, PAIR_OP_SLOT}
+#define NP_frintz_d 2
+#define F_frintn_s f_fp1, frintn, s30, s30, _, _
+#define R_frintn_s 30
+#define HR_frintn_s 1
+#define K_frintn_s 1
+#define OPS_frintn_s {1, PAIR_OP_SLOT}
+#define NP_frintn_s 2
+#define F_frintn_d f_fp1, frintn, d30, d30, _, _
+#define R_frintn_d 30
+#define HR_frintn_d 1
+#define K_frintn_d 1
+#define OPS_frintn_d {1, PAIR_OP_SLOT}
+#define NP_frintn_d 2
+#define F_frintm_s f_fp1, frintm, s30, s30, _, _
+#define R_frintm_s 30
+#define HR_frintm_s 1
+#define K_frintm_s 1
+#define OPS_frintm_s {1, PAIR_OP_SLOT}
+#define NP_frintm_s 2
+#define F_frintm_d f_fp1, frintm, d30, d30, _, _
+#define R_frintm_d 30
+#define HR_frintm_d 1
+#define K_frintm_d 1
+#define OPS_frintm_d {1, PAIR_OP_SLOT}
+#define NP_frintm_d 2
+#define F_frintp_s f_fp1, frintp, s30, s30, _, _
+#define R_frintp_s 30
+#define HR_frintp_s 1
+#define K_frintp_s 1
+#define OPS_frintp_s {1, PAIR_OP_SLOT}
+#define NP_frintp_s 2
+#define F_frintp_d f_fp1, frintp, d30, d30, _, _
+#define R_frintp_d 30
+#define HR_frintp_d 1
+#define K_frintp_d 1
+#define OPS_frintp_d {1, PAIR_OP_SLOT}
+#define NP_frintp_d 2
+#define F_frinta_s f_fp1, frinta, s30, s30, _, _
+#define R_frinta_s 30
+#define HR_frinta_s 1
+#define K_frinta_s 1
+#define OPS_frinta_s {1, PAIR_OP_SLOT}
+#define NP_frinta_s 2
+#define F_frinta_d f_fp1, frinta, d30, d30, _, _
+#define R_frinta_d 30
+#define HR_frinta_d 1
+#define K_frinta_d 1
+#define OPS_frinta_d {1, PAIR_OP_SLOT}
+#define NP_frinta_d 2
+#define F_frintx_s f_fp1, frintx, s30, s30, _, _
+#define R_frintx_s 30
+#define HR_frintx_s 1
+#define K_frintx_s 1
+#define OPS_frintx_s {1, PAIR_OP_SLOT}
+#define NP_frintx_s 2
+#define F_frintx_d f_fp1, frintx, d30, d30, _, _
+#define R_frintx_d 30
+#define HR_frintx_d 1
+#define K_frintx_d 1
+#define OPS_frintx_d {1, PAIR_OP_SLOT}
+#define NP_frintx_d 2
+#define F_frinti_s f_fp1, frinti, s30, s30, _, _
+#define R_frinti_s 30
+#define HR_frinti_s 1
+#define K_frinti_s 1
+#define OPS_frinti_s {1, PAIR_OP_SLOT}
+#define NP_frinti_s 2
+#define F_frinti_d f_fp1, frinti, d30, d30, _, _
+#define R_frinti_d 30
+#define HR_frinti_d 1
+#define K_frinti_d 1
+#define OPS_frinti_d {1, PAIR_OP_SLOT}
+#define NP_frinti_d 2
+#define F_fcmp_s f_fcmp, fcmp, s, 0, _, _
+#define R_fcmp_s _
+#define HR_fcmp_s 0
+#define K_fcmp_s 2
+#define OPS_fcmp_s {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_fcmp_s 2
+#define F_fcmp_d f_fcmp, fcmp, d, 0, _, _
+#define R_fcmp_d _
+#define HR_fcmp_d 0
+#define K_fcmp_d 2
+#define OPS_fcmp_d {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_fcmp_d 2
+#define F_fcmpz_s f_fcmp, fcmp, s, 1, _, _
+#define R_fcmpz_s _
+#define HR_fcmpz_s 0
+#define K_fcmpz_s 1
+#define OPS_fcmpz_s {0, PAIR_OP_SLOT}
+#define NP_fcmpz_s 2
+#define F_fcmpz_d f_fcmp, fcmp, d, 1, _, _
+#define R_fcmpz_d _
+#define HR_fcmpz_d 0
+#define K_fcmpz_d 1
+#define OPS_fcmpz_d {0, PAIR_OP_SLOT}
+#define NP_fcmpz_d 2
+#define F_fcmpe_s f_fcmp, fcmpe, s, 0, _, _
+#define R_fcmpe_s _
+#define HR_fcmpe_s 0
+#define K_fcmpe_s 2
+#define OPS_fcmpe_s {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_fcmpe_s 2
+#define F_fcmpe_d f_fcmp, fcmpe, d, 0, _, _
+#define R_fcmpe_d _
+#define HR_fcmpe_d 0
+#define K_fcmpe_d 2
+#define OPS_fcmpe_d {0, PAIR_OP_SLOT}, {1, PAIR_OP_SLOT}
+#define NP_fcmpe_d 2
+#define F_fcmpez_s f_fcmp, fcmpe, s, 1, _, _
+#define R_fcmpez_s _
+#define HR_fcmpez_s 0
+#define K_fcmpez_s 1
+#define OPS_fcmpez_s {0, PAIR_OP_SLOT}
+#define NP_fcmpez_s 2
+#define F_fcmpez_d f_fcmp, fcmpe, d, 1, _, _
+#define R_fcmpez_d _
+#define HR_fcmpez_d 0
+#define K_fcmpez_d 1
+#define OPS_fcmpez_d {0, PAIR_OP_SLOT}
+#define NP_fcmpez_d 2
+#define F_fspec_fcsel_s_eq f_fcsel, s, eq, 0, _, _
+#define R_fspec_fcsel_s_eq 30
+#define HR_fspec_fcsel_s_eq 1
+#define K_fspec_fcsel_s_eq 2
+#define OPS_fspec_fcsel_s_eq {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_eq 3
+#define F_fspec_fcsel_s_eq_nf f_fcsel, s, eq, 1, _, _
+#define R_fspec_fcsel_s_eq_nf 30
+#define HR_fspec_fcsel_s_eq_nf 1
+#define K_fspec_fcsel_s_eq_nf 2
+#define OPS_fspec_fcsel_s_eq_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_eq_nf 3
+#define F_fspec_fcsel_d_eq f_fcsel, d, eq, 0, _, _
+#define R_fspec_fcsel_d_eq 30
+#define HR_fspec_fcsel_d_eq 1
+#define K_fspec_fcsel_d_eq 2
+#define OPS_fspec_fcsel_d_eq {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_eq 3
+#define F_fspec_fcsel_d_eq_nf f_fcsel, d, eq, 1, _, _
+#define R_fspec_fcsel_d_eq_nf 30
+#define HR_fspec_fcsel_d_eq_nf 1
+#define K_fspec_fcsel_d_eq_nf 2
+#define OPS_fspec_fcsel_d_eq_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_eq_nf 3
+#define F_fspec_fcsel_s_ne f_fcsel, s, ne, 0, _, _
+#define R_fspec_fcsel_s_ne 30
+#define HR_fspec_fcsel_s_ne 1
+#define K_fspec_fcsel_s_ne 2
+#define OPS_fspec_fcsel_s_ne {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_ne 3
+#define F_fspec_fcsel_s_ne_nf f_fcsel, s, ne, 1, _, _
+#define R_fspec_fcsel_s_ne_nf 30
+#define HR_fspec_fcsel_s_ne_nf 1
+#define K_fspec_fcsel_s_ne_nf 2
+#define OPS_fspec_fcsel_s_ne_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_ne_nf 3
+#define F_fspec_fcsel_d_ne f_fcsel, d, ne, 0, _, _
+#define R_fspec_fcsel_d_ne 30
+#define HR_fspec_fcsel_d_ne 1
+#define K_fspec_fcsel_d_ne 2
+#define OPS_fspec_fcsel_d_ne {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_ne 3
+#define F_fspec_fcsel_d_ne_nf f_fcsel, d, ne, 1, _, _
+#define R_fspec_fcsel_d_ne_nf 30
+#define HR_fspec_fcsel_d_ne_nf 1
+#define K_fspec_fcsel_d_ne_nf 2
+#define OPS_fspec_fcsel_d_ne_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_ne_nf 3
+#define F_fspec_fcsel_s_cs f_fcsel, s, cs, 0, _, _
+#define R_fspec_fcsel_s_cs 30
+#define HR_fspec_fcsel_s_cs 1
+#define K_fspec_fcsel_s_cs 2
+#define OPS_fspec_fcsel_s_cs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_cs 3
+#define F_fspec_fcsel_s_cs_nf f_fcsel, s, cs, 1, _, _
+#define R_fspec_fcsel_s_cs_nf 30
+#define HR_fspec_fcsel_s_cs_nf 1
+#define K_fspec_fcsel_s_cs_nf 2
+#define OPS_fspec_fcsel_s_cs_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_cs_nf 3
+#define F_fspec_fcsel_d_cs f_fcsel, d, cs, 0, _, _
+#define R_fspec_fcsel_d_cs 30
+#define HR_fspec_fcsel_d_cs 1
+#define K_fspec_fcsel_d_cs 2
+#define OPS_fspec_fcsel_d_cs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_cs 3
+#define F_fspec_fcsel_d_cs_nf f_fcsel, d, cs, 1, _, _
+#define R_fspec_fcsel_d_cs_nf 30
+#define HR_fspec_fcsel_d_cs_nf 1
+#define K_fspec_fcsel_d_cs_nf 2
+#define OPS_fspec_fcsel_d_cs_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_cs_nf 3
+#define F_fspec_fcsel_s_cc f_fcsel, s, cc, 0, _, _
+#define R_fspec_fcsel_s_cc 30
+#define HR_fspec_fcsel_s_cc 1
+#define K_fspec_fcsel_s_cc 2
+#define OPS_fspec_fcsel_s_cc {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_cc 3
+#define F_fspec_fcsel_s_cc_nf f_fcsel, s, cc, 1, _, _
+#define R_fspec_fcsel_s_cc_nf 30
+#define HR_fspec_fcsel_s_cc_nf 1
+#define K_fspec_fcsel_s_cc_nf 2
+#define OPS_fspec_fcsel_s_cc_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_cc_nf 3
+#define F_fspec_fcsel_d_cc f_fcsel, d, cc, 0, _, _
+#define R_fspec_fcsel_d_cc 30
+#define HR_fspec_fcsel_d_cc 1
+#define K_fspec_fcsel_d_cc 2
+#define OPS_fspec_fcsel_d_cc {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_cc 3
+#define F_fspec_fcsel_d_cc_nf f_fcsel, d, cc, 1, _, _
+#define R_fspec_fcsel_d_cc_nf 30
+#define HR_fspec_fcsel_d_cc_nf 1
+#define K_fspec_fcsel_d_cc_nf 2
+#define OPS_fspec_fcsel_d_cc_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_cc_nf 3
+#define F_fspec_fcsel_s_mi f_fcsel, s, mi, 0, _, _
+#define R_fspec_fcsel_s_mi 30
+#define HR_fspec_fcsel_s_mi 1
+#define K_fspec_fcsel_s_mi 2
+#define OPS_fspec_fcsel_s_mi {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_mi 3
+#define F_fspec_fcsel_s_mi_nf f_fcsel, s, mi, 1, _, _
+#define R_fspec_fcsel_s_mi_nf 30
+#define HR_fspec_fcsel_s_mi_nf 1
+#define K_fspec_fcsel_s_mi_nf 2
+#define OPS_fspec_fcsel_s_mi_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_mi_nf 3
+#define F_fspec_fcsel_d_mi f_fcsel, d, mi, 0, _, _
+#define R_fspec_fcsel_d_mi 30
+#define HR_fspec_fcsel_d_mi 1
+#define K_fspec_fcsel_d_mi 2
+#define OPS_fspec_fcsel_d_mi {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_mi 3
+#define F_fspec_fcsel_d_mi_nf f_fcsel, d, mi, 1, _, _
+#define R_fspec_fcsel_d_mi_nf 30
+#define HR_fspec_fcsel_d_mi_nf 1
+#define K_fspec_fcsel_d_mi_nf 2
+#define OPS_fspec_fcsel_d_mi_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_mi_nf 3
+#define F_fspec_fcsel_s_pl f_fcsel, s, pl, 0, _, _
+#define R_fspec_fcsel_s_pl 30
+#define HR_fspec_fcsel_s_pl 1
+#define K_fspec_fcsel_s_pl 2
+#define OPS_fspec_fcsel_s_pl {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_pl 3
+#define F_fspec_fcsel_s_pl_nf f_fcsel, s, pl, 1, _, _
+#define R_fspec_fcsel_s_pl_nf 30
+#define HR_fspec_fcsel_s_pl_nf 1
+#define K_fspec_fcsel_s_pl_nf 2
+#define OPS_fspec_fcsel_s_pl_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_pl_nf 3
+#define F_fspec_fcsel_d_pl f_fcsel, d, pl, 0, _, _
+#define R_fspec_fcsel_d_pl 30
+#define HR_fspec_fcsel_d_pl 1
+#define K_fspec_fcsel_d_pl 2
+#define OPS_fspec_fcsel_d_pl {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_pl 3
+#define F_fspec_fcsel_d_pl_nf f_fcsel, d, pl, 1, _, _
+#define R_fspec_fcsel_d_pl_nf 30
+#define HR_fspec_fcsel_d_pl_nf 1
+#define K_fspec_fcsel_d_pl_nf 2
+#define OPS_fspec_fcsel_d_pl_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_pl_nf 3
+#define F_fspec_fcsel_s_vs f_fcsel, s, vs, 0, _, _
+#define R_fspec_fcsel_s_vs 30
+#define HR_fspec_fcsel_s_vs 1
+#define K_fspec_fcsel_s_vs 2
+#define OPS_fspec_fcsel_s_vs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_vs 3
+#define F_fspec_fcsel_s_vs_nf f_fcsel, s, vs, 1, _, _
+#define R_fspec_fcsel_s_vs_nf 30
+#define HR_fspec_fcsel_s_vs_nf 1
+#define K_fspec_fcsel_s_vs_nf 2
+#define OPS_fspec_fcsel_s_vs_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_vs_nf 3
+#define F_fspec_fcsel_d_vs f_fcsel, d, vs, 0, _, _
+#define R_fspec_fcsel_d_vs 30
+#define HR_fspec_fcsel_d_vs 1
+#define K_fspec_fcsel_d_vs 2
+#define OPS_fspec_fcsel_d_vs {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_vs 3
+#define F_fspec_fcsel_d_vs_nf f_fcsel, d, vs, 1, _, _
+#define R_fspec_fcsel_d_vs_nf 30
+#define HR_fspec_fcsel_d_vs_nf 1
+#define K_fspec_fcsel_d_vs_nf 2
+#define OPS_fspec_fcsel_d_vs_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_vs_nf 3
+#define F_fspec_fcsel_s_vc f_fcsel, s, vc, 0, _, _
+#define R_fspec_fcsel_s_vc 30
+#define HR_fspec_fcsel_s_vc 1
+#define K_fspec_fcsel_s_vc 2
+#define OPS_fspec_fcsel_s_vc {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_vc 3
+#define F_fspec_fcsel_s_vc_nf f_fcsel, s, vc, 1, _, _
+#define R_fspec_fcsel_s_vc_nf 30
+#define HR_fspec_fcsel_s_vc_nf 1
+#define K_fspec_fcsel_s_vc_nf 2
+#define OPS_fspec_fcsel_s_vc_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_vc_nf 3
+#define F_fspec_fcsel_d_vc f_fcsel, d, vc, 0, _, _
+#define R_fspec_fcsel_d_vc 30
+#define HR_fspec_fcsel_d_vc 1
+#define K_fspec_fcsel_d_vc 2
+#define OPS_fspec_fcsel_d_vc {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_vc 3
+#define F_fspec_fcsel_d_vc_nf f_fcsel, d, vc, 1, _, _
+#define R_fspec_fcsel_d_vc_nf 30
+#define HR_fspec_fcsel_d_vc_nf 1
+#define K_fspec_fcsel_d_vc_nf 2
+#define OPS_fspec_fcsel_d_vc_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_vc_nf 3
+#define F_fspec_fcsel_s_hi f_fcsel, s, hi, 0, _, _
+#define R_fspec_fcsel_s_hi 30
+#define HR_fspec_fcsel_s_hi 1
+#define K_fspec_fcsel_s_hi 2
+#define OPS_fspec_fcsel_s_hi {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_hi 3
+#define F_fspec_fcsel_s_hi_nf f_fcsel, s, hi, 1, _, _
+#define R_fspec_fcsel_s_hi_nf 30
+#define HR_fspec_fcsel_s_hi_nf 1
+#define K_fspec_fcsel_s_hi_nf 2
+#define OPS_fspec_fcsel_s_hi_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_hi_nf 3
+#define F_fspec_fcsel_d_hi f_fcsel, d, hi, 0, _, _
+#define R_fspec_fcsel_d_hi 30
+#define HR_fspec_fcsel_d_hi 1
+#define K_fspec_fcsel_d_hi 2
+#define OPS_fspec_fcsel_d_hi {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_hi 3
+#define F_fspec_fcsel_d_hi_nf f_fcsel, d, hi, 1, _, _
+#define R_fspec_fcsel_d_hi_nf 30
+#define HR_fspec_fcsel_d_hi_nf 1
+#define K_fspec_fcsel_d_hi_nf 2
+#define OPS_fspec_fcsel_d_hi_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_hi_nf 3
+#define F_fspec_fcsel_s_ls f_fcsel, s, ls, 0, _, _
+#define R_fspec_fcsel_s_ls 30
+#define HR_fspec_fcsel_s_ls 1
+#define K_fspec_fcsel_s_ls 2
+#define OPS_fspec_fcsel_s_ls {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_ls 3
+#define F_fspec_fcsel_s_ls_nf f_fcsel, s, ls, 1, _, _
+#define R_fspec_fcsel_s_ls_nf 30
+#define HR_fspec_fcsel_s_ls_nf 1
+#define K_fspec_fcsel_s_ls_nf 2
+#define OPS_fspec_fcsel_s_ls_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_ls_nf 3
+#define F_fspec_fcsel_d_ls f_fcsel, d, ls, 0, _, _
+#define R_fspec_fcsel_d_ls 30
+#define HR_fspec_fcsel_d_ls 1
+#define K_fspec_fcsel_d_ls 2
+#define OPS_fspec_fcsel_d_ls {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_ls 3
+#define F_fspec_fcsel_d_ls_nf f_fcsel, d, ls, 1, _, _
+#define R_fspec_fcsel_d_ls_nf 30
+#define HR_fspec_fcsel_d_ls_nf 1
+#define K_fspec_fcsel_d_ls_nf 2
+#define OPS_fspec_fcsel_d_ls_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_ls_nf 3
+#define F_fspec_fcsel_s_ge f_fcsel, s, ge, 0, _, _
+#define R_fspec_fcsel_s_ge 30
+#define HR_fspec_fcsel_s_ge 1
+#define K_fspec_fcsel_s_ge 2
+#define OPS_fspec_fcsel_s_ge {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_ge 3
+#define F_fspec_fcsel_s_ge_nf f_fcsel, s, ge, 1, _, _
+#define R_fspec_fcsel_s_ge_nf 30
+#define HR_fspec_fcsel_s_ge_nf 1
+#define K_fspec_fcsel_s_ge_nf 2
+#define OPS_fspec_fcsel_s_ge_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_ge_nf 3
+#define F_fspec_fcsel_d_ge f_fcsel, d, ge, 0, _, _
+#define R_fspec_fcsel_d_ge 30
+#define HR_fspec_fcsel_d_ge 1
+#define K_fspec_fcsel_d_ge 2
+#define OPS_fspec_fcsel_d_ge {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_ge 3
+#define F_fspec_fcsel_d_ge_nf f_fcsel, d, ge, 1, _, _
+#define R_fspec_fcsel_d_ge_nf 30
+#define HR_fspec_fcsel_d_ge_nf 1
+#define K_fspec_fcsel_d_ge_nf 2
+#define OPS_fspec_fcsel_d_ge_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_ge_nf 3
+#define F_fspec_fcsel_s_lt f_fcsel, s, lt, 0, _, _
+#define R_fspec_fcsel_s_lt 30
+#define HR_fspec_fcsel_s_lt 1
+#define K_fspec_fcsel_s_lt 2
+#define OPS_fspec_fcsel_s_lt {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_lt 3
+#define F_fspec_fcsel_s_lt_nf f_fcsel, s, lt, 1, _, _
+#define R_fspec_fcsel_s_lt_nf 30
+#define HR_fspec_fcsel_s_lt_nf 1
+#define K_fspec_fcsel_s_lt_nf 2
+#define OPS_fspec_fcsel_s_lt_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_lt_nf 3
+#define F_fspec_fcsel_d_lt f_fcsel, d, lt, 0, _, _
+#define R_fspec_fcsel_d_lt 30
+#define HR_fspec_fcsel_d_lt 1
+#define K_fspec_fcsel_d_lt 2
+#define OPS_fspec_fcsel_d_lt {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_lt 3
+#define F_fspec_fcsel_d_lt_nf f_fcsel, d, lt, 1, _, _
+#define R_fspec_fcsel_d_lt_nf 30
+#define HR_fspec_fcsel_d_lt_nf 1
+#define K_fspec_fcsel_d_lt_nf 2
+#define OPS_fspec_fcsel_d_lt_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_lt_nf 3
+#define F_fspec_fcsel_s_gt f_fcsel, s, gt, 0, _, _
+#define R_fspec_fcsel_s_gt 30
+#define HR_fspec_fcsel_s_gt 1
+#define K_fspec_fcsel_s_gt 2
+#define OPS_fspec_fcsel_s_gt {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_gt 3
+#define F_fspec_fcsel_s_gt_nf f_fcsel, s, gt, 1, _, _
+#define R_fspec_fcsel_s_gt_nf 30
+#define HR_fspec_fcsel_s_gt_nf 1
+#define K_fspec_fcsel_s_gt_nf 2
+#define OPS_fspec_fcsel_s_gt_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_gt_nf 3
+#define F_fspec_fcsel_d_gt f_fcsel, d, gt, 0, _, _
+#define R_fspec_fcsel_d_gt 30
+#define HR_fspec_fcsel_d_gt 1
+#define K_fspec_fcsel_d_gt 2
+#define OPS_fspec_fcsel_d_gt {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_gt 3
+#define F_fspec_fcsel_d_gt_nf f_fcsel, d, gt, 1, _, _
+#define R_fspec_fcsel_d_gt_nf 30
+#define HR_fspec_fcsel_d_gt_nf 1
+#define K_fspec_fcsel_d_gt_nf 2
+#define OPS_fspec_fcsel_d_gt_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_gt_nf 3
+#define F_fspec_fcsel_s_le f_fcsel, s, le, 0, _, _
+#define R_fspec_fcsel_s_le 30
+#define HR_fspec_fcsel_s_le 1
+#define K_fspec_fcsel_s_le 2
+#define OPS_fspec_fcsel_s_le {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_le 3
+#define F_fspec_fcsel_s_le_nf f_fcsel, s, le, 1, _, _
+#define R_fspec_fcsel_s_le_nf 30
+#define HR_fspec_fcsel_s_le_nf 1
+#define K_fspec_fcsel_s_le_nf 2
+#define OPS_fspec_fcsel_s_le_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_s_le_nf 3
+#define F_fspec_fcsel_d_le f_fcsel, d, le, 0, _, _
+#define R_fspec_fcsel_d_le 30
+#define HR_fspec_fcsel_d_le 1
+#define K_fspec_fcsel_d_le 2
+#define OPS_fspec_fcsel_d_le {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_le 3
+#define F_fspec_fcsel_d_le_nf f_fcsel, d, le, 1, _, _
+#define R_fspec_fcsel_d_le_nf 30
+#define HR_fspec_fcsel_d_le_nf 1
+#define K_fspec_fcsel_d_le_nf 2
+#define OPS_fspec_fcsel_d_le_nf {1, PAIR_OP_SLOT}, {2, PAIR_OP_SLOT}
+#define NP_fspec_fcsel_d_le_nf 3
+#define F_scvtf_ws f_cvt_if, scvtf, s30, w12, _, _
+#define R_scvtf_ws 30
+#define HR_scvtf_ws 1
+#define K_scvtf_ws 1
+#define OPS_scvtf_ws {1, PAIR_OP_SLOT}
+#define NP_scvtf_ws 2
+#define F_scvtf_xs f_cvt_if, scvtf, s30, x12, _, _
+#define R_scvtf_xs 30
+#define HR_scvtf_xs 1
+#define K_scvtf_xs 1
+#define OPS_scvtf_xs {1, PAIR_OP_SLOT}
+#define NP_scvtf_xs 2
+#define F_scvtf_wd f_cvt_if, scvtf, d30, w12, _, _
+#define R_scvtf_wd 30
+#define HR_scvtf_wd 1
+#define K_scvtf_wd 1
+#define OPS_scvtf_wd {1, PAIR_OP_SLOT}
+#define NP_scvtf_wd 2
+#define F_scvtf_xd f_cvt_if, scvtf, d30, x12, _, _
+#define R_scvtf_xd 30
+#define HR_scvtf_xd 1
+#define K_scvtf_xd 1
+#define OPS_scvtf_xd {1, PAIR_OP_SLOT}
+#define NP_scvtf_xd 2
+#define F_ucvtf_ws f_cvt_if, ucvtf, s30, w12, _, _
+#define R_ucvtf_ws 30
+#define HR_ucvtf_ws 1
+#define K_ucvtf_ws 1
+#define OPS_ucvtf_ws {1, PAIR_OP_SLOT}
+#define NP_ucvtf_ws 2
+#define F_ucvtf_xs f_cvt_if, ucvtf, s30, x12, _, _
+#define R_ucvtf_xs 30
+#define HR_ucvtf_xs 1
+#define K_ucvtf_xs 1
+#define OPS_ucvtf_xs {1, PAIR_OP_SLOT}
+#define NP_ucvtf_xs 2
+#define F_ucvtf_wd f_cvt_if, ucvtf, d30, w12, _, _
+#define R_ucvtf_wd 30
+#define HR_ucvtf_wd 1
+#define K_ucvtf_wd 1
+#define OPS_ucvtf_wd {1, PAIR_OP_SLOT}
+#define NP_ucvtf_wd 2
+#define F_ucvtf_xd f_cvt_if, ucvtf, d30, x12, _, _
+#define R_ucvtf_xd 30
+#define HR_ucvtf_xd 1
+#define K_ucvtf_xd 1
+#define OPS_ucvtf_xd {1, PAIR_OP_SLOT}
+#define NP_ucvtf_xd 2
+#define F_fcvtzs_sw f_cvt_fi, fcvtzs, w12, s30, _, _
+#define R_fcvtzs_sw 12
+#define HR_fcvtzs_sw 1
+#define K_fcvtzs_sw 1
+#define OPS_fcvtzs_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtzs_sw 2
+#define F_fcvtzs_sx f_cvt_fi, fcvtzs, x12, s30, _, _
+#define R_fcvtzs_sx 12
+#define HR_fcvtzs_sx 1
+#define K_fcvtzs_sx 1
+#define OPS_fcvtzs_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtzs_sx 2
+#define F_fcvtzs_dw f_cvt_fi, fcvtzs, w12, d30, _, _
+#define R_fcvtzs_dw 12
+#define HR_fcvtzs_dw 1
+#define K_fcvtzs_dw 1
+#define OPS_fcvtzs_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtzs_dw 2
+#define F_fcvtzs_dx f_cvt_fi, fcvtzs, x12, d30, _, _
+#define R_fcvtzs_dx 12
+#define HR_fcvtzs_dx 1
+#define K_fcvtzs_dx 1
+#define OPS_fcvtzs_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtzs_dx 2
+#define F_fcvtzu_sw f_cvt_fi, fcvtzu, w12, s30, _, _
+#define R_fcvtzu_sw 12
+#define HR_fcvtzu_sw 1
+#define K_fcvtzu_sw 1
+#define OPS_fcvtzu_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtzu_sw 2
+#define F_fcvtzu_sx f_cvt_fi, fcvtzu, x12, s30, _, _
+#define R_fcvtzu_sx 12
+#define HR_fcvtzu_sx 1
+#define K_fcvtzu_sx 1
+#define OPS_fcvtzu_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtzu_sx 2
+#define F_fcvtzu_dw f_cvt_fi, fcvtzu, w12, d30, _, _
+#define R_fcvtzu_dw 12
+#define HR_fcvtzu_dw 1
+#define K_fcvtzu_dw 1
+#define OPS_fcvtzu_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtzu_dw 2
+#define F_fcvtzu_dx f_cvt_fi, fcvtzu, x12, d30, _, _
+#define R_fcvtzu_dx 12
+#define HR_fcvtzu_dx 1
+#define K_fcvtzu_dx 1
+#define OPS_fcvtzu_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtzu_dx 2
+#define F_fcvtns_sw f_cvt_fi, fcvtns, w12, s30, _, _
+#define R_fcvtns_sw 12
+#define HR_fcvtns_sw 1
+#define K_fcvtns_sw 1
+#define OPS_fcvtns_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtns_sw 2
+#define F_fcvtns_sx f_cvt_fi, fcvtns, x12, s30, _, _
+#define R_fcvtns_sx 12
+#define HR_fcvtns_sx 1
+#define K_fcvtns_sx 1
+#define OPS_fcvtns_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtns_sx 2
+#define F_fcvtns_dw f_cvt_fi, fcvtns, w12, d30, _, _
+#define R_fcvtns_dw 12
+#define HR_fcvtns_dw 1
+#define K_fcvtns_dw 1
+#define OPS_fcvtns_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtns_dw 2
+#define F_fcvtns_dx f_cvt_fi, fcvtns, x12, d30, _, _
+#define R_fcvtns_dx 12
+#define HR_fcvtns_dx 1
+#define K_fcvtns_dx 1
+#define OPS_fcvtns_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtns_dx 2
+#define F_fcvtms_sw f_cvt_fi, fcvtms, w12, s30, _, _
+#define R_fcvtms_sw 12
+#define HR_fcvtms_sw 1
+#define K_fcvtms_sw 1
+#define OPS_fcvtms_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtms_sw 2
+#define F_fcvtms_sx f_cvt_fi, fcvtms, x12, s30, _, _
+#define R_fcvtms_sx 12
+#define HR_fcvtms_sx 1
+#define K_fcvtms_sx 1
+#define OPS_fcvtms_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtms_sx 2
+#define F_fcvtms_dw f_cvt_fi, fcvtms, w12, d30, _, _
+#define R_fcvtms_dw 12
+#define HR_fcvtms_dw 1
+#define K_fcvtms_dw 1
+#define OPS_fcvtms_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtms_dw 2
+#define F_fcvtms_dx f_cvt_fi, fcvtms, x12, d30, _, _
+#define R_fcvtms_dx 12
+#define HR_fcvtms_dx 1
+#define K_fcvtms_dx 1
+#define OPS_fcvtms_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtms_dx 2
+#define F_fcvtps_sw f_cvt_fi, fcvtps, w12, s30, _, _
+#define R_fcvtps_sw 12
+#define HR_fcvtps_sw 1
+#define K_fcvtps_sw 1
+#define OPS_fcvtps_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtps_sw 2
+#define F_fcvtps_sx f_cvt_fi, fcvtps, x12, s30, _, _
+#define R_fcvtps_sx 12
+#define HR_fcvtps_sx 1
+#define K_fcvtps_sx 1
+#define OPS_fcvtps_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtps_sx 2
+#define F_fcvtps_dw f_cvt_fi, fcvtps, w12, d30, _, _
+#define R_fcvtps_dw 12
+#define HR_fcvtps_dw 1
+#define K_fcvtps_dw 1
+#define OPS_fcvtps_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtps_dw 2
+#define F_fcvtps_dx f_cvt_fi, fcvtps, x12, d30, _, _
+#define R_fcvtps_dx 12
+#define HR_fcvtps_dx 1
+#define K_fcvtps_dx 1
+#define OPS_fcvtps_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtps_dx 2
+#define F_fcvtas_sw f_cvt_fi, fcvtas, w12, s30, _, _
+#define R_fcvtas_sw 12
+#define HR_fcvtas_sw 1
+#define K_fcvtas_sw 1
+#define OPS_fcvtas_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtas_sw 2
+#define F_fcvtas_sx f_cvt_fi, fcvtas, x12, s30, _, _
+#define R_fcvtas_sx 12
+#define HR_fcvtas_sx 1
+#define K_fcvtas_sx 1
+#define OPS_fcvtas_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtas_sx 2
+#define F_fcvtas_dw f_cvt_fi, fcvtas, w12, d30, _, _
+#define R_fcvtas_dw 12
+#define HR_fcvtas_dw 1
+#define K_fcvtas_dw 1
+#define OPS_fcvtas_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtas_dw 2
+#define F_fcvtas_dx f_cvt_fi, fcvtas, x12, d30, _, _
+#define R_fcvtas_dx 12
+#define HR_fcvtas_dx 1
+#define K_fcvtas_dx 1
+#define OPS_fcvtas_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtas_dx 2
+#define F_fcvtnu_sw f_cvt_fi, fcvtnu, w12, s30, _, _
+#define R_fcvtnu_sw 12
+#define HR_fcvtnu_sw 1
+#define K_fcvtnu_sw 1
+#define OPS_fcvtnu_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtnu_sw 2
+#define F_fcvtnu_sx f_cvt_fi, fcvtnu, x12, s30, _, _
+#define R_fcvtnu_sx 12
+#define HR_fcvtnu_sx 1
+#define K_fcvtnu_sx 1
+#define OPS_fcvtnu_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtnu_sx 2
+#define F_fcvtnu_dw f_cvt_fi, fcvtnu, w12, d30, _, _
+#define R_fcvtnu_dw 12
+#define HR_fcvtnu_dw 1
+#define K_fcvtnu_dw 1
+#define OPS_fcvtnu_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtnu_dw 2
+#define F_fcvtnu_dx f_cvt_fi, fcvtnu, x12, d30, _, _
+#define R_fcvtnu_dx 12
+#define HR_fcvtnu_dx 1
+#define K_fcvtnu_dx 1
+#define OPS_fcvtnu_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtnu_dx 2
+#define F_fcvtpu_sw f_cvt_fi, fcvtpu, w12, s30, _, _
+#define R_fcvtpu_sw 12
+#define HR_fcvtpu_sw 1
+#define K_fcvtpu_sw 1
+#define OPS_fcvtpu_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtpu_sw 2
+#define F_fcvtpu_sx f_cvt_fi, fcvtpu, x12, s30, _, _
+#define R_fcvtpu_sx 12
+#define HR_fcvtpu_sx 1
+#define K_fcvtpu_sx 1
+#define OPS_fcvtpu_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtpu_sx 2
+#define F_fcvtpu_dw f_cvt_fi, fcvtpu, w12, d30, _, _
+#define R_fcvtpu_dw 12
+#define HR_fcvtpu_dw 1
+#define K_fcvtpu_dw 1
+#define OPS_fcvtpu_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtpu_dw 2
+#define F_fcvtpu_dx f_cvt_fi, fcvtpu, x12, d30, _, _
+#define R_fcvtpu_dx 12
+#define HR_fcvtpu_dx 1
+#define K_fcvtpu_dx 1
+#define OPS_fcvtpu_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtpu_dx 2
+#define F_fcvtmu_sw f_cvt_fi, fcvtmu, w12, s30, _, _
+#define R_fcvtmu_sw 12
+#define HR_fcvtmu_sw 1
+#define K_fcvtmu_sw 1
+#define OPS_fcvtmu_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtmu_sw 2
+#define F_fcvtmu_sx f_cvt_fi, fcvtmu, x12, s30, _, _
+#define R_fcvtmu_sx 12
+#define HR_fcvtmu_sx 1
+#define K_fcvtmu_sx 1
+#define OPS_fcvtmu_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtmu_sx 2
+#define F_fcvtmu_dw f_cvt_fi, fcvtmu, w12, d30, _, _
+#define R_fcvtmu_dw 12
+#define HR_fcvtmu_dw 1
+#define K_fcvtmu_dw 1
+#define OPS_fcvtmu_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtmu_dw 2
+#define F_fcvtmu_dx f_cvt_fi, fcvtmu, x12, d30, _, _
+#define R_fcvtmu_dx 12
+#define HR_fcvtmu_dx 1
+#define K_fcvtmu_dx 1
+#define OPS_fcvtmu_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtmu_dx 2
+#define F_fcvtau_sw f_cvt_fi, fcvtau, w12, s30, _, _
+#define R_fcvtau_sw 12
+#define HR_fcvtau_sw 1
+#define K_fcvtau_sw 1
+#define OPS_fcvtau_sw {1, PAIR_OP_SLOT}
+#define NP_fcvtau_sw 2
+#define F_fcvtau_sx f_cvt_fi, fcvtau, x12, s30, _, _
+#define R_fcvtau_sx 12
+#define HR_fcvtau_sx 1
+#define K_fcvtau_sx 1
+#define OPS_fcvtau_sx {1, PAIR_OP_SLOT}
+#define NP_fcvtau_sx 2
+#define F_fcvtau_dw f_cvt_fi, fcvtau, w12, d30, _, _
+#define R_fcvtau_dw 12
+#define HR_fcvtau_dw 1
+#define K_fcvtau_dw 1
+#define OPS_fcvtau_dw {1, PAIR_OP_SLOT}
+#define NP_fcvtau_dw 2
+#define F_fcvtau_dx f_cvt_fi, fcvtau, x12, d30, _, _
+#define R_fcvtau_dx 12
+#define HR_fcvtau_dx 1
+#define K_fcvtau_dx 1
+#define OPS_fcvtau_dx {1, PAIR_OP_SLOT}
+#define NP_fcvtau_dx 2
+#define F_fmadd_s f_fp3, fmadd, s, _, _, _
+#define R_fmadd_s 30
+#define HR_fmadd_s 1
+#define K_fmadd_s 2
+#define OPS_fmadd_s {1, PAIR_OP_SLOT}, {3, PAIR_OP_SLOT}
+#define NP_fmadd_s 4
+#define F_fmadd_d f_fp3, fmadd, d, _, _, _
+#define R_fmadd_d 30
+#define HR_fmadd_d 1
+#define K_fmadd_d 2
+#define OPS_fmadd_d {1, PAIR_OP_SLOT}, {3, PAIR_OP_SLOT}
+#define NP_fmadd_d 4
+#define F_fmsub_s f_fp3, fmsub, s, _, _, _
+#define R_fmsub_s 30
+#define HR_fmsub_s 1
+#define K_fmsub_s 2
+#define OPS_fmsub_s {1, PAIR_OP_SLOT}, {3, PAIR_OP_SLOT}
+#define NP_fmsub_s 4
+#define F_fmsub_d f_fp3, fmsub, d, _, _, _
+#define R_fmsub_d 30
+#define HR_fmsub_d 1
+#define K_fmsub_d 2
+#define OPS_fmsub_d {1, PAIR_OP_SLOT}, {3, PAIR_OP_SLOT}
+#define NP_fmsub_d 4
+#define F_fnmadd_s f_fp3, fnmadd, s, _, _, _
+#define R_fnmadd_s 30
+#define HR_fnmadd_s 1
+#define K_fnmadd_s 2
+#define OPS_fnmadd_s {1, PAIR_OP_SLOT}, {3, PAIR_OP_SLOT}
+#define NP_fnmadd_s 4
+#define F_fnmadd_d f_fp3, fnmadd, d, _, _, _
+#define R_fnmadd_d 30
+#define HR_fnmadd_d 1
+#define K_fnmadd_d 2
+#define OPS_fnmadd_d {1, PAIR_OP_SLOT}, {3, PAIR_OP_SLOT}
+#define NP_fnmadd_d 4
+#define F_fnmsub_s f_fp3, fnmsub, s, _, _, _
+#define R_fnmsub_s 30
+#define HR_fnmsub_s 1
+#define K_fnmsub_s 2
+#define OPS_fnmsub_s {1, PAIR_OP_SLOT}, {3, PAIR_OP_SLOT}
+#define NP_fnmsub_s 4
+#define F_fnmsub_d f_fp3, fnmsub, d, _, _, _
+#define R_fnmsub_d 30
+#define HR_fnmsub_d 1
+#define K_fnmsub_d 2
+#define OPS_fnmsub_d {1, PAIR_OP_SLOT}, {3, PAIR_OP_SLOT}
+#define NP_fnmsub_d 4
+#define F_fused_subsi64_eq f_fused_opsi, subs, x, eq, _, _
+#define R_fused_subsi64_eq _
+#define HR_fused_subsi64_eq 0
+#define K_fused_subsi64_eq 1
+#define OPS_fused_subsi64_eq {0, PAIR_OP_REG8}
+#define F_fused_andsi64_eq f_fused_opsi, ands, x, eq, _, _
+#define R_fused_andsi64_eq _
+#define HR_fused_andsi64_eq 0
+#define K_fused_andsi64_eq 1
+#define OPS_fused_andsi64_eq {0, PAIR_OP_REG8}
+#define F_fused_andsr64_eq f_fused_opsr, ands, x, eq, _, _
+#define R_fused_andsr64_eq _
+#define HR_fused_andsr64_eq 0
+#define K_fused_andsr64_eq 1
+#define OPS_fused_andsr64_eq {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_eq f_fused_ldcmpr, 64, x, eq, _, _
+#define R_fused_ldcmpr64_eq _
+#define HR_fused_ldcmpr64_eq 0
+#define K_fused_ldcmpr64_eq 0
+#define OPS_fused_ldcmpr64_eq {0, PAIR_OP_NONE}
+#define F_fused_subsi64_ne f_fused_opsi, subs, x, ne, _, _
+#define R_fused_subsi64_ne _
+#define HR_fused_subsi64_ne 0
+#define K_fused_subsi64_ne 1
+#define OPS_fused_subsi64_ne {0, PAIR_OP_REG8}
+#define F_fused_andsi64_ne f_fused_opsi, ands, x, ne, _, _
+#define R_fused_andsi64_ne _
+#define HR_fused_andsi64_ne 0
+#define K_fused_andsi64_ne 1
+#define OPS_fused_andsi64_ne {0, PAIR_OP_REG8}
+#define F_fused_andsr64_ne f_fused_opsr, ands, x, ne, _, _
+#define R_fused_andsr64_ne _
+#define HR_fused_andsr64_ne 0
+#define K_fused_andsr64_ne 1
+#define OPS_fused_andsr64_ne {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_ne f_fused_ldcmpr, 64, x, ne, _, _
+#define R_fused_ldcmpr64_ne _
+#define HR_fused_ldcmpr64_ne 0
+#define K_fused_ldcmpr64_ne 0
+#define OPS_fused_ldcmpr64_ne {0, PAIR_OP_NONE}
+#define F_fused_subsi64_cs f_fused_opsi, subs, x, cs, _, _
+#define R_fused_subsi64_cs _
+#define HR_fused_subsi64_cs 0
+#define K_fused_subsi64_cs 1
+#define OPS_fused_subsi64_cs {0, PAIR_OP_REG8}
+#define F_fused_andsi64_cs f_fused_opsi, ands, x, cs, _, _
+#define R_fused_andsi64_cs _
+#define HR_fused_andsi64_cs 0
+#define K_fused_andsi64_cs 1
+#define OPS_fused_andsi64_cs {0, PAIR_OP_REG8}
+#define F_fused_andsr64_cs f_fused_opsr, ands, x, cs, _, _
+#define R_fused_andsr64_cs _
+#define HR_fused_andsr64_cs 0
+#define K_fused_andsr64_cs 1
+#define OPS_fused_andsr64_cs {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_cs f_fused_ldcmpr, 64, x, cs, _, _
+#define R_fused_ldcmpr64_cs _
+#define HR_fused_ldcmpr64_cs 0
+#define K_fused_ldcmpr64_cs 0
+#define OPS_fused_ldcmpr64_cs {0, PAIR_OP_NONE}
+#define F_fused_subsi64_cc f_fused_opsi, subs, x, cc, _, _
+#define R_fused_subsi64_cc _
+#define HR_fused_subsi64_cc 0
+#define K_fused_subsi64_cc 1
+#define OPS_fused_subsi64_cc {0, PAIR_OP_REG8}
+#define F_fused_andsi64_cc f_fused_opsi, ands, x, cc, _, _
+#define R_fused_andsi64_cc _
+#define HR_fused_andsi64_cc 0
+#define K_fused_andsi64_cc 1
+#define OPS_fused_andsi64_cc {0, PAIR_OP_REG8}
+#define F_fused_andsr64_cc f_fused_opsr, ands, x, cc, _, _
+#define R_fused_andsr64_cc _
+#define HR_fused_andsr64_cc 0
+#define K_fused_andsr64_cc 1
+#define OPS_fused_andsr64_cc {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_cc f_fused_ldcmpr, 64, x, cc, _, _
+#define R_fused_ldcmpr64_cc _
+#define HR_fused_ldcmpr64_cc 0
+#define K_fused_ldcmpr64_cc 0
+#define OPS_fused_ldcmpr64_cc {0, PAIR_OP_NONE}
+#define F_fused_subsi64_mi f_fused_opsi, subs, x, mi, _, _
+#define R_fused_subsi64_mi _
+#define HR_fused_subsi64_mi 0
+#define K_fused_subsi64_mi 1
+#define OPS_fused_subsi64_mi {0, PAIR_OP_REG8}
+#define F_fused_andsi64_mi f_fused_opsi, ands, x, mi, _, _
+#define R_fused_andsi64_mi _
+#define HR_fused_andsi64_mi 0
+#define K_fused_andsi64_mi 1
+#define OPS_fused_andsi64_mi {0, PAIR_OP_REG8}
+#define F_fused_andsr64_mi f_fused_opsr, ands, x, mi, _, _
+#define R_fused_andsr64_mi _
+#define HR_fused_andsr64_mi 0
+#define K_fused_andsr64_mi 1
+#define OPS_fused_andsr64_mi {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_mi f_fused_ldcmpr, 64, x, mi, _, _
+#define R_fused_ldcmpr64_mi _
+#define HR_fused_ldcmpr64_mi 0
+#define K_fused_ldcmpr64_mi 0
+#define OPS_fused_ldcmpr64_mi {0, PAIR_OP_NONE}
+#define F_fused_subsi64_pl f_fused_opsi, subs, x, pl, _, _
+#define R_fused_subsi64_pl _
+#define HR_fused_subsi64_pl 0
+#define K_fused_subsi64_pl 1
+#define OPS_fused_subsi64_pl {0, PAIR_OP_REG8}
+#define F_fused_andsi64_pl f_fused_opsi, ands, x, pl, _, _
+#define R_fused_andsi64_pl _
+#define HR_fused_andsi64_pl 0
+#define K_fused_andsi64_pl 1
+#define OPS_fused_andsi64_pl {0, PAIR_OP_REG8}
+#define F_fused_andsr64_pl f_fused_opsr, ands, x, pl, _, _
+#define R_fused_andsr64_pl _
+#define HR_fused_andsr64_pl 0
+#define K_fused_andsr64_pl 1
+#define OPS_fused_andsr64_pl {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_pl f_fused_ldcmpr, 64, x, pl, _, _
+#define R_fused_ldcmpr64_pl _
+#define HR_fused_ldcmpr64_pl 0
+#define K_fused_ldcmpr64_pl 0
+#define OPS_fused_ldcmpr64_pl {0, PAIR_OP_NONE}
+#define F_fused_subsi64_vs f_fused_opsi, subs, x, vs, _, _
+#define R_fused_subsi64_vs _
+#define HR_fused_subsi64_vs 0
+#define K_fused_subsi64_vs 1
+#define OPS_fused_subsi64_vs {0, PAIR_OP_REG8}
+#define F_fused_andsi64_vs f_fused_opsi, ands, x, vs, _, _
+#define R_fused_andsi64_vs _
+#define HR_fused_andsi64_vs 0
+#define K_fused_andsi64_vs 1
+#define OPS_fused_andsi64_vs {0, PAIR_OP_REG8}
+#define F_fused_andsr64_vs f_fused_opsr, ands, x, vs, _, _
+#define R_fused_andsr64_vs _
+#define HR_fused_andsr64_vs 0
+#define K_fused_andsr64_vs 1
+#define OPS_fused_andsr64_vs {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_vs f_fused_ldcmpr, 64, x, vs, _, _
+#define R_fused_ldcmpr64_vs _
+#define HR_fused_ldcmpr64_vs 0
+#define K_fused_ldcmpr64_vs 0
+#define OPS_fused_ldcmpr64_vs {0, PAIR_OP_NONE}
+#define F_fused_subsi64_vc f_fused_opsi, subs, x, vc, _, _
+#define R_fused_subsi64_vc _
+#define HR_fused_subsi64_vc 0
+#define K_fused_subsi64_vc 1
+#define OPS_fused_subsi64_vc {0, PAIR_OP_REG8}
+#define F_fused_andsi64_vc f_fused_opsi, ands, x, vc, _, _
+#define R_fused_andsi64_vc _
+#define HR_fused_andsi64_vc 0
+#define K_fused_andsi64_vc 1
+#define OPS_fused_andsi64_vc {0, PAIR_OP_REG8}
+#define F_fused_andsr64_vc f_fused_opsr, ands, x, vc, _, _
+#define R_fused_andsr64_vc _
+#define HR_fused_andsr64_vc 0
+#define K_fused_andsr64_vc 1
+#define OPS_fused_andsr64_vc {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_vc f_fused_ldcmpr, 64, x, vc, _, _
+#define R_fused_ldcmpr64_vc _
+#define HR_fused_ldcmpr64_vc 0
+#define K_fused_ldcmpr64_vc 0
+#define OPS_fused_ldcmpr64_vc {0, PAIR_OP_NONE}
+#define F_fused_subsi64_hi f_fused_opsi, subs, x, hi, _, _
+#define R_fused_subsi64_hi _
+#define HR_fused_subsi64_hi 0
+#define K_fused_subsi64_hi 1
+#define OPS_fused_subsi64_hi {0, PAIR_OP_REG8}
+#define F_fused_andsi64_hi f_fused_opsi, ands, x, hi, _, _
+#define R_fused_andsi64_hi _
+#define HR_fused_andsi64_hi 0
+#define K_fused_andsi64_hi 1
+#define OPS_fused_andsi64_hi {0, PAIR_OP_REG8}
+#define F_fused_andsr64_hi f_fused_opsr, ands, x, hi, _, _
+#define R_fused_andsr64_hi _
+#define HR_fused_andsr64_hi 0
+#define K_fused_andsr64_hi 1
+#define OPS_fused_andsr64_hi {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_hi f_fused_ldcmpr, 64, x, hi, _, _
+#define R_fused_ldcmpr64_hi _
+#define HR_fused_ldcmpr64_hi 0
+#define K_fused_ldcmpr64_hi 0
+#define OPS_fused_ldcmpr64_hi {0, PAIR_OP_NONE}
+#define F_fused_subsi64_ls f_fused_opsi, subs, x, ls, _, _
+#define R_fused_subsi64_ls _
+#define HR_fused_subsi64_ls 0
+#define K_fused_subsi64_ls 1
+#define OPS_fused_subsi64_ls {0, PAIR_OP_REG8}
+#define F_fused_andsi64_ls f_fused_opsi, ands, x, ls, _, _
+#define R_fused_andsi64_ls _
+#define HR_fused_andsi64_ls 0
+#define K_fused_andsi64_ls 1
+#define OPS_fused_andsi64_ls {0, PAIR_OP_REG8}
+#define F_fused_andsr64_ls f_fused_opsr, ands, x, ls, _, _
+#define R_fused_andsr64_ls _
+#define HR_fused_andsr64_ls 0
+#define K_fused_andsr64_ls 1
+#define OPS_fused_andsr64_ls {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_ls f_fused_ldcmpr, 64, x, ls, _, _
+#define R_fused_ldcmpr64_ls _
+#define HR_fused_ldcmpr64_ls 0
+#define K_fused_ldcmpr64_ls 0
+#define OPS_fused_ldcmpr64_ls {0, PAIR_OP_NONE}
+#define F_fused_subsi64_ge f_fused_opsi, subs, x, ge, _, _
+#define R_fused_subsi64_ge _
+#define HR_fused_subsi64_ge 0
+#define K_fused_subsi64_ge 1
+#define OPS_fused_subsi64_ge {0, PAIR_OP_REG8}
+#define F_fused_andsi64_ge f_fused_opsi, ands, x, ge, _, _
+#define R_fused_andsi64_ge _
+#define HR_fused_andsi64_ge 0
+#define K_fused_andsi64_ge 1
+#define OPS_fused_andsi64_ge {0, PAIR_OP_REG8}
+#define F_fused_andsr64_ge f_fused_opsr, ands, x, ge, _, _
+#define R_fused_andsr64_ge _
+#define HR_fused_andsr64_ge 0
+#define K_fused_andsr64_ge 1
+#define OPS_fused_andsr64_ge {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_ge f_fused_ldcmpr, 64, x, ge, _, _
+#define R_fused_ldcmpr64_ge _
+#define HR_fused_ldcmpr64_ge 0
+#define K_fused_ldcmpr64_ge 0
+#define OPS_fused_ldcmpr64_ge {0, PAIR_OP_NONE}
+#define F_fused_subsi64_lt f_fused_opsi, subs, x, lt, _, _
+#define R_fused_subsi64_lt _
+#define HR_fused_subsi64_lt 0
+#define K_fused_subsi64_lt 1
+#define OPS_fused_subsi64_lt {0, PAIR_OP_REG8}
+#define F_fused_andsi64_lt f_fused_opsi, ands, x, lt, _, _
+#define R_fused_andsi64_lt _
+#define HR_fused_andsi64_lt 0
+#define K_fused_andsi64_lt 1
+#define OPS_fused_andsi64_lt {0, PAIR_OP_REG8}
+#define F_fused_andsr64_lt f_fused_opsr, ands, x, lt, _, _
+#define R_fused_andsr64_lt _
+#define HR_fused_andsr64_lt 0
+#define K_fused_andsr64_lt 1
+#define OPS_fused_andsr64_lt {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_lt f_fused_ldcmpr, 64, x, lt, _, _
+#define R_fused_ldcmpr64_lt _
+#define HR_fused_ldcmpr64_lt 0
+#define K_fused_ldcmpr64_lt 0
+#define OPS_fused_ldcmpr64_lt {0, PAIR_OP_NONE}
+#define F_fused_subsi64_gt f_fused_opsi, subs, x, gt, _, _
+#define R_fused_subsi64_gt _
+#define HR_fused_subsi64_gt 0
+#define K_fused_subsi64_gt 1
+#define OPS_fused_subsi64_gt {0, PAIR_OP_REG8}
+#define F_fused_andsi64_gt f_fused_opsi, ands, x, gt, _, _
+#define R_fused_andsi64_gt _
+#define HR_fused_andsi64_gt 0
+#define K_fused_andsi64_gt 1
+#define OPS_fused_andsi64_gt {0, PAIR_OP_REG8}
+#define F_fused_andsr64_gt f_fused_opsr, ands, x, gt, _, _
+#define R_fused_andsr64_gt _
+#define HR_fused_andsr64_gt 0
+#define K_fused_andsr64_gt 1
+#define OPS_fused_andsr64_gt {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_gt f_fused_ldcmpr, 64, x, gt, _, _
+#define R_fused_ldcmpr64_gt _
+#define HR_fused_ldcmpr64_gt 0
+#define K_fused_ldcmpr64_gt 0
+#define OPS_fused_ldcmpr64_gt {0, PAIR_OP_NONE}
+#define F_fused_subsi64_le f_fused_opsi, subs, x, le, _, _
+#define R_fused_subsi64_le _
+#define HR_fused_subsi64_le 0
+#define K_fused_subsi64_le 1
+#define OPS_fused_subsi64_le {0, PAIR_OP_REG8}
+#define F_fused_andsi64_le f_fused_opsi, ands, x, le, _, _
+#define R_fused_andsi64_le _
+#define HR_fused_andsi64_le 0
+#define K_fused_andsi64_le 1
+#define OPS_fused_andsi64_le {0, PAIR_OP_REG8}
+#define F_fused_andsr64_le f_fused_opsr, ands, x, le, _, _
+#define R_fused_andsr64_le _
+#define HR_fused_andsr64_le 0
+#define K_fused_andsr64_le 1
+#define OPS_fused_andsr64_le {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr64_le f_fused_ldcmpr, 64, x, le, _, _
+#define R_fused_ldcmpr64_le _
+#define HR_fused_ldcmpr64_le 0
+#define K_fused_ldcmpr64_le 0
+#define OPS_fused_ldcmpr64_le {0, PAIR_OP_NONE}
+#define F_fused_subsi32_eq f_fused_opsi, subs, w, eq, _, _
+#define R_fused_subsi32_eq _
+#define HR_fused_subsi32_eq 0
+#define K_fused_subsi32_eq 1
+#define OPS_fused_subsi32_eq {0, PAIR_OP_REG8}
+#define F_fused_andsi32_eq f_fused_opsi, ands, w, eq, _, _
+#define R_fused_andsi32_eq _
+#define HR_fused_andsi32_eq 0
+#define K_fused_andsi32_eq 1
+#define OPS_fused_andsi32_eq {0, PAIR_OP_REG8}
+#define F_fused_andsr32_eq f_fused_opsr, ands, w, eq, _, _
+#define R_fused_andsr32_eq _
+#define HR_fused_andsr32_eq 0
+#define K_fused_andsr32_eq 1
+#define OPS_fused_andsr32_eq {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_eq f_fused_ldcmpr, 32, w, eq, _, _
+#define R_fused_ldcmpr32_eq _
+#define HR_fused_ldcmpr32_eq 0
+#define K_fused_ldcmpr32_eq 0
+#define OPS_fused_ldcmpr32_eq {0, PAIR_OP_NONE}
+#define F_fused_subsi32_ne f_fused_opsi, subs, w, ne, _, _
+#define R_fused_subsi32_ne _
+#define HR_fused_subsi32_ne 0
+#define K_fused_subsi32_ne 1
+#define OPS_fused_subsi32_ne {0, PAIR_OP_REG8}
+#define F_fused_andsi32_ne f_fused_opsi, ands, w, ne, _, _
+#define R_fused_andsi32_ne _
+#define HR_fused_andsi32_ne 0
+#define K_fused_andsi32_ne 1
+#define OPS_fused_andsi32_ne {0, PAIR_OP_REG8}
+#define F_fused_andsr32_ne f_fused_opsr, ands, w, ne, _, _
+#define R_fused_andsr32_ne _
+#define HR_fused_andsr32_ne 0
+#define K_fused_andsr32_ne 1
+#define OPS_fused_andsr32_ne {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_ne f_fused_ldcmpr, 32, w, ne, _, _
+#define R_fused_ldcmpr32_ne _
+#define HR_fused_ldcmpr32_ne 0
+#define K_fused_ldcmpr32_ne 0
+#define OPS_fused_ldcmpr32_ne {0, PAIR_OP_NONE}
+#define F_fused_subsi32_cs f_fused_opsi, subs, w, cs, _, _
+#define R_fused_subsi32_cs _
+#define HR_fused_subsi32_cs 0
+#define K_fused_subsi32_cs 1
+#define OPS_fused_subsi32_cs {0, PAIR_OP_REG8}
+#define F_fused_andsi32_cs f_fused_opsi, ands, w, cs, _, _
+#define R_fused_andsi32_cs _
+#define HR_fused_andsi32_cs 0
+#define K_fused_andsi32_cs 1
+#define OPS_fused_andsi32_cs {0, PAIR_OP_REG8}
+#define F_fused_andsr32_cs f_fused_opsr, ands, w, cs, _, _
+#define R_fused_andsr32_cs _
+#define HR_fused_andsr32_cs 0
+#define K_fused_andsr32_cs 1
+#define OPS_fused_andsr32_cs {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_cs f_fused_ldcmpr, 32, w, cs, _, _
+#define R_fused_ldcmpr32_cs _
+#define HR_fused_ldcmpr32_cs 0
+#define K_fused_ldcmpr32_cs 0
+#define OPS_fused_ldcmpr32_cs {0, PAIR_OP_NONE}
+#define F_fused_subsi32_cc f_fused_opsi, subs, w, cc, _, _
+#define R_fused_subsi32_cc _
+#define HR_fused_subsi32_cc 0
+#define K_fused_subsi32_cc 1
+#define OPS_fused_subsi32_cc {0, PAIR_OP_REG8}
+#define F_fused_andsi32_cc f_fused_opsi, ands, w, cc, _, _
+#define R_fused_andsi32_cc _
+#define HR_fused_andsi32_cc 0
+#define K_fused_andsi32_cc 1
+#define OPS_fused_andsi32_cc {0, PAIR_OP_REG8}
+#define F_fused_andsr32_cc f_fused_opsr, ands, w, cc, _, _
+#define R_fused_andsr32_cc _
+#define HR_fused_andsr32_cc 0
+#define K_fused_andsr32_cc 1
+#define OPS_fused_andsr32_cc {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_cc f_fused_ldcmpr, 32, w, cc, _, _
+#define R_fused_ldcmpr32_cc _
+#define HR_fused_ldcmpr32_cc 0
+#define K_fused_ldcmpr32_cc 0
+#define OPS_fused_ldcmpr32_cc {0, PAIR_OP_NONE}
+#define F_fused_subsi32_mi f_fused_opsi, subs, w, mi, _, _
+#define R_fused_subsi32_mi _
+#define HR_fused_subsi32_mi 0
+#define K_fused_subsi32_mi 1
+#define OPS_fused_subsi32_mi {0, PAIR_OP_REG8}
+#define F_fused_andsi32_mi f_fused_opsi, ands, w, mi, _, _
+#define R_fused_andsi32_mi _
+#define HR_fused_andsi32_mi 0
+#define K_fused_andsi32_mi 1
+#define OPS_fused_andsi32_mi {0, PAIR_OP_REG8}
+#define F_fused_andsr32_mi f_fused_opsr, ands, w, mi, _, _
+#define R_fused_andsr32_mi _
+#define HR_fused_andsr32_mi 0
+#define K_fused_andsr32_mi 1
+#define OPS_fused_andsr32_mi {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_mi f_fused_ldcmpr, 32, w, mi, _, _
+#define R_fused_ldcmpr32_mi _
+#define HR_fused_ldcmpr32_mi 0
+#define K_fused_ldcmpr32_mi 0
+#define OPS_fused_ldcmpr32_mi {0, PAIR_OP_NONE}
+#define F_fused_subsi32_pl f_fused_opsi, subs, w, pl, _, _
+#define R_fused_subsi32_pl _
+#define HR_fused_subsi32_pl 0
+#define K_fused_subsi32_pl 1
+#define OPS_fused_subsi32_pl {0, PAIR_OP_REG8}
+#define F_fused_andsi32_pl f_fused_opsi, ands, w, pl, _, _
+#define R_fused_andsi32_pl _
+#define HR_fused_andsi32_pl 0
+#define K_fused_andsi32_pl 1
+#define OPS_fused_andsi32_pl {0, PAIR_OP_REG8}
+#define F_fused_andsr32_pl f_fused_opsr, ands, w, pl, _, _
+#define R_fused_andsr32_pl _
+#define HR_fused_andsr32_pl 0
+#define K_fused_andsr32_pl 1
+#define OPS_fused_andsr32_pl {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_pl f_fused_ldcmpr, 32, w, pl, _, _
+#define R_fused_ldcmpr32_pl _
+#define HR_fused_ldcmpr32_pl 0
+#define K_fused_ldcmpr32_pl 0
+#define OPS_fused_ldcmpr32_pl {0, PAIR_OP_NONE}
+#define F_fused_subsi32_vs f_fused_opsi, subs, w, vs, _, _
+#define R_fused_subsi32_vs _
+#define HR_fused_subsi32_vs 0
+#define K_fused_subsi32_vs 1
+#define OPS_fused_subsi32_vs {0, PAIR_OP_REG8}
+#define F_fused_andsi32_vs f_fused_opsi, ands, w, vs, _, _
+#define R_fused_andsi32_vs _
+#define HR_fused_andsi32_vs 0
+#define K_fused_andsi32_vs 1
+#define OPS_fused_andsi32_vs {0, PAIR_OP_REG8}
+#define F_fused_andsr32_vs f_fused_opsr, ands, w, vs, _, _
+#define R_fused_andsr32_vs _
+#define HR_fused_andsr32_vs 0
+#define K_fused_andsr32_vs 1
+#define OPS_fused_andsr32_vs {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_vs f_fused_ldcmpr, 32, w, vs, _, _
+#define R_fused_ldcmpr32_vs _
+#define HR_fused_ldcmpr32_vs 0
+#define K_fused_ldcmpr32_vs 0
+#define OPS_fused_ldcmpr32_vs {0, PAIR_OP_NONE}
+#define F_fused_subsi32_vc f_fused_opsi, subs, w, vc, _, _
+#define R_fused_subsi32_vc _
+#define HR_fused_subsi32_vc 0
+#define K_fused_subsi32_vc 1
+#define OPS_fused_subsi32_vc {0, PAIR_OP_REG8}
+#define F_fused_andsi32_vc f_fused_opsi, ands, w, vc, _, _
+#define R_fused_andsi32_vc _
+#define HR_fused_andsi32_vc 0
+#define K_fused_andsi32_vc 1
+#define OPS_fused_andsi32_vc {0, PAIR_OP_REG8}
+#define F_fused_andsr32_vc f_fused_opsr, ands, w, vc, _, _
+#define R_fused_andsr32_vc _
+#define HR_fused_andsr32_vc 0
+#define K_fused_andsr32_vc 1
+#define OPS_fused_andsr32_vc {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_vc f_fused_ldcmpr, 32, w, vc, _, _
+#define R_fused_ldcmpr32_vc _
+#define HR_fused_ldcmpr32_vc 0
+#define K_fused_ldcmpr32_vc 0
+#define OPS_fused_ldcmpr32_vc {0, PAIR_OP_NONE}
+#define F_fused_subsi32_hi f_fused_opsi, subs, w, hi, _, _
+#define R_fused_subsi32_hi _
+#define HR_fused_subsi32_hi 0
+#define K_fused_subsi32_hi 1
+#define OPS_fused_subsi32_hi {0, PAIR_OP_REG8}
+#define F_fused_andsi32_hi f_fused_opsi, ands, w, hi, _, _
+#define R_fused_andsi32_hi _
+#define HR_fused_andsi32_hi 0
+#define K_fused_andsi32_hi 1
+#define OPS_fused_andsi32_hi {0, PAIR_OP_REG8}
+#define F_fused_andsr32_hi f_fused_opsr, ands, w, hi, _, _
+#define R_fused_andsr32_hi _
+#define HR_fused_andsr32_hi 0
+#define K_fused_andsr32_hi 1
+#define OPS_fused_andsr32_hi {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_hi f_fused_ldcmpr, 32, w, hi, _, _
+#define R_fused_ldcmpr32_hi _
+#define HR_fused_ldcmpr32_hi 0
+#define K_fused_ldcmpr32_hi 0
+#define OPS_fused_ldcmpr32_hi {0, PAIR_OP_NONE}
+#define F_fused_subsi32_ls f_fused_opsi, subs, w, ls, _, _
+#define R_fused_subsi32_ls _
+#define HR_fused_subsi32_ls 0
+#define K_fused_subsi32_ls 1
+#define OPS_fused_subsi32_ls {0, PAIR_OP_REG8}
+#define F_fused_andsi32_ls f_fused_opsi, ands, w, ls, _, _
+#define R_fused_andsi32_ls _
+#define HR_fused_andsi32_ls 0
+#define K_fused_andsi32_ls 1
+#define OPS_fused_andsi32_ls {0, PAIR_OP_REG8}
+#define F_fused_andsr32_ls f_fused_opsr, ands, w, ls, _, _
+#define R_fused_andsr32_ls _
+#define HR_fused_andsr32_ls 0
+#define K_fused_andsr32_ls 1
+#define OPS_fused_andsr32_ls {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_ls f_fused_ldcmpr, 32, w, ls, _, _
+#define R_fused_ldcmpr32_ls _
+#define HR_fused_ldcmpr32_ls 0
+#define K_fused_ldcmpr32_ls 0
+#define OPS_fused_ldcmpr32_ls {0, PAIR_OP_NONE}
+#define F_fused_subsi32_ge f_fused_opsi, subs, w, ge, _, _
+#define R_fused_subsi32_ge _
+#define HR_fused_subsi32_ge 0
+#define K_fused_subsi32_ge 1
+#define OPS_fused_subsi32_ge {0, PAIR_OP_REG8}
+#define F_fused_andsi32_ge f_fused_opsi, ands, w, ge, _, _
+#define R_fused_andsi32_ge _
+#define HR_fused_andsi32_ge 0
+#define K_fused_andsi32_ge 1
+#define OPS_fused_andsi32_ge {0, PAIR_OP_REG8}
+#define F_fused_andsr32_ge f_fused_opsr, ands, w, ge, _, _
+#define R_fused_andsr32_ge _
+#define HR_fused_andsr32_ge 0
+#define K_fused_andsr32_ge 1
+#define OPS_fused_andsr32_ge {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_ge f_fused_ldcmpr, 32, w, ge, _, _
+#define R_fused_ldcmpr32_ge _
+#define HR_fused_ldcmpr32_ge 0
+#define K_fused_ldcmpr32_ge 0
+#define OPS_fused_ldcmpr32_ge {0, PAIR_OP_NONE}
+#define F_fused_subsi32_lt f_fused_opsi, subs, w, lt, _, _
+#define R_fused_subsi32_lt _
+#define HR_fused_subsi32_lt 0
+#define K_fused_subsi32_lt 1
+#define OPS_fused_subsi32_lt {0, PAIR_OP_REG8}
+#define F_fused_andsi32_lt f_fused_opsi, ands, w, lt, _, _
+#define R_fused_andsi32_lt _
+#define HR_fused_andsi32_lt 0
+#define K_fused_andsi32_lt 1
+#define OPS_fused_andsi32_lt {0, PAIR_OP_REG8}
+#define F_fused_andsr32_lt f_fused_opsr, ands, w, lt, _, _
+#define R_fused_andsr32_lt _
+#define HR_fused_andsr32_lt 0
+#define K_fused_andsr32_lt 1
+#define OPS_fused_andsr32_lt {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_lt f_fused_ldcmpr, 32, w, lt, _, _
+#define R_fused_ldcmpr32_lt _
+#define HR_fused_ldcmpr32_lt 0
+#define K_fused_ldcmpr32_lt 0
+#define OPS_fused_ldcmpr32_lt {0, PAIR_OP_NONE}
+#define F_fused_subsi32_gt f_fused_opsi, subs, w, gt, _, _
+#define R_fused_subsi32_gt _
+#define HR_fused_subsi32_gt 0
+#define K_fused_subsi32_gt 1
+#define OPS_fused_subsi32_gt {0, PAIR_OP_REG8}
+#define F_fused_andsi32_gt f_fused_opsi, ands, w, gt, _, _
+#define R_fused_andsi32_gt _
+#define HR_fused_andsi32_gt 0
+#define K_fused_andsi32_gt 1
+#define OPS_fused_andsi32_gt {0, PAIR_OP_REG8}
+#define F_fused_andsr32_gt f_fused_opsr, ands, w, gt, _, _
+#define R_fused_andsr32_gt _
+#define HR_fused_andsr32_gt 0
+#define K_fused_andsr32_gt 1
+#define OPS_fused_andsr32_gt {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_gt f_fused_ldcmpr, 32, w, gt, _, _
+#define R_fused_ldcmpr32_gt _
+#define HR_fused_ldcmpr32_gt 0
+#define K_fused_ldcmpr32_gt 0
+#define OPS_fused_ldcmpr32_gt {0, PAIR_OP_NONE}
+#define F_fused_subsi32_le f_fused_opsi, subs, w, le, _, _
+#define R_fused_subsi32_le _
+#define HR_fused_subsi32_le 0
+#define K_fused_subsi32_le 1
+#define OPS_fused_subsi32_le {0, PAIR_OP_REG8}
+#define F_fused_andsi32_le f_fused_opsi, ands, w, le, _, _
+#define R_fused_andsi32_le _
+#define HR_fused_andsi32_le 0
+#define K_fused_andsi32_le 1
+#define OPS_fused_andsi32_le {0, PAIR_OP_REG8}
+#define F_fused_andsr32_le f_fused_opsr, ands, w, le, _, _
+#define R_fused_andsr32_le _
+#define HR_fused_andsr32_le 0
+#define K_fused_andsr32_le 1
+#define OPS_fused_andsr32_le {0, PAIR_OP_REG8}
+#define F_fused_ldcmpr32_le f_fused_ldcmpr, 32, w, le, _, _
+#define R_fused_ldcmpr32_le _
+#define HR_fused_ldcmpr32_le 0
+#define K_fused_ldcmpr32_le 0
+#define OPS_fused_ldcmpr32_le {0, PAIR_OP_NONE}
+#define F_ldp32_fast f_ldp, 64, 4, w17, w25, _
+#define R_ldp32_fast _
+#define HR_ldp32_fast 0
+#define K_ldp32_fast 1
+#define OPS_ldp32_fast {1, PAIR_OP_SLOT}
+#define NP_ldp32_fast 4
+#define F_stp32_fast f_stp, 64, 4, w17, w25, _
+#define R_stp32_fast _
+#define HR_stp32_fast 0
+#define K_stp32_fast 1
+#define OPS_stp32_fast {1, PAIR_OP_SLOT}
+#define NP_stp32_fast 4
+#define F_ldp32_post f_ldp_wb, 64, 4, w17, w25, 0
+#define R_ldp32_post _
+#define HR_ldp32_post 0
+#define K_ldp32_post 1
+#define OPS_ldp32_post {1, PAIR_OP_SLOT}
+#define NP_ldp32_post 4
+#define F_stp32_post f_stp_wb, 64, 4, w17, w25, 0
+#define R_stp32_post _
+#define HR_stp32_post 0
+#define K_stp32_post 1
+#define OPS_stp32_post {1, PAIR_OP_SLOT}
+#define NP_stp32_post 4
+#define F_ldp32_pre f_ldp_wb, 64, 4, w17, w25, 1
+#define R_ldp32_pre _
+#define HR_ldp32_pre 0
+#define K_ldp32_pre 1
+#define OPS_ldp32_pre {1, PAIR_OP_SLOT}
+#define NP_ldp32_pre 4
+#define F_stp32_pre f_stp_wb, 64, 4, w17, w25, 1
+#define R_stp32_pre _
+#define HR_stp32_pre 0
+#define K_stp32_pre 1
+#define OPS_stp32_pre {1, PAIR_OP_SLOT}
+#define NP_stp32_pre 4
 
 // ---- generated: the pairs ----
 FUSE2(ospec_adcs64, ospec_umulh)

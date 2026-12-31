@@ -22,6 +22,7 @@
 // ZR/SP aliasing), so none of these gadgets special-case 31.
 
 #include "gadgets.h"
+#include "frag.h"
 
 .text
 
@@ -372,40 +373,16 @@ vload_single vload128, 128, ldr, q31
 // Code stream: [gadget][vt_slot][rn_slot][offset][orig_ip]. v31 only after the
 // prep, as above.
 .macro vload_single_fast name, bits, ldinsn, vreg
-.gadget \name
-    ldp x8, x9, [_ip]         // vt_slot, rn_slot
-    ldr x19, [_ip, #16]       // offset
-    add _ip, _ip, #32
-    ldr x10, [_cpu, x9]       // base
-    add x7, x10, x19
-    read_prep \bits, \name
-    .if \bits != 128
-        movi v31.16b, #0
-    .endif
-    \ldinsn \vreg, [_addr]
-    str q31, [_cpu, x8]
-    gret
-    read_bullshit \bits, \name
+    f_gadget \name, f_vload, \bits, \ldinsn, \vreg, _, _
 .endm
 
 .macro vstore_single_fast name, bits, stinsn, vreg
-.gadget \name
-    ldp x8, x9, [_ip]         // vt_slot, rn_slot
-    ldr x19, [_ip, #16]       // offset
-    add _ip, _ip, #32
-    ldr x10, [_cpu, x9]       // base
-    add x7, x10, x19
-    write_prep \bits, \name
-    ldr q31, [_cpu, x8]       // after the prep: no vector state across its C calls
-    \stinsn \vreg, [_addr]
-    write_done \bits, \name
-    gret
-    write_bullshit \bits, \name
+    f_gadget \name, f_vstore, \bits, \stinsn, \vreg, _, _
 .endm
 
-vload_single_fast vload32_fast,   32, ldr, s31
-vload_single_fast vload64_fast,   64, ldr, d31
-vload_single_fast vload128_fast, 128, ldr, q31
+vload_single_fast vload32_fast,   32, ldr, s30
+vload_single_fast vload64_fast,   64, ldr, d30
+vload_single_fast vload128_fast, 128, ldr, q30
 vstore_single_fast vstore32_fast,   32, str, s31
 vstore_single_fast vstore64_fast,   64, str, d31
 vstore_single_fast vstore128_fast, 128, str, q31

@@ -1708,6 +1708,7 @@ static int jit_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb, enum jit
     // survive an entry: a stale value names a block this entry never validated.
     // The old `= {}` zeroed it implicitly; now it is explicit.
     frame->last_block = NULL;
+    frame->arm64_zero = 0; // (never written; the scratch frame is one thread's for good)
     if (g == JIT_LOOP_AMD64) {
         // The dispatch sets the poke flag's pointer for the other guests
         // before calling here; amd64 sets its own, and refreshes the TLB on

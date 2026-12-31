@@ -22,7 +22,7 @@ A name after the first may carry "+n<d>" and "+m<d>" (d 1 to 15; "+n" is
 body d before it, in a host register, instead of from the operand's slot (R_
 of that body; it must have one, and K_ of this one must allow the operand).
 From the body just before (d 1) it is the register that body left it in, x12
-or x17, as the second of a fused pair takes it (frag.h's fuse2). From further
+or x17 (v30 for an FP value, which is forwarded no further), as the second of a fused pair takes it (frag.h's fuse2). From further
 back it is a copy: after the producing body a `mov` puts its result in one of
 SAVE (x3-x6, x20, x26: no body writes them, save_c keeps the first four
 across the slow paths' calls, and the C they call keeps the other two), each
@@ -63,33 +63,46 @@ ops = {k: v.strip() for k, v in re.findall(r'^#define OPS_(\w+) (.*)$', src, re.
 # What each family writes in cpu_state besides NZCV, for gen.c's
 # arm64_chain_shape (a forward from d back needs no step between to write the
 # slot): gen.c's ARM64_WR_*. Every family must be here.
-WR_ANY, WR_NONE, WR_P1, WR_LDP, WR_LDP_WB, WR_P2 = range(6)
+WR_ANY, WR_NONE, WR_P1, WR_LDP, WR_LDP_WB, WR_P2, WR_P1P2, WR_P1LO = range(8)
 WR = {
     # the slot named by the first parameter
     'f_alu_imm': WR_P1, 'f_alu_reg': WR_P1, 'f_alu_reg_lsl': WR_P1, 'f_alu_reg_sh': WR_P1,
     'f_alu_ext': WR_P1, 'f_mvn': WR_P1, 'f_adc_z': WR_P1, 'f_adc': WR_P1, 'f_madd': WR_P1,
     'f_mull': WR_P1, 'f_bfm': WR_P1, 'f_umov': WR_P1, 'f_mov_const': WR_P1,
     'f_load': WR_P1, 'f_load_rx': WR_P1,
+    'f_alu1': WR_P1, 'f_movk': WR_P1, 'f_csel': WR_P1,
+    'f_fp1': WR_P1, 'f_fp2': WR_P1, 'f_fp3': WR_P1, 'f_fcsel': WR_P1,
+    'f_cvt_if': WR_P1, 'f_cvt_fi': WR_P1, 'f_vload': WR_P1, 'f_vload_rx': WR_P1,
+    # that and the base's, the second (its R_ is the first's)
+    'f_load_wb': WR_P1P2,
+    # the slot in the first parameter's low 16 bits
+    'f_rmw': WR_P1LO,
     # no register
     'f_store': WR_NONE, 'f_store_rx': WR_NONE, 'f_stp': WR_NONE,
+    'f_cmp_imm': WR_NONE, 'f_cmp_reg': WR_NONE, 'f_ccmp': WR_NONE, 'f_fcmp': WR_NONE,
+    'f_vstore': WR_NONE, 'f_vstore_rx': WR_NONE, 'f_barrier': WR_NONE,
     # the two slots packed in the first parameter; and the base's, the second
-    'f_ldp': WR_LDP, 'f_ldp_wb': WR_LDP_WB, 'f_stp_wb': WR_P2,
+    'f_ldp': WR_LDP, 'f_ldp_wb': WR_LDP_WB, 'f_stp_wb': WR_P2, 'f_store_wb': WR_P2,
     # a block's last gadget (and bl, blr write X30): nothing comes after it
     'f_b': WR_ANY, 'f_bl': WR_ANY, 'f_br_cached': WR_ANY, 'f_blr_cached': WR_ANY,
     'f_cb': WR_ANY, 'f_cb_bk': WR_ANY, 'f_tb': WR_ANY, 'f_tb_bk': WR_ANY,
     'f_bcond': WR_ANY, 'f_bcond_nf': WR_ANY, 'f_fused_cmpi': WR_ANY, 'f_fused_cmpr': WR_ANY,
+    'f_fused_opsi': WR_ANY, 'f_fused_opsr': WR_ANY, 'f_fused_ldcmpr': WR_ANY,
 }
 for g, f in fam.items():
     family = f.split(',')[0].strip()
     if family not in WR:
         sys.exit('gen-stitch: %s: what family %s writes is not known (WR)' % (g, family))
-    if res.get(g, '_') != '_' and WR[family] != WR_P1:
+    if res.get(g, '_') != '_' and WR[family] not in (WR_P1, WR_P1P2, WR_P1LO):
         sys.exit('gen-stitch: %s leaves a result in a register but does not write its first parameter' % g)
 def wr_of(g):
     return WR[fam[g].split(',')[0].strip()]
 
 # Where a result from further back than the body before is held (see above).
 SAVE = ['3', '4', '5', '6', '20', '26']
+# The R_ of the bodies that make an FP value (v30). It is only forwarded to the
+# body right after: no vector register outlives a slow path's call.
+FP_RES = '30'
 MAXD = 15
 
 def parse(tok):
@@ -151,7 +164,8 @@ for line in lines:
     if any(g not in np for g, _, _ in toks[:-1]):
         dropped['ender'] += 1; continue
     def bad(j, g, o, d):
-        return d < 0 or d > MAXD or (d and (d > j or kk.get(g, 0) <= o or res.get(toks[j - d][0], '_') == '_'))
+        return d < 0 or d > MAXD or (d and (d > j or kk.get(g, 0) <= o or res.get(toks[j - d][0], '_') == '_'
+                                       or (d > 1 and res[toks[j - d][0]] == FP_RES)))
     if any(bad(j, g, 0, dn) or bad(j, g, 1, dm) for j, (g, dn, dm) in enumerate(toks)):
         dropped['forward'] += 1; continue
     if seq in seen:

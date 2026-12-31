@@ -107,22 +107,21 @@ arm64_branch_unchained:
 // targets apart; the i386 and amd64 engines each gained 2-2.5% from the same
 // change (chain_ip, jit/gadgets-aarch64/gadgets.h). The rare ways out -- an
 // unchained target, the budget spent, the one transition in 64 that looks at
-// the poke flag -- stay shared.
+// the poke flag -- stay shared, by way of a branch that reaches them: a
+// conditional one does not reach 1 MB, and the stitched gadgets are more.
 .macro branch_dispatch
     tbnz _ip, #63, 9f       // (a test-and-branch reaches 32K: hence the stub)
     ldr x8, [_cpu, #CPU_poked_ptr]
     ldrb w8, [x8]
-    cbnz w8, arm64_chain_poked
+    cbnz w8, 8f
     ldr x8, [_cpu, #LOCAL_chain_budget]
     subs x8, x8, #1
     str x8, [_cpu, #LOCAL_chain_budget]
-    b.le arm64_chain_poked
+    b.le 8f
     sub x8, _ip, #JIT_BLOCK_code
     str x8, [_cpu, #LOCAL_last_block]
-#if !defined(ISH_ARM64_GRET_LDAR)
-    dmb ishld
-#endif
     gret
+8:  b arm64_chain_poked    // (a conditional branch reaches 1 MB, and the stitched gadgets pass that)
 9:  b arm64_branch_unchained
 .endm
 // Global, not file-local: the ret_cache_dispatch macro below enters here with a
@@ -143,12 +142,7 @@ arm64_chain:
 arm64_chain_go:
     sub x8, _ip, #JIT_BLOCK_code       // recover the block pointer for the
     str x8, [_cpu, #LOCAL_last_block]  // C loop's chaining bookkeeping
-#if !defined(ISH_ARM64_GRET_LDAR)
-    // The one barrier of the default build: _ip came from a chain link another
-    // thread may just have patched, so order it before the new block's contents
-    // (gadgets.h's gret carries none).
-    dmb ishld
-#endif
+    // (no barrier: gadgets.h, "WHERE the barrier is needed")
     gret
 arm64_chain_look:
     ldr x8, [_cpu, #CPU_poked_ptr]
@@ -827,23 +821,8 @@ bcond_gadget bcond_le, le
     f_gadget \name, f_fused_cmpr, \cmpop, \zr, \r15, \r13, \cc
 .endm
 
-.macro fused_subsi name, subop, r16, r15, r11, cc
-.gadget \name
-    ldr x8, [_ip]
-    ldr x11, [_ip, #8]
-    add _ip, _ip, #16
-    and x9, x8, #0x1f
-    ubfx x10, x8, #8, #5
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]
-    \subop \r16, \r15, \r11
-    store_flags
-    str x16, [x14, x9, lsl #3]
-    b.\cc 1f
-    ldr _ip, [_ip, #8]
-    branch_dispatch
-1:  ldr _ip, [_ip]
-    branch_dispatch
+.macro fused_subsi name, op, r, cc
+    f_gadget \name, f_fused_opsi, \op, \r, \cc, _, _
 .endm
 
 #define CC_LIST eq,ne,cs,cc,mi,pl,vs,vc,hi,ls,ge,lt,gt,le
@@ -853,8 +832,8 @@ fused_cmpi  fused_cmpi64_\cc,  subs, xzr, x15, x11, \cc
 fused_cmpi  fused_cmpi32_\cc,  subs, wzr, w15, w11, \cc
 fused_cmpr  fused_cmpr64_\cc,  subs, xzr, x15, x13, \cc
 fused_cmpr  fused_cmpr32_\cc,  subs, wzr, w15, w13, \cc
-fused_subsi fused_subsi64_\cc, subs, x16, x15, x11, \cc
-fused_subsi fused_subsi32_\cc, subs, w16, w15, w11, \cc
+fused_subsi fused_subsi64_\cc, subs, x, \cc
+fused_subsi fused_subsi32_\cc, subs, w, \cc
 .endr
 
 // Condition order in every table matches enum arm64_cond (decode.h):
@@ -888,58 +867,19 @@ fused_table arm64_fused_subsi32_table, fused_subsi32
 //   fused_andsi: [gadget][rd | rn<<8][imm][taken][fallthrough]
 //   fused_andsr: [gadget][rd | rn<<8 | rm<<16][taken][fallthrough]
 
-.macro fused_andsi name, andop, r16, r15, r11, cc
-.gadget \name
-    ldr x8, [_ip]
-    ldr x11, [_ip, #8]
-    add _ip, _ip, #16
-    and x9, x8, #0x1f          // rd
-    ubfx x10, x8, #8, #5       // rn
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]  // load Rn
-    \andop \r16, \r15, \r11      // ands Xd, Xn, #imm
-    store_flags
-    mrs x8, nzcv                 // save ANDS flags (x8 free after param load)
-    cmp x9, #31
-    b.eq 1f                       // TST: skip store
-    str x16, [x14, x9, lsl #3]   // store result
-1:  msr nzcv, x8                 // restore ANDS flags for branch
-    b.\cc 2f
-    ldr _ip, [_ip, #8]
-    branch_dispatch
-2:  ldr _ip, [_ip]
-    branch_dispatch
+.macro fused_andsi name, op, r, cc
+    f_gadget \name, f_fused_opsi, \op, \r, \cc, _, _
 .endm
 
-.macro fused_andsr name, andop, r16, r15, r13, cc
-.gadget \name
-    ldr x8, [_ip]
-    add _ip, _ip, #8
-    and x9, x8, #0x1f          // rd
-    ubfx x10, x8, #8, #5       // rn
-    ubfx x12, x8, #16, #5      // rm
-    add x14, _cpu, #CPU_x0
-    ldr x15, [x14, x10, lsl #3]  // load Rn
-    ldr x13, [x14, x12, lsl #3]  // load Rm
-    \andop \r16, \r15, \r13      // ands Xd, Xn, Xm
-    store_flags
-    mrs x8, nzcv                 // save ANDS flags (x8 free after param load)
-    cmp x9, #31
-    b.eq 1f                       // TST: skip store
-    str x16, [x14, x9, lsl #3]   // store result
-1:  msr nzcv, x8                 // restore ANDS flags for branch
-    b.\cc 2f
-    ldr _ip, [_ip, #8]
-    branch_dispatch
-2:  ldr _ip, [_ip]
-    branch_dispatch
+.macro fused_andsr name, op, r, cc
+    f_gadget \name, f_fused_opsr, \op, \r, \cc, _, _
 .endm
 
 .irp cc, CC_LIST
-fused_andsi fused_andsi64_\cc, ands, x16, x15, x11, \cc
-fused_andsi fused_andsi32_\cc, ands, w16, w15, w11, \cc
-fused_andsr fused_andsr64_\cc, ands, x16, x15, x13, \cc
-fused_andsr fused_andsr32_\cc, ands, w16, w15, w13, \cc
+fused_andsi fused_andsi64_\cc, ands, x, \cc
+fused_andsi fused_andsi32_\cc, ands, w, \cc
+fused_andsr fused_andsr64_\cc, ands, x, \cc
+fused_andsr fused_andsr32_\cc, ands, w, \cc
 .endr
 
 // ---- Load + compare + branch fusion --------------------------------------
@@ -956,34 +896,13 @@ fused_andsr fused_andsr32_\cc, ands, w16, w15, w13, \cc
 //
 // Stream: [gadget][Xt_slot | B_slot<<16 | Rn_slot<<32 | Rm_slot<<48]
 //         [offset][orig_ip][taken][fallthrough]
-.macro fused_ldcmpr name, bits, ldreg, zr, rv1, rv2, cc
-.gadget \name
-    ldp x8, x19, [_ip]
-    add _ip, _ip, #24         // past slots+offset+orig_ip: [-8] = orig_ip
-    ubfx x9, x8, #16, #16
-    ldr x10, [_cpu, x9]
-    add x7, x10, x19
-    read_prep \bits, \name
-    ldr \ldreg, [_addr]
-    and x9, x8, #0xffff
-    str x17, [_cpu, x9]       // commit Xt (w-load already zero-extended)
-    ubfx x9, x8, #32, #16
-    ldr x15, [_cpu, x9]       // cmp Rn, from its slot (post-commit)
-    ubfx x9, x8, #48, #16
-    ldr x13, [_cpu, x9]       // cmp Rm
-    subs \zr, \rv1, \rv2
-    store_flags
-    b.\cc 1f
-    ldr _ip, [_ip, #8]
-    branch_dispatch
-1:  ldr _ip, [_ip]
-    branch_dispatch
-    read_bullshit \bits, \name
+.macro fused_ldcmpr name, bits, r, cc
+    f_gadget \name, f_fused_ldcmpr, \bits, \r, \cc, _, _
 .endm
 
 .irp cc, CC_LIST
-fused_ldcmpr fused_ldcmpr64_\cc, 64, x17, xzr, x15, x13, \cc
-fused_ldcmpr fused_ldcmpr32_\cc, 32, w17, wzr, w15, w13, \cc
+fused_ldcmpr fused_ldcmpr64_\cc, 64, x, \cc
+fused_ldcmpr fused_ldcmpr32_\cc, 32, w, \cc
 .endr
 
 .data

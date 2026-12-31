@@ -1583,7 +1583,7 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         return ret;
     if ((ret = gen_arm64_extensions(state, insn)) != ARM64_NOT_MINE)
         return ret;
-    if ((ret = gen_arm64_fp(state, insn)) != ARM64_NOT_MINE)
+    if ((ret = gen_arm64_fp(state, insn, arm64_flags_were_live)) != ARM64_NOT_MINE)
         return ret;
     if ((ret = gen_arm64_simd_a(state, insn)) != ARM64_NOT_MINE)
         return ret;
@@ -1595,7 +1595,7 @@ int gen_step_arm64(struct gen_state *state, struct tlb *tlb) {
         return ret;
     if ((ret = gen_arm64_branches(state, insn, arm64_flags_were_live)) != ARM64_NOT_MINE)
         return ret;
-    if ((ret = gen_arm64_dp_more(state, insn)) != ARM64_NOT_MINE)
+    if ((ret = gen_arm64_dp_more(state, insn, arm64_flags_were_live)) != ARM64_NOT_MINE)
         return ret;
     if ((ret = gen_arm64_system(state, insn)) != ARM64_NOT_MINE)
         return ret;

@@ -35,6 +35,7 @@
 // stream word.
 
 #include "gadgets.h"
+#include "frag.h"
 
 .text
 
@@ -524,9 +525,7 @@ dp3_store:
 // One gadget for the whole DSB/DMB/ISB space: a full `dmb ish` is at
 // least as strong as any of them needs on this single-emulated-thread
 // execution model, and is cheap.
-.gadget barrier
-    dmb ish
-    gret
+f_gadget barrier, f_barrier, _, _, _, _, _
 
 // ---- System registers ----------------------------------------------------
 // MRS Rt, TPIDR_EL0 / MSR TPIDR_EL0, Rt — the TLS base register.

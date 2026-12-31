@@ -1,6 +1,10 @@
 # The runs tests/manual/arm64/stitch_run.c stitches, so that it tests stitched
-# gadgets whatever the profiles chose: 47, from a profile of the test.
+# gadgets whatever the profiles chose: 65, from a profile of the test.
 # Written by tools/jitprof-stitch.py --test-runs; tools/gen-stitch.py builds from it.
+scvtf_xd vstore64_fast vspec_umov64 ospec_addi64+n
+ospec_addi64 vload64_fast vspec_umov64+n ospec_addr64+n3+m
+ospec_addi64 store64_pre+n ospec_addi64
+ospec_addi64 load64_post ospec_addr64+n2+m
 ospec_addi64 ospec_addi64 load64_fast ospec_addr64+n3+m2 ospec_eorr64+n3+m2
 load64_fast store64_fast+n ospec_addi64+n2
 ospec_addi64 load64_fast+n ospec_addi64+n
@@ -12,6 +16,20 @@ ospec_addi64 store64_fast+n store64_fast ospec_addi64
 ospec_addi64 ospec_addi64+n load64_fast
 ospec_addi64 ospec_eorr64+n load64_fast ospec_addi64+n3 ospec_addr64+n2+m
 load64_fast ospec_addi64+n ospec_eorr64+n ospec_addi64+n
+ospec_addi64 ospec_addi64+n fused_ldcmpr64_cs
+ospec_addi64 ospec_addi64+n fused_andsr64_ne+n2
+ospec_eori64 fused_andsi64_eq+n
+ospec_addi64 fused_subsi32_le+n
+ospec_addi64 rmw_addi_fast64 ospec_addr64+n2+m rmw_subi_fast32 ospec_eorr64+n3+m ospec_addr64+n3+m2
+load64_post ospec_addr64+n store64_pre+n load32_pre store8_post+n ospec_addi64 load64_pre+n load16_post ospec_subi64 store64_fast+n3+m ospec_addr64+n9+m7 ospec_eorr64+n4+m5
+ospec_addi64 mov_const ospec_subr64+m2 stp64_fast store64_fast load64_fast ldp64_fast ospec_orr_lsl64+m5 ospec_cmpr64+m ospec_csinc_mi64_nf ospec_msub64+n3 ospec_andsr64+n ospec_csinc_ne32_nf ospec_addr64+n4+m
+ospec_clz64 ospec_lslv64+m ospec_udiv64+n ospec_sdiv32+n2 ospec_rbit64+n2 ospec_asrv32+n+m2 ospec_lsrv64+m ospec_rorv64+m ospec_rev64+n ospec_rev16_32+n ospec_cls32+n ospec_rev32_64+n3 movk_fast+n movk_fast+n4 ospec_addr64+n2+m4 barrier ospec_rev32+n2 ospec_eorr64+n4+m
+ospec_cmpr64 ospec_csel_hi64_nf ospec_csinc_lt64_nf+n ospec_csinv_eq32_nf+n+m2 ospec_csneg_vs64_nf+n+m2 ospec_cmpr32+n ospec_ccmpr_ne64_nf+n3 ospec_csel_eq64+n3+m4 ospec_ccmpi_ne32_nf+n ospec_csinc_cc64 ospec_cmni64+n6 ospec_ccmpr_ge64_nf+n7 ospec_adc64+n5+m3 ospec_csinv_ge64_nf ospec_eorr64+n2+m ospec_cmpi64 ospec_csel_ls64_nf+n3+m2
+vload64_fast fmov_d+n ospec_addi64 vload64_fast+n vstore64_fast vstore128_fast mov_const vload32_rxl+m vstore32_rxu+m2 vload128_rxl+m3 vstore64_fast vload32_fast vstore32_fast vspec_umov64 vspec_umov64
+scvtf_xd scvtf_xd fcmp_d+m fspec_fcsel_d_mi_nf ospec_csel_gt64_nf fcmpez_d ospec_csinc_ne64_nf+n2 fcmp_d ospec_csinc_ne32_nf ospec_addr64+n5+m vspec_umov64 ospec_eorr64+n2+m fcmpz_d bcond_nf_le
+scvtf_wd fcvtzs_dw+n scvtf_xs+n fcvtzu_sx+n ucvtf_xd+n scvtf_xd fadd_d+m fcvtzs_dx+n fcvtms_dw fcvtzs_dx ospec_addr64+n3+m2
+ucvtf_ws fmul_s+n+m fadd_s+n fsub_s+m fcvt_sd+n fadd_d+n+m fcvt_ds+n fmin_s+n fmov_s+n fmadd_s+n vspec_umov64+n vspec_umov64
+scvtf_xd fmul_d+n+m fadd_d+m fsub_d+n fmadd_d+n fnmsub_d+n fmadd_d+m fdiv_d+n fneg_d+n fabs_d fmax_d+m fsqrt_d+n fnmul_d+n frintm_d+n vspec_umov64 vspec_umov64
 ospec_addi64 ospec_addi64 load64_fast ospec_addr64+n3+m2 store64_fast+n ospec_eorr64+n4+m2 load64_fast ospec_addr64+n4+m2 ospec_addr64+n3+m2
 ospec_addi64 ospec_eori64 ospec_addi64 fused_cmpr64_hi+n3+m2
 ospec_addi64 ospec_andi64 ospec_addi64+n2 cbz_x+n2

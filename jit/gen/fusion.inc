@@ -242,8 +242,11 @@ static void arm64_pair_fuse(struct gen_state *state, unsigned from) {
 // What a gadget writes in cpu_state besides NZCV (stitch.h's arm64_chain_info):
 // anything (or unknown), no register, the slot its first parameter names, the
 // two slots packed in its first (ldp), those and its second's (ldp with
-// write-back), its second's (stp with write-back).
-enum { ARM64_WR_ANY, ARM64_WR_NONE, ARM64_WR_P1, ARM64_WR_LDP, ARM64_WR_LDP_WB, ARM64_WR_P2 };
+// write-back), its second's (stp with write-back), its first two parameters'
+// (a load with write-back), the one in its first's low half (rmw_*).
+enum { ARM64_WR_ANY, ARM64_WR_NONE, ARM64_WR_P1, ARM64_WR_LDP, ARM64_WR_LDP_WB, ARM64_WR_P2,
+    ARM64_WR_P1P2, ARM64_WR_P1LO };
+#define ARM64_FP_RES 30 // R_ of what makes an FP value: v30, for the next body only
 struct arm64_chain_info {
     void (*gadget)(void);
     uint8_t r, k;  // R_ (0: no result in a register), K_
@@ -304,6 +307,8 @@ static inline bool arm64_chain_writes(const struct arm64_chain_step *st, unsigne
         case ARM64_WR_LDP_WB:
             return (st->p1 & 0xffff) == slot || ((st->p1 >> 16) & 0xffff) == slot || st->p2 == slot;
         case ARM64_WR_P2: return st->p2 == slot;
+        case ARM64_WR_P1P2: return st->p1 == slot || st->p2 == slot;
+        case ARM64_WR_P1LO: return (st->p1 & 0xffff) == slot;
     }
     return true;
 }
@@ -327,7 +332,9 @@ static unsigned arm64_chain_shape(const struct arm64_chain_step *ring, unsigned 
             const struct arm64_chain_step *st = &ring[(count - d) % ARM64_RING];
             if (!arm64_chain_writes(st, slot))
                 continue;
-            if (st->info != NULL && st->info->r != 0 && st->info->wr == ARM64_WR_P1)
+            if (st->info != NULL && st->info->r != 0 && (d == 1 || st->info->r != ARM64_FP_RES) &&
+                    (st->info->wr == ARM64_WR_P1 || st->info->wr == ARM64_WR_P1LO ||
+                     (st->info->wr == ARM64_WR_P1P2 && st->p1 == slot)))
                 shape |= d << (4 * k);
             break;
         }

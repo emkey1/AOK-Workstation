@@ -47,7 +47,13 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
         if (opc == 0b01) {
             return gen_arm64_undefined(state);
         }
-        if (rd != 31 && opc != 0b11) {
+        // To XZR it does nothing. HotSpot marks every call it compiles with a
+        // NOP and two of these (its "post-call nop"), so Java runs them often.
+        if (rd == 31) {
+            state->arm64_flags_live = arm64_flags_were_live;
+            return 1;
+        }
+        if (opc != 0b11) {
             // MOVZ/MOVN: the result is fully compile-time known. Fold any
             // immediately-following MOVKs to the same rd/sf into the
             // constant (gcc's standard big-immediate/address build), same
@@ -80,7 +86,7 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
             gen(state, value);
             return 1;
         }
-        if (rd != 31 && opc == 0b11) {
+        {
             // MOVK with a runtime-live old value: compile-time-shifted
             // insert under a keep-mask (math.S's movk_fast). The sf=0
             // upper-32 clear rides in the mask.
@@ -94,17 +100,6 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
             gen(state, mask);
             return 1;
         }
-        // rd == 31: the write is discarded — keep the generic gadgets'
-        // proven handling of that corner rather than special-casing it.
-        void *gadget;
-        switch (opc) {
-        case 0b00: gadget = (void *) gadget_arm64_movn; break;
-        case 0b10: gadget = (void *) gadget_arm64_movz; break;
-        default:   gadget = (void *) gadget_arm64_movk; break;
-        }
-        gen(state, (unsigned long) gadget);
-        gen(state, rd | ((uint64_t) hw << 8) | (imm16 << 16) | ((uint64_t) sf << 32));
-        return 1;
     }
 
     // ADR/ADRP — mask matches arm64_execute()'s (bits[28:24]=10000). Target
@@ -166,9 +161,9 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
         // pre-shifted. SP-involving forms (rd/rn = 31) keep the generic
         // gadget, except the very hot CMP/CMN alias (S=1, rd=31).
         // Offset-fed (alu_spec.S): SP is just another slot, so `add x, sp, #`
-        // and `mov x, sp` qualify too. rd = 31 stays below: SP writes (no S)
-        // take the generic gadget, CMP (S) its own fusion-aware path.
-        if (rd != 31 && !S && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+        // `mov x, sp` and the writes to SP qualify too. S with rd = 31, CMP, has
+        // its own fusion-aware path below.
+        if (!S && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
             extern void gadget_arm64_ospec_addi64(void), gadget_arm64_ospec_addi32(void);
             extern void gadget_arm64_ospec_subi64(void), gadget_arm64_ospec_subi32(void);
             static void (*const t[2][2])(void) = { // [op_sub][sf]
@@ -176,7 +171,7 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
                 {gadget_arm64_ospec_subi32, gadget_arm64_ospec_subi64}};
             uint64_t imm = (uint64_t) imm12 << (sh ? 12 : 0);
             gen(state, (unsigned long) t[op_sub][sf]);
-            gen(state, arm64_x_off(rd));
+            gen(state, arm64_xsp_off(rd));
             gen(state, arm64_xsp_off(rn));
             gen(state, imm);
             return 1;
@@ -323,7 +318,17 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
         // ANDS with rd=31 (TST) is handled by fast_ands_imm (discards
         // result). AND/ORR/EOR with rd=31 targets SP — the fast gadget
         // handles that too (same SP store as the generic path).
-        if (rn != 31 && rd != 31 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+        // Slot-fed, rd = 31 is SP's slot, or for ANDS (TST) the one nothing
+        // reads; from XZR the result is a constant (`mov x0, #0xff00ff00...`).
+        uint64_t d_slot = opc == 3 ? arm64_xz_dst(rd) : arm64_xsp_off(rd);
+        if (rn == 31 && opc != 3 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+            extern void gadget_arm64_mov_const(void);
+            gen(state, (unsigned long) gadget_arm64_mov_const);
+            gen(state, d_slot);
+            gen(state, opc == 0 ? 0 : sf ? imm : imm & 0xffffffff);
+            return 1;
+        }
+        if (rn != 31 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
             extern void gadget_arm64_ospec_andi64(void), gadget_arm64_ospec_andi32(void);
             extern void gadget_arm64_ospec_orri64(void), gadget_arm64_ospec_orri32(void);
             extern void gadget_arm64_ospec_eori64(void), gadget_arm64_ospec_eori32(void);
@@ -334,7 +339,7 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
                 {gadget_arm64_ospec_eori32, gadget_arm64_ospec_eori64},
                 {gadget_arm64_ospec_andsi32, gadget_arm64_ospec_andsi64}};
             gen(state, (unsigned long) ot[opc][sf]);
-            gen(state, arm64_x_off(rd));
+            gen(state, d_slot);
             gen(state, arm64_x_off(rn));
             gen(state, imm);
             state->arm64_flags_live = (opc == 3);
@@ -473,25 +478,50 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
                 return 0;
             }
         }
+        // What is left of the unshifted forms has a register 31, XZR here: MOV
+        // from it, TST not fused with a branch.
+        if (imm6 == 0 && N == 0 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+            extern void gadget_arm64_mov_const(void);
+            extern void gadget_arm64_ospec_andr64(void), gadget_arm64_ospec_andr32(void);
+            extern void gadget_arm64_ospec_orrr64(void), gadget_arm64_ospec_orrr32(void);
+            extern void gadget_arm64_ospec_eorr64(void), gadget_arm64_ospec_eorr32(void);
+            extern void gadget_arm64_ospec_andsr64(void), gadget_arm64_ospec_andsr32(void);
+            static void (*const zt[4][2])(void) = { // [opc][sf]
+                {gadget_arm64_ospec_andr32, gadget_arm64_ospec_andr64},
+                {gadget_arm64_ospec_orrr32, gadget_arm64_ospec_orrr64},
+                {gadget_arm64_ospec_eorr32, gadget_arm64_ospec_eorr64},
+                {gadget_arm64_ospec_andsr32, gadget_arm64_ospec_andsr64}};
+            if (opc != 3 && rd == 31)
+                return 1; // no result and no flags
+            if (opc != 3 && rn == 31 && rm == 31) {
+                gen(state, (unsigned long) gadget_arm64_mov_const);
+                gen(state, arm64_x_off(rd));
+                gen(state, 0);
+                return 1;
+            }
+            gen_arm64_ospec(state, zt[opc][sf], 3, arm64_xz_dst(rd), arm64_xz_src(rn), arm64_xz_src(rm), 0);
+            state->arm64_flags_live = opc == 3;
+            return 1;
+        }
         // The inverted and the shifted forms without flags, slot-fed: BIC,
         // ORN, EON; any of the six with LSL/LSR/ASR/ROR by a constant; MVN.
-        if (opc != 3 && rd != 31 && rm != 31 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+        if (opc != 3 && rd != 31 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
             extern void gadget_arm64_ospec_bicr64(void), gadget_arm64_ospec_bicr32(void), gadget_arm64_ospec_ornr64(void), gadget_arm64_ospec_ornr32(void), gadget_arm64_ospec_eonr64(void), gadget_arm64_ospec_eonr32(void), gadget_arm64_ospec_and_lsl64(void), gadget_arm64_ospec_and_lsl32(void), gadget_arm64_ospec_and_lsr64(void), gadget_arm64_ospec_and_lsr32(void), gadget_arm64_ospec_and_asr64(void), gadget_arm64_ospec_and_asr32(void), gadget_arm64_ospec_and_ror64(void), gadget_arm64_ospec_and_ror32(void), gadget_arm64_ospec_orr_lsl64(void), gadget_arm64_ospec_orr_lsl32(void), gadget_arm64_ospec_orr_lsr64(void), gadget_arm64_ospec_orr_lsr32(void), gadget_arm64_ospec_orr_asr64(void), gadget_arm64_ospec_orr_asr32(void), gadget_arm64_ospec_orr_ror64(void), gadget_arm64_ospec_orr_ror32(void), gadget_arm64_ospec_eor_lsl64(void), gadget_arm64_ospec_eor_lsl32(void), gadget_arm64_ospec_eor_lsr64(void), gadget_arm64_ospec_eor_lsr32(void), gadget_arm64_ospec_eor_asr64(void), gadget_arm64_ospec_eor_asr32(void), gadget_arm64_ospec_eor_ror64(void), gadget_arm64_ospec_eor_ror32(void), gadget_arm64_ospec_bic_lsl64(void), gadget_arm64_ospec_bic_lsl32(void), gadget_arm64_ospec_bic_lsr64(void), gadget_arm64_ospec_bic_lsr32(void), gadget_arm64_ospec_bic_asr64(void), gadget_arm64_ospec_bic_asr32(void), gadget_arm64_ospec_bic_ror64(void), gadget_arm64_ospec_bic_ror32(void), gadget_arm64_ospec_orn_lsl64(void), gadget_arm64_ospec_orn_lsl32(void), gadget_arm64_ospec_orn_lsr64(void), gadget_arm64_ospec_orn_lsr32(void), gadget_arm64_ospec_orn_asr64(void), gadget_arm64_ospec_orn_asr32(void), gadget_arm64_ospec_orn_ror64(void), gadget_arm64_ospec_orn_ror32(void), gadget_arm64_ospec_eon_lsl64(void), gadget_arm64_ospec_eon_lsl32(void), gadget_arm64_ospec_eon_lsr64(void), gadget_arm64_ospec_eon_lsr32(void), gadget_arm64_ospec_eon_asr64(void), gadget_arm64_ospec_eon_asr32(void), gadget_arm64_ospec_eon_ror64(void), gadget_arm64_ospec_eon_ror32(void), gadget_arm64_ospec_mvn64(void), gadget_arm64_ospec_mvn32(void);
             static void (*const sh[6][4][2])(void) = {{{gadget_arm64_ospec_and_lsl32, gadget_arm64_ospec_and_lsl64}, {gadget_arm64_ospec_and_lsr32, gadget_arm64_ospec_and_lsr64}, {gadget_arm64_ospec_and_asr32, gadget_arm64_ospec_and_asr64}, {gadget_arm64_ospec_and_ror32, gadget_arm64_ospec_and_ror64}}, {{gadget_arm64_ospec_orr_lsl32, gadget_arm64_ospec_orr_lsl64}, {gadget_arm64_ospec_orr_lsr32, gadget_arm64_ospec_orr_lsr64}, {gadget_arm64_ospec_orr_asr32, gadget_arm64_ospec_orr_asr64}, {gadget_arm64_ospec_orr_ror32, gadget_arm64_ospec_orr_ror64}}, {{gadget_arm64_ospec_eor_lsl32, gadget_arm64_ospec_eor_lsl64}, {gadget_arm64_ospec_eor_lsr32, gadget_arm64_ospec_eor_lsr64}, {gadget_arm64_ospec_eor_asr32, gadget_arm64_ospec_eor_asr64}, {gadget_arm64_ospec_eor_ror32, gadget_arm64_ospec_eor_ror64}}, {{gadget_arm64_ospec_bic_lsl32, gadget_arm64_ospec_bic_lsl64}, {gadget_arm64_ospec_bic_lsr32, gadget_arm64_ospec_bic_lsr64}, {gadget_arm64_ospec_bic_asr32, gadget_arm64_ospec_bic_asr64}, {gadget_arm64_ospec_bic_ror32, gadget_arm64_ospec_bic_ror64}}, {{gadget_arm64_ospec_orn_lsl32, gadget_arm64_ospec_orn_lsl64}, {gadget_arm64_ospec_orn_lsr32, gadget_arm64_ospec_orn_lsr64}, {gadget_arm64_ospec_orn_asr32, gadget_arm64_ospec_orn_asr64}, {gadget_arm64_ospec_orn_ror32, gadget_arm64_ospec_orn_ror64}}, {{gadget_arm64_ospec_eon_lsl32, gadget_arm64_ospec_eon_lsl64}, {gadget_arm64_ospec_eon_lsr32, gadget_arm64_ospec_eon_lsr64}, {gadget_arm64_ospec_eon_asr32, gadget_arm64_ospec_eon_asr64}, {gadget_arm64_ospec_eon_ror32, gadget_arm64_ospec_eon_ror64}}}; // [op + 3N][shift][sf]
             static void (*const inv[3][2])(void) = {{gadget_arm64_ospec_bicr32, gadget_arm64_ospec_bicr64}, {gadget_arm64_ospec_ornr32, gadget_arm64_ospec_ornr64}, {gadget_arm64_ospec_eonr32, gadget_arm64_ospec_eonr64}}; // [op][sf], N = 1 and no shift
-            if (rn != 31) {
+            if (!(opc == 1 && N && imm6 == 0 && rn == 31)) {
                 if (imm6 != 0) {
                     gen_arm64_ospec(state, sh[opc + 3 * N][shift_type][sf], 4, arm64_x_off(rd),
-                            arm64_x_off(rn), arm64_x_off(rm), imm6);
+                            arm64_xz_src(rn), arm64_xz_src(rm), imm6);
                     return 1;
                 }
                 if (N) {
-                    gen_arm64_ospec(state, inv[opc][sf], 3, arm64_x_off(rd), arm64_x_off(rn), arm64_x_off(rm), 0);
+                    gen_arm64_ospec(state, inv[opc][sf], 3, arm64_x_off(rd), arm64_xz_src(rn), arm64_xz_src(rm), 0);
                     return 1;
                 }
-            } else if (opc == 1 && N && imm6 == 0) { // MVN: ORN from XZR
+            } else { // MVN: ORN from XZR
                 gen_arm64_ospec(state, sf ? gadget_arm64_ospec_mvn64 : gadget_arm64_ospec_mvn32, 2,
-                        arm64_x_off(rd), arm64_x_off(rm), 0, 0);
+                        arm64_x_off(rd), arm64_xz_src(rm), 0, 0);
                 return 1;
             }
         }
@@ -598,17 +628,41 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
             state->arm64_flags_live = S;
             return 1;
         }
-        if (imm6 != 0 && shift_type == 0 && !S && rd != 31 && rn != 31 && rm != 31) {
+        // Unshifted with a register 31, XZR here: NEG, a compare with zero, an
+        // ADDS or SUBS for its flags.
+        if (imm6 == 0 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+            extern void gadget_arm64_ospec_cmpr64(void), gadget_arm64_ospec_cmpr32(void);
+            extern void gadget_arm64_ospec_cmnr64(void), gadget_arm64_ospec_cmnr32(void);
+            extern void gadget_arm64_ospec_addr64(void), gadget_arm64_ospec_addr32(void);
+            extern void gadget_arm64_ospec_subr64(void), gadget_arm64_ospec_subr32(void);
+            extern void gadget_arm64_ospec_addsr64(void), gadget_arm64_ospec_addsr32(void);
+            extern void gadget_arm64_ospec_subsr64(void), gadget_arm64_ospec_subsr32(void);
+            static void (*const zc[2][2])(void) = { // [op_sub][sf]
+                {gadget_arm64_ospec_cmnr32, gadget_arm64_ospec_cmnr64},
+                {gadget_arm64_ospec_cmpr32, gadget_arm64_ospec_cmpr64}};
+            static void (*const zt[2][2][2])(void) = { // [op_sub][S][sf]
+                {{gadget_arm64_ospec_addr32, gadget_arm64_ospec_addr64},
+                 {gadget_arm64_ospec_addsr32, gadget_arm64_ospec_addsr64}},
+                {{gadget_arm64_ospec_subr32, gadget_arm64_ospec_subr64},
+                 {gadget_arm64_ospec_subsr32, gadget_arm64_ospec_subsr64}}};
+            if (rd != 31)
+                gen_arm64_ospec(state, zt[op_sub][S][sf], 3, arm64_x_off(rd), arm64_xz_src(rn), arm64_xz_src(rm), 0);
+            else if (S)
+                gen_arm64_ospec(state, zc[op_sub][sf], 2, arm64_xz_src(rn), arm64_xz_src(rm), 0, 0);
+            state->arm64_flags_live = S;
+            return 1;
+        }
+        if (imm6 != 0 && shift_type == 0 && !S && rd != 31) {
             extern void gadget_arm64_ospec_addr_lsl64(void), gadget_arm64_ospec_addr_lsl32(void);
             extern void gadget_arm64_ospec_subr_lsl64(void), gadget_arm64_ospec_subr_lsl32(void);
             static void (*const ot[2][2])(void) = { // [op_sub][sf]
                 {gadget_arm64_ospec_addr_lsl32, gadget_arm64_ospec_addr_lsl64},
                 {gadget_arm64_ospec_subr_lsl32, gadget_arm64_ospec_subr_lsl64}};
             if (gen_arm64_ospec(state, ot[op_sub][sf], 4, arm64_x_off(rd),
-                    arm64_x_off(rn), arm64_x_off(rm), imm6))
+                    arm64_xz_src(rn), arm64_xz_src(rm), imm6))
                 return 1;
         }
-        if (imm6 != 0 && (shift_type == 1 || shift_type == 2) && !S && rd != 31 && rn != 31 && rm != 31) {
+        if (imm6 != 0 && (shift_type == 1 || shift_type == 2) && !S && rd != 31) {
             extern void gadget_arm64_ospec_addr_lsr32(void), gadget_arm64_ospec_addr_lsr64(void), gadget_arm64_ospec_addr_asr32(void), gadget_arm64_ospec_addr_asr64(void), gadget_arm64_ospec_subr_lsr32(void), gadget_arm64_ospec_subr_lsr64(void), gadget_arm64_ospec_subr_asr32(void), gadget_arm64_ospec_subr_asr64(void);
             static void (*const ot[2][2][2])(void) = { // [op_sub][asr][sf]
                 {{gadget_arm64_ospec_addr_lsr32, gadget_arm64_ospec_addr_lsr64},
@@ -616,7 +670,7 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
                 {{gadget_arm64_ospec_subr_lsr32, gadget_arm64_ospec_subr_lsr64},
                  {gadget_arm64_ospec_subr_asr32, gadget_arm64_ospec_subr_asr64}}};
             if (gen_arm64_ospec(state, ot[op_sub][shift_type == 2][sf], 4, arm64_x_off(rd),
-                    arm64_x_off(rn), arm64_x_off(rm), imm6))
+                    arm64_xz_src(rn), arm64_xz_src(rm), imm6))
                 return 1;
         }
         uint64_t params = rd | ((uint64_t) rn << 5) | ((uint64_t) rm << 10)
@@ -700,10 +754,18 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
         if (opt != 0 || imm3 > 4) {
             return gen_arm64_undefined(state);
         }
-        // Slot-fed: no flags, a real Rm, the extends that narrow (option 0-2
+        // A compare of SP with a whole register (HotSpot's stack checks).
+        if (S && rd == 31 && sf && (option & 3) == 3 && imm3 == 0 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+            extern void gadget_arm64_ospec_cmpr64(void), gadget_arm64_ospec_cmnr64(void);
+            gen_arm64_ospec(state, op_sub ? gadget_arm64_ospec_cmpr64 : gadget_arm64_ospec_cmnr64, 2,
+                    arm64_xsp_off(rn), arm64_xz_src(rm), 0, 0);
+            state->arm64_flags_live = true;
+            return 1;
+        }
+        // Slot-fed: no flags, the extends that narrow (option 0-2
         // and 4-6; UXTX/SXTX of a 64-bit add is a shifted add). rd and rn are
         // SP when 31 here, which their slots say.
-        if (!S && rm != 31 && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
+        if (!S && arm64_fuse_pass_enabled(JIT_FUSE_A64_OSPEC)) {
             extern void gadget_arm64_ospec_add_uxtw64(void), gadget_arm64_ospec_add_sxtw64(void), gadget_arm64_ospec_add_uxtb64(void), gadget_arm64_ospec_add_uxth64(void), gadget_arm64_ospec_add_sxtb64(void), gadget_arm64_ospec_add_sxth64(void), gadget_arm64_ospec_sub_uxtw64(void), gadget_arm64_ospec_sub_sxtw64(void), gadget_arm64_ospec_sub_uxtb64(void), gadget_arm64_ospec_sub_uxth64(void), gadget_arm64_ospec_sub_sxtb64(void), gadget_arm64_ospec_sub_sxth64(void), gadget_arm64_ospec_add_uxtb32(void), gadget_arm64_ospec_add_uxth32(void), gadget_arm64_ospec_add_sxtb32(void), gadget_arm64_ospec_add_sxth32(void), gadget_arm64_ospec_sub_uxtb32(void), gadget_arm64_ospec_sub_uxth32(void), gadget_arm64_ospec_sub_sxtb32(void), gadget_arm64_ospec_sub_sxth32(void);
             extern void gadget_arm64_ospec_addr_lsl64(void), gadget_arm64_ospec_subr_lsl64(void);
             // [op_sub][option]: uxtb uxth uxtw uxtx sxtb sxth sxtw sxtx
@@ -719,7 +781,7 @@ static int gen_arm64_moves_arith(struct gen_state *state, struct tlb *tlb, uint3
                  gadget_arm64_ospec_sub_sxtb32, gadget_arm64_ospec_sub_sxth32, NULL, NULL}};
             void (*spec)(void) = sf ? e64[op_sub][option] : e32[op_sub][option];
             if (spec != NULL) {
-                gen_arm64_ospec(state, spec, 4, arm64_xsp_off(rd), arm64_xsp_off(rn), arm64_x_off(rm), imm3);
+                gen_arm64_ospec(state, spec, 4, arm64_xsp_off(rd), arm64_xsp_off(rn), arm64_xz_src(rm), imm3);
                 return 1;
             }
         }
@@ -771,23 +833,25 @@ static int gen_arm64_loads_stores(struct gen_state *state, struct tlb *tlb, uint
         bool sf = opc == 0b10;
         // LDPSW accesses 4-byte elements; the scaled offset uses 4 too.
         int64_t offset = (int64_t) imm7 * (sf ? 8 : 4);
-        // Fast path: offset mode (mode 2), not LDPSW, both rt and rt2 are
-        // real registers (not XZR). Covers function prologues/epilogues and
-        // -O0 stack traffic — the dominant LDP/STP form.
-        if (mode == 2 && !is_ldpsw && rt != 31 && rt2 != 31) {
+        // Fast path: offset mode (mode 2), not LDPSW. Covers function
+        // prologues/epilogues and -O0 stack traffic — the dominant LDP/STP
+        // form — and, XZR having slots of its own, clearing 16 bytes.
+        uint64_t t_slots = is_load ? arm64_xz_dst(rt) | arm64_xz_dst(rt2) << 16
+                                   : arm64_xz_src(rt) | arm64_xz_src(rt2) << 16;
+        if (mode == 2 && !is_ldpsw) {
             void *gadget = is_load
                 ? gen_arm64_ldp_fast_gadget(sf)
                 : gen_arm64_stp_fast_gadget(sf);
             gen(state, (unsigned long) gadget);
-            gen(state, gen_arm64_reg_slot(rt) | (gen_arm64_reg_slot(rt2) << 16));
+            gen(state, t_slots);
             gen(state, gen_arm64_reg_slot(rn));
             gen(state, (uint64_t) offset);
             gen(state, state->arm64_orig_ip);
             return 1;
         }
         // Writeback forms (the "lspec" pass): same stream, rn written back.
-        if ((mode == 1 || mode == 3) && !is_ldpsw && rt != 31 && rt2 != 31 &&
-                rt != rn && rt2 != rn && arm64_fuse_pass_enabled(JIT_FUSE_A64_LSPEC)) {
+        if ((mode == 1 || mode == 3) && !is_ldpsw &&
+                (rt == 31 || rt != rn) && (rt2 == 31 || rt2 != rn) && arm64_fuse_pass_enabled(JIT_FUSE_A64_LSPEC)) {
             extern void gadget_arm64_ldp64_post(void), gadget_arm64_ldp64_pre(void);
             extern void gadget_arm64_ldp32_post(void), gadget_arm64_ldp32_pre(void);
             extern void gadget_arm64_stp64_post(void), gadget_arm64_stp64_pre(void);
@@ -798,7 +862,7 @@ static int gen_arm64_loads_stores(struct gen_state *state, struct tlb *tlb, uint
                 {{gadget_arm64_ldp32_post, gadget_arm64_ldp32_pre},
                  {gadget_arm64_ldp64_post, gadget_arm64_ldp64_pre}}};
             gen(state, (unsigned long) t[is_load][sf][mode == 3]);
-            gen(state, gen_arm64_reg_slot(rt) | (gen_arm64_reg_slot(rt2) << 16));
+            gen(state, t_slots);
             gen(state, gen_arm64_reg_slot(rn));
             gen(state, (uint64_t) offset);
             gen(state, state->arm64_orig_ip);
@@ -857,14 +921,10 @@ static int gen_arm64_loads_stores(struct gen_state *state, struct tlb *tlb, uint
             if (gen_arm64_try_ld_cmp_fusion(state, tlb, size, rt, rn, imm12 << size))
                 return 0; // fused load+cmp+b.cond ends the block
         }
-        if (rt != 31) { // fast path: offset mode, precomputed slot offsets
-            gen(state, (unsigned long) gen_arm64_ldst_single_fast_gadget(size, opc));
-            gen(state, gen_arm64_reg_slot(rt));
-            gen(state, gen_arm64_reg_slot(rn));
-        } else {
-            gen(state, (unsigned long) gadget);
-            gen(state, rt | ((uint64_t) rn << 8) | (0ULL << 16)); // mode 0: no writeback
-        }
+        // Offset mode, precomputed slot offsets.
+        gen(state, (unsigned long) gen_arm64_ldst_single_fast_gadget(size, opc));
+        gen(state, opc == 0 ? arm64_xz_src(rt) : arm64_xz_dst(rt));
+        gen(state, gen_arm64_reg_slot(rn));
         gen(state, imm12 << size);
         gen(state, state->arm64_orig_ip); // fault-restart address (see memory.S's segfault paths)
         return 1;
@@ -890,15 +950,16 @@ static int gen_arm64_loads_stores(struct gen_state *state, struct tlb *tlb, uint
         if (gadget == NULL) {
             return gen_arm64_undefined(state);
         }
-        void *wb = mode != 0 && rt != 31 && rt != rn ?
+        uint64_t t_slot = opc == 0 ? arm64_xz_src(rt) : arm64_xz_dst(rt);
+        void *wb = mode != 0 && (rt == 31 || rt != rn) ?
             gen_arm64_ldst_lspec_gadget(mode == 1 ? LSPEC_POST : LSPEC_PRE, size, opc) : NULL;
-        if (mode == 0 && rt != 31) { // LDUR/STUR/LDTR/STTR: same fast form
+        if (mode == 0) { // LDUR/STUR/LDTR/STTR: same fast form
             gen(state, (unsigned long) gen_arm64_ldst_single_fast_gadget(size, opc));
-            gen(state, gen_arm64_reg_slot(rt));
+            gen(state, t_slot);
             gen(state, gen_arm64_reg_slot(rn));
         } else if (wb != NULL) { // post/pre-index: the fast writeback form
             gen(state, (unsigned long) wb);
-            gen(state, gen_arm64_reg_slot(rt));
+            gen(state, t_slot);
             gen(state, gen_arm64_reg_slot(rn));
         } else {
             gen(state, (unsigned long) gadget);
@@ -928,15 +989,15 @@ static int gen_arm64_loads_stores(struct gen_state *state, struct tlb *tlb, uint
             return gen_arm64_undefined(state);
         }
         unsigned shift = S ? size : 0;
-        if (rt != 31 && rm != 31) {
+        {
             // option 011 (LSL/UXTX) and 111 (SXTX) use Rm whole.
             unsigned m = (option & 1) ? LSPEC_RXL : (option & 4) ? LSPEC_RXS : LSPEC_RXU;
             void *rx = gen_arm64_ldst_lspec_gadget(m, size, opc);
             if (rx != NULL) {
                 gen(state, (unsigned long) rx);
-                gen(state, gen_arm64_reg_slot(rt));
+                gen(state, opc == 0 ? arm64_xz_src(rt) : arm64_xz_dst(rt));
                 gen(state, gen_arm64_reg_slot(rn));
-                gen(state, arm64_x_off(rm));
+                gen(state, arm64_xz_src(rm));
                 gen(state, shift);
                 gen(state, state->arm64_orig_ip);
                 return 1;
@@ -953,19 +1014,16 @@ static int gen_arm64_loads_stores(struct gen_state *state, struct tlb *tlb, uint
     // GPR only (V=bit26=0 in the mask). opc: 00=LDR Wt, 01=LDR Xt,
     // 10=LDRSW, 11=PRFM (hint, lowered to nothing).
     if ((insn & 0x3f000000) == 0x18000000) {
-        extern void gadget_arm64_load_lit32(void), gadget_arm64_load_lit64(void);
-        extern void gadget_arm64_load_lit_sw(void);
         unsigned opc = (insn >> 30) & 0x3;
         unsigned rt = insn & 0x1f;
         if (opc == 3)
             return 1; // PRFM (literal)
         int64_t offset = arm64_branch_imm19(insn); // same imm19*4 field as branches
         uint64_t addr = state->arm64_orig_ip + (uint64_t) offset;
-        void *gadget = opc == 0 ? (void *) gadget_arm64_load_lit32
-                     : opc == 1 ? (void *) gadget_arm64_load_lit64
-                                : (void *) gadget_arm64_load_lit_sw;
-        gen(state, (unsigned long) gadget);
-        gen(state, rt);
+        // The offset form from a base of 0, so that it has that form's body.
+        gen(state, (unsigned long) gen_arm64_ldst_single_fast_gadget(opc == 1 ? 3 : 2, opc == 2 ? 2 : 1));
+        gen(state, arm64_xz_dst(rt));
+        gen(state, arm64_xz_src(31));
         gen(state, addr);
         gen(state, state->arm64_orig_ip); // fault-restart address (see memory.S's segfault paths)
         return 1;
@@ -984,6 +1042,8 @@ static int gen_arm64_loads_stores(struct gen_state *state, struct tlb *tlb, uint
             return gen_arm64_undefined(state);
         int64_t offset = arm64_branch_imm19(insn); // same imm19*4 field as branches
         uint64_t addr = state->arm64_orig_ip + (uint64_t) offset;
+        if (gen_arm64_vldst_fast_slot(state, 2 + opc, true, rt, arm64_xz_src(31), (int64_t) addr))
+            return 1;
         void *gadget = opc == 0 ? (void *) gadget_arm64_vload_lit_s
                      : opc == 1 ? (void *) gadget_arm64_vload_lit_d
                                 : (void *) gadget_arm64_vload_lit_q;
@@ -1071,7 +1131,7 @@ static int gen_arm64_simd_moves(struct gen_state *state, uint32_t insn) {
         }
         unsigned shift = S ? (unsigned) size_log2 : 0;
         // 32/64/128-bit: the offset-fed "lspec" form (memory.S vload_single_rx).
-        if (rm != 31 && size_log2 >= 2 && arm64_fuse_pass_enabled(JIT_FUSE_A64_LSPEC)) {
+        if (size_log2 >= 2 && arm64_fuse_pass_enabled(JIT_FUSE_A64_LSPEC)) {
             extern void gadget_arm64_vload32_rxl(void), gadget_arm64_vload32_rxs(void), gadget_arm64_vload32_rxu(void);
             extern void gadget_arm64_vload64_rxl(void), gadget_arm64_vload64_rxs(void), gadget_arm64_vload64_rxu(void);
             extern void gadget_arm64_vload128_rxl(void), gadget_arm64_vload128_rxs(void), gadget_arm64_vload128_rxu(void);
@@ -1092,7 +1152,7 @@ static int gen_arm64_simd_moves(struct gen_state *state, uint32_t insn) {
             gen(state, (unsigned long) rx[is_load][size_log2 - 2][ext]);
             gen(state, arm64_v_off(rt, 0));
             gen(state, arm64_xsp_off(rn));
-            gen(state, arm64_x_off(rm));
+            gen(state, arm64_xz_src(rm));
             gen(state, shift);
             gen(state, state->arm64_orig_ip);
             return 1;

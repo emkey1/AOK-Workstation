@@ -116,15 +116,7 @@ f_gadget mov_const, f_mov_const, _, _, _, _, _
 // insert the compile-time-shifted 16 bits under a compile-time keep-mask.
 // The sf=0 form's upper-32 clear is baked into the mask by gen_step_arm64.
 // Code stream: [gadget][rd_slot][shifted value][keep mask]
-.gadget movk_fast
-    ldp x8, x9, [_ip]
-    ldr x10, [_ip, #16]
-    add _ip, _ip, #24
-    ldr x11, [_cpu, x8]
-    and x11, x11, x10
-    orr x11, x11, x9
-    str x11, [_cpu, x8]
-    gret
+f_gadget movk_fast, f_movk, _, _, _, _, _
 
 .gadget movn
     ldr x8, [_ip]

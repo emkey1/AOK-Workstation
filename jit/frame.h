@@ -38,6 +38,11 @@
 
 struct jit_frame {
     struct cpu_state cpu;
+    // arm64 guest: what register 31 reads as and where a write to it goes, for
+    // the gadgets fed slot offsets (gen/arm64_helpers.inc arm64_xz_src and
+    // arm64_xz_dst). They sit right after cpu because a slot offset can be
+    // packed in 16 bits. Nothing writes the first; nothing reads the second.
+    uint64_t arm64_zero, arm64_sink;
     void *bp;
     // 64-bit, not addr_t (32-bit): arm64 guest gadgets stash a full
     // 64-bit guest address here for the crosspage-write flush

@@ -43,6 +43,10 @@
 - **Function calls are twice as fast on ppc64le.** Every return and every call through a
   pointer went by way of AOK's slow path. They are level with the arm64 and riscv64 guests
   now, and a sort takes a fifth less time.
+- **Java and other arm64 programs run faster.** What Java compiles as it goes was made of
+  steps AOK took one at a time; about half of them now go several at once. Everyday Java takes
+  about 16% less time on a Mac, `javac` and `awk` 12%, and `gzip`, Python and 7-Zip 6-7%. It is
+  still far slower than on a real Linux machine.
 - **Copying memory and handling text are faster on ppc64le.** AOK now does the work of the C
   library's `memcpy`, `strlen` and twenty more itself, as it did for arm64 and riscv64. Copies
   of up to 64 bytes are quicker on all three: a sort takes about a tenth less time on Alpine

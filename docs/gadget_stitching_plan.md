@@ -12,7 +12,10 @@ alone on the same four, 4-6% beyond the first form, and gcc still flat (see
 "Forwarding from further back"). Neither iPad has timed the second form, and
 the A10X neither. The C library is where a table's reach past the programs it
 was trained on comes from, and it is tied to the library's release (2026-12-05,
-"The C library"). docs/TODO.md has the entry.
+"The C library"). Since 2026-12-31 the table has 2048 runs, trained on Java as
+well, and nearly every gadget Java's compiled code uses has a body: 16% off
+Java's time on the Mac CLI, 12% off javac's, 6-12% off awk, gzip, Python and
+7-Zip ("Java"). No iPad has timed that. docs/TODO.md has the entry.
 
 ## The idea
 
@@ -663,6 +666,87 @@ of the two moved the code.
   should be re-profiled when Alpine or Devuan moves to a new C library: with
   their yearly releases, not with `apk upgrade` inside one.
 
+## Java (2026-12-31)
+
+A Minecraft server ran 14 times slower than on real Linux (docs/TODO.md, "Java
+on the arm64 guest"), and 88% of a warmed-up JVM's time is in what HotSpot's C2
+has compiled. Profiled, 24% of that code's dispatches were saved by the table
+of 1024 and the pairs together, against 37-71% for the programs the table was
+trained on. Two reasons, and training the table answers only the first:
+
+- the table had seen no Java;
+- **a quarter of the steps were gadgets with no body**, so no table could have
+  taken them in: all scalar floating point (`fmul_d` alone 3.9%), conversions,
+  conditional selects, divides and variable shifts, compares that no branch
+  follows, one-register loads and stores with writeback, literals, compares of
+  a loaded value, everything with register 31 in it.
+
+Three things changed.
+
+**Bodies.** 700 gadgets more have one (frag.h, "One-operand, compares, selects"
+and after). The generic ones that decoded an operation, a condition or
+registers at run time (dp2src, dp1src, csel and ccmp behind a `cond_*`, the
+scalar FP ones) are slot-fed gadgets now, one for each operation and, for the
+selects, each condition. 1% of Java's steps are left without a body.
+- An FP result stays in v30, and only the body straight after it may take it
+  from there: the slow path of a load keeps no vector register. UMOV reads one
+  too, which `f_src` has to know (register number 30 is v30, never x30; the
+  first build had that wrong and stitch_run's `fp32` case found it).
+- CCMP is branchless, and leaves the host's flags as anything.
+- Register 31 has slots of its own, `arm64_zero` and `arm64_sink` (jit/frame.h),
+  so XZR needs no gadget of its own kind. Writes to it that do nothing else
+  are dropped: HotSpot puts a NOP and two `movk xzr` after every call.
+
+**Training.** Three Java profiles joined the 21: everyday Java (strings, sorts,
+maps, virtual calls, matrices, streams), javac, and a Minecraft server making
+chunks. A fourth, a noise and a HashMap loop, was held out. Steps saved, in %:
+
+| | pairs | table before | 2048 | 4096 | ceiling |
+|---|---|---|---|---|---|
+| Minecraft | 24 | 24 | 51 | 60 | 76 |
+| everyday Java | 22 | 21 | 55 | 64 | 76 |
+| javac | 27 | 28 | 47 | 57 | 73 |
+| held out | 9 | 8 | 17 | 20 | 85 |
+
+("Before" is on the gadgets as they were. The pairs' column is on the new ones.)
+The programs trained on before gain too, from the bodies and the room: Python 56
+to 72, 7-Zip 71 to 82, perl 49 to 64, gcc 38 to 47.
+
+**The barrier between blocks is gone.** `branch_dispatch` and `arm64_chain` had
+a `dmb ishld` after they loaded a chain link; every read it ordered is
+addressed through what the link holds, which orders it already (gadgets.h,
+"WHERE the barrier is needed"). It was worth 5% on Java and 8% on javac by
+itself. The one thing that leaned on it was the guest's own LDAXR and LDAXP,
+plain loads whose acquire was that barrier; they have one of their own now.
+tests/manual/arm64/stlr_ldar_publish.c catches it: without the gadgets' barrier
+LDAXR reads out of order in three runs of three, with it in none. riscv64,
+ppc64 and x86 still have theirs.
+
+Time against the build before, the MBP5's CLI (-O2), four interleaved rounds,
+medians:
+
+| | bodies and barrier, old table | 2048 | 4096 |
+|---|---|---|---|
+| everyday Java (8 parts, geomean) | -9% | **-16%** | -18% |
+| javac | -8% | **-12%** | -13% |
+| held out: noise, HashMap | -21, -22% | **-18, -20%** | -20, -20% |
+| awk | -9% | **-12%** | -11% |
+| gzip | -6% | **-7%** | -5% |
+| Python (pybench) | -4% | **-6%** | -9% |
+| 7-Zip | -4% | **-6%** | -5% |
+
+A Minecraft server, two runs of each build on a Mac busy with the suites, so
+roughly: 128 chunks in 48 s against 62, 256 in 69 against 101.
+
+(The first column is from three of the rounds.) 2048 is what ships: 4096 is
+2% better on Java, no better on half of the rest, and 1.5 MB more code, on
+top of the 0.9 MB this adds. Neither closes the gap to real Linux: a chain of
+dispatches became a shorter one, and each guest register still lives in memory.
+The held-out line is what to expect from a program no table saw.
+
+A table past 1 MB of code needs the way out to the poke path by way of a
+branch, since a conditional one does not reach it (control.S, branch_dispatch).
+
 ## The prototype, in order
 
 1-3. **Generator, translator, contract: built** (see "The prototype as
@@ -758,7 +842,10 @@ The tables and the generated files. stitch-test.tab comes from a profile of the
 test itself, compiled in a root (ISH_REAL_MNT mounts tests/manual at /realmnt):
 
 ```sh
-python3 tools/jitprof-stitch.py --emit 1024 jit/guest-arm64/stitch.tab ~/stitch/prof/[adp]-*.prof
+# J: the Java profiles, from ISH_JIT_PROFILE runs in an Alpine root with openjdk25:
+# j-t is tests/bench-ab/StitchTrain.java (`java -cp . StitchTrain 12`), j-javac is javac on that
+# file three times, j-mc a vanilla Minecraft server making 8 areas of 16 chunks
+python3 tools/jitprof-stitch.py --emit 2048 jit/guest-arm64/stitch.tab ~/stitch/prof/[adp]-*.prof $J
 ISH_REAL_MNT=$PWD/tests/manual ./build-o2/ish -f build/alpine-arm64-test /bin/sh -c \
     "cc -O2 -I/realmnt -o /tmp/stitch_run /realmnt/arm64/stitch_run.c"
 ISH_JIT_PROFILE=/tmp/t.prof ./build-o2/ish -f build/alpine-arm64-test /tmp/stitch_run --ranges
