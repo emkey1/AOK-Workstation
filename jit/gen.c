@@ -390,6 +390,7 @@ static void arm64_note_step(struct gen_state *state, unsigned from);
 static void arm64_block_fuse(struct gen_state *state);
 static void arm64_chain_note(struct gen_state *state, unsigned from);
 static void riscv64_pair_fuse(struct gen_state *state, unsigned from);
+static void ppc64_pair_fuse(struct gen_state *state, unsigned from);
 static bool gen_amd64_peek(struct gen_state *state, struct tlb *tlb, struct amd64_jit_insn *insn);
 static void amd64_flags_note(struct gen_state *state, const struct amd64_jit_insn *insn,
         unsigned emitted_from);
@@ -446,6 +447,7 @@ int gen_step(struct gen_state *state, struct tlb *tlb) {
         if (unlikely(state->jitprof != NULL) && state->size > emitted_from)
             jitprof_note_step(state->jitprof, state->block->code[emitted_from],
                     (unsigned) (state->size - emitted_from), 1);
+        ppc64_pair_fuse(state, emitted_from);
         return ret;
     }
     state->orig_ip = state->ip;
@@ -3079,6 +3081,7 @@ static void gen_i386_vec_access(struct gen_state *state, struct modrm *modrm, bo
     gen_i386_fold_access(state, modrm, seg_tls, target, JIT_FUSE_VADDR);
 }
 
+#include "jit/pair.h"
 #include "jit/gen/fusion.inc"
 
 #include "jit/gen/i386.inc"

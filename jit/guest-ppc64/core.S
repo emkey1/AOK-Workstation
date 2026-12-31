@@ -3,6 +3,7 @@
 // calls. Operands: gadgets.h.
 
 #include "gadgets.h"
+#include "frag.h"
 #include "../guest-tlb-helpers.h"
 
 // Exit to the kernel with an interrupt code. [gadget][code][pc][addr]
@@ -59,81 +60,28 @@
     str x9, [x8]
     gret
 
-// rd = a constant (li, lis, an addis of r0, a link value): [gadget][rd][value]
-.gadget mov_const
-    ldp x9, x10, [_ip]
-    str x10, [_cpu, x9]
-    gret 2
-
+f_gadget mov_const
 // A branch to a constant address, and the block's end when it is cut off at
-// its size limit: [gadget][target], the target tagged with bit 63 until the
-// frontend chains it to the block there (jit.c, as for riscv64).
-.gadget b
-    ldr _ip, [_ip]
-    b ppc64_branch_dispatch
+// its size limit: the target is tagged with bit 63 until the frontend chains
+// it to the block there (jit.c, as for riscv64).
+f_gadget b
+f_gadget bl
 
-// bl: LR = the link, then as b. [gadget][link][target]
-.gadget bl
-    ldr x8, [_ip]
-    str x8, [_cpu, #CPU_ppc64_lr]
-    ldr _ip, [_ip, #8]
-    b ppc64_branch_dispatch
-
-.global ppc64_branch_dispatch
-ppc64_branch_dispatch:
-    tbz _ip, #63, ppc64_chain
 .global ppc64_branch_unchained
 ppc64_branch_unchained:
     and x8, _ip, #0x7fffffffffffffff
     str x8, [_cpu, #CPU_ppc64_pc]
     b jit_ret
-// riscv64_chain's design: a chained edge enters the next block's code with its
-// poke and budget checks.
-.global ppc64_chain
-ppc64_chain:
-    ldr x8, [_cpu, #CPU_poked_ptr]
-    ldrb w8, [x8]
-    cbnz w8, ppc64_chain_poked
-    ldr x8, [_cpu, #LOCAL_chain_budget]
-    subs x8, x8, #1
-    str x8, [_cpu, #LOCAL_chain_budget]
-    b.le ppc64_chain_poked
-    sub x8, _ip, #JIT_BLOCK_code
-    str x8, [_cpu, #LOCAL_last_block]
-#if !defined(ISH_ARM64_GRET_LDAR)
-    dmb ishld
-#endif
-    gret
 .global ppc64_chain_poked
 ppc64_chain_poked:
     ldur x8, [_ip, #(JIT_BLOCK_addr - JIT_BLOCK_code)]
     str x8, [_cpu, #CPU_ppc64_pc]
     b jit_ret
 
-// A branch to an address in a register (blr, bctr and their kin). x8 holds it,
-// and any LR the branch writes is written. The block is found in the return
-// cache, which the frontend fills as it dispatches; its entry has to be for
-// this address and not retired. That is riscv64's jalr_cached
-// (guest-riscv64/alu.S, where the why of each test is), and the hash must be
-// LINKREG_RET_CACHE_HASH's (jit/frame.h). A miss is the frontend's to find.
+// frag.h's jump_x8, for the gadgets that seldom run.
 .global ppc64_jump_x8
 ppc64_jump_x8:
-    and x8, x8, #~3
-    eor x9, x8, x8, lsr #12
-    ubfx x9, x9, #1, #12
-    mov x10, LOCAL_ret_cache
-    add x10, _cpu, x10
-    ldr x10, [x10, x9, lsl #3]
-    cbz x10, 1f
-    ldur x11, [x10, #(JIT_BLOCK_addr - JIT_BLOCK_code)]
-    cmp x11, x8
-    b.ne 1f
-    ldurb w11, [x10, #(JIT_BLOCK_is_jetsam - JIT_BLOCK_code)]
-    cbnz w11, 1f
-    mov _ip, x10
-    b ppc64_chain
-1:  str x8, [_cpu, #CPU_ppc64_pc]
-    b jit_ret
+    jump_x8
 
 // ---- TLB helpers (jit/guest-tlb-helpers.h's, for ppc64's pc) ---------------
 //

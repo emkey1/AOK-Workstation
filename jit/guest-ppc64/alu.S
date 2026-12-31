@@ -10,6 +10,7 @@
 // leaves there.
 
 #include "gadgets.h"
+#include "frag.h"
 
 .text
 
@@ -49,23 +50,49 @@
 .endm
 
 // ---- two-register ops ------------------------------------------------------
+// The bodies: \extra is what a record form adds.
+.macro f_rr_in fn, fm
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    f_src 10, x10, \fn
+    f_src 11, x11, \fm
+.endm
+.macro f_ri_in fn, fm
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    f_src 10, x10, \fn
+.endm
+.macro noextra
+.endm
+.macro def_alu name, in, op, extra=noextra
+.macro f_\name\()_body id, last, fn=_, fm=_, res=0
+    \in \fn, \fm
+    \op
+    str x10, [_cpu, x9]
+    f_res \res, x10
+    \extra
+    f_end \last, 3
+.endm
+f_nostub \name
+f_gadget \name
+.endm
 .macro rr_gadget name
-.gadget \name
-    rr_in
-    op_\name
-    out3
+    def_alu \name, f_rr_in, op_\name
 .endm
 .macro ri_gadget name, op
-.gadget \name
-    ri_in
-    op_\op
-    out3
+    def_alu \name, f_ri_in, op_\op
 .endm
 .macro r1_gadget name
-.gadget \name
-    r1_in
+.macro f_\name\()_body id, last, fn=_, fm=_, res=0
+    ldp x9, x10, [_ip]
+    f_src 10, x10, \fn
     op_\name
-    out2
+    str x10, [_cpu, x9]
+    f_res \res, x10
+    f_end \last, 2
+.endm
+f_nostub \name
+f_gadget \name
 .endm
 
 .macro op_add
@@ -641,14 +668,18 @@ r1_gadget mov
 
 // rldicl, rldicr, rldic, sldi, srdi and the rest of the rotate-and-mask
 // doublewords: rA = rotl64(rS, sh) & mask. [rd][rs][64 - sh][mask]
-.gadget rotd
+.macro f_rotd_body id, last, fn=_, fm=_, res=0
     ldp x9, x10, [_ip]
-    ldp x11, x12, [_ip, #16]
-    ldr x10, [_cpu, x10]
+    ldp x11, x13, [_ip, #16]
+    f_src 10, x10, \fn
     ror x10, x10, x11
-    and x10, x10, x12
+    and x10, x10, x13
     str x10, [_cpu, x9]
-    gret 4
+    f_res \res, x10
+    f_end \last, 4
+.endm
+f_nostub rotd
+f_gadget rotd
 // rldcl, rldcr: the rotation from rB's low 6 bits. [rd][rs][rb][mask]
 .gadget rotd_r
     ldp x9, x10, [_ip]
@@ -674,15 +705,19 @@ r1_gadget mov
     gret 4
 // rlwinm and kin: the low word rotated, repeated in both halves, & mask.
 // [rd][rs][32 - sh][mask], mask 64 bits (it reaches the high half when MB > ME)
-.gadget rotw
+.macro f_rotw_body id, last, fn=_, fm=_, res=0
     ldp x9, x10, [_ip]
-    ldp x11, x12, [_ip, #16]
-    ldr x10, [_cpu, x10]
+    ldp x11, x13, [_ip, #16]
+    f_src 10, x10, \fn
     ror w10, w10, w11
     orr x10, x10, x10, lsl #32
-    and x10, x10, x12
+    and x10, x10, x13
     str x10, [_cpu, x9]
-    gret 4
+    f_res \res, x10
+    f_end \last, 4
+.endm
+f_nostub rotw
+f_gadget rotw
 // rlwnm: the rotation from rB's low 5 bits. [rd][rs][rb][mask]
 .gadget rotw_r
     ldp x9, x10, [_ip]
@@ -722,10 +757,11 @@ r1_gadget mov
     orr w12, w12, w13
     str w12, [_cpu, x9]
 .endm
-// [crf][ra][rb] or [crf][ra][imm]; crf is the offset of the field's word
+// [crf][ra][rb] or [crf][ra][imm]; crf is the offset of the field's word,
+// which a branch may take from x12
 .macro cmp_gadget name, in, w, lt, gt, ext
-.gadget \name
-    \in
+.macro f_\name\()_body id, last, fn=_, fm=_, res=0
+    f_\in \fn, \fm
     .if \w
     \ext x10, w10
     .ifc \in,rr_in
@@ -734,7 +770,10 @@ r1_gadget mov
     .endif
     cmp x10, x11
     cr_from_flags \lt, \gt
-    gret 3
+    f_end \last, 3
+.endm
+f_nostub \name
+f_gadget \name
 .endm
 .macro uxtw_ dst, src
     mov \src, \src
@@ -756,6 +795,14 @@ cmp_gadget cmplwi, ri_in, 1, lo, hi, uxtw_
     cmp x10, #0
     cr_from_flags lt, gt
     gret 1
+
+// andi., which is always followed by a branch or nearly: with its CR0
+.macro cr0_x10
+    mov x9, #CPU_ppc64_cr
+    cmp x10, #0
+    cr_from_flags lt, gt
+.endm
+def_alu andi_rc, f_ri_in, op_and, cr0_x10
 
 // isel rD, (rA|0), rB, BI: [rd][ra][rb][crf][bit mask]
 .gadget isel
@@ -996,3 +1043,9 @@ trap_gadget tdi, 0, 1
     b.ge 1b
     mov x10, x12
     out3
+
+// ---- fused pairs --------------------------------------------------------------
+// One gadget for two instructions that run one after the other (frag.h).
+// pairs.h lists them, and jit/gen_ppc64.c finds them.
+#define FUSE2(a, b) fuse2 a, b, HR_##a, K_##b
+#include "pairs.h"

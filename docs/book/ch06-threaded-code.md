@@ -694,7 +694,7 @@ That is instruction fusion, and each guest has its own families:
 | arm64 | `BCOND` (compare + branch), `LDST` (load/store RMW), `LDCMP` (load + compare), `RETCACHE`, `VSPEC`/`OSPEC`/`LSPEC` (SIMD, scalar ALU and writeback or register-offset load/store gadgets fed precomputed register offsets), `BTFN`, `PAIR`, `FWD` and `STITCH` (below) |
 | riscv64 | `FOLD` (`lui`/`auipc` + `addi`/load), `JAL` (link write + branch in one), `RETCACHE`, `PAIR` (`ld`/`sd` pairs), `ALU` (`slli` + shift/`add`, `add` + load), `BR` (`li`/`andi` + branch), `BTFN` (backward branches keep the taken path straight-line), `RCACHE` (register-cached runs; off by default), `FUSE2` and `FWD` (below) |
 | amd64 | `INCDEC_REG`, and native-versus-bridge switches for whole families |
-| ppc64le | none yet: since 562, one guest instruction is one gadget |
+| ppc64le | `FUSE2` and `FWD` (below), since 583 |
 
 The first amd64 entry is the gadget from Section 6.6 — the one that replaced a
 bridge costing three dispatches and a re-decode — and the rest of its bits
@@ -714,6 +714,17 @@ result to the second in a host register rather than through the guest
 register file, which is where a dependent pair spent its time. On the M4,
 pairing made the arm64 guest's 7-Zip 8.8% faster and forwarding another
 3.8%.
+
+The ppc64le guest got the same pass in 583, with the riscv64 guest's fusing
+macros (`jit/guest-frag.h`) around its own bodies and 468 pairs from gcc,
+Python, a shell script and `qsort`: Python and gcc take 25% less time and a sort
+23% less. Its test, `tests/manual/ppc64_pair_fusion.c`, runs every instruction
+that takes part before every other, once side by side and once with a `nop`
+between, and compares registers, memory and faults. It also prints a hash, to
+hold AOK against qemu, and that found a bug of all three RISC guests that had
+nothing to do with pairs: an empty TLB entry was marked by page number 1, and
+the one-compare probe leaves an address's low bits in what it compares, so an
+unaligned access just above NULL matched the empty entry.
 
 `STITCH` (571) takes the same idea past two. A stitched gadget is the bodies of
 a whole run of gadgets, one after another, and one dispatch; the runs are again

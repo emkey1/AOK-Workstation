@@ -1470,6 +1470,12 @@ static int proc_ish_show_riscv64_jit_fuse(struct proc_entry *UNUSED(e), struct p
 static int proc_ish_update_riscv64_jit_fuse(struct proc_entry *UNUSED(e), struct proc_data *d) {
     return proc_ish_update_jit_fuse(JIT_FUSE_ARCH_RISCV64, d);
 }
+static int proc_ish_show_ppc64_jit_fuse(struct proc_entry *UNUSED(e), struct proc_data *buf) {
+    return proc_ish_show_jit_fuse(JIT_FUSE_ARCH_PPC64, buf);
+}
+static int proc_ish_update_ppc64_jit_fuse(struct proc_entry *UNUSED(e), struct proc_data *d) {
+    return proc_ish_update_jit_fuse(JIT_FUSE_ARCH_PPC64, d);
+}
 static int proc_ish_show_amd64_jit_fuse(struct proc_entry *UNUSED(e), struct proc_data *buf) {
     return proc_ish_show_jit_fuse(JIT_FUSE_ARCH_AMD64, buf);
 }
@@ -2662,6 +2668,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"jit_fault", S_IFREG | 0644, .show = proc_ish_show_jit_fault, .update = proc_ish_update_jit_fault},
     {"input", S_IFREG | 0644, .show = proc_ish_show_input, .update = proc_ish_update_input},
     {"i386_jit_fuse", S_IFREG | 0644, .show = proc_ish_show_i386_jit_fuse, .update = proc_ish_update_i386_jit_fuse},
+    {"ppc64_jit_fuse", S_IFREG | 0644, .show = proc_ish_show_ppc64_jit_fuse, .update = proc_ish_update_ppc64_jit_fuse},
     {"riscv64_jit_fuse", S_IFREG | 0644, .show = proc_ish_show_riscv64_jit_fuse, .update = proc_ish_update_riscv64_jit_fuse},
     {"i386_no_cache_comm", S_IFREG | 0644, .show = proc_ish_show_i386_no_cache_comm, .update = proc_ish_update_i386_no_cache_comm},
     {"i386_single_step_comm", S_IFREG | 0644, .show = proc_ish_show_i386_single_step_comm, .update = proc_ish_update_i386_single_step_comm},

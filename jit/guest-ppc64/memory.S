@@ -12,6 +12,7 @@
 // may call C), x20 and x21 an update's address and rA.
 
 #include "gadgets.h"
+#include "frag.h"
 
 .text
 
@@ -23,8 +24,6 @@
     add x7, x7, x10
 .endm
 
-.macro nopost
-.endm
 .macro post_rev16
     rev16 w11, w11
 .endm
@@ -35,25 +34,10 @@
     rev x11, x11
 .endm
 
+// The bodies are frag.h's.
 .macro load name, bits, insn, reg, mode, upd, post=nopost
-.gadget \name
-    ldr x19, [_ip]
-    ldp x9, x10, [_ip, #8]
-    add _ip, _ip, #32
-    ea \mode
-    .if \upd
-    mov x20, x7
-    mov x21, x9
-    .endif
-    read_prep \bits, \name
-    \insn \reg, [x7]
-    \post
-    str x11, [_cpu, x19]
-    .if \upd
-    str x20, [_cpu, x21]
-    .endif
-    gret
-    read_bullshit \bits, \name
+    def_load \name, \bits, \insn, \reg, \mode, \upd, \post
+    f_gadget \name
 .endm
 
 .macro pre_rev16
@@ -67,54 +51,20 @@
 .endm
 
 .macro store name, bits, insn, reg, mode, upd, pre=nopost
-.gadget \name
-    ldr x11, [_ip]
-    ldp x9, x10, [_ip, #8]
-    add _ip, _ip, #32
-    ldr x19, [_cpu, x11]
-    \pre
-    ea \mode
-    .if \upd
-    mov x20, x7
-    mov x21, x9
-    .endif
-    write_prep \bits, \name
-    \insn \reg, [x7]
-    write_done \bits, \name
-    .if \upd
-    str x20, [_cpu, x21]
-    .endif
-    gret
-    write_bullshit \bits, \name
+    def_store \name, \bits, \insn, \reg, \mode, \upd, \pre
+    f_gadget \name
 .endm
 
-// every size, sign and form: name, bits, host load
-.macro loads base, bits, insn, reg
-    load \base, \bits, \insn, \reg, d, 0
-    load \base\()x, \bits, \insn, \reg, x, 0
-    load \base\()u, \bits, \insn, \reg, d, 1
-    load \base\()ux, \bits, \insn, \reg, x, 1
-.endm
-loads lbz, 8, ldrb, w11
-loads lhz, 16, ldrh, w11
-loads lha, 16, ldrsh, x11
-loads lwz, 32, ldr, w11
-loads lwa, 32, ldrsw, x11
-loads ld, 64, ldr, x11
+.irp base, lbz, lhz, lha, lwz, lwa, ld, stb, sth, stw, std
+    f_gadget \base
+    f_gadget \base\()x
+    f_gadget \base\()u
+    f_gadget \base\()ux
+.endr
 load lhbrx, 16, ldrh, w11, x, 0, post_rev16
 load lwbrx, 32, ldr, w11, x, 0, post_rev32
 load ldbrx, 64, ldr, x11, x, 0, post_rev64
 
-.macro stores base, bits, insn, reg
-    store \base, \bits, \insn, \reg, d, 0
-    store \base\()x, \bits, \insn, \reg, x, 0
-    store \base\()u, \bits, \insn, \reg, d, 1
-    store \base\()ux, \bits, \insn, \reg, x, 1
-.endm
-stores stb, 8, strb, w19
-stores sth, 16, strh, w19
-stores stw, 32, str, w19
-stores std, 64, str, x19
 store sthbrx, 16, strh, w19, x, 0, pre_rev16
 store stwbrx, 32, str, w19, x, 0, pre_rev32
 store stdbrx, 64, str, x19, x, 0, pre_rev64

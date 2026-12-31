@@ -10,6 +10,7 @@
 #include "debug.h"
 #include "jit/gen.h"
 #include "jit/jitprof.h"
+#include "jit/pair.h"
 #include "emu/cpu.h"
 #include "emu/interrupt.h"
 #include "emu/arch/ppc64/decode.h"
@@ -27,7 +28,7 @@
     _(vcfsx) _(vcfux) _(vctsxs) _(vctuxs) _(vmaddfp) _(vnmsubfp) \
     _(xvcvdpuxws) _(xvcvspsxds) _(xvcvspuxds) _(xvcvsxdsp) _(xvcvuxdsp) _(vclock) \
     _(sld) _(srd) _(slw) _(srw) _(srad) _(sraw) _(cmpb) \
-    _(addi) _(andi) _(ori) _(xori) _(mulli) \
+    _(addi) _(andi) _(andi_rc) _(ori) _(xori) _(mulli) \
     _(addc) _(adde) _(subfc) _(subfe) _(addic) _(subfic) \
     _(addze) _(addme) _(subfze) _(subfme) \
     _(neg) _(extsb) _(extsh) _(extsw) _(cntlzw) _(cntlzd) _(cnttzw) _(cnttzd) \
@@ -90,6 +91,41 @@ PPC64_GADGETS(DECL)
 #define G(name) ((unsigned long) gadget_ppc64_##name)
 
 #define TAG 0x8000000000000000ULL
+
+// The fused pairs (jit/guest-ppc64/pairs.h), for gen/fusion.inc: FUSE2(a, b)
+// by whether a leaves a result in a register (HR_a) and how many operands b
+// can take from one (K_b), which is which gadgets there are.
+#define FUSE2(a, b) FUSE2_SEL(HR_##a, K_##b)(a, b)
+#define FUSE2_SEL(h, k) FUSE2_SEL_(h, k)
+#define FUSE2_SEL_(h, k) FUSE2_##h##_##k
+#define FUSE2_0_0(a, b) PAIR(a, b, NULL, NULL, {0, PAIR_OP_NONE}, {0, PAIR_OP_NONE})
+#define FUSE2_0_1(a, b) FUSE2_0_0(a, b)
+#define FUSE2_0_2(a, b) FUSE2_0_0(a, b)
+#define FUSE2_1_0(a, b) FUSE2_0_0(a, b)
+#define FUSE2_1_1(a, b) FW1(a, b) PAIR(a, b, gadget_ppc64_f2n_##a##__##b, NULL, OPS_##b, {0, PAIR_OP_NONE})
+#define FUSE2_1_2(a, b) FW1(a, b) FW2(a, b) \
+    PAIR(a, b, gadget_ppc64_f2n_##a##__##b, gadget_ppc64_f2m_##a##__##b, OPS_##b)
+
+#define PAIR(a, b, fn, fm, ...) extern void gadget_ppc64_f2_##a##__##b(void);
+#define FW1(a, b) extern void gadget_ppc64_f2n_##a##__##b(void);
+#define FW2(a, b) extern void gadget_ppc64_f2m_##a##__##b(void);
+#include "jit/guest-ppc64/pairs.h"
+#undef PAIR
+#undef FW1
+#undef FW2
+static const struct jit_pair ppc64_pairs[] = {
+#define PAIR(a, b, fn, fm, ...) {gadget_ppc64_##a, gadget_ppc64_##b, gadget_ppc64_f2_##a##__##b, \
+    {fn, fm}, 1 + NP_##a, {__VA_ARGS__}},
+#define FW1(a, b)
+#define FW2(a, b)
+#include "jit/guest-ppc64/pairs.h"
+#undef PAIR
+#undef FW1
+#undef FW2
+};
+#define N_PAIRS (sizeof(ppc64_pairs) / sizeof(ppc64_pairs[0]))
+_Static_assert(N_PAIRS * 3 < JIT_PAIR_HASH, "ppc64 pair table: raise JIT_PAIR_HASH");
+struct jit_pair_set ppc64_pair_set = {ppc64_pairs, N_PAIRS, offsetof(struct cpu_state, ppc64_gpr), {0}};
 
 static inline void emit(struct gen_state *state, unsigned long word) {
     gen_raw(state, word);
@@ -198,6 +234,8 @@ bool gen_start_ppc64(guest_addr_t addr, struct gen_state *state) {
     state->ppc64 = true;
     state->ppc64_ip = addr;
     state->ppc64_orig_ip = addr;
+    state->pair_prev = UINT_MAX;
+    state->pair_seen_words = 0;
     state->jitprof = jitprof_block_new(addr, JITPROF_PPC64);
     if (unlikely(state->jitprof != NULL)) {
         emit(state, G(block_count));
@@ -1335,9 +1373,7 @@ static int gen_step_ppc64_insn(struct gen_state *state, struct tlb *tlb) {
             three(state, G(xori), gpr(ra), gpr(rt), ui << 16);
             return 1;
         case 28: case 29: // andi., andis.
-            three(state, G(andi), gpr(ra), gpr(rt), ppc_op(insn) == 28 ? ui : ui << 16);
-            emit(state, G(cr0));
-            emit(state, gpr(ra));
+            three(state, G(andi_rc), gpr(ra), gpr(rt), ppc_op(insn) == 28 ? ui : ui << 16);
             return 1;
         case 30:
             return gen_op30(state, insn);

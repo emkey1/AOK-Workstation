@@ -383,6 +383,11 @@ void jit_note_shared_write(struct jit *jit, const struct pt_entry *entry);
                          JIT_FUSE_RV_BTFN | JIT_FUSE_RV_RCACHE | JIT_FUSE_RV_FUSE2 | \
                          JIT_FUSE_RV_FWD)
 
+// The ppc64 guest's: the same two (jit/guest-ppc64/pairs.h).
+#define JIT_FUSE_PPC_FUSE2 (1u << 0)
+#define JIT_FUSE_PPC_FWD (1u << 1)
+#define JIT_FUSE_PPC_ALL (JIT_FUSE_PPC_FUSE2 | JIT_FUSE_PPC_FWD)
+
 // The amd64 guest's bits are not fusions in the i386 sense (two gadgets folded
 // into one) but NATIVE-vs-BRIDGE switches, which is the same A/B in the shape
 // that matters here: clearing a bit sends the family back to the C helper it
@@ -423,12 +428,14 @@ unsigned arm64_jit_fuse_mask(void);
 // start (gen.c's arm64_block_fuse). Zeros on a host without the arm64 guest.
 void arm64_stitch_stats(unsigned long long out[4]);
 unsigned riscv64_jit_fuse_mask(void);
+unsigned ppc64_jit_fuse_mask(void);
 unsigned amd64_jit_fuse_mask(void);
 
 // Generic access for the /proc/ish/<arch>_jit_fuse nodes. One implementation
 // serves all four; the arch picks the mask and the name table.
 enum jit_fuse_arch {
     JIT_FUSE_ARCH_I386, JIT_FUSE_ARCH_ARM64, JIT_FUSE_ARCH_RISCV64, JIT_FUSE_ARCH_AMD64,
+    JIT_FUSE_ARCH_PPC64,
 };
 unsigned jit_fuse_mask_get(enum jit_fuse_arch arch);
 void jit_fuse_mask_set(enum jit_fuse_arch arch, unsigned mask);

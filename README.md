@@ -79,7 +79,7 @@ since then has made it cheaper, and it has not been re-measured on the same
 method. Method and numbers are in
 [docs/perf_benchmarks_2026_08.md](docs/perf_benchmarks_2026_08.md). Since 559
 the arm64 and riscv64 guests also fuse common pairs of instructions into one
-gadget and one dispatch.
+gadget and one dispatch, and since 583 the ppc64le guest does.
 
 Instruction fusion and the return caches can be toggled at runtime for A/B
 measurement, per guest:
@@ -90,7 +90,7 @@ echo retcache=0 > /proc/ish/arm64_jit_fuse
 echo all=1 > /proc/ish/riscv64_jit_fuse
 ```
 
-Nodes exist for `i386`, `amd64`, `arm64` and `riscv64`. The bits are consumed at
+Nodes exist for `i386`, `amd64`, `arm64`, `riscv64` and `ppc64`. The bits are consumed at
 translation time, so a change affects newly compiled blocks; run each timed
 measurement as its own process. [tests/manual/jit_fuse_ab.sh](tests/manual/jit_fuse_ab.sh)
 automates an interleaved A/B and restores the mask when it exits.

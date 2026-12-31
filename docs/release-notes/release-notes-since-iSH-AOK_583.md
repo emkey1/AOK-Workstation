@@ -47,6 +47,9 @@
   library's `memcpy`, `strlen` and twenty more itself, as it did for arm64 and riscv64. Copies
   of up to 64 bytes are quicker on all three: a sort takes about a tenth less time on Alpine
   arm64 and riscv64.
+- **ppc64le programs run about a quarter faster.** Two instructions that often follow each
+  other now run as one step, as on arm64 and riscv64. Python and `gcc` take 25% less time,
+  and a sort 23% less.
 - **A crash near address zero is reported where it happened.** On arm64, riscv64 and
   ppc64le, a program that used a null pointer at an odd offset got a signal naming the wrong
   instruction and address, and one that catches such signals could be broken by it.

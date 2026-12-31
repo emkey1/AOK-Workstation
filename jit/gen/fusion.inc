@@ -17,6 +17,7 @@ static atomic_int i386_fuse_mask = -1;
 static atomic_int arm64_fuse_mask = -1;
 static atomic_int riscv64_fuse_mask = -1;
 static atomic_int amd64_fuse_mask = -1;
+static atomic_int ppc64_fuse_mask = -1;
 
 // One table-driven implementation for all three guests. Each domain carries its
 // live mask, its full-on value, its name table, and a seeder that reads the
@@ -49,32 +50,11 @@ static unsigned i386_fuse_seed(void) {
     if (getenv("ISH_NO_PUSHPOP_FUSE") != NULL) v &= ~JIT_FUSE_PUSHPOP;
     return v;
 }
-// ---- arm64 and riscv64 guests: fused pairs ------------------------------------
+// ---- arm64, riscv64 and ppc64 guests: fused pairs ------------------------------------
 // When a translation step's gadget and the previous step's are a pair in the
 // guest's pairs.h, the two become the one gadget that does both: the first
 // gadget's word is replaced, and the second's is taken out from between the
 // two sets of parameters. See jit/guest-arm64/frag.h.
-// Where a pair's second gadget keeps the register an operand comes from: a
-// parameter word holding the register's cpu_state offset, or its number (in
-// the word's low five bits, or the five from bit 8).
-enum { PAIR_OP_NONE, PAIR_OP_SLOT, PAIR_OP_REG, PAIR_OP_REG8, PAIR_OP_REG_NOT31 };
-struct jit_pair {
-    void (*a)(void), (*b)(void), (*fused)(void);
-    // The same pair with the second gadget's first or second operand taken
-    // from the host register the first gadget left its result in, for when
-    // that operand IS the first gadget's result (frag.h's fuse2). NULL: none.
-    void (*fused_fw[2])(void);
-    unsigned a_words; // the first gadget and its parameters
-    struct { uint8_t index, kind; } op[2];
-};
-#define JIT_PAIR_HASH 4096
-struct jit_pair_set {
-    const struct jit_pair *pairs;
-    unsigned n;
-    unsigned long reg_base; // cpu_state offset of the guest's register 0
-    uint16_t hash[JIT_PAIR_HASH]; // index + 1; 0 is empty
-};
-
 static inline unsigned jit_pair_slot(unsigned long a, unsigned long b) {
     uint64_t h = (uint64_t) a * 0x9e3779b97f4a7c15ull ^ (uint64_t) b * 0xc2b2ae3d27d4eb4full;
     return (unsigned) (h >> 40) & (JIT_PAIR_HASH - 1);
@@ -723,6 +703,27 @@ static void riscv64_pair_fuse(struct gen_state *state, unsigned from) {
 }
 #endif
 
+#if defined(ISH_JIT_PPC64_GUEST)
+// The table is gen_ppc64.c's: pairs.h's names are riscv64's too.
+static pthread_once_t ppc64_pair_once = PTHREAD_ONCE_INIT;
+static void ppc64_pair_init(void) {
+    jit_pair_set_init(&ppc64_pair_set);
+}
+static void ppc64_pair_fuse(struct gen_state *state, unsigned from) {
+    unsigned mask = ppc64_jit_fuse_mask();
+    if (state->single_step || !(mask & JIT_FUSE_PPC_FUSE2)) {
+        state->pair_prev = UINT_MAX;
+        return;
+    }
+    pthread_once(&ppc64_pair_once, ppc64_pair_init);
+    jit_pair_fuse(state, from, &ppc64_pair_set, (mask & JIT_FUSE_PPC_FWD) != 0);
+}
+#else
+static void ppc64_pair_fuse(struct gen_state *state, unsigned from) {
+    (void) state; (void) from;
+}
+#endif
+
 static unsigned arm64_fuse_seed(void) {
     // ISH_ARM64_NO_FUSE was the single bisection hatch for all three passes and
     // keeps that meaning; the per-pass bits are new granularity, not a change.
@@ -738,6 +739,9 @@ static unsigned riscv64_fuse_seed(void) {
     // (gcc +0.5-1%) for small gains elsewhere (gzip -1.5..-3%); `echo
     // rcache=1 > /proc/ish/riscv64_jit_fuse` turns it on.
     return getenv("ISH_RISCV64_NO_FUSE") != NULL ? 0 : JIT_FUSE_RV_ALL & ~JIT_FUSE_RV_RCACHE;
+}
+static unsigned ppc64_fuse_seed(void) {
+    return getenv("ISH_PPC64_NO_FUSE") != NULL ? 0 : JIT_FUSE_PPC_ALL;
 }
 static unsigned amd64_fuse_seed(void) {
     // New namespace, so ISH_AMD64_NO_FUSE has no prior meaning to preserve; it
@@ -774,6 +778,9 @@ static const struct jit_fuse_entry riscv64_fuse_names[] = {
     {"rcache", JIT_FUSE_RV_RCACHE}, {"fuse2", JIT_FUSE_RV_FUSE2},
     {"fwd", JIT_FUSE_RV_FWD},
 };
+static const struct jit_fuse_entry ppc64_fuse_names[] = {
+    {"fuse2", JIT_FUSE_PPC_FUSE2}, {"fwd", JIT_FUSE_PPC_FWD},
+};
 static const struct jit_fuse_entry amd64_fuse_names[] = {
     {"incdec_reg", JIT_FUSE_AMD64_INCDEC_REG}, {"deadflags", JIT_FUSE_AMD64_DEADFLAGS},
     {"movr", JIT_FUSE_AMD64_MOVR}, {"arithr", JIT_FUSE_AMD64_ARITHR},
@@ -792,6 +799,8 @@ static const struct jit_fuse_domain jit_fuse_domains[] = {
         sizeof(riscv64_fuse_names) / sizeof(riscv64_fuse_names[0]), riscv64_fuse_seed},
     [JIT_FUSE_ARCH_AMD64] = {&amd64_fuse_mask, JIT_FUSE_AMD64_ALL, amd64_fuse_names,
         sizeof(amd64_fuse_names) / sizeof(amd64_fuse_names[0]), amd64_fuse_seed},
+    [JIT_FUSE_ARCH_PPC64] = {&ppc64_fuse_mask, JIT_FUSE_PPC_ALL, ppc64_fuse_names,
+        sizeof(ppc64_fuse_names) / sizeof(ppc64_fuse_names[0]), ppc64_fuse_seed},
 };
 #define JIT_FUSE_N_DOMAINS (sizeof(jit_fuse_domains) / sizeof(jit_fuse_domains[0]))
 
@@ -852,6 +861,7 @@ bool jit_fuse_set_by_name(enum jit_fuse_arch arch, const char *name, bool on) {
 unsigned i386_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_I386); }
 unsigned arm64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_ARM64); }
 unsigned riscv64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_RISCV64); }
+unsigned ppc64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_PPC64); }
 unsigned amd64_jit_fuse_mask(void) { return jit_fuse_mask_get(JIT_FUSE_ARCH_AMD64); }
 
 #if defined(__aarch64__)

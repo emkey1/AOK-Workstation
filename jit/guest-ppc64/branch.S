@@ -1,32 +1,15 @@
 // ppc64 guest branch gadgets. A branch ends its block: a direct target is a
-// tagged word the frontend chains (core.S, ppc64_branch_dispatch), an
+// tagged word the frontend chains (frag.h, take), an
 // indirect one (LR, CTR) is found in the return cache or by the frontend
-// (ppc64_jump_x8). Taken and fall-through words are the stream's last two.
+// (jump_x8). Taken and fall-through words are the stream's last two.
 
 #include "gadgets.h"
+#include "frag.h"
 
 .text
 
-.macro take off
-    ldr _ip, [_ip, #\off]
-    b ppc64_branch_dispatch
-.endm
-
-// bc on one CR bit: [crf][mask][taken][fall]
-.gadget bc_t
-    ldp x9, x10, [_ip]
-    ldr w9, [_cpu, x9]
-    tst w9, w10
-    b.eq 1f
-    take 16
-1:  take 24
-.gadget bc_f
-    ldp x9, x10, [_ip]
-    ldr w9, [_cpu, x9]
-    tst w9, w10
-    b.ne 1f
-    take 16
-1:  take 24
+f_gadget bc_t
+f_gadget bc_f
 
 // bdnz, bdz: [taken][fall]
 .gadget bdnz
@@ -123,21 +106,12 @@
     b ppc64_jump_x8
 3:  take 32
 
-// blr, bctr: no stream
-.gadget blr
-    ldr x8, [_cpu, #CPU_ppc64_lr]
-    b ppc64_jump_x8
-.gadget bctr
-    ldr x8, [_cpu, #CPU_ppc64_ctr]
-    b ppc64_jump_x8
-// blrl, bctrl: [link]
+f_gadget blr
+f_gadget bctr
+f_gadget bctrl
+// blrl: [link]
 .gadget blrl
     ldr x8, [_cpu, #CPU_ppc64_lr]
     ldr x9, [_ip]
     str x9, [_cpu, #CPU_ppc64_lr]
-    b ppc64_jump_x8
-.gadget bctrl
-    ldr x9, [_ip]
-    str x9, [_cpu, #CPU_ppc64_lr]
-    ldr x8, [_cpu, #CPU_ppc64_ctr]
     b ppc64_jump_x8
