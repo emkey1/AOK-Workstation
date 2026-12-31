@@ -234,3 +234,121 @@
     cbz x27, \g\()_segfault_write
     ret
 .endm
+
+// ---- Short copies in one go: hle_call's (the three guests') and arm64's MOPS ----
+
+// Branch to \fail unless page_if_writable in the TLB is good as it stands
+// (what write_prep asks before each store). Clobbers x11-x13.
+.macro writes_as_probed fail
+    ldr x11, [_tlb, #(-TLB_entries+TLB_mmu)]
+    ldr x12, [_tlb, #(-TLB_entries+TLB_mem_changes)]
+    ldr x13, [x11, #MMU_changes]
+    cmp x12, x13
+    b.ne \fail
+    ldrb w13, [x11, #MMU_requires_write_revalidate]
+    cbnz w13, \fail
+.endm
+
+// \out = host pointer for guest \addr if the TLB entry's \field holds its
+// page, else branch to \fail. Clobbers x11-x13.
+.macro host_ptr addr, out, field, fail
+    and x11, \addr, #0xfffffffffffff000
+    ubfx x12, \addr, #12, #10
+    eor x12, x12, \addr, lsr #22
+    and x12, x12, #(1 << TLB_BITS) - 1
+    mov w13, #TLB_ENTRY_SIZE
+    madd x12, x12, x13, _tlb
+    ldr x13, [x12, #\field]
+    cmp x11, x13
+    b.ne \fail
+    ldr x13, [x12, #TLB_ENTRY_data_minus_addr]
+    add \out, x13, \addr
+.endm
+
+// Copy x14 bytes, 1 to 64, from x17 to x16, host pointers: every load before
+// any store, so a memmove whichever way the two overlap. Clobbers x11-x13,
+// x16, x17 and v0-v3.
+.macro copy_1_to_64
+    add x12, x17, x14          // source end
+    add x13, x16, x14          // destination end
+    cmp x14, #16
+    b.lo .Lcopy3_\@
+    cmp x14, #32
+    b.ls .Lcopy2_\@
+    ldp q0, q1, [x17]          // 33..64
+    ldp q2, q3, [x12, #-32]
+    stp q0, q1, [x16]
+    stp q2, q3, [x13, #-32]
+    b .Lcopied_\@
+.Lcopy2_\@:
+    ldr q0, [x17]              // 16..32
+    ldr q1, [x12, #-16]
+    str q0, [x16]
+    str q1, [x13, #-16]
+    b .Lcopied_\@
+.Lcopy3_\@:
+    cmp x14, #8
+    b.lo .Lcopy4_\@
+    ldr x11, [x17]             // 8..15
+    ldr x12, [x12, #-8]
+    str x11, [x16]
+    str x12, [x13, #-8]
+    b .Lcopied_\@
+.Lcopy4_\@:
+    cmp x14, #4
+    b.lo .Lcopy6_\@
+    ldr w11, [x17]             // 4..7
+    ldr w12, [x12, #-4]
+    str w11, [x16]
+    str w12, [x13, #-4]
+    b .Lcopied_\@
+.Lcopy6_\@:
+    lsr x11, x14, #1           // 1..3: first, middle, last
+    ldrb w12, [x17]
+    ldrb w13, [x17, x11]
+    add x17, x17, x14
+    ldurb w17, [x17, #-1]
+    strb w12, [x16]
+    strb w13, [x16, x11]
+    add x16, x16, x14
+    sturb w17, [x16, #-1]
+.Lcopied_\@:
+.endm
+
+// hle_call with a memcpy or memmove of 1 to 64 bytes, each side inside one
+// page the TLB has: done here, since the way to the C and back costs several
+// times the copy. That is most calls: a sort moves its elements by 8 bytes a
+// call. x8 is the function word (jit/hle.c: 0 and 1 are the two, 0x300 the
+// ABI, and 0x400 stands for "to the C", where calls are counted). Goes to
+// \done with the pc at the return address, which \ret is the offset of, or
+// to \fail with nothing done; \args is the first argument's offset, and it
+// is the result too.
+.macro hle_small_copy args, ret, pc, done, fail
+    and w9, w8, #0xfffffcff
+    cmp w9, #1
+    b.hi \fail
+    mov x10, #\args            // past an add's 12 bits on ppc64
+    add x10, _cpu, x10
+    ldp x15, x22, [x10]        // destination, source
+    ldr x14, [x10, #16]
+    sub x11, x14, #1
+    cmp x11, #63
+    b.hi \fail
+    writes_as_probed \fail
+    and x11, x15, #0xfff
+    add x11, x11, x14
+    cmp x11, #0x1000
+    b.hi \fail
+    and x11, x22, #0xfff
+    add x11, x11, x14
+    cmp x11, #0x1000
+    b.hi \fail
+    host_ptr x15, x16, TLB_ENTRY_page_if_writable, \fail
+    host_ptr x22, x17, TLB_ENTRY_page, \fail
+    and x11, x15, #0xfffffffffffff000
+    str x11, [_tlb, #(-TLB_entries+TLB_dirty_page)]
+    copy_1_to_64
+    ldr x10, [_cpu, #\ret]
+    str x10, [_cpu, #\pc]
+    b \done
+.endm

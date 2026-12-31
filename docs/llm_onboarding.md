@@ -338,7 +338,7 @@ useful ones while working in this tree:
 | `ISH_LOCKSTATS`, `ISH_FAKEFS_LOCKSTATS` | Lock contention/duty-cycle instrumentation |
 | `ISH_LOCKORDER=FILE` | Which lock is taken under which, for `tools/lock-order.py` |
 | `ISH_PTHREAD_WATCH`, `ISH_PTHREAD_WATCH_SELFTEST` | Hardware watchpoints with no debugger (arm64 host) |
-| `ISH_HLE`, `ISH_HLE_STATS` | High-level emulation of hot libc routines (arm64/riscv64 guests only) and its call-count stats |
+| `ISH_HLE`, `ISH_HLE_STATS` | High-level emulation of hot libc routines (arm64/riscv64/ppc64 guests only) and its call-count stats |
 | `ISH_MULTICORE` | Multi-core guest scheduling |
 | `ISH_GUEST_MEM_BUDGET_MB`, `ISH_GUEST_MEM_HEADROOM_MB` | Guest memory budget/headroom against iOS jetsam |
 

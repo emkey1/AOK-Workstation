@@ -35,6 +35,7 @@
 // than decoding the condition and testing it generically in assembly.
 
 #include "gadgets.h"
+#include "../guest-tlb-helpers.h"
 #include "frag.h"
 
 .text
@@ -199,10 +200,12 @@ f_gadget bl, f_bl, _, _, _, _, _
 // other interrupt (INT_PF after a guest memory fault, pc rewound to entry)
 // -> jit_exit.
 // x27 carries the result across restore_c (x0-x18 + lr are reloaded).
+// A short memcpy needs none of that (hle_small_copy, guest-tlb-helpers.h).
 // Code stream: [fn | abi<<8][entry_ip].
 .gadget hle_call
     ldr x8, [_ip]
-    ldr x9, [_ip, #8]
+    hle_small_copy CPU_x0, CPU_x0+240, CPU_pc, 1f, 2f
+2:  ldr x9, [_ip, #8]
     save_c
     mov x0, x1                 // cpu   (x1 = _cpu; read before x1 is written)
     sub x1, x2, #TLB_entries   // tlb   (consumes x2 before x2 is written)
@@ -236,22 +239,6 @@ f_gadget bl, f_bl, _, _, _, _, _
 // backward.
 // Code stream: [insn][orig_ip].
 
-// \out = host pointer for guest \addr if the TLB entry's \field holds its
-// page, else branch to \fail. Clobbers x11-x13.
-.macro mops_tlb addr, out, field, fail
-    and x11, \addr, #0xfffffffffffff000
-    ubfx x12, \addr, #12, #10
-    eor x12, x12, \addr, lsr #22
-    and x12, x12, #(1 << TLB_BITS) - 1
-    mov w13, #TLB_ENTRY_SIZE
-    madd x12, x12, x13, _tlb
-    ldr x13, [x12, #\field]
-    cmp x11, x13
-    b.ne \fail
-    ldr x13, [x12, #TLB_ENTRY_data_minus_addr]
-    add \out, x13, \addr
-.endm
-
 .gadget mops
     ldr x8, [_ip]
     ubfx x9, x8, #5, #5        // Rn, the count (never 31: gen.c)
@@ -260,20 +247,14 @@ f_gadget bl, f_bl, _, _, _, _, _
     cbz x14, 8f
     cmp x14, #64
     b.hi 9f                    // big, or a "negative" count
-    ldr x11, [_tlb, #(-TLB_entries+TLB_mmu)]
-    ldr x12, [_tlb, #(-TLB_entries+TLB_mem_changes)]
-    ldr x13, [x11, #MMU_changes]
-    cmp x12, x13
-    b.ne 9f
-    ldrb w13, [x11, #MMU_requires_write_revalidate]
-    cbnz w13, 9f
+    writes_as_probed 9f
     and x20, x8, #0x1f         // Rd
     ldr x15, [x10, x20, lsl #3] // dst
     and x11, x15, #0xfff
     add x11, x11, x14
     cmp x11, #0x1000
     b.hi 9f
-    mops_tlb x15, x16, TLB_ENTRY_page_if_writable, 9f
+    host_ptr x15, x16, TLB_ENTRY_page_if_writable, 9f
     ubfx x21, x8, #16, #5      // Rs: the source, or SET's value
     ubfx x11, x8, #22, #2      // op1: 3 = SET
     cmp x11, #3
@@ -284,48 +265,10 @@ f_gadget bl, f_bl, _, _, _, _, _
     add x11, x11, x14
     cmp x11, #0x1000
     b.hi 9f
-    mops_tlb x22, x17, TLB_ENTRY_page, 9f
+    host_ptr x22, x17, TLB_ENTRY_page, 9f
     and x11, x15, #0xfffffffffffff000
     str x11, [_tlb, #(-TLB_entries+TLB_dirty_page)]
-    add x12, x17, x14          // source end
-    add x13, x16, x14          // destination end
-    cmp x14, #16
-    b.lo 3f
-    cmp x14, #32
-    b.ls 2f
-    ldp q0, q1, [x17]          // 33..64
-    ldp q2, q3, [x12, #-32]
-    stp q0, q1, [x16]
-    stp q2, q3, [x13, #-32]
-    b 7f
-2:  ldr q0, [x17]              // 16..32
-    ldr q1, [x12, #-16]
-    str q0, [x16]
-    str q1, [x13, #-16]
-    b 7f
-3:  cmp x14, #8
-    b.lo 4f
-    ldr x11, [x17]             // 8..15
-    ldr x12, [x12, #-8]
-    str x11, [x16]
-    str x12, [x13, #-8]
-    b 7f
-4:  cmp x14, #4
-    b.lo 6f
-    ldr w11, [x17]             // 4..7
-    ldr w12, [x12, #-4]
-    str w11, [x16]
-    str w12, [x13, #-4]
-    b 7f
-6:  lsr x11, x14, #1           // 1..3: first, middle, last
-    ldrb w12, [x17]
-    ldrb w13, [x17, x11]
-    add x17, x17, x14
-    ldurb w17, [x17, #-1]
-    strb w12, [x16]
-    strb w13, [x16, x11]
-    add x16, x16, x14
-    sturb w17, [x16, #-1]
+    copy_1_to_64
 7:  tbz x8, #26, 71f           // CPYF*
     ubfx x11, x8, #22, #2
     cbnz x11, 72f              // the rest of a backward one

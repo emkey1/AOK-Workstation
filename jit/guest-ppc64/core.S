@@ -21,6 +21,28 @@
     strb w8, [_cpu, #CPU_segfault_reported]
     b jit_exit
 
+// A whole libc function, by the C of jit/hle.c: riscv64's hle_call
+// (guest-riscv64/core.S). hle_call leaves the pc at the address LR has, and
+// the return goes there as a blr does. [fn | abi<<8][entry pc]
+.gadget hle_call
+    ldr x8, [_ip]
+    hle_small_copy CPU_ppc64_gpr+24, CPU_ppc64_lr, CPU_ppc64_pc, 1f, 2f
+2:  ldr x9, [_ip, #8]
+    save_c
+    mov x0, _cpu                // before x1, which _cpu is, is written
+    sub x1, _tlb, #TLB_entries
+    mov x2, x8
+    mov x3, x9
+    bl NAME(hle_call)
+    mov x20, x0
+    restore_c
+    tbnz w20, #31, 1f           // INT_NONE (-1)
+    mov w0, w20
+    b jit_exit
+1:  ldr x8, [_cpu, #CPU_ppc64_pc]
+    b ppc64_jump_x8
+.extern hle_call
+
 // sc: [gadget][next_pc]. The pc is the instruction after, as Linux has it
 // during a system call; a restart steps back over the 4 bytes.
 .gadget sc

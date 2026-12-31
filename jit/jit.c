@@ -464,7 +464,8 @@ static struct jit_block *jit_block_compile_common(guest_addr_t ip, struct tlb *t
     // and the feature is enabled, the whole block is one hle_call gadget --
     // skip per-instruction translation entirely.
     tlb->fetch_failed = false;
-    bool hle_block = (arm64 || riscv64) && hle_try_emit(&state, tlb, ip, riscv64);
+    bool hle_block = (arm64 || riscv64 || ppc64) && hle_try_emit(&state, tlb, ip,
+            arm64 ? GUEST_ABI_ARM64 : riscv64 ? GUEST_ABI_RISCV64 : GUEST_ABI_PPC64);
     while (!hle_block) {
         if (!gen_step(&state, tlb))
             break;

@@ -4,6 +4,7 @@
 #include <setjmp.h>
 #include "jit/jit.h"
 #include "emu/tlb.h"
+#include "kernel/abi.h"
 
 // Which base an i386 segment override adds (gen_state.x86_seg).
 enum x86_seg_base {
@@ -184,6 +185,6 @@ void gen_raw(struct gen_state *state, unsigned long word);
 // and HLE is enabled, emit the whole block as one HLE gadget. The caller
 // must skip per-instruction translation and go straight to gen_end.
 bool hle_try_emit(struct gen_state *state, struct tlb *tlb, guest_addr_t ip,
-        bool riscv64);
+        enum guest_abi abi);
 
 #endif

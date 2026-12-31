@@ -250,6 +250,7 @@ fd_call_edges.c                run
 fd_close_race.c                run
 sigreturn_system_flags.c       run
 sigreturn_registers.c          run
+libc_strings.c                 run
 netlink_opener_caps.c          run
 scm_creds_sent_values.c        run
 bind_conflict_families.c       run

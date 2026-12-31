@@ -296,9 +296,10 @@ themselves (`TEST_WANT_RAW_VFORK` in `test_common.h`).
 Alpine 3.24.2 ppc64le runs `apk` over HTTPS, `gcc`, Python and `strace`, and the
 manual suite passes on it: 362 on the Mac, and 366 with none failing on the M4
 iPad and on the A10X. The catalogue offers it under Community, marked
-Experimental (Chapter 30). What it does not have yet is any speed work — no
-fused pairs, no HLE, no specialised gadgets, one guest instruction to one
-gadget — nor anything of ISA 3.0, so a distribution built for POWER9 (RHEL 9,
+Experimental (Chapter 30). Speed work has begun — calls return through the return
+cache, and libc's string functions go through HLE (Chapter 8) — but there are no
+fused pairs and no specialised gadgets, one guest instruction to one gadget; nor
+is there anything of ISA 3.0, so a distribution built for POWER9 (RHEL 9,
 Ubuntu 24.04 and later) dies on `SIGILL`. The vector crypto instructions are
 missing too, and withheld from `AT_HWCAP2`, so OpenSSL takes its VMX paths. And
 everything was checked against qemu; nothing has yet met a POWER machine.

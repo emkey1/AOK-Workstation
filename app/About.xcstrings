@@ -2546,61 +2546,61 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "HLE-Beschl. (arm64/riscv64)"
+            "value" : "HLE-Beschl. (nicht x86)"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "HLE Accel (arm64/riscv64)"
+            "value" : "HLE Accel (not x86)"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aceleración HLE (arm64/riscv64)"
+            "value" : "Aceleración HLE (no x86)"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Accél. HLE (arm64/riscv64)"
+            "value" : "Accél. HLE (sauf x86)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "HLE アクセラレーション（arm64/riscv64）"
+            "value" : "HLE アクセラレーション（x86 以外）"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "HLE 가속(arm64/riscv64)"
+            "value" : "HLE 가속(x86 제외)"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Acel. HLE (arm64/riscv64)"
+            "value" : "Acel. HLE (exceto x86)"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ускорение HLE (arm64/riscv64)"
+            "value" : "Ускорение HLE (кроме x86)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "HLE 加速（arm64/riscv64）"
+            "value" : "HLE 加速（x86 除外）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "HLE 加速（arm64/riscv64）"
+            "value" : "HLE 加速（x86 除外）"
           }
         }
       }

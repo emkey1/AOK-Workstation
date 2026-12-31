@@ -43,3 +43,7 @@
 - **Function calls are twice as fast on ppc64le.** Every return and every call through a
   pointer went by way of AOK's slow path. They are level with the arm64 and riscv64 guests
   now, and a sort takes a fifth less time.
+- **Copying memory and handling text are faster on ppc64le.** AOK now does the work of the C
+  library's `memcpy`, `strlen` and twenty more itself, as it did for arm64 and riscv64. Copies
+  of up to 64 bytes are quicker on all three: a sort takes about a tenth less time on Alpine
+  arm64 and riscv64.

@@ -115,12 +115,12 @@ HLE is **on by default** since 557; the other two are off by default and opt-in:
 
 | feature | CLI | what it does |
 |---|---|---|
-| HLE | on; `ISH_HLE=0` turns it off | replaces hot libc routines (`memcpy`, `strlen`, `memcmp`, ...) with native code — **arm64 and riscv64 guests only** |
+| HLE | on; `ISH_HLE=0` turns it off | replaces hot libc routines (`memcpy`, `strlen`, `memcmp`, ...) with native code — **arm64, riscv64 and ppc64le guests only** |
 | Crypto | `ISH_CRYPTO_ACCEL=1` | AES-GCM and ChaCha20-Poly1305 offload |
 | Pixman | `ISH_PIX_ACCEL=1` | pixman composite offload |
 
-HLE matters most, and only for the arm64 and riscv64 guests — `jit/jit.c` gates
-it on those two, so an i386 or amd64 guest never takes the path. Measured against the same build with it off, on a
+HLE matters most, and only for the arm64, riscv64 and ppc64le guests — `jit/jit.c`
+gates it on those three, so an i386 or amd64 guest never takes the path. Measured against the same build with it off, on a
 memcpy/memset/memcmp/strlen loop: 1.23x at 256 B, 3.16x at 4 KB, 7.17x at 64 KB,
 6.68x at 1 MB
 ([docs/performance-optimizations-2026-07.md](docs/performance-optimizations-2026-07.md)).

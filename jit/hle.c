@@ -2,7 +2,7 @@
 //
 // When enabled (default ON; CLI: ISH_HLE=0 turns it off, app: the HLE
 // toggle, live: /proc/ish/hle), block
-// translation for the arm64 and riscv64 guests checks whether the block's
+// translation for the arm64, riscv64 and ppc64 guests checks whether the block's
 // start address is the entry point of a known libc function build --
 // identified by an exact 64-byte prologue fingerprint, hashed against a
 // table extracted from the libcs shipped in the bundled rootfs images. On a
@@ -287,6 +287,7 @@ static uint64_t hle_vaddr_to_off(const struct hle_module *m, uint64_t vaddr) {
 // ELF64 constants, local to avoid host <elf.h> availability questions.
 #define HLE_EM_AARCH64 183
 #define HLE_EM_RISCV 243
+#define HLE_EM_PPC64 21
 #define HLE_PT_LOAD 1
 #define HLE_PT_DYNAMIC 2
 #define HLE_DT_HASH 4
@@ -317,7 +318,8 @@ static void hle_module_parse(struct hle_module *m, struct fd *fd,
             ehdr[5] != 1 /*little-endian*/)
         return;
     uint16_t machine; memcpy(&machine, ehdr + 18, 2);
-    if (machine != (abi == GUEST_ABI_RISCV64 ? HLE_EM_RISCV : HLE_EM_AARCH64))
+    if (machine != (abi == GUEST_ABI_RISCV64 ? HLE_EM_RISCV :
+                abi == GUEST_ABI_PPC64 ? HLE_EM_PPC64 : HLE_EM_AARCH64))
         return;
     uint64_t phoff; memcpy(&phoff, ehdr + 32, 8);
     uint16_t phnum; memcpy(&phnum, ehdr + 56, 2);
@@ -460,6 +462,15 @@ static void hle_module_parse(struct hle_module *m, struct fd *fd,
                 m->syms[m->nsyms].vaddr = sym.st_value;
                 m->syms[m->nsyms].fn = (uint8_t) f;
                 m->nsyms++;
+                // powerpc's ELFv2: a function that uses its library's TOC has
+                // a second entry past the two instructions that find it, and
+                // st_other says how far. Calls inside the library go there.
+                unsigned local = sym.st_other >> 5;
+                if (abi == GUEST_ABI_PPC64 && local >= 2 && local <= 6 && m->nsyms < 48) {
+                    m->syms[m->nsyms] = m->syms[m->nsyms - 1];
+                    m->syms[m->nsyms].vaddr += 1u << local;
+                    m->nsyms++;
+                }
                 break;
             }
         }
@@ -657,30 +668,41 @@ extern void gadget_riscv64_hle_call(void);
 // keeps hle_emit_word's shape identical across configurations.
 static void gadget_riscv64_hle_call(void) { __builtin_unreachable(); }
 #endif
+#if ISH_GUEST_PPC64
+extern void gadget_ppc64_hle_call(void);
+#else
+static void gadget_ppc64_hle_call(void) { __builtin_unreachable(); }
+#endif
 
 // Emit the whole-block hle_call gadget with code-stream word `word` at guest
 // address `ip`, claiming `len` guest bytes so gen_end's span covers them
 // and the block invalidates if those bytes are ever rewritten/unmapped.
 static void hle_emit_word(struct gen_state *state, unsigned long word,
-        guest_addr_t ip, unsigned len, bool riscv64) {
-    gen_raw(state, (unsigned long) (riscv64
+        guest_addr_t ip, unsigned len, enum guest_abi abi) {
+    gen_raw(state, (unsigned long) (abi == GUEST_ABI_RISCV64
                 ? (void (*)(void)) gadget_riscv64_hle_call
+                : abi == GUEST_ABI_PPC64
+                ? (void (*)(void)) gadget_ppc64_hle_call
                 : (void (*)(void)) gadget_arm64_hle_call));
     gen_raw(state, word);
     gen_raw(state, (unsigned long) ip);
-    if (riscv64)
+    if (abi == GUEST_ABI_RISCV64)
         state->riscv64_ip = ip + len;
+    else if (abi == GUEST_ABI_PPC64)
+        state->ppc64_ip = ip + len;
     else
         state->arm64_ip = ip + len;
 }
 
 // Emit for a plain fingerprinted/symtab libc function.
 static void hle_emit(struct gen_state *state, enum hle_fn fn, guest_addr_t ip,
-        bool riscv64) {
-    // Bit 8 of the word tells hle_call which guest ABI's registers to use
-    // (cpu_state itself carries no abi field).
-    hle_emit_word(state, (unsigned long) fn | (riscv64 ? 0x100ul : 0), ip,
-            HLE_PROLOGUE_LEN, riscv64);
+        enum guest_abi abi) {
+    // Bits 8 and 9 of the word tell hle_call which guest ABI's registers to
+    // use (cpu_state itself carries no abi field); arm64 is neither.
+    hle_emit_word(state, (unsigned long) fn | (abi == GUEST_ABI_RISCV64 ? 0x100ul :
+                abi == GUEST_ABI_PPC64 ? 0x200ul : 0) |
+            // no short copies in the gadget itself, which counts nothing
+            (hle_stats_enabled() ? 0x400ul : 0), ip, HLE_PROLOGUE_LEN, abi);
 }
 
 // ---- Copy/set loop idiom recognition (arm64 guest) ----------------------
@@ -711,7 +733,7 @@ static void hle_emit(struct gen_state *state, enum hle_fn fn, guest_addr_t ip,
 
 #define HLE_LOOP_FN 0x40u   // word low byte marking a loop spec
 // spec word layout (above the low byte):
-//   bit  8      riscv64 (always 0: arm64-only recognizer for now)
+//   bits 8-9    the guest's ABI (always 0: arm64-only recognizer for now)
 //   bits 12-16  Rt (data reg; 31 = WZR for fill)
 //   bits 17-21  Rs (src addr reg; 31 = none, fill)
 //   bits 22-26  Rd (dst addr reg)
@@ -864,30 +886,29 @@ static bool hle_try_loop_arm64(struct gen_state *state, struct tlb *tlb,
         fprintf(stderr, "hle: attach %s-loop k=%u ckind=%u at %#llx (pid %d)\n",
                 fill ? "fill" : "copy", k, ckind, (unsigned long long) ip,
                 current != NULL ? current->pid : -1);
-    hle_emit_word(state, spec, ip, len, false);
+    hle_emit_word(state, spec, ip, len, GUEST_ABI_ARM64);
     return true;
 }
 
 bool hle_try_emit(struct gen_state *state, struct tlb *tlb, guest_addr_t ip,
-        bool riscv64) {
+        enum guest_abi abi) {
     if (hle_trace_enabled()) {
         static _Atomic bool announced = false;
         if (!atomic_exchange(&announced, true))
-            fprintf(stderr, "hle: hook reached, enabled=%d riscv64=%d ip=%#llx\n",
-                    doEnableHLE, riscv64, (unsigned long long) ip);
+            fprintf(stderr, "hle: hook reached, enabled=%d abi=%d ip=%#llx\n",
+                    doEnableHLE, abi, (unsigned long long) ip);
     }
     if (!doEnableHLE)
         return false;
-    // Skip addresses that cannot be a function entry: arm64 instructions are
+    // Skip addresses that cannot be a function entry: arm64's and ppc64's are
     // 4-aligned, but riscv64 with RVC has 2-aligned entries -- musl-riscv64
     // really does place memcpy/strcmp/memchr/strnlen at 2-mod-4 addresses,
     // and an `ip & 3` test here silently excluded them from HLE entirely.
-    if (ip & (riscv64 ? 1 : 3))
+    if (ip & (abi == GUEST_ABI_RISCV64 ? 1 : 3))
         return false;
     uint8_t code[HLE_PROLOGUE_LEN];
     if (!tlb_fetch(tlb, ip, code, sizeof(code)))
         return false;
-    enum guest_abi abi = riscv64 ? GUEST_ABI_RISCV64 : GUEST_ABI_ARM64;
     for (size_t i = hle_fingerprints_enabled() ? 0
                 : sizeof(hle_table)/sizeof(hle_table[0]);
             i < sizeof(hle_table)/sizeof(hle_table[0]); i++) {
@@ -899,7 +920,7 @@ bool hle_try_emit(struct gen_state *state, struct tlb *tlb, guest_addr_t ip,
         if (hle_trace_enabled())
             fprintf(stderr, "hle: attach %s at %#llx (pid %d)\n", fp->name,
                     (unsigned long long) ip, current != NULL ? current->pid : -1);
-        hle_emit(state, fp->fn, ip, riscv64);
+        hle_emit(state, fp->fn, ip, abi);
         return true;
     }
     // Fingerprint miss: try the dynamic symbol table of the mapped libc
@@ -912,12 +933,12 @@ bool hle_try_emit(struct gen_state *state, struct tlb *tlb, guest_addr_t ip,
                 fprintf(stderr, "hle: attach %s:dynsym at %#llx (pid %d)\n",
                         sname, (unsigned long long) ip,
                         current != NULL ? current->pid : -1);
-            hle_emit(state, sfn, ip, riscv64);
+            hle_emit(state, sfn, ip, abi);
             return true;
         }
     }
     // Not a known function entry: maybe an open-coded copy/fill loop.
-    if (!riscv64 && hle_try_loop_arm64(state, tlb, ip))
+    if (abi == GUEST_ABI_ARM64 && hle_try_loop_arm64(state, tlb, ip))
         return true;
     // Near-miss candidate discovery (trace mode only): count recurring
     // unmatched block-start prologues so future fingerprints come from data.
@@ -1012,10 +1033,10 @@ static void hle_nm_dump_final(void) {
 
 static void hle_nm_dump_final(void) {}
 
-// The arm64/riscv64 guest JITs only exist on aarch64 hosts; elsewhere HLE
+// The arm64/riscv64/ppc64 guest JITs only exist on aarch64 hosts; elsewhere HLE
 // never applies (jit.c still calls this, so keep the symbol).
 bool hle_try_emit(struct gen_state *UNUSED(state), struct tlb *UNUSED(tlb),
-        guest_addr_t UNUSED(ip), bool UNUSED(riscv64)) {
+        guest_addr_t UNUSED(ip), enum guest_abi UNUSED(abi)) {
     return false;
 }
 
@@ -1039,9 +1060,9 @@ bool hle_try_emit(struct gen_state *UNUSED(state), struct tlb *UNUSED(tlb),
 // stores are simply invisible to it -- acceptable, and HLE is off by default
 // anyway.
 
-// The fault path needs to know which guest pc to rewind; threaded through
-// from hle_call's fn word rather than sniffing cpu state.
-static __thread bool hle_is_riscv64;
+// The guest pc the fault path rewinds, which hle_call sets from its fn word
+// rather than sniffing cpu state.
+static __thread qword_t *hle_pc;
 
 static bool hle_fault(struct cpu_state *cpu, struct tlb *tlb,
         guest_addr_t entry_ip, bool was_write) {
@@ -1049,10 +1070,7 @@ static bool hle_fault(struct cpu_state *cpu, struct tlb *tlb,
     cpu->segfault_was_write = was_write;
     // Rewind to the function entry: the fault is reported as if the first
     // instruction of the function had taken it.
-    if (hle_is_riscv64)
-        cpu->riscv64_pc = entry_ip;
-    else
-        cpu->arm64_pc = entry_ip;
+    *hle_pc = entry_ip;
     return false;
 }
 
@@ -1552,14 +1570,23 @@ int hle_call(struct cpu_state *cpu, struct tlb *tlb, unsigned long fn,
     if ((fn & 0xff) == HLE_LOOP_FN)
         return hle_loop_exec(cpu, tlb, fn, entry_ip);
 #endif
-    bool rv = (fn & 0x100) != 0;
+    // The registers of the arguments, the first of which takes the result.
+    qword_t *args, ret_addr;
+    if (fn & 0x200) {
+        args = &cpu->ppc64_gpr[3];
+        ret_addr = cpu->ppc64_lr & ~3ull;
+        hle_pc = &cpu->ppc64_pc;
+    } else if (fn & 0x100) {
+        args = &cpu->riscv64_regs[riscv64_a0];
+        ret_addr = cpu->riscv64_regs[riscv64_ra];
+        hle_pc = &cpu->riscv64_pc;
+    } else {
+        args = &cpu->arm64_regs[0];
+        ret_addr = cpu->arm64_regs[arm64_x30];
+        hle_pc = &cpu->arm64_pc;
+    }
     fn &= 0xff;
-    hle_is_riscv64 = rv;
-    qword_t *regs = rv ? cpu->riscv64_regs : cpu->arm64_regs;
-    qword_t a0 = regs[rv ? (int) riscv64_a0 : 0];
-    qword_t a1 = regs[rv ? (int) riscv64_a1 : 1];
-    qword_t a2 = regs[rv ? (int) riscv64_a2 : 2];
-    qword_t ret_addr = regs[rv ? (int) riscv64_ra : (int) arm64_x30];
+    qword_t a0 = args[0], a1 = args[1], a2 = args[2];
     qword_t result = a0;
     bool ok;
 
@@ -1710,12 +1737,7 @@ int hle_call(struct cpu_state *cpu, struct tlb *tlb, unsigned long fn,
 
     if (!ok)
         return INT_PF;
-    // x0/a0 gets the return value; pc jumps to the caller. riscv64's x0 slot
-    // is the hardwired zero -- writing regs[10] (a0) is correct there.
-    regs[rv ? riscv64_a0 : 0] = result;
-    if (rv)
-        cpu->riscv64_pc = ret_addr;
-    else
-        cpu->arm64_pc = ret_addr;
+    args[0] = result;
+    *hle_pc = ret_addr;     // to the caller
     return INT_NONE;
 }

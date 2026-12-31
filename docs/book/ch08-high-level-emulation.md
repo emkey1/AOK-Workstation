@@ -116,14 +116,15 @@ return register, sets the guest pc to the return address, and exits the block.
 The encoding is worth looking at, because it shows how little state a gadget
 gets to carry. `hle_emit` appends a spec word, the guest ip, and the prologue
 length into the ordinary code array (Chapter 6) via `gen_raw`. The spec word's
-low byte is the function id, and bit 8 says which guest ABI's registers to read:
+low byte is the function id, and bits 8 and 9 say which guest ABI's registers to
+read:
 
 ```c
-hle_emit_word(state, (unsigned long) fn | (riscv64 ? 0x100ul : 0), ip,
-        HLE_PROLOGUE_LEN, riscv64);
+hle_emit_word(state, (unsigned long) fn | (abi == GUEST_ABI_RISCV64 ? 0x100ul :
+            abi == GUEST_ABI_PPC64 ? 0x200ul : 0), ip, HLE_PROLOGUE_LEN, abi);
 ```
 
-That bit exists for a reason worth noting in passing — `struct cpu_state` has no
+They exist for a reason worth noting in passing — `struct cpu_state` has no
 ABI field. The ABI lives on `struct task` (Chapter 7), and a gadget has `_cpu`,
 not `current`, so the translator has to fold the answer into the instruction
 stream at translation time.
@@ -132,7 +133,7 @@ The loop recognizer packs considerably more into one word, since a recognized
 loop has no name to look up:
 
 ```
-bit  8       riscv64 (always 0: arm64-only recognizer for now)
+bits 8-9     the guest's ABI (always 0: arm64-only recognizer for now)
 bits 12-16   Rt  (data register; 31 = WZR, meaning fill)
 bits 17-21   Rs  (source address register; 31 = none, meaning fill)
 bits 22-26   Rd  (destination address register)
@@ -255,10 +256,20 @@ iPads, arm64 and riscv64. Whole programs with HLE on gained up to 18%
 nothing got slower -- PSCAL included -- so HLE is now on by default.
 `ISH_HLE=0`, the app toggle or `/proc/ish/hle` turn it off.
 
+The shortest copies do not even go to C. `qsort` moves its elements with a
+`memcpy` of 8 bytes each, 29 million of them for a million integers, and there
+the way out and back costs several times the copy. So the gadget does a
+`memcpy` or `memmove` of up to 64 bytes itself, when each side lies inside one
+page the TLB already has (`hle_small_copy`, `jit/guest-tlb-helpers.h`): every
+load before any store, which is a `memmove` whichever way the two overlap.
+
 ## 8.6 Where it does not apply
 
-HLE is gated to the arm64 and riscv64 guests. `ISH_HLE=1` on an i386, amd64 or
-ppc64le guest silently does nothing.
+HLE is gated to the arm64, riscv64 and ppc64le guests. `ISH_HLE=1` on an i386 or
+amd64 guest silently does nothing. (ppc64le came last and has no fingerprints:
+its musl is found by the symbol table alone. Its ABI gives a function two entry
+points, one for callers that share its table of contents, and both are
+attached.)
 
 The reason is that those are the guests whose remaining cost is dominated by
 dispatch rather than by the semantic work inside each gadget (Chapter 7). On

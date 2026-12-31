@@ -4,6 +4,7 @@
 // bits by gen_step_riscv64.
 
 #include "gadgets.h"
+#include "../guest-tlb-helpers.h"
 #include "frag.h"
 
 // Exit-to-kernel with an interrupt code and a 64-bit guest pc.
@@ -31,7 +32,8 @@
 // across restore_c. Code stream: [fn | abi<<8][entry_ip].
 .gadget hle_call
     ldr x8, [_ip]
-    ldr x9, [_ip, #8]
+    hle_small_copy CPU_riscv64_regs+80, CPU_riscv64_regs+8, CPU_riscv64_pc, 1f, 3f
+3:  ldr x9, [_ip, #8]
     save_c
     mov x0, x1                 // cpu   (x1 = _cpu; read before x1 is written)
     sub x1, x2, #TLB_entries   // tlb   (consumes x2 before x2 is written)
