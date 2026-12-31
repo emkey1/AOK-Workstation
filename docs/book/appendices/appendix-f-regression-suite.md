@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-907 C programs in `tests/manual/`, of which **841 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+909 C programs in `tests/manual/`, of which **843 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -443,10 +443,12 @@ does not say what it is for.
 | `posix_acl.c` | yes | posix_acl.c -- POSIX access control lists: what setfacl and getfacl do. |
 | `posix_timer_exec.c` | yes | POSIX timers (timer_create) do not survive execve. |
 | `posix_timer_fork.c` | yes | posix_timer_fork.c — POSIX timers (timer_create) must NOT be inherited across fork(). AOK's tgroup_copy shallow-copied the parent's posix_timers[]... |
+| `ppc64_madd_single.c` | yes | ppc64le's single-precision multiply-adds round the exact sum once. AOK does them in double, where the sum of two singles' product and a third can... |
 | `ppc64_pair_fusion.c` | yes | ppc64_pair_fusion.c -- two instructions that follow each other do what they do apart. |
 | `ppc64_quadword.c` | yes | ppc64le's quadword accesses (lq, stq, lqarx, stqcx.), which a 16-byte atomic is made of with -mcpu=power8, and VSCR's SAT bit, which says that an... |
 | `ppc64_return_cache.c` | yes | ppc64_return_cache.c -- blr and bctrl find the code of the address they go to, and never code that was dropped. |
 | `ppc64_sprs.c` | yes | ppc64le's registers beside the usual ones: TAR, a second branch target, and bctar; PPR, the thread's priority, which "or 1,1,1" and its kin set;... |
+| `ppc64_traced_calls.c` | yes | What a tracer and a seccomp filter see of the ppc64 calls that AOK turns into others: ipc and _llseek, by which musl makes every System V IPC call... |
 | `ppc64_vector_crypto.c` | yes | The vector crypto instructions of ISA 2.07, which OpenSSL and others use where AT_HWCAP2 has PPC_FEATURE2_VEC_CRYPTO: vcipher and its inverse,... |
 | `ppc64_vector_sums.c` | yes | The AltiVec multiply-and-adds, and the other vector instructions the ppc64 guest came without: gcc -O2 makes vmsumubm and vmsumuhm of an ordinary... |
 | `prctl_capbset_drop.c` | yes | prctl(PR_CAPBSET_DROP) was entirely unimplemented -- fell through to the default EINVAL case. Real-world trigger: systemd's per-unit... |

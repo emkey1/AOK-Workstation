@@ -478,14 +478,108 @@ static qword_t ppc64_syscall_number_raw(const struct cpu_state *cpu) {
     return cpu->ppc64_gpr[0];
 }
 
+// ipc(call, first, second, third, ptr, fifth), the System V IPC multiplexer
+// powerpc's C libraries still use (musl: whenever SYS_ipc is defined), as the
+// separate call it stands for (Linux's ksys_ipc): powerpc's number for that,
+// and its arguments. *shmat_result is where a successful SHMAT's address goes,
+// which the multiplexer returns through memory. The registers stay as the
+// guest left them, for a tracer, a filter and a restart. Returns 0, or the
+// error for a call it does not know or an argument it cannot read.
+static int ppc64_ipc_decode(const struct cpu_state *cpu, qword_t *nr_out, qword_t n[6],
+        guest_addr_t *shmat_result) {
+    qword_t call = cpu->ppc64_gpr[3], first = cpu->ppc64_gpr[4], second = cpu->ppc64_gpr[5];
+    qword_t third = cpu->ppc64_gpr[6], ptr = cpu->ppc64_gpr[7], fifth = cpu->ppc64_gpr[8];
+    unsigned version = (unsigned) (call >> 16);
+    qword_t nr;
+    memset(n, 0, 6 * sizeof(n[0]));
+    *shmat_result = 0;
+    switch (call & 0xffff) {
+        case 1: // SEMOP
+            nr = 392; n[0] = first; n[1] = ptr; n[2] = second; n[3] = 0;
+            break;
+        case 4: // SEMTIMEDOP
+            nr = 392; n[0] = first; n[1] = ptr; n[2] = second; n[3] = fifth;
+            break;
+        case 2: // SEMGET
+            nr = 393; n[0] = first; n[1] = second; n[2] = third;
+            break;
+        case 3: { // SEMCTL: the fourth argument is the word ptr points to
+            qword_t arg;
+            if (ptr == 0)
+                return _EINVAL;
+            if (user_get(ptr, arg))
+                return _EFAULT;
+            nr = 394; n[0] = first; n[1] = second; n[2] = third; n[3] = arg;
+            break;
+        }
+        case 11: // MSGSND
+            nr = 400; n[0] = first; n[1] = ptr; n[2] = second; n[3] = third;
+            break;
+        case 12: // MSGRCV
+            nr = 401; n[0] = first; n[2] = second; n[4] = third;
+            if (version == 0) {
+                struct { qword_t msgp; sqword_t msgtyp; } kludge;
+                if (ptr == 0)
+                    return _EINVAL;
+                if (user_get(ptr, kludge))
+                    return _EFAULT;
+                n[1] = kludge.msgp;
+                n[3] = (qword_t) kludge.msgtyp;
+            } else {
+                n[1] = ptr;
+                n[3] = fifth;
+            }
+            break;
+        case 13: // MSGGET
+            nr = 399; n[0] = first; n[1] = second;
+            break;
+        case 14: // MSGCTL
+            nr = 402; n[0] = first; n[1] = second; n[2] = ptr;
+            break;
+        case 21: // SHMAT
+            if (version == 1)
+                return _EINVAL;
+            nr = 397; n[0] = first; n[1] = ptr; n[2] = second;
+            *shmat_result = third;
+            break;
+        case 22: // SHMDT
+            nr = 398; n[0] = ptr;
+            break;
+        case 23: // SHMGET
+            nr = 395; n[0] = first; n[1] = second; n[2] = third;
+            break;
+        case 24: // SHMCTL
+            nr = 396; n[0] = first; n[1] = second; n[2] = ptr;
+            break;
+        default:
+            return _ENOSYS;
+    }
+    *nr_out = nr;
+    return 0;
+}
+
+// ipc's own number, and _llseek(fd, high, low, result, whence), which musl
+// uses for lseek wherever it is defined.
+#define PPC64_NR_IPC 117
+#define PPC64_NR_LLSEEK 140
+#define PPC64_NR_LSEEK 19
+
 // amd64's number for the call in r0. One with none (an old powerpc call, or
-// one handled before dispatch) gets a number past the end of amd64's table,
+// one whose arguments are no good) gets a number past the end of amd64's table,
 // which answers ENOSYS and logs it; the private accelerator calls pass as
 // they are.
 static qword_t ppc64_syscall_number(const struct cpu_state *cpu) {
     qword_t nr = cpu->ppc64_gpr[0];
     if (nr == 0xacc0 || nr == 0xacc1)
         return nr;
+    if (nr == PPC64_NR_LLSEEK) {
+        nr = PPC64_NR_LSEEK;
+    } else if (nr == PPC64_NR_IPC) {
+        qword_t args[6];
+        guest_addr_t shmat_result;
+        if (ppc64_ipc_decode(cpu, &nr, args, &shmat_result) < 0)
+            nr = PPC64_NR_IPC;
+    }
     if (nr < PPC64_SYSCALL_COUNT && ppc64_syscall_amd64[nr] != 0)
         return (qword_t) ppc64_syscall_amd64[nr] - 1;
     return 0x10000 | nr;
@@ -565,9 +659,19 @@ qword_t ppc64_sockopt_from_internal(qword_t level, qword_t name) {
 // The arguments as amd64's handler for the call takes them.
 static void ppc64_syscall_args(const struct cpu_state *cpu, qword_t args[6]) {
     ppc64_syscall_args_raw(cpu, args);
+    qword_t nr = cpu->ppc64_gpr[0];
+    if (nr == PPC64_NR_IPC) {
+        guest_addr_t shmat_result;
+        ppc64_ipc_decode(cpu, &nr, args, &shmat_result);
+        return;
+    }
     qword_t r[6];
     memcpy(r, args, sizeof(r));
-    switch (cpu->ppc64_gpr[0]) {
+    switch (nr) {
+        case PPC64_NR_LLSEEK: // -> lseek(fd, offset, whence)
+            args[1] = (r[1] << 32) | (r[2] & 0xffffffff);
+            args[2] = r[4];
+            break;
         case 5: // open(path, flags, mode)
         case 262: // mq_open(name, flags, mode, attr)
         case 323: // fanotify_init(flags, event_f_flags)
@@ -655,6 +759,46 @@ static qword_t ppc64_syscall_result_read(const struct cpu_state *cpu) {
     if (cpu->ppc64_cr[0] & PPC64_CR_SO)
         return (qword_t) -(sqword_t) cpu->ppc64_gpr[3];
     return cpu->ppc64_gpr[3];
+}
+
+// What is left to do for a ppc64 call once amd64's handler has answered it.
+// Decided before the call, since execve and sigreturn change the registers.
+struct ppc64_call_end {
+    enum { PPC64_END_NONE, PPC64_END_STORE, PPC64_END_OPEN_FLAGS } what;
+    guest_addr_t result; // PPC64_END_STORE's
+};
+
+// Fills in *end; an error is ipc's own, and the call's answer.
+static int ppc64_call_begin(const struct cpu_state *cpu, struct ppc64_call_end *end) {
+    *end = (struct ppc64_call_end) {PPC64_END_NONE, 0};
+    switch (cpu->ppc64_gpr[0]) {
+        case PPC64_NR_IPC: {
+            qword_t nr, args[6];
+            int err = ppc64_ipc_decode(cpu, &nr, args, &end->result);
+            if (end->result != 0)
+                end->what = PPC64_END_STORE;
+            return err;
+        }
+        case PPC64_NR_LLSEEK:
+            *end = (struct ppc64_call_end) {PPC64_END_STORE, cpu->ppc64_gpr[6]};
+            break;
+        case 55: // fcntl(F_GETFL) answers in powerpc's open flags
+            if (cpu->ppc64_gpr[4] == 3)
+                end->what = PPC64_END_OPEN_FLAGS;
+            break;
+    }
+    return 0;
+}
+
+static void ppc64_call_finish(struct cpu_state *cpu, const struct ppc64_call_end *end) {
+    if (end->what == PPC64_END_NONE || (cpu->ppc64_cr[0] & PPC64_CR_SO))
+        return;
+    if (end->what == PPC64_END_OPEN_FLAGS) {
+        cpu->ppc64_gpr[3] = internal_to_ppc64_open_flags((dword_t) cpu->ppc64_gpr[3]);
+        return;
+    }
+    qword_t value = cpu->ppc64_gpr[3];
+    ppc64_syscall_result_qword(cpu, user_put(end->result, value) ? (qword_t) (sqword_t) _EFAULT : 0);
 }
 
 static inline void amd64_syscall_result_qword(struct cpu_state *cpu, qword_t result) {
@@ -1063,101 +1207,7 @@ static void handle_arm64_syscall_interrupt(struct cpu_state *cpu) {
     handle_syscall_interrupt(cpu);
 }
 
-// ipc(call, first, second, third, ptr, fifth), the System V IPC multiplexer
-// powerpc's C libraries still use (musl: whenever SYS_ipc is defined), as the
-// separate call it stands for (Linux's ksys_ipc). Rewrites r0 and r3-r8 into
-// that call; *after_shmat is where a successful SHMAT's address goes, which
-// the multiplexer returns through memory. Returns false for a call it does not
-// know, or an argument it cannot read (*err).
-static bool ppc64_ipc_rewrite(struct cpu_state *cpu, guest_addr_t *after_shmat, int *err) {
-    qword_t call = cpu->ppc64_gpr[3], first = cpu->ppc64_gpr[4], second = cpu->ppc64_gpr[5];
-    qword_t third = cpu->ppc64_gpr[6], ptr = cpu->ppc64_gpr[7], fifth = cpu->ppc64_gpr[8];
-    unsigned version = (unsigned) (call >> 16);
-    qword_t n[6] = {0};
-    qword_t nr;
-    *after_shmat = 0;
-    *err = _ENOSYS;
-    switch (call & 0xffff) {
-        case 1: // SEMOP
-            nr = 392; n[0] = first; n[1] = ptr; n[2] = second; n[3] = 0;
-            break;
-        case 4: // SEMTIMEDOP
-            nr = 392; n[0] = first; n[1] = ptr; n[2] = second; n[3] = fifth;
-            break;
-        case 2: // SEMGET
-            nr = 393; n[0] = first; n[1] = second; n[2] = third;
-            break;
-        case 3: { // SEMCTL: the fourth argument is the word ptr points to
-            qword_t arg;
-            if (ptr == 0) {
-                *err = _EINVAL;
-                return false;
-            }
-            if (user_get(ptr, arg)) {
-                *err = _EFAULT;
-                return false;
-            }
-            nr = 394; n[0] = first; n[1] = second; n[2] = third; n[3] = arg;
-            break;
-        }
-        case 11: // MSGSND
-            nr = 400; n[0] = first; n[1] = ptr; n[2] = second; n[3] = third;
-            break;
-        case 12: // MSGRCV
-            nr = 401; n[0] = first; n[2] = second; n[4] = third;
-            if (version == 0) {
-                struct { qword_t msgp; sqword_t msgtyp; } kludge;
-                if (ptr == 0) {
-                    *err = _EINVAL;
-                    return false;
-                }
-                if (user_get(ptr, kludge)) {
-                    *err = _EFAULT;
-                    return false;
-                }
-                n[1] = kludge.msgp;
-                n[3] = (qword_t) kludge.msgtyp;
-            } else {
-                n[1] = ptr;
-                n[3] = fifth;
-            }
-            break;
-        case 13: // MSGGET
-            nr = 399; n[0] = first; n[1] = second;
-            break;
-        case 14: // MSGCTL
-            nr = 402; n[0] = first; n[1] = second; n[2] = ptr;
-            break;
-        case 21: // SHMAT
-            if (version == 1) {
-                *err = _EINVAL;
-                return false;
-            }
-            nr = 397; n[0] = first; n[1] = ptr; n[2] = second;
-            *after_shmat = third;
-            break;
-        case 22: // SHMDT
-            nr = 398; n[0] = ptr;
-            break;
-        case 23: // SHMGET
-            nr = 395; n[0] = first; n[1] = second; n[2] = third;
-            break;
-        case 24: // SHMCTL
-            nr = 396; n[0] = first; n[1] = second; n[2] = ptr;
-            break;
-        default:
-            return false;
-    }
-    cpu->ppc64_gpr[0] = nr;
-    for (int i = 0; i < 6; i++)
-        cpu->ppc64_gpr[3 + i] = n[i];
-    return true;
-}
-
-// `sc`. Linux's system_call_exception, as far as it is powerpc's own: the
-// number and the arguments as the guest left them are kept (orig_gpr3 for a
-// restart), the two calls whose shape is powerpc's alone are reshaped before
-// the common dispatch and put back after it.
+// `sc`. orig_gpr3 is for a restart, as Linux's.
 static void handle_ppc64_syscall_interrupt(struct cpu_state *cpu) {
     if (current->abi != GUEST_ABI_PPC64) {
         printk("ERROR: %d(%s) ppc64 sc in non-ppc64 task\n", current->pid, current->comm);
@@ -1169,62 +1219,7 @@ static void handle_ppc64_syscall_interrupt(struct cpu_state *cpu) {
         return;
     }
     cpu->ppc64_orig_gpr3 = cpu->ppc64_gpr[3];
-    qword_t nr = cpu->ppc64_gpr[0];
-    qword_t saved[7];
-    saved[0] = cpu->ppc64_gpr[0];
-    for (int i = 0; i < 6; i++)
-        saved[1 + i] = cpu->ppc64_gpr[3 + i];
-    qword_t pc = cpu->ppc64_pc;
-
-    if (nr == 117) {
-        guest_addr_t after_shmat;
-        int err;
-        if (!ppc64_ipc_rewrite(cpu, &after_shmat, &err)) {
-            ppc64_syscall_result_qword(cpu, (qword_t) (sqword_t) err);
-            return;
-        }
-        handle_syscall_interrupt(cpu);
-        bool restarting = cpu->ppc64_pc != pc;
-        cpu->ppc64_gpr[0] = saved[0];
-        for (int i = restarting ? 0 : 1; i < 6; i++)
-            cpu->ppc64_gpr[3 + i] = saved[1 + i];
-        if (!restarting && after_shmat != 0 && !(cpu->ppc64_cr[0] & PPC64_CR_SO)) {
-            qword_t addr = cpu->ppc64_gpr[3];
-            if (user_put(after_shmat, addr))
-                ppc64_syscall_result_qword(cpu, (qword_t) (sqword_t) _EFAULT);
-            else
-                ppc64_syscall_result_qword(cpu, 0);
-        }
-        return;
-    }
-
-    // _llseek(fd, high, low, result, whence), which musl uses for lseek
-    // wherever it is defined: lseek, and the offset stored through result.
-    if (nr == 140) {
-        guest_addr_t result_addr = cpu->ppc64_gpr[6];
-        cpu->ppc64_gpr[0] = 19;
-        cpu->ppc64_gpr[4] = (saved[2] << 32) | (saved[3] & 0xffffffff);
-        cpu->ppc64_gpr[5] = saved[5];
-        handle_syscall_interrupt(cpu);
-        bool restarting = cpu->ppc64_pc != pc;
-        cpu->ppc64_gpr[0] = saved[0];
-        for (int i = restarting ? 0 : 1; i < 6; i++)
-            cpu->ppc64_gpr[3 + i] = saved[1 + i];
-        if (!restarting && !(cpu->ppc64_cr[0] & PPC64_CR_SO)) {
-            qword_t offset = cpu->ppc64_gpr[3];
-            if (user_put(result_addr, offset))
-                ppc64_syscall_result_qword(cpu, (qword_t) (sqword_t) _EFAULT);
-            else
-                ppc64_syscall_result_qword(cpu, 0);
-        }
-        return;
-    }
-
     handle_syscall_interrupt(cpu);
-
-    // fcntl(F_GETFL) answers in powerpc's open flags.
-    if (nr == 55 && saved[2] == 3 && cpu->ppc64_pc == pc && !(cpu->ppc64_cr[0] & PPC64_CR_SO))
-        cpu->ppc64_gpr[3] = internal_to_ppc64_open_flags((dword_t) cpu->ppc64_gpr[3]);
 }
 
 static void handle_riscv64_syscall_interrupt(struct cpu_state *cpu) {
@@ -1388,7 +1383,8 @@ static void note_missing_syscall(const struct cpu_state *cpu,
 }
 
 static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_dispatch *dispatch,
-        qword_t syscall_num);
+        qword_t syscall_num, const struct ppc64_call_end *end);
+static void syscall_exit_stop(struct cpu_state *cpu);
 
 void handle_syscall_interrupt(struct cpu_state *cpu) {
     // A pending restart ends here. Its cancellation (receive_signal) only means
@@ -1486,15 +1482,37 @@ void handle_syscall_interrupt(struct cpu_state *cpu) {
     // register is also the first argument's, and a call that writes no result
     // (a restart) leaves it: one that held -ENOSYS already says nothing.
     sqword_t before = syscall_result_read(cpu, dispatch->abi);
+    struct ppc64_call_end end = {PPC64_END_NONE, 0};
+    if (dispatch->abi == GUEST_ABI_PPC64) {
+        int err = ppc64_call_begin(cpu, &end);
+        if (err < 0) {
+            dispatch->syscall_result(cpu, err);
+            syscall_exit_stop(cpu);
+            return;
+        }
+    }
     unsigned held = fd_hold_begin();
-    run_guest_syscall(cpu, dispatch, syscall_num);
+    run_guest_syscall(cpu, dispatch, syscall_num, &end);
     fd_hold_end(held);
     if (unlikely(syscall_result_read(cpu, dispatch->abi) == _ENOSYS) && before != _ENOSYS)
         note_missing_syscall(cpu, dispatch, syscall_num);
 }
 
+// The exit stop of a call that is to run again.
+static void syscall_exit_stop(struct cpu_state *cpu) {
+    if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
+            current->ptrace.syscall_stopped)
+        ptrace_syscall_stop(cpu);
+}
+
+// The end of a call that has its answer.
+static void syscall_exit(struct cpu_state *cpu, const struct ppc64_call_end *end) {
+    ppc64_call_finish(cpu, end);
+    syscall_exit_stop(cpu);
+}
+
 static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_dispatch *dispatch,
-        qword_t syscall_num) {
+        qword_t syscall_num, const struct ppc64_call_end *end) {
     qword_t raw_args[6];
     dword_t args[6];
     if (syscall_num >= dispatch->num_syscalls) {
@@ -1512,6 +1530,7 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
         printk("ERROR: %d(%s) missing %s syscall %d\n",
                current->pid, current->comm, dispatch->name, (int) syscall_num);
         dispatch->syscall_result(cpu, _ENOSYS);
+        syscall_exit(cpu, end);
         return;
     }
 
@@ -1519,6 +1538,7 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
     if (syscall == NULL) {
         log_stub_syscall(cpu, dispatch, (unsigned) syscall_num, "missing");
         dispatch->syscall_result(cpu, syscall_stub());
+        syscall_exit(cpu, end);
         return;
     }
     if (syscall_is_logged_stub(syscall))
@@ -1542,9 +1562,7 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
         amd64_tracked_write_trace(syscall_num, raw_args, result);
         amd64_enomem_syscall_trace(syscall_num, raw_args, result);
         amd64_tracked_proc_trace_exit(syscall_num, raw_args, result);
-        if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
-                current->ptrace.syscall_stopped)
-            ptrace_syscall_stop(cpu);
+        syscall_exit(cpu, end);
         return;
     }
     if (dispatch->numbering == GUEST_ABI_AMD64 &&
@@ -1609,9 +1627,7 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
                     (freeze_restart && cgroup_freeze_wanted());
             }
             prepare_syscall_restart(cpu, dispatch, syscall_num, raw_args[0]);
-            if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
-                    current->ptrace.syscall_stopped)
-                ptrace_syscall_stop(cpu);
+            syscall_exit_stop(cpu);
             return;
         }
         amd64_trace_track_child(syscall_num, result);
@@ -1624,16 +1640,12 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
         amd64_tracked_write_trace(syscall_num, raw_args, result);
         amd64_enomem_syscall_trace(syscall_num, raw_args, result);
         amd64_tracked_proc_trace_exit(syscall_num, raw_args, result);
-        if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
-                current->ptrace.syscall_stopped)
-            ptrace_syscall_stop(cpu);
+        syscall_exit(cpu, end);
         return;
     }
     if ((dispatch->abi == GUEST_ABI_ARM64 || dispatch->abi == GUEST_ABI_RISCV64) &&
             handle_asm_generic_native_syscall(cpu, syscall_num, raw_args)) {
-        if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
-                current->ptrace.syscall_stopped)
-            ptrace_syscall_stop(cpu);
+        syscall_exit(cpu, end);
         return;
     }
     // A call AOK does not have looks at none of its arguments, and answers ENOSYS (or
@@ -1651,9 +1663,7 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
                (unsigned long long) raw_args[4], (unsigned long long) raw_args[5]);
         // Not SIGSYS, for the reason given above for a number out of range.
         dispatch->syscall_result(cpu, _ENOSYS);
-        if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
-                current->ptrace.syscall_stopped)
-            ptrace_syscall_stop(cpu);
+        syscall_exit(cpu, end);
         return;
     }
 
@@ -1666,9 +1676,7 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
     // result to look for a restart in (kernel/signal.h).
     if (unlikely(dispatch->numbering == GUEST_ABI_I386 && result == 0 &&
                 syscall_is_sigreturn(dispatch->numbering, syscall_num))) {
-        if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
-                current->ptrace.syscall_stopped)
-            ptrace_syscall_stop(cpu);
+        syscall_exit(cpu, end);
         STRACE(" = sigreturn\n");
         return;
     }
@@ -1695,9 +1703,7 @@ static void run_guest_syscall(struct cpu_state *cpu, const struct syscall_abi_di
         return;
     }
     dispatch->syscall_result(cpu, result);
-    if (current->ptrace.traced && current->ptrace.stop_at_syscall &&
-            current->ptrace.syscall_stopped)
-        ptrace_syscall_stop(cpu);
+    syscall_exit(cpu, end);
     STRACE(" = 0x%x\n", result);
 }
 

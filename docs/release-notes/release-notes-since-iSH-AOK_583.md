@@ -62,3 +62,10 @@
   TAR, or the PPR, DSCR or PVR register was killed with "Illegal instruction"; they all work
   now, and `gdb` can read and set the first three. The processor's record that a vector
   sum was clipped (VSCR's SAT bit) is kept too; it always read as "no".
+- **`strace`, `gdb` and seccomp filters see the calls a ppc64le program makes.** Two calls
+  that Alpine's C library uses for shared memory, semaphores, message queues and seeking
+  (`ipc` and `_llseek`) were shown as other calls, and a filter that refused them did
+  nothing. A tracer also saw another processor's flags from `fcntl(F_GETFL)`.
+- **Single-precision multiply-and-add is exact on ppc64le.** Now and then the last bit of a
+  sum was wrong, because it was rounded twice, and the negated forms rounded the wrong way
+  in the modes that round up or down.

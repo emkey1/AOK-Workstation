@@ -248,6 +248,16 @@ fbits fnabs, op_fnabs
 // fnmsub negate the rounded result, but not a NaN, as POWER does (the
 // host's fnmadd would round the negated value, which differs in the
 // directed rounding modes).
+//
+// The single ones are done in double and rounded again, which is wrong where
+// the double is halfway between two singles and the exact sum was not: the
+// second rounding cannot see which side it came from. Such a double (its low
+// 28 bits are 0, and the one above them is not) is taken again toward -inf and
+// +inf; if those differ, the sum lies between them, one of them is this
+// double, and the other rounds as the sum does, in every mode. So is any with
+// those bits 0 among a single's denormals, where halfway is higher up and the
+// second rounding also has to see that the result is inexact, to say
+// underflow.
 .macro fma name, op, neg, single
 .gadget \name
     ldp x9, x10, [_ip]
@@ -256,13 +266,21 @@ fbits fnabs, op_fnabs
     ldr d1, [_cpu, x11]
     ldr d2, [_cpu, x12]
     \op d3, d0, d1, d2
-    .if \neg
     fcmp d3, d3
-    b.vs 1f
-    fneg d3, d3
-1:
+    b.vs 6f
+    .if \single
+    fmov x13, d3
+    tst x13, #0x0fffffff
+    b.eq 7f
+8:  fcvt s3, d3
+    fcvt d3, s3
     .endif
-    // NaN operands: A's, then B's (the addend), then C's
+    .if \neg
+    fneg d3, d3
+    .endif
+    str d3, [_cpu, x9]
+    gret 4
+6:  // a NaN operand, quieted: A's, then B's (the addend), then C's
     fcmp d1, d1
     b.vc 3f
     fadd d3, d1, d1
@@ -279,6 +297,27 @@ fbits fnabs, op_fnabs
     .endif
     str d3, [_cpu, x9]
     gret 4
+    .if \single
+7:  lsl x14, x13, #1
+    cbz x14, 8b                         // 0
+    lsr x14, x14, #53
+    cmp x14, #(1023 - 126)
+    b.ls 1f                             // a denormal single, or the least normal
+    tbz x13, #28, 8b
+1:  mrs x14, fpcr
+    and x15, x14, #~(3 << 22)
+    orr x15, x15, #(2 << 22)            // RMode: toward -inf
+    msr fpcr, x15
+    fmadd d4, d0, d1, d2
+    eor x15, x15, #(3 << 22)            // toward +inf
+    msr fpcr, x15
+    fmadd d5, d0, d1, d2
+    msr fpcr, x14
+    fmov x15, d4
+    cmp x13, x15
+    fcsel d3, d5, d4, eq
+    b 8b
+    .endif
 .endm
 // a*c + b, a*c - b
 .macro op_madd d, a, c, b
