@@ -1654,6 +1654,144 @@ vquad vsubecuq, 4, 1, 1
 vupkpx vupkhpx, sxtl2, 8h
 vupkpx vupklpx, sxtl, 4h
 
+// ---- vector crypto ---------------------------------------------------------------
+// AES: the state's byte 0 is the register's first, which is a V register's
+// last here, so the state is turned round before the host's instruction and
+// after it. The host's xors a key in before the round where POWER does after:
+// it gets a key of zeros, and vb is xored in when POWER would.
+.arch_extension aes
+.macro turn v
+    rev64 \v\().16b, \v\().16b
+    ext \v\().16b, \v\().16b, \v\().16b, #8
+.endm
+.macro aes name, op, mix, mix_after
+.gadget \name
+    v3_in
+    movi v2.16b, #0
+    turn v0
+    \op v0.16b, v2.16b
+    .ifnb \mix
+    .if \mix_after                       // vncipher mixes the key in too
+    turn v1
+    eor v0.16b, v0.16b, v1.16b
+    .endif
+    \mix v0.16b, v0.16b
+    .endif
+    turn v0
+    .if \mix_after == 0
+    eor v0.16b, v0.16b, v1.16b
+    .endif
+    str q0, [_cpu, x9]
+    gret 3
+.endm
+aes vcipher, aese, aesmc, 0
+aes vcipherlast, aese, , 0
+aes vncipher, aesd, aesimc, 1
+aes vncipherlast, aesd, , 0
+// vsbox: each byte through the S-box, which aese does after a ShiftRows of the
+// bytes; they are put where that takes them back from. [vt][va]
+.gadget vsbox
+    ldp x9, x10, [_ip]
+    ldr q0, [_cpu, x10]
+    ldr q1, 1f
+    movi v2.16b, #0
+    tbl v0.16b, {v0.16b}, v1.16b
+    aese v0.16b, v2.16b
+    str q0, [_cpu, x9]
+    gret 2
+    .balign 16
+1:  .byte 0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3
+
+// vshasigmaw, vshasigmad: SHA-2's four functions, small ones for ST = 0 and
+// large for 1, sigma-0 or -1 for each element by its bit of SIX. [vt][va], the
+// same function for every element, or [vt][va][mask], sigma-1's elements set
+// in the mask's bytes.
+.macro rotr to, from, by, arr, bits
+    ushr \to\().\arr, \from\().\arr, #\by
+    sli \to\().\arr, \from\().\arr, #(\bits - \by)
+.endm
+.macro sigma to, arr, bits, a, b, c, large // of v0, by way of v3 and v4
+    rotr \to, v0, \a, \arr, \bits
+    rotr v3, v0, \b, \arr, \bits
+    .if \large
+    rotr v4, v0, \c, \arr, \bits
+    .else
+    ushr v4.\arr, v0.\arr, #\c
+    .endif
+    eor \to\().16b, \to\().16b, v3.16b
+    eor \to\().16b, \to\().16b, v4.16b
+.endm
+.macro vshasigma name, arr, bits, large, a0, b0, c0, a1, b1, c1
+.gadget \name\()0
+    ldp x9, x10, [_ip]
+    ldr q0, [_cpu, x10]
+    sigma v1, \arr, \bits, \a0, \b0, \c0, \large
+    str q1, [_cpu, x9]
+    gret 2
+.gadget \name\()1
+    ldp x9, x10, [_ip]
+    ldr q0, [_cpu, x10]
+    sigma v1, \arr, \bits, \a1, \b1, \c1, \large
+    str q1, [_cpu, x9]
+    gret 2
+.gadget \name\()_mixed
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    ldr q0, [_cpu, x10]
+    sigma v1, \arr, \bits, \a0, \b0, \c0, \large
+    sigma v2, \arr, \bits, \a1, \b1, \c1, \large
+    fmov d5, x11
+    sxtl v5.8h, v5.8b                   // a byte of the mask for each halfword
+    bsl v5.16b, v2.16b, v1.16b
+    str q5, [_cpu, x9]
+    gret 3
+.endm
+vshasigma vshasigmaw_s, 4s, 32, 0, 7, 18, 3, 17, 19, 10
+vshasigma vshasigmaw_l, 4s, 32, 1, 2, 13, 22, 6, 11, 25
+vshasigma vshasigmad_s, 2d, 64, 0, 1, 8, 7, 19, 61, 6
+vshasigma vshasigmad_l, 2d, 64, 1, 28, 34, 39, 14, 18, 41
+
+// vpmsum: the carryless products of the elements, each pair of them xored
+// into an element of twice the size. A 64-bit product of two elements with
+// zeros between them has the products of the like ones apart, and is used for
+// the halfwords and words, which the host has no instruction for.
+.gadget vpmsumb
+    v3_in
+    pmull v2.8h, v0.8b, v1.8b
+    pmull2 v3.8h, v0.16b, v1.16b
+    uzp1 v0.8h, v2.8h, v3.8h
+    uzp2 v1.8h, v2.8h, v3.8h
+    eor v0.16b, v0.16b, v1.16b
+    str q0, [_cpu, x9]
+    gret 3
+.macro vpmsum name, even, arr, by
+.gadget \name
+    v3_in
+    movi \even
+    and v2.16b, v0.16b, v4.16b
+    and v3.16b, v1.16b, v4.16b
+    ushr v0.\arr, v0.\arr, #\by
+    ushr v1.\arr, v1.\arr, #\by
+    pmull v4.1q, v2.1d, v3.1d
+    pmull2 v5.1q, v2.2d, v3.2d
+    pmull v6.1q, v0.1d, v1.1d
+    pmull2 v7.1q, v0.2d, v1.2d
+    eor v4.16b, v4.16b, v6.16b
+    eor v5.16b, v5.16b, v7.16b
+    uzp1 v0.\arr, v4.\arr, v5.\arr
+    str q0, [_cpu, x9]
+    gret 3
+.endm
+vpmsum vpmsumh, "v4.2d, #0x0000ffff0000ffff", 4s, 16
+vpmsum vpmsumw, "v4.2d, #0x00000000ffffffff", 2d, 32
+.gadget vpmsumd
+    v3_in
+    pmull v2.1q, v0.1d, v1.1d
+    pmull2 v3.1q, v0.2d, v1.2d
+    eor v0.16b, v2.16b, v3.16b
+    str q0, [_cpu, x9]
+    gret 3
+
 // ---- VMX floating point ---------------------------------------------------------
 // The VMX (AltiVec) float instructions round to nearest whatever FPSCR[RN]
 // says, flush denormal operands and results to zero while VSCR[NJ] is set

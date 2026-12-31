@@ -358,8 +358,8 @@ static qword_t exec_hwcap(void) {
             hwcap |= 1u << ('v' - 'a');
     }
     // ppc64: PPC_FEATURE_32|64|ALTIVEC|FPU|MMU|ARCH_2_05|ARCH_2_06|VSX|
-    // TRUE_LE, and in AT_HWCAP2 ARCH_2_07|ISEL: a POWER8 without DFP, HTM,
-    // the crypto ops, TAR, EBB or scv, which the gadgets do not have.
+    // TRUE_LE, and in AT_HWCAP2 ARCH_2_07|ISEL|VEC_CRYPTO: a POWER8 without
+    // DFP, HTM, TAR, EBB or scv, which the gadgets do not have.
     if (current->abi == GUEST_ABI_PPC64)
         hwcap = 0x80000000u | 0x40000000u | 0x10000000u | 0x08000000u |
                 0x04000000u | 0x00001000u | 0x00000100u | 0x00000080u |
@@ -379,7 +379,7 @@ static qword_t exec_hwcap2(void) {
     if (current->abi == GUEST_ABI_AMD64 && (cpuid_leaf7_ebx_features() & 1))
         hwcap2 = 1u << 1;
     if (current->abi == GUEST_ABI_PPC64)
-        hwcap2 = 0x80000000u | 0x08000000u;
+        hwcap2 = 0x80000000u | 0x08000000u | 0x02000000u;
     return hwcap2;
 }
 

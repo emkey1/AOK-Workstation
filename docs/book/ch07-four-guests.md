@@ -300,9 +300,9 @@ Experimental (Chapter 30). It has the other guests' speed work — calls return
 through the return cache, libc's string functions go through HLE (Chapter 8), and
 common pairs of gadgets are fused (Chapter 6) — but no specialised gadgets; nor
 is there anything of ISA 3.0, so a distribution built for POWER9 (RHEL 9,
-Ubuntu 24.04 and later) dies on `SIGILL`. The vector crypto instructions are
-missing too, and withheld from `AT_HWCAP2`, so OpenSSL takes its VMX paths. And
-everything was checked against qemu; nothing has yet met a POWER machine.
+Ubuntu 24.04 and later) dies on `SIGILL`. POWER8's vector crypto is there since
+583, on the host's own AES and carryless-multiply instructions, so OpenSSL uses
+it. And everything was checked against qemu; nothing has yet met a POWER machine.
 
 ## 7.7 The bring-up recipe
 

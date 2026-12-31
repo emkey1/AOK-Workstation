@@ -9,8 +9,9 @@ vslb vslh vslw vsld vsrb vsrh vsrw vsrd vsrab vsrah vsraw vsrad vrlb vrlh vrlw v
 vmrglw vcmpequb vcmpequh vcmpequw vcmpequd vcmpgtub vcmpgtuh vcmpgtuw vcmpgtud vcmpgtsb vcmpgtsh vcmpgtsw vcmpgtsd
 vslo vsro vsl vsr vbpermq vmuleub vmuloub vmuleuh vmulouh vmuleuw vmulouw vmulesb vmulosb vmulesh vmulosh vmulesw
 vmulosw vpkuhum vpkuwum vpkudum vpkshss vpkswss vpksdss vpkshus vpkswus vpksdus vpkuhus vpkuwus vpkudus vsumsws
-vsum2sws vsum4ubs vsum4sbs vsum4shs vpkpx vadduqm vsubuqm vaddcuq vsubcuq vaddcuw vsubcuw vmrgew vmrgow vmaxsd vmaxud vminsd vminud'''.split()
-V2 = 'vupkhsb vupklsb vupkhsh vupklsh vupkhsw vupklsw vpopcntb vpopcnth vpopcntw vpopcntd vclzb vclzh vclzw vclzd vgbbd vupkhpx vupklpx'.split()
+vsum2sws vsum4ubs vsum4sbs vsum4shs vpkpx vadduqm vsubuqm vaddcuq vsubcuq vaddcuw vsubcuw vmrgew vmrgow vmaxsd vmaxud vminsd vminud
+vcipher vcipherlast vncipher vncipherlast vpmsumb vpmsumh vpmsumw vpmsumd'''.split()
+V2 = 'vupkhsb vupklsb vupkhsh vupklsh vupkhsw vupklsw vpopcntb vpopcnth vpopcntw vpopcntd vclzb vclzh vclzw vclzd vgbbd vupkhpx vupklpx vsbox'.split()
 V4 = '''vperm vsel vpermxor vmhaddshs vmhraddshs vmladduhm vmsumubm vmsummbm vmsumuhm vmsumuhs vmsumshm vmsumshs
 vaddeuqm vaddecuq vsubeuqm vsubecuq'''.split()
 X3 = '''xxland xxlandc xxlor xxlxor xxlnor xxlorc xxlnand xxleqv xxmrghw xxmrglw xvadddp xvaddsp xvsubdp xvsubsp
@@ -52,6 +53,10 @@ for op in V2:
     w('    __asm__ volatile(LD "%s 3,1\\n\\tstvx 3,0,%%3" IN); P("%s");\n' % (op, op))
 for op in V4:
     w('    __asm__ volatile(LD "%s 3,0,1,2\\n\\tstvx 3,0,%%3" IN); P("%s");\n' % (op, op))
+for op in ['vshasigmaw', 'vshasigmad']:
+    for st in range(2):
+        for six in range(16):
+            w('    __asm__ volatile(LD "%s 3,1,%d,%d\\n\\tstvx 3,0,%%3" IN); P("%s,%d,%d");\n' % (op, st, six, op, st, six))
 for sh in range(16):
     w('    __asm__ volatile(LD "vsldoi 3,0,1,%d\\n\\tstvx 3,0,%%3" IN); P("vsldoi%d");\n' % (sh, sh))
 for u in range(16):

@@ -63,8 +63,8 @@ interpreter, no C core).
 
 - **ELF:** `EM_PPC64` (21), ELFCLASS64, EI_DATA LSB, e_flags ABI 2.
 - **auxv:** AT_HWCAP = 32|64|FPU|MMU|ALTIVEC|VSX|ARCH_2_05|ARCH_2_06|TRUE_LE,
-  AT_HWCAP2 = ARCH_2_07 (no HTM, no SCV, no crypto until those gadgets
-  exist), AT_PLATFORM "power8", AT_BASE_PLATFORM, AT_DCACHEBSIZE /
+  AT_HWCAP2 = ARCH_2_07|ISEL|VEC_CRYPTO (no HTM, no SCV until those
+  gadgets exist), AT_PLATFORM "power8", AT_BASE_PLATFORM, AT_DCACHEBSIZE /
   AT_ICACHEBSIZE / AT_UCACHEBSIZE 128 (glibc's memset uses `dcbz` by it),
   AT_IGNOREPPC entries as Linux writes them.
 - **Syscalls:** `sc`; r0 = number, r3-r8 = arguments, r3 = result. An

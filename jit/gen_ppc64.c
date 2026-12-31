@@ -80,7 +80,7 @@
     _(vmrghb) _(vmrghh) _(vmrghw) _(vmrglb) _(vmrglh) _(vmrglw) \
     _(xxsel) _(vperm) _(xxpermdi) _(vmov) _(vconst) _(vspltb) _(vsplth) _(vspltw) \
     _(xvnegdp) _(xvabsdp) _(xvnabsdp) _(cr6) _(vgbbd) _(vslo) _(vsro) _(vsl) _(vsr) _(mfvscr) _(mtvscr) _(vbpermq) \
-    _(vmuleub) _(vmuloub) _(vmuleuh) _(vmulouh) _(vmuleuw) _(vmulouw) _(vmulesb) _(vmulosb) _(vmulesh) _(vmulosh) _(vmulesw) _(vmulosw) _(vpkuhum) _(vpkuwum) _(vpkudum) _(vpkshss) _(vpkswss) _(vpksdss) _(vpkshus) _(vpkswus) _(vpksdus) _(vpkuhus) _(vpkuwus) _(vpkudus) _(vsumsws) _(vsum2sws) _(vsum4ubs) _(vsum4sbs) _(vsum4shs) _(vmhaddshs) _(vmhraddshs) _(vmladduhm) _(vmsumubm) _(vmsummbm) _(vmsumuhm) _(vmsumuhs) _(vmsumshm) _(vmsumshs) _(vaddcuq) _(vsubcuq) _(vaddeuqm) _(vaddecuq) _(vsubeuqm) _(vsubecuq) _(vpermxor) _(vpkpx) _(vupkhpx) _(vupklpx) _(vadduqm) _(vsubuqm) _(vaddcuw) _(vsubcuw) _(vmrgew) _(vmrgow) _(vmaxsd) _(vmaxud) _(vminsd) _(vminud) _(vrld) _(vupkhsb) _(vupklsb) _(vupkhsh) _(vupklsh) _(vupkhsw) _(vupklsw) _(vpopcntb) _(vpopcnth) _(vpopcntw) _(vpopcntd) _(vclzb) _(vclzh) _(vclzw) _(vclzd) \
+    _(vmuleub) _(vmuloub) _(vmuleuh) _(vmulouh) _(vmuleuw) _(vmulouw) _(vmulesb) _(vmulosb) _(vmulesh) _(vmulosh) _(vmulesw) _(vmulosw) _(vpkuhum) _(vpkuwum) _(vpkudum) _(vpkshss) _(vpkswss) _(vpksdss) _(vpkshus) _(vpkswus) _(vpksdus) _(vpkuhus) _(vpkuwus) _(vpkudus) _(vsumsws) _(vsum2sws) _(vsum4ubs) _(vsum4sbs) _(vsum4shs) _(vmhaddshs) _(vmhraddshs) _(vmladduhm) _(vmsumubm) _(vmsummbm) _(vmsumuhm) _(vmsumuhs) _(vmsumshm) _(vmsumshs) _(vaddcuq) _(vsubcuq) _(vaddeuqm) _(vaddecuq) _(vsubeuqm) _(vsubecuq) _(vpermxor) _(vpkpx) _(vupkhpx) _(vupklpx) _(vcipher) _(vcipherlast) _(vncipher) _(vncipherlast) _(vsbox) _(vpmsumb) _(vpmsumh) _(vpmsumw) _(vpmsumd) _(vshasigmaw_s0) _(vshasigmaw_s1) _(vshasigmaw_s_mixed) _(vshasigmaw_l0) _(vshasigmaw_l1) _(vshasigmaw_l_mixed) _(vshasigmad_s0) _(vshasigmad_s1) _(vshasigmad_s_mixed) _(vshasigmad_l0) _(vshasigmad_l1) _(vshasigmad_l_mixed) _(vadduqm) _(vsubuqm) _(vaddcuw) _(vsubcuw) _(vmrgew) _(vmrgow) _(vmaxsd) _(vmaxud) _(vminsd) _(vminud) _(vrld) _(vupkhsb) _(vupklsb) _(vupkhsh) _(vupklsh) _(vupkhsw) _(vupklsw) _(vpopcntb) _(vpopcnth) _(vpopcntw) _(vpopcntd) _(vclzb) _(vclzh) _(vclzw) _(vclzd) \
     _(xvadddp) _(xvaddsp) _(xvsubdp) _(xvsubsp) _(xvmuldp) _(xvmulsp) _(xvdivdp) _(xvdivsp) _(xvmaxdp) _(xvmaxsp) _(xvmindp) _(xvminsp) _(xvcmpeqdp) _(xvcmpeqsp) _(xvcmpgtdp) _(xvcmpgtsp) _(xvcmpgedp) _(xvcmpgesp) _(xvcpsgndp) _(xvcpsgnsp) _(xvmaddadp) _(xvmaddmdp) _(xvmaddasp) _(xvmaddmsp) _(xvmsubadp) _(xvmsubmdp) _(xvmsubasp) _(xvmsubmsp) _(xvnmaddadp) _(xvnmaddmdp) _(xvnmaddasp) _(xvnmaddmsp) _(xvnmsubadp) _(xvnmsubmdp) _(xvnmsubasp) _(xvnmsubmsp) _(xvsqrtdp) _(xvsqrtsp) _(xvabssp) _(xvnegsp) _(xvnabssp) _(xvrdpi) _(xvrdpiz) _(xvrdpip) _(xvrdpim) _(xvrdpic) _(xvrspi) _(xvrspiz) _(xvrspip) _(xvrspim) _(xvrspic) _(xvcvsxwsp) _(xvcvuxwsp) _(xvcvspsxws) _(xvcvspuxws) _(xvcvsxddp) _(xvcvuxddp) _(xvcvdpsxds) _(xvcvdpuxds) _(xvredp) _(xvresp) _(xvrsqrtedp) _(xvrsqrtesp) _(xvcvspdp) _(xvcvsxwdp) _(xvcvuxwdp) _(xvcvdpsp) _(xvcvdpsxws) \
     _(vsldoi1) _(vsldoi2) _(vsldoi3) _(vsldoi4) _(vsldoi5) _(vsldoi6) _(vsldoi7) _(vsldoi8) \
     _(vsldoi9) _(vsldoi10) _(vsldoi11) _(vsldoi12) _(vsldoi13) _(vsldoi14) _(vsldoi15)
@@ -1153,6 +1153,38 @@ static int gen_vmx(struct gen_state *state, uint32_t insn) {
         case 384: g = G(vaddcuw); goto v3;
         case 1408: g = G(vsubcuw); goto v3;
         case 1932: g = G(vmrgew); goto v3;
+        case 1288: g = G(vcipher); goto v3;
+        case 1289: g = G(vcipherlast); goto v3;
+        case 1352: g = G(vncipher); goto v3;
+        case 1353: g = G(vncipherlast); goto v3;
+        case 1480: two(state, G(vsbox), vsr(vt), vsr(va)); return 1;
+        case 1032: g = G(vpmsumb); goto v3;
+        case 1096: g = G(vpmsumh); goto v3;
+        case 1160: g = G(vpmsumw); goto v3;
+        case 1224: g = G(vpmsumd); goto v3;
+        case 1666: case 1730: { // vshasigmaw, vshasigmad: ST, SIX in vb's place
+            const unsigned long sigma[2][2][3] = {
+                {{G(vshasigmaw_s0), G(vshasigmaw_s1), G(vshasigmaw_s_mixed)},
+                 {G(vshasigmaw_l0), G(vshasigmaw_l1), G(vshasigmaw_l_mixed)}},
+                {{G(vshasigmad_s0), G(vshasigmad_s1), G(vshasigmad_s_mixed)},
+                 {G(vshasigmad_l0), G(vshasigmad_l1), G(vshasigmad_l_mixed)}}};
+            bool dword = ppc_vxo11(insn) == 1730;
+            const unsigned long *of = sigma[dword][ppc_rb(insn) >> 4];
+            // SIX has a bit for each word, the last one's lowest; a doubleword
+            // goes by its first word's. In the mask a word is two bytes.
+            unsigned six = ppc_rb(insn) & 15;
+            uint64_t mask = 0;
+            if (dword)
+                mask = (six & 2 ? 0xffffffffULL : 0) | (six & 8 ? 0xffffffffULL << 32 : 0);
+            else
+                for (unsigned i = 0; i < 4; i++)
+                    mask |= six >> i & 1 ? 0xffffULL << (16 * i) : 0;
+            if (mask == 0 || mask == UINT64_MAX)
+                two(state, of[mask != 0], vsr(vt), vsr(va));
+            else
+                three(state, of[2], vsr(vt), vsr(va), mask);
+            return 1;
+        }
         case 1676: g = G(vmrgow); goto v3;
         case 450: g = G(vmaxsd); goto v3;
         case 194: g = G(vmaxud); goto v3;

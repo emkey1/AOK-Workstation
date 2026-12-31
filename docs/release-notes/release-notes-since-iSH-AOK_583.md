@@ -53,3 +53,7 @@
 - **A crash near address zero is reported where it happened.** On arm64, riscv64 and
   ppc64le, a program that used a null pointer at an odd offset got a signal naming the wrong
   instruction and address, and one that catches such signals could be broken by it.
+- **Encryption is up to 30 times faster on ppc64le.** That processor's own AES, SHA-2 and
+  checksum instructions are there now, and OpenSSL uses them: AES-GCM, which most HTTPS
+  connections use, went from 19 to 571 MB/s on a Mac, AES-CBC from 36 to 268, and SHA-256
+  from 64 to 74. A program that used one of them used to die with "Illegal instruction".

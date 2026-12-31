@@ -240,10 +240,9 @@ direct encoding for a pleasantly regular architecture — and since 558 it has a
 `v` and finds every vector instruction illegal.
 
 ppc64le's (562) describes a POWER8, `AT_PLATFORM` `power8`: `AT_HWCAP` has
-AltiVec, VSX and the 2.05 and 2.06 architecture levels, `AT_HWCAP2` has 2.07
-and `isel`, and what the gadgets lack — decimal floating point, transactional
-memory, the vector crypto instructions, `scv` — is left out, so OpenSSL takes
-its VMX paths rather than POWER8's crypto ones. It is also the one guest whose
+AltiVec, VSX and the 2.05 and 2.06 architecture levels, `AT_HWCAP2` has 2.07,
+`isel` and, since 583, the vector crypto instructions, and what the gadgets
+lack — decimal floating point, transactional memory, `scv` — is left out. It is also the one guest whose
 aux vector carries cache block sizes, as Linux's powerpc does: glibc's
 `memset` reads `AT_DCACHEBSIZE` to clear with `dcbz`, 128 bytes at a time.
 
