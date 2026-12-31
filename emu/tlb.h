@@ -112,7 +112,11 @@ struct tlb {
 
 #define TLB_INDEX(addr) ((((addr >> PAGE_BITS) ^ (addr >> (PAGE_BITS + TLB_BITS)))) & (TLB_SIZE - 1))
 #define TLB_PAGE(addr) ((page_t) PAGE(addr) << PAGE_BITS)
-#define TLB_PAGE_EMPTY 1
+// No page, and no page with the low bits of an address either: the 64-bit
+// guests' probe leaves those that would make an access unaligned (at most 0xf)
+// in what it compares (jit/guest-*/gadgets.h). It was 1, and an unaligned
+// access at 0x39 found an empty entry to be its own.
+#define TLB_PAGE_EMPTY 0x800
 void tlb_refresh(struct tlb *tlb, struct mmu *mmu);
 void tlb_free(struct tlb *tlb);
 void tlb_flush(struct tlb *tlb);

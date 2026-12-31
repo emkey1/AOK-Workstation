@@ -47,3 +47,6 @@
   library's `memcpy`, `strlen` and twenty more itself, as it did for arm64 and riscv64. Copies
   of up to 64 bytes are quicker on all three: a sort takes about a tenth less time on Alpine
   arm64 and riscv64.
+- **A crash near address zero is reported where it happened.** On arm64, riscv64 and
+  ppc64le, a program that used a null pointer at an odd offset got a signal naming the wrong
+  instruction and address, and one that catches such signals could be broken by it.

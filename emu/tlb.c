@@ -549,9 +549,9 @@ void tlb_flush(struct tlb *tlb) {
     // code-write tracking flags, see tlb_handle_miss -- must be seen by then.
     tlb->mem_changes = atomic_load_explicit(&tlb->mmu->changes, memory_order_acquire);
     for (unsigned i = 0; i < TLB_SIZE; i++)
-        tlb->entries[i] = (struct tlb_entry) {.page = 1, .page_if_writable = 1};
+        tlb->entries[i] = (struct tlb_entry) {.page = TLB_PAGE_EMPTY, .page_if_writable = TLB_PAGE_EMPTY};
     for (unsigned v = 0; v < TLB_VICTIMS; v++)
-        tlb->victim[v] = (struct tlb_entry) {.page = 1, .page_if_writable = 1};
+        tlb->victim[v] = (struct tlb_entry) {.page = TLB_PAGE_EMPTY, .page_if_writable = TLB_PAGE_EMPTY};
     tlb->exec_ok_page = 0;
 }
 
@@ -761,7 +761,7 @@ __no_instrument void *tlb_handle_miss(struct tlb *tlb, guest_addr_t addr, int ty
     if (type == MEM_WRITE)
         tlb_ent->page_if_writable = tlb_ent->page;
     else
-        // 1 is not a valid page so this won't look like a hit
+        // not a valid page, so this won't look like a hit
         tlb_ent->page_if_writable = TLB_PAGE_EMPTY;
     tlb_ent->data_minus_addr = (uintptr_t) ptr - TLB_PAGE(addr);
 #if ENGINE_JIT

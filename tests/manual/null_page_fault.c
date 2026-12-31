@@ -24,6 +24,7 @@
 // path exists for: this must not be fixed by refusing to grow the stack.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -134,6 +135,61 @@ static int stack_growth_works(void) {
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+// The signal says which address it was, at every offset and size, aligned or
+// not. AOK's 64-bit guests marked an empty entry of the address cache with a
+// page number of 1, and compare an access's page with its low bits left in, so
+// that an unaligned one misses; at 0x39, say, two bytes matched the empty
+// entry, and the signal had the address of some instruction before the one
+// that faulted.
+static sigjmp_buf fault_back;
+static volatile uintptr_t fault_addr;
+static void on_fault(int sig, siginfo_t *info, void *context) {
+    (void) sig; (void) context;
+    fault_addr = (uintptr_t) info->si_addr;
+    siglongjmp(fault_back, 1);
+}
+
+static int access_at(uintptr_t addr, int size, enum access_kind kind) {
+    if (sigsetjmp(fault_back, 1) != 0)
+        return 1;
+    switch (size | (kind == DO_WRITE)) {
+        case 2: (void) *(volatile uint16_t *) addr; break;
+        case 3: *(volatile uint16_t *) addr = 1; break;
+        case 4: (void) *(volatile uint32_t *) addr; break;
+        case 5: *(volatile uint32_t *) addr = 1; break;
+        case 8: (void) *(volatile uint64_t *) addr; break;
+        case 9: *(volatile uint64_t *) addr = 1; break;
+    }
+    return 0;
+}
+
+static void check_fault_addresses(void) {
+    struct sigaction sa = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO}, old[2];
+    sigaction(SIGSEGV, &sa, &old[0]);
+    sigaction(SIGBUS, &sa, &old[1]);
+    unsigned char *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    check(page != MAP_FAILED, "a page to change");
+    unsigned wrong = 0;
+    for (int size = 2; size <= 8; size *= 2)
+        for (int kind = DO_READ; kind <= DO_WRITE; kind++)
+            for (uintptr_t addr = 0; addr < 72; addr++) {
+                // A change to the mappings empties the cache.
+                mprotect(page, 4096, addr % 2 ? PROT_READ : PROT_READ | PROT_WRITE);
+                fault_addr = 1;
+                int faulted = access_at(addr, size, (enum access_kind) kind);
+                // (Eight bytes are two accesses on a 32-bit machine, in either order.)
+                if (faulted && (fault_addr == addr || (size > (int) sizeof(long) && fault_addr == addr + 4)))
+                    continue;
+                if (wrong++ < 5)
+                    printf("  %d bytes %s at %#zx: %s, address %#zx\n", size, kind == DO_READ ? "read" : "written",
+                            (size_t) addr, faulted ? "a signal" : "no signal", (size_t) fault_addr);
+            }
+    check(wrong == 0, "a fault near NULL is reported at its address");
+    munmap(page, 4096);
+    sigaction(SIGSEGV, &old[0], NULL);
+    sigaction(SIGBUS, &old[1], NULL);
+}
+
 int main(int argc, char **argv) {
     test_init(argc, argv);
     alarm(test_watchdog_secs(120));
@@ -143,6 +199,8 @@ int main(int argc, char **argv) {
     check_faults(0x0, "NULL");
     check_faults(0x30, "NULL + 0x30");
     check_faults(0x38, "NULL + 0x38");
+
+    check_fault_addresses();
 
     // Everything under mmap_min_addr is off limits on Linux.
     check_faults(0x1000, "one page up");
