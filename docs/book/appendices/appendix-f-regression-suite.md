@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-912 C programs in `tests/manual/`, of which **846 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+914 C programs in `tests/manual/`, of which **848 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -445,6 +445,7 @@ does not say what it is for.
 | `posix_acl.c` | yes | posix_acl.c -- POSIX access control lists: what setfacl and getfacl do. |
 | `posix_timer_exec.c` | yes | POSIX timers (timer_create) do not survive execve. |
 | `posix_timer_fork.c` | yes | posix_timer_fork.c — POSIX timers (timer_create) must NOT be inherited across fork(). AOK's tgroup_copy shallow-copied the parent's posix_timers[]... |
+| `ppc64_fp_traps.c` | yes | ppc64: floating-point exceptions a program enables in FPSCR (VE OE UE ZE XE). With one enabled, what an instruction writes changes: nothing after... |
 | `ppc64_madd_single.c` | yes | ppc64le's single-precision multiply-adds round the exact sum once. AOK does them in double, where the sum of two singles' product and a third can... |
 | `ppc64_pair_fusion.c` | yes | ppc64_pair_fusion.c -- two instructions that follow each other do what they do apart. |
 | `ppc64_quadword.c` | yes | ppc64le's quadword accesses (lq, stq, lqarx, stqcx.), which a 16-byte atomic is made of with -mcpu=power8, and VSCR's SAT bit, which says that an... |
@@ -890,6 +891,7 @@ does not say what it is for.
 | `x86/sha_ni.c` | yes | The x86 SHA instructions (SHA1RNDS4, SHA1NEXTE, SHA1MSG1/2, SHA256RNDS2, SHA256MSG1/2): each against the pseudo-code of Intel's manual, which an... |
 | `x86/smc_patch_race.c` | yes | smc_patch_race -- code patched by another thread, the way HotSpot patches it, never runs as a mixture of old and new instruction bytes. |
 | `x86/sse_align_gp.c` | yes | Alignment-checked SSE memory operands from user mode, against what Linux does with them (measured on camd, an AMD x86-64 box running Linux 6.12,... |
+| `x86/sse_fp_traps.c` | yes | Unmasked SSE and AVX floating-point exceptions on the x86 guests: SIGFPE at the instruction, trap 19 (#XM), with nothing written -- no register,... |
 | `x86/sse_mmx_cvt.c` | yes | The MMX <-> SSE conversions, 0F 2A/2C/2D and 66 0F 2A/2C/2D: CVTPI2PS, CVTPI2PD, CVT(T)PS2PI and CVT(T)PD2PI, register and memory forms, on i386... |
 | `x86/sse_scalar.c` | yes | Scalar SSE arithmetic on the x86 engines: addsd/subsd/mulsd/divsd and the ss forms, register to register (xmm3 -> xmm6, xmm2 -> xmm5), over... |
 | `x86/x86_bt_mem_index.c` | yes | x86_bt_mem_index.c -- the bit index of BT/BTS/BTR/BTC on a memory operand. A register index is signed and reaches past the operand: the bit is at... |

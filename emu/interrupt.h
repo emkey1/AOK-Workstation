@@ -12,6 +12,10 @@
 // #MF: an x87 instruction that waits found an unmasked exception pending
 // (the status word's ES), jit/gadgets-aarch64/x87.S. SIGFPE.
 #define INT_MF 16
+// #XM: an SSE or AVX instruction raised an exception MXCSR does not mask
+// (jit/gadgets-aarch64/math/fp_traps.inc). SIGFPE. And ppc64's enabled
+// floating-point exceptions (jit/guest-ppc64/fp_traps.inc).
+#define INT_XM 19
 #define INT_DOUBLE 8 // interrupt during interrupt, i.e. interruptception
 #define INT_GPF 13
 #define INT_PF 14

@@ -47,10 +47,13 @@
 //  - RISC-V RMM (round to nearest, ties to max magnitude) has no FPCR encoding
 //    and runs as RNE in arithmetic; conversions that name it statically are
 //    exact (fcvta).
-//  - Exception traps (unmasked MXCSR exceptions, FPCR trap enables,
-//    feenableexcept) are not delivered. The arm64 enables read back as zero,
-//    as on hardware without trapping, so glibc's feenableexcept reports
-//    failure instead of silently not trapping.
+//  - The host never traps. An exception x86 unmasks in MXCSR, or POWER enables
+//    in FPSCR, is delivered all the same: the instructions of a process that
+//    has done so are translated with a check of what they raised
+//    (gadgets-aarch64/math/fp_traps.inc, guest-ppc64/fp_traps.inc). The
+//    arm64 enables read back as zero, as on hardware without trapping, so
+//    glibc's feenableexcept reports failure instead of silently not trapping;
+//    RISC-V has none.
 
 #include "emu/fpenv.h"
 #include "emu/cpu.h"
@@ -239,7 +242,7 @@ void fpenv_amd64_load_mxcsr(struct cpu_state *cpu) {
 
 // MRS/MSR FPCR and FPSR are gadgets (jit/guest-arm64/dpextra.S): what MSR FPCR
 // keeps is FPCR_GUEST, everything else reading back as zero -- the trap
-// enables (as on cores without FP trapping, Apple's included) and FEAT_AFP,
+// enables (as on Arm's own cores, which have no FP trapping) and FEAT_AFP,
 // which the guest is not told about.
 
 // ---- riscv64: fcsr ------------------------------------------------------------
@@ -389,12 +392,26 @@ void fpenv_enter(struct cpu_state *cpu, int abi) {
         host_fpsr_write(live & ~FPSR_FLAGS);
 }
 
+bool fpenv_unmasked(const struct cpu_state *cpu, int abi) {
+    if (abi == GUEST_ABI_I386 || abi == GUEST_ABI_AMD64)
+        return (cpu->mxcsr & 0x1f80) != 0x1f80;
+    if (abi == GUEST_ABI_PPC64)
+        return (cpu->ppc64_fpscr & 0xf8) != 0;
+    return false;
+}
+
 void fpenv_host_default(void) {
     host_install_default();
 }
 
 void fpenv_exit(struct cpu_state *cpu, int abi) {
     uint64_t f = host_fpsr_read() & FPSR_FLAGS;
+    if (unlikely(cpu->mxcsr_held != 0)) {
+        // A fault inside an instruction with an exception unmasked
+        // (gadgets-aarch64/math/fp_traps.inc): what it had put aside.
+        cpu->mxcsr |= cpu->mxcsr_held;
+        cpu->mxcsr_held = 0;
+    }
     if (f) {
         switch (abi) {
             case GUEST_ABI_I386:

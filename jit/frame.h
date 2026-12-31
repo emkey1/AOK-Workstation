@@ -82,6 +82,9 @@ struct jit_frame {
     // ISH_I386_NOBACKCHAIN=1 restores the forward-only behaviour that
     // predates it, for bisection.
     long chain_budget;
+    // What an x86 instruction may write, kept while an exception is unmasked
+    // (gadgets-aarch64/math/fp_traps.inc has the layout).
+    uint64_t xm[52];
     // Guest-address-keyed dispatch cache, shared by two engines that store
     // DIFFERENT things in it. Do not unify them without reading both.
     //

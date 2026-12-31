@@ -509,8 +509,7 @@ void riscv64_fence_i(struct tlb *tlb) {
 // By the blocks there are, not by the pages there could be: a 64-bit address
 // space has so many that one FENCE.I took a tenth of a second, all of it with
 // the lock every thread needs.
-void jit_invalidate_all(struct jit *jit) {
-    lock(&jit->lock, 0);
+static void jit_invalidate_all_locked(struct jit *jit) {
     bool invalidated = false;
     for (size_t i = 0; i < jit->hash_size; i++) {
         struct jit_block *block, *tmp;
@@ -525,5 +524,10 @@ void jit_invalidate_all(struct jit *jit) {
     jit_shared_free(jit);
     if (invalidated)
         jit_invalidated(jit);
+}
+
+void jit_invalidate_all(struct jit *jit) {
+    lock(&jit->lock, 0);
+    jit_invalidate_all_locked(jit);
     unlock(&jit->lock);
 }

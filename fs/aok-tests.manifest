@@ -154,6 +154,7 @@ x86/smc_patch_race.c           run=x86
 x86/x86_smc_alias.c            run=x86
 x86/x86_fp_env.c               run=x86
 x86/x86_xsave.c                run=x86
+x86/sse_fp_traps.c             run=x86
 x86/x86_movbe.c                run=x86
 x86/x86_rdtscp.c               run=x86
 x86/x86_lock_ops.c             run=x86
@@ -890,6 +891,7 @@ ppc64_quadword.c               run=ppc64
 ppc64_sprs.c                   run=ppc64
 ppc64_traced_calls.c           run=ppc64
 ppc64_madd_single.c            run=ppc64
+ppc64_fp_traps.c               run=ppc64
 ppc64_return_cache.c           run=ppc64
 ppc64_pair_fusion.c            run=ppc64
 ntsync_objects.c               run

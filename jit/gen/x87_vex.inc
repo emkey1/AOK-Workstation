@@ -322,6 +322,169 @@ static enum x86_fp_kind x86_fp_kind(const byte_t *b, unsigned n, bool amd64) {
         X86_FP_SSE : X86_FP_NONE;
 }
 
+// An SSE or AVX instruction that can raise an exception, once the process has
+// one unmasked: its word for fp_traps.inc's x86_xm_before and x86_xm_after,
+// or 0 (no exception; bit 31 is always set otherwise). *control: it may
+// unmask one -- LDMXCSR, FXRSTOR, XRSTOR.
+static unsigned x86_xm_word(const byte_t *b, unsigned n, bool amd64, bool *control) {
+    enum { TINY_S = 1, TINY_D = 2, TINY_H = 3 };
+    unsigned i = 0, pp = 0, map = 1, rex = 0, len = 1, mask = 0;
+    bool vex = false, evex = false, w = false, sae = false;
+    unsigned reg_hi = 0, rm_hi = 0;
+    *control = false;
+    for (; i < n; i++) {
+        if (b[i] == 0x66) pp = pp == 0 ? 1 : pp;
+        else if (b[i] == 0xf3) pp = 2;
+        else if (b[i] == 0xf2) pp = 3;
+        else if (b[i] == 0x26 || b[i] == 0x2e || b[i] == 0x36 || b[i] == 0x3e || b[i] == 0x64 ||
+                 b[i] == 0x65 || b[i] == 0x67 || b[i] == 0xf0) ;
+        else break;
+    }
+    if (amd64 && i < n && b[i] >= 0x40 && b[i] <= 0x4f)
+        rex = b[i++];
+    if (i >= n)
+        return 0;
+    if (b[i] == 0x0f) {
+        i++;
+        if (b[i] == 0x38 || b[i] == 0x3a)
+            map = b[i++] == 0x38 ? 2 : 3;
+        reg_hi = rex & 4 ? 8 : 0;
+    } else if ((b[i] == 0xc5 || b[i] == 0xc4 || b[i] == 0x62) && (amd64 || b[i + 1] >= 0xc0)) {
+        vex = true;
+        evex = b[i] == 0x62;
+        byte_t p0 = b[i + 1];
+        reg_hi = p0 & 0x80 ? 0 : 8;
+        byte_t p = p0;                          // the byte with pp in it
+        if (b[i] == 0xc5) {
+            i += 2;
+        } else {
+            map = p0 & (evex ? 7 : 0x1f);
+            rm_hi = p0 & 0x20 ? 0 : 8;
+            p = b[i + 2];
+            w = p & 0x80;
+            i += 3;
+        }
+        pp = p & 3;
+        len = p & 4 ? 2 : 1;
+        if (evex) {
+            byte_t p2 = b[i++];
+            reg_hi |= p0 & 0x10 ? 0 : 16;
+            rm_hi |= p0 & 0x40 ? 0 : 16;
+            mask = p2 & 7;
+            len = 1 + ((p2 >> 5) & 3);
+            sae = (p2 & 0x10) && (b[i + 1] >> 6) == 3;
+            if (sae || len > 3)
+                len = 3;
+        }
+    } else {
+        return 0;
+    }
+    byte_t op = b[i], modrm = b[i + 1];
+    bool mem = (modrm >> 6) != 3;
+    unsigned digit = (modrm >> 3) & 7;
+    if (map == 1 && op == 0xae && !evex) {
+        *control = mem && pp == 0 && (digit == 2 || (!vex && (digit == 1 || digit == 5)));
+        return 0;
+    }
+    unsigned dst = digit | reg_hi, tiny = 0;
+    bool scalar = false, mmx = false;
+    if (map == 1) {
+        switch (op) {
+        case 0x58: case 0x59: case 0x5c: case 0x5e:
+            tiny = pp & 1 ? TINY_D : TINY_S;
+            scalar = pp >= 2;
+            break;
+        case 0x5a:
+            tiny = pp & 1 ? TINY_S : 0;
+            scalar = pp >= 2;
+            break;
+        case 0x7c: case 0x7d: case 0xd0:
+            if (evex)
+                break;                          // VCVTTPD2QQ and its kind
+            tiny = pp == 1 ? TINY_D : TINY_S;
+            break;
+        case 0x2c: case 0x2d:
+            mmx = !vex && pp <= 1;
+            break;
+        case 0x2a: case 0x2e: case 0x2f: case 0x51: case 0x5b: case 0x5d: case 0x5f: case 0xc2: case 0xe6:
+            break;
+        case 0x78: case 0x79: case 0x7a: case 0x7b:
+            if (!evex)
+                return 0;
+            break;
+        default:
+            return 0;
+        }
+    } else if (map == 2 && vex) {
+        unsigned lo = op & 0xf;
+        if (op >= 0x96 && op <= 0xbf && lo >= 6) {
+            tiny = w ? TINY_D : TINY_S;
+            scalar = lo >= 9 && (lo & 1);
+        } else if (evex && (op == 0x2c || op == 0x2d)) {
+            tiny = w ? TINY_D : TINY_S;         // VSCALEF
+            scalar = op == 0x2d;
+        } else if (op != 0x13 && !(evex && (op == 0x42 || op == 0x43))) {
+            return 0;
+        }
+    } else if (map == 3) {
+        if (op == 0x40 || op == 0x41) {
+            tiny = op == 0x41 ? TINY_D : TINY_S;
+        } else if (vex && op == 0x1d) {
+            tiny = mem ? 0 : TINY_H;
+            dst = (modrm & 7) | rm_hi;
+        } else if (!(op >= 0x08 && op <= 0x0b) && !(evex && (op == 0xc2 || op == 0x26 || op == 0x27 ||
+                    op == 0x50 || op == 0x51 || (op >= 0x54 && op <= 0x57)))) {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    if (sae)
+        tiny = 0;
+    if (!amd64)
+        dst &= 7;
+    return 1u << 31 | dst | (amd64 ? 1u << 5 : 0) | tiny << 6 | (scalar ? 0 : len) << 8 | mask << 10 |
+        (mmx ? 1u << 13 : 0);
+}
+
+#define X86_XM_CONTROL (1u << 30)
+// Ahead of the gadgets of the instruction at ip: fp_traps.inc's x86_xm_before,
+// if the process has an exception unmasked. What it returns is for
+// gen_xm_after, once the instruction's gadgets are there.
+static unsigned gen_xm_before(struct gen_state *state, struct tlb *tlb, guest_addr_t ip) {
+    byte_t b[24] = {0};                         // (past the bytes there are: zeros)
+    unsigned n = 0;
+    while (n < 16 && tlb_read(tlb, ip + n, &b[n], 1))
+        n++;
+    bool control;
+    unsigned word = x86_xm_word(b, n, state->amd64, &control);
+    if (control)
+        return X86_XM_CONTROL;
+    if (word == 0 || !state->fp_traps)
+        return 0;
+    extern void gadget_x86_xm_before(void);
+    if (state->amd64)
+        gen_amd64_writeback_reg_cache(state);
+    gen(state, (unsigned long) gadget_x86_xm_before);
+    gen(state, word);
+    return word;
+}
+static void gen_xm_after(struct gen_state *state, unsigned word, guest_addr_t ip) {
+    if (word == X86_XM_CONTROL) {
+        // Not in a single step, which must end as one: the next entry looks.
+        if (state->fp_traps || state->single_step)
+            return;
+        extern void gadget_x86_xm_enabled(void);
+        gen(state, (unsigned long) gadget_x86_xm_enabled);
+        gen(state, state->amd64 ? state->amd64_ip | (state->amd64_reg_cache_valid ? 3ul : 1ul) << 56 : state->ip);
+    } else if (word != 0) {
+        extern void gadget_x86_xm_after(void);
+        gen(state, (unsigned long) gadget_x86_xm_after);
+        gen(state, word);
+        gen(state, (unsigned long) ip);
+    }
+}
+
 // mmx_wait (x87.S) ahead of an MMX instruction's gadgets; returns the register
 // it writes (x86_mmx_dst) for the mmx_touch that goes after them, or -1.
 static int gen_mmx_enter(struct gen_state *state, struct tlb *tlb, guest_addr_t ip) {

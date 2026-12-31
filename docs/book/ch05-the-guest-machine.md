@@ -577,6 +577,44 @@ at their definition. Getting that boundary wrong produces results that are
 correct for 128-bit vectors and wrong for 256, which is the single most common
 way an AVX implementation is subtly broken.
 
+### An exception somebody asked for
+
+Floating point goes wrong quietly. A division by zero gives infinity and a
+sticky flag, and that is all, unless the program has said it wants to be told:
+glibc's `feenableexcept`, `gfortran -ffpe-trap`, a debug build of a numerical
+library. Then the instruction must not finish. On x86 it is `#XM`, on POWER a
+program check, and Linux makes both a `SIGFPE` at the instruction's address.
+
+AOK's gadgets compute with nothing enabled. Until 583 that was the end of it:
+the flag was recorded and no signal came. The tempting way to do better is the
+host's own trap enables in FPCR, but Arm makes those optional, and a gadget's
+arithmetic is not the guest's: a rounding step inside one would trap for
+something the guest never did.
+
+So the check is software, and only those who ask pay for it. The first time a
+thread runs with an exception unmasked, its address space is marked, every
+translated block is dropped, and from then on each instruction that can raise
+one is translated between two more gadgets (`math/fp_traps.inc` for x86,
+`guest-ppc64/fp_traps.inc` for POWER). The first puts aside what the instruction
+may write; the second looks at what it raised, and if that was unmasked, puts it
+all back and leaves for the kernel. No other program has a gadget more than
+before.
+
+The two architectures want different things after that. x86 leaves the
+destination alone whichever exception it was. POWER does so for an invalid
+operation or a division by zero, but an overflow or underflow it enables
+delivers the result with its exponent wrapped by 1536 (192 for single), so that
+a handler can carry on; the second gadget computes it again from the operands,
+scaled. On POWER the signal is also a separate question, which the program
+answers with `prctl(PR_SET_FPEXC)`: without it the results change and nobody is
+told.
+
+`tests/manual/x86/sse_fp_traps.c` holds some 40,000 rows of operands and masks
+to an AMD Ryzen's answers, and `ppc64_fp_traps.c` some 170,000 to QEMU's, except
+where QEMU departs from the ISA. Writing the second one found that `fctiw` and
+`xsrdpic` never recorded "inexact", and that an ordered compare with a quiet NaN
+never recorded "invalid".
+
 ## 5.10 What the guest machine is
 
 Add it up and the emulated machine is: a struct with four register files, a

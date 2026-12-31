@@ -718,7 +718,8 @@ static void ppc64_pair_init(void) {
 }
 static void ppc64_pair_fuse(struct gen_state *state, unsigned from) {
     unsigned mask = ppc64_jit_fuse_mask();
-    if (state->single_step || !(mask & JIT_FUSE_PPC_FUSE2)) {
+    // (nor across the checks for enabled exceptions: ppc64_fpx)
+    if (state->single_step || state->fp_traps || !(mask & JIT_FUSE_PPC_FUSE2)) {
         state->pair_prev = UINT_MAX;
         return;
     }

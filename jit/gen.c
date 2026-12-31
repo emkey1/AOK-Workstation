@@ -38,6 +38,8 @@ static int gen_step64(struct gen_state *state, struct tlb *tlb);
 #if defined(__aarch64__)
 static int gen_mmx_enter(struct gen_state *state, struct tlb *tlb, guest_addr_t ip);
 static void gen_mmx_touch(struct gen_state *state, int dst);
+static unsigned gen_xm_before(struct gen_state *state, struct tlb *tlb, guest_addr_t ip);
+static void gen_xm_after(struct gen_state *state, unsigned word, guest_addr_t ip);
 #endif
 
 enum amd64_jit_rep_mode {
@@ -457,6 +459,7 @@ int gen_step(struct gen_state *state, struct tlb *tlb) {
     unsigned step_from = state->size;
 #if defined(__aarch64__)
     int mmx_dst = gen_mmx_enter(state, tlb, start);
+    unsigned xm = gen_xm_before(state, tlb, start);
 #endif
     int ret;
     if (state->amd64) {
@@ -472,6 +475,8 @@ int gen_step(struct gen_state *state, struct tlb *tlb) {
         ret = gen_step32(state, tlb);
     }
 #if defined(__aarch64__)
+    if (ret)
+        gen_xm_after(state, xm, start);
     // (An MMX instruction that ends the block -- a #UD, the interpreter's --
     // gets no touch; one that ran is followed by it.)
     if (mmx_dst >= 0 && ret)
@@ -1385,6 +1390,7 @@ bool gen_start(guest_addr_t addr, struct gen_state *state) {
     // x86-guest binary.
     state->arm64 = false;
     state->single_step = false;
+    state->fp_traps = false;
     state->rcache_scan_end = 0;
     state->arm64_flags_live = false;
     state->arm64_ip = addr;
@@ -2715,6 +2721,7 @@ void gen_end(struct gen_state *state) {
     // doubling. Copied and not realloc'd, which may leave it where it is, as big
     // as it was. Before anything points into it.
     struct jit_block *block = state->block;
+    block->fp_traps = state->fp_traps;
     block->used = state->size;
     if (state->size < state->capacity) {
         size_t size = jit_block_size(block);

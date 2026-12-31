@@ -29,3 +29,4 @@
 
 #include "vex.inc"
 #include "evex.inc"
+#include "math/fp_traps.inc"

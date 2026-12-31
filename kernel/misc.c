@@ -458,19 +458,25 @@ int_t sys_prctl_guest(dword_t option, qword_t arg2, qword_t arg3, qword_t arg4, 
             }
         // powerpc's own: unaligned-access fixups, the FP exception mode and
         // the endianness. Each GET writes an unsigned int at arg2. Only what
-        // is true here is accepted: AOK fixes up every unaligned access and
-        // takes no FP enable traps, and the guest is little-endian.
+        // is true here is accepted: AOK fixes up every unaligned access, and
+        // the guest is little-endian. The FP exception modes are Linux's on a
+        // CPU without SPE, and all but "disabled" are precise.
         case 5: case 6: case 11: case 12: case 19: case 20: {
             if (current->abi != GUEST_ABI_PPC64)
                 return _EINVAL;
             if (option == 5 || option == 11 || option == 19) {
-                dword_t value = option == 19 ? 1 /* PR_ENDIAN_LITTLE */ : 0;
+                dword_t value = option == 19 ? 1 /* PR_ENDIAN_LITTLE */ :
+                    option == 11 ? current->cpu.ppc64_fpexc : 0;
                 return user_put(arg2, value) ? _EFAULT : 0;
             }
             if (option == 6) // PR_SET_UNALIGN: 0, or PR_UNALIGN_NOPRINT
                 return arg2 <= 1 ? 0 : _EINVAL;
-            if (option == 12) // PR_SET_FPEXC: PR_FP_EXC_DISABLED alone
-                return arg2 == 0 ? 0 : _EINVAL;
+            if (option == 12) { // PR_SET_FPEXC: PR_FP_EXC_DISABLED to _PRECISE
+                if (arg2 > 3)
+                    return _EINVAL;
+                current->cpu.ppc64_fpexc = (byte_t) arg2;
+                return 0;
+            }
             return arg2 == 1 ? 0 : _EINVAL; // PR_SET_ENDIAN: PR_ENDIAN_LITTLE
         }
         case 69: // PR_RISCV_V_SET_CONTROL

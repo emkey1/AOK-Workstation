@@ -419,6 +419,13 @@ struct cpu_state {
     // program with SSE arithmetic; bit 1, no doubles at all (i386_jit_fuse's x87dbl=0).
     byte_t x87_owed;
     byte_t x87_sse_fp;
+    // A ppc64 thread's PR_SET_FPEXC (0-3), in padding as well: whether an
+    // exception FPSCR enables is a signal. Kept over execve, as Linux does.
+    byte_t ppc64_fpexc;
+    // In padding too: MXCSR as it should be, while the JIT runs an instruction
+    // with an exception unmasked and MXCSR holds something else (fp_traps.inc);
+    // 0 otherwise. fpenv_exit puts it back after a fault half way.
+    dword_t mxcsr_held;
 
     // ---- AVX / AVX-512 state (GH #525) ----
     //
@@ -549,6 +556,8 @@ struct cpu_state {
     // VSR 32+n.
     union xmm_reg ppc64_vsr[64];
 };
+// MSR's FE0 and FE1, as ppc64_fpexc has them
+#define PPC64_MSR_FE(cpu) ((qword_t) ((cpu)->ppc64_fpexc & 2) << 10 | (qword_t) ((cpu)->ppc64_fpexc & 1) << 8)
 
 // MMX register n is the significand of PHYSICAL x87 register n: one storage,
 // as on the hardware, so FXSAVE/XSAVE, FNSAVE/FRSTOR, the signal frame and

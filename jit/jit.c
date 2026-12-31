@@ -433,6 +433,7 @@ static struct jit_block *jit_block_compile_common(guest_addr_t ip, struct tlb *t
                  : (gen_start(ip, &state) && (gen_start_x86_profile(ip, &state), true));
     if (!started)
         return NULL;
+    state.fp_traps = atomic_load_explicit(&tlb->mmu->jit->fp_traps, memory_order_relaxed);
     // the vtype in force now is the best guess for the block's vector
     // instructions (gen.c, gen_riscv64_vector)
     if (riscv64 && current != NULL && !(current->cpu.riscv64_vtype >> 63))
@@ -1346,6 +1347,13 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 if (existing != NULL) {
                     jit_block_free(NULL, block);
                     block = existing;
+                } else if (unlikely(block->fp_traps != atomic_load_explicit(&jit->fp_traps, memory_order_relaxed))) {
+                    // jit_fp_traps_on ran since it was translated: again.
+                    jit_block_free(NULL, block);
+                    jit_loop_unlock(jit, g);
+                    interrupt = INT_TIMER;
+                    jit_frame_sync_out(cpu, frame);
+                    break;
                 } else if (jit_loop_checks_code_writes(g)) {
                     jit_insert_checked(jit, block, code_write_seq);
                 } else {
@@ -1949,6 +1957,7 @@ static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool ar
     if (!started)
         return INT_GPF; // OOM allocating the block
     state.oom_active = true;
+    state.fp_traps = atomic_load_explicit(&tlb->mmu->jit->fp_traps, memory_order_relaxed);
     state.single_step = true; // one instruction: no lookahead fusions
     // _setjmp, not setjmp: on Darwin (BSD semantics, unlike glibc) plain
     // setjmp/longjmp save and restore the signal mask, which is a real
@@ -2025,6 +2034,8 @@ static int cpu_single_step(struct cpu_state *cpu, struct tlb *tlb) {
     struct gen_state state;
     if (!gen_start(cpu->eip, &state))
         return INT_GPF;
+    state.single_step = true;
+    state.fp_traps = atomic_load_explicit(&tlb->mmu->jit->fp_traps, memory_order_relaxed);
     gen_step(&state, tlb);
     gen_exit(&state);
     gen_end(&state);
@@ -2047,6 +2058,8 @@ static int cpu_single_step_no_debug(struct cpu_state *cpu, struct tlb *tlb) {
     struct gen_state state;
     if (!gen_start(cpu->eip, &state))
         return INT_GPF;
+    state.single_step = true;
+    state.fp_traps = atomic_load_explicit(&tlb->mmu->jit->fp_traps, memory_order_relaxed);
     gen_step(&state, tlb);
     gen_exit(&state);
     gen_end(&state);
@@ -2113,6 +2126,7 @@ static int cpu_single_step_amd64(struct cpu_state *cpu, struct tlb *tlb) {
         return INT_GPF; // OOM allocating the block
     // One instruction: ret must not chain on (amd64_sret). The fresh frame
     // below has an empty return cache anyway; this keeps it from mattering.
+    state.fp_traps = atomic_load_explicit(&tlb->mmu->jit->fp_traps, memory_order_relaxed);
     state.single_step = true;
     state.oom_active = true;
     if (_setjmp(state.oom_recovery) != 0) {
@@ -2280,6 +2294,24 @@ static int cpu_run_engine_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
     return interrupt;
 }
 
+// This thread has a floating-point exception unmasked: by LDMXCSR (whose
+// block left for C to come here), sigreturn, ptrace, a restored session. The
+// blocks there are do not check for one, so they go. A block being translated
+// meanwhile is caught as it is inserted.
+static void jit_fp_traps_on(struct jit *jit) {
+#if defined(__aarch64__)
+    if (jit == NULL || atomic_load_explicit(&jit->fp_traps, memory_order_acquire))
+        return;
+    lock(&jit->lock, 0);
+    jit_invalidate_all_locked(jit);
+    // Last: a thread that finds it set runs no block from before.
+    atomic_store_explicit(&jit->fp_traps, true, memory_order_release);
+    unlock(&jit->lock);
+#else
+    (void) jit;
+#endif
+}
+
 // The guest's rounding mode is on the host FPU for exactly as long as its code
 // runs, and the flags that code raised are back in cpu_state before anything
 // -- a syscall, signal delivery, fork, ptrace, a checkpoint -- looks at it.
@@ -2287,6 +2319,8 @@ static int cpu_run_engine_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
 // See emu/fpenv.c.
 int cpu_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
     int abi = current != NULL ? current->abi : GUEST_ABI_I386;
+    if (unlikely(fpenv_unmasked(cpu, abi)))
+        jit_fp_traps_on(cpu->mmu->jit);
     fpenv_enter(cpu, abi);
     int interrupt = cpu_run_engine_to_interrupt(cpu, tlb);
     fpenv_exit(cpu, abi);

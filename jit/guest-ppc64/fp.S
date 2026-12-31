@@ -111,7 +111,7 @@ f3 xsmindp, fminnm, 0
     frintm d0, d0
 .endm
 .macro op_fric
-    frinti d0, d0
+    frintx d0, d0                   // (xsrdpic alone of these records XX)
 .endm
 .macro op_fcfid
     fmov x12, d0
@@ -147,7 +147,7 @@ f3 xsmindp, fminnm, 0
     fmov d0, x12
 .endm
 .macro op_fctid
-    frinti d0, d0
+    frintx d0, d0
     fcvtzs x12, d0
     nan_min x12, #0x8000000000000000
     fmov d0, x12
@@ -158,9 +158,16 @@ f3 xsmindp, fminnm, 0
     sxtw x12, w12
     fmov d0, x12
 .endm
+// (rounded with nothing recorded, and again for XX if the result is in range:
+// out of it, the conversion is invalid and not inexact)
 .macro op_fctiw
-    frinti d0, d0
-    fcvtzs w12, d0
+    frinti d1, d0
+    fcvtzs w12, d1
+    fcvtzs x13, d1
+    cmp x13, w12, sxtw
+    b.ne 2f
+    frintx d0, d0
+2:
     nan_min w12, #0x80000000
     sxtw x12, w12
     fmov d0, x12
@@ -170,8 +177,12 @@ f3 xsmindp, fminnm, 0
     fmov d0, x12
 .endm
 .macro op_fctidu
-    frinti d0, d0
-    fcvtzu x12, d0
+    frinti d1, d0
+    fcvtzu x12, d1
+    fcmp d1, #0.0
+    b.mi 2f
+    frintx d0, d0
+2:
     fmov d0, x12
 .endm
 .macro op_fctiwuz
@@ -179,8 +190,13 @@ f3 xsmindp, fminnm, 0
     fmov d0, x12
 .endm
 .macro op_fctiwu
-    frinti d0, d0
-    fcvtzu w12, d0
+    frinti d1, d0
+    fcvtzu w12, d1
+    fcvtzs x13, d1
+    cmp x13, w12, uxtw
+    b.ne 2f
+    frintx d0, d0
+2:
     fmov d0, x12
 .endm
 f1 fsqrt, op_fsqrt
@@ -353,11 +369,13 @@ fma fnmsubs, op_msub, 1, 1
     str d0, [_cpu, x9]
     gret 4
 
-// fcmpu, fcmpo (and xscmpudp, xscmpodp): [crf][fra][frb]. The field is
+// fcmpu, fcmpo (and xscmpudp, xscmpodp; the ordered ones find any NaN
+// invalid, the others a signalling one): [crf][fra][frb]. The field is
 // FL FG FE FU (8 4 2 1); FPSCR's FPCC gets the same.
-.gadget fcmpu
+.macro fcmp3 name, op
+.gadget \name
     f3_in
-    fcmp d0, d1
+    \op d0, d1
     mov w12, #8
     mov w13, #4
     csel w12, w12, w13, mi
@@ -370,6 +388,9 @@ fma fnmsubs, op_msub, 1, 1
     bfi w13, w12, #12, #4
     str w13, [_cpu, #CPU_ppc64_fpscr]
     gret 3
+.endm
+fcmp3 fcmpu, fcmp
+fcmp3 fcmpo, fcmpe
 
 // ---- FPSCR -------------------------------------------------------------------
 // The host's flags into FPSCR, and cleared (emu/fpenv.c ppc64_fold): w13 the
@@ -1131,12 +1152,12 @@ vf1 xvrdpi, frinta, 2d
 vf1 xvrdpiz, frintz, 2d
 vf1 xvrdpip, frintp, 2d
 vf1 xvrdpim, frintm, 2d
-vf1 xvrdpic, frinti, 2d
+vf1 xvrdpic, frintx, 2d
 vf1 xvrspi, frinta, 4s
 vf1 xvrspiz, frintz, 4s
 vf1 xvrspip, frintp, 4s
 vf1 xvrspim, frintm, 4s
-vf1 xvrspic, frinti, 4s
+vf1 xvrspic, frintx, 4s
 vf1 xvcvsxwsp, scvtf, 4s
 vf1 xvcvuxwsp, ucvtf, 4s
 vf1 xvcvspuxws, fcvtzu, 4s
@@ -2168,3 +2189,5 @@ ppc64_vmx_log2_tab:
     vmx_fp_end
     str q1, [_cpu, x9]
     gret 4
+
+#include "fp_traps.inc"

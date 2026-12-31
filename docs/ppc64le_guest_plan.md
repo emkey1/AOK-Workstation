@@ -57,7 +57,9 @@ interpreter, no C core).
   the host FPSR gathers flags while guest code runs; `mffs` and fpenv_exit
   fold them into FPSCR; RN is the host FPCR's rounding mode. FPRF is not
   kept per instruction (only `fcmpu`/`fcmpo` write FPCC, as they write the
-  CR field); nothing in a Linux userland reads it.
+  CR field); nothing in a Linux userland reads it. The enables (VE, OE, UE,
+  ZE, XE) do what the ISA says once a process has set one, and with
+  PR_SET_FPEXC are SIGFPE: jit/guest-ppc64/fp_traps.inc.
 
 ## The ABI (where ppc64 is not asm-generic)
 

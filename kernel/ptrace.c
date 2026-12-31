@@ -715,7 +715,7 @@ static void get_user_regs_ppc64(struct task *task, qword_t regs[48]) {
     for (int i = 0; i < 32; i++)
         regs[i] = cpu->ppc64_gpr[i];
     regs[32] = cpu->ppc64_pc;
-    regs[33] = PPC64_USER_MSR;
+    regs[33] = PPC64_USER_MSR | PPC64_MSR_FE(cpu);
     regs[34] = cpu->ppc64_orig_gpr3;
     regs[35] = cpu->ppc64_ctr;
     regs[36] = cpu->ppc64_lr;

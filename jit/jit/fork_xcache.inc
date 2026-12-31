@@ -72,6 +72,8 @@ void jit_fork(struct jit *parent, struct jit *child) {
     }
     if (lineage != NULL)
         atomic_fetch_add_explicit(&lineage->refs, 1, memory_order_relaxed);
+    atomic_store_explicit(&child->fp_traps, atomic_load_explicit(&parent->fp_traps, memory_order_relaxed),
+            memory_order_relaxed);
     unlock(&parent->lock);
     child->origin = lineage;
 }
@@ -141,7 +143,9 @@ static struct jit_block *jit_inherit(struct jit *jit, guest_addr_t ip) {
         if (trylockr(&pmem->lock) == 0) {
             if (trylock(&pjit->lock) == 0) {
                 struct jit_block *block = jit_lookup(pjit, ip);
-                if (block != NULL && !block->is_jetsam && !block->fetch_failed && jit_same_code(mem, pmem, block))
+                if (block != NULL && !block->is_jetsam && !block->fetch_failed &&
+                        block->fp_traps == atomic_load_explicit(&jit->fp_traps, memory_order_relaxed) &&
+                        jit_same_code(mem, pmem, block))
                     copy = jit_block_clone(block);
                 unlock(&pjit->lock);
             }
@@ -173,7 +177,8 @@ static void jit_donate(struct jit *jit, const struct jit_block *block) {
         struct mem *pmem = container_of(pjit->mmu, struct mem, mmu);
         if (trylockr(&pmem->lock) == 0) {
             if (jit_same_code(mem, pmem, block) && trylock(&pjit->lock) == 0) {
-                if (jit_lookup(pjit, block->addr) == NULL) {
+                if (jit_lookup(pjit, block->addr) == NULL &&
+                        block->fp_traps == atomic_load_explicit(&pjit->fp_traps, memory_order_relaxed)) {
                     struct jit_block *copy = jit_block_clone(block);
                     if (copy != NULL)
                         jit_insert(pjit, copy);

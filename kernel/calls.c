@@ -1768,6 +1768,9 @@ void handle_interrupt(int interrupt) {
         case INT_MF:
             handle_x87_math_interrupt(cpu);
             break;
+        case INT_XM:
+            handle_simd_math_interrupt(cpu);
+            break;
         case INT_PRIV:
             handle_privileged_instruction_interrupt(cpu);
             break;

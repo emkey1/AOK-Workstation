@@ -62,7 +62,8 @@
     _(fctid) _(fctidz) _(fctiw) _(fctiwz) _(fctidu) _(fctiduz) _(fctiwu) _(fctiwuz) \
     _(fmr) _(fneg) _(fabs) _(fnabs) _(fcpsgn) \
     _(fmadd) _(fmsub) _(fnmadd) _(fnmsub) _(fmadds) _(fmsubs) _(fnmadds) _(fnmsubs) \
-    _(fsel) _(fcmpu) _(mffs) _(mtfsf) _(mtfsfi) _(mcrfs) _(cr1) \
+    _(fsel) _(fcmpu) _(fcmpo) _(mffs) _(mtfsf) _(mtfsfi) _(mcrfs) _(cr1) \
+    _(fpx_before) _(fpx_after) _(fpx_written) \
     _(mtvsrd) _(mtvsrwa) _(mtvsrwz) _(mfvsrwz) \
     _(xscvdpspn) _(xscvdpsp) _(xscvspdpn) _(xscvspdp) \
     _(vand) _(vor) _(vxor) _(vandc) _(vorc) _(vnor) _(vnand) _(veqv) \
@@ -733,7 +734,7 @@ static int gen_fp(struct gen_state *state, uint32_t insn, bool single) {
         return gen_ppc64_undefined(state, insn);
     switch (ppc_xo10(insn)) {
         case 0: case 32: // fcmpu, fcmpo
-            three(state, G(fcmpu), crf(ppc_bf(insn)), fpr(a), fpr(b));
+            three(state, ppc_xo10(insn) == 32 ? G(fcmpo) : G(fcmpu), crf(ppc_bf(insn)), fpr(a), fpr(b));
             return 1;
         case 12: g = G(frsp); goto unary;
         case 14: g = G(fctiw); goto unary;
@@ -903,7 +904,7 @@ case 96: g = G(xvadddp); goto v3;
             three(state, g, dw0(xt), dw0(xa), dw0(xb));
             return 1;
         case 35: case 43: // xscmpudp, xscmpodp BF, XA, XB
-            three(state, G(fcmpu), crf(ppc_bf(insn)), dw0(xa), dw0(xb));
+            three(state, xo3 == 43 ? G(fcmpo) : G(fcmpu), crf(ppc_bf(insn)), dw0(xa), dw0(xb));
             return 1;
         // the multiply-adds: the A forms take XT as the addend (XT = XA*XB + XT),
         // the M forms as the multiplicand (XT = XA*XT + XB)
@@ -1003,6 +1004,111 @@ case 96: g = G(xvadddp); goto v3;
         case 489: two(state, G(xvnabsdp), vsr(xt), vsr(xb)); return 1;
     }
     return gen_ppc64_undefined(state, insn);
+}
+
+// ---- enabled floating-point exceptions (guest-ppc64/fp_traps.inc) -------------------
+// The word fpx_before and fpx_after take, from the gadget an instruction is and
+// its operands in the code stream, which are the same for its FPR and its VSX
+// form; 0 if it can raise nothing.
+#define FPX_LIVE (1ULL << 63)           // (the gadgets do not look at it)
+#define FPX_SINGLE (1ULL << 24)
+#define FPX_VECTOR (1ULL << 25)
+#define FPX_COMPARE (1ULL << 26)
+#define FPX_RECORD (1ULL << 27)
+#define FPX_FMA (1ULL << 28)
+#define FPX_DIV (2ULL << 28)
+#define FPX_TINY(n) ((uint64_t) (n) << 30)
+#define FPX_NEG (1ULL << 32)
+#define FPX_NEG_B (1ULL << 33)
+#define FPX_C_ONE (1ULL << 35)
+#define FPX_B_ZERO (1ULL << 36)
+#define FPX_A_ONE (1ULL << 37)
+#define FPX_PAIR (1ULL << 38)
+static uint64_t ppc64_fpx_word(const unsigned long *code) {
+    enum { T = 1, TA, TB, TAB, TAC, TACB };     // the operands there are, in order
+    static const struct { unsigned long gadget; int operands; uint64_t word; } fpx[] = {
+#define FPX2(name, operands, what) \
+        {G(name), operands, (what) | FPX_TINY(1)}, {G(name##s), operands, (what) | FPX_SINGLE | FPX_TINY(2)}
+        FPX2(fadd, TAB, FPX_FMA | FPX_C_ONE), FPX2(fsub, TAB, FPX_FMA | FPX_C_ONE | FPX_NEG_B),
+        FPX2(fmul, TAC, FPX_FMA | FPX_B_ZERO), FPX2(fdiv, TAB, FPX_DIV),
+        FPX2(fmadd, TACB, FPX_FMA), FPX2(fmsub, TACB, FPX_FMA | FPX_NEG_B),
+        FPX2(fnmadd, TACB, FPX_FMA | FPX_NEG), FPX2(fnmsub, TACB, FPX_FMA | FPX_NEG_B | FPX_NEG),
+        {G(fre), TB, FPX_DIV | FPX_A_ONE | FPX_TINY(1)},
+        {G(fres), TB, FPX_DIV | FPX_A_ONE | FPX_SINGLE | FPX_TINY(2)},
+#undef FPX2
+        {G(frsp), TA, FPX_FMA | FPX_C_ONE | FPX_B_ZERO | FPX_SINGLE | FPX_TINY(2)},
+        {G(xscvdpsp), TA, FPX_FMA | FPX_C_ONE | FPX_B_ZERO | FPX_SINGLE | FPX_PAIR | FPX_TINY(3)},
+        {G(fcmpu), 0, FPX_COMPARE}, {G(fcmpo), 0, FPX_COMPARE},
+#define FPX1(name) {G(name), T, 0}
+        FPX1(fsqrt), FPX1(fsqrts), FPX1(frsqrte), FPX1(frsqrtes), FPX1(xsmaxdp), FPX1(xsmindp),
+        FPX1(frin), FPX1(friz), FPX1(frip), FPX1(frim), FPX1(fric), FPX1(fcfid), FPX1(fcfidu),
+        FPX1(fcfids), FPX1(fcfidus), FPX1(fctid), FPX1(fctidz), FPX1(fctiw), FPX1(fctiwz),
+        FPX1(fctidu), FPX1(fctiduz), FPX1(fctiwu), FPX1(fctiwuz), FPX1(xscvspdp),
+#undef FPX1
+#define FPXV(name, tiny) {G(name), T, FPX_VECTOR | FPX_TINY(tiny)}
+#define FPXV2(name, tiny) FPXV(name##dp, (tiny) ? 1 : 0), FPXV(name##sp, (tiny) ? 3 : 0)
+        FPXV2(xvadd, 1), FPXV2(xvsub, 1), FPXV2(xvmul, 1), FPXV2(xvdiv, 1),
+        FPXV2(xvmadda, 1), FPXV2(xvmaddm, 1), FPXV2(xvmsuba, 1), FPXV2(xvmsubm, 1),
+        FPXV2(xvnmadda, 1), FPXV2(xvnmaddm, 1), FPXV2(xvnmsuba, 1), FPXV2(xvnmsubm, 1),
+        FPXV(xvredp, 1), FPXV(xvresp, 3), FPXV(xvcvdpsp, 3),
+        FPXV2(xvmax, 0), FPXV2(xvmin, 0), FPXV2(xvcmpeq, 0), FPXV2(xvcmpgt, 0), FPXV2(xvcmpge, 0),
+        FPXV2(xvsqrt, 0), FPXV2(xvrsqrte, 0), FPXV(xvcvspdp, 0),
+        FPXV(xvcvsxwsp, 0), FPXV(xvcvuxwsp, 0), FPXV(xvcvspsxws, 0), FPXV(xvcvspuxws, 0),
+        FPXV(xvcvsxddp, 0), FPXV(xvcvuxddp, 0), FPXV(xvcvdpsxds, 0), FPXV(xvcvdpuxds, 0),
+        FPXV(xvcvdpsxws, 0), FPXV(xvcvdpuxws, 0), FPXV(xvcvspsxds, 0), FPXV(xvcvspuxds, 0),
+        FPXV(xvcvsxdsp, 0), FPXV(xvcvuxdsp, 0),
+        FPXV(xvrdpi, 0), FPXV(xvrdpiz, 0), FPXV(xvrdpip, 0), FPXV(xvrdpim, 0), FPXV(xvrdpic, 0),
+        FPXV(xvrspi, 0), FPXV(xvrspiz, 0), FPXV(xvrspip, 0), FPXV(xvrspim, 0), FPXV(xvrspic, 0),
+#undef FPXV2
+#undef FPXV
+    };
+#define VSR(n) ((code[n] - offsetof(struct cpu_state, ppc64_vsr)) / 16)
+    for (unsigned i = 0; i < sizeof(fpx) / sizeof(fpx[0]); i++) {
+        if (fpx[i].gadget != code[0])
+            continue;
+        int operands = fpx[i].operands;
+        uint64_t word = FPX_LIVE | fpx[i].word;
+        if (operands != 0)
+            word |= VSR(1);
+        if (operands == TA || operands == TAB || operands == TAC || operands == TACB)
+            word |= VSR(2) << 6;
+        if (operands == TAC || operands == TACB)
+            word |= VSR(3) << 12;
+        if (operands == TB || operands == TAB || operands == TACB)
+            word |= VSR(operands == TB ? 2 : operands == TAB ? 3 : 4) << 18;
+        return word;
+    }
+#undef VSR
+    return 0;
+}
+
+// Ops 59, 60 and 63, with those checks in a process that has enabled an
+// exception; and where FPSCR is written, the look at whether it just did.
+static int gen_fp_checked(struct gen_state *state, uint32_t insn) {
+    unsigned from = state->size;
+    if (state->fp_traps) {
+        two(state, G(fpx_before), 0, state->ppc64_orig_ip);
+    }
+    unsigned at = state->size;
+    int ret = ppc_op(insn) == 60 ? gen_vsx(state, insn) : gen_fp(state, insn, ppc_op(insn) == 59);
+    unsigned long *code = state->block->code;
+    unsigned long g = code[at];
+    uint64_t word = ret && state->fp_traps ? ppc64_fpx_word(&code[at]) : 0;
+    if (word != 0) {
+        if (code[state->size - 1] == G(cr1)) {  // fpx_after does it, with FEX
+            state->size--;
+            word |= FPX_RECORD;
+        }
+        code[from + 1] = word;
+        two(state, G(fpx_after), word, state->ppc64_orig_ip);
+    } else {
+        // nothing to check: without the gadget before it
+        memmove(&code[from], &code[at], (state->size - at) * sizeof(code[0]));
+        state->size -= at - from;
+    }
+    if (ret && (g == G(mtfsf) || g == G(mtfsfi) || g == G(mcrfs)))
+        two(state, G(fpx_written), state->ppc64_orig_ip, state->fp_traps ? 0 : state->ppc64_ip);
+    return ret;
 }
 
 // ---- op 4: VMX ----------------------------------------------------------------------
@@ -1520,11 +1626,9 @@ static int gen_step_ppc64_insn(struct gen_state *state, struct tlb *tlb) {
             return gen_ppc64_undefined(state, insn);
         }
         case 59:
-            return gen_fp(state, insn, true);
-        case 63:
-            return gen_fp(state, insn, false);
         case 60:
-            return gen_vsx(state, insn);
+        case 63:
+            return gen_fp_checked(state, insn);
     }
     return gen_ppc64_undefined(state, insn);
 }

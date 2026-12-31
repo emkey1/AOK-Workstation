@@ -637,7 +637,7 @@ static void ppc64_mcontext_save(struct ppc64_sigcontext_ *mc, guest_addr_t mc_ad
     for (int i = 0; i < 32; i++)
         mc->gp_regs[i] = cpu->ppc64_gpr[i];
     mc->gp_regs[PPC64_PT_NIP] = cpu->ppc64_pc;
-    mc->gp_regs[PPC64_PT_MSR] = PPC64_USER_MSR;
+    mc->gp_regs[PPC64_PT_MSR] = PPC64_USER_MSR | PPC64_MSR_FE(cpu);
     mc->gp_regs[PPC64_PT_ORIG_GPR3] = cpu->ppc64_orig_gpr3;
     mc->gp_regs[PPC64_PT_CTR] = cpu->ppc64_ctr;
     mc->gp_regs[PPC64_PT_LINK] = cpu->ppc64_lr;

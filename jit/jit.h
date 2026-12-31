@@ -24,6 +24,10 @@ struct jit {
     // Set when an amd64 SSE or AVX instruction that can round is translated,
     // and never cleared: see x87_arm in jit/gadgets-aarch64/x87-dbl.S.
     atomic_bool x86_sse_fp;
+    // Set once a thread has a floating-point exception unmasked (x86's MXCSR,
+    // ppc64's FPSCR), and never cleared: from then on this address space's
+    // blocks check for it. Changed under `lock`. See jit_fp_traps_on.
+    atomic_bool fp_traps;
 
     struct list *hash;
     size_t hash_size;
@@ -164,6 +168,8 @@ struct jit_block {
     // page comes (swap_fault_page_locked, pt_unmap, pt_set_flags); a copy in
     // another, where the page may be there already, would fault for ever.
     bool fetch_failed;
+    // Translated with jit.fp_traps set. No block is kept that differs from it.
+    bool fp_traps;
     // The code[] slot holding this block's own address (i386 call gadgets),
     // or 0; a copy of the block must point it at itself.
     unsigned patch_ip;

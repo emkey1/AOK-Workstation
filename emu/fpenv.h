@@ -15,6 +15,10 @@ struct cpu_state;
 void fpenv_enter(struct cpu_state *cpu, int abi);
 void fpenv_exit(struct cpu_state *cpu, int abi);
 
+// Whether the guest has an exception unmasked, which its blocks must then
+// check for (jit/jit.c jit_fp_traps_on).
+bool fpenv_unmasked(const struct cpu_state *cpu, int abi);
+
 // The guest's control stays on the host FPU after exit (see fpenv.c). Host
 // code that must not inherit it -- a native program starting on the thread --
 // calls this first.

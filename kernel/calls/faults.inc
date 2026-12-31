@@ -1733,6 +1733,33 @@ static void handle_x87_math_interrupt(struct cpu_state *cpu) {
     });
 }
 
+// #XM, the same for an SSE or AVX instruction (fpu__exception_code): what
+// MXCSR holds and does not mask, at the instruction, which has not run.
+static void handle_simd_math_interrupt(struct cpu_state *cpu) {
+    if (current->abi == GUEST_ABI_PPC64) {
+        // Linux's __parse_fpscr: the first of these recorded and enabled
+        dword_t on = cpu->ppc64_fpscr >> 22 & cpu->ppc64_fpscr;
+        deliver_signal(current, SIGFPE_, (struct siginfo_) {
+            .code = on & 0x80 ? FPE_FLTINV_ :
+                on & 0x40 ? FPE_FLTOVF_ :
+                on & 0x20 ? FPE_FLTUND_ :
+                on & 0x10 ? FPE_FLTDIV_ : FPE_FLTRES_,
+            .fault.addr = cpu->ppc64_pc,
+        });
+        return;
+    }
+    unsigned err = cpu->mxcsr & ~(cpu->mxcsr >> 7);
+    int code = err & 0x001 ? FPE_FLTINV_ :
+        err & 0x004 ? FPE_FLTDIV_ :
+        err & 0x008 ? FPE_FLTOVF_ :
+        err & 0x012 ? FPE_FLTUND_ : FPE_FLTRES_;
+    cpu->trapno = INT_XM;
+    deliver_signal(current, SIGFPE_, (struct siginfo_) {
+        .code = code,
+        .fault.addr = current_fault_ip(cpu),
+    });
+}
+
 static void handle_privileged_instruction_interrupt(struct cpu_state *cpu) {
     cpu->trapno = INT_GPF;
     handle_general_protection_interrupt(cpu, 0);

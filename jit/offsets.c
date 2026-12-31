@@ -58,6 +58,7 @@ void cpu() {
     OFFSET(CPU, cpu_state, xmm_ext);
     OFFSET(CPU, cpu_state, avx512_k);
     OFFSET(CPU, cpu_state, mxcsr);
+    OFFSET(CPU, cpu_state, mxcsr_held);
     OFFSET(CPU, cpu_state, tsc_aux);
     OFFSET(CPU, cpu_state, umip_report);
     OFFSET(CPU, cpu_state, umip_report_addr);
@@ -92,6 +93,7 @@ void cpu() {
     OFFSET(LOCAL, jit_frame, value_addr);
     OFFSET(LOCAL, jit_frame, last_block);
     OFFSET(LOCAL, jit_frame, chain_budget);
+    OFFSET(LOCAL, jit_frame, xm);
     OFFSET(LOCAL, jit_frame, ret_cache);
     OFFSET(LOCAL, jit_frame, i386_cache);
     OFFSET(CPU, cpu_state, segfault_addr);
@@ -183,6 +185,7 @@ void ppc64() {
     OFFSET(CPU, cpu_state, ppc64_ca32);
     OFFSET(CPU, cpu_state, ppc64_xer_rest);
     OFFSET(CPU, cpu_state, ppc64_fpscr);
+    OFFSET(CPU, cpu_state, ppc64_fpexc);
     OFFSET(CPU, cpu_state, ppc64_vscr);
     OFFSET(CPU, cpu_state, ppc64_vrsave);
     OFFSET(CPU, cpu_state, ppc64_res_size);

@@ -82,3 +82,11 @@
   has, and showed garbage or nobody.
 - **Native `stty -g` prints ppc64le's own numbers on ppc64le.** Settings saved with it and
   with the system's own `stty` can be restored by either.
+- **Programs that ask for a signal when arithmetic goes wrong now get it.** With glibc's
+  `feenableexcept`, `gfortran -ffpe-trap` or the like, a division by zero, an overflow or an
+  invalid operation should stop the program with "Floating point exception", or run its
+  handler. In i386, amd64 and ppc64le programs nothing happened. Programs that don't ask are
+  as fast as before.
+- **Two floating-point records are right on ppc64le.** Rounding to an integer now records
+  that the result was inexact, and `<` or `>` on a value that is not a number records that
+  it was invalid.
