@@ -3,7 +3,9 @@
 // and git with LESS=FRX. Only "-R" with its dash was understood, so `systemctl
 // status` showed ^[[0;1;32m and ^[]8;;file://... for its colours and links, its
 // long lines wrapped and pushed the top of the page away, and a screen with room
-// to spare still waited for q. Expected: less 590 and 668.
+// to spare still waited for q. And without -S, as git has it, a line that wraps
+// counted for one row, so that the top of the page was pushed away. Expected:
+// less 590 and 668, the pages of wrapped lines as less 668 shows them.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -32,9 +34,10 @@ static const char status_page[] =
 
 static char out[65536];
 
-// Runs less on a terminal of COLS by ROWS with `input` in a pipe. Presses q once
-// it waits; returns whether it did, or -1.
-static int page(const char *env, const char *arg, const char *input) {
+// Runs less on a terminal of COLS by ROWS with `input` in a pipe. Each time it
+// waits it gets the next of `keys`, D and U for the arrows; returns how often it
+// waited, or -1.
+static int press(const char *keys, const char *env, const char *arg, const char *input) {
     int in[2], master;
     if (pipe(in) < 0)
         return -1;
@@ -61,16 +64,20 @@ static int page(const char *env, const char *arg, const char *input) {
     if (write(in[1], input, strlen(input)) != (ssize_t) strlen(input))
         printf("FAIL: the pipe took less than all\n"), failures_total++;
     close(in[1]);
-    size_t len = 0;
+    size_t len = 0, seen = 0;
     int waited = 0;
     for (;;) {
         struct pollfd p = {.fd = master, .events = POLLIN};
         // Its prompt is the last thing it writes before it waits.
         out[len] = '\0';
-        if (!waited && strstr(out, "--less--") != NULL) {
-            waited = 1;
-            if (write(master, "q", 1) != 1)
+        const char *prompt = strstr(out + seen, "--less--");
+        if (prompt != NULL && *keys != '\0') {
+            seen = (size_t) (prompt - out) + 8;
+            waited++;
+            const char *key = *keys == 'D' ? "\033[B" : *keys == 'U' ? "\033[A" : NULL;
+            if (write(master, key ? key : keys, key ? 3 : 1) != (key ? 3 : 1))
                 break;
+            keys++;
         }
         if (poll(&p, 1, 10000) <= 0) {
             printf("FAIL: LESS=%s %s: nothing for 10 s\n", env ? env : "(unset)", arg ? arg : "");
@@ -95,6 +102,10 @@ static int page(const char *env, const char *arg, const char *input) {
     return waited;
 }
 
+static int page(const char *env, const char *arg, const char *input) {
+    return press("q", env, arg, input);
+}
+
 static void check(int ok, const char *what) {
     if (!ok) {
         printf("FAIL: %s\n", what);
@@ -110,6 +121,55 @@ static void show(void) {
             printf("<BEL>");
         else if (*c != '\r')
             putchar(*c);
+    }
+}
+
+// The rows that the terminal shows for the screen numbered `n`, a letter for each:
+// the first of the row, or - for a row that is not that letter to its end.
+static const char *rows_of_screen(int n) {
+    static char rows[64];
+    size_t count = 0;
+    const char *at = out;
+    for (int i = 0; i <= n; i++) {
+        at = strstr(at, "\033[2J\033[H");
+        if (at == NULL)
+            return "(no such screen)";
+        at += 7;
+    }
+    int col = 0;
+    for (; *at != '\0' && count < sizeof(rows) - 1; at++) {
+        if (*at == '\033' && at[1] == '[') {
+            if (strncmp(at, "\033[7m--", 6) == 0)
+                break; // the prompt
+            at += 2;
+            while (*at != '\0' && (*at < 0x40 || *at > 0x7e))
+                at++;
+            if (*at == '\0')
+                break;
+        } else if (*at == '\n') {
+            if (col == 0)
+                rows[count++] = '.';
+            col = 0;
+        } else if (*at != '\r') {
+            if (strncmp(at, "--less--", 8) == 0)
+                break;
+            if (col == COLS)
+                col = 0;
+            if (col++ == 0)
+                rows[count++] = *at;
+            else if (rows[count - 1] != *at)
+                rows[count - 1] = '-';
+        }
+    }
+    rows[count] = '\0';
+    return rows;
+}
+
+static void check_rows(int screen, const char *want, const char *what) {
+    const char *got = rows_of_screen(screen);
+    if (strcmp(got, want) != 0) {
+        printf("FAIL: %s: the rows are %s, not %s\n", what, got, want);
+        failures_total++;
     }
 }
 
@@ -189,6 +249,40 @@ int main(void) {
     strcat(lines, "\n");
     check(page("FRX", NULL, lines) == 1, "-F with a line longer than the screen waits");
     check(page("FRSX", NULL, lines) == 0, "-F -S with the same line does not");
+
+    // Lines that wrap: a page is ROWS - 1 rows of the screen and goes on inside a
+    // line. a b, C to H in one line, i, J to S in one line and the first cell of T,
+    // u to w.
+    lines[0] = '\0';
+    size_t n = 0;
+    for (const char *c = "a\nb\nCDEFGH\ni\nJKLMNOPQRST\nu\nv\nw\n"; *c != '\0'; c++) {
+        int wide = *c >= 'A' && *c < 'T' ? COLS : 1;
+        memset(lines + n, *c, (size_t) wide);
+        n += (size_t) wide;
+    }
+    lines[n] = '\0';
+    check(press("  bDUbbq", "FRX", NULL, lines) == 8, "a key for each page");
+    check_rows(0, "abCDEFGHiJK", "the first page");
+    check_rows(1, "LMNOPQRSTuv", "space");
+    check_rows(2, "MNOPQRSTuvw", "space, to a last page that is full");
+    check_rows(3, "bCDEFGHiJKL", "b");
+    check_rows(4, "CDEFGHiJKLM", "down");
+    check_rows(5, "bCDEFGHiJKL", "up");
+    check_rows(6, "abCDEFGHiJK", "b, to the top");
+    page("RS", NULL, lines);
+    check_rows(0, "ab-i-uvw", "-S: a row for each line");
+
+    // A colour that began on the page before is there on the next one, and ends.
+    n = (size_t) sprintf(lines, GREEN);
+    memset(lines + n, 'g', COLS * ROWS);
+    n += COLS * ROWS;
+    sprintf(lines + n, OFF "\nplain\n");
+    press(" q", "R", NULL, lines);
+    check_rows(1, "gggggggggg-", "a line longer than the screen");
+    const char *second = strstr(out, "\033[2J\033[H");
+    second = second ? strstr(second + 1, "\033[2J\033[H") : NULL;
+    check(second != NULL && strstr(second, GREEN) != NULL && strstr(second, GREEN) < strchr(second, 'g'),
+          "the colour of the page before goes on");
 
     return finish_suite("native_less");
 }

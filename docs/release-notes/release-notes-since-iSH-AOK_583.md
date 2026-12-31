@@ -24,3 +24,7 @@
   spare still waited for `q`. `less` now has `-S`, which cuts long lines at the edge of the
   screen, and `-F`, which ends when everything fits, besides `-R`, and takes them from
   `$LESS` with or without the dash. A tester on an iPhone told us.
+- **`less` and `md` no longer push the top of a page away when lines wrap.** A line that
+  took several rows of the screen counted as one, so `git log` on a phone began somewhere
+  in the middle. Pages are counted in rows now, and go on inside a line that is longer than
+  the screen.
