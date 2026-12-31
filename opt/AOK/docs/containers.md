@@ -55,6 +55,15 @@ image's whole name, `docker.io/library/nginx`: Debian's Podman has no default re
 only short names for a few images such as `alpine`. A warning that `"/" is not a shared
 mount` is harmless.
 
+**A container you start over ssh as yourself is lost when you log out**, on a system with
+elogind, which a Devuan desktop has: as on any Linux, the end of your last login clears
+`/run/user/UID`, where Podman keeps track of what runs. The program goes on, but `podman ps`
+says it has exited and its published ports are closed. To keep it, once:
+
+```sh
+sudo loginctl enable-linger $USER
+```
+
 For Podman in native mode, see [native-companion.md](native-companion.md).
 
 ## containerd with nerdctl, and CRI-O
