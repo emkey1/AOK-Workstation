@@ -81,6 +81,14 @@ f_gadget bc_f
     ldr x8, [_cpu, #CPU_ppc64_ctr]
     b ppc64_jump_x8
 3:  take 24
+.gadget bctar_c
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    bo_cond
+    cbz w15, 3f
+    ldr x8, [_cpu, #CPU_ppc64_tar]
+    b ppc64_jump_x8
+3:  take 24
 // and with LK: [bo][crf][mask][link][fall]; LR is the link either way, and
 // the target is the LR from before
 .gadget bclrl_c
@@ -105,6 +113,37 @@ f_gadget bc_f
     ldr x8, [_cpu, #CPU_ppc64_ctr]
     b ppc64_jump_x8
 3:  take 32
+.gadget bctarl_c
+    ldp x9, x10, [_ip]
+    ldr x11, [_ip, #16]
+    ldr x12, [_ip, #24]
+    str x12, [_cpu, #CPU_ppc64_lr]
+    bo_cond
+    cbz w15, 3f
+    ldr x8, [_cpu, #CPU_ppc64_tar]
+    b ppc64_jump_x8
+3:  take 32
+
+// mtspr PPR: [rs][shift], shift 32 for PPR32, its high word. Only PRI is kept,
+// and only a priority that a program may have: 1 to 4, very low to medium.
+.gadget mtppr
+    ldp x9, x10, [_ip]
+    ldr x11, [_cpu, x9]
+    lsl x11, x11, x10
+    ubfx x11, x11, #50, #3
+    sub w12, w11, #1
+    cmp w12, #3
+    b.hi 1f
+    lsl x11, x11, #50
+    str x11, [_cpu, #CPU_ppc64_ppr]
+1:  gret 2
+// mfspr PPR32: [rt]
+.gadget mfppr32
+    ldr x9, [_ip]
+    ldr x11, [_cpu, #CPU_ppc64_ppr]
+    lsr x11, x11, #32
+    str x11, [_cpu, x9]
+    gret 1
 
 f_gadget blr
 f_gadget bctr

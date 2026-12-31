@@ -145,6 +145,10 @@ struct i386_tls_desc {
     dword_t flags;
 };
 
+#define PPC64_PPR_PRI(n) ((uint64_t) (n) << 50) // PPR's PRI field
+#define PPC64_PPR_MEDIUM PPC64_PPR_PRI(4)       // what a program starts with
+#define PPC64_PVR 0x004d0201u                   // a POWER8, as /proc/cpuinfo says
+
 struct cpu_state {
     struct mmu *mmu;
     long cycle;
@@ -531,6 +535,12 @@ struct cpu_state {
     qword_t ppc64_res_addr;
     qword_t ppc64_res_val;
     qword_t ppc64_res_val_hi;
+    // TAR, a second branch target (bctar); PPR, whose PRI field is the thread's
+    // priority, which means nothing here but reads back; and DSCR, the hints
+    // to the prefetcher, likewise.
+    qword_t ppc64_tar;
+    qword_t ppc64_ppr;
+    qword_t ppc64_dscr;
     // r3 as the system call in progress found it (pt_regs.orig_gpr3): r3 is
     // both its first argument and its result, and a restart puts it back.
     qword_t ppc64_orig_gpr3;

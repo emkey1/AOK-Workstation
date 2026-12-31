@@ -908,9 +908,16 @@ ppc64_vshift_bytes_right:
     gret 3
 
 // mfvscr vt: VSCR in the last word, the rest zero. mtvscr vb. [v]
+// SAT (bit 0) says that a result was saturated since it was last cleared: the
+// host's FPSR.QC, since every instruction that sets it is a saturating one of
+// the host's here, and nothing else may be. It is folded in as FPSCR's flags
+// are (emu/fpenv.c, ppc64_fold), or here.
 .gadget mfvscr
     ldr x9, [_ip]
     ldr w10, [_cpu, #CPU_ppc64_vscr]
+    mrs x11, fpsr
+    ubfx w11, w11, #27, #1
+    orr w10, w10, w11
     add x9, x9, _cpu
     stp x10, xzr, [x9]
     gret 1
@@ -918,7 +925,11 @@ ppc64_vshift_bytes_right:
     ldr x9, [_ip]
     ldr w10, [_cpu, x9]
     str w10, [_cpu, #CPU_ppc64_vscr]
-    gret 1
+    mrs x11, fpsr
+    tbz x11, #27, 1f
+    and x11, x11, #~(1 << 27)
+    msr fpsr, x11
+1:  gret 1
 
 // vbpermq vt, va, vb: bit i of a 16-bit mask is the bit of va that vb's byte
 // i numbers (big-endian, 0 the most significant; 128 or more gives 0); the
@@ -1177,7 +1188,17 @@ vcvt_s xvcvdpsxds, 2d
     fcmeq v1.2d, v0.2d, v0.2d
     fcvtzs v0.2d, v0.2d
     nan_min_v v0, v1, v2, 2d
-    sqxtn v0.2s, v0.2d
+    // sqxtn, but for QC, which is VSCR[SAT] (mfvscr)
+    xtn v1.2s, v0.2d
+    sxtl v2.2d, v1.2s
+    cmeq v2.2d, v2.2d, v0.2d            // the word is all of it
+    sshr v0.2d, v0.2d, #63
+    mvni v3.2s, #0x80, lsl #24
+    xtn v2.2s, v2.2d
+    xtn v0.2s, v0.2d
+    eor v0.8b, v0.8b, v3.8b             // the largest, or the smallest
+    bsl v2.8b, v1.8b, v0.8b
+    mov v0.8b, v2.8b
     zip1 v0.4s, v0.4s, v0.4s
     str q0, [_cpu, x9]
     gret 2
@@ -1185,7 +1206,12 @@ vcvt_s xvcvdpsxds, 2d
     ldp x9, x10, [_ip]
     ldr q0, [_cpu, x10]
     fcvtzu v0.2d, v0.2d
-    uqxtn v0.2s, v0.2d
+    // uqxtn, but for QC
+    ushr v2.2d, v0.2d, #32
+    cmeq v2.2d, v2.2d, #0
+    xtn v0.2s, v0.2d
+    xtn v2.2s, v2.2d
+    orn v0.8b, v0.8b, v2.8b
     zip1 v0.4s, v0.4s, v0.4s
     str q0, [_cpu, x9]
     gret 2
@@ -1419,13 +1445,9 @@ vminmaxd vminud, cmhi, 0
     fmov x12, d2
     smov x13, v1.s[0]
     add x12, x12, x13
-    mov x13, #0x7fffffff
-    cmp x12, x13
-    csel x12, x12, x13, le
-    mov x13, #-0x80000000
-    cmp x12, x13
-    csel x12, x12, x13, ge
-    mov w12, w12
+    fmov d2, x12
+    sqxtn s2, d2
+    fmov w12, s2
     add x9, x9, _cpu
     stp x12, xzr, [x9]
     gret 3
@@ -1916,7 +1938,6 @@ vmx_cf vcfsx, scvtf
 vmx_cf vcfux, ucvtf
 // vctsxs, vctuxs: [vt][vb][2^UIM's double bits]: scaled in double (exact),
 // truncated to a 64-bit integer, then saturated to the word: a NaN gives 0.
-// (VSCR[SAT] is not kept, as for the integer saturating ops.)
 .macro vmx_ct name, narrow, narrow2
 .gadget \name
     ldp x9, x10, [_ip]

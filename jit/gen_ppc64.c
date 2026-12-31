@@ -38,7 +38,7 @@
     _(cr0) _(isel) _(mfcr) _(mtcrf) _(mcrf) \
     _(crand) _(cror) _(crxor) _(creqv) _(crnand) _(crnor) _(crandc) _(crorc) \
     _(mfxer) _(mtxer) _(mftb) _(mftbu) _(tw) _(twi) _(td) _(tdi) _(bpermd) \
-    _(bc_t) _(bc_f) _(bdnz) _(bdz) _(bc) _(bclr_c) _(bcctr_c) _(bclrl_c) _(bcctrl_c) \
+    _(bc_t) _(bc_f) _(bdnz) _(bdz) _(bc) _(bclr_c) _(bcctr_c) _(bclrl_c) _(bcctrl_c) _(bctar_c) _(bctarl_c) _(mtppr) _(mfppr32) \
     _(blr) _(bctr) _(blrl) _(bctrl) \
     _(lbz) _(lbzx) _(lbzu) _(lbzux) _(lhz) _(lhzx) _(lhzu) _(lhzux) \
     _(lha) _(lhax) _(lhau) _(lhaux) _(lwz) _(lwzx) _(lwzu) _(lwzux) \
@@ -53,7 +53,7 @@
     _(lxvd2x) _(lxvw4x) _(lvx) _(stxvd2x) _(stxvw4x) _(stvx) _(lxvdsx) \
     _(stvebx) _(stvehx) _(stvewx) _(lvsl) _(lvsr) \
     _(dcbz) _(icbi) _(sync) \
-    _(lbarx) _(lharx) _(lwarx) _(ldarx) _(stbcx) _(sthcx) _(stwcx) _(stdcx) \
+    _(lbarx) _(lharx) _(lwarx) _(ldarx) _(stbcx) _(sthcx) _(stwcx) _(stdcx) _(lq) _(stq) _(lqarx) _(stqcx) \
     _(fadd) _(fsub) _(fmul) _(fdiv) _(fadds) _(fsubs) _(fmuls) _(fdivs) \
     _(xsmaxdp) _(xsmindp) \
     _(fsqrt) _(fsqrts) _(fre) _(fres) _(frsqrte) _(frsqrtes) _(frsp) \
@@ -210,6 +210,19 @@ static void record(struct gen_state *state, uint32_t insn, unsigned long dst) {
         emit(state, G(cr0));
         emit(state, dst);
     }
+}
+
+// "or rN,rN,rN" is mr rN,rN, and with some registers it also sets the
+// thread's priority (glibc's __ppc_set_ppr_low and its kin): the priority, or
+// 0. One that a program may not have (or 5,5,5's medium high) does nothing.
+static unsigned or_priority(unsigned reg) {
+    switch (reg) {
+        case 31: return 1;
+        case 1: return 2;
+        case 6: return 3;
+        case 2: return 4;
+    }
+    return 0;
 }
 
 // A chainable target in jump slot `slot`.
@@ -388,6 +401,10 @@ static int gen_op31(struct gen_state *state, uint32_t insn) {
         case 28: g = G(and); goto logic;
         case 60: g = G(andc); goto logic;
         case 444: // or, and mr when rS == rB
+            if (rt == rb && rt == ra && !ppc_rcbit(insn) && or_priority(rt)) {
+                mov_const(state, offsetof(struct cpu_state, ppc64_ppr), PPC64_PPR_PRI(or_priority(rt)));
+                return 1;
+            }
             if (rt == rb) {
                 two(state, G(mov), gpr(ra), gpr(rt));
                 record(state, insn, gpr(ra));
@@ -453,6 +470,13 @@ static int gen_op31(struct gen_state *state, uint32_t insn) {
                 case 8: two(state, G(mov), gpr(rt), LR_OFF); return 1;
                 case 9: two(state, G(mov), gpr(rt), CTR_OFF); return 1;
                 case 256: two(state, G(mov), gpr(rt), offsetof(struct cpu_state, ppc64_vrsave)); return 1;
+                case 815: two(state, G(mov), gpr(rt), offsetof(struct cpu_state, ppc64_tar)); return 1;
+                case 896: two(state, G(mov), gpr(rt), offsetof(struct cpu_state, ppc64_ppr)); return 1;
+                case 898: emit(state, G(mfppr32)); emit(state, gpr(rt)); return 1;
+                // DSCR's own number, 17, is the kernel's, and so is PVR: Linux
+                // reads and writes the one and reads the other for a program.
+                case 3: case 17: two(state, G(mov), gpr(rt), offsetof(struct cpu_state, ppc64_dscr)); return 1;
+                case 287: mov_const(state, gpr(rt), PPC64_PVR); return 1;
                 case 268: emit(state, G(mftb)); emit(state, gpr(rt)); return 1;
                 // AOK_VCLOCK, the clock only AOK's vDSO reads (vdso/ppc64/
                 // vdso.S): a kernel service, like a system call
@@ -468,6 +492,10 @@ static int gen_op31(struct gen_state *state, uint32_t insn) {
                 case 8: two(state, G(mov), LR_OFF, gpr(rt)); return 1;
                 case 9: two(state, G(mov), CTR_OFF, gpr(rt)); return 1;
                 case 256: two(state, G(mov), offsetof(struct cpu_state, ppc64_vrsave), gpr(rt)); return 1;
+                case 815: two(state, G(mov), offsetof(struct cpu_state, ppc64_tar), gpr(rt)); return 1;
+                case 896: two(state, G(mtppr), gpr(rt), 0); return 1;
+                case 898: two(state, G(mtppr), gpr(rt), 32); return 1;
+                case 3: case 17: two(state, G(mov), offsetof(struct cpu_state, ppc64_dscr), gpr(rt)); return 1;
             }
             return gen_ppc64_undefined(state, insn);
         }
@@ -489,6 +517,16 @@ static int gen_op31(struct gen_state *state, uint32_t insn) {
         LX(918, sthbrx) LX(662, stwbrx) LX(660, stdbrx)
         LX(52, lbarx) LX(116, lharx) LX(20, lwarx) LX(84, ldarx)
         LX(694, stbcx) LX(726, sthcx) LX(150, stwcx) LX(214, stdcx)
+        case 276: // lqarx: an even register and its next, neither an operand's
+            if ((rt & 1) || rt == ra || rt == rb)
+                return gen_ppc64_undefined(state, insn);
+            ldst(state, G(lqarx), gpr(rt), gpr0(ra), gpr(rb));
+            return 1;
+        case 182: // stqcx.
+            if (rt & 1)
+                return gen_ppc64_undefined(state, insn);
+            ldst(state, G(stqcx), gpr(rt), gpr0(ra), gpr(rb));
+            return 1;
 #undef LX
 #undef LUX
 #undef SUX
@@ -571,6 +609,17 @@ static int gen_op19(struct gen_state *state, uint32_t insn, guest_addr_t next) {
     switch (ppc_xo10(insn)) {
         case 16: return gen_bclr(state, insn, false, next);
         case 528: return gen_bclr(state, insn, true, next);
+        case 560: { // bctar: any BO, as bclr
+            unsigned bi = ppc_ra(insn);
+            emit(state, ppc_rcbit(insn) ? G(bctarl_c) : G(bctar_c));
+            emit(state, ppc_rt(insn));
+            emit(state, crbit_field(bi));
+            emit(state, crbit_mask(bi));
+            if (ppc_rcbit(insn))
+                emit(state, next);
+            target(state, 1, next);
+            return 0;
+        }
         case 0: // mcrf
             two(state, G(mcrf), crf(ppc_bf(insn)), crf(ppc_bfa(insn)));
             return 1;
@@ -1435,6 +1484,11 @@ static int gen_step_ppc64_insn(struct gen_state *state, struct tlb *tlb) {
         FD(52, stfs) FDU(53, stfsu) FD(54, stfd) FDU(55, stfdu)
 #undef FD
 #undef FDU
+        case 56: // DQ: lq
+            if ((rt & 1) || rt == ra)
+                return gen_ppc64_undefined(state, insn);
+            ldst(state, G(lq), gpr(rt), gpr0(ra), (uint64_t) (int64_t) (int16_t) (insn & 0xfff0));
+            return 1;
         case 58: { // DS: ld, ldu, lwa
             int64_t ds = ppc_ds(insn);
             switch (ppc_ds_xo(insn)) {
@@ -1448,7 +1502,7 @@ static int gen_step_ppc64_insn(struct gen_state *state, struct tlb *tlb) {
             }
             return gen_ppc64_undefined(state, insn);
         }
-        case 62: { // DS: std, stdu
+        case 62: { // DS: std, stdu, stq
             int64_t ds = ppc_ds(insn);
             switch (ppc_ds_xo(insn)) {
                 case 0: ldst(state, G(std), gpr(rt), gpr0(ra), (uint64_t) ds); return 1;
@@ -1456,6 +1510,11 @@ static int gen_step_ppc64_insn(struct gen_state *state, struct tlb *tlb) {
                     if (ra == 0)
                         return gen_ppc64_undefined(state, insn);
                     ldst(state, G(stdu), gpr(rt), gpr(ra), (uint64_t) ds);
+                    return 1;
+                case 2:
+                    if (rt & 1)
+                        return gen_ppc64_undefined(state, insn);
+                    ldst(state, G(stq), gpr(rt), gpr0(ra), (uint64_t) ds);
                     return 1;
             }
             return gen_ppc64_undefined(state, insn);

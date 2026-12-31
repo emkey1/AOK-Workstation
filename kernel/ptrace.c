@@ -673,7 +673,8 @@ static size_t ptrace_regset_slot(const struct task *child, qword_t note_type) {
             return 0;
         case GUEST_ABI_PPC64:
             switch (note_type) {
-                case NT_PRSTATUS_: case NT_PRFPREG_: case 0x102: return 8;  // NT_PPC_VSX
+                case NT_PRSTATUS_: case NT_PRFPREG_: case 0x102: // NT_PPC_VSX
+                case 0x103: case 0x104: case 0x105: return 8;           // NT_PPC_TAR, PPR, DSCR
                 case 0x100: return 16;                                       // NT_PPC_VMX
             }
             return 0;
@@ -884,9 +885,23 @@ static int ppc64_ptrace_request(struct task *child, dword_t request, guest_addr_
     return err;
 }
 
-// The regsets: NT_PRSTATUS, NT_PRFPREG, NT_PPC_VMX (0x100), NT_PPC_VSX (0x102).
+// The regsets: NT_PRSTATUS, NT_PRFPREG, NT_PPC_VMX (0x100), NT_PPC_VSX (0x102),
+// and one of a single register each for TAR, PPR and DSCR.
 #define NT_PPC_VMX_ 0x100
 #define NT_PPC_VSX_ 0x102
+#define NT_PPC_TAR_ 0x103
+#define NT_PPC_PPR_ 0x104
+#define NT_PPC_DSCR_ 0x105
+
+static qword_t *ppc64_regset_spr(struct cpu_state *cpu, qword_t note_type) {
+    switch (note_type) {
+        case NT_PPC_TAR_: return &cpu->ppc64_tar;
+        case NT_PPC_PPR_: return &cpu->ppc64_ppr;
+        case NT_PPC_DSCR_: return &cpu->ppc64_dscr;
+    }
+    return NULL;
+}
+
 static int ppc64_getregset(struct task *tracer, struct task *child, guest_addr_t iov_addr, qword_t note_type) {
     switch (note_type) {
         case NT_PRSTATUS_: {
@@ -908,6 +923,10 @@ static int ppc64_getregset(struct task *tracer, struct task *child, guest_addr_t
             qword_t vsx[32];
             get_user_vsrregs_ppc64(&child->cpu, vsx);
             return ptrace_getregset_write(tracer, iov_addr, vsx, sizeof(vsx));
+        }
+        case NT_PPC_TAR_: case NT_PPC_PPR_: case NT_PPC_DSCR_: {
+            qword_t *spr = ppc64_regset_spr(&child->cpu, note_type);
+            return ptrace_getregset_write(tracer, iov_addr, spr, sizeof(*spr));
         }
     }
     return _EINVAL;
@@ -945,6 +964,13 @@ static int ppc64_setregset(struct task *tracer, struct task *child, guest_addr_t
             int err = ptrace_setregset_read(tracer, iov_addr, vsx, sizeof(vsx));
             if (err >= 0)
                 set_user_vsrregs_ppc64(&child->cpu, vsx);
+            return err;
+        }
+        case NT_PPC_TAR_: case NT_PPC_PPR_: case NT_PPC_DSCR_: {
+            qword_t *spr = ppc64_regset_spr(&child->cpu, note_type), value = *spr;
+            int err = ptrace_setregset_read(tracer, iov_addr, &value, sizeof(value));
+            if (err >= 0)
+                *spr = note_type == NT_PPC_PPR_ ? value & PPC64_PPR_PRI(7) : value;
             return err;
         }
     }

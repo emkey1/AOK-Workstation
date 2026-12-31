@@ -57,6 +57,11 @@ for op in ['vshasigmaw', 'vshasigmad']:
     for st in range(2):
         for six in range(16):
             w('    __asm__ volatile(LD "%s 3,1,%d,%d\\n\\tstvx 3,0,%%3" IN); P("%s,%d,%d");\n' % (op, st, six, op, st, six))
+# VSCR[SAT] after each instruction that may set it
+SAT3 = [op for op in V3 if op[-1] == 's' and op[:4] in ('vadd', 'vsub', 'vpks', 'vpku', 'vsum') and op != 'vpkuhum']
+for op in SAT3 + ['vmhaddshs', 'vmhraddshs', 'vmsumuhs', 'vmsumshs', 'vctsxs', 'vctuxs']:
+    args = '3,1,7' if op.startswith('vct') else '3,0,1' if op in SAT3 else '3,0,1,2'
+    w('    __asm__ volatile(LD "vspltisw 3,0\\n\\tmtvscr 3\\n\\t%s %s\\n\\tmfvscr 3\\n\\tstvx 3,0,%%3" IN); P("%s sat");\n' % (op, args, op))
 for sh in range(16):
     w('    __asm__ volatile(LD "vsldoi 3,0,1,%d\\n\\tstvx 3,0,%%3" IN); P("vsldoi%d");\n' % (sh, sh))
 for u in range(16):

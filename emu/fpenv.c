@@ -282,6 +282,7 @@ static void riscv64_fold(struct cpu_state *cpu, uint64_t f) {
 #define PPC_XX     (1u << 25)
 #define PPC_VXSOFT (1u << 10)
 #define PPC_NI     (1u << 2)
+#define PPC_SAT    (1u << 0)    // of VSCR
 
 static uint64_t ppc64_control(const struct cpu_state *cpu) {
     // RN: nearest, toward zero, toward +inf, toward -inf. NI, non-IEEE mode,
@@ -303,6 +304,7 @@ static void ppc64_fold(struct cpu_state *cpu, uint64_t f) {
     if (f & FPSR_OFC) m |= PPC_OX;
     if (f & FPSR_UFC) m |= PPC_UX;
     if (f & FPSR_IXC) m |= PPC_XX;
+    if (f & FPSR_QC) cpu->ppc64_vscr |= PPC_SAT;
     if (m & ~cpu->ppc64_fpscr)
         m |= PPC_FX;
     cpu->ppc64_fpscr |= m;
@@ -348,6 +350,7 @@ static uint64_t guest_flags_as_host(const struct cpu_state *cpu, int abi) {
             if (cpu->ppc64_fpscr & PPC_OX) f |= FPSR_OFC;
             if (cpu->ppc64_fpscr & PPC_UX) f |= FPSR_UFC;
             if (cpu->ppc64_fpscr & PPC_XX) f |= FPSR_IXC;
+            if (cpu->ppc64_vscr & PPC_SAT) f |= FPSR_QC;
             break;
     }
     return f;

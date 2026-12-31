@@ -364,3 +364,90 @@ stcx stbcx, 8, ldaxrb, stlxrb, w21, w12, w20
 stcx sthcx, 16, ldaxrh, stlxrh, w21, w12, w20
 stcx stwcx, 32, ldaxr, stlxr, w21, w12, w20
 stcx stdcx, 64, ldaxr, stlxr, x21, x12, x20
+
+// ---- quadwords --------------------------------------------------------------
+// lq, stq, lqarx, stqcx.: a pair of registers, whose first holds the quadword's
+// high half, which in a little-endian guest is the doubleword at the address
+// + 8. Aligned, they are one access to other threads: so is the host's of a
+// vector register (LSE2 promises it, and the cores before it do it).
+// Unaligned, lq and stq are two, which Linux makes of them after the alignment
+// interrupt.
+.macro turn_quad
+    ext v0.16b, v0.16b, v0.16b, #8
+.endm
+.gadget lq
+    ldr x19, [_ip]
+    ldp x9, x10, [_ip, #8]
+    add _ip, _ip, #32
+    ea d
+    read_prep 128, lq
+    ldr q0, [x7]
+    turn_quad
+    str q0, [_cpu, x19]
+    gret
+    read_bullshit 128, lq
+.gadget stq
+    ldr x19, [_ip]
+    ldp x9, x10, [_ip, #8]
+    add _ip, _ip, #32
+    ea d
+    write_prep 128, stq
+    ldr q0, [_cpu, x19]                 // after the prep, as vstore's
+    turn_quad
+    str q0, [x7]
+    write_done 128, stq
+    gret
+    write_bullshit 128, stq
+// A torn ldaxp, which a host without LSE2 may give, only makes stqcx. fail.
+.gadget lqarx
+    ldr x19, [_ip]
+    ldp x9, x10, [_ip, #8]
+    add _ip, _ip, #32
+    ea x
+    x_align 128, 0
+    str x7, [_cpu, #CPU_ppc64_res_addr]
+    mov w12, #16
+    str w12, [_cpu, #CPU_ppc64_res_size]
+    read_prep 128, lqarx
+    ldaxp x11, x12, [x7]
+    str x11, [_cpu, #CPU_ppc64_res_val]
+    str x12, [_cpu, #CPU_ppc64_res_val_hi]
+    add x9, _cpu, x19
+    stp x12, x11, [x9]
+    gret
+    read_bullshit 128, lqarx
+.gadget stqcx
+    ldr x19, [_ip]
+    ldp x9, x10, [_ip, #8]
+    add _ip, _ip, #32
+    ea x
+    x_align 128, 1
+    ldr x11, [_cpu, #CPU_ppc64_res_addr]
+    cmp x7, x11
+    b.ne 8f
+    ldr w11, [_cpu, #CPU_ppc64_res_size]
+    cmp w11, #16
+    b.ne 8f
+    write_prep 128, stqcx
+    ldr x10, [_cpu, #CPU_ppc64_res_val]
+    ldr x11, [_cpu, #CPU_ppc64_res_val_hi]
+    add x9, _cpu, x19
+    ldp x15, x14, [x9]                  // the high half first
+1:  ldaxp x12, x13, [x7]
+    cmp x12, x10
+    ccmp x13, x11, #0, eq
+    b.ne 7f
+    stlxp w9, x14, x15, [x7]
+    cbnz w9, 1b
+    mov w11, #2                         // EQ: stored
+    b 9f
+7:  clrex
+8:  mov w11, #0
+9:  ldr w12, [_cpu, #CPU_ppc64_so]
+    orr w11, w11, w12
+    str w11, [_cpu, #CPU_ppc64_cr]
+    mov x9, #-1
+    str x9, [_cpu, #CPU_ppc64_res_addr]
+    write_done 128, stqcx
+    gret
+    write_bullshit 128, stqcx

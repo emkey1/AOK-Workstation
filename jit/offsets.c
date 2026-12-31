@@ -189,5 +189,7 @@ void ppc64() {
     OFFSET(CPU, cpu_state, ppc64_res_addr);
     OFFSET(CPU, cpu_state, ppc64_res_val);
     OFFSET(CPU, cpu_state, ppc64_res_val_hi);
+    OFFSET(CPU, cpu_state, ppc64_tar);
+    OFFSET(CPU, cpu_state, ppc64_ppr);
     OFFSET(CPU, cpu_state, ppc64_vsr);
 }

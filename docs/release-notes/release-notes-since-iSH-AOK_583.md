@@ -57,3 +57,8 @@
   checksum instructions are there now, and OpenSSL uses them: AES-GCM, which most HTTPS
   connections use, went from 19 to 571 MB/s on a Mac, AES-CBC from 36 to 268, and SHA-256
   from 64 to 74. A program that used one of them used to die with "Illegal instruction".
+- **The rest of a POWER8 processor's ordinary instructions on ppc64le.** A program that
+  used 16-byte loads, stores or atomics (`lq`, `stq`, `lqarx`, `stqcx.`), a branch through
+  TAR, or the PPR, DSCR or PVR register was killed with "Illegal instruction"; they all work
+  now, and `gdb` can read and set the first three. The processor's record that a vector
+  sum was clipped (VSCR's SAT bit) is kept too; it always read as "no".

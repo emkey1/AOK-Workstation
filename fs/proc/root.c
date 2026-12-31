@@ -263,7 +263,7 @@ static int proc_show_cpuinfo(struct proc_entry *UNUSED(entry), struct proc_data 
             proc_printf(buf, "processor\t: %d\n", cpu);
             proc_printf(buf, "cpu\t\t: POWER8 (raw), altivec supported\n");
             proc_printf(buf, "clock\t\t: 1066.000000MHz\n");
-            proc_printf(buf, "revision\t: 2.1 (pvr 004d 0201)\n");
+            proc_printf(buf, "revision\t: 2.1 (pvr %04x %04x)\n", PPC64_PVR >> 16, PPC64_PVR & 0xffff);
             proc_printf(buf, "host arch\t: %s\n", ppc_host_architecture);
             proc_printf(buf, "host machine\t: %s\n", ppc_host_machine_identifier);
             proc_printf(buf, "host device\t: %s\n", ppc_host_device_name);
