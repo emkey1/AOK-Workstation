@@ -430,7 +430,7 @@ static int proc_pid_stat_show(struct proc_entry *entry, struct proc_data *buf) {
     struct tty *tty = task->group->tty;
     if (tty != NULL) {
         lock(&tty->lock, 0);
-        tty_dev = dev_make(tty->driver->major, tty->num);
+        tty_dev = dev_make(tty->driver->major, tty_shown_num(tty));
         tty_fg_group = tty->fg_group;
         unlock(&tty->lock);
     } else {

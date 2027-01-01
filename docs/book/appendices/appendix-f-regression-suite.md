@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-922 C programs in `tests/manual/`, of which **856 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+928 C programs in `tests/manual/`, of which **861 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -84,6 +84,7 @@ does not say what it is for.
 | `checkpoint_anonfd.c` | — | checkpoint_anonfd.c -- descriptors with no file behind them, across a checkpoint. Driven by checkpoint_anonfd.sh. |
 | `checkpoint_cgroup.c` | — | What checkpoint_cgroup.sh saves and restores: cgroups, who is in them, and what they are doing to them. |
 | `checkpoint_clock.c` | — | checkpoint_clock.c -- the guest's clocks across a checkpoint. Driven by checkpoint_clock.sh. |
+| `checkpoint_devpts.c` | — | checkpoint_devpts.c -- a devpts with terminals of its own, across a checkpoint: each has the number and the name it had, and no other devpts shows... |
 | `checkpoint_failed_restore.c` | — | checkpoint_failed_restore.c -- helper for checkpoint_failed_restore.sh. lsn listen PORT bind 127.0.0.1:PORT, listen, and sleep (a daemon) lsn... |
 | `checkpoint_fanotify.c` | — | checkpoint_fanotify.c -- fanotify groups across a checkpoint. Driven by checkpoint_fanotify.sh: it needs ISH_GUEST_CHECKPOINT=1, and its second... |
 | `checkpoint_fifo.c` | — | checkpoint_fifo.c -- named FIFOs across a checkpoint. Driven by checkpoint_fifo.sh, which runs it with a tmpfs on /run, as on device. |
@@ -139,6 +140,7 @@ does not say what it is for.
 | `crypto/chacha20_stream_test.c` | — | The ChaCha20 stream accelerator (system call 0xacc0) against OpenSSL's EVP_chacha20 on 200 random keys, nonces and lengths, and the two timed. |
 | `crypto/openssh_chachapoly_test.c` | — | Guest test for the bundled native-mode sshd's accelerated cipher: OpenSSH's chacha20-poly1305@openssh.com through AOK's crypto accelerator... |
 | `dev_node_handle.c` | yes | An open device node is that node to fstat, fchmod, futimens and close, whatever happens to its name. AOK keeps a node's file on the host only for... |
+| `devpts_instances.c` | yes | Every devpts numbers its own terminals from 0, as a container's does, and shows no other's: its names, what TIOCGPTN and /proc say, its options,... |
 | `devpts_ptmx.c` | yes | Every devpts has a ptmx, which opens as a new terminal's master: a container's /dev/ptmx is a link to it. ptmxmode= is its mode, and none is 0. |
 | `devtmpfs_mount.c` | yes | devtmpfs_mount.c — regression lock for mounting devtmpfs. |
 | `dir_tmpfs.c` | yes | Directory records, a faulting read, and two things tmpfs could not do. |
@@ -406,6 +408,7 @@ does not say what it is for.
 | `null_page_fault.c` | yes | A dereference of an unmapped low address must fault, and must NOT be quietly turned into a fresh zero page by the stack's MAP_GROWSDOWN region. |
 | `nx_enforce.c` | yes | Memory mapped without PROT_EXEC does not execute (NX). |
 | `oom_score_adj.c` | yes | /proc/<pid>/oom_score_adj was entirely unimplemented (missing from proc_pid_children) -- every systemd-executor-spawned service opened... |
+| `opath_device.c` | yes | O_PATH names a device's node and opens no device: one of /dev/ptmx makes no terminal (runc takes one first, and a container's terminal was then... |
 | `opath_fd_calls.c` | yes | opath_fd_calls.c -- what an O_PATH descriptor is good for. It names a place and is not an open file: Linux lets it be closed, duplicated, stat'd,... |
 | `opath_open_flags.c` | yes | What an O_PATH open keeps of the flags it is given, and what fcntl answers on the descriptor it makes. |
 | `opath_proc_nameless.c` | yes | opath_proc_nameless.c -- O_PATH through /proc/self/fd/N on what has no name to reopen by: a pipe, a socket, an eventfd, a directory removed while... |
@@ -660,6 +663,7 @@ does not say what it is for.
 | `sysv_ipc.c` | yes | SysV message queues + semaphores (fakeroot's IPC substrate). |
 | `sysv_ipc_perms.c` | yes | sysv_ipc_perms.c -- the mode of a SysV semaphore set, message queue or shared memory segment is asked by the *ctl calls as well as by semop,... |
 | `sysv_msg_limits.c` | yes | sysv_msg_limits.c -- what bounds a System V message queue. msg_qbytes bounds the bytes queued, and the same number bounds the messages: an empty... |
+| `sysvipc_sysctls.c` | yes | The System V IPC limits can be set, each IPC namespace its own: what a database's installer and `docker run --sysctl` do. shmmax, shmall, shmmni,... |
 | `tap_broadcast.c` | yes | A packet from a machine that has no address yet, as a DHCP client's first are. |
 | `taskstats_genl.c` | yes | taskstats_genl.c — self-checking regression lock for generic netlink (NETLINK_GENERIC) and the TASKSTATS family, iotop's only per-pid data source... |
 | `tcp_cork.c` | yes | tcp_cork.c -- what TCP holds back goes out when TCP_CORK is taken off, or TCP_NODELAY is set. |
@@ -704,6 +708,7 @@ does not say what it is for.
 | `tun_tcp.c` | yes | TCP and UDP through a tun: what a program's sockets say and do when the far end is another program that reads and writes the packets. That one is... |
 | `udp_connect_port0.c` | yes | udp_connect_port0: a UDP socket may connect() to port 0, as Linux allows. |
 | `udp_dual_port.c` | yes | A UDP socket that takes IPv4 as well as IPv6 and asks for any port is given one that no IPv4 socket has. |
+| `udp_filter.c` | yes | A socket filter (SO_ATTACH_FILTER) on a UDP socket: what n-dhcp4 puts on the one it hears a DHCP server with, and what a program uses to have only... |
 | `udp_send.c` | yes | Sends on a datagram socket that are more than one datagram handed over: UDP_SEGMENT, UDP_CORK and MSG_MORE, the control messages that say how one... |
 | `udp_suspend_rebuild.c` | — | A bound UDP socket through an iOS suspension (fs/sockrestart.c). iOS defuncts every TCP and UDP socket of a suspended app; a defunct UDP socket... |
 | `uid_drop_regress.c` | — | Dropping uid and gid as root sticks: setuid, seteuid, setgid and setegid cannot get the old ids back, with or without PR_SET_KEEPCAPS. |
@@ -722,6 +727,7 @@ does not say what it is for.
 | `unix_sender_name.c` | yes | The name of whoever sent a message on a unix socket, as recvfrom, recvmsg and accept give it, and a server that answers its clients there. |
 | `unix_seqpacket_msgs.c` | yes | unix_seqpacket_msgs: AF_UNIX SOCK_SEQPACKET delivers messages, not bytes. |
 | `unix_shutdown_gone.c` | yes | shutdown(2) on a local socket always succeeds: a second time, with the other end closed, or before there was one. runc shuts down its end of a... |
+| `unix_shutdown_queue.c` | yes | What shutdown(2) and close(2) on one end of a local socket leave both ends: what was queued, what is refused, with which signal, and what poll... |
 | `unix_sock_host_isolation.c` | yes | Guest unix sockets, as the host backs them. |
 | `unix_socket_room.c` | yes | How much a unix socket holds before its writer waits, what it says when it is full, and how long a datagram may be. |
 | `unix_unconnected_poll.c` | — | unix_unconnected_poll.c -- poll() on a unix stream socket with no live peer never blocks. Linux reports POLLIN\|POLLHUP once a connected peer is... |

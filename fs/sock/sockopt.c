@@ -356,12 +356,12 @@ static void tcp_send_held(struct fd *sock) {
 #endif
 }
 
-// SO_ATTACH_FILTER and SO_DETACH_FILTER on a TCP or UDP socket. The one filter there
-// is lets nothing in ("ret 0"): Docker 28 and later holds a published port shut with
+// SO_ATTACH_FILTER and SO_DETACH_FILTER. A packet socket's and a UDP one's are run
+// (fs/sock/packet.c, fs/sock/udp.c). The one filter of a TCP socket lets nothing in ("ret 0"): Docker 28 and later holds a published port shut with
 // it, from the moment it has the port to the moment the container can answer. The
-// host cannot be told to drop packets, so what comes meanwhile waits at the host:
-// a connection, which on Linux would try again until it is let in, is there when the
-// filter goes, and datagrams are thrown away then. Another program is still refused.
+// host cannot be told to drop packets, so a connection that comes meanwhile waits at the
+// host, where on Linux it would try again until it is let in, and is there when the
+// filter goes. Another program is still refused.
 static int setsockopt_filter(struct fd *sock, dword_t option, const char *value, dword_t value_len,
         enum guest_abi abi) {
     int64_t locked = 0, attached = 0;
@@ -374,12 +374,10 @@ static int setsockopt_filter(struct fd *sock, dword_t option, const char *value,
             return _EPERM;
         if (sock->socket.domain == PF_PACKET_)
             return packet_filter_set(sock, NULL, 0);
+        if (sock_is_udp(sock))
+            return udp_filter_set(sock, NULL, 0);
         if (!attached)
             return _ENOENT;
-        char byte;
-        if (sock->socket.type == SOCK_DGRAM_)
-            while (recv(sock->real_fd, &byte, sizeof(byte), MSG_DONTWAIT) >= 0)
-                ;
         return sockopt_keep(sock, SOL_SOCKET_, SO_ATTACH_FILTER_, 0);
     }
     // struct sock_fprog: a count, and where the instructions are.
@@ -404,12 +402,12 @@ static int setsockopt_filter(struct fd *sock, dword_t option, const char *value,
         return _EPERM;
     if (count == 0 || count > 4096 || where == 0)
         return _EINVAL;
-    if (sock->socket.domain == PF_PACKET_) {
+    if (sock->socket.domain == PF_PACKET_ || sock_is_udp(sock)) {
         struct sock_filter_op *ops = calloc(count, sizeof(*ops));
         int err = ops == NULL ? _ENOMEM : user_read(where, ops, count * sizeof(*ops)) ? _EFAULT : sock_filter_check(ops, count);
         if (err < 0)
             free(ops);
-        return err < 0 ? err : packet_filter_set(sock, ops, count);
+        return err < 0 ? err : sock_is_udp(sock) ? udp_filter_set(sock, ops, count) : packet_filter_set(sock, ops, count);
     }
     struct { uint16_t code; uint8_t jt, jf; uint32_t k; } first;
     if (user_read(where, &first, sizeof(first)))
@@ -424,7 +422,7 @@ static int setsockopt_filter(struct fd *sock, dword_t option, const char *value,
 
 static bool sock_takes_filter(const struct fd *sock) {
     return (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
-        (sock->socket.type == SOCK_STREAM_ || sock->socket.type == SOCK_DGRAM_);
+        (sock->socket.type == SOCK_STREAM_ || sock_is_udp(sock));
 }
 
 static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t option,
@@ -1126,6 +1124,17 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     if (level == SOL_SOCKET_ && (option == SO_PEERNAME_ || option == SO_PEERPIDFD_ || option == SO_PEERGROUPS_))
         return getsockopt_peer(sock_fd, sock, option, value_addr, len_addr, user_value_len);
     int64_t filtered = 0;
+    if (level == SOL_SOCKET_ && option == SO_ATTACH_FILTER_ && sock_is_udp(sock) && sock_is_filtered(sock)) {
+        // SO_GET_FILTER, as below.
+        struct sock_filter_op *ops = user_value_len == 0 ? NULL : calloc(SOCK_FILTER_MAX, sizeof(*ops));
+        if (user_value_len != 0 && ops == NULL)
+            return _ENOMEM;
+        const dword_t count = udp_filter_get(sock, ops, SOCK_FILTER_MAX);
+        const int err = user_value_len == 0 ? 0 : user_value_len < count ? _EINVAL :
+            user_write(value_addr, ops, count * sizeof(*ops)) ? _EFAULT : 0;
+        free(ops);
+        return err < 0 ? err : user_put(len_addr, count) ? _EFAULT : 0;
+    }
     if (level == SOL_SOCKET_ && option == SO_ATTACH_FILTER_ && sock_takes_filter(sock) &&
             sockopt_kept_value(sock, level, option, &filtered) && filtered) {
         // SO_GET_FILTER, by its other name. The length is in instructions, both ways.
@@ -1225,6 +1234,9 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         // the read has to answer everywhere too.
         passcred = sock->socket.unix_passcred;
         sockopt_store_value(value, user_value_len, &value_len, &passcred, sizeof(passcred));
+    } else if (level == SOL_SOCKET_ && option == SO_REUSEADDR_ && sock->socket.host_reuse_ours) {
+        dword_t reuseaddr = sock->socket.reuseaddr ? 1 : 0;
+        sockopt_store_value(value, user_value_len, &value_len, &reuseaddr, sizeof(reuseaddr));
     } else if (level == SOL_SOCKET_ && option == SO_REUSEPORT_ &&
             sock->socket.type == SOCK_DGRAM_ && sock->real_fd >= 0 &&
             (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)) {

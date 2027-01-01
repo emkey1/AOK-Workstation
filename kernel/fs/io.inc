@@ -1219,6 +1219,43 @@ static dword_t ppc64_ioctl_to_gen(dword_t cmd) {
     return gdir << 30 | ((cmd >> 16) & 0x1fff) << 16 | (cmd & 0xffff);
 }
 
+// The terminal settings' requests, which ppc64_termios_ioctl serves.
+static const struct ppc64_pair ppc64_termios_ioctls[] = {
+    {PPC64_TCGETS, TCGETS_}, {PPC64_TCSETS, TCSETS_}, {PPC64_TCSETSW, TCSETSW_}, {PPC64_TCSETSF, TCSETSF_},
+    {PPC64_TCGETA, TCGETA_}, {PPC64_TCSETA, TCSETA_}, {PPC64_TCSETAW, TCSETAW_}, {PPC64_TCSETAF, TCSETAF_},
+    {PPC64_TCGETS, TCGETS2_}, {PPC64_TCSETS, TCSETS2_}, {PPC64_TCSETSW, TCSETSW2_}, {PPC64_TCSETSF, TCSETSF2_},
+};
+
+// What a filter of another architecture's is shown for a powerpc program's.
+dword_t ppc64_ioctl_as_gen(dword_t cmd) {
+    for (size_t i = 0; i < sizeof(ppc64_termios_ioctls) / sizeof(ppc64_termios_ioctls[0]); i++)
+        if (ppc64_termios_ioctls[i].ppc == cmd)
+            return ppc64_termios_ioctls[i].gen;
+    return ppc64_ioctl_to_gen(cmd);
+}
+
+// And back, for a powerpc filter shown another architecture's call
+// (kernel/seccomp_foreign.c). A request with no direction was either made with
+// _IO(), which marks it on powerpc, or is an old plain number, the same on both:
+// the terminal's (the table has those that differ), the console's, CD-ROMs',
+// disks' and the sockets'.
+dword_t ppc64_ioctl_from_gen(dword_t cmd) {
+    for (size_t i = 0; i < sizeof(ppc64_tty_ioctls) / sizeof(ppc64_tty_ioctls[0]); i++)
+        if (ppc64_tty_ioctls[i].gen == cmd)
+            return ppc64_tty_ioctls[i].ppc;
+    for (size_t i = 0; i < sizeof(ppc64_termios_ioctls) / sizeof(ppc64_termios_ioctls[0]); i++)
+        if (ppc64_termios_ioctls[i].gen == cmd)
+            return ppc64_termios_ioctls[i].ppc;
+    const dword_t dir = cmd >> 30, size = (cmd >> 16) & 0x3fff, type = (cmd >> 8) & 0xff;
+    if (size > 0x1fff)
+        return cmd;     // (more than powerpc's has room for)
+    if (dir == 0 && (size != 0 || type == 0x00 || type == 0x03 || type == 0x4b || type == 0x53 || type == 0x54 ||
+            type == 0x56 || type == 0x89))
+        return cmd;
+    const dword_t pdir = dir == 0 ? 1 : (dir & 2 ? 2 : 0) | (dir & 1 ? 4 : 0);
+    return pdir << 29 | size << 16 | (cmd & 0xffff);
+}
+
 // TCGETS, TCGETA and the calls that set what they get, through the termios2
 // calls, converted. *handled says whether cmd was one of them.
 static int ppc64_termios_ioctl(struct fd *fd, dword_t cmd, guest_addr_t arg, bool *handled) {

@@ -242,7 +242,7 @@ static struct step find_call(enum guest_abi abi, const char *generic) {
 
 // Calls the shapes below name by number.
 static int nr_openat, nr_open_by_handle_at, nr_mq_open, nr_fanotify_init, nr_pipe2, nr_fcntl,
-        nr_clone, nr_mmap, nr_mlockall, nr_setsockopt, nr_getsockopt;
+        nr_clone, nr_mmap, nr_mlockall, nr_setsockopt, nr_getsockopt, nr_ioctl;
 static int nr_socketcall[21], nr_ipc[25];
 
 static void make_tables(void) {
@@ -266,6 +266,7 @@ static void make_tables(void) {
     nr_clone = generic_number("clone");
     nr_mmap = generic_number("mmap");
     nr_mlockall = generic_number("mlockall");
+    nr_ioctl = generic_number("ioctl");
     nr_setsockopt = generic_number("setsockopt");
     nr_getsockopt = generic_number("getsockopt");
     // <linux/net.h>'s SYS_*, and <linux/ipc.h>'s.
@@ -473,6 +474,8 @@ enum seccomp_foreign seccomp_foreign_call(enum guest_abi from, enum guest_abi to
             args[0] = (args[0] & 7) << 13;
         else if (generic == nr_setsockopt || generic == nr_getsockopt)
             args[2] = ppc64_sockopt_from_internal(args[1], args[2]);
+        else if (generic == nr_ioctl)
+            args[1] = ppc64_ioctl_from_gen((dword_t) args[1]);
     }
 
     from_generic(out.shape, args);

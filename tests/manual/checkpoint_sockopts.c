@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/filter.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -144,6 +145,36 @@ static void look_groups(const char *when) {
     fflush(stdout);
 }
 
+// A UDP socket that takes only what starts with 'y'.
+static int filtered;
+static void look_filter(const char *when) {
+    struct sockaddr_in to;
+    socklen_t len = sizeof(to);
+    getsockname(filtered, (struct sockaddr *) &to, &len);
+    int from = socket(AF_INET, SOCK_DGRAM, 0);
+    sendto(from, "no", 2, 0, (struct sockaddr *) &to, len);
+    sendto(from, "yes", 3, 0, (struct sockaddr *) &to, len);
+    struct pollfd p = {.fd = filtered, .events = POLLIN};
+    char buf[8] = "", more;
+    ssize_t n = poll(&p, 1, 1000) == 1 ? recv(filtered, buf, sizeof(buf) - 1, MSG_DONTWAIT) : -1;
+    int none = recv(filtered, &more, 1, MSG_DONTWAIT) < 0;
+    printf("%s udp filter %s: %zd \"%s\"%s\n", n == 3 && strcmp(buf, "yes") == 0 && none ? "OK" : "BAD", when, n, buf, none ? "" : " and more");
+    close(from);
+    fflush(stdout);
+}
+static void set_filter(void) {
+    struct sock_filter ops[] = {
+        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 8), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 'y', 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, 0xffff), BPF_STMT(BPF_RET | BPF_K, 0),
+    };
+    struct sock_fprog prog = {.len = 4, .filter = ops};
+    struct sockaddr_in lo = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    filtered = socket(AF_INET, SOCK_DGRAM, 0);
+    if (bind(filtered, (struct sockaddr *) &lo, sizeof(lo)) < 0 ||
+            setsockopt(filtered, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof(prog)) < 0)
+        printf("BAD filter: %s\n", strerror(errno));
+}
+
 static void look(const char *when, int first) {
     look_signals(when);
     for (int i = 0; i < OPTS; i++) {
@@ -210,8 +241,10 @@ int main(void) {
             printf("BAD signals %d: %s\n", i, strerror(errno));
     }
     join_groups();
+    set_filter();
     look("before", 1);
     look_groups("before");
+    look_filter("before");
 
     int ready = open("/realmnt/ready", O_CREAT | O_WRONLY, 0644);
     close(ready);
@@ -224,6 +257,7 @@ int main(void) {
         if (n > 0 && strstr(text, "restored        yes") != NULL) {
             look("after", 0);
             look_groups("after");
+            look_filter("after");
             printf("DONE\n");
             return 0;
         }

@@ -156,7 +156,9 @@ struct fd {
             // may be reset, by the other or for want of it.
             uint32_t net_emul_pair;
             _Atomic bool net_emul_reset;
-            // What shutdown was asked of a stream socket: 1 reading, 2 writing.
+            // What shutdown was asked of a stream or local socket: 1 reading, 2
+            // writing. A local connection has what was asked at its other end
+            // here too: no more reading there is no more writing here.
             _Atomic uint8_t shut;
             bool net_emul_icmp;
             int net_emul_icmp_fd;
@@ -247,6 +249,8 @@ struct fd {
             // the port from then on, listening or not (an accepted
             // connection, which shares its listener's port, never does).
             bool inet_bound;
+            bool inet_bound_any;    // and that bind was to any address
+            bool host_reuse_ours;   // the host's SO_REUSEADDR is not the guest's (sock_ckpt_renew_tcp)
             // UDP over IPv6: it has a port, so a send need not see to that
             // (udp_host_autobind, fs/sock/udp.c).
             bool udp_has_port;
@@ -300,6 +304,7 @@ struct fd {
             uint16_t wants;
             // Held back by UDP_CORK or MSG_MORE (fs/sock/udp.c).
             struct udp_cork *udp_cork;
+            struct udp_filter *_Atomic udp_filter;  // SO_ATTACH_FILTER's, there too
             bool ip_recverr;
             bool ipv6_recverr;
             int ipv6_recverr_fd;

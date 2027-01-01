@@ -21,6 +21,7 @@
 #include "kernel/ns_ckpt.h"
 #include "kernel/anonfd_ckpt.h"
 #include "kernel/user_ns.h"
+#include "kernel/ipc_ns.h"
 #include "fs/fd.h"
 #include "fs/net_vif.h"
 #include "fs/tty.h"
@@ -1643,36 +1644,108 @@ static struct proc_dir_entry proc_sys_kernel_keys_entry = {NULL, S_IFREG | 0644,
     .getname = proc_sys_kernel_keys_getname, .show = proc_sys_kernel_keys_show,
     .update = proc_sys_kernel_keys_update};
 
-// The limits of System V IPC (kernel/ipc.c, sysvsem.c, sysvmsg.c), which are
-// Linux's defaults and stay so.
-static int sys_show_kernel_shmmax(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_printf(buf, "%llu\n", task_is_64bit(current) ? UINT64_MAX - (1 << 24) : (unsigned long long) UINT32_MAX - (1 << 24));
+// The limits of System V IPC, each namespace's own (kernel/ipc_ns.h).
+enum { SYSV_MSGMAX, SYSV_MSGMNB, SYSV_MSGMNI, SYSV_SEM, SYSV_RMID_FORCED, SYSV_SHMALL, SYSV_SHMMAX, SYSV_SHMMNI };
+#define SYSV_IDS_MAX 32768
+static const int sysv_limit_max[] = {
+    [SYSV_MSGMAX] = INT32_MAX, [SYSV_MSGMNB] = INT32_MAX, [SYSV_MSGMNI] = SYSV_IDS_MAX,
+    [SYSV_RMID_FORCED] = 1, [SYSV_SHMMNI] = SYSV_IDS_MAX,
+};
+static _Atomic int *sysv_limit(struct ipc_namespace *ns, int which) {
+    switch (which) {
+        case SYSV_MSGMAX: return &ns->limits.msgmax;
+        case SYSV_MSGMNB: return &ns->limits.msgmnb;
+        case SYSV_MSGMNI: return &ns->limits.msgmni;
+        case SYSV_RMID_FORCED: return &ns->limits.shm_rmid_forced;
+        case SYSV_SHMMNI: return &ns->limits.shmmni;
+    }
+    return NULL;
+}
+
+static int sysv_limit_show(int which, struct proc_data *buf) {
+    struct ipc_namespace *ns = ipc_ns_current();
+    if (which == SYSV_SHMMAX || which == SYSV_SHMALL)
+        proc_printf(buf, "%"PRIu64"\n", ipc_limit_shown(atomic_load(which == SYSV_SHMMAX ? &ns->limits.shmmax : &ns->limits.shmall)));
+    else if (which == SYSV_SEM)
+        proc_printf(buf, "%d\t%d\t%d\t%d\n", atomic_load(&ns->limits.sem[0]), atomic_load(&ns->limits.sem[1]),
+                atomic_load(&ns->limits.sem[2]), atomic_load(&ns->limits.sem[3]));
+    else
+        proc_printf(buf, "%d\n", atomic_load(sysv_limit(ns, which)));
     return 0;
 }
-static int sys_show_kernel_shmmni(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_printf(buf, "4096\n");
-    return 0;
+
+// A long without a sign: shmmax's default does not fit one with it.
+static int sysv_limit_parse_size(struct proc_data *data, uint64_t *out) {
+    char text[64], *end;
+    size_t n = data->size < sizeof(text) - 1 ? data->size : sizeof(text) - 1;
+    memcpy(text, data->data, n);
+    text[n] = '\0';
+    const char *digits = text + strspn(text, " \t");
+    if (*digits < '0' || *digits > '9')
+        return _EINVAL;
+    errno = 0;
+    *out = strtoull(digits, &end, 10);
+    return errno != 0 || end[strspn(end, " \t\r\n")] != '\0' ? _EINVAL : 0;
 }
-static int sys_show_kernel_shm_rmid_forced(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_printf(buf, "0\n");
-    return 0;
+
+static int sysv_limit_update(int which, struct proc_data *data) {
+    struct ipc_namespace *ns = ipc_ns_current();
+    // Root's, or the root's of the user namespace it was made in.
+    if (!superuser() && !(ns->user_ns != NULL && current->euid == user_ns_make_kuid(ns->user_ns, 0)))
+        return _EPERM;
+    if (which == SYSV_SHMMAX || which == SYSV_SHMALL) {
+        uint64_t value;
+        int err = sysv_limit_parse_size(data, &value);
+        if (err == 0)
+            atomic_store(which == SYSV_SHMMAX ? &ns->limits.shmmax : &ns->limits.shmall, value);
+        return err;
+    }
+    if (which != SYSV_SEM) {
+        long value;
+        // (proc_sys_scalar_parse reads 0 to 0 as no bounds.)
+        int err = proc_sys_scalar_parse(data, 0, sysv_limit_max[which], &value);
+        if (err < 0)
+            return err;
+        atomic_store(sysv_limit(ns, which), (int) value);
+        if (which == SYSV_RMID_FORCED && value != 0)
+            shm_destroy_orphaned(ns);
+        return 0;
+    }
+    // Four numbers, of which a write may give the first few.
+    char text[128], *save = NULL;
+    size_t n = data->size < sizeof(text) - 1 ? data->size : sizeof(text) - 1;
+    memcpy(text, data->data, n);
+    text[n] = '\0';
+    long values[4];
+    int given = 0;
+    for (char *word = strtok_r(text, " \t\r\n", &save); word != NULL && given < 4; word = strtok_r(NULL, " \t\r\n", &save)) {
+        struct proc_data one = {.data = word, .size = strlen(word)};
+        int err = proc_sys_scalar_parse(&one, 0, INT32_MAX, &values[given++]);
+        if (err < 0)
+            return err;
+    }
+    if (given == 4 && values[SEM_LIMIT_MNI] > SYSV_IDS_MAX)
+        return _ERANGE;
+    for (int i = 0; i < given; i++)
+        atomic_store(&ns->limits.sem[i], (int) values[i]);
+    return given > 0 ? 0 : _EINVAL;
 }
-static int sys_show_kernel_sem(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_printf(buf, "32000\t1024000000\t500\t32000\n");
-    return 0;
-}
-static int sys_show_kernel_msgmax(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_printf(buf, "8192\n");
-    return 0;
-}
-static int sys_show_kernel_msgmnb(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_printf(buf, "16384\n");
-    return 0;
-}
-static int sys_show_kernel_msgmni(struct proc_entry *UNUSED(entry), struct proc_data *buf) {
-    proc_printf(buf, "32000\n");
-    return 0;
-}
+
+#define SYSV_LIMIT(name, which) \
+    static int sys_show_kernel_##name(struct proc_entry *UNUSED(entry), struct proc_data *buf) { \
+        return sysv_limit_show(which, buf); \
+    } \
+    static int sys_update_kernel_##name(struct proc_entry *UNUSED(entry), struct proc_data *data) { \
+        return sysv_limit_update(which, data); \
+    }
+SYSV_LIMIT(msgmax, SYSV_MSGMAX)
+SYSV_LIMIT(msgmnb, SYSV_MSGMNB)
+SYSV_LIMIT(msgmni, SYSV_MSGMNI)
+SYSV_LIMIT(sem, SYSV_SEM)
+SYSV_LIMIT(shm_rmid_forced, SYSV_RMID_FORCED)
+SYSV_LIMIT(shmall, SYSV_SHMALL)
+SYSV_LIMIT(shmmax, SYSV_SHMMAX)
+SYSV_LIMIT(shmmni, SYSV_SHMMNI)
 
 static int sys_show_kernel_ostype(struct proc_data *buf) {
     proc_printf(buf, "Linux\n");
@@ -1759,9 +1832,9 @@ struct proc_dir_entry proc_sys_kernel[] = {
     {"domainname", S_IFREG | 0644, .show = sys_show_kernel_domainname, .update = sys_update_kernel_domainname},
     {"hostname", S_IFREG | 0644, .show = sys_show_net_unix_hostname, .update = sys_update_kernel_hostname},
     {"keys", S_IFDIR, .readdir = proc_sys_kernel_keys_readdir},
-    {.name = "msgmax", .show = sys_show_kernel_msgmax},
-    {.name = "msgmnb", .show = sys_show_kernel_msgmnb},
-    {.name = "msgmni", .show = sys_show_kernel_msgmni},
+    {"msgmax", S_IFREG | 0644, .show = sys_show_kernel_msgmax, .update = sys_update_kernel_msgmax},
+    {"msgmnb", S_IFREG | 0644, .show = sys_show_kernel_msgmnb, .update = sys_update_kernel_msgmnb},
+    {"msgmni", S_IFREG | 0644, .show = sys_show_kernel_msgmni, .update = sys_update_kernel_msgmni},
     {.name = "ngroups_max", .show = sys_show_kernel_ngroups_max},
     {.name = "osrelease", .show = sys_show_kernel_osrelease},
     {.name = "overflowgid", .show = sys_show_kernel_overflowid},
@@ -1772,11 +1845,11 @@ struct proc_dir_entry proc_sys_kernel[] = {
     {"randomize_va_space", S_IFREG | 0644, .show = sys_show_kernel_randomize_va_space,
         .update = sys_update_kernel_randomize_va_space},
     {"seccomp", S_IFDIR, .readdir = proc_sys_kernel_seccomp_readdir},
-    {.name = "sem", .show = sys_show_kernel_sem},
-    {.name = "shm_rmid_forced", .show = sys_show_kernel_shm_rmid_forced},
-    {.name = "shmall", .show = sys_show_kernel_shmmax},
-    {.name = "shmmax", .show = sys_show_kernel_shmmax},
-    {.name = "shmmni", .show = sys_show_kernel_shmmni},
+    {"sem", S_IFREG | 0644, .show = sys_show_kernel_sem, .update = sys_update_kernel_sem},
+    {"shm_rmid_forced", S_IFREG | 0644, .show = sys_show_kernel_shm_rmid_forced, .update = sys_update_kernel_shm_rmid_forced},
+    {"shmall", S_IFREG | 0644, .show = sys_show_kernel_shmall, .update = sys_update_kernel_shmall},
+    {"shmmax", S_IFREG | 0644, .show = sys_show_kernel_shmmax, .update = sys_update_kernel_shmmax},
+    {"shmmni", S_IFREG | 0644, .show = sys_show_kernel_shmmni, .update = sys_update_kernel_shmmni},
     {"threads-max", S_IFREG | 0644, .show = sys_show_kernel_threads_max, .update = sys_update_kernel_threads_max},
     {.name = "version", .show = sys_show_kernel_version},
 };

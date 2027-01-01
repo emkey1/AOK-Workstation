@@ -54,7 +54,7 @@ bool sock_is_host_ping(const struct fd *UNUSED(sock)) {
 }
 
 bool sock_hears_some(struct fd *sock) {
-    if (net_main_asks(sock))
+    if (net_main_asks(sock) || sock_is_filtered(sock))
         return true;
     return sock->socket.type == SOCK_RAW_ && sock->socket.icmp6_filter_valid && !sock->socket.net_emul && sock_is_icmp(sock);
 }
@@ -80,7 +80,7 @@ bool sock_is_host_ping(const struct fd *sock) {
 }
 
 bool sock_hears_some(struct fd *sock) {
-    if (sock_is_host_ping(sock) || net_main_asks(sock))
+    if (sock_is_host_ping(sock) || net_main_asks(sock) || sock_is_filtered(sock))
         return true;
     return sock->socket.type == SOCK_RAW_ && sock->socket.domain == AF_INET6_ && sock->real_fd >= 0 &&
         !sock->socket.net_emul && sock_is_icmp(sock) &&

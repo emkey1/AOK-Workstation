@@ -3,10 +3,15 @@
 //
 // AOK refused the address family, EINVAL, whatever the socket. Written against
 // Linux 6.18.
+#define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -84,11 +89,129 @@ static void tcp(void) {
     close(s), close(listener);
 }
 
+static int so_error(int fd) {
+    int err = -1;
+    socklen_t len = sizeof(err);
+    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len);
+    return err;
+}
+
+static int looks(int fd) {
+    struct pollfd p = {fd, POLLIN | POLLOUT | POLLRDHUP, 0};
+    poll(&p, 1, 0);
+    return p.revents;
+}
+
+// The ways a connection can be when it is let go of, and then the same socket again.
+static void tcp_again(void) {
+    static const char *const ways[] = {"as it is", "bound", "closed by the other end", "with something unread",
+        "shut for writing", "finished both ways"};
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in at;
+    test_check_eq("TCP: listen", here(listener, &at) | listen(listener, 8), 0);
+    for (int way = 0; way < 6; way++) {
+        char name[80], buf[8];
+#define SAY(what) (snprintf(name, sizeof(name), "TCP, %s: %s", ways[way], what), name)
+        int s = socket(AF_INET, SOCK_STREAM, 0), on = 1;
+        struct sockaddr_in own = {0}, now;
+        socklen_t len = sizeof(now);
+        setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+        if (way == 1)
+            test_check_eq(SAY("bind"), here(s, &own), 0);
+        test_check_eq(SAY("connect"), E(connect(s, (void *) &at, sizeof(at))), 0);
+        int c = accept(listener, NULL, NULL);
+        if (way == 3)
+            test_check_eq(SAY("write"), write(c, "abc", 3), 3);
+        if (way >= 4)
+            shutdown(s, SHUT_WR);
+        if (way == 5)
+            test_check_eq(SAY("its end"), read(c, buf, 8), 0);
+        if (way == 2 || way == 5)
+            close(c);
+        usleep(50000);
+        int ep = epoll_create1(0);
+        struct epoll_event ev = {.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET};
+        epoll_ctl(ep, EPOLL_CTL_ADD, s, &ev);
+        epoll_wait(ep, &ev, 1, 0);
+
+        const int reset = way != 5;
+        test_check_eq(SAY("let go"), let_go(s), 0);
+        test_check_eq(SAY("no peer"), peer(s), ENOTCONN);
+        test_check_eq(SAY("poll"), looks(s), POLLOUT | POLLHUP | (reset ? POLLERR : 0));
+        test_check_eq(SAY("an event"), epoll_wait(ep, &ev, 1, 1000), 1);
+        test_check_eq(SAY("which"), ev.events, EPOLLOUT | EPOLLHUP | (reset ? EPOLLERR : 0));
+        test_check_eq(SAY("recv"), E(recv(s, buf, 8, MSG_DONTWAIT)), reset ? ECONNRESET : ENOTCONN);
+        test_check_eq(SAY("recv again"), E(recv(s, buf, 8, MSG_DONTWAIT)), ENOTCONN);
+        test_check_eq(SAY("SO_ERROR"), so_error(s), 0);
+        test_check_eq(SAY("send"), E(send(s, "x", 1, MSG_NOSIGNAL)), EPIPE);
+        getsockname(s, (void *) &now, &len);
+        test_check_eq(SAY("its address"), now.sin_addr.s_addr, own.sin_addr.s_addr);
+        if (way == 1)
+            test_check_eq(SAY("its port"), now.sin_port, own.sin_port);
+        if (way != 2 && way != 5) {
+            struct pollfd p = {c, POLLIN | POLLRDHUP, 0};
+            poll(&p, 1, 2000);
+            // (One that had the end already hears of no reset on Linux, and does on Darwin.)
+            if (way != 4)
+                test_check_eq(SAY("the other end"), E(recv(c, buf, 8, MSG_DONTWAIT)), ECONNRESET);
+            close(c);
+        }
+
+        test_check_eq(SAY("connect again"), E(connect(s, (void *) &at, sizeof(at))), 0);
+        c = accept(listener, NULL, NULL);
+        test_check_eq(SAY("write again"), write(s, "hi", 2), 2);
+        test_check_eq(SAY("which arrives"), read(c, buf, 8), 2);
+        epoll_wait(ep, &ev, 1, 0);
+        test_check_eq(SAY("and back"), write(c, "yo", 2), 2);
+        // (Being connected may be an event of its own, and come first.)
+        int got = epoll_wait(ep, &ev, 1, 2000);
+        if (got == 1 && ev.events == EPOLLOUT)
+            got = epoll_wait(ep, &ev, 1, 2000);
+        test_check_eq(SAY("an event for it"), got, 1);
+        test_check_eq(SAY("to read"), ev.events, EPOLLIN | EPOLLOUT);
+        if (way != 5) {
+            int keep = 0, nodelay = 0;
+            len = sizeof(keep);
+            getsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &keep, &len);
+            getsockopt(s, IPPROTO_TCP, TCP_NODELAY, &nodelay, &len);
+            test_check_eq(SAY("its options"), keep != 0 && nodelay != 0, 1);
+            int reuse = -1;
+            getsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, &len);
+            test_check_eq(SAY("and none of ours"), reuse, 0);
+        }
+        close(s), close(c), close(ep);
+    }
+
+    // One that listened, with a connection nobody took.
+    int s = socket(AF_INET, SOCK_STREAM, 0), c = socket(AF_INET, SOCK_STREAM, 0);
+    char buf[8];
+    int yes = 1;
+    socklen_t len = sizeof(yes);
+    test_check_eq("TCP listener: connect", E(connect(c, (void *) &at, sizeof(at))), 0);
+    test_check_eq("TCP listener: let go", let_go(listener), 0);
+    test_check_eq("TCP listener: it does not listen", getsockopt(listener, SOL_SOCKET, SO_ACCEPTCONN, &yes, &len) | yes, 0);
+    test_check_eq("TCP listener: accept", E(accept(listener, NULL, NULL)), EINVAL);
+    test_check_eq("TCP listener: SO_ERROR", so_error(listener), 0);
+    struct pollfd p = {c, POLLIN, 0};
+    poll(&p, 1, 2000);
+    test_check_eq("TCP listener: who waited", E(recv(c, buf, 8, MSG_DONTWAIT)), ECONNRESET);
+    test_check_eq("TCP listener: connect to it", E(connect(s, (void *) &at, sizeof(at))), ECONNREFUSED);
+    close(c), close(s);
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    test_check_eq("TCP listener: listen again", E(listen(listener, 4)), 0);
+    len = sizeof(at);       // (a port it was given may be another now)
+    getsockname(listener, (void *) &at, &len);
+    test_check_eq("TCP listener: and connect", E(connect(s, (void *) &at, sizeof(at))), 0);
+    close(s), close(listener);
+}
+
 int main(int argc, char **argv) {
     test_init(argc, argv);
     alarm(test_watchdog_secs(20));
     udp();
     unix_sockets();
     tcp();
+    tcp_again();
     return finish_suite("connect_unspec");
 }

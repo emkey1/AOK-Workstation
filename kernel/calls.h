@@ -326,6 +326,9 @@ dword_t internal_to_arm64_open_flags(dword_t flags);
 dword_t internal_to_ppc64_open_flags(dword_t flags);
 qword_t ppc64_mmap_flags_from_internal(qword_t flags);
 qword_t ppc64_sockopt_from_internal(qword_t level, qword_t name);
+// An ioctl's number as the other architectures have it, and back.
+dword_t ppc64_ioctl_as_gen(dword_t cmd);
+dword_t ppc64_ioctl_from_gen(dword_t cmd);
 // The call in a ppc64 task's registers as the amd64 one that serves it.
 struct cpu_state;
 void ppc64_call_as_amd64(const struct cpu_state *cpu, int *nr, qword_t args[6]);
@@ -836,6 +839,8 @@ int_t sys_semctl_guest(int_t semid, int_t semnum, int_t cmd, guest_addr_t arg);
 struct tgroup;
 struct ipc_namespace;
 void sysv_sem_exit(struct ipc_namespace *ns, struct tgroup *group);
+// What this process made of shared memory has nobody now (kernel/ipc.c).
+void sysv_shm_exit(struct ipc_namespace *ns, pid_t_ tgid);
 
 // Syscall dispatch is selected from current->abi. The i386 path is live today;
 // amd64 keeps a separate bring-up path because it needs different syscall

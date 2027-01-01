@@ -94,6 +94,7 @@ static bool exit_tgroup(struct task *task) {
         // Apply this process's SysV SEM_UNDO adjustments (threads share one
         // undo list via CLONE_SYSVSEM, so it applies at group death).
         sysv_sem_exit(task->ipc_ns, group);
+        sysv_shm_exit(task->ipc_ns, task->tgid);
         // don't need to lock the group since the only pointers to it come from:
         // - other threads' current->group, but there are none left thanks to that list_empty call
         // - locking pids_lock first, which do_exit did

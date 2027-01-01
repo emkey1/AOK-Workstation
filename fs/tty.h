@@ -195,6 +195,7 @@ static inline dword_t tty_baud_index(dword_t cflags) {
 #define TIOCEXCL_ 0x540c
 #define TIOCNXCL_ 0x540d
 #define TIOCGEXCL_ 0x80045440
+#define TIOCGPTPEER_ 0x5441
 // The older struct termio's.
 #define TCGETA_ 0x5405
 #define TCSETA_ 0x5406
@@ -334,6 +335,7 @@ struct tty {
         pthread_t thread; // for real tty driver
         struct {
             struct tty *other;
+            int index; // what the guest calls it: see tty_shown_num
             mode_t_ perms;
             uid_t_ uid;
             uid_t_ gid;
@@ -426,6 +428,9 @@ static inline struct tty *fd_tty(struct fd *fd) {
 extern struct dev_ops ptmx_dev;
 
 int ptmx_open(struct fd *fd);
+// A new terminal's other end, for TIOCGPTPEER: a descriptor for the slave.
+struct fd *pty_open_peer(struct fd *master, struct tty *slave, int flags);
+struct fd *pty_open_num(int num, int flags);
 // Should call with a driver declared *without* DEFINE_TTY_DRIVER, as it overwrites the ttys field.
 struct tty *pty_open_fake(struct tty_driver *driver);
 // True when a guest process holds this pty's master; see fs/pty.c.
@@ -434,8 +439,29 @@ bool pty_master_is_open(int num);
 #define MAX_PTYS (1 << 12)
 unsigned pty_count(void);
 // Replay the guest's unlockpt() on a master rebuilt by the checkpoint.
-// The number the next one that is made gets, if it is free.
-void pty_want(int num);
+// What a restored master is to be, said before /dev/ptmx is opened for it: the
+// number `num` if it is free, or, one of a devpts of its own, `index` in that.
+void pty_want(int num, uint32_t instance, int index);
+// A devpts that numbers its own terminals has an identity, which goes with a
+// saved session; 0 is the machine's (fs/pty.c). `num` is struct tty's.
+uint32_t pty_instance_id(int num);
+uint32_t devpts_mount_instance(const struct mount *mount);
+// A devpts is being mounted again by a restore: the one that had this identity, its
+// options' ids those of this user namespace. NULL after.
+struct devpts_was {
+    uint32_t instance;
+    struct user_namespace *ids;
+};
+void devpts_mount_as(const struct devpts_was *was);
+// And none of those means anything any more.
+void devpts_restored(void);
+// The terminal a name on a devpts is for: struct tty's number, or -1.
+int devpts_tty_num(const struct mount *mount, int index);
+// A slave has gone, and with it the number. ttys_lock is held.
+void pty_num_released(int num);
+// struct tty's `num` is the machine's own, which is unique. A terminal made in a
+// container's devpts has another for the guest, where each devpts counts from 0.
+int tty_shown_num(const struct tty *tty);
 void pty_unlock_slave_of(struct tty *master);
 // The slave's owner and mode, through its master (fs/pty.c). false when the
 // master has no slave.

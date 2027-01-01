@@ -51,7 +51,6 @@
 #define SHM_STAT_    13
 #define SHM_INFO_    14
 #define SHM_STAT_ANY_ 15
-#define SHMMNI_      4096
 
 #include "kernel/sysvipc.h"
 #include "kernel/anonfd_ckpt.h"
@@ -158,6 +157,7 @@ struct shm_segment {
     unsigned nattch;
     bool removed;
     bool locked; // SHM_LOCK: said back, and all there is to it here
+    bool orphan; // the process that made it has ended
 };
 
 struct shm_region {
@@ -177,12 +177,36 @@ static time_t_ ipc_now(void) {
 
 // Caller holds segment->ns->shm_lock.
 static void shm_segment_maybe_destroy(struct shm_segment *segment) {
-    if (segment == NULL || !segment->removed || segment->nattch != 0)
+    if (segment == NULL || segment->nattch != 0 ||
+            (!segment->removed && !atomic_load(&segment->ns->limits.shm_rmid_forced)))
         return;
     list_remove(&segment->shm_segments);
     close(segment->fd);
     ipc_ns_unhold(segment->ns);
     free(segment);
+}
+
+void shm_destroy_orphaned(struct ipc_namespace *ns) {
+    struct shm_segment *segment, *tmp;
+    lock(&ns->shm_lock, 0);
+    list_for_each_entry_safe(&ns->shm_segments, segment, tmp, shm_segments)
+        if (segment->orphan)
+            shm_segment_maybe_destroy(segment);
+    unlock(&ns->shm_lock);
+}
+
+void sysv_shm_exit(struct ipc_namespace *ns, pid_t_ tgid) {
+    if (ns == NULL)
+        ns = &init_ipc_ns;
+    struct shm_segment *segment, *tmp;
+    lock(&ns->shm_lock, 0);
+    list_for_each_entry_safe(&ns->shm_segments, segment, tmp, shm_segments) {
+        if (segment->cpid != tgid || segment->orphan)
+            continue;
+        segment->orphan = true;
+        shm_segment_maybe_destroy(segment);
+    }
+    unlock(&ns->shm_lock);
 }
 
 static struct shm_segment *shm_segment_find_by_key(struct ipc_namespace *ns, dword_t key) {
@@ -250,20 +274,23 @@ static int shmget_internal(dword_t key, size_t size, int flags) {
         unlock(&ns->shm_lock);
         return _ENOENT;
     }
-    if (size == 0) {
+    if (size == 0 || size > atomic_load(&ns->limits.shmmax)) {
         unlock(&ns->shm_lock);
         return _EINVAL;
     }
 
-    unsigned have = 0;
-    list_for_each_entry(&ns->shm_segments, segment, shm_segments)
+    int have = 0;
+    uint64_t all = 0;
+    list_for_each_entry(&ns->shm_segments, segment, shm_segments) {
         have++;
-    if (have >= SHMMNI_) {
+        all += segment->pages;
+    }
+    pages_t pages = PAGE_ROUND_UP(size);
+    if (have >= atomic_load(&ns->limits.shmmni) || all + pages > atomic_load(&ns->limits.shmall)) {
         unlock(&ns->shm_lock);
         return _ENOSPC;
     }
 
-    pages_t pages = PAGE_ROUND_UP(size);
     size_t rounded = pages * PAGE_SIZE;
     int fd = shm_backing_create(rounded);
     if (fd < 0) {
@@ -542,6 +569,11 @@ static struct shm_segment *shm_segment_at(struct ipc_namespace *ns, int at) {
     return NULL;
 }
 
+uint64_t ipc_limit_shown(uint64_t limit) {
+    const uint64_t most = UINT32_MAX - (1 << 24);
+    return task_is_64bit(current) || limit < most ? limit : most;
+}
+
 // The commands that are about no one segment, and the two about its locking.
 // _ENOSYS: not one of those. ns->shm_lock held.
 static int shmctl_common(struct ipc_namespace *ns, int id, int cmd, qword_t out[9], unsigned *n) {
@@ -555,8 +587,10 @@ static int shmctl_common(struct ipc_namespace *ns, int id, int cmd, qword_t out[
             pages += segment->pages;
             resident += cmd == SHM_INFO_ ? shm_resident(segment) >> PAGE_BITS : 0;
         }
-        const qword_t most = task_is_64bit(current) ? UINT64_MAX - (1 << 24) : UINT32_MAX - (1 << 24);
-        qword_t info[9] = {most, 1, SHMMNI_, SHMMNI_, most}, use[6] = {used, pages, resident};
+        const qword_t most = ipc_limit_shown(atomic_load(&ns->limits.shmmax));
+        const qword_t all = ipc_limit_shown(atomic_load(&ns->limits.shmall));
+        const qword_t mni = (qword_t) atomic_load(&ns->limits.shmmni);
+        qword_t info[9] = {most, 1, mni, mni, all}, use[6] = {used, pages, resident};
         *n = cmd == IPC_INFO_ ? 9 : 6;
         memcpy(out, cmd == IPC_INFO_ ? info : use, *n * sizeof(out[0]));
         return used > 0 ? (int) used - 1 : 0;
@@ -837,7 +871,7 @@ bool shm_ckpt_nth(struct ipc_namespace *ns, unsigned n, struct shm_ckpt *out, ui
             .uid = s->uid, .gid = s->gid, .cuid = s->cuid, .cgid = s->cgid,
             .cpid = s->cpid, .lpid = s->lpid,
             .atime = s->atime, .dtime = s->dtime, .ctime = s->ctime,
-            .removed = s->removed, .locked = s->locked,
+            .removed = s->removed, .locked = s->locked, .orphan = s->orphan,
         };
         *shared_key = (uintptr_t) s;
         found = true;
@@ -893,6 +927,7 @@ int shm_ckpt_new(const struct shm_ckpt *c) {
         .cuid = c->cuid, .cgid = c->cgid, .cpid = c->cpid, .lpid = c->lpid,
         .atime = (time_t_) c->atime, .dtime = (time_t_) c->dtime,
         .ctime = (time_t_) c->ctime, .removed = c->removed != 0, .locked = c->locked != 0,
+        .orphan = c->orphan != 0,
     };
     list_init(&segment->shm_segments);
     lock(&ns->shm_lock, 0);

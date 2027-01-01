@@ -5,6 +5,7 @@
 #include "kernel/fs.h"
 #include "kernel/pid_ns.h"
 #include "fs/overlay.h"
+#include "fs/tty.h"
 #include "fs/path.h"
 #include "fs/real.h"
 #include "fs/dev.h"

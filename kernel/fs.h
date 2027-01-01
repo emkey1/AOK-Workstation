@@ -623,7 +623,7 @@ struct mount_saved {
     int32_t id, origin;     // its ID, and a bind's origin's: numbers of the session's
     int32_t on, over;       // the mount its point is on, and the one just below it at that point
     uint32_t parked;        // a filesystem unmounted lazily that binds still show
-    uint32_t nstype;        // NSFS; NS is also an mqueue's IPC namespace, and an overlay's mounter's
+    uint32_t nstype;        // NSFS; NS is also an mqueue's IPC namespace, an overlay's mounter's, and which devpts one is or shows
     uint64_t ns, sb_user_ns;
     char *str[MOUNT_SAVED_STRINGS];
 };

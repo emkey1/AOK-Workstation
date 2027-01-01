@@ -994,7 +994,8 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             else if (sock_is_udp(sock))
                 send_res = udp_host_sendmsg(sock, host_msg, real_flags);
             else {
-                send_res = sendmsg(sock->real_fd, host_msg, real_flags);
+                send_res = unix_dgram_send ? unix_dgram_host_sendmsg(sock, host_msg, real_flags) :
+                    sendmsg(sock->real_fd, host_msg, real_flags);
                 if (send_res < 0 && net_emul_pair_takes(sock, errno)) {
                     send_res = 0;
                     for (int i = 0; i < (int) host_msg->msg_iovlen; i++)
@@ -1074,7 +1075,8 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             sock_x11_event("sendmsg-eagain", sock, -1, err, requested);
             goto out_free_scm;
         }
-        err = unix_host_missing_is_refused(sock, errno_map_flags(flags & MSG_NOSIGNAL_));
+        err = unix_host_missing_is_refused(sock,
+                errno_map_flags((flags & MSG_NOSIGNAL_) || sock->socket.type != SOCK_STREAM_));
         if (msg.msg_name == NULL)
             err = unix_send_unconnected_err(sock, err);
         // A /dev/log or initctl path whose socket exists but has no live reader
@@ -2082,8 +2084,10 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             } else {
                 res = sock_host_recvmsg(sock, attempt, host_flags);
             }
-            if (host_ping)
+            if (host_ping) {
+                res = udp_filter_cut(sock, res);
                 sock_hearing(sock, false);
+            }
             if (host_call_guarded)
                 socket_blocking_syscall_end();
             if (res >= 0) {
@@ -2134,6 +2138,10 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                 continue;
             if (socket_should_retry_io_eintr(sock, real_flags))
                 continue;
+            if (unix_dgram_read_over(sock, real_flags)) {
+                res = 0;
+                break;
+            }
             if (socket_should_retry_io_eagain(sock, real_flags)) {
                 int wait_err = socket_wait_ready(sock, POLLIN, &wait);
                 if (wait_err < 0) {

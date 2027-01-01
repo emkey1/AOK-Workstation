@@ -49,10 +49,8 @@
 
 #define SEM_UNDO_ 0x1000
 
-#define SEMMSL_ 32000   // max semaphores per set (Linux default)
+#define SEM_SET_MAX (1 << 24) // semaphores in a set of a saved session's: a check of the file
 #define SEMVMX_ 32767   // max semaphore value
-#define SEMMNI_ 32000   // max sets
-#define SEMOPM_ 500     // max operations in one semop
 
 struct sem_entry {
     word_t val;
@@ -126,7 +124,7 @@ static void sem_set_maybe_free(struct sem_set *set) {
 
 int_t sys_semget_guest(dword_t key, int_t nsems, int_t semflg) {
     struct ipc_namespace *ns = ipc_ns_current();
-    if (nsems < 0 || nsems > SEMMSL_)
+    if (nsems < 0 || nsems > atomic_load(&ns->limits.sem[SEM_LIMIT_MSL]))
         return _EINVAL;
     lock(&ns->sem_lock, 0);
     struct sem_set *set = key == IPC_PRIVATE_ ? NULL : sem_find_by_key(ns, key);
@@ -153,10 +151,13 @@ int_t sys_semget_guest(dword_t key, int_t nsems, int_t semflg) {
         return _EINVAL;
     }
 
-    unsigned have = 0;
-    list_for_each_entry(&ns->sem_sets, set, slist)
+    int have = 0;
+    int64_t all = nsems;
+    list_for_each_entry(&ns->sem_sets, set, slist) {
         have += !set->removed;
-    if (have >= SEMMNI_) {
+        all += set->removed ? 0 : set->nsems;
+    }
+    if (have >= atomic_load(&ns->limits.sem[SEM_LIMIT_MNI]) || all > atomic_load(&ns->limits.sem[SEM_LIMIT_MNS])) {
         unlock(&ns->sem_lock);
         return _ENOSPC;
     }
@@ -218,17 +219,8 @@ static_assert(sizeof(struct sembuf_) == 6, "sembuf size");
 // times before the operation succeeds -- handing wait_for the original
 // duration each time would restart the clock on every wakeup and make the
 // timeout unbounded in exactly the contended case it exists for.
-static int_t semop_common(int_t semid, guest_addr_t sops_addr, uint_t nsops,
-                          const struct timespec *deadline) {
-    struct ipc_namespace *ns = ipc_ns_current();
-    if (nsops == 0)
-        return _EINVAL;
-    if (nsops > SEMOPM_)
-        return _E2BIG;
-    struct sembuf_ sops[SEMOPM_];
-    if (user_read(sops_addr, sops, nsops * sizeof(*sops)))
-        return _EFAULT;
-
+static int_t semop_ops(struct ipc_namespace *ns, int_t semid, const struct sembuf_ *sops, uint_t nsops,
+                       const struct timespec *deadline) {
     lock(&ns->sem_lock, 0);
     struct sem_set *set = sem_find_by_id(ns, semid);
     if (set == NULL) {
@@ -354,6 +346,23 @@ static int_t semop_common(int_t semid, guest_addr_t sops_addr, uint_t nsops,
     }
 }
 
+static int_t semop_common(int_t semid, guest_addr_t sops_addr, uint_t nsops,
+                          const struct timespec *deadline) {
+    struct ipc_namespace *ns = ipc_ns_current();
+    if (nsops == 0)
+        return _EINVAL;
+    if (nsops > (unsigned) atomic_load(&ns->limits.sem[SEM_LIMIT_OPM]))
+        return _E2BIG;
+    struct sembuf_ few[64], *sops = few;
+    if (nsops > sizeof(few) / sizeof(few[0]) && (sops = calloc(nsops, sizeof(*sops))) == NULL)
+        return _ENOMEM;
+    int_t err = user_read(sops_addr, sops, nsops * sizeof(*sops)) ? _EFAULT :
+        semop_ops(ns, semid, sops, nsops, deadline);
+    if (sops != few)
+        free(sops);
+    return err;
+}
+
 int_t sys_semop_guest(int_t semid, guest_addr_t sops_addr, uint_t nsops) {
     return semop_common(semid, sops_addr, nsops, NULL);
 }
@@ -458,8 +467,9 @@ int_t sys_semctl_guest(int_t semid, int_t semnum, int_t cmd, guest_addr_t arg) {
         // struct seminfo: its last two are the sizes of an undo and its largest
         // value, or how many sets and semaphores there are.
         bool use = cmd_base == SEM_INFO_;
-        const int_t info[10] = {SEMMNI_ * SEMMSL_, SEMMNI_, SEMMNI_ * SEMMSL_, SEMMNI_ * SEMMSL_, SEMMSL_,
-            SEMOPM_, SEMOPM_, use ? sets : 20, SEMVMX_, use ? sems : SEMVMX_};
+        const int_t msl = atomic_load(&ns->limits.sem[SEM_LIMIT_MSL]), mns = atomic_load(&ns->limits.sem[SEM_LIMIT_MNS]);
+        const int_t opm = atomic_load(&ns->limits.sem[SEM_LIMIT_OPM]), mni = atomic_load(&ns->limits.sem[SEM_LIMIT_MNI]);
+        const int_t info[10] = {mns, mni, mns, mns, msl, opm, opm, use ? sets : 20, SEMVMX_, use ? sems : SEMVMX_};
         return user_write(arg, info, sizeof(info)) ? _EFAULT : sets > 0 ? sets - 1 : 0;
     }
     // SEM_STAT and SEM_STAT_ANY are asked by place, not by id, for a program that
@@ -555,32 +565,37 @@ int_t sys_semctl_guest(int_t semid, int_t semnum, int_t cmd, guest_addr_t arg) {
 
     case GETALL_: case SETALL_: {
         unsigned nsems = set->nsems;
-        word_t vals[SEMMSL_ < 4096 ? SEMMSL_ : 4096];
-        if (nsems > sizeof(vals) / sizeof(vals[0])) {
+        word_t few[256], *vals = few, *many = NULL;
+        if (nsems > sizeof(few) / sizeof(few[0]) && (vals = many = malloc(nsems * sizeof(*vals))) == NULL) {
             unlock(&ns->sem_lock);
-            return _EINVAL;
+            return _ENOMEM;
         }
+        int_t err = 0;
         if (cmd_base == GETALL_) {
             for (unsigned i = 0; i < nsems; i++)
                 vals[i] = set->sems[i].val;
             unlock(&ns->sem_lock);
-            if (user_write(arg, vals, nsems * sizeof(word_t)))
-                return _EFAULT;
-            return 0;
+            err = user_write(arg, vals, nsems * sizeof(word_t)) ? _EFAULT : 0;
+            free(many);
+            return err;
         }
         unlock(&ns->sem_lock);
-        if (user_read(arg, vals, nsems * sizeof(word_t)))
+        if (user_read(arg, vals, nsems * sizeof(word_t))) {
+            free(many);
             return _EFAULT;
+        }
         // It may have been removed meanwhile (an id is not used again soon).
         lock(&ns->sem_lock, 0);
         set = sem_find_by_id(ns, semid);
         if (set == NULL || set->nsems != nsems) {
             unlock(&ns->sem_lock);
+            free(many);
             return _EIDRM;
         }
         for (unsigned i = 0; i < nsems; i++) {
             if (vals[i] > SEMVMX_) {
                 unlock(&ns->sem_lock);
+                free(many);
                 return _ERANGE;
             }
         }
@@ -594,6 +609,7 @@ int_t sys_semctl_guest(int_t semid, int_t semnum, int_t cmd, guest_addr_t arg) {
         set->ctime = sem_now();
         notify(&set->cond);
         unlock(&ns->sem_lock);
+        free(many);
         return 0;
     }
 
@@ -806,7 +822,7 @@ static int sem_ckpt_restore_set(struct ckpt_blob_rd *r, struct ipc_namespace *ns
         struct tgroup *(*group_of)(void *, uint32_t), void *ctx) {
     struct sem_ckpt rec;
     ckpt_blob_get(r, &rec, sizeof(rec));
-    if (r->bad || rec.nsems == 0 || rec.nsems > SEMMSL_)
+    if (r->bad || rec.nsems == 0 || rec.nsems > SEM_SET_MAX)
         return _EINVAL;
     struct sem_set *set = calloc(1, sizeof(*set));
     struct sem_entry *sems = set == NULL ? NULL : calloc(rec.nsems, sizeof(*sems));

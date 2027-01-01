@@ -10,6 +10,9 @@
 #define __APPLE_USE_RFC_3542
 #endif
 #include "fs/sock/sock_internal.h"
+#include "fs/sock/filter.h"
+#include "fs/net_packet.h"
+#include "fs/net_stack.h"
 
 // The most datagrams UDP_SEGMENT makes of one call, and the most a datagram
 // holds after its headers.
@@ -656,4 +659,85 @@ void udp_uncork(struct fd *sock) {
 }
 void udp_cork_free(struct fd *sock) {
     free(cork_take(sock));
+}
+
+// ---- SO_ATTACH_FILTER ----
+//
+// Linux runs the program as a datagram arrives; here the host has it by then, and it is
+// run when somebody asks for the datagram. It is shown the UDP header and what follows,
+// with an IP header before them for those that look there.
+#define UDP_HEAD 8
+
+struct udp_filter {
+    unsigned count;
+    struct sock_filter_op ops[];
+};
+
+static __thread size_t udp_filter_most;
+
+bool udp_filter_takes(struct fd *sock, const struct net_stack_ends *from) {
+    const struct udp_filter *filter = atomic_load(&sock->socket.udp_filter);
+    udp_filter_most = SIZE_MAX;
+    if (filter == NULL)
+        return true;
+    uint8_t *datagram = malloc(UDP_HEAD + UDP6_PAYLOAD_MAX), *packet = NULL;
+    size_t made = 0;
+    uint32_t most = 0;
+    ssize_t n = datagram == NULL ? -1 : recv(sock->real_fd, datagram + UDP_HEAD, UDP6_PAYLOAD_MAX, MSG_PEEK | MSG_DONTWAIT);
+    if (n >= 0) {
+        const uint16_t len = htons((uint16_t) (n + UDP_HEAD));
+        memcpy(datagram, &from->sport, 2);
+        memcpy(datagram + 2, &from->dport, 2);
+        memcpy(datagram + 4, &len, 2);
+        memset(datagram + 6, 0, 2);
+        packet = net_packet_make(from->v6, IPPROTO_UDP, from->src, from->dst, 0, NULL, datagram, (size_t) n + UDP_HEAD, &made);
+    }
+    if (packet != NULL) {
+        const struct sock_filter_packet seen = {
+            .data = packet, .len = made, .start = made - (size_t) n - UDP_HEAD, .net = 0,
+            .protocol = from->v6 ? 0x86dd : 0x0800, .ifindex = from->oif,
+            .hatype = from->oif == NET_NS_LO_INDEX ? 772 : 1, // ARPHRD_LOOPBACK, ARPHRD_ETHER
+        };
+        most = sock_filter_run(filter->ops, filter->count, &seen);
+        udp_filter_most = most > UDP_HEAD ? most - UDP_HEAD : 0;
+    }
+    free(packet);
+    free(datagram);
+    return most != 0;
+}
+
+ssize_t udp_filter_cut(const struct fd *sock, ssize_t n) {
+    return n > 0 && sock_is_filtered(sock) && (size_t) n > udp_filter_most ? (ssize_t) udp_filter_most : n;
+}
+
+int udp_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count) {
+    struct udp_filter *filter = NULL;
+    if (ops != NULL) {
+        filter = malloc(sizeof(*filter) + count * sizeof(*ops));
+        if (filter == NULL) {
+            free(ops);
+            return _ENOMEM;
+        }
+        filter->count = count;
+        memcpy(filter->ops, ops, count * sizeof(*ops));
+        free(ops);
+    }
+    sock_hearing(sock, true);
+    // What is here came under the one before.
+    if (atomic_load(&sock->socket.udp_filter) != NULL)
+        (void) net_main_heard(sock);
+    struct udp_filter *old = atomic_exchange(&sock->socket.udp_filter, filter);
+    sock_hearing(sock, false);
+    free(old);
+    return filter == NULL && old == NULL ? _ENOENT : 0;
+}
+
+unsigned udp_filter_get(struct fd *sock, struct sock_filter_op *out, unsigned max) {
+    sock_hearing(sock, true);
+    const struct udp_filter *filter = atomic_load(&sock->socket.udp_filter);
+    const unsigned count = filter == NULL ? 0 : filter->count;
+    if (count != 0 && out != NULL)
+        memcpy(out, filter->ops, (count < max ? count : max) * sizeof(*out));
+    sock_hearing(sock, false);
+    return count;
 }

@@ -169,7 +169,8 @@ static void ckpt_install_pending(struct ckpt_restore_state *st,
 static void ckpt_mounts_of_ttys(const struct ckpt_mounts *mounts, const struct ckpt_restore_state *st) {
     for (size_t i = 0; i < mounts->count; i++) {
         struct mount_saved *s = &mounts->saved[i];
-        if (!ckpt_mount_of_tty(s) || s->str[MOUNT_SAVED_PREFIX][0] != '/')
+        // (One of a devpts of its own has the number it had.)
+        if (!ckpt_mount_of_tty(s) || s->ns != 0 || s->str[MOUNT_SAVED_PREFIX][0] != '/')
             continue;
         for (uint32_t n = 0; n < st->pty_count; n++) {
             char was[16], now[16];
@@ -211,7 +212,7 @@ static void ckpt_restore_pending_pty_slave(struct ckpt_restore_state *st,
             fd = ERR_PTR(_ENOENT);
         }
         if (IS_ERR(fd))
-            fd = generic_open(pts, flags, 0);
+            fd = pty_instance_id(mapped) != 0 ? pty_open_num(mapped, flags) : generic_open(pts, flags, 0);
         cred_override_end(&saved_creds);
         if (IS_ERR(fd)) {
             CKPT_TRACE("  pid %d fd %u: %s could not be opened again (%d)\n",

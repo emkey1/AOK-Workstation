@@ -418,6 +418,11 @@ int unix_socket_finish_peer(struct fd *sock) {
             peer->socket.unix_peer_cookie = 0; // consumed: later sends go
                                                // straight to this queue
             notify(&peer->socket.unix_got_peer);
+            // (Either may have been shut before this.)
+            if (atomic_load(&peer->socket.shut) != 0)
+                unix_conn_shut_locked(peer);
+            if (atomic_load(&sock->socket.shut) != 0)
+                unix_conn_shut_locked(sock);
         }
         sock->socket.unix_peer_pending = false;
         unlock(&peer_lock);

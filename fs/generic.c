@@ -14,6 +14,7 @@
 #include "fs/path.h"
 #include "fs/proc.h"
 #include "fs/dev.h"
+#include "fs/devices.h"
 #include "kernel/notify.h"
 #include "kernel/posix_acl.h"
 #include "kernel/task.h"
@@ -342,6 +343,39 @@ static int open_asked(struct fd *fd, int flags) {
 static bool same_file(const struct statbuf *a, const struct statbuf *b);
 static bool path_names_file(const char *path, const struct statbuf *held);
 
+// The device an O_PATH handle is on, when something has been mounted over its name.
+static struct fd *covered_device_open(struct fd *handle, int flags) {
+    struct statbuf stat;
+    if (!fd_is_opath_link(handle) || !(S_ISCHR(handle->type) || S_ISBLK(handle->type)))
+        return NULL;
+    struct mount *mount = handle->opath_link.mount;
+    const char *path = handle->opath_link.path;
+    if (mount->fs->stat(mount, path, &stat) < 0 || (stat.mode & S_IFMT) != handle->type)
+        return NULL;
+    const int check = flags & O_RDWR_ ? AC_R | AC_W : flags & O_WRONLY_ ? AC_W : AC_R;
+    int err = (mount->flags & MS_NODEV_) || mount_sb_nodev(mount) ? _EACCES : access_check_file(&stat, check, mount, path, NULL);
+    if (err < 0)
+        return ERR_PTR(err);
+    struct fd *fd = mount->fs->open(mount, path, flags | (mount->fs == &fakefs ? O_DEV_NODE_ : 0), 0);
+    if (IS_ERR(fd))
+        return fd;
+    mount_retain(mount);
+    fd->mount = mount;
+    fd->mount_flags = mount->flags;
+    fd->mnt_id = handle->mnt_id;
+    fd->mnt_root = handle->mnt_root;
+    fd->inode = inode_get(mount, stat.inode);
+    fd->type = handle->type;
+    fd->flags = flags;
+    err = dev_open(dev_major((dev_t_) stat.rdev), dev_minor((dev_t_) stat.rdev), S_ISBLK(fd->type) ? DEV_BLOCK : DEV_CHAR, fd);
+    if (err < 0) {
+        fd->internal = true;
+        fd_close(fd);
+        return ERR_PTR(err);
+    }
+    return fd;
+}
+
 // One of /proc's own files or directories, or a device or a FIFO that is held as a
 // handle, or a device held for less than is asked now. The handle runc opens /proc/self/setgroups and the
 // sysctls with is an O_PATH one, which it then opens through its link, as systemd
@@ -355,10 +389,11 @@ static struct fd *procfd_reopen_special(struct fd *fd, int flags) {
     bool ours = fd->mount->fs == &procfs && (S_ISREG(fd->type) || S_ISDIR(fd->type));
     bool device = S_ISFIFO(fd->type) ? (fd->flags & O_PATH_) != 0 : (S_ISCHR(fd->type) || S_ISBLK(fd->type)) &&
         ((fd->flags & O_PATH_) || !procfd_accmode_ok(fd_getflags(fd), flags));
-    if ((!ours && !device) || generic_getpath(fd, path) < 0 || generic_fstat(fd, &held) < 0 ||
-            !path_names_file(path, &held))
+    if (!ours && !device)
         return NULL;
     flags &= ~(O_CLOEXEC_ | O_NOFOLLOW_ | O_CREAT_ | O_EXCL_);
+    if (generic_getpath(fd, path) < 0 || generic_fstat(fd, &held) < 0 || !path_names_file(path, &held))
+        return covered_device_open(fd, flags);
     struct fd *reopened = generic_open_realroot(path, flags | O_NOFOLLOW_, 0);
     if (IS_ERR(reopened))
         return reopened;
@@ -1394,15 +1429,19 @@ again:
             type = DEV_BLOCK;
         else
             type = DEV_CHAR;
-        err = dev_open(dev_major((dev_t_)stat.rdev), dev_minor((dev_t_)stat.rdev), type, fd);
         // O_PATH opens no device: it names the node. So a node whose device
         // will not open -- /dev/tty in a process with no controlling
-        // terminal (ENXIO), a node no driver answers for -- is still a handle
-        // on Linux, and what bubblewrap binds into a sandbox's /dev. The
-        // handle made here is the one a socket or FIFO gets above, and only
-        // when the device refused: one that opens keeps the description it
-        // always had, which a reopen through /proc/self/fd relies on.
-        if (err < 0 && (flags & O_PATH_) && !(flags & O_DIRECTORY_)) {
+        // terminal (ENXIO), a node no driver answers for -- is still a handle,
+        // and what bubblewrap binds into a sandbox's /dev; and one of ptmx, which
+        // runc takes first, makes no terminal. The handle made here is the one a
+        // socket or FIFO gets above. (A terminal's own node is opened all the same
+        // when it can be: its number goes to another when it has gone, and the
+        // handle is still on this one.)
+        const int major = dev_major((dev_t_) stat.rdev), minor = dev_minor((dev_t_) stat.rdev);
+        const bool handle = (flags & O_PATH_) && !(flags & O_DIRECTORY_);
+        err = handle && major != TTY_PSEUDO_SLAVE_MAJOR ? _ENXIO :
+            flags & O_PATH_ && flags & O_DIRECTORY_ ? 0 : dev_open(major, minor, type, fd);
+        if (err < 0 && handle) {
             mode_t_ node_type = fd->type;
             mount_retain(mount);
             *bind = fd->bind_mount;

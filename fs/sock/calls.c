@@ -641,8 +641,13 @@ static int_t sys_bind_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t so
         unix_bind_failed(sock);
         return mapped_err;
     }
-    if (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_)
+    if (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) {
+        uint8_t at[16];
+        static const uint8_t any[16];
+        const bool v6 = net_emul_addr_bytes(&sockaddr, at);
         sock->socket.inet_bound = true;
+        sock->socket.inet_bound_any = memcmp(at, any, v6 ? 16 : 4) == 0;
+    }
     if (sock->socket.type == SOCK_DGRAM_)
         unix_listener_register(sock);
     if (sock_is_udp(sock))
@@ -760,6 +765,63 @@ static void unix_listener_register(struct fd *sock) {
     lock(&unix_listener_lock, 0);
     list_add(&unix_listeners, &entry->link);
     unlock(&unix_listener_lock);
+}
+
+// How many local datagram sockets no longer read. Each send looks for its receiver
+// only when there is one.
+static _Atomic int unix_dgrams_deaf;
+
+void unix_dgram_shut(struct fd *sock, uint8_t bits) {
+    const uint8_t was = atomic_fetch_or(&sock->socket.shut, bits);
+    if (bits & ~was & 1)
+        atomic_fetch_add(&unix_dgrams_deaf, 1);
+}
+
+void unix_dgram_shut_over(struct fd *sock) {
+    if (atomic_load(&sock->socket.shut) & 1)
+        atomic_fetch_sub(&unix_dgrams_deaf, 1);
+}
+
+static bool unix_dgram_receiver_deaf(struct fd *sock, const struct msghdr *msg) {
+    struct sockaddr_un at = {};
+    if (msg->msg_name == NULL) {
+        lock(&peer_lock, 0);
+        struct fd *peer = sock->socket.unix_peer;
+        const bool deaf = peer != NULL && (atomic_load(&peer->socket.shut) & 1);
+        unlock(&peer_lock);
+        socklen_t len = sizeof(at);
+        if (peer != NULL || getpeername(sock->real_fd, (struct sockaddr *) &at, &len) < 0)
+            return deaf;
+    } else {
+        memcpy(&at, msg->msg_name, msg->msg_namelen < sizeof(at) ? msg->msg_namelen : sizeof(at));
+    }
+    if (at.sun_path[0] == '\0')
+        return false;
+    bool deaf = false;
+    lock(&unix_listener_lock, 0);
+    struct unix_listener_cred *entry;
+    list_for_each_entry(&unix_listeners, entry, link) {
+        if (strncmp(entry->path, at.sun_path, sizeof(at.sun_path) - 1) == 0) {
+            deaf = sock_is_unix_dgram(entry->sock) && (atomic_load(&entry->sock->socket.shut) & 1);
+            break;
+        }
+    }
+    unlock(&unix_listener_lock);
+    return deaf;
+}
+
+ssize_t unix_dgram_host_sendmsg(struct fd *sock, const struct msghdr *msg, int real_flags) {
+    if ((atomic_load(&sock->socket.shut) & 2) ||
+            (atomic_load(&unix_dgrams_deaf) != 0 && unix_dgram_receiver_deaf(sock, msg))) {
+        errno = EPIPE;
+        return -1;
+    }
+    return sendmsg(sock->real_fd, msg, real_flags);
+}
+
+bool unix_dgram_read_over(struct fd *sock, int real_flags) {
+    return (errno == EAGAIN || errno == EWOULDBLOCK) && (atomic_load(&sock->socket.shut) & 1) &&
+        sock_is_unix_dgram(sock) && socket_call_is_blocking(sock, real_flags);
 }
 
 // The listener's credentials for a client, `sock`, that just connected to host
@@ -987,6 +1049,13 @@ static size_t unix_seqpacket_max_msg(struct fd *sock) {
 ssize_t unix_seqpacket_sendmsg(struct fd *sock, const struct msghdr *msg, int flags,
                                       uint64_t scm_cookie, const struct ucred_ *sent_cred) {
     size_t len = sock_iov_requested(msg->msg_iov, msg->msg_iovlen);
+    // (The other end closed with something unread. A stream's send says EPIPE, and
+    // leaves this to be read.)
+    if (sock->socket.host_connect_error != 0) {
+        errno = sock->socket.host_connect_error;
+        sock->socket.host_connect_error = 0;
+        return -1;
+    }
     if (len > unix_seqpacket_max_msg(sock)) {
         errno = EMSGSIZE;
         return -1;
@@ -1292,12 +1361,63 @@ static bool sock_can_disconnect(struct fd *sock) {
         return false;
     if (sock->socket.type != SOCK_STREAM_)
         return true;
-    // A TCP socket with no connection has none to break. The host cannot make a
-    // connected one usable again, which Linux does: that stays EINVAL.
-    struct sockaddr_storage peer;
-    socklen_t len = sizeof(peer);
-    return sock->socket.net_emul ? sock->socket.net_emul_dest_port == 0 :
-        getpeername(sock->real_fd, (void *) &peer, &len) < 0 && errno == ENOTCONN;
+    // (A connection of a private network namespace's, or through a tun, is not
+    // broken: that stays EINVAL.)
+    return sock->socket.net_emul ? sock->socket.net_emul_dest_port == 0 : net_stack_poll(sock) < 0;
+}
+
+// Linux resets the connection, or gives up making it, or stops listening, and the
+// socket is as good as new: bound where it was told to be, with its options, and with
+// ECONNRESET to say once if it was in a connection. To the host that is another socket.
+static int sock_tcp_disconnect(struct fd *sock) {
+#if defined(__APPLE__)
+    struct tcp_connection_info info;
+    socklen_t len = sizeof(info);
+    int state = getsockopt(sock->real_fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &len) == 0 ?
+        sock_darwin_tcp_state(sock, info.tcpi_state) : 0;
+    // netinet/tcp_fsm.h, which iOS does not ship: SYN_SENT to FIN_WAIT_1, and
+    // FIN_WAIT_2. After those both ends have finished.
+    const bool reset = (state >= 2 && state <= 6) || state == 9;
+    struct sockaddr_storage at = {};
+    len = sizeof(at);
+    const bool named = sock->socket.deferred_addr_len == 0 &&
+        (sock->socket.inet_bound || sock->socket.inet_nat_bound || sock->socket.listening) &&
+        getsockname(sock->real_fd, (struct sockaddr *) &at, &len) == 0;
+    int err = sock_ckpt_renew_tcp(sock);
+    if (err < 0)
+        return err;
+    if (named) {
+        if (sock->socket.inet_bound_any && at.ss_family == AF_INET6)
+            memset(&((struct sockaddr_in6 *) &at)->sin6_addr, 0, sizeof(struct in6_addr));
+        else if (sock->socket.inet_bound_any)
+            ((struct sockaddr_in *) &at)->sin_addr.s_addr = htonl(INADDR_ANY);
+        memcpy(sock->socket.deferred_addr, &at, len);
+        sock->socket.deferred_addr_len = len;
+    }
+    sock->socket.bind_deferred = sock->socket.deferred_addr_len != 0;
+    if (sock->socket.listening) {
+        sockrestart_end_listen(sock);
+        sock->socket.listening = false;
+        net_main_close(sock);
+    }
+    net_main_disconnected(sock);
+    sock->socket.inet_nat_peer = false;
+    sock->socket.conn_dead = false;
+    sock->urgent_held = false;
+    atomic_store(&sock->socket.host_connecting, false);
+    atomic_store(&sock->socket.shut, 0);
+    sock->socket.host_connect_error = reset ? ECONNRESET : 0;
+    poll_forget_host_events(sock);
+    poll_rearm_host_fd(sock);
+    poll_wakeup_for_host(sock, POLL_WRITE | POLL_HUP | (reset ? POLL_ERR : 0));
+    return 0;
+#else
+    struct sockaddr to = {.sa_family = AF_UNSPEC};
+    if (connect(sock->real_fd, &to, sizeof(to)) < 0)
+        return errno_map();
+    sock->socket.listening = false;
+    return 0;
+#endif
 }
 
 static int sock_disconnect(struct fd *sock) {
@@ -1306,7 +1426,7 @@ static int sock_disconnect(struct fd *sock) {
         return 0;
     }
     if (sock->socket.type == SOCK_STREAM_)
-        return 0;
+        return sock_tcp_disconnect(sock);
     // Darwin breaks the association first and then refuses the address, so what
     // it answers says nothing.
     struct sockaddr to = {.sa_family = AF_UNSPEC};
@@ -2876,7 +2996,7 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         while (1) {
             errno = 0;
             if (unix_dgram) {
-                res = sendmsg(sock->real_fd, &dgram_msg, real_flags);
+                res = unix_dgram_host_sendmsg(sock, &dgram_msg, real_flags);
             } else if (unix_seqpacket) {
                 struct iovec whole = {.iov_base = buffer, .iov_len = len};
                 struct msghdr one = {.msg_iov = &whole, .msg_iovlen = 1};
@@ -2949,8 +3069,9 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
             sock_x11_event("sendto-eagain", sock, -1, _EAGAIN, len);
             return _EAGAIN;
         }
-        // MSG_NOSIGNAL: EPIPE without the guest's SIGPIPE.
-        int mapped_err = unix_host_missing_is_refused(sock, errno_map_flags(flags & MSG_NOSIGNAL_));
+        // MSG_NOSIGNAL: EPIPE without the guest's SIGPIPE, which is for streams alone.
+        int mapped_err = unix_host_missing_is_refused(sock,
+                errno_map_flags((flags & MSG_NOSIGNAL_) || sock->socket.type != SOCK_STREAM_));
         sock_translate_err(sock, &mapped_err);
         mapped_err = inet_send_unconnected_err(sock, mapped_err, flags & MSG_NOSIGNAL_);
         if (sockaddr_addr == 0)
@@ -3224,8 +3345,10 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                                sockaddr_addr != 0 ? (void *) sockaddr : NULL,
                                sockaddr_len_addr != 0 ? &sockaddr_len : NULL);
             }
-            if (host_ping)
+            if (host_ping) {
+                res = udp_filter_cut(sock, res);
                 sock_hearing(sock, false);
+            }
             if (host_call_guarded)
                 socket_blocking_syscall_end();
             if (res >= 0) {
@@ -3258,6 +3381,10 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                 continue;
             if (socket_should_retry_io_eintr(sock, real_flags))
                 continue;
+            if (unix_dgram_read_over(sock, real_flags)) {
+                res = 0;
+                break;
+            }
             if (socket_should_retry_io_eagain(sock, real_flags)) {
                 int wait_err = socket_wait_ready(sock, POLLIN, &wait);
                 if (wait_err < 0) {
@@ -3414,6 +3541,48 @@ int_t sys_recv(fd_t sock_fd, addr_t buf, dword_t len, int_t flags) {
     return sys_recvfrom(sock_fd, buf, len, flags, 0, 0);
 }
 
+// A local connection's two ends, as their bits say. An end that reads no more is one
+// whose other end writes no more: what it was sent is still there, and then the end,
+// and a writer hears EPIPE. Asked to shut the reading side itself, Darwin throws away
+// what was there, and goes on taking what the other end writes.
+void unix_conn_shut_locked(struct fd *sock) {
+    struct fd *peer = sock->socket.unix_peer;
+    const uint8_t own = atomic_load(&sock->socket.shut);
+    if (own & 2)
+        (void) shutdown(sock->real_fd, SHUT_WR);
+    if (peer == NULL || peer->real_fd < 0)
+        return;
+    const uint8_t theirs = atomic_load(&peer->socket.shut);
+    if (own & 1)
+        (void) shutdown(peer->real_fd, SHUT_WR);
+    atomic_fetch_or(&peer->socket.shut, (uint8_t) ((own & 1) << 1 | own >> 1));
+    atomic_fetch_or(&sock->socket.shut, (uint8_t) ((theirs & 1) << 1 | theirs >> 1));
+}
+
+static int unix_shutdown(struct fd *sock, uint8_t bits) {
+    if (sock_is_unix_dgram(sock)) {
+        // The host is not told: it has the same habits here, and refuses the other
+        // end's writes with EINVAL.
+        unix_dgram_shut(sock, bits);
+        socket_wait_wake(sock);
+        poll_wakeup_for_host(sock, (bits & 1 ? POLL_READ | POLL_RDHUP : 0) |
+                (atomic_load(&sock->socket.shut) == 3 ? POLL_HUP : 0));
+        return 0;
+    }
+    lock(&peer_lock, 0);
+    atomic_fetch_or(&sock->socket.shut, bits);
+    const bool paired = sock->socket.unix_peer != NULL;
+    if (paired)
+        unix_conn_shut_locked(sock);
+    unlock(&peer_lock);
+    // Not accepted yet, or the other end has gone: nothing of its is lost, or can be.
+    // And it always succeeds: a second time, with the other end gone, or before there
+    // was one. runc does it to a pair the container's first process may be done with.
+    if (!paired)
+        (void) shutdown(sock->real_fd, bits - 1);
+    return 0;
+}
+
 int_t sys_shutdown(fd_t sock_fd, dword_t how) {
     STRACE("shutdown(%d, %d)", sock_fd, how);
     int_t sock_err;
@@ -3435,6 +3604,8 @@ int_t sys_shutdown(fd_t sock_fd, dword_t how) {
         (void) shutdown(sock->real_fd, (int) how);
         return 0;
     }
+    if (sock->socket.domain == AF_LOCAL_ && sock->real_fd >= 0 && !sock->socket.listening)
+        return unix_shutdown(sock, bits);
     int err = shutdown(sock->real_fd, how);
     if (err == 0 && tcp)
         atomic_fetch_or(&sock->socket.shut, bits);
@@ -3456,11 +3627,6 @@ int_t sys_shutdown(fd_t sock_fd, dword_t how) {
         // (getsockopt on it returns ENOPROTOOPT), which is why sys_listen
         // records this in the first place.
         if (errno == ENOTCONN && sock->socket.listening)
-            return 0;
-        // And unix_shutdown has no such answer at all: with the other end gone,
-        // a second time, or before there was one. runc does it to a socket pair
-        // the container's first process may have finished with.
-        if (errno == ENOTCONN && sock->socket.domain == AF_LOCAL_)
             return 0;
         return errno_map();
     }

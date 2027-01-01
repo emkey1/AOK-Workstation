@@ -128,3 +128,28 @@
   every `volatile` field and C and C++ for `seq_cst`. Seen as a Minecraft server that stopped
   making its world, one thread waiting for another that was never told. Earlier builds have
   the fault too.
+- **Nothing sent over a local socket is lost when one end stops reading.** After
+  `shutdown(SHUT_RD)` or `SHUT_RDWR`, what had already arrived was thrown away, and the other
+  program could go on sending to nobody. Now what arrived is still there to read, the sender
+  gets "Broken pipe", and a program waiting on either end wakes up. A program whose peer
+  closed without reading everything is told so ("Connection reset by peer"), as on Linux. A
+  saved session remembers it all.
+- **A program can drop a TCP connection and use the same socket again.** `connect` with an
+  address of no family (AF_UNSPEC) resets the connection, or stops a listening socket, as on
+  Linux. It was refused.
+- **A container has terminals of its own.** The `/dev/pts` a container mounts starts from 0
+  and shows only what was opened in it, as on Linux; every one showed the whole machine's. The
+  owner, mode and limit it was mounted with (`uid=`, `gid=`, `mode=`, `max=`) are followed, and
+  a program holding one end of a terminal can open the other without its name (TIOCGPTPEER).
+  Suspend and resume keep all of it.
+- **The System V shared memory, semaphore and message limits can be set.** `sysctl -w
+  kernel.shmmax=…`, `kernel.sem` and the rest were refused, which stopped a database's
+  installer or `docker run --sysctl`. Each IPC namespace has its own, and
+  `kernel.shm_rmid_forced` does what it says.
+- **A UDP socket can have a filter** (`SO_ATTACH_FILTER`), as DHCP clients and some
+  servers put on theirs: only what the filter wants is received.
+- **A powerpc container's security profile, and a powerpc program under another's,**
+  see device requests (`ioctl`) by the right numbers.
+- **Looking at a device no longer opens it.** A program that only takes hold of a
+  device's name (`O_PATH`), as runc does, used up a terminal number: `docker run -t` gave
+  `/dev/pts/1` where Linux gives `/dev/pts/0`.

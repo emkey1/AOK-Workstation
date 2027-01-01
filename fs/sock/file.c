@@ -740,7 +740,7 @@ static int sock_poll(struct fd *fd) {
     // And a TCP socket that has yet to connect, the same (tcp_poll, of one in
     // TCP_CLOSE) -- not one still connecting, of which Linux says nothing.
     if (types == 0 && !fd->socket.listening && sock_tcp_is_closed(fd))
-        return POLL_WRITE | POLL_HUP;
+        return POLL_WRITE | POLL_HUP | (fd->socket.host_connect_error != 0 ? POLL_ERR : 0);
     // An AF_UNIX datagram socket whose peer has closed polls readable on
     // Darwin, for the pending error Linux never raises (see
     // sock_host_error_is_peer_gone). Take it off, and look again. Only when
@@ -756,6 +756,11 @@ static int sock_poll(struct fd *fd) {
             else if (fd->socket.host_connect_error == 0)
                 fd->socket.host_connect_error = so_error;
         }
+    }
+    if (sock_is_unix_dgram(fd)) {
+        // The host was not told of a shutdown (unix_shutdown).
+        const uint8_t shut = atomic_load(&fd->socket.shut);
+        return types | (shut & 1 ? POLL_READ | POLL_RDHUP : 0) | (shut == 3 ? POLL_HUP : 0);
     }
     // Darwin's poll() answers POLLHUP when EITHER direction is down, and gives
     // no way to tell which. Linux keeps them apart: EPOLLRDHUP (with EPOLLIN)
@@ -800,6 +805,10 @@ static int sock_poll(struct fd *fd) {
                         fd->socket.host_connect_error = error;
                     types |= POLL_READ | (fd->socket.host_connect_error != 0 ? POLL_ERR : 0);
                     tcp_over = true;
+                } else {
+                    // A local one as well: the end is there to read, and what it
+                    // was not told yet is that the other closed on its data.
+                    types |= POLL_READ | POLL_WRITE | (fd->socket.host_connect_error != 0 ? POLL_ERR : 0);
                 }
             }
         }
@@ -905,8 +914,10 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
             } else {
                 res = read(fd->real_fd, buf, size);
             }
-            if (host_ping)
+            if (host_ping) {
+                res = udp_filter_cut(fd, res);
                 sock_hearing(fd, false);
+            }
             if (res >= 0)
                 break;
             if (sock_io_drop_peer_gone(fd, &peer_gone_dropped))
@@ -925,6 +936,10 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
                 // TASK_MAY_BLOCK hid it, but nothing here should rely on that.
                 res = socket_intr_errno(fd, POLLIN, &wait);
                 errno = 0;
+                break;
+            }
+            if (unix_dgram_read_over(fd, 0)) {
+                res = 0;
                 break;
             }
             if (socket_should_retry_io_eagain(fd, 0)) {
@@ -1111,7 +1126,7 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
         while (1) {
             errno = 0;
             if (unix_dgram) {
-                res = sendmsg(fd->real_fd, &dgram_msg, 0);
+                res = unix_dgram_host_sendmsg(fd, &dgram_msg, 0);
             } else if (unix_seqpacket) {
                 struct iovec whole = {.iov_base = (void *) buf, .iov_len = size};
                 struct msghdr one = {.msg_iov = &whole, .msg_iovlen = 1};
@@ -1178,7 +1193,7 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
             sock_x11_event("write-eagain", fd, -1, _EAGAIN, size);
             return _EAGAIN;
         }
-        int err = errno_map();
+        int err = errno_map_flags(fd->socket.type != SOCK_STREAM_);
         sock_translate_err(fd, &err);
         err = inet_send_unconnected_err(fd, err, false);
         err = unix_send_unconnected_err(fd, err);
@@ -1805,6 +1820,7 @@ static int sock_setflags(struct fd *fd, dword_t flags) {
 
 static int sock_close(struct fd *fd) {
     udp_cork_free(fd);
+    free(atomic_exchange(&fd->socket.udp_filter, NULL));
     sockrestart_end_listen(fd);
     if (fd->socket.domain == AF_LOCAL_ && (fd->socket.listening || fd->socket.type == SOCK_DGRAM_))
         unix_listener_unregister(fd);
@@ -1824,6 +1840,11 @@ static int sock_close(struct fd *fd) {
     lock(&peer_lock, 0);
     struct fd *peer = fd->socket.unix_peer;
     if (peer != NULL) {
+        // Closed on what the other sent it, as unix_release_sock has it.
+        int unread = 0;
+        if (fd->socket.type != SOCK_DGRAM_ && fd->real_fd >= 0 && ioctl(fd->real_fd, FIONREAD, &unread) == 0 &&
+                unread > 0)
+            peer->socket.host_connect_error = ECONNRESET;
         peer->socket.unix_peer = NULL;
         peer->socket.unix_peer_known = true;
         peer->socket.unix_peer_name_len = fd->socket.unix_name_len;
@@ -1859,10 +1880,12 @@ static int sock_close(struct fd *fd) {
     fd->socket.landlock = NULL;
     if (fd->real_fd < 0)
         return 0;
-    if (sock_is_unix_seqpacket(fd))
+    if (sock_is_unix_seqpacket(fd)) {
         unix_seqpacket_discard_queue(fd);
-    else if (sock_is_unix_dgram(fd))
+    } else if (sock_is_unix_dgram(fd)) {
+        unix_dgram_shut_over(fd);
         unix_dgram_discard_queue(fd);
+    }
     return realfs_close(fd);
 }
 

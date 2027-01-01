@@ -733,6 +733,8 @@ static void ppc64_syscall_args(const struct cpu_state *cpu, qword_t args[6]) {
 void ppc64_call_as_amd64(const struct cpu_state *cpu, int *nr, qword_t args[6]) {
     *nr = (int) ppc64_syscall_number(cpu);
     ppc64_syscall_args(cpu, args);
+    if (cpu->ppc64_gpr[0] == 54) // ioctl, whose handler takes powerpc's number
+        args[1] = ppc64_ioctl_as_gen((dword_t) args[1]);
 }
 
 static void ppc64_syscall_result_qword(struct cpu_state *cpu, qword_t result) {

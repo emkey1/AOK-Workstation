@@ -11,11 +11,13 @@ out=$here/../seccomp_foreign_elf.h
 {
     echo "// Made by tests/manual/foreign_calls/make.sh from payload.c there."
     for t in "amd64 x86_64-linux-gnu" "i386 i686-linux-gnu" "arm64 aarch64-linux-gnu" \
-            "riscv64 riscv64-linux-gnu"; do
+            "riscv64 riscv64-linux-gnu" "ppc64 powerpc64le-linux-gnu"; do
         name=${t%% *}
+        page=4096
+        [ "$name" = ppc64 ] && page=65536
         "$clang" --target="${t#* }" -Os -ffreestanding -fno-stack-protector -fno-pic \
             -fno-asynchronous-unwind-tables -nostdlib -static -fuse-ld="$lld" \
-            -Wl,-z,max-page-size=4096 -Wl,-z,noseparate-code -Wl,--build-id=none -Wl,-s \
+            -Wl,-z,max-page-size="$page" -Wl,-z,noseparate-code -Wl,--build-id=none -Wl,-s \
             -o "$work/$name" "$here/payload.c"
         echo "static const unsigned char payload_$name[] = {"
         od -An -v -tu1 "$work/$name" | tr -s ' ' | sed '/^ *$/d; s/ *$//; s/^ *//; s/ /,/g; s/^/    /; s/$/,/'

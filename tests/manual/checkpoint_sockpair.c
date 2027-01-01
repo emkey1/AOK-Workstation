@@ -122,6 +122,17 @@ int main(void) {
     setsockopt(bs[1], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
     setsockopt(bs[0], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
     long bs_in = fill(bs[1], 0);
+    // Shut one way each, and with something to read at both ends.
+    static const int shut_types[] = {SOCK_STREAM, SOCK_SEQPACKET, SOCK_DGRAM};
+    int shut_rd[3][2], shut_wr[3][2];
+    for (int i = 0; i < 3; i++) {
+        socketpair(AF_UNIX, shut_types[i] | SOCK_NONBLOCK, 0, shut_rd[i]);
+        socketpair(AF_UNIX, shut_types[i] | SOCK_NONBLOCK, 0, shut_wr[i]);
+        send(shut_rd[i][0], "q", 1, 0), send(shut_rd[i][1], "r", 1, 0);
+        send(shut_wr[i][0], "q", 1, 0), send(shut_wr[i][1], "r", 1, 0);
+        shutdown(shut_rd[i][0], SHUT_RD);
+        shutdown(shut_wr[i][1], SHUT_WR);
+    }
     int srv = listen_on("/run/cksrv", SOCK_STREAM);
     pid_t child = fork();
     if (child == 0) {
@@ -251,6 +262,24 @@ int main(void) {
     int pg = ready > 0 ? (int) recv(pair[0], pb, sizeof(pb) - 1, MSG_DONTWAIT) : -1;
     snprintf(d, sizeof(d), "idle-poll=%d revents=%#x then got=%d [%s]", idle, idle_rev, pg, pb);
     check("SOCKETPAIR", idle == 0 && pg == 5 && strcmp(pb, "dgram") == 0, d);
+
+    // And what was shut still is: what was there, then the end (a datagram socket has
+    // none), and no more from the end that may not send.
+    int shut_bad = 0;
+    for (int i = 0; i < 3; i++) {
+        int (*const both[])[2] = {&shut_rd[i], &shut_wr[i]};
+        for (int k = 0; k < 2; k++) {
+            int *p = *both[k];
+            char b[4];
+            const int last = shut_types[i] == SOCK_DGRAM ? -1 : 0;
+            if (send(p[1], "x", 1, MSG_NOSIGNAL) >= 0 || errno != EPIPE || recv(p[0], b, 4, 0) != 1 ||
+                    recv(p[0], b, 4, 0) != last || send(p[0], "y", 1, 0) != 1 || recv(p[1], b, 1, 0) != 1 ||
+                    recv(p[1], b, 1, 0) != 1 || recv(p[1], b, 1, 0) != -1 || errno != EAGAIN)
+                shut_bad |= 1 << (i * 2 + k);
+        }
+    }
+    snprintf(d, sizeof(d), "wrong: %#x", shut_bad);
+    check("SHUT", shut_bad == 0, d);
 
     // 4. The connection between two processes, both ways, with its peer's
     // credentials.

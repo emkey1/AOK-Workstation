@@ -177,12 +177,13 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
         char pty_path[64];
         if (cf.kind == CKPT_FD_PTY_MASTER) {
             snprintf(pty_path, sizeof(pty_path), "/dev/ptmx");
-            pty_want((int) cf.offset);
+            pty_want((int) cf.offset, cf.pty_instance, (int) cf.pty_index);
         } else {
             int mapped = ckpt_pty_map_get(st, (int) cf.offset);
-            // (Nor is the name it has in a mount namespace.)
-            const bool named = path[0] == '/' && mount_staging_point_len(path, strlen(path)) != 0;
-            if (mapped < 0 || named) {
+            // (Nor is the name it has in a mount namespace, or in a devpts of its own.)
+            const bool named = path[0] == '/' &&
+                (cf.pty_instance != 0 || mount_staging_point_len(path, strlen(path)) != 0);
+            if (mapped < 0 || named || cf.pty_instance != 0) {
                 // The master is not back YET, or not in the image at all,
                 // and only the end of the restore can tell which
                 // (ckpt_restore_pending_ttys). Deciding here gave an
@@ -299,6 +300,8 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
                            "could not be put back (%d)\n", rec->pid, cf.fd,
                            (unsigned long long) cf.offset, -qerr);
             }
+            if (st->sockpairs[slot].claimed[end ^ 1])
+                sock_ckpt_pair_shut(sock);
         } else {
             // A name in a file system is as its own root has it.
             struct fd *own_root = current->fs->root, *root = NULL;
@@ -2067,6 +2070,7 @@ out:
     free(task_ns);
     mq_ckpt_restore_done(err < 0);
     mounts_put_back_done();
+    devpts_restored();
     ckpt_ns_done();
     fclose(f);
     return err;

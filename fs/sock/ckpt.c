@@ -1,4 +1,5 @@
 #include "fs/sock/sock_internal.h"
+#include "fs/sock/filter.h"
 #include "fs/net_stack.h"
 #include "kernel/ns_ckpt.h"
 
@@ -109,6 +110,14 @@ static void sock_ckpt_capture_options(struct fd *sock, struct sock_ckpt_desc *ou
     struct sock_mcast mcast[SOCK_MCAST_MAX];
     out->mcast_count = sock_mcast_list(sock, mcast);
     memcpy(out->mcast, mcast, out->mcast_count * sizeof(mcast[0]));
+    _Static_assert(sizeof(out->filter[0]) == sizeof(struct sock_filter_op), "one layout");
+    struct sock_filter_op filter[sizeof(out->filter) / sizeof(out->filter[0])] = {{0}};
+    out->filter_count = udp_filter_get(sock, filter, sizeof(filter) / sizeof(filter[0]));
+    if (out->filter_count > sizeof(filter) / sizeof(filter[0])) {
+        filter[0] = (struct sock_filter_op) {.code = 0x06}; // (return none of it)
+        out->filter_count = 1;
+    }
+    memcpy(out->filter, filter, sizeof(filter));
     out->so_rcvbuf = sock->socket.so_rcvbuf;
     out->so_sndbuf = sock->socket.so_sndbuf;
     out->so_rcvbuf_set = sock->socket.so_rcvbuf_set ? 1 : 0;
@@ -168,10 +177,47 @@ static void sock_ckpt_capture_options(struct fd *sock, struct sock_ckpt_desc *ou
         out->host_sndbuf = v;
 }
 
+int sock_ckpt_renew_tcp(struct fd *sock) {
+    struct sock_ckpt_desc *was = calloc(1, sizeof(*was));
+    if (was == NULL)
+        return _ENOMEM;
+    // (A connection finished both ways has none left to tell: they start afresh.)
+    sock_ckpt_capture_options(sock, was);
+    const int old = sock->real_fd, flags = fcntl(old, F_GETFL);
+    int fresh = socket(sock_family_to_real(sock->socket.domain), SOCK_STREAM, 0);
+    int err = fresh < 0 ? errno_map() : 0;
+    if (fresh >= 0) {
+        for (size_t i = 0; i < HOST_OPTIONS; i++)
+            host_option_put(fresh, i, was);
+        sock->socket.host_reuse_ours = true;
+        // (Linux's never gave its port up, so what its connections left there does not
+        // keep it from it. Who may share one is sock_bound_inet_conflicts' to say.)
+        (void) setsockopt(fresh, SOL_SOCKET, SO_REUSEADDR, &(int) {1}, sizeof(int));
+        if (was->own.reuseport)
+            (void) setsockopt(fresh, SOL_SOCKET, SO_REUSEPORT, &(int) {1}, sizeof(int));
+        if (was->host_rcvbuf > 0)
+            (void) setsockopt(fresh, SOL_SOCKET, SO_RCVBUF, &was->host_rcvbuf, sizeof(int));
+        if (was->host_sndbuf > 0)
+            (void) setsockopt(fresh, SOL_SOCKET, SO_SNDBUF, &was->host_sndbuf, sizeof(int));
+        if (flags >= 0)
+            (void) fcntl(fresh, F_SETFL, flags);
+        const struct linger reset = {.l_onoff = 1, .l_linger = 0};
+        if (!sock->socket.listening)
+            (void) setsockopt(old, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
+        if (dup2(fresh, old) < 0)
+            err = errno_map();
+        close(fresh);
+    }
+    free(was);
+    return err;
+}
+
 void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc) {
     if (sock == NULL || sock->ops != &socket_fdops)
         return;
     sock->socket.unix_passcred = desc->passcred != 0;
+    if (sock_is_unix_dgram(sock))
+        unix_dgram_shut(sock, (uint8_t) (desc->shut & 3));
     if (desc->peer_left && desc->peer_left_len <= sizeof(desc->peer_left_name)) {
         sock->socket.unix_peer_name_len = (uint8_t) desc->peer_left_len;
         memcpy(sock->socket.unix_peer_name, desc->peer_left_name, sizeof(desc->peer_left_name));
@@ -180,6 +226,16 @@ void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc)
     struct sockopt_kept kept[SOCKOPT_KEPT_MAX];
     memcpy(kept, desc->kept, sizeof(kept));
     sockopt_kept_restore(sock, kept, desc->kept_count);
+    const unsigned filter_count = desc->filter_count;
+    if (filter_count != 0 && filter_count <= sizeof(desc->filter) / sizeof(desc->filter[0]) && sock_is_udp(sock)) {
+        struct sock_filter_op *ops = calloc(filter_count, sizeof(*ops));
+        if (ops != NULL)
+            memcpy(ops, desc->filter, filter_count * sizeof(*ops));
+        if (ops == NULL || sock_filter_check(ops, filter_count) < 0)
+            free(ops);
+        else
+            (void) udp_filter_set(sock, ops, filter_count);
+    }
     if (desc->so_rcvbuf_set) {
         sock->socket.so_rcvbuf = desc->so_rcvbuf;
         sock->socket.so_rcvbuf_set = true;
@@ -272,6 +328,8 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
     }
     sock_ckpt_capture_options(sock, out);
     out->net_ns = sock->socket.net_ns != NULL ? sock->socket.net_ns->inode : 0;
+    if (sock->socket.domain == AF_LOCAL_)
+        out->shut = atomic_load(&sock->socket.shut);
 
     // Netlink is emulated end to end (real_fd < 0), so there is no host object
     // to have lost and the rebuild is exact -- port id included, because that
@@ -730,12 +788,22 @@ void sock_ckpt_apply_pair_end(struct fd *sock, const struct sock_ckpt_desc *desc
         memcpy(sock->socket.unix_name, desc->addr, desc->addr_len);
         sock->socket.unix_name_len = (uint8_t) desc->addr_len;
     }
+    // (Done to the host by sock_ckpt_pair_shut, once what was queued is back.)
+    if (sock->socket.type != SOCK_DGRAM_)
+        atomic_store(&sock->socket.shut, (uint8_t) (desc->shut & 3));
     unlock(&peer_lock);
     if (desc->nonblock && sock->real_fd >= 0) {
         int fl = fcntl(sock->real_fd, F_GETFL);
         if (fl >= 0)
             fcntl(sock->real_fd, F_SETFL, fl | O_NONBLOCK);
     }
+}
+
+void sock_ckpt_pair_shut(struct fd *end) {
+    lock(&peer_lock, 0);
+    if (end->socket.type != SOCK_DGRAM_ && atomic_load(&end->socket.shut) != 0)
+        unix_conn_shut_locked(end);
+    unlock(&peer_lock);
 }
 
 // The host descriptor is made non-blocking for the length of a drain or a

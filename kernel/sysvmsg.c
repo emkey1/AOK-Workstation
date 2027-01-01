@@ -43,9 +43,6 @@
 
 // Linux defaults (msgmax/msgmnb); large enough for fakeroot's small requests
 // and anything else reasonable.
-#define MSGMAX_ 8192
-#define MSGMNB_ 16384
-#define MSGMNI_ 32000
 
 struct msg_msg {
     struct list mlist;
@@ -133,12 +130,12 @@ int_t sys_msgget_guest(dword_t key, int_t msgflg) {
         return _ENOENT;
     }
 
-    // Linux's msgmni, 32000 queues a namespace: ENOSPC past it.
-    size_t have = 0;
+    // Past msgmni queues, ENOSPC.
+    int have = 0;
     struct msg_queue *each;
     list_for_each_entry(&ns->msg_queues, each, qlist)
         have++;
-    if (have >= MSGMNI_) {
+    if (have >= atomic_load(&ns->limits.msgmni)) {
         unlock(&ns->msg_lock);
         return _ENOSPC;
     }
@@ -152,7 +149,7 @@ int_t sys_msgget_guest(dword_t key, int_t msgflg) {
     queue->uid = queue->cuid = current->euid;
     queue->gid = queue->cgid = current->egid;
     queue->mode = msgflg & 0777;
-    queue->qbytes = MSGMNB_;
+    queue->qbytes = (unsigned) atomic_load(&ns->limits.msgmnb);
     queue->ctime = msg_now();
     list_init(&queue->messages);
     cond_init(&queue->snd_cond);
@@ -197,7 +194,7 @@ static int msg_read_from_guest(guest_addr_t msgp, size_t msgsz,
 
 int_t sys_msgsnd_guest(int_t msqid, guest_addr_t msgp, qword_t msgsz, int_t msgflg) {
     struct ipc_namespace *ns = ipc_ns_current();
-    if (msgsz > MSGMAX_)
+    if (msgsz > (unsigned) atomic_load(&ns->limits.msgmax))
         return _EINVAL;
 
     sqword_t type;
@@ -458,8 +455,10 @@ int_t sys_msgctl_guest(int_t msqid, int_t cmd, guest_addr_t buf) {
         // struct msginfo: how many queues, messages and bytes there are take three
         // of the limits' places. (Its last, segments, is a short.)
         bool use = cmd_base == MSG_INFO_;
-        const int_t info[8] = {use ? queues : MSGMNI_ * MSGMNB_ / 1024, use ? messages : MSGMNB_, MSGMAX_,
-            MSGMNB_, MSGMNI_, 16, use ? bytes : MSGMNB_, 0xffff};
+        const int_t max = atomic_load(&ns->limits.msgmax), mnb = atomic_load(&ns->limits.msgmnb);
+        const int_t mni = atomic_load(&ns->limits.msgmni);
+        const int_t info[8] = {use ? queues : (int_t) ((int64_t) mni * mnb / 1024), use ? messages : mnb, max,
+            mnb, mni, 16, use ? bytes : mnb, 0xffff};
         return user_write(buf, info, sizeof(info)) ? _EFAULT : queues > 0 ? queues - 1 : 0;
     }
     // By place, not by id, as semctl's SEM_STAT.
@@ -506,7 +505,7 @@ int_t sys_msgctl_guest(int_t msqid, int_t cmd, guest_addr_t buf) {
         }
         // Past the system's default takes CAP_SYS_RESOURCE (msgctl_down);
         // nothing is changed by a call that is refused.
-        if (new_qbytes > MSGMNB_ && !current_capable(CAP_SYS_RESOURCE_)) {
+        if (new_qbytes > (unsigned) atomic_load(&ns->limits.msgmnb) && !current_capable(CAP_SYS_RESOURCE_)) {
             unlock(&ns->msg_lock);
             return _EPERM;
         }
@@ -694,7 +693,7 @@ static int msg_ckpt_restore_queue(struct ckpt_blob_rd *r, struct ipc_namespace *
         uint32_t size;
         ckpt_blob_get(r, &type, sizeof(type));
         ckpt_blob_get(r, &size, sizeof(size));
-        if (r->bad || size > MSGMAX_)
+        if (r->bad || size > INT32_MAX / 2)
             return _EINVAL;
         struct msg_msg *msg = malloc(sizeof(*msg) + size);
         if (msg == NULL)

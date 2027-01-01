@@ -237,6 +237,10 @@ int mounts_saved(struct mount_saved **out, size_t *count_out) {
         // A message queue filesystem is its IPC namespace's.
         if (s->kind == MOUNT_SAVED_FS && strcmp(mount->fs->name, "mqueue") == 0 && mount->data != NULL)
             s->ns = ((struct ipc_namespace *) mount->data)->inode;
+        // A devpts has its own terminals, or the machine's.
+        const struct mount *shown = origin != NULL ? origin : mount;
+        if (shown->fs == &devptsfs && shown->data != NULL)
+            s->ns = devpts_mount_instance(shown);
         // And a /proc its pid namespace's.
         if (s->kind == MOUNT_SAVED_FS && mount->fs == &procfs && proc_mount_pid_ns(mount) != NULL)
             s->ns = proc_mount_pid_ns(mount)->inode;
@@ -505,8 +509,14 @@ int mount_put_back(const struct mount_saved *s) {
         struct ipc_namespace *own_ipc_ns = current->ipc_ns;
         if (strcmp(fs->name, "mqueue") == 0 && ckpt_ns_find(CLONE_NEWIPC_, s->ns, &ipc_ns) && ipc_ns != NULL)
             current->ipc_ns = ipc_ns;
+        void *ids = NULL;
+        if (fs == &devptsfs && s->sb_user_ns != 0 && !ckpt_ns_find(CLONE_NEWUSER_, s->sb_user_ns, &ids))
+            ids = NULL;
+        const struct devpts_was was = {.instance = (uint32_t) s->ns, .ids = ids};
+        devpts_mount_as(fs == &devptsfs ? &was : NULL);
         lock(&mounts_lock, 0);
         err = do_mount(fs, s->str[MOUNT_SAVED_SOURCE], point, s->str[MOUNT_SAVED_INFO], s->flags);
+        devpts_mount_as(NULL);
         current->ipc_ns = own_ipc_ns;
         if (err >= 0 && fs == &cgroup2fs) {
             struct mount *mount;

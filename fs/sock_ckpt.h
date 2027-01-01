@@ -120,6 +120,11 @@ struct sock_ckpt_desc {
     uint32_t mcast_count;
     struct { uint32_t v6, kind, ifindex, ifaddr; uint8_t group[16], source[16]; } mcast[32];
 
+    // A UDP socket's filter (struct sock_filter_op). One longer than this lets nothing in
+    // after a restore: better deaf than hearing what it asked not to.
+    uint32_t filter_count;
+    struct { uint16_t code; uint8_t jt, jf; uint32_t k; } filter[128];
+
     // A bound AF_LOCAL socket's filesystem node: its mode, owner and group.
     // The bind is replayed, which makes a NEW node with the restoring task's
     // umask and root's ownership -- and a daemon that made its socket
@@ -130,6 +135,7 @@ struct sock_ckpt_desc {
     uint32_t node_known, node_mode, node_uid, node_gid;
 
     // An AF_LOCAL socket whose peer has closed still names it.
+    uint32_t shut;          // fd->socket.shut, an AF_LOCAL one's
     uint32_t peer_left, peer_left_len;
     uint8_t peer_left_name[108];
 };
@@ -142,6 +148,9 @@ const char *sock_ckpt_name_at(const struct fd *sock);
 // Its network namespace: NULL for the initial one, or for what is no socket.
 struct net_namespace;
 struct net_namespace *sock_ckpt_net_ns(const struct fd *fd);
+// A new host socket under a TCP socket's descriptor, with its options: what connect()
+// to AF_UNSPEC needs, which Darwin has no other way to do. What it was in is reset.
+int sock_ckpt_renew_tcp(struct fd *sock);
 // Put a rebuilt socket's options back (the fields above). For every rebuilt
 // socket, whatever its state.
 void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc);
@@ -158,6 +167,8 @@ void sock_ckpt_apply_pair_end(struct fd *sock, const struct sock_ckpt_desc *desc
 // datagram queue is drained and sent straight back from the peer.
 char *sock_ckpt_queued(struct fd *sock, size_t *len);
 int sock_ckpt_requeue(struct fd *from_peer, const char *blob, size_t len);
+// And when both ends have theirs, what either had shut is shut again.
+void sock_ckpt_pair_shut(struct fd *end);
 
 // Build the socket again. Returns a struct fd the caller owns and installs
 // itself -- NOT installed in any descriptor table, because the restore puts it

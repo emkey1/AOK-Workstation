@@ -243,6 +243,7 @@ securebits_rules.c             run root
 userns_remount_owner.c         run root
 setns_shared_fs.c              run
 sysv_msg_limits.c              run root
+sysvipc_sysctls.c              run root
 mm_huge_ranges.c               run
 netlink_rcvbuf_bound.c         run
 unix_socket_room.c             run
@@ -351,6 +352,7 @@ sgid_inherit.c                 run root
 sockopt_conventions.c          run
 sockopt_table.c                run
 udp_send.c                     run
+udp_filter.c                   run
 udp_dual_port.c                run
 tty_canon_queue.c              run
 timer_conventions.c            run
@@ -492,9 +494,11 @@ mount_lazy_detached.c          run root
 mntns_basic.c                  run root
 mount_propagation.c            run
 container_runtime_start.c      run
+opath_device.c                 run root
 opath_reopen.c                 run root
 ns_bind.c                      run root
 devpts_ptmx.c                  run root
+devpts_instances.c             run root
 mount_cover_setattr.c          run root
 userns_basic.c                 run root
 userns_files.c                 run root
@@ -665,6 +669,7 @@ rename_flags.c                 run
 opath_symlink_change.c         run
 unix_peercred_before_accept.c  run
 unix_shutdown_gone.c           run
+unix_shutdown_queue.c          run
 mmap_truncate_sigbus.c         run
 mmap_private_follows_file.c    run
 heap_reserve_by_address.c      run

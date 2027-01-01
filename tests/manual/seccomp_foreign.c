@@ -9,8 +9,8 @@
 // amd64 image died of SIGSYS under Podman's own.
 //
 // The programs are built in (seccomp_foreign_elf.h, made from
-// foreign_calls/payload.c), one for each of amd64, i386, arm64 and riscv64.
-// Each makes about twenty calls with arguments this test's filter knows them
+// foreign_calls/payload.c), one for each of amd64, i386, arm64, riscv64 and
+// ppc64le. Each makes about twenty-five calls with arguments this test's filter knows them
 // by. The filter is compiled from this architecture's own headers, kills on
 // any other architecture, and answers each call with an errno of its own, so
 // a call shown under a wrong number or with a wrong argument shows.
@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stddef.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -49,6 +50,7 @@ struct sfprog { unsigned short len; struct sf *filter; };
 #define I386 0x40000003u
 #define ARM64 0xc00000b7u
 #define RISCV64 0xc00000f3u
+#define PPC64 0xc0000015u
 #if defined(__x86_64__)
 # define ARCH_NATIVE AMD64
 #elif defined(__i386__)
@@ -58,7 +60,7 @@ struct sfprog { unsigned short len; struct sf *filter; };
 #elif defined(__riscv)
 # define ARCH_NATIVE RISCV64
 #elif defined(__powerpc64__) && defined(__LITTLE_ENDIAN__)
-# define ARCH_NATIVE 0xc0000015u
+# define ARCH_NATIVE PPC64
 #else
 # error "unknown architecture"
 #endif
@@ -112,6 +114,12 @@ static const struct rule rules[] = {
     {"getppid", SYS_getppid, {{0, 0}}, 0},
     {"socket", SYS_socket, {{0, 40}, {1, 1}}, 2},
     {"socketcall", SYS_socket, {{0, 40}, {1, 1}}, 2},
+    // powerpc has numbers of its own for most requests.
+    {"tcgets", SYS_ioctl, {{0, 96}, {1, (unsigned) TCGETS}}, 2},
+    {"winsize", SYS_ioctl, {{0, 96}, {1, (unsigned) TIOCGWINSZ}}, 2},
+    {"blkrrpart", SYS_ioctl, {{0, 96}, {1, (unsigned) _IO(0x12, 95)}}, 2},
+    {"tunsetiff", SYS_ioctl, {{0, 96}, {1, (unsigned) _IOW('T', 202, int)}}, 2},
+    {"hwaddr", SYS_ioctl, {{0, 96}, {1, 0x8927}}, 2},
     {"setfl", NR_FCNTL, {{0, 98}, {1, F_SETFL}, {2, O_DIRECT | O_APPEND}}, 3},
     {"unshare", SYS_unshare, {{0, 0x10000000}}, 1},
 };
@@ -174,6 +182,7 @@ static const struct payload payloads[] = {
     {"i386", I386, 64, payload_i386, sizeof(payload_i386)},
     {"arm64", ARM64, 173, payload_arm64, sizeof(payload_arm64)},
     {"riscv64", RISCV64, 173, payload_riscv64, sizeof(payload_riscv64)},
+    {"ppc64", PPC64, 64, payload_ppc64, sizeof(payload_ppc64)},
 };
 
 static int on_aok(void) {
@@ -286,6 +295,7 @@ int main(int argc, char **argv) {
             continue;
         }
 
+        const int as_old = p->arch == PPC64 && is_x86(ARCH_NATIVE) && !on_aok();
         status = run(p, 1, 0, NULL, out, sizeof(out));
         if (status != 0) {
             printf("%s under a filter: status %#x, after:\n%s", p->name, status, out);
@@ -302,6 +312,11 @@ int main(int argc, char **argv) {
                     expect(p->name, out, "socketcall", -rule_errno(r - 1));
                 continue;
             }
+            // powerpc has the old calls by name, and so has x86: qemu makes those
+            // there, which the filter lets through.
+            long made = result(out, rules[r].name, &found);
+            if (as_old && found && (made == -ENOENT || made == 55))
+                continue;
             expect(p->name, out, rules[r].name, -rule_errno(r));
         }
         // What no rule names is let through, and works.
@@ -316,9 +331,9 @@ int main(int argc, char **argv) {
             expect(p->name, out, "arch_prctl", 0);
 
         // And a filter that kills still does.
-        status = run(p, 1, 0, "mkdir", out, sizeof(out));
+        status = run(p, 1, 0, as_old ? "mknod" : "mkdir", out, sizeof(out));
         if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGSYS) {
-            printf("%s: a refused mkdir gave status %#x, not SIGSYS\n", p->name, status);
+            printf("%s: a refused mkdir or mknod gave status %#x, not SIGSYS\n", p->name, status);
             failures_total++;
         }
         result(out, "creat", &found);

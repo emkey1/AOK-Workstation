@@ -27,6 +27,7 @@ struct ipc_namespace init_ipc_ns = {
     .msg_lock = LOCK_INITIALIZER,
     .msg_queues = LIST_INITIALIZER(init_ipc_ns.msg_queues),
     .msg_next_id = 1,
+    .limits = SYSVIPC_LIMITS_DEFAULT,
 };
 
 // Past the initial namespaces' fixed numbers (PROC_DYNAMIC_FIRST and the
@@ -97,6 +98,7 @@ struct ipc_namespace *ipc_ns_new(struct user_namespace *owner) {
         .shm_next_id = 1,
         .sem_next_id = 1,
         .msg_next_id = 1,
+        .limits = SYSVIPC_LIMITS_DEFAULT,
     };
     atomic_init(&ns->refcount, 1);
     atomic_init(&ns->holds, 1);

@@ -200,6 +200,8 @@ struct tty_hangup_targets tty_release(struct tty *tty) {
         if (driver->ops->cleanup)
             driver->ops->cleanup(tty, &hup);
         driver->ttys[tty->num] = NULL;
+        if (tty->type == TTY_PSEUDO_SLAVE_MAJOR)
+            pty_num_released(tty->num);
         // Nobody can pin it any more (the slave no longer names it). Whoever
         // has is told, and the last of them frees it.
         lock(&tty->lock, 0);
@@ -369,6 +371,11 @@ static int tty_device_open(int major, int minor, struct fd *fd) {
     } else {
         struct tty_driver *driver = tty_drivers[major];
         assert(driver != NULL);
+        // A devpts names its own terminals; any other node of this kind is for
+        // the machine's number.
+        if (major == TTY_PSEUDO_SLAVE_MAJOR && fd->mount != NULL && fd->mount->fs == &devptsfs &&
+                (minor = devpts_tty_num(fd->mount, minor)) < 0)
+            return _EIO;
         tty = tty_get(driver, major, minor);
         if (IS_ERR(tty))
             return (int)PTR_ERR(tty);
@@ -1284,7 +1291,7 @@ static ssize_t tty_ioctl_size(int cmd) {
         // argument BY VALUE rather than through a pointer -- so size 0, like
         // TCFLSH beside them, and not sizeof(dword_t).
         case TCSBRK_: case TCXONC_: case TCSBRKP_:
-        case TIOCSBRK_: case TIOCCBRK_:
+        case TIOCSBRK_: case TIOCCBRK_: case TIOCGPTPEER_:
         case TIOCNOTTY_: case TIOCEXCL_: case TIOCNXCL_:
             return 0;
         case TCGETA_: case TCSETA_: case TCSETAW_: case TCSETAF_:
@@ -1728,6 +1735,15 @@ static int tty_ioctl(struct fd *fd, int cmd, void *arg) {
             return _EIO;
         ssize_t typed = tty_input(tty, arg, 1, false);
         return typed < 0 && typed != _EAGAIN ? (int) typed : 0;
+    }
+    if (cmd == TIOCGPTPEER_) {
+        // The other end, without its name: a program that was handed a container's
+        // master cannot open /dev/pts/N, which is its own devpts's.
+        if (tty->driver != &pty_master)
+            return _EIO;
+        const int flags = (int) (uintptr_t) arg;
+        struct fd *peer = pty_open_peer(fd, tty->pty.other, flags);
+        return IS_ERR(peer) ? (int) PTR_ERR(peer) : f_install(peer, flags);
     }
     lock(&tty->lock, 0);
     if (tty_fd_hung_up(fd)) {

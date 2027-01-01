@@ -378,7 +378,7 @@ bool socket_should_retry_io_eagain(struct fd *sock, int real_flags) {
 }
 
 // Those asleep over a datagram socket here, whose errors are not all the host's:
-// a tun's come from the stack behind it.
+// a tun's come from the stack behind it. Nor is a local one's shutdown.
 struct dgram_sleeper {
     struct list links;
     struct fd *sock;
@@ -573,14 +573,15 @@ int socket_wait_ready(struct fd *sock, short events, struct socket_io_wait *wait
             lock(&current->sighand->lock, 0);
             current->poll_bell = bell;
             unlock(&current->sighand->lock);
-            if (sock_net_emul_dgram(sock) || (sock_is_udp(sock) || sock_is_icmp(sock))) {
+            if (sock_net_emul_dgram(sock) || sock_is_udp(sock) || sock_is_icmp(sock) || sock_is_unix_dgram(sock)) {
                 sleeper.bell = bell;
                 lock(&sleepers_lock, 0);
                 list_add(&sleepers, &sleeper.links);
                 unlock(&sleepers_lock);
             }
         }
-        if (sock_failed_dgram(sock))
+        if (sock_failed_dgram(sock) ||
+                ((events & POLLIN) && sock_is_unix_dgram(sock) && (atomic_load(&sock->socket.shut) & 1)))
             break;      // (the caller finds it)
         bool nap = wait != NULL && wait->queue_full;
         if (nap && timeout > 2) {

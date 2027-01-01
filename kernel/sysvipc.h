@@ -35,6 +35,7 @@ struct shm_ckpt {
     int64_t atime, dtime, ctime;
     uint32_t removed;
     uint32_t locked;
+    uint32_t orphan;
 };
 struct shm_ckpt_region {
     uint64_t addr, pages;

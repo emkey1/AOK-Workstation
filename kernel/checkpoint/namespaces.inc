@@ -35,7 +35,11 @@ struct ckpt_ns_net {
     uint32_t lo_up, lo_addr4, lo_addr6, tcp_congestion;
     int64_t ping_group[2];
 };
-struct ckpt_ns_ipc { uint32_t queues_max, msg_max, msgsize_max, msg_default, msgsize_default; };
+struct ckpt_ns_ipc {
+    uint32_t queues_max, msg_max, msgsize_max, msg_default, msgsize_default;
+    int32_t shmmni, shm_rmid_forced, msgmax, msgmnb, msgmni, sem[4];
+    uint64_t shmmax, shmall;
+};
 struct ckpt_ns_time { int64_t monotonic_ns, boottime_ns; uint32_t in_use, pad; };
 #define CKPT_MAX_NAMESPACES 65536
 
@@ -336,7 +340,10 @@ static void ckpt_ns_put(struct ckpt_blob *b, const struct ckpt_ns *entry) {
     case CLONE_NEWIPC_: {
         struct ipc_namespace *ns = entry->ns;
         struct ckpt_ns_ipc d = {ns->mq_queues_max, ns->mq_msg_max, ns->mq_msgsize_max, ns->mq_msg_default,
-            ns->mq_msgsize_default};
+            ns->mq_msgsize_default, .shmmni = ns->limits.shmmni, .shm_rmid_forced = ns->limits.shm_rmid_forced,
+            .msgmax = ns->limits.msgmax, .msgmnb = ns->limits.msgmnb, .msgmni = ns->limits.msgmni,
+            .sem = {ns->limits.sem[0], ns->limits.sem[1], ns->limits.sem[2], ns->limits.sem[3]},
+            .shmmax = ns->limits.shmmax, .shmall = ns->limits.shmall};
         ckpt_blob_put(b, &d, sizeof(d));
         break;
     }
@@ -537,6 +544,15 @@ static bool ckpt_ns_make(struct ckpt_blob_rd *in) {
         ns->mq_msgsize_max = d.msgsize_max;
         ns->mq_msg_default = d.msg_default;
         ns->mq_msgsize_default = d.msgsize_default;
+        ns->limits.shmmni = d.shmmni;
+        ns->limits.shm_rmid_forced = d.shm_rmid_forced;
+        ns->limits.msgmax = d.msgmax;
+        ns->limits.msgmnb = d.msgmnb;
+        ns->limits.msgmni = d.msgmni;
+        for (int i = 0; i < 4; i++)
+            ns->limits.sem[i] = d.sem[i];
+        ns->limits.shmmax = d.shmmax;
+        ns->limits.shmall = d.shmall;
         break;
     }
     case CLONE_NEWTIME_: {

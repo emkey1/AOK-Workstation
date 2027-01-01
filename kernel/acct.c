@@ -247,7 +247,7 @@ bool acct_collect(struct task *leader, const struct rusage_ *group_rusage,
     // task's general_lock, so asking for it again would deadlock outright.
     struct tty *tty = leader->group->tty;
     // old_encode_dev: the 16-bit dev_t these records have always carried.
-    rec.ac_tty = tty != NULL ? (uint16_t) ((tty->driver->major << 8) | tty->num) : 0;
+    rec.ac_tty = tty != NULL ? (uint16_t) ((tty->driver->major << 8) | tty_shown_num(tty)) : 0;
     strncpy(rec.ac_comm, leader->comm, sizeof(rec.ac_comm));
 
     memcpy(out->bytes, &rec, sizeof(rec));

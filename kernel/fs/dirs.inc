@@ -337,13 +337,15 @@ static int statfs_resolve(const char *path_raw, char *path) {
 // itself again from a read-only one, and knows that it has by ST_RDONLY here:
 // told the origin's settings, it started itself again for ever.
 static struct mount *fd_statfs_mount(struct fd *fd) {
+    if (fd_is_opath_link(fd))
+        return opath_link_get_mount(fd);
     return fd->bind_mount != NULL ? fd->bind_mount : fd->mount;
 }
 
 // `fd` is the descriptor asked about, NULL when it was a path: the anonymous
 // ones share a mount and are on filesystems of their own.
 static int mount_or_fd_statfs(struct mount *mount, struct fd *fd, struct statfsbuf *buf) {
-    if (fd != NULL)
+    if (fd != NULL && !fd_is_opath_link(fd))
         buf->type = adhoc_statfs_type(fd);
     return mount_statfs(mount, buf);
 }

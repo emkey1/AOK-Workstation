@@ -4,6 +4,8 @@
 #include <ctype.h>
 #include "kernel/task.h"
 #include "kernel/errno.h"
+#include "kernel/user_ns.h"
+#include "fs/path.h"
 #include "fs/tty.h"
 #include "fs/devices.h"
 #include "fs/poll.h"
@@ -16,6 +18,87 @@ struct tty *(*cli_session_tty_open)(void);
 // the master holds a reference to the slave, so the slave will always be cleaned up second
 // when the master cleans up it hangs up the slave, making any operation that references the master unreachable
 
+// A devpts of its own, as a container mounts (newinstance, or any mounted in a
+// mount namespace of its own): its terminals are numbered from 0, and no other
+// devpts shows them. On Linux every mount of one is. Here one mounted in the
+// machine's tree without newinstance shows the machine's terminals, as Linux's did
+// until 4.7: the app opens its windows' by name in whatever a boot put at /dev/pts.
+struct devpts_instance {
+    struct list instances;
+    unsigned refs;      // its mount, and each of its terminals
+    uint32_t id;        // for a saved session
+    uint32_t saved_id;  // the one it had in the session that is being restored, or 0
+    unsigned max;
+    // What a new terminal's node is.
+    bool has_uid, has_gid;
+    uid_t_ uid, gid;
+    mode_t_ mode;
+};
+
+// All with ttys_lock.
+static struct list devpts_instances = LIST_INITIALIZER(devpts_instances);
+static atomic_uint devpts_instance_count;
+static uint32_t devpts_next_id;
+// A terminal's, by struct tty's number: NULL for the machine's, whose index is that
+// number. The others are taken from the top, out of the machine's way.
+static struct devpts_instance *pty_instance[MAX_PTYS];
+static int pty_index[MAX_PTYS];
+
+static struct devpts_instance *devpts_instance_new(uint32_t saved_id) {
+    struct devpts_instance *in = calloc(1, sizeof(*in));
+    if (in == NULL)
+        return NULL;
+    in->id = ++devpts_next_id;
+    in->saved_id = saved_id;
+    in->max = MAX_PTYS;
+    in->mode = 0600;
+    list_add(&devpts_instances, &in->instances);
+    atomic_fetch_add(&devpts_instance_count, 1);
+    return in;
+}
+
+static struct devpts_instance *devpts_instance_saved(uint32_t saved_id) {
+    struct devpts_instance *in;
+    list_for_each_entry(&devpts_instances, in, instances)
+        if (in->saved_id == saved_id)
+            return in;
+    return devpts_instance_new(saved_id);
+}
+
+static void devpts_instance_put(struct devpts_instance *in) {
+    if (in == NULL || --in->refs != 0)
+        return;
+    list_remove(&in->instances);
+    atomic_fetch_sub(&devpts_instance_count, 1);
+    free(in);
+}
+
+void pty_num_released(int num) {
+    devpts_instance_put(pty_instance[num]);
+    pty_instance[num] = NULL;
+}
+
+int tty_shown_num(const struct tty *tty) {
+    return tty->type == TTY_PSEUDO_MASTER_MAJOR || tty->type == TTY_PSEUDO_SLAVE_MAJOR ? tty->pty.index : tty->num;
+}
+
+uint32_t pty_instance_id(int num) {
+    lock(&ttys_lock, 0);
+    uint32_t id = num >= 0 && num < MAX_PTYS && pty_instance[num] != NULL ? pty_instance[num]->id : 0;
+    unlock(&ttys_lock);
+    return id;
+}
+
+void devpts_restored(void) {
+    lock(&ttys_lock, 0);
+    struct devpts_instance *in;
+    list_for_each_entry(&devpts_instances, in, instances)
+        in->saved_id = 0;
+    unlock(&ttys_lock);
+}
+
+// With ttys_lock, which whoever makes a terminal has (tty_get), but for
+// pty_open_fake, whose are the machine's.
 static void pty_slave_init_inode(struct tty *tty) {
     // `current` is not guaranteed here. A pty is usually opened by a guest
     // process through /dev/ptmx, and then the node belongs to whoever opened
@@ -30,9 +113,16 @@ static void pty_slave_init_inode(struct tty *tty) {
     // TerminalViewController's startSession -- turned it into an immediate
     // EXC_BAD_ACCESS on opening Settings -> Appearance.
     tty->pty.uid = current != NULL ? current->euid : 0;
-    // TODO make these mount options
+    // (A container's own devpts says: below.)
     tty->pty.gid = current != NULL ? current->egid : 0;
     tty->pty.perms = 0620;
+    tty->pty.index = pty_index[tty->num];
+    const struct devpts_instance *in = pty_instance[tty->num];
+    if (in != NULL) {
+        tty->pty.uid = in->has_uid || current == NULL ? in->uid : current->fsuid;
+        tty->pty.gid = in->has_gid || current == NULL ? in->gid : current->fsgid;
+        tty->pty.perms = in->mode;
+    }
 }
 
 static int pty_master_init(struct tty *tty) {
@@ -48,6 +138,7 @@ static int pty_master_init(struct tty *tty) {
     slave->pty.other = tty;
     slave->pty.locked = true;
     pty_slave_init_inode(slave);
+    tty->pty.index = slave->pty.index;
     return 0;
 }
 
@@ -83,7 +174,7 @@ static int pty_master_ioctl(struct tty *tty, int cmd, void *arg) {
             slave->pty.locked = !!*(dword_t *) arg;
             break;
         case TIOCGPTN_:
-            *(dword_t *) arg = slave->num;
+            *(dword_t *) arg = tty_shown_num(slave);
             break;
         case TIOCPKT_:
             tty->pty.packet_mode = !!*(dword_t *) arg;
@@ -132,38 +223,170 @@ const struct tty_driver_ops pty_slave_ops = {
 };
 DEFINE_TTY_DRIVER(pty_slave, &pty_slave_ops, TTY_PSEUDO_SLAVE_MAJOR, MAX_PTYS);
 
-static int pty_wanted; // ttys_lock
+static struct {
+    int num, index;
+    uint32_t instance;
+} pty_wanted; // ttys_lock
 
-void pty_want(int num) {
+void pty_want(int num, uint32_t instance, int index) {
     lock(&ttys_lock, 0);
-    pty_wanted = num;
+    pty_wanted.num = num;
+    pty_wanted.instance = instance;
+    pty_wanted.index = index;
     unlock(&ttys_lock);
 }
 
-static int pty_reserve_next() {
-    int pty_num;
-    lock(&ttys_lock, 0);
-    const int wanted = pty_wanted;
-    pty_wanted = 0;
-    pty_num = wanted > 0 && wanted < MAX_PTYS && pty_slave.ttys[wanted] == NULL ? wanted : 1;
-    for (; pty_num < MAX_PTYS; pty_num++) {
-        if (pty_slave.ttys[pty_num] == NULL)
-            break;
+// The lowest number a devpts of its own has free, or `wanted` if that is; -1
+// when it has as many as it may (max=).
+static int devpts_free_index(const struct devpts_instance *in, int wanted) {
+    bool taken[MAX_PTYS] = {false};
+    unsigned count = 0;
+    for (int i = 0; i < MAX_PTYS; i++) {
+        if (pty_slave.ttys[i] != NULL && pty_instance[i] == in) {
+            taken[pty_index[i]] = true;
+            count++;
+        }
     }
-    if (pty_num < MAX_PTYS)
+    if (count >= in->max)
+        return -1;
+    if (wanted >= 0 && wanted < MAX_PTYS && !taken[wanted])
+        return wanted;
+    int index = 0;
+    while (index < MAX_PTYS - 1 && taken[index])
+        index++;
+    return index;
+}
+
+// A number for a new terminal of `in`, or MAX_PTYS. With ttys_lock.
+static int pty_reserve_locked(struct devpts_instance *in, int wanted, int wanted_index) {
+    int pty_num = 0;
+    int index = 0;
+    if (in == NULL) {
+        pty_num = wanted > 0 && wanted < MAX_PTYS && pty_slave.ttys[wanted] == NULL ? wanted : 1;
+        while (pty_num < MAX_PTYS && pty_slave.ttys[pty_num] != NULL)
+            pty_num++;
+        index = pty_num;
+    } else {
+        index = devpts_free_index(in, wanted_index);
+        pty_num = index < 0 ? 0 : MAX_PTYS - 1;
+        while (pty_num > 0 && pty_slave.ttys[pty_num] != NULL)
+            pty_num--;
+        if (pty_num == 0)
+            pty_num = MAX_PTYS;
+    }
+    if (pty_num < MAX_PTYS) {
         pty_slave.ttys[pty_num] = (void *) 1; // anything non-null to reserve it
-    unlock(&ttys_lock);
+        pty_index[pty_num] = index;
+        pty_instance[pty_num] = in;
+        if (in != NULL)
+            in->refs++;
+    }
     return pty_num;
 }
 
+static struct devpts_instance *devpts_of(const struct mount *mount);
+
+// Is the mount at `path` a devpts, whole? Its instance, with a reference.
+static bool devpts_at(char *path, struct devpts_instance **in) {
+    struct mount *mount = mount_find(path);
+    if (mount == NULL)
+        return false;
+    const struct mount *shown = mount->bind_origin != NULL ? mount->bind_origin : mount;
+    bool is = shown->fs == &devptsfs && strcmp(mount->point, path) == 0 &&
+        (mount->bind_origin == NULL || mount->bind_prefix == NULL || mount->bind_prefix[0] == '\0');
+    if (is) {
+        lock(&ttys_lock, 0);
+        *in = devpts_of(shown);
+        if (*in != NULL)
+            (*in)->refs++;
+        unlock(&ttys_lock);
+    }
+    mount_release(mount);
+    return is;
+}
+
+// The directory an open ptmx is in, as "/dev". False when its path cannot be told.
+static bool ptmx_dir(struct fd *fd, char *path) {
+    char *slash;
+    if (generic_getpath(fd, path) < 0 || (slash = strrchr(path, '/')) == NULL)
+        return false;
+    *slash = '\0';
+    return strlen(path) + sizeof("/pts/") + 12 < MAX_PATH;
+}
+
 int ptmx_open(struct fd *fd) {
-    int pty_num = pty_reserve_next();
+    struct devpts_instance *in = NULL;
+    char path[MAX_PATH];
+    bool held = false;
+    const bool own = fd->mount != NULL && fd->mount->fs == &devptsfs;
+    if (!own && atomic_load(&devpts_instance_count) != 0 && ptmx_dir(fd, path)) {
+        // As on Linux, a ptmx outside any is for the devpts at "pts" beside it.
+        strcat(path, "/pts");
+        held = devpts_at(path, &in);
+    }
+
+    lock(&ttys_lock, 0);
+    if (own)
+        in = devpts_of(fd->mount);
+    struct devpts_instance *held_in = held ? in : NULL;
+    const int wanted = pty_wanted.num, wanted_index = pty_wanted.index;
+    if (pty_wanted.num != 0) {
+        in = pty_wanted.instance != 0 ? devpts_instance_saved(pty_wanted.instance) : NULL;
+        memset(&pty_wanted, 0, sizeof(pty_wanted));
+    }
+    int pty_num = pty_reserve_locked(in, wanted, wanted != 0 ? wanted_index : -1);
+    devpts_instance_put(held_in);
+    unlock(&ttys_lock);
     if (pty_num == MAX_PTYS)
         return _ENOSPC;
     struct tty *master = tty_get(&pty_master, TTY_PSEUDO_MASTER_MAJOR, pty_num);
-    if (IS_ERR(master))
+    if (IS_ERR(master)) {
+        lock(&ttys_lock, 0);
+        pty_slave.ttys[pty_num] = NULL;
+        pty_num_released(pty_num);
+        unlock(&ttys_lock);
         return PTR_ERR(master);
+    }
     return tty_open(master, fd);
+}
+
+// Linux opens it in the devpts the master came from, whatever its name is there now
+// and whoever may open it: what has the master was given it.
+struct fd *pty_open_peer(struct fd *master, struct tty *slave, int flags) {
+    char path[MAX_PATH];
+    // In the "pts" beside the ptmx (where one bound to /dev/ptmx came from, too), or
+    // beside it when it is the devpts's own.
+    for (int beside = 0; beside < 2 && ptmx_dir(master, path); beside++) {
+        snprintf(path + strlen(path), 20, beside ? "/%d" : "/pts/%d", tty_shown_num(slave));
+        struct cred_override saved = cred_override_root();
+        struct fd *fd = generic_open_realroot(path, flags, 0);
+        cred_override_end(&saved);
+        if (!IS_ERR(fd) && fd_tty(fd) == slave) {
+            fd_open_creds_stamp(fd);
+            return fd;
+        }
+        if (!IS_ERR(fd))
+            fd_close(fd);
+    }
+    return pty_open_num(slave->num, flags);
+}
+
+// A terminal with no name to open it by (its devpts was unmounted): by its number.
+struct fd *pty_open_num(int num, int flags) {
+    struct fd *fd = adhoc_fd_create(NULL);
+    if (fd == NULL)
+        return ERR_PTR(_ENOMEM);
+    fd->stat.mode = S_IFCHR | S_IRUSR | S_IWUSR;
+    fd->type = S_IFCHR;
+    fd->flags = flags;
+    int err = dev_open(TTY_PSEUDO_SLAVE_MAJOR, num, DEV_CHAR, fd);
+    if (err < 0) {
+        fd->internal = true;
+        fd_close(fd);
+        return ERR_PTR(err);
+    }
+    fd->stat.rdev = dev_make(TTY_PSEUDO_SLAVE_MAJOR, tty_shown_num(fd_tty(fd)));
+    return fd;
 }
 
 // Unlock the slave of a freshly re-opened master.
@@ -234,7 +457,9 @@ unsigned pty_count(void) {
 }
 
 struct tty *pty_open_fake(struct tty_driver *driver) {
-    int pty_num = pty_reserve_next();
+    lock(&ttys_lock, 0);
+    int pty_num = pty_reserve_locked(NULL, 0, 0);
+    unlock(&ttys_lock);
     if (pty_num == MAX_PTYS)
         return ERR_PTR(_ENOSPC);
     // TODO this is a bit of a hack
@@ -257,13 +482,11 @@ static bool isdigits(const char *str) {
 
 static const struct fd_ops devpts_fdops;
 
-// The terminal of a number, or NULL: none, one only being made (its number is
-// taken with a 1), or one whose master has closed, which has no name from then
-// on, whoever still has the slave. With ttys_lock.
-static struct tty *devpts_tty(int pty_num) {
-    if (pty_num < 0 || pty_num >= MAX_PTYS)
-        return NULL;
-    struct tty *tty = pty_slave.ttys[pty_num];
+// The terminal of struct tty's number, or NULL: none, one only being made (its
+// number is taken with a 1), or one whose master has closed, which has no name
+// from then on, whoever still has the slave. With ttys_lock.
+static struct tty *pty_named(int num) {
+    struct tty *tty = pty_slave.ttys[num];
     if (tty == (void *) 1)
         return NULL;
     // (A session's own terminal, pty_open_fake's, never had a master.)
@@ -272,20 +495,82 @@ static struct tty *devpts_tty(int pty_num) {
     return tty;
 }
 
-static bool devpts_pty_exists(int pty_num) {
+// And of a name on a devpts.
+static struct tty *devpts_tty(const struct mount *mount, int index) {
+    const struct devpts_instance *in = devpts_of(mount);
+    if (index < 0 || index >= MAX_PTYS)
+        return NULL;
+    if (in == NULL)
+        return pty_instance[index] == NULL ? pty_named(index) : NULL;
+    for (int i = MAX_PTYS - 1; i >= 0; i--)
+        if (pty_instance[i] == in && pty_index[i] == index && pty_slave.ttys[i] != NULL)
+            return pty_named(i);
+    return NULL;
+}
+
+int devpts_tty_num(const struct mount *mount, int index) {
     lock(&ttys_lock, 0);
-    bool exists = devpts_tty(pty_num) != NULL;
+    const struct tty *tty = devpts_tty(mount, index);
+    int num = tty != NULL ? tty->num : -1;
     unlock(&ttys_lock);
-    return exists;
+    return num;
+}
+
+// The first name a devpts has from `index` on, or -1.
+static int devpts_next_index(const struct mount *mount, int index) {
+    lock(&ttys_lock, 0);
+    const struct devpts_instance *in = devpts_of(mount);
+    int next = -1;
+    for (int i = 0; i < MAX_PTYS; i++)
+        if (pty_instance[i] == in && pty_index[i] >= index && (next < 0 || pty_index[i] < next) &&
+                pty_named(i) != NULL)
+            next = pty_index[i];
+    unlock(&ttys_lock);
+    return next;
 }
 
 // The file that makes a terminal, which every devpts has on Linux: a container's
 // /dev/ptmx is a link to it. ptmxmode= is who may open it, and with none only root.
 #define DEVPTS_PTMX (-3)
 struct devpts_mount {
+    struct devpts_instance *instance; // NULL: the machine's
     mode_t_ mode;
     uid_t_ uid, gid;
 };
+
+static struct devpts_instance *devpts_of(const struct mount *mount) {
+    return ((const struct devpts_mount *) mount->data)->instance;
+}
+
+uint32_t devpts_mount_instance(const struct mount *mount) {
+    lock(&ttys_lock, 0);
+    const struct devpts_instance *in = devpts_of(mount);
+    uint32_t id = in != NULL ? in->id : 0;
+    unlock(&ttys_lock);
+    return id;
+}
+
+static const struct devpts_was *devpts_mounting_as; // ttys_lock
+
+void devpts_mount_as(const struct devpts_was *was) {
+    lock(&ttys_lock, 0);
+    devpts_mounting_as = was;
+    unlock(&ttys_lock);
+}
+
+// What an option of a mount is set to, or NULL: "" for one that is only named.
+static const char *devpts_option(const struct mount *mount, const char *name) {
+    const size_t len = strlen(name);
+    const char *at = mount->info;
+    while (at != NULL && *at != '\0') {
+        if (strncmp(at, name, len) == 0 && (at[len] == '=' || at[len] == ',' || at[len] == '\0'))
+            return at[len] == '=' ? at + len + 1 : "";
+        at = strchr(at, ',');
+        if (at != NULL)
+            at++;
+    }
+    return NULL;
+}
 
 static int devpts_mount(struct mount *mount) {
     struct devpts_mount *own = calloc(1, sizeof(*own));
@@ -295,15 +580,57 @@ static int devpts_mount(struct mount *mount) {
         own->uid = current->fsuid;
         own->gid = current->fsgid;
     }
-    const char *option = mount->info != NULL ? strstr(mount->info, "ptmxmode=") : NULL;
+    const char *option = devpts_option(mount, "ptmxmode");
     if (option != NULL)
-        own->mode = (mode_t_) strtoul(option + strlen("ptmxmode="), NULL, 8) & 07777;
+        own->mode = (mode_t_) strtoul(option, NULL, 8) & 07777;
+
+    lock(&ttys_lock, 0);
+    const struct devpts_was *was = devpts_mounting_as;
+    unlock(&ttys_lock);
+    struct user_namespace *ids = was != NULL ? was->ids : current_user_ns();
+    const char *uid = devpts_option(mount, "uid"), *gid = devpts_option(mount, "gid");
+    const uid_t_ for_uid = uid != NULL ? user_ns_make_kuid(ids, (uid_t_) strtoul(uid, NULL, 10)) : 0;
+    const uid_t_ for_gid = gid != NULL ? user_ns_make_kgid(ids, (uid_t_) strtoul(gid, NULL, 10)) : 0;
+    if (for_uid == USER_NS_INVALID_ID || for_gid == USER_NS_INVALID_ID) {
+        free(own);
+        return _EINVAL;
+    }
+    lock(&ttys_lock, 0);
+    bool instance = devpts_option(mount, "newinstance") != NULL || (current != NULL && current->mnt_ns != NULL);
+    uint32_t saved = 0;
+    if (was != NULL) {
+        saved = was->instance;
+        instance = saved != 0;
+    }
+    if (instance) {
+        struct devpts_instance *in = saved != 0 ? devpts_instance_saved(saved) : devpts_instance_new(0);
+        if (in == NULL) {
+            unlock(&ttys_lock);
+            free(own);
+            return _ENOMEM;
+        }
+        in->refs++;
+        if ((option = devpts_option(mount, "mode")) != NULL)
+            in->mode = (mode_t_) strtoul(option, NULL, 8) & 07777;
+        if ((option = devpts_option(mount, "max")) != NULL)
+            in->max = (unsigned) strtoul(option, NULL, 10);
+        in->has_uid = uid != NULL;
+        in->has_gid = gid != NULL;
+        in->uid = for_uid;
+        in->gid = for_gid;
+        own->instance = in;
+    }
+    unlock(&ttys_lock);
     mount->data = own;
     return 0;
 }
 
 static int devpts_umount(struct mount *mount) {
-    free(mount->data);
+    struct devpts_mount *own = mount->data;
+    lock(&ttys_lock, 0);
+    devpts_instance_put(own->instance);
+    unlock(&ttys_lock);
+    free(own);
     mount->data = NULL;
     return 0;
 }
@@ -335,7 +662,7 @@ static int devpts_setattr_ptmx(struct mount *mount, struct attr attr) {
 
 // this has a slightly weird error returning convention
 // I'm lucky that ENOENT is -2 and not -1, nor DEVPTS_PTMX
-static int devpts_get_pty_num(const char *path) {
+static int devpts_get_pty_num(const struct mount *mount, const char *path) {
     if (path[0] == '\0')
         return -1; // root
     if (path[0] != '/' || path[1] == '\0' || strchr(path + 1, '/') != NULL)
@@ -352,13 +679,13 @@ static int devpts_get_pty_num(const char *path) {
     if (pty_long > INT_MAX)
         return _ENOENT;
     int pty_num = (int) pty_long;
-    if (!devpts_pty_exists(pty_num))
+    if (devpts_tty_num(mount, pty_num) < 0)
         return _ENOENT;
     return pty_num;
 }
 
-static struct fd *devpts_open(struct mount *UNUSED(mount), const char *path, int UNUSED(flags), int UNUSED(mode)) {
-    int pty_num = devpts_get_pty_num(path);
+static struct fd *devpts_open(struct mount *mount, const char *path, int UNUSED(flags), int UNUSED(mode)) {
+    int pty_num = devpts_get_pty_num(mount, path);
     if (pty_num == _ENOENT)
         return ERR_PTR(_ENOENT);
     struct fd *fd = fd_create(&devpts_fdops);
@@ -367,7 +694,7 @@ static struct fd *devpts_open(struct mount *UNUSED(mount), const char *path, int
     fd->devpts.num = pty_num;
     if (pty_num >= 0) {
         lock(&ttys_lock, 0);
-        struct tty *tty = devpts_tty(pty_num);
+        struct tty *tty = devpts_tty(mount, pty_num);
         if (tty != NULL) {
             fd->devpts.tty = tty;
             fd->devpts.perms = tty->pty.perms;
@@ -398,7 +725,7 @@ static int devpts_getpath(struct fd *fd, char *buf) {
 // `opened` is the handle asked about, or NULL for a name. The terminal can go at
 // any moment, and until December 2026 one that went between a lookup and this
 // took the whole app with it.
-static int devpts_stat_num(int pty_num, const struct fd *opened, struct statbuf *stat) {
+static int devpts_stat_num(const struct mount *mount, int pty_num, const struct fd *opened, struct statbuf *stat) {
     if (pty_num == -1) {
         // root
         stat->mode = S_IFDIR | 0755;
@@ -410,7 +737,7 @@ static int devpts_stat_num(int pty_num, const struct fd *opened, struct statbuf 
     stat->rdev = dev_make(TTY_PSEUDO_SLAVE_MAJOR, pty_num);
     int err = 0;
     lock(&ttys_lock, 0);
-    struct tty *tty = devpts_tty(pty_num);
+    struct tty *tty = devpts_tty(mount, pty_num);
     if (tty != NULL && (opened == NULL || opened->devpts.tty == tty)) {
         lock(&tty->lock, 0);
         stat->mode = S_IFCHR | tty->pty.perms;
@@ -432,7 +759,7 @@ static int devpts_stat_num(int pty_num, const struct fd *opened, struct statbuf 
     return err;
 }
 
-static int devpts_setattr_num(int pty_num, struct fd *opened, struct attr attr) {
+static int devpts_setattr_num(const struct mount *mount, int pty_num, struct fd *opened, struct attr attr) {
     if (pty_num == -1)
         return _EROFS;
     if (attr.type == attr_size)
@@ -440,7 +767,7 @@ static int devpts_setattr_num(int pty_num, struct fd *opened, struct attr attr) 
 
     int err = 0;
     lock(&ttys_lock, 0);
-    struct tty *tty = devpts_tty(pty_num);
+    struct tty *tty = devpts_tty(mount, pty_num);
     if (tty == NULL || (opened != NULL && opened->devpts.tty != tty)) {
         // A handle's node is still there to change, for the handle.
         if (opened == NULL)
@@ -478,33 +805,33 @@ static int devpts_fstat(struct fd *fd, struct statbuf *stat) {
         devpts_stat_ptmx(fd->mount, stat);
         return 0;
     }
-    return devpts_stat_num(fd->devpts.num, fd, stat);
+    return devpts_stat_num(fd->mount, fd->devpts.num, fd, stat);
 }
 
 static int devpts_stat(struct mount *mount, const char *path, struct statbuf *stat) {
-    int pty_num = devpts_get_pty_num(path);
+    int pty_num = devpts_get_pty_num(mount, path);
     if (pty_num == DEVPTS_PTMX) {
         devpts_stat_ptmx(mount, stat);
         return 0;
     }
     if (pty_num == _ENOENT)
         return _ENOENT;
-    return devpts_stat_num(pty_num, NULL, stat);
+    return devpts_stat_num(mount, pty_num, NULL, stat);
 }
 
 static int devpts_setattr(struct mount *mount, const char *path, struct attr attr) {
-    int pty_num = devpts_get_pty_num(path);
+    int pty_num = devpts_get_pty_num(mount, path);
     if (pty_num == DEVPTS_PTMX)
         return devpts_setattr_ptmx(mount, attr);
     if (pty_num == _ENOENT)
         return _ENOENT;
-    return devpts_setattr_num(pty_num, NULL, attr);
+    return devpts_setattr_num(mount, pty_num, NULL, attr);
 }
 
 static int devpts_fsetattr(struct fd *fd, struct attr attr) {
     if (fd->devpts.num == DEVPTS_PTMX)
         return devpts_setattr_ptmx(fd->mount, attr);
-    return devpts_setattr_num(fd->devpts.num, fd, attr);
+    return devpts_setattr_num(fd->mount, fd->devpts.num, fd, attr);
 }
 
 static int devpts_readdir(struct fd *fd, struct dir_entry *entry) {
@@ -519,10 +846,8 @@ static int devpts_readdir(struct fd *fd, struct dir_entry *entry) {
         entry->type = DT_CHR;
         return 1;
     }
-    int pty_num = fd->offset - 1;
-    while (pty_num < MAX_PTYS && !devpts_pty_exists(pty_num))
-        pty_num++;
-    if (pty_num >= MAX_PTYS)
+    int pty_num = devpts_next_index(fd->mount, (int) fd->offset - 1);
+    if (pty_num < 0)
         return 0;
     fd->offset = pty_num + 2;
     snprintf(entry->name, sizeof(entry->name), "%d", pty_num);

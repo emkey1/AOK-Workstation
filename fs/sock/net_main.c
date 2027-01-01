@@ -792,6 +792,42 @@ static uint32_t sock_hears(struct fd *sock) {
     return atomic_compare_exchange_strong(&sock->socket.net_hears, &none, hears) ? hears : none;
 }
 
+// Who sent it and to where, as the program knows them: for a filter.
+static void dgram_ends(struct fd *sock, const struct sockaddr_storage *host, uint_t from_len, struct net_stack_ends *came) {
+    struct sockaddr_storage from = *host, here;
+    socklen_t host_len = sizeof(here);
+    uint_t len = from_len;
+    uint8_t local[16];
+    bool v6;
+    struct net_main_ends named;
+    if (!sock->socket.net_emul && host_came(sock, false, sock->real_fd, host, came))
+        return;
+    memset(came, 0, sizeof(*came));
+    came->oif = NET_NS_LO_INDEX;
+    if (!sock->socket.net_emul) {
+        if (!name_of(false, host, &named, false))
+            return;
+        came->v6 = named.v6;
+        came->oif = named.index;
+        came->sport = named.far_port;
+        came->dport = named.local_port;
+        memcpy(came->src, named.far, 16);
+        memcpy(came->dst, named.local, 16);
+        return;
+    }
+    memset(&here, 0, sizeof(here));
+    (void) getsockname(sock->real_fd, (struct sockaddr *) &here, &host_len);
+    uint_t here_len = (uint_t) host_len;
+    net_emul_from_host(sock, &here, &here_len);
+    came->dport = net_main_port(&here);
+    const bool known = net_emul_dgram_to(sock, host, from_len, &v6, came->dst, local, &came->oif);
+    net_emul_from_host(sock, &from, &len);
+    came->v6 = net_emul_addr_bytes(&from, came->src);
+    came->sport = net_main_port(&from);
+    if (!known)
+        memcpy(came->dst, came->src, 16);
+}
+
 int net_main_heard(struct fd *sock) {
     while (true) {
         struct sockaddr_storage from;
@@ -805,8 +841,14 @@ int net_main_heard(struct fd *sock) {
         if (n < 0)
             return errno == EAGAIN ? 0 : -1;
         struct net_stack_ends came;
-        if (!host_came(sock, false, sock->real_fd, &from, &came) || net_fwd_arrives(&came, IPPROTO_UDP, sock_hears(sock)) == 0)
-            return 1;
+        const bool refused = net_main_asks(sock) && host_came(sock, false, sock->real_fd, &from, &came) &&
+            net_fwd_arrives(&came, IPPROTO_UDP, sock_hears(sock)) != 0;
+        if (!refused) {
+            if (sock_is_filtered(sock))
+                dgram_ends(sock, &from, one.msg_namelen, &came);
+            if (udp_filter_takes(sock, &came))
+                return 1;
+        }
         (void) recv(sock->real_fd, &byte, 1, MSG_DONTWAIT);
     }
 }

@@ -388,7 +388,8 @@ static struct ckpt_stdio_set *ckpt_stdio_set_for(struct ckpt_restore_state *st,
     uint32_t kind = rec->tty_kind;
     const char *path = rec->tty_path[0] == '/' ? rec->tty_path :
                        h->console[0] != '\0' ? h->console : "/dev/tty1";
-    if (kind == CKPT_TTY_PTS && checkpoint_open_session_tty == NULL)
+    if (kind == CKPT_TTY_PTS && checkpoint_open_session_tty == NULL &&
+            ckpt_pty_map_get(st, (int) rec->tty_num) < 0)
         kind = CKPT_TTY_CONSOLE, path = h->console[0] != '\0' ? h->console
                                                               : "/dev/tty1";
 

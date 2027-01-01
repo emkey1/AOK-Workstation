@@ -1497,9 +1497,9 @@ static int gen_step_ppc64_insn(struct gen_state *state, struct tlb *tlb) {
             return 1;
         case 15: // addis, lis
             if (ra == 0)
-                mov_const(state, gpr(rt), (uint64_t) (si << 16));
+                mov_const(state, gpr(rt), (uint64_t) si << 16);
             else
-                three(state, G(addi), gpr(rt), gpr(ra), (uint64_t) (si << 16));
+                three(state, G(addi), gpr(rt), gpr(ra), (uint64_t) si << 16);
             return 1;
         case 16: { // bc
             unsigned bo = rt, bi = ra;

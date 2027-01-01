@@ -638,6 +638,11 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
                 cf.pty_owner_known = 1;
             }
         }
+        if (s->kind == CKPT_FD_PTY_MASTER || s->kind == CKPT_FD_PTY_SLAVE) {
+            const struct tty *terminal = fd_tty(s->fd);
+            cf.pty_instance = terminal != NULL ? pty_instance_id(terminal->num) : 0;
+            cf.pty_index = terminal != NULL ? (uint32_t) tty_shown_num(terminal) : 0;
+        }
         CKPT_TRACE("  save fd %u %-5s id %u real_fd %d flags %#x off %llu %s\n",
                    cf.fd, ckpt_kind_name(cf.kind), cf.id, s->fd->real_fd,
                    cf.flags, (unsigned long long) cf.offset, s->path);

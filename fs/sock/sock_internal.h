@@ -803,6 +803,15 @@ void unix_dgram_queue_full(struct fd *sock, struct socket_io_wait *wait);
 void unix_host_buffers_init(struct fd *sock);
 void unix_host_buffers(struct fd *sock, uint32_t sndbuf);
 bool unix_dgram_too_long(struct fd *sock, size_t len);
+// sendmsg, and a shutdown's EPIPE: this socket's own, or its receiver's.
+ssize_t unix_dgram_host_sendmsg(struct fd *sock, const struct msghdr *msg, int real_flags);
+// Whether a receive that found nothing (errno) is at the end: a datagram socket that
+// was shut for reading, which says so to a call that would wait.
+bool unix_dgram_read_over(struct fd *sock, int real_flags);
+// What shutdown does to one, and to a connection's two ends (peer_lock held).
+void unix_dgram_shut(struct fd *sock, uint8_t bits);
+void unix_dgram_shut_over(struct fd *sock);      // (closed)
+void unix_conn_shut_locked(struct fd *sock);
 void socket_iov_advance(struct iovec *iov, int *iovlen, size_t consumed);
 bool socket_is_stream(struct fd *sock);
 bool socket_tcp_connect_established(struct fd *sock);
@@ -1020,6 +1029,20 @@ void udp_host_buffers_init(struct fd *sock);
 int udp_host_sndbuf(int asked);
 void udp_uncork(struct fd *sock);
 void udp_cork_free(struct fd *sock);
+// SO_ATTACH_FILTER on a UDP socket: what comes is looked at as it is received or asked
+// about (net_main_heard). `ops` is the socket's from here on; NULL takes it off.
+struct sock_filter_op;
+struct net_stack_ends;
+static inline bool sock_is_filtered(const struct fd *sock) {
+    return atomic_load(&sock->socket.udp_filter) != NULL;
+}
+int udp_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count);
+// A copy of up to `max` of its instructions; how many it has, 0 for none.
+unsigned udp_filter_get(struct fd *sock, struct sock_filter_op *out, unsigned max);
+// Does it let the next datagram in, which is from there? And then, of the `n` bytes that
+// were received, how many it let in.
+bool udp_filter_takes(struct fd *sock, const struct net_stack_ends *from);
+ssize_t udp_filter_cut(const struct fd *sock, ssize_t n);
 // fs/sock/opttab.c: the options kept in a table. The first two answer whether
 // `option` is one of the table's; then *res is the call's result.
 #define SOCKOPT_KEPT_MAX 64
