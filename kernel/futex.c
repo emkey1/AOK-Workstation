@@ -529,7 +529,7 @@ static bool futex_wait_has_pending_signal(void) {
     // deliverable signal — so only report one when a signal is actually
     // pending and unblocked. Real deliveries also set wait.interrupted via
     // wake_waiting_task, which the wait loop checks separately.
-    __atomic_exchange_n(&current->wait_interrupted, false, __ATOMIC_ACQ_REL);
+    (void) __atomic_exchange_n(&current->wait_interrupted, false, __ATOMIC_ACQ_REL);
     // Not waited for, with a futex's lock held (is_signal_pending, util/sync.c).
     bool held = trylock(&current->sighand->lock) == 0;
     bool pending = !!((__atomic_load_n(&current->pending, __ATOMIC_ACQUIRE) | task_group_pending(current)) &

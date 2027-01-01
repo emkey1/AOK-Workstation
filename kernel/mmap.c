@@ -2337,7 +2337,8 @@ static int mincore_piece(struct mem *mem, page_t first, pages_t n, byte_t *vec) 
         if (vec[i] == 0 && entry->data != NULL && entry->data->data != NULL) {
             char host_vec = 0;
             void *host = (char *) entry->data->data + entry->offset;
-            if (mincore(host, PAGE_SIZE, &host_vec) == 0)
+            // Linux has the vector unsigned, and Darwin not.
+            if (mincore(host, PAGE_SIZE, (void *) &host_vec) == 0)
                 vec[i] = host_vec & 1;
             else
                 vec[i] = 1;   // host cannot say; it is mapped, assume resident

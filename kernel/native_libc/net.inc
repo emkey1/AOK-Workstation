@@ -504,7 +504,7 @@ ssize_t nlibc_sendmsg(int fd_no, const struct msghdr *msg, int flags) {
         if (flat == NULL)
             return nlibc_fail(_ENOMEM);
         size_t at = 0;
-        for (int i = 0; i < msg->msg_iovlen; i++) {
+        for (int i = 0; i < (int) msg->msg_iovlen; i++) {
             memcpy(flat + at, msg->msg_iov[i].iov_base, msg->msg_iov[i].iov_len);
             at += msg->msg_iov[i].iov_len;
         }
@@ -664,7 +664,7 @@ ssize_t nlibc_recvmsg(int fd_no, struct msghdr *msg, int flags) {
             return nlibc_fail(_EFAULT);
         }
         size_t at = 0;
-        for (int i = 0; i < msg->msg_iovlen && at < (size_t) res; i++) {
+        for (int i = 0; i < (int) msg->msg_iovlen && at < (size_t) res; i++) {
             size_t take = msg->msg_iov[i].iov_len;
             if (take > (size_t) res - at)
                 take = (size_t) res - at;

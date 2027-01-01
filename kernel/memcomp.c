@@ -49,13 +49,13 @@
 #define MEMCOMP_HAVE_COMPRESSION 1
 #endif
 
+#if defined(MEMCOMP_HAVE_COMPRESSION)
+
 static uint64_t now_ns(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t) t.tv_sec * 1000000000ull + (uint64_t) t.tv_nsec;
 }
-
-#if defined(MEMCOMP_HAVE_COMPRESSION)
 
 // Which ratio bucket a page lands in. Buckets rather than an average because
 // the shape is the decision: zram's win comes from pages that compress a lot,

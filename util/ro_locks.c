@@ -21,7 +21,7 @@ lock_t atomic_l_lock;
 
 // Function signatures and placeholders for implementation
 
-void lock_init(lock_t *lock, char lname[16]) {
+void lock_init(lock_t *lock, const char *lname) {
     memset(lock, 0, sizeof(*lock));
     int ret = pthread_mutex_init(&lock->m, NULL);
     if (ret != 0) {

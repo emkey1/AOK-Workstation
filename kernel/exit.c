@@ -1983,7 +1983,7 @@ static bool report_tracee(struct task *task, struct siginfo_ *info_out, struct r
 static bool wait_interrupted_by_signal(void) {
     if (current == NULL)
         return false;
-    __atomic_exchange_n(&current->wait_interrupted, false, __ATOMIC_ACQ_REL);
+    (void) __atomic_exchange_n(&current->wait_interrupted, false, __ATOMIC_ACQ_REL);
     // A CHECKPOINT FREEZE ends this wait too, and it is not a signal -- so it
     // has to be asked about here rather than found among the pending ones.
     // This function exists to IGNORE bare pokes, which is exactly right for a

@@ -46,6 +46,7 @@ bool nlibc_stdio_defer_fatal(void) {
     return true;
 }
 
+#if !defined(__linux__)
 static int nlibc_file_read(void *cookie, char *buf, int n) {
     nlibc_stdio_depth++;
     ssize_t res = nlibc_read((int) (intptr_t) cookie, buf, (size_t) n);
@@ -58,7 +59,6 @@ static int nlibc_file_write(void *cookie, const char *buf, int n) {
     nlibc_stdio_depth--;
     return (int) res;
 }
-#if !defined(__linux__)
 // fpos_t is an integer on Darwin and an opaque struct on glibc, so this
 // BSD-shaped hook only exists where funopen does.
 static fpos_t nlibc_file_seek(void *cookie, fpos_t off, int whence) {

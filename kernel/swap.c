@@ -217,6 +217,7 @@ static int swap_reserve(int fd, uint64_t bytes) {
         return errno == ENOSPC ? _ENOSPC : 0;
     }
 #endif
+    (void) fd;
     (void) bytes;
     return 0;
 }
@@ -248,8 +249,9 @@ static void swap_file_dispose(int fd, uint64_t *bitmap) {
         // process to exit. A file on external storage (swap_enable_fd) is not
         // unlinked and stays where the user put it, so truncating is also what
         // empties it of guest memory -- keys and passwords included.
-        if (ftruncate(fd, 0) != 0)
-            /* nothing useful to do; the unlink still frees it at exit */;
+        if (ftruncate(fd, 0) != 0) {
+            // Nothing useful to do; the unlink still frees it at exit.
+        }
         close(fd);
     }
     free(bitmap);

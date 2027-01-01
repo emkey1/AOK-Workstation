@@ -45,7 +45,7 @@ typedef struct {
 
 extern lock_t atomic_l_lock; // Used to make lock state transitions atomic.
 
-void lock_init(lock_t *lock, char lname[16]);
+void lock_init(lock_t *lock, const char *lname);
 
 // Locks initialized with LOCK_INITIALIZER have an all-zero lname; those get
 // bucketed together, which is fine because the call site still separates them.
