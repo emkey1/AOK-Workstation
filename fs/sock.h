@@ -643,6 +643,9 @@ static inline int sock_opt_to_real(int fake, int level) {
             // failure as fatal ("Failed to listen on UDP socket
             // 127.0.0.53:53").
             case IP_PKTINFO_: return IP_RECVPKTINFO;
+#elif defined(__linux__)
+            // Darling's resolver drops every answer without it.
+            case IP_PKTINFO_: return IP_PKTINFO;
 #endif
             case IP_RECVTTL_: return IP_RECVTTL;
             case IP_RECVTOS_: return IP_RECVTOS;

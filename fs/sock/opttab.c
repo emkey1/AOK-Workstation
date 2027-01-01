@@ -373,6 +373,9 @@ void sockopt_host_apply(struct fd *sock, dword_t level, dword_t option, int64_t 
 #ifdef IP_RECVPKTINFO
         host = 1;
         (void) setsockopt(sock->real_fd, IPPROTO_IP, IP_RECVPKTINFO, &host, sizeof(host));
+#elif defined(__linux__)
+        host = 1;
+        (void) setsockopt(sock->real_fd, IPPROTO_IP, IP_PKTINFO, &host, sizeof(host));
 #endif
     } else if (level == IPPROTO_IPV6 && (option == IPV6_RECVORIGDSTADDR_ || option == IPV6_2292PKTINFO_ ||
                 option == IPV6_2292HOPLIMIT_)) {
