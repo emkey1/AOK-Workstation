@@ -782,10 +782,11 @@ static int ckpt_restore_task_(FILE *f, const struct ckpt_header *h,
                 err = ckpt_map_backing(st, mem, &m, rec->pid);
             } else {
                 // Reserved when it is big enough to be worth a slot, as a
-                // fresh mmap decides it.
+                // fresh mmap decides it, which never reserves one that grows down.
                 err = pt_unmap_always(mem, start_page, (pages_t) m.pages) < 0 ? _EINVAL : 0;
-                if (err == 0 && !mem_lazy_reserve(mem, start_page, (pages_t) m.pages,
-                                                  m.flags & ~(P_ANONYMOUS | P_COW)))
+                if (err == 0 && ((m.flags & P_GROWSMAPPED) ||
+                                 !mem_lazy_reserve(mem, start_page, (pages_t) m.pages,
+                                                   m.flags & ~(P_ANONYMOUS | P_COW))))
                     err = pt_map(mem, start_page, (pages_t) m.pages, NULL, 0,
                                  (m.flags & ~P_COW) | P_ANONYMOUS);
             }

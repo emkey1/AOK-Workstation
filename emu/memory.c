@@ -667,10 +667,25 @@ static bool mem_growsdown_allowed(struct mem *mem, page_t page) {
     // is not only conformance -- it is what stops any guest program with an
     // unbounded recursion from taking the whole app down with it.
     //
-    // Only the main stack is ever P_GROWSDOWN (kernel/mmap.c does not honour
-    // MAP_GROWSDOWN), so stack_top is unambiguous and no VMA lookup is needed.
+    // The limit is each mapping's own. The main stack's top is recorded. One
+    // mmap(MAP_GROWSDOWN) made is measured, which its pages being without holes
+    // (mem_map_growsdown_group fills them) makes a walk up from the lowest, no
+    // further than the limit.
     page_t stack_limit = atomic_load(&mem->stack_limit_pages);
-    if (stack_limit != 0 && mem->stack_top != 0 && page < mem->stack_top &&
+    if (next->flags & P_GROWSMAPPED) {
+        // Memory only reserved is a mapping too, and the next one above.
+        if (next_mapped_page_with_reservation(mem, page + 1) != p)
+            return false;
+        if (stack_limit != 0) {
+            page_t top = p + 1;
+            struct pt_entry *entry;
+            while (top - page <= stack_limit && top < mem->page_limit &&
+                    (entry = mem_pt(mem, top)) != NULL && (entry->flags & P_GROWSMAPPED))
+                top++;
+            if (top - page > stack_limit)
+                return false;
+        }
+    } else if (stack_limit != 0 && mem->stack_top != 0 && page < mem->stack_top &&
             mem->stack_top - page > stack_limit)
         return false;
 

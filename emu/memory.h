@@ -876,6 +876,10 @@ _Static_assert(sizeof(struct pt_entry) == 24, "a page table entry has grown");
 #define P_WIPEONFORK (1 << 8)
 // madvise(MADV_DONTFORK): and here nothing at all.
 #define P_DONTFORK (1 << 9)
+// Set beside P_GROWSDOWN on a mapping mmap(MAP_GROWSDOWN) made, which the
+// main stack is not: it is not [stack], and RLIMIT_STACK bounds it from its own
+// top (mem_growsdown_allowed).
+#define P_GROWSMAPPED (1 << 10)
 
 static inline enum mem_page_class mem_page_class(unsigned flags) {
     if (!(flags & P_ANONYMOUS))

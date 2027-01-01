@@ -1315,7 +1315,7 @@ static bool maps_region_continues(struct mem *mem, page_t start, page_t page,
     // Sealed memory is a mapping of its own (mseal).
     if (mem_range_sealed(mem, page, 1) != mem_range_sealed(mem, start, 1))
         return false;
-    const unsigned kind = P_RWX | P_SHARED | P_GROWSDOWN | P_ANONYMOUS | P_WIPEONFORK | P_DONTFORK;
+    const unsigned kind = P_RWX | P_SHARED | P_GROWSDOWN | P_GROWSMAPPED | P_ANONYMOUS | P_WIPEONFORK | P_DONTFORK;
     if ((pt->flags & kind) != (start_pt->flags & kind))
         return false;
     if (__atomic_load_n(&pt->locked, __ATOMIC_RELAXED) !=
@@ -1413,7 +1413,7 @@ static struct maps_head *maps_head_new(struct maps_heads *heads, struct proc_dat
 // The guest's file a region is of, NULL for memory that has another name or none.
 static struct fd *maps_region_file(const struct pt_entry *start_pt) {
     const struct data *data = start_pt->data;
-    if ((start_pt->flags & P_GROWSDOWN) || data->name != NULL || data->shared_key != 0 ||
+    if ((start_pt->flags & (P_GROWSDOWN | P_GROWSMAPPED)) == P_GROWSDOWN || data->name != NULL || data->shared_key != 0 ||
             (start_pt->flags & (P_ANONYMOUS | P_SHARED)) == (P_ANONYMOUS | P_SHARED))
         return NULL;
     return data->fd;
@@ -1428,7 +1428,7 @@ static void maps_head_region(struct maps_heads *heads, struct proc_data *buf,
     head->offset = maps_region_offset(start_pt);
     // Shared memory with no file of the guest's is a file of the kernel's own
     // tmpfs on Linux, where a memfd's is (kernel/memfd.c has its device).
-    if (start_pt->flags & P_GROWSDOWN) {
+    if ((start_pt->flags & (P_GROWSDOWN | P_GROWSMAPPED)) == P_GROWSDOWN) {
         strcpy(head->name, "[stack]");
     } else if (data->name != NULL) {
         snprintf(head->name, sizeof(head->name), "%s", data->name);

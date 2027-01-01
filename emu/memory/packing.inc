@@ -483,6 +483,12 @@ static void mem_map_growsdown_group(struct mem *mem, page_t page) {
                 mem_lazy_find(mem, last + 1) == NULL)
             last++;
     }
+    // One that mmap(MAP_GROWSDOWN) made takes everything up to itself, as Linux
+    // extends a mapping: its size is what its limit is measured by.
+    page_t above = mem_next_mapped_page(mem, last + 1);
+    struct pt_entry *stack = above != BAD_PAGE ? mem_pt(mem, above) : NULL;
+    if (stack != NULL && (stack->flags & P_GROWSMAPPED))
+        last = above - 1;
     // A lazy reservation must never overlap a mapped page (see struct
     // mem_lazy_map), which is why the walks above skip reserved pages rather
     // than letting pt_map drop or materialise a reservation for the sake of
@@ -502,10 +508,8 @@ static void mem_map_growsdown_group(struct mem *mem, page_t page) {
     // grown [stack] is one "lo lf" region).
     unsigned flags = P_READ | P_WRITE | P_GROWSDOWN;
     uint8_t lock = 0;
-    page_t above = mem_next_mapped_page(mem, last + 1);
-    struct pt_entry *stack = above != BAD_PAGE ? mem_pt(mem, above) : NULL;
     if (stack != NULL && (stack->flags & P_GROWSDOWN)) {
-        flags = (stack->flags & (P_READ | P_WRITE | P_EXEC)) | P_GROWSDOWN;
+        flags = (stack->flags & (P_READ | P_WRITE | P_EXEC | P_GROWSMAPPED)) | P_GROWSDOWN;
         lock = __atomic_load_n(&stack->locked, __ATOMIC_RELAXED);
     }
     pages_t pages = (pages_t) (last - first + 1);

@@ -563,7 +563,7 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
     // Private and writable is data, file-backed or not (Linux's
     // is_data_mapping); a MAP_FIXED replaces what it lands on.
     if (!vm_may_expand(current->mem, lim, pages,
-            (prot & P_WRITE) && !(flags & MMAP_SHARED),
+            (prot & P_WRITE) && !(flags & (MMAP_SHARED | MMAP_GROWSDOWN)),
             fixed ? page : 0, fixed ? page + pages : 0))
         return _ENOMEM;
     // A locked mapping has to fit under RLIMIT_MEMLOCK with what is locked
@@ -573,6 +573,8 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
         return _EAGAIN;
     if (flags & MMAP_SHARED)
         prot |= P_SHARED;
+    if (flags & MMAP_GROWSDOWN)
+        prot |= P_GROWSDOWN | P_GROWSMAPPED;
 
     if (flags & MMAP_ANONYMOUS) {
         // Large anonymous mappings are RESERVED, not materialised: one
@@ -585,7 +587,11 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
         // locked and populated below, as mlockall populates a reservation;
         // one it would not (PROT_NONE, MCL_ONFAULT) may stay reserved, with
         // the marks that lock whatever it materialises.
-        bool eager = lock != NULL && lock->lock == PT_LOCKED && (prot & P_RWX);
+        //
+        // And one that grows down has entries from the start: they are what a
+        // fault below it finds (mem_growsdown_allowed).
+        bool eager = (lock != NULL && lock->lock == PT_LOCKED && (prot & P_RWX)) ||
+                (flags & MMAP_GROWSDOWN) != 0;
         if (eager || !mem_lazy_reserve(current->mem, page, pages,
                                        prot | (lock != NULL ? mem_lazy_lock_marks(lock->lock) : 0))) {
             // A thread's stack gets host memory where it is touched.
@@ -797,6 +803,9 @@ static guest_addr_t mmap_common_guest(guest_addr_t addr, qword_t len, dword_t pr
         return _EINVAL;
     // exactly one of MAP_PRIVATE / MAP_SHARED is required
     if (!(flags & (MMAP_PRIVATE | MMAP_SHARED)))
+        return _EINVAL;
+    // Only private memory of no file grows down.
+    if ((flags & MMAP_GROWSDOWN) && ((flags & MMAP_SHARED) || !(flags & MMAP_ANONYMOUS)))
         return _EINVAL;
     // MAP_LOCKED was accepted and ignored, and MCL_FUTURE recorded and never
     // applied, so a mapping either asked to have locked was an ordinary one:

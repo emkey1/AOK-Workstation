@@ -419,6 +419,7 @@ does not say what it is for.
 | `ns_bind.c` | yes | A namespace bound to a file is kept by the mount, with nobody in it: `ip netns add`, and what Podman makes for each container's network. It used... |
 | `ntsync_objects.c` | yes | ntsync_objects.c -- /dev/ntsync: Windows NT's semaphores, mutexes and events, which Wine uses for its waits and signals (kernel/ntsync.c). |
 | `null_call_siginfo.c` | yes | A call through NULL is SIGSEGV with si_code SEGV_MAPERR and si_addr 0, as it is on Linux on every architecture. |
+| `mmap_growsdown.c` | yes | Memory mapped with MAP_GROWSDOWN grows onto the addresses below it as it is used, to RLIMIT_STACK from its own top, as Darling's main stack does. |
 | `null_page_fault.c` | yes | A dereference of an unmapped low address must fault, and must NOT be quietly turned into a fresh zero page by the stack's MAP_GROWSDOWN region. |
 | `nx_enforce.c` | yes | Memory mapped without PROT_EXEC does not execute (NX). |
 | `oom_score_adj.c` | yes | /proc/<pid>/oom_score_adj was entirely unimplemented (missing from proc_pid_children) -- every systemd-executor-spawned service opened... |
