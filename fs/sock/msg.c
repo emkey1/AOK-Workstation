@@ -504,6 +504,14 @@ bool unix_socket_get_peer_cred(struct fd *sock, struct ucred_ *cred) {
     return have_cred;
 }
 
+struct unix_groups *unix_socket_get_peer_groups(struct fd *sock) {
+    lock(&peer_lock, 0);
+    struct unix_groups *groups = unix_groups_ref(sock->socket.unix_peer_cred_valid ? sock->socket.unix_peer_groups :
+            sock->socket.unix_peer != NULL ? sock->socket.unix_peer->socket.unix_groups : NULL);
+    unlock(&peer_lock);
+    return groups;
+}
+
 // sendmsg's first look at an AF_LOCAL message's control data: how many
 // descriptors SCM_RIGHTS passes, and the SCM_CREDENTIALS asked for, checked.
 // 0, or the error that refuses the message: EINVAL for anything malformed or

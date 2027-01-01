@@ -512,6 +512,7 @@ netns_basic.c                  run
 netns_veth.c                   run
 netlink_strict.c               run
 netns_routes.c                 run
+route_metrics.c                run
 net_bridge_nat.c               run
 net_multicast.c                run
 ipv6_link_local.c              run
@@ -679,6 +680,7 @@ name_replace_race.c            run
 rename_flags.c                 run
 opath_symlink_change.c         run
 unix_peercred_before_accept.c  run
+unix_peer_groups.c             run
 unix_shutdown_gone.c           run
 unix_shutdown_queue.c          run
 unix_dgram_peer.c               run
@@ -748,6 +750,7 @@ socket_kill.c                  run
 inaddr_any_iface.c             run
 udp_connect_port0.c            run
 sock_no_route.c                run
+raw_socket_name.c              run
 procfd_reopen.c                run
 opath_proc_nameless.c          run
 opath_open_flags.c             run

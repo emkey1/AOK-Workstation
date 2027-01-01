@@ -1857,6 +1857,11 @@ static int sock_close(struct fd *fd) {
         peer->socket.unix_peer_name_len = fd->socket.unix_name_len;
         memcpy(peer->socket.unix_peer_name, fd->socket.unix_name, fd->socket.unix_name_len);
     }
+    if (fd->socket.domain == AF_LOCAL_) {
+        unix_groups_put(fd->socket.unix_groups);
+        unix_groups_put(fd->socket.unix_peer_groups);
+        fd->socket.unix_groups = fd->socket.unix_peer_groups = NULL;
+    }
     unlock(&peer_lock);
     if (fd->socket.domain == AF_LOCAL_) {
         lock(&fd->lock, 0);

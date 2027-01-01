@@ -1148,6 +1148,24 @@ int sock_mcast_set_link(struct fd *sock, uint32_t ifindex, uint32_t ifaddr);
 bool sock_mcast_loops(struct fd *sock, bool v6);
 uint8_t sock_mcast_ttl(struct fd *sock, bool v6);
 bool unix_socket_get_peer_cred(struct fd *sock, struct ucred_ *cred);
+// The supplementary groups of a process as they were when its credentials were
+// taken, for SO_PEERGROUPS. Shared and never changed; NULL is "not known".
+struct unix_groups {
+    _Atomic unsigned refs;
+    unsigned count;
+    uid_t_ gid[];
+};
+struct unix_groups *unix_groups_now(void);
+struct unix_groups *unix_groups_ref(struct unix_groups *groups);
+void unix_groups_put(struct unix_groups *groups);
+// The peer's, a reference of the caller's own.
+struct unix_groups *unix_socket_get_peer_groups(struct fd *sock);
+void fill_cred(struct ucred_ *cred);
+// A local socket's own credentials are the caller's from now on.
+void unix_cred_take(struct fd *sock);
+// And its peer's are these, which the client and the server of a connection each
+// have from the moment it is made. Caller holds peer_lock.
+void unix_peer_cred_set_locked(struct fd *sock, const struct ucred_ *cred, struct unix_groups *groups);
 // The process a credential was taken from, with a reference, or NULL if it is
 // gone; and a pidfd for it, one for a process that is no more in that case.
 struct task *ucred_process(const struct ucred_ *cred);

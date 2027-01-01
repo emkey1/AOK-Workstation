@@ -75,6 +75,23 @@ struct net_vif_info {
     struct tun_info tun;                // of a tun or tap
 };
 
+// What a route says of the connections that take it: RTA_METRICS, by RTAX_*
+// number, 0 for not said. Only the MTU does anything here (IP_MTU); the rest are
+// kept for who asks.
+#define NET_VIF_RTAX_LOCK 1
+#define NET_VIF_RTAX_MTU 2
+#define NET_VIF_RTAX_WINDOW 3
+#define NET_VIF_RTAX_RTT 4
+#define NET_VIF_RTAX_ADVMSS 8
+#define NET_VIF_RTAX_HOPLIMIT 10
+#define NET_VIF_RTAX_FEATURES 12
+#define NET_VIF_RTAX_CC_ALGO 16         // 1 when `congestion` has its name
+#define NET_VIF_RTAX_MAX 17
+struct net_vif_metrics {
+    uint32_t value[NET_VIF_RTAX_MAX + 1];
+    char congestion[16];
+};
+
 struct net_vif_route {
     bool v6;
     uint8_t prefix;
@@ -91,6 +108,7 @@ struct net_vif_route {
     bool connected;     // made by an address, not by a request
     uint32_t table;     // 0 is the main one
     bool host;          // the initial namespace's: through an interface of the host's
+    struct net_vif_metrics metrics;
 };
 #define NET_VIF_SCOPE_LINK 253
 #define NET_VIF_SCOPE_NOWHERE 255   // of a deletion: whichever the route has
@@ -117,6 +135,7 @@ struct net_vif_way {
     uint32_t metric;
     uint8_t protocol;
     uint32_t table;
+    struct net_vif_metrics metrics;
     // The initial namespace's: it is the host's to carry, and nothing else here
     // is said of it.
     bool host;

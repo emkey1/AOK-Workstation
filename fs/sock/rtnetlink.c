@@ -1163,6 +1163,7 @@ static int netlink_append_route_routes(struct fd *sock, const struct nlmsghdr_ *
 #define RTA_SRC_NET_NS_ 2
 #define RTA_MARK_NET_NS_ 16
 #define RTA_PREF_NET_NS_ 20
+#define RTA_METRICS_NET_NS_ 8
 #define RTA_UID_NET_NS_ 25
 #define NLM_F_REPLACE_NET_NS_ 0x100
 #define CLONE_NEWNET_SOCK_ 0x40000000
@@ -1568,9 +1569,72 @@ static int net_ns_append_vif_addr(struct fd *sock, uint16_t type, uint32_t seq, 
     return netlink_append_nlmsg(sock, type, msg_flags, seq, payload, len);
 }
 
+// RTA_METRICS, as rtnetlink_put_metrics tells them: those that are set.
+static int route_append_metrics(char *payload, size_t cap, size_t *len, const struct net_vif_metrics *metrics) {
+    char nest[NET_VIF_RTAX_MAX * (sizeof(struct nlattr_) + 4) + sizeof(metrics->congestion)];
+    memset(nest, 0, sizeof(nest));
+    size_t used = 0;
+    for (int i = 1; i <= NET_VIF_RTAX_MAX; i++) {
+        if (metrics->value[i] == 0)
+            continue;
+        const bool name = i == NET_VIF_RTAX_CC_ALGO;
+        int err = netlink_append_attr_raw(nest, sizeof(nest), &used, (uint16_t) i,
+                name ? (const void *) metrics->congestion : &metrics->value[i], name ? strlen(metrics->congestion) + 1 : 4);
+        if (err < 0)
+            return err;
+    }
+    return used == 0 ? 0 : netlink_append_attr_raw(payload, cap, len, RTA_METRICS_NET_NS_, nest, used);
+}
+
+// And as ip_metrics_convert takes them.
+static int route_read_metrics(const void *attrs, size_t attrs_len, struct net_vif_metrics *metrics) {
+    const struct nlattr_ *all = netlink_attr_find(attrs, attrs_len, RTA_METRICS_NET_NS_);
+    if (all == NULL)
+        return 0;
+    const char *at = (const char *) (all + 1);
+    size_t left = all->nla_len - sizeof(*all);
+    while (left >= sizeof(struct nlattr_)) {
+        struct nlattr_ attr;
+        memcpy(&attr, at, sizeof(attr));
+        if (attr.nla_len < sizeof(attr) || attr.nla_len > left)
+            break;
+        const char *data = at + sizeof(attr);
+        const size_t size = attr.nla_len - sizeof(attr);
+        const unsigned number = attr.nla_type & 0x3fff;     // NLA_TYPE_MASK
+        uint32_t value = 1;
+        if (number > NET_VIF_RTAX_MAX)
+            return _EINVAL;
+        if (number == NET_VIF_RTAX_CC_ALGO) {
+            snprintf(metrics->congestion, sizeof(metrics->congestion), "%.*s", (int) size, data);
+            if (!tcp_congestion_known(metrics->congestion))
+                return _EINVAL;
+        } else if (number != 0) {
+            if (size != sizeof(value))
+                return _EINVAL;
+            memcpy(&value, data, sizeof(value));
+        }
+        if (number == NET_VIF_RTAX_ADVMSS && value > 65535 - 40)
+            value = 65535 - 40;
+        else if (number == NET_VIF_RTAX_MTU && value > 65535 - 15)
+            value = 65535 - 15;
+        else if (number == NET_VIF_RTAX_HOPLIMIT && value > 255)
+            value = 255;
+        else if (number == NET_VIF_RTAX_FEATURES && (value & ~0x1fu) != 0)
+            return _EINVAL;
+        if (number != 0)
+            metrics->value[number] = value;
+        const size_t step = NLMSG_ALIGN(attr.nla_len);
+        if (step >= left)
+            break;
+        at += step;
+        left -= step;
+    }
+    return 0;
+}
+
 static int net_ns_append_vif_route(struct fd *sock, uint16_t type, uint16_t msg_flags, uint32_t seq,
         const struct net_vif_route *route, struct net_namespace *ns, const struct route_dump *dump) {
-    char payload[160];
+    char payload[400];
     memset(payload, 0, sizeof(payload));
     size_t len = sizeof(struct rtmsg_);
     struct rtmsg_ *msg = (struct rtmsg_ *) payload;
@@ -1601,6 +1665,8 @@ static int net_ns_append_vif_route(struct fd *sock, uint16_t type, uint16_t msg_
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_GATEWAY_, route->gateway, size);
     if (err >= 0 && route->metric != 0)
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_PRIORITY_, &route->metric, sizeof(route->metric));
+    if (err >= 0)
+        err = route_append_metrics(payload, sizeof(payload), &len, &route->metrics);
     if (err >= 0 && route->oif != 0) {
         int32_t oif = route->oif;
         err = netlink_append_attr_raw(payload, sizeof(payload), &len, RTA_OIF_, &oif, sizeof(oif));
@@ -2333,6 +2399,9 @@ static int net_ns_route_change(struct net_namespace *ns, const struct nlmsghdr_ 
     const struct nlattr_ *metric = netlink_attr_find(attrs, attrs_len, RTA_PRIORITY_);
     if (metric != NULL && metric->nla_len >= sizeof(*metric) + 4)
         memcpy(&route.metric, metric + 1, 4);
+    const int metrics_err = route_read_metrics(attrs, attrs_len, &route.metrics);
+    if (metrics_err < 0)
+        return metrics_err;
     route.protocol = req->rtm_protocol;
     route.scope = route.v6 ? RT_SCOPE_UNIVERSE_ : req->rtm_scope;
     route.onlink = (req->rtm_flags & RTNH_F_ONLINK_NET_NS_) != 0;
@@ -2399,7 +2468,7 @@ static int net_ns_route_get(struct fd *sock, struct net_namespace *ns, const str
     if (err != 0)
         return netlink_append_error(sock, hdr->nlmsg_seq, hdr, err);
 
-    char out[256];
+    char out[496];
     memset(out, 0, sizeof(out));
     size_t len = sizeof(struct rtmsg_);
     struct rtmsg_ *msg = (struct rtmsg_ *) out;
@@ -2431,6 +2500,8 @@ static int net_ns_route_get(struct fd *sock, struct net_namespace *ns, const str
         err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_GATEWAY_, way.gateway, size);
     if (err >= 0 && way.metric != 0 && v6)
         err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_PRIORITY_, &way.metric, sizeof(way.metric));
+    if (err >= 0)
+        err = route_append_metrics(out, sizeof(out), &len, &way.metrics);
     const uint8_t medium = 0;
     if (err >= 0 && v6)
         err = netlink_append_attr_raw(out, sizeof(out), &len, RTA_PREF_NET_NS_, &medium, sizeof(medium));

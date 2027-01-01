@@ -613,10 +613,10 @@ NET_FILE(net_show_packet)
 
 // One line, padded as fib_route_seq_show pads it.
 static void net_print_route(struct proc_data *buf, const char *name, uint32_t destination, uint32_t gateway,
-        unsigned flags, uint32_t mask, unsigned mtu, unsigned metric) {
+        unsigned flags, uint32_t mask, unsigned mtu, unsigned metric, unsigned window, unsigned irtt) {
     char line[160];
     snprintf(line, sizeof(line), "%s\t%08X\t%08X\t%04X\t%d\t%u\t%d\t%08X\t%d\t%u\t%u",
-            name, destination, gateway, flags, 0, 0u, (int) metric, mask, (int) mtu, 0u, 0u);
+            name, destination, gateway, flags, 0, 0u, (int) metric, mask, (int) mtu, window, irtt);
     proc_printf(buf, "%-127s\n", line);
 }
 
@@ -640,7 +640,10 @@ static int net_show_route(struct net_namespace *net_ns, struct proc_data *buf) {
             if (r->has_gateway)
                 memcpy(&gateway, r->gateway, 4);
             unsigned flags = 0x1 | (r->has_gateway ? 0x2 : 0);     // RTF_UP, RTF_GATEWAY
-            net_print_route(buf, vif.name, dst, gateway, flags, mask, 0, r->metric);
+            net_print_route(buf, vif.name, dst, gateway, flags, mask,
+                    // (The MTU column has been the advertised MSS for thirty years.)
+                    r->metrics.value[NET_VIF_RTAX_ADVMSS] != 0 ? r->metrics.value[NET_VIF_RTAX_ADVMSS] + 40 : 0, r->metric,
+                    r->metrics.value[NET_VIF_RTAX_WINDOW], r->metrics.value[NET_VIF_RTAX_RTT] >> 3);
         }
         free(vroutes);
     }
@@ -648,7 +651,7 @@ static int net_show_route(struct net_namespace *net_ns, struct proc_data *buf) {
         for (size_t i = 0; i < routes.count; i++) {
             const struct host_route_entry *route = &routes.entries[i];
             net_print_route(buf, route->ifname, route->destination_be, route->gateway_be,
-                    route->proc_flags, route->mask_be, route->mtu, 0);
+                    route->proc_flags, route->mask_be, route->mtu, 0, 0, 0);
         }
         host_route_table_free(&routes);
     }

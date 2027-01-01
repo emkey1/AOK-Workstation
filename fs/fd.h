@@ -234,6 +234,9 @@ struct fd {
             } unix_cred;
             struct ucred_ unix_peer_cred;
             bool unix_peer_cred_valid;
+            // The supplementary groups that go with each (SO_PEERGROUPS), NULL
+            // when not known. Each owns a reference; locked by peer_lock.
+            struct unix_groups *unix_groups, *unix_peer_groups;
             bool unix_passcred;
             bool unix_devlog_sink;
             bool unix_initctl_sink;

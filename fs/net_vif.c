@@ -1234,6 +1234,14 @@ static int vif_route_check_locked(struct net_namespace *ns, struct net_vif_route
     return 0;
 }
 
+// Are these what a deletion asks for? (fib_metrics_match, which IPv6 has not.)
+static bool metrics_asked(const struct net_vif_metrics *there, const struct net_vif_metrics *asked) {
+    for (int i = 1; i <= NET_VIF_RTAX_MAX; i++)
+        if (asked->value[i] != 0 && asked->value[i] != there->value[i])
+            return false;
+    return asked->value[NET_VIF_RTAX_CC_ALGO] == 0 || strcmp(asked->congestion, there->congestion) == 0;
+}
+
 int net_vif_route_change(struct net_namespace *ns, enum net_vif_route_how how, const struct net_vif_route *asked) {
     if (asked->prefix > (asked->v6 ? 128 : 32))
         return _EINVAL;
@@ -1266,14 +1274,16 @@ int net_vif_route_change(struct net_namespace *ns, enum net_vif_route_how how, c
                     there->oif == route.oif && there->protocol == route.protocol &&
                     there->has_gateway == route.has_gateway && there->has_src == route.has_src &&
                     (!route.has_gateway || addr_eq(route.v6, there->gateway, route.gateway)) &&
-                    (!route.has_src || addr_eq(route.v6, there->src, route.src)))
+                    (!route.has_src || addr_eq(route.v6, there->src, route.src)) &&
+                    memcmp(&there->metrics, &route.metrics, sizeof(route.metrics)) == 0)
                 err = _EEXIST;
         } else if ((route.metric == 0 || there->metric == route.metric) &&
                 (route.oif == 0 || there->oif == route.oif) && (route.type == 0 || there->type == route.type) &&
                 (route.protocol == 0 || there->protocol == route.protocol) &&
                 (route.v6 || route.scope == NET_VIF_SCOPE_NOWHERE || there->scope == route.scope) &&
                 (!route.has_src || (there->has_src && addr_eq(route.v6, there->src, route.src))) &&
-                (!route.has_gateway || (there->has_gateway && addr_eq(route.v6, there->gateway, route.gateway)))) {
+                (!route.has_gateway || (there->has_gateway && addr_eq(route.v6, there->gateway, route.gateway))) &&
+                (route.v6 || metrics_asked(&there->metrics, &route.metrics))) {
             found = entry;
             break;
         }
@@ -1761,6 +1771,8 @@ static int vif_table_way_locked(struct net_namespace *ns, uint32_t table, bool v
             return best_prefix;
     }
     way->oif = best != NULL ? best->index : best_route->oif;
+    if (best_route != NULL)
+        way->metrics = best_route->metrics;
     if (best_route != NULL && best_route->has_gateway) {
         way->has_gateway = true;
         memcpy(way->gateway, best_route->gateway, 16);

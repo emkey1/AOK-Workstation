@@ -172,6 +172,8 @@ struct unix_token {
     uint64_t cookie;
     struct fd *sender;
     struct list scm;      // struct scm parcels sent before the link
+    struct ucred_ cred;   // who connected, who may be gone by the accept
+    struct unix_groups *groups;
     struct list tokens;
 };
 lock_t unix_token_lock = LOCK_INITIALIZER;
@@ -199,11 +201,14 @@ static uint64_t unix_token_register(struct fd *sock) {
     struct unix_token *token = malloc(sizeof(*token));
     if (token == NULL)
         return 0;
+    struct unix_groups *groups = unix_groups_now();
     lock(&unix_token_lock, 0);
     do {
         arc4random_buf(&token->cookie, sizeof(token->cookie));
     } while (token->cookie == 0 || unix_token_find_locked(token->cookie) != NULL);
     token->sender = sock;
+    fill_cred(&token->cred);
+    token->groups = groups;
     list_init(&token->scm);
     list_add(&unix_tokens, &token->tokens);
     uint64_t cookie = token->cookie;
@@ -258,6 +263,7 @@ void unix_token_unregister_sender(struct fd *sock) {
             if (token->sender == NULL) {
                 list_remove(&token->tokens);
                 unix_token_free_scm_locked(token);
+                unix_groups_put(token->groups);
                 free(token);
                 unix_token_tombstones--;
             }
@@ -392,6 +398,8 @@ int unix_socket_finish_peer(struct fd *sock) {
             list_remove(&pending->queue);
             list_add_tail(&pending_scm, &pending->queue);
         }
+        const struct ucred_ client = token->cred;
+        struct unix_groups *client_groups = token->groups;
         free(token);
 
         // The cookie is validated and its sender is live (its close would
@@ -408,13 +416,16 @@ int unix_socket_finish_peer(struct fd *sock) {
         }
 
         lock(&peer_lock, 0);
+        // Who connected, whether or not they are still there.
+        if (got == sizeof(cookie))
+            unix_peer_cred_set_locked(sock, &client, client_groups);
         if (peer != NULL && got == sizeof(cookie) && sock->socket.unix_peer == NULL) {
             sock->socket.unix_peer = peer;
             peer->socket.unix_peer = sock;
-            sock->socket.unix_peer_cred = peer->socket.unix_cred;
-            sock->socket.unix_peer_cred_valid = true;
-            peer->socket.unix_peer_cred = sock->socket.unix_cred;
-            peer->socket.unix_peer_cred_valid = true;
+            // (The client has the listener's since it connected, and keeps them
+            // whoever accepts.)
+            if (!peer->socket.unix_peer_cred_valid)
+                unix_peer_cred_set_locked(peer, &sock->socket.unix_cred, sock->socket.unix_groups);
             peer->socket.unix_peer_cookie = 0; // consumed: later sends go
                                                // straight to this queue
             notify(&peer->socket.unix_got_peer);
@@ -426,6 +437,7 @@ int unix_socket_finish_peer(struct fd *sock) {
         }
         sock->socket.unix_peer_pending = false;
         unlock(&peer_lock);
+        unix_groups_put(client_groups);
         if (!list_empty(&pending_scm)) {
             if (got == sizeof(cookie)) {
                 lock(&sock->lock, 0);

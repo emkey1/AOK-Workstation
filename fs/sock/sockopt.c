@@ -1104,7 +1104,7 @@ static bool sock_has_peer(struct fd *sock) {
     return getpeername(sock->real_fd, (struct sockaddr *) &peer, &len) == 0;
 }
 
-// IP_MTU: the largest packet of the link that what is sent to the peer leaves by. (What a
+// IP_MTU: the largest packet of the route, or else the link, that what is sent to the peer leaves by. (What a
 // router further on can take is not known.) ENOTCONN with no peer.
 static int sock_path_mtu(struct fd *sock) {
     bool v6;
@@ -1135,7 +1135,11 @@ static int sock_path_mtu(struct fd *sock) {
     const struct net_vif_ask ask = {.oif = emul ? net_emul_device(sock) : 0, .mark = sock->socket.so_mark, .uid = current->euid};
     struct net_vif_way way = {0};
     struct net_vif_info info;
-    if (net_vif_way(ns, v6, dst, &ask, &way) == 0 && !way.host) {
+    const bool known = net_vif_way(ns, v6, dst, &ask, &way) == 0;
+    // A route's own word on it comes first.
+    if (known && way.metrics.value[NET_VIF_RTAX_MTU] != 0)
+        return (int) way.metrics.value[NET_VIF_RTAX_MTU];
+    if (known && !way.host) {
         if (way.local || way.oif == 0 || (emul && way.oif == NET_NS_LO_INDEX))
             return here;
         if (net_vif_get(ns, way.oif, NULL, &info) == 0 && info.mtu != 0)
@@ -1206,27 +1210,35 @@ static int_t getsockopt_peer(fd_t sock_fd, struct fd *sock, dword_t option,
         }
         return 0;
     }
-    // The groups the process has now. (Linux's are of when the credential was
-    // taken, and outlive the process.)
-    struct task *task = ucred_process(&cred);
-    if (task == NULL)
-        return _ENODATA;
+    // The groups it had then. Not known after a restore, when those of the
+    // process as it is now stand in for them.
+    struct unix_groups *groups = unix_socket_get_peer_groups(sock);
+    if (groups == NULL) {
+        struct task *task = ucred_process(&cred);
+        if (task == NULL)
+            return _ENODATA;
+        groups = malloc(sizeof(*groups) + task->ngroups * sizeof(groups->gid[0]));
+        if (groups != NULL) {
+            atomic_init(&groups->refs, 1);
+            groups->count = task->ngroups;
+            memcpy(groups->gid, task->groups, groups->count * sizeof(groups->gid[0]));
+        }
+        task_ref_cnt_mod(task, -1);
+        if (groups == NULL)
+            return _ENOMEM;
+    }
     int_t res = 0;
-    dword_t len = task->ngroups * sizeof(uid_t_);
-    uid_t_ *groups = malloc(len != 0 ? len : 1);
-    if (groups == NULL)
-        res = _ENOMEM;
-    else
-        for (unsigned i = 0; i < len / sizeof(uid_t_); i++)
-            groups[i] = current_gid_shown(task->groups[i]);
-    task_ref_cnt_mod(task, -1);
+    const dword_t len = groups->count * sizeof(uid_t_);
     if (res == 0 && user_put(len_addr, len))
         res = _EFAULT;
     if (res == 0 && size < len)
         res = _ERANGE;
-    if (res == 0 && len != 0 && user_write(value_addr, groups, len))
-        res = _EFAULT;
-    free(groups);
+    for (unsigned i = 0; res == 0 && i < groups->count; i++) {
+        const uid_t_ gid = current_gid_shown(groups->gid[i]);
+        if (user_write(value_addr + i * sizeof(gid), &gid, sizeof(gid)))
+            res = _EFAULT;
+    }
+    unix_groups_put(groups);
     return res;
 }
 

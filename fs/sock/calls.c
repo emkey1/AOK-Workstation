@@ -689,7 +689,48 @@ struct fd *ucred_pidfd(const struct ucred_ *cred) {
     return fd;
 }
 
-static void fill_cred(struct ucred_ *cred) {
+struct unix_groups *unix_groups_now(void) {
+    const unsigned count = current->ngroups;
+    struct unix_groups *groups = malloc(sizeof(*groups) + count * sizeof(groups->gid[0]));
+    if (groups == NULL)
+        return NULL;
+    atomic_init(&groups->refs, 1);
+    groups->count = count;
+    if (count != 0)
+        memcpy(groups->gid, current->groups, count * sizeof(groups->gid[0]));
+    return groups;
+}
+
+struct unix_groups *unix_groups_ref(struct unix_groups *groups) {
+    if (groups != NULL)
+        atomic_fetch_add(&groups->refs, 1);
+    return groups;
+}
+
+void unix_groups_put(struct unix_groups *groups) {
+    if (groups != NULL && atomic_fetch_sub(&groups->refs, 1) == 1)
+        free(groups);
+}
+
+void unix_cred_take(struct fd *sock) {
+    struct unix_groups *groups = unix_groups_now();
+    lock(&peer_lock, 0);
+    struct unix_groups *old = sock->socket.unix_groups;
+    fill_cred(&sock->socket.unix_cred);
+    sock->socket.unix_groups = groups;
+    unlock(&peer_lock);
+    unix_groups_put(old);
+}
+
+void unix_peer_cred_set_locked(struct fd *sock, const struct ucred_ *cred, struct unix_groups *groups) {
+    struct unix_groups *old = sock->socket.unix_peer_groups;
+    sock->socket.unix_peer_cred = *cred;
+    sock->socket.unix_peer_cred_valid = true;
+    sock->socket.unix_peer_groups = unix_groups_ref(groups);
+    unix_groups_put(old);
+}
+
+void fill_cred(struct ucred_ *cred) {
     // The process id, as Linux reports it, not the id of whichever thread is
     // sending or connecting.
     cred->pid = current->tgid;
@@ -726,6 +767,7 @@ struct unix_listener_cred {
     struct fd *sock;
     char path[sizeof(((struct sockaddr_un *) 0)->sun_path)];
     struct ucred_ cred;
+    struct unix_groups *groups;
     // The guest's name for it, for getpeername. (Bound datagram sockets are
     // here for that alone.)
     uint8_t name_len;
@@ -760,25 +802,29 @@ void unix_listener_unregister(struct fd *sock) {
     list_for_each_entry_safe(&unix_listeners, entry, tmp, link) {
         if (entry->sock == sock) {
             list_remove(&entry->link);
+            unix_groups_put(entry->groups);
             free(entry);
         }
     }
     unlock(&unix_listener_lock);
 }
 
-static void unix_listener_register_as(struct fd *sock, const struct ucred_ *cred) {
-    if (sock->socket.domain != AF_LOCAL_)
-        return;
+// Takes the reference to `groups`.
+static void unix_listener_register_as(struct fd *sock, const struct ucred_ *cred, struct unix_groups *groups) {
     struct sockaddr_un addr = {};
     socklen_t len = sizeof(addr);
-    if (getsockname(sock->real_fd, (struct sockaddr *) &addr, &len) < 0 ||
-            addr.sun_family != AF_UNIX || addr.sun_path[0] == '\0')
+    struct unix_listener_cred *entry = NULL;
+    if (sock->socket.domain == AF_LOCAL_ && getsockname(sock->real_fd, (struct sockaddr *) &addr, &len) == 0 &&
+            addr.sun_family == AF_UNIX && addr.sun_path[0] != '\0') {
+        unix_listener_unregister(sock); // a second listen() re-records the caller
+        entry = calloc(1, sizeof(*entry));
+    }
+    if (entry == NULL) {
+        unix_groups_put(groups);
         return;
-    unix_listener_unregister(sock); // a second listen() re-records the caller
-    struct unix_listener_cred *entry = calloc(1, sizeof(*entry));
-    if (entry == NULL)
-        return;
+    }
     entry->sock = sock;
+    entry->groups = groups;
     memcpy(entry->path, addr.sun_path, sizeof(entry->path) - 1);
     entry->cred = *cred;
     entry->name_len = sock->socket.unix_name_len;
@@ -794,7 +840,7 @@ static void unix_listener_register_as(struct fd *sock, const struct ucred_ *cred
 static void unix_listener_register(struct fd *sock) {
     struct ucred_ cred;
     fill_cred(&cred);
-    unix_listener_register_as(sock, &cred);
+    unix_listener_register_as(sock, &cred, unix_groups_now());
 }
 
 bool unix_listener_ckpt(const struct fd *sock, uint32_t *id, struct ucred_ *cred) {
@@ -820,7 +866,7 @@ uint32_t unix_dgram_ckpt_peer(const struct fd *sock) {
 }
 
 void unix_listener_restore(struct fd *sock, const struct ucred_ *cred) {
-    unix_listener_register_as(sock, cred);
+    unix_listener_register_as(sock, cred, NULL);
 }
 
 // How many local datagram sockets no longer read. Each send looks for its receiver
@@ -981,7 +1027,7 @@ bool unix_dgram_read_over(struct fd *sock, int real_flags) {
 
 // The listener's credentials for a client, `sock`, that just connected to host
 // path `path`, if a guest listener is registered there; and its name, kept.
-static bool unix_listener_cred_for(struct fd *sock, const char *path, struct ucred_ *cred) {
+static bool unix_listener_cred_for(struct fd *sock, const char *path, struct ucred_ *cred, struct unix_groups **groups) {
     bool found = false;
     char name[UNIX_NAME_MAX_];
     uint8_t name_len = 0;
@@ -990,6 +1036,7 @@ static bool unix_listener_cred_for(struct fd *sock, const char *path, struct ucr
     list_for_each_entry(&unix_listeners, entry, link) {
         if (strcmp(entry->path, path) == 0) {
             *cred = entry->cred;
+            *groups = unix_groups_ref(entry->groups);
             name_len = entry->name_len;
             memcpy(name, entry->name, name_len);
             found = true;
@@ -1491,13 +1538,13 @@ void unix_dgram_discard_queue(struct fd *sock) {
 static bool sock_devlog_initctl_fallback(struct fd *sock, bool devlog_target, bool initctl_target) {
     if (devlog_target) {
         sock->socket.unix_devlog_sink = true;
-        fill_cred(&sock->socket.unix_cred);
+        unix_cred_take(sock);
         sock_debug_event("connect-devlog-fallback", sock, 0, 0);
         return true;
     }
     if (initctl_target) {
         sock->socket.unix_initctl_sink = true;
-        fill_cred(&sock->socket.unix_cred);
+        unix_cred_take(sock);
         sock_debug_event("connect-initctl-fallback", sock, 0, 0);
         return true;
     }
@@ -1964,21 +2011,21 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
     if (net_emul_stream_port != 0 && atomic_load(&sock->socket.net_tie) == NULL)
         net_emul_paired(sock, sock->socket.net_emul_id, 0, net_emul_id_of(&sockaddr, sockaddr_len));
     if (sock->socket.domain == AF_LOCAL_) {
-        fill_cred(&sock->socket.unix_cred);
+        unix_cred_take(sock);
         // The listener's credentials are the client's SO_PEERCRED from now
         // on, accepted or not (see unix_listener_register).
         // `sockaddr` is the HOST address here (Darwin's starts with sun_len).
         if (((struct sockaddr *) &sockaddr)->sa_family == AF_UNIX) {
             struct ucred_ listener_cred;
-            if (unix_listener_cred_for(sock, ((struct sockaddr_un *) &sockaddr)->sun_path, &listener_cred) &&
+            struct unix_groups *listener_groups = NULL;
+            if (unix_listener_cred_for(sock, ((struct sockaddr_un *) &sockaddr)->sun_path, &listener_cred, &listener_groups) &&
                     sock->socket.type != SOCK_DGRAM_) {
                 lock(&peer_lock, 0);
-                if (!sock->socket.unix_peer_cred_valid) {
-                    sock->socket.unix_peer_cred = listener_cred;
-                    sock->socket.unix_peer_cred_valid = true;
-                }
+                // (Over those of whoever accepted, when that was quicker.)
+                unix_peer_cred_set_locked(sock, &listener_cred, listener_groups);
                 unlock(&peer_lock);
             }
+            unix_groups_put(listener_groups);
         }
         // See fs/fd.h. (AF_UNSPEC never comes here: sock_disconnect.)
         if (sock->socket.type == SOCK_DGRAM_)
@@ -2487,7 +2534,7 @@ another:
     }
 
     if (sock->socket.domain == AF_LOCAL_) {
-        fill_cred(&client_fd->socket.unix_cred);
+        unix_cred_take(client_fd);
         client_fd->socket.unix_name_len = sock->socket.unix_name_len;
         memcpy(client_fd->socket.unix_name, sock->socket.unix_name, sock->socket.unix_name_len);
         client_fd->socket.unix_peer_pending = true;
@@ -2567,6 +2614,23 @@ static dword_t sock_ckpt_hungup_addr_len(int domain) {
     return 2;
 }
 
+// A raw socket's port is its protocol (inet_num, in Linux's raw_bind and
+// inet_create), whatever a bind said; and one that is connected leaves from the
+// address that reaches its peer, which Darwin does not fill in.
+static void sock_raw_name(struct fd *sock, char *name) {
+    if (sock->socket.type != SOCK_RAW_ || (sock->socket.domain != AF_INET_ && sock->socket.domain != AF_INET6_))
+        return;
+    struct sockaddr_in *in = (struct sockaddr_in *) name;
+    in->sin_port = htons((uint16_t) sock->socket.protocol);
+    struct sockaddr_in peer;
+    socklen_t len = sizeof(peer);
+    struct host_reach reach;
+    if (in->sin_family == AF_INET && in->sin_addr.s_addr == htonl(INADDR_ANY) && !sock->socket.net_emul && sock->real_fd >= 0 &&
+            getpeername(sock->real_fd, (struct sockaddr *) &peer, &len) == 0 && peer.sin_family == AF_INET &&
+            host_reaches(false, (const uint8_t *) &peer.sin_addr, &reach))
+        memcpy(&in->sin_addr, reach.own ? (const void *) &peer.sin_addr : reach.src, 4);
+}
+
 static int_t sys_getsockname_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_addr_t sockaddr_len_addr) {
     STRACE("getsockname(%d, 0x%llx, 0x%llx)", sock_fd,
             (unsigned long long) sockaddr_addr,
@@ -2631,6 +2695,7 @@ static int_t sys_getsockname_common(fd_t sock_fd, guest_addr_t sockaddr_addr, gu
             memset(&((struct sockaddr_in6 *) sockaddr)->sin6_addr, 0, sizeof(struct in6_addr));
         else
             ((struct sockaddr_in *) sockaddr)->sin_addr.s_addr = htonl(INADDR_ANY);
+        sock_raw_name(sock, sockaddr);
         int err = sockaddr_write(sockaddr_addr, sockaddr, sockaddr_len, &real_len);
         if (err < 0)
             return err;
@@ -2644,6 +2709,7 @@ static int_t sys_getsockname_common(fd_t sock_fd, guest_addr_t sockaddr_addr, gu
         if (real_len > sizeof(sockaddr))
             real_len = sizeof(sockaddr);
         memcpy(sockaddr, sock->socket.deferred_addr, real_len);
+        sock_raw_name(sock, sockaddr);
         int err = sockaddr_write(sockaddr_addr, sockaddr, sockaddr_len, &real_len);
         if (err < 0)
             return err;
@@ -2705,6 +2771,7 @@ static int_t sys_getsockname_common(fd_t sock_fd, guest_addr_t sockaddr_addr, gu
         }
     }
     net_main_local_name(sock, sockaddr);
+    sock_raw_name(sock, sockaddr);
 
     int err = sockaddr_write(sockaddr_addr, sockaddr, sockaddr_len, &real_len);
     if (err < 0)
@@ -2942,15 +3009,13 @@ static int_t sys_socketpair_common(dword_t domain, dword_t type, dword_t protoco
         goto close_fake_0;
     struct fd *sock1 = f_get(fake_sockets[0]);
     struct fd *sock2 = f_get(fake_sockets[1]);
-    fill_cred(&sock1->socket.unix_cred);
-    fill_cred(&sock2->socket.unix_cred);
+    unix_cred_take(sock1);
+    unix_cred_take(sock2);
     lock(&peer_lock, 0);
     sock1->socket.unix_peer = sock2;
     sock2->socket.unix_peer = sock1;
-    sock1->socket.unix_peer_cred = sock2->socket.unix_cred;
-    sock2->socket.unix_peer_cred = sock1->socket.unix_cred;
-    sock1->socket.unix_peer_cred_valid = true;
-    sock2->socket.unix_peer_cred_valid = true;
+    unix_peer_cred_set_locked(sock1, &sock2->socket.unix_cred, sock2->socket.unix_groups);
+    unix_peer_cred_set_locked(sock2, &sock1->socket.unix_cred, sock1->socket.unix_groups);
     sock1->socket.dgram_peer_set = sock1->socket.type == SOCK_DGRAM_;
     sock2->socket.dgram_peer_set = sock2->socket.type == SOCK_DGRAM_;
     unlock(&peer_lock);

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-941 C programs in `tests/manual/`, of which **873 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+944 C programs in `tests/manual/`, of which **876 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -538,6 +538,7 @@ does not say what it is for.
 | `pwritev2_flags.c` | yes | pwritev2(2) honours its flags. |
 | `quotactl_calls.c` | yes | quotactl_calls.c -- quotactl and quotactl_fd on filesystems that keep no quotas, which is every one in AOK: what Linux checks, in its order,... |
 | `random_seed.c` | yes | random_seed.c — self-checking regression lock for the /dev/{u,}random seeding ioctls and the /proc/sys/kernel/random pool files. |
+| `raw_socket_name.c` | yes | getsockname on a raw socket: the port is the protocol, before a bind, after one that named another, and after a connect, which also fills in the... |
 | `readonly_open.c` | yes | What a read-only filesystem refuses to open. Writing a regular file and making a new one are EROFS; a device, a FIFO and a socket are only named... |
 | `realfs_long_name.c` | yes | A host directory entry whose name is longer than 255 bytes must be listed whole, exactly once, and be usable by the name it was listed under. |
 | `realfs_shared_owner.c` | yes | The owner a guest user sees on a shared realfs mount (/AOK/persist, /AOK/roots), and what it may do there. |
@@ -571,6 +572,7 @@ does not say what it is for.
 | `riscv64_ldst_pair.c` | yes | Back-to-back 64-bit loads or stores off one base run as ONE gadget on the riscv64 JIT (gen_riscv64_try_pair): the ldp/stp RV64 lacks. What must... |
 | `rlimit_enforce.c` | yes | Resource limits are enforced, not just stored. |
 | `root_capabilities.c` | yes | Root is what its capabilities are. A capability root drops -- from its effective set with capset, or for good with the bounding set and an exec --... |
+| `route_metrics.c` | yes | What a route says of the connections that take it (RTA_METRICS): kept, told by a dump and by `ip route get`, replaced and deleted by, and the MTU... |
 | `rseq_register.c` | yes | rseq_register.c -- restartable sequences (rseq(2)). |
 | `rusage_monotonic.c` | yes | rusage_monotonic -- a process's own CPU total must never go backward. |
 | `sched_attr.c` | yes | sched_setattr and sched_getattr, which were ENOSYS: busybox's chrt -p asks with nothing else, and systemd sets CPUSchedulingPolicy= with them. And... |
@@ -734,6 +736,7 @@ does not say what it is for.
 | `unix_listen_nonblock.c` | yes | Two ways the X display broke the Wayland desktop, both where a guest AF_UNIX socket is a host one and Darwin answers differently from Linux. |
 | `unix_path_name_release.c` | yes | A unix socket bound to a PATH holds its filesystem node while it is bound, and lets go of it when it closes. |
 | `unix_peek_fds.c` | yes | A MSG_PEEK of a message with descriptors in it gives descriptors too, its own, and the read that follows still has them. AOK left them out, on... |
+| `unix_peer_groups.c` | yes | Who is at the other end of a local connection: SO_PEERCRED and SO_PEERGROUPS are of the moment the connection was made. |
 | `unix_peercred_before_accept.c` | yes | A connecting AF_UNIX client's SO_PEERCRED is the listener's credentials, available as soon as connect() returns -- before the server accepts. |
 | `unix_recv_name.c` | yes | recvmsg and recvfrom on an AF_UNIX stream socket, given a buffer for the sender's address. The peer of a socketpair (or of any connection whose... |
 | `unix_scm_before_accept.c` | yes | Linux lets an AF_UNIX SOCK_STREAM client pass file descriptors with SCM_RIGHTS as soon as connect(2) returns. The transport connection exists at... |
