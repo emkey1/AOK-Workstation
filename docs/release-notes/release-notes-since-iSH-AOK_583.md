@@ -189,3 +189,6 @@
 - **Programs that are not root see why a packet was lost** (`IP_RECVERR`, `IPV6_RECVERR`).
   The list of errors that a UDP or ping socket can ask for was always empty on IPv4, and on
   IPv6 named the wrong address.
+- **`/proc/<pid>/pagemap`, `timers` and `clear_refs` are there**, for the memory tools and
+  debuggers that read which pages a process has and which timers it set. Writing 5 to
+  `clear_refs` starts `VmHWM`, the most memory it ever used, again from now.

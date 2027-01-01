@@ -497,6 +497,8 @@ size_t mem_anon_pages_peak(struct mem *mem);
 // mapping of the same memory. The bytes are not to be read.
 void mem_walk_charged_pages(struct mem *mem, mem_page_visitor_t cb, void *ctx);
 size_t mem_rss_pages_peak(struct mem *mem);
+// It begins again from what there is now (/proc/<pid>/clear_refs).
+void mem_rss_pages_peak_reset(struct mem *mem);
 // Of the page-table entries (not reservations), how many are of each
 // mem_page_class: what /proc/meminfo sums over address spaces. A counter read,
 // needing no lock on `mem`; 0 for a NULL mem.

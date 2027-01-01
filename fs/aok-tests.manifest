@@ -491,6 +491,7 @@ proc_link_chroot_escape.c      run root
 proc_net_socket_ids.c          run
 proc_pid_net.c                 run
 proc_maps_objects.c            run
+proc_pagemap.c                 run
 mount_lazy_detached.c          run root
 mntns_basic.c                  run root
 mount_propagation.c            run

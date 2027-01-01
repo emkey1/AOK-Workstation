@@ -197,3 +197,107 @@ static int proc_pid_wchan_show(struct proc_entry *UNUSED(entry), struct proc_dat
     proc_printf(buf, "0");
     return 0;
 }
+
+// What is behind each page of the address space, in 64 bits apiece: whether it is
+// there (63) or swapped out (62), whether it is a file's or shared (61), and whether
+// nobody else has it (56). Where in the memory it is, Linux says only to root, and
+// there is no such place here. Soft-dirty (55) is never set, as on a Linux built
+// without it, which every arm64 one is.
+#define PAGEMAP_PRESENT (UINT64_C(1) << 63)
+#define PAGEMAP_SWAPPED (UINT64_C(1) << 62)
+#define PAGEMAP_FILE (UINT64_C(1) << 61)
+#define PAGEMAP_ALONE (UINT64_C(1) << 56)
+
+static uint64_t pagemap_entry(struct mem *mem, page_t page, bool swaps) {
+    struct pt_entry *pt = mem_pt(mem, page);
+    if (pt == NULL)
+        return 0;
+    const bool anon = ((pt->flags & P_ANONYMOUS) || pt->data->copied) && !(pt->flags & P_SHARED);
+    const uint64_t file = anon ? 0 : PAGEMAP_FILE;
+    if (swaps && mem_page_is_swapped(pt))
+        return PAGEMAP_SWAPPED | file;
+    if (!mem_page_is_touched(pt))
+        return 0;
+    // (Known of the memory that was mapped at once, not of each page in it: after a fork
+    // one that the other process has copied since is still said to be shared.)
+    const bool alone = atomic_load_explicit(&pt->data->refcount, memory_order_relaxed) <= data_owner_entries(pt->data, mem) &&
+        mmap_cache_count(pt->data->cache_entry) <= 1;
+    return PAGEMAP_PRESENT | file | (alone ? PAGEMAP_ALONE : 0);
+}
+
+static ssize_t proc_pid_pagemap_pread(struct proc_entry *entry, struct proc_data *buf, off_t offset, int UNUSED(flags)) {
+    if (offset < 0 || offset % 8 != 0 || buf->size % 8 != 0)
+        return _EINVAL;
+    struct task *task = proc_get_task(entry);
+    if (task == NULL)
+        return 0;       // (It was opened while there was one.)
+    if (!current_may_access_task_mem(task)) {
+        proc_put_task(task);
+        return _EACCES;
+    }
+    bool stale;
+    struct mm *mm = proc_entry_mm_retain(entry, task, &stale);
+    proc_put_task(task);
+    if (mm == NULL)
+        return 0;
+    struct mem *mem = &mm->mem;
+    const bool swaps = swap_enabled();
+    const uint64_t first = (uint64_t) offset / 8;
+    size_t n = 0;
+    mem_read_lock_quiesce_aware(mem);
+    for (; n < buf->size / 8 && first + n < mem->page_limit; n++) {
+        const uint64_t is = pagemap_entry(mem, (page_t) (first + n), swaps);
+        memcpy(buf->data + n * 8, &is, 8);
+    }
+    mem_read_unlock_quiesce_aware(mem);
+    mm_release(mm);
+    return (ssize_t) (n * 8);
+}
+
+// 5 puts VmHWM back to what there is now, and 4 would clear the soft-dirty bits that
+// pagemap has not got. 1 to 3 would begin anew to count which pages are used, for
+// smaps' Referenced, which nothing here does: they are refused.
+static int proc_pid_clear_refs_update(struct proc_entry *entry, struct proc_data *data) {
+    long long value;
+    int err = proc_pid_parse_long(data, &value);
+    if (err < 0)
+        return err;
+    if (value != 4 && value != 5)
+        return _EINVAL;
+    struct task *task = proc_get_task(entry);
+    if (task == NULL)
+        return _ESRCH;
+    bool stale;
+    struct mm *mm = proc_entry_mm_retain(entry, task, &stale);
+    proc_put_task(task);
+    if (mm == NULL)
+        return 0;
+    if (value == 5)
+        mem_rss_pages_peak_reset(&mm->mem);
+    mm_release(mm);
+    return 0;
+}
+
+// The POSIX timers of the process, newest first. (Linux has them in the order they
+// were made; here it is that of their numbers, of which each takes the first free one.)
+static int proc_pid_timers_show(struct proc_entry *entry, struct proc_data *buf) {
+    struct task *task = proc_get_task(entry);
+    if (task == NULL)
+        return _ESRCH;
+    struct tgroup *group = task->group;
+    lock(&group->lock, 0);
+    for (int i = TIMERS_MAX - 1; i >= 0; i--) {
+        const struct posix_timer *pt = &group->posix_timers[i];
+        if (pt->timer == NULL || pt->going)
+            continue;
+        // The C libraries' name for a clock of the caller's own, whichever was used.
+        const int clock = pt->clock == CLOCK_PROCESS_CPUTIME_ID_ ? -6 : pt->clock == CLOCK_THREAD_CPUTIME_ID_ ? -2 : (int) pt->clock;
+        proc_printf(buf, "ID: %d\nsignal: %d/%016llx\nnotify: %s/%s.%d\nClockID: %d\n", pt->timer_id, pt->signal,
+                (unsigned long long) pt->sig_value.sv_ptr, pt->tgroup == NULL ? "none" : "signal",
+                pt->thread_pid != 0 ? "tid" : "pid",
+                current_pid_shown(pt->thread_pid != 0 ? pt->thread_pid : task->tgid), clock);
+    }
+    unlock(&group->lock);
+    proc_put_task(task);
+    return 0;
+}

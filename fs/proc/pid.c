@@ -2320,6 +2320,7 @@ static bool proc_pid_task_dir_readdir(struct proc_entry *entry, unsigned long *i
         // (The others are the whole process's, and Linux has them only there.)
         if (strcmp(candidate->name, "task") == 0 || strcmp(candidate->name, "mountstats") == 0 ||
                 strcmp(candidate->name, "map_files") == 0 ||
+                strcmp(candidate->name, "timers") == 0 ||
                 strcmp(candidate->name, "timerslack_ns") == 0)
             continue;
         *next_entry = (struct proc_entry) {candidate, .pid = entry->pid};
@@ -3058,6 +3059,7 @@ struct proc_children proc_pid_children = PROC_CHILDREN({
     // 0400 like Linux, not the 0444 default.
     {"auxv", S_IFREG | 0400, .show = proc_pid_auxv_show, .ptrace_read = true},
     {"cgroup", .show = proc_pid_cgroup_show},
+    {"clear_refs", S_IFREG | 0200, .update = proc_pid_clear_refs_update, .ptrace_read = true},
     {"cmdline", .show = proc_pid_cmdline_show},
     {"comm", S_IFREG | 0644, .show = proc_pid_comm_show, .update = proc_pid_comm_update},
     {"coredump_filter", S_IFREG | 0644, .show = proc_pid_coredump_filter_show,
@@ -3092,6 +3094,7 @@ struct proc_children proc_pid_children = PROC_CHILDREN({
     {"oom_adj", S_IFREG | 0644, .show = proc_pid_oom_adj_show, .update = proc_pid_oom_adj_update},
     {"oom_score", .show = proc_pid_oom_score_show},
     {"oom_score_adj", S_IFREG | 0644, .show = proc_pid_oom_score_adj_show, .update = proc_pid_oom_score_adj_update},
+    {"pagemap", S_IFREG | 0400, .pread = proc_pid_pagemap_pread, .ptrace_read = true},
     {"personality", S_IFREG | 0400, .show = proc_pid_personality_show, .ptrace_read = true},
     {"root", S_IFLNK, .readlink = proc_pid_root_readlink, .ptrace_read = true},
     {"sched", .show = proc_pid_sched_show},
@@ -3105,6 +3108,7 @@ struct proc_children proc_pid_children = PROC_CHILDREN({
     {"syscall", S_IFREG | 0400, .show = proc_pid_syscall_show, .ptrace_read = true},
     {"task", S_IFDIR, .readdir = proc_pid_task_readdir},
     {"timens_offsets", S_IFREG | 0644, .show = proc_pid_timens_offsets_show, .update = proc_pid_timens_offsets_update},
+    {"timers", .show = proc_pid_timers_show},
     {"timerslack_ns", S_IFREG | 0666, .show = proc_pid_timerslack_show, .update = proc_pid_timerslack_update},
     {"uid_map", S_IFREG | 0644, .show = proc_pid_uid_map_show, .update = proc_pid_uid_map_update},
     {"wchan", .show = proc_pid_wchan_show},

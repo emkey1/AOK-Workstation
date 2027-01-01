@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-937 C programs in `tests/manual/`, of which **869 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+938 C programs in `tests/manual/`, of which **870 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -492,6 +492,7 @@ does not say what it is for.
 | `proc_maps_objects.c` | yes | What /proc/<pid>/maps and smaps say each mapping is of. Linux gives the device and inode number of the file, which is how a reader (lsof, a... |
 | `proc_mount_pidns.c` | yes | proc_mount_pidns.c -- a /proc shows the pid namespace it was mounted in, to whoever reads it and from wherever. |
 | `proc_net_socket_ids.c` | yes | /proc/net/{tcp,tcp6,udp,udp6,unix} and NETLINK_SOCK_DIAG (what ss reads) must describe a socket by the numbers the rest of the system uses for it. |
+| `proc_pagemap.c` | yes | /proc/<pid>/pagemap, clear_refs and timers. |
 | `proc_pid_exit_race.c` | yes | Readers of /proc/<pid>/* must not deadlock against the process exiting. |
 | `proc_pid_io.c` | yes | proc_pid_io.c — self-checking regression lock for per-task I/O accounting (/proc/<pid>/io) and the /proc/vmstat pgpgin/pgpgout totals that feed... |
 | `proc_pid_net.c` | yes | /proc/<pid>/net: each process's own network, with /proc/net a link to the reader's (proc(5)), and the tables programs read there. |

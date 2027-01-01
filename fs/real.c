@@ -1264,10 +1264,11 @@ off_t realfs_lseek(struct fd *fd, off_t offset, int whence) {
     }
 
     if (whence == LSEEK_DATA || whence == LSEEK_HOLE) {
-        // Darwin has no SEEK_DATA/SEEK_HOLE, so answer as a filesystem with
-        // no holes does: past EOF is ENXIO for both, DATA is the offset
-        // itself, and the only HOLE is the one at EOF. Conservative and
-        // truthful -- a caller told "no holes here" copies every byte, which
+        // Darwin's SEEK_DATA and SEEK_HOLE take what was written but not yet
+        // flushed for a hole on APFS (GNU cp lost data by it, its bug 51857),
+        // so answer as a filesystem with no holes does: past EOF is ENXIO for
+        // both, DATA is the offset itself, and the only HOLE is the one at
+        // EOF. Conservative and truthful -- a caller told "no holes here" copies every byte, which
         // is correct; one told EINVAL cannot use the interface at all.
         struct stat st;
         if (fstat(fd->real_fd, &st) < 0)

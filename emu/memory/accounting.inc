@@ -149,6 +149,10 @@ size_t mem_rss_pages_peak(struct mem *mem) {
     return hwm > now ? hwm : now;
 }
 
+void mem_rss_pages_peak_reset(struct mem *mem) {
+    atomic_store_explicit(&mem->rss_hwm, mem_rss_pages_now(mem), memory_order_relaxed);
+}
+
 size_t mem_class_pages_now(struct mem *mem, enum mem_page_class class) {
     if (mem == NULL || class >= MEM_PAGE_CLASSES)
         return 0;
