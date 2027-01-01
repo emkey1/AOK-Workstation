@@ -29,8 +29,8 @@ uint8_t *net_packet_make(bool v6, uint8_t protocol, const uint8_t *src, const ui
 // One that `ns` sends goes by without one: it is shown on the links it passes.
 void net_packet_passes(struct net_namespace *ns, bool v6, uint8_t protocol, const uint8_t *src, const uint8_t *dst,
         int oif, uint8_t ttl, const void *payload, size_t len);
-// As that, for a UDP datagram without its header; `refused` when nobody has the port.
+// As that, for a UDP datagram without its header.
 struct net_stack_ends;
-void net_packet_datagram(const struct net_stack_ends *ends, const void *data, size_t len, bool refused);
+void net_packet_datagram(const struct net_stack_ends *ends, const void *data, size_t len);
 
 #endif

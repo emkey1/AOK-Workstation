@@ -30,6 +30,7 @@ enum { UDP_CORK_ = 1, UDP_SEGMENT_ = 103 };
 #define NL 128      // netlink
 #define EM 256      // IPv4, in a private network namespace: the host's is not an inet socket
 #define PK 512       // packet
+#define EI 1024      // IPv4's ICMP, in a private network namespace
 #define ANY_ (0xff | PK)
 #define TCP_ (T4 | T6)
 #define UDP_ (U4 | U6)
@@ -91,8 +92,8 @@ static const struct opt_row table[] = {
     // An IPv6 socket has IPv4's settings too, for the IPv4 it carries. The
     // host has none, so but for the packet information they are only kept. Nor
     // has it for a socket of a private network namespace.
-    {IPPROTO_IP, IP_TOS_, V6_ | EM, RANGE, .width = 4, .lo = 0, .hi = 255},
-    {IPPROTO_IP, IP_TTL_, V6_ | EM, RANGE, .width = 4, .def = 64, .lo = 1, .hi = 255},
+    {IPPROTO_IP, IP_TOS_, V6_ | EM | EI, RANGE, .width = 4, .lo = 0, .hi = 255},
+    {IPPROTO_IP, IP_TTL_, V6_ | EM | EI, RANGE, .width = 4, .def = 64, .lo = 1, .hi = 255},
     {IPPROTO_IP, IP_PKTINFO_, V6_ | EM, FLAG, .width = 4},
     {IPPROTO_IP, IP_RECVTTL_, V6_ | EM, FLAG, .width = 4},
     {IPPROTO_IP, IP_RECVTOS_, V6_ | EM, FLAG, .width = 4},
@@ -149,11 +150,11 @@ static const struct opt_row table[] = {
     {IPPROTO_UDP, UDP_SEGMENT_, UDP_, RANGE, .width = 4, .lo = 0, .hi = 65535},
     {IPPROTO_UDP, 104, UDP_, FLAG, .width = 4},                      // UDP_GRO: may join, need not
 
-    {IPPROTO_IPV6, 2, V6_, NOT_ON, .width = 4},                      // IPV6_2292PKTINFO
+    {IPPROTO_IPV6, IPV6_2292PKTINFO_, V6_, FLAG, .width = 4},
     {IPPROTO_IPV6, 3, V6_, FLAG, .width = 4},                        // IPV6_2292HOPOPTS
     {IPPROTO_IPV6, 4, V6_, FLAG, .width = 4},                        // IPV6_2292DSTOPTS
     {IPPROTO_IPV6, 5, V6_, FLAG, .width = 4},                        // IPV6_2292RTHDR
-    {IPPROTO_IPV6, 8, V6_, NOT_ON, .width = 4},                      // IPV6_2292HOPLIMIT
+    {IPPROTO_IPV6, IPV6_2292HOPLIMIT_, V6_, FLAG, .width = 4},
     {IPPROTO_IPV6, 11, V6_, NOT_ON, .width = 4},                     // IPV6_FLOWINFO
     {IPPROTO_IPV6, IPV6_MULTICAST_HOPS_, T6, READ_ONLY, .width = 4, .def = 1, .lo = _ENOPROTOOPT},
     {IPPROTO_IPV6, IPV6_MULTICAST_LOOP_, T6, FLAG, .width = 4, .def = 1},
@@ -189,7 +190,7 @@ static unsigned sock_kind(const struct fd *sock) {
         case AF_INET_: case AF_INET6_: break;
         default: return 0;
     }
-    const unsigned here = !v6 && sock->socket.net_emul && !sock->socket.net_emul_icmp ? EM : 0;
+    const unsigned here = v6 || !sock->socket.net_emul ? 0 : sock->socket.net_emul_icmp ? EI : EM;
     switch (sock->socket.type) {
         case SOCK_STREAM_: return v6 ? T6 : T4 | here;
         case SOCK_DGRAM_: return v6 ? U6 : U4 | here;
@@ -229,6 +230,9 @@ static void note_wanted_locked(struct fd *sock, dword_t level, dword_t option, i
         {IPPROTO_IP, IP_PKTINFO_, SOCK_WANTS_PKTINFO4},
         {IPPROTO_IP, IP_RECVTTL_, SOCK_WANTS_TTL},
         {IPPROTO_IPV6, IPV6_RECVPKTINFO_, SOCK_WANTS_PKTINFO6},
+        {IPPROTO_IPV6, IPV6_2292PKTINFO_, SOCK_WANTS_OLD_PKTINFO6},
+        {IPPROTO_IPV6, IPV6_RECVHOPLIMIT_, SOCK_WANTS_HOPS6},
+        {IPPROTO_IPV6, IPV6_2292HOPLIMIT_, SOCK_WANTS_OLD_HOPS6},
         {IPPROTO_TCP, TCP_INQ_, SOCK_WANTS_INQ},
         {SOL_SOCKET_, SO_TIMESTAMP_, SOCK_WANTS_STAMP},
         {SOL_SOCKET_, SO_TIMESTAMPNS_, SOCK_WANTS_STAMPNS},
@@ -318,6 +322,15 @@ void sockopt_kept_free(struct fd *sock) {
     sock->socket.kept_count = 0;
 }
 
+void sockopt_host_tell_v6(struct fd *sock) {
+    const unsigned wants = sock->socket.wants;
+    const int info = (wants & (SOCK_WANTS_PKTINFO6 | SOCK_WANTS_OLD_PKTINFO6 | SOCK_WANTS_DST6 |
+                SOCK_WANTS_PKTINFO4 | SOCK_WANTS_DST4)) != 0;
+    const int hops = (wants & (SOCK_WANTS_HOPS6 | SOCK_WANTS_OLD_HOPS6)) != 0;
+    (void) setsockopt(sock->real_fd, IPPROTO_IPV6, sock_opt_to_real(IPV6_RECVPKTINFO_, IPPROTO_IPV6), &info, sizeof(info));
+    (void) setsockopt(sock->real_fd, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &hops, sizeof(hops));
+}
+
 // What a socket's options have the host do, once they are set: on the way in,
 // and again on the host socket a checkpoint restore made.
 void sockopt_host_apply(struct fd *sock, dword_t level, dword_t option, int64_t value) {
@@ -351,10 +364,8 @@ void sockopt_host_apply(struct fd *sock, dword_t level, dword_t option, int64_t 
     } else if (level == IPPROTO_IP && sock->socket.domain == AF_INET6_) {
         // The host tells an IPv6 socket of its IPv4 datagrams in IPv6's terms;
         // recvmsg puts it in IPv4's.
-        host = 1;
-        if (value != 0 && (option == IP_PKTINFO_ || option == IP_RECVORIGDSTADDR_))
-            (void) setsockopt(sock->real_fd, IPPROTO_IPV6, sock_opt_to_real(IPV6_RECVPKTINFO_, IPPROTO_IPV6),
-                    &host, sizeof(host));
+        if (option == IP_PKTINFO_ || option == IP_RECVORIGDSTADDR_)
+            sockopt_host_tell_v6(sock);
     } else if (level == IPPROTO_IP && option == IP_RECVORIGDSTADDR_ && value != 0) {
         // The host says where a datagram was sent to in its packet
         // information; recvmsg makes this option's message of that, and
@@ -363,10 +374,9 @@ void sockopt_host_apply(struct fd *sock, dword_t level, dword_t option, int64_t 
         host = 1;
         (void) setsockopt(sock->real_fd, IPPROTO_IP, IP_RECVPKTINFO, &host, sizeof(host));
 #endif
-    } else if (level == IPPROTO_IPV6 && option == IPV6_RECVORIGDSTADDR_ && value != 0) {
-        host = 1;
-        (void) setsockopt(sock->real_fd, IPPROTO_IPV6, sock_opt_to_real(IPV6_RECVPKTINFO_, IPPROTO_IPV6),
-                &host, sizeof(host));
+    } else if (level == IPPROTO_IPV6 && (option == IPV6_RECVORIGDSTADDR_ || option == IPV6_2292PKTINFO_ ||
+                option == IPV6_2292HOPLIMIT_)) {
+        sockopt_host_tell_v6(sock);
     } else if (level == SOL_SOCKET_ && (option == SO_TIMESTAMP_NEW_ || option == SO_TIMESTAMPNS_NEW_ ||
                 option == SO_TIMESTAMPNS_)) {
         host = (sock->socket.wants & SOCK_WANTS_ANY_STAMP) != 0;

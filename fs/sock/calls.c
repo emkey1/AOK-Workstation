@@ -3103,7 +3103,9 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         if (err < 0)
             goto error;
         if (net_packet_any() && (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_ADDR))
-            net_packet_datagram(&path.from, buffer, len, to == NET_EMUL_TO_NOBODY);
+            net_packet_datagram(&path.from, buffer, len);
+        if (to == NET_EMUL_TO_NOBODY)
+            net_emul_lost(&path, buffer, len);
         if (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_STACK) {
             free(buffer);
             return len;
@@ -3207,6 +3209,11 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
             } else {
                 res = sendto(sock->real_fd, buffer + sent, len - sent, real_flags,
                              (void *) &sockaddr, sockaddr_len);
+                if (res < 0 && errno == EISCONN && sock_is_icmp(sock)) {
+                    struct iovec whole = {.iov_base = buffer, .iov_len = len};
+                    const struct msghdr one = {.msg_name = (void *) &sockaddr, .msg_namelen = sockaddr_len, .msg_iov = &whole, .msg_iovlen = 1};
+                    res = sock_icmp_past_peer(sock, &one, real_flags);
+                }
                 if (res < 0)
                     errno = host_unreachable_errno((struct sockaddr *) &sockaddr, errno);
             }

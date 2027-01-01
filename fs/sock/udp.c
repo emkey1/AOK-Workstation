@@ -26,7 +26,7 @@
 
 enum { UDP_CORK_ = 1, UDP_NO_CHECK6_TX_ = 101, UDP_SEGMENT_ = 103 };
 enum { SO_PRIORITY_CMSG_ = 12, SO_MARK_CMSG_ = 36, TIMESTAMPING_OLD_ = 37, TIMESTAMPING_NEW_ = 65,
-    IP_PROTOCOL_ = 52, IPV6_2292PKTINFO_ = 2, IPV6_2292HOPLIMIT_ = 8, IPV6_FLOWINFO_ = 11, IPV6_PKTINFO_ = 50 };
+    IP_PROTOCOL_ = 52, IPV6_FLOWINFO_ = 11, IPV6_PKTINFO_ = 50 };
 
 // Datagrams held back, with where they go and how: the first call says.
 struct udp_cork {

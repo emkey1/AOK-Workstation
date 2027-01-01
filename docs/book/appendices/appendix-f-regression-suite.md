@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-934 C programs in `tests/manual/`, of which **866 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+936 C programs in `tests/manual/`, of which **868 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -289,6 +289,7 @@ does not say what it is for.
 | `iovec_abi_marshal.c` | yes | iovec ABI marshaling: readv/writev/preadv/pwritev/process_vm_readv all funnel through kernel/user.c's user_read_iovecs_abi() to decode the guest's... |
 | `ipc_namespace.c` | yes | ipc_namespace.c -- IPC namespaces (unshare and clone with CLONE_NEWIPC), and the rest of unshare(2)'s flag rules. |
 | `ipv6_link_local.c` | yes | A link's own IPv6 address, fe80::/10, and what a socket does with one: it means something on that link alone, so the link's number goes with it... |
+| `ipv6_rfc2292.c` | yes | ipv6_rfc2292.c -- an IPv6 datagram's hop count and packet information, asked for the older way. |
 | `itimer_prof_rate.c` | yes | ITIMER_PROF and ITIMER_VIRTUAL fire once per interval of the process's CPU time -- at the rate asked for, not a fraction of it. |
 | `jit_bench.c` | yes | jit_bench.c -- the two compute workloads jit_fuse_ab.sh drives, in the two shapes the JIT's control-flow machinery is actually sensitive to. |
 | `jit_cache_switch.c` | yes | /proc/ish/jit_cache, the switch behind the app's "Cache Translated Code" setting: translated code kept beyond the process that made it... |
@@ -392,6 +393,7 @@ does not say what it is for.
 | `native_zsh_describe_twice.c` | yes | native_zsh_describe_twice.c -- native zsh completion interrupted with its list unread, then used again |
 | `net_bridge_nat.c` | yes | A namespace that forwards for others: a bridge, address translation and packet-filter rules, which is what a container engine's default network is. |
 | `net_bridge_settings.c` | yes | What a bridge and its ports are set to, by each way there is to see it and to set it: rtnetlink,... |
+| `net_icmp_errors.c` | yes | net_icmp_errors.c -- what comes back when a datagram gets to nobody. |
 | `net_multicast.c` | yes | Multicast in a private network: who is in which group, and what reaches whom across a bridge, which is how Avahi and a cluster's programs find... |
 | `netlink_audit.c` | yes | netlink_audit.c — regression lock for minimal NETLINK_AUDIT support. |
 | `netlink_blocking_recv.c` | yes | netlink_blocking_recv.c -- a BLOCKING receive on an AF_NETLINK socket with nothing queued must wait, the way Linux's skb_recv_datagram does,... |

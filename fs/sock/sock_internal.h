@@ -890,6 +890,8 @@ bool net_emul_icmp_from_take(struct fd *sock, bool peek, bool *v6, uint8_t addr[
 void net_emul_icmp_from_report(struct fd *sock, bool have, bool v6, const uint8_t *addr,
         void *out, uint_t *out_len);
 ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const void *dest);
+// What a datagram for nobody is answered with (NET_EMUL_TO_NOBODY).
+void net_emul_lost(const struct net_fwd_path *path, const void *data, size_t len);
 
 // fs/sock/packet.c
 struct sock_filter_op;
@@ -1023,6 +1025,8 @@ bool sock_is_udp(const struct fd *sock);
 // fs/sock/ping.c. An ICMP socket of either kind; and a ping socket on a host
 // whose own are not Linux's.
 bool sock_is_icmp(const struct fd *sock);
+// A send that named somebody, on one that is connected, which Darwin says EISCONN to.
+ssize_t sock_icmp_past_peer(struct fd *sock, const struct msghdr *msg, int flags);
 // Give it the id `id` (network order, 0 for any): EINVAL if it has one.
 int sock_ping_named(struct fd *sock, uint16_t id);
 // What it is about to send, made what Linux would send, or refused.
@@ -1080,10 +1084,17 @@ enum sock_wants {
     SOCK_WANTS_CORK = 1 << 12,
     // The TTL of what comes in: only of an ICMP socket AOK answers itself.
     SOCK_WANTS_TTL = 1 << 13,
+    // An IPv6 datagram's hop count, and RFC 2292's ways to ask for it and for the
+    // packet information, whose messages have the option's own number.
+    SOCK_WANTS_HOPS6 = 1 << 14,
+    SOCK_WANTS_OLD_HOPS6 = 1 << 15,
+    SOCK_WANTS_OLD_PKTINFO6 = 1 << 16,
     SOCK_WANTS_ANY_STAMP = SOCK_WANTS_STAMP | SOCK_WANTS_STAMPNS | SOCK_WANTS_STAMP_NEW | SOCK_WANTS_STAMPNS_NEW,
     // (Packet information is the host's to add.)
-    SOCK_WANTS_EXTRA = ~(SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6 | SOCK_WANTS_SEGMENT | SOCK_WANTS_CORK),
+    SOCK_WANTS_EXTRA = ~(SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6 | SOCK_WANTS_HOPS6 | SOCK_WANTS_SEGMENT | SOCK_WANTS_CORK),
 };
+// Has the host say what an IPv6 socket's receives need, which several options share.
+void sockopt_host_tell_v6(struct fd *sock);
 bool sockopt_table_set(struct fd *sock, dword_t level, dword_t option,
         const char *value, dword_t value_len, int *res);
 bool sockopt_table_get(struct fd *sock, dword_t level, dword_t option,

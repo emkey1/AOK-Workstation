@@ -1028,8 +1028,11 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     // the others decide what recvmsg passes on.
     if (value_len >= sizeof(int32_t) &&
             ((level == IPPROTO_TCP && option == TCP_KEEPCNT_) || (level == IPPROTO_IP && option == IP_PKTINFO_) ||
-             (level == IPPROTO_IPV6 && option == IPV6_RECVPKTINFO_)))
+             (level == IPPROTO_IPV6 && (option == IPV6_RECVPKTINFO_ || option == IPV6_RECVHOPLIMIT_)))) {
         (void) sockopt_keep(sock, level, option, *(int32_t *) value);
+        if (level == IPPROTO_IPV6)
+            sockopt_host_tell_v6(sock);
+    }
     return 0;
 }
 
@@ -1296,8 +1299,9 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             const dword_t v = loop ? sock_mcast_loops(sock, v6) : sock_mcast_ttl(sock, v6);
             memcpy(value, &v, sizeof(v));
         }
-    } else if (((level == IPPROTO_IP && option == IP_PKTINFO_) ||
-                (level == IPPROTO_IPV6 && option == IPV6_RECVPKTINFO_ && sock->socket.domain == AF_INET6_)) && sock_is_udp(sock)) {
+    } else if ((level == IPPROTO_IP && option == IP_PKTINFO_ && sock_is_udp(sock)) ||
+            (level == IPPROTO_IPV6 && (option == IPV6_RECVPKTINFO_ || option == IPV6_RECVHOPLIMIT_) &&
+                sock->socket.domain == AF_INET6_)) {
         // What the guest set: the host's is also on for others that need it.
         int64_t on = 0;
         (void) sockopt_kept_value(sock, level, option, &on);

@@ -1075,7 +1075,9 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
         if (emul_err < 0)
             return emul_err;
         if (net_packet_any() && to != NET_EMUL_TO_STACK)
-            net_packet_datagram(&path.from, buf, size, to == NET_EMUL_TO_NOBODY);
+            net_packet_datagram(&path.from, buf, size);
+        if (to == NET_EMUL_TO_NOBODY)
+            net_emul_lost(&path, buf, size);
         if (to == NET_EMUL_TO_NOBODY || to == NET_EMUL_TO_STACK)
             return (ssize_t) size;
         emul_to = to == NET_EMUL_TO_ADDR;

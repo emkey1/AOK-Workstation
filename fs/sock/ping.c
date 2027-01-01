@@ -16,6 +16,40 @@ bool sock_is_icmp(const struct fd *sock) {
         (sock->socket.domain == AF_INET6_ && sock->socket.protocol == IPPROTO_ICMPV6);
 }
 
+ssize_t sock_icmp_past_peer(struct fd *sock, const struct msghdr *msg, int flags) {
+#if defined(__APPLE__)
+    struct sockaddr_storage peer;
+    socklen_t len = sizeof(peer);
+    const bool v6 = sock->socket.domain == AF_INET6_;
+    if (getpeername(sock->real_fd, (struct sockaddr *) &peer, &len) < 0)
+        return -1;
+    const struct sockaddr *to = msg->msg_name;
+    struct msghdr plain = *msg;
+    plain.msg_name = NULL;
+    plain.msg_namelen = 0;
+    if (to->sa_family == peer.ss_family && (v6 ?
+                memcmp(&((const struct sockaddr_in6 *) to)->sin6_addr, &((struct sockaddr_in6 *) &peer)->sin6_addr, 16) == 0 :
+                ((const struct sockaddr_in *) to)->sin_addr.s_addr == ((struct sockaddr_in *) &peer)->sin_addr.s_addr))
+        return sendmsg(sock->real_fd, &plain, flags);
+    // (Its answer is nothing that this one would hear, which hears its peer.)
+    const int other = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP);
+    if (other < 0)
+        return -1;
+    const int level = v6 ? IPPROTO_IPV6 : IPPROTO_IP, option = v6 ? IPV6_UNICAST_HOPS : IP_TTL;
+    int ttl;
+    len = sizeof(ttl);
+    if (getsockopt(sock->real_fd, level, option, &ttl, &len) == 0)
+        (void) setsockopt(other, level, option, &ttl, len);
+    const ssize_t res = sendmsg(other, msg, flags);
+    const int err = errno;
+    close(other);
+    errno = err;
+    return res;
+#else
+    return sendmsg(sock->real_fd, msg, flags);
+#endif
+}
+
 // Is there a message for a raw ICMPv6 socket that passes its filter? Those that
 // do not are taken out. As sock_ping_heard.
 static int raw_heard(struct fd *sock) {

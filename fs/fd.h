@@ -307,7 +307,7 @@ struct fd {
             uint16_t mcast_count;
             struct sock_mcast *mcast;
             int mcast_if;       // IP_MULTICAST_IF, a link of our own, or 0
-            uint16_t wants;
+            uint32_t wants;
             // Held back by UDP_CORK or MSG_MORE (fs/sock/udp.c).
             struct udp_cork *udp_cork;
             struct udp_filter *_Atomic udp_filter;  // SO_ATTACH_FILTER's, there too

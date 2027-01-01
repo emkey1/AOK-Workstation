@@ -788,7 +788,7 @@ int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting
     }
     const bool dgram = sock_net_emul_dgram(sock);
     *path = (struct net_fwd_path) {.from = {
-        .ns = sock->socket.net_ns, .v6 = v6, .dport = port, .ttl = sock_ttl(sock, v6),
+        .ns = sock->socket.net_ns, .v6 = v6, .dport = port, .ttl = sock_ttl(sock, v6) ?: 64,
         .sport = ((struct sockaddr_in *) sock->socket.deferred_addr)->sin_port,
     }};
     memcpy(path->from.src, src, 16);
@@ -821,13 +821,16 @@ int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting
     if (path->kind != NET_FWD_NS || (dgram && path->translated))
         return 1;
     const struct net_stack_ends *ends = &path->ends;
-    net_emul_note_route(sock, v6, ends->src, ends->dst, ends->oif, path->from.ttl);
+    net_emul_note_route(sock, v6, ends->src, ends->dst, ends->oif, ends->ttl);
     lock(&net_emul_lock, 0);
     struct net_emul_bind *entry = net_emul_find_locked(ends->ns, dgram, ends->dport, v6, false, ends->dst, ends->oif);
     uint32_t id = entry != NULL ? entry->id : 0;
     unlock(&net_emul_lock);
-    if (entry == NULL)
+    if (entry == NULL) {
+        path->told = true;
+        memcpy(path->teller, dst, 16);
         return _ECONNREFUSED;
+    }
     return net_emul_host_addr(id, addr, addr_len);
 }
 
@@ -1480,7 +1483,7 @@ static void net_emul_icmp_deliver(struct fd *sock, const uint8_t *msg, size_t le
         unsigned id = atomic_fetch_add(&next_ip_id, 1);
         size_t total = header + len;
         uint8_t ip[20] = {
-            0x45, 0, (uint8_t) (total >> 8), (uint8_t) total,
+            0x45, !request && (msg[0] == 3 || msg[0] == 11) ? 0xc0 : 0, (uint8_t) (total >> 8), (uint8_t) total,
             (uint8_t) (id >> 8), (uint8_t) id, request ? 0x40 : 0, 0,   // DF on what was sent
             ttl, IPPROTO_ICMP, 0, 0,
         };
@@ -1522,6 +1525,47 @@ static void net_emul_icmp_heard(const struct net_namespace *ns, bool v6, const u
         }
     }
     unlock(&icmp_socks_lock);
+}
+
+// The ICMP message a packet that came to nothing is answered with, to whoever listens
+// in its namespace, and the error to its socket if that is connected.
+void net_emul_undelivered(const struct net_stack_ends *from, const uint8_t *teller, bool expired, uint8_t ttl,
+        uint8_t protocol, const void *data, size_t len) {
+    if (from->ns == NULL)
+        return;
+    const bool v6 = from->v6, udp = protocol == IPPROTO_UDP;
+    const size_t head = udp ? 8 : 0;
+    uint8_t *whole = head + len > UINT16_MAX ? NULL : malloc(head + len);
+    if (whole == NULL)
+        return;
+    if (udp) {
+        const uint16_t size = htons((uint16_t) (head + len));
+        memcpy(whole, &from->sport, 2);
+        memcpy(whole + 2, &from->dport, 2);
+        memcpy(whole + 4, &size, 2);
+        memset(whole + 6, 0, 2);
+    }
+    memcpy(whole + head, data, len);
+    size_t made = 0;
+    uint8_t *packet = net_packet_make(v6, protocol, from->src, from->dst, ttl, NULL, whole, head + len, &made);
+    free(whole);
+    if (packet == NULL)
+        return;
+    // (As much of it as fits the smallest packet everybody takes.)
+    uint8_t msg[8 + 1232] = {v6 ? (expired ? 3 : 1) : expired ? 11 : 3, expired ? 0 : v6 ? 4 : 3};
+    const size_t part = made < (v6 ? 1232 : 548) ? made : v6 ? 1232 : 548, at = 8 + part;
+    memcpy(msg + 8, packet, part);
+    free(packet);
+    net_emul_icmp_set_checksum(msg, at, v6, teller, from->src);
+    net_packet_passes(from->ns, v6, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, teller, from->src, 0, 64, msg, at);
+    net_emul_icmp_heard(from->ns, v6, msg, at, teller, from->src, 64, false);
+    if (udp && !expired)
+        net_emul_dgram_error(from->ns, v6, from->src, from->sport, from->dst, from->dport, ECONNREFUSED);
+}
+
+void net_emul_lost(const struct net_fwd_path *path, const void *data, size_t len) {
+    if (path->told)
+        net_emul_undelivered(&path->from, path->teller, path->expired, path->ends.ttl, IPPROTO_UDP, data, len);
 }
 
 void net_emul_icmp_arrived(const struct net_namespace *ns, bool v6, const uint8_t *msg, size_t len,
@@ -1601,7 +1645,7 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
         return _EMSGSIZE;
     if (err < 0)
         return (ssize_t) len;
-    struct net_fwd_path path = {.from = {.ns = sock->socket.net_ns, .v6 = dest_v6, .ttl = sock_ttl(sock, dest_v6)}};
+    struct net_fwd_path path = {.from = {.ns = sock->socket.net_ns, .v6 = dest_v6, .ttl = sock_ttl(sock, dest_v6) ?: 64}};
     memcpy(path.from.src, src, 16);
     memcpy(path.from.dst, dst, 16);
     if (ping)
@@ -1612,7 +1656,7 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
     err = net_fwd_walk(&path, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, &who);
     if (err == _EPERM)
         return err;
-    if (err < 0)
+    if (err < 0 && !path.told)
         return (ssize_t) len;
     uint8_t *msg = malloc(len);
     if (msg == NULL)
@@ -1626,6 +1670,13 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
         net_emul_icmp_set_checksum(msg, len, v6, src, dst);
     const uint8_t protocol = v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP;
     net_packet_passes(path.from.ns, v6, protocol, src, dst, who.oif, 64, msg, len);
+    if (err < 0) {
+        net_emul_undelivered(&path.from, path.teller, path.expired, path.ends.ttl, protocol, msg, len);
+        free(msg);
+        return (ssize_t) len;
+    }
+    // (Its answer is passed on as often as it was.)
+    const uint8_t left = path.ends.ttl, back = (uint8_t) (64 - (path.from.ttl - left));
     uint8_t echo = v6 ? 128 : 8, reply = v6 ? 129 : 0;
     if (path.kind == NET_FWD_TUN || path.kind == NET_FWD_OUTSIDE) {
         // (The host takes echo requests only.)
@@ -1634,12 +1685,12 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
         return err < 0 ? err : (ssize_t) len;
     }
     if (path.kind == NET_FWD_NS)
-        net_emul_icmp_heard(path.ends.ns, v6, msg, len, path.ends.src, path.ends.dst, 64, true);
+        net_emul_icmp_heard(path.ends.ns, v6, msg, len, path.ends.src, path.ends.dst, left != 0 ? left : 64, true);
     if (msg[0] == echo) {
         msg[0] = reply;
         net_emul_icmp_set_checksum(msg, len, v6, dst, src);
         net_packet_passes(path.kind == NET_FWD_MAIN ? NULL : path.ends.ns, v6, protocol, dst, src, 0, 64, msg, len);
-        net_emul_icmp_heard(sock->socket.net_ns, v6, msg, len, dst, src, 64, false);
+        net_emul_icmp_heard(sock->socket.net_ns, v6, msg, len, dst, src, back, false);
     }
     free(msg);
     return (ssize_t) len;

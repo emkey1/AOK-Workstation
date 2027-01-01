@@ -352,6 +352,19 @@ int net_fwd_arrives(const struct net_stack_ends *came, uint8_t protocol, uint32_
     return err;
 }
 
+// Who tells the sender that it got no further than here.
+static void tells(const struct walk *walk, struct net_fwd_path *path) {
+    path->told = true;
+    memcpy(path->teller, path->from.dst, 16);
+    if (walk->hop.kind == NET_VIF_HOP_HERE)
+        return;
+    // (A router by its address on the way back.)
+    const struct net_vif_ask ask = {0};
+    struct net_vif_way way;
+    if (net_vif_way(walk->ns, walk->flow.v6, walk->flow.src, &ask, &way) == 0 && way.has_src)
+        memcpy(path->teller, way.src, 16);
+}
+
 static int walk_way(struct net_fwd_path *path, uint8_t protocol, const struct net_fwd_who *who) {
     struct net_stack_ends *from = &path->from;
     struct walk walk = {.ns = from->ns, .who = who, .in = who->arrives ? who->oif : 0};
@@ -399,6 +412,8 @@ static int walk_way(struct net_fwd_path *path, uint8_t protocol, const struct ne
             err = route(&walk, false);
     }
 
+    path->told = path->expired = false;
+    path->ends.ttl = from->ttl;
     bool forwards = who->arrives && sysctl_main_forwards(flow->v6);
     for (int step = 0; err == 0; step++) {
         const bool came = step > 0 || who->arrives;
@@ -419,6 +434,12 @@ static int walk_way(struct net_fwd_path *path, uint8_t protocol, const struct ne
         if (step == STEPS_MAX || (came && !forwards)) {
             err = step == STEPS_MAX ? _EHOSTUNREACH : _ETIMEDOUT;
             break;
+        }
+        if (came && from->ttl != 0 && path->ends.ttl-- <= 1) {
+            path->ends.ttl = 1;
+            path->expired = true;
+            tells(&walk, path);
+            return _ETIMEDOUT;
         }
         if ((came && (err = asked(&walk, NET_NF_FORWARD)) < 0) || (err = asked(&walk, NET_NF_POSTROUTING)) < 0)
             break;
@@ -449,10 +470,12 @@ static int walk_way(struct net_fwd_path *path, uint8_t protocol, const struct ne
         if (err == _ENETUNREACH)
             err = _EHOSTUNREACH;
     }
+    if (err == _ECONNREFUSED)
+        tells(&walk, path);
     if (err < 0)
         return err;
     path->ends = (struct net_stack_ends) {
-        .ns = walk.ns, .oif = walk.in, .v6 = flow->v6, .sport = flow->sport, .dport = flow->dport, .ttl = from->ttl,
+        .ns = walk.ns, .oif = walk.in, .v6 = flow->v6, .sport = flow->sport, .dport = flow->dport, .ttl = path->ends.ttl,
     };
     memcpy(path->ends.src, flow->src, 16);
     memcpy(path->ends.dst, flow->dst, 16);

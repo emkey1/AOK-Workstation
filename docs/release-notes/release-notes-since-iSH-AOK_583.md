@@ -178,3 +178,9 @@
   it was started again, and what a service had yet to read was gone. A program that had made
   a local socket and not used it yet can use it after a resume too, and a program that
   connects to a service then can ask whose it is.
+- **busybox's `ping` says how far an IPv6 answer came** (`ttl=64`, where it said `ttl=-1`).
+- **`traceroute` works inside containers and private networks.** It saw only stars there. A
+  router between two of them counts how often a packet is passed on and says so when that is
+  too often, and a UDP port nobody has is answered: a program that asks a name server that
+  is not running hears "Connection refused" at once, where it waited. `traceroute -I` no
+  longer ends with "Socket is connected".

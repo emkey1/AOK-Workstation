@@ -521,6 +521,8 @@ static inline int sock_flags_from_real(int real) {
 #define IPV6_UNICAST_HOPS_ 16
 #define IPV6_RECVERR_ 25
 #define IPV6_RECVHOPLIMIT_ 51
+#define IPV6_2292PKTINFO_ 2
+#define IPV6_2292HOPLIMIT_ 8
 #define IPV6_HOPLIMIT_ 52
 #define IPV6_V6ONLY_ 26
 #define IPV6_RECVPKTINFO_ 49

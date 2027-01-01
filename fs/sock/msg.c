@@ -723,7 +723,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         if (emul_err < 0)
             return emul_err;
         net_emul_drop = to == NET_EMUL_TO_NOBODY;
-        shown = net_packet_any() && (net_emul_drop || to == NET_EMUL_TO_ADDR);
+        shown = (net_packet_any() && (net_emul_drop || to == NET_EMUL_TO_ADDR)) || (net_emul_drop && path.told);
         to_stack = to == NET_EMUL_TO_STACK;
         msg.msg_name = to == NET_EMUL_TO_ADDR ? &msg_name : NULL;
         msg.msg_namelen = to == NET_EMUL_TO_ADDR ? name_len : 0;
@@ -812,7 +812,10 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             at += msg_iov[i].iov_len;
         }
         if (shown) {
-            net_packet_datagram(&path.from, whole, total, net_emul_drop);
+            if (net_packet_any())
+                net_packet_datagram(&path.from, whole, total);
+            if (net_emul_drop)
+                net_emul_lost(&path, whole, total);
             err = (int_t) total;
             // (And then it is sent, if it is for anybody.)
         } else if (to_stack) {
@@ -1014,6 +1017,8 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             else {
                 send_res = unix_dgram_send ? unix_dgram_host_sendmsg(sock, host_msg, real_flags) :
                     sendmsg(sock->real_fd, host_msg, real_flags);
+                if (send_res < 0 && errno == EISCONN && host_msg->msg_name != NULL && sock_is_icmp(sock))
+                    send_res = sock_icmp_past_peer(sock, host_msg, real_flags);
                 if (send_res < 0 && net_emul_pair_takes(sock, errno)) {
                     send_res = 0;
                     for (int i = 0; i < (int) host_msg->msg_iovlen; i++)
@@ -1402,13 +1407,10 @@ static void extra_emul_dst(struct extra_cmsgs *extra, struct fd *sock, const str
     uint8_t dst[16], local[16];
     int index;
     int32_t ttl;
-    if (!(wants & (SOCK_WANTS_DST4 | SOCK_WANTS_DST6 | SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6 | SOCK_WANTS_TTL)) ||
+    if (!(wants & (SOCK_WANTS_DST4 | SOCK_WANTS_DST6 | SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6 | SOCK_WANTS_TTL |
+                    SOCK_WANTS_OLD_HOPS6 | SOCK_WANTS_OLD_PKTINFO6)) ||
             msg->msg_name == NULL || !net_emul_dgram_to(sock, msg->msg_name, msg->msg_namelen, &v6, dst, local, &index, &ttl))
         return;
-    if ((wants & SOCK_WANTS_TTL) && v6 == (sock->socket.domain == AF_INET6_))
-        extra_add(extra, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_HOPLIMIT_ : IP_TTL_, &ttl, sizeof(ttl));
-    if (!v6 && (wants & SOCK_WANTS_DST4))
-        extra_orig_dst(extra, sock, dst, false);
     if (!v6 && (wants & SOCK_WANTS_PKTINFO4)) {
         uint8_t info[12];
         memcpy(info, &index, 4);
@@ -1416,6 +1418,10 @@ static void extra_emul_dst(struct extra_cmsgs *extra, struct fd *sock, const str
         memcpy(info + 8, dst, 4);
         extra_add(extra, IPPROTO_IP, IP_PKTINFO_, info, sizeof(info));
     }
+    if (!v6 && sock->socket.domain != AF_INET6_ && (wants & SOCK_WANTS_TTL))
+        extra_add(extra, IPPROTO_IP, IP_TTL_, &ttl, sizeof(ttl));
+    if (!v6 && (wants & SOCK_WANTS_DST4))
+        extra_orig_dst(extra, sock, dst, false);
     if (sock->socket.domain != AF_INET6_)
         return;
     uint8_t info6[20] = {0};
@@ -1426,10 +1432,16 @@ static void extra_emul_dst(struct extra_cmsgs *extra, struct fd *sock, const str
         memcpy(info6 + 12, dst, 4);
     }
     memcpy(info6 + 16, &index, 4);
-    if (wants & SOCK_WANTS_DST6)
-        extra_orig_dst(extra, sock, info6, true);
     if (wants & SOCK_WANTS_PKTINFO6)
         extra_add(extra, IPPROTO_IPV6, 50 /* IPV6_PKTINFO */, info6, sizeof(info6));
+    if (v6 && (wants & SOCK_WANTS_TTL))
+        extra_add(extra, IPPROTO_IPV6, IPV6_HOPLIMIT_, &ttl, sizeof(ttl));
+    if (wants & SOCK_WANTS_OLD_PKTINFO6)
+        extra_add(extra, IPPROTO_IPV6, IPV6_2292PKTINFO_, info6, sizeof(info6));
+    if (v6 && (wants & SOCK_WANTS_OLD_HOPS6))
+        extra_add(extra, IPPROTO_IPV6, IPV6_2292HOPLIMIT_, &ttl, sizeof(ttl));
+    if (wants & SOCK_WANTS_DST6)
+        extra_orig_dst(extra, sock, info6, true);
 }
 
 // The host's packet information, asked for but not by the guest.
@@ -1441,8 +1453,10 @@ static bool host_cmsg_unasked(const struct fd *sock, const struct cmsghdr *cmsg)
 #endif
 #ifdef __APPLE__
     if (cmsg->cmsg_level == IPPROTO_IPV6 && cmsg->cmsg_type == 46)
-        return (wants & (SOCK_WANTS_DST6 | SOCK_WANTS_PKTINFO4)) && !(wants & SOCK_WANTS_PKTINFO6);
+        return !(wants & SOCK_WANTS_PKTINFO6);
 #endif
+    if (cmsg->cmsg_level == IPPROTO_IPV6 && cmsg->cmsg_type == IPV6_HOPLIMIT)
+        return (wants & SOCK_WANTS_OLD_HOPS6) && !(wants & SOCK_WANTS_HOPS6);
     return false;
 }
 
@@ -1502,10 +1516,26 @@ static void recvmsg_collect_extra(struct fd *sock, enum guest_abi abi, struct ms
 #endif
         }
     }
+    if (wants & (SOCK_WANTS_OLD_HOPS6 | SOCK_WANTS_OLD_PKTINFO6)) {
+        for (struct cmsghdr *c = host_cmsg_first(msg); c != NULL; c = host_cmsg_next(msg, c)) {
+            if (c->cmsg_level != IPPROTO_IPV6)
+                continue;
+#ifdef __APPLE__
+            if ((wants & SOCK_WANTS_OLD_PKTINFO6) && c->cmsg_type == 46 && c->cmsg_len >= CMSG_LEN(20))
+                extra_add(extra, IPPROTO_IPV6, IPV6_2292PKTINFO_, CMSG_DATA(c), 20);
+#endif
+            if ((wants & SOCK_WANTS_OLD_HOPS6) && c->cmsg_type == IPV6_HOPLIMIT && c->cmsg_len >= CMSG_LEN(4))
+                extra_add(extra, IPPROTO_IPV6, IPV6_2292HOPLIMIT_, CMSG_DATA(c), 4);
+        }
+    }
     // (Its message has been received and is still the one at the front.)
-    int32_t ttl = (wants & SOCK_WANTS_TTL) && got >= 0 ? net_emul_icmp_ttl(sock) : -1;
-    if (ttl >= 0 && sock->socket.domain == AF_INET6_)
-        extra_add(extra, IPPROTO_IPV6, IPV6_HOPLIMIT_, &ttl, sizeof(ttl));
+    int32_t ttl = (wants & (SOCK_WANTS_TTL | SOCK_WANTS_OLD_HOPS6)) && got >= 0 ? net_emul_icmp_ttl(sock) : -1;
+    if (ttl >= 0 && sock->socket.domain == AF_INET6_) {
+        if (wants & SOCK_WANTS_TTL)
+            extra_add(extra, IPPROTO_IPV6, IPV6_HOPLIMIT_, &ttl, sizeof(ttl));
+        if (wants & SOCK_WANTS_OLD_HOPS6)
+            extra_add(extra, IPPROTO_IPV6, IPV6_2292HOPLIMIT_, &ttl, sizeof(ttl));
+    }
     else if (ttl >= 0)
         extra_add(extra, IPPROTO_IP, IP_TTL_, &ttl, sizeof(ttl));
     if ((wants & SOCK_WANTS_INQ) && stream && !local) {

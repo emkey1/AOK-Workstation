@@ -1991,11 +1991,13 @@ static bool datagram_give(const struct net_stack_ends *ends, const void *data, s
     return true;
 }
 
-static void datagram_failed(const struct net_stack_ends *from, int error) {
+// Nobody has the port. (`data` is what was sent, as far as that is known.)
+static void datagram_refused(const struct flow *flow, const void *data, size_t len) {
+    const struct net_stack_ends *from = &flow->from;
     if (from->ns == NULL)
-        net_main_dgram_error(from->v6, from->src, from->sport, from->dst, from->dport, error);
+        net_main_dgram_error(from->v6, from->src, from->sport, from->dst, from->dport, ECONNREFUSED);
     else
-        net_emul_dgram_error(from->ns, from->v6, from->src, from->sport, from->dst, from->dport, error);
+        net_emul_undelivered(from, from->dst, false, flow->to.ttl != 0 ? flow->to.ttl : 64, IP_PROTO_UDP, data, len);
 }
 
 // A socket of the host's, connected to where it goes.
@@ -2021,6 +2023,17 @@ static int flow_open(const struct net_stack_ends *to, uint8_t protocol) {
     return err;
 }
 
+// What is sent now may go further, or less far, than what went before it.
+static void flow_reach(struct flow *flow, uint8_t ttl) {
+    if (ttl == flow->from.ttl || ttl == 0 || flow->from.ttl == 0)
+        return;
+    const int passed = flow->from.ttl - flow->to.ttl, left = ttl > passed ? ttl - passed : 1;
+    flow->from.ttl = ttl;
+    flow->to.ttl = (uint8_t) left;
+    if (flow->fd >= 0)
+        (void) setsockopt(flow->fd, flow->to.v6 ? IPPROTO_IPV6 : IPPROTO_IP, flow->to.v6 ? IPV6_UNICAST_HOPS : IP_TTL, &left, sizeof(left));
+}
+
 // Whether what is shown of it at one end (net_stack_udp_path) is not what comes to the other.
 static bool flow_changes(const struct flow *flow) {
     return flow->kind == NET_FWD_OUTSIDE || memcmp(flow->from.dst, flow->to.dst, 16) != 0 || flow->from.dport != flow->to.dport;
@@ -2032,7 +2045,7 @@ static int flow_send(struct flow *flow, const void *data, size_t len) {
         struct net_stack_ends sent_on = flow->to;
         sent_on.ns = NULL;
         sent_on.oif = 0;
-        net_packet_datagram(&sent_on, data, len, false);
+        net_packet_datagram(&sent_on, data, len);
     }
     if (flow->kind == NET_FWD_TUN)
         return udp_send_locked(&flow->to, data, len);
@@ -2041,7 +2054,7 @@ static int flow_send(struct flow *flow, const void *data, size_t len) {
             return 0;
         struct host_reach reach;
         if (flow->kind == NET_FWD_NS || !host_reaches(flow->to.v6, flow->to.dst, &reach) || !reach.own) {
-            datagram_failed(&flow->from, ECONNREFUSED);
+            datagram_refused(flow, data, len);
             return 0;
         }
         // (Not one of the guest's: whoever else on the host has the port.)
@@ -2059,7 +2072,7 @@ static int flow_send(struct flow *flow, const void *data, size_t len) {
         if (errno == EMSGSIZE)
             return _EMSGSIZE;
         if (errno == ECONNREFUSED) {
-            datagram_failed(&flow->from, ECONNREFUSED);
+            datagram_refused(flow, "", 0);
             continue;       // (Said of the one before.)
         }
         // iOS takes an app's sockets away when it suspends it.
@@ -2083,7 +2096,7 @@ static void flow_answer(struct flow *flow, const void *data, size_t len) {
         struct net_stack_ends sent_on = back;
         sent_on.ns = NULL;
         sent_on.oif = 0;
-        net_packet_datagram(&sent_on, data, len, false);
+        net_packet_datagram(&sent_on, data, len);
     }
     (void) datagram_give(&back, data, len);
 }
@@ -2122,7 +2135,7 @@ static void flow_read(struct flow *flow) {
             continue;
         if (n < 0) {
             if (errno == ECONNREFUSED && flow->protocol == IP_PROTO_UDP) {
-                datagram_failed(&flow->from, ECONNREFUSED);
+                datagram_refused(flow, "", 0);
             } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ECONNREFUSED && errno != EHOSTUNREACH && errno != ENETUNREACH) {
                 close(flow->fd);
                 flow->fd = -1;
@@ -2237,7 +2250,7 @@ int net_stack_udp_path(const struct net_fwd_path *path, const void *data, size_t
     if (path->kind == NET_FWD_MANY)
         return udp_to_many(path, data, len);
     if (net_packet_any())
-        net_packet_datagram(&path->from, data, len, false);
+        net_packet_datagram(&path->from, data, len);
     int res = 0;
     bool answer = false;
     lock(&stack_lock, 0);
@@ -2245,6 +2258,7 @@ int net_stack_udp_path(const struct net_fwd_path *path, const void *data, size_t
     if (flow != NULL && answer) {
         flow_answer(flow, data, len);
     } else if (flow != NULL) {
+        flow_reach(flow, path->from.ttl);
         res = flow_send(flow, data, len);
     } else if (path->kind == NET_FWD_KNOWN) {
         // (Not any more: lost.)
@@ -2275,6 +2289,7 @@ int net_stack_icmp_path(const struct net_fwd_path *path, const void *data, size_
     if (flow == NULL && stack_start() && (flow = flow_new(protocol, path)) != NULL)
         flow->id = (uint16_t) net_stack_random();
     if (flow != NULL) {
+        flow_reach(flow, path->from.ttl);
         memcpy(msg + 4, &flow->id, 2);
         net_emul_icmp_set_checksum(msg, len, v6, flow->to.src, flow->to.dst);
         res = flow_send(flow, msg, len);

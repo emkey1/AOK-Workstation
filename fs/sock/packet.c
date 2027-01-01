@@ -733,7 +733,7 @@ void net_packet_passes(struct net_namespace *ns, bool v6, uint8_t protocol, cons
     }
 }
 
-void net_packet_datagram(const struct net_stack_ends *ends, const void *data, size_t len, bool refused) {
+void net_packet_datagram(const struct net_stack_ends *ends, const void *data, size_t len) {
     uint8_t *udp = len + 8 > UINT16_MAX ? NULL : malloc(len + 8);
     if (udp == NULL)
         return;
@@ -743,20 +743,7 @@ void net_packet_datagram(const struct net_stack_ends *ends, const void *data, si
     udp[6] = udp[7] = 0;
     memcpy(udp + 8, data, len);
     net_packet_passes(ends->ns, ends->v6, IPPROTO_UDP, ends->src, ends->dst, ends->oif, ends->ttl, udp, len + 8);
-    // Nobody has the port: on the loopback that is said at once, with the head of what
-    // was sent.
-    size_t made;
-    uint8_t *sent = refused && !ends->v6 && ends->dst[0] == 127 ?
-        net_packet_make(false, IPPROTO_UDP, ends->src, ends->dst, ends->ttl, NULL, udp, len + 8, &made) : NULL;
     free(udp);
-    if (sent == NULL)
-        return;
-    uint8_t icmp[8 + 548] = {3, 3};
-    const size_t part = made < sizeof(icmp) - 8 ? made : sizeof(icmp) - 8;
-    memcpy(icmp + 8, sent, part);
-    free(sent);
-    net_emul_icmp_set_checksum(icmp, 8 + part, false, NULL, NULL);
-    net_packet_passes(ends->ns, false, IPPROTO_ICMP, ends->dst, ends->src, 0, 64, icmp, 8 + part);
 }
 
 ssize_t packet_recvmsg(struct fd *sock, struct msghdr *msg, int fake_flags, struct packet_aux *aux) {

@@ -15,6 +15,7 @@
 
 struct fd;
 struct net_namespace;
+struct net_stack_ends;
 
 // The TCP socket that listens at `dst`, and the UDP one that is bound there, for what
 // comes in by the link `iif` (0: by the loopback).
@@ -64,6 +65,11 @@ int net_emul_fresh_addr(struct sockaddr_un *un, uint_t *len);
 // sent it is told, if it is connected there.
 void net_emul_dgram_error(const struct net_namespace *ns, bool v6, const uint8_t *src, uint16_t sport,
         const uint8_t *dst, uint16_t dport, int error);
+
+// A packet of `from` (with `ttl` left) got to nobody, and `teller` says so: nobody has
+// the port, or it was passed on too often. `data` is a datagram's, or an ICMP message.
+void net_emul_undelivered(const struct net_stack_ends *from, const uint8_t *teller, bool expired, uint8_t ttl,
+        uint8_t protocol, const void *data, size_t len);
 
 // An ICMP message came in: every raw socket of its kind hears it.
 void net_emul_icmp_arrived(const struct net_namespace *ns, bool v6, const uint8_t *msg, size_t len,

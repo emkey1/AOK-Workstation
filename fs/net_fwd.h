@@ -43,6 +43,11 @@ struct net_fwd_path {
     struct net_stack_ends ends;
     // To many: is it to stay in its namespace, and is its own namespace to have none?
     bool stays, no_loop;
+    // When it comes to nothing and its sender is to hear so: who says it, and whether
+    // it was passed on too often (or else nobody has the port). `ends.ttl` is what was
+    // left to it.
+    bool told, expired;
+    uint8_t teller[16];
 };
 
 // path->from says where from, and to where. An address of its own that it has none
