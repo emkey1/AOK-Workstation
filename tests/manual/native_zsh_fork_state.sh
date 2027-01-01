@@ -527,6 +527,11 @@ echo "== what a subshell says of itself =="
 ck subst-status      "5"    '$(exit 5); print $?'
 ck subst-status-late "5"    '$(exec >&-; sleep 0.2; exit 5); print $?'
 ck xtrace-state      "3"    'set -x; { x=$(echo a) } 2>/tmp/aokx; set +x 2>/dev/null; grep -c . /tmp/aokx | sed "s/^[23]\$/3/"'
+# Nor does `set -v' show what the shell tells its child (until 2027-01-01 it did).
+ck verbose-state     "0"    '{ set -v; x=$(echo a); set +v } 2>/tmp/aokx; grep -c "__aok" /tmp/aokx'
+# The parameters are sorted for the child by a builtin that is there only meanwhile.
+ck params-sorted     "a 1.5 2 R:5 Q r:x" 'typeset -F 1 F=1.5; typeset -r R=5; typeset -H Q=q; typeset -n r=X; X=x; i=2; s=a; print $(print $s $F $i R:$R ${(t)Q:+Q} r:$r)'
+ck params-hidden     "0 0"  'f() { :; }; x=$(:); print $+builtins[__aok_sort] $(print $+builtins[__aok_sort])'
 ck lineno            "3 3"  'f=1
 g=2
 print $LINENO $(print $LINENO)'
