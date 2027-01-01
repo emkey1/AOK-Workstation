@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-947 C programs in `tests/manual/`, of which **879 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+950 C programs in `tests/manual/`, of which **881 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -115,6 +115,7 @@ does not say what it is for.
 | `checkpoint_tty_descriptions.c` | — | checkpoint_tty_descriptions.c -- descriptors on a terminal, across a checkpoint. Driven by checkpoint_tty_descriptions.sh. |
 | `checkpoint_tun.c` | — | A tun of the machine's own network after a checkpoint and a restore: the descriptor still has its interface, which has its addresses, routes and... |
 | `checkpoint_unix_names.c` | — | checkpoint_unix_names.c -- local sockets that know each other by name, across a saved session: a datagram socket connected to one with a name,... |
+| `checkpoint_userfaultfd.c` | — | checkpoint_userfaultfd.c -- what a program watches for writes, across a checkpoint. Driven by checkpoint_userfaultfd.sh: it needs... |
 | `chroot_dotdot.c` | yes | `..` at a process's root is the root: no walk leaves a chroot upward. |
 | `chroot_getcwd.c` | yes | chroot() rebases getcwd() to the process root (Linux semantics). |
 | `chroot_mountinfo.c` | yes | /proc/{self,<pid>}/mountinfo and /proc/mounts are relative to the task's root (Linux semantics). |
@@ -325,6 +326,7 @@ does not say what it is for.
 | `mlock_accounting.c` | yes | mlock(2) as the process can see it: VmLck in /proc/self/status, Locked and "lo" in smaps, and the region boundaries in maps -- and the lock... |
 | `mm_huge_ranges.c` | yes | mm_huge_ranges.c -- mincore, madvise, process_madvise and msync over ranges far larger than anything resident. Reserving address space costs... |
 | `mmap_conventions.c` | yes | Memory-mapping calls that answered without looking. |
+| `mmap_growsdown.c` | yes | mmap(MAP_GROWSDOWN): memory that grows onto the addresses below it as they are used, as the main stack does. AOK took the flag and ignored it, so... |
 | `mmap_hole_scaling.c` | yes | Placing a mapping must not cost more because something big is, or was, mapped. |
 | `mmap_lazy_sparse.c` | yes | A sparse use of a huge reservation must cost what it uses, not what it reserves. |
 | `mmap_lazy_split_commit.c` | yes | A MAP_FIXED commit into the middle of a large PROT_NONE reservation must give the guest pages it can use. |
@@ -419,7 +421,6 @@ does not say what it is for.
 | `ns_bind.c` | yes | A namespace bound to a file is kept by the mount, with nobody in it: `ip netns add`, and what Podman makes for each container's network. It used... |
 | `ntsync_objects.c` | yes | ntsync_objects.c -- /dev/ntsync: Windows NT's semaphores, mutexes and events, which Wine uses for its waits and signals (kernel/ntsync.c). |
 | `null_call_siginfo.c` | yes | A call through NULL is SIGSEGV with si_code SEGV_MAPERR and si_addr 0, as it is on Linux on every architecture. |
-| `mmap_growsdown.c` | yes | Memory mapped with MAP_GROWSDOWN grows onto the addresses below it as it is used, to RLIMIT_STACK from its own top, as Darling's main stack does. |
 | `null_page_fault.c` | yes | A dereference of an unmapped low address must fault, and must NOT be quietly turned into a fresh zero page by the stack's MAP_GROWSDOWN region. |
 | `nx_enforce.c` | yes | Memory mapped without PROT_EXEC does not execute (NX). |
 | `oom_score_adj.c` | yes | /proc/<pid>/oom_score_adj was entirely unimplemented (missing from proc_pid_children) -- every systemd-executor-spawned service opened... |
@@ -751,6 +752,7 @@ does not say what it is for.
 | `unix_sock_host_isolation.c` | yes | Guest unix sockets, as the host backs them. |
 | `unix_socket_room.c` | yes | How much a unix socket holds before its writer waits, what it says when it is full, and how long a datagram may be. |
 | `unix_unconnected_poll.c` | — | unix_unconnected_poll.c -- poll() on a unix stream socket with no live peer never blocks. Linux reports POLLIN\|POLLHUP once a connected peer is... |
+| `userfaultfd_writes.c` | yes | Which pages were written since I last asked: userfaultfd's asynchronous write protection, and PAGEMAP_SCAN. Checked against Linux 6.12 (amd64). |
 | `userns_basic.c` | yes | User namespaces: a process that is root in a world of its own, and nobody new in the real one. |
 | `userns_files.c` | yes | Files of a filesystem that a user namespace mounted, and files that are namespaces. The expectations are Linux 6.18's (it needs root there; here... |
 | `userns_map_opener.c` | yes | userns_map_opener.c -- a user namespace's id maps are written through /proc/<pid>/uid_map and gid_map, and whether a write is allowed is asked of... |

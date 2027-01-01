@@ -311,6 +311,7 @@ static syscall_t amd64_syscall_table[470] = {
     [319] = (syscall_t) sys_memfd_create,
     [321] = (syscall_t) sys_bpf,
     [322] = (syscall_t) sys_execveat,
+    [323] = (syscall_t) sys_userfaultfd,
     [324] = (syscall_t) sys_membarrier,
     [325] = (syscall_t) sys_mlock2, // dispatched natively (full-width); entry needed to pass the NULL check
     [326] = (syscall_t) sys_copy_file_range,

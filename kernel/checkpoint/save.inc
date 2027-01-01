@@ -373,6 +373,8 @@ static int ckpt_classify_fd(int num, struct fd *fd, char *path, size_t path_size
         return CKPT_FD_BPF_PROG;
     if (mq_fd_ckpt_is(fd))
         return CKPT_FD_MQUEUE;
+    if (userfaultfd_fd_is(fd))
+        return CKPT_FD_USERFAULTFD;
     if (ntsync_obj_fd_is(fd))
         return CKPT_FD_NTSYNC;
     // A namespace fd. atop's logging daemon keeps one open (fd 5, from
@@ -523,11 +525,12 @@ static int ckpt_for_each_map(struct ckpt_writer *w, struct mem *mem,
         if (page >= mem->page_limit)
             break;
         page_t start = page;
-        unsigned flags = mem_pt(mem, page)->flags;
+        // (What watches a page for writes says so itself: kernel/userfaultfd.c.)
+        unsigned flags = mem_pt(mem, page)->flags & ~P_WATCH_MARKS;
         struct ckpt_page_src src = ckpt_page_src_of(w, mem_pt(mem, page));
         while (page < mem->page_limit) {
             struct pt_entry *e = mem_pt(mem, page);
-            if (e == NULL || e->flags != flags)
+            if (e == NULL || (e->flags & ~P_WATCH_MARKS) != flags)
                 break;
             struct ckpt_page_src here = ckpt_page_src_of(w, e);
             if (here.kind != src.kind || here.backing != src.backing ||
@@ -560,7 +563,7 @@ static int ckpt_for_each_reservation(struct mem *mem,
         // Without the lock marks: the image does not carry an entry's lock
         // either, so a restored process holds no locks at all rather than
         // locks on only the pages that were still reserved.
-        int err = emit(ctx, l.start, l.end - l.start, l.flags & ~MEM_LAZY_LOCK_MARKS);
+        int err = emit(ctx, l.start, l.end - l.start, l.flags & ~(MEM_LAZY_LOCK_MARKS | P_WATCH_MARKS));
         if (err < 0)
             return err;
     }

@@ -207,6 +207,7 @@ static int proc_pid_wchan_show(struct proc_entry *UNUSED(entry), struct proc_dat
 #define PAGEMAP_SWAPPED (UINT64_C(1) << 62)
 #define PAGEMAP_FILE (UINT64_C(1) << 61)
 #define PAGEMAP_ALONE (UINT64_C(1) << 56)
+#define PAGEMAP_UNWRITTEN (UINT64_C(1) << 57)     // (kernel/userfaultfd.c)
 
 static uint64_t pagemap_entry(struct mem *mem, page_t page, bool swaps) {
     struct pt_entry *pt = mem_pt(mem, page);
@@ -214,15 +215,18 @@ static uint64_t pagemap_entry(struct mem *mem, page_t page, bool swaps) {
         return 0;
     const bool anon = ((pt->flags & P_ANONYMOUS) || pt->data->copied) && !(pt->flags & P_SHARED);
     const uint64_t file = anon ? 0 : PAGEMAP_FILE;
+    const uint64_t unwritten = pt->flags & P_UNWRITTEN ? PAGEMAP_UNWRITTEN : 0;
     if (swaps && mem_page_is_swapped(pt))
-        return PAGEMAP_SWAPPED | file;
+        return PAGEMAP_SWAPPED | file | unwritten;
+    // One that is watched and not there yet has its mark where a swapped one has
+    // its place, and Linux shows it as that.
     if (!mem_page_is_touched(pt))
-        return 0;
+        return unwritten ? PAGEMAP_SWAPPED | unwritten : 0;
     // (Known of the memory that was mapped at once, not of each page in it: after a fork
     // one that the other process has copied since is still said to be shared.)
     const bool alone = atomic_load_explicit(&pt->data->refcount, memory_order_relaxed) <= data_owner_entries(pt->data, mem) &&
         mmap_cache_count(pt->data->cache_entry) <= 1;
-    return PAGEMAP_PRESENT | file | (alone ? PAGEMAP_ALONE : 0);
+    return PAGEMAP_PRESENT | file | unwritten | (alone ? PAGEMAP_ALONE : 0);
 }
 
 static ssize_t proc_pid_pagemap_pread(struct proc_entry *entry, struct proc_data *buf, off_t offset, int UNUSED(flags)) {
@@ -252,6 +256,171 @@ static ssize_t proc_pid_pagemap_pread(struct proc_entry *entry, struct proc_data
     mem_read_unlock_quiesce_aware(mem);
     mm_release(mm);
     return (ssize_t) (n * 8);
+}
+
+// PAGEMAP_SCAN: the stretches of pages that are of the kinds asked for, and, if that
+// is asked for, protected in the same step so that the next write to them shows
+// (kernel/userfaultfd.c). Checked against Linux 6.12 (tests/manual/userfaultfd_writes.c).
+#define PM_SCAN_WP_MATCHING_ 1
+#define PM_SCAN_CHECK_WPASYNC_ 2
+#define PAGE_IS_WPALLOWED_ (UINT64_C(1) << 0)
+#define PAGE_IS_WRITTEN_ (UINT64_C(1) << 1)
+#define PAGE_IS_FILE_ (UINT64_C(1) << 2)
+#define PAGE_IS_PRESENT_ (UINT64_C(1) << 3)
+#define PAGE_IS_SWAPPED_ (UINT64_C(1) << 4)
+// ...and the zero page, huge pages and soft-dirty ones, which there are none of.
+#define PAGE_IS_ALL_ UINT64_C(0xff)
+
+struct pm_scan_arg_ {
+    uint64_t size, flags, start, end, walk_end, vec, vec_len, max_pages;
+    uint64_t category_inverted, category_mask, category_anyof_mask, return_mask;
+};
+struct pm_region_ { uint64_t start, end, categories; };
+
+static uint64_t pagemap_scan_categories(struct mem *mem, page_t page, const struct mem_lazy_map *lazy, bool swaps) {
+    if (lazy != NULL) {
+        // Nothing of it is there. Linux calls that written only where it has a page
+        // table, and has none for such a stretch.
+        return (lazy->flags & P_WATCHED ? PAGE_IS_WPALLOWED_ : 0) |
+                ((lazy->flags & P_WATCH_MARKS) == P_WATCHED ? PAGE_IS_WRITTEN_ : 0);
+    }
+    const unsigned flags = mem_pt(mem, page)->flags;
+    const uint64_t is = pagemap_entry(mem, page, swaps);
+    return (flags & P_WATCHED ? PAGE_IS_WPALLOWED_ : 0) | (flags & P_UNWRITTEN ? 0 : PAGE_IS_WRITTEN_) |
+            (is & PAGEMAP_PRESENT ? PAGE_IS_PRESENT_ | (is & PAGEMAP_FILE ? PAGE_IS_FILE_ : 0) : 0) |
+            (is & PAGEMAP_SWAPPED ? PAGE_IS_SWAPPED_ : 0);
+}
+
+// How many stretches are gathered before the lock is let go to hand them over.
+#define PAGEMAP_SCAN_AT_ONCE 64
+
+struct pagemap_scan {
+    struct pm_scan_arg_ arg;
+    page_t page, end;
+    uint64_t found;                 // pages
+    uint64_t handed;                // stretches the program has
+    struct pm_region_ regions[PAGEMAP_SCAN_AT_ONCE];
+    unsigned count;
+};
+
+// Goes on from s->page, under the lock: to the end, to where no more is wanted (1),
+// or to where the regions have to be handed over first (0). EPERM at a page that is
+// not watched and had to be.
+static int pagemap_scan_some(struct pagemap_scan *s, struct mem *mem, bool *writing) {
+    const struct pm_scan_arg_ *arg = &s->arg;
+    const bool swaps = swap_enabled();
+    struct mem_lazy_map *lazy;
+    page_t next;
+    for (; (next = mem_next_occupied(mem, s->page, &lazy)) < s->end; s->page = next) {
+        const page_t page = s->page = next;
+        next = lazy == NULL ? page + 1 : lazy->end < s->end ? lazy->end : s->end;
+        const uint64_t is = pagemap_scan_categories(mem, page, lazy, swaps);
+        if (!(is & PAGE_IS_WPALLOWED_)) {
+            if (arg->flags & PM_SCAN_CHECK_WPASYNC_)
+                return _EPERM;
+            if (arg->flags & PM_SCAN_WP_MATCHING_)
+                continue;
+        }
+        const uint64_t asked = is ^ arg->category_inverted;
+        if ((asked & arg->category_mask) != arg->category_mask ||
+                (arg->category_anyof_mask != 0 && !(asked & arg->category_anyof_mask)))
+            continue;
+        if (arg->max_pages != 0) {
+            if (s->found == arg->max_pages)
+                return 1;
+            if (next - page > arg->max_pages - s->found)
+                next = page + (page_t) (arg->max_pages - s->found);
+        }
+
+        const bool protect = (arg->flags & PM_SCAN_WP_MATCHING_) && (is & PAGE_IS_WRITTEN_);
+        if (protect && !*writing) {
+            // What it takes to protect one is to stop every thread of the program.
+            // When nothing was written, which is most of the time, that is not needed.
+            mem_read_unlock_quiesce_aware(mem);
+            mem_write_lock_pokes_external(mem);
+            *writing = true;
+            next = page;            // once more: it was anybody's in between
+            continue;
+        }
+        if (arg->vec_len != 0) {
+            struct pm_region_ *last = s->count == 0 ? NULL : &s->regions[s->count - 1];
+            const uint64_t from = (uint64_t) page << PAGE_BITS, to = (uint64_t) next << PAGE_BITS;
+            if (last != NULL && last->end == from && last->categories == (is & arg->return_mask)) {
+                last->end = to;
+            } else if (s->handed + s->count == arg->vec_len) {
+                return 1;           // no room for it, so it is not protected either
+            } else if (s->count == PAGEMAP_SCAN_AT_ONCE) {
+                return 0;
+            } else {
+                s->regions[s->count++] = (struct pm_region_) {from, to, is & arg->return_mask};
+            }
+        }
+        if (protect)
+            mem_watch_change(mem, page, next, 0, P_UNWRITTEN);
+        s->found += next - page;
+    }
+    s->page = s->end;
+    return 1;
+}
+
+static int proc_pid_pagemap_ioctl(struct proc_entry *entry, dword_t cmd, guest_addr_t addr) {
+    if (cmd != PAGEMAP_SCAN_)
+        return _EINVAL;
+    struct pagemap_scan s = {};
+    struct pm_scan_arg_ *arg = &s.arg;
+    if (user_get(addr, *arg))
+        return _EFAULT;
+    if (arg->size != sizeof(*arg) ||
+            (arg->flags & ~(uint64_t) (PM_SCAN_WP_MATCHING_ | PM_SCAN_CHECK_WPASYNC_)) ||
+            ((arg->category_inverted | arg->category_mask | arg->category_anyof_mask | arg->return_mask) &
+                    ~PAGE_IS_ALL_) ||
+            arg->start % PAGE_SIZE != 0 || (arg->vec == 0 && arg->vec_len != 0))
+        return _EINVAL;
+
+    struct task *task = proc_get_task(entry);
+    if (task == NULL)
+        return _ESRCH;
+    if (!current_may_access_task_mem(task)) {
+        proc_put_task(task);
+        return _EACCES;
+    }
+    bool stale;
+    struct mm *mm = proc_entry_mm_retain(entry, task, &stale);
+    proc_put_task(task);
+    if (mm == NULL)
+        return _ESRCH;
+    struct mem *mem = &mm->mem;
+    const uint64_t limit = (uint64_t) mem->page_limit << PAGE_BITS;
+    if (arg->end < arg->start || arg->start > limit || arg->end > limit) {
+        mm_release(mm);
+        return _EFAULT;
+    }
+    s.page = (page_t) (arg->start >> PAGE_BITS);
+    s.end = (page_t) ((arg->end + PAGE_SIZE - 1) >> PAGE_BITS);
+
+    int res = 0;
+    while (res == 0) {
+        bool writing = false;
+        mem_read_lock_quiesce_aware(mem);
+        res = pagemap_scan_some(&s, mem, &writing);
+        if (writing)
+            mem_write_unlock_pokes_external(mem);
+        else
+            mem_read_unlock_quiesce_aware(mem);
+        // The last may go on in the next lot.
+        const unsigned whole = res == 0 ? s.count - 1 : s.count;
+        if (whole != 0 && user_write(arg->vec + s.handed * sizeof(s.regions[0]), s.regions,
+                    whole * sizeof(s.regions[0])))
+            res = _EFAULT;
+        s.handed += whole;
+        s.regions[0] = s.regions[s.count == 0 ? 0 : s.count - 1];
+        s.count -= whole;
+    }
+    mm_release(mm);
+    arg->walk_end = (uint64_t) (res < 0 ? s.end : s.page) << PAGE_BITS;
+    if (user_put(addr + offsetof(struct pm_scan_arg_, walk_end), arg->walk_end))
+        return _EFAULT;
+    return res < 0 ? res : (int) s.handed;
 }
 
 // 5 puts VmHWM back to what there is now, and 4 would clear the soft-dirty bits that

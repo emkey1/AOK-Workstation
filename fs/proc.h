@@ -52,6 +52,9 @@ struct proc_data {
     struct fd *fd;
 };
 
+// Which pages of a process are what, and were written (fs/proc/pid_extra.inc).
+#define PAGEMAP_SCAN_ 0xc0606610
+
 struct proc_dir_entry {
     const char *name;
     mode_t_ mode;
@@ -81,6 +84,10 @@ struct proc_dir_entry {
     // symlink
     int (*readlink)(struct proc_entry *entry, char *buf);
     
+    // file that takes device controls. `arg` is as the program gave it: a guest
+    // address, for one that reads and answers there itself.
+    int (*ioctl)(struct proc_entry *entry, dword_t cmd, guest_addr_t arg);
+
     // file whose readiness is not simply "always". Without this every procfs
     // file reports POLL_READ, which is right for the ones that answer from a
     // snapshot and wrong for a stream that can be caught up.

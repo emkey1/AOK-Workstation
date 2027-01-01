@@ -101,4 +101,8 @@ void ipc_mm_init(struct mm *mm);
 void ipc_mm_copy(struct mm *dst, struct mm *src);
 void ipc_mm_release(struct mm *mm);
 
+struct pt_entry;
+// Linux's VM_MAYWRITE, for the page of a shared mapping (kernel/mmap.c).
+bool shared_mapping_may_write(const struct pt_entry *e);
+
 #endif

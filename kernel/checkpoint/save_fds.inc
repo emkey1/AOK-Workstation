@@ -70,6 +70,9 @@ static int ckpt_describe_anon(struct ckpt_saved_fd *s) {
         blob = ckpt_memdup(which, len);
         break;
     }
+    case CKPT_FD_USERFAULTFD:
+        blob = userfaultfd_ckpt_describe(s->fd, &len);
+        break;
     case CKPT_FD_MQUEUE: {
         struct mq_fd_ckpt d;
         mq_fd_ckpt_describe(s->fd, &d);

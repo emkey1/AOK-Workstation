@@ -1315,7 +1315,8 @@ static bool maps_region_continues(struct mem *mem, page_t start, page_t page,
     // Sealed memory is a mapping of its own (mseal).
     if (mem_range_sealed(mem, page, 1) != mem_range_sealed(mem, start, 1))
         return false;
-    const unsigned kind = P_RWX | P_SHARED | P_GROWSDOWN | P_GROWSMAPPED | P_ANONYMOUS | P_WIPEONFORK | P_DONTFORK;
+    const unsigned kind = P_RWX | P_SHARED | P_GROWSDOWN | P_GROWSMAPPED | P_ANONYMOUS | P_WIPEONFORK | P_DONTFORK |
+        P_WATCHED;
     if ((pt->flags & kind) != (start_pt->flags & kind))
         return false;
     if (__atomic_load_n(&pt->locked, __ATOMIC_RELAXED) !=
@@ -1753,7 +1754,7 @@ static void proc_smaps_region(struct proc_data *buf, struct mem *mem, page_t sta
         // "lo" is VM_LOCKED and "lf" VM_LOCKONFAULT, in the places Linux's
         // flag order puts them after the ones printed here: " lo lf" when both
         // (MEASURED on 6.12, "rd wr mr mw me lo lf ac sd").
-        proc_printf(buf, "VmFlags:%s%s%s%s%s%s%s%s%s%s\n",
+        proc_printf(buf, "VmFlags:%s%s%s%s%s%s%s%s%s%s%s\n",
                 start_pt->flags & P_READ ? " rd" : "",
                 start_pt->flags & P_WRITE ? " wr" : "",
                 start_pt->flags & P_EXEC ? " ex" : "",
@@ -1763,6 +1764,7 @@ static void proc_smaps_region(struct proc_data *buf, struct mem *mem, page_t sta
                 start_pt->locked & PT_LOCKONFAULT ? " lf" : "",
                 start_pt->flags & P_WIPEONFORK ? " wf" : "",
                 mem_entry_is_secret(start_pt) ? " dd" : "",
+                start_pt->flags & P_WATCHED ? " uw" : "",
                 mem_range_sealed(mem, start, 1) ? " sl" : "");
     }
 
@@ -1803,7 +1805,7 @@ static void proc_smaps_reservation(struct maps_heads *heads, struct proc_data *b
     for (size_t i = 0; i < sizeof(zero_rows) / sizeof(zero_rows[0]); i++)
         proc_printf(buf, "%s%8d kB\n", zero_rows[i], 0);
     // Locked, but with nothing resident, so Locked above is 0 all the same.
-    proc_printf(buf, "VmFlags:%s%s%s%s%s%s%s%s%s\n",
+    proc_printf(buf, "VmFlags:%s%s%s%s%s%s%s%s%s%s\n",
             l->flags & P_READ ? " rd" : "",
             l->flags & P_WRITE ? " wr" : "",
             l->flags & P_EXEC ? " ex" : "",
@@ -1812,6 +1814,7 @@ static void proc_smaps_reservation(struct maps_heads *heads, struct proc_data *b
             l->flags & P_DONTFORK ? " dc" : "",
             l->flags & MEM_LAZY_LOCKONFAULT ? " lf" : "",
             l->flags & P_WIPEONFORK ? " wf" : "",
+            l->flags & P_WATCHED ? " uw" : "",
             mem_unsealed_prefix(mem, l->start, l->end - l->start) == 0 ? " sl" : "");
 }
 
@@ -3094,7 +3097,7 @@ struct proc_children proc_pid_children = PROC_CHILDREN({
     {"oom_adj", S_IFREG | 0644, .show = proc_pid_oom_adj_show, .update = proc_pid_oom_adj_update},
     {"oom_score", .show = proc_pid_oom_score_show},
     {"oom_score_adj", S_IFREG | 0644, .show = proc_pid_oom_score_adj_show, .update = proc_pid_oom_score_adj_update},
-    {"pagemap", S_IFREG | 0400, .pread = proc_pid_pagemap_pread, .ptrace_read = true},
+    {"pagemap", S_IFREG | 0400, .pread = proc_pid_pagemap_pread, .ioctl = proc_pid_pagemap_ioctl, .ptrace_read = true},
     {"personality", S_IFREG | 0400, .show = proc_pid_personality_show, .ptrace_read = true},
     {"root", S_IFLNK, .readlink = proc_pid_root_readlink, .ptrace_read = true},
     {"sched", .show = proc_pid_sched_show},

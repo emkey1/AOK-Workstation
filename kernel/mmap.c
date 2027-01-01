@@ -13,6 +13,7 @@
 #include "platform/platform.h"
 #include "kernel/mm.h"
 #include "kernel/memfd_secret.h"
+#include "kernel/userfaultfd.h"
 #include "jit/jit.h"
 #include "kernel/resource.h"
 #include "kernel/swap.h"
@@ -352,6 +353,7 @@ void mm_release(struct mm *mm) {
             fd_close(mm->exefile);
 
         ipc_mm_release(mm);
+        userfaultfd_mm_gone(mm);
         mem_destroy(&mm->mem);
         free(mm);
     }
@@ -1126,6 +1128,8 @@ static int mremap_map_file_extra(struct mem *mem, page_t start, pages_t pages,
     }
     if (pt_flags & P_DONTFORK)
         mem_set_dontfork(mem, start, start + pages, true);
+    if (pt_flags & P_WATCHED)
+        mem_watch_change(mem, start, start + pages, 0, pt_flags & P_WATCH_MARKS);
     if (lock != 0)
         mem_lock_new_range(mem, start, pages, lock, !memfd_secret_fd_is(fd));
     return 0;
@@ -1155,9 +1159,10 @@ static int mremap_map_file_extra(struct mem *mem, page_t start, pages_t pages,
 static int mremap_map_anon_extra(struct mem *mem, page_t start, pages_t pages,
         unsigned pt_flags, bool tail_reserved, uint8_t lock) {
     unsigned flags = pt_flags & ~P_COW;
-    if ((flags & ~(P_RWX | P_SHARED | P_ANONYMOUS)) == 0 &&
+    if ((flags & ~(P_RWX | P_SHARED | P_ANONYMOUS | P_WATCHED)) == 0 &&
             (lock != PT_LOCKED || !(flags & P_RWX))) {
-        unsigned lazy_flags = (flags & ~P_ANONYMOUS) | mem_lazy_lock_marks(lock);
+        unsigned lazy_flags = (flags & ~P_ANONYMOUS) | mem_lazy_lock_marks(lock) |
+                (flags & P_WATCHED ? P_UNWRITTEN : 0);
         if (tail_reserved
                 ? mem_lazy_reserve_any_size(mem, start, pages, lazy_flags)
                 : mem_lazy_reserve(mem, start, pages, lazy_flags))
@@ -1345,6 +1350,7 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
             res = _EPERM;
             goto out;
         }
+        pt_flags &= ~P_WATCHED; // nobody watches it where it goes (pt_move)
         // RLIMIT_MEMLOCK (EAGAIN) and then RLIMIT_AS and RLIMIT_DATA (ENOMEM)
         // for the growth, in Linux's order (vma_to_resize), counting the
         // destination's old contents as gone: Linux unmaps them first. It
@@ -1480,6 +1486,8 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
                 : mremap_map_anon_extra(current->mem, extra_start, extra_pages, pt_flags, tail_reserved, lock);
         if (err == 0 && !is_file)
             mremap_join_anon_extra(current->mem, extra_start, extra_pages);
+        if (err == 0 && (pt_flags & P_WATCHED))
+            userfaultfd_grew(current->mm, extra_start, extra_pages);
         res = err < 0 ? err : addr;
         goto out;
     }
@@ -1497,6 +1505,7 @@ guest_addr_t sys_mremap_guest(guest_addr_t addr, qword_t old_len, qword_t new_le
         res = _ENOMEM;
         goto out;
     }
+    pt_flags &= ~P_WATCHED; // as above
     int err = is_file
             ? mremap_map_file_extra(current->mem, new_page + old_pages, extra_pages, backing_fd, extra_file_offset, pt_flags, lock)
             : mremap_map_anon_extra(current->mem, new_page + old_pages, extra_pages, pt_flags, tail_reserved, lock);
@@ -1541,7 +1550,7 @@ int_t sys_mremap(addr_t addr, dword_t old_len, dword_t new_len, dword_t flags, a
 // Linux's VM_MAYWRITE for a shared mapping: its file was open for writing
 // and, for a memfd, not sealed against writing when it was mapped. Shared
 // ANONYMOUS memory has no file behind it and may always be written.
-static bool shared_mapping_may_write(const struct pt_entry *e) {
+bool shared_mapping_may_write(const struct pt_entry *e) {
     if (e->data == NULL)
         return true;
     if (e->data->shared_no_write)
@@ -2112,14 +2121,15 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
         // A locked page ends the run: the next pass refuses it, and the pages
         // before it are discarded first, as Linux advises the VMAs ahead of the
         // one it refuses.
-        unsigned flags = pt->flags & ~P_COW;
+        // What was written is gone, and a watcher is told of that as of a write.
+        unsigned flags = pt->flags & ~(P_COW | P_UNWRITTEN);
         page_t run = page;
         do {
             page++;
         } while (page < until &&
                  (pt = mem_pt(mem, page)) != NULL &&
                  (pt->flags & P_ANONYMOUS) && !(pt->flags & P_SHARED) &&
-                 (pt->flags & ~P_COW) == flags && !pt->locked &&
+                 (pt->flags & ~(P_COW | P_UNWRITTEN)) == flags && !pt->locked &&
                  (pt->data->data != NULL || mem_page_is_touched(pt)));
         err = pt_map_nothing(mem, run, page - run, flags);
         if (err < 0)

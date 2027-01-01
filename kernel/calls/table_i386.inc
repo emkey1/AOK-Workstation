@@ -443,6 +443,7 @@ static syscall_t i386_syscall_table[] = {
     [371] = (syscall_t) sys_recvfrom,
     [372] = (syscall_t) sys_recvmsg,
     [373] = (syscall_t) sys_shutdown,
+    [374] = (syscall_t) sys_userfaultfd,
     [375] = (syscall_t) sys_membarrier, // membarrier
     [376] = (syscall_t) sys_mlock2,
     [377] = (syscall_t) sys_copy_file_range,

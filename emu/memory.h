@@ -398,8 +398,8 @@ bool mem_lazy_reserve_any_size(struct mem *mem, page_t start, pages_t pages, uns
 // Merge the reservation ending at `page` with the one starting there, if their
 // flags match. Pure range arithmetic; frees a slot.
 void mem_lazy_join(struct mem *mem, page_t page);
-// The flags shared by every page of [start, start + pages), ignoring P_COW,
-// reading a reserved page as the entry it would materialise to. False when a
+// The flags shared by every page of [start, start + pages), ignoring P_COW
+// and P_UNWRITTEN, reading a reserved page as the entry it would materialise to. False when a
 // page is neither mapped nor reserved, or the flags or the lock differ -- a
 // range over a lock boundary spans two of Linux's VMAs, which mremap refuses
 // with EFAULT (MEASURED on 6.12, an on-fault lock's boundary included). *data
@@ -865,7 +865,7 @@ _Static_assert(sizeof(struct pt_entry) == 24, "a page table entry has grown");
 #define P_RWX (P_READ | P_WRITE | P_EXEC)
 #define P_GROWSDOWN (1 << 3)
 #define P_COW (1 << 4)
-#define P_WRITABLE(flags) (flags & P_WRITE && !(flags & P_COW))
+#define P_WRITABLE(flags) (((flags) & (P_WRITE | P_COW | P_UNWRITTEN)) == P_WRITE)
 
 // mapping was created with pt_map_nothing
 #define P_ANONYMOUS (1 << 6)
@@ -880,6 +880,15 @@ _Static_assert(sizeof(struct pt_entry) == 24, "a page table entry has grown");
 // main stack is not: it is not [stack], and RLIMIT_STACK bounds it from its own
 // top (mem_growsdown_allowed).
 #define P_GROWSMAPPED (1 << 10)
+// userfaultfd's write tracking (kernel/userfaultfd.c). P_WATCHED: the page is in a
+// range a program registered. P_UNWRITTEN, only ever beside it: nothing has been
+// written there since the program last asked, so a write is refused once, like
+// one to a copy-on-write page, and mem_ptr takes the mark away. A reservation has
+// both until something touches it. Neither goes with a page to a fork's child or
+// to where mremap moves it, as on Linux, where a mapping leaves its userfaultfd then.
+#define P_WATCHED (1 << 11)
+#define P_UNWRITTEN (1 << 12)
+#define P_WATCH_MARKS (P_WATCHED | P_UNWRITTEN)
 
 static inline enum mem_page_class mem_page_class(unsigned flags) {
     if (!(flags & P_ANONYMOUS))
@@ -978,6 +987,15 @@ int pt_map_nothing(struct mem *mem, page_t page, pages_t pages, unsigned flags);
 // Move an existing mapped range into a hole. Reserved pages in it stay
 // reserved at the destination (see struct mem_lazy_map).
 int pt_move(struct mem *mem, page_t old_start, page_t new_start, pages_t pages);
+// Watch what is mapped in [start, end) for writes, or change the marks of what is
+// watched there already (P_WATCHED). A write in progress in another thread is not
+// missed: the caller holds the lock for writing, with every thread of the address
+// space out of the guest's code.
+void mem_watch_start(struct mem *mem, page_t start, page_t end);
+void mem_watch_change(struct mem *mem, page_t start, page_t end, unsigned clear, unsigned set);
+// The first page from `page` on that is mapped or reserved, or BAD_PAGE, and the
+// reservation it is in, or NULL if it has an entry.
+page_t mem_next_occupied(struct mem *mem, page_t page, struct mem_lazy_map **lazy);
 // Like pt_move, but leaves the source mapped: both addresses end up aliasing
 // the same pages. Only valid for shared mappings -- see the definition.
 int pt_dup(struct mem *mem, page_t old_start, page_t new_start, pages_t pages);

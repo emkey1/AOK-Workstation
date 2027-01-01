@@ -223,6 +223,9 @@
 - **The Wayland Desktop's menu button no longer hides behind the key row.** With only the key
   row on screen on iOS 17, or after the keyboard had been hidden and shown again on iOS 27,
   the button, and the Launcher in its menu, could not be reached.
+- **A program can ask which of its memory was written since it last asked**
+  (`userfaultfd` with asynchronous write protection, and `PAGEMAP_SCAN`), as on Linux 6.7
+  and later. Darling uses it to redraw only what changed.
 - **System calls cost a third to almost half less**, on every architecture. Programs that
   read and write in small pieces gain the most.
 - **Listing `/AOK` is twenty times faster.**

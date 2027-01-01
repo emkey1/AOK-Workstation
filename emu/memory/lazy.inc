@@ -256,7 +256,7 @@ static bool mem_lazy_fork(struct mem *src, struct mem *dst, page_t start, page_t
             continue;
         if (l->flags & P_SHARED)
             mem_lazy_materialize_only(src, s, e);
-        else if (!mem_lazy_add(dst, s, e, l->flags & ~MEM_LAZY_LOCK_MARKS))
+        else if (!mem_lazy_add(dst, s, e, l->flags & ~(MEM_LAZY_LOCK_MARKS | P_WATCH_MARKS)))
             return false;
     }
     return true;
@@ -348,6 +348,37 @@ void mem_set_dontfork(struct mem *mem, page_t start, page_t end, bool dontfork) 
         struct pt_entry *entry = mem_pt(mem, page);
         entry->flags = (entry->flags & ~P_DONTFORK) | set;
     }
+}
+
+void mem_watch_change(struct mem *mem, page_t start, page_t end, unsigned clear, unsigned set) {
+    mem_lazy_change(mem, start, end, clear, set);
+    for (page_t page = mem_next_mapped(mem, start, end); page < end; page = mem_next_mapped(mem, page + 1, end)) {
+        struct pt_entry *entry = mem_pt(mem, page);
+        entry->flags = (entry->flags & ~clear) | set;
+    }
+    // Nobody may go on writing by what it looked up before.
+    if (set & P_UNWRITTEN)
+        mem_changed(mem);
+}
+
+void mem_watch_start(struct mem *mem, page_t start, page_t end) {
+    // What is reserved nobody has written, and the entries it becomes say so. It
+    // is the same on Linux, which has no page table there to say "written" in.
+    mem_lazy_change(mem, start, end, 0, P_WATCH_MARKS);
+    mem_watch_change(mem, start, end, 0, P_WATCHED);
+}
+
+page_t mem_next_occupied(struct mem *mem, page_t page, struct mem_lazy_map **lazy) {
+    page_t next = mem_next_mapped_page(mem, page);
+    *lazy = NULL;
+    for (unsigned i = 0; i < mem->lazy_count; i++) {
+        struct mem_lazy_map *l = &mem->lazy[i];
+        if (l->start >= l->end || l->end <= page || l->start >= next)
+            continue;
+        next = l->start > page ? l->start : page;
+        *lazy = l;
+    }
+    return next;
 }
 
 // True iff every page of [start, start + pages) has an entry or is reserved.
@@ -543,7 +574,7 @@ bool mem_range_flags(struct mem *mem, page_t start, pages_t pages,
             lock = mem_lazy_lock(l->flags);
             next = l->end;
         }
-        flags &= ~P_COW;
+        flags &= ~(P_COW | P_UNWRITTEN);
         if (!have) {
             want = flags;
             want_lock = lock;

@@ -113,6 +113,15 @@ int32_t pidfd_ckpt_pid(struct fd *fd);         // 0: the process is gone
 struct fd *pidfd_ckpt_new_unbound(void);
 void pidfd_ckpt_bind(struct fd *fd, struct task *task);
 
+// ---- userfaultfd (kernel/userfaultfd.c) -------------------------------------
+//
+// Made watching nothing, and given its address space and what it watched of it
+// once every task exists, by a last call for them all.
+bool userfaultfd_fd_is(struct fd *fd);
+char *userfaultfd_ckpt_describe(struct fd *fd, size_t *len);    // malloc'd
+struct fd *userfaultfd_ckpt_new(const char *blob, size_t len);
+void userfaultfd_ckpt_bind(void);
+
 // ---- memfd ----------------------------------------------------------------
 //
 // Name, seals and contents, and the description's own position. A memfd

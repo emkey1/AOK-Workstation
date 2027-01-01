@@ -1866,6 +1866,7 @@ static int ckpt_restore_locked(const char *host_path) {
     if ((err = ckpt_restore_epoll_regs(f, &h, &st)) < 0)
         goto out;
     ckpt_restore_pidfds(&st);
+    userfaultfd_ckpt_bind();
     ckpt_restore_async(&st);
     // Last, with nothing left to open by a path from the machine's root.
     if ((err = ckpt_restore_dirs(&st, built, nbuilt)) < 0)

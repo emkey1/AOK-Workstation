@@ -722,6 +722,21 @@ bool proc_fd_can_epoll(struct fd *fd) {
     return false;
 }
 
+// Which file it is decides, and that is not known here.
+static ssize_t proc_ioctl_size(int UNUSED(cmd)) {
+    return 0;
+}
+
+static int proc_ioctl_seen(struct fd *fd, int cmd, void *arg) {
+    const struct proc_dir_entry *meta = fd->proc.entry.meta;
+    return meta->ioctl == NULL ? _ENOTTY :
+            meta->ioctl(&fd->proc.entry, (dword_t) cmd, (guest_addr_t) (unsigned long) arg);
+}
+
+static int proc_ioctl(struct fd *fd, int cmd, void *arg) {
+    return PROC_SEEN_FROM(fd->mount, int, proc_ioctl_seen(fd, cmd, arg));
+}
+
 const struct fd_ops procfs_fdops = {
     .name = "procfs",
     .pread = proc_pread,
@@ -729,6 +744,8 @@ const struct fd_ops procfs_fdops = {
     .lseek = proc_seek,
     .readdir = proc_readdir,
     .poll = proc_poll,
+    .ioctl_size = proc_ioctl_size,
+    .ioctl = proc_ioctl,
     .close = proc_close,
 };
 

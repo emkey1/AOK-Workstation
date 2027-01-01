@@ -96,6 +96,8 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
                 (dword_t) raw_args[2], raw_args[3]); break;
     case 447: // memfd_secret(flags)
         result = (dword_t) sys_memfd_secret((dword_t) raw_args[0]); break;
+    case 282: // userfaultfd(flags)
+        result = (dword_t) sys_userfaultfd((dword_t) raw_args[0]); break;
     case 280: // bpf(cmd, attr, size)
         result = (dword_t) sys_bpf_guest((dword_t) raw_args[0], raw_args[1], (dword_t) raw_args[2]); break;
     case 444: // landlock_create_ruleset(attr, size, flags)
@@ -516,7 +518,6 @@ static bool handle_asm_generic_native_syscall(struct cpu_state *cpu, qword_t sys
     // entry looked wired and did nothing.
     case 234: case 238: case 239: case 241:
     case 273:
-    case 282:
     case 288: case 289: case 290: case 294:
     case 425: case 426: case 427:
         result = _ENOSYS; break;

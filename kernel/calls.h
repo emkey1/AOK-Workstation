@@ -16,6 +16,7 @@
 #include "kernel/aio.h"
 #include "kernel/landlock.h"
 #include "kernel/memfd_secret.h"
+#include "kernel/userfaultfd.h"
 #include "kernel/fanotify.h"
 
 // See kernel/calls.c: cancels a pending _ERESTART_NOHAND rewind.

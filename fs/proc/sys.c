@@ -436,6 +436,7 @@ static struct sys_key proc_sys_vm_keys[] = {
     {.name = "panic_on_oom", .value = {0}, .max = 2},
     {.name = "stat_interval", .value = {1}},
     {.name = "swappiness", .value = {60}, .max = 200},
+    {.name = "unprivileged_userfaultfd", .max = 1, .at = &sysctl_unprivileged_userfaultfd},
     {.name = "user_reserve_kbytes", .value = {131072}},
     {.name = "vfs_cache_pressure", .value = {100}},
 };

@@ -471,6 +471,7 @@ fsopen_move_mount.c            run root
 keyctl_link.c                  run
 landlock_calls.c               run
 memfd_secret.c                 run=x86,arm64,riscv64
+userfaultfd_writes.c           run
 quotactl_calls.c               run root
 tee_pipe.c                     run
 file_birth_time.c              run

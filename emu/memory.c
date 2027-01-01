@@ -1554,7 +1554,7 @@ static int pt_alias(struct mem *mem, page_t old_start, page_t new_start, pages_t
         data_owner_run_add(&run, mem, src->data, src->offset, +1);
         dst->data = src->data;
         dst->offset = src->offset;
-        dst->flags = src->flags;
+        dst->flags = src->flags & ~P_WATCH_MARKS;
         // The alias must carry the swap state, or one of the two entries would
         // claim a PROT_NONE frame is resident and a read through it would take
         // a HOST fault in emulator C code, where nothing turns it into a guest
@@ -1636,7 +1636,7 @@ int pt_move(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) 
         data_owner_run_add(&run, mem, src->data, src->offset, +1);
         dst->data = src->data;
         dst->offset = src->offset;
-        dst->flags = src->flags;
+        dst->flags = src->flags & ~P_WATCH_MARKS;
         // Carried for the same reason as in pt_dup: a moved entry describes the
         // same host frame -- pt_move copies `data` and `offset` verbatim, so
         // only the GUEST address changed -- and it must agree with the source
@@ -1686,8 +1686,9 @@ int pt_move(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) 
                    (unsigned long long) moving[i].start, (unsigned long long) moving[i].end,
                    (unsigned long long) s, (unsigned long long) (s + n), moving[i].flags);
         // Cannot fail as counted; if it ever did, the pages must still exist.
-        if (!mem_lazy_reserve_any_size(mem, s, n, moving[i].flags))
-            mem_lazy_map_pages(mem, s, n, moving[i].flags);
+        const unsigned flags = moving[i].flags & ~P_WATCH_MARKS;
+        if (!mem_lazy_reserve_any_size(mem, s, n, flags))
+            mem_lazy_map_pages(mem, s, n, flags);
     }
     mem_note_vm_peak(mem);
     mem_changed(mem);
@@ -2003,7 +2004,7 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
             // the child gets its own fresh mapping here and the next shared
             // page is not offset-contiguous with the last one.
             data_owner_run_flush(&run, dst, +1);
-            if (pt_map_nothing(dst, page, 1, entry->flags & ~P_COW) < 0) {
+            if (pt_map_nothing(dst, page, 1, entry->flags & ~(P_COW | P_WATCH_MARKS)) < 0) {
                 ret = -1;
                 break;
             }
@@ -2033,7 +2034,7 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
         }
         dst_entry->data = entry->data;
         dst_entry->offset = entry->offset;
-        dst_entry->flags = entry->flags;
+        dst_entry->flags = entry->flags & ~P_WATCH_MARKS;
         // Not its lock, which stays the 0 of an empty entry: a child of fork
         // holds no locks (see locked_pages in mem_init).
         //
@@ -2162,6 +2163,17 @@ static enum mem_write_way mem_write_way(const struct pt_entry *entry, int type) 
     return MEM_WRITE_FORCED;
 }
 
+// The first write to a watched page since its watcher last asked (P_UNWRITTEN): it
+// has been written now. After the copy-on-write break, whose group are the pages
+// with flags like this one's. An AND, since this can be under the read lock.
+static inline void mem_note_written(struct pt_entry *entry, int type) {
+    if (entry == NULL || (type != MEM_WRITE && type != MEM_WRITE_PTRACE) ||
+            !(__atomic_load_n(&entry->flags, __ATOMIC_RELAXED) & P_UNWRITTEN))
+        return;
+    __atomic_fetch_and(&entry->flags, ~(unsigned) P_UNWRITTEN, __ATOMIC_RELAXED);
+    task_count_minflt();
+}
+
 // What a forced read of a PROT_NONE page nothing has written sees: it has no
 // memory behind it yet (pt_map_nothing), and reads as zeroes.
 static const char mem_zero_page[PAGE_SIZE];
@@ -2222,7 +2234,7 @@ static void *mem_ptr_nofault(struct mem *mem, guest_addr_t addr, int type, bool 
     // refuses a read-only shared page.
     if (type == MEM_WRITE_PTRACE) {
         enum mem_write_way way = mem_write_way(entry, type);
-        if (way != MEM_WRITE_IN_PLACE && way != MEM_WRITE_FORCED_IN_PLACE)
+        if ((way != MEM_WRITE_IN_PLACE && way != MEM_WRITE_FORCED_IN_PLACE) || (entry->flags & P_UNWRITTEN))
             return NULL;
     }
     if (entry->data->data == NULL) {
@@ -2400,6 +2412,7 @@ void *mem_ptr_may_fault(struct mem *mem, guest_addr_t addr, int type, bool *may_
     }
 
 done_write_fault:
+    mem_note_written(entry, type);
     // The host page must take the store: a writable page's, whoever writes
     // it -- P_WRITE is the process's own now, never a debugger's -- and one a
     // forced write goes into in place. (Harmless for the second: the guest
@@ -2534,6 +2547,7 @@ void *mem_ptr_fault(struct mem *mem, guest_addr_t addr, int type) {
             }
             entry = mem_pt(mem, page);
         }
+        mem_note_written(entry, type);
     }
 
     if (entry != NULL && ((entry->flags & P_WRITE) || (type == MEM_WRITE_PTRACE &&

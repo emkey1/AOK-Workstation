@@ -1110,6 +1110,9 @@ static bool amd64_native_ipc_and_io(struct cpu_state *cpu, qword_t syscall_num,
     case 447: // memfd_secret(flags)
         amd64_syscall_result_dword(cpu, (dword_t) sys_memfd_secret((dword_t) raw_args[0]));
         return true;
+    case 323: // userfaultfd(flags)
+        amd64_syscall_result_dword(cpu, (dword_t) sys_userfaultfd((dword_t) raw_args[0]));
+        return true;
     case 321: // bpf(cmd, attr, size)
         amd64_syscall_result_dword(cpu, (dword_t) sys_bpf_guest((dword_t) raw_args[0],
                 raw_args[1], (dword_t) raw_args[2]));

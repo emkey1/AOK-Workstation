@@ -70,6 +70,7 @@ kernel_src = files(
     'sysvsem.c',
     'memfd.c',
     'memfd_secret.c',
+    'userfaultfd.c',
     'ptrace.c',
 
     'fs.c',

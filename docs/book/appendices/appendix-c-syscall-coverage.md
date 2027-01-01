@@ -13,9 +13,9 @@ so a NULL check passes — editing it changes nothing.
 
 | table | entries | implemented | native dispatch | stubs |
 |---|--:|--:|--:|--:|
-| i386 | 419 | 410 | 0 | 9 |
-| amd64 | 346 | 329 | 8 | 9 |
-| arm64 / riscv64 | 325 | 283 | 10 | 32 |
+| i386 | 420 | 411 | 0 | 9 |
+| amd64 | 347 | 330 | 8 | 9 |
+| arm64 / riscv64 | 325 | 284 | 10 | 31 |
 
 riscv64 shares arm64's table: both are asm-generic ABIs with identical
 numbering (Chapter 7).
@@ -357,6 +357,7 @@ numbering (Chapter 7).
 | 371 | `sys_recvfrom` | implemented |  |
 | 372 | `sys_recvmsg` | implemented |  |
 | 373 | `sys_shutdown` | implemented |  |
+| 374 | `sys_userfaultfd` | implemented |  |
 | 375 | `sys_membarrier` | implemented | membarrier |
 | 376 | `sys_mlock2` | implemented |  |
 | 377 | `sys_copy_file_range` | implemented |  |
@@ -740,6 +741,7 @@ numbering (Chapter 7).
 | 319 | `sys_memfd_create` | implemented |  |
 | 321 | `sys_bpf` | implemented |  |
 | 322 | `sys_execveat` | implemented |  |
+| 323 | `sys_userfaultfd` | implemented |  |
 | 324 | `sys_membarrier` | implemented |  |
 | 325 | `sys_mlock2` | native dispatch | dispatched natively (full-width); entry needed to pass the NULL check |
 | 326 | `sys_copy_file_range` | implemented |  |
@@ -1067,7 +1069,7 @@ numbering (Chapter 7).
 | 279 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 280 | `sys_bpf` | implemented |  |
 | 281 | `sys_execveat` | implemented |  |
-| 282 | `syscall_stub` | stub | returns ENOSYS, logged |
+| 282 | `sys_userfaultfd` | implemented |  |
 | 283 | `syscall_stub_silent` | stub (silent) | returns ENOSYS, not logged |
 | 284 | `sys_mlock2` | native dispatch | dispatched natively (full-width); entry needed to pass the NULL check |
 | 285 | `sys_copy_file_range` | implemented |  |

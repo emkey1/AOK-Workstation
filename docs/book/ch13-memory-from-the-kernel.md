@@ -563,6 +563,28 @@ the first mapping, so each file keeps a list of its live mappings to fill in.
 this memory against `RLIMIT_MEMLOCK`; the manual page and the older kernels do,
 and AOK follows those.
 
+### Which pages were written
+
+A program that keeps a picture, or a garbage collector's heap, wants to know which
+pages it has written since it last looked. Linux 6.7 answers that without stopping
+anyone: a range is registered with a `userfaultfd` for asynchronous write
+protection, and the `PAGEMAP_SCAN` control of `/proc/<pid>/pagemap` lists the
+written pages and protects them again in the same step.
+
+AOK keeps the answer in the page's own entry, in two flags. `P_WATCHED` says the
+page is in a registered range, `P_UNWRITTEN` that it has not been written since it
+was last protected. `P_WRITABLE` is false for an unwritten page, so neither the
+translated code nor a system call gets to write through it without the slow path,
+where the first write takes the flag away and goes on. What unmaps, splits or
+replaces a page does the right thing to the watching by doing nothing. A fork's
+child, and memory that `mremap` moves, start without the flags, as on Linux.
+
+Protecting a page again has to stop the program's threads, because each may have
+its translation cached. A scan therefore starts under the read lock and only takes
+the write lock at the first page that was written: one that finds nothing, which is
+the usual answer, costs nobody anything. `tests/manual/userfaultfd_writes.c` holds
+the answers to Linux 6.12, and has threads write while another asks.
+
 ## 13.13 Closed this cycle: `PROT_EXEC` is now enforced
 
 Through build 555 this was the largest known hole in AOK's memory model, and the
@@ -668,6 +690,7 @@ it is running inside.
 *Anchors:* [kernel/mmap.c](../../kernel/mmap.c) (`mem_growth_refused`,
 `mem_fault_backpressure`), [kernel/memfd.c](../../kernel/memfd.c),
 [kernel/memfd_secret.c](../../kernel/memfd_secret.c),
+[kernel/userfaultfd.c](../../kernel/userfaultfd.c),
 [kernel/swap.c](../../kernel/swap.c), [emu/memory.c](../../emu/memory.c)
 (`swap_evict_frame`, `swap_fault_page_locked`),
 [emu/memory.h](../../emu/memory.h), [emu/tlb.h](../../emu/tlb.h),
