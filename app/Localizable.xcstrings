@@ -4430,6 +4430,7 @@
     },
     "%@ → %@ in %.1f s (%@)." : {
       "comment" : "Video converter result: input size, output size, seconds, details",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -4489,6 +4490,7 @@
     },
     ", about %.0f s left" : {
       "comment" : "Video converter: time remaining; %.0f is seconds",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -4908,6 +4910,7 @@
     },
     "Added to Photos." : {
       "comment" : "Video converter: saved to Photos",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5087,6 +5090,7 @@
     },
     "Also save to Photos" : {
       "comment" : "Video converter: switch label",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5146,6 +5150,7 @@
     },
     "Asks to delete the original video; Photos keeps it in Recently Deleted for 30 days." : {
       "comment" : "Accessibility hint for the video converter's delete-original button",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5205,6 +5210,7 @@
     },
     "Better" : {
       "comment" : "Video converter quality: best picture",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5264,6 +5270,7 @@
     },
     "Cancelling…" : {
       "comment" : "Video converter status",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5443,6 +5450,7 @@
     },
     "Chooses a video from your photo library." : {
       "comment" : "Accessibility hint for the video converter's Photos button",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5802,6 +5810,7 @@
     },
     "Conversion failed: %@" : {
       "comment" : "Video converter error; %@ is the reason",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5861,6 +5870,7 @@
     },
     "Convert" : {
       "comment" : "Video converter: start the conversion",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5920,6 +5930,7 @@
     },
     "Convert Video…" : {
       "comment" : "File context menu action: open the video in the Video Converter",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -5979,6 +5990,7 @@
     },
     "Converting…" : {
       "comment" : "Video converter status",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -6038,6 +6050,7 @@
     },
     "Converting… %.0f%%%@" : {
       "comment" : "Video converter progress; %.0f is the percentage, %@ the time remaining or nothing",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -6097,6 +6110,7 @@
     },
     "Could not read the converted video." : {
       "comment" : "Video converter error",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -6156,6 +6170,7 @@
     },
     "Could not save %@: %@" : {
       "comment" : "Video converter: guest save failed; %1$@ path, %2$@ reason",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -6455,6 +6470,7 @@
     },
     "Delete Original from Photos…" : {
       "comment" : "Video converter button",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -7174,6 +7190,7 @@
     },
     "Files" : {
       "comment" : "Video converter: pick a video from the Files app",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -7293,6 +7310,7 @@
     },
     "Format" : {
       "comment" : "Video converter: codec choice label",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -7352,6 +7370,7 @@
     },
     "Getting the video from Photos…" : {
       "comment" : "Video converter: waiting for Photos (it may download from iCloud)",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -10315,6 +10334,7 @@
     },
     "AOK-Workstation cannot see that video in your library (Settings > Workstation > Photos allows full access). You can delete it in Photos." : {
       "comment" : "Video converter: cannot delete the original",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -10494,6 +10514,7 @@
     },
     "Not added to Photos: %@" : {
       "comment" : "Video converter: Photos save failed; %@ is the reason",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -10553,6 +10574,7 @@
     },
     "Not saved." : {
       "comment" : "Video converter: export cancelled",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -10612,6 +10634,7 @@
     },
     "Not saved: AOK-Workstation may not add to Photos (Settings > Workstation > Photos)." : {
       "comment" : "Video converter: Photos access refused",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -10851,6 +10874,7 @@
     },
     "Original" : {
       "comment" : "Video converter: keep the picture size",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -10910,6 +10934,7 @@
     },
     "Original deleted (it stays in Recently Deleted for 30 days)." : {
       "comment" : "Video converter: original deleted",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -10969,6 +10994,7 @@
     },
     "Photos" : {
       "comment" : "Video converter: pick a video from Photos",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -11028,6 +11054,7 @@
     },
     "Photos did not provide the video." : {
       "comment" : "Video converter: Photos load failed",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -11147,6 +11174,7 @@
     },
     "Quality" : {
       "comment" : "Video converter: quality choice label",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -11206,6 +11234,7 @@
     },
     "Reading…" : {
       "comment" : "Video converter: reading the chosen video",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -11745,6 +11774,7 @@
     },
     "Saved as %@." : {
       "comment" : "Video converter: saved to a guest path; %@ is the path",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -11804,6 +11834,7 @@
     },
     "Saved beside the original as %@." : {
       "comment" : "Video converter: where a guest file's result goes; %@ is the file name",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -11863,6 +11894,7 @@
     },
     "Saved." : {
       "comment" : "Video converter: export finished",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -12342,6 +12374,7 @@
     },
     "Shrinks the picture; a smaller video is never made bigger." : {
       "comment" : "Accessibility hint for the video converter's size choice",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -12526,6 +12559,7 @@
     },
     "Stops the conversion and discards its file." : {
       "comment" : "Accessibility hint for the video converter's Cancel button",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -12585,6 +12619,7 @@
     },
     "The converted video is added to Photos, with the original's date and place. The original stays until you delete it." : {
       "comment" : "Video converter: where a Photos source's result goes",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -12704,6 +12739,7 @@
     },
     "The result is larger than the original: it was already compact. Try a smaller size or quality." : {
       "comment" : "Video converter: output grew",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -13183,6 +13219,7 @@
     },
     "Trades file size against picture quality." : {
       "comment" : "Accessibility hint for the video converter's quality choice",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -13602,6 +13639,7 @@
     },
     "You choose where to save the converted video when it is done." : {
       "comment" : "Video converter: where a Files source's result goes",
+      "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
