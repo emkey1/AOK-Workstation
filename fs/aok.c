@@ -353,7 +353,56 @@ static const char *aokfs_node_basename(enum aokfs_node_kind node) {
     return slash == NULL ? path : slash + 1;
 }
 
-static bool aokfs_lookup_node(const char *path, enum aokfs_node_kind *node_out) {
+// Every path there is, and what the directories among them hold. Nothing here ever
+// changes, so it is made once. Until 2027-01-01 a lookup compared its path with each of
+// some two thousand in turn, for every component of a name, and a directory's every entry
+// was found by going through the whole table again: a native zsh, which looks for its
+// functions when it starts, took four milliseconds more for it.
+struct aokfs_name {
+    const char *path;
+    enum aokfs_node_kind node;
+    dword_t next;               // in its bucket, and 1 more than the index
+    // For a directory, where in aokfs_listed it has what the generated tables put
+    // directly in it: directories first, then files, each in the table's order.
+    dword_t first, count;
+};
+#define AOKFS_BUCKETS 8192
+static struct aokfs_name *aokfs_names;
+static size_t aokfs_name_count;
+static dword_t aokfs_buckets[AOKFS_BUCKETS];
+static enum aokfs_node_kind *aokfs_listed;
+static pthread_once_t aokfs_names_once = PTHREAD_ONCE_INIT;
+
+static struct aokfs_name *aokfs_find(const char *path, size_t len, dword_t *bucket) {
+    dword_t hash = 2166136261u;
+    for (size_t i = 0; i < len; i++)
+        hash = (hash ^ (byte_t) path[i]) * 16777619u;
+    *bucket = (hash ^ hash >> 16) % AOKFS_BUCKETS;
+    for (dword_t at = aokfs_buckets[*bucket]; at != 0; at = aokfs_names[at - 1].next) {
+        struct aokfs_name *name = &aokfs_names[at - 1];
+        if (strncmp(name->path, path, len) == 0 && name->path[len] == '\0')
+            return name;
+    }
+    return NULL;
+}
+
+// The first of two with one path is the one that is found.
+static void aokfs_add(const char *path, enum aokfs_node_kind node) {
+    dword_t bucket;
+    if (aokfs_find(path, strlen(path), &bucket) != NULL)
+        return;
+    struct aokfs_name *name = &aokfs_names[aokfs_name_count++];
+    *name = (struct aokfs_name) {.path = path, .node = node, .next = aokfs_buckets[bucket]};
+    aokfs_buckets[bucket] = (dword_t) aokfs_name_count;
+}
+
+static struct aokfs_name *aokfs_parent(const char *path) {
+    dword_t bucket;
+    const char *slash = strrchr(path, '/');
+    return slash == NULL ? NULL : aokfs_find(path, (size_t) (slash - path), &bucket);
+}
+
+static void aokfs_make_names(void) {
     static const enum aokfs_node_kind nodes[] = {
         aokfs_root,
         aokfs_readme,
@@ -390,73 +439,92 @@ static bool aokfs_lookup_node(const char *path, enum aokfs_node_kind *node_out) 
         aokfs_docs_dir,
         aokfs_native_dir,
     };
+    // Which of the generated tables there are, files and directories.
+    const struct {
+        const struct aokfs_gen_file *files;
+        const char *const *dirs;
+        size_t count;
+        dword_t base;
+    } tables[] = {
+        {.dirs = aokfs_gen_dirs_book, .count = AOKFS_GEN_DIR_COUNT_book, .base = AOKFS_GEN_BOOKDIR_BASE},
+        {.dirs = aokfs_gen_dirs_libs, .count = AOKFS_GEN_DIR_COUNT_libs, .base = AOKFS_GEN_LIBSDIR_BASE},
+        {.files = aokfs_gen_files, .count = AOKFS_GEN_FILE_COUNT, .base = AOKFS_GEN_BASE},
+        {.files = aokfs_gen_files_tools, .count = AOKFS_GEN_FILE_COUNT_tools, .base = AOKFS_GEN_TOOLS_BASE},
+        {.files = aokfs_gen_files_libs, .count = AOKFS_GEN_FILE_COUNT_libs, .base = AOKFS_GEN_LIBS_BASE},
+        {.files = aokfs_gen_files_book, .count = AOKFS_GEN_FILE_COUNT_book, .base = AOKFS_GEN_BOOK_BASE},
+        {.files = aokfs_gen_files_docs, .count = AOKFS_GEN_FILE_COUNT_docs, .base = AOKFS_GEN_DOCS_BASE},
+    };
+    const size_t ntables = sizeof(tables) / sizeof(tables[0]);
 
-    for (size_t i = 0; i < sizeof(nodes) / sizeof(nodes[0]); i++) {
-        enum aokfs_node_kind node = nodes[i];
-        if (strcmp(path, aokfs_node_path(node)) == 0) {
-            *node_out = node;
-            return true;
-        }
-    }
-    // /native/<name>, straight from the registry.
+    size_t generated = 0;
+    for (size_t t = 0; t < ntables; t++)
+        generated += tables[t].count;
+    aokfs_names = calloc(sizeof(nodes) / sizeof(nodes[0]) + native_program_count() + generated, sizeof(*aokfs_names));
+    aokfs_listed = calloc(generated + 1, sizeof(*aokfs_listed));
+    if (aokfs_names == NULL || aokfs_listed == NULL)
+        die("no memory for the names in /AOK");
+
+    for (size_t i = 0; i < sizeof(nodes) / sizeof(nodes[0]); i++)
+        aokfs_add(aokfs_node_path(nodes[i]), nodes[i]);
+    // /native/<name>, straight from the registry. aokfs_node_path's is a buffer of its own.
     for (size_t i = 0; i < native_program_count(); i++) {
-        const struct native_program *prog = native_program_at(i);
-        char candidate[64];
-        snprintf(candidate, sizeof(candidate), "/native/%s", prog->name);
-        if (strcmp(path, candidate) == 0) {
-            *node_out = (enum aokfs_node_kind) (AOKFS_NATIVE_BASE + i);
-            return true;
+        enum aokfs_node_kind node = (enum aokfs_node_kind) (AOKFS_NATIVE_BASE + i);
+        char *path = strdup(aokfs_node_path(node));
+        if (path == NULL)
+            die("no memory for the names in /AOK");
+        aokfs_add(path, node);
+    }
+#define TABLE_PATH(t, i) (tables[t].files != NULL ? tables[t].files[i].path : tables[t].dirs[i])
+    for (size_t t = 0; t < ntables; t++)
+        for (size_t i = 0; i < tables[t].count; i++)
+            aokfs_add(TABLE_PATH(t, i), (enum aokfs_node_kind) (tables[t].base + i));
+
+    // How many each directory has, where each one's begin, and then which they are.
+    for (size_t t = 0; t < ntables; t++) {
+        for (size_t i = 0; i < tables[t].count; i++) {
+            struct aokfs_name *dir = aokfs_parent(TABLE_PATH(t, i));
+            if (dir != NULL)
+                dir->count++;
         }
     }
-    // Generated /tests/* files.
-    for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT; i++) {
-        if (strcmp(path, aokfs_gen_files[i].path) == 0) {
-            *node_out = (enum aokfs_node_kind) (AOKFS_GEN_BASE + i);
-            return true;
+    dword_t first = 0;
+    for (size_t i = 0; i < aokfs_name_count; i++) {
+        aokfs_names[i].first = first;
+        first += aokfs_names[i].count;
+        aokfs_names[i].count = 0;
+    }
+    for (size_t t = 0; t < ntables; t++) {
+        for (size_t i = 0; i < tables[t].count; i++) {
+            struct aokfs_name *dir = aokfs_parent(TABLE_PATH(t, i));
+            if (dir != NULL)
+                aokfs_listed[dir->first + dir->count++] = (enum aokfs_node_kind) (tables[t].base + i);
         }
     }
-    // Generated /tools/* files.
-    for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT_tools; i++) {
-        if (strcmp(path, aokfs_gen_files_tools[i].path) == 0) {
-            *node_out = (enum aokfs_node_kind) (AOKFS_GEN_TOOLS_BASE + i);
-            return true;
-        }
-    }
-    // Generated /native/libs/* files, and the directories derived from their
-    // paths. Files first: a name cannot be both, and the file table is the
-    // one with the data.
-    for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT_libs; i++) {
-        if (strcmp(path, aokfs_gen_files_libs[i].path) == 0) {
-            *node_out = (enum aokfs_node_kind) (AOKFS_GEN_LIBS_BASE + i);
-            return true;
-        }
-    }
-    for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT_book; i++) {
-        if (strcmp(path, aokfs_gen_files_book[i].path) == 0) {
-            *node_out = (enum aokfs_node_kind) (AOKFS_GEN_BOOK_BASE + i);
-            return true;
-        }
-    }
-    for (size_t i = 0; i < AOKFS_GEN_DIR_COUNT_book; i++) {
-        if (strcmp(path, aokfs_gen_dirs_book[i]) == 0) {
-            *node_out = (enum aokfs_node_kind) (AOKFS_GEN_BOOKDIR_BASE + i);
-            return true;
-        }
-    }
-    for (size_t i = 0; i < AOKFS_GEN_DIR_COUNT_libs; i++) {
-        if (strcmp(path, aokfs_gen_dirs_libs[i]) == 0) {
-            *node_out = (enum aokfs_node_kind) (AOKFS_GEN_LIBSDIR_BASE + i);
-            return true;
-        }
-    }
-    // Generated /docs/* files.
-    for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT_docs; i++) {
-        if (strcmp(path, aokfs_gen_files_docs[i].path) == 0) {
-            *node_out = (enum aokfs_node_kind) (AOKFS_GEN_DOCS_BASE + i);
-            return true;
-        }
-    }
-    return false;
+#undef TABLE_PATH
+}
+
+static bool aokfs_lookup_node(const char *path, enum aokfs_node_kind *node_out) {
+    dword_t bucket;
+    pthread_once(&aokfs_names_once, aokfs_make_names);
+    const struct aokfs_name *name = aokfs_find(path, strlen(path), &bucket);
+    if (name == NULL)
+        return false;
+    *node_out = name->node;
+    return true;
+}
+
+// What the generated tables have directly in this directory: number WANT of it, or false
+// and how many there are.
+static bool aokfs_listed_in(enum aokfs_node_kind dir, size_t want, enum aokfs_node_kind *child, size_t *count) {
+    dword_t bucket;
+    pthread_once(&aokfs_names_once, aokfs_make_names);
+    const char *path = aokfs_node_path(dir);
+    const struct aokfs_name *name = aokfs_find(path, strlen(path), &bucket);
+    *count = name == NULL ? 0 : name->count;
+    if (want >= *count)
+        return false;
+    *child = aokfs_listed[name->first + want];
+    return true;
 }
 
 static const char *aokfs_symlink_target(enum aokfs_node_kind node, size_t *size_out) {
@@ -1168,6 +1236,7 @@ static off_t_ aokfs_lseek(struct fd *fd, off_t_ off, int whence) {
 static int aokfs_readdir(struct fd *fd, struct dir_entry *entry) {
     enum aokfs_node_kind node = aokfs_decode_node(fd->fs_data);
     enum aokfs_node_kind child;
+    size_t listed;
 
     // A derived /native/libs directory, handled before the switch because the
     // node is an index into a generated table rather than an enum constant a
@@ -1175,64 +1244,10 @@ static int aokfs_readdir(struct fd *fd, struct dir_entry *entry) {
     // subdirectories, then the files that sit directly in this directory.
     // Both tables are sorted, so the order is stable between calls and a
     // reader part way through does not see an entry twice.
-    if (aokfs_node_is_gen_bookdir(node)) {
-        const char *base = aokfs_node_path(node);
-        size_t blen = strlen(base);
-        size_t want = (size_t) fd->offset++;
-        size_t seen = 0;
-        for (size_t i = 0; i < AOKFS_GEN_DIR_COUNT_book; i++) {
-            const char *d = aokfs_gen_dirs_book[i];
-            if (strncmp(d, base, blen) != 0 || d[blen] != '/')
-                continue;
-            if (strchr(d + blen + 1, '/') != NULL)
-                continue;                       // a grandchild, not a child
-            if (seen++ == want) {
-                child = (enum aokfs_node_kind) (AOKFS_GEN_BOOKDIR_BASE + i);
-                goto emit;
-            }
-        }
-        for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT_book; i++) {
-            const char *f = aokfs_gen_files_book[i].path;
-            if (strncmp(f, base, blen) != 0 || f[blen] != '/')
-                continue;
-            if (strchr(f + blen + 1, '/') != NULL)
-                continue;
-            if (seen++ == want) {
-                child = (enum aokfs_node_kind) (AOKFS_GEN_BOOK_BASE + i);
-                goto emit;
-            }
-        }
-        return 0;
-    }
-
-    if (aokfs_node_is_gen_libsdir(node)) {
-        const char *base = aokfs_node_path(node);
-        size_t blen = strlen(base);
-        size_t want = (size_t) fd->offset++;
-        size_t seen = 0;
-        for (size_t i = 0; i < AOKFS_GEN_DIR_COUNT_libs; i++) {
-            const char *d = aokfs_gen_dirs_libs[i];
-            if (strncmp(d, base, blen) != 0 || d[blen] != '/')
-                continue;
-            if (strchr(d + blen + 1, '/') != NULL)
-                continue;                       // a grandchild, not a child
-            if (seen++ == want) {
-                child = (enum aokfs_node_kind) (AOKFS_GEN_LIBSDIR_BASE + i);
-                goto emit;
-            }
-        }
-        for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT_libs; i++) {
-            const char *f = aokfs_gen_files_libs[i].path;
-            if (strncmp(f, base, blen) != 0 || f[blen] != '/')
-                continue;
-            if (strchr(f + blen + 1, '/') != NULL)
-                continue;
-            if (seen++ == want) {
-                child = (enum aokfs_node_kind) (AOKFS_GEN_LIBS_BASE + i);
-                goto emit;
-            }
-        }
-        return 0;
+    if (aokfs_node_is_gen_bookdir(node) || aokfs_node_is_gen_libsdir(node)) {
+        if (!aokfs_listed_in(node, (size_t) fd->offset++, &child, &listed))
+            return 0;
+        goto emit;
     }
 
     switch (node) {
@@ -1335,52 +1350,19 @@ static int aokfs_readdir(struct fd *fd, struct dir_entry *entry) {
                 child = tools_fixed[want];
                 break;
             }
-            size_t skip = want - nfixed;
-            const char *prefix = "/tools/";
-            size_t plen = strlen(prefix);
-            size_t seen = 0;
-            bool found = false;
-            for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT_tools; i++) {
-                const char *p = aokfs_gen_files_tools[i].path;
-                if (strncmp(p, prefix, plen) != 0 || strchr(p + plen, '/') != NULL)
-                    continue;
-                if (seen++ == skip) {
-                    child = (enum aokfs_node_kind) (AOKFS_GEN_TOOLS_BASE + i);
-                    found = true;
-                    break;
-                }
-            }
-            if (!found)
+            if (!aokfs_listed_in(node, want - nfixed, &child, &listed))
                 return 0;
             break;
         }
         case aokfs_tools_ktop_dir:
         case aokfs_tools_pixman_dir:
         case aokfs_tools_crypto_dir:
-        case aokfs_tools_wayland_dir: {
-            // One /tools/<name>/ subdirectory: the same generated-table scan
-            // /tools itself does, but rooted at this node's own path, so a new
-            // subdirectory needs no code here beyond its case label.
-            const char *base = aokfs_node_path(node);
-            size_t blen = strlen(base);
-            size_t want = (size_t) fd->offset++;
-            size_t seen = 0;
-            bool found = false;
-            for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT_tools; i++) {
-                const char *p = aokfs_gen_files_tools[i].path;
-                if (strncmp(p, base, blen) != 0 || p[blen] != '/' ||
-                        strchr(p + blen + 1, '/') != NULL)
-                    continue;
-                if (seen++ == want) {
-                    child = (enum aokfs_node_kind) (AOKFS_GEN_TOOLS_BASE + i);
-                    found = true;
-                    break;
-                }
-            }
-            if (!found)
+        case aokfs_tools_wayland_dir:
+            // One /tools/<name>/ subdirectory, which has only what the table has for it, so
+            // a new one needs no code here beyond its case label.
+            if (!aokfs_listed_in(node, (size_t) fd->offset++, &child, &listed))
                 return 0;
             break;
-        }
         case aokfs_docs_dir: {
             // The doc files themselves, which are flat, and then `book` --
             // the one subdirectory, whose node comes from the book table's own
@@ -1406,28 +1388,11 @@ static int aokfs_readdir(struct fd *fd, struct dir_entry *entry) {
             // Generated files that belong DIRECTLY to this directory (one
             // path component past the prefix), then — for /tests itself —
             // the subdirectories.
-            const char *prefix = node == aokfs_tests_dir ? "/tests/"
-                               : node == aokfs_tests_x86_dir ? "/tests/x86/"
-                               : node == aokfs_tests_arm64_dir ? "/tests/arm64/"
-                               : "/tests/riscv64/";
-            size_t plen = strlen(prefix);
             size_t want = (size_t) fd->offset++;
-            size_t seen = 0;
-            bool found = false;
-            for (size_t i = 0; i < AOKFS_GEN_FILE_COUNT; i++) {
-                const char *p = aokfs_gen_files[i].path;
-                if (strncmp(p, prefix, plen) != 0 || strchr(p + plen, '/') != NULL)
-                    continue;
-                if (seen++ == want) {
-                    child = (enum aokfs_node_kind) (AOKFS_GEN_BASE + i);
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
+            if (!aokfs_listed_in(node, want, &child, &listed)) {
                 if (node != aokfs_tests_dir)
                     return 0;
-                switch (want - seen) {
+                switch (want - listed) {
                     case 0: child = aokfs_tests_audio_dir; break;
                     case 1: child = aokfs_tests_x86_dir; break;
                     case 2: child = aokfs_tests_arm64_dir; break;

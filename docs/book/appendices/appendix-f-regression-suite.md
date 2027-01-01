@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-938 C programs in `tests/manual/`, of which **870 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+939 C programs in `tests/manual/`, of which **871 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -388,6 +388,7 @@ does not say what it is for.
 | `native_stdio_lock.c` | yes | native_stdio_lock.c — regression lock for the orphaned-stdio-lock wedge (second instance of the 1d8eaae0d class, found 2026-08-27 as "terminal... |
 | `native_stty.c` | yes | native_stty.c -- SmallCLUE's stty against GNU coreutils 9's answers. |
 | `native_tar_quoting.c` | yes | native_tar_quoting.c -- SmallCLUE's tar names against GNU tar 1.35's. |
+| `native_two_at_once.c` | yes | A program that is built in is a function in the app's own process, run on a thread for each terminal that has it open. What it keeps in globals... |
 | `native_tz_roots.c` | yes | native_tz_roots.c -- native programs read their own time zone, whatever another native program read a moment before. |
 | `native_wait_state.c` | yes | A native program that waits is asleep to /proc/<pid>/stat, and so to ps, top and the load average, whatever it waits for. |
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
