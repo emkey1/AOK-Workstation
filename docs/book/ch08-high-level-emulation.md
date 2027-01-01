@@ -181,10 +181,20 @@ The rest follows:
   reads. Until build 583 two functions got it wrong. `strcat` had written over the
   end of the string by then, so the second attempt found an older end further on and
   appended there; an overlapping `memmove` read bytes it had already moved. Both now
-  reach every page before they write the first byte (`hle_reach`), which holds to the
+  reach every page before they write the first byte (`hle_ready`), which holds to the
   end of the call because the thread has the address space's lock for reading. It was
   found as a test of `less` that failed once in 150 runs, when the stack happened to
   put a string across a host page (`tests/manual/string_calls_restarted.c`).
+
+  Running again from the entry was also slow, and nobody had looked: a fault for every
+  16 KB, and all that was copied so far copied once more after each. The time went with
+  the square of the size, 3.3 s for 64 MB after a fork where plain emulation took 17 ms.
+  So a function that stops now leaves word of how far it was (`struct hle_at`), and goes
+  on from there, in 10 ms. It may do that **only if nothing ran in between**. A handler
+  can change what was copied already and jump away, and the same call made again is a
+  new call. The mark is therefore dropped when the thread enters guest code anywhere but
+  at the function's entry (`hle_run_begins`), and when its arguments or its return
+  address are not the same.
 
 That list is the shape of every safe fast path in this system: define the
 contract narrowly, make the fallback the correct implementation, and enumerate

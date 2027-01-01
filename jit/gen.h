@@ -189,5 +189,7 @@ void gen_raw(struct gen_state *state, unsigned long word);
 // must skip per-instruction translation and go straight to gen_end.
 bool hle_try_emit(struct gen_state *state, struct tlb *tlb, guest_addr_t ip,
         enum guest_abi abi);
+// This thread runs guest code again, and one of those stopped halfway (current->hle_again).
+void hle_run_begins(struct cpu_state *cpu);
 
 #endif

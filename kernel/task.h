@@ -99,6 +99,8 @@ struct pid_namespace;
 struct net_namespace;
 struct task {
     enum guest_abi abi;
+    // A libc function of jit/hle.c stopped halfway at a page, and may go on from there.
+    bool hle_again;
     // Ticks since boot when this task was created -- /proc/<pid>/stat field 22
     // (starttime), which was hardcoded 0. It is the only source for a
     // process's age: ps -o etime, ps -o lstart and top's uptime column are all

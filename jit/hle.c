@@ -26,7 +26,9 @@
 //   musl's behavior; sign-compatible with any conforming caller of glibc's).
 // - A fault mid-operation delivers a guest SIGSEGV with pc rewound to the
 //   function entry, as if the first instruction had faulted. Partial writes
-//   may have happened -- same as real hardware faulting mid-memcpy.
+//   may have happened -- same as real hardware faulting mid-memcpy. When the
+//   kernel makes the page ready instead, the function runs again and goes on
+//   from there (struct hle_at).
 //
 // The fingerprint table lives in hle-table.inc: glibc entries come from
 // tools/hle_fingerprint_guest.c run inside the guest (dlsym resolves the
@@ -1086,9 +1088,25 @@ bool hle_try_emit(struct gen_state *UNUSED(state), struct tlb *UNUSED(tlb),
 // stores are simply invisible to it -- acceptable, and HLE is off by default
 // anyway.
 
-// The guest pc the fault path rewinds, which hle_call sets from its fn word
-// rather than sniffing cpu state.
-static __thread qword_t *hle_pc;
+// How far a function had got when it met a page that was not ready. After a fork that
+// is every page it writes, one host page after another, and from the start each time a
+// copy of 64 MB took three seconds. So it is told, when it runs again, where it was.
+// Only when it does so at once: whatever ran in between, a signal's handler or a
+// debugger's step, may have changed what is behind it, and may never come back.
+struct hle_at {
+    unsigned phase;     // of a function that does one thing after another
+    uint64_t n;         // bytes done of it
+    uint64_t len[2];    // what the phases before found
+    guest_addr_t last;  // the last match so far, 0 for none
+};
+static __thread struct {
+    // (One variable, as each costs a call to find on Darwin.)
+    qword_t *pc;        // the guest's, which the fault path rewinds: hle_call sets it
+    bool armed;         // and then current->hle_again is set
+    guest_addr_t entry_ip;
+    qword_t args[3], ret_addr;
+    struct hle_at at;   // all zero unless armed
+} hle_left;
 
 static bool hle_fault(struct cpu_state *cpu, struct tlb *tlb,
         guest_addr_t entry_ip, bool was_write) {
@@ -1096,8 +1114,25 @@ static bool hle_fault(struct cpu_state *cpu, struct tlb *tlb,
     cpu->segfault_was_write = was_write;
     // Rewind to the function entry: the fault is reported as if the first
     // instruction of the function had taken it.
-    *hle_pc = entry_ip;
+    *hle_left.pc = entry_ip;
     return false;
+}
+
+static bool hle_stop(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
+        bool was_write, struct hle_at *at, uint64_t done) {
+    at->n = done;
+    return hle_fault(cpu, tlb, entry_ip, was_write);
+}
+
+// The thread is about to run guest code, with something left (cpu_run_to_interrupt).
+void hle_run_begins(struct cpu_state *cpu) {
+    const enum guest_abi abi = current->abi;
+    const guest_addr_t pc = abi == GUEST_ABI_ARM64 ? cpu->arm64_pc :
+        abi == GUEST_ABI_RISCV64 ? cpu->riscv64_pc : cpu->ppc64_pc;
+    if (!hle_left.armed || pc != hle_left.entry_ip) {
+        current->hle_again = hle_left.armed = false;
+        hle_left.at = (struct hle_at) {0};
+    }
 }
 
 // Bytes from addr to the end of its page.
@@ -1105,43 +1140,54 @@ static inline uint64_t hle_to_page_end(guest_addr_t addr) {
     return PAGE_SIZE - (addr & (PAGE_SIZE - 1));
 }
 
-// Every page of n bytes at addr can be read, or written. After a fault the function
-// runs again from its start (hle_fault), and what it wrote before the fault is there
-// by then. One that would read that back, as the end of a string or as the source of
-// an overlapping copy, has to have its faults before it writes: this is how. It holds
-// until the call is over, as the thread has the address space's lock for reading.
-static bool hle_reach(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t addr, uint64_t n, bool write) {
-    while (n > 0) {
-        if ((write ? __tlb_write_ptr(tlb, addr) : __tlb_read_ptr(tlb, addr)) == NULL)
-            return hle_fault(cpu, tlb, entry_ip, write);
-        uint64_t span = hle_to_page_end(addr);
-        if (span > n) span = n;
-        addr += span; n -= span;
-    }
+// Every page of n bytes at src can be read, and at dst written. After a fault the
+// function may run again from its start, and what it wrote before the fault is there by
+// then. One that would read that back, as the end of a string or as the source of an
+// overlapping copy, has to have its faults before it writes: this is how. It holds
+// until the call is over, as the thread has the address space's lock for reading; that
+// was let go of for a fault, so then all of them are looked at once more.
+static bool hle_ready(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
+        guest_addr_t dst, guest_addr_t src, uint64_t n, struct hle_at *at) {
+    bool whole;
+    do {
+        uint64_t done = at->n;
+        whole = done == 0;
+        while (done < n) {
+            if (__tlb_read_ptr(tlb, src + done) == NULL)
+                return hle_stop(cpu, tlb, entry_ip, false, at, done);
+            if (__tlb_write_ptr(tlb, dst + done) == NULL)
+                return hle_stop(cpu, tlb, entry_ip, true, at, done);
+            uint64_t sp = hle_to_page_end(src + done), dp = hle_to_page_end(dst + done);
+            done += sp < dp ? sp : dp;
+        }
+        at->n = 0;
+    } while (!whole);
     return true;
 }
 
 static bool hle_copy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t dst, guest_addr_t src, uint64_t n) {
+        guest_addr_t dst, guest_addr_t src, uint64_t n, struct hle_at *at) {
     if (dst == src || n == 0)
         return true;
     // One span is written in one go, after both of its pages were reached.
     if (dst < src + n && src < dst + n && (n > hle_to_page_end(src) || n > hle_to_page_end(dst)) &&
-            (!hle_reach(cpu, tlb, entry_ip, src, n, false) || !hle_reach(cpu, tlb, entry_ip, dst, n, true)))
+            !hle_ready(cpu, tlb, entry_ip, dst, src, n, at))
         return false;
+    const uint64_t all = n;
+    n -= at->n;
     if (dst < src || src + n <= dst) {
         // Forward: safe when dst is below src or the ranges don't overlap. A
         // span may still overlap itself, hence memmove and not memcpy.
+        src += at->n; dst += at->n;
         while (n > 0) {
             uint64_t span = n;
             uint64_t sp = hle_to_page_end(src), dp = hle_to_page_end(dst);
             if (span > sp) span = sp;
             if (span > dp) span = dp;
             void *sh = __tlb_read_ptr(tlb, src);
-            if (sh == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+            if (sh == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, all - n);
             void *dh = __tlb_write_ptr(tlb, dst);
-            if (dh == NULL) return hle_fault(cpu, tlb, entry_ip, true);
+            if (dh == NULL) return hle_stop(cpu, tlb, entry_ip, true, at, all - n);
             memmove(dh, sh, span);
             src += span; dst += span; n -= span;
         }
@@ -1157,24 +1203,27 @@ static bool hle_copy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_
             uint64_t span = n;
             if (span > so) span = so;
             if (span > doff) span = doff;
-            s -= span; d -= span; n -= span;
+            s -= span; d -= span;
             void *sh = __tlb_read_ptr(tlb, s);
-            if (sh == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+            if (sh == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, all - n);
             void *dh = __tlb_write_ptr(tlb, d);
-            if (dh == NULL) return hle_fault(cpu, tlb, entry_ip, true);
+            if (dh == NULL) return hle_stop(cpu, tlb, entry_ip, true, at, all - n);
             memmove(dh, sh, span);
+            n -= span;
         }
     }
     return true;
 }
 
 static bool hle_set(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t dst, uint8_t c, uint64_t n) {
+        guest_addr_t dst, uint8_t c, uint64_t n, struct hle_at *at) {
+    const uint64_t all = n;
+    dst += at->n; n -= at->n;
     while (n > 0) {
         uint64_t span = n, dp = hle_to_page_end(dst);
         if (span > dp) span = dp;
         void *dh = __tlb_write_ptr(tlb, dst);
-        if (dh == NULL) return hle_fault(cpu, tlb, entry_ip, true);
+        if (dh == NULL) return hle_stop(cpu, tlb, entry_ip, true, at, all - n);
         memset(dh, c, span);
         dst += span; n -= span;
     }
@@ -1182,8 +1231,8 @@ static bool hle_set(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_i
 }
 
 static bool hle_strlen(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t s, uint64_t *len_out) {
-    uint64_t len = 0;
+        guest_addr_t s, uint64_t *len_out, struct hle_at *at) {
+    uint64_t len = at->n;
     for (;;) {
         // Scan one page at a time (never touching the next page until the
         // current one has no NUL -- matches what a page-aligned vector strlen
@@ -1191,7 +1240,7 @@ static bool hle_strlen(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entr
         // doesn't spuriously fault).
         uint64_t span = hle_to_page_end(s + len);
         const uint8_t *p = __tlb_read_ptr(tlb, s + len);
-        if (p == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (p == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, len);
         const uint8_t *nul = memchr(p, 0, span);
         if (nul != NULL) {
             *len_out = len + (uint64_t) (nul - p);
@@ -1202,15 +1251,17 @@ static bool hle_strlen(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entr
 }
 
 static bool hle_cmp(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t a, guest_addr_t b, uint64_t n, int64_t *res_out) {
+        guest_addr_t a, guest_addr_t b, uint64_t n, int64_t *res_out, struct hle_at *at) {
+    const uint64_t all = n;
+    a += at->n; b += at->n; n -= at->n;
     while (n > 0) {
         uint64_t span = n, ap = hle_to_page_end(a), bp = hle_to_page_end(b);
         if (span > ap) span = ap;
         if (span > bp) span = bp;
         const uint8_t *ah = __tlb_read_ptr(tlb, a);
-        if (ah == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (ah == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, all - n);
         const uint8_t *bh = __tlb_read_ptr(tlb, b);
-        if (bh == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (bh == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, all - n);
         if (memcmp(ah, bh, span) != 0) {
             for (uint64_t i = 0; i < span; i++) {
                 if (ah[i] != bh[i]) {
@@ -1231,17 +1282,18 @@ static bool hle_cmp(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_i
 // only guarantees the sign, which every conforming caller relies on). For
 // strncmp, `limit` bounds the comparison; strcmp passes ~0.
 static bool hle_strcmp(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t a, guest_addr_t b, uint64_t limit, int64_t *res_out) {
-    uint64_t done = 0;
+        guest_addr_t a, guest_addr_t b, uint64_t limit, int64_t *res_out, struct hle_at *at) {
+    uint64_t done = at->n;
+    a += done; b += done;
     while (done < limit) {
         uint64_t span = limit - done;
         uint64_t ap = hle_to_page_end(a), bp = hle_to_page_end(b);
         if (span > ap) span = ap;
         if (span > bp) span = bp;
         const uint8_t *ah = __tlb_read_ptr(tlb, a);
-        if (ah == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (ah == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, done);
         const uint8_t *bh = __tlb_read_ptr(tlb, b);
-        if (bh == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (bh == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, done);
         for (uint64_t i = 0; i < span; i++) {
             if (ah[i] != bh[i]) {
                 *res_out = (int64_t) ah[i] - (int64_t) bh[i];
@@ -1263,8 +1315,10 @@ static bool hle_strcmp(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entr
 // behavior). Returns the guest address of the match, or 0 for "not found".
 // strchr never reads past the NUL (matches a page-safe vector strchr).
 static bool hle_chr(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t s, uint8_t c, uint64_t n, bool is_str, guest_addr_t *res_out) {
-    uint64_t done = 0;
+        guest_addr_t s, uint8_t c, uint64_t n, bool is_str, guest_addr_t *res_out,
+        struct hle_at *at) {
+    uint64_t done = at->n;
+    s += done;
     for (;;) {
         if (!is_str && done >= n) {
             *res_out = 0;
@@ -1274,7 +1328,7 @@ static bool hle_chr(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_i
         if (!is_str && span > n - done)
             span = n - done;
         const uint8_t *p = __tlb_read_ptr(tlb, s);
-        if (p == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (p == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, done);
         for (uint64_t i = 0; i < span; i++) {
             if (p[i] == c) {
                 *res_out = s + i;
@@ -1296,9 +1350,13 @@ static bool hle_chr(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_i
 // strncpy NUL-fill of the tail. Result (end address) is returned via end_out.
 static bool hle_stpcpy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
         guest_addr_t dst, guest_addr_t src, uint64_t limit, bool pad,
-        guest_addr_t *end_out) {
-    guest_addr_t d = dst, s = src;
-    uint64_t copied = 0;
+        guest_addr_t *end_out, struct hle_at *at) {
+    if (at->phase != 0) {   // in the fill, which is by now all that is left
+        *end_out = dst + at->len[0];
+        return hle_set(cpu, tlb, entry_ip, *end_out + 1, 0, limit - at->len[0] - 1, at);
+    }
+    uint64_t copied = at->n;
+    guest_addr_t d = dst + copied, s = src + copied;
     for (;;) {
         if (copied == limit) { // strncpy hit n with no NUL: no terminator written
             *end_out = d;
@@ -1309,9 +1367,9 @@ static bool hle_stpcpy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entr
         if (span > dspan) span = dspan;
         if (span > limit - copied) span = limit - copied;
         const uint8_t *sh = __tlb_read_ptr(tlb, s);
-        if (sh == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (sh == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, copied);
         uint8_t *dh = __tlb_write_ptr(tlb, d);
-        if (dh == NULL) return hle_fault(cpu, tlb, entry_ip, true);
+        if (dh == NULL) return hle_stop(cpu, tlb, entry_ip, true, at, copied);
         const uint8_t *nul = memchr(sh, 0, span);
         uint64_t take = nul != NULL ? (uint64_t) (nul - sh) + 1 : span;
         memcpy(dh, sh, take);
@@ -1320,8 +1378,12 @@ static bool hle_stpcpy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entr
             if (pad) {                              // strncpy: zero-fill to limit
                 guest_addr_t pd = d + take;
                 uint64_t rem = limit - (copied + take);
-                if (!hle_set(cpu, tlb, entry_ip, pd, 0, rem))
+                at->n = 0;
+                if (!hle_set(cpu, tlb, entry_ip, pd, 0, rem, at)) {
+                    at->phase = 1;
+                    at->len[0] = *end_out - dst;
                     return false;
+                }
             }
             return true;
         }
@@ -1330,32 +1392,35 @@ static bool hle_stpcpy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entr
 }
 
 static bool hle_strrchr(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t s, uint8_t c, guest_addr_t *res_out) {
-    guest_addr_t last = 0; bool found = false;
+        guest_addr_t s, uint8_t c, guest_addr_t *res_out, struct hle_at *at) {
+    guest_addr_t last = at->last;
+    uint64_t done = at->n;
+    s += done;
     for (;;) {
         uint64_t span = hle_to_page_end(s);
         const uint8_t *p = __tlb_read_ptr(tlb, s);
-        if (p == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (p == NULL) return at->last = last, hle_stop(cpu, tlb, entry_ip, false, at, done);
         for (uint64_t i = 0; i < span; i++) {
-            if (p[i] == c) { last = s + i; found = true; }
+            if (p[i] == c) last = s + i;
             if (p[i] == 0) { // include the NUL as a candidate when c==0
-                if (c == 0) { last = s + i; found = true; }
-                *res_out = found ? last : 0;
+                if (c == 0) last = s + i;
+                *res_out = last;
                 return true;
             }
         }
-        s += span;
+        s += span; done += span;
     }
 }
 
 static bool hle_strnlen(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t s, uint64_t maxlen, uint64_t *len_out) {
-    uint64_t len = 0;
+        guest_addr_t s, uint64_t maxlen, uint64_t *len_out,
+        struct hle_at *at) {
+    uint64_t len = at->n;
     while (len < maxlen) {
         uint64_t span = hle_to_page_end(s + len);
         if (span > maxlen - len) span = maxlen - len;
         const uint8_t *p = __tlb_read_ptr(tlb, s + len);
-        if (p == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (p == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, len);
         const uint8_t *nul = memchr(p, 0, span);
         if (nul != NULL) { *len_out = len + (uint64_t) (nul - p); return true; }
         len += span;
@@ -1364,23 +1429,69 @@ static bool hle_strnlen(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t ent
     return true;
 }
 
+// strcat and strncat (limit: ~0 and n): the strings' lengths, then what makes dst's end
+// go away, and that with its pages ready.
+static bool hle_strcat(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
+        guest_addr_t dst, guest_addr_t src, uint64_t limit, struct hle_at *at) {
+    unsigned phase = at->phase;
+    uint64_t dlen = at->len[0], n = at->len[1];
+    if (phase == 0) {
+        if (!hle_strlen(cpu, tlb, entry_ip, dst, &dlen, at))
+            return false;
+        at->n = 0;
+        phase = 1;
+    }
+    bool ok = true;
+    if (phase == 1) {
+        if ((ok = hle_strnlen(cpu, tlb, entry_ip, src, limit, &n, at))) {
+            at->n = 0;
+            phase = 2;
+        }
+    }
+    const guest_addr_t end = dst + dlen;
+    if (ok && n < hle_to_page_end(end) && n <= hle_to_page_end(src)) {
+        // One span, as nearly always.
+        const void *sh = n == 0 ? "" : __tlb_read_ptr(tlb, src);
+        uint8_t *dh = sh == NULL ? NULL : __tlb_write_ptr(tlb, end);
+        if (dh != NULL) {
+            memmove(dh, sh, n);
+            dh[n] = 0;
+            return true;
+        }
+        ok = hle_fault(cpu, tlb, entry_ip, sh != NULL);
+    } else if (ok) {
+        ok = hle_ready(cpu, tlb, entry_ip, end, src, n, at);
+        if (ok && __tlb_write_ptr(tlb, end + n) == NULL)
+            ok = hle_fault(cpu, tlb, entry_ip, true);
+        if (ok && hle_copy(cpu, tlb, entry_ip, end, src, n, at) &&
+                hle_set(cpu, tlb, entry_ip, end + n, 0, 1, at))
+            return true;
+    }
+    at->phase = phase;
+    at->len[0] = dlen;
+    at->len[1] = n;
+    return false;
+}
+
 // memrchr: last occurrence of c in n bytes. Must examine all n bytes; scan
 // each page span with the native memrchr-free approach (walk forward tracking
 // the last match -- one native pass per span, cache-friendly).
 static bool hle_memrchr(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t s, uint8_t c, uint64_t n, guest_addr_t *res_out) {
-    guest_addr_t last = 0; bool found = false;
-    uint64_t done = 0;
+        guest_addr_t s, uint8_t c, uint64_t n, guest_addr_t *res_out,
+        struct hle_at *at) {
+    guest_addr_t last = at->last;
+    uint64_t done = at->n;
+    s += done;
     while (done < n) {
         uint64_t span = hle_to_page_end(s);
         if (span > n - done) span = n - done;
         const uint8_t *p = __tlb_read_ptr(tlb, s);
-        if (p == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (p == NULL) return at->last = last, hle_stop(cpu, tlb, entry_ip, false, at, done);
         for (uint64_t i = 0; i < span; i++)
-            if (p[i] == c) { last = s + i; found = true; }
+            if (p[i] == c) last = s + i;
         s += span; done += span;
     }
-    *res_out = found ? last : 0;
+    *res_out = last;
     return true;
 }
 
@@ -1388,14 +1499,16 @@ static bool hle_memrchr(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t ent
 // so the scan finds it before running off into unmapped memory (a fault here
 // means the guarantee was violated, i.e. a genuine guest bug -> guest SIGSEGV).
 static bool hle_rawmemchr(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
-        guest_addr_t s, uint8_t c, guest_addr_t *res_out) {
+        guest_addr_t s, uint8_t c, guest_addr_t *res_out, struct hle_at *at) {
+    uint64_t done = at->n;
+    s += done;
     for (;;) {
         uint64_t span = hle_to_page_end(s);
         const uint8_t *p = __tlb_read_ptr(tlb, s);
-        if (p == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (p == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, done);
         const uint8_t *hit = memchr(p, c, span);
         if (hit != NULL) { *res_out = s + (uint64_t) (hit - p); return true; }
-        s += span;
+        s += span; done += span;
     }
 }
 
@@ -1424,15 +1537,15 @@ static bool hle_build_set(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t e
 // NULL) instead returns the address of the first set member, or 0.
 static bool hle_spn(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
         guest_addr_t s, guest_addr_t set_str, bool want_in_set,
-        uint64_t *len_out, guest_addr_t *ptr_out) {
+        uint64_t *len_out, guest_addr_t *ptr_out, struct hle_at *at) {
     bool set[256];
     if (!hle_build_set(cpu, tlb, entry_ip, set_str, set))
         return false;
-    guest_addr_t cur = s;
+    guest_addr_t cur = s + at->n;
     for (;;) {
         uint64_t span = hle_to_page_end(cur);
         const uint8_t *p = __tlb_read_ptr(tlb, cur);
-        if (p == NULL) return hle_fault(cpu, tlb, entry_ip, false);
+        if (p == NULL) return hle_stop(cpu, tlb, entry_ip, false, at, cur - s);
         for (uint64_t i = 0; i < span; i++) {
             bool member = set[p[i]];
             // strspn stops at first non-member (also at NUL, which is a
@@ -1618,24 +1731,34 @@ int hle_call(struct cpu_state *cpu, struct tlb *tlb, unsigned long fn,
         return hle_loop_exec(cpu, tlb, fn, entry_ip);
 #endif
     // The registers of the arguments, the first of which takes the result.
-    qword_t *args, ret_addr;
+    qword_t *args, *pc, ret_addr;
     if (fn & 0x200) {
         args = &cpu->ppc64_gpr[3];
         ret_addr = cpu->ppc64_lr & ~3ull;
-        hle_pc = &cpu->ppc64_pc;
+        pc = &cpu->ppc64_pc;
     } else if (fn & 0x100) {
         args = &cpu->riscv64_regs[riscv64_a0];
         ret_addr = cpu->riscv64_regs[riscv64_ra];
-        hle_pc = &cpu->riscv64_pc;
+        pc = &cpu->riscv64_pc;
     } else {
         args = &cpu->arm64_regs[0];
         ret_addr = cpu->arm64_regs[arm64_x30];
-        hle_pc = &cpu->arm64_pc;
+        pc = &cpu->arm64_pc;
     }
     fn &= 0xff;
     qword_t a0 = args[0], a1 = args[1], a2 = args[2];
     qword_t result = a0;
     bool ok;
+
+    hle_left.pc = pc;
+    struct hle_at *at = &hle_left.at;
+    const bool again = hle_left.armed;
+    if (unlikely(again)) {
+        current->hle_again = hle_left.armed = false;
+        if (hle_left.entry_ip != entry_ip || hle_left.ret_addr != ret_addr ||
+                memcmp(hle_left.args, args, sizeof(hle_left.args)) != 0)
+            *at = (struct hle_at) {0};
+    }
 
     if (hle_stats_enabled())
         hle_stats_note(fn, a1, a2);
@@ -1643,132 +1766,120 @@ int hle_call(struct cpu_state *cpu, struct tlb *tlb, unsigned long fn,
     switch ((enum hle_fn) fn) {
     case HLE_MEMCPY:
     case HLE_MEMMOVE:
-        ok = hle_copy(cpu, tlb, entry_ip, a0, a1, a2);
+        ok = hle_copy(cpu, tlb, entry_ip, a0, a1, a2, at);
         break;
     case HLE_MEMSET:
-        ok = hle_set(cpu, tlb, entry_ip, a0, (uint8_t) a1, a2);
+        ok = hle_set(cpu, tlb, entry_ip, a0, (uint8_t) a1, a2, at);
         break;
     case HLE_STRLEN: {
         uint64_t len = 0;
-        ok = hle_strlen(cpu, tlb, entry_ip, a0, &len);
+        ok = hle_strlen(cpu, tlb, entry_ip, a0, &len, at);
         result = len;
         break;
     }
     case HLE_MEMCMP: {
         int64_t res = 0;
-        ok = hle_cmp(cpu, tlb, entry_ip, a0, a1, a2, &res);
+        ok = hle_cmp(cpu, tlb, entry_ip, a0, a1, a2, &res, at);
         result = (qword_t) res;
         break;
     }
     case HLE_STRCMP: {
         int64_t res = 0;
-        ok = hle_strcmp(cpu, tlb, entry_ip, a0, a1, ~0ull, &res);
+        ok = hle_strcmp(cpu, tlb, entry_ip, a0, a1, ~0ull, &res, at);
         result = (qword_t) res;
         break;
     }
     case HLE_STRNCMP: {
         int64_t res = 0;
-        ok = hle_strcmp(cpu, tlb, entry_ip, a0, a1, a2, &res);
+        ok = hle_strcmp(cpu, tlb, entry_ip, a0, a1, a2, &res, at);
         result = (qword_t) res;
         break;
     }
     case HLE_MEMCHR: {
         guest_addr_t p = 0;
-        ok = hle_chr(cpu, tlb, entry_ip, a0, (uint8_t) a1, a2, false, &p);
+        ok = hle_chr(cpu, tlb, entry_ip, a0, (uint8_t) a1, a2, false, &p, at);
         result = p;
         break;
     }
     case HLE_STRCHR: {
         guest_addr_t p = 0;
-        ok = hle_chr(cpu, tlb, entry_ip, a0, (uint8_t) a1, 0, true, &p);
+        ok = hle_chr(cpu, tlb, entry_ip, a0, (uint8_t) a1, 0, true, &p, at);
         result = p;
         break;
     }
     case HLE_STRCPY: {
         guest_addr_t end = 0;
-        ok = hle_stpcpy(cpu, tlb, entry_ip, a0, a1, ~0ull, false, &end);
+        ok = hle_stpcpy(cpu, tlb, entry_ip, a0, a1, ~0ull, false, &end, at);
         result = a0; // strcpy returns dst
         break;
     }
     case HLE_STPCPY: {
         guest_addr_t end = 0;
-        ok = hle_stpcpy(cpu, tlb, entry_ip, a0, a1, ~0ull, false, &end);
+        ok = hle_stpcpy(cpu, tlb, entry_ip, a0, a1, ~0ull, false, &end, at);
         result = end; // stpcpy returns the address of the written NUL
         break;
     }
     case HLE_STRNCPY: {
         guest_addr_t end = 0;
-        ok = hle_stpcpy(cpu, tlb, entry_ip, a0, a1, a2, true, &end);
+        ok = hle_stpcpy(cpu, tlb, entry_ip, a0, a1, a2, true, &end, at);
         result = a0;
         break;
     }
     case HLE_STRCAT: {
-        // strcat = strcpy(dst + strlen(dst), src); returns dst.
-        uint64_t dlen = 0, slen = 0;
-        ok = hle_strlen(cpu, tlb, entry_ip, a0, &dlen) &&
-                hle_strlen(cpu, tlb, entry_ip, a1, &slen) &&
-                hle_reach(cpu, tlb, entry_ip, a0 + dlen, slen + 1, true) &&
-                hle_copy(cpu, tlb, entry_ip, a0 + dlen, a1, slen + 1);
+        ok = hle_strcat(cpu, tlb, entry_ip, a0, a1, ~0ull, at);
         result = a0;
         break;
     }
     case HLE_STRRCHR: {
         guest_addr_t p = 0;
-        ok = hle_strrchr(cpu, tlb, entry_ip, a0, (uint8_t) a1, &p);
+        ok = hle_strrchr(cpu, tlb, entry_ip, a0, (uint8_t) a1, &p, at);
         result = p;
         break;
     }
     case HLE_STRNLEN: {
         uint64_t len = 0;
-        ok = hle_strnlen(cpu, tlb, entry_ip, a0, a1, &len);
+        ok = hle_strnlen(cpu, tlb, entry_ip, a0, a1, &len, at);
         result = len;
         break;
     }
     case HLE_MEMRCHR: {
         guest_addr_t p = 0;
-        ok = hle_memrchr(cpu, tlb, entry_ip, a0, (uint8_t) a1, a2, &p);
+        ok = hle_memrchr(cpu, tlb, entry_ip, a0, (uint8_t) a1, a2, &p, at);
         result = p;
         break;
     }
     case HLE_STRNCAT: {
-        // strncat = copy min(strlen(src), n) bytes after dst's NUL, then
-        // always terminate. Returns dst.
-        uint64_t dlen = 0, slen = 0;
-        ok = hle_strlen(cpu, tlb, entry_ip, a0, &dlen) &&
-                hle_strnlen(cpu, tlb, entry_ip, a1, a2, &slen) &&
-                hle_reach(cpu, tlb, entry_ip, a0 + dlen, slen + 1, true) &&
-                hle_copy(cpu, tlb, entry_ip, a0 + dlen, a1, slen) &&
-                hle_set(cpu, tlb, entry_ip, a0 + dlen + slen, 0, 1);
+        ok = hle_strcat(cpu, tlb, entry_ip, a0, a1, a2, at);
         result = a0;
         break;
     }
     case HLE_STPNCPY: {
         guest_addr_t end = 0;
-        ok = hle_stpcpy(cpu, tlb, entry_ip, a0, a1, a2, true, &end);
+        ok = hle_stpcpy(cpu, tlb, entry_ip, a0, a1, a2, true, &end, at);
         result = end; // dst + strnlen(src, n)
         break;
     }
     case HLE_RAWMEMCHR: {
         guest_addr_t p = 0;
-        ok = hle_rawmemchr(cpu, tlb, entry_ip, a0, (uint8_t) a1, &p);
+        ok = hle_rawmemchr(cpu, tlb, entry_ip, a0, (uint8_t) a1, &p, at);
         result = p;
         break;
     }
     case HLE_STRSPN: {
         uint64_t len = 0;
-        ok = hle_spn(cpu, tlb, entry_ip, a0, a1, true, &len, NULL);
+        ok = hle_spn(cpu, tlb, entry_ip, a0, a1, true, &len, NULL, at);
         result = len;
         break;
     }
     case HLE_STRCSPN: {
         uint64_t len = 0;
-        ok = hle_spn(cpu, tlb, entry_ip, a0, a1, false, &len, NULL);
+        ok = hle_spn(cpu, tlb, entry_ip, a0, a1, false, &len, NULL, at);
         result = len;
         break;
     }
     case HLE_STRPBRK: {
         guest_addr_t p = 0;
-        ok = hle_spn(cpu, tlb, entry_ip, a0, a1, false, NULL, &p);
+        ok = hle_spn(cpu, tlb, entry_ip, a0, a1, false, NULL, &p, at);
         result = p;
         break;
     }
@@ -1779,9 +1890,18 @@ int hle_call(struct cpu_state *cpu, struct tlb *tlb, unsigned long fn,
         break;
     }
 
-    if (!ok)
+    if (!ok) {
+        if (at->n != 0 || at->phase != 0) {
+            hle_left.entry_ip = entry_ip;
+            memcpy(hle_left.args, args, sizeof(hle_left.args));
+            hle_left.ret_addr = ret_addr;
+            current->hle_again = hle_left.armed = true;
+        }
         return INT_PF;
+    }
+    if (unlikely(again))
+        *at = (struct hle_at) {0};
     args[0] = result;
-    *hle_pc = ret_addr;     // to the caller
+    *pc = ret_addr;     // to the caller
     return INT_NONE;
 }

@@ -35,6 +35,10 @@
   leave old bytes in the result when it ran over certain page boundaries soon after the
   program had started another one. It was rare and silent. amd64 and i386 programs were not
   affected.
+- **Copying or filling much memory right after a fork** took far too long in arm64
+  programs on Alpine, and in RISC-V and PowerPC ones: 64 MB took 3.3 seconds, and takes
+  10 milliseconds now. The time grew with the square of the size, so small copies did
+  not show it.
 - **Built-in programs no longer follow a symlink they meant to refuse.** Started from an
   amd64, i386, riscv64 or ppc64le program, they told AOK so by arm64's number, which means
   something else there. `dd iflag=nofollow` followed it all the same.

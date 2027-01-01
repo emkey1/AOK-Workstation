@@ -2405,6 +2405,8 @@ int cpu_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb) {
     int abi = current != NULL ? current->abi : GUEST_ABI_I386;
     if (unlikely(fpenv_unmasked(cpu, abi)))
         jit_fp_traps_on(cpu->mmu->jit);
+    if (unlikely(current != NULL && current->hle_again))
+        hle_run_begins(cpu);
     fpenv_enter(cpu, abi);
     int interrupt = cpu_run_engine_to_interrupt(cpu, tlb);
     fpenv_exit(cpu, abi);
