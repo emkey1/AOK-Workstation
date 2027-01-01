@@ -389,7 +389,7 @@ static struct list sleepers = LIST_INITIALIZER(sleepers);
 
 bool sock_failed_dgram(const struct fd *sock) {
     return sock->socket.host_connect_error != 0 && sock->socket.type != SOCK_STREAM_ &&
-        (sock_net_emul_dgram(sock) || atomic_load(&sock->socket.net_main) != NULL ||
+        (sock_net_emul_dgram(sock) || atomic_load(&sock->socket.errq) != NULL || atomic_load(&sock->socket.net_main) != NULL ||
          sock_is_unix_dgram((struct fd *) sock));
 }
 

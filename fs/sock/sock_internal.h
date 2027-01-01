@@ -22,9 +22,11 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/time.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include "fs/sock/net_emul_far.h"
 #include "kernel/ipc_ns.h"
 #include "kernel/net_ns.h"
 #include "kernel/pid_ns.h"
@@ -892,6 +894,8 @@ void net_emul_icmp_from_report(struct fd *sock, bool have, bool v6, const uint8_
 ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const void *dest);
 // What a datagram for nobody is answered with (NET_EMUL_TO_NOBODY).
 void net_emul_lost(const struct net_fwd_path *path, const void *data, size_t len);
+// What the sender of `data`, which came to nothing on that way, is told: false for nothing.
+bool net_lost_said(const struct net_fwd_path *path, const void *data, size_t len, struct net_said *said);
 
 // fs/sock/packet.c
 struct sock_filter_op;
@@ -1139,9 +1143,27 @@ int_t sys_getpeername_common(fd_t sock_fd, guest_addr_t sockaddr_addr, guest_add
 bool sockopt_is_linux_soft_unsupported(dword_t level, dword_t option);
 void scm_free(struct scm *scm);
 struct scm *unix_dgram_scm_take(uint64_t cookie);
-int ipv6_recverr_fd_get(struct fd *sock);
-bool sock_has_ipv6_errqueue(const struct fd *sock);
 bool sock_errqueue_is_inet(const struct fd *sock);
+// The errors kept for a socket that asked (fs/sock/errqueue.c): the option has changed;
+// is there one; take the first, to free(), and say it as recvmsg does. And the error of a
+// call on such a socket, which comes before what the call is for.
+struct sock_error {
+    struct list links;
+    bool v6;
+    uint8_t dst[16];        // where what was sent was to go
+    uint16_t port;
+    struct timeval at;
+    struct net_said said;
+    uint8_t data[];
+};
+void sock_errq_option(struct fd *sock);
+void sock_errq_close(struct fd *sock);
+bool sock_errq_any(const struct fd *sock);
+int sock_errq_pending(struct fd *sock);
+struct sock_error *sock_errq_take(struct fd *sock);
+ssize_t sock_error_read(const struct fd *sock, const struct sock_error *one, struct msghdr *msg);
+// IP_RECVERR's or IPV6_RECVERR's control message, and its length.
+unsigned sock_error_say(const struct fd *sock, const struct sock_error *one, uint8_t out[48]);
 void sock_translate_err(struct fd *fd, int *err);
 int unix_recv_unconnected_err(const struct fd *sock, int err);
 int sock_take_pending_error(struct fd *fd);

@@ -12,6 +12,7 @@
 #include <sys/uio.h>
 #include "misc.h"
 
+struct net_said;
 struct fd;
 
 // ---- for the calls on a socket. Each takes any socket, and while there is no
@@ -93,9 +94,9 @@ int net_main_heard(struct fd *sock);
 void net_main_said(struct fd *sock, const struct msghdr *msg);
 void net_main_accepted(struct fd *sock, const struct net_main_ends *ends, uint16_t host_port);
 void net_main_unname(bool tcp, bool v6, uint16_t host_port, int fd);
-void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, int error);
+void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, const struct net_said *said);
 void net_main_icmp_arrived(bool v6, const uint8_t *msg, size_t len, const uint8_t *from, const uint8_t *to, uint8_t ttl);
-void net_main_icmp_error(bool v6, uint16_t id, const uint8_t *dst, int error);
+void net_main_icmp_error(bool v6, uint16_t id, const uint8_t *dst, const struct net_said *said);
 uint16_t net_main_port(const void *addr);
 void net_main_no_delay(int fd);
 bool net_main_is_loopback(const void *addr);

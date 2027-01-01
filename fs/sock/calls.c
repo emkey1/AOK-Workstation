@@ -3130,6 +3130,9 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         return err;
     }
 
+    err = sock->socket.net_emul ? 0 : sock_errq_pending(sock);
+    if (err != 0)
+        goto error;
     if (sock_is_host_ping(sock)) {
         struct iovec iov = {.iov_base = buffer, .iov_len = len};
         err = sock_ping_request(sock, &iov, 1);
@@ -3307,6 +3310,30 @@ int_t sys_sendto_guest(fd_t sock_fd, guest_addr_t buffer_addr, dword_t len, dwor
     return fasync_wrote(sock_fd, sys_sendto_common(sock_fd, buffer_addr, len, flags, sockaddr_addr, sockaddr_len), len);
 }
 
+// MSG_ERRQUEUE: what was sent, and where to. (What became of it is for recvmsg to say.)
+static int_t recvfrom_error(struct fd *sock, guest_addr_t buffer_addr, dword_t len, dword_t flags,
+        guest_addr_t sockaddr_addr, guest_addr_t sockaddr_len_addr) {
+    uint_t guest_len = 0, name_len = sizeof(struct sockaddr_storage);
+    if (sockaddr_addr != 0 && user_get(sockaddr_len_addr, guest_len))
+        return _EFAULT;
+    struct sock_error *one = sock_errq_take(sock);
+    if (one == NULL)
+        return _EAGAIN;
+    struct sockaddr_storage name;
+    struct msghdr msg = {.msg_name = &name, .msg_namelen = name_len};
+    (void) sock_error_read(sock, one, &msg);
+    name_len = msg.msg_namelen;
+    const size_t part = one->said.len < len ? one->said.len : len;
+    int_t res = (int_t) (flags & MSG_TRUNC_ ? one->said.len : part);
+    if (part != 0 && user_write(buffer_addr, one->data, part))
+        res = _EFAULT;
+    free(one);
+    if (res < 0 || sockaddr_addr == 0)
+        return res;
+    const int err = sockaddr_write(sockaddr_addr, &name, guest_len, &name_len);
+    return err < 0 ? err : user_put(sockaddr_len_addr, name_len) ? _EFAULT : res;
+}
+
 static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t len, dword_t flags,
         guest_addr_t sockaddr_addr, guest_addr_t sockaddr_len_addr) {
     STRACE("recvfrom(%d, 0x%llx, %d, %d, 0x%llx, 0x%llx)", sock_fd,
@@ -3322,9 +3349,8 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
         if (peer_err < 0)
             return peer_err;
     }
-    // (What an IPv6 one holds is read with recvmsg, which says what the error is.)
     if ((flags & MSG_ERRQUEUE_) && sock_errqueue_is_inet(sock))
-        return _EAGAIN;
+        return recvfrom_error(sock, buffer_addr, len, flags, sockaddr_addr, sockaddr_len_addr);
     int real_flags = sock_flags_to_real(flags);
     if (real_flags < 0)
         return _EINVAL;

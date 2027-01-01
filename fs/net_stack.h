@@ -90,6 +90,11 @@ int net_stack_icmp_send(const struct net_stack_ends *ends, const void *data, siz
 // An echo request that leaves by the host: its answer comes to path->from.
 int net_stack_icmp_path(const struct net_fwd_path *path, const void *data, size_t len);
 
+// What routers say of packets that left by the host is listened for from now on, for as
+// long as a socket wants to know (fs/sock/errqueue.c). And look what there is.
+void net_stack_listen(bool v6);
+void net_stack_hear(void);
+
 // The machine's ports that its rules send into a namespace are listened to here
 // (fs/net_fwd.h): the rules have changed, or somebody has begun or ceased to have
 // this port, or is about to bind it.

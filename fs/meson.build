@@ -29,6 +29,7 @@ fs_src = files(
 
     'adhoc.c',
     'sock/calls.c',
+    'sock/errqueue.c',
     'sock/ckpt.c',
     'sock/file.c',
     'sock/msg.c',

@@ -5,7 +5,8 @@
 // how `traceroute` and `mtr` see the way, and a connected UDP socket is told
 // ECONNREFUSED, which is how a resolver knows at once that a name server is not there.
 // In a private network AOK said nothing, and nothing counted how often a packet was
-// passed on.
+// passed on. Nor was there ever anything in the queue of a socket that asked for its
+// errors (IP_RECVERR), which is how they see it without being root.
 //
 // "S" sends, "R" is the router between S (10.91.0.0/24, fd91::/64) and "D"
 // (10.92.0.0/24, fd92::/64), each a network namespace of this one process.
@@ -15,6 +16,8 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <time.h>
+#include <linux/errqueue.h>
 #include <linux/if_link.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
@@ -177,6 +180,15 @@ static void make(int which) {
     spaces[which] = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
     MUST(spaces[which] >= 0, "the namespace's file");
     MUST(link_up("lo") == 0, "lo up");
+    // (Linux lets one host be told six times at once and then once a second.)
+    const char *limits[] = {"/proc/sys/net/ipv4/icmp_ratelimit", "/proc/sys/net/ipv6/icmp/ratelimit"};
+    for (int i = 0; i < 2; i++) {
+        const int fd = open(limits[i], O_WRONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            MUST(write(fd, "0", 1) == 1, limits[i]);
+            close(fd);
+        }
+    }
 }
 
 static void wire(const char *name, const char *ip, const char *ip6, const char *via, const char *via6) {
@@ -253,6 +265,8 @@ static const char *heard(int raw, bool v6, int ms) {
         }
         const uint8_t *inner = m + 8, *l4 = inner + (v6 ? 40 : (inner[0] & 15) * 4);
         const int protocol = inner[v6 ? 6 : 9], ttl = inner[v6 ? 7 : 8];
+        if (protocol == IPPROTO_UDP && be16(l4) >> 2 != 41000 >> 2)
+            continue;       // (Another program's, on the machine's own network.)
         char dst[64];
         inet_ntop(from.ss_family, inner + (v6 ? 24 : 16), dst, sizeof(dst));
         at += snprintf(out + at, sizeof(out) - (size_t) at, " about %d to %s ttl %d", protocol, dst, ttl);
@@ -342,6 +356,170 @@ static void echo(const char *peer, const char *to, int ttl, const char *want) {
     close(raw);
 }
 
+// ---- the queue of a socket that asked for its errors ------------------------
+
+static const char *said(int error) {
+    return error == ECONNREFUSED ? "refused" : error == EHOSTUNREACH ? "no route" : error == EAGAIN ? "empty" : strerror(error);
+}
+
+static int asks(int fd, bool v6) {
+    const int on = 1;
+    MUST(setsockopt(fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_RECVERR : IP_RECVERR, &on, sizeof(on)) == 0, "RECVERR");
+    MUST(setsockopt(fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_RECVHOPLIMIT : IP_RECVTTL, &on, sizeof(on)) == 0, "RECVTTL");
+    return fd;
+}
+
+// The next one: how poll says it, what was sent and where to, and the error. (A room of
+// 0 is for when there should be none.)
+static const char *queued(int fd, size_t room) {
+    static char out[300];
+    char buf[64], who[64] = "-";
+    struct sockaddr_storage to = {0};
+    union { char room[256]; struct cmsghdr align; } control;
+    struct iovec v = {buf, room};
+    struct msghdr m = {.msg_name = &to, .msg_namelen = sizeof(to), .msg_iov = &v, .msg_iovlen = 1, .msg_control = &control, .msg_controllen = sizeof(control)};
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    const int n = poll(&p, 1, room == 0 ? 200 : 2000);
+    v.iov_len = room == 0 ? sizeof(buf) : room;
+    const ssize_t got = recvmsg(fd, &m, MSG_ERRQUEUE);
+    if (got < 0) {
+        snprintf(out, sizeof(out), "poll %d %x, %s", n, p.revents, said(errno));
+        return out;
+    }
+    const bool v6 = to.ss_family == AF_INET6;
+    inet_ntop(to.ss_family, v6 ? (void *) &((struct sockaddr_in6 *) &to)->sin6_addr : (void *) &((struct sockaddr_in *) &to)->sin_addr, who, sizeof(who));
+    int at = snprintf(out, sizeof(out), "poll %d %x, \"", n, p.revents);
+    for (ssize_t i = 0; i < got; i++)
+        at += snprintf(out + at, sizeof(out) - (size_t) at, buf[i] >= ' ' && buf[i] < 127 ? "%c" : "<%x>", (unsigned char) buf[i]);
+    at += snprintf(out + at, sizeof(out) - (size_t) at, "\" flags %x to %s %d", m.msg_flags, who,
+            ntohs(v6 ? ((struct sockaddr_in6 *) &to)->sin6_port : ((struct sockaddr_in *) &to)->sin_port));
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c != NULL; c = CMSG_NXTHDR(&m, c)) {
+        const int len = (int) (c->cmsg_len - CMSG_LEN(0));
+        if (len == 4) {
+            int ttl;
+            memcpy(&ttl, CMSG_DATA(c), sizeof(ttl));
+            at += snprintf(out + at, sizeof(out) - (size_t) at, ", %d:%d %d", c->cmsg_level, c->cmsg_type, ttl);
+            continue;
+        }
+        struct { struct sock_extended_err e; union { struct sockaddr_in four; struct sockaddr_in6 six; } by; } told;
+        memset(&told, 0, sizeof(told));
+        memcpy(&told, CMSG_DATA(c), (size_t) len < sizeof(told) ? (size_t) len : sizeof(told));
+        const int family = told.by.four.sin_family;
+        inet_ntop(family, family == AF_INET6 ? (void *) &told.by.six.sin6_addr : (void *) &told.by.four.sin_addr, who, sizeof(who));
+        at += snprintf(out + at, sizeof(out) - (size_t) at, ", %d:%d(%d) %s, %d %d/%d info %u by %s", c->cmsg_level, c->cmsg_type, len,
+                said((int) told.e.ee_errno), told.e.ee_origin, told.e.ee_type, told.e.ee_code, told.e.ee_info, who);
+    }
+    return out;
+}
+
+#define EMPTY "poll 0 0, empty"
+
+#define QUEUED4(to, by, TTL, error, kind) "poll 1 8, \"one\" flags 2000 to " to " 9, 0:2 " TTL ", 0:11(32) " error ", 2 " kind " info 0 by " by
+#define QUEUED6(to, by, error, kind) "poll 1 8, \"one\" flags 2000 to " to " 9, 41:52 64, 41:25(44) " error ", 3 " kind " info 0 by " by
+
+static void queue(const char *own, const char *to, int ttl, const char *want) {
+    const struct at there = at(to, 9);
+    for (int connected = 0; connected < 2; connected++) {
+        char what[120];
+        snprintf(what, sizeof(what), "the queue, %s, ttl %d, %s", to, ttl, connected ? "connected" : "not connected");
+        const int fd = asks(udp(own, 0, ttl), there.a.ss_family == AF_INET6);
+        if (connected)
+            MUST(connect(fd, (const struct sockaddr *) &there.a, there.len) == 0, "connect");
+        ck(what, sendto(fd, "one", 3, 0, (const struct sockaddr *) &there.a, there.len) == 3 ? "sent" : said(errno), "sent");
+        ck(what, queued(fd, 64), want);
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        ck(what, poll(&p, 1, 0) == 0 ? "quiet" : "poll says something", "quiet");
+        char buf[8];
+        ck(what, recv(fd, buf, sizeof(buf), MSG_DONTWAIT) < 0 ? said(errno) : "read", "empty");
+        ck(what, recv(fd, buf, sizeof(buf), MSG_ERRQUEUE) < 0 ? said(errno) : "read", "empty");
+
+        // The next call is told of it too, and it stays in the queue.
+        MUST(sendto(fd, "two", 3, 0, (const struct sockaddr *) &there.a, there.len) == 3, "send");
+        (void) poll(&p, 1, 2000);
+        const bool final = strstr(want, "refused") != NULL;
+        ck(what, recv(fd, buf, sizeof(buf), 0) < 0 ? said(errno) : "read", final ? "refused" : "no route");
+        struct sockaddr_storage name;
+        socklen_t len = sizeof(name);
+        const ssize_t n = recvfrom(fd, buf, 2, MSG_ERRQUEUE, (struct sockaddr *) &name, &len);
+        ck(what, n == 2 && memcmp(buf, "tw", 2) == 0 && len == there.len ? "two" : "something else", "two");
+
+        // And a send, which then sends nothing.
+        MUST(sendto(fd, "three", 5, 0, (const struct sockaddr *) &there.a, there.len) == 5, "send");
+        (void) poll(&p, 1, 2000);
+        ck(what, sendto(fd, "four", 4, 0, (const struct sockaddr *) &there.a, there.len) < 0 ? said(errno) : "sent", final ? "refused" : "no route");
+        int error = 0;
+        len = sizeof(error);
+        MUST(sendto(fd, "five", 4, 0, (const struct sockaddr *) &there.a, there.len) == 4, "send");
+        (void) usleep(100000);
+        (void) getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len);
+        ck(what, said(error), final ? "refused" : "no route");
+        const char *cut = queued(fd, 4);
+        test_check(strstr(cut, "\"thre\" flags 2020 ") != NULL, "%s: cut short: %s", what, cut);
+        test_check(strstr(queued(fd, 64), "\"five\" flags 2000 ") != NULL, "%s: the last of them", what);
+        ck(what, queued(fd, 0), EMPTY);
+        close(fd);
+    }
+}
+
+// The machine's own network, where the answer is the host's. (Darwin's gives about ten in
+// a second, and may quote no more of a datagram than its header.)
+static void outside(const char *to, const char *want) {
+    const struct at there = at(to, 9);
+    for (int connected = 0; connected < 2; connected++) {
+        char what[120], got[300], bare[300];
+        snprintf(what, sizeof(what), "the queue outside, %s, %s", to, connected ? "connected" : "not connected");
+        const int fd = asks(udp(to, 0, 0), there.a.ss_family == AF_INET6);
+        if (connected)
+            MUST(connect(fd, (const struct sockaddr *) &there.a, there.len) == 0, "connect");
+        (void) usleep(300000);
+        ck(what, sendto(fd, "one", 3, 0, (const struct sockaddr *) &there.a, there.len) == 3 ? "sent" : said(errno), "sent");
+        snprintf(got, sizeof(got), "%s", queued(fd, 64));
+        snprintf(bare, sizeof(bare), "poll 1 8, \"%s", strchr(want, '"') + 4);
+        ck(what, got, strcmp(got, bare) == 0 ? bare : want);
+        ck(what, queued(fd, 0), EMPTY);
+        char buf[8];
+        ck(what, recv(fd, buf, sizeof(buf), MSG_DONTWAIT) < 0 ? said(errno) : "read", "empty");
+
+        (void) usleep(300000);
+        MUST(sendto(fd, "two", 3, 0, (const struct sockaddr *) &there.a, there.len) == 3, "send");
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        (void) poll(&p, 1, 2000);
+        ck(what, recv(fd, buf, sizeof(buf), MSG_DONTWAIT) < 0 ? said(errno) : "read", "refused");
+        ck(what, recv(fd, buf, sizeof(buf), MSG_DONTWAIT) < 0 ? said(errno) : "read", "empty");
+        ck(what, recv(fd, buf, sizeof(buf), MSG_ERRQUEUE) < 0 ? said(errno) : "taken", "taken");
+        close(fd);
+    }
+}
+
+// A ping's, whether its socket is one of those anybody may have or a raw one.
+static void ping_queue(const char *to, int ttl, const char *want) {
+    const struct at there = at(to, 0);
+    const bool v6 = there.a.ss_family == AF_INET6;
+    // (Without a group of its own in its user namespace this is nobody's to say.)
+    const int range = open("/proc/sys/net/ipv4/ping_group_range", O_WRONLY | O_CLOEXEC);
+    const bool may = range >= 0 && write(range, "0 0", 3) == 3;
+    close(range);
+    for (int raw = may ? 0 : 1; raw < 2; raw++) {
+        const int fd = socket(there.a.ss_family, (raw ? SOCK_RAW : SOCK_DGRAM) | SOCK_CLOEXEC, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP);
+        MUST(fd >= 0, "an ICMP socket");
+        MUST(set_ttl(asks(fd, v6), v6, ttl) == 0, "its time to live");
+        uint8_t m[12] = {v6 ? 128 : 8, 0, 0, 0, 0, 0, 0, 7, 'p', 'i', 'n', 'g'};
+        unsigned sum = 0;
+        for (int i = 0; i < 12; i += 2)
+            sum += be16(m + i);
+        sum = ~((sum & 0xffff) + (sum >> 16));
+        if (!v6)
+            m[2] = (uint8_t) (sum >> 8), m[3] = (uint8_t) sum;
+        MUST(sendto(fd, m, sizeof(m), 0, (const struct sockaddr *) &there.a, there.len) == 12, "ping");
+        // (Its number and checksum are the socket's own affair.)
+        const char *got = queued(fd, 64), *tail = strstr(got, "<7>ping\"");
+        char what[80];
+        snprintf(what, sizeof(what), "the queue of a %s socket, %s", raw ? "raw" : "ping", to);
+        ck(what, tail != NULL && strncmp(got, "poll 1 ", 7) == 0 ? tail : got, want);
+        close(fd);
+    }
+}
+
 // How far a datagram that gets there says it has come.
 static void arrives(const char *own, const char *to) {
     const bool v6 = strchr(own, ':') != NULL;
@@ -379,6 +557,8 @@ int main(int argc, char **argv) {
         echo("127.0.0.1", "127.0.0.2", 64, "nothing");
         echo("::1", "::1", 64, "129/0 from ::1 id 1234 seq 7");
     }
+    outside("127.0.0.1", QUEUED4("127.0.0.1", "127.0.0.1", "64", "refused", "3/3"));
+    outside("::1", QUEUED6("::1", "::1", "refused", "1/4"));
     if (unshare(CLONE_NEWNET) != 0) {
         if (errno != EPERM || unshare(CLONE_NEWUSER | CLONE_NEWNET) != 0) {
             printf("net_icmp_errors: SKIP (no network namespace of its own: %s)\n", strerror(errno));
@@ -417,6 +597,14 @@ int main(int argc, char **argv) {
     echo(NULL, "10.92.0.2", 2, "0/0 from 10.92.0.2 id 1234 seq 7");
     echo(NULL, "fd92::2", 1, "3/0 from fd91::1 about 58 to fd92::2 ttl 1 id 1234 seq 7");
     echo(NULL, "fd92::2", 2, "129/0 from fd92::2 id 1234 seq 7");
+
+    queue("127.0.0.1", "127.0.0.1", 0, QUEUED4("127.0.0.1", "127.0.0.1", "64", "refused", "3/3"));
+    queue("::1", "::1", 0, QUEUED6("::1", "::1", "refused", "1/4"));
+    queue("10.91.0.2", "10.92.0.2", 1, QUEUED4("10.92.0.2", "10.91.0.1", "64", "no route", "11/0"));
+    queue("10.91.0.2", "10.92.0.2", 2, QUEUED4("10.92.0.2", "10.92.0.2", "63", "refused", "3/3"));
+    queue("fd91::2", "fd92::2", 1, QUEUED6("fd92::2", "fd91::1", "no route", "3/0"));
+    ping_queue("10.92.0.2", 1, "<7>ping\" flags 2000 to 10.92.0.2 0, 0:2 64, 0:11(32) no route, 2 11/0 info 0 by 10.91.0.1");
+    ping_queue("fd92::2", 1, "<7>ping\" flags 2000 to fd92::2 0, 41:52 64, 41:25(44) no route, 3 3/0 info 0 by fd91::1");
 
     // A router that does not pass anything on says nothing either.
     enter(R);

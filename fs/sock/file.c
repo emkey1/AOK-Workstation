@@ -718,7 +718,16 @@ static int sock_poll(struct fd *fd) {
     }
     if (fd->socket.net_emul_pair != 0)
         return net_emul_pair_poll(fd, types);
-    if (sock_failed_dgram(fd))
+    if ((types & POLL_READ) && atomic_load(&fd->socket.errq) != NULL && !fd->socket.net_emul && fd->socket.type == SOCK_DGRAM_) {
+        // (Darwin calls an error something to read.)
+        char byte;
+        if (recv(fd->real_fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) < 0) {
+            types &= ~POLL_READ;
+            if (errno != EAGAIN && errno != EINTR && fd->socket.host_connect_error == 0)
+                fd->socket.host_connect_error = errno;
+        }
+    }
+    if (sock_failed_dgram(fd) || sock_errq_any(fd))
         types |= POLL_ERR;      // (net_emul_dgram_error, net_main_dgram_error)
     // A unix stream or seqpacket socket that is not connected -- never was,
     // or only bound, or its connect() failed -- is POLLOUT|POLLHUP on Linux
@@ -824,14 +833,6 @@ static int sock_poll(struct fd *fd) {
 #endif
     if (tcp_over)
         types |= POLL_WRITE;
-    if (fd->socket.ipv6_recverr && fd->socket.ipv6_recverr_fd >= 0) {
-        struct pollfd err_pfd = {
-            .fd = fd->socket.ipv6_recverr_fd,
-            .events = POLLIN,
-        };
-        if (host_poll_now(&err_pfd) && (err_pfd.revents & POLLIN))
-            types |= POLLERR;
-    }
     return types;
 }
 
@@ -1082,6 +1083,9 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
             return (ssize_t) size;
         emul_to = to == NET_EMUL_TO_ADDR;
     }
+    const int told = fd->socket.net_emul ? 0 : sock_errq_pending(fd);
+    if (told != 0)
+        return told;
     if (sock_is_host_ping(fd)) {
         void *own = malloc(size != 0 ? size : 1);
         if (own == NULL)
@@ -1859,10 +1863,6 @@ static int sock_close(struct fd *fd) {
         }
         unlock(&fd->lock);
     }
-    if (fd->socket.ipv6_recverr_fd >= 0) {
-        close(fd->socket.ipv6_recverr_fd);
-        fd->socket.ipv6_recverr_fd = -1;
-    }
     net_stack_closing(fd);
     net_main_close(fd);
     net_emul_unpaired(fd, false);
@@ -1872,6 +1872,7 @@ static int sock_close(struct fd *fd) {
     }
     if (fd->socket.net_emul_icmp)
         net_emul_icmp_close(fd);
+    sock_errq_close(fd);
     packet_close(fd);
     sock_mcast_free(fd);
     net_ns_release(fd->socket.net_ns);

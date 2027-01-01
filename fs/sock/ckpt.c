@@ -255,8 +255,7 @@ void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc)
     s->reuseport = desc->own.reuseport != 0;
     s->ip_recverr = desc->own.ip_recverr != 0;
     s->ipv6_recverr = desc->own.ipv6_recverr != 0;
-    if (s->ipv6_recverr)
-        (void) ipv6_recverr_fd_get(sock);
+    sock_errq_option(sock);
     s->ip_retopts = desc->own.ip_retopts != 0;
     s->icmp6_filter_valid = desc->own.icmp6_filter_valid != 0;
     memcpy(s->icmp6_filter, desc->own.icmp6_filter, sizeof(s->icmp6_filter));

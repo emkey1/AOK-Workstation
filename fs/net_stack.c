@@ -198,7 +198,7 @@ struct flow {
     enum net_fwd_kind kind;
     struct net_stack_ends from, to;
     int fd;                     // that it leaves by, or -1
-    uint16_t id;                // of a ping, there
+    uint16_t id;                // of a ping, there; or the host's port
     struct publish *publish;    // that it came in by, or NULL
     struct sockaddr_storage client;
     uint_t client_len;
@@ -246,6 +246,15 @@ static struct list senders = LIST_INITIALIZER(senders);
 static int n_senders;           // that nobody holds
 static struct list flows = LIST_INITIALIZER(flows);
 static _Atomic int n_flows;
+// The host's ping sockets, one of each family, that hear what routers say of what we
+// sent by it (the sockets that sent it are only told of a port that nobody has).
+#define EAR_IDLE_MS 10000
+static struct {
+    int fd;
+    bool wanted;            // by a socket (sock_errq_host_wants)
+    uint32_t used_at;
+} ears[2] = {{.fd = -1}, {.fd = -1}};
+static void ear_open(bool v6);
 static struct list publishes = LIST_INITIALIZER(publishes);
 static _Atomic int n_publishes;
 static _Atomic uint8_t publish_ports[8192];     // a bit for each that a rule is about
@@ -1991,13 +2000,24 @@ static bool datagram_give(const struct net_stack_ends *ends, const void *data, s
     return true;
 }
 
+// What it sent came to nothing.
+static void flow_told(const struct flow *flow, const struct net_said *said) {
+    const struct net_stack_ends *from = &flow->from;
+    if (from->ns != NULL)
+        net_emul_undelivered(from, flow->protocol, flow->to.ttl != 0 ? flow->to.ttl : 64, said);
+    else if (flow->protocol == IP_PROTO_UDP)
+        net_main_dgram_error(from->v6, from->src, from->sport, from->dst, from->dport, said);
+    else
+        net_main_icmp_error(from->v6, from->sport, from->dst, said);
+}
+
 // Nobody has the port. (`data` is what was sent, as far as that is known.)
 static void datagram_refused(const struct flow *flow, const void *data, size_t len) {
-    const struct net_stack_ends *from = &flow->from;
-    if (from->ns == NULL)
-        net_main_dgram_error(from->v6, from->src, from->sport, from->dst, from->dport, ECONNREFUSED);
-    else
-        net_emul_undelivered(from, from->dst, false, flow->to.ttl != 0 ? flow->to.ttl : 64, IP_PROTO_UDP, data, len);
+    struct net_said said;
+    net_said_refused(&said, flow->from.v6, flow->from.dst, data, len);
+    if (flow->from.ttl != 0)
+        said.ttl = (uint8_t) (64 - (flow->from.ttl - flow->to.ttl));
+    flow_told(flow, &said);
 }
 
 // A socket of the host's, connected to where it goes.
@@ -2065,6 +2085,12 @@ static int flow_send(struct flow *flow, const void *data, size_t len) {
             if (fd < 0)
                 return fd;
             flow->fd = fd;
+            struct sockaddr_storage own;
+            socklen_t own_len = sizeof(own);
+            if (flow->protocol == IP_PROTO_UDP && getsockname(fd, (struct sockaddr *) &own, &own_len) == 0)
+                flow->id = flow->to.v6 ? ((struct sockaddr_in6 *) &own)->sin6_port : ((struct sockaddr_in *) &own)->sin_port;
+            if (flow->publish == NULL)
+                ear_open(flow->to.v6);
             stack_kick();
         }
         if (send(flow->fd, data, len, MSG_DONTWAIT) >= 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS)
@@ -2588,9 +2614,37 @@ void net_stack_namespace_gone(const struct net_namespace *ns) {
 
 // ---- ICMP ---------------------------------------------------------------------------
 
-// The packet an ICMP error is about, from its header on: who is told.
-static void icmp_error_in(struct link *link, bool v6, int error, bool final, const uint8_t *about, size_t len) {
-    struct net_stack_ends ends = {.ns = link->ns, .v6 = v6};
+// The host's ping socket heard that this came to nothing.
+static void heard_by_host(bool v6, uint8_t protocol, uint16_t sport, const uint8_t *dst, uint16_t dport, const struct net_said *said) {
+    struct flow *flow;
+    list_for_each_entry(&flows, flow, links) {
+        if (flow->fd < 0 || flow->publish != NULL || flow->protocol != protocol || flow->to.v6 != v6 || flow->id != sport ||
+                memcmp(flow->to.dst, dst, v6 ? 16 : 4) != 0 || (protocol == IP_PROTO_UDP && flow->to.dport != dport))
+            continue;
+        if (protocol != IP_PROTO_UDP) {
+            // By the number that its sender gave it, and the checksum it then had.
+            uint8_t *echo = scratch + ((const uint8_t *) said->data - scratch);
+            uint16_t sum, number;
+            memcpy(&sum, echo + 2, 2);
+            memcpy(&number, echo + 4, 2);
+            uint32_t was = (uint32_t) (uint16_t) ~sum + (uint16_t) ~number + flow->from.sport;
+            was = (was & 0xffff) + (was >> 16);
+            sum = (uint16_t) ~((was & 0xffff) + (was >> 16));
+            memcpy(echo + 2, &sum, 2);
+            memcpy(echo + 4, &flow->from.sport, 2);
+            flow_told(flow, said);
+        } else if (said->error != ECONNREFUSED) {
+            flow_told(flow, said);      // (Of a port that nobody has its own socket is told.)
+        }
+        return;
+    }
+    sock_errq_heard(v6, protocol, sport, dst, dport, said);
+}
+
+// The packet an ICMP error is about, from its header on: who is told. `link` is NULL for
+// one of the host's.
+static void icmp_error_in(struct link *link, bool v6, struct net_said *said, const uint8_t *about, size_t len) {
+    struct net_stack_ends ends = {.ns = link != NULL ? link->ns : NULL, .v6 = v6};
     size_t header;
     uint8_t protocol;
     if (v6) {
@@ -2613,25 +2667,32 @@ static void icmp_error_in(struct link *link, bool v6, int error, bool final, con
     if (protocol == IP_PROTO_UDP || protocol == IP_PROTO_ICMP || protocol == IP6_NEXTH_ICMP6) {
         // (An echo request's id is where a port would be, but one further on.)
         uint16_t id;
-        if (!final)
+        const size_t before = protocol == IP_PROTO_UDP ? header + 8 : header;
+        if (len < header + 8)
             return;
+        said->data = about + before;
+        said->len = len - before;
         if (protocol != IP_PROTO_UDP) {
-            if (len >= header + 6 && about[header] == (v6 ? 128 : 8)) {
+            if (about[header] == (v6 ? 128 : 8)) {
                 memcpy(&id, about + header + 4, 2);
-                if (ends.ns == NULL)
-                    net_main_icmp_error(v6, id, ends.dst, error);
+                if (link == NULL)
+                    heard_by_host(v6, protocol, id, ends.dst, 0, said);
+                else if (ends.ns == NULL)
+                    net_main_icmp_error(v6, id, ends.dst, said);
                 else
-                    net_emul_icmp_error(ends.ns, v6, id, ends.dst, error);
+                    net_emul_icmp_error(ends.ns, v6, id, ends.dst, said);
             }
             return;
         }
-        if (ends.ns == NULL)
-            net_main_dgram_error(v6, ends.src, ends.sport, ends.dst, ends.dport, error);
+        if (link == NULL)
+            heard_by_host(v6, protocol, ends.sport, ends.dst, ends.dport, said);
+        else if (ends.ns == NULL)
+            net_main_dgram_error(v6, ends.src, ends.sport, ends.dst, ends.dport, said);
         else
-            net_emul_dgram_error(ends.ns, v6, ends.src, ends.sport, ends.dst, ends.dport, error);
+            net_emul_dgram_error(ends.ns, v6, ends.src, ends.sport, ends.dst, ends.dport, said);
         return;
     }
-    if (protocol != IP_PROTO_TCP)
+    if (protocol != IP_PROTO_TCP || link == NULL)
         return;
     // One that is connected goes on trying.
     struct conn *conn;
@@ -2644,7 +2705,7 @@ static void icmp_error_in(struct link *link, bool v6, int error, bool final, con
             continue;
         struct net_stack_tie *tie = conn->tie;
         conn->tie = NULL;
-        tie_failed(tie, error);
+        tie_failed(tie, said->error);
         conn->reset = true;
         conn_free(conn);
         return;
@@ -2656,11 +2717,15 @@ static void icmp_error_in(struct link *link, bool v6, int error, bool final, con
 static int icmp_errno(bool v6, uint8_t type, uint8_t code, bool *final) {
     *final = false;
     if (v6) {
+        if (type == 3)
+            return EHOSTUNREACH;
         if (type != 1)
             return 0;
         *final = code == 1 || code >= 4;
         return code == 4 ? ECONNREFUSED : code == 1 || code == 5 || code == 6 ? EACCES : code == 0 ? ENETUNREACH : EHOSTUNREACH;
     }
+    if (type == 11)
+        return EHOSTUNREACH;
     if (type != 3 || code == 4)
         return 0;
     *final = code != 0 && code != 1 && code != 5 && code != 11 && code != 12;
@@ -2673,6 +2738,102 @@ static int icmp_errno(bool v6, uint8_t type, uint8_t code, bool *final) {
     return EHOSTUNREACH;
 }
 
+static void icmp_error(struct link *link, bool v6, const uint8_t *msg, size_t len, const uint8_t *from, uint8_t ttl) {
+    struct net_said said = {.type = msg[0], .code = msg[1], .ttl = ttl};
+    said.error = icmp_errno(v6, msg[0], msg[1], &said.final);
+    memcpy(said.teller, from, v6 ? 16 : 4);
+    if (said.error != 0)
+        icmp_error_in(link, v6, &said, msg + 8, len - 8);
+}
+
+// ---- what routers say on the host's own network ------------------------------------------
+
+static void ear_open(bool v6) {
+    ears[v6].used_at = sys_now();
+    if (ears[v6].fd >= 0 || !stack_start())
+        return;
+    const int fd = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP), on = 1;
+    if (fd < 0)
+        return;
+    host_buffers(fd);
+    if (v6)
+        (void) setsockopt(fd, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &on, sizeof(on));
+    ears[v6].fd = fd;
+    stack_kick();
+}
+
+static void ear_close(bool v6) {
+    close(ears[v6].fd);
+    ears[v6].fd = -1;
+}
+
+static void ear_hear(bool v6) {
+    while (ears[v6].fd >= 0) {
+        struct sockaddr_storage from;
+        uint8_t control[CMSG_SPACE(sizeof(int)) * 2];
+        struct iovec iov = {.iov_base = scratch, .iov_len = sizeof(scratch)};
+        struct msghdr msg = {.msg_name = &from, .msg_namelen = sizeof(from), .msg_iov = &iov, .msg_iovlen = 1,
+            .msg_control = control, .msg_controllen = sizeof(control)};
+        ssize_t n = recvmsg(ears[v6].fd, &msg, MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0) {
+            // (An app that was suspended finds its sockets gone.)
+            if (errno != EAGAIN && errno != EWOULDBLOCK)
+                ear_close(v6);
+            return;
+        }
+        const uint8_t *at = scratch;
+        uint8_t who[16], ttl = 64;
+        net_emul_addr_bytes(&from, who);
+#if defined(__APPLE__)
+        if (!v6) {
+            const ssize_t header = (at[0] & 15) * 4;
+            if (n < 20 || n < header)
+                continue;
+            ttl = at[8];
+            at += header;
+            n -= header;
+        }
+#endif
+        for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); v6 && c != NULL; c = CMSG_NXTHDR(&msg, c))
+            if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_len >= CMSG_LEN(sizeof(int)))
+                ttl = *(uint8_t *) CMSG_DATA(c);
+        if (n >= 8)
+            icmp_error(NULL, v6, at, (size_t) n, who, ttl);
+    }
+}
+
+// Which are to be listened to, before a wait.
+static void ears_tend(void) {
+    const uint32_t now = sys_now();
+    struct flow *flow;
+    list_for_each_entry(&flows, flow, links)
+        if (flow->fd >= 0)
+            ears[flow->to.v6].used_at = now;
+    for (int v6 = 0; v6 < 2; v6++) {
+        ears[v6].wanted = ears[v6].wanted && sock_errq_host_wants();
+        if (ears[v6].wanted && ears[v6].fd < 0)
+            ear_open(v6);
+        else if (ears[v6].fd >= 0 && !ears[v6].wanted && now - ears[v6].used_at > EAR_IDLE_MS)
+            ear_close(v6);
+    }
+}
+
+void net_stack_listen(bool v6) {
+    lock(&stack_lock, 0);
+    ears[v6].wanted = true;
+    ear_open(v6);
+    unlock(&stack_lock);
+}
+
+void net_stack_hear(void) {
+    lock(&stack_lock, 0);
+    ear_hear(false);
+    ear_hear(true);
+    unlock(&stack_lock);
+}
+
 static u8_t icmp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *p, const ip_addr_t *UNUSED(addr)) {
     struct link *link = ((struct stack_if *) ip_current_input_netif()->state)->link;
     const u16_t at = ip_current_header_tot_len();
@@ -2683,7 +2844,7 @@ static u8_t icmp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf 
     uint8_t from[16], to[16];
     bool v6 = from_ip(from, ip_current_src_addr());
     from_ip(to, ip_current_dest_addr());
-    const uint8_t type = scratch[0], code = scratch[1];
+    const uint8_t type = scratch[0];
     // Who pings is asked about. (Not errors, which are about what was sent, nor who asks
     // for a hardware address: with that away, so is the link.)
     if (type == (v6 ? 128 : 8)) {
@@ -2696,8 +2857,6 @@ static u8_t icmp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf 
             return 1;
         }
     }
-    bool final;
-    int error = icmp_errno(v6, type, code, &final);
     if (v6 && link->tap) {
         // What was asked, and by whom: the first option is the hardware address.
         if (type == 136 && len >= 24) {
@@ -2713,8 +2872,7 @@ static u8_t icmp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf 
         net_emul_icmp_arrived(link->ns, v6, scratch, len, from, to, ttl);
     else if (type == (v6 ? 129 : 0))
         net_main_icmp_arrived(v6, scratch, len, from, to, ttl);
-    if (error != 0)
-        icmp_error_in(link, v6, error, final, scratch + 8, len - 8);
+    icmp_error(link, v6, scratch, len, from, ttl);
     // Routers' own business, which is fs/net_vif.c's here: lwIP is not to hear it.
     if (v6 && (type == 133 || type == 134 || type == 136 || type == 137)) {
         pbuf_free(p);
@@ -3199,7 +3357,7 @@ static void *stack_thread(void *UNUSED(arg)) {
     lock(&stack_lock, 0);
     for (;;) {
         // What to wait for.
-        size_t count = 1;
+        size_t count = 3;
         struct conn *conn, *tmp;
         struct flow *flow, *flow_tmp;
         struct publish *publish, *publish_tmp;
@@ -3223,6 +3381,11 @@ static void *stack_thread(void *UNUSED(arg)) {
         }
         fds[0] = (struct pollfd) {.fd = wake_pipe[0], .events = POLLIN};
         count = 1;
+        ears_tend();
+        const bool listens = (ears[0].fd >= 0 && !ears[0].wanted) || (ears[1].fd >= 0 && !ears[1].wanted);
+        for (int i = 0; i < 2; i++)
+            if (ears[i].fd >= 0)
+                fds[count++] = (struct pollfd) {.fd = ears[i].fd, .events = POLLIN};
         list_for_each_entry(&conns, conn, links) {
             short events = (short) ((conn_takes(conn) ? POLLIN : 0) | (conn->rx_len != 0 ? POLLOUT : 0));
             if (conn->door >= 0 && count < room)
@@ -3270,7 +3433,7 @@ static void *stack_thread(void *UNUSED(arg)) {
             if (timeout < 0 || until < timeout)
                 timeout = until;
         }
-        if (atomic_load(&n_flows) != 0 && (timeout < 0 || timeout > 5000))
+        if ((atomic_load(&n_flows) != 0 || listens) && (timeout < 0 || timeout > 5000))
             timeout = 5000;
         if (publish_look) {
             const int32_t until = (int32_t) (publish_at - sys_now());
@@ -3292,6 +3455,9 @@ static void *stack_thread(void *UNUSED(arg)) {
             for (size_t i = 1; i < count; i++) {
                 if (fds[i].revents == 0)
                     continue;
+                for (int ear = 0; ear < 2; ear++)
+                    if (ears[ear].fd == fds[i].fd)
+                        ear_hear(ear != 0);
                 list_for_each_entry(&conns, conn, links)
                     if (conn->fd == fds[i].fd || conn->door == fds[i].fd || conn->wire == fds[i].fd)
                         conn->look = true;

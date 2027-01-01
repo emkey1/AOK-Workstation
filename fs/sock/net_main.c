@@ -1039,17 +1039,11 @@ bool net_main_dgram_binding(bool v6, const uint8_t *dst, uint16_t port, const ui
     return reach(false, v6, dst, port, from, from_port, iif, to, len);
 }
 
-static void sock_failed(struct fd *sock, int error) {
-    sock->socket.host_connect_error = error;
-    socket_wait_wake(sock);
-    poll_wakeup_for_host(sock, POLL_ERR);
-}
-
-void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, int error) {
+void net_main_dgram_error(bool v6, const uint8_t *src, uint16_t sport, const uint8_t *dst, uint16_t dport, const struct net_said *said) {
     lock(&main_lock, 0);
     struct net_main_sock *own = reach_locked(false, v6, src, sport, dst, dport, NULL);
-    if (own != NULL && own->has_peer)
-        sock_failed(own->sock, error);
+    if (own != NULL)
+        sock_told(own->sock, v6, dst, dport, said, own->has_peer);
     unlock(&main_lock);
 }
 
@@ -1181,8 +1175,9 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
         err = net_stack_udp_here(&path.from, data, len);
     else if (err == 0)
         err = net_stack_udp_path(&path, data, len);
-    if (err == _ECONNREFUSED)
-        net_main_dgram_error(v6, path.from.src, own_port, dst, port, ECONNREFUSED);
+    struct net_said said;
+    if (net_lost_said(&path, data, len, &said))
+        net_main_dgram_error(v6, path.from.src, own_port, dst, port, &said);
     if (err == _ECONNREFUSED || err == _EHOSTUNREACH || err == _ETIMEDOUT)
         err = 0;
     free(whole);
@@ -1404,15 +1399,15 @@ bool net_main_icmp_is_own(struct fd *sock, const uint8_t *msg) {
     return its;
 }
 
-void net_main_icmp_error(bool v6, uint16_t id, const uint8_t *dst, int error) {
+void net_main_icmp_error(bool v6, uint16_t id, const uint8_t *dst, const struct net_said *said) {
     lock(&main_lock, 0);
     struct net_main_sock *own;
     list_for_each_entry(&pingers, own, links) {
         bool its = false;
         for (int i = 0; i < PINGS_MAX; i++)
             its |= own->pings[i].used && own->pings[i].v6 == v6 && own->pings[i].id == id && addr_is(v6, own->pings[i].far, dst);
-        if (its && own->has_peer)
-            sock_failed(own->sock, error);
+        if (its)
+            sock_told(own->sock, v6, dst, 0, said, own->has_peer);
     }
     unlock(&main_lock);
 }

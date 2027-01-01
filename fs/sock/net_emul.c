@@ -935,16 +935,14 @@ int net_emul_fresh_addr(struct sockaddr_un *un, uint_t *len) {
 }
 
 void net_emul_dgram_error(const struct net_namespace *ns, bool v6, const uint8_t *src, uint16_t sport,
-        const uint8_t *dst, uint16_t dport, int error) {
+        const uint8_t *dst, uint16_t dport, const struct net_said *said) {
     lock(&net_emul_lock, 0);
     struct net_emul_bind *entry = net_emul_find_locked(ns, true, sport, v6, false, src, -1);
     struct fd *sock = entry != NULL ? entry->sock : NULL;
-    if (sock != NULL && sock->socket.net_emul_peer_set && sock->socket.net_emul_dest_port == dport &&
-            sock->socket.net_emul_peer_v6 == v6 && memcmp(sock->socket.net_emul_peer_addr, dst, v6 ? 16 : 4) == 0) {
-        sock->socket.host_connect_error = error;
-        socket_wait_wake(sock);
-        poll_wakeup_for_host(sock, POLL_ERR);
-    }
+    const bool there = sock != NULL && sock->socket.net_emul_peer_set && sock->socket.net_emul_dest_port == dport &&
+        sock->socket.net_emul_peer_v6 == v6 && memcmp(sock->socket.net_emul_peer_addr, dst, v6 ? 16 : 4) == 0;
+    if (sock != NULL && (there || !sock->socket.net_emul_peer_set))
+        sock_told(sock, v6, dst, dport, said, there);
     unlock(&net_emul_lock);
 }
 
@@ -1527,14 +1525,21 @@ static void net_emul_icmp_heard(const struct net_namespace *ns, bool v6, const u
     unlock(&icmp_socks_lock);
 }
 
-// The ICMP message a packet that came to nothing is answered with, to whoever listens
-// in its namespace, and the error to its socket if that is connected.
-void net_emul_undelivered(const struct net_stack_ends *from, const uint8_t *teller, bool expired, uint8_t ttl,
-        uint8_t protocol, const void *data, size_t len) {
+void net_said_refused(struct net_said *said, bool v6, const uint8_t *teller, const void *data, size_t len) {
+    *said = (struct net_said) {.error = ECONNREFUSED, .final = true, .type = v6 ? 1 : 3, .code = v6 ? 4 : 3, .ttl = 64, .data = data, .len = len};
+    memcpy(said->teller, teller, v6 ? 16 : 4);
+}
+
+void net_said_expired(struct net_said *said, bool v6, const uint8_t *teller, const void *data, size_t len) {
+    *said = (struct net_said) {.error = EHOSTUNREACH, .type = v6 ? 3 : 11, .ttl = 64, .data = data, .len = len};
+    memcpy(said->teller, teller, v6 ? 16 : 4);
+}
+
+void net_emul_undelivered(const struct net_stack_ends *from, uint8_t protocol, uint8_t ttl, const struct net_said *said) {
     if (from->ns == NULL)
         return;
     const bool v6 = from->v6, udp = protocol == IPPROTO_UDP;
-    const size_t head = udp ? 8 : 0;
+    const size_t head = udp ? 8 : 0, len = said->len;
     uint8_t *whole = head + len > UINT16_MAX ? NULL : malloc(head + len);
     if (whole == NULL)
         return;
@@ -1545,27 +1550,43 @@ void net_emul_undelivered(const struct net_stack_ends *from, const uint8_t *tell
         memcpy(whole + 4, &size, 2);
         memset(whole + 6, 0, 2);
     }
-    memcpy(whole + head, data, len);
+    memcpy(whole + head, said->data, len);
     size_t made = 0;
     uint8_t *packet = net_packet_make(v6, protocol, from->src, from->dst, ttl, NULL, whole, head + len, &made);
     free(whole);
     if (packet == NULL)
         return;
     // (As much of it as fits the smallest packet everybody takes.)
-    uint8_t msg[8 + 1232] = {v6 ? (expired ? 3 : 1) : expired ? 11 : 3, expired ? 0 : v6 ? 4 : 3};
+    uint8_t msg[8 + 1232] = {said->type, said->code};
+    const uint32_t info = htonl(said->info);
+    memcpy(msg + 4, &info, 4);
     const size_t part = made < (v6 ? 1232 : 548) ? made : v6 ? 1232 : 548, at = 8 + part;
     memcpy(msg + 8, packet, part);
     free(packet);
-    net_emul_icmp_set_checksum(msg, at, v6, teller, from->src);
-    net_packet_passes(from->ns, v6, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, teller, from->src, 0, 64, msg, at);
-    net_emul_icmp_heard(from->ns, v6, msg, at, teller, from->src, 64, false);
-    if (udp && !expired)
-        net_emul_dgram_error(from->ns, v6, from->src, from->sport, from->dst, from->dport, ECONNREFUSED);
+    net_emul_icmp_set_checksum(msg, at, v6, said->teller, from->src);
+    net_packet_passes(from->ns, v6, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, said->teller, from->src, 0, said->ttl, msg, at);
+    net_emul_icmp_heard(from->ns, v6, msg, at, said->teller, from->src, said->ttl, false);
+    uint16_t id = 0;
+    if (udp)
+        net_emul_dgram_error(from->ns, v6, from->src, from->sport, from->dst, from->dport, said);
+    else if (len >= 8 && memcpy(&id, (const uint8_t *) said->data + 4, 2))
+        net_emul_icmp_error(from->ns, v6, id, from->dst, said);
+}
+
+bool net_lost_said(const struct net_fwd_path *path, const void *data, size_t len, struct net_said *said) {
+    if (!path->told)
+        return false;
+    (path->expired ? net_said_expired : net_said_refused)(said, path->from.v6, path->teller, data, len);
+    // (From beyond a router it comes back by it. What ran out did so at the first.)
+    if (!path->expired && path->from.ttl != 0)
+        said->ttl = (uint8_t) (64 - (path->from.ttl - path->ends.ttl));
+    return true;
 }
 
 void net_emul_lost(const struct net_fwd_path *path, const void *data, size_t len) {
-    if (path->told)
-        net_emul_undelivered(&path->from, path->teller, path->expired, path->ends.ttl, IPPROTO_UDP, data, len);
+    struct net_said said;
+    if (net_lost_said(path, data, len, &said))
+        net_emul_undelivered(&path->from, IPPROTO_UDP, path->ends.ttl, &said);
 }
 
 void net_emul_icmp_arrived(const struct net_namespace *ns, bool v6, const uint8_t *msg, size_t len,
@@ -1573,21 +1594,15 @@ void net_emul_icmp_arrived(const struct net_namespace *ns, bool v6, const uint8_
     net_emul_icmp_heard(ns, v6, msg, len, from, to, ttl, false);
 }
 
-// A router said no to an echo request of the ping socket with this id.
-void net_emul_icmp_error(const struct net_namespace *ns, bool v6, uint16_t id, const uint8_t *dst, int error) {
+void net_emul_icmp_error(const struct net_namespace *ns, bool v6, uint16_t id, const uint8_t *dst, const struct net_said *said) {
     struct net_emul_icmp_from *ring;
     lock(&icmp_socks_lock, 0);
     list_for_each_entry(&icmp_socks, ring, links) {
         struct fd *sock = ring->sock;
-        if (!net_emul_is_ping(sock) || ring->id != id || sock->socket.net_ns != ns ||
-                (sock->socket.domain == AF_INET6_) != v6)
-            continue;
-        if (ring->peer_set && memcmp(ring->peer, dst, v6 ? 16 : 4) == 0) {
-            sock->socket.host_connect_error = error;
-            socket_wait_wake(sock);
-            poll_wakeup_for_host(sock, POLL_ERR);
-        }
-        break;
+        const bool ping = net_emul_is_ping(sock), there = ring->peer_set && memcmp(ring->peer, dst, v6 ? 16 : 4) == 0;
+        if (sock->socket.net_ns == ns && (sock->socket.domain == AF_INET6_) == v6 && (!ping || ring->id == id) &&
+                (there || !ring->peer_set))
+            sock_told(sock, v6, dst, 0, said, there);
     }
     unlock(&icmp_socks_lock);
 }
@@ -1671,7 +1686,9 @@ ssize_t net_emul_icmp_send(struct fd *sock, const void *data, size_t len, const 
     const uint8_t protocol = v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP;
     net_packet_passes(path.from.ns, v6, protocol, src, dst, who.oif, 64, msg, len);
     if (err < 0) {
-        net_emul_undelivered(&path.from, path.teller, path.expired, path.ends.ttl, protocol, msg, len);
+        struct net_said said;
+        if (net_lost_said(&path, msg, len, &said))
+            net_emul_undelivered(&path.from, protocol, path.ends.ttl, &said);
         free(msg);
         return (ssize_t) len;
     }

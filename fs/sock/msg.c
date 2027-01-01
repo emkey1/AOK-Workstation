@@ -416,7 +416,6 @@ static int sock_cmsg_type_to_fake(int level, int type) {
 #if defined(__APPLE__)
             case IP_RECVTOS: return IP_TOS_; // what one arrives as there
 #endif
-            case IP_RECVERR_: return IP_RECVERR_;
 #ifdef IP_PKTINFO
             // Darwin numbers this 26; Linux delivers it as cmsg type 8
             // (IP_PKTINFO_). Identical 12-byte in_pktinfo payload, no
@@ -428,7 +427,6 @@ static int sock_cmsg_type_to_fake(int level, int type) {
         switch (type) {
             case IPV6_HOPLIMIT: return IPV6_HOPLIMIT_;
             case IPV6_TCLASS: return IPV6_TCLASS_;
-            case IPV6_RECVERR_: return IPV6_RECVERR_;
 #if defined(__APPLE__)
             // What IPV6_RECVPKTINFO (set by value, 61: see fs/sock.h) delivers:
             // Darwin's RFC 3542 IPV6_PKTINFO, 46, hidden behind
@@ -481,30 +479,6 @@ static bool sock_cmsg_translate_payload(int level, int type, const void *data, s
     }
 #endif
 
-    if (level == IPPROTO_IPV6 && type == IPV6_RECVERR_) {
-        size_t need = sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6_);
-        if (data_len < sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6))
-            return false;
-        if (scratch_cap < need)
-            return false;
-
-        struct sock_extended_err_ *guest_err = (struct sock_extended_err_ *) scratch;
-        memcpy(guest_err, data, sizeof(*guest_err));
-
-        const struct sockaddr_in6 *host_offender =
-            (const struct sockaddr_in6 *) ((const uint8_t *) data + sizeof(*guest_err));
-        struct sockaddr_in6_ *guest_offender =
-            (struct sockaddr_in6_ *) (scratch + sizeof(*guest_err));
-        memset(guest_offender, 0, sizeof(*guest_offender));
-        guest_offender->sin6_family = AF_INET6_;
-        guest_offender->sin6_port = host_offender->sin6_port;
-        guest_offender->sin6_flowinfo = host_offender->sin6_flowinfo;
-        guest_offender->sin6_addr = host_offender->sin6_addr;
-        guest_offender->sin6_scope_id = host_offender->sin6_scope_id;
-
-        *fake_data = scratch;
-        *fake_data_len = need;
-    }
     return true;
 }
 
@@ -830,6 +804,9 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
         if (!shown || net_emul_drop)
             goto out_free_iov;
     }
+    err = sock->socket.net_emul ? 0 : sock_errq_pending(sock);
+    if (err != 0)
+        goto out_free_iov;
     if (sock_is_host_ping(sock)) {
         err = sock_ping_request(sock, msg.msg_iov, (size_t) msg.msg_iovlen);
         if (err < 0)
@@ -1181,159 +1158,11 @@ int_t sys_sendmsg_amd64_guest(fd_t sock_fd, guest_addr_t msghdr_addr, int_t flag
     return sys_sendmsg_guest_abi(sock_fd, msghdr_addr, flags, GUEST_ABI_AMD64);
 }
 
-static int ipv6_recverr_errno_from_icmp6(uint8_t type, uint8_t code) {
-    switch (type) {
-        case ICMP6_DST_UNREACH:
-            return code == ICMP6_DST_UNREACH_NOPORT ? ECONNREFUSED : EHOSTUNREACH;
-        case ICMP6_PACKET_TOO_BIG:
-            return EMSGSIZE;
-        case ICMP6_TIME_EXCEEDED:
-            return EHOSTUNREACH;
-        case ICMP6_PARAM_PROB:
-            return EPROTO;
-        default:
-            return EHOSTUNREACH;
-    }
-}
-
 // MSG_ERRQUEUE reads the errors an Internet socket was sent, never its data, and
-// never waits for one. AOK keeps them for an IPv6 datagram socket that asked
-// (IPV6_RECVERR); every other queue is empty. The other families have no such
-// queue and do not look at the flag.
-bool sock_has_ipv6_errqueue(const struct fd *sock) {
-    return sock->socket.domain == AF_INET6_ && sock->socket.type == SOCK_DGRAM_ &&
-        sock->socket.ipv6_recverr;
-}
-
+// never waits for one (fs/sock/errqueue.c). The other families have no such queue and
+// do not look at the flag.
 bool sock_errqueue_is_inet(const struct fd *sock) {
     return sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_;
-}
-
-int ipv6_recverr_fd_get(struct fd *sock) {
-    if (sock->socket.ipv6_recverr_fd >= 0)
-        return sock->socket.ipv6_recverr_fd;
-    int fd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_ICMPV6);
-    if (fd < 0)
-        return -1;
-    sock->socket.ipv6_recverr_fd = fd;
-    return fd;
-}
-
-static bool ipv6_recverr_matches_socket(struct fd *sock, const struct ip6_hdr *ip6,
-        const struct udphdr *udp) {
-    struct sockaddr_in6 peer = {};
-    socklen_t peer_len = sizeof(peer);
-    if (getpeername(sock->real_fd, (struct sockaddr *) &peer, &peer_len) < 0)
-        return false;
-    if (peer_len < sizeof(peer))
-        return false;
-    if (memcmp(&ip6->ip6_dst, &peer.sin6_addr, sizeof(peer.sin6_addr)) != 0)
-        return false;
-    if (udp->uh_dport != peer.sin6_port)
-        return false;
-
-    struct sockaddr_in6 local = {};
-    socklen_t local_len = sizeof(local);
-    if (getsockname(sock->real_fd, (struct sockaddr *) &local, &local_len) == 0 &&
-            local_len >= sizeof(local)) {
-        if (local.sin6_port != 0 && udp->uh_sport != local.sin6_port)
-            return false;
-    }
-    return true;
-}
-
-static ssize_t recvmsg_ipv6_errqueue(struct fd *sock, struct msghdr *msg) {
-    int errfd = ipv6_recverr_fd_get(sock);
-    if (errfd < 0) {
-        errno = EOPNOTSUPP;
-        return -1;
-    }
-
-    while (1) {
-        uint8_t packet[2048];
-        struct sockaddr_in6 from = {};
-        struct iovec iov = {.iov_base = packet, .iov_len = sizeof(packet)};
-        struct msghdr raw = {
-            .msg_name = &from,
-            .msg_namelen = sizeof(from),
-            .msg_iov = &iov,
-            .msg_iovlen = 1,
-        };
-        ssize_t n = recvmsg(errfd, &raw, MSG_DONTWAIT);
-        if (n < 0)
-            return -1;
-        if ((size_t) n < sizeof(struct icmp6_hdr) + sizeof(struct ip6_hdr) + sizeof(struct udphdr))
-            continue;
-
-        const struct icmp6_hdr *icmp6 = (const struct icmp6_hdr *) packet;
-        switch (icmp6->icmp6_type) {
-            case ICMP6_DST_UNREACH:
-            case ICMP6_PACKET_TOO_BIG:
-            case ICMP6_TIME_EXCEEDED:
-            case ICMP6_PARAM_PROB:
-                break;
-            default:
-                continue;
-        }
-
-        const uint8_t *quoted = packet + sizeof(struct icmp6_hdr);
-        size_t quoted_len = (size_t) n - sizeof(struct icmp6_hdr);
-        if (quoted_len < sizeof(struct ip6_hdr) + sizeof(struct udphdr))
-            continue;
-
-        const struct ip6_hdr *inner_ip6 = (const struct ip6_hdr *) quoted;
-        if (inner_ip6->ip6_nxt != IPPROTO_UDP)
-            continue;
-        const struct udphdr *inner_udp =
-            (const struct udphdr *) (quoted + sizeof(struct ip6_hdr));
-        if (!ipv6_recverr_matches_socket(sock, inner_ip6, inner_udp))
-            continue;
-
-        if (msg->msg_name != NULL) {
-            size_t copy_len = msg->msg_namelen < sizeof(from) ? msg->msg_namelen : sizeof(from);
-            memcpy(msg->msg_name, &from, copy_len);
-            msg->msg_namelen = sizeof(from);
-        }
-
-        if (msg->msg_control != NULL &&
-                msg->msg_controllen >= CMSG_SPACE(sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6))) {
-            struct cmsghdr *cmsg = (struct cmsghdr *) msg->msg_control;
-            cmsg->cmsg_level = IPPROTO_IPV6;
-            cmsg->cmsg_type = IPV6_RECVERR_;
-            cmsg->cmsg_len = CMSG_LEN(sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6));
-
-            struct sock_extended_err_ serr = {
-                .ee_errno = ipv6_recverr_errno_from_icmp6(icmp6->icmp6_type, icmp6->icmp6_code),
-                .ee_origin = SO_EE_ORIGIN_ICMP6_,
-                .ee_type = icmp6->icmp6_type,
-                .ee_code = icmp6->icmp6_code,
-                .ee_info = icmp6->icmp6_type == ICMP6_PACKET_TOO_BIG ? ntohl(icmp6->icmp6_mtu) : 0,
-                .ee_data = 0,
-            };
-            memcpy(CMSG_DATA(cmsg), &serr, sizeof(serr));
-            memcpy((uint8_t *) CMSG_DATA(cmsg) + sizeof(serr), &from, sizeof(from));
-            msg->msg_controllen = CMSG_SPACE(sizeof(struct sock_extended_err_) + sizeof(struct sockaddr_in6));
-        } else {
-            msg->msg_controllen = 0;
-            msg->msg_flags |= MSG_CTRUNC;
-        }
-
-        size_t payload_len = quoted_len;
-        size_t remaining = payload_len;
-        const uint8_t *src = quoted;
-        for (size_t i = 0; i < (size_t) msg->msg_iovlen && remaining > 0; i++) {
-            size_t chunk = msg->msg_iov[i].iov_len;
-            if (chunk > remaining)
-                chunk = remaining;
-            memcpy(msg->msg_iov[i].iov_base, src, chunk);
-            src += chunk;
-            remaining -= chunk;
-        }
-        msg->msg_flags &= ~MSG_TRUNC;
-        if (remaining > 0)
-            msg->msg_flags |= MSG_TRUNC;
-        return payload_len;
-    }
 }
 
 // The messages AOK adds itself, for options the host does not have
@@ -1343,7 +1172,7 @@ struct extra_cmsgs {
     struct extra_cmsg {
         int level, type;
         unsigned len;
-        uint8_t data[32];
+        uint8_t data[48];
     } msg[8];
 };
 
@@ -1460,10 +1289,32 @@ static bool host_cmsg_unasked(const struct fd *sock, const struct cmsghdr *cmsg)
     return false;
 }
 
+// With an error out of the queue: when it was told, how far that had come, and it.
+static void extra_error(struct extra_cmsgs *extra, struct fd *sock, enum guest_abi abi, const struct sock_error *told) {
+    const unsigned wants = sock->socket.wants;
+    const bool v6 = sock->socket.domain == AF_INET6_;
+    if (wants & SOCK_WANTS_ANY_STAMP)
+        extra_timestamp(extra, wants, abi, &told->at);
+    int on = 0;
+    socklen_t len = sizeof(on);
+    if (!sock->socket.net_emul)
+        (void) getsockopt(sock->real_fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_RECVHOPLIMIT : IP_RECVTTL, &on, &len);
+    const int32_t ttl = told->said.ttl;
+    if (told->v6 == v6 && (on != 0 || (wants & (SOCK_WANTS_TTL | SOCK_WANTS_HOPS6))))
+        extra_add(extra, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_HOPLIMIT_ : IP_TTL_, &ttl, sizeof(ttl));
+    uint8_t data[48];
+    len = sock_error_say(sock, told, data);
+    extra_add(extra, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_RECVERR_ : IP_RECVERR_, data, len);
+}
+
 static void recvmsg_collect_extra(struct fd *sock, enum guest_abi abi, struct msghdr *msg,
-        ssize_t got, struct extra_cmsgs *extra) {
+        ssize_t got, const struct sock_error *told, struct extra_cmsgs *extra) {
     unsigned wants = sock->socket.wants;
     extra->count = 0;
+    if (told != NULL) {
+        extra_error(extra, sock, abi, told);
+        return;
+    }
     if (sock_net_emul_dgram(sock) && !sock->socket.net_emul_icmp)
         extra_emul_dst(extra, sock, msg);
     // (Packet information is the host's to say, but for IPv4's at an IPv6
@@ -1564,13 +1415,13 @@ static void recvmsg_collect_extra(struct fd *sock, enum guest_abi abi, struct ms
 static int recvmsg_put_control(struct fd *sock, enum guest_abi abi, struct msghdr *msg, ssize_t got,
         struct cmsghdr *cmsg, bool have_rights, struct scm *scm, struct scm *dgram_scm,
         bool want_passcred, bool have_dgram_cred, const struct ucred_ *dgram_cred,
-        uint_t guest_controllen_max, int scm_install_flags,
+        uint_t guest_controllen_max, int scm_install_flags, const struct sock_error *told,
         struct guest_msghdr_marshaled *msg_fake) {
     size_t guest_msg_control_len = 0;
     size_t required_msg_control = 0;
     struct ucred_ cred = {};
     struct extra_cmsgs extra;
-    recvmsg_collect_extra(sock, abi, msg, got, &extra);
+    recvmsg_collect_extra(sock, abi, msg, got, told, &extra);
     for (unsigned i = 0; i < extra.count; i++)
         required_msg_control += guest_cmsg_space(abi, extra.msg[i].len);
     // Prefer the per-datagram sender cred that traveled with this exact
@@ -1869,7 +1720,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     if (IS_ERR(msg_iov_fake))
         return PTR_ERR(msg_iov_fake);
     bool errqueue = (flags & MSG_ERRQUEUE_) && sock_errqueue_is_inet(sock);
-    if (errqueue && !sock_has_ipv6_errqueue(sock)) {
+    if (errqueue && atomic_load(&sock->socket.errq) == NULL) {
         free(msg_iov_fake);
         return _EAGAIN;
     }
@@ -2093,6 +1944,8 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     struct msghdr resume_msg = {};
     struct socket_io_wait wait = {};
     bool peer_gone_dropped = false;
+    struct sock_error told;
+    bool have_told = false;
     socket_force_host_nonblock(sock);
     const size_t peek_skip = errqueue || (real_flags & MSG_OOB) ? 0 : sock_peek_offset(sock, host_flags);
     TASK_MAY_BLOCK {
@@ -2116,7 +1969,15 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
             errno = 0;
             struct msghdr *attempt = resume_iov != NULL ? &resume_msg : host_msg;
             if (errqueue) {
-                res = recvmsg_ipv6_errqueue(sock, attempt);
+                struct sock_error *one = sock_errq_take(sock);
+                errno = EAGAIN;
+                res = -1;
+                if (one != NULL) {
+                    res = sock_error_read(sock, one, attempt);
+                    told = *one;
+                    have_told = true;
+                    free(one);
+                }
             } else if (unix_seqpacket) {
                 res = unix_seqpacket_recvmsg(sock, attempt, host_flags, &seq_hdr);
                 // The sender, as Linux names an unbound one: the family alone.
@@ -2249,7 +2110,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     err = 0;
     if (sock->urgent_held && res > 0 && !(real_flags & (MSG_OOB | MSG_PEEK)))
         sock_urgent_passed(sock, (size_t) res);
-    if (res <= 0) {
+    if (res <= 0 && !errqueue) {
         // A pending socket error outranks both EOF and EAGAIN, and AOK's own
         // poll probe may already have taken it off the host. See
         // sock_take_pending_error.
@@ -2298,7 +2159,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     }
 out_recvmsg_done:
     // don't return err quite yet, there are outstanding mallocs
-    msg_fake.msg_flags = sock_flags_from_real(msg.msg_flags);
+    msg_fake.msg_flags = sock_flags_from_real(msg.msg_flags) | (have_told ? MSG_ERRQUEUE_ : 0);
 
     // msg_iovec (changed)
     // copy as many bytes as were received, according to the return value
@@ -2365,11 +2226,11 @@ out_recvmsg_done:
     }
 
     if (res >= 0 && msg_fake.msg_control != 0 &&
-            (cmsg != NULL || want_passcred || dgram_scm != NULL || (sock->socket.wants & SOCK_WANTS_EXTRA) ||
+            (cmsg != NULL || have_told || want_passcred || dgram_scm != NULL || (sock->socket.wants & SOCK_WANTS_EXTRA) ||
                 (sock->socket.net_emul && (sock->socket.wants & (SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6))))) {
         err = recvmsg_put_control(sock, abi, &msg, res, cmsg, have_rights, scm, dgram_scm,
                 want_passcred, have_dgram_cred, &dgram_hdr.cred, guest_controllen_max,
-                scm_install_flags, &msg_fake);
+                scm_install_flags, have_told ? &told : NULL, &msg_fake);
         if (err < 0) {
             if (scm != NULL)
                 scm_free(scm);
@@ -2399,19 +2260,22 @@ out_recvmsg_done:
 
     bool icmp_have = false, icmp_v6 = false;
     uint8_t icmp_from[16];
-    if (sock->socket.net_emul_icmp && res > 0)
+    if (sock->socket.net_emul_icmp && res > 0 && !have_told)
         icmp_have = net_emul_icmp_from_take(sock, (real_flags & MSG_PEEK) != 0, &icmp_v6, icmp_from);
     // msg_name (changed)
     if (msg_fake.msg_name == 0) {
         msg.msg_namelen = 0;
     } else if (msg.msg_name != 0) {
-        if (sock->socket.net_emul_icmp)
+        if (have_told)
+            ;       // (As it was sent to.)
+        else if (sock->socket.net_emul_icmp)
             net_emul_icmp_from_report(sock, icmp_have, icmp_v6, icmp_from, msg.msg_name, &msg.msg_namelen);
         else if (sock->socket.net_emul)
             net_emul_from_host(sock, msg.msg_name, &msg.msg_namelen);
         else if (sock->socket.domain == AF_INET_)
             inet_nat_rewrite_src(sock, msg.msg_name);
-        net_main_from(sock, msg.msg_name);
+        if (!have_told)
+            net_main_from(sock, msg.msg_name);
         int err;
         if (sock->socket.domain == AF_LOCAL_)
             err = unix_sender_write(sock, unix_dgram ? &dgram_hdr : NULL,

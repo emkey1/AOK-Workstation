@@ -313,7 +313,7 @@ struct fd {
             struct udp_filter *_Atomic udp_filter;  // SO_ATTACH_FILTER's, there too
             bool ip_recverr;
             bool ipv6_recverr;
-            int ipv6_recverr_fd;
+            struct sock_errq *_Atomic errq;     // what it was told (fs/sock/errqueue.c)
             bool icmp6_filter_valid;
             uint32_t icmp6_filter[8];
             dword_t tcp_defer_accept;

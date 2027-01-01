@@ -344,13 +344,8 @@ static int poll_deliver_ready_locked(struct poll *poll_, struct poll_fd *poll_fd
 // How long a quiet level-triggered host registration may go without a look.
 #define POLL_FULL_LOOK_NS (100 * 1000 * 1000ull)
 
-static bool poll_fd_quiet(struct poll_fd *poll_fd) {
-    if (!poll_fd->host_level || poll_fd->look || poll_fd->host_events != 0)
-        return false;
-    // Its error queue is a second host socket (sock_poll), which nothing
-    // watches: only a look finds an error there.
-    struct fd *fd = poll_fd->fd;
-    return !(fd->ops == &socket_fdops && fd->socket.ipv6_recverr);
+static bool poll_fd_quiet(const struct poll_fd *poll_fd) {
+    return poll_fd->host_level && !poll_fd->look && poll_fd->host_events == 0;
 }
 
 // Whether this scan may skip the quiet registrations. A look at a host file is

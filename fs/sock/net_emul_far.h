@@ -61,22 +61,41 @@ void net_emul_icmp_set_checksum(uint8_t *msg, size_t len, bool v6, const uint8_t
 // A host address nobody has.
 int net_emul_fresh_addr(struct sockaddr_un *un, uint_t *len);
 
-// A datagram from src to dst came to nothing (an ICMP error): the socket that
-// sent it is told, if it is connected there.
-void net_emul_dgram_error(const struct net_namespace *ns, bool v6, const uint8_t *src, uint16_t sport,
-        const uint8_t *dst, uint16_t dport, int error);
+// An ICMP error, as its sender's socket is told of it.
+struct net_said {
+    int error;              // the host's number of it
+    bool final;             // or a socket that did not ask may yet hear from there
+    uint8_t type, code, ttl;
+    uint32_t info;
+    uint8_t teller[16];
+    const void *data;       // what was sent, after UDP's header or from ICMP's on
+    size_t len;
+};
+// That nobody has the port; or that it was passed on too often.
+void net_said_refused(struct net_said *said, bool v6, const uint8_t *teller, const void *data, size_t len);
+void net_said_expired(struct net_said *said, bool v6, const uint8_t *teller, const void *data, size_t len);
 
-// A packet of `from` (with `ttl` left) got to nobody, and `teller` says so: nobody has
-// the port, or it was passed on too often. `data` is a datagram's, or an ICMP message.
-void net_emul_undelivered(const struct net_stack_ends *from, const uint8_t *teller, bool expired, uint8_t ttl,
-        uint8_t protocol, const void *data, size_t len);
+// To a socket, of what it sent there; `connected`: to that (fs/sock/errqueue.c). And to
+// those that send by the host, whose ICMP messages the stack listens for while any of them
+// wants to know.
+void sock_told(struct fd *sock, bool v6, const uint8_t *dst, uint16_t port, const struct net_said *said, bool connected);
+bool sock_errq_host_wants(void);
+void sock_errq_heard(bool v6, uint8_t protocol, uint16_t sport, const uint8_t *dst, uint16_t dport, const struct net_said *said);
+
+// A datagram from src to dst came to nothing: to the socket that sent it.
+void net_emul_dgram_error(const struct net_namespace *ns, bool v6, const uint8_t *src, uint16_t sport,
+        const uint8_t *dst, uint16_t dport, const struct net_said *said);
+
+// As that, of a UDP or ICMP packet of `from` that had `ttl` left, and to whoever listens in
+// its namespace, who hears the ICMP message itself.
+void net_emul_undelivered(const struct net_stack_ends *from, uint8_t protocol, uint8_t ttl, const struct net_said *said);
 
 // An ICMP message came in: every raw socket of its kind hears it.
 void net_emul_icmp_arrived(const struct net_namespace *ns, bool v6, const uint8_t *msg, size_t len,
         const uint8_t *from, const uint8_t *to, uint8_t ttl);
-// A router or the far end said no to an echo request of the ping socket that
-// has this id (network order), sent to `dst`.
-void net_emul_icmp_error(const struct net_namespace *ns, bool v6, uint16_t id, const uint8_t *dst, int error);
+// A router or the far end said no to an echo request with this id (network order), sent
+// to `dst`: to the ping socket that has it, and to the raw ones that asked.
+void net_emul_icmp_error(const struct net_namespace *ns, bool v6, uint16_t id, const uint8_t *dst, const struct net_said *said);
 
 // SO_SNDTIMEO, which is how long a connect waits. False for ever.
 bool sock_connect_timeout(const struct fd *sock, struct timespec *timeout);

@@ -179,8 +179,11 @@
   a local socket and not used it yet can use it after a resume too, and a program that
   connects to a service then can ask whose it is.
 - **busybox's `ping` says how far an IPv6 answer came** (`ttl=64`, where it said `ttl=-1`).
-- **`traceroute` works inside containers and private networks.** It saw only stars there. A
-  router between two of them counts how often a packet is passed on and says so when that is
-  too often, and a UDP port nobody has is answered: a program that asks a name server that
-  is not running hears "Connection refused" at once, where it waited. `traceroute -I` no
-  longer ends with "Socket is connected".
+- **`traceroute` works inside containers and private networks**, out to the internet too. It
+  saw only stars there. A router between two of them counts how often a packet is passed on
+  and says so when that is too often, and a UDP port nobody has is answered: a program that
+  asks a name server that is not running hears "Connection refused" at once, where it waited.
+  `traceroute -I` no longer ends with "Socket is connected".
+- **Programs that are not root see why a packet was lost** (`IP_RECVERR`, `IPV6_RECVERR`).
+  The list of errors that a UDP or ping socket can ask for was always empty on IPv4, and on
+  IPv6 named the wrong address.
