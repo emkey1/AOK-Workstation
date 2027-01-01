@@ -17,15 +17,15 @@ static int sock_ifreq_name_from_index(struct ifreq_ *ifreq) {
     char name[NET_VIF_NAME_MAX];
     if (!net_vif_main_name(ifindex, name))
         return _ENODEV;
-    memset(ifreq->ifr_name, 0, sizeof(ifreq->ifr_name));
-    strncpy(ifreq->ifr_name, name, sizeof(ifreq->ifr_name) - 1);
+    memset(ifreq->name, 0, sizeof(ifreq->name));
+    strncpy(ifreq->name, name, sizeof(ifreq->name) - 1);
     return 0;
 }
 
 static int sock_ifreq_index_from_name(struct ifreq_ *ifreq) {
-    if (ifreq->ifr_name[0] == '\0')
+    if (ifreq->name[0] == '\0')
         return _ENODEV;
-    unsigned ifindex = host_ifindex_by_name(ifreq->ifr_name);
+    unsigned ifindex = host_ifindex_by_name(ifreq->name);
     if (ifindex == 0)
         return _ENODEV;
     ifreq->ifr_ifru.ifindex = (int32_t) ifindex;
@@ -33,7 +33,7 @@ static int sock_ifreq_index_from_name(struct ifreq_ *ifreq) {
 }
 
 static int sock_ifreq_flags_from_name(struct ifreq_ *ifreq) {
-    if (ifreq->ifr_name[0] == '\0')
+    if (ifreq->name[0] == '\0')
         return _ENODEV;
     struct ifaddrs *addrs = NULL;
     if (host_ifaddrs_get(&addrs) != 0)
@@ -42,7 +42,7 @@ static int sock_ifreq_flags_from_name(struct ifreq_ *ifreq) {
     for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
         if (cursor->ifa_name == NULL)
             continue;
-        if (strncmp(cursor->ifa_name, ifreq->ifr_name, sizeof(ifreq->ifr_name)) != 0)
+        if (strncmp(cursor->ifa_name, ifreq->name, sizeof(ifreq->name)) != 0)
             continue;
         ifreq->ifr_ifru.flags = (int16_t) netlink_linux_if_flags(cursor->ifa_flags);
         err = 0;
@@ -53,9 +53,9 @@ static int sock_ifreq_flags_from_name(struct ifreq_ *ifreq) {
 }
 
 static int sock_ifreq_txqlen_from_name(struct ifreq_ *ifreq) {
-    if (ifreq->ifr_name[0] == '\0')
+    if (ifreq->name[0] == '\0')
         return _ENODEV;
-    if (host_ifindex_by_name(ifreq->ifr_name) == 0)
+    if (host_ifindex_by_name(ifreq->name) == 0)
         return _ENODEV;
     // iSH does not model per-interface queueing. BusyBox's `ip addr` always
     // probes SIOCGIFTXQLEN rather than reading the IFLA_TXQLEN we already put
@@ -67,7 +67,7 @@ static int sock_ifreq_txqlen_from_name(struct ifreq_ *ifreq) {
 }
 
 static int sock_ifreq_mtu_from_name(struct ifreq_ *ifreq) {
-    if (ifreq->ifr_name[0] == '\0')
+    if (ifreq->name[0] == '\0')
         return _ENODEV;
     struct ifaddrs *addrs = NULL;
     if (host_ifaddrs_get(&addrs) != 0)
@@ -77,7 +77,7 @@ static int sock_ifreq_mtu_from_name(struct ifreq_ *ifreq) {
     for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
         if (cursor->ifa_name == NULL)
             continue;
-        if (strncmp(cursor->ifa_name, ifreq->ifr_name, sizeof(ifreq->ifr_name)) != 0)
+        if (strncmp(cursor->ifa_name, ifreq->name, sizeof(ifreq->name)) != 0)
             continue;
         err = 0;
 #if defined(__APPLE__)
@@ -97,9 +97,9 @@ static int sock_ifreq_mtu_from_name(struct ifreq_ *ifreq) {
 }
 
 static int sock_ifreq_metric_from_name(struct ifreq_ *ifreq) {
-    if (ifreq->ifr_name[0] == '\0')
+    if (ifreq->name[0] == '\0')
         return _ENODEV;
-    if (host_ifindex_by_name(ifreq->ifr_name) == 0)
+    if (host_ifindex_by_name(ifreq->name) == 0)
         return _ENODEV;
     // iSH does not model per-route metrics; 0 is the Linux default net-tools/
     // busybox ifconfig display when a device has none configured.
@@ -108,7 +108,7 @@ static int sock_ifreq_metric_from_name(struct ifreq_ *ifreq) {
 }
 
 static int sock_ifreq_hwaddr_from_name(struct ifreq_ *ifreq) {
-    if (ifreq->ifr_name[0] == '\0')
+    if (ifreq->name[0] == '\0')
         return _ENODEV;
     struct ifaddrs *addrs = NULL;
     if (host_ifaddrs_get(&addrs) != 0)
@@ -118,7 +118,7 @@ static int sock_ifreq_hwaddr_from_name(struct ifreq_ *ifreq) {
     for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
         if (cursor->ifa_name == NULL)
             continue;
-        if (strncmp(cursor->ifa_name, ifreq->ifr_name, sizeof(ifreq->ifr_name)) != 0)
+        if (strncmp(cursor->ifa_name, ifreq->name, sizeof(ifreq->name)) != 0)
             continue;
         err = 0;
         if (cursor->ifa_flags & IFF_LOOPBACK)
@@ -137,7 +137,7 @@ static int sock_ifreq_hwaddr_from_name(struct ifreq_ *ifreq) {
     for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
         if (cursor->ifa_name == NULL || cursor->ifa_addr == NULL)
             continue;
-        if (strcmp(cursor->ifa_name, ifreq->ifr_name) != 0)
+        if (strcmp(cursor->ifa_name, ifreq->name) != 0)
             continue;
         if (cursor->ifa_addr->sa_family != AF_LINK)
             continue;
@@ -165,7 +165,7 @@ enum sock_ifreq_addr_field_ {
 // Linux) fails with EADDRNOTAVAIL rather than ENODEV; a device with IPv4 but
 // not point-to-point/broadcast reports 0.0.0.0 for dst/brd, matching Linux.
 static int sock_ifreq_addr_field_from_name(struct ifreq_ *ifreq, enum sock_ifreq_addr_field_ field) {
-    if (ifreq->ifr_name[0] == '\0')
+    if (ifreq->name[0] == '\0')
         return _ENODEV;
     struct ifaddrs *addrs = NULL;
     if (host_ifaddrs_get(&addrs) != 0)
@@ -176,7 +176,7 @@ static int sock_ifreq_addr_field_from_name(struct ifreq_ *ifreq, enum sock_ifreq
     for (const struct ifaddrs *cursor = addrs; cursor != NULL; cursor = cursor->ifa_next) {
         if (cursor->ifa_name == NULL)
             continue;
-        if (strncmp(cursor->ifa_name, ifreq->ifr_name, sizeof(ifreq->ifr_name)) != 0)
+        if (strncmp(cursor->ifa_name, ifreq->name, sizeof(ifreq->name)) != 0)
             continue;
         device_found = true;
         if (cursor->ifa_addr == NULL || cursor->ifa_addr->sa_family != AF_INET)
@@ -245,7 +245,7 @@ static int sock_ifconf(void *arg) {
             continue;
 
         struct guest_ifreq_addr64_ entry = {};
-        strncpy(entry.ifr_name, cursor->ifa_name, sizeof(entry.ifr_name) - 1);
+        strncpy(entry.name, cursor->ifa_name, sizeof(entry.name) - 1);
         entry.guest_addr.sin_family = AF_INET_;
         entry.guest_addr.sin_port = 0;
         entry.guest_addr.sin_addr = ((const struct sockaddr_in *) cursor->ifa_addr)->sin_addr.s_addr;
@@ -267,7 +267,7 @@ static int sock_ifconf(void *arg) {
             if (vifs[i].addrs[j].v6 || !vifs[i].up)
                 continue;
             struct guest_ifreq_addr64_ entry = {};
-            strcpy(entry.ifr_name, vifs[i].name);
+            strcpy(entry.name, vifs[i].name);
             entry.guest_addr.sin_family = AF_INET_;
             memcpy(&entry.guest_addr.sin_addr, vifs[i].addrs[j].addr, 4);
             total += entry_size;
@@ -1341,7 +1341,7 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
                     if (guest_buf == 0 || guest_len <= 0 || used + entry_size > (size_t) guest_len)
                         continue;
                     struct guest_ifreq_addr64_ entry = {};
-                    strcpy(entry.ifr_name, i < 0 ? "lo" : vifs[i].name);
+                    strcpy(entry.name, i < 0 ? "lo" : vifs[i].name);
                     entry.guest_addr.sin_family = AF_INET_;
                     if (i < 0)
                         entry.guest_addr.sin_addr = htonl(INADDR_LOOPBACK);
@@ -1364,8 +1364,8 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
         int index = ifreq->ifr_ifru.ifindex;
         if (index != NET_NS_LO_INDEX && net_vif_get(ns, index, NULL, &vifs[0]) != 0)
             return _ENODEV;
-        memset(ifreq->ifr_name, 0, sizeof(ifreq->ifr_name));
-        strcpy(ifreq->ifr_name, index == NET_NS_LO_INDEX ? "lo" : vifs[0].name);
+        memset(ifreq->name, 0, sizeof(ifreq->name));
+        strcpy(ifreq->name, index == NET_NS_LO_INDEX ? "lo" : vifs[0].name);
         return 0;
     }
     if (cmd != SIOCGIFINDEX_ && cmd != SIOCGIFFLAGS_ && cmd != SIOCSIFFLAGS_ && cmd != SIOCGIFTXQLEN_ && cmd != SIOCGIFMTU_ && cmd != SIOCSIFMTU_ &&
@@ -1375,7 +1375,7 @@ static int net_ns_if_ioctl(struct net_namespace *ns, int cmd, void *arg, bool *h
         return 0;
     }
     char name[IFNAMSIZ_ + 1] = "";
-    memcpy(name, ifreq->ifr_name, IFNAMSIZ_);
+    memcpy(name, ifreq->name, IFNAMSIZ_);
     if (net_ns_if_sets(cmd))
         return net_ns_if_set(ns, cmd, name, ifreq);
     if (strcmp(name, "lo") != 0) {
@@ -1493,7 +1493,7 @@ static bool sock_ioctl_names_vif(struct fd *fd, int cmd, const void *arg) {
                 return false;
     }
     char name[IFNAMSIZ_ + 1] = "";
-    memcpy(name, ((const struct ifreq_ *) arg)->ifr_name, IFNAMSIZ_);
+    memcpy(name, ((const struct ifreq_ *) arg)->name, IFNAMSIZ_);
     return name[0] != '\0' && net_vif_get(NULL, 0, name, NULL) == 0;
 }
 
@@ -1563,7 +1563,7 @@ static int sock_arp_ioctl(struct net_namespace *ns, int cmd, struct arpreq_ *req
 // not by its number.
 static int sock_bridge_ioctl(struct net_namespace *ns, int cmd, const struct ifreq_ *ifreq) {
     char name[IFNAMSIZ_ + 1] = "";
-    memcpy(name, ifreq->ifr_name, IFNAMSIZ_ - 1);
+    memcpy(name, ifreq->name, IFNAMSIZ_ - 1);
     if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
         return _EPERM;
     if (cmd == SIOCBRADDBR_) {

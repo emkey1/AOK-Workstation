@@ -257,11 +257,10 @@ struct sockaddr_nl_ {
     uint32_t nl_groups;
 };
 
-/* glibc <net/if.h> defines ifr_name as a macro (ifr_ifrn.ifrn_name) that would
-   mangle the field name in iSH's guest-ABI struct below; neutralize it. */
-#undef ifr_name
+/* Not ifr_name, which glibc's <net/if.h> defines as a macro: undefined here, the host's
+   own struct ifreq could not be used in a file that includes this. */
 struct ifreq_ {
-    char ifr_name[IFNAMSIZ_];
+    char name[IFNAMSIZ_];
     union {
         struct sockaddr_ addr;
         int16_t flags;
@@ -307,12 +306,12 @@ struct sockaddr_in6_ {
    entry past the first at the wrong offset (and miscomputes the device
    count from ifc_len / sizeof(struct ifreq)). */
 struct guest_ifreq_addr32_ {
-    char ifr_name[IFNAMSIZ_];
+    char name[IFNAMSIZ_];
     struct sockaddr_in_ guest_addr;
 };
 
 struct guest_ifreq_addr64_ {
-    char ifr_name[IFNAMSIZ_];
+    char name[IFNAMSIZ_];
     struct sockaddr_in_ guest_addr;
     uint8_t __pad[8];
 };

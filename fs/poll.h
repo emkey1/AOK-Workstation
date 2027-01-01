@@ -121,7 +121,10 @@ struct poll_fd {
     struct list polls;
 };
 
-// these are defined in system headers somewhere
+// <signal.h> has these for SIGPOLL's si_code, in glibc as the members of an enum. Included
+// here, so that it has been read already when a file includes it after this one: with the
+// names below defined, that enum does not compile.
+#include <signal.h>
 #undef POLL_IN
 #undef POLL_OUT
 #undef POLL_MSG
