@@ -57,6 +57,9 @@ it. The guest boots fresh, and the resume picker marks such an image "can't be r
   blinking block, whatever Settings said; choosing the same shape again did nothing.
   `/proc/ish/defaults/cursor_style` and `color_scheme` can be written too, where every
   value was refused.
+- **Built-in programs write seconds and time-zone offsets in the guest's time zone.** Where
+  the guest's zone was not the iPad's, `ls --time-style=+%s` and zsh's `strftime %s` were out
+  by the difference, and `stat` showed the iPad's offset beside the guest's time.
 - **Built-in programs no longer follow a symlink they meant to refuse.** Started from an
   amd64, i386, riscv64 or ppc64le program, they told AOK so by arm64's number, which means
   something else there. `dd iflag=nofollow` followed it all the same.
