@@ -371,10 +371,24 @@ int nlibc_sigprocmask(int how, const sigset_t *set, sigset_t *oldset) {
         }
     }
     sigset_t_ prev_prog = current != NULL ? current->native_prog_blocked : 0;
-    sigset_t_ old = 0;
-    int err = nlibc_rt_sigprocmask(guest_how, guest_set, oldset != NULL ? &old : NULL);
-    if (err < 0)
-        return nlibc_fail(err);
+    // Often nothing for the kernel to change: a signal with a handler is blocked there
+    // all along, and zsh blocks and unblocks SIGCHLD around every pipeline. The call is
+    // then only the stopping place that any system call is, and a loop with no other
+    // needs that one: ^C ends it here. (With threads, which share the mask, it is the
+    // kernel's to say, under its lock.)
+    bool same = false;
+    if (current != NULL && __atomic_load_n(&current->native_helper_threads, __ATOMIC_ACQUIRE) == 0) {
+        const sigset_t_ blocked = current->blocked;
+        same = set == NULL || (guest_how == SIG_BLOCK_ ? (guest_set & ~blocked) == 0 :
+                guest_how == SIG_UNBLOCK_ ? (guest_set & blocked) == 0 : guest_set == blocked);
+    }
+    if (same) {
+        native_checkpoint();
+    } else {
+        int err = nlibc_rt_sigprocmask(guest_how, guest_set, NULL);
+        if (err < 0)
+            return nlibc_fail(err);
+    }
 
     // What the PROGRAM believes its mask is, which is the requested set before
     // the forcing above -- the kernel's own mask has the shim's blocking mixed
@@ -400,7 +414,6 @@ int nlibc_sigprocmask(int how, const sigset_t *set, sigset_t *oldset) {
     // its own. From then on nothing could interrupt it: the held set was empty,
     // ^C at a prompt did not end the read it was waiting in, and the shell only
     // noticed at the next keystroke, which the interrupted read then ate.
-    (void) old;
     if (oldset != NULL)
         nlibc_sigset_from_guest(prev_prog, oldset);
 
@@ -644,6 +657,16 @@ int nlibc_deliver_signals_count(void) {
     if (current != NULL)
         ours &= ~current->native_prog_blocked;
     if (ours == 0)
+        return 0;
+
+    // Almost always none of them is. This is asked before every system call of a
+    // program with any handler, and taking one is a system call itself, so look
+    // first: without the lock, as native_checkpoint does for the others. One that
+    // comes right after is there at the next checkpoint, or ends the wait
+    // (native_held). The whole of the process's set, told to take it or not,
+    // which is what rt_sigtimedwait takes from.
+    if (current != NULL && ((__atomic_load_n(&current->pending, __ATOMIC_ACQUIRE) |
+                    __atomic_load_n(&current->sighand->pending, __ATOMIC_ACQUIRE)) & ours) == 0)
         return 0;
 
     // And one thread of the program at a time (task.h's native_delivering).

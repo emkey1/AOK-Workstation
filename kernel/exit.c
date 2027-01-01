@@ -1104,11 +1104,11 @@ noreturn void do_exit(struct task *task, int status) {
     // mm_release can walk fd/inode teardown and therefore take inodes_lock.
     // Do not hold pids_lock across it, because procfs open/stat takes
     // inodes_lock before pids_lock and that lock ordering otherwise deadlocks.
+    // (It slept twice here whether there was anything to wait for or not, which was
+    // most of what ending a process cost.)
     struct timespec mm_wait_pause = lock_pause;
-    do {
+    while (exit_wait_needed(task)) // Wait for now, task is in one or more critical
         exit_wait_backoff(&mm_wait_pause);
-        exit_wait_backoff(&mm_wait_pause);
-    } while (exit_wait_needed(task)); // Wait for now, task is in one or more critical
     // Last chance to read the address space: the exit-time usage snapshot
     // below runs after this, and a peak RSS read from a released mm is 0.
     task_maxrss_kb(task);

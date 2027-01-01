@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-946 C programs in `tests/manual/`, of which **878 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+947 C programs in `tests/manual/`, of which **879 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -395,6 +395,7 @@ does not say what it is for.
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
 | `native_zsh_describe_twice.c` | yes | native_zsh_describe_twice.c -- native zsh completion interrupted with its list unread, then used again |
 | `native_zsh_fpath.c` | yes | Native zsh looks for a root's zsh functions when it starts, and keeps what it found for the shells after it. What it keeps has to be what is... |
+| `native_zsh_loop_signals.c` | yes | A native program takes its signals where it makes a system call, and a loop of zsh's own commands makes none but the ones around each pipeline,... |
 | `native_zsh_no_terminal.c` | yes | Native zsh asks a terminal what it can do when its line editor is loaded, and waits up to half a second for the answer. With no terminal there is... |
 | `native_zsh_suspend.c` | yes | ^Z on a command that a function of native zsh is running. |
 | `net_bridge_nat.c` | yes | A namespace that forwards for others: a bridge, address translation and packet-filter rules, which is what a container engine's default network is. |
