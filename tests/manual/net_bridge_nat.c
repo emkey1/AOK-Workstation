@@ -16,6 +16,9 @@
 //   dnat         B connects to R's port 8099 and is A's port 80; A sees B, and
 //                B still sees R; the same for a datagram
 //   moved        the bridge itself goes to no other namespace
+//   tunnel       what A sends out by a tun of R's has R's address there. The
+//                answer to its ping finds A, by A's own number, and so does what
+//                a router beyond says of a ping or a datagram (IPv4 and IPv6)
 //   removed      without the tables B sees A's own address, and port 8099 is
 //                refused
 #define _GNU_SOURCE
@@ -23,10 +26,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/if_link.h>
+#include <linux/if_tun.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
+#include <netinet/icmp6.h>
 #include <netinet/in.h>
+#include <netinet/ip_icmp.h>
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
@@ -36,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -163,13 +170,15 @@ static int addr_add(const char *name, const char *ip, int prefix) {
     struct req r;
     req_init(&r, RTM_NEWADDR, NLM_F_CREATE | NLM_F_EXCL, sizeof(struct ifaddrmsg));
     struct ifaddrmsg *msg = req_body(&r);
-    msg->ifa_family = AF_INET;
+    const bool v6 = strchr(ip, ':') != NULL;
+    msg->ifa_family = v6 ? AF_INET6 : AF_INET;
     msg->ifa_prefixlen = (uint8_t) prefix;
+    msg->ifa_flags = v6 ? IFA_F_NODAD : 0;
     msg->ifa_index = if_nametoindex(name);
-    struct in_addr a;
-    inet_pton(AF_INET, ip, &a);
-    attr_add(&r, IFA_LOCAL, &a, sizeof(a));
-    attr_add(&r, IFA_ADDRESS, &a, sizeof(a));
+    struct in6_addr a;
+    inet_pton(msg->ifa_family, ip, &a);
+    attr_add(&r, IFA_LOCAL, &a, v6 ? 16 : 4);
+    attr_add(&r, IFA_ADDRESS, &a, v6 ? 16 : 4);
     return msg->ifa_index == 0 ? -ENODEV : nl_call(&r);
 }
 
@@ -198,14 +207,15 @@ static int default_route(const char *via) {
     struct req r;
     req_init(&r, RTM_NEWROUTE, NLM_F_CREATE | NLM_F_EXCL, sizeof(struct rtmsg));
     struct rtmsg *msg = req_body(&r);
-    msg->rtm_family = AF_INET;
+    const bool v6 = strchr(via, ':') != NULL;
+    msg->rtm_family = v6 ? AF_INET6 : AF_INET;
     msg->rtm_table = RT_TABLE_MAIN;
     msg->rtm_protocol = RTPROT_STATIC;
     msg->rtm_scope = RT_SCOPE_UNIVERSE;
     msg->rtm_type = RTN_UNICAST;
-    struct in_addr a;
-    inet_pton(AF_INET, via, &a);
-    attr_add(&r, RTA_GATEWAY, &a, sizeof(a));
+    struct in6_addr a;
+    inet_pton(msg->rtm_family, via, &a);
+    attr_add(&r, RTA_GATEWAY, &a, v6 ? 16 : 4);
     return nl_call(&r);
 }
 
@@ -416,6 +426,183 @@ static void udp_case(const char *what, int ns, const char *ip, uint16_t port, in
     close(fd);
 }
 
+// ---- a tunnel, whose far side is played here ---------------------------------
+
+static int tun;
+
+static uint32_t sum_of(const uint8_t *p, size_t n, uint32_t sum) {
+    for (size_t i = 0; i < n; i++)
+        sum += i % 2 == 0 ? (uint32_t) p[i] << 8 : p[i];
+    return sum;
+}
+
+static void put_sum(uint8_t *at, uint32_t sum) {
+    while (sum >> 16 != 0)
+        sum = (sum & 0xffff) + (sum >> 16);
+    sum = ~sum;
+    at[0] = (uint8_t) (sum >> 8), at[1] = (uint8_t) sum;
+}
+
+// An ICMP message from `from` to the one that sent `about`.
+static void tun_says(const uint8_t *about, const char *from, uint8_t type, uint8_t code, const uint8_t *body, size_t len) {
+    const bool v6 = about[0] >> 4 == 6;
+    const size_t head = v6 ? 40 : 20;
+    uint8_t p[256] = {0}, *msg = p + head;
+    MUST(head + 4 + len <= sizeof(p), "too long");
+    if (v6) {
+        p[0] = 0x60, p[5] = (uint8_t) (4 + len), p[6] = IPPROTO_ICMPV6, p[7] = 60;
+        inet_pton(AF_INET6, from, p + 8);
+        memcpy(p + 24, about + 8, 16);
+    } else {
+        p[0] = 0x45, p[3] = (uint8_t) (head + 4 + len), p[8] = 60, p[9] = IPPROTO_ICMP;
+        inet_pton(AF_INET, from, p + 12);
+        memcpy(p + 16, about + 12, 4);
+        put_sum(p + 10, sum_of(p, 20, 0));
+    }
+    msg[0] = type, msg[1] = code;
+    memcpy(msg + 4, body, len);
+    put_sum(msg + 2, sum_of(msg, 4 + len, v6 ? sum_of(p + 8, 32, (uint32_t) (4 + len) + IPPROTO_ICMPV6) : 0));
+    MUST(write(tun, p, head + 4 + len) == (ssize_t) (head + 4 + len), "write to the tun");
+}
+
+// What A sent out by it: of the protocol, and to there. The bytes after the address, or NULL.
+static const uint8_t *tun_hears(uint8_t p[512], bool v6, uint8_t proto, const char *to, const char *as) {
+    uint8_t dst[16], src[16];
+    inet_pton(v6 ? AF_INET6 : AF_INET, to, dst);
+    inet_pton(v6 ? AF_INET6 : AF_INET, as, src);
+    struct pollfd wait = {.fd = tun, .events = POLLIN};
+    while (poll(&wait, 1, 2000) == 1) {
+        memset(p, 0, 512);
+        if (read(tun, p, 512) < 28 || p[0] >> 4 != (v6 ? 6 : 4) || p[v6 ? 6 : 9] != proto || memcmp(p + (v6 ? 24 : 16), dst, v6 ? 16 : 4) != 0)
+            continue;
+        CHECK(memcmp(p + (v6 ? 8 : 12), src, v6 ? 16 : 4) == 0, "tunnel: what went out is not from %s", as);
+        CHECK(p[v6 ? 7 : 8] == 63, "tunnel: it went out with %d hops left", p[v6 ? 7 : 8]);
+        return p + (v6 ? 40 : 20);
+    }
+    return NULL;
+}
+
+// The next ICMP message of that kind at the raw socket, and who it is from.
+static ssize_t icmp_heard(int raw, bool v6, uint8_t type, uint8_t out[512], char from[INET6_ADDRSTRLEN], int *ttl) {
+    uint8_t p[512];
+    struct pollfd wait = {.fd = raw, .events = POLLIN};
+    while (poll(&wait, 1, 2000) == 1) {
+        struct sockaddr_storage a;
+        uint8_t control[64];
+        struct iovec iov = {p, sizeof(p)};
+        struct msghdr m = {.msg_name = &a, .msg_namelen = sizeof(a), .msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof(control)};
+        const ssize_t n = recvmsg(raw, &m, 0), head = v6 ? 0 : 20;
+        if (n < head + 8 || p[head] != type)
+            continue;
+        const struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+        *ttl = !v6 ? p[8] : c != NULL ? *(const int *) CMSG_DATA(c) : -1;
+        inet_ntop(a.ss_family, v6 ? (void *) &((struct sockaddr_in6 *) &a)->sin6_addr : (void *) &((struct sockaddr_in *) &a)->sin_addr, from, INET6_ADDRSTRLEN);
+        memcpy(out, p + head, (size_t) (n - head));
+        return n - head;
+    }
+    return -1;
+}
+
+static void tunnel(bool v6) {
+    const char *far = v6 ? "fd97::9" : "10.97.0.9", *router = v6 ? "fd97::77" : "10.97.0.77", *as = v6 ? "fd97::1" : "10.97.0.1",
+        *own = v6 ? "fd99::2" : "10.99.0.2", *what = v6 ? "IPv6" : "IPv4";
+    const int family = v6 ? AF_INET6 : AF_INET, on = 1;
+    enter(A);
+    const int raw = socket(family, SOCK_RAW | SOCK_CLOEXEC, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP), udp = socket(family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    enter(R);
+    MUST(raw >= 0 && udp >= 0, "sockets");
+    if (v6)
+        setsockopt(raw, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &on, sizeof(on));
+    struct sockaddr_storage to = {.ss_family = (sa_family_t) family};
+    inet_pton(family, far, v6 ? (void *) &((struct sockaddr_in6 *) &to)->sin6_addr : (void *) &((struct sockaddr_in *) &to)->sin_addr);
+    const socklen_t len = v6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr_in);
+
+    uint8_t echo[12] = {v6 ? 128 : 8, 0, 0, 0, 0x12, 0x34, 0, 7, 'p', 'i', 'n', 'g'}, p[512], got[512];
+    put_sum(echo + 2, sum_of(echo, sizeof(echo), 0));
+    char from[INET6_ADDRSTRLEN];
+    int ttl = -1;
+    ssize_t n;
+    // An answer.
+    CHECK(sendto(raw, echo, sizeof(echo), 0, (void *) &to, len) == sizeof(echo), "%s: ping", what);
+    const uint8_t *sent = tun_hears(p, v6, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, far, as);
+    CHECK(sent != NULL && sent[0] == echo[0] && memcmp(sent + 6, echo + 6, 6) == 0, "%s: the ping did not come out", what);
+    if (sent != NULL) {
+        tun_says(p, far, v6 ? 129 : 0, 0, sent + 4, 8);
+        n = icmp_heard(raw, v6, v6 ? 129 : 0, got, from, &ttl);
+        CHECK(n == 12 && memcmp(got + 4, echo + 4, 8) == 0 && strcmp(from, far) == 0 && ttl == 59,
+                "%s: the answer: %d bytes, number %02x%02x, from %s, %d hops left", what, (int) n, got[4], got[5], n < 0 ? "nobody" : from, ttl);
+    }
+    // A router beyond it has had enough of the next.
+    CHECK(sendto(raw, echo, sizeof(echo), 0, (void *) &to, len) == sizeof(echo), "%s: ping again", what);
+    sent = tun_hears(p, v6, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, far, as);
+    const size_t head = v6 ? 40 : 20;
+    uint8_t body[4 + 52] = {0}, mine[16];
+    inet_pton(family, own, mine);
+    CHECK(sent != NULL, "%s: the second ping did not come out", what);
+    if (sent != NULL) {
+        memcpy(body + 4, p, head + 12);
+        tun_says(p, router, v6 ? 3 : 11, 0, body, 4 + head + 12);
+        n = icmp_heard(raw, v6, v6 ? 3 : 11, got, from, &ttl);
+        const uint8_t *about = got + 8;
+        CHECK(n >= (ssize_t) (8 + head + 8) && strcmp(from, router) == 0, "%s: a router's word: %d bytes from %s", what, (int) n, n < 0 ? "nobody" : from);
+        CHECK(n >= (ssize_t) (8 + head + 8) && memcmp(about + (v6 ? 8 : 12), mine, v6 ? 16 : 4) == 0 && memcmp(about + head + 4, echo + 4, 4) == 0,
+                "%s: it is not about what was sent: number %02x%02x", what, about[head + 4], about[head + 5]);
+    }
+    // And nobody has the port of a datagram.
+    if (v6)
+        ((struct sockaddr_in6 *) &to)->sin6_port = htons(9);
+    else
+        ((struct sockaddr_in *) &to)->sin_port = htons(9);
+    MUST(connect(udp, (void *) &to, len) == 0 && send(udp, "ask", 3, 0) == 3, "%s: a datagram", what);
+    sent = tun_hears(p, v6, IPPROTO_UDP, far, as);
+    CHECK(sent != NULL, "%s: the datagram did not come out", what);
+    if (sent != NULL) {
+        memcpy(body + 4, p, head + 11);
+        tun_says(p, far, v6 ? 1 : 3, v6 ? 4 : 3, body, 4 + head + 11);
+        struct pollfd wait = {.fd = udp, .events = POLLIN};
+        const int woke = poll(&wait, 1, 2000);
+        char c;
+        n = recv(udp, &c, 1, MSG_DONTWAIT);
+        CHECK(woke == 1 && n < 0 && errno == ECONNREFUSED, "%s: a port nobody has: poll %d, recv %d", what, woke, (int) n);
+    }
+    close(raw);
+    close(udp);
+}
+
+static void tunnels(void) {
+    tun = open("/dev/net/tun", O_RDWR | O_CLOEXEC);
+    struct ifreq r = {.ifr_flags = IFF_TUN | IFF_NO_PI};
+    strcpy(r.ifr_name, "t0");
+    if (tun < 0 || ioctl(tun, TUNSETIFF, &r) < 0) {
+        printf(NAME ": no tun here (%s)\n", strerror(errno));
+        close(tun);
+        return;
+    }
+    MUST(addr_add("t0", "10.97.0.1", 24) == 0 && addr_add("t0", "fd97::1", 64) == 0 && link_up("t0") == 0, "the tun's addresses");
+    tunnel(false);
+    nft_family = NFPROTO_IPV6;
+    batch_start();
+    nft_table(NFT_MSG_NEWTABLE, "nat");
+    nft_chain("nat", "post", "nat", NF_INET_POST_ROUTING, 100);
+    rule_begin("nat", "post");
+    load_payload(NFT_PAYLOAD_NETWORK_HEADER, 8, 16);
+    struct in6_addr a;
+    inet_pton(AF_INET6, "fd99::2", &a);
+    cmp_eq(&a, sizeof(a));
+    expr_end(expr("masq"));
+    rule_end();
+    int err = batch_send();
+    nft_family = NFPROTO_IPV4;
+    MUST(err == 0, "the IPv6 rule: %s", strerror(-err));
+    MUST(addr_add("br", "fd99::1", 64) == 0, "the bridge's IPv6 address");
+    enter(A);
+    MUST(addr_add("ea", "fd99::2", 64) == 0 && default_route("fd99::1") == 0, "A's IPv6 address");
+    enter(R);
+    MUST(write_file("/proc/sys/net/ipv6/conf/all/forwarding", "1") == 0, "forwarding");
+    tunnel(true);
+    close(tun);
+}
+
 int main(void) {
     alarm(60);
     bool root = geteuid() == 0;
@@ -485,6 +672,8 @@ int main(void) {
     tcp_case("not dropped", C, "10.98.0.2", 80, b80, "10.99.0.3");
     tcp_case("dnat", B, "10.98.0.1", 8099, a80, "10.98.0.2");
     udp_case("dnat, UDP", B, "10.98.0.1", 8053, a53, "10.98.0.2");
+
+    tunnels();
 
     err = rules_remove();
     CHECK(err == 0, "removing the tables: %s", strerror(-err));

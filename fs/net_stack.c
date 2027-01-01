@@ -2059,6 +2059,7 @@ static bool flow_changes(const struct flow *flow) {
     return flow->kind == NET_FWD_OUTSIDE || memcmp(flow->from.dst, flow->to.dst, 16) != 0 || flow->from.dport != flow->to.dport;
 }
 
+static int icmp_send_locked(const struct net_stack_ends *ends, const void *data, size_t len);
 static int flow_send(struct flow *flow, const void *data, size_t len) {
     flow_used(flow);
     if (net_packet_any() && flow->kind == NET_FWD_NS && flow_changes(flow)) {
@@ -2068,7 +2069,7 @@ static int flow_send(struct flow *flow, const void *data, size_t len) {
         net_packet_datagram(&sent_on, data, len);
     }
     if (flow->kind == NET_FWD_TUN)
-        return udp_send_locked(&flow->to, data, len);
+        return flow->protocol == IP_PROTO_UDP ? udp_send_locked(&flow->to, data, len) : icmp_send_locked(&flow->to, data, len);
     if (flow->fd < 0 && flow->kind != NET_FWD_OUTSIDE) {
         if (datagram_give(&flow->to, data, len))
             return 0;
@@ -2127,7 +2128,25 @@ static void flow_answer(struct flow *flow, const void *data, size_t len) {
     (void) datagram_give(&back, data, len);
 }
 
-// An answer to a ping: the host's own header is taken off it, and its number put back.
+// An answer to a ping: its number is put back.
+static void flow_echoed(struct flow *flow, uint8_t *msg, size_t len, uint8_t ttl) {
+    const bool v6 = flow->from.v6;
+    memcpy(msg + 4, &flow->from.sport, 2);
+    net_emul_icmp_set_checksum(msg, len, v6, flow->from.dst, flow->from.src);
+    flow->answered = true;
+    flow_used(flow);
+    // (It is passed on as often as what was sent.)
+    const int passed = flow->from.ttl - flow->to.ttl;
+    ttl = ttl > passed ? (uint8_t) (ttl - passed) : 1;
+    if (flow->from.ns != NULL)
+        net_packet_passes(NULL, v6, flow->protocol, flow->from.dst, flow->from.src, 0, ttl, msg, len);
+    if (flow->from.ns != NULL)
+        net_emul_icmp_arrived(flow->from.ns, v6, msg, len, flow->from.dst, flow->from.src, ttl);
+    else
+        net_main_icmp_arrived(v6, msg, len, flow->from.dst, flow->from.src, ttl);
+}
+
+// The host's own header is taken off.
 static void flow_echo(struct flow *flow, uint8_t *msg, size_t len) {
     const bool v6 = flow->from.v6;
     uint8_t ttl = 64;
@@ -2143,15 +2162,8 @@ static void flow_echo(struct flow *flow, uint8_t *msg, size_t len) {
     if (len < 8 || memcmp(msg + 4, &flow->id, 2) != 0)
         return;
 #endif
-    if (len < 8 || msg[0] != (v6 ? 129 : 0))
-        return;
-    memcpy(msg + 4, &flow->from.sport, 2);
-    net_emul_icmp_set_checksum(msg, len, v6, flow->from.dst, flow->from.src);
-    flow->answered = true;
-    flow_used(flow);
-    if (flow->from.ns != NULL)
-        net_packet_passes(NULL, v6, flow->protocol, flow->from.dst, flow->from.src, 0, ttl, msg, len);
-    net_emul_icmp_arrived(flow->from.ns, v6, msg, len, flow->from.dst, flow->from.src, ttl);
+    if (len >= 8 && msg[0] == (v6 ? 129 : 0))
+        flow_echoed(flow, msg, len, ttl);
 }
 
 static void flow_read(struct flow *flow) {
@@ -2300,9 +2312,10 @@ int net_stack_udp_path(const struct net_fwd_path *path, const void *data, size_t
 }
 
 int net_stack_icmp_path(const struct net_fwd_path *path, const void *data, size_t len) {
-    if (path->kind == NET_FWD_TUN)
-        return net_stack_icmp_send(&path->ends, data, len);
     const bool v6 = path->from.v6;
+    // (An answer to what is changed on its way, or comes from another network, has to find back.)
+    if (path->kind == NET_FWD_TUN && ((!path->translated && path->from.ns == path->ends.ns) || *(const uint8_t *) data != (v6 ? 128 : 8)))
+        return net_stack_icmp_send(&path->ends, data, len);
     const uint8_t protocol = v6 ? IP6_NEXTH_ICMP6 : IP_PROTO_ICMP;
     uint8_t *msg = malloc(len);
     if (msg == NULL)
@@ -2315,6 +2328,7 @@ int net_stack_icmp_path(const struct net_fwd_path *path, const void *data, size_
     if (flow == NULL && stack_start() && (flow = flow_new(protocol, path)) != NULL)
         flow->id = (uint16_t) net_stack_random();
     if (flow != NULL) {
+        flow->to.sport = flow->id;
         flow_reach(flow, path->from.ttl);
         memcpy(msg + 4, &flow->id, 2);
         net_emul_icmp_set_checksum(msg, len, v6, flow->to.src, flow->to.dst);
@@ -2615,27 +2629,43 @@ void net_stack_namespace_gone(const struct net_namespace *ns) {
 // ---- ICMP ---------------------------------------------------------------------------
 
 // The host's ping socket heard that this came to nothing.
+static void flow_failed(struct flow *flow, const struct net_said *said) {
+    if (flow->protocol != IP_PROTO_UDP) {
+        // By the number that its sender gave it, and the checksum it then had.
+        uint8_t *echo = scratch + ((const uint8_t *) said->data - scratch);
+        uint16_t sum, number;
+        memcpy(&sum, echo + 2, 2);
+        memcpy(&number, echo + 4, 2);
+        uint32_t was = (uint32_t) (uint16_t) ~sum + (uint16_t) ~number + flow->from.sport;
+        was = (was & 0xffff) + (was >> 16);
+        sum = (uint16_t) ~((was & 0xffff) + (was >> 16));
+        memcpy(echo + 2, &sum, 2);
+        memcpy(echo + 4, &flow->from.sport, 2);
+    }
+    flow_told(flow, said);
+}
+
+// The same of one that left by a tun. False when it was nobody else's.
+static bool heard_by_tun(uint8_t protocol, const struct net_stack_ends *ends, const struct net_said *said) {
+    struct flow *flow;
+    list_for_each_entry(&flows, flow, links) {
+        if (flow->kind == NET_FWD_TUN && flow->protocol == protocol && ends_same(&flow->to, ends)) {
+            flow_failed(flow, said);
+            return true;
+        }
+    }
+    return false;
+}
+
 static void heard_by_host(bool v6, uint8_t protocol, uint16_t sport, const uint8_t *dst, uint16_t dport, const struct net_said *said) {
     struct flow *flow;
     list_for_each_entry(&flows, flow, links) {
         if (flow->fd < 0 || flow->publish != NULL || flow->protocol != protocol || flow->to.v6 != v6 || flow->id != sport ||
                 memcmp(flow->to.dst, dst, v6 ? 16 : 4) != 0 || (protocol == IP_PROTO_UDP && flow->to.dport != dport))
             continue;
-        if (protocol != IP_PROTO_UDP) {
-            // By the number that its sender gave it, and the checksum it then had.
-            uint8_t *echo = scratch + ((const uint8_t *) said->data - scratch);
-            uint16_t sum, number;
-            memcpy(&sum, echo + 2, 2);
-            memcpy(&number, echo + 4, 2);
-            uint32_t was = (uint32_t) (uint16_t) ~sum + (uint16_t) ~number + flow->from.sport;
-            was = (was & 0xffff) + (was >> 16);
-            sum = (uint16_t) ~((was & 0xffff) + (was >> 16));
-            memcpy(echo + 2, &sum, 2);
-            memcpy(echo + 4, &flow->from.sport, 2);
-            flow_told(flow, said);
-        } else if (said->error != ECONNREFUSED) {
-            flow_told(flow, said);      // (Of a port that nobody has its own socket is told.)
-        }
+        // (Of a port that nobody has the flow's own socket is told.)
+        if (protocol != IP_PROTO_UDP || said->error != ECONNREFUSED)
+            flow_failed(flow, said);
         return;
     }
     sock_errq_heard(v6, protocol, sport, dst, dport, said);
@@ -2675,8 +2705,12 @@ static void icmp_error_in(struct link *link, bool v6, struct net_said *said, con
         if (protocol != IP_PROTO_UDP) {
             if (about[header] == (v6 ? 128 : 8)) {
                 memcpy(&id, about + header + 4, 2);
+                ends.sport = id;
+                ends.dport = 0;
                 if (link == NULL)
                     heard_by_host(v6, protocol, id, ends.dst, 0, said);
+                else if (heard_by_tun(protocol, &ends, said))
+                    return;
                 else if (ends.ns == NULL)
                     net_main_icmp_error(v6, id, ends.dst, said);
                 else
@@ -2686,6 +2720,8 @@ static void icmp_error_in(struct link *link, bool v6, struct net_said *said, con
         }
         if (link == NULL)
             heard_by_host(v6, protocol, ends.sport, ends.dst, ends.dport, said);
+        else if (heard_by_tun(protocol, &ends, said))
+            return;
         else if (ends.ns == NULL)
             net_main_dgram_error(v6, ends.src, ends.sport, ends.dst, ends.dport, said);
         else
@@ -2868,6 +2904,20 @@ static u8_t icmp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf 
         }
     }
     const uint8_t ttl = v6 ? IP6H_HOPLIM(ip6_current_header()) : IPH_TTL(ip4_current_header());
+    if (type == (v6 ? 129 : 0) && atomic_load(&n_flows) != 0) {
+        struct net_stack_ends back = {.ns = link->ns, .v6 = v6};
+        memcpy(back.src, to, 16);
+        memcpy(back.dst, from, 16);
+        memcpy(&back.sport, scratch + 4, 2);
+        struct flow *flow;
+        list_for_each_entry(&flows, flow, links) {
+            if (flow->kind == NET_FWD_TUN && flow->protocol == (v6 ? IP6_NEXTH_ICMP6 : IP_PROTO_ICMP) && ends_same(&flow->to, &back)) {
+                flow_echoed(flow, scratch, len, ttl);
+                pbuf_free(p);
+                return 1;
+            }
+        }
+    }
     if (link->ns != NULL)
         net_emul_icmp_arrived(link->ns, v6, scratch, len, from, to, ttl);
     else if (type == (v6 ? 129 : 0))
@@ -2881,17 +2931,13 @@ static u8_t icmp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf 
     return 0;
 }
 
-int net_stack_icmp_send(const struct net_stack_ends *ends, const void *data, size_t len) {
-    int res = 0;
+static int icmp_send_locked(const struct net_stack_ends *ends, const void *data, size_t len) {
     if (len > PACKET_MAX - (ends->v6 ? 0 : IP_HLEN))
         return _EMSGSIZE;
-    lock(&stack_lock, 0);
     struct link *link = link_by_index(ends->ns, ends->oif);
     struct pbuf *p = link != NULL ? pbuf_alloc(PBUF_IP, (u16_t) len, PBUF_RAM) : NULL;
-    if (p == NULL) {
-        res = link == NULL ? _ENETUNREACH : _ENOBUFS;
-        goto out;
-    }
+    if (p == NULL)
+        return link == NULL ? _ENETUNREACH : _ENOBUFS;
     pbuf_take(p, data, (u16_t) len);
     struct stack_if *nif = link_if(link, ends->v6, ends->src);
     ip_addr_t src, dst;
@@ -2904,7 +2950,12 @@ int net_stack_icmp_send(const struct net_stack_ends *ends, const void *data, siz
         ip4_output_if_src(p, ip_2_ip4(&src), ip_2_ip4(&dst), ttl, 0, IP_PROTO_ICMP, &nif->nif);
     pbuf_free(p);
     stack_settle();
-out:
+    return 0;
+}
+
+int net_stack_icmp_send(const struct net_stack_ends *ends, const void *data, size_t len) {
+    lock(&stack_lock, 0);
+    const int res = icmp_send_locked(ends, data, len);
     unlock(&stack_lock);
     return res;
 }

@@ -192,3 +192,6 @@
 - **`/proc/<pid>/pagemap`, `timers` and `clear_refs` are there**, for the memory tools and
   debuggers that read which pages a process has and which timers it set. Writing 5 to
   `clear_refs` starts `VmHWM`, the most memory it ever used, again from now.
+- **`ping` and `traceroute` from a container work through a tunnel**, such as Tailscale's:
+  the answers never found their way back into the container. A datagram from there to a
+  port nobody has is refused at once too.
