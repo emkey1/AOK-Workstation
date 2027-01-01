@@ -293,6 +293,8 @@ static int sock_ifconf(void *arg) {
 }
 
 void sock_translate_err(struct fd *fd, int *err) {
+    if (*err == _ECONNREFUSED)
+        sock_errq_owes(fd);
     // on ios, when the device goes to sleep, all connected sockets are killed.
     // reads/writes return ENOTCONN, which I'm pretty sure is a violation of
     // posix. so instead, detect this and return ECONNRESET.
@@ -344,6 +346,8 @@ int sock_take_pending_error(struct fd *fd) {
     if (err == 0)
         return 0;
     fd->socket.host_connect_error = 0;
+    if (err == ECONNREFUSED)
+        sock_errq_owes(fd);
     return err_map(err);
 }
 

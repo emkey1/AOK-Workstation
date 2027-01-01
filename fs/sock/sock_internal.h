@@ -1173,6 +1173,8 @@ struct sock_error {
 void sock_errq_option(struct fd *sock);
 void sock_errq_close(struct fd *sock);
 bool sock_errq_any(const struct fd *sock);
+// The host said that nobody has the port: what the queue has of it may come a moment later.
+void sock_errq_owes(struct fd *sock);
 int sock_errq_pending(struct fd *sock);
 struct sock_error *sock_errq_take(struct fd *sock);
 ssize_t sock_error_read(const struct fd *sock, const struct sock_error *one, struct msghdr *msg);

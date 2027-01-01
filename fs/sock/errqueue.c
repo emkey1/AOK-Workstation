@@ -35,6 +35,7 @@ struct sock_errq {
     bool listed;
     struct fd *sock;
     _Atomic unsigned count;
+    atomic_bool owed;       // the host refused one, which is not in here yet
     struct list errors;
 };
 
@@ -49,6 +50,12 @@ bool sock_errq_any(const struct fd *sock) {
 
 bool sock_errq_host_wants(void) {
     return atomic_load(&n_host_errqs) != 0;
+}
+
+void sock_errq_owes(struct fd *sock) {
+    struct sock_errq *q = atomic_load(&sock->socket.errq);
+    if (q != NULL && !sock->socket.net_emul && atomic_load(&q->count) == 0)
+        atomic_store(&q->owed, true);
 }
 
 static void purge_locked(struct sock_errq *q) {
@@ -114,6 +121,7 @@ static void queue_locked(struct sock_errq *q, bool v6, const uint8_t *dst, uint1
     memcpy(one->data, said->data, len);
     gettimeofday(&one->at, NULL);
     list_add_tail(&q->errors, &one->links);
+    atomic_store(&q->owed, false);
     atomic_fetch_add(&q->count, 1);
 }
 
@@ -192,19 +200,23 @@ int sock_errq_pending(struct fd *sock) {
 }
 
 struct sock_error *sock_errq_take(struct fd *sock) {
-    if (atomic_load(&sock->socket.errq) == NULL)
+    struct sock_errq *q = atomic_load(&sock->socket.errq);
+    if (q == NULL)
         return NULL;
     if (!sock->socket.net_emul) {
         // (A connected socket is told by the host itself, a moment before we hear of it.)
         net_stack_hear();
-        for (int i = 0; i < 200 && !sock_errq_any(sock) && sock->socket.host_connect_error == ECONNREFUSED; i++) {
+        if (sock->socket.host_connect_error == ECONNREFUSED)
+            sock_errq_owes(sock);
+        for (int i = 0; i < 1000 && !sock_errq_any(sock) && atomic_load(&q->owed); i++) {
             (void) usleep(250);
             net_stack_hear();
         }
+        atomic_store(&q->owed, false);
     }
     struct sock_error *one = NULL;
     lock(&errq_lock, 0);
-    struct sock_errq *q = atomic_load(&sock->socket.errq);
+    q = atomic_load(&sock->socket.errq);
     if (q != NULL && !list_empty(&q->errors)) {
         one = list_first_entry(&q->errors, struct sock_error, links);
         list_remove(&one->links);

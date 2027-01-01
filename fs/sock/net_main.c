@@ -1175,6 +1175,11 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
         err = net_stack_udp_here(&path.from, data, len);
     else if (err == 0)
         err = net_stack_udp_path(&path, data, len);
+    // (Here the one who has nobody with the port is who it was sent to.)
+    if (err == _ECONNREFUSED && !path.told) {
+        path.told = true;
+        memcpy(path.teller, dst, 16);
+    }
     struct net_said said;
     if (net_lost_said(&path, data, len, &said))
         net_main_dgram_error(v6, path.from.src, own_port, dst, port, &said);
