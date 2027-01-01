@@ -123,3 +123,8 @@
   `--output-dir` and `--remote-name-all` are there.
 - **A download that fails no longer empties the file it was meant to replace.** The native
   `curl -o` and `wget -O` opened the file before they knew whether anything would come.
+- **A lock in an arm64 program can no longer miss its wake-up.** A store and the read after
+  it could change places where the program had asked for them in order, as Java does for
+  every `volatile` field and C and C++ for `seq_cst`. Seen as a Minecraft server that stopped
+  making its world, one thread waiting for another that was never told. Earlier builds have
+  the fault too.

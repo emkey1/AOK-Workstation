@@ -17,11 +17,10 @@
 //     interpreter's, inherited rather than widened.
 //   - Acquire/release bits (LDAXR/STLXR's o0, CAS's A/R) are not looked
 //     at: every form is the ordered one. The read-modify-writes and STXR are
-//     host ldaxr/stlxr loops; LDXR and LDXP are plain loads with a
-//     `dmb ishld` after, since a LDAXR whose compare then fails has only its
-//     own load to acquire with. (Non-exclusive LDAR/STLR never reach these
-//     gadgets: gen_step_arm64 lowers them to memory.S's plain ones and a
-//     barrier gadget.)
+//     host ldaxr/stlxr loops; LDXR and LDXP load with the host's ldar,
+//     since a LDAXR whose compare then fails has only its own load to acquire
+//     with. (Non-exclusive LDAR/STLR never reach these gadgets: memory.S has
+//     theirs.)
 //
 // Naturally-aligned atomics can never straddle a page (size <= 8 and the
 // prep macros' boundary check is end-exclusive), so the crosspage paths
@@ -216,8 +215,7 @@ a64_atomic_rptr:
                               // translates x7 in place, and the monitor
                               // must record the GUEST address
     read_prep \bits, \name
-    \ldinsn \reg, [_addr]
-    dmb ishld                 // LDAXR's acquire
+    \ldinsn \reg, [_addr]     // LDAXR's order, and after an earlier STLR's
     add x9, _cpu, #CPU_x0
     cmp x20, #31
     b.eq 3f
@@ -297,10 +295,10 @@ stxr_pf_\name:
     b jit_exit
 .endm
 
-ldxr_gadget ldxr8,   8, ldrb, w17
-ldxr_gadget ldxr16, 16, ldrh, w17
-ldxr_gadget ldxr32, 32, ldr,  w17
-ldxr_gadget ldxr64, 64, ldr,  x17
+ldxr_gadget ldxr8,   8, acq8, w17
+ldxr_gadget ldxr16, 16, acq16, w17
+ldxr_gadget ldxr32, 32, acq32, w17
+ldxr_gadget ldxr64, 64, acq64, x17
 
 stxr_gadget stxr8,  0
 stxr_gadget stxr16, 1
@@ -605,14 +603,14 @@ casp_gadget casp64, 3
     bl a64_atomic_rptr
     cbnz x27, ldxp_pf_\name
 .if \sizelog == 2
-    ldr x8, [x7]
+    acq64 x8, [x7]
     lsr x9, x8, #32
     mov w8, w8
 .else
-    ldr x8, [x7]                 // two 8-byte loads: a pair load that is
+    acq64 x8, [x7]               // two 8-byte loads: a pair load that is
     ldr x9, [x7, #8]             // torn shows at STXP, whose CAS fails
 .endif
-    dmb ishld                    // LDAXP's acquire
+    dmb ishld                    // LDAXP's acquire, for the second of them
     str x21, [_cpu, #CPU_excl_addr]
     str x8, [_cpu, #CPU_excl_val]
     str x9, [_cpu, #CPU_excl_val_hi]

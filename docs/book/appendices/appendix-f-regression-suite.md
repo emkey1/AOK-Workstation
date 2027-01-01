@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-921 C programs in `tests/manual/`, of which **855 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+922 C programs in `tests/manual/`, of which **856 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -50,6 +50,7 @@ does not say what it is for.
 | `arm64/pair_fusion.c` | yes | Fused pairs on the arm64 JIT (jit/guest-arm64/frag.h, pairs.h; the "pair" bit of /proc/ish/arm64_jit_fuse): two guest instructions that follow... |
 | `arm64/ptrace_singlestep.c` | yes | ptrace_singlestep (arm64-only): PTRACE_SINGLESTEP must execute exactly one guest instruction and stop, not run the tracee to completion. |
 | `arm64/ret_retcache.c` | yes | ret_retcache.c -- the arm64 JIT's br/blr/ret target cache. The aarch64 twin of tests/manual/riscv64/jalr_retcache.c; read that one's header for... |
+| `arm64/seqcst_order.c` | yes | seqcst_order.c — store buffering between two threads: each stores to its own word with release semantics, then reads the other's with LDAR. ARM... |
 | `arm64/simd_elem_moves.c` | yes | SIMD element moves on the arm64 JIT: UMOV, INS (from a GPR and element to element), DUP by element (vector and scalar), the FMOV general<->FP... |
 | `arm64/simd_ext.c` | yes | arm64 instructions from after v8.0 (jit/guest-arm64/simd_ext.S): the dot and matrix products, SQRDMLAH and SQRDMLSH, complex numbers, FRINT32 and... |
 | `arm64/simd_half.c` | yes | arm64 half-precision arithmetic (jit/guest-arm64/simd_half.S), scalar and vector: FEAT_FP16, which AT_HWCAP calls fphp and asimdhp. AOK had none... |

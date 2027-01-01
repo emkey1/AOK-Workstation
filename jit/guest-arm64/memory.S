@@ -505,6 +505,17 @@ store_single_fast store16_fast,  16, strh, w17
 store_single_fast store32_fast,  32, str,  w17
 store_single_fast store64_fast,  64, str,  x17
 
+// LDAR and STLR, and LDAPUR, LDAPR and STLUR: the same with the host's ordered
+// access (frag.h).
+load_single_fast load8_acq,       8, acq8,  w17
+load_single_fast load16_acq,     16, acq16, w17
+load_single_fast load32_acq,     32, acq32, w17
+load_single_fast load64_acq,     64, acq64, x17
+store_single_fast store8_rel,     8, rel8,  w17
+store_single_fast store16_rel,   16, rel16, w17
+store_single_fast store32_rel,   32, rel32, w17
+store_single_fast store64_rel,   64, rel64, x17
+
 // ---- Fast writeback and register-offset forms (the "lspec" pass) ---------
 // The same precomputed-slot treatment for the forms the fast family above
 // leaves to the generic gadgets, which pay the full decode and mode compare

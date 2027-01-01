@@ -969,6 +969,30 @@ static int gen_arm64_crypto(struct gen_state *state, uint32_t insn) {
     return ARM64_NOT_MINE;
 }
 
+// LDAR (and LDAPR, LDAPUR) and STLR (and STLUR), zero-extending: memory.S's
+// offset form, whose access is the host's ldar or stlr. An LDAR must stay behind
+// an earlier STLR -- a volatile store then a volatile load in Java, seq_cst in C
+// -- which a barrier before plain stores and after plain loads does not do: the
+// two passed each other, and a lock's wake-up could be lost
+// (tests/manual/arm64/seqcst_order.c).
+static void gen_arm64_ordered(struct gen_state *state, unsigned size, bool is_load,
+        unsigned rt, unsigned rn, int64_t offset) {
+    extern void gadget_arm64_load8_acq(void), gadget_arm64_load16_acq(void);
+    extern void gadget_arm64_load32_acq(void), gadget_arm64_load64_acq(void);
+    extern void gadget_arm64_store8_rel(void), gadget_arm64_store16_rel(void);
+    extern void gadget_arm64_store32_rel(void), gadget_arm64_store64_rel(void);
+    static void (*const t[2][4])(void) = {
+        {gadget_arm64_store8_rel, gadget_arm64_store16_rel,
+            gadget_arm64_store32_rel, gadget_arm64_store64_rel},
+        {gadget_arm64_load8_acq, gadget_arm64_load16_acq,
+            gadget_arm64_load32_acq, gadget_arm64_load64_acq}};
+    gen(state, (unsigned long) t[is_load][size]);
+    gen(state, is_load ? arm64_xz_dst(rt) : arm64_xz_src(rt));
+    gen(state, gen_arm64_reg_slot(rn));
+    gen(state, (uint64_t) offset);
+    gen(state, state->arm64_orig_ip); // fault-restart address
+}
+
 // gen_step_arm64's arms for atomics, compare-and-swap, exclusives, acquire and
 // release.
 static int gen_arm64_atomics(struct gen_state *state, uint32_t insn) {
@@ -995,21 +1019,14 @@ static int gen_arm64_atomics(struct gen_state *state, uint32_t insn) {
             // LDAPRB/LDAPRH/LDAPR (FEAT_LRCPC, Armv8.3): o3=1, opc=100,
             // A=1, R=0, Rs=11111; any other Rs or A/R here is unallocated.
             // A load-acquire that, unlike LDAR, need not stay behind an
-            // earlier STLR, so the LDAR lowering below covers it: the plain
-            // load, then a host barrier that keeps every later access after
-            // it. Compilers emit it for acquire loads whenever the target
+            // earlier STLR, so LDAR covers it. Compilers emit it for acquire loads whenever the target
             // has RCpc, without asking AT_HWCAP: the arm64 Antigravity CLI
             // (agy) carries 32 and died of SIGILL at the first one, during
             // startup. AT_HWCAP's LRCPC says it is here; LDAPUR/STLUR
             // (FEAT_LRCPC2, the arm after this one) make the ID register's
             // LRCPC field 2.
             if (opc == 4 && ar == 2 && rs == 31) {
-                extern void gadget_arm64_barrier(void);
-                gen(state, (unsigned long) gen_arm64_ldst_single_gadget(size, 1));
-                gen(state, rt | ((uint64_t) rn << 8) | (0ULL << 16));
-                gen(state, 0);
-                gen(state, state->arm64_orig_ip); // fault-restart address
-                gen(state, (unsigned long) gadget_arm64_barrier);
+                gen_arm64_ordered(state, size, true, rt, rn, 0);
                 return 1;
             }
             if (opc != 0)
@@ -1031,8 +1048,8 @@ static int gen_arm64_atomics(struct gen_state *state, uint32_t insn) {
     // 3 LDAPURS* to 32, so the plain gadget table serves; its NULLs (LDAPURSW
     // to 32, size 3 with opc 2 or 3) are the unallocated slots. GCC and LLVM
     // emit these for acquire loads and release stores at an offset once the
-    // target is v8.4. Ordered the way LDAR/STLR are (the exclusive arm
-    // below): a host barrier before a release store, after an acquire load.
+    // target is v8.4. LDAR's and STLR's gadgets serve; a sign-extending
+    // load is a plain one with a barrier after, which is all LDAPUR promises.
     if ((insn & 0x3f200c00) == 0x19000000) {
         extern void gadget_arm64_barrier(void);
         unsigned size = (insn >> 30) & 3;
@@ -1043,14 +1060,15 @@ static int gen_arm64_atomics(struct gen_state *state, uint32_t insn) {
         void *gadget = gen_arm64_ldst_single_gadget(size, opc);
         if (gadget == NULL)
             return gen_arm64_undefined(state);
-        if (opc == 0)
-            gen(state, (unsigned long) gadget_arm64_barrier);
+        if (opc < 2) {
+            gen_arm64_ordered(state, size, opc == 1, rt, rn, imm9);
+            return 1;
+        }
         gen(state, (unsigned long) gadget);
         gen(state, rt | ((uint64_t) rn << 8) | (0ULL << 16)); // mode 0: offset, no writeback
         gen(state, (uint64_t) imm9);
         gen(state, state->arm64_orig_ip); // fault-restart address
-        if (opc != 0)
-            gen(state, (unsigned long) gadget_arm64_barrier);
+        gen(state, (unsigned long) gadget_arm64_barrier);
         return 1;
     }
 
@@ -1169,32 +1187,19 @@ static int gen_arm64_atomics(struct gen_state *state, uint32_t insn) {
             return 1;
         }
         if (o2 == 1) {
-            // LDAR/STLR: an ordered but non-exclusive plain access. The
-            // plain gadget performs the access; the ORDERING must be
-            // preserved with a real host barrier, because guest threads
-            // run on concurrent host threads and V8 publishes objects
-            // cross-thread with exactly this pair (release-store a
-            // pointer/flag, acquire-load it elsewhere, then read the
-            // data it guards). Lowering these to plain accesses let the
-            // consumer thread observe the publication before the
+            // LDAR/STLR: an ordered but non-exclusive access. The order is
+            // the host's own, because guest threads run on concurrent host
+            // threads and V8 publishes objects cross-thread with exactly this
+            // pair (release-store a pointer/flag, acquire-load it elsewhere,
+            // then read the data it guards). Lowering these to plain accesses
+            // let the consumer thread observe the publication before the
             // published data — Sparkplug/GC threads compiled from
             // half-published SharedFunctionInfo/BytecodeArray state,
             // which surfaced as npm/node crashing ~50% of runs with a
             // LoadIC probing a feedback slot that belongs to a different
             // IC kind (Smi(kMaxInt) deref -> SIGSEGV / V8 CHECK
-            // failures). A full barrier BEFORE a store-release and AFTER
-            // a load-acquire is conservative but correct; barriers are
-            // idempotent so fault-restart re-executing them is fine.
-            extern void gadget_arm64_barrier(void);
-            if (!L)
-                gen(state, (unsigned long) gadget_arm64_barrier);
-            void *gadget = gen_arm64_ldst_single_gadget(size, L ? 1 : 0);
-            gen(state, (unsigned long) gadget);
-            gen(state, rt | ((uint64_t) rn << 8) | (0ULL << 16));
-            gen(state, 0);
-            gen(state, state->arm64_orig_ip); // fault-restart address
-            if (L)
-                gen(state, (unsigned long) gadget_arm64_barrier);
+            // failures).
+            gen_arm64_ordered(state, size, L, rt, rn, 0);
             return 1;
         }
         static void *const ldxr_gadgets[4] = {

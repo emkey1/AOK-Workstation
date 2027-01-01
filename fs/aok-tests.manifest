@@ -858,6 +858,7 @@ arm64/vldst_lspec.c            run=arm64
 arm64/smc_stale_block.c        run=arm64
 arm64/ret_retcache.c           run=arm64
 arm64/stlr_ldar_publish.c      run=arm64
+arm64/seqcst_order.c           run=arm64
 arm64/ptrace_singlestep.c      run=arm64
 riscv64/ptrace_regset.c        run=riscv64
 riscv64/jalr_retcache.c        run=riscv64

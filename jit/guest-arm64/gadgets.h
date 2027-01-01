@@ -149,10 +149,10 @@ _fval2  .req x25
 //
 // That barrier also ordered the GUEST's own loads at every block boundary,
 // which nothing promised. What the guest is promised, its own instructions now
-// all do themselves: DMB/DSB/ISB and LDAR/LDAPR/STLR run a host `dmb ish`, the
-// atomics are host ldaxr/stlxr loops, and LDXR/LDXP, whose load is a plain one,
-// have a `dmb ishld` of their own (atomics.S). A gadget added for an acquire
-// must bring its own barrier.
+// all do themselves: DMB/DSB/ISB run a host `dmb ish`, LDAR/LDAPR/STLR and
+// LDXR the host's ldar and stlr (ordered_access, below), and the atomics are
+// host ldaxr/stlxr loops. A gadget added for an acquire must bring its own
+// ordering.
 .macro gret pop=0
 #if defined(ISH_ARM64_GRET_LDAR)
 .if \pop != 0
@@ -271,6 +271,51 @@ _fval2  .req x25
 // The same from x<reg>, which holds them already.
 .macro store_nzcv reg
     str w\reg, [_cpu, #CPU_nzcv]
+.endm
+
+// The ordered access, for the guest's LDAR, STLR and LDAXR: the host's own, so that a
+// guest LDAR stays behind an earlier STLR as the architecture promises (a
+// barrier before a plain store and one after a plain load leave that pair free
+// to pass each other). The host's fault on an address that is not a multiple of
+// the size, so there the plain access has a barrier on both sides. Clobbers x9.
+.macro ordered_access sz, acq, plain, reg, addr
+.if \sz > 1
+    and x9, _addr, #(\sz - 1)
+    cbnz x9, .Lunaligned\@
+.endif
+    \acq \reg, \addr
+.if \sz > 1
+    b .Lordered\@
+.Lunaligned\@:
+    dmb ish
+    \plain \reg, \addr
+    dmb ish
+.Lordered\@:
+.endif
+.endm
+.macro acq8 reg, addr
+    ordered_access 1, ldarb, ldrb, \reg, \addr
+.endm
+.macro acq16 reg, addr
+    ordered_access 2, ldarh, ldrh, \reg, \addr
+.endm
+.macro acq32 reg, addr
+    ordered_access 4, ldar, ldr, \reg, \addr
+.endm
+.macro acq64 reg, addr
+    ordered_access 8, ldar, ldr, \reg, \addr
+.endm
+.macro rel8 reg, addr
+    ordered_access 1, stlrb, strb, \reg, \addr
+.endm
+.macro rel16 reg, addr
+    ordered_access 2, stlrh, strh, \reg, \addr
+.endm
+.macro rel32 reg, addr
+    ordered_access 4, stlr, str, \reg, \addr
+.endm
+.macro rel64 reg, addr
+    ordered_access 8, stlr, str, \reg, \addr
 .endm
 
 // ---- Memory access (TLB fast path) --------------------------------------

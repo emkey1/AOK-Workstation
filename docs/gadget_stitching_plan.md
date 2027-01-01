@@ -722,6 +722,19 @@ tests/manual/arm64/stlr_ldar_publish.c catches it: without the gadgets' barrier
 LDAXR reads out of order in three runs of three, with it in none. riscv64,
 ppc64 and x86 still have theirs.
 
+**LDAR passed an earlier STLR (found 2027-01-01, timing this on the M4).** Not
+from this work: the build before does it too. The pair was a barrier and a plain
+store, then a plain load and a barrier, with nothing between the two, and the
+architecture promises an order there; a Dekker-style handshake (a Java volatile
+store then a volatile load: every lock and future) can then lose a wake-up. A
+Minecraft server stopped twice on the new build, once on the M4 and once on the
+MBP5; the second had its threads dumped: a worker in CompletableFuture.join, and
+every IO worker idle. LDAR, LDAPR, STLR and LDXR now run the host's own ldar and
+stlr (gadgets.h, `ordered_access`), with barriers on both sides only for an
+address that is not aligned. tests/manual/arm64/seqcst_order.c: 7% of rounds
+on the build before, none now. With it 16 worlds on the MBP5 and six on the M4
+ran through, where two in nine had stopped.
+
 Time against the build before, the MBP5's CLI (-O2), four interleaved rounds,
 medians:
 
@@ -734,6 +747,12 @@ medians:
 | gzip | -6% | **-7%** | -5% |
 | Python (pybench) | -4% | **-6%** | -9% |
 | 7-Zip | -4% | **-6%** | -5% |
+
+On the M4 iPad (2027-01-01; both builds the Xcode Release app, installed in
+turn, six rounds of each, cool throughout), with LDAR put right as below:
+everyday Java -16%, javac -16%, noise and HashMap -18 and -11%, gzip -10%, awk
+-8%, 7-Zip -7%, Python -5%; 128 chunks in 71 and 56 s against 83 and 69. Without
+that fix it was 1-4 points better on most of them.
 
 A Minecraft server, two runs of each build on a Mac busy with the suites, so
 roughly: 128 chunks in 48 s against 62, 256 in 69 against 101.
