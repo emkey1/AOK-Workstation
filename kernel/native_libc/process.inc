@@ -769,9 +769,18 @@ int nlibc_chroot(const char *path) {
 // A number this side has no signal for goes through as it is: `kill -34` sends
 // a real-time signal, and nonsense is the kernel's EINVAL. It was sent as 0,
 // which sends nothing and says that it went well.
+//
+// One that the program sends itself is delivered before kill returns (POSIX):
+// `kill -USR1 $$; echo after` in a shell ran the trap after the echo.
 int nlibc_kill(pid_t pid, int sig) {
-    return (int) nlibc_ret(native_syscall(NATIVE_SYS_kill, pid,
+    const int res = (int) nlibc_ret(native_syscall(NATIVE_SYS_kill, pid,
             nlibc_signal_number(sig)));
+    if (res == 0 && sig != 0) {
+        const int saved_errno = errno;
+        native_checkpoint();
+        errno = saved_errno;
+    }
+    return res;
 }
 
 // raise() is kill(getpid()) and nothing else, so routing it is free -- both

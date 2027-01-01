@@ -181,6 +181,10 @@ static void numbers(void) {
     both_shells("trap 'echo ten' 10; trap 'echo twelve' USR2; kill -USR1 $$; kill -12 $$; :; trap - 10 12; trap",
             "ten|twelve");
     shell(ZSH, "zsh", "TRAPUSR1() { print $1 }; TRAPCHLD() { : }; kill -USR1 $$; :; TRAPURG() { print $1 }; kill -23 $$; :", "10|23");
+    // one sent to oneself is there before the next command
+    both_shells("trap 'x=T' USR1; i=0; while [ $i -lt 50 ]; do x=; kill -USR1 $$; [ \"$x\" ] || echo late $i; i=$((i + 1)); done; echo end",
+            "end");
+    both_shells("trap 'echo T; exit 6' USR1; kill -USR1 $$; echo no", "T");
     // a wait that a trapped signal ends says which
     both_shells("trap : USR1; sleep 9 & p=$!; { sleep 0.5; kill -USR1 $$; } & wait $p; echo $?; kill $p", "138");
     kill_sends(ZSH, NULL);

@@ -197,3 +197,5 @@
   port nobody has is refused at once too.
 - **A program that asks how large a packet may be (`IP_MTU`) is told its link's own size**,
   over a tunnel or a container's network too. It was always 1500.
+- **Native dash and zsh run a trap at once** when a script signals itself. After
+  `kill -USR1 $$` the next command ran first.
