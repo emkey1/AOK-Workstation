@@ -1897,7 +1897,13 @@ static int sock_close(struct fd *fd) {
         unix_dgram_shut_over(fd);
         unix_dgram_discard_queue(fd);
     }
-    return realfs_close(fd);
+    const bool unix_dgram = sock_host_is_unix_dgram(fd);
+    if (unix_dgram)
+        host_unix_dgram_lock();
+    const int err = realfs_close(fd);
+    if (unix_dgram)
+        host_unix_dgram_unlock();
+    return err;
 }
 
 static int sock_mmap(struct fd *fd, struct mem *mem, page_t start, pages_t pages, off_t offset, int prot, int flags) {

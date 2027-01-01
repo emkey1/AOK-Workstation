@@ -805,6 +805,8 @@ void unix_host_buffers(struct fd *sock, uint32_t sndbuf);
 bool unix_dgram_too_long(struct fd *sock, size_t len);
 // sendmsg, and a shutdown's EPIPE: this socket's own, or its receiver's.
 ssize_t unix_dgram_host_sendmsg(struct fd *sock, const struct msghdr *msg, int real_flags);
+bool sock_host_is_unix_dgram(const struct fd *sock);
+ssize_t host_unix_dgram_sendmsg(int fd, const struct msghdr *msg, int flags);
 // Whether a receive that found nothing (errno) is at the end: a datagram socket that
 // was shut for reading, which says so to a call that would wait.
 bool unix_dgram_read_over(struct fd *sock, int real_flags);

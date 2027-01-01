@@ -445,7 +445,8 @@ ssize_t udp_host_sendmsg(struct fd *sock, const struct msghdr *msg, int flags) {
     }
     udp_host_autobind(sock);
     net_main_said(sock, msg);
-    ssize_t res = sendmsg(sock->real_fd, msg, flags);
+    ssize_t res = sock_host_is_unix_dgram(sock) ? host_unix_dgram_sendmsg(sock->real_fd, msg, flags) :
+        sendmsg(sock->real_fd, msg, flags);
     if (res < 0 && errno == EISCONN && msg->msg_name != NULL && sock_is_udp(sock) && !sock->socket.net_emul)
         res = send_past_peer(sock, msg, flags);
     if (res < 0)

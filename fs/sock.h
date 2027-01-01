@@ -778,6 +778,11 @@ struct tcp_info_ {
 // per-engine; there is exactly one of these threads per iSH process.
 void netlink_link_watch_start(void);
 
+// Around whatever sends on, connects, disconnects or closes a host AF_UNIX
+// datagram socket (fs/sock/calls.c has why). Nothing in between may wait.
+void host_unix_dgram_lock(void);
+void host_unix_dgram_unlock(void);
+
 #endif
 
 // Exit records for TASKSTATS_CMD_ATTR_REGISTER_CPUMASK listeners. Collect

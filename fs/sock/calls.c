@@ -982,6 +982,55 @@ static int unix_dgram_receiver_refuses(struct fd *sock, const struct msghdr *msg
     return refused;
 }
 
+// One of these at a time, in all of AOK. Two at once can hang the whole Mac or
+// iPad until it is restarted, and no kill ends them.
+//
+// A datagram sent to a name is a connect, a send and a disconnect to Darwin,
+// and its disconnect (XNU's unp_disconnect) holds `disconnect_in_progress`, one
+// flag for every AF_UNIX socket of the system. Should the receiver be sending
+// at that moment, the disconnect waits for it with the flag held, having let go
+// of the receiver's lock just before: when the receiver is done in between, the
+// wake-up is lost, and the flag is never given back. From then on any program's
+// disconnect or close of such a socket waits for ever, launchd's and sshd's
+// clients among them. MEASURED on macOS 26.7.3, 2027-01-01: Darling's server
+// answers a few dozen clients on the socket they all send to, and within two
+// seconds ssh to that Mac was gone; the shutdown's own report has one thread in
+// that wait and everything else behind it.
+//
+// A socket in a private network namespace is one of these on the host as well.
+static lock_t host_unix_dgrams = LOCK_INITIALIZER;
+
+void host_unix_dgram_lock(void) {
+#if defined(__APPLE__)
+    lock(&host_unix_dgrams, 0);
+#endif
+}
+
+void host_unix_dgram_unlock(void) {
+#if defined(__APPLE__)
+    const int err = errno;
+    unlock(&host_unix_dgrams);
+    errno = err;
+#endif
+}
+
+bool sock_host_is_unix_dgram(const struct fd *sock) {
+    return sock->real_fd >= 0 && (sock->socket.domain == AF_LOCAL_ ?
+            sock->socket.type == SOCK_DGRAM_ : sock->socket.net_emul && sock->socket.type != SOCK_STREAM_);
+}
+
+// (Never a wait for room with the lock held: EAGAIN, as the callers expect of a
+// socket they made nonblocking.)
+ssize_t host_unix_dgram_sendmsg(int fd, const struct msghdr *msg, int flags) {
+    host_unix_dgram_lock();
+#if defined(__APPLE__)
+    flags |= MSG_DONTWAIT;
+#endif
+    const ssize_t sent = sendmsg(fd, msg, flags);
+    host_unix_dgram_unlock();
+    return sent;
+}
+
 ssize_t unix_dgram_host_sendmsg(struct fd *sock, const struct msghdr *msg, int real_flags) {
     // (Its old peer let go of it, with something unread: said once.)
     int refused = atomic_load(&sock->socket.shut) & 2 ? EPIPE : sock->socket.host_connect_error;
@@ -1008,10 +1057,10 @@ ssize_t unix_dgram_host_sendmsg(struct fd *sock, const struct msghdr *msg, int r
         real_flags |= MSG_DONTWAIT;
     }
 #endif
-    ssize_t sent = sendmsg(from, msg, real_flags);
+    ssize_t sent = host_unix_dgram_sendmsg(from, msg, real_flags);
     // (The host's own, of a peer that closed: sock_host_error_is_peer_gone.)
     if (sent < 0 && errno == ECONNRESET)
-        sent = sendmsg(from, msg, real_flags);
+        sent = host_unix_dgram_sendmsg(from, msg, real_flags);
     if (from != sock->real_fd) {
         const int err = errno;
         close(from);
@@ -1655,7 +1704,12 @@ static int sock_disconnect(struct fd *sock) {
     // Darwin breaks the association first and then refuses the address, so what
     // it answers says nothing.
     struct sockaddr to = {.sa_family = AF_UNSPEC};
+    const bool unix_dgram = sock_host_is_unix_dgram(sock);
+    if (unix_dgram)
+        host_unix_dgram_lock();
     connect(sock->real_fd, &to, sizeof(to));
+    if (unix_dgram)
+        host_unix_dgram_unlock();
     net_main_disconnected(sock);
     sock->socket.inet_port0_peer = false;
     if (sock_is_unix_dgram(sock))
@@ -1905,7 +1959,12 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
     const bool host_tcp = sock->socket.type == SOCK_STREAM_ && sock->socket.domain != AF_LOCAL_;
     if (host_tcp)
         atomic_store(&sock->socket.host_connecting, true);
+    const bool unix_dgram = sock_host_is_unix_dgram(sock);
+    if (unix_dgram)
+        host_unix_dgram_lock();
     err = connect(sock->real_fd, (void *) &sockaddr, sockaddr_len);
+    if (unix_dgram)
+        host_unix_dgram_unlock();
     if (host_tcp && err < 0 && errno != EINPROGRESS && errno != EALREADY && errno != EINTR) {
         const int connect_errno = errno;
         atomic_store(&sock->socket.host_connecting, false);

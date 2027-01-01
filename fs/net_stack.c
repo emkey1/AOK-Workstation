@@ -79,6 +79,7 @@
 #include "fs/net_vif.h"
 #include "fs/poll.h"
 #include "fs/tun.h"
+#include "fs/sock.h"
 #include "fs/sock/net_emul_far.h"
 #include "fs/sock/net_main.h"
 #include "util/list.h"
@@ -1712,7 +1713,10 @@ static struct sender *sender_get(const struct net_stack_ends *ends) {
 
 // (No room there, and it is lost, as UDP's are.)
 static void sender_send(struct sender *sender, const void *data, size_t len, const struct sockaddr *to, uint_t to_len) {
-    if (sendto(sender->fd, data, len, MSG_DONTWAIT, to, to_len) >= 0 || sender->ends.ns != NULL ||
+    host_unix_dgram_lock();
+    const ssize_t sent = sendto(sender->fd, data, len, MSG_DONTWAIT, to, to_len);
+    host_unix_dgram_unlock();
+    if (sent >= 0 || sender->ends.ns != NULL ||
             errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS || errno == ECONNREFUSED || errno == EMSGSIZE)
         return;
     // iOS takes an app's sockets away when it suspends it. The port is still the
