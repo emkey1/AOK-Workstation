@@ -199,3 +199,10 @@
   over a tunnel or a container's network too. It was always 1500.
 - **Native dash and zsh run a trap at once** when a script signals itself. After
   `kill -USR1 $$` the next command ran first.
+- **Native `kill` takes process groups and real-time signals** (`kill -- -PGID`, `kill 0`,
+  `RTMIN+3`), and `kill -l 9` says which signal that is. Native `ls` quotes names as GNU
+  `ls` does in every `--quoting-style`, and native `find -newermt` reads "yesterday" and
+  "2 days ago".
+- **Native zsh: `wait` notices every trapped signal.** One sent by a job that then ended
+  was missed now and then. `wait $a $b` waits for both when the first had failed, and a
+  plain `wait` that a signal ended says so.

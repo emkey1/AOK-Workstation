@@ -94,8 +94,8 @@ static void both_shells(const char *script, const char *want) {
 static void kill_sends(const char *file, const char *applet) {
     static const int numbers[] = {7, 10, 12, 16, 23, 30, 31, 15, 40};
     for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
-        // dash and SmallCLUE know the real-time signals by no number
-        if (numbers[i] == 40 && strcmp(file, ZSH) != 0)
+        // dash knows the real-time signals by no number
+        if (numbers[i] == 40 && strcmp(file, DASH) == 0)
             continue;
         int sig = numbers[i];
         pid_t pid = fork();
@@ -187,6 +187,11 @@ static void numbers(void) {
     both_shells("trap 'echo T; exit 6' USR1; kill -USR1 $$; echo no", "T");
     // a wait that a trapped signal ends says which
     both_shells("trap : USR1; sleep 9 & p=$!; { sleep 0.5; kill -USR1 $$; } & wait $p; echo $?; kill $p", "138");
+    // ...without an operand too, and when who sent it ends at once, each time
+    both_shells("trap : USR1; i=0; while [ $i -lt 25 ]; do sleep 9 & p=$!; { kill -USR1 $$; } & wait $p; a=$?; "
+            "{ kill -USR1 $$; } & wait; [ $a$? = 138138 ] || echo $i $a; kill $p; i=$((i + 1)); done 2>/dev/null; echo end", "end");
+    // and every operand is waited for, whatever the one before it ended with
+    both_shells("(exit 3) & p=$!; { sleep 0.5; exit 4; } & q=$!; wait $p $q; echo $?; (exit 3) & wait $!; echo $?", "4|3");
     kill_sends(ZSH, NULL);
     kill_sends(DASH, NULL);
     kill_sends(SMALLCLUE, "kill");
@@ -206,8 +211,33 @@ static void applet(const char *want_out, int want_status, char *const argv[]) {
 }
 #define APPLET(out, status, ...) applet(out, status, (char *[]) {(char *) "smallclue", __VA_ARGS__, NULL})
 
+// kill's other ways to say a signal, whom it is for, and the names it has for them.
+static void kill_words(void) {
+    static const struct { const char *script, *want; } all[] = {
+        {"K -l 9; K -l 138; K -l 30; K -l 34; K -l 40; K -l 64; K -l TERM; K -l SIGUSR1; K -l rtmin+3", "KILL|USR1|PWR|RTMIN|RTMIN+6|RTMAX|15|10|37"},
+        {"K -l 9 USR2; K -l 65 2>&1; echo $?", "KILL|12|kill: unknown signal name 65|1"},
+        {"K -l", "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT|"
+                "CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS"},
+        {"exec 2>/dev/null; for s in '-s RTMIN+2' -RTMAX --signal=SIGRTMAX-1 '-n 36' -PWR '-s USR1 --'; do sleep 9 & K $s $!; wait $!; echo $?; done",
+                "164|192|191|164|158|138"},
+        // a group, and the caller's own
+        {"exec 2>/dev/null; trap '' TERM; setsid sh -c 'trap - TERM; sleep 9 & echo $$ > /tmp/nsn.pid; wait' & sleep 0.5; "
+                "K -KILL -- -$(cat /tmp/nsn.pid); echo $?; wait $!; echo $?; rm /tmp/nsn.pid", "0|137"},
+        {"setsid sh -c 'trap \"echo got\" TERM; " SMALLCLUE " kill 0; :' 2>/dev/null", "got"},
+        {SMALLCLUE " timeout -v -s RTMIN+1 0.1 sleep 9 2>&1; echo $?", "timeout: sending signal RTMIN+1 to command 'sleep'|124"},
+    };
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        char script[1024], out[1024];
+        snprintf(script, sizeof(script), "K() { " SMALLCLUE " kill \"$@\"; }; %s", all[i].script);
+        char *argv[] = {(char *) "sh", (char *) "-c", script, NULL};
+        run("/bin/sh", argv, out, sizeof(out));
+        expect(all[i].script, out, all[i].want);
+    }
+}
+
 static void applets(void) {
     char sh[] = "/bin/sh", c[] = "-c", usr1[] = "kill -USR1 $$";
+    kill_words();
     APPLET("", 138, "env", sh, c, usr1);
     APPLET("", 138, "timeout", "9", sh, c, usr1);
     APPLET("138 3", 0, "awk", "BEGIN { a = system(\"kill -USR1 $$\"); print a, system(\"exit 3\") }");
