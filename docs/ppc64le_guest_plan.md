@@ -18,12 +18,12 @@ What is left is the ppc64le entry in [TODO.md](TODO.md).
 ## What and why
 
 A fifth guest architecture, 64-bit little-endian PowerPC (ppc64le, ELFv2),
-the one Alpine (`ppc64le`) and Devuan/Debian (`ppc64el`) ship. AOK VM's QEMU
-engine has PowerPC gadgets since 2026-10-16 (emkey1/qemu `aok-vm`,
-`target/ppc/tcg/aok/`, merged at 0acbb07580), written so that this port can
+the one Alpine (`ppc64le`) and Devuan/Debian (`ppc64el`) ship. It starts
+from a set of PowerPC gadgets that already existed (emkey1/qemu,
+`target/ppc/tcg/aok/`, at 0acbb07580), written so that this port can
 take them: operands are byte offsets into a CPU state, the condition
 register is a word per field, XER's SO/OV/CA a word each. They are 32-bit
-big-endian (Mac OS on mac99), so the port widens them to 64 bits, drops the
+and big-endian, so the port widens them to 64 bits, drops the
 byte reversal (a little-endian guest's memory is the host's), and adds what
 a Linux userland needs that a G4 does not: the doubleword ops, the 64-bit
 rotates, VSX and the ISA 2.07 (POWER8) additions.

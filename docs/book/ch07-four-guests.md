@@ -239,7 +239,7 @@ engine.
 The fifth guest, in 562, is 64-bit little-endian PowerPC: ELFv2, the userland
 Alpine ships as `ppc64le` and Debian as `ppc64el`. Its occasion was a set of
 gadgets that already existed. AOK VM, the project's QEMU-based sibling, had
-grown PowerPC gadgets for a Mac OS guest on an emulated G4, and the plan
+grown PowerPC gadgets for an emulated G4, and the plan
 records that they were written so that this port could take them: operands
 are byte offsets into a CPU state, the condition register is a word per
 field, XER's SO, OV and CA a word each. They were 32-bit and big-endian, so the

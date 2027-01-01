@@ -2,9 +2,8 @@
 # check-shared-gadgets.sh -- do the riscv64 gadget sources still keep the
 # contract a second host builds them under?
 #
-# These files were shared with AOK VM's QEMU engine until 2026-10-14, when
-# it took copies; each tree owns its own since. The check stays because the
-# contract keeps the bodies free of this engine's own state.
+# No second host builds them today. The check stays because the contract
+# keeps the bodies free of this engine's own state.
 #
 # jit/guest-riscv64/alu.S, frag.h and pairs.h keep the contract of a second
 # host (frag.h, "A second host"). This assembles alu.S the way a second
@@ -17,8 +16,8 @@
 # Run it after editing those files. It needs nothing but the C compiler.
 # With a directory, it checks the copies of the three files there instead.
 #
-# Then the same for jit/guest-arm64's alu_spec.S and frag.h, the plug-in's
-# AArch64 front end's source (a second argument names another directory).
+# Then the same for jit/guest-arm64's alu_spec.S and frag.h
+# (a second argument names another directory).
 set -e
 src=$(cd "${1:-$(dirname "$0")/../jit/guest-riscv64}" && pwd)
 src64=$(cd "${2:-$(dirname "$0")/../jit/guest-arm64}" && pwd)
