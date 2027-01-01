@@ -998,7 +998,9 @@ static int unix_dgram_receiver_refuses(struct fd *sock, const struct msghdr *msg
 // that wait and everything else behind it.
 //
 // A socket in a private network namespace is one of these on the host as well.
+#if defined(__APPLE__)
 static lock_t host_unix_dgrams = LOCK_INITIALIZER;
+#endif
 
 void host_unix_dgram_lock(void) {
 #if defined(__APPLE__)
