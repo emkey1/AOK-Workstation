@@ -1967,7 +1967,10 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
             data_owner_run_flush(&run, dst, +1);
             continue;
         }
-        if (pt_unmap_always_unlocked(dst, page, 1) < 0) {
+        // Nothing is there in a new child. Asking for it to be unmapped all
+        // the same searched the child's directories for every page of the
+        // parent's: a third of what a fork cost.
+        if (mem_pt(dst, page) != NULL && pt_unmap_always_unlocked(dst, page, 1) < 0) {
             data_owner_run_flush(&run, dst, +1);
             ret = -1;
             break;

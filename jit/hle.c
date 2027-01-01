@@ -84,9 +84,34 @@ struct hle_fingerprint {
     uint8_t bytes[HLE_PROLOGUE_LEN];
 };
 
+// Only the gadgets of an arm64 host have anything to attach to.
+#if defined(__aarch64__)
 static const struct hle_fingerprint hle_table[] = {
 #include "hle-table.inc"
 };
+
+// Every block translated is looked up in the table, and next to none is in it.
+// A bit for each entry's first 8 bytes and ABI says so without comparing any:
+// a clear bit is a certain miss, a set one means look.
+#define HLE_HEAD_BITS 2048
+static uint64_t hle_heads[HLE_HEAD_BITS / 64];
+static pthread_once_t hle_heads_once = PTHREAD_ONCE_INIT;
+static unsigned hle_head_bit(const uint8_t *code, enum guest_abi abi) {
+    uint64_t head;
+    memcpy(&head, code, sizeof(head));
+    return (unsigned) (((head ^ (uint64_t) abi) * 0x9e3779b97f4a7c15ull) >> 32) % HLE_HEAD_BITS;
+}
+static void hle_heads_init(void) {
+    for (size_t i = 0; i < sizeof(hle_table)/sizeof(hle_table[0]); i++) {
+        unsigned bit = hle_head_bit(hle_table[i].bytes, hle_table[i].abi);
+        hle_heads[bit / 64] |= 1ull << (bit % 64);
+    }
+}
+static bool hle_maybe_in_table(const uint8_t *code, enum guest_abi abi) {
+    pthread_once(&hle_heads_once, hle_heads_init);
+    unsigned bit = hle_head_bit(code, abi);
+    return (hle_heads[bit / 64] >> (bit % 64)) & 1;
+}
 
 static bool hle_trace_enabled(void) {
     static int enabled = -1;
@@ -94,6 +119,7 @@ static bool hle_trace_enabled(void) {
         enabled = getenv("ISH_HLE_TRACE") != NULL ? 1 : 0;
     return enabled == 1;
 }
+#endif
 
 // ---- Optional call statistics (ISH_HLE_STATS=1) -------------------------
 // Per-function call counts plus a size histogram for the length-bearing
@@ -909,7 +935,7 @@ bool hle_try_emit(struct gen_state *state, struct tlb *tlb, guest_addr_t ip,
     uint8_t code[HLE_PROLOGUE_LEN];
     if (!tlb_fetch(tlb, ip, code, sizeof(code)))
         return false;
-    for (size_t i = hle_fingerprints_enabled() ? 0
+    for (size_t i = hle_fingerprints_enabled() && hle_maybe_in_table(code, abi) ? 0
                 : sizeof(hle_table)/sizeof(hle_table[0]);
             i < sizeof(hle_table)/sizeof(hle_table[0]); i++) {
         const struct hle_fingerprint *fp = &hle_table[i];
