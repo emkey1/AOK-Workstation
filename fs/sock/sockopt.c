@@ -1104,6 +1104,55 @@ static bool sock_has_peer(struct fd *sock) {
     return getpeername(sock->real_fd, (struct sockaddr *) &peer, &len) == 0;
 }
 
+// IP_MTU: the largest packet of the link that what is sent to the peer leaves by. (What a
+// router further on can take is not known.) ENOTCONN with no peer.
+static int sock_path_mtu(struct fd *sock) {
+    bool v6;
+    uint8_t dst[16] = {0};
+    const bool emul = sock->socket.net_emul;
+    if (emul) {
+        if (sock->socket.net_emul_dest_port == 0 || net_stack_no_peer(sock) || net_emul_pair_over(sock))
+            return _ENOTCONN;
+        v6 = sock->socket.net_emul_peer_set && sock->socket.net_emul_peer_v6;
+        if (sock->socket.net_emul_peer_set)
+            memcpy(dst, sock->socket.net_emul_peer_addr, 16);
+        else
+            dst[0] = 127, dst[3] = 1;
+    } else {
+        struct sockaddr_storage peer;
+        socklen_t len = sizeof(peer);
+        if (net_stack_no_peer(sock) || getpeername(sock->real_fd, (struct sockaddr *) &peer, &len) < 0)
+            return _ENOTCONN;
+        net_main_peer_name(sock, &peer);
+        v6 = net_emul_addr_bytes(&peer, dst);
+    }
+    // (An IPv4 packet has sixteen bits for its length.)
+    const int here = v6 ? 65536 : 65535;
+    static const uint8_t lo6[16] = {[15] = 1};
+    if (v6 ? memcmp(dst, lo6, 16) == 0 : dst[0] == 127)
+        return here;
+    struct net_namespace *ns = emul ? sock->socket.net_ns : NULL;
+    const struct net_vif_ask ask = {.oif = emul ? net_emul_device(sock) : 0, .mark = sock->socket.so_mark, .uid = current->euid};
+    struct net_vif_way way = {0};
+    struct net_vif_info info;
+    if (net_vif_way(ns, v6, dst, &ask, &way) == 0 && !way.host) {
+        if (way.local || way.oif == 0 || (emul && way.oif == NET_NS_LO_INDEX))
+            return here;
+        if (net_vif_get(ns, way.oif, NULL, &info) == 0 && info.mtu != 0)
+            return (int) info.mtu;
+    }
+    struct host_reach reach;
+    if (!emul && host_reaches(v6, dst, &reach)) {
+        if (reach.own)
+            return here;
+        struct ifreq req;
+        memset(&req, 0, sizeof(req));
+        if (host_ifname_by_index(reach.ifindex, req.ifr_name) != NULL && ioctl(sock->real_fd, SIOCGIFMTU, &req) == 0 && req.ifr_mtu > 0)
+            return req.ifr_mtu;
+    }
+    return 1500;
+}
+
 // SO_MEMINFO: Linux's SK_MEMINFO_*. What is queued to be read and the two
 // limits; the rest is an allocator's bookkeeping, and there is none here.
 static void sock_meminfo(struct fd *sock, dword_t mem[9]) {
@@ -1275,9 +1324,9 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             memcpy(value, &on, sizeof(on));
         }
         if ((level == IPPROTO_IP && option == IP_MTU_) || (level == IPPROTO_IPV6 && option == IPV6_MTU_)) {
-            if (sock->socket.net_emul_dest_port == 0 || net_stack_no_peer(sock) || net_emul_pair_over(sock))
-                return _ENOTCONN;
-            const dword_t mtu = 1500;
+            const int mtu = sock_path_mtu(sock);
+            if (mtu < 0)
+                return mtu;
             if (value_len >= sizeof(mtu))
                 memcpy(value, &mtu, sizeof(mtu));
         }
@@ -1441,14 +1490,11 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         // treats any other errno as fatal for the send attempt, so every
         // UDP DNS transaction died with "Failed to read socket MTU: Invalid
         // argument" and rotated to the next server until MaxAttemptsReached
-        // -- no query ever hit the wire. No PMTU data is available from the
-        // host, so report the conventional Ethernet 1500 (only used as an
-        // upper clamp by callers deciding UDP-vs-TCP).
-        struct sockaddr_storage peer;
-        socklen_t peer_len = sizeof(peer);
-        if (getpeername(sock->real_fd, (struct sockaddr *) &peer, &peer_len) < 0)
-            return _ENOTCONN;
-        dword_t mtu = 1500;
+        // -- no query ever hit the wire.
+        const int path = sock_path_mtu(sock);
+        if (path < 0)
+            return path;
+        dword_t mtu = (dword_t) path;
         int64_t less = 0;
         if (level == IPPROTO_IPV6 && sockopt_kept_value(sock, level, option, &less) && less != 0 && less < mtu)
             mtu = (dword_t) less;

@@ -176,7 +176,7 @@ static void accepted(void) {
     len = sizeof(name);
     getsockopt(s, IPPROTO_TCP, TCP_CONGESTION, name, &len);
     test_check_eq("accepted: TCP_CONGESTION", (uint64_t) strcmp(name, "reno"), 0);
-    test_check_eq("IP_MTU of a connection", get(c, IPPROTO_IP, 14) >= 1280, 1);
+    test_check_eq("IP_MTU of a connection", get(c, IPPROTO_IP, 14), 65535);
     close(s), close(c), close(l);
 }
 

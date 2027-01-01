@@ -564,9 +564,64 @@ static void tunnel(bool v6) {
         char c;
         n = recv(udp, &c, 1, MSG_DONTWAIT);
         CHECK(woke == 1 && n < 0 && errno == ECONNREFUSED, "%s: a port nobody has: poll %d, recv %d", what, woke, (int) n);
+        // One that waits for an answer is told at once, in A and here.
+        for (int i = 0; i < 2; i++) {
+            const int s = i == 0 ? udp : socket(family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+            const struct timeval limit = {3, 0};
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+            MUST((i == 0 || connect(s, (void *) &to, len) == 0) && send(s, "ask", 3, 0) == 3, "%s: another", what);
+            const pid_t child = fork();
+            if (child == 0) {
+                struct pollfd in = {.fd = tun, .events = POLLIN};
+                while (poll(&in, 1, 2000) == 1 && read(tun, p, sizeof(p)) > 0 && p[v6 ? 6 : 9] != IPPROTO_UDP)
+                    ;
+                usleep(200000);
+                memcpy(body + 4, p, head + 11);
+                tun_says(p, far, v6 ? 1 : 3, v6 ? 4 : 3, body, 4 + head + 11);
+                _exit(0);
+            }
+            n = recv(s, &c, 1, 0);
+            CHECK(n < 0 && errno == ECONNREFUSED, "%s: who waits %s hears %d", what, i == 0 ? "in A" : "here", (int) n);
+            waitpid(child, NULL, 0);
+            if (i != 0)
+                close(s);
+        }
     }
     close(raw);
     close(udp);
+}
+
+// The largest packet that goes from there to `to`, as its socket says.
+static int mtu_to(int ns, const char *to) {
+    const bool v6 = strchr(to, ':') != NULL;
+    enter(ns);
+    const int fd = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    enter(R);
+    struct sockaddr_storage a = {.ss_family = v6 ? AF_INET6 : AF_INET};
+    inet_pton(a.ss_family, to, v6 ? (void *) &((struct sockaddr_in6 *) &a)->sin6_addr : (void *) &((struct sockaddr_in *) &a)->sin_addr);
+    *(v6 ? &((struct sockaddr_in6 *) &a)->sin6_port : &((struct sockaddr_in *) &a)->sin_port) = htons(9);
+    int is = -1;
+    socklen_t len = sizeof(is);
+    if (connect(fd, (void *) &a, v6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr_in)) < 0 ||
+            getsockopt(fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? 24 /* IPV6_MTU */ : 14 /* IP_MTU */, &is, &len) < 0)
+        is = -errno;
+    close(fd);
+    return is;
+}
+
+static void mtus(bool v6) {
+    static const struct { int ns; const char *to[2]; int want[2]; } all[] = {
+        {R, {"10.97.0.9", "fd97::9"}, {1280, 1280}},      // by the tun
+        {R, {"10.97.0.1", "fd97::1"}, {65535, 65536}},    // its own address
+        {A, {"10.99.0.1", "fd99::1"}, {1500, 1500}},
+        {A, {"10.99.0.2", "fd99::2"}, {65535, 65536}},
+        {A, {"10.97.0.9", "fd97::9"}, {1500, 1500}},      // (that it gets smaller is not known yet)
+        {A, {"127.0.0.1", "::1"}, {65535, 65536}},
+    };
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        const int is = mtu_to(all[i].ns, all[i].to[v6]);
+        CHECK(is == all[i].want[v6], "the largest packet to %s is %d, wanted %d", all[i].to[v6], is, all[i].want[v6]);
+    }
 }
 
 static void tunnels(void) {
@@ -579,6 +634,11 @@ static void tunnels(void) {
         return;
     }
     MUST(addr_add("t0", "10.97.0.1", 24) == 0 && addr_add("t0", "fd97::1", 64) == 0 && link_up("t0") == 0, "the tun's addresses");
+    const int any = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    r.ifr_mtu = 1280;
+    MUST(ioctl(any, SIOCSIFMTU, &r) == 0, "the tun's largest packet");
+    close(any);
+    mtus(false);
     tunnel(false);
     nft_family = NFPROTO_IPV6;
     batch_start();
@@ -599,6 +659,7 @@ static void tunnels(void) {
     MUST(addr_add("ea", "fd99::2", 64) == 0 && default_route("fd99::1") == 0, "A's IPv6 address");
     enter(R);
     MUST(write_file("/proc/sys/net/ipv6/conf/all/forwarding", "1") == 0, "forwarding");
+    mtus(true);
     tunnel(true);
     close(tun);
 }

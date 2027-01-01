@@ -195,3 +195,5 @@
 - **`ping` and `traceroute` from a container work through a tunnel**, such as Tailscale's:
   the answers never found their way back into the container. A datagram from there to a
   port nobody has is refused at once too.
+- **A program that asks how large a packet may be (`IP_MTU`) is told its link's own size**,
+  over a tunnel or a container's network too. It was always 1500.
