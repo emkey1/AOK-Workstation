@@ -1,5 +1,8 @@
 # Release Notes Since `builds/iSH-AOK_582`
 
+Version 1.3.3, build 583. It ends several faults that could lose what a program wrote, and
+makes system calls, starting a program, Java and ppc64le faster.
+
 ## New
 
 - **A filesystem that crashes the app at every launch no longer locks you out.** When

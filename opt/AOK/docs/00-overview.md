@@ -162,9 +162,9 @@ Pages say which build a feature needs, as "from build 579" or "new in 567".
 | 1.3 | 550 to 567 |
 | 1.3.1 | 568 to 573 |
 | 1.3.2 | 574 to 578 |
-| 1.3.3 | 579 to 582 |
+| 1.3.3 | 579 to 583 |
 
-"After build 582" means a change made since that build: the next one has it.
+"After build 583" means a change made since that build: the next one has it.
 
 ## The rest of this documentation set
 

@@ -143,7 +143,7 @@ It records:
 - **Breadcrumbs** — named events with details, kept in a ring.
 - **A launch journal** with stages, so a crash during startup names the stage it
   reached rather than a stack in `dyld`.
-- **A launch guard** (after build 582), which acts on that instead of only recording
+- **A launch guard** (from build 583), which acts on that instead of only recording
   it. The guest boots in `willFinishLaunching`, before any scene connects, so
   a filesystem or saved session that crashes the boot crashes every launch, and
   a Home Screen action could not help: iOS hands a scene-based app its quick
