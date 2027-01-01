@@ -908,8 +908,8 @@ static void conn_see_to(struct conn *conn) {
     if (conn->broken && conn->rx_len == 0)
         conn->reset = true;
     bool nobody = conn->closed || (!conn->adopted && conn->tx_end);
-    if (nobody && conn->tx_end && conn->rx_len != 0)
-        conn->reset = true;     // closed with something unread, as Linux ends it
+    if (nobody && conn->tx_end && (conn->rx_len != 0 || !conn->adopted))
+        conn->reset = true;     // closed with something unread, as Linux ends it, or never accepted
     bool sent = (conn->pcb == NULL && conn->wire < 0) || conn->tx_fin;
     if (conn->reset || (sent && (nobody || conn->rx_shut))) {
         if (conn->tie != NULL && conn->reset)
@@ -1087,6 +1087,10 @@ static int tie_wait(struct net_stack_tie *tie) {
         tie->sock->socket.host_connect_error = 0;
         atomic_store(&tie->state, TIE_IDLE);
         return err_map(tie->error);
+    }
+    if (atomic_load(&tie->state) == TIE_IDLE) {
+        // Another thread let go of it (net_stack_let_go). SO_ERROR has why.
+        return _EPIPE;
     }
     tie->told = true;
     return 0;
@@ -1418,6 +1422,30 @@ void net_stack_closing(struct fd *sock) {
     unlock(&stack_lock);
     cond_destroy(&tie->done);
     free(tie);
+}
+
+bool net_stack_let_go(struct fd *sock) {
+    struct net_stack_tie *tie = atomic_load(&sock->socket.net_tie);
+    if (tie == NULL)
+        return false;
+    bool live = false;
+    lock(&stack_lock, 0);
+    struct conn *conn = tie->conn;
+    if (conn != NULL) {
+        live = atomic_load(&tie->state) == TIE_CONNECTING || !conn->rx_shut || !(atomic_load(&sock->socket.shut) & 2);
+        tie->conn = NULL;
+        conn->tie = NULL;
+        conn->closed = true;
+        conn->reset = true;
+        conn_free(conn);
+        stack_settle();
+    }
+    // (The tie stays: a thread may be waiting on it for the connection to be made.)
+    tie->told = false;
+    atomic_store(&tie->state, TIE_IDLE);
+    notify(&tie->done);
+    unlock(&stack_lock);
+    return live;
 }
 
 // ---- listening --------------------------------------------------------------------

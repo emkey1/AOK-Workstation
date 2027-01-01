@@ -64,6 +64,9 @@ void net_stack_accepted(struct fd *sock, uint32_t far_id);
 void net_stack_accepted_host(struct fd *sock, bool v6, uint16_t port);
 // The last descriptor of it is closing, before the host's is.
 void net_stack_closing(struct fd *sock);
+// connect() to AF_UNSPEC: ends the connection, made or being made, with a reset. false
+// when there is none here, or it had finished both ways.
+bool net_stack_let_go(struct fd *sock);
 
 // The machine's own network: the port of the host's loopback that datagrams from
 // ends->dst for ends->src come from. It is kept until the door is closed.

@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-931 C programs in `tests/manual/`, of which **864 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+933 C programs in `tests/manual/`, of which **866 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -126,6 +126,7 @@ does not say what it is for.
 | `concurrent_exec_tlb.c` | yes | concurrent_exec_tlb.c — regression for the stale-TLB use-after-free on execve (issue #469: arm64 cargo/rustc SIGILL at pc 0, host SIGSEGV). |
 | `connect_refused_adjacent.c` | yes | A TCP connect to a loopback port nobody listens on is ECONNREFUSED, the first time as every time. |
 | `connect_unspec.c` | yes | connect(2) with AF_UNSPEC: a socket lets go of its peer. getaddrinfo and resolvers connect one datagram socket to one address after another this way. |
+| `connect_unspec_net.c` | yes | connect(2) with AF_UNSPEC on a TCP connection of a private network's: connect_unspec.c's ways again, over the loopback there, across a bridge from... |
 | `container_runtime_start.c` | yes | What runc and crun ask of the kernel before they start a container. |
 | `copy_file_range.c` | yes | copy_file_range(): real data-copy behavior, including offset semantics. |
 | `copy_short.c` | yes | read(2) and write(2) with a buffer that is only partly there, and a TCP connect to port 0. |
@@ -399,6 +400,7 @@ does not say what it is for.
 | `netlink_strict.c` | yes | What a dump of routes, addresses or links is of. A netlink socket that asked for strict checks can name a table, an interface, a protocol or a... |
 | `netns_basic.c` | yes | Network namespaces: a network of a process's own -- which, for a sandbox, means none. |
 | `netns_routes.c` | yes | The addresses and routes of a private network namespace, as iproute2, ifconfig and a VPN's client set them: a far end, a broadcast address and a... |
+| `netns_sockopt.c` | yes | The IP, TCP and UDP options of a socket in a private network, as Linux 6.12 has them: what each says before it is set, what it takes, and what it... |
 | `netns_veth.c` | yes | A second interface in a network namespace: veth pairs and dummy links. |
 | `nf_input.c` | yes | What the packet filter's `input` rules say holds for all that arrives: by a tun, over IPv4 and IPv6, whole, behind options and in fragments; and... |
 | `nft_rule_limits.c` | yes | nf_tables rules that are wrong, or endless, or many: what an ordinary user may send from a user namespace of their own, by hand, since nft sends... |

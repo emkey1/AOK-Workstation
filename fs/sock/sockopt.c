@@ -425,6 +425,90 @@ static bool sock_takes_filter(const struct fd *sock) {
         (sock->socket.type == SOCK_STREAM_ || sock_is_udp(sock));
 }
 
+// What a connection has of the listener it was accepted from: on Linux all that was set
+// there, whose socket it is a copy of (but for SO_PRIORITY). The host's has less.
+void sockopt_inherit(struct fd *from, struct fd *to) {
+    sockopt_kept_inherit(from, to);
+    if (from->socket.domain != AF_INET_ && from->socket.domain != AF_INET6_)
+        return;
+    static const struct { int level, option; } host[] = {
+        {SOL_SOCKET, SO_RCVTIMEO}, {SOL_SOCKET, SO_SNDTIMEO}, {IPPROTO_IP, IP_RECVTOS},
+#if defined(__APPLE__)
+        {IPPROTO_TCP, TCP_KEEPALIVE},
+#endif
+    };
+    for (size_t i = 0; i < sizeof(host) / sizeof(host[0]); i++) {
+        char value[sizeof(struct timeval)], is[sizeof(value)];
+        socklen_t len = sizeof(value), is_len = sizeof(is);
+        if (getsockopt(from->real_fd, host[i].level, host[i].option, value, &len) == 0 &&
+                getsockopt(to->real_fd, host[i].level, host[i].option, is, &is_len) == 0 &&
+                (len != is_len || memcmp(value, is, len) != 0))
+            (void) setsockopt(to->real_fd, host[i].level, host[i].option, value, len);
+    }
+    to->socket.so_rcvbuf = from->socket.so_rcvbuf;
+    to->socket.so_rcvbuf_set = from->socket.so_rcvbuf_set;
+    to->socket.so_sndbuf = from->socket.so_sndbuf;
+    to->socket.so_sndbuf_set = from->socket.so_sndbuf_set;
+    to->socket.so_mark = from->socket.so_mark;
+    to->socket.so_busy_poll = from->socket.so_busy_poll;
+    to->socket.so_prefer_busy_poll = from->socket.so_prefer_busy_poll;
+    to->socket.tcp_syncnt = from->socket.tcp_syncnt;
+    to->socket.tcp_linger2 = from->socket.tcp_linger2;
+    to->socket.tcp_window_clamp = from->socket.tcp_window_clamp;
+    to->socket.tcp_user_timeout = from->socket.tcp_user_timeout;
+    memcpy(to->socket.tcp_congestion, from->socket.tcp_congestion, sizeof(to->socket.tcp_congestion));
+    to->socket.ip_recverr = from->socket.ip_recverr;
+    to->socket.ipv6_recverr = from->socket.ipv6_recverr;
+}
+
+// A private network's socket is none of the host's TCP or UDP ones, which would know these.
+// They change nothing on a way that loses and delays nothing, and are remembered.
+static const struct emul_option {
+    dword_t level, option;
+    int32_t def, lo, hi;        // hi 0: on or off
+} emul_options[] = {
+    {IPPROTO_TCP, TCP_NODELAY_, 0, 0, 0}, {IPPROTO_TCP, TCP_CORK_, 0, 0, 0},
+    {IPPROTO_TCP, TCP_KEEPIDLE_, 7200, 1, 32767}, {IPPROTO_TCP, TCP_KEEPINTVL_, 75, 1, 32767},
+    {IPPROTO_TCP, TCP_KEEPCNT_, 9, 1, 127},
+    {IPPROTO_IPV6, IPV6_UNICAST_HOPS_, 64, 0, 255}, {IPPROTO_IPV6, IPV6_TCLASS_, 0, 0, 255},
+    {IPPROTO_IPV6, IPV6_RECVTCLASS_, 0, 0, 0}, {IPPROTO_IPV6, IPV6_RECVPKTINFO_, 0, 0, 0},
+    {IPPROTO_IPV6, IPV6_RECVHOPLIMIT_, 0, 0, 0},
+};
+
+static const struct emul_option *emul_option(dword_t level, dword_t option) {
+    for (size_t i = 0; i < sizeof(emul_options) / sizeof(emul_options[0]); i++)
+        if (emul_options[i].level == level && emul_options[i].option == option)
+            return &emul_options[i];
+    return NULL;
+}
+
+// And those AOK keeps for every socket, below.
+static bool option_is_kept_for_all(dword_t level, dword_t option) {
+    if (level == IPPROTO_TCP)
+        return option == TCP_SYNCNT_ || option == TCP_LINGER2_ || option == TCP_WINDOW_CLAMP_ ||
+            option == TCP_USER_TIMEOUT_ || option == TCP_QUICKACK_ || option == TCP_FASTOPEN_ ||
+            option == TCP_DEFER_ACCEPT_ || option == TCP_CONGESTION_ || option == TCP_MAXSEG_;
+    return level == IPPROTO_IP ? option == IP_RECVERR_ || option == IP_RETOPTS_ :
+        level == IPPROTO_IPV6 && option == IPV6_RECVERR_;
+}
+
+static int emul_option_set(struct fd *sock, dword_t level, dword_t option, const char *value, dword_t value_len) {
+    const struct emul_option *known = emul_option(level, option);
+    if (known == NULL)
+        return sock_opt_to_real(option, level) <= 0 ? _ENOPROTOOPT : 0;
+    int32_t v;
+    if (value_len < sizeof(v))
+        return _EINVAL;
+    memcpy(&v, value, sizeof(v));
+    if (known->hi == 0)
+        v = v != 0;
+    else if (v == -1 && level == IPPROTO_IPV6)
+        v = known->def;
+    else if (v < known->lo || v > known->hi)
+        return _EINVAL;
+    return sockopt_keep(sock, level, option, v);
+}
+
 static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t option,
         guest_addr_t value_addr, dword_t value_len, enum guest_abi abi) {
     STRACE("setsockopt(%d, %d, %d, %#llx, %d)", sock_fd, level, option,
@@ -591,11 +675,6 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
                 v = 1;
             return v < 0 || v > 255 ? _EINVAL : sockopt_keep(sock, level, option, v);
         }
-        // The IP, TCP and UDP options of a socket whose traffic is the
-        // namespace's loopback (and whose host socket is not an inet one at
-        // all) have nothing to set: TCP_NODELAY on a path with no delay,
-        // a TTL on packets that are never packets. Accepted, as loopback
-        // would accept them, and without effect.
         // An ICMP socket's own: its filter is kept and applied (ICMP_FILTER
         // is option 1 of SOL_RAW, 255); the rest of that level, and of
         // ICMPv6's, has nothing to set either.
@@ -614,7 +693,7 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
                 sock->socket.wants |= SOCK_WANTS_TTL;
             else
                 sock->socket.wants &= ~SOCK_WANTS_TTL;
-            return 0;
+            return sockopt_keep(sock, level, option, on != 0);
         }
         if (sock->socket.net_emul_icmp && (level == 255 || level == IPPROTO_ICMPV6))
             return 0;
@@ -631,17 +710,9 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             sock->socket.net_emul_v6only = on != 0;
             return 0;
         }
-        if (sock->socket.net_emul && level == IPPROTO_IPV6 && value_len >= sizeof(int32_t)) {
-            int32_t v;
-            memcpy(&v, value, sizeof(v));
-            if (option == IPV6_UNICAST_HOPS_)
-                return v < -1 || v > 255 ? _EINVAL : sockopt_keep(sock, level, option, v == -1 ? 64 : v);
-            if (option == IPV6_RECVPKTINFO_)
-                return sockopt_keep(sock, level, option, v != 0);
-        }
-        if (sock->socket.net_emul && (level == IPPROTO_IP || level == IPPROTO_TCP ||
-                    level == IPPROTO_UDP || level == IPPROTO_IPV6))
-            return 0;
+        if (sock->socket.net_emul && !option_is_kept_for_all(level, option) &&
+                (level == IPPROTO_IP || level == IPPROTO_TCP || level == IPPROTO_UDP || level == IPPROTO_IPV6))
+            return emul_option_set(sock, level, option, value, value_len);
     }
     if (level == SOL_SOCKET_ && option == SO_BINDTODEVICE_) {
         return setsockopt_bindtodevice(sock, value, value_len);
@@ -940,6 +1011,8 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             return _EINVAL;
         memcpy(value, &ttl, sizeof(ttl));
     }
+    if (level == IPPROTO_IP && option == IP_TOS_ && sock->socket.type == SOCK_STREAM_ && value_len >= sizeof(int32_t))
+        *(int32_t *) value &= ~3;
     int err = setsockopt(sock->real_fd, real_level, real_opt, value, value_len);
     if (err < 0) {
         const bool whole = value_len >= (level == SOL_SOCKET_ && option == SO_LINGER_ ? sizeof(struct linger) :
@@ -1189,21 +1262,31 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
         // Before there is a connection to have one: TCP_MSS_DEFAULT.
         dword_t mss = 536;
         sockopt_store_value(value, user_value_len, &value_len, &mss, sizeof(mss));
-    } else if (sock->socket.net_emul && (level == IPPROTO_IP || level == IPPROTO_TCP ||
-                level == IPPROTO_UDP || level == IPPROTO_IPV6)) {
-        // See the setsockopt side: these read as unset. An int for all but
-        // TCP_INFO, which is a structure and reads all zero.
+    } else if (sock->socket.net_emul && !option_is_kept_for_all(level, option) &&
+            (level == IPPROTO_IP || level == IPPROTO_TCP || level == IPPROTO_UDP || level == IPPROTO_IPV6)) {
+        // An int for all but TCP_INFO, which is a structure and reads all zero.
+        const struct emul_option *known = emul_option(level, option);
+        if (known == NULL && sock_opt_to_real(option, level) <= 0 && !(level == IPPROTO_TCP && option == TCP_INFO_) &&
+                !(level == IPPROTO_IP && option == IP_MTU_) && !(level == IPPROTO_IPV6 && option == IPV6_MTU_))
+            return _ENOPROTOOPT;
         memset(value, 0, user_value_len != 0 ? user_value_len : 1);
-        if (!(level == IPPROTO_TCP && option == 11 /* TCP_INFO */) && value_len > sizeof(dword_t))
+        if (!(level == IPPROTO_TCP && option == TCP_INFO_) && value_len > sizeof(dword_t))
             value_len = sizeof(dword_t);
         if (level == IPPROTO_IPV6 && option == IPV6_V6ONLY_ && value_len >= sizeof(dword_t)) {
             dword_t on = sock->socket.net_emul_v6only;
             memcpy(value, &on, sizeof(on));
         }
-        if (level == IPPROTO_IPV6 && option == IPV6_UNICAST_HOPS_ && value_len >= sizeof(dword_t)) {
-            int64_t hops = 64;
-            (void) sockopt_kept_value(sock, level, option, &hops);
-            const dword_t v = (dword_t) hops;
+        if ((level == IPPROTO_IP && option == IP_MTU_) || (level == IPPROTO_IPV6 && option == IPV6_MTU_)) {
+            if (sock->socket.net_emul_dest_port == 0 || net_stack_no_peer(sock) || net_emul_pair_over(sock))
+                return _ENOTCONN;
+            const dword_t mtu = 1500;
+            if (value_len >= sizeof(mtu))
+                memcpy(value, &mtu, sizeof(mtu));
+        }
+        if (known != NULL && value_len >= sizeof(dword_t)) {
+            int64_t is = known->def;
+            (void) sockopt_kept_value(sock, level, option, &is);
+            const dword_t v = (dword_t) is;
             memcpy(value, &v, sizeof(v));
         }
         const bool v6 = level == IPPROTO_IPV6;
@@ -1213,6 +1296,13 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             const dword_t v = loop ? sock_mcast_loops(sock, v6) : sock_mcast_ttl(sock, v6);
             memcpy(value, &v, sizeof(v));
         }
+    } else if (((level == IPPROTO_IP && option == IP_PKTINFO_) ||
+                (level == IPPROTO_IPV6 && option == IPV6_RECVPKTINFO_ && sock->socket.domain == AF_INET6_)) && sock_is_udp(sock)) {
+        // What the guest set: the host's is also on for others that need it.
+        int64_t on = 0;
+        (void) sockopt_kept_value(sock, level, option, &on);
+        const dword_t v = on != 0;
+        sockopt_store_value(value, user_value_len, &value_len, &v, sizeof(v));
     } else if (level == SOL_SOCKET_ && (option == SO_DOMAIN_ || option == SO_TYPE_ || option == SO_PROTOCOL_)) {
         dword_t value_p;
         if (option == SO_DOMAIN_)

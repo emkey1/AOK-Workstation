@@ -735,7 +735,7 @@ static int sock_poll(struct fd *fd) {
         socklen_t peer_len = sizeof(peer);
         if (getpeername(fd->real_fd, (struct sockaddr *) &peer, &peer_len) < 0 &&
                 errno == ENOTCONN)
-            return POLL_WRITE | POLL_HUP;
+            return POLL_WRITE | POLL_HUP | (fd->socket.host_connect_error != 0 ? POLL_ERR : 0);
     }
     // And a TCP socket that has yet to connect, the same (tcp_poll, of one in
     // TCP_CLOSE) -- not one still connecting, of which Linux says nothing.
@@ -1863,9 +1863,11 @@ static int sock_close(struct fd *fd) {
     }
     net_stack_closing(fd);
     net_main_close(fd);
-    net_emul_unpaired(fd);
-    if (fd->socket.net_emul)
+    net_emul_unpaired(fd, false);
+    if (fd->socket.net_emul) {
+        net_emul_unlisten(fd);
         net_emul_release(fd);
+    }
     if (fd->socket.net_emul_icmp)
         net_emul_icmp_close(fd);
     packet_close(fd);

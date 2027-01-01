@@ -582,6 +582,9 @@ bool sockopt_table_set(struct fd *sock, dword_t level, dword_t option,
         return true;
     }
     *res = 0;
+    // (The two congestion bits are the connection's own.)
+    if (level == IPPROTO_IP && option == IP_TOS_ && (kind & TCP_))
+        v &= ~(int64_t) 3;
     switch (row->rule) {
         case FLAG: v = v != 0; break;
         case RANGE: if (v < row->lo || v > row->hi) *res = _EINVAL; break;

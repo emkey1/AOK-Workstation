@@ -597,6 +597,15 @@ int net_main_bind(struct fd *sock, const void *addr) {
     return 0;
 }
 
+bool net_main_bound_addr(struct fd *sock, void *addr) {
+    struct net_main_sock *own = main_of(sock, false);
+    if (own == NULL || !own->bound)
+        return false;
+    uint_t len;
+    net_emul_write_addr(sock, addr, &len, own->v6, own->local, own->local_port);
+    return true;
+}
+
 bool net_main_ckpt_addr(struct fd *sock, void *addr, uint32_t *len) {
     struct net_main_sock *own = main_of(sock, false);
     if (own == NULL || !own->bound || own->has_peer)

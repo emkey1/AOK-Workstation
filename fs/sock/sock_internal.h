@@ -859,8 +859,11 @@ int net_emul_bind_device(struct fd *sock, int index);
 // The two ends of a TCP connection, `id` being the client's binding (end 0; the
 // accepted socket is 1); what a poll says of one, given what the host says; and
 // what a close, a shutdown and a write to nobody make of it.
-void net_emul_paired(struct fd *sock, uint32_t id, int end);
-void net_emul_unpaired(struct fd *sock);
+void net_emul_paired(struct fd *sock, uint32_t id, int end, uint32_t listener);
+void net_emul_unlisten(struct fd *sock);
+void net_emul_unpaired(struct fd *sock, bool broken);
+// Bound again to what bind() gave it, if it did, with its host socket another one.
+int net_emul_renewed(struct fd *sock);
 int net_emul_pair_poll(struct fd *sock, int types);
 bool net_emul_pair_over(struct fd *sock);
 bool net_emul_pair_takes(struct fd *sock, int error);
@@ -1085,6 +1088,7 @@ bool sockopt_kept_value(struct fd *sock, dword_t level, dword_t option, int64_t 
 unsigned sockopt_kept_list(struct fd *sock, struct sockopt_kept out[SOCKOPT_KEPT_MAX]);
 void sockopt_kept_restore(struct fd *sock, const struct sockopt_kept *kept, unsigned count);
 void sockopt_kept_inherit(struct fd *from, struct fd *to);
+void sockopt_inherit(struct fd *from, struct fd *to);
 void sockopt_kept_free(struct fd *sock);
 void sockopt_host_apply(struct fd *sock, dword_t level, dword_t option, int64_t value);
 // fs/sock/mcast.c: a multicast group a socket is in, and a source it takes from

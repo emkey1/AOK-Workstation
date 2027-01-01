@@ -1482,17 +1482,40 @@ static bool sock_can_disconnect(struct fd *sock) {
         return sock->socket.type == SOCK_DGRAM_;
     if (sock->socket.domain != AF_INET_ && sock->socket.domain != AF_INET6_)
         return false;
-    if (sock->socket.type != SOCK_STREAM_)
-        return true;
-    // (A connection of a private network namespace's, or through a tun, is not
-    // broken: that stays EINVAL.)
-    return sock->socket.net_emul ? sock->socket.net_emul_dest_port == 0 : net_stack_poll(sock) < 0;
+    return true;
 }
 
 // Linux resets the connection, or gives up making it, or stops listening, and the
 // socket is as good as new: bound where it was told to be, with its options, and with
 // ECONNRESET to say once if it was in a connection. To the host that is another socket.
+static void sock_tcp_renewed(struct fd *sock, bool reset) {
+    sock->socket.conn_dead = false;
+    sock->urgent_held = false;
+    atomic_store(&sock->socket.host_connecting, false);
+    atomic_store(&sock->socket.shut, 0);
+    sock->socket.host_connect_error = reset ? ECONNRESET : 0;
+    poll_forget_host_events(sock);
+    poll_rearm_host_fd(sock);
+    poll_wakeup_for_host(sock, POLL_WRITE | POLL_HUP | (reset ? POLL_ERR : 0));
+}
+
 static int sock_tcp_disconnect(struct fd *sock) {
+    if (sock->socket.net_emul) {
+        bool reset = net_stack_let_go(sock);
+        if (sock->socket.net_emul_pair != 0) {
+            reset = reset || !net_emul_pair_over(sock);
+            net_emul_unpaired(sock, true);
+        }
+        net_emul_unlisten(sock);
+        int err = sock_ckpt_renew_tcp(sock);
+        sock->socket.listening = false;
+        sock->socket.net_emul_peer_set = false;
+        atomic_store(&sock->socket.net_emul_reset, false);
+        if (err >= 0)
+            err = net_emul_renewed(sock);
+        sock_tcp_renewed(sock, reset);
+        return err;
+    }
 #if defined(__APPLE__)
     struct tcp_connection_info info;
     socklen_t len = sizeof(info);
@@ -1500,10 +1523,13 @@ static int sock_tcp_disconnect(struct fd *sock) {
         sock_darwin_tcp_state(sock, info.tcpi_state) : 0;
     // netinet/tcp_fsm.h, which iOS does not ship: SYN_SENT to FIN_WAIT_1, and
     // FIN_WAIT_2. After those both ends have finished.
-    const bool reset = (state >= 2 && state <= 6) || state == 9;
-    struct sockaddr_storage at = {};
+    const bool reset = (state >= 2 && state <= 6) || state == 9 || net_stack_connecting(sock);
+    (void) net_stack_let_go(sock);
+    struct sockaddr_storage at = {}, link = {};
     len = sizeof(at);
-    const bool named = sock->socket.deferred_addr_len == 0 &&
+    // (By an address of one of our links, the host's is another.)
+    const bool by_link = net_main_bound_addr(sock, &link);
+    const bool named = !by_link && sock->socket.deferred_addr_len == 0 &&
         (sock->socket.inet_bound || sock->socket.inet_nat_bound || sock->socket.listening) &&
         getsockname(sock->real_fd, (struct sockaddr *) &at, &len) == 0;
     int err = sock_ckpt_renew_tcp(sock);
@@ -1524,15 +1550,12 @@ static int sock_tcp_disconnect(struct fd *sock) {
         net_main_close(sock);
     }
     net_main_disconnected(sock);
+    if (by_link) {
+        net_main_close(sock);
+        (void) net_main_bind(sock, &link);
+    }
     sock->socket.inet_nat_peer = false;
-    sock->socket.conn_dead = false;
-    sock->urgent_held = false;
-    atomic_store(&sock->socket.host_connecting, false);
-    atomic_store(&sock->socket.shut, 0);
-    sock->socket.host_connect_error = reset ? ECONNRESET : 0;
-    poll_forget_host_events(sock);
-    poll_rearm_host_fd(sock);
-    poll_wakeup_for_host(sock, POLL_WRITE | POLL_HUP | (reset ? POLL_ERR : 0));
+    sock_tcp_renewed(sock, reset);
     return 0;
 #else
     struct sockaddr to = {.sa_family = AF_UNSPEC};
@@ -1544,12 +1567,12 @@ static int sock_tcp_disconnect(struct fd *sock) {
 }
 
 static int sock_disconnect(struct fd *sock) {
+    if (sock->socket.type == SOCK_STREAM_)
+        return sock_tcp_disconnect(sock);
     if (sock->socket.net_emul) {
         net_emul_disconnected(sock);
         return 0;
     }
-    if (sock->socket.type == SOCK_STREAM_)
-        return sock_tcp_disconnect(sock);
     // Darwin breaks the association first and then refuses the address, so what
     // it answers says nothing.
     struct sockaddr to = {.sa_family = AF_UNSPEC};
@@ -1770,7 +1793,7 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
 
     // Nothing listens at TCP's port 0. Linux finds that out from the other end;
     // the host will not ask.
-    if (sock->socket.type == SOCK_STREAM_ && sock_can_disconnect(sock) &&
+    if (sock->socket.type == SOCK_STREAM_ && sock->socket.domain != AF_LOCAL_ && sock_tcp_unconnected(sock) &&
             ((((struct sockaddr *) &sockaddr)->sa_family == AF_INET && ((struct sockaddr_in *) &sockaddr)->sin_port == 0) ||
              (((struct sockaddr *) &sockaddr)->sa_family == AF_INET6 && ((struct sockaddr_in6 *) &sockaddr)->sin6_port == 0)))
         return _ECONNREFUSED;
@@ -1907,7 +1930,7 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
     if (net_emul_stream_port != 0)
         sock->socket.net_emul_dest_port = net_emul_stream_port;
     if (net_emul_stream_port != 0 && atomic_load(&sock->socket.net_tie) == NULL)
-        net_emul_paired(sock, sock->socket.net_emul_id, 0);
+        net_emul_paired(sock, sock->socket.net_emul_id, 0, net_emul_id_of(&sockaddr, sockaddr_len));
     if (sock->socket.domain == AF_LOCAL_) {
         fill_cred(&sock->socket.unix_cred);
         // The listener's credentials are the client's SO_PEERCRED from now
@@ -2399,7 +2422,7 @@ another:
         client_fd->socket.net_ns = net_ns_retain(sock->socket.net_ns);
     }
     if (client_fd != NULL)
-        sockopt_kept_inherit(sock, client_fd);
+        sockopt_inherit(sock, client_fd);
     if (client_fd != NULL && by_tun)
         net_main_accepted(client_fd, &main_ends, main_port);
     // One that connected and has gone before this has a peer all the same.
@@ -2424,7 +2447,7 @@ another:
         memcpy(client_fd->socket.net_emul_peer_addr, emul_peer_bytes, 16);
         net_stack_accepted(client_fd, emul_far_id);
         if (atomic_load(&client_fd->socket.net_tie) == NULL)
-            net_emul_paired(client_fd, emul_far_id, 1);
+            net_emul_paired(client_fd, emul_far_id, 1, 0);
     }
     if (client_fd == NULL) {
         close(client);

@@ -185,8 +185,13 @@ int sock_ckpt_renew_tcp(struct fd *sock) {
     // (A connection finished both ways has none left to tell: they start afresh.)
     sock_ckpt_capture_options(sock, was);
     const int old = sock->real_fd, flags = fcntl(old, F_GETFL);
-    int fresh = socket(sock_family_to_real(sock->socket.domain), SOCK_STREAM, 0);
+    // (One of a private network's is of the host's unix family: sock_net_private_new.)
+    int fresh = socket(sock->socket.net_emul ? AF_UNIX : sock_family_to_real(sock->socket.domain), SOCK_STREAM, 0);
     int err = fresh < 0 ? errno_map() : 0;
+    if (fresh >= 0 && sock->socket.net_emul) {
+        (void) setsockopt(fresh, SOL_SOCKET, SO_SNDBUF, &(int) {262144}, sizeof(int));
+        (void) setsockopt(fresh, SOL_SOCKET, SO_RCVBUF, &(int) {262144}, sizeof(int));
+    }
     if (fresh >= 0) {
         for (size_t i = 0; i < HOST_OPTIONS; i++)
             host_option_put(fresh, i, was);

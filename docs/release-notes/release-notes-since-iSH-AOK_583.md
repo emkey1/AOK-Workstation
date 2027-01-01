@@ -136,7 +136,12 @@
   saved session remembers it all.
 - **A program can drop a TCP connection and use the same socket again.** `connect` with an
   address of no family (AF_UNSPEC) resets the connection, or stops a listening socket, as on
-  Linux. It was refused.
+  Linux. It was refused. It works in a container's network and through a `tun` device too.
+- **A connection has the settings of the server socket it came in by,** as on Linux. One that
+  was given a time limit for reading there had none, and could wait for ever.
+- **A container's sockets keep the settings a program gives them.** `TCP_NODELAY`, the
+  keep-alive times and about twenty more were taken and forgotten, so that a program that looked
+  found something else.
 - **A container has terminals of its own.** The `/dev/pts` a container mounts starts from 0
   and shows only what was opened in it, as on Linux; every one showed the whole machine's. The
   owner, mode and limit it was mounted with (`uid=`, `gid=`, `mode=`, `max=`) are followed, and

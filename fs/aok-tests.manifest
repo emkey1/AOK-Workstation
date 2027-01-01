@@ -532,6 +532,8 @@ so_peek_off.c                  run
 splice_short.c                 run
 connect_refused_adjacent.c     run
 connect_unspec.c               run
+connect_unspec_net.c           run
+netns_sockopt.c                run
 exec_link_by_fd.c              run root
 exec_fd_pathless.c             run root
 tmpfs_accmode.c                run root

@@ -26,6 +26,19 @@ static int let_go(int fd) {
     return E(connect(fd, (void *) &none, sizeof(struct sockaddr_in)));
 }
 
+// Where tcp_again's two ends are: connect_unspec_net.c has them elsewhere.
+static void nowhere_else(void) {}
+static void (*at_server)(void) = nowhere_else, (*at_client)(void) = nowhere_else;
+static const char *server_ip = "127.0.0.1", *client_ip = "127.0.0.1", *where = "TCP";
+
+static int at_ip(int fd, struct sockaddr_in *in, const char *ip) {
+    socklen_t len = sizeof(*in);
+    memset(in, 0, sizeof(*in));
+    in->sin_family = AF_INET;
+    inet_pton(AF_INET, ip, &in->sin_addr);
+    return bind(fd, (void *) in, len) < 0 ? -1 : getsockname(fd, (void *) in, &len);
+}
+
 static int here(int fd, struct sockaddr_in *in) {
     socklen_t len = sizeof(*in);
     memset(in, 0, sizeof(*in));
@@ -106,19 +119,21 @@ static int looks(int fd) {
 static void tcp_again(void) {
     static const char *const ways[] = {"as it is", "bound", "closed by the other end", "with something unread",
         "shut for writing", "finished both ways"};
+    at_server();
     int listener = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in at;
-    test_check_eq("TCP: listen", here(listener, &at) | listen(listener, 8), 0);
+    test_check_eq("TCP: listen", at_ip(listener, &at, server_ip) | listen(listener, 8), 0);
+    at_client();
     for (int way = 0; way < 6; way++) {
         char name[80], buf[8];
-#define SAY(what) (snprintf(name, sizeof(name), "TCP, %s: %s", ways[way], what), name)
+#define SAY(what) (snprintf(name, sizeof(name), "%s, %s: %s", where, ways[way], what), name)
         int s = socket(AF_INET, SOCK_STREAM, 0), on = 1;
-        struct sockaddr_in own = {0}, now;
+        struct sockaddr_in own = {0}, now = {0};
         socklen_t len = sizeof(now);
         setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
         if (way == 1)
-            test_check_eq(SAY("bind"), here(s, &own), 0);
+            test_check_eq(SAY("bind"), at_ip(s, &own, client_ip), 0);
         test_check_eq(SAY("connect"), E(connect(s, (void *) &at, sizeof(at))), 0);
         int c = accept(listener, NULL, NULL);
         if (way == 3)

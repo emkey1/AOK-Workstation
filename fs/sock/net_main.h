@@ -22,6 +22,8 @@ struct fd;
 void net_main_open(struct fd *sock);
 // For a saved session: the address of one that is bound to a tun's, as the host
 // writes it. False for any other.
+// The address of one of our links it was bound to, whatever it is connected to since.
+bool net_main_bound_addr(struct fd *sock, void *addr);
 bool net_main_ckpt_addr(struct fd *sock, void *addr, uint32_t *len);
 void net_main_close(struct fd *sock);
 // bind() to a host-format address: 1 when it is not one of our links'.

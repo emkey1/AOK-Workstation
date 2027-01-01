@@ -307,6 +307,7 @@ int sock_net_private_bind(struct fd *sock, void *addr, size_t addr_len) {
 struct net_emul_bind {
     const struct net_namespace *ns; // compared, never followed; NULL for a far
                                     // end that is no socket (net_emul_far_bind)
+    bool named;                     // by bind(), and not for want of a port
     bool gone;                      // closed, and kept for whoever has yet to read what
                                     // it sent, and asks who that was
     struct fd *sock;                // whose it is, for as long as it is here
@@ -505,7 +506,8 @@ int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard) {
     // against an IPv4 bind of that address. Recorded as the socket's, it
     // collided with nothing, itself included.
     *entry = (struct net_emul_bind) {.ns = sock->socket.net_ns, .sock = sock, .dgram = dgram, .v6 = addr_v6, .dual = dual,
-                                     .wildcard = wildcard, .port = port, .id = unix_socket_next_id(), .device = device};
+                                     .wildcard = wildcard, .port = port, .id = unix_socket_next_id(), .device = device,
+                                     .named = sock->socket.bind_deferred};
     memcpy(entry->addr, addr, sizeof(addr));
     list_add(&net_emul_binds, &entry->links);
     unlock(&net_emul_lock);
@@ -585,6 +587,28 @@ void net_emul_release(struct fd *sock) {
     free(found);
     free(oldest);
     sock->socket.net_emul_bound = false;
+}
+
+int net_emul_renewed(struct fd *sock) {
+    net_emul_disconnected(sock);
+    if (!sock->socket.net_emul_bound)
+        return 0;
+    bool named = false, wildcard = false;
+    uint16_t port = 0;
+    lock(&net_emul_lock, 0);
+    const struct net_emul_bind *entry = net_emul_by_id_locked(sock->socket.net_emul_id);
+    if (entry != NULL) {
+        named = entry->named;
+        wildcard = entry->wildcard;
+        port = entry->port;
+    }
+    unlock(&net_emul_lock);
+    net_emul_release(sock);
+    if (named)
+        return net_emul_bind_port(sock, port, wildcard);
+    sock->socket.bind_deferred = false;
+    sock->socket.deferred_addr_len = 0;
+    return 0;
 }
 
 // The link that what it sends to `dst` has to leave by, or 0. (The loopback's own
@@ -1050,6 +1074,7 @@ struct net_emul_pair {
     uint32_t id;
     struct fd *ends[2];     // NULL: not here yet, or closed
     bool was[2];            // here once
+    uint32_t listener;      // the binding it was made to
     struct list links;
 };
 static lock_t net_emul_pairs_lock = LOCK_INITIALIZER;
@@ -1066,7 +1091,7 @@ static struct net_emul_pair *net_emul_pair_find_locked(uint32_t id) {
     return NULL;
 }
 
-void net_emul_paired(struct fd *sock, uint32_t id, int end) {
+void net_emul_paired(struct fd *sock, uint32_t id, int end, uint32_t listener) {
     if (id == 0)
         return;
     lock(&net_emul_pairs_lock, 0);
@@ -1080,13 +1105,39 @@ void net_emul_paired(struct fd *sock, uint32_t id, int end) {
     if (pair != NULL) {
         pair->ends[end] = sock;
         pair->was[end] = true;
+        if (listener != 0)
+            pair->listener = listener;
         sock->socket.net_emul_pair = id;
     }
     unlock(&net_emul_pairs_lock);
 }
 
-// Before the host socket is closed, so that whoever that wakes finds it so.
-void net_emul_unpaired(struct fd *sock) {
+static void net_emul_reset_locked(struct fd *sock) {
+    if (sock != NULL && !atomic_load(&sock->socket.net_emul_reset)) {
+        sock->socket.host_connect_error = ECONNRESET;
+        atomic_store(&sock->socket.net_emul_reset, true);
+    }
+}
+
+// It listens no more, and whoever it had yet to accept is reset. Before the host's is
+// closed, as below.
+void net_emul_unlisten(struct fd *sock) {
+    if (!sock->socket.listening || !sock->socket.net_emul_bound)
+        return;
+    lock(&net_emul_pairs_lock, 0);
+    struct net_emul_pair *pair;
+    if (!list_null(&net_emul_pairs)) {
+        list_for_each_entry(&net_emul_pairs, pair, links) {
+            if (pair->listener == sock->socket.net_emul_id && !pair->was[1])
+                net_emul_reset_locked(pair->ends[0]);
+        }
+    }
+    unlock(&net_emul_pairs_lock);
+}
+
+// Before the host socket is closed, so that whoever that wakes finds it so. `broken`:
+// with a reset, whatever there is to read.
+void net_emul_unpaired(struct fd *sock, bool broken) {
     if (sock->socket.net_emul_pair == 0)
         return;
     int unread = 0;
@@ -1094,17 +1145,15 @@ void net_emul_unpaired(struct fd *sock) {
     socklen_t len = sizeof(linger);
     (void) ioctl(sock->real_fd, FIONREAD, &unread);
     (void) getsockopt(sock->real_fd, SOL_SOCKET, SO_LINGER, &linger, &len);
-    const bool reset = unread > 0 || (linger.l_onoff && linger.l_linger == 0);
+    const bool reset = broken || unread > 0 || (linger.l_onoff && linger.l_linger == 0);
     lock(&net_emul_pairs_lock, 0);
     struct net_emul_pair *pair = net_emul_pair_find_locked(sock->socket.net_emul_pair);
     if (pair != NULL) {
         const int end = pair->ends[1] == sock;
         struct fd *other = pair->ends[!end];
         pair->ends[end] = NULL;
-        if (other != NULL && reset && !atomic_load(&other->socket.net_emul_reset)) {
-            other->socket.host_connect_error = ECONNRESET;
-            atomic_store(&other->socket.net_emul_reset, true);
-        }
+        if (reset)
+            net_emul_reset_locked(other);
         if (other == NULL) {
             list_remove(&pair->links);
             free(pair);
