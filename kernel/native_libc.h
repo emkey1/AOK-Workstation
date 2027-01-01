@@ -426,6 +426,8 @@ time_t nlibc_mktime(struct tm *tm);
 void nlibc_tzset(void);
 char *nlibc_ctime_r(const time_t *t, char *buf);
 char *nlibc_ctime(const time_t *t);
+size_t nlibc_strftime(char *out, size_t size, const char *format, const struct tm *tm);
+char *nlibc_strptime(const char *text, const char *format, struct tm *tm);
 /* State the host C library keeps in ONE place for the whole process. Native
  * programs are threads of that process, so two of them calling one of these
  * at the same moment shared it: Darwin's basename() returns a pointer into a
@@ -1036,6 +1038,8 @@ const char *nlibc_dlerror(void);
 #define tzset       nlibc_tzset
 #define ctime_r     nlibc_ctime_r
 #define ctime       nlibc_ctime
+#define strftime    nlibc_strftime
+#define strptime    nlibc_strptime
 #define futimens    nlibc_futimens
 /* Function-like, as with stat above: `statfs` names both a function and a
  * struct tag, and an object-like macro would rewrite `struct statfs` too. */

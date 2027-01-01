@@ -15,7 +15,8 @@
 // transition, are used.
 //
 // This file is compiled WITHOUT native_libc.h's force-include: the names it
-// calls (gmtime_r, timegm) are the host's own, which are zone-free.
+// calls (gmtime_r, timegm) are the host's own, which are zone-free; strftime and
+// strptime below see to the two that are not.
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -35,6 +36,11 @@
 #include "kernel/native_libc.h"
 #include "fs/stat.h"
 #include "kernel/errno.h"
+
+// The host's own here, not the ones below.
+#undef strftime
+#undef strptime
+#undef mktime
 
 struct ntz_type {
     int32_t off;            // seconds east of UTC
@@ -692,4 +698,64 @@ char *nlibc_ctime_r(const time_t *t, char *buf) {
 char *nlibc_ctime(const time_t *t) {
     static __thread char buf[64];
     return nlibc_ctime_r(t, buf);
+}
+
+// strftime: two of its conversions are not in the struct tm alone as the host
+// sees them. %s is the host's mktime, in the host's zone, and Darwin's %z is the
+// host's offset: on an iPad in California a guest in UTC got a `ls
+// --time-style=+%s` eight hours ahead and a `stat -c %y` ending in -0800. Both are
+// written into the format here, from the guest's zone and from tm_gmtoff; the rest
+// is the host's.
+size_t nlibc_strftime(char *out, size_t size, const char *format, const struct tm *tm) {
+    size_t room = 1;
+    for (const char *p = format; *p != '\0'; p++)
+        room += *p == '%' ? 24 : 1;
+    char *own = malloc(room), *to = own;
+    if (own == NULL)
+        return 0;
+    for (const char *p = format; *p != '\0'; ) {
+        if (*p != '%') {
+            *to++ = *p++;
+            continue;
+        }
+        const char *c = p + 1;
+        while (*c != '\0' && strchr("EO-_0", *c) != NULL)
+            c++;
+        if (*c == 's') {
+            struct tm fields = *tm;
+            to += sprintf(to, "%lld", (long long) nlibc_mktime(&fields));
+        } else if (*c == 'z') {
+            // Nothing when whether it is summer time is not known, as in libc.
+            long off = tm->tm_gmtoff, by = (off < 0 ? -off : off) / 60;
+            if (tm->tm_isdst >= 0)
+                to += sprintf(to, "%c%02d%02d", off < 0 ? '-' : '+', (int) (by / 60 % 100), (int) (by % 60));
+        } else {
+            size_t n = (size_t) (c - p) + (*c != '\0');
+            memcpy(to, p, n);
+            to += n;
+        }
+        p = c + (*c != '\0');
+    }
+    *to = '\0';
+    size_t n = strftime(out, size, own, tm);
+    free(own);
+    return n;
+}
+
+// strptime: given an instant (%s, and on Darwin %z or a %Z of GMT) it fills in the
+// host's local time, and names the host's zone in tm_zone. The same instant, in the
+// guest's zone then. Given none, it leaves tm_zone as it was, or NULL on Darwin.
+char *nlibc_strptime(const char *text, const char *format, struct tm *tm) {
+    static char untouched[] = "";
+    const char *zone = tm->tm_zone;
+    tm->tm_zone = untouched;
+    char *end = strptime(text, format, tm);
+    if (tm->tm_zone == untouched || tm->tm_zone == NULL) {
+        tm->tm_zone = (char *) zone;
+    } else if (end != NULL) {
+        struct tm host = *tm;
+        time_t t = mktime(&host);
+        nlibc_localtime_r(&t, tm);
+    }
+    return end;
 }

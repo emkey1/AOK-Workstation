@@ -16,6 +16,11 @@
  * `date +%Z` at the same time; then one chroot's file is replaced, back and
  * forth, with a date straight after each. Needs root for chroot and mount.
  *
+ * And what the C library works out from a broken-down time is in that zone as
+ * well: seconds since 1970 (%s) and the offset (%z), written by ls, awk and zsh and
+ * read back by zsh. They were in the iPad's zone, so right only where that is the
+ * guest's too: eight hours out in a guest in UTC on an iPad in California.
+ *
  * Exits 0 and prints "native_tz_roots: PASS" on success.
  */
 #define _GNU_SOURCE
@@ -116,9 +121,9 @@ static void count_out(const char *root, const char *want, int *match, int *total
     fclose(f);
 }
 
-static char *one_date(const char *root, char *buf, size_t size) {
+static char *one_line(const char *root, const char *script, char *buf, size_t size) {
     buf[0] = '\0';
-    if (!wait_ok(spawn_in(root, "/AOK/native/smallclue date +%Z")))
+    if (!wait_ok(spawn_in(root, script)))
         return buf;
     char path[128];
     snprintf(path, sizeof(path), "%s/out", root);
@@ -129,6 +134,10 @@ static char *one_date(const char *root, char *buf, size_t size) {
         fclose(f);
     }
     return buf;
+}
+
+static char *one_date(const char *root, char *buf, size_t size) {
+    return one_line(root, "/AOK/native/smallclue date +%Z", buf, size);
 }
 
 int main(int argc, char **argv) {
@@ -177,6 +186,33 @@ int main(int argc, char **argv) {
     one_date(root[1], got, sizeof(got));
     snprintf(what0, sizeof(what0), "chroot b, straight after a: BBB (got \"%s\")", got);
     check(!strcmp(got, "BBB"), what0);
+
+    // 1000000000 is 2001-09-09 01:46:40 UTC.
+    static const struct { const char *script, *want[2]; } shown[] = {
+        {"/AOK/native/smallclue touch -d @1000000000 /out; "
+         "/AOK/native/smallclue ls -l --time-style='+=%s %H %z' /out | /AOK/native/smallclue sed 's/.*=//; s, /out,,'",
+         {"1000000000 04 +0300", "1000000000 20 -0500"}},
+        {"/AOK/native/smallclue awk 'BEGIN { print strftime(\"%s %H %z\", 1000000000) }'",
+         {"1000000000 04 +0300", "1000000000 20 -0500"}},
+        {"/AOK/native/zsh -fc 'zmodload zsh/datetime; strftime \"%s %H %z\" 1000000000'",
+         {"1000000000 04 +0300", "1000000000 20 -0500"}},
+        {"/AOK/native/zsh -fc 'zmodload zsh/datetime; strftime -r %s 1000000000'",
+         {"1000000000", "1000000000"}},
+        {"/AOK/native/zsh -fc 'zmodload zsh/datetime; strftime -r \"%Y-%m-%d %H:%M:%S\" \"2001-09-09 01:46:40\"'",
+         {"999989200", "1000018000"}},
+    };
+    int zsh = access("/AOK/native/zsh", X_OK) == 0;
+    for (size_t n = 0; n < sizeof(shown) / sizeof(shown[0]); n++) {
+        if (!zsh && strstr(shown[n].script, "native/zsh") != NULL)
+            continue;
+        for (int i = 0; i < 2; i++) {
+            char line[64], what[400];
+            one_line(root[i], shown[n].script, line, sizeof(line));
+            snprintf(what, sizeof(what), "chroot %c: %s: \"%s\" (got \"%s\")", 'a' + i, shown[n].script,
+                     shown[n].want[i], line);
+            check(!strcmp(line, shown[n].want[i]), what);
+        }
+    }
 
     // Both at once.
     char script[160];
