@@ -916,7 +916,7 @@ static ssize_t sock_read(struct fd *fd, void *buf, size_t size) {
                 res = read(fd->real_fd, buf, size);
             }
             if (host_ping) {
-                res = udp_filter_cut(fd, res);
+                res = dgram_filter_cut(fd, res);
                 sock_hearing(fd, false);
             }
             if (res >= 0)
@@ -1823,7 +1823,7 @@ static int sock_setflags(struct fd *fd, dword_t flags) {
 
 static int sock_close(struct fd *fd) {
     udp_cork_free(fd);
-    free(atomic_exchange(&fd->socket.udp_filter, NULL));
+    dgram_filter_free(fd);
     sockrestart_end_listen(fd);
     if (fd->socket.domain == AF_LOCAL_ && (fd->socket.listening || fd->socket.type == SOCK_DGRAM_))
         unix_listener_unregister(fd);

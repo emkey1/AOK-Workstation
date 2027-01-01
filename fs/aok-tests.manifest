@@ -352,6 +352,7 @@ sgid_inherit.c                 run root
 sockopt_conventions.c          run
 sockopt_table.c                run
 udp_send.c                     run
+icmp_filter.c                   run
 udp_filter.c                   run
 udp_dual_port.c                run
 tty_canon_queue.c              run

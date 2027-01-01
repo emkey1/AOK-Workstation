@@ -50,7 +50,23 @@ ssize_t sock_icmp_past_peer(struct fd *sock, const struct msghdr *msg, int flags
 #endif
 }
 
-// Is there a message for a raw ICMPv6 socket that passes its filter? Those that
+// Does the filter that SO_ATTACH_FILTER put on it let the next message in?
+static bool icmp_filter_takes(struct fd *sock) {
+    if (!sock_is_filtered(sock))
+        return dgram_filter_takes(sock, NULL);
+    struct sockaddr_storage from;
+    socklen_t len = sizeof(from);
+    char byte;
+    struct net_stack_ends came;
+    memset(&from, 0, sizeof(from));
+    memset(&came, 0, sizeof(came));
+    (void) recvfrom(sock->real_fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT, (struct sockaddr *) &from, &len);
+    came.v6 = net_emul_addr_bytes(&from, came.src);
+    came.oif = NET_NS_LO_INDEX;
+    return dgram_filter_takes(sock, &came);
+}
+
+// Is there a message for a raw ICMP socket that passes its filters? Those that
 // do not are taken out. As sock_ping_heard.
 static int raw_heard(struct fd *sock) {
     while (true) {
@@ -62,7 +78,7 @@ static int raw_heard(struct fd *sock) {
             return errno == EAGAIN ? 0 : -1;
         const bool unwanted = n > 0 && sock->socket.icmp6_filter_valid &&
             (sock->socket.icmp6_filter[head[0] >> 5] & (1u << (head[0] & 31))) != 0;
-        if (!unwanted && !(n == sizeof(head) && head[0] == 128 && net_main_icmp_is_own(sock, head)))
+        if (!unwanted && !(n == sizeof(head) && head[0] == 128 && net_main_icmp_is_own(sock, head)) && icmp_filter_takes(sock))
             return 1;
         (void) recv(sock->real_fd, head, sizeof(head), MSG_DONTWAIT);
     }
@@ -88,7 +104,7 @@ bool sock_is_host_ping(const struct fd *UNUSED(sock)) {
 }
 
 bool sock_hears_some(struct fd *sock) {
-    if (net_main_asks(sock) || sock_is_filtered(sock))
+    if (net_main_asks(sock) || sock_hears_filtered(sock))
         return true;
     return sock->socket.type == SOCK_RAW_ && sock->socket.icmp6_filter_valid && !sock->socket.net_emul && sock_is_icmp(sock);
 }
@@ -114,7 +130,7 @@ bool sock_is_host_ping(const struct fd *sock) {
 }
 
 bool sock_hears_some(struct fd *sock) {
-    if (sock_is_host_ping(sock) || net_main_asks(sock) || sock_is_filtered(sock))
+    if (sock_is_host_ping(sock) || net_main_asks(sock) || sock_hears_filtered(sock))
         return true;
     return sock->socket.type == SOCK_RAW_ && sock->socket.domain == AF_INET6_ && sock->real_fd >= 0 &&
         !sock->socket.net_emul && sock_is_icmp(sock) &&
@@ -199,7 +215,7 @@ int sock_ping_heard(struct fd *sock) {
             return errno == EAGAIN ? 0 : -1;
         uint16_t id;
         memcpy(&id, head + 4, 2);
-        if (n == sizeof(head) && head[0] == reply && head[1] == 0 && id != 0 && id == sock->socket.ping_id)
+        if (n == sizeof(head) && head[0] == reply && head[1] == 0 && id != 0 && id == sock->socket.ping_id && icmp_filter_takes(sock))
             return 1;
         (void) recv(sock->real_fd, head, sizeof(head), MSG_DONTWAIT);
     }

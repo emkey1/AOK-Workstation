@@ -867,7 +867,7 @@ int net_main_heard(struct fd *sock) {
         if (!refused) {
             if (sock_is_filtered(sock))
                 dgram_ends(sock, &from, one.msg_namelen, &came);
-            if (udp_filter_takes(sock, &came))
+            if (dgram_filter_takes(sock, &came))
                 return 1;
         }
         (void) recv(sock->real_fd, &byte, 1, MSG_DONTWAIT);

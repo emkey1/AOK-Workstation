@@ -46,7 +46,7 @@ enum sock_ckpt_state {
     SOCK_CKPT_PAIR,
     // A packet socket (fs/sock/packet.c), with the address it was bound to. The link it
     // heard belongs to the run that ended: it comes back told that the network is down,
-    // with no filter and no ring.
+    // with its filter and no ring.
     SOCK_CKPT_PACKET,
 };
 
@@ -121,10 +121,11 @@ struct sock_ckpt_desc {
     int32_t mcast_if;
     struct { uint32_t v6, kind, ifindex, ifaddr; uint8_t group[16], source[16]; } mcast[32];
 
-    // A UDP socket's filter (struct sock_filter_op). One longer than this lets nothing in
+    // A UDP, ICMP or packet socket's filter (struct sock_filter_op). One longer than this lets nothing in
     // after a restore: better deaf than hearing what it asked not to.
     uint32_t filter_count;
     struct { uint16_t code; uint8_t jt, jf; uint32_t k; } filter[128];
+    int32_t packet_option[32];  // what setsockopt(SOL_PACKET) set, by its number
 
     // A bound AF_LOCAL socket's filesystem node: its mode, owner and group.
     // The bind is replayed, which makes a NEW node with the restoring task's

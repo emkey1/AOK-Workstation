@@ -920,6 +920,9 @@ ssize_t packet_recvmsg(struct fd *sock, struct msghdr *msg, int fake_flags, stru
 dword_t packet_queued(struct fd *sock);
 ssize_t packet_send(struct fd *sock, const void *data, size_t len, const void *addr, uint_t addr_len);
 int packet_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count);
+unsigned packet_filter_get(struct fd *sock, struct sock_filter_op *out, unsigned max);
+// All PACKET_OPTIONS_ that are kept, for a saved session.
+void packet_options(struct fd *sock, int32_t *all, bool restore);
 int packet_option_set(struct fd *sock, dword_t option, const void *value, dword_t len);
 int packet_option_get(struct fd *sock, dword_t option, void *value, dword_t *len);
 bool packet_wants_aux(const struct fd *sock);
@@ -1049,20 +1052,31 @@ void udp_host_buffers_init(struct fd *sock);
 int udp_host_sndbuf(int asked);
 void udp_uncork(struct fd *sock);
 void udp_cork_free(struct fd *sock);
-// SO_ATTACH_FILTER on a UDP socket: what comes is looked at as it is received or asked
+// SO_ATTACH_FILTER on a UDP or ICMP socket: what comes is looked at as it is received or asked
 // about (net_main_heard). `ops` is the socket's from here on; NULL takes it off.
 struct sock_filter_op;
 struct net_stack_ends;
 static inline bool sock_is_filtered(const struct fd *sock) {
-    return atomic_load(&sock->socket.udp_filter) != NULL;
+    return atomic_load(&sock->socket.dgram_filter) != NULL;
 }
-int udp_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count);
+// Is it run as somebody asks for what has come? (Not if it was run already.)
+static inline bool sock_hears_filtered(const struct fd *sock) {
+    return sock_is_filtered(sock) && !sock->socket.net_emul_icmp;
+}
+int dgram_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count);
+void dgram_filter_free(struct fd *sock);
 // A copy of up to `max` of its instructions; how many it has, 0 for none.
-unsigned udp_filter_get(struct fd *sock, struct sock_filter_op *out, unsigned max);
+unsigned dgram_filter_get(struct fd *sock, struct sock_filter_op *out, unsigned max);
 // Does it let the next datagram in, which is from there? And then, of the `n` bytes that
 // were received, how many it let in.
-bool udp_filter_takes(struct fd *sock, const struct net_stack_ends *from);
-ssize_t udp_filter_cut(const struct fd *sock, ssize_t n);
+bool dgram_filter_takes(struct fd *sock, const struct net_stack_ends *from);
+ssize_t dgram_filter_cut(const struct fd *sock, ssize_t n);
+// How many bytes of `data` (from the UDP or ICMP header on, or the IP header of a raw
+// IPv4 socket's) it lets in: 0 for none of it, SIZE_MAX if there is no filter.
+size_t dgram_filter_run(const struct fd *sock, const struct net_stack_ends *from, uint8_t protocol,
+        const uint8_t *data, size_t len);
+// No message comes to an ICMP socket of a private network meanwhile.
+void net_emul_icmp_hold(bool begin);
 // fs/sock/opttab.c: the options kept in a table. The first two answer whether
 // `option` is one of the table's; then *res is the call's result.
 #define SOCKOPT_KEPT_MAX 64

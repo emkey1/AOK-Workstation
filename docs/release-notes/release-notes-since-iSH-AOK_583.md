@@ -151,8 +151,10 @@
   kernel.shmmax=…`, `kernel.sem` and the rest were refused, which stopped a database's
   installer or `docker run --sysctl`. Each IPC namespace has its own, and
   `kernel.shm_rmid_forced` does what it says.
-- **A UDP socket can have a filter** (`SO_ATTACH_FILTER`), as DHCP clients and some
-  servers put on theirs: only what the filter wants is received.
+- **UDP, raw and ping sockets can have a filter** (`SO_ATTACH_FILTER`), as DHCP clients,
+  some servers and Debian's `ping` put on theirs: only what the filter wants is received.
+  `ping` warned that it had "failed to install socket filter" when it used a raw socket. A
+  packet socket's filter and settings come back with a saved session.
 - **A powerpc container's security profile, and a powerpc program under another's,**
   see device requests (`ioctl`) by the right numbers.
 - **Looking at a device no longer opens it.** A program that only takes hold of a

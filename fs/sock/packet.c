@@ -982,6 +982,23 @@ int packet_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned coun
     return ops == NULL && old == NULL ? _ENOENT : 0;
 }
 
+unsigned packet_filter_get(struct fd *sock, struct sock_filter_op *out, unsigned max) {
+    struct packet_sock *packet = sock->socket.packet;
+    lock(&packet_lock, 0);
+    const unsigned count = packet->filter == NULL ? 0 : packet->filter_count;
+    if (count != 0 && out != NULL)
+        memcpy(out, packet->filter, (count < max ? count : max) * sizeof(*out));
+    unlock(&packet_lock);
+    return count;
+}
+
+void packet_options(struct fd *sock, int32_t *all, bool restore) {
+    struct packet_sock *packet = sock->socket.packet;
+    lock(&packet_lock, 0);
+    memcpy(restore ? packet->option : all, restore ? all : packet->option, sizeof(packet->option));
+    unlock(&packet_lock);
+}
+
 int packet_option_set(struct fd *sock, dword_t option, const void *value, dword_t len) {
     struct packet_sock *packet = sock->socket.packet;
     int32_t v = 0;

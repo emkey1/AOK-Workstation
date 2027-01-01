@@ -668,50 +668,82 @@ void udp_cork_free(struct fd *sock) {
 // with an IP header before them for those that look there.
 #define UDP_HEAD 8
 
-struct udp_filter {
+struct dgram_filter {
     unsigned count;
     struct sock_filter_op ops[];
 };
 
-static __thread size_t udp_filter_most;
+static __thread size_t dgram_filter_most;
 
-bool udp_filter_takes(struct fd *sock, const struct net_stack_ends *from) {
-    const struct udp_filter *filter = atomic_load(&sock->socket.udp_filter);
-    udp_filter_most = SIZE_MAX;
+size_t dgram_filter_run(const struct fd *sock, const struct net_stack_ends *from, uint8_t protocol,
+        const uint8_t *data, size_t len) {
+    const struct dgram_filter *filter = atomic_load(&sock->socket.dgram_filter);
     if (filter == NULL)
-        return true;
-    uint8_t *datagram = malloc(UDP_HEAD + UDP6_PAYLOAD_MAX), *packet = NULL;
-    size_t made = 0;
-    uint32_t most = 0;
-    ssize_t n = datagram == NULL ? -1 : recv(sock->real_fd, datagram + UDP_HEAD, UDP6_PAYLOAD_MAX, MSG_PEEK | MSG_DONTWAIT);
-    if (n >= 0) {
-        const uint16_t len = htons((uint16_t) (n + UDP_HEAD));
-        memcpy(datagram, &from->sport, 2);
-        memcpy(datagram + 2, &from->dport, 2);
-        memcpy(datagram + 4, &len, 2);
-        memset(datagram + 6, 0, 2);
-        packet = net_packet_make(from->v6, IPPROTO_UDP, from->src, from->dst, 0, NULL, datagram, (size_t) n + UDP_HEAD, &made);
-    }
-    if (packet != NULL) {
-        const struct sock_filter_packet seen = {
-            .data = packet, .len = made, .start = made - (size_t) n - UDP_HEAD, .net = 0,
-            .protocol = from->v6 ? 0x86dd : 0x0800, .ifindex = from->oif,
-            .hatype = from->oif == NET_NS_LO_INDEX ? 772 : 1, // ARPHRD_LOOPBACK, ARPHRD_ETHER
-        };
-        most = sock_filter_run(filter->ops, filter->count, &seen);
-        udp_filter_most = most > UDP_HEAD ? most - UDP_HEAD : 0;
-    }
+        return SIZE_MAX;
+    // (A raw IPv4 socket has the IP header in its data.)
+    const bool raw4 = sock_is_icmp(sock) && sock->socket.type == SOCK_RAW_ && sock->socket.domain == AF_INET_;
+    size_t made = len;
+    uint8_t *packet = raw4 ? NULL : net_packet_make(from->v6, protocol, from->src, from->dst, 0, NULL, data, len, &made);
+    if (packet == NULL && !raw4)
+        return 0;
+    const struct sock_filter_packet seen = {
+        .data = raw4 ? data : packet, .len = made, .start = made - len, .net = 0,
+        .protocol = from->v6 ? 0x86dd : 0x0800, .ifindex = from->oif,
+        .hatype = from->oif == NET_NS_LO_INDEX ? 772 : 1, // ARPHRD_LOOPBACK, ARPHRD_ETHER
+    };
+    const size_t most = sock_filter_run(filter->ops, filter->count, &seen);
     free(packet);
+    return most;
+}
+
+bool dgram_filter_takes(struct fd *sock, const struct net_stack_ends *from) {
+    dgram_filter_most = SIZE_MAX;
+    if (!sock_is_filtered(sock))
+        return true;
+    const bool icmp = sock_is_icmp(sock);
+    const size_t head = icmp ? 0 : UDP_HEAD;
+    uint8_t *datagram = malloc(head + UDP6_PAYLOAD_MAX);
+    size_t most = 0;
+    const ssize_t n = datagram == NULL ? -1 : recv(sock->real_fd, datagram + head, UDP6_PAYLOAD_MAX, MSG_PEEK | MSG_DONTWAIT);
+    if (n >= 0) {
+        if (!icmp) {
+            const uint16_t len = htons((uint16_t) (n + UDP_HEAD));
+            memcpy(datagram, &from->sport, 2);
+            memcpy(datagram + 2, &from->dport, 2);
+            memcpy(datagram + 4, &len, 2);
+            memset(datagram + 6, 0, 2);
+        }
+        most = dgram_filter_run(sock, from, !icmp ? IPPROTO_UDP : from->v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP,
+                datagram, (size_t) n + head);
+        dgram_filter_most = most > head ? most - head : 0;
+    }
     free(datagram);
     return most != 0;
 }
 
-ssize_t udp_filter_cut(const struct fd *sock, ssize_t n) {
-    return n > 0 && sock_is_filtered(sock) && (size_t) n > udp_filter_most ? (ssize_t) udp_filter_most : n;
+ssize_t dgram_filter_cut(const struct fd *sock, ssize_t n) {
+    return n > 0 && sock_is_filtered(sock) && (size_t) n > dgram_filter_most ? (ssize_t) dgram_filter_most : n;
 }
 
-int udp_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count) {
-    struct udp_filter *filter = NULL;
+// An ICMP socket in a private network runs it as a message comes (net_emul_icmp_deliver).
+static void dgram_filter_hold(struct fd *sock, bool begin) {
+    if (sock->socket.net_emul_icmp)
+        net_emul_icmp_hold(begin);
+    else
+        sock_hearing(sock, begin);
+}
+
+void dgram_filter_free(struct fd *sock) {
+    if (!sock_is_filtered(sock))
+        return;
+    dgram_filter_hold(sock, true);
+    struct dgram_filter *old = atomic_exchange(&sock->socket.dgram_filter, NULL);
+    dgram_filter_hold(sock, false);
+    free(old);
+}
+
+int dgram_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count) {
+    struct dgram_filter *filter = NULL;
     if (ops != NULL) {
         filter = malloc(sizeof(*filter) + count * sizeof(*ops));
         if (filter == NULL) {
@@ -722,22 +754,22 @@ int udp_filter_set(struct fd *sock, struct sock_filter_op *ops, unsigned count) 
         memcpy(filter->ops, ops, count * sizeof(*ops));
         free(ops);
     }
-    sock_hearing(sock, true);
+    dgram_filter_hold(sock, true);
     // What is here came under the one before.
-    if (atomic_load(&sock->socket.udp_filter) != NULL)
-        (void) net_main_heard(sock);
-    struct udp_filter *old = atomic_exchange(&sock->socket.udp_filter, filter);
-    sock_hearing(sock, false);
+    if (sock_hears_filtered(sock))
+        (void) sock_ping_heard(sock);
+    struct dgram_filter *old = atomic_exchange(&sock->socket.dgram_filter, filter);
+    dgram_filter_hold(sock, false);
     free(old);
     return filter == NULL && old == NULL ? _ENOENT : 0;
 }
 
-unsigned udp_filter_get(struct fd *sock, struct sock_filter_op *out, unsigned max) {
-    sock_hearing(sock, true);
-    const struct udp_filter *filter = atomic_load(&sock->socket.udp_filter);
+unsigned dgram_filter_get(struct fd *sock, struct sock_filter_op *out, unsigned max) {
+    dgram_filter_hold(sock, true);
+    const struct dgram_filter *filter = atomic_load(&sock->socket.dgram_filter);
     const unsigned count = filter == NULL ? 0 : filter->count;
     if (count != 0 && out != NULL)
         memcpy(out, filter->ops, (count < max ? count : max) * sizeof(*out));
-    sock_hearing(sock, false);
+    dgram_filter_hold(sock, false);
     return count;
 }

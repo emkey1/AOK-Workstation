@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -235,6 +236,10 @@ static uint16_t be16(const uint8_t *p) {
     return (uint16_t) (p[0] << 8 | p[1]);
 }
 
+// The id of its own echo requests, which is said as 1234: on the machine's own network
+// other programs' are heard too.
+static uint16_t own_id;
+
 static int set_ttl(int fd, bool v6, int ttl) {
     return setsockopt(fd, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_UNICAST_HOPS : IP_TTL, &ttl, sizeof(ttl));
 }
@@ -260,7 +265,9 @@ static const char *heard(int raw, bool v6, int ms) {
             continue;
         int at = snprintf(out, sizeof(out), "%d/%d from %s", m[0], m[1], who);
         if (m[0] == (v6 ? 129 : 0)) {
-            snprintf(out + at, sizeof(out) - (size_t) at, " id %x seq %d", be16(m + 4), be16(m + 6));
+            if (be16(m + 4) != own_id)
+                continue;
+            snprintf(out + at, sizeof(out) - (size_t) at, " id 1234 seq %d", be16(m + 6));
             return out;
         }
         const uint8_t *inner = m + 8, *l4 = inner + (v6 ? 40 : (inner[0] & 15) * 4);
@@ -274,7 +281,7 @@ static const char *heard(int raw, bool v6, int ms) {
             snprintf(out + at, sizeof(out) - (size_t) at, " ports %d %d length %d \"%.*s\"", be16(l4), be16(l4 + 2), be16(l4 + 4),
                     (int) (end - l4 - 8), l4 + 8);
         else
-            snprintf(out + at, sizeof(out) - (size_t) at, " id %x seq %d", be16(l4 + 4), be16(l4 + 6));
+            snprintf(out + at, sizeof(out) - (size_t) at, " id %x seq %d", be16(l4 + 4) == own_id ? 0x1234 : be16(l4 + 4), be16(l4 + 6));
         return out;
     }
 }
@@ -342,7 +349,7 @@ static void echo(const char *peer, const char *to, int ttl, const char *want) {
         const struct at near = at(peer, 0);
         MUST(connect(raw, (const struct sockaddr *) &near.a, near.len) == 0, "connect a raw socket");
     }
-    uint8_t m[16] = {v6 ? 128 : 8, 0, 0, 0, 0x12, 0x34, 0, 7};
+    uint8_t m[16] = {v6 ? 128 : 8, 0, 0, 0, (uint8_t) (own_id >> 8), (uint8_t) own_id, 0, 7};
     unsigned sum = 0;
     for (int i = 0; i < 16; i += 2)
         sum += be16(m + i);
@@ -550,6 +557,8 @@ int main(int argc, char **argv) {
     alarm(60);
     // (One that is connected may name whom it sends to, and hears its peer alone. Only root
     // has a raw socket outside.)
+    MUST(getrandom(&own_id, sizeof(own_id), 0) == sizeof(own_id), "getrandom");
+    own_id |= 1;
     const int raw = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
     if (raw >= 0) {
         close(raw);

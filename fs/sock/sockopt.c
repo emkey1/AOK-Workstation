@@ -355,8 +355,12 @@ static void tcp_send_held(struct fd *sock) {
 #endif
 }
 
-// SO_ATTACH_FILTER and SO_DETACH_FILTER. A packet socket's and a UDP one's are run
-// (fs/sock/packet.c, fs/sock/udp.c). The one filter of a TCP socket lets nothing in ("ret 0"): Docker 28 and later holds a published port shut with
+static bool sock_runs_filter(const struct fd *sock) {
+    return sock_is_udp(sock) || sock_is_icmp(sock);
+}
+
+// SO_ATTACH_FILTER and SO_DETACH_FILTER. A packet socket's and a UDP or ICMP one's are
+// run (fs/sock/packet.c, fs/sock/udp.c). The one filter of a TCP socket lets nothing in ("ret 0"): Docker 28 and later holds a published port shut with
 // it, from the moment it has the port to the moment the container can answer. The
 // host cannot be told to drop packets, so a connection that comes meanwhile waits at the
 // host, where on Linux it would try again until it is let in, and is there when the
@@ -373,8 +377,8 @@ static int setsockopt_filter(struct fd *sock, dword_t option, const char *value,
             return _EPERM;
         if (sock->socket.domain == PF_PACKET_)
             return packet_filter_set(sock, NULL, 0);
-        if (sock_is_udp(sock))
-            return udp_filter_set(sock, NULL, 0);
+        if (sock_runs_filter(sock))
+            return dgram_filter_set(sock, NULL, 0);
         if (!attached)
             return _ENOENT;
         return sockopt_keep(sock, SOL_SOCKET_, SO_ATTACH_FILTER_, 0);
@@ -401,12 +405,12 @@ static int setsockopt_filter(struct fd *sock, dword_t option, const char *value,
         return _EPERM;
     if (count == 0 || count > 4096 || where == 0)
         return _EINVAL;
-    if (sock->socket.domain == PF_PACKET_ || sock_is_udp(sock)) {
+    if (sock->socket.domain == PF_PACKET_ || sock_runs_filter(sock)) {
         struct sock_filter_op *ops = calloc(count, sizeof(*ops));
         int err = ops == NULL ? _ENOMEM : user_read(where, ops, count * sizeof(*ops)) ? _EFAULT : sock_filter_check(ops, count);
         if (err < 0)
             free(ops);
-        return err < 0 ? err : sock_is_udp(sock) ? udp_filter_set(sock, ops, count) : packet_filter_set(sock, ops, count);
+        return err < 0 ? err : sock_runs_filter(sock) ? dgram_filter_set(sock, ops, count) : packet_filter_set(sock, ops, count);
     }
     struct { uint16_t code; uint8_t jt, jf; uint32_t k; } first;
     if (user_read(where, &first, sizeof(first)))
@@ -421,7 +425,7 @@ static int setsockopt_filter(struct fd *sock, dword_t option, const char *value,
 
 static bool sock_takes_filter(const struct fd *sock) {
     return (sock->socket.domain == AF_INET_ || sock->socket.domain == AF_INET6_) &&
-        (sock->socket.type == SOCK_STREAM_ || sock_is_udp(sock));
+        (sock->socket.type == SOCK_STREAM_ || sock_runs_filter(sock));
 }
 
 // What a connection has of the listener it was accepted from: on Linux all that was set
@@ -1203,12 +1207,14 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
     if (level == SOL_SOCKET_ && (option == SO_PEERNAME_ || option == SO_PEERPIDFD_ || option == SO_PEERGROUPS_))
         return getsockopt_peer(sock_fd, sock, option, value_addr, len_addr, user_value_len);
     int64_t filtered = 0;
-    if (level == SOL_SOCKET_ && option == SO_ATTACH_FILTER_ && sock_is_udp(sock) && sock_is_filtered(sock)) {
+    if (level == SOL_SOCKET_ && option == SO_ATTACH_FILTER_ && (sock->socket.domain == PF_PACKET_ ||
+                (sock_runs_filter(sock) && sock_is_filtered(sock)))) {
         // SO_GET_FILTER, as below.
         struct sock_filter_op *ops = user_value_len == 0 ? NULL : calloc(SOCK_FILTER_MAX, sizeof(*ops));
         if (user_value_len != 0 && ops == NULL)
             return _ENOMEM;
-        const dword_t count = udp_filter_get(sock, ops, SOCK_FILTER_MAX);
+        const bool packet = sock->socket.domain == PF_PACKET_;
+        const dword_t count = packet ? packet_filter_get(sock, ops, SOCK_FILTER_MAX) : dgram_filter_get(sock, ops, SOCK_FILTER_MAX);
         const int err = user_value_len == 0 ? 0 : user_value_len < count ? _EINVAL :
             user_write(value_addr, ops, count * sizeof(*ops)) ? _EFAULT : 0;
         free(ops);

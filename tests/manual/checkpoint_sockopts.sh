@@ -45,7 +45,7 @@ for ROOT in "$@"; do
     after=$(grep -c "^OK .* after" "$WORK/run.log")
     ISH_REAL_MNT=$WORK "$ISH" -f "$ROOT" /bin/sh -c 'rm -f /root/ckpt_sockopts' < /dev/null > /dev/null 2>&1
     if grep -q "^DONE" "$WORK/run.log" && ! grep -hE "^(BAD|FAIL)" "$WORK/save.log" "$WORK/run.log" &&
-            [ "$before" -eq 41 ] && [ "$after" -eq 41 ]; then
+            [ "$before" -eq 42 ] && [ "$after" -eq 42 ]; then
         echo "PASS $ROOT: $after checks after the restore"
         rm -r "${WORK:?}"
     else

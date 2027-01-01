@@ -197,7 +197,7 @@ struct sock_error *sock_errq_take(struct fd *sock) {
     if (!sock->socket.net_emul) {
         // (A connected socket is told by the host itself, a moment before we hear of it.)
         net_stack_hear();
-        for (int i = 0; i < 20 && !sock_errq_any(sock) && sock->socket.host_connect_error == ECONNREFUSED; i++) {
+        for (int i = 0; i < 200 && !sock_errq_any(sock) && sock->socket.host_connect_error == ECONNREFUSED; i++) {
             (void) usleep(250);
             net_stack_hear();
         }

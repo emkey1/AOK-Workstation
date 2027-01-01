@@ -162,6 +162,36 @@ static void look_filter(const char *when) {
     close(from);
     fflush(stdout);
 }
+// And a raw ICMP one that takes only the replies to sequence number 9.
+static int pinger = -1;
+static void look_pinger(const char *when) {
+    if (pinger < 0)
+        return;
+    struct sockaddr_in to = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    unsigned char got[64] = {0};
+    for (int seq = 8; seq < 11; seq++) {
+        const unsigned sum = 0xffff - (0x0800 + seq);
+        unsigned char m[8] = {8, 0, (unsigned char) (sum >> 8), (unsigned char) sum, 0, 0, 0, (unsigned char) seq};
+        sendto(pinger, m, 8, 0, (struct sockaddr *) &to, sizeof(to));
+    }
+    struct pollfd p = {.fd = pinger, .events = POLLIN};
+    const ssize_t n = poll(&p, 1, 1000) == 1 ? recv(pinger, got, sizeof(got), MSG_DONTWAIT) : -1;
+    unsigned char more;
+    const int none = recv(pinger, &more, 1, MSG_DONTWAIT) < 0;
+    printf("%s icmp filter %s: %zd of seq %d%s\n", n == 28 && got[27] == 9 && none ? "OK" : "BAD", when, n, got[27], none ? "" : " and more");
+    fflush(stdout);
+}
+static void set_pinger(void) {
+    struct sock_filter ops[] = {
+        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 20), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 3),
+        BPF_STMT(BPF_LD | BPF_H | BPF_ABS, 26), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 9, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, 0xffff), BPF_STMT(BPF_RET | BPF_K, 0),
+    };
+    struct sock_fprog prog = {.len = 6, .filter = ops};
+    pinger = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+    if (pinger < 0 || setsockopt(pinger, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof(prog)) < 0)
+        printf("BAD icmp filter: %s\n", strerror(errno));
+}
 static void set_filter(void) {
     struct sock_filter ops[] = {
         BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 8), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 'y', 0, 1),
@@ -242,9 +272,11 @@ int main(void) {
     }
     join_groups();
     set_filter();
+    set_pinger();
     look("before", 1);
     look_groups("before");
     look_filter("before");
+    look_pinger("before");
 
     int ready = open("/realmnt/ready", O_CREAT | O_WRONLY, 0644);
     close(ready);
@@ -258,6 +290,7 @@ int main(void) {
             look("after", 0);
             look_groups("after");
             look_filter("after");
+            look_pinger("after");
             printf("DONE\n");
             return 0;
         }

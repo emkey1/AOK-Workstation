@@ -113,7 +113,12 @@ static void sock_ckpt_capture_options(struct fd *sock, struct sock_ckpt_desc *ou
     memcpy(out->mcast, mcast, out->mcast_count * sizeof(mcast[0]));
     _Static_assert(sizeof(out->filter[0]) == sizeof(struct sock_filter_op), "one layout");
     struct sock_filter_op filter[sizeof(out->filter) / sizeof(out->filter[0])] = {{0}};
-    out->filter_count = udp_filter_get(sock, filter, sizeof(filter) / sizeof(filter[0]));
+    const bool packet = sock->socket.packet != NULL;
+    _Static_assert(sizeof(out->packet_option) >= PACKET_OPTIONS_ * sizeof(int32_t), "room for all");
+    if (packet)
+        packet_options(sock, out->packet_option, false);
+    out->filter_count = packet ? packet_filter_get(sock, filter, sizeof(filter) / sizeof(filter[0])) :
+        dgram_filter_get(sock, filter, sizeof(filter) / sizeof(filter[0]));
     if (out->filter_count > sizeof(filter) / sizeof(filter[0])) {
         filter[0] = (struct sock_filter_op) {.code = 0x06}; // (return none of it)
         out->filter_count = 1;
@@ -232,15 +237,24 @@ void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc)
     struct sockopt_kept kept[SOCKOPT_KEPT_MAX];
     memcpy(kept, desc->kept, sizeof(kept));
     sockopt_kept_restore(sock, kept, desc->kept_count);
+    const bool packet = sock->socket.packet != NULL;
+    if (packet) {
+        int32_t option[sizeof(desc->packet_option) / sizeof(desc->packet_option[0])];
+        memcpy(option, desc->packet_option, sizeof(option));
+        packet_options(sock, option, true);
+    }
     const unsigned filter_count = desc->filter_count;
-    if (filter_count != 0 && filter_count <= sizeof(desc->filter) / sizeof(desc->filter[0]) && sock_is_udp(sock)) {
+    if (filter_count != 0 && filter_count <= sizeof(desc->filter) / sizeof(desc->filter[0]) &&
+            (packet || sock_is_udp(sock) || sock_is_icmp(sock))) {
         struct sock_filter_op *ops = calloc(filter_count, sizeof(*ops));
         if (ops != NULL)
             memcpy(ops, desc->filter, filter_count * sizeof(*ops));
         if (ops == NULL || sock_filter_check(ops, filter_count) < 0)
             free(ops);
+        else if (packet)
+            (void) packet_filter_set(sock, ops, filter_count);
         else
-            (void) udp_filter_set(sock, ops, filter_count);
+            (void) dgram_filter_set(sock, ops, filter_count);
     }
     if (desc->so_rcvbuf_set) {
         sock->socket.so_rcvbuf = desc->so_rcvbuf;

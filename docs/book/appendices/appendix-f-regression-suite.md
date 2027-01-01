@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-936 C programs in `tests/manual/`, of which **868 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+937 C programs in `tests/manual/`, of which **869 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -273,6 +273,7 @@ does not say what it is for.
 | `host_fd_limit.c` | yes | A guest may open as many files as its own limit allows, whatever soft limit the host started the emulator with. |
 | `host_port_leak.c` | yes | host_port_leak.c -- a guest thread that exits leaves no Mach port behind. |
 | `i386_call_low_half.c` | yes | A call returns to where it was made, whatever address it calls. |
+| `icmp_filter.c` | yes | A socket filter (SO_ATTACH_FILTER) on raw ICMP and ping sockets, as iputils' ping puts one on its raw socket, to be woken by its own replies... |
 | `inaddr_any_iface.c` | yes | inaddr_any_iface: a listener bound to the wildcard address (0.0.0.0) must be reachable at EVERY IPv4 address the host currently has, and must stay... |
 | `inet_bind_conflict.c` | yes | Which binds collide on one port: the whole table, against Linux. |
 | `inet_nat_bind.c` | yes | Duplicate binds on a NAT'd loopback alias. |

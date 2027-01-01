@@ -3568,7 +3568,7 @@ static int_t sys_recvfrom_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t
                                sockaddr_len_addr != 0 ? &sockaddr_len : NULL);
             }
             if (host_ping) {
-                res = udp_filter_cut(sock, res);
+                res = dgram_filter_cut(sock, res);
                 sock_hearing(sock, false);
             }
             if (host_call_guarded)

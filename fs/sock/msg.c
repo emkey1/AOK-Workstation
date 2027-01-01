@@ -1995,7 +1995,7 @@ static int_t sys_recvmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                 res = sock_host_recvmsg(sock, attempt, host_flags);
             }
             if (host_ping) {
-                res = udp_filter_cut(sock, res);
+                res = dgram_filter_cut(sock, res);
                 sock_hearing(sock, false);
             }
             if (host_call_guarded)

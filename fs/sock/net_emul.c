@@ -1317,6 +1317,13 @@ bool net_emul_is_ping(const struct fd *sock) {
     return sock->socket.net_emul_icmp && sock->socket.type == SOCK_DGRAM_;
 }
 
+void net_emul_icmp_hold(bool begin) {
+    if (begin)
+        lock(&icmp_socks_lock, 0);
+    else
+        unlock(&icmp_socks_lock);
+}
+
 void net_emul_icmp_open(struct fd *sock) {
     struct net_emul_icmp_from *ring = sock->socket.net_emul_icmp_from;
     if (ring == NULL)
@@ -1493,9 +1500,18 @@ static void net_emul_icmp_deliver(struct fd *sock, const uint8_t *msg, size_t le
         memcpy(packet, ip, sizeof(ip));
     }
     memcpy(packet + header, msg, len);
+    const bool v6 = sock->socket.domain == AF_INET6_;
+    struct net_stack_ends ends = {.v6 = v6, .oif = NET_NS_LO_INDEX};
+    memcpy(ends.src, from_addr, v6 ? 16 : 4);
+    memcpy(ends.dst, to_addr, v6 ? 16 : 4);
+    const size_t most = dgram_filter_run(sock, &ends, v6 ? IPPROTO_ICMPV6 : IPPROTO_ICMP, packet, header + len);
+    if (most == 0) {
+        free(packet);
+        return;
+    }
     // (A full queue drops it, as a full receive buffer drops a packet.)
-    if (net_emul_icmp_from_push(sock, sock->socket.domain == AF_INET6_, from_addr, ttl) &&
-            send(sock->socket.net_emul_icmp_fd, packet, header + len, MSG_DONTWAIT) < 0)
+    if (net_emul_icmp_from_push(sock, v6, from_addr, ttl) &&
+            send(sock->socket.net_emul_icmp_fd, packet, most < header + len ? most : header + len, MSG_DONTWAIT) < 0)
         net_emul_icmp_from_unpush(sock);
     free(packet);
 }

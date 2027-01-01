@@ -4,7 +4,7 @@
 // The links of the run that ended are not there in the next one, so a program that was
 // listening is told what Linux tells one whose link went away: that the network is down,
 // once. The memory it shared with the socket (PACKET_RX_RING) stays its own, and it can
-// begin again.
+// begin again. What it was set to and its filter (SO_ATTACH_FILTER) are still there.
 //
 // Two more are in a private network, as in a container: that is saved with its links, so
 // the one bound to a link hears what the other sends from its far end once it was told.
@@ -13,6 +13,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/filter.h>
 #include <linux/if_ether.h>
 #include <linux/if_link.h>
 #include <linux/if_packet.h>
@@ -94,6 +95,17 @@ static int pair_of_links(void) {
     return err;
 }
 
+// A filter that wants frames starting with 'f', on `s`.
+static int wants_f(int s) {
+    struct sock_filter ops[] = {
+        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, 0), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 'f', 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, 0xffff), BPF_STMT(BPF_RET | BPF_K, 0),
+    };
+    struct sock_fprog prog = {.len = 4, .filter = ops};
+    int on = 1;
+    return setsockopt(s, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof(prog)) | setsockopt(s, SOL_PACKET, PACKET_AUXDATA, &on, sizeof(on));
+}
+
 static int on_link(const char *name) {
     int s = socket(AF_PACKET, SOCK_DGRAM, htons(PROTO));
     struct sockaddr_ll at = {.sll_family = AF_PACKET, .sll_protocol = htons(PROTO), .sll_ifindex = (int) if_nametoindex(name)};
@@ -105,7 +117,8 @@ static int crosses(int near, int far) {
     char got[60] = "";
     struct sockaddr_ll all = {.sll_family = AF_PACKET, .sll_protocol = htons(PROTO),
         .sll_ifindex = (int) if_nametoindex("pkb"), .sll_halen = 6, .sll_addr = {255, 255, 255, 255, 255, 255}};
-    if (sendto(far, "frame", 6, 0, (void *) &all, sizeof(all)) != 6)
+    if (sendto(far, "not it", 7, 0, (void *) &all, sizeof(all)) != 7 ||
+            sendto(far, "frame", 6, 0, (void *) &all, sizeof(all)) != 6)
         return -1;
     struct pollfd p = {.fd = near, .events = POLLIN};
     return poll(&p, 1, 1000) == 1 && recv(near, got, sizeof(got), MSG_DONTWAIT) >= 6 && strcmp(got, "frame") == 0;
@@ -168,7 +181,7 @@ int main(void) {
         return 1;
     }
     const int near = on_link("pka"), far = on_link("pkb");
-    if (crosses(near, far) != 1) {
+    if (wants_f(near) != 0 || crosses(near, far) != 1) {
         perror("a frame before the save");
         return 1;
     }
@@ -203,6 +216,14 @@ int main(void) {
     report("private-told", told[0] == ENETDOWN && told[1] == ENETDOWN, told[0]);
     r = crosses(near, far);
     report("private-hears", r == 1, r);
+    struct sock_filter back[8];
+    n = 8;
+    r = getsockopt(near, SOL_SOCKET, SO_ATTACH_FILTER, back, &n);
+    report("filter", r == 0 && n == 4 && back[1].k == 'f', (long) n);
+    int on = 0;
+    n = sizeof(on);
+    r = getsockopt(near, SOL_PACKET, PACKET_AUXDATA, &on, &n);
+    report("option", r == 0 && on == 1, on);
     r = group_hears(0);
     report("group-on-lo", r == 1, r);
     r = group_hears(1);

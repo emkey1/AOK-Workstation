@@ -310,7 +310,7 @@ struct fd {
             uint32_t wants;
             // Held back by UDP_CORK or MSG_MORE (fs/sock/udp.c).
             struct udp_cork *udp_cork;
-            struct udp_filter *_Atomic udp_filter;  // SO_ATTACH_FILTER's, there too
+            struct dgram_filter *_Atomic dgram_filter;  // SO_ATTACH_FILTER's, there too
             bool ip_recverr;
             bool ipv6_recverr;
             struct sock_errq *_Atomic errq;     // what it was told (fs/sock/errqueue.c)
