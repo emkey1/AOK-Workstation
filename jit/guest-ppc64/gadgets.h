@@ -201,6 +201,12 @@ handle_miss_\id :
     b back_\id
 .ifc \type,write
 slow_write_\id :
+    // Here from before the compare that sends a crossing access away.
+    .if \size > 8 && \size <= 64
+    and w9, w7, #0xfff
+    cmp x9, #(0x1000-(\size/8))
+    b.hi crosspage_load_\id
+    .endif
     bl_ahead ppc64_resolve_write_ptr, \ahead
     b back_\id
 .endif

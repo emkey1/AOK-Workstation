@@ -695,6 +695,7 @@ heap_reserve_by_address.c      run
 null_page_fault.c              run
 null_call_siginfo.c            run
 mmap_growsdown.c               run
+store_crosspage_mapping.c      run
 lseek_errno_window.c           run
 signalfd_epoll_deadlock.c      run
 pidfd_epoll_deadlock.c         run
