@@ -30,6 +30,11 @@
 
 ## Fixed
 
+- **Some text and data could come out wrong in arm64, riscv64 and ppc64 programs.** Appending
+  to a string (`strcat`, `strncat`), or moving data within one buffer (`memmove`), could
+  leave old bytes in the result when it ran over certain page boundaries soon after the
+  program had started another one. It was rare and silent. amd64 and i386 programs were not
+  affected.
 - **Built-in programs no longer follow a symlink they meant to refuse.** Started from an
   amd64, i386, riscv64 or ppc64le program, they told AOK so by arm64's number, which means
   something else there. `dd iflag=nofollow` followed it all the same.

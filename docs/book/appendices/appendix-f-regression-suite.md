@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-950 C programs in `tests/manual/`, of which **881 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+951 C programs in `tests/manual/`, of which **882 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -664,6 +664,7 @@ does not say what it is for.
 | `stat_time_range.c` | yes | stat_time_range.c -- file times are signed and 64-bit. A time before 1970 is negative and one past 2106 fits; utimensat, utimes and utime set them... |
 | `statx_mnt_id_timerfd.c` | yes | systemd >= 260 boot prerequisites: statx STATX_MNT_ID and timerfd TFD_TIMER_CANCEL_ON_SET. |
 | `statx_same_as_fstatat.c` | yes | statx(2) says of a file what fstatat(2) says of it, and refuses what that refuses, for the same reason. |
+| `string_calls_restarted.c` | yes | libc's string calls that meet a page they cannot write yet, and go on after it. |
 | `subreaper_not_inherited.c` | yes | PR_SET_CHILD_SUBREAPER is per-process and does not survive fork. |
 | `swap_code_page.c` | yes | Code that is swapped out must run once it is back. |
 | `swap_learns.c` | yes | Memory that is used again soon after it was compressed is left alone for longer the next time. |

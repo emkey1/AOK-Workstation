@@ -1105,10 +1105,31 @@ static inline uint64_t hle_to_page_end(guest_addr_t addr) {
     return PAGE_SIZE - (addr & (PAGE_SIZE - 1));
 }
 
+// Every page of n bytes at addr can be read, or written. After a fault the function
+// runs again from its start (hle_fault), and what it wrote before the fault is there
+// by then. One that would read that back, as the end of a string or as the source of
+// an overlapping copy, has to have its faults before it writes: this is how. It holds
+// until the call is over, as the thread has the address space's lock for reading.
+static bool hle_reach(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
+        guest_addr_t addr, uint64_t n, bool write) {
+    while (n > 0) {
+        if ((write ? __tlb_write_ptr(tlb, addr) : __tlb_read_ptr(tlb, addr)) == NULL)
+            return hle_fault(cpu, tlb, entry_ip, write);
+        uint64_t span = hle_to_page_end(addr);
+        if (span > n) span = n;
+        addr += span; n -= span;
+    }
+    return true;
+}
+
 static bool hle_copy(struct cpu_state *cpu, struct tlb *tlb, guest_addr_t entry_ip,
         guest_addr_t dst, guest_addr_t src, uint64_t n) {
     if (dst == src || n == 0)
         return true;
+    // One span is written in one go, after both of its pages were reached.
+    if (dst < src + n && src < dst + n && (n > hle_to_page_end(src) || n > hle_to_page_end(dst)) &&
+            (!hle_reach(cpu, tlb, entry_ip, src, n, false) || !hle_reach(cpu, tlb, entry_ip, dst, n, true)))
+        return false;
     if (dst < src || src + n <= dst) {
         // Forward: safe when dst is below src or the ranges don't overlap. A
         // span may still overlap itself, hence memmove and not memcpy.
@@ -1683,12 +1704,11 @@ int hle_call(struct cpu_state *cpu, struct tlb *tlb, unsigned long fn,
     }
     case HLE_STRCAT: {
         // strcat = strcpy(dst + strlen(dst), src); returns dst.
-        uint64_t dlen = 0;
-        ok = hle_strlen(cpu, tlb, entry_ip, a0, &dlen);
-        if (ok) {
-            guest_addr_t end = 0;
-            ok = hle_stpcpy(cpu, tlb, entry_ip, a0 + dlen, a1, ~0ull, false, &end);
-        }
+        uint64_t dlen = 0, slen = 0;
+        ok = hle_strlen(cpu, tlb, entry_ip, a0, &dlen) &&
+                hle_strlen(cpu, tlb, entry_ip, a1, &slen) &&
+                hle_reach(cpu, tlb, entry_ip, a0 + dlen, slen + 1, true) &&
+                hle_copy(cpu, tlb, entry_ip, a0 + dlen, a1, slen + 1);
         result = a0;
         break;
     }
@@ -1713,14 +1733,12 @@ int hle_call(struct cpu_state *cpu, struct tlb *tlb, unsigned long fn,
     case HLE_STRNCAT: {
         // strncat = copy min(strlen(src), n) bytes after dst's NUL, then
         // always terminate. Returns dst.
-        uint64_t dlen = 0;
-        ok = hle_strlen(cpu, tlb, entry_ip, a0, &dlen);
-        if (ok) {
-            guest_addr_t end = 0;
-            ok = hle_stpcpy(cpu, tlb, entry_ip, a0 + dlen, a1, a2, false, &end);
-            if (ok)
-                ok = hle_set(cpu, tlb, entry_ip, end, 0, 1); // terminate (no-op if already NUL)
-        }
+        uint64_t dlen = 0, slen = 0;
+        ok = hle_strlen(cpu, tlb, entry_ip, a0, &dlen) &&
+                hle_strnlen(cpu, tlb, entry_ip, a1, a2, &slen) &&
+                hle_reach(cpu, tlb, entry_ip, a0 + dlen, slen + 1, true) &&
+                hle_copy(cpu, tlb, entry_ip, a0 + dlen, a1, slen) &&
+                hle_set(cpu, tlb, entry_ip, a0 + dlen + slen, 0, 1);
         result = a0;
         break;
     }

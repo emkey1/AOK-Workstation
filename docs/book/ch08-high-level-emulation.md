@@ -175,6 +175,17 @@ The rest follows:
   already have happened, which is also what real hardware does when it faults in
   the middle of a `memcpy`.
 
+  Most of those faults are no `SIGSEGV`, though: the page is there and was not ready,
+  as every page is after a fork, and the function **runs again from its entry**. That
+  is only right if the first attempt's writes do not change what the second one
+  reads. Until build 583 two functions got it wrong. `strcat` had written over the
+  end of the string by then, so the second attempt found an older end further on and
+  appended there; an overlapping `memmove` read bytes it had already moved. Both now
+  reach every page before they write the first byte (`hle_reach`), which holds to the
+  end of the call because the thread has the address space's lock for reading. It was
+  found as a test of `less` that failed once in 150 runs, when the stack happened to
+  put a string across a host page (`tests/manual/string_calls_restarted.c`).
+
 That list is the shape of every safe fast path in this system: define the
 contract narrowly, make the fallback the correct implementation, and enumerate
 the observable differences rather than hoping there are none.
