@@ -46,6 +46,7 @@
 #include "fs/real.h"
 #include "fs/net_stack.h"
 #include "fs/net_vif.h"
+#include "fs/net_bridge.h"
 #include "fs/sock.h"
 #include "fs/sock_ckpt.h"
 #include "fs/sock/net_main.h"
@@ -154,6 +155,10 @@ struct audit_features_ {
 #define SIOCGIFTXQLEN_ 0x8942
 #define SIOCSIFTXQLEN_ 0x8943
 #define SIOCGIFHWADDR_ 0x8927
+#define SIOCBRADDBR_ 0x89a0
+#define SIOCBRDELBR_ 0x89a1
+#define SIOCBRADDIF_ 0x89a2
+#define SIOCBRDELIF_ 0x89a3
 #define SIOCDARP_ 0x8953
 #define SIOCGARP_ 0x8954
 #define SIOCSARP_ 0x8955

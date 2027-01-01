@@ -346,6 +346,7 @@ void mount_put_back_mark(const char *point, int id, unsigned long sb_user_ns) {
     struct mount *mount = mount_top_at_locked(point);
     if (mount != NULL) {
         mount->saved_id = id;
+        // (The namespace itself once all is back: mounts_put_back_done.)
         mount->sb_user_ns = sb_user_ns;
     }
     unlock(&mounts_lock);
@@ -373,8 +374,15 @@ void mounts_put_back_ids(void) {
 void mounts_put_back_done(void) {
     struct mount *mount;
     lock(&mounts_lock, 0);
-    list_for_each_entry(&mounts, mount, mounts)
+    list_for_each_entry(&mounts, mount, mounts) {
         mount->saved_id = 0;
+        // Held from now on, and so asked who makes a file: until here that was the
+        // restore, whose ids a container's namespace has no numbers for.
+        void *ns;
+        if (mount->sb_user_ns != 0 && mount->sb_user_ns_held == NULL &&
+                ckpt_ns_find(CLONE_NEWUSER_, mount->sb_user_ns, &ns))
+            mount->sb_user_ns_held = user_ns_retain(ns);
+    }
     // What had been unmounted lazily and nothing uses now.
     bool again = true;
     while (again) {

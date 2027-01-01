@@ -38,6 +38,12 @@ bool mount_sb_nodev(const struct mount *mount) {
     return sb->sb_user_ns != 0 && strcmp(sb->fs->name, "devpts") != 0;
 }
 
+int mount_create_refused(const struct mount *mount) {
+    struct user_namespace *ns = mount_sb(mount)->sb_user_ns_held;
+    return ns != NULL && (user_ns_from_kuid(ns, current->fsuid) == USER_NS_INVALID_ID ||
+            user_ns_from_kgid(ns, current->fsgid) == USER_NS_INVALID_ID) ? _EOVERFLOW : 0;
+}
+
 // May the caller reconfigure the filesystem under `mount`? Linux asks
 // ns_capable(sb->s_user_ns, CAP_SYS_ADMIN). Here: the machine's
 // administrator, or CAP_SYS_ADMIN in the very namespace the filesystem was

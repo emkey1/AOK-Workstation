@@ -16,6 +16,7 @@
 #include "fs/net_packet.h"
 #include "fs/net_stack.h"
 #include "fs/net_vif.h"
+#include "fs/net_bridge.h"
 
 struct net_vif {
     struct list links;          // vifs, under vif_lock
@@ -30,6 +31,12 @@ struct net_vif {
     uint8_t mac[6];
     struct net_vif *peer;       // a veth's other end
     struct net_vif *master;     // the bridge it is a port of
+    struct net_bridge_conf bridge;      // a bridge's settings
+    struct net_bridge_port_conf port;   // a port's. Its state is 1 more than what was asked
+                                        // for, or 0: forwarding whenever it can
+    uint16_t port_no;
+    bool mac_set;               // somebody chose `mac`; a bridge's is its ports' lowest else
+    bool id_known;              // ...and its ID has it
     int saved_master;           // its number, while a session is being restored
     int saved_peer;             // ...and its other end's
     struct net_namespace *saved_peer_ns; // ...and whose that is (compared, never followed)
@@ -182,6 +189,8 @@ static struct net_vif *vif_new_locked(struct net_namespace *ns, enum net_vif_kin
     vif->disable_ipv6 = sysctl_ipv6_disabled_default(ns);
     sysctl_link_defaults(ns, vif->conf);
     vif_random_mac(vif->mac);
+    if (kind == NET_VIF_BRIDGE)
+        net_bridge_conf_init(&vif->bridge);
     list_add_tail(&vifs, &vif->links);
     atomic_fetch_add(&vif_count, 1);
     if (ns == NULL)
@@ -207,6 +216,48 @@ static void vif_routes_drop_locked(struct net_namespace *ns, int index, int v6, 
 
 static struct net_vif_event *vif_tell_locked(enum net_vif_news news, struct net_namespace *ns, const struct net_vif *vif);
 
+// br_stp_recalculate_bridge_id: a bridge nobody gave an address has the lowest of its
+// ports', and with the last of them gone none.
+static void bridge_address_locked(struct net_vif *bridge) {
+    static const uint8_t none[6];
+    const uint8_t *mac = none;
+    const struct net_vif *port;
+    if (bridge->mac_set)
+        return;
+    list_for_each_entry(&vifs, port, links)
+        if (port->master == bridge && (mac == none || memcmp(port->mac, mac, 6) < 0))
+            mac = port->mac;
+    bridge->id_known = true;
+    if (memcmp(bridge->mac, mac, 6) == 0)
+        return;
+    memcpy(bridge->mac, mac, 6);
+    vif_tell_locked(NET_VIF_NEWS_LINK, bridge->ns, bridge);
+}
+
+// A port of `master` from now on, or of none.
+static void vif_master_locked(struct net_vif *vif, struct net_vif *master) {
+    struct net_vif *was = vif->master;
+    if (was == master)
+        return;
+    vif->master = NULL;
+    if (was != NULL)
+        bridge_address_locked(was);
+    if (master == NULL)
+        return;
+    net_bridge_port_conf_init(&vif->port, vif->kind == NET_VIF_VETH);
+    bool taken = true;
+    vif->port_no = 1;
+    while (taken) {
+        const struct net_vif *port;
+        taken = false;
+        list_for_each_entry(&vifs, port, links)
+            taken |= port->master == master && port->port_no == vif->port_no;
+        vif->port_no += taken;
+    }
+    vif->master = master;
+    bridge_address_locked(master);
+}
+
 static void vif_free_locked(struct net_vif *vif) {
     // The far end outlives this one by a moment, and is still described.
     if (vif->peer != NULL) {
@@ -224,6 +275,7 @@ static void vif_free_locked(struct net_vif *vif) {
     vif_tell_locked(NET_VIF_NEWS_LINK_GONE, vif->ns, vif);
     vif_routes_drop_locked(vif->ns, vif->index, -1, NULL);
     list_remove(&vif->links);
+    vif_master_locked(vif, NULL);
     atomic_fetch_sub(&vif_count, 1);
     if (vif->ns == NULL)
         atomic_fetch_sub(&vif_main_count, 1);
@@ -247,6 +299,19 @@ static bool vif_lower_up(const struct net_vif *vif) {
         return false;
     }
     return vif->up && (vif->kind != NET_VIF_VETH || (vif->peer != NULL && vif->peer->up));
+}
+
+// A port's BR_STATE_*: it forwards whenever it can, unless it was told something else.
+static int port_state(const struct net_vif *port) {
+    return !port->master->up || !vif_lower_up(port) ? NET_BRPORT_DISABLED :
+        port->port.of[NET_BRPORT_STATE] != 0 ? (int) port->port.of[NET_BRPORT_STATE] - 1 : NET_BRPORT_FORWARDING;
+}
+
+// Does what came in by one port of a bridge (NULL: it is the bridge's own) go out by
+// another?
+static bool port_passes(const struct net_vif *from, const struct net_vif *to) {
+    return port_state(to) == NET_BRPORT_FORWARDING && (from != to || from->port.of[NET_BRPORT_MODE]) &&
+        (from == NULL || !from->port.of[NET_BRPORT_ISOLATED] || !to->port.of[NET_BRPORT_ISOLATED]);
 }
 
 // Has it routes that are alive? A bridge's are, with nobody on it: what is for its
@@ -633,6 +698,117 @@ int net_vif_delete(struct net_namespace *ns, int index) {
     return 0;
 }
 
+// An ID: a bridge's priority, then its address.
+static uint64_t bridge_id_locked(const struct net_vif *bridge) {
+    uint64_t id = bridge->bridge.of[NET_BR_PRIORITY];
+    for (int i = 0; i < 6; i++)
+        id = id << 8 | (bridge->id_known ? bridge->mac[i] : 0);
+    return id;
+}
+
+int net_vif_bridge_state(struct net_namespace *ns, int index, struct net_bridge_state *out) {
+    memset(out, 0, sizeof(*out));
+    lock(&vif_lock, 0);
+    const struct net_vif *vif = vif_find_locked(ns, index, NULL);
+    if (vif == NULL) {
+        unlock(&vif_lock);
+        return _ENODEV;
+    }
+    out->is_bridge = vif->kind == NET_VIF_BRIDGE;
+    out->is_port = vif->master != NULL;
+    if (out->is_bridge) {
+        out->conf = vif->bridge;
+        out->conf.of[NET_BR_BRIDGE_ID] = out->conf.of[NET_BR_ROOT_ID] = bridge_id_locked(vif);
+    }
+    if (out->is_port) {
+        uint64_t *of = out->port.of;
+        out->bridge = vif->master->index;
+        out->port = vif->port;
+        of[NET_BRPORT_STATE] = (uint64_t) port_state(vif);
+        of[NET_BRPORT_ROOT_ID] = of[NET_BRPORT_BRIDGE_ID] = bridge_id_locked(vif->master);
+        of[NET_BRPORT_NO] = vif->port_no;
+        of[NET_BRPORT_ID] = of[NET_BRPORT_DESIGNATED_PORT] = (uint16_t) (of[NET_BRPORT_PRIORITY] << 10 | vif->port_no);
+    }
+    unlock(&vif_lock);
+    return 0;
+}
+
+int net_vif_bridge_set(struct net_namespace *ns, int index, bool port, const struct net_bridge_setting *set, int count) {
+    lock(&vif_lock, 0);
+    struct net_vif *vif = vif_find_locked(ns, index, NULL);
+    if (vif == NULL || (port ? vif->master == NULL : vif->kind != NET_VIF_BRIDGE)) {
+        unlock(&vif_lock);
+        return vif == NULL ? _ENODEV : _EOPNOTSUPP;
+    }
+    bool ports = false;
+    const struct net_vif *other;
+    list_for_each_entry(&vifs, other, links)
+        ports |= other->master == vif;
+    int err = 0, done = 0;
+    for (; done < count; done++) {
+        const int number = set[done].number;
+        uint64_t value = set[done].value;
+        err = port ? net_bridge_port_check(&vif->master->bridge, number, &value, vif_lower_up(vif)) :
+            net_bridge_check(&vif->bridge, number, &value, ports);
+        if (err < 0)
+            break;
+        if (port) {
+            // (Nothing blocks where there is no spanning tree: that port forwards.)
+            vif->port.of[number] = number != NET_BRPORT_STATE ? value : value == 4 ? 0 : value + 1;
+            continue;
+        }
+        uint64_t *of = vif->bridge.of;
+        if (number == NET_BR_MULTI_BOOLOPT)     // (the values, and above them which of them)
+            value = (of[number] & ~(value >> 32)) | (value & (value >> 32) & 7);
+        of[number] = value;
+        // A spanning tree has its limits for what was anything before.
+        if (number == NET_BR_STP_STATE && value != 0)
+            of[NET_BR_FORWARD_DELAY] = of[NET_BR_FORWARD_DELAY] < 200 ? 200 :
+                of[NET_BR_FORWARD_DELAY] > 3000 ? 3000 : of[NET_BR_FORWARD_DELAY];
+    }
+    if (done > 0)
+        vif_tell_locked(NET_VIF_NEWS_LINK, vif->ns, vif);
+    vif_unlock_and_tell();
+    return err;
+}
+
+int net_vif_bridge_neighbours(struct net_namespace *ns, int bridge, struct net_bridge_neighbour *out, int max) {
+    int count = 0;
+    lock(&vif_lock, 0);
+    const struct net_vif *vif, *port;
+    list_for_each_entry(&vifs, vif, links) {
+        if (vif->ns != ns || vif->kind != NET_VIF_BRIDGE || (bridge != 0 && vif->index != bridge))
+            continue;
+        bool own = !vif->id_known;
+        list_for_each_entry(&vifs, port, links) {
+            if (port->master != vif)
+                continue;
+            struct net_bridge_neighbour at = {.link = port->index, .bridge = vif->index, .port_no = port->port_no};
+            if (port->peer != NULL && port_state(port) == NET_BRPORT_FORWARDING) {
+                memcpy(at.mac, port->peer->mac, 6);
+                if (count < max)
+                    out[count] = at;
+                count++;
+            }
+            at.own = true;
+            memcpy(at.mac, port->mac, 6);
+            own |= memcmp(port->mac, vif->mac, 6) == 0;
+            if (count < max)
+                out[count] = at;
+            count++;
+        }
+        if (own)
+            continue;
+        if (count < max) {
+            out[count] = (struct net_bridge_neighbour) {.own = true, .link = vif->index, .bridge = vif->index};
+            memcpy(out[count].mac, vif->mac, 6);
+        }
+        count++;
+    }
+    unlock(&vif_lock);
+    return count < max ? count : max;
+}
+
 int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_change *change) {
     lock(&vif_lock, 0);
     struct net_vif *vif = vif_find_locked(ns, index, NULL);
@@ -675,19 +851,23 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
         }
     }
     if (change->set_master)
-        vif->master = master;
+        vif_master_locked(vif, master);
     snprintf(vif->name, sizeof(vif->name), "%s", name);
     if (change->mtu != 0)
         vif->mtu = change->mtu;
-    if (change->mac != NULL)
+    if (change->mac != NULL) {
         memcpy(vif->mac, change->mac, 6);
+        vif->mac_set = vif->id_known = true;
+        if (vif->master != NULL)
+            bridge_address_locked(vif->master);
+    }
     if (change->move && change->to_ns != ns) {
         // Into another namespace it goes down, without its addresses and
         // routes, as on Linux; it keeps its index if that is free there.
         vif_routes_drop_locked(ns, vif->index, -1, NULL);
         vif->up = false;
         vif->n_addrs = 0;
-        vif->master = NULL;
+        vif_master_locked(vif, NULL);
         int old_index = vif->index;
         if (ns == NULL)
             atomic_fetch_sub(&vif_main_count, 1);
@@ -721,6 +901,11 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
         }
         for (int i = 0; i < vif->n_addrs && !was_up; i++)
             vif->addrs[i].route_deleted = false;
+        // A port that went down forgets what state it was to be in.
+        struct net_vif *port;
+        list_for_each_entry(&vifs, port, links)
+            if (port->master != NULL && port_state(port) == NET_BRPORT_DISABLED)
+                port->port.of[NET_BRPORT_STATE] = 0;
     }
     if (vif->tun != NULL)
         tun_link_up(vif->tun, vif->up);
@@ -1609,7 +1794,7 @@ static struct net_vif *vif_neighbour_locked(const struct net_vif *out, bool v6, 
             return vif_local_locked(peer->ns, v6, at) ? peer : NULL;
         from = peer;
         bridge = peer->master;
-        if (!bridge->up)
+        if (port_state(peer) != NET_BRPORT_FORWARDING)
             return NULL;
         if (vif_local_locked(bridge->ns, v6, at))
             return bridge;
@@ -1617,7 +1802,7 @@ static struct net_vif *vif_neighbour_locked(const struct net_vif *out, bool v6, 
         return NULL;
     }
     list_for_each_entry(&vifs, port, links)
-        if (port->master == bridge && port != from && vif_lower_up(port) && port->peer != NULL && port->peer->master == NULL &&
+        if (port->master == bridge && port != from && port_passes(from, port) && port->peer != NULL && port->peer->master == NULL &&
                 vif_local_locked(port->peer->ns, v6, at))
             return port->peer;
     return NULL;
@@ -1702,11 +1887,13 @@ static bool vif_behind_locked(const struct net_vif *port, const uint8_t *mac) {
 // is for is behind, and by all when it is for many or nobody known.
 static void vif_flood_locked(struct vif_passage *way, const struct net_vif *bridge, const struct net_vif *but, const uint8_t *to) {
     struct net_vif *port, *only = NULL;
+    static const uint8_t all[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    const int flood = mac_eq(to, all) ? NET_BRPORT_BCAST_FLOOD : to[0] & 1 ? NET_BRPORT_MCAST_FLOOD : NET_BRPORT_UNICAST_FLOOD;
     list_for_each_entry(&vifs, port, links)
         if (!(to[0] & 1) && port->master == bridge && vif_behind_locked(port, to))
             only = port;
     list_for_each_entry(&vifs, port, links) {
-        if (port->master != bridge || port == but || !vif_lower_up(port) || (only != NULL && port != only))
+        if (port->master != bridge || !port_passes(but, port) || (only != NULL ? port != only : !port->port.of[flood]))
             continue;
         vif_passes_locked(way, port, true);
         if (port->peer != NULL && port->peer->up)
@@ -1745,7 +1932,7 @@ static void vif_frame(struct net_namespace *ns, int index, const uint8_t *frame,
         if (peer != NULL && peer->up) {
             vif_passes_locked(&way, peer, false);
             struct net_vif *bridge = peer->master;
-            if (bridge != NULL && bridge->up) {
+            if (bridge != NULL && port_state(peer) == NET_BRPORT_FORWARDING) {
                 const bool own = mac_eq(bridge->mac, frame);
                 if (own || (frame[0] & 1))
                     vif_passes_locked(&way, bridge, false);
@@ -1788,6 +1975,10 @@ struct vif_saved {
     uint32_t mtu;
     char name[NET_VIF_NAME_MAX];
     uint8_t mac[6];
+    uint8_t mac_set, id_known;
+    uint16_t port_no;
+    struct net_bridge_conf bridge;
+    struct net_bridge_port_conf port;
     struct tun_saved tun;
 };
 
@@ -1823,6 +2014,7 @@ int net_vif_ckpt_save(char **data, size_t *size) {
             struct vif_saved saved = {.ns = vif_ns_number(vif->ns),
                 .peer_ns = vif->peer != NULL ? vif_ns_number(vif->peer->ns) : 0, .index = vif->index, .kind = vif->kind, .up = vif->up,
                 .disable_ipv6 = vif->disable_ipv6, .n_addrs = vif->n_addrs, .mtu = vif->mtu,
+                .mac_set = vif->mac_set, .id_known = vif->id_known, .port_no = vif->port_no, .bridge = vif->bridge, .port = vif->port,
                 .peer = vif->peer != NULL ? vif->peer->index : 0, .master = vif->master != NULL ? vif->master->index : 0};
             memcpy(saved.conf, vif->conf, sizeof(saved.conf));
             memcpy(saved.name, vif->name, sizeof(saved.name));
@@ -1885,6 +2077,11 @@ static int vif_ckpt_link_locked(struct ckpt_blob_rd *in) {
     vif->disable_ipv6 = saved.disable_ipv6;
     vif->mtu = saved.mtu;
     memcpy(vif->mac, saved.mac, sizeof(vif->mac));
+    vif->mac_set = saved.mac_set != 0;
+    vif->id_known = saved.id_known != 0;
+    vif->port_no = saved.port_no;
+    vif->bridge = saved.bridge;
+    vif->port = saved.port;
     vif->n_addrs = saved.n_addrs;
     memcpy(vif->addrs, addrs, (size_t) saved.n_addrs * sizeof(addrs[0]));
     memcpy(vif->conf, saved.conf, sizeof(vif->conf));

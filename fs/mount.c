@@ -587,6 +587,7 @@ int do_mount(const struct fs_ops *fs, const char *source, const char *point, con
     // answers for that.)
     new_mount->sb_user_ns = current != NULL && current->user_ns != NULL ?
         current->user_ns->inode : 0;
+    new_mount->sb_user_ns_held = new_mount->sb_user_ns != 0 ? user_ns_retain(current->user_ns) : NULL;
     // Unique anonymous device per mount (Linux 0:xx); minors below
     // FAKE_DEV_MINOR_DYNAMIC are reserved for the static pseudo-mounts
     // (adhoc pipes/sockets, memfd).
@@ -597,6 +598,7 @@ int do_mount(const struct fs_ops *fs, const char *source, const char *point, con
         if (err < 0) {
             free((void *) new_mount->point);
             free((void *) new_mount->source);
+            user_ns_release(new_mount->sb_user_ns_held);
             free(new_mount);
             return err;
         }
@@ -747,6 +749,7 @@ static void mount_destroy(struct mount *mount) {
     free((void *) mount->display_source);
     free((void *) mount->point);
     fanotify_mount_gone(mount->id);
+    user_ns_release(mount->sb_user_ns_held);
     free(mount);
     // ...and if that was the last use of a lazily unmounted origin, finish
     // its unmount, as mount_release would have. A bind now lives as long as

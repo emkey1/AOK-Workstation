@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-919 C programs in `tests/manual/`, of which **853 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+921 C programs in `tests/manual/`, of which **855 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -385,6 +385,7 @@ does not say what it is for.
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
 | `native_zsh_describe_twice.c` | yes | native_zsh_describe_twice.c -- native zsh completion interrupted with its list unread, then used again |
 | `net_bridge_nat.c` | yes | A namespace that forwards for others: a bridge, address translation and packet-filter rules, which is what a container engine's default network is. |
+| `net_bridge_settings.c` | yes | What a bridge and its ports are set to, by each way there is to see it and to set it: rtnetlink,... |
 | `netlink_audit.c` | yes | netlink_audit.c — regression lock for minimal NETLINK_AUDIT support. |
 | `netlink_blocking_recv.c` | yes | netlink_blocking_recv.c -- a BLOCKING receive on an AF_NETLINK socket with nothing queued must wait, the way Linux's skb_recv_datagram does,... |
 | `netlink_opener_caps.c` | yes | netlink_opener_caps.c -- a request to change the network's configuration arrives on a netlink socket, and a socket is easily handed on or kept... |
@@ -724,6 +725,7 @@ does not say what it is for.
 | `unix_socket_room.c` | yes | How much a unix socket holds before its writer waits, what it says when it is full, and how long a datagram may be. |
 | `unix_unconnected_poll.c` | — | unix_unconnected_poll.c -- poll() on a unix stream socket with no live peer never blocks. Linux reports POLLIN\|POLLHUP once a connected peer is... |
 | `userns_basic.c` | yes | User namespaces: a process that is root in a world of its own, and nobody new in the real one. |
+| `userns_files.c` | yes | Files of a filesystem that a user namespace mounted, and files that are namespaces. The expectations are Linux 6.18's (it needs root there; here... |
 | `userns_map_opener.c` | yes | userns_map_opener.c -- a user namespace's id maps are written through /proc/<pid>/uid_map and gid_map, and whether a write is allowed is asked of... |
 | `userns_nproc.c` | yes | RLIMIT_NPROC across a user namespace: what a namespace's processes may number is bounded by its creator's limit outside, as it was when the... |
 | `userns_remount_owner.c` | yes | userns_remount_owner.c -- a filesystem belongs to the user namespace it was mounted in, and only an administrator of that namespace may... |

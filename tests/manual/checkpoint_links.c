@@ -55,6 +55,9 @@ int main(void) {
     MUST(link_add_kind("cklbr", "bridge") == 0 && addr_add("cklbr", "10.99.0.1", 24) == 0 && link_up("cklbr") == 0, "a bridge");
     MUST(veth_add("ckla", "cklb", 0) == 0 && link_master("ckla", "cklbr") == 0 && link_up("ckla") == 0 &&
             addr_add("cklb", "10.98.0.1", 24) == 0 && link_up("cklb") == 0, "a veth pair");
+    // (Settings of the bridge's and the port's are part of the dump too.)
+    CHECK(write_file("/sys/class/net/cklbr/bridge/priority", "77") == 0 && write_file("/sys/class/net/cklbr/bridge/vlan_filtering", "1") == 0 &&
+            write_file("/sys/class/net/ckla/brport/path_cost", "9") == 0 && write_file("/sys/class/net/ckla/brport/isolated", "1") == 0, "settings");
     MUST(link_add_kind("ckld", "dummy") == 0 && addr_add("ckld", "10.97.0.1", 32) == 0, "a dummy");
     int err = rules_add();
     MUST(err == 0, "the rules: %s", strerror(-err));

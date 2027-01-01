@@ -15,6 +15,8 @@ struct net_iface_stats {
     uint64_t mtu;
     unsigned int index;
     unsigned int peer_index; // a veth's other end, or 0
+    unsigned int master_index;  // the bridge it is a port of, or 0
+    bool bridge;            // it is one
     unsigned int flags;     // IFF_* as the host reports them
     unsigned char mac[6];
     bool has_mac;

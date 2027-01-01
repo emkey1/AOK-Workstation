@@ -749,7 +749,11 @@ int path_normalize_proc_link(struct fd *at, const char *path, char *out, int fla
         struct statbuf stat;
         int stat_err = mount_stat_owner(mount, parent, &stat);
         int access_err = stat_err < 0 ? 0 : access_check_file(&stat, AC_W | AC_X, mount, parent, NULL);
+        // (may_create's first question, which a name that is there is not asked.)
+        const int refused = flags & N_REMOVE_ENOENT_FIRST ? 0 : mount_create_refused(mount);
         mount_release(mount);
+        if (refused < 0 && stat_err >= 0 && !path_target_exists(out))
+            return refused;
         if (stat_err < 0)
             return stat_err;
         if (access_err < 0) {

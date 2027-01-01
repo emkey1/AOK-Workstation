@@ -22,12 +22,19 @@
   `F_SETLEASE`). Samba uses them to keep its clients' copies right.
 - **Pipes can keep each write apart** (`pipe2` with `O_DIRECT`), so that a read gets one
   message and no more. Programs that asked for it were refused.
+- **Network bridges can be looked at and set.** `ip -d link`, `bridge link`, `bridge fdb`,
+  BusyBox's `brctl` and `/sys/class/net/<bridge>/bridge` show what a container network's
+  bridge and its ports are set to, and change it. Isolated ports stay apart, and a bridge
+  takes its address from its ports, as on Linux. Its VLANs and its spanning tree can be set
+  but do nothing.
 
 ## Fixed
 
 - **Built-in programs no longer follow a symlink they meant to refuse.** Started from an
   amd64, i386, riscv64 or ppc64le program, they told AOK so by arm64's number, which means
   something else there. `dd iflag=nofollow` followed it all the same.
+- **A container's own temporary filesystem refuses files from users it does not know**, as
+  Linux does, where AOK made them with an owner the container could not name.
 - **`who` and `w` list the app's own terminal on Devuan.** The terminal opens while Devuan is
   still starting, and its boot scripts then empty the list of who is logged in, so you were
   missing from it until you logged in again. The app puts you back now.

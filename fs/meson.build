@@ -50,6 +50,7 @@ fs_src = files(
     'sock/unix.c',
     'sock/wait.c',
     'net_vif.c',
+    'net_bridge.c',
     'net_fwd.c',
     'net_stack.c',
     'tun.c',

@@ -267,6 +267,7 @@ ssize_t generic_write(struct fd *fd, const void *buf, size_t size);
 // chown only to that owner (fs/real.c, realfs_shared_owner).
 #define MOUNT_ISH_SHARED_ (1 << 30)
 
+struct user_namespace;
 struct mount {
     const char *point;
     size_t point_len;
@@ -391,8 +392,12 @@ struct mount {
     //     mounted (mount_sb_admin);
     //   - a filesystem that is not the machine's has no device nodes, however
     //     it was mounted and whatever flags its mounts carry: Linux's
-    //     SB_I_NODEV (generic_open).
+    //     SB_I_NODEV (generic_open);
+    //   - nobody makes a file in it whose ids that namespace does not map
+    //     (mount_create_refused), which asks the namespace itself: a reference,
+    //     or NULL where a restored session no longer had it.
     unsigned long sb_user_ns;
+    struct user_namespace *sb_user_ns_held;
 
     // Propagation (fs/mount.c, "Propagation"). shared_id is the peer group
     // the mount is in, 0 for none: a mount or unmount under one member is
@@ -462,6 +467,9 @@ static inline bool mount_staging_root_covers(const char *path) {
 // A filesystem mounted from inside a user namespace has no device nodes
 // (struct mount's sb_user_ns).
 bool mount_sb_nodev(const struct mount *mount);
+// EOVERFLOW when a file the caller made on `mount` would be of an owner or a
+// group that the filesystem's user namespace has no number for; else 0.
+int mount_create_refused(const struct mount *mount);
 struct mount **mounts_listed_locked(size_t *count_out);
 struct mount **mounts_listed_locked_covered(size_t *count_out, bool covered);
 // Where a listed mount is in its tree: its point, or for a covered one the

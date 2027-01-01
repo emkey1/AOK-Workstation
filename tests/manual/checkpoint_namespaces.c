@@ -649,6 +649,9 @@ static void check_machine(struct outside *c) {
     struct stat st;
     snprintf(name, sizeof(name), "/proc/%d", c[1].pid);
     OK("whose", stat(name, &st) == 0 && st.st_uid == 10000);
+    // (Its tmpfs has no number for this user.)
+    snprintf(name, sizeof(name), "/proc/%d/root/deep/er/ours", c[1].pid);
+    OK("not-ours", open(name, O_CREAT | O_RDWR | O_CLOEXEC, 0600) < 0 && errno == EOVERFLOW);
     OK("no-files", access(BASE "/root/file", F_OK) < 0 && access(BASE "/less/file", F_OK) < 0);
     checked += good;
 }

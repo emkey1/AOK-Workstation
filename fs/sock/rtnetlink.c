@@ -412,6 +412,8 @@ static int netlink_append_route_link(struct fd *sock, const struct nlmsghdr_ *re
 // The links of a namespace, and what they have, for the end of a listing.
 static int netlink_append_vif_links(struct fd *sock, struct net_namespace *ns, const struct nlmsghdr_ *hdr,
         const void *payload, size_t payload_len);
+static int net_ns_append_bridge_links(struct fd *sock, struct net_namespace *ns, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len);
 static bool link_dump_narrowed(const void *payload, size_t payload_len, int32_t *master, char kind[32]);
 static int netlink_append_vif_addrs(struct fd *sock, struct net_namespace *ns, const struct nlmsghdr_ *hdr,
         const struct route_dump *dump);
@@ -467,8 +469,9 @@ static int netlink_append_route_links(struct fd *sock, const struct nlmsghdr_ *r
             break;
     }
     freeifaddrs(addrs);
-    if (err >= 0 && family != AF_BRIDGE_)
-        err = netlink_append_vif_links(sock, NULL, req_hdr, payload, payload_len);
+    if (err >= 0)
+        err = family == AF_BRIDGE_ ? net_ns_append_bridge_links(sock, NULL, req_hdr, payload, payload_len) :
+            netlink_append_vif_links(sock, NULL, req_hdr, payload, payload_len);
     if (err >= 0)
         err = netlink_append_done(sock, req_hdr->nlmsg_seq);
     return err;
@@ -1126,6 +1129,23 @@ static int netlink_append_route_routes(struct fd *sock, const struct nlmsghdr_ *
 #define IFLA_NET_NS_FD_NET_NS_ 28
 #define IFLA_INFO_KIND_NET_NS_ 1
 #define IFLA_INFO_DATA_NET_NS_ 2
+#define IFLA_INFO_SLAVE_DATA_ 5
+#define IFLA_PROTINFO_ 12
+#define IFLA_AF_SPEC_ 26
+#define IFLA_BRIDGE_VLAN_INFO_ 2
+#define RTEXT_FILTER_BRVLAN_ 2
+#define RTEXT_FILTER_BRVLAN_COMPRESSED_ 4
+#define IFLA_EXT_MASK_ 29
+#define NLA_F_NESTED_ 0x8000
+#define RTM_NEWNEIGH_ 28
+#define RTM_GETNEIGH_ 30
+#define NDA_LLADDR_ 2
+#define NDA_CACHEINFO_ 3
+#define NDA_MASTER_ 9
+#define NDA_FLAGS_EXT_ 15
+#define NUD_REACHABLE_ 2
+#define NUD_PERMANENT_ 0x80
+#define BRIDGE_FDB_MAX 1024
 #define IFLA_INFO_SLAVE_KIND_ 4
 #define VETH_INFO_PEER_NET_NS_ 1
 #define RTPROT_STATIC_NET_NS_ 4
@@ -1217,9 +1237,79 @@ static int net_ns_tun_attrs(const struct net_vif_info *vif, char *data, size_t s
     return err;
 }
 
+// What a bridge, or a port of one, is set to: IFLA_BR_* or IFLA_BRPORT_*.
+static int bridge_attrs(const struct net_bridge_state *state, bool port, char *data, size_t size, size_t *len) {
+    const uint64_t *of = port ? state->port.of : state->conf.of;
+    int count, err = 0;
+    const struct net_bridge_option *option = net_bridge_options(port, &count);
+    for (int i = 0; i < count && err >= 0; i++, option++) {
+        uint64_t value = of[option->number];
+        uint8_t bytes[8];
+        if (option->size == 0)
+            continue;
+        // (Numbers as the machine has them; an address, an ID and a protocol first byte first.)
+        if (option->as == NET_BRIDGE_MAC || option->as == NET_BRIDGE_ID || option->as == NET_BRIDGE_BE16) {
+            for (int at = option->size - 1; at >= 0; at--, value >>= 8)
+                bytes[at] = (uint8_t) value;
+        } else {
+            if (!port && option->number == NET_BR_MULTI_BOOLOPT)
+                value |= 7ull << 32;        // which of them there are
+            memcpy(bytes, &value, sizeof(bytes));
+        }
+        err = netlink_append_attr_raw(data, size, len, option->number, bytes, option->size);
+    }
+    return err;
+}
+
+// What of them a request sets, in the order Linux takes them: into `set`, or EINVAL.
+static int bridge_settings_read(const struct nlattr_ *data, bool port, struct net_bridge_setting *set) {
+    const void *attrs = data + 1;
+    const size_t attrs_len = data->nla_len - sizeof(*data);
+    int count, sets = 0;
+    const struct net_bridge_option *options = net_bridge_options(port, &count);
+    for (int number = 1; number < (port ? NET_BRPORT_OPTIONS : NET_BR_OPTIONS); number++) {
+        const struct nlattr_ *attr = netlink_attr_find(attrs, attrs_len, (uint16_t) number);
+        const struct net_bridge_option *option = options;
+        while (option < options + count && option->number != number)
+            option++;
+        if (attr == NULL || option == options + count || !option->set)
+            continue;
+        const size_t len = attr->nla_len - sizeof(*attr);
+        const uint8_t *bytes = (const uint8_t *) (attr + 1);
+        uint64_t value = 0;
+        if (len < option->size)
+            return _ERANGE;         // (nla_validate)
+        if (option->as == NET_BRIDGE_MAC || option->as == NET_BRIDGE_BE16)
+            for (int at = 0; at < option->size; at++)
+                value = value << 8 | bytes[at];
+        else
+            memcpy(&value, bytes, option->size);
+        set[sets++] = (struct net_bridge_setting) {.number = number, .value = value};
+    }
+    return sets;
+}
+
+// IFLA_LINKINFO's part about a bridge: its settings, and (`port`) a port's.
+static int net_ns_set_bridge(struct net_namespace *ns, int index, const struct nlattr_ *data, bool port) {
+    struct net_bridge_setting set[NET_BR_OPTIONS];
+    if (data == NULL)
+        return 0;
+    const int count = bridge_settings_read(data, port, set);
+    return count < 0 ? count : net_vif_bridge_set(ns, index, port, set, count);
+}
+
+// IFLA_OPERSTATE.
+static uint8_t net_ns_operstate(const struct net_vif_info *vif) {
+    return !vif->up ? IF_OPER_DOWN_NET_NS_ :
+        vif->kind == NET_VIF_DUMMY ? IF_OPER_UNKNOWN_ :
+        vif->kind == NET_VIF_BRIDGE ? (vif->lower_up ? IF_OPER_UP_ : IF_OPER_DOWN_NET_NS_) :
+        vif->kind != NET_VIF_VETH ? (vif->lower_up ? IF_OPER_UNKNOWN_ : IF_OPER_DOWN_NET_NS_) :
+        vif->lower_up ? IF_OPER_UP_ : IF_OPER_LOWERLAYERDOWN_NET_NS_;
+}
+
 static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vif,
         uint16_t type, uint16_t msg_flags, uint32_t seq) {
-    char payload[384];
+    char payload[1536];
     memset(payload, 0, sizeof(payload));
     size_t len = sizeof(struct ifinfomsg_);
     struct ifinfomsg_ *msg = (struct ifinfomsg_ *) payload;
@@ -1234,11 +1324,7 @@ static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vi
     msg->ifi_flags = flags;
     msg->ifi_change = 0xffffffffu;
     uint32_t mtu = vif->mtu, txqlen = vif->qlen;
-    uint8_t operstate = !vif->up ? IF_OPER_DOWN_NET_NS_ :
-        vif->kind == NET_VIF_DUMMY ? IF_OPER_UNKNOWN_ :
-        vif->kind == NET_VIF_BRIDGE ? (vif->lower_up ? IF_OPER_UP_ : IF_OPER_DOWN_NET_NS_) :
-        vif->kind != NET_VIF_VETH ? (vif->lower_up ? IF_OPER_UNKNOWN_ : IF_OPER_DOWN_NET_NS_) :
-        vif->lower_up ? IF_OPER_UP_ : IF_OPER_LOWERLAYERDOWN_NET_NS_;
+    uint8_t operstate = net_ns_operstate(vif);
     uint8_t carrier = vif->lower_up ? 1 : 0;
     uint8_t broadcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     int err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_IFNAME_, vif->name, strlen(vif->name) + 1);
@@ -1269,7 +1355,10 @@ static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vi
         // IFLA_LINKINFO { IFLA_INFO_KIND "veth" | "dummy" | "bridge" | "tun", IFLA_INFO_DATA,
         // IFLA_INFO_SLAVE_KIND }
         const char *kind = vif->kind_name;
-        char nested[128];
+        char nested[1152];
+        struct net_bridge_state state = {0};
+        if (vif->kind == NET_VIF_BRIDGE || vif->master_index != 0)
+            (void) net_vif_bridge_state(sock->socket.net_ns, vif->index, &state);
         size_t nested_len = 0;
         err = netlink_append_attr_raw(nested, sizeof(nested), &nested_len, IFLA_INFO_KIND_NET_NS_, kind, strlen(kind) + 1);
         if (err >= 0 && (vif->kind == NET_VIF_TUN || vif->kind == NET_VIF_TAP)) {
@@ -1279,14 +1368,136 @@ static int net_ns_append_vif_link(struct fd *sock, const struct net_vif_info *vi
             if (err >= 0)
                 err = netlink_append_attr_raw(nested, sizeof(nested), &nested_len, IFLA_INFO_DATA_NET_NS_, data, data_len);
         }
+        char settings[640];
+        size_t settings_len = 0;
+        if (err >= 0 && state.is_bridge) {
+            err = bridge_attrs(&state, false, settings, sizeof(settings), &settings_len);
+            if (err >= 0)
+                err = netlink_append_attr_raw(nested, sizeof(nested), &nested_len, IFLA_INFO_DATA_NET_NS_, settings, settings_len);
+        }
         if (err >= 0 && vif->master_index != 0)
             err = netlink_append_attr_raw(nested, sizeof(nested), &nested_len, IFLA_INFO_SLAVE_KIND_, "bridge", sizeof("bridge"));
+        if (err >= 0 && state.is_port) {
+            settings_len = 0;
+            err = bridge_attrs(&state, true, settings, sizeof(settings), &settings_len);
+            if (err >= 0)
+                err = netlink_append_attr_raw(nested, sizeof(nested), &nested_len, IFLA_INFO_SLAVE_DATA_, settings, settings_len);
+        }
         if (err >= 0)
             err = netlink_append_attr_raw(payload, sizeof(payload), &len, IFLA_LINKINFO_NET_NS_, nested, nested_len);
     }
     if (err < 0)
         return err;
     return netlink_append_nlmsg(sock, type, msg_flags, seq, payload, len);
+}
+
+// `bridge link`: the ports of a namespace's bridges. With RTEXT_FILTER_BRVLAN the
+// bridges too, and the one VLAN each is in.
+static int net_ns_append_bridge_links(struct fd *sock, struct net_namespace *ns, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len) {
+    const size_t head = NLMSG_ALIGN(sizeof(struct ifinfomsg_));
+    const struct nlattr_ *mask = payload_len <= head ? NULL :
+        netlink_attr_find((const char *) payload + head, payload_len - head, IFLA_EXT_MASK_);
+    uint32_t wants = 0;
+    if (mask != NULL && mask->nla_len >= sizeof(*mask) + 4)
+        memcpy(&wants, mask + 1, 4);
+    wants &= RTEXT_FILTER_BRVLAN_ | RTEXT_FILTER_BRVLAN_COMPRESSED_;
+    int err = 0;
+    for (int index = 0; err >= 0 && (index = net_vif_after(ns, index)) != 0;) {
+        struct net_vif_info vif;
+        struct net_bridge_state state;
+        if (net_vif_get(ns, index, NULL, &vif) != 0 || net_vif_bridge_state(ns, index, &state) != 0 ||
+                (!state.is_port && !(state.is_bridge && wants)))
+            continue;
+        char out[768] = {0}, settings[640];
+        size_t len = sizeof(struct ifinfomsg_), settings_len = 0;
+        struct ifinfomsg_ *msg = (struct ifinfomsg_ *) out;
+        msg->ifi_family = AF_BRIDGE_;
+        msg->ifi_type = ARPHRD_ETHER_;
+        msg->ifi_index = index;
+        msg->ifi_flags = net_vif_linux_flags(&vif) | (vif.up ? IFF_UP_LINUX_ : 0) |
+            (vif.lower_up ? IFF_RUNNING_LINUX_ | IFF_LOWER_UP_LINUX_ : 0);
+        const uint32_t mtu = vif.mtu;
+        const int32_t master = vif.master_index, peer = vif.peer_index;
+        const uint8_t operstate = net_ns_operstate(&vif);
+        err = netlink_append_attr_raw(out, sizeof(out), &len, IFLA_IFNAME_, vif.name, strlen(vif.name) + 1);
+        if (err >= 0 && state.is_port)
+            err = netlink_append_attr_raw(out, sizeof(out), &len, IFLA_MASTER_, &master, sizeof(master));
+        if (err >= 0)
+            err = netlink_append_attr_raw(out, sizeof(out), &len, IFLA_MTU_, &mtu, sizeof(mtu));
+        if (err >= 0)
+            err = netlink_append_attr_raw(out, sizeof(out), &len, IFLA_OPERSTATE_, &operstate, sizeof(operstate));
+        if (err >= 0)
+            err = netlink_append_attr_raw(out, sizeof(out), &len, IFLA_ADDRESS_, vif.mac, sizeof(vif.mac));
+        if (err >= 0 && peer != 0)
+            err = netlink_append_attr_raw(out, sizeof(out), &len, IFLA_LINK_NET_NS_, &peer, sizeof(peer));
+        if (err >= 0 && state.is_port) {
+            err = bridge_attrs(&state, true, settings, sizeof(settings), &settings_len);
+            if (err >= 0)
+                err = netlink_append_attr_raw(out, sizeof(out), &len, IFLA_PROTINFO_ | NLA_F_NESTED_, settings, settings_len);
+        }
+        struct net_bridge_state bridge = state;
+        if (state.is_port && net_vif_bridge_state(ns, state.bridge, &bridge) != 0)
+            continue;
+        const uint16_t vlan[2] = {6, (uint16_t) bridge.conf.of[NET_BR_VLAN_DEFAULT_PVID]};  // PVID, untagged
+        if (err >= 0 && wants) {
+            settings_len = 0;
+            if (vlan[1] != 0)
+                err = netlink_append_attr_raw(settings, sizeof(settings), &settings_len, IFLA_BRIDGE_VLAN_INFO_, vlan, sizeof(vlan));
+            if (err >= 0)
+                err = netlink_append_attr_raw(out, sizeof(out), &len, IFLA_AF_SPEC_, settings, settings_len);
+        }
+        if (err >= 0)
+            err = netlink_append_nlmsg(sock, RTM_NEWLINK_, NLM_F_MULTI_, hdr->nlmsg_seq, out, len);
+    }
+    return err;
+}
+
+// `bridge fdb`: who is behind which port. The request is an ndmsg, or by an older
+// program an ifinfomsg.
+static int net_ns_append_bridge_fdb(struct fd *sock, struct net_namespace *ns, const struct nlmsghdr_ *hdr,
+        const void *payload, size_t payload_len) {
+    struct ndmsg_ {
+        uint8_t family, pad[3];
+        int32_t ifindex;
+        uint16_t state;
+        uint8_t flags, type;
+    } asked = {0};
+    int32_t bridge = 0;
+    if (payload_len >= sizeof(asked) && payload_len != sizeof(struct ifinfomsg_) &&
+            payload_len != sizeof(struct ifinfomsg_) + NLMSG_ALIGN(sizeof(struct nlattr_) + 4)) {
+        memcpy(&asked, payload, sizeof(asked));
+        const struct nlattr_ *master = netlink_attr_find((const char *) payload + sizeof(asked), payload_len - sizeof(asked), NDA_MASTER_);
+        if (master != NULL && master->nla_len >= sizeof(*master) + 4)
+            memcpy(&bridge, master + 1, 4);
+    }
+    struct net_bridge_neighbour *all = calloc(BRIDGE_FDB_MAX, sizeof(*all));
+    if (all == NULL)
+        return _ENOMEM;
+    const int count = net_vif_bridge_neighbours(ns, bridge, all, BRIDGE_FDB_MAX);
+    int err = 0;
+    for (int i = 0; i < count && err >= 0; i++) {
+        const struct net_bridge_neighbour *at = &all[i];
+        if (asked.ifindex != 0 && asked.ifindex != at->link)
+            continue;
+        char out[96];
+        size_t len = sizeof(struct ndmsg_);
+        const struct ndmsg_ msg = {.family = AF_BRIDGE_, .ifindex = at->link, .state = at->own ? NUD_PERMANENT_ : NUD_REACHABLE_};
+        memcpy(out, &msg, sizeof(msg));
+        const int32_t master = at->bridge;
+        const uint32_t more_flags = 0, ages[4] = {0};
+        err = netlink_append_attr_raw(out, sizeof(out), &len, NDA_LLADDR_, at->mac, sizeof(at->mac));
+        if (err >= 0)
+            err = netlink_append_attr_raw(out, sizeof(out), &len, NDA_MASTER_, &master, sizeof(master));
+        if (err >= 0)
+            err = netlink_append_attr_raw(out, sizeof(out), &len, NDA_FLAGS_EXT_, &more_flags, sizeof(more_flags));
+        if (err >= 0)
+            err = netlink_append_attr_raw(out, sizeof(out), &len, NDA_CACHEINFO_, ages, sizeof(ages));
+        if (err >= 0)
+            err = netlink_append_nlmsg(sock, RTM_NEWNEIGH_, NLM_F_MULTI_, hdr->nlmsg_seq, out, len);
+    }
+    free(all);
+    return err;
 }
 
 static int net_ns_append_lo_addr(struct fd *sock, uint32_t seq, uint16_t msg_flags, bool v6) {
@@ -1899,7 +2110,10 @@ static int net_ns_new_vif(struct net_namespace *ns, const struct nlmsghdr_ *hdr,
             change.mac = (const uint8_t *) (mac + 1);
         net_ns_request_master(attrs, attrs_len, &change);
         // One that cannot be what was asked is not made at all.
-        err = net_vif_change(where, made.index, &change);
+        err = kind != NET_VIF_BRIDGE ? 0 :
+            net_ns_set_bridge(where, made.index, netlink_attr_find(info, info_len, IFLA_INFO_DATA_NET_NS_), false);
+        if (err == 0)
+            err = net_vif_change(where, made.index, &change);
         if (err < 0)
             (void) net_vif_delete(where, made.index);
         if (err == 0 && peer_req != NULL && made.peer_index != 0) {
@@ -1954,6 +2168,31 @@ static int net_ns_link_request(struct net_namespace *ns, const struct nlmsghdr_ 
         const char *own = which == 0 ? NULL : vif.kind_name;
         if (kind != NULL && (own == NULL || !netlink_attr_streq(kind, own)))
             return _EOPNOTSUPP;
+        // What a bridge is set to, and then a port.
+        const size_t info_len = linkinfo->nla_len - sizeof(*linkinfo);
+        const struct nlattr_ *port = netlink_attr_find(linkinfo + 1, info_len, IFLA_INFO_SLAVE_DATA_);
+        int err = kind == NULL || which == 0 || vif.kind != NET_VIF_BRIDGE ? 0 :
+            net_ns_set_bridge(ns, which, netlink_attr_find(linkinfo + 1, info_len, IFLA_INFO_DATA_NET_NS_), false);
+        if (err == 0 && port != NULL)
+            err = which == 0 ? _EOPNOTSUPP : net_ns_set_bridge(ns, which, port, true);
+        if (err < 0)
+            return err;
+    }
+    // `bridge link set`: a port's settings, or in an older program's words its state.
+    if (req->ifi_family == AF_BRIDGE_ && hdr->nlmsg_type == RTM_SETLINK_NET_NS_) {
+        const struct nlattr_ *port = netlink_attr_find(attrs, attrs_len, IFLA_PROTINFO_);
+        if (which == 0 || (vif.kind != NET_VIF_BRIDGE && vif.master_index == 0))
+            return _EOPNOTSUPP;
+        if (port == NULL)
+            return 0;       // (a VLAN: there is the one)
+        if (vif.master_index == 0)
+            return _EINVAL;
+        if (port->nla_type & NLA_F_NESTED_)
+            return net_ns_set_bridge(ns, which, port, true);
+        if (port->nla_len < sizeof(*port) + 1)
+            return _EINVAL;
+        const struct net_bridge_setting state = {NET_BRPORT_STATE, *(const uint8_t *) (port + 1)};
+        return net_vif_bridge_set(ns, which, true, &state, 1);
     }
     if (which == 0) {
         // "lo": up or down, and nowhere else.
@@ -2214,7 +2453,9 @@ static bool net_ns_route_request(struct fd *sock, const struct nlmsghdr_ *hdr,
             struct net_vif_info vif;
             if (hdr->nlmsg_flags & NLM_F_DUMP_) {
                 int err = 0, refused = link_dump_check(sock, payload, payload_len);
-                if (refused == 0 && family != AF_BRIDGE_) {
+                if (refused == 0 && family == AF_BRIDGE_) {
+                    err = net_ns_append_bridge_links(sock, ns, hdr, payload, payload_len);
+                } else if (refused == 0) {
                     int32_t master;
                     char kind[32];
                     if (!link_dump_narrowed(payload, payload_len, &master, kind))
@@ -2422,6 +2663,11 @@ static bool net_ns_number_request(struct fd *sock, const struct nlmsghdr_ *hdr,
 int netlink_handle_route_request(struct fd *sock, const struct nlmsghdr_ *hdr,
         const void *payload, size_t payload_len) {
     int result;
+    if (hdr->nlmsg_type == RTM_GETNEIGH_ && (hdr->nlmsg_flags & NLM_F_DUMP_) && payload_len >= 1 &&
+            *(const uint8_t *) payload == AF_BRIDGE_) {
+        result = net_ns_append_bridge_fdb(sock, sock->socket.net_ns, hdr, payload, payload_len);
+        return result < 0 ? result : netlink_append_done(sock, hdr->nlmsg_seq);
+    }
     if (net_ns_rule_request(sock, hdr, payload, payload_len, &result) ||
             net_ns_number_request(sock, hdr, payload, payload_len, &result) ||
             (sock->socket.net_ns != NULL ? net_ns_route_request : net_main_route_request)

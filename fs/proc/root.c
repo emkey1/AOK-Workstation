@@ -17,6 +17,9 @@
 #include "fs/mem.h"
 #include "fs/proc.h"
 #include "fs/proc/net.h"
+#include "fs/net_bridge.h"
+#include "fs/net_vif.h"
+#include "kernel/net_ns.h"
 #include "fs/inode.h"
 #include "fs/dev.h"
 #include "kernel/sysvipc.h"
@@ -1656,6 +1659,16 @@ enum sysfs_node_kind {
     sysfs_net_tun_flags,
     sysfs_net_tun_owner,
     sysfs_net_tun_group,
+    // A bridge's and a port's (fs/net_bridge.h).
+    sysfs_net_master,
+    sysfs_net_bridge,
+    sysfs_net_bridge_file,
+    sysfs_net_brif,
+    sysfs_net_brif_port,
+    sysfs_net_brforward,
+    sysfs_net_brport,
+    sysfs_net_brport_file,
+    sysfs_net_brport_bridge,
     sysfs_net_statistics,
     sysfs_net_rx_bytes,
     sysfs_net_rx_packets,
@@ -1966,6 +1979,15 @@ static const struct sysfs_node_desc sysfs_node_descs[] = {
     {sysfs_net_tun_flags, sysfs_net_dir, "tun_flags", SYSFS_REG},
     {sysfs_net_tun_owner, sysfs_net_dir, "owner", SYSFS_REG},
     {sysfs_net_tun_group, sysfs_net_dir, "group", SYSFS_REG},
+    {sysfs_net_master, sysfs_net_dir, "master", SYSFS_LNK},
+    {sysfs_net_bridge, sysfs_net_dir, "bridge", SYSFS_DIR},
+    {sysfs_net_bridge_file, sysfs_net_bridge, NULL, SYSFS_REG},
+    {sysfs_net_brif, sysfs_net_dir, "brif", SYSFS_DIR},
+    {sysfs_net_brif_port, sysfs_net_brif, NULL, SYSFS_LNK},
+    {sysfs_net_brforward, sysfs_net_dir, "brforward", SYSFS_REG},
+    {sysfs_net_brport, sysfs_net_dir, "brport", SYSFS_DIR},
+    {sysfs_net_brport_file, sysfs_net_brport, NULL, SYSFS_REG},
+    {sysfs_net_brport_bridge, sysfs_net_brport, "bridge", SYSFS_LNK},
     {sysfs_net_statistics, sysfs_net_dir, "statistics", SYSFS_DIR},
 
     {sysfs_net_rx_bytes, sysfs_net_statistics, "rx_bytes", SYSFS_REG},
@@ -2035,7 +2057,7 @@ static const struct fd_ops sysfs_fdops;
 // 12 bits of cpu, 4 of cache index, the rest kind. Deliberately kept inside 32
 // bits so the packing does not depend on a 64-bit uintptr_t.
 static inline void *sysfs_encode_node(struct sysfs_node node) {
-    uintptr_t value = ((uintptr_t) node.kind << 16)
+    uintptr_t value = ((uintptr_t) node.kind << 20)
                     | ((uintptr_t) (node.index + 1) << 12)
                     | (uintptr_t) (node.cpu + 1);
     return (void *) value;
@@ -2044,8 +2066,8 @@ static inline void *sysfs_encode_node(struct sysfs_node node) {
 static inline struct sysfs_node sysfs_decode_node(void *value) {
     uintptr_t encoded = (uintptr_t) value;
     return (struct sysfs_node) {
-        .kind = (enum sysfs_node_kind) (encoded >> 16),
-        .index = ((int) ((encoded >> 12) & 0xf)) - 1,
+        .kind = (enum sysfs_node_kind) (encoded >> 20),
+        .index = ((int) ((encoded >> 12) & 0xff)) - 1,
         .cpu = ((int) (encoded & 0xfff)) - 1,
     };
 }
@@ -2157,6 +2179,44 @@ static bool sysfs_net_iface_at(int index, struct net_iface_stats *out, bool fres
     return true;
 }
 
+// A bridge's settings, a port's, and a bridge's ports: as many as there are, by
+// number, under one directory.
+static bool sysfs_kind_numbered(enum sysfs_node_kind kind) {
+    return kind == sysfs_cache_index || kind == sysfs_net_bridge_file || kind == sysfs_net_brport_file ||
+        kind == sysfs_net_brif_port;
+}
+
+static const struct net_bridge_option *sysfs_bridge_option(struct sysfs_node node) {
+    return node.index < 0 ? NULL : net_bridge_file(node.kind == sysfs_net_brport_file, node.index);
+}
+
+// The nth port of the bridge that is interface `index` of the snapshot.
+static bool sysfs_bridge_port_at(int index, int nth, struct net_iface_stats *out) {
+    struct net_iface_stats ifaces[SYSFS_NET_MAX];
+    int n = net_iface_snapshot_recent(ifaces, SYSFS_NET_MAX);
+    if (n > SYSFS_NET_MAX)
+        n = SYSFS_NET_MAX;
+    for (int i = 0; i < n && index >= 0 && index < n; i++)
+        if (ifaces[index].bridge && ifaces[i].master_index == ifaces[index].index && nth-- == 0) {
+            *out = ifaces[i];
+            return true;
+        }
+    return false;
+}
+
+// What of the numbered ones there are under `parent`.
+static int sysfs_numbered_count(struct sysfs_node parent, enum sysfs_node_kind kind) {
+    struct net_iface_stats port;
+    int count = 0;
+    if (kind == sysfs_net_brif_port)
+        while (sysfs_bridge_port_at(parent.cpu, count, &port))
+            count++;
+    else
+        while (net_bridge_file(kind == sysfs_net_brport_file, count) != NULL)
+            count++;
+    return count;
+}
+
 // The host's battery, if it reports one. A state without a level is treated as
 // no battery at all: every consumer of BAT0 wants its capacity, and there is
 // no honest number to put there.
@@ -2235,6 +2295,14 @@ static bool sysfs_node_name(struct sysfs_node node, char *buf, size_t bufsize) {
     }
     if (node.kind == sysfs_cache_index)
         return snprintf(buf, bufsize, "index%d", node.index) >= 0;
+    if (node.kind == sysfs_net_bridge_file || node.kind == sysfs_net_brport_file) {
+        const struct net_bridge_option *option = sysfs_bridge_option(node);
+        return option != NULL && snprintf(buf, bufsize, "%s", option->file) >= 0;
+    }
+    if (node.kind == sysfs_net_brif_port) {
+        struct net_iface_stats port;
+        return sysfs_bridge_port_at(node.cpu, node.index, &port) && snprintf(buf, bufsize, "%s", port.name) >= 0;
+    }
     const struct sysfs_node_desc *desc = sysfs_desc(node.kind);
     if (desc == NULL || desc->name == NULL)
         return false;
@@ -2242,6 +2310,10 @@ static bool sysfs_node_name(struct sysfs_node node, char *buf, size_t bufsize) {
 }
 
 static mode_t_ sysfs_node_mode(struct sysfs_node node) {
+    if (node.kind == sysfs_net_bridge_file || node.kind == sysfs_net_brport_file) {
+        const struct net_bridge_option *option = sysfs_bridge_option(node);
+        return S_IFREG | (option == NULL ? 0 : option->bits == 4 ? 0444 : option->bits == 2 ? 0200 : 0644);
+    }
     const struct sysfs_node_desc *desc = sysfs_desc(node.kind);
     return desc != NULL ? desc->mode : (S_IFREG | 0444);
 }
@@ -2253,12 +2325,15 @@ static ino_t sysfs_node_inode(struct sysfs_node node) {
 }
 
 // Has `parent` a child of this kind? An interface's tun_flags, owner and group
-// are a tun's or tap's alone.
+// are a tun's or tap's alone, and what is about a bridge or a port is theirs.
 static bool sysfs_child_there(struct sysfs_node parent, enum sysfs_node_kind kind) {
-    if (kind != sysfs_net_tun_flags && kind != sysfs_net_tun_owner && kind != sysfs_net_tun_group)
+    const bool tun = kind == sysfs_net_tun_flags || kind == sysfs_net_tun_owner || kind == sysfs_net_tun_group;
+    const bool bridge = kind == sysfs_net_bridge || kind == sysfs_net_brif || kind == sysfs_net_brforward;
+    if (!tun && !bridge && kind != sysfs_net_master && kind != sysfs_net_brport)
         return true;
     struct net_iface_stats iface;
-    return sysfs_net_iface_at(parent.cpu, &iface, false) && iface.tun_flags != 0;
+    return sysfs_net_iface_at(parent.cpu, &iface, false) &&
+        (tun ? iface.tun_flags != 0 : bridge ? iface.bridge : iface.master_index != 0);
 }
 
 // Resolve one path component against the children of `parent`, inheriting the
@@ -2298,6 +2373,21 @@ static bool sysfs_lookup_child(struct sysfs_node parent, const char *name, size_
                 if (strlen(iface->name) == namelen &&
                         strncmp(iface->name, name, namelen) == 0) {
                     *child_out = sysfs_node_make(desc->kind, n, parent.index);
+                    return true;
+                }
+            }
+            continue;
+        }
+
+        // Generated name: a setting of a bridge's or a port's, or a port.
+        if (desc->kind != sysfs_cache_index && sysfs_kind_numbered(desc->kind)) {
+            const int count = sysfs_numbered_count(parent, desc->kind);
+            for (int n = 0; n < count; n++) {
+                struct sysfs_node candidate = sysfs_node_make(desc->kind, parent.cpu, n);
+                char known[NET_IFACE_NAME_MAX + 8];
+                if (sysfs_node_name(candidate, known, sizeof(known)) &&
+                        strlen(known) == namelen && strncmp(known, name, namelen) == 0) {
+                    *child_out = candidate;
                     return true;
                 }
             }
@@ -2601,6 +2691,8 @@ static size_t sysfs_file_data(struct sysfs_node node, char *buf, size_t bufsize)
         case sysfs_net_tx_errors:
         case sysfs_net_tx_dropped:
         case sysfs_net_collisions:
+        case sysfs_net_bridge_file:
+        case sysfs_net_brport_file:
             return sysfs_net_file_data(node, buf, bufsize);
 
         case sysfs_block_dev_devno:
@@ -2778,7 +2870,18 @@ static size_t sysfs_net_file_data(struct sysfs_node node, char *buf, size_t bufs
             return snprintf(buf, bufsize, "%d\n", iface.tun_group == (unsigned) -1 ? -1 :
                             (int) user_ns_from_kgid_munged(current_user_ns(), iface.tun_group));
         case sysfs_net_uevent:
-            return snprintf(buf, bufsize, "INTERFACE=%s\nIFINDEX=%u\n", iface.name, iface.index);
+            return snprintf(buf, bufsize, "%sINTERFACE=%s\nIFINDEX=%u\n", iface.bridge ? "DEVTYPE=bridge\n" : "",
+                            iface.name, iface.index);
+        case sysfs_net_bridge_file:
+        case sysfs_net_brport_file: {
+            const struct net_bridge_option *option = sysfs_bridge_option(node);
+            struct net_bridge_state state;
+            const bool port = node.kind == sysfs_net_brport_file;
+            if (option == NULL || net_vif_bridge_state(current_net_ns(), (int) iface.index, &state) != 0 ||
+                    !(port ? state.is_port : state.is_bridge))
+                return 0;
+            return net_bridge_show(option, port ? state.port.of : state.conf.of, buf, bufsize);
+        }
 
         case sysfs_net_rx_bytes:   value = iface.rx_bytes;   break;
         case sysfs_net_rx_packets: value = iface.rx_packets; break;
@@ -2801,10 +2904,17 @@ static size_t sysfs_file_size(struct sysfs_node node) {
     return sysfs_file_data(node, NULL, 0);
 }
 
-static struct fd *sysfs_open(struct mount *mount, const char *path, int UNUSED(flags), int UNUSED(mode)) {
+static struct fd *sysfs_open(struct mount *mount, const char *path, int flags, int UNUSED(mode)) {
     struct sysfs_node node;
     if (!sysfs_lookup_node(path, &node))
         return ERR_PTR(_ENOENT);
+    // (Root may not write to one of these that nobody can, nor read one that says nothing.)
+    if (node.kind == sysfs_net_bridge_file || node.kind == sysfs_net_brport_file) {
+        const mode_t_ mode = sysfs_node_mode(node);
+        const int access = flags & O_ACCMODE_;
+        if ((access != O_RDONLY_ && !(mode & 0222)) || (access != O_WRONLY_ && !(mode & 0444)))
+            return ERR_PTR(_EACCES);
+    }
     struct fd *fd = fd_create(&sysfs_fdops);
     if (fd == NULL)
         return ERR_PTR(_ENOMEM);
@@ -2821,6 +2931,13 @@ static int sysfs_stat_common(struct sysfs_node node, struct statbuf *stat) {
     stat->mode = sysfs_node_mode(node);
     stat->nlink = S_ISDIR(stat->mode) ? 2 : 1;
     stat->size = sysfs_file_size(node);
+    // A network's own is its namespace's root's.
+    struct net_namespace *ns = node.kind >= sysfs_net_dir && node.kind <= sysfs_net_collisions ? current_net_ns() : NULL;
+    if (ns != NULL) {
+        const uid_t_ uid = user_ns_make_kuid(ns->user_ns, 0), gid = user_ns_make_kgid(ns->user_ns, 0);
+        stat->uid = uid != USER_NS_INVALID_ID ? uid : 0;
+        stat->gid = gid != USER_NS_INVALID_ID ? gid : 0;
+    }
     return 0;
 }
 
@@ -2856,6 +2973,11 @@ static ssize_t sysfs_readlink(struct mount *UNUSED(mount), const char *path,
     for (size_t i = 0; i < sizeof(link_prefixes) / sizeof(link_prefixes[0]); i++) {
         if (strncmp(p, link_prefixes[i], strlen(link_prefixes[i])) == 0)
             may_be_link = true;
+    }
+    // (And of an interface only what joins a bridge and its ports.)
+    if (strncmp(p, "class/net/", 10) == 0) {
+        const char *last = strrchr(p, '/');
+        may_be_link = strcmp(last, "/master") == 0 || strcmp(last, "/bridge") == 0 || strstr(p, "/brif/") != NULL;
     }
     if (!may_be_link)
         return _EINVAL;     // not a symlink: readlink(2)'s answer for one
@@ -2904,6 +3026,26 @@ static ssize_t sysfs_readlink(struct mount *UNUSED(mount), const char *path,
             len = snprintf(target, sizeof(target), "../../devices/virtual/input/input%d/event%d",
                            node.cpu, node.cpu);
             break;
+        case sysfs_net_master:
+        case sysfs_net_brport_bridge: {
+            // v0/master -> ../br0, and v0/brport/bridge the same.
+            struct net_iface_stats iface;
+            char name[NET_VIF_NAME_MAX];
+            struct net_vif_info bridge;
+            if (!sysfs_net_iface_at(node.cpu, &iface, false) ||
+                    net_vif_get(current_net_ns(), (int) iface.master_index, NULL, &bridge) != 0)
+                return _ENOENT;
+            memcpy(name, bridge.name, sizeof(name));
+            len = snprintf(target, sizeof(target), "%s../%s", node.kind == sysfs_net_master ? "" : "../", name);
+            break;
+        }
+        case sysfs_net_brif_port: {
+            struct net_iface_stats port;
+            if (!sysfs_bridge_port_at(node.cpu, node.index, &port))
+                return _ENOENT;
+            len = snprintf(target, sizeof(target), "../../%s/brport", port.name);
+            break;
+        }
         default:
             return _EINVAL;
     }
@@ -2942,7 +3084,7 @@ static int sysfs_getpath(struct fd *fd, char *buf) {
             return _EINVAL;
         // Leaving a cpuN, inputN or indexM directory drops that coordinate.
         int cpu = node.kind == sysfs_cpu_dir || sysfs_kind_per_input(node.kind) ? -1 : node.cpu;
-        int index = node.kind == sysfs_cache_index ? -1 : node.index;
+        int index = sysfs_kind_numbered(node.kind) ? -1 : node.index;
         node = sysfs_node_make(desc->parent, cpu, index);
     }
 
@@ -2957,10 +3099,36 @@ static int sysfs_getpath(struct fd *fd, char *buf) {
     return 0;
 }
 
+// Who is behind a bridge's ports, a struct __fdb_entry each (`brctl showmacs`).
+static ssize_t sysfs_net_brforward_read(struct sysfs_node node, void *buf, size_t bufsize, off_t off) {
+    enum {MOST = 256, ENTRY = 16};
+    struct net_iface_stats iface;
+    if (off < 0 || off % ENTRY != 0)
+        return _EINVAL;
+    struct net_bridge_neighbour *all = calloc(MOST, sizeof(*all));
+    if (all == NULL)
+        return _ENOMEM;
+    const int count = !sysfs_net_iface_at(node.cpu, &iface, false) ? 0 :
+        net_vif_bridge_neighbours(current_net_ns(), (int) iface.index, all, MOST);
+    size_t done = 0;
+    for (off_t i = off / ENTRY; i < count && done + ENTRY <= bufsize; i++, done += ENTRY) {
+        uint8_t *entry = (uint8_t *) buf + done;
+        memset(entry, 0, ENTRY);
+        memcpy(entry, all[i].mac, 6);
+        entry[6] = (uint8_t) all[i].port_no;
+        entry[7] = all[i].own;
+        entry[12] = (uint8_t) (all[i].port_no >> 8);
+    }
+    free(all);
+    return (ssize_t) done;
+}
+
 static ssize_t sysfs_pread(struct fd *fd, void *buf, size_t bufsize, off_t off) {
     struct sysfs_node node = sysfs_decode_node(fd->sysfs.node);
     if (S_ISDIR(sysfs_node_mode(node)))
         return _EISDIR;
+    if (node.kind == sysfs_net_brforward)
+        return sysfs_net_brforward_read(node, buf, bufsize, off);
 
     char data[512];  // an input device's uevent is the longest
     size_t size = sysfs_file_data(node, data, sizeof(data));
@@ -2984,8 +3152,38 @@ static ssize_t sysfs_read(struct fd *fd, void *buf, size_t bufsize) {
     return res;
 }
 
-static ssize_t sysfs_write(struct fd *UNUSED(fd), const void *UNUSED(buf), size_t UNUSED(bufsize)) {
-    return _EROFS;
+// A setting of a bridge or a port, by whoever administers its network.
+static ssize_t sysfs_write(struct fd *fd, const void *buf, size_t bufsize) {
+    struct sysfs_node node = sysfs_decode_node(fd->sysfs.node);
+    const struct net_bridge_option *option = node.kind != sysfs_net_bridge_file && node.kind != sysfs_net_brport_file ?
+        NULL : sysfs_bridge_option(node);
+    if (option == NULL)
+        return _EROFS;
+    struct net_namespace *ns = current_net_ns();
+    struct net_iface_stats iface;
+    if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
+        return _EPERM;
+    if (!sysfs_net_iface_at(node.cpu, &iface, false))
+        return _ENODEV;
+    char text[64];
+    const size_t len = bufsize < sizeof(text) ? bufsize : sizeof(text) - 1;
+    memcpy(text, buf, len);
+    text[len] = '\0';
+    struct net_bridge_setting set = {.number = option->number};
+    if (option->as == NET_BRIDGE_NOTHING)       // (a backup port: there are none)
+        return text[0] == '\0' || text[0] == '\n' ? (ssize_t) bufsize : _EOPNOTSUPP;
+    const bool port = node.kind == sysfs_net_brport_file;
+    int err = net_bridge_read(option, text, &set.value);
+    struct net_bridge_state state;
+    if (err == 0 && !port && set.number == NET_BR_MULTI_BOOLOPT)
+        set.value = (set.value != 0) | 1ull << 32;
+    // (Its file will not have another VLAN while they are told apart.)
+    if (err == 0 && !port && set.number == NET_BR_VLAN_DEFAULT_PVID && set.value < 4095 &&
+            net_vif_bridge_state(ns, (int) iface.index, &state) == 0 && state.conf.of[NET_BR_VLAN_FILTERING])
+        err = _EPERM;
+    if (err == 0)
+        err = net_vif_bridge_set(ns, (int) iface.index, port, &set, 1);
+    return err < 0 ? err : (ssize_t) bufsize;
 }
 
 static off_t_ sysfs_lseek(struct fd *fd, off_t_ off, int whence) {
@@ -3018,7 +3216,7 @@ static int sysfs_readdir(struct fd *fd, struct dir_entry *entry) {
             int cpu = (node.kind == sysfs_cpu_dir || node.kind == sysfs_net_dir ||
                        node.kind == sysfs_memory_block ||
                        sysfs_kind_per_input(node.kind)) ? -1 : node.cpu;
-            int idx = node.kind == sysfs_cache_index ? -1 : node.index;
+            int idx = sysfs_kind_numbered(node.kind) ? -1 : node.index;
             parent = sysfs_node_make(desc->parent, cpu, idx);
         }
         strcpy(entry->name, "..");
@@ -3033,8 +3231,10 @@ static int sysfs_readdir(struct fd *fd, struct dir_entry *entry) {
         if (desc->kind == sysfs_root || desc->parent != node.kind)
             continue;
 
-        unsigned long count = sysfs_child_there(node, desc->kind) ?
-            (unsigned long) sysfs_node_multiplicity(desc->kind) : 0;
+        unsigned long count = !sysfs_child_there(node, desc->kind) ? 0 :
+            desc->kind != sysfs_cache_index && sysfs_kind_numbered(desc->kind) ?
+            (unsigned long) sysfs_numbered_count(node, desc->kind) :
+            (unsigned long) sysfs_node_multiplicity(desc->kind);
         if (remaining >= count) {
             remaining -= count;
             continue;
@@ -3049,7 +3249,7 @@ static int sysfs_readdir(struct fd *fd, struct dir_entry *entry) {
             if (n < 0)
                 return 0; // unplugged since it was counted
             child = sysfs_node_make(desc->kind, n, node.index);
-        } else if (desc->kind == sysfs_cache_index)
+        } else if (sysfs_kind_numbered(desc->kind))
             child = sysfs_node_make(desc->kind, node.cpu, (int) remaining);
         else
             child = sysfs_node_make(desc->kind, node.cpu, node.index);

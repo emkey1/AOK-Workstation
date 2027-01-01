@@ -89,6 +89,8 @@ static int net_iface_snapshot_(struct net_namespace *net_ns, struct net_iface_st
                 (vifs[i].up ? IFF_UP : 0) | (vifs[i].lower_up ? IFF_RUNNING : 0);
             iface->index = (unsigned) vifs[i].index;
             iface->peer_index = vifs[i].kind == NET_VIF_VETH ? (unsigned) vifs[i].peer_index : 0;
+            iface->master_index = (unsigned) vifs[i].master_index;
+            iface->bridge = vifs[i].kind == NET_VIF_BRIDGE;
             iface->mtu = vifs[i].mtu;
             memcpy(iface->mac, vifs[i].mac, sizeof(iface->mac));
             iface->has_mac = true;

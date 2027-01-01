@@ -796,8 +796,14 @@ static struct fd *procns_openat(const char *link, int flags) {
         fd_close(fd);
         return ERR_PTR(_ENOTDIR);
     }
-    if (!(flags & O_PATH_))
+    if (!(flags & O_PATH_)) {
+        // (nsfs marks its files immutable, and that refuses a writer first.)
+        if (flags & (O_WRONLY_ | O_RDWR_ | O_TRUNC_)) {
+            fd_close(fd);
+            return ERR_PTR(_EPERM);
+        }
         return fd;
+    }
     // O_PATH alone follows the link, to a handle on the namespace.
     return opath_held_fd_create(fd, flags);
 }
@@ -885,6 +891,8 @@ static struct fd *generic_open_tmpfile(struct fd *at, const char *path_raw, int 
         err = access_check_file(&stat, AC_W | AC_X, mount, path, NULL);
     if (err >= 0 && ops == NULL)
         err = _EOPNOTSUPP;
+    if (err >= 0)
+        err = mount_create_refused(mount);
     if (err >= 0)
         err = landlock_check_open(rights, S_IFREG, flags & ~O_TRUNC_);
     struct fd *fd = err < 0 ? ERR_PTR(err) : ops->open(mount, path, flags, mode);
@@ -1049,6 +1057,8 @@ again:
                 }
                 struct statbuf parent_stat;
                 int perr = mount_stat_owner(mount, parent, &parent_stat);
+                if (perr >= 0)
+                    perr = mount_create_refused(mount);
                 if (perr >= 0)
                     perr = access_check_file(&parent_stat, AC_W | AC_X, mount, parent, NULL);
                 if (perr >= 0 && !(rights & LANDLOCK_FS_MAKE_REG_))

@@ -1537,7 +1537,41 @@ static int sock_arp_ioctl(struct net_namespace *ns, int cmd, struct arpreq_ *req
     return 0;
 }
 
+// brctl's: a bridge made or taken away by its name, and a link made a port of one or
+// not by its number.
+static int sock_bridge_ioctl(struct net_namespace *ns, int cmd, const struct ifreq_ *ifreq) {
+    char name[IFNAMSIZ_ + 1] = "";
+    memcpy(name, ifreq->ifr_name, IFNAMSIZ_ - 1);
+    if (!ns_capable(ns != NULL ? ns->user_ns : NULL, CAP_NET_ADMIN_))
+        return _EPERM;
+    if (cmd == SIOCBRADDBR_) {
+        const int err = name[0] == '\0' ? _EINVAL : net_vif_create(ns, NET_VIF_BRIDGE, name, NULL, NULL);
+        return err < 0 ? err : 0;
+    }
+    struct net_vif_info bridge, port;
+    const bool lo = strcmp(name, "lo") == 0;
+    const bool found = !lo && net_vif_get(ns, 0, name, &bridge) == 0;
+    const bool other = lo || (!found && ns == NULL && host_ifindex_by_name(name) != 0);
+    if (cmd == SIOCBRDELBR_)
+        return other ? _EPERM : !found ? _ENXIO : bridge.kind != NET_VIF_BRIDGE ? _EPERM : bridge.up ? _EBUSY :
+            net_vif_delete(ns, bridge.index);
+    if (!found)
+        return other ? _EOPNOTSUPP : _ENODEV;
+    if (bridge.kind != NET_VIF_BRIDGE)
+        return _EOPNOTSUPP;
+    if (net_vif_get(ns, ifreq->ifr_ifru.ifindex, NULL, &port) != 0 || ifreq->ifr_ifru.ifindex == 0)
+        return _EINVAL;
+    if (cmd == SIOCBRADDIF_ && port.master_index != 0)
+        return _EBUSY;
+    if (cmd == SIOCBRDELIF_ && port.master_index != bridge.index)
+        return _EINVAL;
+    return net_vif_change(ns, port.index, &(struct net_vif_change) {.up = -1, .set_master = true,
+        .master = cmd == SIOCBRADDIF_ ? bridge.index : 0});
+}
+
 static int sock_ioctl(struct fd *fd, int cmd, void *arg) {
+    if (cmd == SIOCBRADDBR_ || cmd == SIOCBRDELBR_ || cmd == SIOCBRADDIF_ || cmd == SIOCBRDELIF_)
+        return sock_bridge_ioctl(fd->socket.net_ns, cmd, arg);
     if ((cmd == SIOCSARP_ || cmd == SIOCDARP_ || cmd == SIOCGARP_) && fd->socket.domain == AF_INET_)
         return sock_arp_ioctl(fd->socket.net_ns, cmd, arg);
     if (cmd == SIOCGSKNS_) {
@@ -1700,6 +1734,10 @@ static ssize_t sock_ioctl_size(int cmd) {
             return sizeof(struct arpreq_);
         case SIOCGSKNS_:
             return 0;   // no argument; the answer is the returned descriptor
+        case SIOCBRADDBR_: case SIOCBRDELBR_:
+            return IFNAMSIZ_;
+        case SIOCBRADDIF_: case SIOCBRDELIF_:
+            return task_is_64bit(current) ? IFREQ_SIZE_64_ : IFREQ_SIZE_32_;
         case SIOCOUTQ_:
         case SIOCOUTQNSD_:
         case SIOCATMARK_:
