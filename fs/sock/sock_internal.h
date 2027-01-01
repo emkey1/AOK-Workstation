@@ -986,6 +986,11 @@ int unix_seqpacket_queued_bytes(struct fd *sock);
 void unix_seqpacket_discard_queue(struct fd *sock);
 void unix_dgram_discard_queue(struct fd *sock);
 void unix_dgram_repoint(struct fd *sock, const char *path);
+// For a saved session: its number here, and whose it is; the number of the one it is
+// connected to, or 0; and back again.
+bool unix_listener_ckpt(const struct fd *sock, uint32_t *id, struct ucred_ *cred);
+uint32_t unix_dgram_ckpt_peer(const struct fd *sock);
+void unix_listener_restore(struct fd *sock, const struct ucred_ *cred);
 int sock_host_backlog(int domain, int backlog);
 void sock_init_emulation_defaults(struct fd *fd);
 // msg.c: a guest's control messages. The parse is false for one that is not whole.

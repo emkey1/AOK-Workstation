@@ -395,12 +395,24 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
             out->state = SOCK_CKPT_HUNGUP;
             return 0;
         }
+        struct ucred_ cred;
+        uint32_t id;
+        if (unix_listener_ckpt(sock, &id, &cred)) {
+            out->cred_pid = cred.pid;
+            out->cred_uid = cred.uid;
+            out->cred_gid = cred.gid;
+            out->dgram_id = sock_is_unix_dgram(sock) ? id : 0;
+        }
+        if (sock_is_unix_dgram(sock) && sock->socket.dgram_peer_set) {
+            out->dgram_set = 1;
+            out->dgram_peer = unix_dgram_ckpt_peer(sock);
+        }
     }
     // Connected: the far end is a process somewhere else, which will not be
     // there on the way back.
     char peer[SOCK_CKPT_ADDR_MAX];
     socklen_t peer_len = sizeof(peer);
-    if (getpeername(sock->real_fd, (struct sockaddr *) peer, &peer_len) == 0) {
+    if (!out->dgram_set && getpeername(sock->real_fd, (struct sockaddr *) peer, &peer_len) == 0) {
         out->state = SOCK_CKPT_HUNGUP;
         return 0;
     }
@@ -417,9 +429,9 @@ int sock_ckpt_describe(struct fd *sock, struct sock_ckpt_desc *out) {
     if (sock->socket.domain == AF_LOCAL_) {
         size_t name_len = sock->socket.unix_name_len;
         if (name_len == 0 || name_len > sizeof(out->addr)) {
-            // Never bound (a client socket), or a name too long to be one we
-            // wrote. Nothing to put back.
-            out->state = SOCK_CKPT_HUNGUP;
+            // Never bound, and not connected either, or by name alone; or a name
+            // too long to be one we wrote.
+            out->state = name_len == 0 ? SOCK_CKPT_FRESH : SOCK_CKPT_HUNGUP;
             return 0;
         }
         memcpy(out->addr, sock->socket.unix_name, name_len);
@@ -610,10 +622,57 @@ static struct fd *sock_ckpt_enter_parent(const char *at) {
     return was;
 }
 
+// Local datagram sockets on the way back, by the numbers they had: one is connected to
+// another that may come later, and may be connected to it in turn.
+static struct ckpt_dgram {
+    struct fd *fd;
+    uint32_t id, peer;
+    bool set;
+} *ckpt_dgrams;
+static size_t ckpt_dgram_count;
+
+static void sock_ckpt_named_back(struct fd *fd, const struct sock_ckpt_desc *desc) {
+    if (desc->nonblock) {
+        int flags = fcntl(fd->real_fd, F_GETFL);
+        if (flags >= 0)
+            fcntl(fd->real_fd, F_SETFL, flags | O_NONBLOCK);
+    }
+    if (desc->state == SOCK_CKPT_LISTEN || desc->dgram_id != 0) {
+        struct ucred_ cred = {.pid = desc->cred_pid, .uid = desc->cred_uid, .gid = desc->cred_gid};
+        unix_listener_restore(fd, &cred);
+    }
+    if (desc->dgram_id == 0 && !desc->dgram_set)
+        return;
+    struct ckpt_dgram *more = realloc(ckpt_dgrams, (ckpt_dgram_count + 1) * sizeof(*more));
+    if (more == NULL)
+        return;
+    ckpt_dgrams = more;
+    more[ckpt_dgram_count++] = (struct ckpt_dgram) {fd, desc->dgram_id, desc->dgram_peer, desc->dgram_set != 0};
+}
+
+void sock_ckpt_dgrams_meet(bool meet) {
+    for (size_t i = 0; meet && i < ckpt_dgram_count; i++) {
+        if (!ckpt_dgrams[i].set)
+            continue;
+        struct sockaddr_un at = {0};
+        socklen_t len = sizeof(at);
+        size_t k = 0;
+        while (k < ckpt_dgram_count && (ckpt_dgrams[i].peer == 0 || ckpt_dgrams[k].id != ckpt_dgrams[i].peer))
+            k++;
+        if (k == ckpt_dgram_count || getsockname(ckpt_dgrams[k].fd->real_fd, (struct sockaddr *) &at, &len) < 0 ||
+                connect(ckpt_dgrams[i].fd->real_fd, (struct sockaddr *) &at, len) < 0)
+            at.sun_path[0] = '\0';      // (to one that is no more: the first send says so)
+        unix_dgram_repoint(ckpt_dgrams[i].fd, at.sun_path);
+    }
+    free(ckpt_dgrams);
+    ckpt_dgrams = NULL;
+    ckpt_dgram_count = 0;
+}
+
 static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, const char *at, int *err) {
     int real_domain = sock_family_to_real((int) desc->domain);
     int real_type = sock_type_to_real((int) desc->type, (int) desc->protocol);
-    if (real_domain < 0 || real_type < 0 || desc->addr_len == 0 ||
+    if (real_domain < 0 || real_type < 0 || (desc->addr_len == 0 && desc->state != SOCK_CKPT_FRESH) ||
             desc->addr_len > sizeof(desc->addr))
         return sock_ckpt_hungup_fd(desc, err);
 
@@ -631,6 +690,10 @@ static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, cons
         close(s);
         *err = _ENOMEM;
         return NULL;
+    }
+    if (desc->state == SOCK_CKPT_FRESH) {
+        sock_ckpt_named_back(fd, desc);
+        return fd;
     }
 
     char path[UNIX_NAME_MAX_ + 1];
@@ -720,11 +783,7 @@ static struct fd *sock_ckpt_rebuild_unix(const struct sock_ckpt_desc *desc, cons
         fd->sockrestart.backlog = (int) desc->backlog;
         sockrestart_begin_listen(fd);
     }
-    if (desc->nonblock) {
-        int flags = fcntl(s, F_GETFL);
-        if (flags >= 0)
-            fcntl(s, F_SETFL, flags | O_NONBLOCK);
-    }
+    sock_ckpt_named_back(fd, desc);
     return fd;
 }
 
@@ -828,6 +887,22 @@ static void sock_ckpt_nonblock_end(int real_fd, int old) {
         fcntl(real_fd, F_SETFL, old);
 }
 
+static int sock_ckpt_requeue_by(int from, int to, const char *blob, size_t len);
+
+// A host socket that sends to this one's name. (Who a datagram is from is in it.)
+static int sock_ckpt_to_itself(struct fd *sock) {
+    struct sockaddr_un at = {0};
+    socklen_t len = sizeof(at);
+    if (getsockname(sock->real_fd, (struct sockaddr *) &at, &len) < 0 || at.sun_path[0] == '\0')
+        return -1;
+    const int s = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (s >= 0 && connect(s, (struct sockaddr *) &at, len) < 0) {
+        close(s);
+        return -1;
+    }
+    return s;
+}
+
 char *sock_ckpt_queued(struct fd *sock, size_t *len) {
     *len = 0;
     if (sock->real_fd < 0)
@@ -875,15 +950,20 @@ char *sock_ckpt_queued(struct fd *sock, size_t *len) {
         free(buf);
     } else {
         // Datagrams cannot be peeked past the first, so the queue is drained
-        // and every message sent straight back from the peer, in order --
-        // which needs the peer. Without one, it is left alone and not carried.
+        // and every message sent straight back from the peer, in order, or to its
+        // own name. With neither, it is left alone and not carried.
         // No FIONREAD gate: it counts bytes, and a zero-length datagram is a
         // message too.
-        if (peer_fd < 0)
+        int own_fd = -1;
+        if (peer_fd < 0 && (!sock_is_unix_dgram(sock) || (own_fd = sock_ckpt_to_itself(sock)) < 0))
             return NULL;
+        const int back_fd = own_fd >= 0 ? own_fd : peer_fd;
         char *msg = malloc(65536);
-        if (msg == NULL)
+        if (msg == NULL) {
+            if (own_fd >= 0)
+                close(own_fd);
             return NULL;
+        }
         int old_flags = sock_ckpt_nonblock(sock->real_fd);
         for (;;) {
             ssize_t n = recv(sock->real_fd, msg, 65536, MSG_DONTWAIT);
@@ -898,10 +978,10 @@ char *sock_ckpt_queued(struct fd *sock, size_t *len) {
             SOCK_CKPT_PUT(msg, (size_t) n);
             if (oom) {
                 used = before;
-                int of = sock_ckpt_nonblock(peer_fd);
-                sock_ckpt_requeue(peer, blob, used);
-                send(peer_fd, msg, (size_t) n, 0);
-                sock_ckpt_nonblock_end(peer_fd, of);
+                int of = sock_ckpt_nonblock(back_fd);
+                sock_ckpt_requeue_by(back_fd, sock->real_fd, blob, used);
+                send(back_fd, msg, (size_t) n, 0);
+                sock_ckpt_nonblock_end(back_fd, of);
                 used = 0;
                 break;
             }
@@ -911,9 +991,11 @@ char *sock_ckpt_queued(struct fd *sock, size_t *len) {
         if (oom)
             printk("WARNING: checkpoint: out of memory reading a socket's "
                    "datagrams; they are not carried, and are now out of order\n");
-        else if (sock_ckpt_requeue(peer, blob, used) < 0)
+        else if (sock_ckpt_requeue_by(back_fd, sock->real_fd, blob, used) < 0)
             printk("WARNING: checkpoint: could not put a socket's datagrams back "
                    "after reading them\n");
+        if (own_fd >= 0)
+            close(own_fd);
     }
     if (oom) {
         free(blob);
@@ -928,18 +1010,14 @@ char *sock_ckpt_queued(struct fd *sock, size_t *len) {
 // the other end. A queue that held these bytes once has room for them, but a
 // fresh pair's buffers are the host's defaults, so a full one is grown once
 // to the size of the whole queue before giving up.
-static bool sock_ckpt_grow_buffers(struct fd *from_peer, size_t len) {
+static bool sock_ckpt_grow_buffers(int from, int to_fd, size_t len) {
     int want = len + 4096 > INT_MAX ? INT_MAX : (int) (len + 4096);
     bool grew = false;
     int cur = 0;
     socklen_t cl = sizeof(cur);
-    if (getsockopt(from_peer->real_fd, SOL_SOCKET, SO_SNDBUF, &cur, &cl) == 0 && cur < want &&
-            setsockopt(from_peer->real_fd, SOL_SOCKET, SO_SNDBUF, &want, sizeof(want)) == 0)
+    if (getsockopt(from, SOL_SOCKET, SO_SNDBUF, &cur, &cl) == 0 && cur < want &&
+            setsockopt(from, SOL_SOCKET, SO_SNDBUF, &want, sizeof(want)) == 0)
         grew = true;
-    lock(&peer_lock, 0);
-    struct fd *to = from_peer->socket.unix_peer;
-    int to_fd = to != NULL ? to->real_fd : -1;
-    unlock(&peer_lock);
     cl = sizeof(cur);
     if (to_fd >= 0 && getsockopt(to_fd, SOL_SOCKET, SO_RCVBUF, &cur, &cl) == 0 && cur < want &&
             setsockopt(to_fd, SOL_SOCKET, SO_RCVBUF, &want, sizeof(want)) == 0)
@@ -950,9 +1028,26 @@ static bool sock_ckpt_grow_buffers(struct fd *from_peer, size_t len) {
 int sock_ckpt_requeue(struct fd *from_peer, const char *blob, size_t len) {
     if (from_peer == NULL || from_peer->real_fd < 0)
         return _EBADF;
+    lock(&peer_lock, 0);
+    struct fd *to = from_peer->socket.unix_peer;
+    int to_fd = to != NULL ? to->real_fd : -1;
+    unlock(&peer_lock);
+    return sock_ckpt_requeue_by(from_peer->real_fd, to_fd, blob, len);
+}
+
+int sock_ckpt_requeue_named(struct fd *sock, const char *blob, size_t len) {
+    const int from = sock_is_unix_dgram(sock) ? sock_ckpt_to_itself(sock) : -1;
+    if (from < 0)
+        return _ENOTCONN;
+    const int err = sock_ckpt_requeue_by(from, sock->real_fd, blob, len);
+    close(from);
+    return err;
+}
+
+static int sock_ckpt_requeue_by(int from, int to, const char *blob, size_t len) {
     bool grown = false;
     int err = 0;
-    int old_flags = sock_ckpt_nonblock(from_peer->real_fd);
+    int old_flags = sock_ckpt_nonblock(from);
     size_t at = 0;
     while (at + sizeof(uint32_t) <= len) {
         uint32_t mlen;
@@ -964,14 +1059,14 @@ int sock_ckpt_requeue(struct fd *from_peer, const char *blob, size_t len) {
         }
         size_t sent = 0;
         do {
-            ssize_t n = send(from_peer->real_fd, blob + at + sent, mlen - sent,
+            ssize_t n = send(from, blob + at + sent, mlen - sent,
                              MSG_DONTWAIT);
             if (n < 0) {
                 if (errno == EINTR)
                     continue;
                 if ((errno == EAGAIN || errno == ENOBUFS) && !grown) {
                     grown = true;
-                    if (sock_ckpt_grow_buffers(from_peer, len))
+                    if (sock_ckpt_grow_buffers(from, to, len))
                         continue;
                 }
                 err = errno_map();
@@ -983,7 +1078,7 @@ int sock_ckpt_requeue(struct fd *from_peer, const char *blob, size_t len) {
             break;
         at += mlen;
     }
-    sock_ckpt_nonblock_end(from_peer->real_fd, old_flags);
+    sock_ckpt_nonblock_end(from, old_flags);
     return err;
 }
 

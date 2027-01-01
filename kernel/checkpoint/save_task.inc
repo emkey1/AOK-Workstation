@@ -57,11 +57,12 @@ static int ckpt_describe_fd(struct ckpt_saved_fd *s) {
     if (s->kind == CKPT_FD_SOCKET &&
             (ret = sock_ckpt_describe(s->fd, &s->sock)) < 0)
         return ret;
-    // A connected local pair's queue travels with it, the way a pipe's
+    // A connected local pair's queue, or that of a local datagram socket with
+    // a name, travels with it, the way a pipe's
     // leftover bytes do: `offset` says how many follow the record.
     if (s->kind == CKPT_FD_SOCKET) {
         s->offset = 0;
-        if (s->sock.state == SOCK_CKPT_PAIR) {
+        if (s->sock.state == SOCK_CKPT_PAIR || s->sock.dgram_id != 0) {
             size_t qlen = 0;
             s->pipe_bytes = sock_ckpt_queued(s->fd, &qlen);
             s->pipe_len = s->pipe_bytes != NULL ? qlen : 0;

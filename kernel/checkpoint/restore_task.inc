@@ -238,7 +238,7 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
     }
 
     if (cf.kind == CKPT_FD_SOCKET) {
-        // A pair's queued messages come first, then the description.
+        // What was queued comes first, then the description.
         char *queued = NULL;
         if (cf.offset > (16u << 20)) { err = _EINVAL; return err; }
         if (cf.offset != 0) {
@@ -312,6 +312,11 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
             current->fs->root = own_root;
             if (root != NULL && !IS_ERR(root))
                 fd_close(root);
+            const int qerr = queued == NULL || sock == NULL ? 0 :
+                sock_ckpt_requeue_named(sock, queued, (size_t) cf.offset);
+            if (qerr < 0)
+                printk("WARNING: checkpoint: pid %u fd %u: what was sent to it could "
+                       "not be put back (%d)\n", rec->pid, cf.fd, -qerr);
         }
         free(queued);
         if (sock == NULL) {
@@ -1856,6 +1861,7 @@ static int ckpt_restore_locked(const char *host_path) {
     ckpt_mounts_put_back(&mounts_in, true, false);
     mounts_put_back_ids();
     ckpt_restore_pending_ttys(&st);
+    sock_ckpt_dgrams_meet(true);
     if ((err = ckpt_restore_epoll_regs(f, &h, &st)) < 0)
         goto out;
     ckpt_restore_pidfds(&st);
@@ -2027,6 +2033,7 @@ out:
             if (!st.sockpairs[i].claimed[e] && st.sockpairs[i].end[e] != NULL)
                 fd_close(st.sockpairs[i].end[e]);
     free(st.sockpairs);
+    sock_ckpt_dgrams_meet(false);
     for (uint32_t i = 0; i < st.pending_tty_count; i++)
         free(st.pending_ttys[i].path);
     free(st.pending_ttys);

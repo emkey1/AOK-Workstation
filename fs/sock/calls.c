@@ -766,7 +766,7 @@ void unix_listener_unregister(struct fd *sock) {
     unlock(&unix_listener_lock);
 }
 
-static void unix_listener_register(struct fd *sock) {
+static void unix_listener_register_as(struct fd *sock, const struct ucred_ *cred) {
     if (sock->socket.domain != AF_LOCAL_)
         return;
     struct sockaddr_un addr = {};
@@ -780,7 +780,7 @@ static void unix_listener_register(struct fd *sock) {
         return;
     entry->sock = sock;
     memcpy(entry->path, addr.sun_path, sizeof(entry->path) - 1);
-    fill_cred(&entry->cred);
+    entry->cred = *cred;
     entry->name_len = sock->socket.unix_name_len;
     memcpy(entry->name, sock->socket.unix_name, entry->name_len);
     lock(&unix_listener_lock, 0);
@@ -789,6 +789,38 @@ static void unix_listener_register(struct fd *sock) {
     list_add(&unix_listeners, &entry->link);
     unix_dgram_choose_locked(sock, sock->socket.dgram_peer_set);
     unlock(&unix_listener_lock);
+}
+
+static void unix_listener_register(struct fd *sock) {
+    struct ucred_ cred;
+    fill_cred(&cred);
+    unix_listener_register_as(sock, &cred);
+}
+
+bool unix_listener_ckpt(const struct fd *sock, uint32_t *id, struct ucred_ *cred) {
+    lock(&unix_listener_lock, 0);
+    const struct unix_listener_cred *entry = unix_listener_of_locked(sock);
+    if (entry != NULL) {
+        *id = entry->id;
+        *cred = entry->cred;
+    }
+    unlock(&unix_listener_lock);
+    return entry != NULL;
+}
+
+uint32_t unix_dgram_ckpt_peer(const struct fd *sock) {
+    uint32_t id = 0;
+    lock(&unix_listener_lock, 0);
+    struct unix_listener_cred *entry;
+    list_for_each_entry(&unix_listeners, entry, link)
+        if (entry->id == sock->socket.dgram_peer_id)
+            id = entry->id;
+    unlock(&unix_listener_lock);
+    return id;
+}
+
+void unix_listener_restore(struct fd *sock, const struct ucred_ *cred) {
+    unix_listener_register_as(sock, cred);
 }
 
 // How many local datagram sockets no longer read. Each send looks for its receiver

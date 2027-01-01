@@ -139,6 +139,10 @@ struct sock_ckpt_desc {
     uint32_t shut;          // fd->socket.shut, an AF_LOCAL one's
     uint32_t peer_left, peer_left_len;
     uint8_t peer_left_name[108];
+
+    // An AF_LOCAL datagram socket's number, if it has a name, and that of the one it is
+    // connected to; `dgram_set` with no peer is connected to one that has closed.
+    uint32_t dgram_id, dgram_peer, dgram_set;
 };
 
 // Fill *out from a socket that is frozen. Returns 0, or a negative errno if
@@ -160,6 +164,11 @@ void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc)
 // sock_ckpt_apply_pair_end as its own record is read.
 int sock_ckpt_rebuild_pair(const struct sock_ckpt_desc *desc,
                            struct fd **end0, struct fd **end1);
+// Once every socket is back: local datagram sockets are connected to whom they were to.
+// Or, with false, that is given up.
+void sock_ckpt_dgrams_meet(bool connect);
+// What waited at a local datagram socket with a name.
+int sock_ckpt_requeue_named(struct fd *sock, const char *blob, size_t len);
 void sock_ckpt_apply_pair_end(struct fd *sock, const struct sock_ckpt_desc *desc);
 // SOCK_CKPT_PAIR: what is queued to be READ at this end, as a sequence of
 // [uint32 length][bytes] messages -- one for a stream, one per datagram -- and

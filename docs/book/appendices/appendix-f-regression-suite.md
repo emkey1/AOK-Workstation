@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-933 C programs in `tests/manual/`, of which **866 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+934 C programs in `tests/manual/`, of which **866 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -114,6 +114,7 @@ does not say what it is for.
 | `checkpoint_timers.c` | — | checkpoint_timers.c -- timers, pending signals and interrupted sleeps across a checkpoint. Driven by checkpoint_timers.sh. |
 | `checkpoint_tty_descriptions.c` | — | checkpoint_tty_descriptions.c -- descriptors on a terminal, across a checkpoint. Driven by checkpoint_tty_descriptions.sh. |
 | `checkpoint_tun.c` | — | A tun of the machine's own network after a checkpoint and a restore: the descriptor still has its interface, which has its addresses, routes and... |
+| `checkpoint_unix_names.c` | — | checkpoint_unix_names.c -- local sockets that know each other by name, across a saved session: a datagram socket connected to one with a name,... |
 | `chroot_dotdot.c` | yes | `..` at a process's root is the root: no walk leaves a chroot upward. |
 | `chroot_getcwd.c` | yes | chroot() rebases getcwd() to the process root (Linux semantics). |
 | `chroot_mountinfo.c` | yes | /proc/{self,<pid>}/mountinfo and /proc/mounts are relative to the task's root (Linux semantics). |

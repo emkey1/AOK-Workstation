@@ -173,3 +173,8 @@
 - **Unix datagram sockets follow Linux where one is connected.** It takes messages from
   its peer alone, and can still send to others by name; when it turns to another peer, or
   finds its own gone, what was waiting is thrown away and the old peer is told.
+- **Programs that talk over named local datagram sockets go on after a resume.** They lost
+  each other: one that logs or reports to a service that way got an error, or nothing, until
+  it was started again, and what a service had yet to read was gone. A program that had made
+  a local socket and not used it yet can use it after a resume too, and a program that
+  connects to a service then can ask whose it is.
