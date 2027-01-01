@@ -450,11 +450,9 @@ static bool point_is_under(const char *point, const char *base, size_t base_len)
 // caller's root is mounted. A container started from inside a chroot -- Podman
 // in a native root's companion -- needs that.
 //
-// The caller's root and working directory move to the new root where they
-// were the old one, as Linux's chroot_fs_refs does for it. (Linux does that
-// for every process in the namespace; other processes here keep the old
-// root, now at put_old, until they chroot. A sandbox pivots before it has
-// anyone else in it.)
+// Every process's root and working directory move to the new root where they
+// were the old one (fs_move_all), so that the pivot_root command moves the
+// shell that ran it.
 int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
     struct mnt_namespace *ns = mnt_ns_current();
     // The initial namespace's root is the machine's: the app's own paths
@@ -684,6 +682,15 @@ int mnt_ns_pivot_root(const char *new_root, const char *put_old) {
     free(listed);
     free(under_new);
     proc_mountinfo_notify_changed();
+
+    // Everyone else who was at the old root, while the caller still is.
+    lock(&current->fs->lock, 0);
+    struct fd *old_root = current->fs->root != NULL ? fd_retain(current->fs->root) : NULL;
+    unlock(&current->fs->lock);
+    if (old_root != NULL) {
+        fs_move_all(old_root, root_fd);
+        fd_close(old_root);
+    }
 
     // The caller's root was the old root: it is the new one now. So is its
     // working directory, if that was the old root too.

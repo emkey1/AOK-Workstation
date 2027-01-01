@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-955 C programs in `tests/manual/`, of which **886 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+956 C programs in `tests/manual/`, of which **887 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -349,6 +349,7 @@ does not say what it is for.
 | `mount_flags.c` | yes | mount_flags.c — self-checking regression lock for the mount(2) flag work. Asserts the behavior AOK now implements: |
 | `mount_lazy_detached.c` | yes | A lazily unmounted mount is still what a cwd or a dirfd inside it reaches. |
 | `mount_list_calls.c` | yes | statmount and listmount (457, 458): a mount's details by its unique id, and the ids of the mounts below one. They do what reading... |
+| `mount_lookup_race.c` | yes | Path lookups in some processes while another moves the mounts they go through. |
 | `mount_over_open_dir.c` | yes | A directory that something is mounted over is still what a descriptor of it, and a working directory, lead into: crun copies what an image has in... |
 | `mount_propagation.c` | yes | Mount propagation: shared, slave, private and unbindable mounts. |
 | `mount_stdev.c` | yes | st_dev semantics for virtual filesystem mounts (tmpfs, proc, binds). |

@@ -1,4 +1,6 @@
+#include <string.h>
 #include "kernel/fs.h"
+#include "kernel/task.h"
 #include "fs/fd.h"
 
 struct fs_info *fs_info_new() {
@@ -55,4 +57,52 @@ void fs_info_release(struct fs_info *fs) {
         fd_close(fs->root);
         free(fs);
     }
+}
+
+// The same directory of the same mount: a bind mount of it elsewhere, or another
+// namespace's copy, is a different place.
+static bool same_place(struct fd *fd, struct fd *from, const char *from_path) {
+    char path[MAX_PATH];
+    return fd->mount == from->mount && generic_getpath(fd, path) >= 0 && strcmp(path, from_path) == 0;
+}
+
+static void fs_move(struct fs_info *fs, struct fd *from, const char *from_path, struct fd *to) {
+    struct fd **const places[] = {&fs->root, &fs->pwd};
+    for (int i = 0; i < 2; i++) {
+        lock(&fs->lock, 0);
+        struct fd *was = *places[i] != NULL ? fd_retain(*places[i]) : NULL;
+        unlock(&fs->lock);
+        if (was == NULL)
+            continue;
+        // Looked up outside the lock. One who has gone elsewhere since stays there.
+        if (same_place(was, from, from_path)) {
+            lock(&fs->lock, 0);
+            bool still = *places[i] == was;
+            if (still)
+                *places[i] = fd_retain(to);
+            unlock(&fs->lock);
+            if (still)
+                fd_close(was); // the reference that was fs's
+        }
+        fd_close(was);
+    }
+}
+
+void fs_move_all(struct fd *from, struct fd *to) {
+    char from_path[MAX_PATH];
+    struct task_snapshot all = {0};
+    if (generic_getpath(from, from_path) < 0 || task_snapshot_collect(&all, false) < 0)
+        return;
+    for (unsigned i = 0; i < all.count; i++) {
+        struct task *task = all.tasks[i];
+        if (!task_lock_unless_exiting(task))
+            continue;
+        struct fs_info *fs = task->fs != NULL && task->fs != current->fs ? fs_info_retain(task->fs) : NULL;
+        unlock(&task->general_lock);
+        if (fs == NULL)
+            continue;
+        fs_move(fs, from, from_path, to);
+        fs_info_release(fs);
+    }
+    task_snapshot_release(&all);
 }

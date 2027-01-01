@@ -29,6 +29,9 @@ struct fs_info *fs_info_copy(struct fs_info *fs);
 int fs_info_share(struct fs_info *fs);
 // A task's own reference goes. Before the task stops pointing at it.
 void fs_info_leave(struct fs_info *fs);
+// Every process but the caller whose root, or working directory, is the
+// directory `from` has it be `to` instead (pivot_root; Linux's chroot_fs_refs).
+void fs_move_all(struct fd *from, struct fd *to);
 void fs_info_release(struct fs_info *fs);
 
 void fs_chdir(struct fs_info *fs, struct fd *pwd);
@@ -478,6 +481,9 @@ const char *mount_listed_point(const struct mount *mount);
 
 // returns a reference, which must be released
 struct mount *mount_find(char *path);
+// And how much of `path` was its point as it was found: the mount can be moved,
+// or lazily unmounted, once this returns, and its point is another then.
+struct mount *mount_find_len(char *path, size_t *point_len);
 void mount_retain(struct mount *mount);
 void mount_release(struct mount *mount);
 void mount_release_locked(struct mount *mount); // for a caller holding mounts_lock

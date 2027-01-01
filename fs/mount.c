@@ -138,6 +138,10 @@ static bool mount_scope_admits(const struct mount *mount) {
 }
 
 struct mount *mount_find(char *path) {
+    return mount_find_len(path, NULL);
+}
+
+struct mount *mount_find_len(char *path, size_t *point_len) {
     assert(path_is_normalized(path));
     // A scoped mount (struct mount's scope) is for the tasks of one root.
     // The first one this path lands on is checked against the caller; if the
@@ -165,6 +169,8 @@ again:
         return NULL;
     }
     mount->refcount++;
+    if (point_len != NULL)
+        *point_len = mount->point_len;
     unlock(&mounts_lock);
     if (mount->scope != NULL && !mount_scope_admits(mount)) {
         mount_release(mount);

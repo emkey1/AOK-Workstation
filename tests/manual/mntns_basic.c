@@ -32,6 +32,10 @@
 //                stacked on top, is where no lookup goes), getcwd says "/",
 //                and then the unmount takes the old root and leaves the new
 //                one's tree
+//   others       pivot_root moves every process that was at the old root, its
+//                root and its working directory each by itself: not one that
+//                is elsewhere in the old root, chrooted, or in another
+//                namespace. (So pivot_root(8) in a script moves the shell.)
 //   in a chroot  the caller's root, a mount below the namespace's own, is what
 //                is replaced (EINVAL if it is not a mount point)
 //   move         MS_MOVE takes what is mounted in a mount along with it, and
@@ -50,6 +54,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -466,6 +471,91 @@ static void case_pivot_dot(void) {
     wait_ok(pid, "pivot_root(\".\", \".\")");
 }
 
+// What another process finds itself at once someone else has pivoted.
+enum { AT_ROOT, IN_OLD, IN_NEW, CHROOTED, CHROOTED_AT_ROOT, OTHER_NS, WITNESSES };
+static const char *const witness_name[] = { "a process at the old root", "one elsewhere in the old root",
+    "one in the new root", "a chrooted one", "a chrooted one whose directory was the old root", "one in another namespace" };
+static void witness(int kind, const char *newroot, const char *jail, struct turn *t) {
+    const char *who = witness_name[kind];
+    turn_child(t);
+    if (kind == OTHER_NS)
+        CHILD_CHECK(unshare(CLONE_NEWNS) == 0, "unshare for %s failed", who);
+    CHILD_CHECK(chdir(kind == IN_OLD ? base : kind == IN_NEW ? newroot : "/") == 0, "chdir for %s failed", who);
+    if (kind == CHROOTED)
+        CHILD_CHECK(chdir(jail) == 0 && chroot(".") == 0, "chroot for %s failed", who);
+    if (kind == CHROOTED_AT_ROOT)
+        CHILD_CHECK(chroot(jail) == 0, "chroot for %s failed", who);
+    turn_go(t->to_parent[1]);
+    turn_wait(t->to_child[0]);
+    char cwd[256] = "";
+    bool got = getcwd(cwd, sizeof(cwd)) != NULL;
+    bool root_moved = kind == AT_ROOT || kind == IN_OLD || kind == IN_NEW;
+    CHILD_CHECK(exists("/marker") == root_moved, "%s: its root was %smoved", who, root_moved ? "not " : "");
+    bool here_new = kind == AT_ROOT || kind == IN_NEW || kind == CHROOTED_AT_ROOT;
+    CHILD_CHECK(exists("marker") == here_new, "%s: its working directory is %sthe new root", who, here_new ? "not " : "");
+    if (here_new && root_moved)
+        CHILD_CHECK(got && strcmp(cwd, "/") == 0, "%s: getcwd says \"%s\"", who, cwd);
+    if (kind == IN_OLD) {
+        char want[128];
+        snprintf(want, sizeof(want), "/old%s", base);
+        CHILD_CHECK(got && strcmp(cwd, want) == 0, "%s: getcwd says \"%s\", not \"%s\"", who, cwd, want);
+    }
+    if (kind == CHROOTED || kind == CHROOTED_AT_ROOT)
+        CHILD_CHECK(exists("/injail"), "%s lost its root", who);
+    if (kind == OTHER_NS)
+        CHILD_CHECK(exists("/etc") && exists("etc"), "%s lost its root", who);
+    _exit(0);
+}
+
+static void case_pivot_others(bool dot) {
+    char newroot[128], jail[128], path[200];
+    path_in(newroot, sizeof(newroot), dot ? "others.dot" : "others");
+    path_in(jail, sizeof(jail), "jail");
+    mkdir(newroot, 0755);
+    mkdir(jail, 0755);
+    snprintf(path, sizeof(path), "%s/injail", jail);
+    touch(path);
+    pid_t pid = fork();
+    if (pid == 0) {
+        CHILD_CHECK(unshare(CLONE_NEWNS) == 0, "unshare(CLONE_NEWNS) failed");
+        private_tree();
+        CHILD_CHECK(mount("mntns", newroot, "tmpfs", 0, NULL) == 0, "mount tmpfs for the new root failed");
+        snprintf(path, sizeof(path), "%s/marker", newroot);
+        CHILD_CHECK(touch(path) == 0, "cannot create a file in the new root");
+        snprintf(path, sizeof(path), "%s/old", newroot);
+        CHILD_CHECK(mkdir(path, 0755) == 0, "cannot make the directory for the old root");
+        struct turn turns[WITNESSES];
+        pid_t pids[WITNESSES];
+        bool ready = true;
+        for (int i = 0; i < WITNESSES; i++) {
+            pids[i] = 0;
+            if (dot && i == IN_OLD)
+                continue; // (it is out of reach once the old root is stacked)
+            turn_init(&turns[i]);
+            fflush(stdout);
+            if ((pids[i] = fork()) == 0)
+                witness(i, newroot, jail, &turns[i]);
+            turn_parent(&turns[i]);
+            ready &= turn_wait_child(&turns[i]) == 0;
+        }
+        CHILD_CHECK(ready, "a witness was not ready");
+        if (dot)
+            CHILD_CHECK(chdir(newroot) == 0 && syscall(SYS_pivot_root, ".", ".") == 0, "pivot_root(\".\", \".\") failed");
+        else
+            CHILD_CHECK(syscall(SYS_pivot_root, newroot, path) == 0, "pivot_root failed");
+        bool ok = true;
+        for (int i = 0; i < WITNESSES; i++) {
+            if (pids[i] == 0)
+                continue;
+            turn_done(&turns[i]);
+            int status = -1;
+            ok &= waitpid(pids[i], &status, 0) == pids[i] && status == 0;
+        }
+        _exit(ok ? 0 : 1);
+    }
+    wait_ok(pid, dot ? "pivot_root(\".\", \".\") and other processes" : "pivot_root and other processes");
+}
+
 // pivot_root from inside a chroot: the root that is replaced is the caller's,
 // which has to be a mount point. The rest of the namespace stays where it is.
 static void case_pivot_in_chroot(void) {
@@ -632,6 +722,8 @@ int main(void) {
     case_readonly_bind();
     case_pivot_root();
     case_pivot_dot();
+    case_pivot_others(false);
+    case_pivot_others(true);
     case_pivot_in_chroot();
     case_pivot_in_chroot_locked();
     case_move();

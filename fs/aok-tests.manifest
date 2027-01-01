@@ -498,6 +498,7 @@ proc_pagemap.c                 run
 mount_lazy_detached.c          run root
 mntns_basic.c                  run root
 mount_propagation.c            run
+mount_lookup_race.c            run root
 container_runtime_start.c      run
 opath_device.c                 run root
 opath_reopen.c                 run root

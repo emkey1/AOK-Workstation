@@ -971,6 +971,8 @@ struct fd *f_get(fd_t f);
 // Around a system call: what f_get found in between is let go of at the end.
 unsigned fd_hold_begin(void);
 void fd_hold_end(unsigned mark);
+// Hold `fd` till then. False outside a call: the caller takes its own reference.
+bool fd_hold_in_call(struct fd *fd);
 // The same for the working and root directories, with fs->lock held.
 struct fs_info;
 void fs_hold_fds(struct fs_info *fs);

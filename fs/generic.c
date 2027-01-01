@@ -628,13 +628,14 @@ struct mount *find_mount_and_trim_path_seen(char *path, int *mount_flags, int *s
         *mount_flags = 0;
     if (seen_bind != NULL)
         *seen_bind = NULL;
-    struct mount *mount = mount_find(path);
+    size_t point_len;
+    struct mount *mount = mount_find_len(path, &point_len);
     if (mount == NULL)
         return NULL;
     if (mount_flags != NULL)
         *mount_flags = mount->flags;
     char *dst = path;
-    const char *src = path + mount->point_len;
+    const char *src = path + point_len;
     while (*src != '\0')
         *dst++ = *src++;
     *dst = '\0';

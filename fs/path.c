@@ -525,6 +525,8 @@ int path_normalize(struct fd *at, const char *path, char *out, int flags) {
     return path_normalize_proc_link(at, path, out, flags, NULL);
 }
 
+static int path_normalize_from(struct fd *at, struct fd *root, const char *path, char *out, int flags, char *proc_link);
+
 int path_normalize_proc_link(struct fd *at, const char *path, char *out, int flags, char *proc_link) {
     if (proc_link != NULL)
         *proc_link = '\0';
@@ -541,7 +543,6 @@ int path_normalize_proc_link(struct fd *at, const char *path, char *out, int fla
     // start with root or cwd, depending on whether it starts with a slash
     lock(&current->fs->lock, 0);
     struct fd *root = current->fs->root;
-    fs_hold_fds(current->fs); // a thread sharing them may change directory
     // N_REALROOT: the caller's path is already fully normalized against the
     // real root (it may itself contain the chroot prefix); anchor absolute
     // resolution at the true root instead of the chroot.
@@ -565,7 +566,25 @@ int path_normalize_proc_link(struct fd *at, const char *path, char *out, int fla
         at = root;
     else if (at == AT_PWD)
         at = current->fs->pwd;
+    // Held: a thread that shares them may change directory meanwhile, and any
+    // process that pivots moves everyone's (fs_move_all).
+    struct fd *held_root = root != NULL && !fd_hold_in_call(root) ? fd_retain(root) : NULL;
+    // (A descriptor passed in is held by who passed it.)
+    const bool from_pwd = at != NULL && at == current->fs->pwd && at != root;
+    struct fd *held_pwd = from_pwd && !fd_hold_in_call(at) ? fd_retain(at) : NULL;
     unlock(&current->fs->lock);
+    int err = path_normalize_from(at, root, path, out, flags, proc_link);
+    if (held_root != NULL)
+        fd_close(held_root);
+    if (held_pwd != NULL)
+        fd_close(held_pwd);
+    return err;
+}
+
+// From the directory `at`, or the real root where that is NULL, in a process
+// whose root is `root`. The caller holds both.
+static int path_normalize_from(struct fd *at, struct fd *root, const char *path, char *out, int flags, char *proc_link) {
+    const bool absolute = path[0] == '/', in_root = (flags & (N_IN_ROOT | N_BENEATH)) != 0;
     char at_path[MAX_PATH];
     if (at != NULL) {
         int err = generic_getpath(at, at_path);

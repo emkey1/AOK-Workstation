@@ -420,12 +420,15 @@ static bool others_change(atomic_uint *refcount) {
 // Keep `fd` until the call ends. The caller holds the lock, or the mark, that
 // keeps it where it was found.
 static void fd_hold(struct fd *fd) {
+    fd_hold_in_call(fd); // (the kernel's own work, outside any call: as it was)
+}
+bool fd_hold_in_call(struct fd *fd) {
     if (!fd_holds.in_call)
-        return; // the kernel's own work, outside any call: as it was
+        return false;
     // A call mostly looks up the same one again.
     for (unsigned i = fd_holds.count, n = 0; i > 0 && n < 4; i--, n++)
         if (fd == (i <= FD_HOLDS_KEPT ? fd_holds.held[i - 1] : fd_holds.more[i - 1 - FD_HOLDS_KEPT]))
-            return;
+            return true;
     unsigned i = fd_holds.count;
     if (i < FD_HOLDS_KEPT) {
         fd_holds.held[i] = fd;
@@ -434,7 +437,7 @@ static void fd_hold(struct fd *fd) {
             unsigned room = fd_holds.room == 0 ? 64 : fd_holds.room * 2;
             struct fd **more = realloc(fd_holds.more, room * sizeof(*more));
             if (more == NULL)
-                return;
+                return false;
             fd_holds.more = more;
             fd_holds.room = room;
         }
@@ -442,11 +445,10 @@ static void fd_hold(struct fd *fd) {
     }
     fd_holds.count++;
     fd_retain(fd);
+    return true;
 }
 
 void fs_hold_fds(struct fs_info *fs) {
-    if (!others_change(&fs->refcount))
-        return;
     if (fs->root != NULL)
         fd_hold(fs->root);
     if (fs->pwd != NULL)
