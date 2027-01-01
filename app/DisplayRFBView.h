@@ -61,6 +61,9 @@ NS_ASSUME_NONNULL_BEGIN
 // subview left its height ambiguous, which silently broke touch delivery to
 // the rest of the view underneath it (2026-07-24).
 - (UIStackView *)accessoryKeyStack;
+// The key row while UIKit has it on screen above its keyboard, or alone at the
+// bottom; nil otherwise.
+@property (nonatomic, readonly, nullable) UIView *hostedAccessoryBar;
 
 - (instancetype)initWithFrame:(CGRect)frameRect;
 

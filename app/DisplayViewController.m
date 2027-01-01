@@ -239,6 +239,10 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
 - (void)presentDesktopRootMenuFromView:(UIView *)sourceView sourceRect:(CGRect)sourceRect;
 @end
 
+// The round menu button in the corner, and its distance from the edges and keys.
+static const CGFloat kMenuPipSize = 44.0;
+static const CGFloat kMenuPipMargin = 16.0;
+
 @implementation DisplayViewController {
     UIView *_toolbarCard;
     UILabel *_statusLabel;
@@ -459,16 +463,22 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
         [pip addTarget:self action:@selector(menuPipTapped:) forControlEvents:UIControlEventTouchUpInside];
         _menuPip = pip;
         [self.view addSubview:pip];
-        _menuPipBottomConstraint = [pip.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-16.0];
+        // Raised above the keys by -_placeMenuPipAbove:duration:.
+        _menuPipBottomConstraint = [pip.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-kMenuPipMargin];
         [NSLayoutConstraint activateConstraints:@[
-            [pip.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16.0],
+            [pip.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-kMenuPipMargin],
             _menuPipBottomConstraint,
-            [pip.widthAnchor constraintEqualToConstant:44.0],
-            [pip.heightAnchor constraintEqualToConstant:44.0],
+            [pip.widthAnchor constraintEqualToConstant:kMenuPipSize],
+            [pip.heightAnchor constraintEqualToConstant:kMenuPipSize],
         ]];
-        // (The pip's bottom anchor is re-targeted onto the accessory strip
-        // once that's set up below -- the strip is what actually occupies
-        // the bottom edge in standalone mode.)
+        for (NSNotificationName name in @[UIKeyboardWillShowNotification, UIKeyboardWillHideNotification,
+                                          UIKeyboardWillChangeFrameNotification])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(_keyboardWillMove:)
+                                                       name:name object:nil];
+        for (NSNotificationName name in @[UIKeyboardDidShowNotification, UIKeyboardDidHideNotification,
+                                          UIKeyboardDidChangeFrameNotification])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(_keyboardDidMove:)
+                                                       name:name object:nil];
     }
 
     [NSNotificationCenter.defaultCenter addObserver:self
@@ -603,12 +613,8 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
             // above) still extends past it to the true edge.
             [stack.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-6.0],
         ]];
-        if (_menuPip != nil) {
-            _menuPipBottomConstraint.active = NO;
-            _menuPipBottomConstraint = [_menuPip.bottomAnchor constraintEqualToAnchor:strip.topAnchor constant:-16.0];
-            _menuPipBottomConstraint.active = YES;
+        if (_menuPip != nil)
             [self.view bringSubviewToFront:_menuPip];
-        }
         [self _updateAccessoryPresentationMode];
         if (@available(iOS 14.0, *)) {
             NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -639,8 +645,7 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
 // own hide policy -- when a hardware keyboard is present AND the user asked
 // to hide extra keys with one attached. The zero-height constraint collapses
 // the strip's layout footprint too (a hidden view still occupies space under
-// Auto Layout), which also drops the pip back to the bottom corner since
-// it's anchored to the strip's top.
+// Auto Layout), and the menu button comes back down to the bottom corner.
 - (void)_updateAccessoryPresentationMode {
     if (_accessoryStrip == nil)
         return;
@@ -784,6 +789,8 @@ typedef NS_ENUM(NSInteger, DisplayConnectionState) {
         _lastDisplaySize = _displayView.bounds.size;
         [self _scheduleDesktopSizeRequest];
     }
+    // The strip has been laid out with the rest; the button follows it.
+    [self _placeMenuPipAboveKeys];
 }
 
 // The surface the desktop is sized for. While it is mirrored to an external
@@ -1357,10 +1364,68 @@ static void DisplayParkSession(Terminal *terminal, int pid, NSString *_Nullable 
     });
 }
 
-// (The old menuPipKeyboardDidSomething: keyboard-frame chasing is gone: the
-// pip is now anchored directly to the self-hosted accessory strip's top, and
-// the strip itself rides the keyboardLayoutGuide -- both follow the keyboard
-// automatically through plain Auto Layout, with no frame math to get wrong.)
+// The menu button stays above the keys by where they are on screen, and not by
+// the keyboardLayoutGuide, which was wrong in three ways (simulator, 2027-01-01):
+// on iOS 17 it leaves out a key row that is up by itself, which put the button
+// under it; on iOS 27, after the keyboard was hidden and shown again, it began
+// 76 points too low, with the same result; and on iOS 26 it stayed that much too
+// high once the keyboard had gone.
+- (void)_placeMenuPipAbove:(CGRect)keys duration:(NSTimeInterval)duration {
+    if (_menuPip == nil)
+        return;
+    CGFloat height = CGRectGetHeight(self.view.bounds);
+    CGRect corner = CGRectMake(CGRectGetMinX(_menuPip.frame), height - kMenuPipSize - kMenuPipMargin,
+                               kMenuPipSize, kMenuPipSize + kMenuPipMargin);
+    CGFloat raise = 0;
+    // A floating keyboard may leave the corner free, or reach to the top.
+    if (!CGRectIsEmpty(keys) && CGRectIntersectsRect(keys, corner))
+        raise = MIN(height - CGRectGetMinY(keys),
+                    height - self.view.safeAreaInsets.top - kMenuPipSize - 2 * kMenuPipMargin);
+    CGFloat constant = -(MAX(raise, 0) + kMenuPipMargin);
+    if (fabs(_menuPipBottomConstraint.constant - constant) < 0.5)
+        return;
+    _menuPipBottomConstraint.constant = constant;
+    if (duration > 0)
+        [UIView animateWithDuration:duration animations:^{ [self.view layoutIfNeeded]; }];
+}
+
+// Where the keys are now: our own strip, or the row UIKit is hosting.
+- (void)_placeMenuPipAboveKeys {
+    CGRect keys = CGRectNull;
+    UIView *bar = _displayView.hostedAccessoryBar;
+    UIScreen *screen = self.view.window.screen;
+    if (_accessoryStrip != nil && !_accessoryStrip.hidden)
+        keys = _accessoryStrip.frame;
+    else if (bar != nil && screen != nil) {
+        keys = [self.view convertRect:[bar convertRect:bar.bounds toCoordinateSpace:screen.coordinateSpace]
+                  fromCoordinateSpace:screen.coordinateSpace];
+        // A row as wide as the view has the keyboard, or nothing, under it. A
+        // narrower one is a floating keyboard's.
+        if (CGRectGetWidth(keys) >= CGRectGetWidth(self.view.bounds) - 1)
+            keys.size.height = MAX(CGRectGetHeight(self.view.bounds) - CGRectGetMinY(keys), 0);
+    }
+    [self _placeMenuPipAbove:keys duration:0];
+}
+
+// On its way: the button moves along to where the keyboard says it will be.
+- (void)_keyboardWillMove:(NSNotification *)notification {
+    UIScreen *screen = self.view.window.screen;
+    if (screen == nil || (_accessoryStrip != nil && !_accessoryStrip.hidden))
+        return;
+    CGRect end = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    [self _placeMenuPipAbove:[self.view convertRect:end fromCoordinateSpace:screen.coordinateSpace]
+                    duration:[notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue]];
+}
+
+// Arrived: where the keys really are. And once more, as UIKit can move a row
+// that is up by itself without another word.
+- (void)_keyboardDidMove:(NSNotification *)notification {
+    [self _placeMenuPipAboveKeys];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf _placeMenuPipAboveKeys];
+    });
+}
 
 // Standalone-only lower-right pip: mirrors the Workspace desktop's corner
 // menu button so it's reachable from every mode. Workspace-desktop actions

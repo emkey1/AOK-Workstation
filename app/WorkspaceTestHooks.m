@@ -257,13 +257,19 @@ static void ISHWorkspaceTestDump(NSString *seq) {
         NSString *tool = [windowView valueForKey:@"workspaceToolIdentifier"];
         if (tool.length > 0)
             window[@"tool"] = tool;
-        // Where the Wayland Desktop's menu button is, and the keyboard's top.
+        // Where the Wayland Desktop's menu button is, and the top of its keys.
         if ([tool isEqualToString:@"display"] && [[windowView valueForKey:@"fillsDesktop"] boolValue]) {
             UIViewController *display = [workspace contentViewControllerForDesktopWindow:windowView];
             UIView *button = [display valueForKey:@"_menuPip"];
             window[@"height"] = @(CGRectGetHeight(display.view.bounds));
             window[@"menuButtonBottom"] = @(CGRectGetMaxY(button.frame));
-            window[@"keyboardTop"] = @(CGRectGetMinY(display.view.keyboardLayoutGuide.layoutFrame));
+            // Of the key row itself: the keyboardLayoutGuide can leave it out.
+            UIView *row = [[display valueForKey:@"_displayView"] valueForKey:@"_accessoryBar"];
+            UIScreen *screen = display.view.window.screen;
+            CGRect keys = row.window == nil || screen == nil ? CGRectNull
+                : [display.view convertRect:[row convertRect:row.bounds toCoordinateSpace:screen.coordinateSpace]
+                        fromCoordinateSpace:screen.coordinateSpace];
+            window[@"keyboardTop"] = @(CGRectIsNull(keys) ? CGRectGetHeight(display.view.bounds) : CGRectGetMinY(keys));
         }
         if ([windowView valueForKey:@"hostedTerminalViewController"] != nil) {
             window[@"kind"] = @"terminal";

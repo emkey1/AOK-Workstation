@@ -1621,6 +1621,11 @@ static const uint32_t kKeysymRight = 0xFF53;
     });
 }
 
+- (UIView *_Nullable)hostedAccessoryBar {
+    return self.isFirstResponder && !self.accessoryBarExternallyHosted && _accessoryBar.window != nil
+        ? _accessoryBar : nil;
+}
+
 - (UIInputView *)accessoryBar {
     if (_accessoryBar != nil)
         return _accessoryBar;
