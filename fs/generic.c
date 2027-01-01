@@ -768,15 +768,13 @@ bool fd_is_opath_link(struct fd *fd) {
 }
 
 struct fd *opath_link_fd_create(struct mount *mount, const char *path) {
-    struct fd *fd = adhoc_fd_create(&opath_link_ops);
-    if (fd == NULL)
-        return NULL;
-    fd->opath_link.path = strdup(path);
-    if (fd->opath_link.path == NULL) {
-        fd->ops = NULL; // nothing to clean up; don't run opath_link_close
-        fd_close(fd);
+    char *own = strdup(path);
+    struct fd *fd = own != NULL ? adhoc_fd_create(&opath_link_ops) : NULL;
+    if (fd == NULL) {
+        free(own);
         return NULL;
     }
+    fd->opath_link.path = own;
     fd->opath_link.mount = mount; // takes over the caller's reference
     fd->type = S_IFLNK;
     return fd;

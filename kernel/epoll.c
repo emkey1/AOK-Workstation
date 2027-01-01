@@ -23,12 +23,14 @@ fd_t sys_epoll_create(int_t flags) {
     if (flags & ~(O_CLOEXEC_))
         return _EINVAL;
 
-    struct fd *fd = adhoc_fd_create(&epoll_ops);
-    if (fd == NULL)
-        return _ENOMEM;
     struct poll *poll = poll_create();
     if (IS_ERR(poll))
         return PTR_ERR(poll);
+    struct fd *fd = adhoc_fd_create(&epoll_ops);
+    if (fd == NULL) {
+        poll_destroy(poll);
+        return _ENOMEM;
+    }
     poll->owner_fd = fd;
     fd->epollfd.poll = poll;
     return f_install(fd, flags);
