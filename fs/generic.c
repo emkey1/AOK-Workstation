@@ -10,6 +10,7 @@
 #include "fs/fuse.h"
 #include "fs/fd.h"
 #include "fs/inode.h"
+#include "fs/lease.h"
 #include "fs/path.h"
 #include "fs/proc.h"
 #include "fs/dev.h"
@@ -1108,6 +1109,13 @@ again:
             mount_release(mount);
             return ERR_PTR(_EACCES);
         }
+        // For files with blocks. (A FIFO is given it by F_SETFL: fs/fifo.h.)
+        if ((flags & (O_DIRECT_ | O_PATH_)) == O_DIRECT_ && !S_ISREG(stat.mode) && !S_ISBLK(stat.mode) &&
+                !S_ISLNK(stat.mode) && !S_ISSOCK(stat.mode)) {
+            names_drop(&names);
+            mount_release(mount);
+            return ERR_PTR(_EINVAL);
+        }
         // O_DIRECTORY on anything else is refused before the file is looked at any
         // further, as in Linux: before its permissions, before ELOOP for a link,
         // and before the open itself. `rm -r` and the like try each name this way,
@@ -1283,6 +1291,19 @@ again:
             mount_release(mount);
             return ERR_PTR(err);
         }
+        // Before the open, which may empty it. (O_TRUNC alone is a reader to them.)
+        if (atomic_load(&leases_held) != 0) {
+            enum names_hold had = names;
+            names_drop(&names);
+            err = lease_break(written, (flags & (O_WRONLY_ | O_RDWR_)) != 0, !(flags & O_NONBLOCK_));
+            if (err < 0) {
+                inode_done_writing(written);
+                inode_release(written);
+                mount_release(mount);
+                return ERR_PTR(err);
+            }
+            names_take(&names, had);
+        }
     }
     bool dev_node = !created && mount->fs == &fakefs && (S_ISCHR(stat.mode) || S_ISBLK(stat.mode));
     struct fd *fd = mount->fs->open(mount, path, (flags & ~drop) |
@@ -1400,6 +1421,13 @@ again:
     err = _ENOTDIR;
     if (!S_ISDIR(fd->type) && flags & O_DIRECTORY_)
         goto error;
+    // To read only: counted, and then the leases that are in the way of that.
+    if (S_ISREG(fd->type) && !(flags & (O_WRONLY_ | O_RDWR_ | O_PATH_))) {
+        fd->reads_inode = true;
+        atomic_fetch_add(&fd->inode->readers, 1);
+        if (!created && (err = lease_break(fd->inode, false, !(flags & O_NONBLOCK_))) < 0)
+            goto error;
+    }
     // Creation is reported before the open that caused it, as in Linux.
     fd->created = created;
     if (created) {
@@ -1720,6 +1748,18 @@ struct fd *generic_reopen_pathless(struct fd *fd, int flags, bool check_access) 
     reopened->inode = fd->inode;
     reopened->type = fd->type;
     reopened->flags = flags & ~O_TRUNC_;
+    if (fd->inode != NULL && S_ISREG(fd->type) && !(flags & O_PATH_)) {
+        bool write = (flags & (O_WRONLY_ | O_RDWR_)) != 0;
+        if (!write) {
+            reopened->reads_inode = true;
+            atomic_fetch_add(&fd->inode->readers, 1);
+        }
+        int err = lease_break(fd->inode, write, !(flags & O_NONBLOCK_));
+        if (err < 0) {
+            fd_close(reopened);
+            return ERR_PTR(err);
+        }
+    }
 
     if ((flags & O_TRUNC_) && S_ISREG(fd->type) && reopened->mount->fs->fsetattr != NULL) {
         int err = reopened->mount->fs->fsetattr(reopened, make_attr(size, 0));
@@ -2569,7 +2609,9 @@ static int setattr_in_mount(struct mount *mount, const char *path, struct attr a
     struct inode_data *inode = inode_get(mount, stat.inode);
     err = inode_want_write(inode);
     if (err >= 0) {
-        err = mount->fs->setattr(mount, path, attr);
+        err = lease_break(inode, true, true);
+        if (err >= 0)
+            err = mount->fs->setattr(mount, path, attr);
         inode_done_writing(inode);
     }
     inode_release(inode);

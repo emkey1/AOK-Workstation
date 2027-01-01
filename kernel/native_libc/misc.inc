@@ -397,10 +397,10 @@ int nlibc_posix_spawn_file_actions_addopen(void **fa,
     if (copy == NULL)
         return ENOMEM;
     a->paths[a->path_count++] = copy;
-    // Guest O_* values, since the action is performed against the guest's VFS.
+    // The fs layer's own O_* values: the action goes to generic_openat itself.
     return nlibc_spawn_actions_push(fa, (struct native_spawn_action) {
         .kind = NATIVE_SPAWN_OPEN, .fd = fd, .path = copy,
-        .flags = (int) nlibc_open_flags_to_guest(flags), .mode = (int) mode });
+        .flags = (int) nlibc_open_flags_internal(flags), .mode = (int) mode });
 }
 
 int nlibc_posix_spawnattr_init(void **attr) {

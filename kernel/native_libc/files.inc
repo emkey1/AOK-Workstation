@@ -33,22 +33,37 @@ static unsigned long nlibc_flags_to_host(dword_t guest, const struct nlibc_flagm
 // this table, and every applet that writes a new file failed with ENOENT
 // against a rootfs that did not already have the target.
 //
-// The guest column is the asm-generic (arm64) numbering, which is what
-// kernel/native_syscall.h speaks; kernel/calls.c's openat case maps it onward
-// to the fs layer's internal values.
+// The guest column is the fs layer's own numbering. A call takes the numbers of the
+// architecture the task is (kernel/calls/native_generic.inc maps an arm64 task's
+// onward), so they are turned into arm64's for one of those and for no other. The
+// column was arm64's for all until 2027-01-01: O_DIRECTORY read as O_DIRECT and
+// O_NOFOLLOW as O_LARGEFILE in a native program that any other guest had started.
 static const struct nlibc_flagmap nlibc_open_flags[] = {
     { O_CREAT,     0x40 },     { O_EXCL,      0x80 },
     { O_NOCTTY,    0x100 },    { O_TRUNC,     0x200 },
     { O_APPEND,    0x400 },    { O_NONBLOCK,  0x800 },
-    { O_DIRECTORY, 0x4000 },   { O_NOFOLLOW,  0x8000 },
+    { O_DIRECTORY, O_DIRECTORY_ }, { O_NOFOLLOW, O_NOFOLLOW_ },
     { O_CLOEXEC,   0x80000 },  { O_SYNC,      0x101000 },
     { O_ASYNC,     0x2000 },
 };
 
-static dword_t nlibc_open_flags_to_guest(int flags) {
+// For what calls into the fs layer itself.
+static dword_t nlibc_open_flags_internal(int flags) {
     // O_RDONLY/O_WRONLY/O_RDWR are 0/1/2 on both sides.
     return (dword_t) (flags & O_ACCMODE) | nlibc_flags_to_guest((unsigned long) flags,
             nlibc_open_flags, NLIBC_MAP_COUNT(nlibc_open_flags));
+}
+
+static dword_t nlibc_open_flags_to_guest(int flags) {
+    dword_t internal = nlibc_open_flags_internal(flags);
+    return current->abi == GUEST_ABI_ARM64 ? internal_to_arm64_open_flags(internal) : internal;
+}
+
+static int nlibc_open_flags_from_guest(dword_t flags) {
+    if (current->abi == GUEST_ABI_ARM64)
+        flags = arm64_open_flags_to_internal(flags);
+    return (int) ((flags & 3) | (dword_t) nlibc_flags_to_host(flags,
+            nlibc_open_flags, NLIBC_MAP_COUNT(nlibc_open_flags)));
 }
 
 // Darwin's AT_FDCWD is -2, the guest's is -100. Any other value is a real
@@ -235,38 +250,51 @@ int nlibc_access(const char *path, int mode) {
 
 // ------------------------------------------------------------------- stat
 
-// The syscall layer speaks the asm-generic ABI, so what comes back is the
-// arm64 struct stat -- fs/stat.h's own definition of it, rather than a second
-// copy here that could drift from the one the kernel writes.
-static void nlibc_guest_stat_to_host(const struct arm64_stat_ *in, struct stat *out) {
+// By statx(2), which alone says when a file was made (st_birthtime: `ls --time=birth`,
+// `find -newerBt`, `stat`). fs/stat.h's own struct, rather than a second copy here that
+// could drift from the one the kernel writes.
+static int nlibc_statx(int dirfd, guest_addr_t guest_path, struct stat *out, dword_t at_flags) {
+    guest_addr_t guest_st = native_scratch_alloc(sizeof(struct statx_));
+    if (guest_path == 0 || guest_st == 0)
+        return nlibc_fail(_ENOMEM);
+    // STATX_BASIC_STATS | STATX_BTIME
+    sqword_t res = native_syscall(NATIVE_SYS_statx, dirfd, guest_path, at_flags, 0xfff, guest_st);
+    if (res < 0)
+        return nlibc_fail((int) res);
+    struct statx_ in;
+    if (native_scratch_get(&in, guest_st, sizeof(in)) < 0)
+        return nlibc_fail(_EFAULT);
     memset(out, 0, sizeof(*out));
-    out->st_dev = (dev_t) in->dev;
-    out->st_ino = (ino_t) in->ino;
-    out->st_mode = (mode_t) in->mode;
-    out->st_nlink = (nlink_t) in->nlink;
-    out->st_uid = (uid_t) in->uid;
-    out->st_gid = (gid_t) in->gid;
+    // As a guest's stat gives it, in one number.
+    out->st_dev = (dev_t) dev_make((int) in.stx_dev_major, (int) in.stx_dev_minor);
+    out->st_ino = (ino_t) in.stx_ino;
+    out->st_mode = (mode_t) in.stx_mode;
+    out->st_nlink = (nlink_t) in.stx_nlink;
+    out->st_uid = (uid_t) in.stx_uid;
+    out->st_gid = (gid_t) in.stx_gid;
     // Linux's packing, repacked for the host: native `ls -l /dev/null` read
     // the raw number with Darwin's major()/minor() and showed "0, 259".
-    out->st_rdev = dev_real_from_fake((dev_t_) in->rdev);
-    out->st_size = (off_t) in->size;
-    out->st_blksize = (blksize_t) in->blksize;
-    out->st_blocks = (blkcnt_t) in->blocks;
-    out->st_atime = (time_t) in->atime;
-    out->st_mtime = (time_t) in->mtime;
-    out->st_ctime = (time_t) in->ctime;
+    out->st_rdev = dev_real_from_fake(dev_make((int) in.stx_rdev_major, (int) in.stx_rdev_minor));
+    out->st_size = (off_t) in.stx_size;
+    out->st_blksize = (blksize_t) in.stx_blksize;
+    out->st_blocks = (blkcnt_t) in.stx_blocks;
     // The nanoseconds too: without them every native program saw whole
     // seconds, so find -newer called a file made in the same second as its
     // reference "not newer", and -printf %T@ printed .0000000000.
 #if defined(__APPLE__)
-    out->st_atimespec.tv_nsec = (long) in->atime_nsec;
-    out->st_mtimespec.tv_nsec = (long) in->mtime_nsec;
-    out->st_ctimespec.tv_nsec = (long) in->ctime_nsec;
+#define NLIBC_TIME(to, from) out->to##timespec = (struct timespec) \
+        {.tv_sec = (time_t) in.from.tv_sec, .tv_nsec = (long) in.from.tv_nsec}
+    // (0 where the filesystem does not know.)
+    NLIBC_TIME(st_birth, stx_btime);
 #else
-    out->st_atim.tv_nsec = (long) in->atime_nsec;
-    out->st_mtim.tv_nsec = (long) in->mtime_nsec;
-    out->st_ctim.tv_nsec = (long) in->ctime_nsec;
+#define NLIBC_TIME(to, from) out->to##tim = (struct timespec) \
+        {.tv_sec = (time_t) in.from.tv_sec, .tv_nsec = (long) in.from.tv_nsec}
 #endif
+    NLIBC_TIME(st_a, stx_atime);
+    NLIBC_TIME(st_m, stx_mtime);
+    NLIBC_TIME(st_c, stx_ctime);
+#undef NLIBC_TIME
+    return 0;
 }
 
 static int nlibc_statat(int dirfd, const char *path, struct stat *st, dword_t at_flags) {
@@ -274,18 +302,7 @@ static int nlibc_statat(int dirfd, const char *path, struct stat *st, dword_t at
     if (st == NULL)
         return nlibc_fail(_EFAULT);
     NLIBC_PATH(guest_path, path);
-    guest_addr_t guest_st = native_scratch_alloc(sizeof(struct arm64_stat_));
-    if (guest_st == 0)
-        return nlibc_fail(_ENOMEM);
-    sqword_t res = native_syscall(NATIVE_SYS_newfstatat, nlibc_at_fd(dirfd),
-            guest_path, guest_st, at_flags);
-    if (res < 0)
-        return nlibc_fail((int) res);
-    struct arm64_stat_ guest_stat;
-    if (native_scratch_get(&guest_stat, guest_st, sizeof(guest_stat)) < 0)
-        return nlibc_fail(_EFAULT);
-    nlibc_guest_stat_to_host(&guest_stat, st);
-    return 0;
+    return nlibc_statx(nlibc_at_fd(dirfd), guest_path, st, at_flags);
 }
 
 int nlibc_stat(const char *path, struct stat *st) { return nlibc_statat(AT_FDCWD, path, st, 0); }
@@ -307,17 +324,11 @@ int nlibc_fstat(int fd_no, struct stat *st) {
     NATIVE_FRAME;
     if (st == NULL)
         return nlibc_fail(_EFAULT);
-    guest_addr_t guest_st = native_scratch_alloc(sizeof(struct arm64_stat_));
-    if (guest_st == 0)
-        return nlibc_fail(_ENOMEM);
-    sqword_t res = native_syscall(NATIVE_SYS_fstat, fd_no, guest_st);
-    if (res < 0)
-        return nlibc_fail((int) res);
-    struct arm64_stat_ guest_stat;
-    if (native_scratch_get(&guest_stat, guest_st, sizeof(guest_stat)) < 0)
-        return nlibc_fail(_EFAULT);
-    nlibc_guest_stat_to_host(&guest_stat, st);
-    return 0;
+    // (To statx a negative number may be AT_FDCWD.)
+    if (fd_no < 0)
+        return nlibc_fail(_EBADF);
+    NLIBC_PATH(itself, "");
+    return nlibc_statx(fd_no, itself, st, AT_EMPTY_PATH_);
 }
 
 ssize_t nlibc_readlink(const char *path, char *buf, size_t bufsize) {

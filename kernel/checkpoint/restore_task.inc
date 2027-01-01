@@ -142,6 +142,7 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
             fd_close(end);
             return err;
         }
+        end->flags |= (int) cf.flags & O_DIRECT_;
         if (cf.pipe_capacity >= PAGE_SIZE)
             fifo_file_set_capacity(pipe, cf.pipe_capacity);
         // The bytes that were in flight. Each of its read ends carries them.
@@ -149,7 +150,7 @@ static int ckpt_restore_fd(FILE *f, const struct ckpt_task *rec,
             char *buf = malloc((size_t) cf.offset);
             err = buf == NULL ? _ENOMEM : rd(f, buf, (size_t) cf.offset);
             if (err >= 0 && !st->pipes[which].primed)
-                err = fifo_file_prime(pipe, buf, (size_t) cf.offset);
+                err = fifo_file_load(pipe, buf, (size_t) cf.offset);
             st->pipes[which].primed = true;
             free(buf);
             if (err < 0) {

@@ -256,6 +256,9 @@ struct fd *pipe_end_create(struct fifo_file *pipe, qword_t shared_inode, int acc
 // open("/proc/self/fd/N"), which /dev/stdin is, of a pipe: a description of its
 // own, of whichever end was asked for. It waits for no other end (fifo_open).
 static struct fd *pipe_reopen(struct fd *fd, int flags) {
+    // Only F_SETFL gives it to one that is opened, as with a FIFO.
+    if (flags & O_DIRECT_)
+        return ERR_PTR(_EINVAL);
     struct fd *reopened = pipe_end_create(fd->fifo, fd->stat.inode, flags);
     if (reopened == NULL)
         return ERR_PTR(_ENOMEM);
@@ -287,8 +290,13 @@ int pipe_create_pair(struct fd **read_end, struct fd **write_end,
 
 int_t sys_pipe2(guest_addr_t pipe_addr, int_t flags) {
     STRACE("pipe2(%#llx, %#x)", (unsigned long long) pipe_addr, flags);
-    if (flags & ~(O_CLOEXEC_|O_NONBLOCK_)) {
-        FIXME("unsupported pipe2 flags %#x from %s[%d]", flags & ~(O_CLOEXEC_|O_NONBLOCK_), current->comm, current->pid);
+    // O_DIRECT is where each machine has it.
+    if (current->abi == GUEST_ABI_ARM64)
+        flags = (int_t) arm64_open_flags_to_internal((dword_t) flags);
+    else if (current->abi == GUEST_ABI_PPC64)
+        flags = (int_t) ppc64_open_flags_to_internal((dword_t) flags);
+    if (flags & ~(O_CLOEXEC_|O_NONBLOCK_|O_DIRECT_)) {
+        FIXME("unsupported pipe2 flags %#x from %s[%d]", flags & ~(O_CLOEXEC_|O_NONBLOCK_|O_DIRECT_), current->comm, current->pid);
         return _EINVAL;
     }
 
@@ -296,6 +304,8 @@ int_t sys_pipe2(guest_addr_t pipe_addr, int_t flags) {
     int err = pipe_create_pair(&ends[0], &ends[1], adhoc_next_inode());
     if (err < 0)
         return err;
+    // The end that is written to makes packets, and it alone says so.
+    ends[1]->flags |= flags & O_DIRECT_;
     // (f_install closes what it cannot install.)
     int fp[2];
     fp[0] = f_install(ends[0], flags);

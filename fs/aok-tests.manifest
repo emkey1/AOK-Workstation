@@ -180,6 +180,7 @@ setpgid_order.c                 run
 shared_between_threads.c       run
 thread_stack_memory.c          run
 pipe_whole_writes.c            run
+pipe_packets.c                 run
 opened_for_reading.c           run
 sigaction_rules.c              run
 call_not_there.c               run
@@ -449,6 +450,7 @@ mlock_accounting.c             run
 fcntl_lock.c                   run
 fcntl_ofd.c                    run
 file_lock_who.c                run
+file_leases.c                  run
 fcntl_setown.c                 run
 at_empty_path.c                run root
 at_absolute_path.c             run
@@ -468,6 +470,7 @@ landlock_calls.c               run
 memfd_secret.c                 run=x86,arm64,riscv64
 quotactl_calls.c               run root
 tee_pipe.c                     run
+file_birth_time.c              run
 fstatfs_anon.c                 run
 capget_calls.c                 run
 linux_5_14_calls.c             run
@@ -581,6 +584,7 @@ fuse_xattr.c                   run root
 native_stdio_lock.c            run
 native_dead_stream.c           run
 native_file_locks.c            run
+native_open_flags.c            run
 native_sed.c                   run
 native_dash_patterns.c         run
 native_fnmatch_applets.c       run

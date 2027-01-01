@@ -4,6 +4,7 @@
 #include "kernel/fs.h"
 #include "fs/dev.h"
 #include "fs/inode.h"
+#include "fs/lease.h"
 #include "fs/proc.h"
 #include "kernel/signal.h"
 #include <string.h>
@@ -549,6 +550,7 @@ struct lock_line {
     struct file_lock lock;
     bool flock;
     bool blocked;           // waits for the lock on the line before
+    const char *lease;      // what a lease does, if it is one
     struct mount *mount;    // with a reference
     ino_t ino;
 };
@@ -568,7 +570,18 @@ static void lock_lines_add(struct lock_lines *out, struct inode_data *inode, con
         out->room = room;
     }
     mount_retain(inode->mount);
-    out->lines[out->n++] = (struct lock_line) {*lock, flock, blocked, inode->mount, inode->number};
+    out->lines[out->n++] = (struct lock_line) {.lock = *lock, .flock = flock, .blocked = blocked,
+        .mount = inode->mount, .ino = inode->number};
+}
+
+// A lease among them, whose lock is of the whole file.
+static void lock_lines_add_lease(void *arg, struct inode_data *inode, pid_t_ pid, int type, enum lease_state state) {
+    struct lock_lines *out = arg;
+    size_t n = out->n;
+    lock_lines_add(out, inode, &(struct file_lock) {.end = OFF_T_MAX, .type = type, .pid = pid}, false,
+            state == LEASE_BREAKER);
+    if (out->n > n)
+        out->lines[n].lease = state == LEASE_ACTIVE ? "ACTIVE   " : state == LEASE_BREAKING ? "BREAKING " : "BREAKER  ";
 }
 
 // `prefix` is fdinfo's, whose readers want the number and the rest as
@@ -588,9 +601,11 @@ static void lock_lines_show(struct lock_lines *out, const char *prefix, struct p
             if (!line->blocked)
                 id++;
             dev_t_ dev = mount_dev(line->mount);
-            proc_printf(buf, "%s%u: %s%s ADVISORY  %s %d %02x:%02x:%llu ", prefix, id, line->blocked ? "-> " : "",
-                        line->flock ? "FLOCK " : line->lock.pid < 0 ? "OFDLCK" : "POSIX ",
-                        line->lock.type == F_WRLCK_ ? "WRITE" : "READ", pid, dev_major(dev), dev_minor(dev),
+            proc_printf(buf, "%s%u: %s%s %s %s %d %02x:%02x:%llu ", prefix, id, line->blocked ? "-> " : "",
+                        line->lease != NULL ? "LEASE " : line->flock ? "FLOCK " : line->lock.pid < 0 ? "OFDLCK" : "POSIX ",
+                        line->lease != NULL ? line->lease : "ADVISORY ",
+                        line->lock.type == F_WRLCK_ ? "WRITE" : line->lock.type == F_RDLCK_ ? "READ" : "UNLCK",
+                        pid, dev_major(dev), dev_minor(dev),
                         (unsigned long long) line->ino);
             if (line->lock.end == OFF_T_MAX)
                 proc_printf(buf, "%lld EOF\n", (long long) line->lock.start);
@@ -615,6 +630,7 @@ void fd_show_locks(struct fd *fd, struct fdtable *files, struct proc_data *buf) 
     list_for_each_entry(&inode->posix_locks, lock, locks)
         if (lock->file == fd && (lock->owner == files || lock->owner == fd))
             lock_lines_add(&out, inode, lock, false, false);
+    leases_show_locked(inode, fd, lock_lines_add_lease, &out);
     unlock(&inode->lock);
     lock_lines_show(&out, "lock:\t", buf);
 }
@@ -644,6 +660,7 @@ static void file_locks_collect(struct inode_data *inode, void *arg) {
             }
         }
     }
+    leases_show_locked(inode, NULL, lock_lines_add_lease, arg);
     unlock(&inode->lock);
 }
 

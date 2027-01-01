@@ -773,8 +773,9 @@ static struct fd *ckpt_nameless_fifo(struct ckpt_restore_state *st,
     err = fd_setflags(fd, (int) cf->flags);
     if (err >= 0 && cf->offset != 0 && !st->pipes[which].primed) {
         st->pipes[which].primed = true;
-        err = fifo_file_prime(fifo, payload, (size_t) cf->offset);
+        err = fifo_file_load(fifo, payload, (size_t) cf->offset);
     }
+    fd->flags |= (int) cf->flags & O_DIRECT_;
     if (err < 0) {
         fd_close(fd);
         return ERR_PTR(err);
@@ -791,7 +792,7 @@ static struct fd *ckpt_nameless_fifo(struct ckpt_restore_state *st,
 static struct fd *ckpt_reopen_fifo(struct ckpt_restore_state *st,
         const struct ckpt_fd *cf, const char *path, const char *payload) {
     int access = (int) cf->flags & (O_WRONLY_ | O_RDWR_);
-    int flags = ckpt_reopen_flags(cf->flags) | O_NONBLOCK_;
+    int flags = (ckpt_reopen_flags(cf->flags) & ~O_DIRECT_) | O_NONBLOCK_;
     bool deferred = false;
     struct fd *fd = generic_open_realroot(path, flags, 0);
     if (IS_ERR(fd) && PTR_ERR(fd) == _ENXIO && access == O_WRONLY_) {
@@ -819,7 +820,7 @@ static struct fd *ckpt_reopen_fifo(struct ckpt_restore_state *st,
                 st->fifos_primed_cap = cap;
             }
             st->fifos_primed[st->fifos_primed_count++] = fifo;
-            int err = fifo_file_prime(fifo, payload, (size_t) cf->offset);
+            int err = fifo_file_load(fifo, payload, (size_t) cf->offset);
             if (err < 0)
                 printk("WARNING: checkpoint: %s had %llu bytes in it that could "
                        "not be put back (%d)\n", path,

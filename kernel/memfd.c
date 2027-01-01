@@ -476,6 +476,9 @@ int_t sys_memfd_create_guest(guest_addr_t name_addr, uint_t flags) {
     state->stat.inode = memfd_next_inode++;
     struct timespec now = timespec_now(CLOCK_REALTIME);
     statbuf_set_times(&state->stat, now, now);
+    state->stat.has_btime = true;
+    state->stat.btime = now.tv_sec;
+    state->stat.btime_nsec = (dword_t) now.tv_nsec;
     state->stat.mode = S_IFREG | ((flags & MFD_NOEXEC_SEAL_) ? 0666 : 0777);
     state->stat.uid = current->euid;
     state->stat.gid = current->egid;
@@ -532,6 +535,11 @@ uint64_t memfd_ckpt_size(struct fd *fd) {
     return (uint64_t) st.st_size;
 }
 
+struct memfd_times {
+    int64_t atime, mtime, btime;
+    uint32_t atime_nsec, mtime_nsec, btime_nsec, reserved;
+};
+
 char *memfd_ckpt_describe(struct fd *fd, size_t *len, uint64_t max_contents) {
     struct memfd_state *state = memfd_state_get(fd);
     struct stat st;
@@ -542,6 +550,11 @@ char *memfd_ckpt_describe(struct fd *fd, size_t *len, uint64_t max_contents) {
     uint32_t seals = (uint32_t) state->seals;
     uint32_t mode = state->stat.mode, uid = state->stat.uid, gid = state->stat.gid;
     uint64_t ident = state->stat.inode;
+    struct memfd_times times = {
+        .atime = state->stat.atime, .mtime = state->stat.mtime, .btime = state->stat.btime,
+        .atime_nsec = state->stat.atime_nsec, .mtime_nsec = state->stat.mtime_nsec,
+        .btime_nsec = state->stat.btime_nsec,
+    };
     unlock(&state->lock);
     uint64_t offset = fd->offset;
     uint32_t nlen = (uint32_t) strlen(state->name);
@@ -552,6 +565,7 @@ char *memfd_ckpt_describe(struct fd *fd, size_t *len, uint64_t max_contents) {
     ckpt_blob_put(&b, &mode, sizeof(mode));
     ckpt_blob_put(&b, &uid, sizeof(uid));
     ckpt_blob_put(&b, &gid, sizeof(gid));
+    ckpt_blob_put(&b, &times, sizeof(times));
     ckpt_blob_put(&b, &nlen, sizeof(nlen));
     ckpt_blob_put(&b, state->name, nlen);
     ckpt_blob_put(&b, &size, sizeof(size));
@@ -617,6 +631,8 @@ struct fd *memfd_ckpt_new(const char *blob, size_t len, struct fd *same) {
     ckpt_blob_get(&r, &mode, sizeof(mode));
     ckpt_blob_get(&r, &uid, sizeof(uid));
     ckpt_blob_get(&r, &gid, sizeof(gid));
+    struct memfd_times times = {0};
+    ckpt_blob_get(&r, &times, sizeof(times));
     ckpt_blob_get(&r, &nlen, sizeof(nlen));
     if (r.bad || nlen > MEMFD_MAX_NAME || nlen > r.left)
         return ERR_PTR(_EINVAL);
@@ -659,8 +675,11 @@ struct fd *memfd_ckpt_new(const char *blob, size_t len, struct fd *same) {
     lock_init(&state->lock, "memfd_state\0");
     state->refcount = 1;
     state->stat.inode = memfd_next_inode++;
-    struct timespec now = timespec_now(CLOCK_REALTIME);
-    statbuf_set_times(&state->stat, now, now);
+    statbuf_set_times(&state->stat, (struct timespec) {times.atime, times.atime_nsec},
+            (struct timespec) {times.mtime, times.mtime_nsec});
+    state->stat.has_btime = true;
+    state->stat.btime = times.btime;
+    state->stat.btime_nsec = times.btime_nsec;
     state->stat.mode = mode;
     state->stat.uid = uid;
     state->stat.gid = gid;

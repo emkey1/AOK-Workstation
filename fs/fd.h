@@ -698,6 +698,9 @@ struct fd {
     // program that runs from it, keeps there from being any.
     bool writes_inode;
     atomic_bool runs_inode;
+    // And to its `readers`; and whether it holds a lease (fs/lease.c).
+    bool reads_inode;
+    bool leased;
     // An open /dev/kmsg (fs/mem.c). Not in the union with what a filesystem
     // keeps: a device's node is on one, which fstat and close go on asking, and
     // with a node on a tmpfs (what a container has for its /dev) they found

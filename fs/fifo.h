@@ -21,6 +21,11 @@ struct fd;
 // Linux's PIPE_BUF. Darwin's is 512, which is why the atomicity has to be
 // imposed here rather than inherited from the host.
 #define PIPE_BUF_ 4096
+//
+// PACKETS. What is written through an fd that has O_DIRECT goes in as packets of up
+// to PIPE_BUF_ bytes, each of which takes a page's room whatever it holds. A read(2)
+// gets no more than one, and what of it does not fit is gone. splice(2) and tee(2)
+// move bytes, and what they leave or copy of a packet is a packet.
 
 struct fifo_file;
 
@@ -50,6 +55,10 @@ ssize_t fifo_file_look(struct fifo_file *fifo, struct fd *fd, void *buf, size_t 
 // The bytes a look gave, taken now that they have gone on. Never waits.
 ssize_t fifo_file_take(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize);
 ssize_t fifo_file_put(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize, bool wait);
+// What a look gave has, at `offset`, this many bytes that belong together: of one
+// packet, or of none. Put as what they are.
+size_t fifo_file_run(struct fifo_file *fifo, size_t offset, bool *packet);
+ssize_t fifo_file_put_packet(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize, bool wait);
 ssize_t fifo_file_room(struct fifo_file *fifo, struct fd *fd, bool wait);
 int fifo_file_poll(struct fifo_file *fifo, struct fd *fd);
 // What FIONREAD says: the bytes waiting to be read.
@@ -62,7 +71,10 @@ int fifo_file_set_capacity(struct fifo_file *fifo, size_t capacity);
 // *len 0 when empty), and on the far side, those bytes put back into a FIFO as
 // though written. The buffer belongs to the INODE, and a restore makes the
 // node afresh, so without these a byte written and not yet read was lost.
-char *fifo_file_peek(struct fifo_file *fifo, size_t *len);
+// What a save holds says where its packets end.
+char *fifo_file_save(struct fifo_file *fifo, size_t *len);
+int fifo_file_load(struct fifo_file *fifo, const char *saved, size_t len);
+// Plain bytes, put into one without a writer.
 int fifo_file_prime(struct fifo_file *fifo, const char *buf, size_t len);
 // Whether a read end is one no writer has come to since it was opened, which poll does
 // not call hung up; and one that is made anew told that there had been one.

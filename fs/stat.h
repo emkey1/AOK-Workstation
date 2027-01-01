@@ -24,6 +24,12 @@ struct statbuf {
     dword_t mtime_nsec;
     sqword_t ctime;
     dword_t ctime_nsec;
+    // When it was made, for statx: only from a filesystem that knows, as on Linux.
+    // The host moves a file's back when its mtime is set to before it (tar, cp -p),
+    // and keeps no other.
+    bool has_btime;
+    sqword_t btime;
+    dword_t btime_nsec;
 };
 
 // The times of a file that exists only in memory: set to these, and changed now.

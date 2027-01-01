@@ -93,7 +93,7 @@ static int ckpt_describe_anon(struct ckpt_saved_fd *s) {
         struct fifo_file *fifo = named_fifo_of(s->fd);
         if (fifo == NULL)
             return 0;
-        blob = fifo_file_peek(fifo, &len);
+        blob = fifo_file_save(fifo, &len);
         if (blob == NULL)
             return 0;   // nothing buffered
         break;

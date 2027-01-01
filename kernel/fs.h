@@ -712,6 +712,7 @@ bool mount_param_flag(const char *info, const char *flag);
 // task gets it (Linux's force_o_largefile in build_open_flags) and F_GETFL
 // reports it; a 32-bit task has it only if it asked, which musl always does.
 #define O_ASYNC_ (1 << 13)     // fs/fasync.c
+#define O_DIRECT_ (1 << 14)    // of a pipe: each write is a packet (fs/fifo.h)
 #define O_LARGEFILE_ (1 << 15)
 #define O_DIRECTORY_ (1 << 16)
 #define O_NOFOLLOW_ (1 << 17)
@@ -929,7 +930,7 @@ extern const struct fs_ops fakefs;
 extern const struct fs_ops devptsfs;
 extern const struct fs_ops tmpfs;
 uint64_t tmpfs_next_inode(uint64_t least);
-void tmpfs_ckpt_set_inode(struct mount *mount, const char *path, uint64_t ino);
+void tmpfs_ckpt_set_inode(struct mount *mount, const char *path, uint64_t ino, struct timespec made);
 extern const struct fs_ops devtmpfs;
 // O_TMPFILE on these: fs/generic.c's struct unnamed_ops.
 struct fd *fakefs_open_unnamed(struct mount *mount, const char *dir, int flags, int mode);

@@ -85,6 +85,7 @@ struct sigaction_ {
 // si_code of a signal that says a file is ready (fs/fasync.c).
 #define POLL_CODE_IN_ 1
 #define POLL_CODE_OUT_ 2
+#define POLL_CODE_MSG_ 3
 #define POLL_CODE_ERR_ 4
 #define POLL_CODE_PRI_ 5
 #define POLL_CODE_HUP_ 6

@@ -42,8 +42,8 @@ struct ckpt_tmpfs_entry {
     uint32_t uid, gid;
     uint64_t rdev;
     uint64_t data_len;       // regular file: contents. symlink: target. else 0
-    int64_t atime, mtime;
-    uint32_t atime_nsec, mtime_nsec;
+    int64_t atime, mtime, btime;
+    uint32_t atime_nsec, mtime_nsec, btime_nsec, reserved;
     // Its inode number, which a program may remember a file by, as a Landlock
     // rule does. 0 for one of several names of a file: they come back apart.
     uint64_t inode;
@@ -162,6 +162,7 @@ static void ckpt_tmpfs_emit(struct ckpt_tmpfs_ctx *c, const char *abs,
         .data_len = data_len,
         .atime = st->atime, .atime_nsec = st->atime_nsec,
         .mtime = st->mtime, .mtime_nsec = st->mtime_nsec,
+        .btime = st->btime, .btime_nsec = st->btime_nsec,
     };
     char *xattrs = ckpt_xattrs_pack(c->mount, abs, &e.xattr_len);
     wr(c->w, &e, sizeof(e));
@@ -398,7 +399,8 @@ static void ckpt_tmpfs_put(struct mount *mount, const char *path, const struct c
     struct timespec atime = { .tv_sec = e->atime, .tv_nsec = e->atime_nsec };
     struct timespec mtime = { .tv_sec = e->mtime, .tv_nsec = e->mtime_nsec };
     mount->fs->utime(mount, path, atime, mtime, false);
-    tmpfs_ckpt_set_inode(mount, path, e->inode);
+    tmpfs_ckpt_set_inode(mount, path, e->inode,
+            (struct timespec) { .tv_sec = e->btime, .tv_nsec = e->btime_nsec });
 }
 
 // A directory for a mount to be on, and those above it, in whatever is there: a

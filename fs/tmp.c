@@ -221,8 +221,9 @@ static struct tmp_inode *tmp_inode_new(mode_t_ mode, struct tmpfs_sb *sb) {
     // Only what is written to had a time: a new directory, symlink or node was
     // from 1970.
     struct timespec now = timespec_now(CLOCK_REALTIME);
-    node->stat.atime = node->stat.mtime = node->stat.ctime = now.tv_sec;
-    node->stat.atime_nsec = node->stat.mtime_nsec = node->stat.ctime_nsec = now.tv_nsec;
+    node->stat.atime = node->stat.mtime = node->stat.ctime = node->stat.btime = now.tv_sec;
+    node->stat.atime_nsec = node->stat.mtime_nsec = node->stat.ctime_nsec = node->stat.btime_nsec = now.tv_nsec;
+    node->stat.has_btime = true;
     node->file_data = NULL; // also clears the ->fifo union slot for S_IFIFO
     node->linkable = false;
     node->host_fd = -1;
@@ -1176,14 +1177,16 @@ uint64_t tmpfs_next_inode(uint64_t least) {
     return next < least ? least : next;
 }
 
-// Give a file just made the number it had. Nobody may have opened it since.
-void tmpfs_ckpt_set_inode(struct mount *mount, const char *path, uint64_t ino) {
-    if (ino == 0)
-        return;
+// Give a file just made the number it had (0: another), and say when it was made.
+// Nobody may have opened it since.
+void tmpfs_ckpt_set_inode(struct mount *mount, const char *path, uint64_t ino, struct timespec made) {
     struct tmp_dirent *dirent = mount->fs == &tmpfs ? tmpfs_lookup(mount, path) : ERR_PTR(_ENOENT);
     if (!IS_ERR(dirent)) {
         lock(&dirent->inode->lock, 0);
-        dirent->inode->stat.inode = (ino_t) ino;
+        if (ino != 0)
+            dirent->inode->stat.inode = (ino_t) ino;
+        dirent->inode->stat.btime = made.tv_sec;
+        dirent->inode->stat.btime_nsec = (dword_t) made.tv_nsec;
         unlock(&dirent->inode->lock);
         tmp_dirent_release(dirent);
     }

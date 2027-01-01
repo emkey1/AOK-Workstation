@@ -771,6 +771,8 @@ static int sys_update_fs_pipe_max_size(struct proc_data *data) {
 
 static struct sys_key proc_sys_fs_keys[] = {
     {.name = "file-nr", .mode = 0444, .show = sys_show_fs_file_nr},
+    {.name = "lease-break-time", .at = &sysctl_lease_break_time},
+    {.name = "leases-enable", .at = &sysctl_leases_enable},
     {.name = "overflowgid", .value = {65534}, .mode = 0444},
     {.name = "overflowuid", .value = {65534}, .mode = 0444},
     {.name = "pipe-max-size", .at = &sysctl_pipe_max_size, .update = sys_update_fs_pipe_max_size},

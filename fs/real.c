@@ -819,6 +819,12 @@ static void copy_stat(struct statbuf *fake_stat, struct stat *real_stat) {
     fake_stat->mtime_nsec = real_stat->TIMESPEC(m).tv_nsec;
     fake_stat->ctime_nsec = real_stat->TIMESPEC(c).tv_nsec;
 #undef TIMESPEC
+#if __APPLE__
+    // (A filesystem of the host's without them says 0, or -1.)
+    fake_stat->has_btime = real_stat->st_birthtimespec.tv_sec > 0;
+    fake_stat->btime = real_stat->st_birthtimespec.tv_sec;
+    fake_stat->btime_nsec = (dword_t) real_stat->st_birthtimespec.tv_nsec;
+#endif
 }
 
 // A shared mount's files (MOUNT_ISH_SHARED_) belong, at the host, to the app's

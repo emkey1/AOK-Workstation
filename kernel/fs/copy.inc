@@ -88,6 +88,21 @@ static ssize_t copy_write_chunk(struct fd *fd, const void *buf, size_t size, off
     return res;
 }
 
+// What was looked at in the pipe `from`, and is at `offset` there, to its output: a
+// packet to another pipe as one. Once some has gone a full pipe is waited for no more.
+static ssize_t put_as_it_was(struct fifo_file *from, size_t offset, struct fd *out_fd, const char *buf,
+        size_t size, off_t_ *out_off, bool first_wait, bool wait) {
+    struct fifo_file *out = fifo_of(out_fd);
+    if (from == NULL || out == NULL)
+        return copy_write_chunk(out_fd, buf, size, out_off, wait);
+    bool packet;
+    size_t run = fifo_file_run(from, offset, &packet);
+    if (run < size)
+        size = run;
+    return packet ? fifo_file_put_packet(out, out_fd, buf, size, first_wait) :
+        fifo_file_put(out, out_fd, buf, size, first_wait);
+}
+
 // splice(2) out of a pipe: what the output takes leaves the pipe, and the rest
 // stays there. So each chunk is looked at, written, and only then taken, by as
 // much as went: a pipe cannot be given back what a full socket refused, which was
@@ -118,7 +133,8 @@ static dword_t pipe_copy_out(struct fd *in_fd, struct fd *out_fd, off_t_ *out_of
             else if (total == 0 && (uint64_t) there == count)
                 fuse_dev_spliced(out_fd, buf, (size_t) there);
             while (there > 0 && went < (size_t) there) {
-                ssize_t n = copy_write_chunk(out_fd, buf + went, (size_t) there - went, out_off, wait);
+                ssize_t n = put_as_it_was(fifo, went, out_fd, buf + went, (size_t) there - went, out_off,
+                        wait && total == 0 && went == 0, wait);
                 if (n <= 0) {
                     err = n < 0 ? (int) n : 1;
                     break;
@@ -591,9 +607,20 @@ static dword_t do_tee(fd_t in_no, fd_t out_no, uint64_t count, dword_t flags) {
         res = in_own != NULL ? fifo_file_look(in_own, in_fd, buf, size, wait) :
             realfs_pipe_look(in_fd, buf, size, wait);
         // The write takes what fits, and waits only for a pipe with no room.
-        if (res > 0)
-            res = out_own != NULL ? fifo_file_put(out_own, out_fd, buf, (size_t) res, wait) :
-                realfs_write_waiting(out_fd, buf, (size_t) res, wait);
+        if (res > 0 && out_own == NULL) {
+            res = realfs_write_waiting(out_fd, buf, (size_t) res, wait);
+        } else if (res > 0) {
+            ssize_t there = res, went = 0;
+            while (went < there) {
+                res = put_as_it_was(in_own, (size_t) went, out_fd, buf + went, (size_t) (there - went), NULL,
+                        wait && went == 0, wait);
+                if (res <= 0)
+                    break;
+                went += res;
+            }
+            if (went > 0)
+                res = went;
+        }
     }
     free(buf);
     return (dword_t) res;

@@ -73,6 +73,7 @@ fs_src = files(
 
     'poll.c',
     'fasync.c',
+    'lease.c',
 ) + [
     # Generated: the files aok.c serves under /AOK, from the manifests (see
     # aok_generated_* in the top-level meson.build). No objects of their own.

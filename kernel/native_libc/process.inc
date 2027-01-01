@@ -549,8 +549,7 @@ int nlibc_fcntl(int fd_no, int cmd, ...) {
                 return nlibc_fail((int) res);
             // Comes back in the guest's numbering, and the caller will test it
             // against Darwin's.
-            return (int) (((dword_t) res & 3) | (int) nlibc_flags_to_host((dword_t) res,
-                    nlibc_open_flags, NLIBC_MAP_COUNT(nlibc_open_flags)));
+            return nlibc_open_flags_from_guest((dword_t) res);
         }
         case F_SETFL:
             return (int) nlibc_ret(native_syscall(NATIVE_SYS_fcntl, fd_no, F_SETFL,

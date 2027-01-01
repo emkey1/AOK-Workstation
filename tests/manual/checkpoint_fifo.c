@@ -18,6 +18,9 @@
 //            swallow the write instead.
 //   TEE      what tee(2) has duplicated is still in the pipe it came from: all of it is
 //            there, in order, in an unnamed pipe and in a FIFO.
+//   PACKETS  a pipe and a FIFO written to through O_DIRECT still have the packets
+//            they held, one to a read, and go on making them.
+//   BORN     when a tmpfs's file and a memfd were made, which statx(2) says.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -28,6 +31,14 @@
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+// When it was made, in nanoseconds; 0 if it is not said.
+static long long born(int fd) {
+    struct { unsigned mask, pad[15]; struct { long long sec; unsigned nsec, pad; } atime, btime; long long rest[30]; } s;
+    memset(&s, 0, sizeof(s));
+    syscall(SYS_statx, fd, "", AT_EMPTY_PATH, 0x800, &s);
+    return s.mask & 0x800 ? s.btime.sec * 1000000000LL + s.btime.nsec : 0;
+}
 
 static void check(const char *what, int ok, const char *detail) {
     printf("%s %s: %s\n", ok ? "OK" : "FAIL", what, detail);
@@ -86,6 +97,24 @@ int main(void) {
     long teed = syscall(SYS_tee, src[0], copy[1], 6L, 0);
     write(tfifo, "named|fifo", 10);
     teed += syscall(SYS_tee, tfifo, copy[1], 6L, 0);
+    // (Two packets, and plain bytes that one more has joined.)
+    int pack[2][2];
+    unlink("/run/ckpack");
+    mkfifo("/run/ckpack", 0600);
+    pipe2(pack[0], O_NONBLOCK | O_DIRECT);
+    pack[1][0] = open("/run/ckpack", O_RDWR | O_NONBLOCK);
+    pack[1][1] = open("/run/ckpack", O_WRONLY | O_NONBLOCK);
+    for (int i = 0; i < 2; i++) {
+        fcntl(pack[i][1], F_SETFL, O_NONBLOCK | O_DIRECT);
+        write(pack[i][1], "abc", 3);
+        write(pack[i][1], "de", 2);
+        fcntl(pack[i][1], F_SETFL, O_NONBLOCK);
+        write(pack[i][1], "fgh", 3);
+        fcntl(pack[i][1], F_SETFL, O_NONBLOCK | O_DIRECT);
+        write(pack[i][1], "i", 1);
+    }
+    int made[2] = {open("/run/ckborn", O_RDWR | O_CREAT, 0600), (int) syscall(SYS_memfd_create, "born", 0)};
+    long long made_at[2] = {born(made[0]), born(made[1])};
     for (int i = 0; i < 6; i++) sleep(1);               // checkpoint in here
 
     char d[128];
@@ -119,6 +148,22 @@ int main(void) {
     snprintf(d, sizeof(d), "teed=%ld source=[%s] copy=[%s] fifo=[%s]", teed, sb, cb, nb);
     check("TEE", teed == 12 && strcmp(sb, "front|back|more") == 0 &&
                  strcmp(cb, "front|named|") == 0 && strcmp(nb, "named|fifo") == 0, d);
+
+    // PACKETS
+    for (int i = 0; i < 2; i++) {
+        char got[4][16] = {{0}};
+        int direct = (fcntl(pack[i][1], F_GETFL) & O_DIRECT) != 0;
+        write(pack[i][1], "k", 1);
+        for (int j = 0; j < 4; j++)
+            read(pack[i][0], got[j], 15);
+        snprintf(d, sizeof(d), "%s direct=%d [%s] [%s] [%s] [%s]", i ? "FIFO" : "pipe", direct, got[0], got[1], got[2], got[3]);
+        check(i ? "PACKETS-FIFO" : "PACKETS-PIPE", direct && strcmp(got[0], "abc") == 0 && strcmp(got[1], "de") == 0 &&
+              strcmp(got[2], "fghik") == 0 && got[3][0] == '\0', d);
+    }
+
+    // BORN
+    snprintf(d, sizeof(d), "file %lld then %lld, memfd %lld then %lld", made_at[0], born(made[0]), made_at[1], born(made[1]));
+    check("BORN", made_at[0] != 0 && made_at[1] != 0 && born(made[0]) == made_at[0] && born(made[1]) == made_at[1], d);
 
     // The writer's own flags: write-only and blocking, as it was opened.
     fl = fcntl(wfd, F_GETFL);

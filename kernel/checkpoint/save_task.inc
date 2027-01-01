@@ -42,7 +42,7 @@ static int ckpt_describe_fd(struct ckpt_saved_fd *s) {
         // A read end carries the contents.
         if (!(s->fd->flags & O_WRONLY_)) {
             size_t len;
-            s->pipe_bytes = fifo_file_peek(s->fd->fifo, &len);
+            s->pipe_bytes = fifo_file_save(s->fd->fifo, &len);
             if (s->pipe_bytes == NULL && fifo_file_queued(s->fd->fifo) != 0)
                 return _ENOMEM;
             s->pipe_len = len;

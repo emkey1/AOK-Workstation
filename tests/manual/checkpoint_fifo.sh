@@ -26,7 +26,7 @@ fi
 out=$(ISH_REAL_MNT=$WORK ISH_RESTORE="$WORK/img" "$ISH" -f "$ROOT" < /dev/null 2>&1 || true)
 echo "$out" | sed 's/^/  /'
 fail=0
-for k in INITCTL GONE NAMELESS TEE WRITER-FLAGS EPIPE; do
+for k in INITCTL GONE NAMELESS TEE PACKETS-PIPE PACKETS-FIFO BORN WRITER-FLAGS EPIPE; do
     echo "$out" | grep -q "^OK $k" || { echo "  FAIL    | $k"; fail=1; }
 done
 echo "$out" | grep -qxF 'CHILD-READ=[before|after|]' \

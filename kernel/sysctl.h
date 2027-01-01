@@ -18,6 +18,8 @@ extern sysctl_t sysctl_protected_hardlinks;
 extern sysctl_t sysctl_protected_fifos;
 extern sysctl_t sysctl_protected_regular;
 extern sysctl_t sysctl_pipe_max_size;
+extern sysctl_t sysctl_leases_enable;        // (fs/lease.c)
+extern sysctl_t sysctl_lease_break_time;
 extern sysctl_t sysctl_tcp_keepalive_time;   // net.ipv4., as are these
 extern sysctl_t sysctl_tcp_keepalive_intvl;
 extern sysctl_t sysctl_tcp_keepalive_probes;

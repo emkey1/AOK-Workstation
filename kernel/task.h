@@ -1577,6 +1577,7 @@ noreturn void reboot_pid_ns(struct pid_namespace *ns);
 #define CAP_SYS_TIME_    25
 #define CAP_SYS_TTY_CONFIG_ 26
 #define CAP_MKNOD_       27
+#define CAP_LEASE_       28
 #define CAP_AUDIT_WRITE_ 29
 #define CAP_AUDIT_CONTROL_ 30
 #define CAP_SETFCAP_     31

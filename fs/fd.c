@@ -11,6 +11,7 @@
 #include "fs/fd.h"
 #include "fs/fasync.h"
 #include "fs/inode.h"
+#include "fs/lease.h"
 #include "fs/devices.h"
 #include "fs/tty.h"
 #include "fs/real.h"
@@ -129,6 +130,7 @@ int fd_close(struct fd *fd) {
         notify_closed(fd);
         poll_cleanup_fd(fd);
         if (fd->inode != NULL) {
+            lease_closed(fd);
             flock_remove_owned_by(fd);
             // Open file description locks are owned by this struct fd; release
             // them when the last reference to the open file description goes
@@ -148,6 +150,8 @@ int fd_close(struct fd *fd) {
         if (fd->inode) {
             if (fd->writes_inode)
                 inode_done_writing(fd->inode);
+            if (fd->reads_inode)
+                atomic_fetch_sub(&fd->inode->readers, 1);
             if (fd->runs_inode)
                 inode_allow_write(fd->inode);
             inode_release(fd->inode);
@@ -672,6 +676,7 @@ void fdtable_do_cloexec(struct fdtable *table) {
 #define F_SETSIG_ 10
 #define F_GETSIG_ 11
 #define F_SETOWN_EX_ 15
+#define F_SETLEASE_ 1024
 #define F_GETLEASE_ 1025
 #define F_DUPFD_QUERY_ 1027
 #define F_CREATED_QUERY_ 1028
@@ -875,8 +880,9 @@ int fd_getflags(struct fd *fd) {
         return flags;
     // Linux drops the creation flags once the open is done (do_dentry_open),
     // and O_CLOEXEC is a descriptor flag (F_GETFD), never a status flag.
-    // (O_NOATIME is kept here alone; no filesystem's getflags has it.)
-    return (flags & ~(O_CREAT_ | O_EXCL_ | O_NOCTTY_ | O_TRUNC_ | O_CLOEXEC_)) | (fd->flags & O_NOATIME_) |
+    // (O_NOATIME and O_DIRECT are kept here alone; no filesystem's getflags has them.)
+    return (flags & ~(O_CREAT_ | O_EXCL_ | O_NOCTTY_ | O_TRUNC_ | O_CLOEXEC_)) |
+        (fd->flags & (O_NOATIME_ | O_DIRECT_)) |
         (fd->async.on ? O_ASYNC_ : 0);
 }
 
@@ -1061,6 +1067,11 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
                 ret = _EPERM;
                 break;
             }
+            // A pipe's is about packets; elsewhere it is for files with blocks.
+            if ((arg & O_DIRECT_) && !S_ISFIFO(fd->type) && !S_ISREG(fd->type) && !S_ISBLK(fd->type)) {
+                ret = _EINVAL;
+                break;
+            }
             // Turned on, it is its owner's to ask, as at the open.
             if ((arg & O_NOATIME_) && !(fd->flags & O_NOATIME_) && fd->mount != NULL) {
                 struct statbuf stat;
@@ -1079,7 +1090,7 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
             if ((int) ret >= 0)
                 ret = fd_setflags(fd, arg);
             if ((int) ret >= 0)
-                fd->flags = (fd->flags & ~O_NOATIME_) | (arg & O_NOATIME_);
+                fd->flags = (fd->flags & ~(O_NOATIME_ | O_DIRECT_)) | (arg & (O_NOATIME_ | O_DIRECT_));
             unlock(flags_lock);
             break;
 
@@ -1327,10 +1338,12 @@ static dword_t sys_fcntl_common(fd_t f, dword_t cmd, guest_addr_t arg, bool gues
             break;
 
         case F_GETLEASE_:
-            // Nobody can have taken one: F_SETLEASE is refused, as on a
-            // filesystem without them.
             STRACE("fcntl(%d, F_GETLEASE)", f);
-            ret = F_UNLCK_;
+            ret = (dword_t) lease_get(fd);
+            break;
+        case F_SETLEASE_:
+            STRACE("fcntl(%d, F_SETLEASE, %d)", f, (int) arg);
+            ret = (dword_t) lease_set(fd, f, (int) arg);
             break;
         case F_DUPFD_QUERY_: {
             STRACE("fcntl(%d, F_DUPFD_QUERY, %d)", f, (int) arg);

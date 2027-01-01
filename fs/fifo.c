@@ -18,6 +18,12 @@
 // so an idle FIFO (e.g. /run/initctl sitting open) costs almost nothing.
 #define FIFO_FILE_CAPACITY (64 * 1024)
 
+// Bytes that belong together: a packet's, or any number that are in none.
+struct fifo_run {
+    uint32_t len;
+    uint32_t packet;
+};
+
 struct fifo_file {
     lock_t lock;        // protects everything down to `fds`
     cond_t readable;    // blocked readers, and the open rendezvous
@@ -27,6 +33,11 @@ struct fifo_file {
     size_t limit;       // what F_SETPIPE_SZ says the pipe holds
     _Atomic size_t size; // bytes currently buffered (also read unlocked, as a hint)
     size_t start;       // ring read position
+    // What the buffer is made of, if there are packets in it: runs[runs_at] is the
+    // first of `n_runs`. With none, all of it is plain.
+    struct fifo_run *runs;
+    size_t runs_at, n_runs, runs_room;
+    size_t padding;     // the room packets take beyond their bytes
     _Atomic unsigned readers; // currently-open read ends
     _Atomic unsigned writers; // currently-open write ends
     // Writers ever attached, Linux's w_counter: a read end is hung up only
@@ -72,6 +83,7 @@ void fifo_file_free(struct fifo_file *fifo) {
     cond_destroy(&fifo->readable);
     cond_destroy(&fifo->writable);
     free(fifo->buf);
+    free(fifo->runs);
     free(fifo);
 }
 
@@ -82,6 +94,15 @@ static bool fifo_fd_is_reader(struct fd *fd) {
 static bool fifo_fd_is_writer(struct fd *fd) {
     unsigned acc = fd->flags & O_ACCMODE_;
     return acc == O_WRONLY_ || acc == O_RDWR_;
+}
+
+// The room that is taken, and that is left.
+static size_t fifo_used(struct fifo_file *fifo) {
+    return fifo->size + fifo->padding;
+}
+static size_t fifo_room(struct fifo_file *fifo) {
+    size_t used = fifo_used(fifo);
+    return used < fifo->limit ? fifo->limit - used : 0;
 }
 
 // Whether any of the ends that `events` concerns is being polled. With ->lock
@@ -111,7 +132,7 @@ static void fifo_file_wake_pollers(struct fifo_file *fifo, int events) {
 
 // Room for more, for those who wait for it.
 static void fifo_wake_writers_locked(struct fifo_file *fifo) {
-    if (fifo->waiting_writers == 0 || fifo->limit - fifo->size < fifo->writers_need)
+    if (fifo->waiting_writers == 0 || fifo_room(fifo) < fifo->writers_need)
         return;
     fifo->writers_need = SIZE_MAX;
     notify(&fifo->writable);
@@ -151,6 +172,88 @@ static int fifo_grow_locked(struct fifo_file *fifo, size_t want) {
     fifo->cap = cap;
     fifo->start = 0;
     return 0;
+}
+
+// Room to note two more runs: what is there, and a packet after it.
+static int fifo_reserve_runs_locked(struct fifo_file *fifo) {
+    if (fifo->runs_at + fifo->n_runs + 2 <= fifo->runs_room)
+        return 0;
+    if (fifo->runs_at >= fifo->runs_room / 2 && fifo->runs_at >= 2) {
+        memmove(fifo->runs, fifo->runs + fifo->runs_at, fifo->n_runs * sizeof(*fifo->runs));
+        fifo->runs_at = 0;
+        return 0;
+    }
+    size_t room = fifo->runs_room != 0 ? fifo->runs_room * 2 : 32;
+    struct fifo_run *runs = realloc(fifo->runs, room * sizeof(*runs));
+    if (runs == NULL)
+        return _ENOMEM;
+    fifo->runs = runs;
+    fifo->runs_room = room;
+    return 0;
+}
+
+static struct fifo_run *fifo_last_run(struct fifo_file *fifo) {
+    return fifo->n_runs != 0 ? &fifo->runs[fifo->runs_at + fifo->n_runs - 1] : NULL;
+}
+
+static void fifo_add_run_locked(struct fifo_file *fifo, size_t n, bool packet) {
+    fifo->runs[fifo->runs_at + fifo->n_runs++] = (struct fifo_run) {(uint32_t) n, packet};
+}
+
+// Say what the `n` bytes about to be appended are. The room for that is reserved.
+static void fifo_note_locked(struct fifo_file *fifo, size_t n, bool packet) {
+    struct fifo_run *last = fifo_last_run(fifo);
+    if (packet) {
+        if (last == NULL && fifo->size != 0)
+            fifo_add_run_locked(fifo, fifo->size, false);
+        fifo_add_run_locked(fifo, n, true);
+        fifo->padding += PIPE_BUF_ - n;
+    } else if (last != NULL && !last->packet) {
+        last->len += (uint32_t) n;
+    } else if (last != NULL) {
+        fifo_add_run_locked(fifo, n, false);
+    }
+}
+
+// The first `n` bytes are gone.
+static void fifo_drop_locked(struct fifo_file *fifo, size_t n) {
+    fifo->start = (fifo->start + n) % fifo->cap;
+    fifo->size -= n;
+    while (n > 0 && fifo->n_runs != 0) {
+        struct fifo_run *run = &fifo->runs[fifo->runs_at];
+        size_t of_it = n < run->len ? n : run->len;
+        run->len -= (uint32_t) of_it;
+        n -= of_it;
+        if (run->packet)
+            fifo->padding += of_it;
+        if (run->len == 0) {
+            if (run->packet)
+                fifo->padding -= PIPE_BUF_;
+            fifo->runs_at++;
+            fifo->n_runs--;
+        }
+    }
+    // Few pages are ever touched by a pipe that is kept nearly empty.
+    if (fifo->size == 0)
+        fifo->start = fifo->runs_at = 0;
+}
+
+// What a read of `want` bytes gets, and how many it takes: up to the end of the
+// first packet, all of which goes.
+static size_t fifo_read_size_locked(struct fifo_file *fifo, size_t want, size_t *takes) {
+    size_t n = 0, end = 0;
+    for (size_t i = 0; i < fifo->n_runs && n < want; i++) {
+        struct fifo_run *run = &fifo->runs[fifo->runs_at + i];
+        size_t of_it = want - n < run->len ? want - n : run->len;
+        n += of_it;
+        end += run->packet ? run->len : of_it;
+        if (run->packet)
+            break;
+    }
+    if (fifo->n_runs == 0)
+        n = end = want < fifo->size ? want : fifo->size;
+    *takes = end;
+    return n;
 }
 
 static void fifo_append_locked(struct fifo_file *fifo, const char *buf, size_t n) {
@@ -270,8 +373,9 @@ static bool fifo_spin(struct fifo_file *fifo, size_t need) {
     return got;
 }
 
+// `packets` true is read(2)'s: no further than the end of one.
 static ssize_t fifo_file_get(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize,
-        bool take, bool wait) {
+        bool take, bool wait, bool packets) {
     if (!fifo_fd_is_reader(fd))
         return _EBADF;
     if (bufsize == 0)
@@ -303,20 +407,17 @@ static ssize_t fifo_file_get(struct fifo_file *fifo, struct fd *fd, void *buf, s
             goto out;
         }
     }
-    size_t size = fifo->size;
-    size_t n = bufsize < size ? bufsize : size;
+    size_t n = bufsize < fifo->size ? bufsize : fifo->size, takes = n;
+    if (packets && fifo->n_runs != 0)
+        n = fifo_read_size_locked(fifo, bufsize, &takes);
     fifo_copy_locked(fifo, buf, n);
     bool polled = false;
     if (take) {
-        size_t room = fifo->limit - size;
-        fifo->start = (fifo->start + n) % fifo->cap;
-        fifo->size = size - n;
-        // Few pages are ever touched by a pipe that is kept nearly empty.
-        if (n == size)
-            fifo->start = 0;
+        size_t room = fifo_room(fifo);
+        fifo_drop_locked(fifo, takes);
         fifo_wake_writers_locked(fifo);
         // To a poll there is room once there is a page of it, as on Linux.
-        polled = room < PIPE_BUF_ && room + n >= PIPE_BUF_ && fifo_polled_locked(fifo);
+        polled = room < PIPE_BUF_ && fifo_room(fifo) >= PIPE_BUF_ && fifo_polled_locked(fifo);
     }
     fifo_wake_reader_locked(fifo);
     unlock(&fifo->lock);
@@ -330,21 +431,21 @@ out:
 }
 
 ssize_t fifo_file_read(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize) {
-    return fifo_file_get(fifo, fd, buf, bufsize, true, true);
+    return fifo_file_get(fifo, fd, buf, bufsize, true, true, true);
 }
 
 ssize_t fifo_file_look(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize, bool wait) {
-    return fifo_file_get(fifo, fd, buf, bufsize, false, wait);
+    return fifo_file_get(fifo, fd, buf, bufsize, false, wait, false);
 }
 
 ssize_t fifo_file_take(struct fifo_file *fifo, struct fd *fd, void *buf, size_t bufsize) {
-    return fifo_file_get(fifo, fd, buf, bufsize, true, false);
+    return fifo_file_get(fifo, fd, buf, bufsize, true, false, false);
 }
 
 // `buf` NULL is a write of nothing, to be told of the room for it. `all` false
-// is content with part.
+// is content with part. `packets` true puts it in as those.
 static ssize_t fifo_file_add(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize,
-        bool wait, bool all) {
+        bool wait, bool all, bool packets) {
     if (!fifo_fd_is_writer(fd))
         return _EBADF;
     if (bufsize == 0)
@@ -366,16 +467,35 @@ static ssize_t fifo_file_add(struct fifo_file *fifo, struct fd *fd, const void *
         // writer's bytes land in the middle of it. A write LARGER than
         // PIPE_BUF goes in as there is room, a page or more at a time.
         size_t left = bufsize - written;
-        size_t need = left < PIPE_BUF_ ? left : PIPE_BUF_;
-        size_t space = fifo->limit - fifo->size;
+        size_t need = left < PIPE_BUF_ && !packets ? left : PIPE_BUF_;
+        size_t space = fifo_room(fifo);
+        bool packet = packets;
+        if (packets && all && written == 0 && fifo->size != 0) {
+            // As Linux has it, what is over a whole number of pages goes into the
+            // page before it if that is plain and has the room, and is plain too.
+            struct fifo_run *last = fifo_last_run(fifo);
+            size_t over = bufsize % PIPE_BUF_, before = last != NULL ? last->len : fifo->size;
+            before = (before - 1) % PIPE_BUF_ + 1;
+            if (over != 0 && over <= space && before + over <= PIPE_BUF_ && (last == NULL || !last->packet)) {
+                packet = false;
+                need = left = over;
+            }
+        }
         if (space >= need) {
             size_t n = left <= space ? left : space & ~(size_t) (PIPE_BUF_ - 1);
+            if (packet && n > PIPE_BUF_)
+                n = PIPE_BUF_;
             if (buf == NULL) {
                 written = n;
                 break;
             }
             if ((err = fifo_grow_locked(fifo, fifo->size + n)) < 0)
                 break;
+            if (packet || fifo->n_runs != 0) {
+                if ((err = fifo_reserve_runs_locked(fifo)) < 0)
+                    break;
+                fifo_note_locked(fifo, n, packet);
+            }
             fifo_append_locked(fifo, (const char *) buf + written, n);
             written += n;
             fifo_wake_reader_locked(fifo);
@@ -400,7 +520,7 @@ static ssize_t fifo_file_add(struct fifo_file *fifo, struct fd *fd, const void *
             spun = true;
             if (fifo->limit == FIFO_FILE_CAPACITY && fifo_spin(fifo, need))
                 continue;
-            if (fifo->limit - fifo->size >= need || fifo->readers == 0)
+            if (fifo_room(fifo) >= need || fifo->readers == 0)
                 continue;
         }
         if (need < fifo->writers_need)
@@ -423,15 +543,36 @@ static ssize_t fifo_file_add(struct fifo_file *fifo, struct fd *fd, const void *
 }
 
 ssize_t fifo_file_write(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize) {
-    return fifo_file_add(fifo, fd, buf, bufsize, true, true);
+    return fifo_file_add(fifo, fd, buf, bufsize, true, true, (fd->flags & O_DIRECT_) != 0);
 }
 
 ssize_t fifo_file_put(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize, bool wait) {
-    return fifo_file_add(fifo, fd, buf, bufsize, wait, false);
+    return fifo_file_add(fifo, fd, buf, bufsize, wait, false, false);
+}
+
+ssize_t fifo_file_put_packet(struct fifo_file *fifo, struct fd *fd, const void *buf, size_t bufsize, bool wait) {
+    return fifo_file_add(fifo, fd, buf, bufsize, wait, false, true);
+}
+
+size_t fifo_file_run(struct fifo_file *fifo, size_t offset, bool *packet) {
+    *packet = false;
+    size_t left = SIZE_MAX;
+    lock_brief(&fifo->lock, 0);
+    for (size_t i = 0; i < fifo->n_runs; i++) {
+        struct fifo_run *run = &fifo->runs[fifo->runs_at + i];
+        if (offset < run->len) {
+            *packet = run->packet;
+            left = run->len - offset;
+            break;
+        }
+        offset -= run->len;
+    }
+    unlock(&fifo->lock);
+    return left;
 }
 
 ssize_t fifo_file_room(struct fifo_file *fifo, struct fd *fd, bool wait) {
-    return fifo_file_add(fifo, fd, NULL, SSIZE_MAX, wait, false);
+    return fifo_file_add(fifo, fd, NULL, SSIZE_MAX, wait, false, false);
 }
 
 int fifo_file_poll(struct fifo_file *fifo, struct fd *fd) {
@@ -448,7 +589,7 @@ int fifo_file_poll(struct fifo_file *fifo, struct fd *fd) {
             types |= POLL_HUP;
     }
     if (fifo_fd_is_writer(fd)) {
-        if (fifo->limit - fifo->size >= PIPE_BUF_)
+        if (fifo_room(fifo) >= PIPE_BUF_)
             types |= POLL_WRITE;
         if (fifo->readers == 0)
             types |= POLL_ERR; // a write would raise EPIPE
@@ -468,7 +609,7 @@ int fifo_file_set_capacity(struct fifo_file *fifo, size_t limit) {
     int err = 0;
     lock_brief(&fifo->lock, 0);
     size_t was = fifo->limit;
-    if (limit < fifo->size) {
+    if (limit < fifo_used(fifo)) {
         err = _EBUSY;
     } else if (limit < fifo->cap) {
         // The ring holds more than that: a smaller one.
@@ -502,14 +643,19 @@ size_t fifo_file_queued(struct fifo_file *fifo) {
     return n;
 }
 
-char *fifo_file_peek(struct fifo_file *fifo, size_t *len) {
+// How many runs, the runs (none: all of it plain), and the bytes.
+char *fifo_file_save(struct fifo_file *fifo, size_t *len) {
     *len = 0;
     lock_brief(&fifo->lock, 0);
-    size_t n = fifo->size;
     char *out = NULL;
-    if (n > 0 && (out = malloc(n)) != NULL) {
-        fifo_copy_locked(fifo, out, n);
-        *len = n;
+    uint32_t n_runs = (uint32_t) fifo->n_runs;
+    size_t of_runs = n_runs * sizeof(struct fifo_run), all = sizeof(n_runs) + of_runs + fifo->size;
+    if (fifo->size > 0 && (out = malloc(all)) != NULL) {
+        memcpy(out, &n_runs, sizeof(n_runs));
+        if (n_runs != 0)
+            memcpy(out + sizeof(n_runs), fifo->runs + fifo->runs_at, of_runs);
+        fifo_copy_locked(fifo, out + sizeof(n_runs) + of_runs, fifo->size);
+        *len = all;
     }
     unlock(&fifo->lock);
     return out;
@@ -528,17 +674,29 @@ void fifo_file_had_writer(struct fifo_file *fifo, struct fd *fd) {
     unlock(&fifo->lock);
 }
 
-int fifo_file_prime(struct fifo_file *fifo, const char *buf, size_t len) {
+static int fifo_file_refill(struct fifo_file *fifo, const struct fifo_run *runs, uint32_t n_runs,
+        const char *buf, size_t len) {
     if (len == 0)
         return 0;
     lock_brief(&fifo->lock, 0);
+    size_t used = fifo_used(fifo) + len;
+    for (uint32_t i = 0; i < n_runs; i++)
+        used += runs[i].packet ? PIPE_BUF_ - runs[i].len : 0;
     // It may hold more than a pipe does until told to: one made to by
     // F_SETPIPE_SZ, or a program's own state (ckpt_dispatch_native).
     size_t limit = fifo->limit;
-    while (limit < fifo->size + len)
+    while (limit < used)
         limit *= 2;
     fifo->limit = limit;
     int err = fifo_grow_locked(fifo, fifo->size + len);
+    for (uint32_t i = 0; i < n_runs && err == 0; i++) {
+        if ((err = fifo_reserve_runs_locked(fifo)) < 0)
+            break;
+        fifo_note_locked(fifo, runs[i].len, runs[i].packet);
+        fifo_append_locked(fifo, buf, runs[i].len);
+        buf += runs[i].len;
+        len -= runs[i].len;
+    }
     if (err == 0) {
         fifo_append_locked(fifo, buf, len);
         notify(&fifo->readable);
@@ -546,6 +704,42 @@ int fifo_file_prime(struct fifo_file *fifo, const char *buf, size_t len) {
     unlock(&fifo->lock);
     if (err == 0)
         fifo_file_wake_pollers(fifo, POLL_READ);
+    return err;
+}
+
+int fifo_file_prime(struct fifo_file *fifo, const char *buf, size_t len) {
+    return fifo_file_refill(fifo, NULL, 0, buf, len);
+}
+
+int fifo_file_load(struct fifo_file *fifo, const char *saved, size_t len) {
+    uint32_t n_runs;
+    if (len < sizeof(n_runs))
+        return _EINVAL;
+    memcpy(&n_runs, saved, sizeof(n_runs));
+    saved += sizeof(n_runs);
+    len -= sizeof(n_runs);
+    if (n_runs > len / sizeof(struct fifo_run))
+        return _EINVAL;
+    struct fifo_run *runs = NULL;
+    if (n_runs != 0) {
+        size_t size = n_runs * sizeof(*runs), bytes = 0;
+        if ((runs = malloc(size)) == NULL)
+            return _ENOMEM;
+        memcpy(runs, saved, size);
+        saved += size;
+        len -= size;
+        for (uint32_t i = 0; i < n_runs; i++) {
+            if (runs[i].len == 0 || (runs[i].packet && runs[i].len > PIPE_BUF_))
+                bytes = SIZE_MAX / 2;
+            bytes += runs[i].len;
+        }
+        if (bytes != len) {
+            free(runs);
+            return _EINVAL;
+        }
+    }
+    int err = fifo_file_refill(fifo, runs, n_runs, saved, len);
+    free(runs);
     return err;
 }
 

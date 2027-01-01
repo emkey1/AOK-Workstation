@@ -26,6 +26,7 @@
 #define STATX_SIZE_        0x00000200U
 #define STATX_BLOCKS_      0x00000400U
 #define STATX_BASIC_STATS_ 0x000007ffU
+#define STATX_BTIME_       0x00000800U
 #define STATX_MNT_ID_ 0x00001000U
 #define STATX_MNT_ID_UNIQUE_ 0x4000
 
@@ -267,7 +268,6 @@ static struct statx_ stat_convert_statx(struct statbuf stat) {
     statx.stx_dev_major = dev_major(stat.dev);
     statx.stx_dev_minor = dev_minor(stat.dev);
     statx_timestamp_convert(&statx.stx_atime, stat.atime, stat.atime_nsec);
-    statx_timestamp_convert(&statx.stx_btime, 0, 0);
     statx_timestamp_convert(&statx.stx_ctime, stat.ctime, stat.ctime_nsec);
     statx_timestamp_convert(&statx.stx_mtime, stat.mtime, stat.mtime_nsec);
     return statx;
@@ -699,6 +699,11 @@ dword_t sys_statx_guest(fd_t at_f, guest_addr_t path_addr, dword_t flags, dword_
     }
 
     struct statx_ statx = stat_convert_statx(stat);
+    // Said only when asked for.
+    if ((mask & STATX_BTIME_) && stat.has_btime) {
+        statx.stx_mask |= STATX_BTIME_;
+        statx_timestamp_convert(&statx.stx_btime, stat.btime, stat.btime_nsec);
+    }
     // systemd >= 260 statx()s with STATX_MNT_ID mandatory (xstatx_full's
     // XSTATX_MNT_ID_BEST): a success whose stx_mask lacks a mount-id bit is
     // turned into -EUNATCH ("Protocol driver not attached"), which killed

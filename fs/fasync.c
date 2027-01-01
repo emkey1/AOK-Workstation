@@ -32,16 +32,6 @@ static lock_t fasync_lock = LOCK_INITIALIZER; // the watches, and async.on
 // Arrivals, and room to write.
 static struct poll *fasync_polls[2];
 
-struct fasync_event {
-    pid_t_ owner;
-    bool owner_tid;
-    uid_t_ uid, euid;
-    int sig;
-    fd_t fd;
-    mode_t_ type;
-    bool on;
-    int what, ready;
-};
 struct fasync_events {
     struct fasync_event list[32];
     unsigned count;
@@ -130,6 +120,19 @@ static void send_sigio(const struct fasync_event *event, int code, long band) {
         info.of_poll = true;
     }
     signal_owner(event, event->sig != 0 ? event->sig : SIGIO_, info);
+}
+
+void fasync_lease_event(struct fd *fd, fd_t f, struct fasync_event *event) {
+    *event = (struct fasync_event) {
+        .owner = fd->owner, .owner_tid = fd->async.owner_tid,
+        .uid = fd->async.owner_uid, .euid = fd->async.owner_euid,
+        .sig = fd->async.sig, .fd = f,
+    };
+}
+
+void fasync_tell_lease(const struct fasync_event *event) {
+    // (Linux's band for it: POLLIN | POLLRDNORM | POLLMSG.)
+    send_sigio(event, POLL_CODE_MSG_, 0x441);
 }
 
 static void fasync_deliver(const struct fasync_event *event) {

@@ -15,9 +15,19 @@
   `strings`, `sync`, `truncate`, `tsort`, `unexpand`, `uuidgen` and `xxd`. `patch` has `-R`,
   `--dry-run` and its other usual options, and reads git's diffs. `hexdump` takes formats of
   your own with `-e` and `-f`, as the one in util-linux does.
+- **`stat` says when a file was made.** The `Birth` line was always `-`; `ls --time=birth` and
+  `find -newerBt` work too. iOS keeps that time and has one rule of its own: a file whose
+  modification time is set to before it, as `tar` and `cp -p` do, takes that as its birth too.
+- **Programs can ask to be told before someone else opens a file** (file leases, `fcntl`'s
+  `F_SETLEASE`). Samba uses them to keep its clients' copies right.
+- **Pipes can keep each write apart** (`pipe2` with `O_DIRECT`), so that a read gets one
+  message and no more. Programs that asked for it were refused.
 
 ## Fixed
 
+- **Built-in programs no longer follow a symlink they meant to refuse.** Started from an
+  amd64, i386, riscv64 or ppc64le program, they told AOK so by arm64's number, which means
+  something else there. `dd iflag=nofollow` followed it all the same.
 - **`who` and `w` list the app's own terminal on Devuan.** The terminal opens while Devuan is
   still starting, and its boot scripts then empty the list of who is logged in, so you were
   missing from it until you logged in again. The app puts you back now.

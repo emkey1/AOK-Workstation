@@ -41,6 +41,13 @@ struct inode_data {
     // Linux's i_writecount: how many have it open for writing, or, below zero, how
     // many programs run from it. Never both (inode_want_write, inode_deny_write).
     _Atomic int writers;
+    // And its i_readcount: how many have it open to read only.
+    _Atomic int readers;
+
+    // fs/lease.c. Under `lock`, as the locks above are.
+    struct list leases;
+    struct list lease_waiters;
+    cond_t lease_changed;
 
     lock_t lock;
 };

@@ -716,8 +716,9 @@ dword_t sys_truncate64_guest(guest_addr_t path_addr, dword_t size_low, dword_t s
     // every truncate(2) fail with EBADF on all ABIs. truncate takes no dirfd,
     // so a relative path resolves against the cwd.
     int err = generic_setattrat(AT_PWD, path, make_attr(size, size), true);
+    // (Interrupted as it waited for a lease.)
     if (err < 0)
-        return err;
+        return signal_restart_or_eintr(err);
     // Linux's do_truncate drops what a write drops: the capabilities always,
     // the set-id bits for a caller without CAP_FSETID. Measured on 6.12 as
     // uid 1000: truncate() of a 4755 file leaves it 0755. Only ftruncate did.

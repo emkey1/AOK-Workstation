@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-915 C programs in `tests/manual/`, of which **849 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+919 C programs in `tests/manual/`, of which **853 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -196,11 +196,13 @@ does not say what it is for.
 | `fibbonaci.c` | — | Recursive Fibonacci of the number given: a small CPU-bound workload for timing the JIT. |
 | `fifo_open_creat_deadlock.c` | yes | Regression test: open(O_WRONLY\|O_CREAT) of an EXISTING FIFO racing the reader's open(O_RDONLY) must not deadlock the whole filesystem. |
 | `fifo_open_wait.c` | yes | What an open of a FIFO that waits for the other end waits for, and what ends it. |
+| `file_birth_time.c` | yes | When a file was made, which statx(2) says to who asks for it: of a file, a directory, a symlink, a FIFO and a memfd, and not of what no filesystem... |
 | `file_call_errors.c` | yes | What the calls about files and descriptors say of a bad argument, and which of two errors comes first. |
 | `file_caps_exec.c` | yes | file_caps_exec.c -- file capabilities (security.capability) take effect at exec, the way Linux's cap_bprm_creds_from_file applies them. |
 | `file_flags.c` | yes | A file's flags, as lsattr and chattr use them: file_getattr and file_setattr (468, 469), and the ioctls FS_IOC_GETFLAGS, SETFLAGS, FSGETXATTR,... |
 | `file_flags_kept.c` | yes | chattr +i and +a: what Linux refuses to an immutable or an append-only file or directory, to root too, and what it still allows; who may set the... |
 | `file_handles.c` | yes | name_to_handle_at(2) and open_by_handle_at(2): a file by its number. |
+| `file_leases.c` | yes | File leases, fcntl's F_SETLEASE: who holds one is told by a signal that somebody is about to open the file in a way that conflicts, and the open... |
 | `file_lock_who.c` | yes | Which lock is in the way, and what is a deadlock. |
 | `file_perms.c` | yes | Ownership and sticky-bit enforcement on metadata changes and deletions. |
 | `foreign_calls/payload.c` | — | The programs seccomp_foreign.c starts under a filter written for another architecture: no libc, a few KiB each, one per architecture, kept built... |
@@ -369,6 +371,7 @@ does not say what it is for.
 | `native_motepad.c` | yes | native_motepad.c -- the terminal text editor, driven through a pty. |
 | `native_net_options.c` | yes | The native ping and wget take the options Linux scripts pass them. |
 | `native_nice.c` | yes | The native nice changes the nice value of what it runs and nothing else. In a native program getpriority and setpriority reached iOS, where they... |
+| `native_open_flags.c` | yes | What a native program opens with O_NOFOLLOW is not followed, and with O_DIRECTORY is a directory, whichever architecture's program started it:... |
 | `native_pidns.c` | yes | native_pidns.c -- AOK's native shells in a pid namespace. |
 | `native_ps.c` | yes | The native ps has procps-ng's options, columns and layouts. It had a dozen options of its own, no terminal column, and refused `ps -ef --forest`,... |
 | `native_ptrace_group_stop.c` | yes | A NATIVE program that group-stops must report the stop to its tracer, the same way a translated one does. |
@@ -430,6 +433,7 @@ does not say what it is for.
 | `pidns_basic.c` | yes | Pid namespaces: a set of processes that see only each other, the first of them as pid 1. |
 | `ping_socket_connect.c` | yes | A connected ping socket gets its echo reply. |
 | `ping_sockets.c` | yes | ping_sockets.c -- ping sockets, socket(SOCK_DGRAM, IPPROTO_ICMP or ICMPV6). |
+| `pipe_packets.c` | yes | A pipe written to through O_DIRECT, which makes packets (pipe(7), "packet mode"): each write is read by a read of its own, what does not fit that... |
 | `pipe_whole_writes.c` | yes | What a pipe and a FIFO promise a writer: a write of up to 4096 bytes goes in whole or not at all, whoever else is writing; one that waits writes... |
 | `pixman_accel.c` | yes | Differential test for the AOK pixman accelerator (ISH_SYS_PIXOP syscall, kernel/ish_accel_pix.c): every FILL/COPY/OVER result the accelerator... |
 | `pixman_shim.c` | yes | Differential test for the pixman accelerator's guest shim (opt/AOK/tools/pixman/ish_pixman_shim.c), the layer pixman_accel.c does not reach: which... |

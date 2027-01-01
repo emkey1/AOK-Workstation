@@ -59,6 +59,9 @@ static struct inode_data *inode_get_unlocked(struct mount *mount, ino_t ino) {
         list_init(&inode->posix_locks);
         list_init(&inode->flock_locks);
         list_init(&inode->lock_blocked);
+        list_init(&inode->leases);
+        list_init(&inode->lease_waiters);
+        cond_init(&inode->lease_changed);
         list_init(&inode->chain);
         lock_init(&inode->lock, "inode_data\0");
         list_add(&inodes_hash[ino % INODES_HASH_SIZE], &inode->chain);
