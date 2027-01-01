@@ -487,8 +487,6 @@ static void exec_start_thread(struct task *save, guest_addr_t entry, guest_addr_
     save->cpu.amd64_gs_base = 0;
     save->cpu.amd64_rip = entry;
     save->cpu.amd64_regs[amd64_rsp] = sp;
-    memset(save->cpu.amd64_store_trace, 0, sizeof(save->cpu.amd64_store_trace));
-    save->cpu.amd64_store_trace_next = 0;
 
     save->cpu.esp = (addr_t) sp;
     save->cpu.eip = (addr_t) entry;

@@ -926,17 +926,110 @@ static inline size_t jit_cache_hash(guest_addr_t ip) {
     return (size_t) ((ip * 0x9E3779B97F4A7C15ull) >> 32) % JIT_CACHE_SIZE;
 }
 
-// Sync the JIT frame's working cpu_state back out to the task's cpu_state,
-// preserving the live poke flag. cpu->poked_ptr points at cpu->_poked, and the
-// frame holds a whole-struct SNAPSHOT taken at entry -- so a plain
-// `*cpu = frame->cpu` writes the snapshot's stale _poked over the real flag.
+// Whose program a run of the JIT is running; the run loop below is one body for
+// all five.
+enum jit_loop_guest {
+    JIT_LOOP_I386,
+    JIT_LOOP_ARM64,
+    JIT_LOOP_RISCV64,
+    JIT_LOOP_PPC64,
+    JIT_LOOP_AMD64,
+};
+
+#define JIT_LOOP_INLINE static inline __attribute__((always_inline))
+
+// The parts of a cpu_state a guest's blocks can touch. It has every guest's
+// registers in it, seven kilobytes, and each entry copies them to the frame and
+// each exit back: done whole, that was 58% of a getppid() (2027-01-01, M5 Max).
+// What is left out is another guest's: the frame then holds whatever was there,
+// and the task's own copy, which the kernel, ptrace, fork and a checkpoint read,
+// is never touched. A new field has to fall inside one of these for the guests
+// whose code uses it; ISH_JIT_FRAME_CHECK, below, finds one that does not.
+#define JIT_CPU_PART(from, to) visit(offsetof(struct cpu_state, from), offsetof(struct cpu_state, to), arg)
+JIT_LOOP_INLINE void jit_cpu_parts(enum jit_loop_guest g,
+        void (*visit)(size_t from, size_t to, void *arg), void *arg) {
+    if (g == JIT_LOOP_I386 || g == JIT_LOOP_AMD64) {
+        visit(0, offsetof(struct cpu_state, arm64_regs), arg);
+        visit(offsetof(struct cpu_state, eflags),
+                offsetof(struct cpu_state, x87_rec) + sizeof(((struct cpu_state *) 0)->x87_rec), arg);
+        return;
+    }
+    JIT_CPU_PART(mmu, amd64_regs);
+    if (g == JIT_LOOP_ARM64)
+        JIT_CPU_PART(arm64_regs, riscv64_regs);
+    else if (g == JIT_LOOP_RISCV64)
+        JIT_CPU_PART(riscv64_regs, eflags);
+    // All but the x86 registers, which are large: the fault address, the poke
+    // flag and their like are everyone's.
+    JIT_CPU_PART(eflags, xmm);
+    JIT_CPU_PART(fsw, xmm_ext);
+    JIT_CPU_PART(amd64_sreg, ppc64_gpr);
+    if (g == JIT_LOOP_PPC64)
+        visit(offsetof(struct cpu_state, ppc64_gpr), sizeof(struct cpu_state), arg);
+}
+#undef JIT_CPU_PART
+_Static_assert(offsetof(struct cpu_state, mmu) == 0 &&
+        offsetof(struct cpu_state, amd64_regs) < offsetof(struct cpu_state, arm64_regs) &&
+        offsetof(struct cpu_state, arm64_regs) < offsetof(struct cpu_state, riscv64_regs) &&
+        offsetof(struct cpu_state, riscv64_regs) < offsetof(struct cpu_state, eflags) &&
+        offsetof(struct cpu_state, eflags) < offsetof(struct cpu_state, xmm) &&
+        offsetof(struct cpu_state, xmm) < offsetof(struct cpu_state, fsw) &&
+        offsetof(struct cpu_state, fsw) < offsetof(struct cpu_state, xmm_ext) &&
+        offsetof(struct cpu_state, xmm_ext) < offsetof(struct cpu_state, amd64_sreg) &&
+        offsetof(struct cpu_state, amd64_sreg) < offsetof(struct cpu_state, ppc64_gpr),
+        "jit_cpu_parts names its parts in the order cpu_state has them");
+
+struct jit_cpu_copy { char *to; const char *from; };
+JIT_LOOP_INLINE void jit_cpu_copy_part(size_t from, size_t to, void *arg) {
+    struct jit_cpu_copy *copy = arg;
+    memcpy(copy->to + from, copy->from + from, to - from);
+}
+
+#ifdef ISH_JIT_FRAME_CHECK
+// Built with -DISH_JIT_FRAME_CHECK, what is left out is filled with a pattern on
+// the way in, so that code reading it goes wrong at once, and must still hold it
+// on the way out, so that nothing was written there and lost.
+#define JIT_FRAME_POISON 0xa5
+struct jit_cpu_gap { const unsigned char *cpu; size_t at; enum jit_loop_guest g; };
+static void jit_cpu_gap_check(struct jit_cpu_gap *gap, size_t to) {
+    for (; gap->at < to; gap->at++)
+        if (gap->cpu[gap->at] != JIT_FRAME_POISON)
+            die("JIT frame: guest %d wrote cpu_state byte %zu, which is not copied back", gap->g, gap->at);
+}
+JIT_LOOP_INLINE void jit_cpu_gap_part(size_t from, size_t to, void *arg) {
+    struct jit_cpu_gap *gap = arg;
+    jit_cpu_gap_check(gap, from);
+    gap->at = to;
+}
+#endif
+
+// The task's state into the frame the blocks work on.
+JIT_LOOP_INLINE void jit_frame_load(struct jit_frame *frame, const struct cpu_state *cpu,
+        enum jit_loop_guest g) {
+#ifdef ISH_JIT_FRAME_CHECK
+    memset(&frame->cpu, JIT_FRAME_POISON, sizeof(frame->cpu));
+#endif
+    struct jit_cpu_copy copy = {(char *) &frame->cpu, (const char *) cpu};
+    jit_cpu_parts(g, jit_cpu_copy_part, &copy);
+}
+
+// And back out, preserving the live poke flag. cpu->poked_ptr points at
+// cpu->_poked, and the frame holds a SNAPSHOT of it taken at entry -- so a plain
+// copy writes the snapshot's stale _poked over the real flag.
 // That silently destroys a poke that arrived while the JIT was running (the
 // pre-existing behavior, harmless-looking because the copy ran every block),
 // and if the snapshot happens to hold a stale TRUE it re-arms the flag forever:
 // every re-entry then yields at the first poke check with zero guest progress.
-static inline void jit_frame_sync_out(struct cpu_state *cpu, struct jit_frame *frame) {
+JIT_LOOP_INLINE void jit_frame_sync_out(struct cpu_state *cpu, struct jit_frame *frame,
+        enum jit_loop_guest g) {
+#ifdef ISH_JIT_FRAME_CHECK
+    struct jit_cpu_gap gap = {(const unsigned char *) &frame->cpu, 0, g};
+    jit_cpu_parts(g, jit_cpu_gap_part, &gap);
+    jit_cpu_gap_check(&gap, sizeof(struct cpu_state));
+#endif
     bool poked = __atomic_load_n(cpu->poked_ptr, __ATOMIC_SEQ_CST);
-    *cpu = frame->cpu;
+    struct jit_cpu_copy copy = {(char *) cpu, (const char *) &frame->cpu};
+    jit_cpu_parts(g, jit_cpu_copy_part, &copy);
     __atomic_store_n(cpu->poked_ptr, poked, __ATOMIC_SEQ_CST);
 }
 
@@ -982,16 +1075,6 @@ static inline bool jit_should_yield(struct jit *jit, struct cpu_state *cpu) {
 // copies had, not a per-block test of the guest. The crash-recovery
 // sigsetjmp stays in jit_run_to_interrupt, because a function that calls
 // sigsetjmp cannot be inlined.
-enum jit_loop_guest {
-    JIT_LOOP_I386,
-    JIT_LOOP_ARM64,
-    JIT_LOOP_RISCV64,
-    JIT_LOOP_PPC64,
-    JIT_LOOP_AMD64,
-};
-
-#define JIT_LOOP_INLINE static inline __attribute__((always_inline))
-
 JIT_LOOP_INLINE guest_addr_t jit_loop_pc(const struct cpu_state *cpu, enum jit_loop_guest g) {
     switch (g) {
     case JIT_LOOP_I386:    return cpu->eip;
@@ -1201,7 +1284,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
         // create/joins took 19.2s on Devuan amd64 against 1.7s on Alpine).
         if (jit_should_yield(jit, cpu)) {
             interrupt = INT_TIMER;
-            jit_frame_sync_out(cpu, frame);
+            jit_frame_sync_out(cpu, frame, g);
             break;
         }
         guest_addr_t ip = jit_loop_pc(&frame->cpu, g);
@@ -1211,7 +1294,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 amd64_cc1_force_interp_block(ip)) {
             frame->last_block = NULL;
             memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            jit_frame_sync_out(cpu, frame);
+            jit_frame_sync_out(cpu, frame, g);
             // If an explicit RIP range is set (ISH_AMD64_FORCE_INTERP_LO/_HI), run
             // the interpreter ONLY while rip stays in the range, then hand back to
             // the JIT. A tight range isolates a single instruction, so a bisection
@@ -1228,16 +1311,16 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                         break;
                 }
                 cpu->tf = saved_tf;
-                frame->cpu = *cpu;
+                jit_frame_load(frame, cpu, g);
                 jit_frame_x87_enter(frame, jit);
                 frame->cpu.eip = (dword_t) frame->cpu.amd64_rip;
                 if (rc == INT_DEBUG)
                     continue; // rip left the range; resume the JIT
                 // a real interrupt fired mid-range; return it
-                jit_frame_sync_out(cpu, frame);
+                jit_frame_sync_out(cpu, frame, g);
                 return rc;
             }
-            jit_frame_sync_out(cpu, frame);
+            jit_frame_sync_out(cpu, frame, g);
             *out = JIT_LOOP_HELD | JIT_LOOP_INTERP;
             return INT_NONE;
         }
@@ -1275,7 +1358,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 wrlock_read_drop(&jit->jetsam_lock);
 
                 if (g != JIT_LOOP_AMD64 && jit_should_yield(jit, cpu)) {
-                    jit_frame_sync_out(cpu, frame);
+                    jit_frame_sync_out(cpu, frame, g);
                     *out = 0;
                     return INT_TIMER;
                 }
@@ -1289,7 +1372,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                     // task otherwise.
                     amd64_jit_debug("frontend no-block ip=%llx fallback=%d",
                             (unsigned long long) ip, fallback_to_interp);
-                    jit_frame_sync_out(cpu, frame);
+                    jit_frame_sync_out(cpu, frame, g);
                     *out = fallback_to_interp ? JIT_LOOP_INTERP : 0;
                     return INT_GPF;
                 }
@@ -1298,7 +1381,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                     // invalidated and retry.
                     jit_loop_oom_flush(jit, cache, frame, false, g);
                     if (jit_should_yield(jit, cpu)) {
-                        jit_frame_sync_out(cpu, frame);
+                        jit_frame_sync_out(cpu, frame, g);
                         *out = 0;
                         return INT_TIMER;
                     }
@@ -1311,7 +1394,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                     // OOM, last attempt: flush the entire JIT cache for this task.
                     jit_loop_oom_flush(jit, cache, frame, true, g);
                     if (jit_should_yield(jit, cpu)) {
-                        jit_frame_sync_out(cpu, frame);
+                        jit_frame_sync_out(cpu, frame, g);
                         *out = 0;
                         return INT_TIMER;
                     }
@@ -1320,7 +1403,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                         // Still OOM even after full flush: kill this guest task,
                         // handing the caller the state it died at (with the
                         // per-block sync gone, *cpu is otherwise stale here).
-                        jit_frame_sync_out(cpu, frame);
+                        jit_frame_sync_out(cpu, frame, g);
                         printk("JIT OOM at %#llx pid %d: even after full flush, killing task\n",
                                (unsigned long long) ip, current ? current->pid : -1);
                         *out = 0;
@@ -1336,7 +1419,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 if (g != JIT_LOOP_AMD64 && jit_should_yield(jit, cpu)) {
                     jit_block_free(NULL, block);
                     interrupt = INT_TIMER;
-                    jit_frame_sync_out(cpu, frame);
+                    jit_frame_sync_out(cpu, frame, g);
                     break;
                 }
 
@@ -1352,7 +1435,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                     jit_block_free(NULL, block);
                     jit_loop_unlock(jit, g);
                     interrupt = INT_TIMER;
-                    jit_frame_sync_out(cpu, frame);
+                    jit_frame_sync_out(cpu, frame, g);
                     break;
                 } else if (jit_loop_checks_code_writes(g)) {
                     jit_insert_checked(jit, block, code_write_seq);
@@ -1404,7 +1487,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
             jit_loop_unlock(jit, g);
             frame->last_block = NULL;
             memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            jit_frame_sync_out(cpu, frame);
+            jit_frame_sync_out(cpu, frame, g);
             interrupt = cpu_run_to_interrupt_amd64(cpu, tlb);
             break;
         }
@@ -1570,7 +1653,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
             if (interrupt == INT_NONE && ++blocks_executed >= AMD64_FRONTEND_TIMER_BLOCK_QUANTUM)
                 interrupt = INT_TIMER;
             if (interrupt != INT_NONE)
-                jit_frame_sync_out(cpu, frame);
+                jit_frame_sync_out(cpu, frame, g);
             continue;
         }
 
@@ -1591,7 +1674,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
         // retry's jit_x86_gpf_looks_retryable(cpu) below does read it, and that
         // only runs when interrupt == INT_GPF, which is covered here.
         if (interrupt != INT_NONE)
-            jit_frame_sync_out(cpu, frame);
+            jit_frame_sync_out(cpu, frame, g);
         if (current != NULL && current->force_no_jit_cache) {
             frame->last_block = NULL;
             memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
@@ -1724,7 +1807,7 @@ static int jit_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb, enum jit
         cpu->poked_ptr = &cpu->_poked;
         tlb_refresh(tlb, cpu->mmu);
     }
-    frame->cpu = *cpu;
+    jit_frame_load(frame, cpu, g);
     if (g == JIT_LOOP_I386 || g == JIT_LOOP_AMD64)
         jit_frame_x87_enter(frame, jit);
     if (g == JIT_LOOP_AMD64) {
@@ -1762,7 +1845,7 @@ static int jit_run_to_interrupt(struct cpu_state *cpu, struct tlb *tlb, enum jit
         if (jit_crash_frame != NULL)
             jit_frame_x87_settle(jit_crash_frame);
         if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
-            *jit_crash_cpu = jit_crash_frame->cpu;
+            jit_frame_sync_out(jit_crash_cpu, jit_crash_frame, g);
         // A host fault mid-gadget with NO guest mapping behind it is the
         // stale-TLB signature: a sibling CPU's concurrent COW/mmap/munmap
         // replaced the page's host backing after this thread's TLB cached
@@ -1937,6 +2020,7 @@ static int cpu_step_to_interrupt_amd64_frontend(struct cpu_state *cpu, struct tl
 // poked_ptr is set by the dispatch before any frontend is entered. The
 // copies are now this one function.
 static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool arm64, bool ppc64) {
+    enum jit_loop_guest g = arm64 ? JIT_LOOP_ARM64 : ppc64 ? JIT_LOOP_PPC64 : JIT_LOOP_RISCV64;
     struct jit *jit = cpu->mmu->jit;
 
     jit_host_fault_thread_init();
@@ -1977,7 +2061,7 @@ static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool ar
 
     struct jit_frame frame_storage = {};
     struct jit_frame *frame = &frame_storage;
-    frame->cpu = *cpu;
+    jit_frame_load(frame, cpu, g);
     frame->chain_budget = 8192; // see jit_frame.chain_budget; unused here (this
                                 // block never chains) but jit_enter reads it
                                 // unconditionally
@@ -2000,7 +2084,7 @@ static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool ar
         if (jit_crash_frame != NULL)
             jit_frame_x87_settle(jit_crash_frame);
         if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
-            *jit_crash_cpu = jit_crash_frame->cpu;
+            jit_frame_sync_out(jit_crash_cpu, jit_crash_frame, g);
         cpu->segfault_addr = jit_crash_addr;
         cpu->segfault_was_write = false;
         cpu->segfault_reported = false;
@@ -2021,7 +2105,7 @@ static int cpu_single_step_jit64(struct cpu_state *cpu, struct tlb *tlb, bool ar
     jit_crash_frame = NULL;
     jit_crash_cpu = NULL;
 
-    jit_frame_sync_out(cpu, frame);
+    jit_frame_sync_out(cpu, frame, g);
     free(state.block);
 
     if (interrupt == INT_NONE)
@@ -2145,7 +2229,7 @@ static int cpu_single_step_amd64(struct cpu_state *cpu, struct tlb *tlb) {
 
     struct jit_frame frame_storage = {};
     struct jit_frame *frame = &frame_storage;
-    frame->cpu = *cpu;
+    jit_frame_load(frame, cpu, JIT_LOOP_AMD64);
     jit_frame_x87_enter(frame, jit);
     frame->chain_budget = 8192; // jit_enter reads it unconditionally
 
@@ -2163,7 +2247,7 @@ static int cpu_single_step_amd64(struct cpu_state *cpu, struct tlb *tlb) {
         if (jit_crash_frame != NULL)
             jit_frame_x87_settle(jit_crash_frame);
         if (jit_crash_cpu != NULL && jit_crash_frame != NULL)
-            *jit_crash_cpu = jit_crash_frame->cpu;
+            jit_frame_sync_out(jit_crash_cpu, jit_crash_frame, JIT_LOOP_AMD64);
         cpu->segfault_addr = jit_crash_addr;
         cpu->segfault_was_write = false;
         cpu->segfault_reported = false;
@@ -2185,7 +2269,7 @@ static int cpu_single_step_amd64(struct cpu_state *cpu, struct tlb *tlb) {
     jit_crash_cpu = NULL;
 
     frame->cpu.eip = (dword_t) frame->cpu.amd64_rip;
-    jit_frame_sync_out(cpu, frame);
+    jit_frame_sync_out(cpu, frame, JIT_LOOP_AMD64);
     free(state.block);
 
     // The interpreters' cpu->tf contract: a clean single-step becomes

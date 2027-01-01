@@ -1775,8 +1775,6 @@
             amd64_trace_as_bt(cpu, op2, op_size, !modrm.is_reg, bit_index, bit, addr, lhs, result);
             if (!amd64_write_bt_operand(cpu, tlb, &modrm, seg_prefix, op_size, addr, result))
                 goto amd64_gpf_restore;
-            if (!modrm.is_reg && op_size == 64)
-                amd64_trace_qword_store(cpu, saved_rip, 0x0f, addr, result);
             cpu->cf_bit = cpu->cf;
             break;
         }
@@ -1830,8 +1828,6 @@
             if (modrm.reg != 4) {
                 if (!amd64_write_bt_operand(cpu, tlb, &modrm, seg_prefix, op_size, addr, result))
                     goto amd64_gpf_restore;
-                if (!modrm.is_reg && op_size == 64)
-                    amd64_trace_qword_store(cpu, saved_rip, 0x0f, addr, result);
             }
             cpu->cf_bit = cpu->cf;
             break;
@@ -1919,8 +1915,6 @@
                 result = amd64_trunc(acc - dst, cmpxchg_size);
                 amd64_set_sub_flags(cpu, acc, dst, result, cmpxchg_size);
                 if (swapped) {
-                    if (cmpxchg_size == 64)
-                        amd64_trace_qword_store(cpu, saved_rip, 0x0f, addr, src);
                     cpu->zf = 1;
                 } else {
                     amd64_reg_set(cpu, amd64_rax, cmpxchg_size, dst);
@@ -1936,8 +1930,6 @@
             if (acc == dst) {
                 if (!amd64_write_rm(cpu, tlb, &modrm, seg_prefix, cmpxchg_size, src))
                     goto amd64_gpf_restore;
-                if (!modrm.is_reg && cmpxchg_size == 64)
-                    amd64_trace_qword_store(cpu, saved_rip, 0x0f, amd64_effective_addr(cpu, &modrm, seg_prefix), src);
                 cpu->zf = 1;
                 cpu->zf_res = 0;
             } else {

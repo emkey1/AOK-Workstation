@@ -396,9 +396,6 @@
             rhs = amd64_reg_get(cpu, modrm.reg, op_size);
             if (!amd64_write_rm(cpu, tlb, &modrm, seg_prefix, op_size, rhs))
                 goto amd64_gpf_restore;
-            if (!modrm.is_reg && op_size == 64)
-                amd64_trace_qword_store(cpu, saved_rip, opcode,
-                        amd64_effective_addr(cpu, &modrm, seg_prefix), rhs);
             break;
         case 0x8a:
             if (!amd64_read_rm(cpu, tlb, &modrm, seg_prefix, 8, &rhs))
@@ -858,9 +855,6 @@
         if (opcode == 0xc6 || opcode == 0xc7) {
             if (!amd64_write_rm(cpu, tlb, &modrm, seg_prefix, op_size, rhs))
                 goto amd64_gpf_restore;
-            if (!modrm.is_reg && op_size == 64)
-                amd64_trace_qword_store(cpu, saved_rip, opcode,
-                        amd64_effective_addr(cpu, &modrm, seg_prefix), rhs);
             break;
         }
 

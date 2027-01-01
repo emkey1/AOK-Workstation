@@ -220,4 +220,9 @@
   nothing ends the command and not the script; `$OSTYPE` is `linux-gnu`; and the programs it
   starts are no longer given its own long list of function folders, which a distribution's
   zsh took up.
+- **The Wayland Desktop's menu button no longer hides behind the key row.** With only the key
+  row on screen on iOS 17, or after the keyboard had been hidden and shown again on iOS 27,
+  the button, and the Launcher in its menu, could not be reached.
+- **System calls cost a third to almost half less**, on every architecture. Programs that
+  read and write in small pieces gain the most.
 - **Listing `/AOK` is twenty times faster.**

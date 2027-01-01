@@ -1768,17 +1768,6 @@ static int amd64_cmpxchg8b_16b(struct cpu_state *cpu, struct tlb *tlb,
 
 #include "emu/amd64_interp/x87.inc"
 
-static inline void amd64_trace_qword_store(struct cpu_state *cpu, qword_t rip,
-        byte_t opcode, qword_t addr, qword_t value) {
-    unsigned slot = cpu->amd64_store_trace_next++ % AMD64_STORE_TRACE_COUNT;
-    cpu->amd64_store_trace[slot] = (struct amd64_store_trace) {
-        .rip = rip,
-        .addr = addr,
-        .value = value,
-        .opcode = opcode,
-    };
-}
-
 static inline bool amd64_cond_eval(struct cpu_state *cpu, unsigned cc) {
     switch (cc & 0xf) {
     case 0x0: return OF;

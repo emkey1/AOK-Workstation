@@ -112,14 +112,6 @@ struct amd64_syscall_state {
     qword_t r11;
 };
 
-#define AMD64_STORE_TRACE_COUNT 32
-struct amd64_store_trace {
-    qword_t rip;
-    qword_t addr;
-    qword_t value;
-    uint8_t opcode;
-};
-
 union mm_reg {
     qword_t qw;
     dword_t dw[2];
@@ -194,8 +186,6 @@ struct cpu_state {
     bool amd64_address_size_prefix;
 
     struct amd64_syscall_state amd64_syscall;
-    struct amd64_store_trace amd64_store_trace[AMD64_STORE_TRACE_COUNT];
-    unsigned amd64_store_trace_next;
 
     // AArch64 guest register file. Siblings of the i386/amd64 fields above,
     // not a union — same pattern as amd64_regs, so i386/amd64 tasks pay
