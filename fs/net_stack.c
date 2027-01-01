@@ -657,6 +657,14 @@ static void wire_read(struct conn *conn) {
     }
 }
 
+// It ends before anybody accepted it: who listened does so no more. That is a reset,
+// and not an end that the far side could hear of first.
+static bool conn_refused(struct conn *conn) {
+    if (!conn->adopted)
+        conn->reset = true;
+    return conn->reset;
+}
+
 // And what the guest has. The rest is held when the host takes no more.
 // (Somebody here may take it as fast as it comes, and the lock is held: after its turn
 // there is more to be read from `fd`, which our thread waits for as ever.)
@@ -699,6 +707,8 @@ static void wire_write(struct conn *conn) {
             continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             return;
+        if (n <= 0 && conn_refused(conn))
+            return;
         if (n <= 0) {
             conn->tx_end = true;
             continue;
@@ -740,6 +750,8 @@ static void conn_collect(struct conn *conn) {
             conn->reset = true;
             break;
         }
+        if (n <= 0 && conn_refused(conn))
+            break;
         if (n <= 0) {
             conn->tx_end = true;
             continue;
