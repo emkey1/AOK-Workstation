@@ -505,19 +505,33 @@ def test_wayland(sim, f):
         same_session("the same session throughout")
 
         # On touch alone the on-screen keyboard comes up, and the menu button,
-        # the way out, has to stay above it.
-        if session:
-            sim.command("wayland-desktop")
-            sim.command("no-hardware-keyboard")
-            sim.command("display-menu")
-            try:
-                sim.command("tap", "Show Keyboard")
-            except RuntimeError:  # up already, so the menu has Hide Keyboard
-                sim.command("tap", "Cancel")
-            time.sleep(2)
+        # the way out, has to stay above it. Without a session too.
+        sim.command("wayland-desktop")
+        sim.command("no-hardware-keyboard")
+        sim.command("display-menu")
+        try:
+            sim.command("tap", "Show Keyboard")
+        except RuntimeError:  # up already, so the menu has Hide Keyboard
+            sim.command("tap", "Cancel")
+        time.sleep(2)
+
+        def above_the_keys(what):
             w = display(sim.dump())
             f.check(w["menuButtonBottom"] <= w["keyboardTop"] and w["keyboardTop"] < w["height"] - 100,
-                    "the menu button is above the keyboard (%s, %s)" % (w["menuButtonBottom"], w["keyboardTop"]))
+                    "the menu button is above the keyboard%s (%s, %s)" %
+                    (what, w["menuButtonBottom"], w["keyboardTop"]))
+        above_the_keys("")
+        # Away and back: iOS 27's keyboard layout guide was 76 points off after it.
+        sim.command("display-menu")
+        sim.command("tap", "Hide Keyboard")
+        time.sleep(2)
+        w = display(sim.dump())
+        f.check(w["height"] - 40 < w["menuButtonBottom"] <= w["height"],
+                "and in the corner without one (%s of %s)" % (w["menuButtonBottom"], w["height"]))
+        sim.command("display-menu")
+        sim.command("tap", "Show Keyboard")
+        time.sleep(2)
+        above_the_keys(" when it is back")
 
         # Full screen and back: the Desktop waits, and takes the session again.
         sim.command("wayland-desktop")
