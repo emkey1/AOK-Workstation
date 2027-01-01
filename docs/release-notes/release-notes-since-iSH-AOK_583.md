@@ -3,6 +3,11 @@
 Version 1.3.3, build 583. It ends several faults that could lose what a program wrote, and
 makes system calls, starting a program, Java and ppc64le faster.
 
+## Before you update
+
+**Saved sessions from 582 will not restore.** An image is tied to the build that saved
+it. The guest boots fresh, and the resume picker marks such an image "can't be restored".
+
 ## New
 
 - **A filesystem that crashes the app at every launch no longer locks you out.** When
