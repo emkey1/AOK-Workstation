@@ -982,6 +982,7 @@ ssize_t unix_seqpacket_recvmsg(struct fd *sock, struct msghdr *msg, int flags,
 int unix_seqpacket_queued_bytes(struct fd *sock);
 void unix_seqpacket_discard_queue(struct fd *sock);
 void unix_dgram_discard_queue(struct fd *sock);
+void unix_dgram_repoint(struct fd *sock, const char *path);
 int sock_host_backlog(int domain, int backlog);
 void sock_init_emulation_defaults(struct fd *fd);
 // msg.c: a guest's control messages. The parse is false for one that is not whole.

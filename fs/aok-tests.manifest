@@ -672,6 +672,7 @@ opath_symlink_change.c         run
 unix_peercred_before_accept.c  run
 unix_shutdown_gone.c           run
 unix_shutdown_queue.c          run
+unix_dgram_peer.c               run
 mmap_truncate_sigbus.c         run
 mmap_private_follows_file.c    run
 heap_reserve_by_address.c      run

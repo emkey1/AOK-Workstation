@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-930 C programs in `tests/manual/`, of which **863 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+931 C programs in `tests/manual/`, of which **864 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -719,6 +719,7 @@ does not say what it is for.
 | `unix_abstract_release.c` | yes | An abstract AF_UNIX name belongs to the socket bound to it, and is free again the moment that socket is closed. |
 | `unix_bind_dir_perms.c` | yes | bind() of a filesystem AF_UNIX socket creates a name, and must be allowed to. |
 | `unix_dgram_cred.c` | yes | Per-datagram SCM_CREDENTIALS on AF_UNIX SOCK_DGRAM sockets. Linux attaches the SENDER's credentials to every unix datagram; a receiver with... |
+| `unix_dgram_peer.c` | yes | A Unix datagram socket and the one it is connected to. What is checked is Linux's (6.12, and 6.18 for the last). |
 | `unix_inflight_limit.c` | yes | unix_inflight_limit.c -- descriptors sent over an AF_UNIX socket and not yet received still count against the sender. A descriptor in a socket's... |
 | `unix_listen_nonblock.c` | yes | Two ways the X display broke the Wayland desktop, both where a guest AF_UNIX socket is a host one and Darwin answers differently from Linux. |
 | `unix_path_name_release.c` | yes | A unix socket bound to a PATH holds its filesystem node while it is bound, and lets go of it when it closes. |

@@ -997,7 +997,6 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     int resume_iovlen = 0;
     struct msghdr resume_msg = {};
     struct socket_io_wait wait = {};
-    bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
     TASK_MAY_BLOCK {
         while (1) {
@@ -1058,8 +1057,6 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
                 }
                 continue;
             }
-            if (sock_io_drop_peer_gone(sock, &peer_gone_dropped))
-                continue;
             unix_dgram_queue_full(sock, &wait);
             if (socket_should_retry_io_eintr(sock, real_flags))
                 continue;

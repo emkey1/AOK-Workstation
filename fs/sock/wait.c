@@ -389,7 +389,8 @@ static struct list sleepers = LIST_INITIALIZER(sleepers);
 
 bool sock_failed_dgram(const struct fd *sock) {
     return sock->socket.host_connect_error != 0 && sock->socket.type != SOCK_STREAM_ &&
-        (sock_net_emul_dgram(sock) || atomic_load(&sock->socket.net_main) != NULL);
+        (sock_net_emul_dgram(sock) || atomic_load(&sock->socket.net_main) != NULL ||
+         sock_is_unix_dgram((struct fd *) sock));
 }
 
 void socket_wait_wake(struct fd *sock) {
@@ -404,7 +405,8 @@ void socket_wait_wake(struct fd *sock) {
 bool socket_should_map_unix_eperm_to_eagain(struct fd *sock, int real_flags) {
     if (errno != EPERM)
         return false;
-    if (sock->socket.domain != AF_LOCAL_)
+    // (From a datagram socket it is what it says: the receiver listens to another.)
+    if (sock->socket.domain != AF_LOCAL_ || sock->socket.type == SOCK_DGRAM_)
         return false;
     return !socket_call_is_blocking(sock, real_flags);
 }

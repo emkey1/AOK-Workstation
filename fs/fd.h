@@ -285,6 +285,11 @@ struct fd {
             // the only record left that it was connected. Set by
             // socketpair/connect, cleared by the first send that reports it.
             bool dgram_peer_set;
+            // And which one, when it was by a name: the number of that socket's entry
+            // among the bound ones (struct unix_listener_cred), else 0. Under that
+            // list's lock, as is the next.
+            uint32_t dgram_peer_id;
+            bool dgram_choosy;  // bound, and connected: counted in unix_dgrams_choosy
             // This socket was rebuilt by a checkpoint restore and has no peer
             // and no address -- the host object it stands for died with the
             // process that owned it. The descriptor underneath is a

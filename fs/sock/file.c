@@ -392,7 +392,7 @@ int unix_send_unconnected_err(struct fd *sock, int err) {
     if (sock->socket.domain != AF_LOCAL_ || (err != _EDESTADDRREQ && err != _ENOTCONN))
         return err;
     if (sock->socket.type == SOCK_DGRAM_ && sock->socket.dgram_peer_set) {
-        sock->socket.dgram_peer_set = false;
+        unix_dgram_repoint(sock, NULL);
         sock->socket.unix_peer_known = false;
         return _ECONNREFUSED;
     }
@@ -1119,7 +1119,6 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
     bool send_all = !unix_dgram && socket_call_is_blocking(fd, 0) && socket_is_stream(fd);
     size_t sent = 0;
     struct socket_io_wait wait = {};
-    bool peer_gone_dropped = false;
     socket_force_host_nonblock(fd);
     bool unix_seqpacket = sock_is_unix_seqpacket(fd), udp = sock_is_udp(fd);
     TASK_MAY_BLOCK {
@@ -1158,8 +1157,6 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
                 }
                 continue;
             }
-            if (sock_io_drop_peer_gone(fd, &peer_gone_dropped))
-                continue;
             unix_dgram_queue_full(fd, &wait);
             bool host_eintr = errno == EINTR; // see sock_read
             if (socket_should_retry_io_eintr(fd, 0))

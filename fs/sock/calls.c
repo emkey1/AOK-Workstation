@@ -722,6 +722,7 @@ static void fill_msg_cred(struct ucred_ *cred) {
 // journald could not identify its stdout clients.
 struct unix_listener_cred {
     struct list link;
+    uint32_t id;        // never 0
     struct fd *sock;
     char path[sizeof(((struct sockaddr_un *) 0)->sun_path)];
     struct ucred_ cred;
@@ -733,8 +734,28 @@ struct unix_listener_cred {
 static lock_t unix_listener_lock = LOCK_INITIALIZER;
 static struct list unix_listeners = LIST_INITIALIZER(unix_listeners);
 
+// A datagram socket that is connected takes what its peer sends and no one else's
+// (unix_may_send). How many of those have a name others could send to: each send asks
+// who its receiver is only when there is one. (Or one that no longer reads, below.)
+static _Atomic int unix_dgrams_choosy;
+
+static void unix_dgram_choose_locked(struct fd *sock, bool choosy) {
+    if (sock->socket.dgram_choosy != choosy)
+        atomic_fetch_add(&unix_dgrams_choosy, choosy ? 1 : -1);
+    sock->socket.dgram_choosy = choosy;
+}
+
+static struct unix_listener_cred *unix_listener_of_locked(const struct fd *sock) {
+    struct unix_listener_cred *entry;
+    list_for_each_entry(&unix_listeners, entry, link)
+        if (entry->sock == sock)
+            return entry;
+    return NULL;
+}
+
 void unix_listener_unregister(struct fd *sock) {
     lock(&unix_listener_lock, 0);
+    unix_dgram_choose_locked(sock, false);
     struct unix_listener_cred *entry, *tmp;
     list_for_each_entry_safe(&unix_listeners, entry, tmp, link) {
         if (entry->sock == sock) {
@@ -763,7 +784,10 @@ static void unix_listener_register(struct fd *sock) {
     entry->name_len = sock->socket.unix_name_len;
     memcpy(entry->name, sock->socket.unix_name, entry->name_len);
     lock(&unix_listener_lock, 0);
+    static uint32_t last_id;
+    entry->id = ++last_id != 0 ? last_id : ++last_id;
     list_add(&unix_listeners, &entry->link);
+    unix_dgram_choose_locked(sock, sock->socket.dgram_peer_set);
     unlock(&unix_listener_lock);
 }
 
@@ -782,7 +806,75 @@ void unix_dgram_shut_over(struct fd *sock) {
         atomic_fetch_sub(&unix_dgrams_deaf, 1);
 }
 
-static bool unix_dgram_receiver_deaf(struct fd *sock, const struct msghdr *msg) {
+// Whether `to`, bound, would take what `sock` sends.
+static bool unix_dgram_takes_locked(struct fd *to, const struct fd *sock) {
+    if (!to->socket.dgram_choosy)
+        return true;
+    lock(&peer_lock, 0);
+    const bool pair = to->socket.unix_peer == sock;
+    unlock(&peer_lock);
+    const struct unix_listener_cred *own = pair || to->socket.dgram_peer_id == 0 ? NULL : unix_listener_of_locked(sock);
+    return pair || (own != NULL && own->id == to->socket.dgram_peer_id);
+}
+
+// Before a connect to the host path `path`.
+static bool unix_dgram_may_connect(struct fd *sock, const char *path) {
+    if (atomic_load(&unix_dgrams_choosy) == 0)
+        return true;
+    bool may = true;
+    lock(&unix_listener_lock, 0);
+    struct unix_listener_cred *entry;
+    list_for_each_entry(&unix_listeners, entry, link) {
+        if (strcmp(entry->path, path) == 0) {
+            may = !sock_is_unix_dgram(entry->sock) || unix_dgram_takes_locked(entry->sock, sock);
+            break;
+        }
+    }
+    unlock(&unix_listener_lock);
+    return may;
+}
+
+// It is connected to nobody now, or to what is bound at the host path `path`. With
+// something of its old peer's still to read, that is thrown away, and a peer that was
+// connected to it is told (unix_dgram_disconnected). Its old peer over again is no change.
+void unix_dgram_repoint(struct fd *sock, const char *path) {
+    struct unix_listener_cred *entry, *to = NULL, *from = NULL, *own = NULL;
+    lock(&unix_listener_lock, 0);
+    list_for_each_entry(&unix_listeners, entry, link) {
+        if (path != NULL && strcmp(entry->path, path) == 0 && sock_is_unix_dgram(entry->sock))
+            to = entry;
+        if (sock->socket.dgram_peer_id != 0 && entry->id == sock->socket.dgram_peer_id)
+            from = entry;
+        if (entry->sock == sock)
+            own = entry;
+    }
+    const uint32_t id = to != NULL ? to->id : 0;
+    const bool had = sock->socket.dgram_peer_set;
+    const bool same = had && path != NULL && id != 0 && id == sock->socket.dgram_peer_id;
+    sock->socket.dgram_peer_set = path != NULL;
+    sock->socket.dgram_peer_id = id;
+    unix_dgram_choose_locked(sock, own != NULL && path != NULL);
+    int unread = 0;
+    if (had && !same && ioctl(sock->real_fd, FIONREAD, &unread) == 0 && unread > 0) {
+        lock(&peer_lock, 0);
+        struct fd *peer = sock->socket.unix_peer;
+        if (peer == NULL && from != NULL && own != NULL && from->sock->socket.dgram_peer_id == own->id)
+            peer = from->sock;
+        if (peer != NULL && peer != sock) {
+            peer->socket.host_connect_error = ECONNRESET;
+            socket_wait_wake(peer);
+            poll_wakeup_for_host(peer, POLL_ERR);
+        }
+        unlock(&peer_lock);
+    }
+    unlock(&unix_listener_lock);
+    // (Outside the locks: a descriptor in there may be a socket of this kind, closed.)
+    if (unread > 0)
+        unix_dgram_discard_queue(sock);
+}
+
+// EPIPE when who would get this no longer reads, EPERM when it listens to another, or 0.
+static int unix_dgram_receiver_refuses(struct fd *sock, const struct msghdr *msg) {
     struct sockaddr_un at = {};
     if (msg->msg_name == NULL) {
         lock(&peer_lock, 0);
@@ -791,32 +883,63 @@ static bool unix_dgram_receiver_deaf(struct fd *sock, const struct msghdr *msg) 
         unlock(&peer_lock);
         socklen_t len = sizeof(at);
         if (peer != NULL || getpeername(sock->real_fd, (struct sockaddr *) &at, &len) < 0)
-            return deaf;
+            return deaf ? EPIPE : 0;
     } else {
         memcpy(&at, msg->msg_name, msg->msg_namelen < sizeof(at) ? msg->msg_namelen : sizeof(at));
     }
     if (at.sun_path[0] == '\0')
-        return false;
-    bool deaf = false;
+        return 0;
+    int refused = 0;
     lock(&unix_listener_lock, 0);
     struct unix_listener_cred *entry;
     list_for_each_entry(&unix_listeners, entry, link) {
         if (strncmp(entry->path, at.sun_path, sizeof(at.sun_path) - 1) == 0) {
-            deaf = sock_is_unix_dgram(entry->sock) && (atomic_load(&entry->sock->socket.shut) & 1);
+            if (sock_is_unix_dgram(entry->sock))
+                refused = !unix_dgram_takes_locked(entry->sock, sock) ? EPERM :
+                    atomic_load(&entry->sock->socket.shut) & 1 ? EPIPE : 0;
             break;
         }
     }
     unlock(&unix_listener_lock);
-    return deaf;
+    return refused;
 }
 
 ssize_t unix_dgram_host_sendmsg(struct fd *sock, const struct msghdr *msg, int real_flags) {
-    if ((atomic_load(&sock->socket.shut) & 2) ||
-            (atomic_load(&unix_dgrams_deaf) != 0 && unix_dgram_receiver_deaf(sock, msg))) {
-        errno = EPIPE;
+    // (Its old peer let go of it, with something unread: said once.)
+    int refused = atomic_load(&sock->socket.shut) & 2 ? EPIPE : sock->socket.host_connect_error;
+    if (refused == 0 && (atomic_load(&unix_dgrams_deaf) != 0 || atomic_load(&unix_dgrams_choosy) != 0))
+        refused = unix_dgram_receiver_refuses(sock, msg);
+    else if (refused != EPIPE)
+        sock->socket.host_connect_error = 0;
+    if (refused != 0) {
+        errno = refused;
         return -1;
     }
-    return sendmsg(sock->real_fd, msg, real_flags);
+    int from = sock->real_fd;
+#if defined(__APPLE__)
+    // Darwin lets one that is connected send to nobody else (EISCONN). Who it is from
+    // is in the datagram, so any socket will do.
+    if (msg->msg_name != NULL && sock->socket.dgram_peer_set) {
+        from = socket(AF_UNIX, SOCK_DGRAM, 0);
+        if (from < 0)
+            return -1;
+        int size = 0;
+        socklen_t len = sizeof(size);
+        if (getsockopt(sock->real_fd, SOL_SOCKET, SO_SNDBUF, &size, &len) == 0)
+            (void) setsockopt(from, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+        real_flags |= MSG_DONTWAIT;
+    }
+#endif
+    ssize_t sent = sendmsg(from, msg, real_flags);
+    // (The host's own, of a peer that closed: sock_host_error_is_peer_gone.)
+    if (sent < 0 && errno == ECONNRESET)
+        sent = sendmsg(from, msg, real_flags);
+    if (from != sock->real_fd) {
+        const int err = errno;
+        close(from);
+        errno = err;
+    }
+    return sent;
 }
 
 bool unix_dgram_read_over(struct fd *sock, int real_flags) {
@@ -1433,7 +1556,8 @@ static int sock_disconnect(struct fd *sock) {
     connect(sock->real_fd, &to, sizeof(to));
     net_main_disconnected(sock);
     sock->socket.inet_port0_peer = false;
-    sock->socket.dgram_peer_set = false;
+    if (sock_is_unix_dgram(sock))
+        unix_dgram_repoint(sock, NULL);
     if (sock->socket.unix_peer != NULL) {
         lock(&peer_lock, 0);
         struct fd *peer = sock->socket.unix_peer;
@@ -1674,6 +1798,8 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
         }
     }
 
+    if (sock_is_unix_dgram(sock) && !unix_dgram_may_connect(sock, ((struct sockaddr_un *) &sockaddr)->sun_path))
+        return _EPERM;
     const bool host_tcp = sock->socket.type == SOCK_STREAM_ && sock->socket.domain != AF_LOCAL_;
     if (host_tcp)
         atomic_store(&sock->socket.host_connecting, true);
@@ -1799,10 +1925,9 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
                 unlock(&peer_lock);
             }
         }
-        // Connected to a peer, or dissolved by AF_UNSPEC; see fs/fd.h.
+        // See fs/fd.h. (AF_UNSPEC never comes here: sock_disconnect.)
         if (sock->socket.type == SOCK_DGRAM_)
-            sock->socket.dgram_peer_set =
-                ((struct sockaddr_ *) &sockaddr)->family != AF_UNSPEC;
+            unix_dgram_repoint(sock, ((struct sockaddr_un *) &sockaddr)->sun_path);
         // A real connect(2) succeeds again on an AF_UNIX SOCK_DGRAM socket
         // (reconnecting to a new peer, or dissolving the association) --
         // unlike SOCK_STREAM, where a second connect on an already-connected
@@ -3002,7 +3127,6 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
     bool udp = sock_is_udp(sock);
     size_t sent = 0;
     struct socket_io_wait wait = {};
-    bool peer_gone_dropped = false;
     socket_force_host_nonblock(sock);
     TASK_MAY_BLOCK {
         while (1) {
@@ -3046,8 +3170,6 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
                 }
                 continue;
             }
-            if (sock_io_drop_peer_gone(sock, &peer_gone_dropped))
-                continue;
             unix_dgram_queue_full(sock, &wait);
             if (socket_should_retry_io_eintr(sock, real_flags))
                 continue;

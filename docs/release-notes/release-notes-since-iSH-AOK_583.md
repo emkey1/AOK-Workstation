@@ -165,3 +165,6 @@
   address (`fe80::1%eth0`) in both directions, and `disable_ipv6` takes it away.
 - **A container's UDP server is told who wrote to it even when the sender has already
   closed;** it read `127.0.0.1`, port 0.
+- **Unix datagram sockets follow Linux where one is connected.** It takes messages from
+  its peer alone, and can still send to others by name; when it turns to another peer, or
+  finds its own gone, what was waiting is thrown away and the old peer is told.
