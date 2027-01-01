@@ -693,11 +693,11 @@ endif
 
 # Nextvi gets an archive of its own for one reason: a -D that must apply to
 # its translation unit and to no other. It is a program written to run once
-# and exit, and AOK runs it again every time someone types `vi`, so its
-# entry point is renamed and kernel/nextvi_glue.c supplies a
-# nextvi_main_entry that resets the state a fresh process would have had.
-# Renaming through the compiler is how SmallCLUE's own CMake build already
-# turns Nextvi's main() into nextvi_main_entry.
+# and exit, and AOK runs it again every time someone types `vi`, and several at
+# once; NEXTVI_TLS gives each of them the state a fresh process would have had
+# (kernel/nextvi_glue.c, and nextvi_c_args in deps/meson/smallclue).
+# Its main() becomes nextvi_main_entry through the compiler, as in SmallCLUE's
+# own CMake build.
 libnextvi = []
 if have_nextvi
     libnextvi = static_library('nextvi', files(nextvi_dir / 'vi.c'),

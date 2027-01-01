@@ -642,6 +642,7 @@ native_cp_xattr.c              run
 native_less.c                  run
 native_nice.c                  run
 native_ps.c                    run
+native_two_at_once.c           run
 native_ptrace_group_stop.c     run
 random_seed.c                  run
 getrusage_group.c              run

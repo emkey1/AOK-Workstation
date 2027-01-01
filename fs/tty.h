@@ -400,6 +400,10 @@ struct tty_hangup_targets tty_release(struct tty *tty);
 // It is only ever compared, never dereferenced, so a caller may pass a stale
 // pointer safely -- that is the point: it keeps a recycled device number from
 // silently handing back some *other* terminal's tty.
+// tcsetpgrp(fd_no, getpgrp()) for the calling task, whether or not its group is
+// the one in front: what a shell's child does for itself between fork and exec,
+// with SIGTTOU ignored. For a native shell's spawn (native_spawn_setup_child).
+int tty_take_foreground(fd_t fd_no);
 struct tty *tty_lookup_ref(int type, int num, struct tty *expected);
 // Drop a reference (NULL for none). Takes ttys_lock itself, so unlike
 // tty_release it must be called WITHOUT it.

@@ -164,7 +164,7 @@ have_nextvi_spawn = have_nextvi and run_command(python, '-c',
 smallclue_src = []
 if have_nextvi
     smallclue_excluded += 'nextvi_stubs.c'
-    # Supplies nextvi_main_entry over the renamed real one; see the file.
+    # Starts the commands that Nextvi runs; see the file.
     src += 'kernel/nextvi_glue.c'
     if not have_nextvi_spawn
         warning('this Nextvi has no NEXTVI_PLATFORM_SPAWN seam in term.c, ' +
@@ -339,7 +339,8 @@ summary({'git (libgit2)': have_libgit2 ? 'yes -- SecureTransport, no SSH transpo
 
 # Nextvi's own flags: see libnextvi in the top-level meson.build.
 if have_nextvi
-    nextvi_c_args = smallclue_c_args + ['-Dnextvi_main_entry=nextvi_editor_run']
+    # A copy of the editor's state for each thread: see kernel/nextvi_glue.c.
+    nextvi_c_args = smallclue_c_args + ['-DNEXTVI_TLS=__thread']
     if have_nextvi_spawn
         nextvi_c_args += '-DNEXTVI_PLATFORM_SPAWN'
     endif

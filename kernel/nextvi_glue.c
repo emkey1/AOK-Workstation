@@ -1,68 +1,17 @@
-// Running Nextvi more than once in one process.
+// What Nextvi needs of AOK. It is the editor behind `vi`
+// (deps/smallclue/third-party/nextvi), and an ordinary Unix program: it runs once,
+// with its state in some hundred and fifty globals, and the process exits. Here it is a
+// C function called on a thread of the app's own process (kernel/native.h), as many times
+// as somebody types `vi`, and in as many terminals at once.
 //
-// Nextvi is the editor behind `vi` (deps/smallclue/third-party/nextvi). It is
-// an ordinary Unix program: it runs once, and the process exits. Inside AOK it
-// does not -- `vi` is a native program (kernel/native.h), so the editor is a C
-// function called on a thread of the app's own process, and typing `vi` a
-// second time calls it again with every global exactly as the first call left
-// them.
+// So its globals are thread-local: NEXTVI_TLS in its vi.h, which
+// deps/meson/smallclue/meson.build defines. Until 2027-01-01 they were not, and this file
+// put six of them back to zero before each run. That was for the first report there was,
+// that every `vi` after the first drew its file and ended (`xquit` was still set). It left
+// the rest as the last run had them, options and registers and all, and did nothing for
+// two at once: a `vi` in a second terminal took the first one's buffers, and the app
+// crashed.
 //
-// The symptom is the one reported from a device: the first `vi` works, and
-// every one after it draws the file and exits instantly. `xquit` is what does
-// it. It is the editor's "stop now" flag, `:q` leaves it at 1, and vi()'s loop
-// is `while (!xquit)` -- so the second run never enters the loop at all, and
-// returns abs(1)-1, which is success. Nothing is printed and the status is 0,
-// which is why it looks like nothing happened rather than like a failure.
-//
-// So the build renames Nextvi's entry point to nextvi_editor_run (meson.build)
-// and this supplies the nextvi_main_entry that SmallCLUE actually calls,
-// putting back the state a fresh process would have had.
-//
-// Why here rather than in Nextvi
-// ------------------------------
-// Nextvi has a nextvi_reset_state() hook meant for exactly this, and it is an
-// empty function -- SmallCLUE's nextvi_app.c even carries a comment saying it
-// is called from inside the entry point, which it is not. Filling it in is the
-// better long-term home, and it is the only home that can reach the file-scope
-// statics in vi.c's translation unit. But the requirement is AOK's: no other
-// build of Nextvi runs it twice. Keeping the workaround on this side means the
-// submodule stays at an unmodified upstream commit.
-//
-// What is reset, and why only this much
-// -------------------------------------
-// Everything here is per-invocation by construction -- state that a run
-// establishes for itself and that means nothing to the next one. Deliberately
-// NOT a sweep of Nextvi's ~97 externally visible globals: most are
-// configuration, or heap pointers whose owners would then leak or dangle, and
-// resetting one of those would trade a visible bug for a silent one.
-//
-// xquit alone accounts for the reported failure; the input cursors and the
-// macro-execution state are here because leftover keystrokes from one run
-// being consumed by the next is the same class of bug, and each of these is
-// zero in a fresh process.
-//
-// Not reset, and worth knowing: Nextvi allocates `ibuf` on every entry without
-// freeing the previous one, so each `vi` leaks its input buffer. That is a
-// Nextvi bug rather than something this can paper over.
-
-int nextvi_editor_run(int argc, char **argv);
-
-// Nextvi's own globals, declared rather than included: vi.h is written to be
-// read inside that translation unit and drags the rest of the editor with it.
-extern int xquit;                                  // "stop now"; ex.c
-extern unsigned int ibuf_pos, ibuf_cnt, icmd_pos;  // input cursors; term.c
-extern unsigned int texec, tn;                     // macro execution; term.c
-
-int nextvi_main_entry(int argc, char **argv) {
-    xquit = 0;
-    ibuf_pos = 0;
-    ibuf_cnt = 0;
-    icmd_pos = 0;
-    texec = 0;
-    tn = 0;
-    return nextvi_editor_run(argc, argv);
-}
-
 // ------------------------------------------------------- the shell escape
 //
 // `!!` and `:!cmd` run a command with pipes on its stdin and stdout, which

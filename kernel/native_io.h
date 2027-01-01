@@ -79,6 +79,7 @@ enum native_spawn_action_kind {
     NATIVE_SPAWN_DUP2,    // fd <- from
     NATIVE_SPAWN_CLOSE,   // close fd
     NATIVE_SPAWN_OPEN,    // fd <- open(path, flags, mode)
+    NATIVE_SPAWN_TTY,     // the child's group in front on the terminal at fd
 };
 
 struct native_spawn_action {

@@ -469,6 +469,41 @@ ck coproc-pipeline   "hi"   'coproc cat; echo hi | cat >&p; read -p v; print $v'
 ck coproc-job        "z"    'coproc cat; print -p z & wait $!; read -p v; print $v'
 ck coproc-end        "0 b"  'coproc cat; p=$!; print -p b; exec 3<&p; coproc exit; wait $p; print $? $(cat <&3)'
 
+echo "== a command is the shell's own child =="
+# The re-launched shell was between them: $PPID in the command was that one, and a
+# signal sent there missed the trap it was meant for (until 2027-01-01). Each ends in
+# a `:`, since the last command of a shell takes its place. aok_spawn_command in
+# deps/zsh/Src/aok_fork.c starts them.
+ck direct-plain      "yes"  '/bin/sh -c "test \$PPID = $$ && echo yes || echo no"; :'
+ck direct-pipeline   "yes"  'sh -c "echo \$PPID" | { read p; test $p = $$ && echo yes || echo no }; :'
+ck direct-assign     "yes"  'V="a b" sh -c "test \$PPID = $$ && test \"\$V\" = \"a b\" && echo yes || echo no"; :'
+ck direct-redirect   "yes"  'sh -c "echo \$PPID" > /tmp/aokd 2>&1; test $(cat /tmp/aokd) = $$ && echo yes || echo no'
+ck direct-trap       "a trapped b" 'trap "print -n trapped\ " USR1; print -n "a "; sh -c "kill -USR1 \$PPID"; print b'
+ck direct-env        "1 E=2 E=1" 'export E=1; a=$(E=2 env | grep -c "^E="); E=2 env | grep "^E=" > /tmp/aokd; print $a $(cat /tmp/aokd) $(env | grep "^E=")'
+ck direct-underscore "_=/bin/sh" '/bin/sh -c "env | grep ^_=/bin/sh || echo _=\$_"; :'
+ck direct-closed     "1"    '/bin/echo x >&- 2>/dev/null; print $?'
+ck direct-noclobber  "1"    'rm -f /tmp/aokd; /bin/echo a > /tmp/aokd; setopt noclobber; /bin/echo b > /tmp/aokd 2>/dev/null; print $?'
+ck direct-dash       "-sh"  ': ; - sh -c "echo \$0"; :'
+ck direct-nosb       "ran"  'print "echo ran" > /tmp/aokd; chmod 755 /tmp/aokd; /tmp/aokd; rm -f /tmp/aokd'
+ck direct-missing    "127"  'aok-no-such-command 2>/dev/null; print $?'
+# A pattern without a match is the command's failure, not the end of the script.
+ck nomatch-goes-on   "1"    'cat /nope/* 2>/dev/null; print $?'
+
+echo "== what a subshell says of itself =="
+# A command that is only a substitution has its status. Two places collect the child,
+# and one forgot to say so; a child that closes its output first is always that one's.
+ck subst-status      "5"    '$(exit 5); print $?'
+ck subst-status-late "5"    '$(exec >&-; sleep 0.2; exit 5); print $?'
+ck xtrace-state      "3"    'set -x; { x=$(echo a) } 2>/tmp/aokx; set +x 2>/dev/null; grep -c . /tmp/aokx | sed "s/^[23]\$/3/"'
+ck lineno            "3 3"  'f=1
+g=2
+print $LINENO $(print $LINENO)'
+ck readonly-export   "0"    'typeset -rx R=1; (R=2; print set) 2>/dev/null | grep -c set'
+ck nested-backquotes "a b"  'print `print a \`print b\``'
+ck ostype            "linux-gnu unknown" 'print $OSTYPE $VENDOR'
+# The list zsh is given for its functions is not for the programs it starts.
+ck fpath-not-exported "0 0" 'print $(env | grep -c "FPATH") ${#${(M)${(t)FPATH}:#*export*}}'
+
 echo
 echo "  passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

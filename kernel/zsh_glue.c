@@ -60,10 +60,14 @@
 // /usr/share/zsh/<version>/functions -- so this LOOKS instead of assuming,
 // which is also the only version that survives someone swapping rootfs.
 //
-// Through FPATH rather than a patch to zsh: Src/init.c builds the compiled
-// list only when the environment does not already say (the FPATH_NEEDS_INIT
-// block), so setting FPATH replaces it outright with no zsh change. And only
-// when the user has not set one themselves -- their choice wins over ours.
+// Not as FPATH itself, which is what this did until 2027-01-01: a parameter
+// that comes in the environment is an exported one, so every program that the
+// shell started was given some four kilobytes of it, and a distribution's own
+// zsh among them looked for its functions in this one's. Src/init.c takes the
+// list from AOK_ZSH_FPATH and removes that. And only when the user has not set
+// an FPATH -- their choice wins over ours -- or when the shell that started
+// this one has handed its own on (aok_relaunch_env in Src/aok_fork.c), which
+// saves a subshell the search.
 //
 // Every call below is routed by kernel/native_libc.h, which is the whole point:
 // an unrouted opendir here would enumerate the MAC's filesystem and hand the
@@ -108,6 +112,8 @@ static void aok_fpath_add_tree(struct aok_fpath *b, const char *root, int depth)
 
         if (e->d_name[0] == '.')   // skips . and .. as well as dotfiles
             continue;
+        if (e->d_type == DT_REG)   // a thousand functions, and nothing to ask of each
+            continue;
         if (snprintf(sub, sizeof(sub), "%s/%s", root, e->d_name) >= (int) sizeof(sub))
             continue;
         if (stat(sub, &st) != 0 || !S_ISDIR(st.st_mode))
@@ -123,7 +129,7 @@ static void aok_zsh_set_fpath(void) {
     DIR *d;
     struct dirent *e;
 
-    if (getenv("FPATH"))
+    if (getenv("FPATH") || getenv("AOK_ZSH_FPATH"))
         return;
 
     b.n = 0;
@@ -160,11 +166,10 @@ static void aok_zsh_set_fpath(void) {
     if (stat("/AOK/native/libs/zsh", &st) == 0 && S_ISDIR(st.st_mode))
         aok_fpath_add_tree(&b, "/AOK/native/libs/zsh", 3);
 
-    // Nothing found means no zsh functions are installed in this guest. Leave
-    // FPATH unset rather than empty: zsh then falls back to its compiled list,
-    // which is no worse, and an empty FPATH would look deliberate.
+    // Nothing found means no zsh functions are installed in this guest, and
+    // zsh's compiled list is no worse.
     if (b.n)
-        setenv("FPATH", b.s, 1);
+        setenv("AOK_ZSH_FPATH", b.s, 1);
 }
 
 // zsh's entry point, Src/init.c. NOT Src/main.c, which is a three-line

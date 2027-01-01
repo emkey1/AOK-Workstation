@@ -45,6 +45,11 @@ ALLOW = {
     # `enable`/`disable` flip flags inside it, which is shared; see builtins.h.
     "static_shell_builtins", "shell_builtins", "num_shell_builtins",
     "current_builtin",
+    # Nextvi's tables and messages, which nothing writes to; only their types do
+    # not say so (conf.c, and ex.c's error texts). What it does write to is
+    # NEXTVI_TLS. Each is listed by name so that a new variable is asked about.
+    "fts", "dctxs", "dmarks", "_ph", "kmap_en", "kmap_fa", "kmap_ru",
+    "vi_word_m", "xgerr", "xirerr", "xrnferr", "xserr", "xuerr",
     # Written once, at startup, with the same value by every shell.
     "rl_library_version", "rl_readline_name",
     # Read-only lookup tables that only lack `const` upstream.

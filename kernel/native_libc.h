@@ -785,6 +785,7 @@ int nlibc_sigsuspend(const sigset_t *mask);
  * header. pgroup 0 means "a group of its own, led by the child". */
 #define NLIBC_SPAWN_SETPGROUP 0x02
 #define NLIBC_SPAWN_SETSIGDEF 0x04
+#define NLIBC_SPAWN_SETSIGMASK 0x08
 
 int nlibc_posix_spawn_file_actions_init(void **fa);
 int nlibc_posix_spawn_file_actions_destroy(void **fa);
@@ -792,6 +793,7 @@ int nlibc_posix_spawn_file_actions_adddup2(void **fa, int from, int to);
 int nlibc_posix_spawn_file_actions_addclose(void **fa, int fd);
 int nlibc_posix_spawn_file_actions_addopen(void **fa, int fd,
         const char *path, int flags, mode_t mode);
+int nlibc_posix_spawn_file_actions_addtcsetpgrp_np(void **fa, int tcfd);
 int nlibc_posix_spawnattr_init(void **attr);
 int nlibc_posix_spawnattr_destroy(void **attr);
 int nlibc_posix_spawnattr_setflags(void **attr, short flags);
@@ -1297,6 +1299,8 @@ void _longjmp(jmp_buf, int) __attribute__((__noreturn__));
 #define posix_spawn_file_actions_adddup2 nlibc_posix_spawn_file_actions_adddup2
 #define posix_spawn_file_actions_addclose nlibc_posix_spawn_file_actions_addclose
 #define posix_spawn_file_actions_addopen nlibc_posix_spawn_file_actions_addopen
+#define posix_spawn_file_actions_addtcsetpgrp_np \
+    nlibc_posix_spawn_file_actions_addtcsetpgrp_np
 #define posix_spawnattr_init             nlibc_posix_spawnattr_init
 #define posix_spawnattr_destroy          nlibc_posix_spawnattr_destroy
 #define posix_spawnattr_setflags         nlibc_posix_spawnattr_setflags

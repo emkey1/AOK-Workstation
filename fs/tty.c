@@ -1367,6 +1367,22 @@ out:
     return err;
 }
 
+int tty_take_foreground(fd_t fd_no) {
+    struct fd *fd = f_get_retain(fd_no);
+    if (fd == NULL)
+        return _EBADF;
+    int err = _ENOTTY;
+    if (fd->ops == &tty_dev.fd) {
+        struct tty *tty = fd->tty;
+        lock(&tty->lock, 0);
+        if (!tty_fd_hung_up(fd))
+            err = tiocspgrp(tty, current_pid_shown(current->group->pgid));
+        unlock(&tty->lock);
+    }
+    fd_close(fd);
+    return err;
+}
+
 // The slave, through either end, as Linux's real_tty has it.
 // Every process group of the terminal's session but `self` lets go of it, and
 // so does the terminal's count of them. Called with pids_lock, which keeps the

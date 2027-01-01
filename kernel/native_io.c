@@ -16,6 +16,7 @@
 #include "kernel/native_syscall.h"
 #include "kernel/task.h"
 #include "fs/fd.h"
+#include "fs/tty.h"
 #include "fs/path.h"
 
 // Every entry point checks for a task first. A native program can be on a
@@ -257,6 +258,13 @@ static int native_spawn_setup_child(const struct native_spawn_opts *opts) {
                 // A descriptor already gone is not an error: closing what the
                 // caller does not want kept is idempotent by intent.
                 (void) sys_close(a->fd);
+                break;
+            case NATIVE_SPAWN_TTY:
+                // Before the program runs, or one that reads or sets up the
+                // terminal first thing is stopped for doing so from behind: the
+                // parent's own tcsetpgrp comes after the child has started. A
+                // terminal that will not have it is the parent's to report.
+                (void) tty_take_foreground(a->fd);
                 break;
             case NATIVE_SPAWN_OPEN: {
                 struct fd *fd = generic_openat(AT_PWD, a->path, a->flags, a->mode);

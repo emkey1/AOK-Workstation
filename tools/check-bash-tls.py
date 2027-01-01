@@ -52,14 +52,16 @@ def _built(name):
 
 
 DEFAULT_ARCHIVES = [_built("libbash.a"), _built("libzsh.a"),
-                    _built("libdash.a"), _built("libish.a")]
+                    _built("libdash.a"), _built("libnextvi.a"),
+                    _built("libktop.a"), _built("libmotepad.a"),
+                    _built("libish.a")]
 
 # Archives of vendored native programs -- the ones where "mutable and shared
 # between threads" is a bug rather than a design choice, so the whole-class
 # question in shared_mutable() applies. Anything not listed here gets only the
 # mismatch checks.
 VENDORED_NATIVE = ("libbash.a", "libzsh.a", "libdash.a", "libsmallclue.a",
-                   "libopenssh.a",
+                   "libnextvi.a", "libktop.a", "libmotepad.a", "libopenssh.a",
                    "libopenssh_scp.a", "libopenssh_stubs.a",
                    "libopenssh_smult_curve25519_ref.a")
 
@@ -167,6 +169,11 @@ def shared_mutable(objdir):
             # in dash adds another.
             if name.startswith("_aok_snap_"):
                 continue
+            # Nextvi's file type names (FTGEN) and the literals its syntax table
+            # points at, both in its conf.c and both only read.
+            if "nextvi" in entry and (name.endswith("_ft") or
+                                      name.startswith("_.compoundliteral")):
+                continue
             out.setdefault(name, set()).add(entry)
     return out
 
@@ -205,7 +212,7 @@ def main():
             # flags; all of them are native programs with the same exposure.
             if os.path.basename(archive) in VENDORED_NATIVE:
                 for name, objs in sorted(shared_mutable(tmp).items()):
-                    bad.append(f"{name}: mutable and shared between shells, in "
+                    bad.append(f"{name}: mutable and shared between runs, in "
                                f"{sorted(objs)[:2]} -- make it __thread, or add it "
                                f"to ALLOW in tools/bash-tls-fix-externs.py with a reason")
 

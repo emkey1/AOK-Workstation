@@ -206,3 +206,16 @@
 - **Native zsh: `wait` notices every trapped signal.** One sent by a job that then ended
   was missed now and then. `wait $a $b` waits for both when the first had failed, and a
   plain `wait` that a signal ended says so.
+- **Two native `vi`s at once no longer crash the app**, in two terminals say. They shared
+  one editor's state, so a second `vi` also began without the line that says what it
+  opened. Each has its own now, and so has each `ktop`.
+- **Native zsh starts a command itself.** A helper shell was between the two: a command
+  that looked for its parent (`$PPID`), or sent it a signal to trap, found the helper. A
+  command takes 1.2 ms to start where it took 2.7, and the shell itself 3 where it took 6.
+- **Native zsh, smaller things:** `set -x` shows your script's lines only; `$LINENO` and the
+  line in an error are right inside `$(...)`; a read-only variable stays so there; nested
+  backquotes work; `$(false)` as a whole command always has that command's status; a pattern
+  that matches nothing ends the command and not the script; `$OSTYPE` is `linux-gnu`; and
+  the programs it starts are no longer given its own long list of function folders, which a
+  distribution's zsh took up.
+- **Listing `/AOK` is twenty times faster.**

@@ -86,9 +86,14 @@ struct proc_sample {
 
 // ---- colors ----------------------------------------------------------------
 
+// What a run keeps of its own is `static __thread`, here and below. As a native
+// program ktop is a function on a thread of AOK-Workstation's, one for each
+// terminal that has it open, and two of them shared all of it until 2027-01-01:
+// the sort order, the lists, and the terminal settings to put back.
+
 // Empty strings in batch mode / non-tty stdout so every printf below can use
 // them unconditionally.
-static const char *C_RESET = "", *C_BAR_GREEN = "", *C_BAR_RED = "",
+static __thread const char *C_RESET = "", *C_BAR_GREEN = "", *C_BAR_RED = "",
                   *C_BAR_BLUE = "", *C_BAR_YELLOW = "", *C_LABEL = "",
                   *C_HDR = "", *C_HDR_SORT = "", *C_SEL = "", *C_DIM = "",
                   *C_KEY = "", *C_KEYBAR = "";
@@ -172,7 +177,7 @@ static const char *native_label(const char *arch) {
 // running guest, but the process can outlive the guest: switching roots
 // restarts the guest inside the same app, and the answer can differ across
 // that.
-static const char *host_arch_cached = NULL;
+static __thread const char *host_arch_cached = NULL;
 
 // The architecture of the HOST AOK-Workstation is running on, which is the one native
 // programs (below) were compiled for. AOK-Workstation publishes it as a "host arch"
@@ -253,9 +258,9 @@ struct arch_entry {
     pid_t pid;
     const char *arch;   // NULL: listed with no address space
 };
-static struct arch_entry *arch_table = NULL;
-static int arch_table_len = 0;
-static int arch_table_cap = 0;
+static __thread struct arch_entry *arch_table = NULL;
+static __thread int arch_table_len = 0;
+static __thread int arch_table_cap = 0;
 
 static void load_arch_table(void) {
     arch_table_len = 0;
@@ -867,7 +872,7 @@ static double elapsed_since(const struct timespec *then) {
 // ---- sorting ----------------------------------------------------------------
 
 enum sort_mode { SORT_CPU, SORT_MEM, SORT_TIME, SORT_PID };
-static enum sort_mode sort_mode = SORT_CPU;
+static __thread enum sort_mode sort_mode = SORT_CPU;
 
 static int cmp_procs(const void *pa, const void *pb) {
     const struct proc_sample *a = pa, *b = pb;
@@ -986,18 +991,18 @@ static void term_size(int *rows, int *cols) {
     }
 }
 
-static struct termios orig_termios;
-static bool termios_saved = false;
+static __thread struct termios orig_termios;
+static __thread bool termios_saved = false;
 
 // The dispositions enable_raw_stdin displaced, so teardown_terminal can put
 // them back. ktop used to leave its own handlers installed and let process
 // exit clean them up; that is true of a program that owns its process and
 // false of one running as a native program (kernel/native.h), where the shell
 // this returns to would inherit them.
-static void (*prev_sigint)(int) = SIG_DFL;
-static void (*prev_sigterm)(int) = SIG_DFL;
-static void (*prev_sighup)(int) = SIG_DFL;
-static bool handlers_installed = false;
+static __thread void (*prev_sigint)(int) = SIG_DFL;
+static __thread void (*prev_sigterm)(int) = SIG_DFL;
+static __thread void (*prev_sighup)(int) = SIG_DFL;
+static __thread bool handlers_installed = false;
 
 // Undoes everything interactive mode did to the terminal: leave the
 // alternate screen (restoring whatever was on screen before ktop ran, like
@@ -1177,16 +1182,16 @@ static void draw_meter(const char *label, int inner_width,
 
 // ---- interactive (htop-style) drawing ----------------------------------------
 
-static bool show_cmdline = true;
+static __thread bool show_cmdline = true;
 // Real top's '1' expands one combined meter into per-cpu bars; ktop's default
 // is already per-cpu, so '1' here does the reverse and collapses them into
 // one overall-load summary meter.
-static bool show_cpu_summary = false;
+static __thread bool show_cpu_summary = false;
 
 // One transient status message shown in the key bar until the next keypress.
-static char status_msg[128];
+static __thread char status_msg[128];
 
-static int header_rows_drawn; // set by draw_header, read by the scroller
+static __thread int header_rows_drawn; // set by draw_header, read by the scroller
 
 static void draw_header(int cols, int ncpu,
                         const struct cpu_ticks *cur_cpu,
@@ -1691,6 +1696,9 @@ static void print_batch(struct proc_sample *cur, int cur_n,
 static void reset_state(void) {
     disable_colors();
     host_arch_cached = NULL;
+    free(arch_table);
+    arch_table = NULL;
+    arch_table_len = arch_table_cap = 0;
     sort_mode = SORT_CPU;
     show_cmdline = true;
     show_cpu_summary = false;
@@ -1745,11 +1753,18 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    static struct proc_sample bufs[2][MAX_PROCS];
+    // Not with the rest of what a run keeps: it is megabytes, and every thread
+    // of the program this is part of would have one.
+    struct proc_sample (*bufs)[MAX_PROCS] = calloc(2, sizeof(*bufs));
+    if (bufs == NULL) {
+        fprintf(stderr, "ktop: out of memory\n");
+        return 1;
+    }
     int counts[2] = {0, 0};
     int cur_buf = 0;
 
-    static struct cpu_ticks cpu_bufs[2][MAX_CPUS];
+    struct cpu_ticks cpu_bufs[2][MAX_CPUS];
+    memset(cpu_bufs, 0, sizeof(cpu_bufs));
     int ncpu = 0;
     int cur_cpu_buf = 0;
 
@@ -1782,6 +1797,8 @@ int main(int argc, char **argv) {
             read_meminfo(&mi);
             print_batch(bufs[cur_buf], counts[cur_buf], &mi, clk_tck, page_kb, elapsed);
         }
+        free(bufs);
+        reset_state();
         return 0;
     }
 
@@ -1964,5 +1981,7 @@ done:
     // restored one.
     fflush(stdout);
     teardown_terminal();
+    free(bufs);
+    reset_state();
     return 0;
 }

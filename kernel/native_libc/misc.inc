@@ -228,6 +228,8 @@ _Static_assert(NLIBC_SPAWN_SETPGROUP == POSIX_SPAWN_SETPGROUP,
         "NLIBC_SPAWN_SETPGROUP has drifted from the platform's value");
 _Static_assert(NLIBC_SPAWN_SETSIGDEF == POSIX_SPAWN_SETSIGDEF,
         "NLIBC_SPAWN_SETSIGDEF has drifted from the platform's value");
+_Static_assert(NLIBC_SPAWN_SETSIGMASK == POSIX_SPAWN_SETSIGMASK,
+        "NLIBC_SPAWN_SETSIGMASK has drifted from the platform's value");
 
 struct nlibc_spawn_actions {
     struct native_spawn_action *actions;
@@ -374,6 +376,15 @@ int nlibc_posix_spawn_file_actions_addclose(void **fa, int fd) {
         return EBADF;
     return nlibc_spawn_actions_push(fa, (struct native_spawn_action) {
         .kind = NATIVE_SPAWN_CLOSE, .fd = fd });
+}
+
+// glibc's extension, which Darwin has not got: the child's process group becomes
+// the one in front on the terminal at tcfd.
+int nlibc_posix_spawn_file_actions_addtcsetpgrp_np(void **fa, int tcfd) {
+    if (tcfd < 0)
+        return EBADF;
+    return nlibc_spawn_actions_push(fa, (struct native_spawn_action) {
+        .kind = NATIVE_SPAWN_TTY, .fd = tcfd });
 }
 
 int nlibc_posix_spawn_file_actions_addopen(void **fa,
