@@ -118,6 +118,15 @@ static void ipv4(void) {
     test_check(rc == -EINVAL, "too short: %d", rc);
     rc = ran(setsockopt(tcp, IPPROTO_IP, IP_ADD_MEMBERSHIP, &n, sizeof(n)));
     test_check(rc == -EPROTO, "of a TCP socket: %d", rc);
+    // (The newer option takes one, which never hears anything.)
+    rc = group_req(tcp, MCAST_JOIN_GROUP, "239.7.7.9", lo);
+    test_check(rc == 0, "MCAST_JOIN_GROUP of a TCP socket: %d", rc);
+    rc = group_req(tcp, MCAST_JOIN_GROUP, "239.7.7.9", lo);
+    test_check(rc == -EADDRINUSE, "and again: %d", rc);
+    rc = group_req(tcp, MCAST_LEAVE_GROUP, "239.7.7.9", lo);
+    test_check(rc == 0, "it leaves: %d", rc);
+    rc = group_req(tcp, MCAST_LEAVE_GROUP, "239.7.7.9", lo);
+    test_check(rc == -EADDRNOTAVAIL, "and again: %d", rc);
 
     // Go's way.
     rc = group_req(s, MCAST_JOIN_GROUP, "239.7.7.3", lo);

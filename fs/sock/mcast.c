@@ -348,6 +348,22 @@ static bool same_group(const struct sock_mcast *a, const struct sock_mcast *b) {
     return a->v6 == b->v6 && a->ifindex == b->ifindex && a->ifaddr == b->ifaddr && memcmp(a->group, b->group, 16) == 0;
 }
 
+// The host is asked, except for a TCP socket, which it refuses. Linux takes one for a
+// member that never hears anything.
+static int host_agrees(struct fd *sock, enum mcast_op op, const struct sock_mcast *m) {
+    if (sock->socket.type != SOCK_STREAM_)
+        return host_request(sock->real_fd, op, m) < 0 ? errno_map() : 0;
+    const bool any = op == JOIN || op == LEAVE;
+    bool in = false;
+    lock(&mcast_lock, 0);
+    for (unsigned i = 0; i < sock->socket.mcast_count && !in; i++)
+        in = same_group(&sock->socket.mcast[i], m) && (any || memcmp(sock->socket.mcast[i].source, m->source, 16) == 0);
+    unlock(&mcast_lock);
+    if (op == JOIN)
+        return in ? _EADDRINUSE : 0;
+    return in || op == JOIN_SOURCE || op == BLOCK ? 0 : _EADDRNOTAVAIL;
+}
+
 // What the host has agreed to, written down.
 static void keep(struct fd *sock, enum mcast_op op, struct sock_mcast m) {
     m.kind = op == JOIN || op == LEAVE ? SOCK_MCAST_ANY :
@@ -436,10 +452,10 @@ int sock_mcast_set(struct fd *sock, dword_t level, dword_t option, const char *v
         return our_request(sock, op, m);
     if (op != LEAVE && m.ifindex != 0 && !net_main_has_index(m.ifindex))
         return _ENODEV;
-    if (host_request(sock->real_fd, op, &m) < 0)
-        return errno_map();
-    keep(sock, op, m);
-    return 0;
+    const int err = host_agrees(sock, op, &m);
+    if (err == 0)
+        keep(sock, op, m);
+    return err;
 }
 
 unsigned sock_mcast_list(struct fd *sock, struct sock_mcast out[SOCK_MCAST_MAX]) {
@@ -472,9 +488,9 @@ void sock_mcast_restore(struct fd *sock, const struct sock_mcast *all, unsigned 
             continue;
         }
         enum mcast_op op = m.kind == SOCK_MCAST_ANY ? JOIN : m.kind == SOCK_MCAST_SOURCE ? JOIN_SOURCE : BLOCK;
-        if (host_request(sock->real_fd, op, &m) < 0) {
+        if (host_agrees(sock, op, &m) < 0) {
             m.ifindex = m.ifaddr = 0;
-            if (host_request(sock->real_fd, op, &m) < 0)
+            if (host_agrees(sock, op, &m) < 0)
                 continue;
         }
         keep(sock, op, m);
