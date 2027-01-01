@@ -30,6 +30,9 @@ static pid_t start(const char *script) {
         dup2(ready[1], 1);
         close(ready[0]);
         close(ready[1]);
+        // A suite a shell started in the background has SIGINT ignored, and what
+        // is ignored at the start stays so in a shell.
+        signal(SIGINT, SIG_DFL);
         execl(ZSH, "zsh", "-fc", script, (char *) NULL);
         _exit(127);
     }
