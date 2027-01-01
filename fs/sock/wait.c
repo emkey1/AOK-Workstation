@@ -261,6 +261,24 @@ int sock_host_so_error(int real_fd, int *so_error, socklen_t *len) {
     return res;
 }
 
+// Has our own write direction gone? Asked by sending nothing. Linux answers a
+// send with the error the connection has pending, if there is one, and that
+// takes it: it is the program's to hear of, so it is kept for it, and the
+// question put again.
+bool sock_host_write_side_is_over(struct fd *sock) {
+    for (int tries = 0; tries < 2; tries++) {
+        if (send(sock->real_fd, "", 0, MSG_DONTWAIT) >= 0)
+            return false;
+        if (errno == EPIPE)
+            return true;
+        if (errno == EAGAIN || errno == ENOTCONN || errno == EINVAL || errno == EINTR || errno == ENOBUFS)
+            return false;
+        if (sock->socket.host_connect_error == 0)
+            sock->socket.host_connect_error = errno == EBADF ? ECONNRESET : errno;
+    }
+    return false;
+}
+
 #if defined(__APPLE__)
 void sock_trace_tcp_info(const char *label, struct fd *sock) {
     if (!sock_trace_enabled() || sock == NULL || sock->real_fd < 0)

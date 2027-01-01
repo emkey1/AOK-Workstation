@@ -752,8 +752,19 @@ static int sock_poll(struct fd *fd) {
     }
     // And a TCP socket that has yet to connect, the same (tcp_poll, of one in
     // TCP_CLOSE) -- not one still connecting, of which Linux says nothing.
-    if (types == 0 && !fd->socket.listening && sock_tcp_is_closed(fd))
-        return POLL_WRITE | POLL_HUP | (fd->socket.host_connect_error != 0 ? POLL_ERR : 0);
+    // It may also have been refused since the host was asked: its error is then
+    // still the host's to tell, and there is an end to read as well. (A socket
+    // that let go of its peer has its error kept already, and has none.)
+    if (types == 0 && !fd->socket.listening && sock_tcp_is_closed(fd)) {
+        int error = 0;
+        socklen_t len = sizeof(error);
+        if (fd->socket.host_connect_error != 0)
+            return POLL_WRITE | POLL_HUP | POLL_ERR;
+        if (sock_host_so_error(fd->real_fd, &error, &len) < 0 || error == 0)
+            return POLL_WRITE | POLL_HUP;
+        fd->socket.host_connect_error = error;
+        return POLL_READ | POLL_RDHUP | POLL_WRITE | POLL_HUP | POLL_ERR;
+    }
     // An AF_UNIX datagram socket whose peer has closed polls readable on
     // Darwin, for the pending error Linux never raises (see
     // sock_host_error_is_peer_gone). Take it off, and look again. Only when
@@ -807,7 +818,7 @@ static int sock_poll(struct fd *fd) {
         struct pollfd read_side = {.fd = fd->real_fd, .events = POLLIN};
         if (host_poll_now(&read_side) && (read_side.revents & POLLHUP)) {
             types |= POLL_RDHUP;
-            if (send(fd->real_fd, "", 0, MSG_DONTWAIT) < 0 && errno == EPIPE) {
+            if (sock_host_write_side_is_over(fd)) {
                 types |= POLL_HUP;
                 // TCP that is over can be read and written without waiting, and
                 // says so of an error it has yet to report.
@@ -834,6 +845,10 @@ static int sock_poll(struct fd *fd) {
         sock_trace_tcp_info("poll-write", fd);
     if ((types & POLL_WRITE) && !socket_tcp_connect_write_ready(fd))
         types &= ~POLL_WRITE;
+    // Refused since the host was asked above: that look found the error, and the
+    // connection is over as it would be for the next caller to ask.
+    if ((types & POLL_WRITE) && fd->socket.host_connect_error != 0 && sock_tcp_is_closed(fd))
+        types |= POLL_READ | POLL_RDHUP | POLL_HUP | POLL_ERR;
 #endif
     if (tcp_over)
         types |= POLL_WRITE;

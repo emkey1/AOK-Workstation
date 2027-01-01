@@ -784,6 +784,7 @@ bool guest_sockaddr_is_devlog(guest_addr_t sockaddr_addr, uint_t sockaddr_len);
 bool guest_sockaddr_is_initctl(guest_addr_t sockaddr_addr, uint_t sockaddr_len);
 bool guest_sockaddr_is_abstract_local(guest_addr_t sockaddr_addr, uint_t sockaddr_len);
 int sock_host_so_error(int real_fd, int *so_error, socklen_t *len);
+bool sock_host_write_side_is_over(struct fd *sock);
 void sock_trace_tcp_info(const char *label, struct fd *sock);
 bool socket_guest_signal_pending(void);
 bool socket_should_retry_io_eintr(struct fd *sock, int real_flags);

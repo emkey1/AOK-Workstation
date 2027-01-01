@@ -741,6 +741,7 @@ fanotify_mounts.c              run root
 statx_mnt_id_timerfd.c         run
 timerfd_settime_readiness.c    run
 futex_wait_idle_cpu.c          run
+connect_refused_error.c        run
 opath_symlink_pidfd_wait.c     run
 pidfd_self_exit_deadlock.c     run
 prctl_capbset_drop.c           run
