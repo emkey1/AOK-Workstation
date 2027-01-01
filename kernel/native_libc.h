@@ -703,6 +703,9 @@ int nlibc_faccessat(int dirfd, const char *path, int mode, int flags);
 struct rlimit;
 int nlibc_getrlimit(int resource, struct rlimit *out);
 int nlibc_setrlimit(int resource, const struct rlimit *in);
+/* The same with the guest's own numbers, for programs compiled against this. */
+int nlibc_getrlimit_guest(int resource, struct rlimit *out);
+int nlibc_setrlimit_guest(int resource, const struct rlimit *in);
 int nlibc_getdtablesize(void);
 struct itimerval;
 int nlibc_setitimer(int which, const struct itimerval *in, struct itimerval *out);
@@ -801,6 +804,8 @@ int nlibc_posix_spawnattr_setpgroup(void **attr, pid_t pgroup);
 int nlibc_posix_spawnattr_getpgroup(void **attr, pid_t *out);
 int nlibc_posix_spawnattr_setsigdefault(void **attr, const sigset_t *set);
 int nlibc_posix_spawnattr_setsigmask(void **attr, const sigset_t *set);
+/* Not in any libc: a limit for the child alone, by the guest's number. */
+int nlibc_posix_spawnattr_setrlimit_np(void **attr, int resource, const struct rlimit *limit);
 int nlibc_posix_spawn(pid_t *pid, const char *path,
         void **fa, void **attr,
         char *const argv[], char *const envp[]);
@@ -1242,8 +1247,45 @@ void _longjmp(jmp_buf, int) __attribute__((__noreturn__));
 /* Function-like: `rlimit`, `itimerval`, `tms` and `iovec` are struct tags as
  * well as parts of these names, and an object-like macro would rewrite a
  * declaration as readily as a call. */
-#define getrlimit(a, b)          nlibc_getrlimit((a), (b))
-#define setrlimit(a, b)          nlibc_setrlimit((a), (b))
+#define getrlimit(a, b)          nlibc_getrlimit_guest((a), (b))
+#define setrlimit(a, b)          nlibc_setrlimit_guest((a), (b))
+/* Darwin has nine of Linux's sixteen limits, one of them under two names
+ * (RLIMIT_RSS is its RLIMIT_AS). A shell's `ulimit` and `limit` are made from
+ * these, so a program gets the guest's. */
+#undef RLIMIT_CPU
+#undef RLIMIT_FSIZE
+#undef RLIMIT_DATA
+#undef RLIMIT_STACK
+#undef RLIMIT_CORE
+#undef RLIMIT_RSS
+#undef RLIMIT_NPROC
+#undef RLIMIT_NOFILE
+#undef RLIMIT_MEMLOCK
+#undef RLIMIT_AS
+#undef RLIMIT_LOCKS
+#undef RLIMIT_SIGPENDING
+#undef RLIMIT_MSGQUEUE
+#undef RLIMIT_NICE
+#undef RLIMIT_RTPRIO
+#undef RLIMIT_RTTIME
+#undef RLIM_NLIMITS
+#define RLIMIT_CPU        0
+#define RLIMIT_FSIZE      1
+#define RLIMIT_DATA       2
+#define RLIMIT_STACK      3
+#define RLIMIT_CORE       4
+#define RLIMIT_RSS        5
+#define RLIMIT_NPROC      6
+#define RLIMIT_NOFILE     7
+#define RLIMIT_MEMLOCK    8
+#define RLIMIT_AS         9
+#define RLIMIT_LOCKS      10
+#define RLIMIT_SIGPENDING 11
+#define RLIMIT_MSGQUEUE   12
+#define RLIMIT_NICE       13
+#define RLIMIT_RTPRIO     14
+#define RLIMIT_RTTIME     15
+#define RLIM_NLIMITS      16
 #define getdtablesize            nlibc_getdtablesize
 #define setitimer(a, b, c)       nlibc_setitimer((a), (b), (c))
 #define getitimer(a, b)          nlibc_getitimer((a), (b))
@@ -1308,6 +1350,7 @@ void _longjmp(jmp_buf, int) __attribute__((__noreturn__));
 #define posix_spawnattr_getpgroup        nlibc_posix_spawnattr_getpgroup
 #define posix_spawnattr_setsigdefault    nlibc_posix_spawnattr_setsigdefault
 #define posix_spawnattr_setsigmask       nlibc_posix_spawnattr_setsigmask
+#define posix_spawnattr_setrlimit_np     nlibc_posix_spawnattr_setrlimit_np
 #define posix_spawn                      nlibc_posix_spawn
 #define posix_spawnp                     nlibc_posix_spawnp
 

@@ -499,6 +499,28 @@ ck direct-param-once "1 3"  'i=0; r=$(/bin/echo $((++i)) ${z:=3}); /bin/echo $((
 # `time` read zeroes.
 ck time-cpu          "yes"  'TIMEFMT=%U; u=$({ time sh -c "i=0; while [ \$i -lt 30000 ]; do i=\$((i+1)); done" } 2>&1); (( ${u%s} > 0 )) && print yes || print $u'
 
+echo "== a trap that has to run after the last command =="
+# The last command of a subshell takes the shell's place, which a ZERR trap, or a DEBUG
+# trap that comes after its command, cannot outlive (until 2027-01-01 neither ran).
+ck zerr-subshell     "Z Z end"  'trap "print -n Z\ " ZERR; (/bin/false); print end'
+ck zerr-sub-last     "Z Z end"  'trap "print -n Z\ " ZERR; (true; /bin/false); print end'
+ck zerr-sub-status   "Z Z 3"    'trap "print -n Z\ " ZERR; (/bin/sh -c "exit 3"); print $?'
+ck zerr-sub-array    "1 Z Z end" 'trap "print -n Z\ " ZERR; a=(1 2); (/bin/sh -c "printf \"\$1 \"; exit 2" x "${a[@]}"); print end'
+ck zerr-sub-handled  "end"      'trap "print -n Z\ " ZERR; (/bin/false || true); print end'
+ck zerr-script-last  "Z"        'trap "print Z" ZERR; /bin/false'
+ck zerr-ignored      "end"      'trap "" ZERR; (/bin/false); print end'
+
+echo "== limits =="
+# Set in the shell, a limit holds for what it starts, and it is one of Linux's sixteen.
+ck limit-child       "200"  'limit descriptors 200; /bin/sh -c "ulimit -n"; :'
+ck limit-everywhere  "200 200 200 200" 'limit descriptors 200; print $(ulimit -n) $(/bin/sh -c "ulimit -n") $( (ulimit -n) ) $(echo a | /bin/sh -c "ulimit -n")'
+ck limit-function    "1024 1024" 'limit stacksize 1024; f() { /bin/sh -c "ulimit -s" }; print $(f) $({ /bin/sh -c "ulimit -s" } | cat)'
+ck limit-hard        "0"    'limit -h coredumpsize 0; /bin/sh -c "ulimit -Hc"; :'
+ck limit-count       "16"   'limit | grep -c .'
+ck limit-msgqueue    "1000" 'ulimit -q 1000; x=($(grep msgqueue /proc/self/limits)); print $x[4]'
+ck limit-resident    "yes"  'v=$(ulimit -v); ulimit -m 5000; x=($(grep "resident set" /proc/self/limits)); [[ $x[4] = 5120000 && $(ulimit -v) = $v ]] && print yes || print "$x; $(ulimit -v)"'
+ck limit-dash        "1000" '/AOK/native/dash -c "ulimit -n 1000; ulimit -n"'
+
 echo "== what a subshell says of itself =="
 # A command that is only a substitution has its status. Two places collect the child,
 # and one forgot to say so; a child that closes its output first is always that one's.

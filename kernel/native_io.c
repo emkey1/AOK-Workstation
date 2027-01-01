@@ -289,6 +289,12 @@ static int native_spawn_setup_child(const struct native_spawn_opts *opts) {
         if (err < 0)
             return err;
     }
+
+    // Last, so that a small RLIMIT_NOFILE does not refuse the redirections. One
+    // that is refused leaves the child with what it had, as in a forked zsh.
+    for (int i = 0; i < RLIMIT_NLIMITS_; i++)
+        if (opts->limits_set & (1u << i))
+            (void) rlimit_set_own(i, opts->limits[i]);
     return 0;
 }
 

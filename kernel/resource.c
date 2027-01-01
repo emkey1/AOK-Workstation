@@ -163,6 +163,10 @@ int rlimit_cpu_due_locked(struct tgroup *group, uint64_t used_ns) {
     return 0;
 }
 
+int rlimit_set_own(int resource, struct rlimit_ limit) {
+    return rlimit_set(current, resource, limit, NULL);
+}
+
 static int do_getrlimit32(int resource, struct rlimit32_ *rlimit32) {
     STRACE("getlimit(%d)", resource);
     struct rlimit_ rlimit;

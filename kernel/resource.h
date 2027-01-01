@@ -52,6 +52,8 @@ dword_t sys_old_getrlimit32(dword_t resource, addr_t rlim_addr);
 rlim_t_ rlimit(int resource);
 // Both halves of one of the caller's limits.
 struct rlimit_ rlimit_both(int resource);
+// Set both halves of one of the caller's limits, by setrlimit's rules.
+int rlimit_set_own(int resource, struct rlimit_ limit);
 // RLIMIT_CPU: the signal due for `used_ns` of process CPU time, if any, with
 // the soft limit raised past a SIGXCPU. Call with group->lock held. See
 // kernel/resource.c.

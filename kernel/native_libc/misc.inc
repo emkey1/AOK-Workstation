@@ -243,6 +243,8 @@ struct nlibc_spawn_attr {
     pid_t pgroup;
     sigset_t_ sigmask;     // guest bits; meaningful with POSIX_SPAWN_SETSIGMASK
     sigset_t_ sigdefault;  // guest bits; meaningful with POSIX_SPAWN_SETSIGDEF
+    unsigned limits_set;
+    struct rlimit_ limits[RLIMIT_NLIMITS_];
 };
 
 // The signals this shim is holding a handler for, as guest mask bits.
@@ -482,6 +484,19 @@ int nlibc_posix_spawnattr_setsigmask(void **attr, const sigset_t *set) {
     return 0;
 }
 
+int nlibc_posix_spawnattr_setrlimit_np(void **attr, int resource, const struct rlimit *limit) {
+    if (attr == NULL || *attr == NULL || limit == NULL ||
+            resource < 0 || resource >= RLIMIT_NLIMITS_)
+        return EINVAL;
+    struct nlibc_spawn_attr *a = *attr;
+    a->limits_set |= 1u << resource;
+    a->limits[resource] = (struct rlimit_) {
+        .cur = nlibc_rlim_to_guest(limit->rlim_cur),
+        .max = nlibc_rlim_to_guest(limit->rlim_max),
+    };
+    return 0;
+}
+
 static int nlibc_posix_spawn_common(pid_t *pid_out, const char *file,
         void **fa, void **attr,
         char *const argv[], char *const envp[], bool search_path) {
@@ -506,6 +521,8 @@ static int nlibc_posix_spawn_common(pid_t *pid_out, const char *file,
             opts.set_sigdefault = true;
             opts.sigdefault = a->sigdefault;
         }
+        opts.limits_set = a->limits_set;
+        opts.limits = a->limits;
     }
     if (fa != NULL && *fa != NULL) {
         const struct nlibc_spawn_actions *a = *fa;

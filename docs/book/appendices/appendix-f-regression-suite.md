@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-939 C programs in `tests/manual/`, of which **871 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+941 C programs in `tests/manual/`, of which **873 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -388,11 +388,13 @@ does not say what it is for.
 | `native_stdio_lock.c` | yes | native_stdio_lock.c — regression lock for the orphaned-stdio-lock wedge (second instance of the 1d8eaae0d class, found 2026-08-27 as "terminal... |
 | `native_stty.c` | yes | native_stty.c -- SmallCLUE's stty against GNU coreutils 9's answers. |
 | `native_tar_quoting.c` | yes | native_tar_quoting.c -- SmallCLUE's tar names against GNU tar 1.35's. |
+| `native_thread_killed.c` | yes | A native program killed on a thread of its own ends, and only it. |
 | `native_two_at_once.c` | yes | A program that is built in is a function in the app's own process, run on a thread for each terminal that has it open. What it keeps in globals... |
 | `native_tz_roots.c` | yes | native_tz_roots.c -- native programs read their own time zone, whatever another native program read a moment before. |
 | `native_wait_state.c` | yes | A native program that waits is asleep to /proc/<pid>/stat, and so to ps, top and the load average, whatever it waits for. |
 | `native_zsh_blocked_sigchld.c` | yes | native_zsh_blocked_sigchld.c -- native zsh's SIGCHLD handler never runs while zsh has SIGCHLD blocked |
 | `native_zsh_describe_twice.c` | yes | native_zsh_describe_twice.c -- native zsh completion interrupted with its list unread, then used again |
+| `native_zsh_suspend.c` | yes | ^Z on a command that a function of native zsh is running. |
 | `net_bridge_nat.c` | yes | A namespace that forwards for others: a bridge, address translation and packet-filter rules, which is what a container engine's default network is. |
 | `net_bridge_settings.c` | yes | What a bridge and its ports are set to, by each way there is to see it and to set it: rtnetlink,... |
 | `net_icmp_errors.c` | yes | net_icmp_errors.c -- what comes back when a datagram gets to nobody. |

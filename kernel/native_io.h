@@ -129,6 +129,12 @@ struct native_spawn_opts {
     // stopped.
     bool set_sigdefault;
     sigset_t_ sigdefault;
+
+    // The child's own resource limits: one for each bit of limits_set, by the
+    // guest's numbers. zsh's `limit` is for the commands it starts and not for
+    // the shell, so a forked child of it sets them before exec.
+    unsigned limits_set;
+    const struct rlimit_ *limits;
 };
 
 int native_spawn_opts(const char *path, char *const argv[], char *const envp[],

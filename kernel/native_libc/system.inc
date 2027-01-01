@@ -951,11 +951,10 @@ static uint64_t nlibc_rlim_to_guest(rlim_t v) {
     return v == RLIM_INFINITY ? NLIBC_GUEST_RLIM_INFINITY : (uint64_t) v;
 }
 
-int nlibc_getrlimit(int resource, struct rlimit *out) {
+int nlibc_getrlimit_guest(int guest_res, struct rlimit *out) {
     NATIVE_FRAME;
-    int guest_res = nlibc_rlimit_to_guest(resource);
-    if (guest_res < 0 || out == NULL)
-        return nlibc_fail(guest_res < 0 ? _EINVAL : _EFAULT);
+    if (out == NULL)
+        return nlibc_fail(_EFAULT);
     guest_addr_t guest_rl = native_scratch_alloc(sizeof(struct nlibc_guest_rlimit));
     if (guest_rl == 0)
         return nlibc_fail(_ENOMEM);
@@ -972,11 +971,15 @@ int nlibc_getrlimit(int resource, struct rlimit *out) {
     return 0;
 }
 
-int nlibc_setrlimit(int resource, const struct rlimit *in) {
-    NATIVE_FRAME;
+int nlibc_getrlimit(int resource, struct rlimit *out) {
     int guest_res = nlibc_rlimit_to_guest(resource);
-    if (guest_res < 0 || in == NULL)
-        return nlibc_fail(guest_res < 0 ? _EINVAL : _EFAULT);
+    return guest_res < 0 ? nlibc_fail(_EINVAL) : nlibc_getrlimit_guest(guest_res, out);
+}
+
+int nlibc_setrlimit_guest(int guest_res, const struct rlimit *in) {
+    NATIVE_FRAME;
+    if (in == NULL)
+        return nlibc_fail(_EFAULT);
     struct nlibc_guest_rlimit rl = {
         .cur = nlibc_rlim_to_guest(in->rlim_cur),
         .max = nlibc_rlim_to_guest(in->rlim_max),
@@ -986,6 +989,11 @@ int nlibc_setrlimit(int resource, const struct rlimit *in) {
         return nlibc_fail(_ENOMEM);
     return (int) nlibc_ret(native_syscall(NATIVE_SYS_prlimit64, 0, guest_res,
             guest_rl, 0));
+}
+
+int nlibc_setrlimit(int resource, const struct rlimit *in) {
+    int guest_res = nlibc_rlimit_to_guest(resource);
+    return guest_res < 0 ? nlibc_fail(_EINVAL) : nlibc_setrlimit_guest(guest_res, in);
 }
 
 // The descriptor ceiling, which on Darwin is its own call and on Linux is just
