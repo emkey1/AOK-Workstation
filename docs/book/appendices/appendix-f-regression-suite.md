@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-951 C programs in `tests/manual/`, of which **882 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+954 C programs in `tests/manual/`, of which **885 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -127,6 +127,7 @@ does not say what it is for.
 | `concurrent_dir_futex.c` | yes | Two read-modify-writes that were not atomic against other threads. |
 | `concurrent_exec_tlb.c` | yes | concurrent_exec_tlb.c — regression for the stale-TLB use-after-free on execve (issue #469: arm64 cargo/rustc SIGILL at pc 0, host SIGSEGV). |
 | `connect_refused_adjacent.c` | yes | A TCP connect to a loopback port nobody listens on is ECONNREFUSED, the first time as every time. |
+| `connect_refused_error.c` | yes | A connection that failed says why: poll, select and epoll report it, and SO_ERROR then has the reason. |
 | `connect_unspec.c` | yes | connect(2) with AF_UNSPEC: a socket lets go of its peer. getaddrinfo and resolvers connect one datagram socket to one address after another this way. |
 | `connect_unspec_net.c` | yes | connect(2) with AF_UNSPEC on a TCP connection of a private network's: connect_unspec.c's ways again, over the loopback there, across a bridge from... |
 | `container_runtime_start.c` | yes | What runc and crun ask of the kernel before they start a container. |
@@ -252,6 +253,7 @@ does not say what it is for.
 | `futex_shared_mapping.c` | yes | futex_shared_mapping: a futex in shared memory is one futex, whichever mapping, descriptor or process reaches the word. |
 | `futex_timeout_duration.c` | yes | A futex timeout has to last as long as it was asked to last. |
 | `futex_validation.c` | yes | Three things futex(2) got wrong about its own arguments. |
+| `futex_wait_idle_cpu.c` | yes | A thread waiting on a futex uses no CPU, with a timeout or without one. |
 | `get_mempolicy_answers.c` | yes | get_mempolicy writes what it says it knows. |
 | `getdents.c` | — | The current directory's raw getdents64 records written to stdout, to compare their layout byte for byte. |
 | `getpeername_smallbuf.c` | yes | getpeername()/getsockname() with a small or zero-length caller buffer. |
@@ -664,6 +666,7 @@ does not say what it is for.
 | `stat_time_range.c` | yes | stat_time_range.c -- file times are signed and 64-bit. A time before 1970 is negative and one past 2106 fits; utimensat, utimes and utime set them... |
 | `statx_mnt_id_timerfd.c` | yes | systemd >= 260 boot prerequisites: statx STATX_MNT_ID and timerfd TFD_TIMER_CANCEL_ON_SET. |
 | `statx_same_as_fstatat.c` | yes | statx(2) says of a file what fstatat(2) says of it, and refuses what that refuses, for the same reason. |
+| `store_crosspage_mapping.c` | yes | A store that runs over the end of a page, while another thread maps memory. |
 | `string_calls_restarted.c` | yes | libc's string calls that meet a page they cannot write yet, and go on after it. |
 | `subreaper_not_inherited.c` | yes | PR_SET_CHILD_SUBREAPER is per-process and does not survive fork. |
 | `swap_code_page.c` | yes | Code that is swapped out must run once it is back. |
