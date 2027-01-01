@@ -28,6 +28,7 @@
 //    copy <id> <tab> <text>       select that text where it is last on a tab's
 //                                 screen, and Copy, as the edit menu does; what
 //                                 was copied is in /dev/clipboard
+//    cursor <id> <tab>            a tab's cursor: its color, shape and whether it blinks
 //    frame <id> <x> <y> <w> <h>   place a window, fractions of the desktop
 //    desktops <n>                 have n Desktops
 //    assign <id> <desktop>        move a window to a Desktop (from 0)
@@ -867,6 +868,22 @@ static void ISHWorkspaceTestRun(NSString *line) {
             }
             [UIApplication.sharedApplication sendAction:@selector(copy:) to:termView from:nil forEvent:nil];
             answer(YES, nil);
+        }];
+        return;
+    }
+    if ([verb isEqualToString:@"cursor"] && args.count == 2) {
+        NSArray<TerminalViewController *> *tabs = [workspace terminalViewControllersInWindow:windowView];
+        NSInteger tabIndex = args[1].integerValue;
+        if (tabIndex < 0 || tabIndex >= (NSInteger) tabs.count || tabs[tabIndex].terminal == nil) {
+            answer(NO, @"no such tab");
+            return;
+        }
+        NSString *script = @"({color: term.getCursorColor(), shape: term.getCursorShape(), blink: !!term.options_.cursorBlink})";
+        [tabs[tabIndex].terminal.webView evaluateJavaScript:script completionHandler:^(id cursor, NSError *error) {
+            if (![cursor isKindOfClass:NSDictionary.class])
+                answer(NO, error.localizedDescription ?: @"no cursor");
+            else
+                ISHWorkspaceTestWriteResult(seq, @{@"ok": @YES, @"cursor": cursor});
         }];
         return;
     }

@@ -444,10 +444,10 @@ exports.resendScroll = () => {
     syncScroll();
 };
 
-exports.updateStyle = ({foregroundColor, backgroundColor, fontFamily, fontSize, lineHeight, colorPaletteOverrides, blinkCursor, cursorShape}) => {
+exports.updateStyle = ({foregroundColor, backgroundColor, cursorColor, fontFamily, fontSize, lineHeight, colorPaletteOverrides, blinkCursor, cursorShape}) => {
     term.getPrefs().set('background-color', backgroundColor);
     term.getPrefs().set('foreground-color', foregroundColor);
-    term.getPrefs().set('cursor-color', foregroundColor);
+    term.getPrefs().set('cursor-color', cursorColor);
     term.getPrefs().set('font-family', fontFamily);
     term.getPrefs().set('font-size', fontSize);
     // Cell height as a multiple of the font's measured maximum extent. See the
@@ -589,10 +589,31 @@ hterm.Terminal.prototype.setBracketedPaste = function(state) {
     if (this === term)
         syncBracketedPaste();
 };
+
+// The cursor as Settings has it. A program that changed its shape asks for the default
+// back with DECSCUSR 0, or none (vim, fish and zsh do as they go), and that was a
+// blinking block here whatever was chosen; choosing it again changed nothing, as to
+// hterm the preference was the same.
+function defaultCursorStyle(terminal) {
+    terminal.setCursorShape(terminal.getPrefs().get('cursor-shape'));
+    terminal.setCursorBlink(!!terminal.getPrefs().get('cursor-blink'));
+}
+const realCursorStyle = hterm.VT.CSI[' q'];
+hterm.VT.CSI[' q'] = function(parseState) {
+    if (Number(parseState.args[0] || 0) === 0)
+        defaultCursorStyle(this.terminal);
+    else
+        realCursorStyle.call(this, parseState);
+};
+
 for (const resetName of ['reset', 'softReset']) {
     const realReset = hterm.Terminal.prototype[resetName];
     hterm.Terminal.prototype[resetName] = function(...args) {
         const result = realReset.apply(this, args);
+        if (resetName === 'reset') {
+            defaultCursorStyle(this);
+            this.setCursorColor();      // (a program's own: OSC 12)
+        }
         if (this === term)
             syncBracketedPaste();
         return result;

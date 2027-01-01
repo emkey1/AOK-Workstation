@@ -30,6 +30,11 @@
 
 ## Fixed
 
+- **A program with several threads could lose what it wrote, or take AOK-Workstation down.**
+  In arm64, riscv64 and ppc64le programs, a value written across the end of a page just
+  after another thread had touched new memory could go partly to the wrong place. It was
+  rare. Every build since 559 has the fault, the App Store's too. amd64 and i386 programs
+  were not affected.
 - **Some text and data could come out wrong in arm64, riscv64 and ppc64 programs.** Appending
   to a string (`strcat`, `strncat`), or moving data within one buffer (`memmove`), could
   leave old bytes in the result when it ran over certain page boundaries soon after the
@@ -39,6 +44,11 @@
   programs on Alpine, and in RISC-V and PowerPC ones: 64 MB took 3.3 seconds, and takes
   10 milliseconds now. The time grew with the square of the size, so small copies did
   not show it.
+- **The terminal's cursor is what you chose.** A theme's Cursor Color was kept and never
+  used. And after vim, fish or zsh had changed the cursor's shape and given it back, it was a
+  blinking block, whatever Settings said; choosing the same shape again did nothing.
+  `/proc/ish/defaults/cursor_style` and `color_scheme` can be written too, where every
+  value was refused.
 - **Built-in programs no longer follow a symlink they meant to refuse.** Started from an
   amd64, i386, riscv64 or ppc64le program, they told AOK so by arm64's number, which means
   something else there. `dd iflag=nofollow` followed it all the same.
@@ -137,6 +147,13 @@
   every `volatile` field and C and C++ for `seq_cst`. Seen as a Minecraft server that stopped
   making its world, one thread waiting for another that was never told. Earlier builds have
   the fault too.
+- **Stopping a timer stops it** when the program also said that its times are dates
+  (`timerfd_settime` and `timer_settime` with `TIMER_ABSTIME`). It went off at once instead,
+  and a program that kept stopping it was kept busy for ever.
+- **A refused connection is always reported as an error by `poll`.** One time in six it was
+  reported as ready only.
+- **Memory that grows down as it is used** (`mmap` with `MAP_GROWSDOWN`) grows, where a
+  program that went past its first pages was killed.
 - **Nothing sent over a local socket is lost when one end stops reading.** After
   `shutdown(SHUT_RD)` or `SHUT_RDWR`, what had already arrived was thrown away, and the other
   program could go on sending to nobody. Now what arrived is still there to read, the sender

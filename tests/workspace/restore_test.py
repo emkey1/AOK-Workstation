@@ -13,13 +13,15 @@ Two things put Workspace windows back, and neither had a test:
                shell it had (its $$ is unchanged).
   wayland      The Wayland Desktop: nothing else on it, the other Desktops as
                they were, its session kept through every move, and a relaunch.
+  cursor       The terminal's cursor: a theme's color, the shape and blinking
+               from Settings, and the same again after a program had its own.
 
 It drives the app through app/WorkspaceTestHooks.m, which is inert unless the
 app is launched with ISH_WORKSPACE_TEST=1 -- this script does that.
 
 Usage:
   tests/workspace/restore_test.py --app <path to iSH-AOK.app> [--rootfs <alpine aarch64 minirootfs tarball>]
-                                  [--only arrangement|suspend|gpu|wayland] [--wayland-root <dir>] [--keep]
+                                  [--only arrangement|suspend|gpu|wayland|cursor] [--wayland-root <dir>] [--keep]
 
 Build the app first (see the simulator recipe in docs or the memory notes):
   xcodebuild -project iSH-AOK.xcodeproj -scheme iSH-AOK \\
@@ -574,11 +576,96 @@ def test_wayland(sim, f):
     sim.defaults("delete", "Workspace Style")
 
 
+def test_cursor(sim, f):
+    print("cursor: the theme's color, and Settings' shape, also after a program had its own")
+    name = "AOK cursor test"
+    themes = os.path.join(sim.data_dir(), "Documents", "themes")
+    theme = os.path.join(themes, name + ".json")
+
+    def write_theme(**colors):
+        with open(theme + ".new", "w") as out:
+            json.dump({"version": 1, "shared": dict({"foregroundColor": "#c0ffee", "backgroundColor": "#101820"}, **colors)}, out)
+        os.replace(theme + ".new", theme)
+
+    sim.forget_sessions()
+    os.makedirs(themes, exist_ok=True)
+    write_theme(cursorColor="#ff8800")
+    sim.defaults("write", "ModernTheme", "-string", name)
+    sim.defaults("write", "Cursor Style", "-int", "1")
+    sim.defaults("write", "Blink Cursor", "-bool", "NO")
+    try:
+        sim.launch()
+        sim.enter_workspace()
+        if not sim.terminals(sim.dump()):
+            sim.command("open-terminal")
+        window = sim.wait_for_terminals(1)["windows"]
+        window = next(w["id"] for w in window if w.get("kind") == "terminal")
+        sim.command("type", window, 0, "echo rea''dy\\r")
+        sim.wait_for_text(window, 0, "ready")
+        orange, text, red = "rgb(255, 136, 0)", "rgb(192, 255, 238)", "rgb(255, 0, 0)"
+
+        def shows(color, shape, blink, what):
+            want = {"color": color, "shape": shape, "blink": blink}
+            seen = {}
+
+            def there():
+                seen.update(sim.command("cursor", window, 0)["cursor"])
+                seen["color"] = rgb(seen["color"])
+                return seen == want
+            try:
+                sim.wait(there, 15, what)
+            except RuntimeError:
+                pass
+            f.check(seen == want, "%s: %s" % (what, seen))
+
+        def say(sequence):
+            sim.command("type", window, 0, "printf '%s'\\r" % sequence.replace("\\", "\\\\"))
+
+        shows(orange, "BEAM", False, "as the theme and Settings say")
+        say(r"\033[3 q")
+        shows(orange, "UNDERLINE", True, "a program's own shape")
+        say(r"\033[0 q")
+        shows(orange, "BEAM", False, "the default back")
+        say(r"\033[4 q")
+        shows(orange, "UNDERLINE", False, "a program's own, steady")
+        say(r"\033[ q")
+        shows(orange, "BEAM", False, "the default back, with no number")
+        say(r"\033[1 q")
+        shows(orange, "BLOCK", True, "a blinking block when asked for")
+        sim.command("type", window, 0, "echo 2 > /proc/ish/defaults/cursor_style\\r")
+        shows(orange, "UNDERLINE", True, "another shape from Settings while one is a program's")
+        sim.command("type", window, 0, "echo 9 > /proc/ish/defaults/cursor_style || echo refu''sed\\r")
+        sim.wait_for_text(window, 0, "refused")
+        sim.command("type", window, 0, "echo 1 > /proc/ish/defaults/color_scheme && echo sch''eme $(cat /proc/ish/defaults/color_scheme)\\r")
+        sim.wait_for_text(window, 0, "scheme 1")
+        say(r"\033]12;red\007\033[5 q")
+        shows(red, "BEAM", True, "a program's own color")
+        say(r"\033c")
+        shows(orange, "UNDERLINE", False, "after a reset")
+        write_theme()
+        shows(text, "UNDERLINE", False, "a theme with no color for it: the text's")
+    finally:
+        sim.terminate()
+        for key in ("ModernTheme", "Cursor Style", "Blink Cursor", "Color Scheme"):
+            sim.defaults("delete", key)
+        if os.path.exists(theme):
+            os.unlink(theme)
+
+
+def rgb(color):
+    """hterm keeps a color as it was given, or as rgb() or rgba()."""
+    color = color.strip().lower()
+    if color.startswith("#") and len(color) == 7:
+        return "rgb(%d, %d, %d)" % tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+    parts = [p.strip() for p in color[color.find("(") + 1:].rstrip(")").split(",")]
+    return "rgb(%s)" % ", ".join(parts[:3]) if len(parts) >= 3 else {"red": "rgb(255, 0, 0)"}.get(color, color)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", required=True)
     parser.add_argument("--rootfs", default=os.path.join(REPO, "alpine-minirootfs-3.24.2-aarch64.tar.xz"))
-    parser.add_argument("--only", choices=("arrangement", "suspend", "gpu", "wayland"))
+    parser.add_argument("--only", choices=("arrangement", "suspend", "gpu", "wayland", "cursor"))
     parser.add_argument("--wayland-root", help="a root with the Wayland desktop installed, for the wayland test; copied")
     parser.add_argument("--keep", action="store_true", help="leave the app running at the end")
     args = parser.parse_args()
@@ -587,7 +674,8 @@ def main():
     sim.ensure_device()
     sim.install()
     f = Failures()
-    tests = {"arrangement": test_arrangement, "suspend": test_suspend, "gpu": test_gpu, "wayland": test_wayland}
+    tests = {"arrangement": test_arrangement, "suspend": test_suspend, "gpu": test_gpu, "wayland": test_wayland,
+             "cursor": test_cursor}
     for name, test in tests.items():
         if args.only and args.only != name:
             continue

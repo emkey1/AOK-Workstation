@@ -1608,7 +1608,7 @@ static NSArray<NSString *> *ISHDefaultBootCommand(void) {
         return NO;
     }
     int _value = [(NSNumber *)(*value) intValue];
-    return _value >= __CursorStyleLast && value < __CursorStyleFirst;
+    return _value >= __CursorStyleFirst && _value < __CursorStyleLast;
 }
 
 - (NSString *)htermCursorShape {
@@ -1665,7 +1665,7 @@ static NSArray<NSString *> *ISHDefaultBootCommand(void) {
         return NO;
     }
     int _value = [(NSNumber *)(*value) intValue];
-    return _value >= __ColorSchemeLast && value < __ColorSchemeFirst;
+    return _value >= __ColorSchemeFirst && _value < __ColorSchemeLast;
 }
 
 // MARK: workspaceStyle

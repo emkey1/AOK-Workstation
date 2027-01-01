@@ -27,6 +27,11 @@ override for the sixteen ANSI colours. The palette is what the terminal draws
 with: it is handed to hterm, so it decides every colour you see, including the
 ones programs pick themselves with SGR escapes.
 
+The cursor may be left empty, and is then the colour of the text. Its *shape*, and
+whether it blinks, are not part of a theme: they are in Settings → **Appearance**.
+A program may change all three while it runs, as vim and fish do; `reset` brings
+back yours.
+
 Colours are hex, and the `#` is required: `#RGB`, `#RGBA`, `#RRGGBB` or
 `#RRGGBBAA`. Nothing else is accepted — not `red`, not `rgb(255,0,0)`.
 

@@ -577,6 +577,8 @@ static void ISHRecordTerminalViewEvent(NSString *event, Terminal *terminal, NSDi
         @"lineHeight": prefs.lineHeight,
         @"foregroundColor": palette.foregroundColor,
         @"backgroundColor": palette.backgroundColor,
+        // A theme need not have one.
+        @"cursorColor": palette.cursorColor.length > 0 ? palette.cursorColor : palette.foregroundColor,
         @"blinkCursor": @(prefs.blinkCursor),
         @"cursorShape": prefs.htermCursorShape,
     } mutableCopy];
