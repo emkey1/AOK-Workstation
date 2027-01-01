@@ -576,7 +576,21 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             return net_emul_bind_device(sock, index);
         }
         if (sock_mcast_option(level, option))
-            return _ENODEV;
+            return sock_mcast_set(sock, level, option, value, value_len);
+        // What it sends to groups: how far, and whether back here too.
+        if (sock->socket.net_emul && (level == IPPROTO_IP ? option == IP_MULTICAST_TTL_ || option == IP_MULTICAST_LOOP_ :
+                    level == IPPROTO_IPV6 && (option == IPV6_MULTICAST_HOPS_ || option == IPV6_MULTICAST_LOOP_))) {
+            if (value_len < (level == IPPROTO_IP ? 1 : sizeof(int32_t)))
+                return _EINVAL;
+            int32_t v = (unsigned char) value[0];
+            if (value_len >= sizeof(v))
+                memcpy(&v, value, sizeof(v));
+            if (option == (level == IPPROTO_IP ? IP_MULTICAST_LOOP_ : IPV6_MULTICAST_LOOP_))
+                v = v != 0;
+            else if (v == -1)
+                v = 1;
+            return v < 0 || v > 255 ? _EINVAL : sockopt_keep(sock, level, option, v);
+        }
         // The IP, TCP and UDP options of a socket whose traffic is the
         // namespace's loopback (and whose host socket is not an inet one at
         // all) have nothing to set: TCP_NODELAY on a path with no delay,
@@ -591,7 +605,7 @@ static int_t sys_setsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             memcpy(&sock->socket.net_emul_icmp_filter, value, sizeof(dword_t));
             return 0;
         }
-        if (sock->socket.net_emul_icmp && value_len >= sizeof(dword_t) &&
+        if (sock->socket.net_emul && sock_net_emul_dgram(sock) && value_len >= sizeof(dword_t) &&
                 ((level == IPPROTO_IP && option == IP_RECVTTL_) ||
                  (level == IPPROTO_IPV6 && option == IPV6_RECVHOPLIMIT_))) {
             dword_t on;
@@ -1190,6 +1204,13 @@ static int_t sys_getsockopt_guest_abi(fd_t sock_fd, dword_t level, dword_t optio
             int64_t hops = 64;
             (void) sockopt_kept_value(sock, level, option, &hops);
             const dword_t v = (dword_t) hops;
+            memcpy(value, &v, sizeof(v));
+        }
+        const bool v6 = level == IPPROTO_IPV6;
+        const bool loop = option == (v6 ? IPV6_MULTICAST_LOOP_ : IP_MULTICAST_LOOP_);
+        if ((v6 || level == IPPROTO_IP) && value_len >= sizeof(dword_t) &&
+                (loop || option == (v6 ? IPV6_MULTICAST_HOPS_ : IP_MULTICAST_TTL_))) {
+            const dword_t v = loop ? sock_mcast_loops(sock, v6) : sock_mcast_ttl(sock, v6);
             memcpy(value, &v, sizeof(v));
         }
     } else if (level == SOL_SOCKET_ && (option == SO_DOMAIN_ || option == SO_TYPE_ || option == SO_PROTOCOL_)) {

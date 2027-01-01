@@ -511,6 +511,8 @@ netns_veth.c                   run
 netlink_strict.c               run
 netns_routes.c                 run
 net_bridge_nat.c               run
+net_multicast.c                run
+ipv6_link_local.c              run
 net_bridge_settings.c          run
 vif_connect_edge.c             run root
 docker_daemon_asks.c           run

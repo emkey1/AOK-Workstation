@@ -1069,7 +1069,7 @@ static ssize_t sock_write(struct fd *fd, const void *buf, size_t size) {
     if (fd->socket.net_emul && sock_net_emul_dgram(fd)) {
         enum net_emul_to to;
         struct net_fwd_path path;
-        int emul_err = net_emul_send_dest(fd, false, &emul_dest, &emul_dest_len, &to, &path);
+        int emul_err = net_emul_send_dest(fd, false, &emul_dest, &emul_dest_len, 0, &to, &path);
         if (emul_err == 0 && to == NET_EMUL_TO_STACK)
             emul_err = net_stack_udp_path(&path, buf, size);
         if (emul_err < 0)
@@ -1872,10 +1872,10 @@ static int sock_close(struct fd *fd) {
     if (fd->socket.net_emul_icmp)
         net_emul_icmp_close(fd);
     packet_close(fd);
+    sock_mcast_free(fd);
     net_ns_release(fd->socket.net_ns);
     fd->socket.net_ns = NULL;
     sockopt_kept_free(fd);
-    sock_mcast_free(fd);
     landlock_release(fd->socket.landlock);
     fd->socket.landlock = NULL;
     if (fd->real_fd < 0)

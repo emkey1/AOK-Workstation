@@ -109,6 +109,7 @@ static void sock_ckpt_capture_options(struct fd *sock, struct sock_ckpt_desc *ou
     _Static_assert(sizeof(out->mcast) == SOCK_MCAST_MAX * sizeof(struct sock_mcast), "one layout");
     struct sock_mcast mcast[SOCK_MCAST_MAX];
     out->mcast_count = sock_mcast_list(sock, mcast);
+    out->mcast_if = sock->socket.mcast_if;
     memcpy(out->mcast, mcast, out->mcast_count * sizeof(mcast[0]));
     _Static_assert(sizeof(out->filter[0]) == sizeof(struct sock_filter_op), "one layout");
     struct sock_filter_op filter[sizeof(out->filter) / sizeof(out->filter[0])] = {{0}};
@@ -294,6 +295,7 @@ void sock_ckpt_apply_options(struct fd *sock, const struct sock_ckpt_desc *desc)
         struct sock_mcast mcast[SOCK_MCAST_MAX];
         memcpy(mcast, desc->mcast, sizeof(mcast));
         sock_mcast_restore(sock, mcast, desc->mcast_count);
+        sock->socket.mcast_if = desc->mcast_if;
     }
     // Best effort, as the original setsockopt was: the host's own limits are
     // its business, and a refusal here costs an option, not the socket.

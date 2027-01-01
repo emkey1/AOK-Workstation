@@ -23,19 +23,31 @@ bool net_emul_listener(const struct net_namespace *ns, bool v6, const uint8_t *d
 bool net_emul_dgram_binding(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, int iif,
         struct sockaddr_un *un, uint_t *len);
 
+// Multicast on our own links (fs/sock/mcast.c). Is the address a group? Is anybody in
+// `ns` in this one, on that link? And does `sock` take one from `from` there?
+struct net_mcast_group {
+    bool v6;
+    int ifindex, users;
+    uint8_t group[16];
+};
+bool net_is_group(bool v6, const uint8_t *addr);
+bool net_mcast_heard(const struct net_namespace *ns, bool v6, int ifindex, const uint8_t *group);
+bool sock_mcast_takes(struct fd *sock, bool v6, int ifindex, const uint8_t *group, const uint8_t *from);
+int net_mcast_list(const struct net_namespace *ns, bool v6, struct net_mcast_group *out, int most);
+
 // Every UDP socket that hears what is sent to many at `dst`. How many; free() them if any.
 struct net_hearer {
     struct sockaddr_storage at;
     uint_t len;
 };
-int net_emul_dgram_hearers(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, int iif,
+int net_emul_dgram_hearers(const struct net_namespace *ns, bool v6, const uint8_t *dst, uint16_t port, const uint8_t *from, int iif,
         struct net_hearer **hearers);
 bool net_emul_for_many(const struct net_namespace *ns, bool v6, const uint8_t *addr);
 
 // A binding for a far end that is no socket here: whoever is sent something from
 // a host socket bound to it reads `addr` and `port` as its peer's, and `to` as
-// its own, and that it came by the link `iif`. Nothing finds it as a destination.
-int net_emul_far_bind(bool v6, const uint8_t *addr, uint16_t port, const uint8_t *to, int iif,
+// its own, and that it came by the link `iif` with that time to live (0: not known). Nothing finds it as a destination.
+int net_emul_far_bind(bool v6, const uint8_t *addr, uint16_t port, const uint8_t *to, int iif, uint8_t ttl,
         uint32_t *id, struct sockaddr_un *un, uint_t *len);
 void net_emul_far_release(uint32_t id);
 

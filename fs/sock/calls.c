@@ -1541,10 +1541,13 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
                     net_emul_icmp_named(sock, 0);
                 return 0;
             }
+            const int scope_err = sock_link_scope(sock, dest, true);
+            if (scope_err < 0)
+                return scope_err;
             // Somewhere it can go: its loopback, or across a veth.
             bool dest_v6;
             uint8_t src[16], dst[16];
-            int route_err = net_emul_route(sock, dest, &dest_v6, src, dst);
+            int route_err = net_emul_route(sock, dest, 0, &dest_v6, src, dst);
             if (route_err == _ENETUNREACH)
                 return route_err;
             if (!dest_v6 && !sock->socket.net_emul_icmp && net_emul_for_many(sock->socket.net_ns, false, dst) && !sock_may_broadcast(sock, dst))
@@ -1568,6 +1571,11 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
             net_emul_connected(sock, dest_v6, src, dst);
             return 0;
         }
+        // (A connection with a group there is no way to, whatever link was said.)
+        const int scope_err = dest->sa_family == AF_INET6 && ((const struct sockaddr_in6 *) &sockaddr)->sin6_addr.s6_addr[0] == 0xff ?
+            _ENETUNREACH : sock_link_scope(sock, dest, true);
+        if (scope_err < 0)
+            return scope_err;
         // A stream: to the listener's binding, from a port of its own.
         bool nonblock = (fd_getflags(sock) & O_NONBLOCK_) != 0;
         int again = net_stack_connect_again(sock, nonblock);
@@ -1575,7 +1583,7 @@ static int_t sys_connect_common(fd_t sock_fd, guest_addr_t sockaddr_addr, uint_t
             return again;
         net_emul_stream_port = ((const struct sockaddr_in *) dest)->sin_port;
         struct net_fwd_path path;
-        int emul_err = net_emul_dest(sock, &sockaddr, &sockaddr_len, true, &path);
+        int emul_err = net_emul_dest(sock, &sockaddr, &sockaddr_len, true, 0, &path);
         if (emul_err < 0)
             return emul_err;
         if (emul_err == 1) {
@@ -2216,6 +2224,7 @@ another:
     bool emul_local_known = false, emul_local_v6 = false, emul_peer_v6 = false;
     uint8_t emul_local[16], emul_peer_bytes[16];
     uint32_t emul_far_id = 0;
+    int emul_scope = 0;
     if (sock->socket.net_emul) {
         socklen_t host_len = sizeof(emul_peer);
         memset(emul_peer, 0, sizeof(emul_peer));
@@ -2226,6 +2235,7 @@ another:
         net_emul_from_host(sock, emul_peer, &emul_peer_len);
         emul_peer_port = ((struct sockaddr_in *) emul_peer)->sin_port;
         emul_peer_v6 = net_emul_addr_bytes(emul_peer, emul_peer_bytes);
+        emul_scope = net_emul_scope(emul_peer);
     }
     struct net_main_ends main_ends;
     uint16_t main_port = 0;
@@ -2278,6 +2288,8 @@ another:
         client_fd->socket.deferred_addr_len = sock->socket.deferred_addr_len;
         client_fd->socket.bind_deferred = sock->socket.bind_deferred;
         client_fd->socket.net_emul_dest_port = emul_peer_port;
+        if (emul_scope != 0)
+            (void) net_emul_bind_device(client_fd, emul_scope);
         // A listener on the wildcard: this connection's own address is the
         // one the client connected to.
         if (emul_local_known)
@@ -2905,7 +2917,7 @@ static int_t sys_sendto_common(fd_t sock_fd, guest_addr_t buffer_addr, dword_t l
         // binding there, or nothing.
         enum net_emul_to to;
         struct net_fwd_path path;
-        err = net_emul_send_dest(sock, sockaddr_addr != 0, &sockaddr, &sockaddr_len, &to, &path);
+        err = net_emul_send_dest(sock, sockaddr_addr != 0, &sockaddr, &sockaddr_len, 0, &to, &path);
         if (err == 0 && to == NET_EMUL_TO_STACK)
             err = net_stack_udp_path(&path, buffer, len);
         if (err < 0)

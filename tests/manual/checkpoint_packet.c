@@ -8,6 +8,7 @@
 //
 // Two more are in a private network, as in a container: that is saved with its links, so
 // the one bound to a link hears what the other sends from its far end once it was told.
+// And so are who is in which multicast group there, and the link its datagrams leave by.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
@@ -18,9 +19,11 @@
 #include <linux/rtnetlink.h>
 #include <net/if.h>
 #include <poll.h>
+#include <stdint.h>
 #include <sched.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -61,7 +64,7 @@ static void begin(int flags) {
         .nlmsg_flags = (unsigned short) (NLM_F_REQUEST | NLM_F_ACK | flags), .nlmsg_seq = 1};
 }
 
-// A veth pair, both ends here and up.
+// A veth pair, both ends here, up and with an IPv6 address.
 static int pair_of_links(void) {
     begin(NLM_F_CREATE | NLM_F_EXCL);
     attr(IFLA_IFNAME, "pka", 4);
@@ -75,6 +78,17 @@ static int pair_of_links(void) {
     for (int i = 0; err == 0 && i < 2; i++) {
         begin(0);
         req.link = (struct ifinfomsg) {.ifi_index = (int) if_nametoindex(i ? "pkb" : "pka"), .ifi_flags = IFF_UP, .ifi_change = IFF_UP};
+        err = ask();
+        if (err != 0)
+            break;
+        uint8_t addr[16] = {0xfd, 0, [15] = (uint8_t) (i + 1)};
+        memset(&req, 0, sizeof(req));
+        req.head = (struct nlmsghdr) {.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifaddrmsg)), .nlmsg_type = RTM_NEWADDR,
+            .nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE, .nlmsg_seq = 1};
+        *(struct ifaddrmsg *) NLMSG_DATA(&req.head) = (struct ifaddrmsg) {.ifa_family = AF_INET6, .ifa_prefixlen = 64,
+            .ifa_index = if_nametoindex(i ? "pkb" : "pka")};
+        attr(IFA_LOCAL, addr, 16);
+        attr(IFA_ADDRESS, addr, 16);
         err = ask();
     }
     return err;
@@ -97,6 +111,47 @@ static int crosses(int near, int far) {
     return poll(&p, 1, 1000) == 1 && recv(near, got, sizeof(got), MSG_DONTWAIT) >= 6 && strcmp(got, "frame") == 0;
 }
 
+// Groups there: an IPv4 one on the loopback, which the sender was told to use, and an
+// IPv6 one that is joined on one end of the pair and sent to from the other.
+static struct { int in4, out4, in6, out6; } group;
+
+static int join_groups(void) {
+    struct ifreq lo = {.ifr_flags = IFF_UP};
+    strcpy(lo.ifr_name, "lo");
+    group.in4 = socket(AF_INET, SOCK_DGRAM, 0), group.out4 = socket(AF_INET, SOCK_DGRAM, 0);
+    group.in6 = socket(AF_INET6, SOCK_DGRAM, 0), group.out6 = socket(AF_INET6, SOCK_DGRAM, 0);
+    struct sockaddr_in any4 = {.sin_family = AF_INET, .sin_port = htons(7004)};
+    struct sockaddr_in6 any6 = {.sin6_family = AF_INET6, .sin6_port = htons(7006)};
+    struct ip_mreqn m4 = {.imr_ifindex = (int) if_nametoindex("lo")}, by = m4;
+    struct ipv6_mreq m6 = {.ipv6mr_interface = if_nametoindex("pka")};
+    int pkb = (int) if_nametoindex("pkb"), off = 0;
+    inet_pton(AF_INET, "239.7.7.7", &m4.imr_multiaddr);
+    inet_pton(AF_INET6, "ff02::77", &m6.ipv6mr_multiaddr);
+    return ioctl(group.in4, SIOCSIFFLAGS, &lo) | bind(group.in4, (void *) &any4, sizeof(any4)) |
+        bind(group.in6, (void *) &any6, sizeof(any6)) |
+        setsockopt(group.in4, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m4, sizeof(m4)) |
+        setsockopt(group.in4, IPPROTO_IP, IP_MULTICAST_ALL, &off, sizeof(off)) |
+        setsockopt(group.out4, IPPROTO_IP, IP_MULTICAST_IF, &by, sizeof(by)) |
+        setsockopt(group.in6, IPPROTO_IPV6, IPV6_JOIN_GROUP, &m6, sizeof(m6)) |
+        setsockopt(group.out6, IPPROTO_IPV6, IPV6_MULTICAST_IF, &pkb, sizeof(pkb));
+}
+
+static int group_hears(int v6) {
+    struct sockaddr_in to4 = {.sin_family = AF_INET, .sin_port = htons(7004)};
+    struct sockaddr_in6 to6 = {.sin6_family = AF_INET6, .sin6_port = htons(7006)};
+    inet_pton(AF_INET, "239.7.7.7", &to4.sin_addr);
+    inet_pton(AF_INET6, "ff02::77", &to6.sin6_addr);
+    char got[8] = "";
+    ssize_t n = -1;
+    // (A new link's own IPv6 address is not ready at once on Linux.)
+    for (int i = 0; i < 40 && n != 4; i++, usleep(n == 4 ? 0 : 100000))
+        n = v6 ? sendto(group.out6, "all", 4, 0, (void *) &to6, sizeof(to6)) : sendto(group.out4, "all", 4, 0, (void *) &to4, sizeof(to4));
+    if (n != 4)
+        return -1;
+    struct pollfd p = {.fd = v6 ? group.in6 : group.in4, .events = POLLIN};
+    return poll(&p, 1, 1000) == 1 && recv(p.fd, got, sizeof(got), MSG_DONTWAIT) == 4 && strcmp(got, "all") == 0;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     int plain = socket(AF_PACKET, SOCK_DGRAM, htons(ETH_P_ARP)), ring = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
@@ -115,6 +170,10 @@ int main(void) {
     const int near = on_link("pka"), far = on_link("pkb");
     if (crosses(near, far) != 1) {
         perror("a frame before the save");
+        return 1;
+    }
+    if (join_groups() != 0 || group_hears(0) != 1 || group_hears(1) != 1) {
+        perror("a group before the save");
         return 1;
     }
     int fd = open("/realmnt/ready", O_WRONLY | O_CREAT, 0644);
@@ -144,6 +203,10 @@ int main(void) {
     report("private-told", told[0] == ENETDOWN && told[1] == ENETDOWN, told[0]);
     r = crosses(near, far);
     report("private-hears", r == 1, r);
+    r = group_hears(0);
+    report("group-on-lo", r == 1, r);
+    r = group_hears(1);
+    report("group-on-veth", r == 1, r);
     report("memory", strcmp(m + 20000, "kept") == 0, m[20000]);
     munmap(m, 32768);
     r = setsockopt(ring, SOL_PACKET, PACKET_RX_RING, &req, sizeof(req));

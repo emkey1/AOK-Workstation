@@ -352,6 +352,7 @@ static struct fd *proc_open_seen(const char *path, int flags) {
     // Covers both /proc/mountinfo (fs/proc/root.c) and
     // /proc/<pid>/mountinfo (fs/proc/pid.c): distinct proc_dir_entry
     // structs sharing the same show callback.
+    proc_net_hold(&fd->proc.entry);
     if (entry.meta->show == proc_show_mountinfo) {
         lock(&mountinfo_fds_lock, 0);
         list_add(&mountinfo_fds, &fd->proc.mountinfo_link);

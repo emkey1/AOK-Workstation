@@ -638,6 +638,25 @@ static int sendmsg_scm_queue_stream(struct fd *sock, struct scm *scm, unsigned n
     return 0;
 }
 
+// The link that a message's packet information has it leave by, or 0.
+static int sendmsg_link(enum guest_abi abi, const struct guest_msghdr_marshaled *msg) {
+    uint8_t control[256];
+    size_t at = 0, len = msg->msg_controllen < sizeof(control) ? msg->msg_controllen : sizeof(control);
+    struct guest_cmsghdr_marshaled cmsg;
+    const uint8_t *data;
+    size_t data_len;
+    int32_t link = 0;
+    if (msg->msg_control == 0 || len == 0 || user_read(msg->msg_control, control, len))
+        return 0;
+    while (at < len && guest_cmsg_parse(abi, control, len, &at, &cmsg, &data, &data_len)) {
+        if (cmsg.level == IPPROTO_IP && cmsg.type == IP_PKTINFO_ && data_len >= 12)
+            memcpy(&link, data, sizeof(link));
+        else if (cmsg.level == IPPROTO_IPV6 && cmsg.type == 50 /* IPV6_PKTINFO */ && data_len >= 20)
+            memcpy(&link, data + 16, sizeof(link));
+    }
+    return link;
+}
+
 static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t flags,
         enum guest_abi abi) {
     int err;
@@ -700,7 +719,7 @@ static int_t sys_sendmsg_guest_abi(fd_t sock_fd, guest_addr_t msghdr_addr, int_t
     if (sock->socket.net_emul && !sock->socket.net_emul_icmp) {
         enum net_emul_to to;
         uint_t name_len = msg.msg_name != NULL ? msg.msg_namelen : 0;
-        int emul_err = net_emul_send_dest(sock, msg.msg_name != NULL, &msg_name, &name_len, &to, &path);
+        int emul_err = net_emul_send_dest(sock, msg.msg_name != NULL, &msg_name, &name_len, sendmsg_link(abi, &msg_fake), &to, &path);
         if (emul_err < 0)
             return emul_err;
         net_emul_drop = to == NET_EMUL_TO_NOBODY;
@@ -1385,9 +1404,12 @@ static void extra_emul_dst(struct extra_cmsgs *extra, struct fd *sock, const str
     bool v6;
     uint8_t dst[16], local[16];
     int index;
-    if (!(wants & (SOCK_WANTS_DST4 | SOCK_WANTS_DST6 | SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6)) ||
-            msg->msg_name == NULL || !net_emul_dgram_to(sock, msg->msg_name, msg->msg_namelen, &v6, dst, local, &index))
+    int32_t ttl;
+    if (!(wants & (SOCK_WANTS_DST4 | SOCK_WANTS_DST6 | SOCK_WANTS_PKTINFO4 | SOCK_WANTS_PKTINFO6 | SOCK_WANTS_TTL)) ||
+            msg->msg_name == NULL || !net_emul_dgram_to(sock, msg->msg_name, msg->msg_namelen, &v6, dst, local, &index, &ttl))
         return;
+    if ((wants & SOCK_WANTS_TTL) && v6 == (sock->socket.domain == AF_INET6_))
+        extra_add(extra, v6 ? IPPROTO_IPV6 : IPPROTO_IP, v6 ? IPV6_HOPLIMIT_ : IP_TTL_, &ttl, sizeof(ttl));
     if (!v6 && (wants & SOCK_WANTS_DST4))
         extra_orig_dst(extra, sock, dst, false);
     if (!v6 && (wants & SOCK_WANTS_PKTINFO4)) {

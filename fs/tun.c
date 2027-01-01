@@ -585,6 +585,7 @@ static int tun_attach(struct fd *fd, struct tun_ifreq *req) {
     struct net_vif_info info;
     if (net_vif_tun_info(tun, &info) == 0)
         memcpy(req->name, info.name, sizeof(req->name));
+    net_vif_carrier_changed();
     return 0;
 }
 

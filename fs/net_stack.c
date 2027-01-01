@@ -1456,7 +1456,7 @@ static bool conn_into(struct conn *conn, const struct net_stack_ends *ends) {
     uint_t to_len, from_len;
     uint32_t id;
     if (!net_emul_listener(ends->ns, ends->v6, ends->dst, ends->dport, ends->oif, &to, &to_len) ||
-            net_emul_far_bind(ends->v6, ends->src, ends->sport, ends->dst, ends->oif, &id, &from, &from_len) < 0)
+            net_emul_far_bind(ends->v6, ends->src, ends->sport, ends->dst, ends->oif, 0, &id, &from, &from_len) < 0)
         return false;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     bool joined = false;
@@ -1593,6 +1593,14 @@ static void senders_trim(void) {
         sender_free(oldest);
 }
 
+static bool sender_name(const struct sender *sender) {
+    const struct net_stack_ends *ends = &sender->ends;
+    struct net_main_ends names = {.v6 = ends->v6, .index = ends->oif, .far_port = ends->dport, .local_port = ends->sport, .ttl = ends->ttl};
+    memcpy(names.far, ends->dst, 16);
+    memcpy(names.local, ends->src, 16);
+    return net_main_name(sender->port, &names);
+}
+
 // On the machine's own network it has a port of the host's loopback.
 static bool sender_bind_host(struct sender *sender) {
     static uint32_t next;
@@ -1600,11 +1608,7 @@ static bool sender_bind_host(struct sender *sender) {
     sender->fd = loopback_socket(sender->ends.v6, SOCK_DGRAM, &sender->port);
     if (sender->fd < 0)
         return false;
-    const struct net_stack_ends *ends = &sender->ends;
-    struct net_main_ends names = {.v6 = ends->v6, .index = ends->oif, .far_port = ends->dport, .local_port = ends->sport};
-    memcpy(names.far, ends->dst, 16);
-    memcpy(names.local, ends->src, 16);
-    if (net_main_name(sender->port, &names))
+    if (sender_name(sender))
         return true;
     close(sender->fd);
     return false;
@@ -1615,8 +1619,14 @@ static struct sender *sender_get(const struct net_stack_ends *ends) {
     struct sender *sender;
     list_for_each_entry(&senders, sender, links) {
         if (sender->ends.ns == ends->ns && sender->ends.oif == ends->oif && sender->ends.v6 == ends->v6 && sender->ends.dport == ends->dport &&
-                (ends->ns != NULL || sender->ends.sport == ends->sport) &&
+                (ends->ns != NULL ? sender->ends.ttl == ends->ttl : sender->ends.sport == ends->sport) &&
                 memcmp(sender->ends.dst, ends->dst, 16) == 0 && memcmp(sender->ends.src, ends->src, 16) == 0) {
+            // (A socket of the machine's that is connected hears this port and no other, so
+            // it stays, and what is told of it changes.)
+            if (ends->ns == NULL && ends->ttl != 0 && sender->ends.ttl != ends->ttl) {
+                sender->ends.ttl = ends->ttl;
+                (void) sender_name(sender);
+            }
             list_remove(&sender->links);
             list_add(&senders, &sender->links);
             return sender;
@@ -1638,7 +1648,7 @@ static struct sender *sender_get(const struct net_stack_ends *ends) {
     }
     struct sockaddr_un un;
     uint_t len;
-    if (net_emul_far_bind(ends->v6, ends->dst, ends->dport, ends->src, ends->oif, &sender->id, &un, &len) < 0) {
+    if (net_emul_far_bind(ends->v6, ends->dst, ends->dport, ends->src, ends->oif, ends->ttl, &sender->id, &un, &len) < 0) {
         free(sender);
         return NULL;
     }
@@ -1772,6 +1782,7 @@ static u8_t udp_in(void *UNUSED(arg), struct raw_pcb *UNUSED(pcb), struct pbuf *
     };
     ends.v6 = from_ip(ends.src, ip_current_dest_addr());
     from_ip(ends.dst, ip_current_src_addr());
+    ends.ttl = ends.v6 ? IP6H_HOPLIM(ip6_current_header()) : IPH_TTL(ip4_current_header());
     struct sockaddr_un to;
     struct sockaddr_storage in;
     uint_t to_len;
@@ -1928,11 +1939,13 @@ static bool datagram_give(const struct net_stack_ends *ends, const void *data, s
     struct sockaddr_storage in;
     uint_t to_len;
     if (net_emul_for_many(ends->ns, ends->v6, ends->dst)) {
-        // Each of them has a copy.
+        // Each of them has a copy. (What is for a group stops at a link where nobody is in it.)
+        if (net_is_group(ends->v6, ends->dst) && !net_mcast_heard(ends->ns, ends->v6, ends->oif, ends->dst))
+            return false;
         const struct net_stack_ends there = ends_back(ends);
         struct net_hearer *hearers;
         const int count = ends->ns == NULL ? net_main_dgram_hearers(ends->v6, ends->dst, ends->dport, ends->src, ends->sport, ends->oif, &hearers) :
-            net_emul_dgram_hearers(ends->ns, ends->v6, ends->dst, ends->dport, ends->oif, &hearers);
+            net_emul_dgram_hearers(ends->ns, ends->v6, ends->dst, ends->dport, ends->src, ends->oif, &hearers);
         struct sender *sender = count > 0 ? sender_get(&there) : NULL;
         for (int i = 0; i < count && sender != NULL; i++)
             sender_send(sender, data, len, (struct sockaddr *) &hearers[i].at, hearers[i].len);
@@ -2137,6 +2150,7 @@ void net_stack_frame_in(struct net_namespace *ns, int index, const uint8_t *fram
     memcpy(ends.dst, ip + (v6 ? 24 : 16), v6 ? 16 : 4);
     memcpy(&ends.sport, udp, 2);
     memcpy(&ends.dport, udp + 2, 2);
+    ends.ttl = ip[v6 ? 7 : 8];
     if ((!net_emul_for_many(ns, v6, ends.dst) && !net_vif_local(ns, v6, ends.dst)) || net_fwd_arrives(&ends, IP_PROTO_UDP, 0) < 0)
         return;
     lock(&stack_lock, 0);
@@ -2144,8 +2158,12 @@ void net_stack_frame_in(struct net_namespace *ns, int index, const uint8_t *fram
     unlock(&stack_lock);
 }
 
-// To everybody on a link: as a frame, for whoever is there, and back to its own namespace.
-static int udp_to_many(const struct net_stack_ends *ends, const void *data, size_t len) {
+// To everybody on a link, or those of a group: as a frame, for whoever is there, and
+// back to its own namespace.
+static int udp_to_many(const struct net_fwd_path *path, const void *data, size_t len) {
+    const struct net_stack_ends *ends = &path->ends;
+    if (path->stays || (ends->ns != NULL && ends->oif == NET_NS_LO_INDEX))
+        goto here;
     uint8_t *udp = malloc(UDP_HLEN + len);
     if (udp == NULL)
         return _ENOBUFS;
@@ -2160,6 +2178,12 @@ static int udp_to_many(const struct net_stack_ends *ends, const void *data, size
     size_t made;
     if (net_vif_get(ends->ns, ends->oif, NULL, &vif) == 0) {
         memset(macs, 0xff, 6);
+        if (ends->v6) {
+            macs[0] = macs[1] = 0x33;
+            memcpy(macs + 2, ends->dst + 12, 4);
+        } else if (net_is_group(false, ends->dst)) {
+            memcpy(macs, (const uint8_t[]) {1, 0, 0x5e, ends->dst[1] & 0x7f, ends->dst[2], ends->dst[3]}, 6);
+        }
         memcpy(macs + 6, vif.mac, 6);
         frame = net_packet_make(ends->v6, IP_PROTO_UDP, ends->src, ends->dst, ends->ttl, macs, udp, UDP_HLEN + len, &made);
     }
@@ -2168,9 +2192,12 @@ static int udp_to_many(const struct net_stack_ends *ends, const void *data, size
         return _ENOBUFS;
     net_vif_frame(ends->ns, ends->oif, frame, made, NULL);
     free(frame);
-    lock(&stack_lock, 0);
-    (void) datagram_give(ends, data, len);
-    unlock(&stack_lock);
+here:
+    if (!path->no_loop) {
+        lock(&stack_lock, 0);
+        (void) datagram_give(ends, data, len);
+        unlock(&stack_lock);
+    }
     return 0;
 }
 
@@ -2180,7 +2207,7 @@ int net_stack_udp_path(const struct net_fwd_path *path, const void *data, size_t
     if (len > PACKET_MAX - UDP_HLEN - (path->from.v6 ? 0 : IP_HLEN))
         return _EMSGSIZE;
     if (path->kind == NET_FWD_MANY)
-        return udp_to_many(&path->ends, data, len);
+        return udp_to_many(path, data, len);
     if (net_packet_any())
         net_packet_datagram(&path->from, data, len, false);
     int res = 0;

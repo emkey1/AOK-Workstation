@@ -153,3 +153,15 @@
 - **Looking at a device no longer opens it.** A program that only takes hold of a
   device's name (`O_PATH`), as runc does, used up a terminal number: `docker run -t` gave
   `/dev/pts/1` where Linux gives `/dev/pts/0`.
+- **Multicast works in containers.** A program in a container's network can join a group,
+  IPv4 or IPv6, and hears what the others on its bridge send there; joining was refused with
+  "No such device", which stopped Avahi and programs that find each other that way. The
+  time-to-live, the loop-back switch, sources to take or refuse, and the link to send by are
+  followed, `/proc/net/igmp` and `ip maddr` list the members, and a saved session keeps them.
+- **A UDP program in a container is told a datagram's time-to-live** when it asks
+  (`IP_RECVTTL`), and a `/proc/net` file that is open stays about the network it was opened in.
+- **Every network link has its own IPv6 address (`fe80::…`),** as on Linux, so a container
+  and its neighbours can talk over IPv6 with nothing set up. The link is told with the
+  address (`fe80::1%eth0`) in both directions, and `disable_ipv6` takes it away.
+- **A container's UDP server is told who wrote to it even when the sender has already
+  closed;** it read `127.0.0.1`, port 0.

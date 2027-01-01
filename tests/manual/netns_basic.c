@@ -354,6 +354,13 @@ static void case_loopback(void) {
     struct sockaddr_in nobody = in_addr("127.0.0.1", 9);
     MUST(sendto(u, "x", 1, 0, (struct sockaddr *) &nobody, sizeof(nobody)) == 1, "a datagram to a port nobody has was not accepted for sending");
     close(u);
+    // One that has closed before what it sent is read is named all the same.
+    u = socket(AF_INET, SOCK_DGRAM, 0);
+    uaddr = in_addr("127.0.0.1", 7999);
+    len = sizeof(from);
+    MUST(bind(u, (struct sockaddr *) &uaddr, sizeof(uaddr)) == 0 && sendto(u, "last", 4, 0, (struct sockaddr *) &raddr, sizeof(raddr)) == 4 && close(u) == 0, "a last datagram");
+    MUST(recvfrom(r, buf, sizeof(buf), 0, (struct sockaddr *) &from, &len) == 4 && from.sin_addr.s_addr == uaddr.sin_addr.s_addr && from.sin_port == uaddr.sin_port,
+         "a datagram whose sender has closed reads %s:%d", inet_ntoa(from.sin_addr), ntohs(from.sin_port));
     close(r);
 
     // The same over ::1.

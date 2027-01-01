@@ -546,7 +546,6 @@ _Static_assert(sizeof(struct taskstats_) == 328, "taskstats v8 must be 328 bytes
 // documented on poll_wakeup itself (see fs/poll.c).
 #define NETLINK_NOTIFY_MAX_CANDIDATES 64
 
-#define NET_NS_LO_INDEX 1
 
 #define NET_NS_MAX_VIFS 64
 
@@ -829,6 +828,9 @@ struct net_fwd_path;
 // What it was told to send with (IP_TTL, IPV6_UNICAST_HOPS), or 0.
 uint8_t sock_ttl(struct fd *sock, bool v6);
 bool net_emul_addr_bytes(const void *addr, uint8_t out[16]);
+void inet_write_scope(void *addr, int index);
+int sock_link_scope(struct fd *sock, const void *addr, bool connecting);
+int net_emul_scope(const void *dest);
 void net_emul_write_addr(const struct fd *sock, void *addr, uint_t *addr_len,
         bool v6, const uint8_t *bytes, uint16_t port);
 void inet_write_addr(int domain, void *addr, uint_t *addr_len, bool v6, const uint8_t *bytes, uint16_t port);
@@ -836,10 +838,10 @@ int sock_net_private_bind(struct fd *sock, void *addr, size_t addr_len);
 bool sock_net_emul_dgram(const struct fd *sock);
 int net_emul_bind_port(struct fd *sock, uint16_t port, bool wildcard);
 void net_emul_release(struct fd *sock);
-int net_emul_route(const struct fd *sock, const void *dest, bool *v6, uint8_t src[16], uint8_t dst[16]);
+int net_emul_route(struct fd *sock, const void *dest, int oif, bool *v6, uint8_t src[16], uint8_t dst[16]);
 void net_emul_connected(struct fd *sock, bool v6, const uint8_t *src, const uint8_t *dst);
 void net_emul_disconnected(struct fd *sock);
-int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting, struct net_fwd_path *path);
+int net_emul_dest(struct fd *sock, void *addr, uint_t *addr_len, bool connecting, int oif, struct net_fwd_path *path);
 void net_emul_listening(const struct fd *sock);
 uint32_t net_emul_id_of(const void *addr, uint_t addr_len);
 void net_emul_from_host(const struct fd *sock, void *addr, uint_t *addr_len);
@@ -847,7 +849,7 @@ bool net_emul_peer_dst(const void *addr, uint_t addr_len, bool *v6, uint8_t dst[
 // Where a datagram from the host address `addr` was sent to, the address an answer
 // leaves from (`local`), and the interface it came in by. False when that is not known.
 bool net_emul_dgram_to(const struct fd *sock, const void *addr, uint_t addr_len, bool *v6, uint8_t dst[16],
-        uint8_t local[16], int *ifindex);
+        uint8_t local[16], int *ifindex, int32_t *ttl);
 // Is the address no one's but for many: a group's, everybody's, a subnet's broadcast?
 bool net_emul_for_many(const struct net_namespace *ns, bool v6, const uint8_t *addr);
 bool sock_may_broadcast(const struct fd *sock, const uint8_t *dst);
@@ -868,7 +870,8 @@ enum net_emul_to {
     NET_EMUL_TO_NOBODY,
     NET_EMUL_TO_STACK,
 };
-int net_emul_send_dest(struct fd *sock, bool have_addr, void *addr, uint_t *addr_len,
+// `oif`: the link its packet information names, or 0.
+int net_emul_send_dest(struct fd *sock, bool have_addr, void *addr, uint_t *addr_len, int oif,
         enum net_emul_to *to, struct net_fwd_path *path);
 // `src` and `dst` are what an ICMPv6 one covers besides.
 void net_emul_icmp_set_checksum(uint8_t *msg, size_t len, bool v6, const uint8_t *src, const uint8_t *dst);
@@ -1086,7 +1089,9 @@ void sockopt_host_apply(struct fd *sock, dword_t level, dword_t option, int64_t 
 // fs/sock/mcast.c: a multicast group a socket is in, and a source it takes from
 // that group or refuses. An IPv4 address is the first four bytes.
 #define SOCK_MCAST_MAX 32
-enum sock_mcast_kind { SOCK_MCAST_ANY, SOCK_MCAST_SOURCE, SOCK_MCAST_BLOCKED };
+// SOCK_MCAST_OURS goes with one of the others: on a link of our own, by its index, and
+// nothing of the host's.
+enum sock_mcast_kind { SOCK_MCAST_ANY, SOCK_MCAST_SOURCE, SOCK_MCAST_BLOCKED, SOCK_MCAST_OURS = 1 << 8 };
 struct sock_mcast {
     uint32_t v6, kind, ifindex, ifaddr;
     uint8_t group[16], source[16];
@@ -1096,6 +1101,14 @@ int sock_mcast_set(struct fd *sock, dword_t level, dword_t option, const char *v
 unsigned sock_mcast_list(struct fd *sock, struct sock_mcast out[SOCK_MCAST_MAX]);
 void sock_mcast_restore(struct fd *sock, const struct sock_mcast *all, unsigned count);
 void sock_mcast_free(struct fd *sock);
+// The link of our own that what it sends to a group leaves by, as it was told
+// (IP_MULTICAST_IF, IPV6_MULTICAST_IF), or 0. And IP_MULTICAST_IF: EADDRNOTAVAIL when
+// it is no link of ours.
+int sock_mcast_link(struct fd *sock, bool v6);
+int sock_mcast_set_link(struct fd *sock, uint32_t ifindex, uint32_t ifaddr);
+// Whether what it sends to a group comes back to its own namespace, and how far that goes.
+bool sock_mcast_loops(struct fd *sock, bool v6);
+uint8_t sock_mcast_ttl(struct fd *sock, bool v6);
 bool unix_socket_get_peer_cred(struct fd *sock, struct ucred_ *cred);
 // The process a credential was taken from, with a reference, or NULL if it is
 // gone; and a pidfd for it, one for a process that is no more in that case.

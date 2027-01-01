@@ -32,7 +32,12 @@ struct proc_entry {
     bool bound;
     uint64_t task_start;
     unsigned mm_gen;
+    // The network an open file under net/ is about, a reference, as Linux's has it:
+    // whoever opened it may be in another by the time it is read.
+    bool net_held;
+    struct net_namespace *net_ns;
 };
+void proc_net_hold(struct proc_entry *entry);
 
 struct fd;
 struct mount;

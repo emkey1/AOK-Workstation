@@ -465,7 +465,7 @@ static int main_way(const struct fd *sock, bool v6, const uint8_t *dst, uint8_t 
     if (sock->socket.domain == AF_INET6_ && !v6 && sock_host_v6only((struct fd *) sock))
         return NET_MAIN_HOSTS;
     const struct net_vif_ask ask = {
-        .oif = oif != 0 ? oif : index, .mark = sock->socket.so_mark,
+        .oif = oif != 0 ? oif : index != 0 || !net_is_group(v6, dst) ? index : sock_mcast_link((struct fd *) sock, v6), .mark = sock->socket.so_mark,
         .uid = current != NULL ? current->euid : 0, .src = addr_none(src) ? NULL : src,
     };
     int err = net_vif_way(NULL, v6, dst, &ask, way);
@@ -482,6 +482,14 @@ static int main_way(const struct fd *sock, bool v6, const uint8_t *dst, uint8_t 
             return _EHOSTUNREACH;
     }
     return 0;
+}
+
+// A socket that is bound or connected to an address of one link of ours is kept to it.
+static void main_scope(struct fd *sock, const void *addr) {
+    struct net_vif_info info;
+    const int scope = net_emul_scope(addr);
+    if (scope != 0 && sock->socket.so_bindtodevice[0] == '\0' && net_vif_get(NULL, scope, NULL, &info) == 0)
+        snprintf(sock->socket.so_bindtodevice, sizeof(sock->socket.so_bindtodevice), "%s", info.name);
 }
 
 // The address it was bound to, if that is more than a port; and that port, if it
@@ -584,6 +592,7 @@ int net_main_bind(struct fd *sock, const void *addr) {
     memcpy(own->local, bytes, 16);
     own->local_port = net_main_port(addr) != 0 ? net_main_port(addr) : port;
     unlock(&main_lock);
+    main_scope(sock, addr);
     sock->socket.inet_bound = true;
     return 0;
 }
@@ -628,6 +637,7 @@ int net_main_connect(struct fd *sock, void *addr, uint_t *addr_len, bool nonbloc
     uint16_t own_port = 0;
     own_address(sock, v6, &host, src, &own_port);
     struct net_vif_way way = {0};
+    main_scope(sock, addr);
     int err = main_way(sock, v6, dst, src, 0, &way);
     if (err == NET_MAIN_HOSTS && (sock_is_icmp(sock) || port == 0 || !main_asks(tcp)))
         return 0;
@@ -743,6 +753,7 @@ bool net_main_accepting(const struct fd *listener, void *addr, uint_t *addr_len,
         return false;
     *host_port = net_main_port(addr);
     net_emul_write_addr(listener, addr, addr_len, ends->v6, ends->far, ends->far_port);
+    inet_write_scope(addr, ends->index);
     return true;
 }
 
@@ -820,7 +831,8 @@ static void dgram_ends(struct fd *sock, const struct sockaddr_storage *host, uin
     uint_t here_len = (uint_t) host_len;
     net_emul_from_host(sock, &here, &here_len);
     came->dport = net_main_port(&here);
-    const bool known = net_emul_dgram_to(sock, host, from_len, &v6, came->dst, local, &came->oif);
+    int32_t ttl;
+    const bool known = net_emul_dgram_to(sock, host, from_len, &v6, came->dst, local, &came->oif, &ttl);
     net_emul_from_host(sock, &from, &len);
     came->v6 = net_emul_addr_bytes(&from, came->src);
     came->sport = net_main_port(&from);
@@ -875,6 +887,9 @@ void net_main_accepted(struct fd *sock, const struct net_main_ends *ends, uint16
     struct net_main_sock *own = main_of(sock, true);
     if (own != NULL)
         name_sock(own, ends->v6, ends->local, ends->local_port, ends->far, ends->far_port);
+    struct net_vif_info info;
+    if (ends->v6 && net_is_link_scope(ends->far) && net_vif_get(NULL, ends->index, NULL, &info) == 0)
+        snprintf(sock->socket.so_bindtodevice, sizeof(sock->socket.so_bindtodevice), "%s", info.name);
     net_stack_accepted_host(sock, ends->v6, host_port);
 }
 
@@ -964,7 +979,8 @@ int net_main_dgram_hearers(bool v6, const uint8_t *dst, uint16_t port, const uin
     *hearers = NULL;
     lock(&main_lock, 0);
     list_for_each_entry(&reachable, own, links) {
-        if (reach_score(own, false, v6, dst, port, from, from_port, info.name) < 0)
+        if (reach_score(own, false, v6, dst, port, from, from_port, info.name) < 0 ||
+                (net_is_group(v6, dst) && !sock_mcast_takes(own->sock, v6, iif, dst, from)))
             continue;
         if (count == room) {
             struct net_hearer *more = realloc(*hearers, (size_t) (room = room * 2 + 4) * sizeof(*more));
@@ -1060,6 +1076,7 @@ static bool control_source(const struct msghdr *msg, bool v6, uint8_t src[16], i
 }
 
 int net_main_send(struct fd *sock, const struct msghdr *msg) {
+    int scope = 0;
     if (!main_has() || !sock_is_ours(sock) || !sock_is_udp(sock))
         return NET_MAIN_HOSTS;
     struct net_main_sock *own = main_of(sock, false);
@@ -1073,6 +1090,7 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
             return NET_MAIN_HOSTS;
         v6 = net_emul_addr_bytes(sa, dst);
         port = net_main_port(sa);
+        scope = net_emul_scope(sa);
     } else if (connected) {
         v6 = own->v6;
         memcpy(dst, own->peer, 16);
@@ -1093,7 +1111,7 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
         (void) getsockname(sock->real_fd, (struct sockaddr *) &host, &len);
         own_address(sock, v6, &host, src, &own_port);
     }
-    int oif = 0;
+    int oif = scope != 0 && net_vif_get(NULL, scope, NULL, NULL) == 0 ? scope : 0;
     if (!control_source(msg, v6, src, &oif))
         return NET_MAIN_HOSTS;
     struct net_vif_way way = {0};
@@ -1123,9 +1141,16 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
     const struct net_fwd_who who = net_fwd_own(sock->socket.so_mark, way.oif);
     if (whose == 0 && way.oif != 0 && !v6 && net_emul_for_many(NULL, false, dst) && !sock_may_broadcast(sock, dst))
         return _EACCES;
+    const bool group = net_is_group(v6, dst);
+    if (group)
+        path.from.ttl = sock_mcast_ttl(sock, v6);
     const int many = whose != 0 ? 0 : net_fwd_many(&path, &who);
     if (many < 0)
         return many;
+    if (many == 1 && group) {
+        path.no_loop = !sock_mcast_loops(sock, v6);
+        path.stays = path.from.ttl == 0;
+    }
     if (many == 0 && !net_stack_udp_known(&path))
         err = main_path(sock, whose, IPPROTO_UDP, &way, &path);
     if (err == NET_MAIN_HOSTS)
@@ -1158,8 +1183,10 @@ int net_main_send(struct fd *sock, const struct msghdr *msg) {
 void net_main_from(const struct fd *sock, void *addr) {
     struct net_main_ends ends;
     uint_t len;
-    if (sock_is_ours(sock) && sock_is_udp(sock) && name_of(false, addr, &ends, false))
+    if (sock_is_ours(sock) && sock_is_udp(sock) && name_of(false, addr, &ends, false)) {
         net_emul_write_addr(sock, addr, &len, ends.v6, ends.far, ends.far_port);
+        inet_write_scope(addr, ends.index);
+    }
 }
 
 void net_main_control(const struct fd *sock, const void *from, struct msghdr *msg) {
@@ -1185,6 +1212,12 @@ void net_main_control(const struct fd *sock, const void *from, struct msghdr *ms
             else
                 memcpy(data + 12, ends.local, 4);
             memcpy(data + 16, &index, 4);
+        } else if (ends.ttl != 0 && c->cmsg_level == IPPROTO_IP && (c->cmsg_type == IP_TTL || c->cmsg_type == IP_RECVTTL) && c->cmsg_len >= CMSG_LEN(1)) {
+            const int ttl = ends.ttl;
+            if (c->cmsg_len >= CMSG_LEN(sizeof(ttl)))
+                memcpy(data, &ttl, sizeof(ttl));
+            else
+                *data = ends.ttl;
         }
     }
 }

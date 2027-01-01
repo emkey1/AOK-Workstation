@@ -250,6 +250,10 @@ static int net_iface_host_snapshot(struct net_iface_stats *out, int max, bool re
 // any more.
 static bool entry_net_ns(struct proc_entry *entry, struct net_namespace **ns) {
     *ns = NULL;
+    if (entry->net_held) {
+        *ns = net_ns_retain(entry->net_ns);
+        return true;
+    }
     struct task *task = proc_get_task(entry);
     if (task == NULL)
         return false;
@@ -262,6 +266,11 @@ static bool entry_net_ns(struct proc_entry *entry, struct net_namespace **ns) {
     }
     proc_put_task(task);
     return ok;
+}
+
+void proc_net_hold(struct proc_entry *entry) {
+    if (entry->meta->parent != NULL && entry->meta->parent->children == &proc_net_children)
+        entry->net_held = entry_net_ns(entry, &entry->net_ns);
 }
 
 #define NET_FILE(show_in) \

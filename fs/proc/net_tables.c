@@ -21,6 +21,7 @@
 #include "fs/proc.h"
 #include "fs/proc/net.h"
 #include "fs/sock.h"
+#include "fs/sock/net_emul_far.h"
 #include "kernel/net_ns.h"
 #include "misc.h"
 #include "platform/platform.h"
@@ -261,6 +262,7 @@ int net_show_ipv6_route(struct net_namespace *ns, struct proc_data *buf) {
 // One multicast group an interface listens to.
 struct net_group {
     unsigned ifindex;
+    int users;
     uint8_t addr[16];
 };
 
@@ -279,8 +281,28 @@ static void net_group_add(struct net_groups *groups, unsigned ifindex, const voi
         groups->cap = cap;
     }
     struct net_group *group = &groups->group[groups->count++];
-    *group = (struct net_group) {.ifindex = ifindex};
+    *group = (struct net_group) {.ifindex = ifindex, .users = 1};
     memcpy(group->addr, addr, len);
+}
+
+// Those that sockets have joined on our own links (fs/sock/mcast.c).
+static void net_groups_ours(struct net_groups *groups, struct net_namespace *ns, int family) {
+    enum { MOST = 256 };
+    struct net_mcast_group *all = malloc(MOST * sizeof(*all));
+    for (int v6 = 0; v6 <= 1 && all != NULL; v6++) {
+        if (family == (v6 ? AF_INET : AF_INET6))
+            continue;
+        const int n = net_mcast_list(ns, v6, all, MOST);
+        for (int i = 0; i < n; i++) {
+            const uint8_t *g = all[i].group;
+            const uint8_t hw4[6] = {1, 0, 0x5e, g[1] & 0x7f, g[2], g[3]}, hw6[6] = {0x33, 0x33, g[12], g[13], g[14], g[15]};
+            const size_t before = groups->count;
+            net_group_add(groups, (unsigned) all[i].ifindex, family != 0 ? g : v6 ? hw6 : hw4, family == 0 ? 6 : v6 ? 16 : 4);
+            if (groups->count != before)
+                groups->group[before].users = all[i].users;
+        }
+    }
+    free(all);
 }
 
 // Those of one family: AF_INET, AF_INET6, or 0 for hardware addresses.
@@ -309,11 +331,11 @@ static struct net_groups net_groups(struct net_namespace *ns, const struct net_i
             }
         }
         freeifmaddrs(list);
+        net_groups_ours(&groups, ns, family);
         return groups;
     }
-#else
-    (void) ns;
 #endif
+    net_groups_ours(&groups, ns, family);
     // Everybody listens to the group everybody is in.
     for (int i = 0; i < n_ifaces; i++) {
         static const uint8_t all4[4] = {224, 0, 0, 1}, all6[16] = {0xff, 0x02, [15] = 1};
@@ -354,7 +376,7 @@ int net_show_igmp(struct net_namespace *ns, struct proc_data *buf) {
                 continue;
             uint32_t group;
             memcpy(&group, groups.group[j].addr, sizeof(group));
-            proc_printf(buf, "\t\t\t\t%08X %5d %d:%08lX\t\t%d\n", group, 1, 0, 0ul, 0);
+            proc_printf(buf, "\t\t\t\t%08X %5d %d:%08lX\t\t%d\n", group, groups.group[j].users, 0, 0ul, 0);
         }
     }
     free(groups.group);
@@ -376,7 +398,7 @@ int net_show_igmp6(struct net_namespace *ns, struct proc_data *buf) {
             bool all = groups.group[j].addr[1] == 2 && groups.group[j].addr[15] == 1;
             for (int k = 2; k < 15; k++)
                 all = all && groups.group[j].addr[k] == 0;
-            proc_printf(buf, " %5d %08X %ld\n", 1, all ? 0xc : 0x4, 0l);
+            proc_printf(buf, " %5d %08X %ld\n", groups.group[j].users, all ? 0xc : 0x4, 0l);
         }
     }
     free(groups.group);

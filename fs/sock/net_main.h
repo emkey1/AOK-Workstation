@@ -74,6 +74,7 @@ struct net_main_ends {
     uint8_t far[16], local[16];
     uint16_t far_port, local_port;
     int index;
+    uint8_t ttl;        // a datagram's, 0 when it is not known
 };
 bool net_main_name(uint16_t host_port, const struct net_main_ends *ends);
 // accept() has a connection from the host address `addr`: whether it is one of

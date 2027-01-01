@@ -41,6 +41,8 @@ struct net_fwd_path {
     // And as it arrives: `ns` whose socket or tun it is for, `oif` the tun, or the
     // link it came in by.
     struct net_stack_ends ends;
+    // To many: is it to stay in its namespace, and is its own namespace to have none?
+    bool stays, no_loop;
 };
 
 // path->from says where from, and to where. An address of its own that it has none
@@ -48,7 +50,8 @@ struct net_fwd_path {
 // address; _ECONNREFUSED for a rule that says so; _EPERM for one that drops it as it
 // is sent, and _ETIMEDOUT for one that does later on.
 int net_fwd_walk(struct net_fwd_path *path, uint8_t protocol, const struct net_fwd_who *who);
-// Whether a datagram is for everybody on a veth or a bridge, `who->oif`: 1, with the path
+// Whether a datagram is for everybody, or a group, on a veth, a bridge or a private
+// network's loopback, `who->oif`: 1, with the path
 // made; 0 when it is not; _EPERM for a rule that drops it as it is sent.
 int net_fwd_many(struct net_fwd_path *path, const struct net_fwd_who *who);
 // What the rules of its namespace say of one that has come, by the link `came->oif`, to

@@ -103,6 +103,9 @@ struct net_vif_route {
 #define NET_VIF_METRIC6 1024
 #define NET_VIF_METRIC6_CONNECTED 256
 
+// The loopback of a private network, which is none of these links.
+#define NET_NS_LO_INDEX 1
+
 // Which way a packet for `dst` goes.
 struct net_vif_way {
     bool local, broadcast;  // to an address of the namespace's own; to a whole subnet
@@ -173,6 +176,13 @@ bool net_vif_any(void);
 int net_vif_list(struct net_namespace *ns, struct net_vif_info *out, int max);
 // One, by index (or by name when index is 0): 0, or _ENODEV.
 int net_vif_get(struct net_namespace *ns, int index, const char *name, struct net_vif_info *out);
+// The first that is up, by its number, or 0.
+int net_vif_first(struct net_namespace *ns);
+// Does an IPv6 address mean something on one link alone: fe80::/10, or the groups of a
+// link or an interface? Which link has to be said with it then.
+bool net_is_link_scope(const uint8_t *addr);
+// A program holds a tap, or has let go of one: a link may have a carrier now.
+void net_vif_carrier_changed(void);
 // What /proc/sys/net/ipv4/conf and ipv6/conf have of one link beyond disable_ipv6:
 // numbers that are kept and told. _ENODEV for no such link.
 enum net_vif_conf {

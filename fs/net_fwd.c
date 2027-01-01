@@ -290,10 +290,10 @@ static bool same_as(const struct net_nf_flow *flow, const struct net_stack_ends 
 
 int net_fwd_many(struct net_fwd_path *path, const struct net_fwd_who *who) {
     struct net_vif_info link;
-    const uint8_t *dst = path->from.dst;
-    // (Not for a group: who has joined one is not known across a link.)
-    if (path->from.v6 || (dst[0] & 0xf0) == 224 || who->oif == 0 || !net_emul_for_many(path->from.ns, false, dst) ||
-            net_vif_get(path->from.ns, who->oif, NULL, &link) < 0 || link.kind == NET_VIF_TUN || link.kind == NET_VIF_TAP)
+    if (who->oif == 0 || !net_emul_for_many(path->from.ns, path->from.v6, path->from.dst))
+        return 0;
+    if ((path->from.ns == NULL || who->oif != NET_NS_LO_INDEX) &&
+            (net_vif_get(path->from.ns, who->oif, NULL, &link) < 0 || link.kind == NET_VIF_TUN || link.kind == NET_VIF_TAP))
         return 0;
     if (net_fwd_walk(path, IPPROTO_UDP, who) == _EPERM)
         return _EPERM;
@@ -301,6 +301,7 @@ int net_fwd_many(struct net_fwd_path *path, const struct net_fwd_who *who) {
     path->translated = false;
     path->ends = path->from;
     path->ends.oif = who->oif;
+    path->stays = path->no_loop = false;
     return 1;
 }
 

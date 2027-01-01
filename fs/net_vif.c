@@ -42,6 +42,7 @@ struct net_vif {
     struct net_namespace *saved_peer_ns; // ...and whose that is (compared, never followed)
     struct tun *tun;            // a tun's or tap's. Owns a reference.
     int disable_ipv6;           // net.ipv6.conf.NAME.disable_ipv6
+    bool ready;                 // it came up, and had its link-local address then
     int conf[NET_VIF_CONFS];    // and the rest of it, and net.ipv4.conf.NAME
     int n_addrs;
     struct net_vif_addr addrs[NET_VIF_MAX_ADDRS];
@@ -100,6 +101,8 @@ bool net_vif_main_name(unsigned index, char name[NET_VIF_NAME_MAX]) {
     return true;
 }
 
+static void vif_link_locals_locked(void);
+static bool vif_has_address(const struct net_vif *vif, bool v6, const uint8_t *addr);
 static struct net_vif *vif_find_locked(struct net_namespace *ns, int index, const char *name) {
     struct net_vif *vif;
     list_for_each_entry(&vifs, vif, links) {
@@ -435,6 +438,17 @@ int net_vif_get(struct net_namespace *ns, int index, const char *name, struct ne
         vif_info(vif, out);
     unlock(&vif_lock);
     return vif != NULL ? 0 : _ENODEV;
+}
+
+int net_vif_first(struct net_namespace *ns) {
+    int first = 0;
+    struct net_vif *vif;
+    lock(&vif_lock, 0);
+    list_for_each_entry(&vifs, vif, links)
+        if (vif->ns == ns && vif_routes_up(vif) && (first == 0 || vif->index < first))
+            first = vif->index;
+    unlock(&vif_lock);
+    return first;
 }
 
 int net_vif_conf_get(struct net_namespace *ns, int index, enum net_vif_conf which, int *value) {
@@ -865,7 +879,7 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
         // Into another namespace it goes down, without its addresses and
         // routes, as on Linux; it keeps its index if that is free there.
         vif_routes_drop_locked(ns, vif->index, -1, NULL);
-        vif->up = false;
+        vif->up = vif->ready = false;
         vif->n_addrs = 0;
         vif_master_locked(vif, NULL);
         int old_index = vif->index;
@@ -898,6 +912,7 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
                     vif_tell_addr_locked(NET_VIF_NEWS_ADDR_GONE, vif, &vif->addrs[i]);
             }
             vif->n_addrs = kept;
+            vif->ready = false;
         }
         for (int i = 0; i < vif->n_addrs && !was_up; i++)
             vif->addrs[i].route_deleted = false;
@@ -910,6 +925,7 @@ int net_vif_change(struct net_namespace *ns, int index, const struct net_vif_cha
     if (vif->tun != NULL)
         tun_link_up(vif->tun, vif->up);
     vif_tell_locked(NET_VIF_NEWS_LINK, vif->ns, vif);
+    vif_link_locals_locked();
     vif_unlock_and_tell();
     net_stack_links_changed();
     return 0;
@@ -929,6 +945,46 @@ static void vif_address_drop_locked(struct net_vif *vif, int which) {
             return;
     if (!gone.v6)
         vif_routes_drop_locked(vif->ns, vif->index, false, NULL);
+}
+
+bool net_is_link_scope(const uint8_t *addr) {
+    return addr[0] == 0xff ? (addr[1] & 0xf) == 1 || (addr[1] & 0xf) == 2 : addr[0] == 0xfe && (addr[1] & 0xc0) == 0x80;
+}
+
+// (Linux keeps IPv6's by how far they reach, so the link-local one is last.)
+static void vif_address_put_locked(struct net_vif *vif, const struct net_vif_addr *addr) {
+    int at = vif->n_addrs++;
+    while (addr->v6 && !net_is_link_scope(addr->addr) && at > 0 && vif->addrs[at - 1].v6 && net_is_link_scope(vif->addrs[at - 1].addr)) {
+        vif->addrs[at] = vif->addrs[at - 1];
+        at--;
+    }
+    vif->addrs[at] = *addr;
+    vif_tell_addr_locked(NET_VIF_NEWS_ADDR, vif, addr);
+}
+
+// Each link has an IPv6 address of its own, made of its hardware address, from when it
+// first has a carrier (addrconf_dev_config) until it goes down. One that is taken away
+// is not made again before that. A bridge needs no port for it, unless it was given a
+// hardware address, which Linux leaves it without a carrier for. A tun has no hardware address, and none of these.
+static void vif_link_locals_locked(void) {
+    struct net_vif *vif;
+    list_for_each_entry(&vifs, vif, links) {
+        if (vif->ready || vif->disable_ipv6 || vif->kind == NET_VIF_TUN || !(vif->kind == NET_VIF_BRIDGE && !vif->mac_set ? vif->up : vif_lower_up(vif)))
+            continue;
+        vif->ready = true;
+        struct net_vif_addr a = {.v6 = true, .prefix = 64, .addr = {0xfe, 0x80, [8] = vif->mac[0] ^ 2, vif->mac[1], vif->mac[2],
+            0xff, 0xfe, vif->mac[3], vif->mac[4], vif->mac[5]}};
+        memcpy(a.dst, a.addr, 16);
+        if (!vif_has_address(vif, true, a.addr) && vif->n_addrs < NET_VIF_MAX_ADDRS)
+            vif_address_put_locked(vif, &a);
+    }
+}
+
+void net_vif_carrier_changed(void) {
+    lock(&vif_lock, 0);
+    vif_link_locals_locked();
+    vif_unlock_and_tell();
+    net_stack_links_changed();
 }
 
 int net_vif_address(struct net_namespace *ns, int index, bool add, const struct net_vif_addr *addr, bool any_peer) {
@@ -957,8 +1013,7 @@ int net_vif_address(struct net_namespace *ns, int index, bool add, const struct 
         else if (vif->n_addrs == NET_VIF_MAX_ADDRS)
             err = _ENOSPC;
         else {
-            vif->addrs[vif->n_addrs++] = *addr;
-            vif_tell_addr_locked(NET_VIF_NEWS_ADDR, vif, addr);
+            vif_address_put_locked(vif, addr);
         }
     } else if (found < 0) {
         err = _EADDRNOTAVAIL;
@@ -1002,7 +1057,10 @@ int net_vif_disable_ipv6(struct net_namespace *ns, int index, int disable) {
         for (int i = vif->n_addrs - 1; disable && i >= 0; i--)
             if (vif->addrs[i].v6)
                 vif_address_drop_locked(vif, i);
+        if (disable)
+            vif->ready = false;
     }
+    vif_link_locals_locked();
     vif_unlock_and_tell();
     net_stack_links_changed();
     return err;
@@ -1072,15 +1130,18 @@ int net_vif_set_address4(struct net_namespace *ns, int index, enum net_vif_addr4
     return err;
 }
 
+static bool vif_has_address(const struct net_vif *vif, bool v6, const uint8_t *addr) {
+    for (int i = 0; i < vif->n_addrs && vif->up; i++)
+        if (vif->addrs[i].v6 == v6 && addr_eq(v6, vif->addrs[i].addr, addr))
+            return true;
+    return false;
+}
+
 static bool vif_local_locked(struct net_namespace *ns, bool v6, const uint8_t *addr) {
     struct net_vif *vif;
-    list_for_each_entry(&vifs, vif, links) {
-        if (vif->ns != ns || !vif->up)
-            continue;
-        for (int i = 0; i < vif->n_addrs; i++)
-            if (vif->addrs[i].v6 == v6 && addr_eq(v6, vif->addrs[i].addr, addr))
-                return true;
-    }
+    list_for_each_entry(&vifs, vif, links)
+        if (vif->ns == ns && vif_has_address(vif, v6, addr))
+            return true;
     return false;
 }
 
@@ -1431,21 +1492,30 @@ int net_vif_local_index(struct net_namespace *ns, bool v6, const uint8_t *addr) 
 
 // The address what leaves through `vif` leaves from: the one whose subnet the
 // next hop is in, or else its first in the family.
-static bool vif_source(const struct net_vif *vif, bool v6, const uint8_t *next_hop, uint8_t *src) {
+//
+// On IPv6 what is for the link alone leaves from a link-local address, and the rest from
+// any other if there is one.
+static bool vif_source(const struct net_vif *vif, bool v6, const uint8_t *dst, const uint8_t *next_hop, uint8_t *src) {
     const struct net_vif_addr *best = NULL;
+    const bool link = v6 && net_is_link_scope(dst);
+    int best_score = -1;
     for (int i = 0; i < vif->n_addrs; i++) {
         const struct net_vif_addr *a = &vif->addrs[i];
-        if (a->v6 == v6 && (best == NULL || (addr_in(v6, next_hop, a->dst, a->prefix) &&
-                !addr_in(v6, next_hop, best->dst, best->prefix))))
+        const int score = a->v6 != v6 ? -1 : 2 * (!v6 || net_is_link_scope(a->addr) == link) + addr_in(v6, next_hop, a->dst, a->prefix);
+        if (score > best_score) {
             best = a;
+            best_score = score;
+        }
     }
     // One with none of its own borrows another link's (inet_select_addr).
     struct net_vif *other;
-    if (best == NULL)
+    if (best_score < 2 && !link)
         list_for_each_entry(&vifs, other, links)
-            for (int i = 0; i < other->n_addrs && best == NULL && other->ns == vif->ns && other->up; i++)
-                if (other->addrs[i].v6 == v6)
+            for (int i = 0; i < other->n_addrs && best_score < 2 && other->ns == vif->ns && other->up; i++)
+                if (other->addrs[i].v6 == v6 && !(v6 && net_is_link_scope(other->addrs[i].addr))) {
                     best = &other->addrs[i];
+                    best_score = 2;
+                }
     if (best != NULL)
         memcpy(src, best->addr, 16);
     return best != NULL;
@@ -1478,7 +1548,7 @@ bool net_vif_source(struct net_namespace *ns, int index, bool v6, const uint8_t 
         return false;
     lock(&vif_lock, 0);
     const struct net_vif *vif = vif_find_locked(ns, index, NULL);
-    const bool found = vif != NULL && vif_source(vif, v6, to, src);
+    const bool found = vif != NULL && vif_source(vif, v6, to, to, src);
     unlock(&vif_lock);
     return found;
 }
@@ -1699,7 +1769,7 @@ static int vif_table_way_locked(struct net_namespace *ns, uint32_t table, bool v
         way->has_src = true;
         memcpy(way->src, best_route->src, 16);
     } else if (best != NULL) {
-        way->has_src = vif_source(best, v6, way->has_gateway ? way->gateway : dst, way->src);
+        way->has_src = vif_source(best, v6, dst, way->has_gateway ? way->gateway : dst, way->src);
     }
     *out = best;
     return best_prefix;
@@ -1714,7 +1784,11 @@ static int vif_way_locked(struct net_namespace *ns, bool v6, const uint8_t *dst,
         ask = &anything;
     memset(way, 0, sizeof(*way));
     *out = NULL;
-    if (vif_local_locked(ns, v6, dst)) {
+    // (A link-local address is somebody's on the link that was said.)
+    const struct net_vif *said = v6 && ask->oif != 0 && net_is_link_scope(dst) ? vif_find_locked(ns, ask->oif, NULL) : NULL;
+    if (said == NULL && ns != NULL && v6 && ask->oif != 0 && net_is_link_scope(dst))
+        return _ENETUNREACH;
+    if (said != NULL ? vif_has_address(said, v6, dst) : vif_local_locked(ns, v6, dst)) {
         way->local = true;
         way->table = NET_VIF_TABLE_LOCAL;
         memcpy(way->src, dst, 16);
@@ -1763,7 +1837,7 @@ static int vif_way_locked(struct net_namespace *ns, bool v6, const uint8_t *dst,
     }
     way->table = NET_VIF_TABLE_MAIN;
     way->oif = only->index;
-    way->has_src = vif_source(only, v6, dst, way->src);
+    way->has_src = vif_source(only, v6, dst, dst, way->src);
     *out = only;
     return 0;
 }
@@ -1975,7 +2049,7 @@ struct vif_saved {
     uint32_t mtu;
     char name[NET_VIF_NAME_MAX];
     uint8_t mac[6];
-    uint8_t mac_set, id_known;
+    uint8_t mac_set, id_known, ready;
     uint16_t port_no;
     struct net_bridge_conf bridge;
     struct net_bridge_port_conf port;
@@ -2014,7 +2088,7 @@ int net_vif_ckpt_save(char **data, size_t *size) {
             struct vif_saved saved = {.ns = vif_ns_number(vif->ns),
                 .peer_ns = vif->peer != NULL ? vif_ns_number(vif->peer->ns) : 0, .index = vif->index, .kind = vif->kind, .up = vif->up,
                 .disable_ipv6 = vif->disable_ipv6, .n_addrs = vif->n_addrs, .mtu = vif->mtu,
-                .mac_set = vif->mac_set, .id_known = vif->id_known, .port_no = vif->port_no, .bridge = vif->bridge, .port = vif->port,
+                .mac_set = vif->mac_set, .id_known = vif->id_known, .ready = vif->ready, .port_no = vif->port_no, .bridge = vif->bridge, .port = vif->port,
                 .peer = vif->peer != NULL ? vif->peer->index : 0, .master = vif->master != NULL ? vif->master->index : 0};
             memcpy(saved.conf, vif->conf, sizeof(saved.conf));
             memcpy(saved.name, vif->name, sizeof(saved.name));
@@ -2079,6 +2153,7 @@ static int vif_ckpt_link_locked(struct ckpt_blob_rd *in) {
     memcpy(vif->mac, saved.mac, sizeof(vif->mac));
     vif->mac_set = saved.mac_set != 0;
     vif->id_known = saved.id_known != 0;
+    vif->ready = saved.ready != 0;
     vif->port_no = saved.port_no;
     vif->bridge = saved.bridge;
     vif->port = saved.port;

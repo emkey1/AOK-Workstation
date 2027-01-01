@@ -118,6 +118,7 @@ struct sock_ckpt_desc {
     struct { uint32_t level, option; int64_t value; } kept[64];
     // The multicast groups it was in (struct sock_mcast, fs/sock/mcast.c).
     uint32_t mcast_count;
+    int32_t mcast_if;
     struct { uint32_t v6, kind, ifindex, ifaddr; uint8_t group[16], source[16]; } mcast[32];
 
     // A UDP socket's filter (struct sock_filter_op). One longer than this lets nothing in

@@ -227,6 +227,7 @@ static void note_wanted_locked(struct fd *sock, dword_t level, dword_t option, i
         {IPPROTO_IP, IP_RECVORIGDSTADDR_, SOCK_WANTS_DST4},
         {IPPROTO_IPV6, IPV6_RECVORIGDSTADDR_, SOCK_WANTS_DST6},
         {IPPROTO_IP, IP_PKTINFO_, SOCK_WANTS_PKTINFO4},
+        {IPPROTO_IP, IP_RECVTTL_, SOCK_WANTS_TTL},
         {IPPROTO_IPV6, IPV6_RECVPKTINFO_, SOCK_WANTS_PKTINFO6},
         {IPPROTO_TCP, TCP_INQ_, SOCK_WANTS_INQ},
         {SOL_SOCKET_, SO_TIMESTAMP_, SOCK_WANTS_STAMP},
@@ -405,9 +406,10 @@ static int set_multicast_if(struct fd *sock, dword_t level, const char *value, d
         return _EINVAL;
     bool host = sock->real_fd >= 0 && !sock->socket.net_emul;
     int32_t v = int_at(value);
+    const bool emul = sock_net_private_inet(sock);
     if (level == IPPROTO_IPV6) {
         unsigned index = (unsigned) v;
-        if (index != 0 && !net_main_has_index(index))
+        if (index != 0 && (emul ? index != NET_NS_LO_INDEX && net_vif_get(sock->socket.net_ns, v, NULL, NULL) < 0 : !net_main_has_index(index)))
             return _ENODEV;
         if (host)
             (void) setsockopt(sock->real_fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, &index, sizeof(index));
@@ -418,6 +420,12 @@ static int set_multicast_if(struct fd *sock, dword_t level, const char *value, d
     // and then on every link, when this fails.
     if (value_len >= 8)
         v = int_at(value + 4);
+    // By a link of our own?
+    const int ours = sock_mcast_set_link(sock, value_len >= 12 ? (uint32_t) int_at(value + 8) : 0, (uint32_t) v);
+    if (emul && ours < 0)
+        return ours;
+    if (sock->socket.mcast_if != 0)
+        return sockopt_keep(sock, level, IP_MULTICAST_IF_, v);
     if (host && value_len >= 12 && int_at(value + 8) != 0) {
         struct ip_mreqn by_index = {.imr_ifindex = int_at(value + 8)};
         (void) setsockopt(sock->real_fd, IPPROTO_IP, IP_MULTICAST_IF, &by_index, sizeof(by_index));

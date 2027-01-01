@@ -301,6 +301,7 @@ struct fd {
             // The multicast groups it is in (fs/sock/mcast.c).
             uint16_t mcast_count;
             struct sock_mcast *mcast;
+            int mcast_if;       // IP_MULTICAST_IF, a link of our own, or 0
             uint16_t wants;
             // Held back by UDP_CORK or MSG_MORE (fs/sock/udp.c).
             struct udp_cork *udp_cork;

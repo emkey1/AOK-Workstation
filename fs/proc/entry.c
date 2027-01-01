@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "fs/stat.h"
 #include "fs/proc.h"
+#include "kernel/net_ns.h"
 #include "kernel/task.h"
 #include "kernel/user_ns.h"
 
@@ -193,6 +194,8 @@ void proc_entry_cleanup(struct proc_entry *entry) {
         free(entry->name);
     if (entry->child_names != NULL)
         free_string_array(entry->child_names);
+    if (entry->net_held)
+        net_ns_release(entry->net_ns);
     *entry = (struct proc_entry) {0};
 }
 
