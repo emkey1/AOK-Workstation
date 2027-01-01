@@ -976,7 +976,39 @@ static void exit_self_unref(struct task *task) {
 // Handles the termination of the current task. It releases resources, notifies the parent,
 // and re-parents any children. It ensures the task is not in a critical section and that
 // all locks are released before proceeding.  At least in theory
+static noreturn void exit_host_thread(void) {
+    // The crash this instruments is a fault inside the pthread_exit below, so
+    // this is the one check with no race in it at all: the thread validates
+    // its own struct on its own stack, an instant before handing it to
+    // libpthread. ISH_PTHREAD_CANARY only; a no-op otherwise.
+    task_pthread_canary_check_self("in do_exit, immediately before pthread_exit");
+    task_pthread_canary_unregister();
+    pthread_exit(NULL);
+}
+
+// A native program's own threads (nlibc_pthread_create) are host threads that
+// share its one task, and any of them can end it: whichever takes a fatal
+// signal at a checkpoint, or calls exit. The others come here later -- the
+// program's first thread for certain, once the pthread_join it was in returns
+// and the program's main does -- and the task they would take through do_exit
+// has been, and may have been reaped. Killing native vi, which edits on a
+// thread of its own, read a tgroup through the NULL the reap had left and took
+// the whole app down. Those threads have only themselves to end.
+//
+// The same thread comes through more than once (do_exit_group calls do_exit,
+// and a PTRACE_EVENT_EXIT stop can re-enter it), which the thread-local tells
+// apart.
+static void exit_claim(struct task *task) {
+    static __thread struct task *claimed;
+    if (claimed == task)
+        return;
+    if (__atomic_exchange_n(&task->exit_claimed, true, __ATOMIC_ACQ_REL))
+        exit_host_thread();
+    claimed = task;
+}
+
 noreturn void do_exit(struct task *task, int status) {
+    exit_claim(task);
     fd_hold_end(0); // the call that ends the thread never comes back to do it
     if (unlikely(guestprof_on))
         guestprof_slot_release(task);
@@ -1485,18 +1517,13 @@ noreturn void do_exit(struct task *task, int status) {
         task_destroy_unlinked(task, 1);
     
 EXIT:
-    // The crash this instruments is a fault inside the pthread_exit below, so
-    // this is the one check with no race in it at all: the thread validates
-    // its own struct on its own stack, an instant before handing it to
-    // libpthread. ISH_PTHREAD_CANARY only; a no-op otherwise.
-    task_pthread_canary_check_self("in do_exit, immediately before pthread_exit");
-    task_pthread_canary_unregister();
-    pthread_exit(NULL);
+    exit_host_thread();
 }
 
 // Exits all tasks in the current task's thread group and then calls do_exit to terminate
 // the current task itself.
 noreturn void do_exit_group(int status) {
+    exit_claim(current);
     struct tgroup *group = current->group;
     struct task *task;
     struct group_exit_target {

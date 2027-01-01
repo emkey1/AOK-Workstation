@@ -27,7 +27,9 @@
 // should not trigger; it is here because the failure mode is a dead app rather
 // than a failed call, and that is not a thing to leave to one mechanism.
 bool native_have_task(void) {
-    return current != NULL && current->files != NULL;
+    // Nor one another of the program's threads is taking through do_exit.
+    return current != NULL && !__atomic_load_n(&current->exit_claimed, __ATOMIC_ACQUIRE) &&
+        current->files != NULL;
 }
 
 int native_open(const char *path, int flags, struct fd **fd_out) {

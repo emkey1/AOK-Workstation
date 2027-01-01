@@ -268,6 +268,7 @@ static struct task *task_create_pid_(struct task *parent, pid_t_ want_pid) {
     task->ptrace_trap_notify = false;
     task->native_helper_threads = 0;
     task->native_delivering = 0;
+    task->exit_claimed = false;
     task->mnt_ns = NULL; // copy_task gives a clone its parent's
     task->cgroup_ns = NULL;
     task->time_ns = NULL;

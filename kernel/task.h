@@ -945,6 +945,10 @@ struct task {
     // PR_SET_IO_FLUSHER: a FUSE daemon's word that memory reclaim may wait on
     // it. Kept for PR_GET_IO_FLUSHER; reclaim here waits on no guest program.
     bool io_flusher;
+    // A host thread has begun taking this task through do_exit. A native
+    // program's own threads share its task, and only the first of them to get
+    // there may (exit_claim). Atomic; not inherited.
+    bool exit_claimed;
 };
 
 // The deadline of a relative timeout, kept across a freeze (kernel/time.c).

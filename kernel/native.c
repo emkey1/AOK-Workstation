@@ -834,7 +834,9 @@ bool native_exit_deferred(void) {
 }
 
 void native_checkpoint(void) {
-    if (current == NULL)
+    // A task that another of the program's threads has ended has no signals to
+    // take and no process to stop with.
+    if (current == NULL || __atomic_load_n(&current->exit_claimed, __ATOMIC_ACQUIRE))
         return;
 
     // Same cheap pre-check the syscall return path uses (kernel/calls.c): read

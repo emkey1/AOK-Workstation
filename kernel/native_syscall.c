@@ -236,6 +236,8 @@ static sqword_t native_syscall_issue(unsigned num, const qword_t args[6], bool w
         unsigned long handlers_run = nlibc_handlers_run();
         if (num != NATIVE_SYS_mmap && num != NATIVE_SYS_munmap)
             native_checkpoint();
+        if (!native_have_task())
+            return _EFAULT; // ended meanwhile, by another of its threads
         // A wait the caller has armed (native_syscall_wait) does not start
         // once that checkpoint has run a handler: the handler was the event
         // being waited for. This is the only place that can say so. The
