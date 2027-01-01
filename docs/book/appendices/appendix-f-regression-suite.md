@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-954 C programs in `tests/manual/`, of which **885 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+955 C programs in `tests/manual/`, of which **886 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -965,6 +965,7 @@ does not say what it is for.
 | `x_stale_locks.c` | yes | x_stale_locks -- runs /AOK/tests/x_stale_locks.sh, which checks that start-wayland.sh clears X display locks earlier sessions left in /tmp, so... |
 | `xattr_ops.c` | yes | xattr_ops.c -- the extended-attribute calls: setxattr, getxattr, listxattr and removexattr, with their l* and f* forms. |
 | `xattrat_calls.c` | yes | setxattrat, getxattrat, listxattrat and removexattrat, 463 to 466: extended attributes of a path under a directory descriptor, or of the descriptor. |
+| `xfce_pointer.c` | yes | xfce_pointer -- runs /AOK/tests/xfce_pointer.sh, which checks that start-wayland.sh gives the Xfce desktop the mouse pointer chosen in Xfce's... |
 | `zram_idle_reclaim.c` | yes | Compressed memory must fill its pool WITHOUT waiting for memory pressure. |
 | `zram_refill.c` | yes | A compressed pool that has been full must work again once it is empty. |
 | `zswap_early.c` | yes | Compressed memory shrinks the app before anything is short, with a swap file or without, and quickly once the app is off the screen. |

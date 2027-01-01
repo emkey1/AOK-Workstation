@@ -1136,6 +1136,7 @@ TEE_PIDS=""
 WAYVNC_PID=""
 PANEL_PID=""
 PRESENT_PID=""
+POINTER_PIDS=""
 
 # Every process below pid $1, from one read of /proc (a status file has its
 # Pid line before its PPid line).
@@ -1174,6 +1175,7 @@ cleanup() {
         _wl_cmd_tree=$(wl_tree_of "$COMPOSITOR_TOP_PID")
     fi
     [ -n "$PANEL_PID" ] && kill "$PANEL_PID" 2>/dev/null
+    [ -n "$POINTER_PIDS" ] && kill $POINTER_PIDS 2>/dev/null
     # The early-boot repair (below) polls for up to a minute or more, and the
     # `wait` here waited for it: a session closed soon after boot sat in
     # cleanup until it finished, and the next one said the previous was still
@@ -1725,6 +1727,41 @@ wayfire_decoration_mode_server() {
         END { if (!done) { print ""; print "[core]"; print "preferred_decoration_mode = server" } }' \
         "$1" > "$1.new.$$" && mv -f "$1.new.$$" "$1" || rm -f "$1.new.$$"
 }
+# The mouse pointer chosen in Xfce's Mouse settings. labwc draws the pointer and
+# takes its theme from XCURSOR_THEME in its environment file, where Xfce's sample
+# names Adwaita, so a theme picked in Xfce's settings changed nothing.
+# xfce_saved_setting NAME FILE prints what xsettings.xml has for NAME, nothing
+# where no choice was made; xfce_pointer ENVFILE THEME SIZE puts a choice into the
+# environment file, and succeeds when that changed it.
+# And the window itself: Xfce 4.20's, "only available on X11", ends at once under
+# Wayland without a word. xfce_mouse_settings_x11 PROGRAM FROM TO writes the user a
+# menu entry that runs it in Xwayland, in a window of its own, since the settings
+# manager cannot hold an X11 one. One that is there already is left alone.
+# tests/manual/xfce_pointer.sh runs these out of this file.
+xfce_saved_setting() {
+    sed -n 's/.*<property name="'"$1"'" type="[a-z]*" value="\([^"]*\)".*/\1/p' "$2" 2>/dev/null |
+        sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g' -e q
+}
+xfce_pointer() {
+    _xp_changed=1
+    for _xp_set in "XCURSOR_THEME=$2" "XCURSOR_SIZE=$3"; do
+        case "$_xp_set" in *=|XCURSOR_SIZE=0|XCURSOR_SIZE=*[!0-9]*) continue ;; esac
+        grep -qxF -e "$_xp_set" "$1" 2>/dev/null && continue
+        { [ ! -e "$1" ] || cat "$1"; } | AOK_XP_SET="$_xp_set" awk '
+            BEGIN { set = ENVIRON["AOK_XP_SET"]; name = substr(set, 1, index(set, "=")) }
+            index($0, name) == 1 { if (!done) print set; done = 1; next }
+            { print }
+            END { if (!done) print set }' > "$1.new.$$" && mv -f "$1.new.$$" "$1" && _xp_changed=0 ||
+            rm -f "$1.new.$$"
+    done
+    return "$_xp_changed"
+}
+xfce_mouse_settings_x11() {
+    [ -r "$2" ] && [ ! -e "$3" ] && grep -q 'only available on X11' "$1" 2>/dev/null || return 0
+    mkdir -p "${3%/*}" && sed -e 's/^Exec=xfce4-mouse-settings/Exec=env GDK_BACKEND=x11 xfce4-mouse-settings/' \
+        -e 's/^X-XfcePluggable=.*/X-XfcePluggable=false/' "$2" > "$3.new.$$" && mv -f "$3.new.$$" "$3" ||
+        rm -f "$3.new.$$"
+}
 install_default_config() {
     config_target="$1"
     config_new="$config_target.new.$$"
@@ -2063,6 +2100,15 @@ XFCE_RC_XML_EOF
             printf 'XKB_DEFAULT_LAYOUT=us\n' > "$HOME/.config/xfce4/labwc/environment"
         fi
     fi
+    xfce_saved="$HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
+    xfce_pointer "$HOME/.config/xfce4/labwc/environment" \
+        "$(xfce_saved_setting CursorThemeName "$xfce_saved")" \
+        "$(xfce_saved_setting CursorThemeSize "$xfce_saved")" &&
+        log "the mouse pointer is the one chosen in Xfce's Mouse settings"
+    command -v Xwayland >/dev/null 2>&1 &&
+        xfce_mouse_settings_x11 "$(command -v xfce4-mouse-settings)" \
+            /usr/share/applications/xfce-mouse-settings.desktop \
+            "${XDG_DATA_HOME:-$HOME/.local/share}/applications/xfce-mouse-settings.desktop"
 fi
 
 # waybar, when it is installed: a config for labwc on the first session that
@@ -2396,6 +2442,24 @@ if [ "$(cat /proc/"$COMPOSITOR_PID"/comm 2>/dev/null)" != "$_comp_name" ]; then
         COMPOSITOR_PID=${_c#/proc/}
         break
     done
+fi
+
+# A pointer chosen in Xfce's Mouse settings while the desktop runs shows at once:
+# labwc reads its environment file again on a SIGHUP. Through a fifo and not a
+# pipe, so that cleanup has both processes to end.
+if [ "$AOK_DESKTOP" = xfce ] && command -v xfconf-query >/dev/null 2>&1 \
+        && [ "$(cat /proc/"$COMPOSITOR_PID"/comm 2>/dev/null)" = labwc ] \
+        && mkfifo "$XDG_RUNTIME_DIR/pointer" 2>/dev/null; then
+    xfconf-query -c xsettings -m > "$XDG_RUNTIME_DIR/pointer" 2>/dev/null &
+    POINTER_PIDS=$!
+    while read -r _ _xp_what; do
+        case "$_xp_what" in /Gtk/CursorThemeName|/Gtk/CursorThemeSize) ;; *) continue ;; esac
+        xfce_pointer "$HOME/.config/xfce4/labwc/environment" \
+            "$(xfconf-query -c xsettings -p /Gtk/CursorThemeName 2>/dev/null)" \
+            "$(xfconf-query -c xsettings -p /Gtk/CursorThemeSize 2>/dev/null)" &&
+            kill -HUP "$COMPOSITOR_PID" 2>/dev/null
+    done < "$XDG_RUNTIME_DIR/pointer" &
+    POINTER_PIDS="$POINTER_PIDS $!"
 fi
 
 # The socket *file* existing doesn't mean labwc's event loop is actually

@@ -52,6 +52,7 @@ native_stdio_redirect.sh
 native_zsh_fork_state.sh
 native_mode.sh
 wayfire_decoration_mode.sh
+xfce_pointer.sh
 gl_launch_fallback.sh
 gpu_glthread_drirc.sh
 gpu_run_env.sh
@@ -582,6 +583,7 @@ evdev_gamepad.c                run root
 evdev_hotplug.c                run root
 ping_socket_connect.c          run
 wayfire_decoration_mode.c      run
+xfce_pointer.c                 run
 gl_launch_fallback.c           run
 gpu_glthread_drirc.c           run
 gpu_run_env.c                  run

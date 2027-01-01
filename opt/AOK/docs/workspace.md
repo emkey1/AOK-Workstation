@@ -466,6 +466,13 @@ desktops. Their settings are in `~/.config/wayfire.ini` and in
 `~/.config/xfce4/labwc/` (Xfce's own settings are in its settings manager);
 each is written on the desktop's first session and never replaced after that.
 
+**The mouse pointer.** Put a pointer theme's folder (Bibata, say) in `~/.icons`, and
+then choose it: copying it there is not enough. On Xfce, choose it in **Settings >
+Mouse and Touchpad > Theme**, and the desktop shows it at once (build 583 or later;
+before, that window closed as it opened). On labwc, put `XCURSOR_THEME=Bibata-Modern-Ice` in
+`~/.config/labwc/environment`. On Wayfire, put `cursor_theme = Bibata-Modern-Ice` under
+`[input]` in `~/.config/wayfire.ini`. The name is the folder's.
+
 ### A desktop AOK does not set up
 
 *This needs build 567 (version 1.3) or later.*
