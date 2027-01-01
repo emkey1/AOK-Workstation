@@ -393,8 +393,11 @@ static struct jit_block *jit_lookup(struct jit *jit, guest_addr_t addr) {
         return NULL;
     struct jit_block *block;
     list_for_each_entry(bucket, block, chain) {
-        if (block->addr == addr)
+        if (block->addr == addr) {
+            if (unlikely(__atomic_load_n(&block->age, __ATOMIC_RELAXED) != 0))
+                __atomic_store_n(&block->age, 0, __ATOMIC_RELAXED);
             return block;
+        }
     }
     return NULL;
 }
@@ -714,21 +717,86 @@ void jit_idle_age(struct jit *jit) {
         jit->idle_ticks++;
 }
 
-size_t jit_drop_blocks(struct jit *jit) {
-    // Free of any lock: a guess, for the many that have nothing to give.
-    if (__atomic_load_n(&jit->num_blocks, __ATOMIC_RELAXED) == 0)
-        return 0;
-    // Threads in translated code leave it at the next block, as for every other
-    // writer. This one can come back later, so it does not wait long.
+size_t jit_bytes(const struct jit *jit) {
+    return __atomic_load_n(&jit->num_blocks, __ATOMIC_RELAXED) * sizeof(struct jit_block) +
+        __atomic_load_n(&jit->mem_used, __ATOMIC_RELAXED) * sizeof(unsigned long);
+}
+
+// Every thread out of translated code, and both locks. Threads leave it at the next
+// block, as for every other writer. This one can come back later, so it does not wait
+// long: false if it got neither.
+static bool jit_idle_lock(struct jit *jit) {
     bool locked = false;
     atomic_fetch_add_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
     for (int i = 0; i < 50 && !(locked = wrlock_write_try(&jit->jetsam_lock)); i++)
         nanosleep(&(struct timespec) {.tv_nsec = 1000000}, NULL);
     atomic_fetch_sub_explicit(&jit->write_wanted, 1, memory_order_seq_cst);
-    if (!locked)
-        return 0;
+    if (locked)
+        lock(&jit->lock, 0);
+    return locked;
+}
 
-    lock(&jit->lock, 0);
+static void jit_idle_unlock(struct jit *jit) {
+    // Under the write lock, like every free: a thread on its way back in clears
+    // the pointers it kept when it finds this changed.
+    atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
+    unlock(&jit->lock);
+    wrlock_write_drop(&jit->jetsam_lock);
+}
+
+// Buckets in one part, of some two blocks each. A program's threads wait for a part,
+// a millisecond or two.
+#define JIT_AGE_BUCKETS 4096
+
+size_t jit_age_blocks(struct jit *jit, unsigned keep) {
+    size_t freed = 0, size = 0;
+    for (size_t at = 0; at == 0 || at < size; at += JIT_AGE_BUCKETS) {
+        if (__atomic_load_n(&jit->num_blocks, __ATOMIC_RELAXED) == 0 || !jit_idle_lock(jit))
+            break;
+        // The buckets have moved if it has grown, and the rest is for the next time.
+        if (at == 0)
+            size = jit->hash_size;
+        if (size != jit->hash_size) {
+            jit_idle_unlock(jit);
+            break;
+        }
+        for (size_t i = at; i < at + JIT_AGE_BUCKETS && i < size; i++) {
+            struct jit_block *block, *tmp;
+            if (list_null(&jit->hash[i]))
+                continue;
+            list_for_each_entry_safe(&jit->hash[i], block, tmp, chain) {
+                if (block->age > keep) {
+                    freed += jit_block_size(block);
+                    jit_block_free(jit, block);
+                } else if (block->age++ == 0) {
+                    jit_block_unlink_predecessors(jit, block);
+                }
+            }
+        }
+        jit_free_jetsam(jit);
+        // And what a thread keeps between two entries (jit_entry_scratch_get): it
+        // would go on running a block from there and not look it up.
+        jit_note_block_freed();
+        // The tables grew with the blocks.
+        if (at + JIT_AGE_BUCKETS >= size && jit->num_blocks < size / 4) {
+            size_t fit = size / 2;
+            while (fit > JIT_INITIAL_HASH_SIZE && jit->num_blocks < fit / 2)
+                fit /= 2;
+            if (fit >= JIT_INITIAL_HASH_SIZE)
+                jit_resize_hash(jit, fit);
+            if (jit->page_hash_size > fit && fit >= JIT_INITIAL_PAGE_HASH_SIZE)
+                jit_resize_page_hash(jit, fit);
+            size = 0; // done
+        }
+        jit_idle_unlock(jit);
+    }
+    return freed;
+}
+
+size_t jit_drop_blocks(struct jit *jit) {
+    // Free of any lock: a guess, for the many that have nothing to give.
+    if (__atomic_load_n(&jit->num_blocks, __ATOMIC_RELAXED) == 0 || !jit_idle_lock(jit))
+        return 0;
     size_t freed = 0;
     for (size_t i = 0; i < jit->hash_size; i++) {
         struct jit_block *block, *tmp;
@@ -751,11 +819,7 @@ size_t jit_drop_blocks(struct jit *jit) {
         freed += (jit->page_hash_size - JIT_INITIAL_PAGE_HASH_SIZE) * sizeof(*jit->page_hash);
         jit_resize_page_hash(jit, JIT_INITIAL_PAGE_HASH_SIZE);
     }
-    // Under the write lock, like every free: a thread on its way back in clears
-    // the pointers it kept when it finds this changed.
-    atomic_fetch_add_explicit(&jit->cleanup_seq, 1, memory_order_relaxed);
-    unlock(&jit->lock);
-    wrlock_write_drop(&jit->jetsam_lock);
+    jit_idle_unlock(jit);
     return freed;
 }
 

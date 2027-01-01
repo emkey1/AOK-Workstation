@@ -159,17 +159,21 @@ struct jit_block {
     // links for jumps_from
     struct list jumps_from_links[2];
     bool is_jetsam;
+    // How many passes of jit_age_blocks it has been through since a thread last
+    // looked it up. 0 if anything jumps to it directly: a pass undoes those jumps,
+    // so that whoever runs it again has to look it up. Written by many at once.
+    unsigned char age;
     // Not a function of the code bytes alone, so not for the exec cache
     // (jit.c): an hle_call gadget, chosen by which library the mapping is, or
     // a block carrying ISH_JIT_PROFILE's counters.
-    bool no_share;
+    bool no_share : 1;
     // Made while a page of its code was not there: it ends in that fault, or
     // was made without looking past it. This address space drops it when the
     // page comes (swap_fault_page_locked, pt_unmap, pt_set_flags); a copy in
     // another, where the page may be there already, would fault for ever.
-    bool fetch_failed;
+    bool fetch_failed : 1;
     // Translated with jit.fp_traps set. No block is kept that differs from it.
-    bool fp_traps;
+    bool fp_traps : 1;
     // The code[] slot holding this block's own address (i386 call gadgets),
     // or 0; a copy of the block must point it at itself.
     unsigned patch_ip;
@@ -230,6 +234,12 @@ void jit_invalidate_all(struct jit *jit);
 size_t jit_drop_blocks(struct jit *jit);
 // Count one more tick without running, or start from 0 if it has run.
 void jit_idle_age(struct jit *jit);
+// Free the blocks no thread has looked up in the last `keep` passes of this, and
+// count one more for the others. Returns the bytes freed. As for jit_drop_blocks,
+// but in parts, and a running program loses nothing it is using.
+size_t jit_age_blocks(struct jit *jit, unsigned keep);
+// What its blocks come to, near enough: read without the lock.
+size_t jit_bytes(const struct jit *jit);
 // What the blocks of all programs come to.
 void jit_blocks_get(unsigned long *blocks, unsigned long long *bytes);
 

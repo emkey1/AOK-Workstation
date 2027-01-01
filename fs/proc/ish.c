@@ -1573,16 +1573,19 @@ static int proc_ish_update_jit_cache(struct proc_entry *UNUSED(e), struct proc_d
 // /proc/ish/jit_idle: the translated code of programs that are not running
 // (kernel/jit_idle.c). Reads as the seconds after which a program that has run
 // nothing gives its translation back (0: never), what all programs have now, and
-// what has been given back. Write a number of seconds, or "drop" for every
-// program's at once.
+// what has been given back; then the most all programs may have, and how often one
+// gave its back for that. Write a number of seconds, "limit" and a number of MB (0:
+// no limit), "drop" for every program's at once, or "age" for what no program has run
+// since the last "age".
 static int proc_ish_show_jit_idle(struct proc_entry *UNUSED(e), struct proc_data *buf) {
     struct jit_idle_stats idle;
     unsigned long blocks;
     unsigned long long bytes;
     jit_idle_get(&idle);
     jit_blocks_get(&blocks, &bytes);
-    proc_printf(buf, "%u\nblocks %lu\nbytes %llu\nprograms_dropped %lu\nbytes_dropped %llu\n",
-            idle.after, blocks, bytes, idle.programs, idle.bytes);
+    proc_printf(buf, "%u\nblocks %lu\nbytes %llu\nprograms_dropped %lu\nbytes_dropped %llu\n"
+            "limit %llu\nover_limit %lu\n",
+            idle.after, blocks, bytes, idle.programs, idle.bytes, idle.limit, idle.over);
     return 0;
 }
 static int proc_ish_update_jit_idle(struct proc_entry *UNUSED(e), struct proc_data *d) {
@@ -1598,13 +1601,24 @@ static int proc_ish_update_jit_idle(struct proc_entry *UNUSED(e), struct proc_da
         jit_idle_drop_all();
         return 0;
     }
-    unsigned seconds = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (text[i] < '0' || text[i] > '9' || seconds > 100000)
-            return _EINVAL;
-        seconds = seconds * 10 + (unsigned) (text[i] - '0');
+    if (strcmp(text, "age") == 0) {
+        jit_idle_age_all();
+        return 0;
     }
-    jit_idle_set_after(seconds);
+    bool limit = strncmp(text, "limit ", 6) == 0;
+    size_t i = limit ? 6 : 0;
+    if (i == n)
+        return _EINVAL;
+    unsigned number = 0;
+    for (; i < n; i++) {
+        if (text[i] < '0' || text[i] > '9' || number > 100000)
+            return _EINVAL;
+        number = number * 10 + (unsigned) (text[i] - '0');
+    }
+    if (limit)
+        jit_idle_set_limit((unsigned long long) number << 20);
+    else
+        jit_idle_set_after(number);
     return 0;
 }
 

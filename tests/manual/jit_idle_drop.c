@@ -10,8 +10,11 @@
 //   1. Idle children give theirs back, and work when they are woken.
 //   2. Threads in loops, recursion, calls through pointers and signal handlers,
 //      with children forked beside them, get the right answers while every block
-//      they have is freed under them, some hundreds of times.
-//   3. The file refuses what it does not know.
+//      they have is freed under them, some hundreds of times; and again while only
+//      what they have not run lately is, which leaves them most of it.
+//   3. Programs that are busy, and together have more than the limit, give theirs
+//      back too, and get the right answers; without a limit they keep them.
+//   4. The file refuses what it does not know.
 //
 // Needs root (it writes under /proc); skips on a kernel without the file.
 #define _GNU_SOURCE
@@ -35,9 +38,10 @@
 #define SLEEPERS 4
 #define THREADS 4
 #define DROPS 300
+#define BUSY 8
 
 static long long field(const char *name) {
-    char buf[256];
+    char buf[512];
     int fd = open(IDLE, O_RDONLY);
     if (fd < 0)
         return -1;
@@ -167,8 +171,12 @@ static void *worker(void *arg) {
     return NULL;
 }
 
-static void running(void) {
+static void running(const char *how) {
     pthread_t threads[THREADS];
+    const int dropping = strcmp(how, "drop") == 0;
+    atomic_store(&stop, 0);
+    atomic_store(&wrong, 0);
+    atomic_store(&handled, 0);
     struct sigaction sa = { .sa_handler = on_alarm, .sa_flags = SA_RESTART };
     struct itimerval every = { { 0, 3000 }, { 0, 3000 } }, never = { { 0, 0 }, { 0, 0 } };
     sigaction(SIGALRM, &sa, NULL);
@@ -182,7 +190,7 @@ static void running(void) {
     unsigned long before = atomic_load(&rounds);
     int bad_children = 0, refused = 0;
     for (int i = 0; i < DROPS; i++) {
-        refused += put("drop") != 0;
+        refused += put(how) != 0;
         if (i % 20 == 0) {
             pid_t pid = fork();
             if (pid == 0) {
@@ -200,7 +208,7 @@ static void running(void) {
     atomic_store(&stop, 1);
     for (int i = 0; i < started; i++)
         pthread_join(threads[i], NULL);
-    test_logf("%lu rounds, %lu signals, %lld drops of %lld KB\n", atomic_load(&rounds),
+    test_logf("%s: %lu rounds, %lu signals, %lld drops of %lld KB\n", how, atomic_load(&rounds) - before,
             atomic_load(&handled), field("programs_dropped ") - programs,
             (field("bytes_dropped ") - bytes) / 1024);
     test_check(refused == 0, "%d of %d drops were refused", refused, DROPS);
@@ -211,9 +219,56 @@ static void running(void) {
             atomic_load(&rounds) - before, DROPS);
     test_check(atomic_load(&handled) > 0, "no signal was handled");
     // This process's own, nearly every time.
-    test_check(field("programs_dropped ") - programs >= DROPS / 2,
-            "%d drops took a program's code only %lld times", DROPS,
-            field("programs_dropped ") - programs);
+    if (dropping)
+        test_check(field("programs_dropped ") - programs >= DROPS / 2,
+                "%d drops took a program's code only %lld times", DROPS,
+                field("programs_dropped ") - programs);
+    else
+        test_check(field("bytes_dropped ") > bytes, "nothing was given back in %d times", DROPS);
+}
+
+// ---- 3. more than the limit
+static void over_limit(void) {
+    pid_t pids[BUSY];
+    int go[2], started = 0;
+    if (pipe(go) != 0)
+        return;
+    test_check(put("limit 0") == 0 && field("limit ") == 0, "no limit reads %lld", field("limit "));
+    long long over = field("over_limit ");
+    for (; started < BUSY; started++) {
+        if ((pids[started] = fork()) < 0)
+            break;
+        if (pids[started] == 0) {
+            char c;
+            close(go[1]);
+            fcntl(go[0], F_SETFL, O_NONBLOCK);
+            unsigned bad = 0, n = (unsigned) started;
+            while (read(go[0], &c, 1) < 0) {
+                n = (n + 1) % SEEDS;
+                bad += work(n) != expected[n];
+                usleep(2000);
+            }
+            _exit(bad != 0);
+        }
+    }
+    close(go[0]);
+    test_check(started == BUSY, "started %d busy programs of %d", started, BUSY);
+    sleep(7); // one look at them, and a little
+    test_check(field("over_limit ") == over, "without a limit %lld programs gave their code back",
+            field("over_limit ") - over);
+    test_logf("%d busy programs, %lld KB\n", BUSY, field("bytes ") / 1024);
+    test_check(put("limit 1") == 0 && field("limit ") == 1 << 20, "1 MB reads %lld", field("limit "));
+    int waited = 0;
+    while (field("over_limit ") < over + 2 && waited++ < 40)
+        sleep(1);
+    test_check(field("over_limit ") >= over + 2, "over the limit, code was given back %lld times in %d s",
+            field("over_limit ") - over, waited);
+    close(go[1]);
+    for (int i = 0; i < started; i++) {
+        int status = -1;
+        waitpid(pids[i], &status, 0);
+        test_check(status == 0, "busy program %d: status %#x", i, status);
+    }
 }
 
 int main(int argc, char **argv) {
@@ -229,10 +284,20 @@ int main(int argc, char **argv) {
 
     test_check(put("5\n") == 0 && field(NULL) == 5, "set to 5 s, it reads %lld", field(NULL));
     sleepers();
+    long long limit = field("limit ");
+    test_check(limit >= 0, "no limit in " IDLE);
+    if (limit >= 0) {
+        char value[32];
+        over_limit();
+        snprintf(value, sizeof(value), "limit %lld", limit >> 20);
+        test_check(put(value) == 0 && field("limit ") >> 20 == limit >> 20,
+                "the limit, put back to %lld, reads %lld", limit, field("limit "));
+    }
     alarm(0); // SIGALRM is the timer's from here, and nothing waits without an end
-    running();
+    running("drop");
+    running("age");
 
-    static const char *const bad[] = { "x", "-1", "5s", "99999999999999999999" };
+    static const char *const bad[] = { "x", "-1", "5s", "99999999999999999999", "limit", "limit ", "limit x" };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
         test_check_eq(bad[i], put(bad[i]), EINVAL);
 

@@ -2752,6 +2752,7 @@ void gen_end(struct gen_state *state) {
     block->span = block->addr != ip ? (unsigned) (ip - 1 - block->addr) : 0;
     list_init(&block->chain);
     block->is_jetsam = false;
+    block->age = 0;
     for (int i = 0; i <= 1; i++) {
         list_init(&block->page[i]);
     }

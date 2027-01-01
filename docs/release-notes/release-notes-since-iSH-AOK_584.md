@@ -1,5 +1,13 @@
 # Release Notes Since `builds/iSH-AOK_583`
 
+## New
+
+- **Browsers need much less memory.** AOK-Workstation kept its translation of every piece of
+  code a program had run until that program had been idle for a minute, and a browser never
+  is. LibreWolf with one page open needed 2.6 GB, more than half of it translations it would
+  not use again. They are now kept to a sixteenth of the device's memory, and what is in use
+  stays, so pages load as fast as before. `/proc/ish/jit_idle` shows and sets the limit.
+
 ## Fixed
 
 - **Unmounting while something looks a file up no longer ends the app.** `umount -l`, moving

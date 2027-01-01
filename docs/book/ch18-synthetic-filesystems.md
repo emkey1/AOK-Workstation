@@ -234,7 +234,8 @@ stitched runs Chapter 6 describes: the table's size, then the blocks, runs and
 instructions the translator has stitched since the app started. 580 added two
 about AOK's own memory: `jit_idle`, how many seconds a program may go without
 running before its translated code is given back, and how much has been (write a
-number to set it, `0` for never, `drop` to give all of it back now); and
+number to set it, `0` for never, `drop` to give all of it back now; 584 added
+`limit` and a number of MB, the most that all programs' may come to); and
 `task_structs`, how many processes and threads the kernel holds a structure for,
 a few more than there are for two seconds after some have ended.
 

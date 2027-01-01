@@ -125,6 +125,7 @@ static struct jit_block *jit_block_clone(const struct jit_block *from) {
     }
     list_init(&block->chain);
     block->is_jetsam = false;
+    block->age = 0;
     if (block->patch_ip != 0)
         block->code[block->patch_ip] = (unsigned long) block;
     return block;

@@ -312,11 +312,17 @@ cat /proc/ish/arm64_mops           # 1: arm64 programs are told about FEAT_MOPS
 cat /proc/ish/jit_cache            # 0: translations are not kept across programs (the default)
 cat /proc/ish/jit_idle             # 60: a program that has not run for 60 s gives its translations back (build 580)
 echo drop > /proc/ish/jit_idle     # all of them now, to see what the app is without them
+echo limit 256 > /proc/ish/jit_idle  # programs that are busy give back what they no longer run, above 256 MB (0: never)
 echo 1 > /proc/ish/jit_timing      # zero the counters and start counting
 make -j4                           # ...the workload you are asking about
 cat /proc/ish/jit_timing           # blocks, ns and bytes translated, per guest architecture
 ```
 
+- **`jit_idle` has a limit too.** All translations together are kept to about a
+  sixteenth of the device's memory (192 MB at least, 1 GB at most; the `limit`
+  line, in bytes). Above half of it, a pass every five seconds frees what
+  programs have not run lately, and keeps what they are using. `age` makes one
+  such pass now.
 - **`hle` is on by default.** High-level emulation spots well-known libc
   functions (`memcpy`, `strlen`, `memcmp` and friends) in arm64 and riscv64
   programs by their exact code, and runs each call as one host function rather

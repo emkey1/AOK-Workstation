@@ -448,7 +448,18 @@ Translated code is also given back. A program that has not run for a minute
 loses its blocks, and translates again what it needs when it next runs; when
 memory is short, or the app is off the screen, ten seconds is enough, and once
 the programs that are running lose theirs too. On an idle desktop that is 70 MB
-of the app's size, and that size is what iOS goes by when it ends apps. The
+of the app's size, and that size is what iOS goes by when it ends apps.
+
+A browser is never idle, and that rule did nothing for it. Each of its processes
+translates the same library for itself, and nearly all of what it translates
+runs once, as it starts: LibreWolf with one page open had 4.3 million blocks,
+1.6 GB of the app's 2.6. So all programs together have a limit as well, a
+sixteenth of the device's memory. Above half of it `jit_age_blocks` goes through
+the blocks of the programs with the most, as a kernel's page reclaim goes through
+pages: it counts a pass against each block and undoes the jumps that lead straight
+into it, so that whoever runs it next has to look it up, and the lookup clears the
+count. What still has one at a later pass was not needed, and is freed. A program
+keeps what it uses, and pages load as fast as without a limit. The
 sweep is `kernel/jit_idle.c`, `jit_drop_blocks` does it under the jetsam write
 lock, and `/proc/ish/jit_idle` shows and sets it.
 
