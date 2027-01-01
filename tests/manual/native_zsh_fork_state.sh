@@ -489,6 +489,16 @@ ck direct-missing    "127"  'aok-no-such-command 2>/dev/null; print $?'
 # A pattern without a match is the command's failure, not the end of the script.
 ck nomatch-goes-on   "1"    'cat /nope/* 2>/dev/null; print $?'
 
+# A word with a plain parameter in it, or a lone command in $( ), needs no shell either.
+ck direct-subst      "yes"  'r=$(sh -c "echo \$PPID"); test $r = $$ && echo yes || echo no'
+ck direct-subst-word "yes a b" 'x="a b"; r=$(sh -c "echo \$PPID \$0" "$x"); test "$r" = "$$ a b" && echo yes $x || echo "no $r"'
+ck direct-param      "<a b><7><q>" 'f() { x="a b"; integer n=7; /usr/bin/printf "<%s>" $x "${n}" "$1" | cat }; f q; print'
+ck direct-param-file "in"   'f=/tmp/aokd; /bin/echo in > "$f"; cat < $f; rm -f $f'
+ck direct-param-none "<><c>" 'x=; /usr/bin/printf "<%s>" "$x" $x c | cat; print'
+ck direct-param-once "1 3"  'i=0; r=$(/bin/echo $((++i)) ${z:=3}); /bin/echo $((++i)) | cat > /dev/null; print $((i+1)) ${z:-3}'
+# `time` read zeroes.
+ck time-cpu          "yes"  'TIMEFMT=%U; u=$({ time sh -c "i=0; while [ \$i -lt 30000 ]; do i=\$((i+1)); done" } 2>&1); (( ${u%s} > 0 )) && print yes || print $u'
+
 echo "== what a subshell says of itself =="
 # A command that is only a substitution has its status. Two places collect the child,
 # and one forgot to say so; a child that closes its output first is always that one's.

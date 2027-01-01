@@ -397,8 +397,12 @@ int native_exec_in_place(const char *path, char *const argv[], char *const envp[
     native_exec_land();
 }
 
-int native_waitpid(dword_t pid, int *status_out, int options) {
+int native_wait4(dword_t pid, int *status_out, int options, struct rusage_ *rusage) {
     if (!native_have_task())
         return _EFAULT;
-    return task_wait_child(pid, status_out, options);
+    return task_wait_child(pid, status_out, options, rusage);
+}
+
+int native_waitpid(dword_t pid, int *status_out, int options) {
+    return native_wait4(pid, status_out, options, NULL);
 }

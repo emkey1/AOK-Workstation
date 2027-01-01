@@ -2257,8 +2257,9 @@ dword_t sys_waitid_guest(int_t idtype, pid_t_ id, guest_addr_t info_addr, int_t 
 // parent then blocks in exactly the place a translated one does.
 //
 // pid (dword_t)-1 means "any child", matching waitpid(-1, ...). Returns the
-// reaped pid, or a negative errno.
-int task_wait_child(dword_t pid, int *status_out, int options) {
+// reaped pid, or a negative errno. `rusage`, if given, is the child's and is only
+// written when there is one to report.
+int task_wait_child(dword_t pid, int *status_out, int options, struct rusage_ *rusage) {
     struct siginfo_ info = {};
     // A negative pid other than -1 is a process group, as for wait4: a restored
     // shell waits for its foreground JOB, and a job is a group.
@@ -2277,7 +2278,7 @@ int task_wait_child(dword_t pid, int *status_out, int options) {
     // every such wait. An idle iPad after a restore reported a load of 1.77.
     int err = 0;
     TASK_MAY_BLOCK {
-        err = do_wait(idtype, id, &info, NULL, options | WEXITED_);
+        err = do_wait(idtype, id, &info, rusage, options | WEXITED_);
     }
     if (err < 0)
         return err;

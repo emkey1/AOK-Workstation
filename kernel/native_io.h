@@ -148,6 +148,9 @@ int native_exec_in_place(const char *path, char *const argv[], char *const envp[
 // Wait for a child, blocking where the guest's own wait4 blocks. Returns the
 // reaped pid, or a negative errno.
 int native_waitpid(dword_t pid, int *status_out, int options);
+// The same, and what the child used (kernel/resource.h), written if there was one.
+struct rusage_;
+int native_wait4(dword_t pid, int *status_out, int options, struct rusage_ *rusage);
 
 // printf onto a guest fd. Output longer than the internal buffer is truncated,
 // which is fine for the diagnostics this exists to carry.

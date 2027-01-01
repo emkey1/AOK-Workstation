@@ -300,8 +300,8 @@ static int nlibc_wait_status_to_host(int status) {
     return status;                                  // exited, or continued
 }
 
-pid_t nlibc_waitpid(pid_t pid, int *status, int options) {
-    int res = native_waitpid((dword_t) pid, status, options);
+static pid_t nlibc_wait_usage(pid_t pid, int *status, int options, struct rusage_ *usage) {
+    int res = native_wait4((dword_t) pid, status, options, usage);
     // Interrupted: run the handler BEFORE the caller sees EINTR, which is the
     // order a real delivery has and what native_syscall does for every call it
     // routes. This one calls the kernel directly, so the handler used to wait
@@ -314,6 +314,9 @@ pid_t nlibc_waitpid(pid_t pid, int *status, int options) {
     if (res >= 0 && status != NULL)
         *status = nlibc_wait_status_to_host(*status);
     return res < 0 ? nlibc_fail(res) : res;
+}
+pid_t nlibc_waitpid(pid_t pid, int *status, int options) {
+    return nlibc_wait_usage(pid, status, options, NULL);
 }
 pid_t nlibc_wait(int *status) {
     return nlibc_waitpid(-1, status, 0);
@@ -328,13 +331,32 @@ pid_t nlibc_wait(int *status) {
 // asks Darwin about the app process's children, is told ECHILD forever, and
 // every subshell is reaped by nobody.
 //
-// The rusage is zeroed rather than filled. AOK has no per-task resource
-// accounting to report, and zsh's only use of it is the `time` keyword's
-// user/system breakdown, which would otherwise be uninitialised stack.
+// Linux counts ru_maxrss in kilobytes and Darwin in bytes, and a program built
+// for Darwin divides.
+#ifdef __APPLE__
+#define NLIBC_MAXRSS_UNIT 1024L
+#else
+#define NLIBC_MAXRSS_UNIT 1L
+#endif
+
+// The rusage is what zsh's `time` prints the processor time from. It was zeroes
+// until 2027-01-01, from when AOK counted none for a process.
 pid_t nlibc_wait4(pid_t pid, int *status, int options, struct rusage *rusage) {
-    if (rusage != NULL)
+    struct rusage_ guest = {0};
+    pid_t got = nlibc_wait_usage(pid, status, options, &guest);
+    if (rusage != NULL) {
         memset(rusage, 0, sizeof(*rusage));
-    return nlibc_waitpid(pid, status, options);
+        rusage->ru_utime.tv_sec = guest.utime.sec;
+        rusage->ru_utime.tv_usec = guest.utime.usec;
+        rusage->ru_stime.tv_sec = guest.stime.sec;
+        rusage->ru_stime.tv_usec = guest.stime.usec;
+        rusage->ru_maxrss = guest.maxrss * NLIBC_MAXRSS_UNIT;
+        rusage->ru_minflt = guest.minflt;
+        rusage->ru_majflt = guest.majflt;
+        rusage->ru_nvcsw = guest.nvcsw;
+        rusage->ru_nivcsw = guest.nivcsw;
+    }
+    return got;
 }
 
 pid_t nlibc_wait3(int *status, int options, struct rusage *rusage) {

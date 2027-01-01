@@ -726,7 +726,7 @@ int nlibc_getrusage(int who, void *usage) {
         out->ru_utime.tv_usec = guest.utime.usec;
         out->ru_stime.tv_sec = guest.stime.sec;
         out->ru_stime.tv_usec = guest.stime.usec;
-        out->ru_maxrss = guest.maxrss;
+        out->ru_maxrss = guest.maxrss * NLIBC_MAXRSS_UNIT;
         out->ru_minflt = guest.minflt;
         out->ru_majflt = guest.majflt;
         out->ru_nvcsw = guest.nvcsw;
@@ -739,7 +739,7 @@ int nlibc_getrusage(int who, void *usage) {
         out->ru_utime.tv_usec = guest.utime.usec;
         out->ru_stime.tv_sec = guest.stime.sec;
         out->ru_stime.tv_usec = guest.stime.usec;
-        out->ru_maxrss = guest.maxrss;
+        out->ru_maxrss = guest.maxrss * NLIBC_MAXRSS_UNIT;
         out->ru_minflt = guest.minflt;
         out->ru_majflt = guest.majflt;
         out->ru_nvcsw = guest.nvcsw;

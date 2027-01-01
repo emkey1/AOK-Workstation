@@ -640,8 +640,7 @@ FILE *nlibc_popen(const char *command, const char *mode);
 int nlibc_pclose(FILE *stream);
 pid_t nlibc_waitpid(pid_t pid, int *status, int options);
 pid_t nlibc_wait(int *status);
-/* wait3/wait4: what a native SHELL reaps its children with. The rusage is
- * zeroed -- AOK has no per-task accounting -- but the reaping is real. */
+/* wait3/wait4: what a native SHELL reaps its children with. */
 struct rusage;
 pid_t nlibc_wait3(int *status, int options, struct rusage *rusage);
 pid_t nlibc_wait4(pid_t pid, int *status, int options, struct rusage *rusage);
