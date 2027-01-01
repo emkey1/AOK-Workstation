@@ -156,7 +156,7 @@ wording. That matters because [native-setup.md](native-setup.md) puts them
 ahead of your distro's tools on `PATH`, so package scripts run them too — and
 that page is also where the escape hatches are, if one still differs.
 
-Those that came after build 582 (`cksum`, `column`, `expand`, `factor`, `hexdump`,
+Those that came after build 582 (`cksum`, `column`, `expand`, `factor`, `hd`, `hexdump`,
 `join`, `mktemp`, `nice`, `shuf`, `strings`, `truncate`, `xxd` and others, and `patch`)
 are compared with coreutils 9.4, patch 2.7.6 and util-linux 2.39 in SmallCLUE's own
 `tests/tools.txt`.

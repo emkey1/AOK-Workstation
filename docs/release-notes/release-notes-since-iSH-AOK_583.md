@@ -11,7 +11,7 @@
   used to wait behind an Allow or Block question each time. File transfers sent the same
   way are refused, with a notice. See `/AOK/docs/terminal-images.md`.
 - **More built-in commands**: `arch`, `cksum`, `column`, `expand`, `factor`, `groups`,
-  `hexdump`, `join`, `mktemp`, `nice`, `nproc`, `sha224sum`, `sha384sum`, `sha512sum`, `shuf`,
+  `hd`, `hexdump`, `join`, `mktemp`, `nice`, `nproc`, `sha224sum`, `sha384sum`, `sha512sum`, `shuf`,
   `strings`, `sync`, `truncate`, `tsort`, `unexpand`, `uuidgen` and `xxd`. `patch` has `-R`,
   `--dry-run` and its other usual options, and reads git's diffs. `hexdump` takes formats of
   your own with `-e` and `-f`, as the one in util-linux does.
