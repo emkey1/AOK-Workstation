@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "kernel/calls.h"
@@ -80,13 +81,9 @@ struct aok_fpath {
     size_t n;
 };
 
-static void aok_fpath_add(struct aok_fpath *b, const char *dir) {
-    struct stat st;
-    size_t len;
+static void aok_fpath_add_known(struct aok_fpath *b, const char *dir) {
+    const size_t len = strlen(dir);
 
-    if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode))
-        return;
-    len = strlen(dir);
     if (b->n + len + 2 > sizeof(b->s))
         return;
     if (b->n)
@@ -96,19 +93,81 @@ static void aok_fpath_add(struct aok_fpath *b, const char *dir) {
     b->s[b->n] = '\0';
 }
 
+static void aok_fpath_add(struct aok_fpath *b, const char *dir) {
+    struct stat st;
+
+    if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode))
+        aok_fpath_add_known(b, dir);
+}
+
+// A tree as it was found: its directories, and what each was when it was listed.
+// Finding them means reading every one, a couple of thousand names to learn which
+// few are directories, and that was four fifths of the time a shell took to start.
+// A directory that has the same number and the same time has the same names in it, so
+// a later shell asks that of each and reads none.
+#ifdef __APPLE__
+#define aok_st_mtim st_mtimespec
+#else
+#define aok_st_mtim st_mtim
+#endif
+#define AOK_FPATH_DIRS 64
+#define AOK_FPATH_TREES 4
+
+struct aok_fpath_tree {
+    unsigned count;             // 0 for none
+    bool whole;                 // all of it fitted, and none of it is too new to go by
+    size_t used;
+    struct {
+        uint64_t dev, ino;
+        int64_t sec, nsec;
+        unsigned name;
+    } dirs[AOK_FPATH_DIRS];
+    char names[4096];
+};
+
+// The app's, whichever shell found them. A root of its own (a chroot, a container)
+// has its own numbers, and takes a place of its own.
+static struct aok_fpath_tree aok_fpath_trees[AOK_FPATH_TREES];
+static unsigned aok_fpath_next_tree;
+static lock_t aok_fpath_lock = LOCK_INITIALIZER;
+
+static bool aok_fpath_same(const struct aok_fpath_tree *t, unsigned i, const struct stat *st) {
+    return S_ISDIR(st->st_mode) && t->dirs[i].dev == (uint64_t) st->st_dev && t->dirs[i].ino == (uint64_t) st->st_ino &&
+        t->dirs[i].sec == (int64_t) st->aok_st_mtim.tv_sec && t->dirs[i].nsec == (int64_t) st->aok_st_mtim.tv_nsec;
+}
+
 // The tree and everything under it. Debian puts completions two levels down
 // (functions/Completion/Unix), and fpath has to name each directory -- zsh does
 // not search recursively at lookup time.
-static void aok_fpath_add_tree(struct aok_fpath *b, const char *root, int depth) {
+static void aok_fpath_find_tree(struct aok_fpath_tree *t, const char *root, const struct stat *st, int depth) {
     DIR *d;
     struct dirent *e;
+    const size_t len = strlen(root) + 1;
 
-    aok_fpath_add(b, root);
-    if (depth <= 0 || !(d = opendir(root)))
+    if (t->count == AOK_FPATH_DIRS || t->used + len > sizeof(t->names)) {
+        t->whole = false;
         return;
+    }
+    // (Written to again within its clock's tick, it would look the same.)
+    if (time(NULL) - st->aok_st_mtim.tv_sec < 2)
+        t->whole = false;
+    t->dirs[t->count].dev = st->st_dev;
+    t->dirs[t->count].ino = st->st_ino;
+    t->dirs[t->count].sec = st->aok_st_mtim.tv_sec;
+    t->dirs[t->count].nsec = st->aok_st_mtim.tv_nsec;
+    t->dirs[t->count].name = (unsigned) t->used;
+    memcpy(t->names + t->used, root, len);
+    t->used += len;
+    t->count++;
+    if (depth <= 0)
+        return;
+    if (!(d = opendir(root))) {
+        t->whole = false;   // (someone else may be let in)
+        return;
+    }
     while ((e = readdir(d)) != NULL) {
         char sub[1024];
-        struct stat st;
+        struct stat sub_st;
 
         if (e->d_name[0] == '.')   // skips . and .. as well as dotfiles
             continue;
@@ -116,11 +175,49 @@ static void aok_fpath_add_tree(struct aok_fpath *b, const char *root, int depth)
             continue;
         if (snprintf(sub, sizeof(sub), "%s/%s", root, e->d_name) >= (int) sizeof(sub))
             continue;
-        if (stat(sub, &st) != 0 || !S_ISDIR(st.st_mode))
+        if (stat(sub, &sub_st) != 0 || !S_ISDIR(sub_st.st_mode))
             continue;
-        aok_fpath_add_tree(b, sub, depth - 1);
+        aok_fpath_find_tree(t, sub, &sub_st, depth - 1);
     }
     closedir(d);
+}
+
+static void aok_fpath_add_tree(struct aok_fpath *b, const char *root, int depth) {
+    struct aok_fpath_tree t;
+    struct stat st;
+    unsigned slot, i;
+
+    if (stat(root, &st) != 0 || !S_ISDIR(st.st_mode))
+        return;
+    // Copied out, and asked about with the lock let go: every question below is a
+    // system call, and the shell can be killed in one.
+    t.count = 0;
+    lock(&aok_fpath_lock, 0);
+    for (slot = 0; slot < AOK_FPATH_TREES; slot++) {
+        const struct aok_fpath_tree *kept = &aok_fpath_trees[slot];
+        if (kept->count != 0 && strcmp(kept->names, root) == 0 && aok_fpath_same(kept, 0, &st)) {
+            t = *kept;
+            break;
+        }
+    }
+    unlock(&aok_fpath_lock);
+    for (i = 1; i < t.count; i++)
+        if (stat(t.names + t.dirs[i].name, &st) != 0 || !aok_fpath_same(&t, i, &st))
+            break;
+    if (t.count == 0 || i < t.count) {
+        if (stat(root, &st) != 0 || !S_ISDIR(st.st_mode))
+            return;
+        memset(&t, 0, sizeof(t));
+        t.whole = true;
+        aok_fpath_find_tree(&t, root, &st, depth);
+        if (t.whole) {
+            lock(&aok_fpath_lock, 0);
+            aok_fpath_trees[slot < AOK_FPATH_TREES ? slot : aok_fpath_next_tree++ % AOK_FPATH_TREES] = t;
+            unlock(&aok_fpath_lock);
+        }
+    }
+    for (i = 0; i < t.count; i++)
+        aok_fpath_add_known(b, t.names + t.dirs[i].name);
 }
 
 static void aok_zsh_set_fpath(void) {
