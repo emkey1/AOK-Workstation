@@ -1631,6 +1631,19 @@ static const uint32_t kKeysymRight = 0xFF53;
     bar.translatesAutoresizingMaskIntoConstraints = YES;
     bar.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
+    // An opaque band behind the keys. UIInputView's own background lets the
+    // desktop show through, and the dark appearance's keys are only 30% white:
+    // over a light window their white text all but disappeared. It is a subview
+    // rather than the bar's backgroundColor, which the keyboard material covers.
+    // Chosen once, like the keys' own appearance, so the two always match.
+    UIView *band = [[UIView alloc] initWithFrame:bar.bounds];
+    band.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    band.userInteractionEnabled = NO;
+    band.backgroundColor = UserPreferences.shared.keyboardAppearance == UIKeyboardAppearanceLight
+        ? [UIColor colorWithRed:209/255. green:212/255. blue:217/255. alpha:1]
+        : [UIColor colorWithWhite:0.11 alpha:1]; // as DisplayViewController's own strip
+    [bar addSubview:band];
+
     UIStackView *stack = [self _buildAccessoryKeyStack];
     [bar addSubview:stack];
     // Pinned to the input view's safe-area guide so the keys stay clear of the home
