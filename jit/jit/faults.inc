@@ -272,6 +272,10 @@ static void *jit_uctx_pc(void *uctx) {
 #elif defined(__x86_64__)
     return (void *) (uintptr_t) uc->uc_mcontext->__ss.__rip;
 #endif
+#elif defined(__linux__) && defined(__aarch64__)
+    return (void *) (uintptr_t) ((ucontext_t *) uctx)->uc_mcontext.pc;
+#elif defined(__linux__) && defined(__x86_64__)
+    return (void *) (uintptr_t) ((ucontext_t *) uctx)->uc_mcontext.gregs[REG_RIP];
 #endif
     return NULL;
 }
