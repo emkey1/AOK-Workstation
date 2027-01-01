@@ -192,6 +192,20 @@ static void deadline_wake_disarm(struct deadline_wake *w) {
 }
 #endif
 
+#if __linux__
+// The clock a wait's deadline is on is the wait's to name, not the cond's: one
+// from COND_INITIALIZER is on CLOCK_REALTIME and cannot say otherwise, and a
+// time since boot read on that clock is a date in 1970. Every capped futex wait
+// ended at once for it, and an idle thread used a third of a CPU.
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 30)
+#define COND_CLOCKWAIT 1
+#define COND_CLOCK CLOCK_MONOTONIC
+#else
+#define COND_CLOCKWAIT 0
+#define COND_CLOCK CLOCK_REALTIME
+#endif
+#endif
+
 // `precise`: the timeout is the caller's own deadline, not one of wait_for's
 // slices, so it is worth keeping on time.
 static int cond_wait_with_optional_timeout(cond_t *cond, lock_t *lock, struct timespec *timeout,
@@ -204,9 +218,13 @@ static int cond_wait_with_optional_timeout(cond_t *cond, lock_t *lock, struct ti
 #if __linux__
     (void) precise;
     struct timespec abs_timeout;
-    clock_gettime(CLOCK_MONOTONIC, &abs_timeout);
+    clock_gettime(COND_CLOCK, &abs_timeout);
     abs_timeout = timespec_add_local(abs_timeout, *timeout);
+#if COND_CLOCKWAIT
+    return pthread_cond_clockwait(&cond->cond, &lock->m, COND_CLOCK, &abs_timeout);
+#else
     return pthread_cond_timedwait(&cond->cond, &lock->m, &abs_timeout);
+#endif
 #elif __APPLE__
     struct deadline_wake *w = NULL;
     struct timespec deadline;
@@ -232,9 +250,6 @@ static int cond_wait_with_optional_timeout(cond_t *cond, lock_t *lock, struct ti
 void cond_init(cond_t *cond) {
     pthread_condattr_t cond_attr;
     pthread_condattr_init(&cond_attr);
-#if __linux__
-    pthread_condattr_setclock(&cond_attr, CLOCK_MONOTONIC);
-#endif
     pthread_cond_init(&cond->cond, &cond_attr);
     pthread_condattr_destroy(&cond_attr); // Clean up the condition variable attribute
 
