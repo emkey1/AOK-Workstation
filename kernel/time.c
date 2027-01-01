@@ -2325,6 +2325,18 @@ int_t sys_timer_getoverrun(dword_t timer_id) {
     return overrun;
 }
 
+// How long from `now` to the absolute time a timer was given. Zero is not a
+// time but the request to stop the timer, whatever the flags say, and a
+// deadline that is exactly now has passed: it must not come out as that zero.
+static struct timespec timer_abs_to_delay(struct timespec deadline, struct timespec now) {
+    if (timespec_is_zero(deadline))
+        return deadline;
+    struct timespec delay = timespec_subtract(deadline, now);
+    if (timespec_is_zero(delay))
+        delay = (struct timespec) {.tv_sec = -1, .tv_nsec = 999999999};
+    return delay;
+}
+
 static int_t sys_timer_settime_common(dword_t timer_id, int_t flags, guest_addr_t new_value_addr,
         guest_addr_t old_value_addr,
         bool time64) {
@@ -2373,7 +2385,7 @@ static int_t sys_timer_settime_common(dword_t timer_id, int_t flags, guest_addr_
             ? posix_timer_process_cpu_ts(current->group)
             : thread_cpu ? thread_now
             : guest_clock_now(timer->clock, timer->timer->clockid);
-        spec.value = timespec_subtract(spec.value, now);
+        spec.value = timer_abs_to_delay(spec.value, now);
     }
     // Remembered because the arming itself is not: see posix_timer.abstime.
     timer->abstime = (flags & TIMER_ABSTIME_) != 0;
@@ -2543,7 +2555,7 @@ static int_t sys_timerfd_settime_common(fd_t f, int_t flags, guest_addr_t new_va
         // Guest deadline minus guest now. See clock_nanosleep above.
         struct timespec now = guest_clock_now(fd->timerfd.clock,
                                               fd->timerfd.timer->clockid);
-        spec.value = timespec_subtract(spec.value, now);
+        spec.value = timer_abs_to_delay(spec.value, now);
     }
 
     lock(&fd->lock, 0);

@@ -19,11 +19,16 @@
 // epoll level-triggered, and O_NONBLOCK read -> EAGAIN); re-arm also clears
 // stale readiness and the new arm still fires; read path still consumes
 // normally. Also passes on real Linux.
+//
+// And zero stops the timer with TFD_TIMER_ABSTIME/TIMER_ABSTIME too. AOK took
+// it for a time long past and fired at once, which kept Darling's server
+// (darlingserver) firing and stopping its timer for ever.
 #define _GNU_SOURCE
 
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +73,50 @@ static void disarm(int fd) {
         perror("timerfd_settime disarm");
         exit(2);
     }
+}
+
+static void check_absolute_zero(clockid_t clock, const char *name) {
+    struct itimerspec zero = {0}, later = {.it_value = {.tv_sec = 100}}, past = {.it_value = {.tv_nsec = 1}}, left;
+    char what[96];
+    int fd = timerfd_create(clock, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (fd < 0) {
+        perror("timerfd_create");
+        exit(2);
+    }
+    timerfd_settime(fd, TFD_TIMER_ABSTIME, &zero, NULL);
+    snprintf(what, sizeof(what), "%s: absolute zero leaves a new timerfd stopped", name);
+    check(!poll_readable(fd, 30), what);
+    timerfd_settime(fd, 0, &later, NULL);
+    timerfd_settime(fd, TFD_TIMER_ABSTIME, &zero, NULL);
+    timerfd_gettime(fd, &left);
+    snprintf(what, sizeof(what), "%s: absolute zero stops an armed timerfd", name);
+    check(!poll_readable(fd, 30) && left.it_value.tv_sec == 0 && left.it_value.tv_nsec == 0, what);
+    timerfd_settime(fd, TFD_TIMER_ABSTIME, &past, NULL);
+    snprintf(what, sizeof(what), "%s: an absolute time long past fires at once", name);
+    check(poll_readable(fd, 2000), what);
+    close(fd);
+
+    timer_t timer;
+    struct sigevent sev = {.sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR1};
+    struct timespec wait = {.tv_nsec = 30000000}, longer = {.tv_sec = 2};
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &set, NULL);
+    if (timer_create(clock, &sev, &timer) != 0) {
+        perror("timer_create");
+        exit(2);
+    }
+    timer_settime(timer, 0, &later, NULL);
+    timer_settime(timer, TIMER_ABSTIME, &zero, NULL);
+    timer_gettime(timer, &left);
+    snprintf(what, sizeof(what), "%s: absolute zero stops a POSIX timer", name);
+    check(sigtimedwait(&set, NULL, &wait) == -1 && errno == EAGAIN &&
+            left.it_value.tv_sec == 0 && left.it_value.tv_nsec == 0, what);
+    timer_settime(timer, TIMER_ABSTIME, &past, NULL);
+    snprintf(what, sizeof(what), "%s: a POSIX timer set to a time long past fires at once", name);
+    check(sigtimedwait(&set, NULL, &longer) == SIGUSR1, what);
+    timer_delete(timer);
 }
 
 int main(int argc, char **argv) {
@@ -122,5 +171,7 @@ int main(int argc, char **argv) {
 
     close(ep);
     close(fd);
+    check_absolute_zero(CLOCK_MONOTONIC, "CLOCK_MONOTONIC");
+    check_absolute_zero(CLOCK_REALTIME, "CLOCK_REALTIME");
     return finish_suite("timerfd_settime_readiness");
 }
