@@ -100,23 +100,50 @@ static size_t iovec_reach(const struct guest_iovec_ *iovec, unsigned count, size
     return reach;
 }
 
-// How much to ask `fd_no` for, or EFAULT.
-static ssize_t read_room(fd_t fd_no, const struct guest_iovec_ *iovec, unsigned count, size_t size) {
+// The same of a pipe, when not all of the buffer is there. Like any read of it this
+// waits for something to come, or says EAGAIN, or 0 at the end: EFAULT is for the copy.
+// A packet is read whole or not at all, as what is not taken of one is thrown away.
+static ssize_t read_room_pipe(struct fd *fd, size_t size, size_t reach) {
+    struct fifo_file *fifo = fifo_of(fd);
+    char byte;
+    ssize_t there;
+    TASK_MAY_BLOCK {
+        there = fifo != NULL ? fifo_file_look(fifo, fd, &byte, 1, true) :
+            realfs_pipe_look(fd, &byte, 1, !(fd->flags & O_NONBLOCK_));
+    }
+    if (there <= 0)
+        return signal_restart_or_eintr((int_t) there);
+    bool packet = false;
+    size_t run = fifo != NULL ? fifo_file_run(fifo, 0, &packet) : 0;
+    if (reach == 0 || (packet && (run < size ? run : size) > reach))
+        return _EFAULT;
+    return (ssize_t) reach;
+}
+
+// How much to ask `fd_no` for, or EFAULT; 0 is for a pipe's end too. `at` is for a read
+// at a place, which a pipe or a socket has none of, as it goes on to say.
+static ssize_t read_room(fd_t fd_no, const struct guest_iovec_ *iovec, unsigned count, size_t size, bool at) {
     struct fd *fd = f_get_io(fd_no);
     if (fd == NULL || size == 0)
         return size;
     bool queue = S_ISFIFO(fd->type) || (S_ISSOCK(fd->type) && fd->socket.type == SOCK_STREAM_);
     if (!queue && !S_ISREG(fd->type) && !S_ISBLK(fd->type) && !S_ISCHR(fd->type))
         return size;
+    if (queue && at)
+        return size;
     size_t reach = iovec_reach(iovec, count, size, true);
+    if (reach < size && S_ISFIFO(fd->type))
+        return read_room_pipe(fd, size, reach);
     // (A socket waits first, and may be at its end: sys_recvfrom_common.)
     if (reach == 0 && S_ISSOCK(fd->type) && queue) {
         while (iovec->len == 0)
             iovec++;
         return sys_recvfrom_guest(fd_no, iovec->base, 1, 0, 0, 0);
     }
+    // At the end of a file it is still 0. A terminal loses what was read of it and not
+    // delivered, on Linux too, which reads 64 bytes of it at a time.
     if (reach == 0)
-        return queue ? _EFAULT : (ssize_t) size;  // at the end of a file it is still 0
+        return fd_tty(fd) != NULL && size > 64 ? 64 : (ssize_t) size;
     return reach;
 }
 
@@ -147,7 +174,7 @@ static dword_t sys_read_common(fd_t fd_no, guest_addr_t buf_addr, dword_t size) 
     STRACE("read(%d, %#llx, %d)", fd_no, (unsigned long long) buf_addr, size);
     if (size > MAX_RW_COUNT)
         size = MAX_RW_COUNT;
-    ssize_t room = read_room(fd_no, &(struct guest_iovec_) {buf_addr, size}, 1, size);
+    ssize_t room = read_room(fd_no, &(struct guest_iovec_) {buf_addr, size}, 1, size, false);
     if (room < 0)
         return (dword_t) room;
     size = (dword_t) room;
@@ -450,7 +477,7 @@ static dword_t sys_readv_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t iov
     if (IS_ERR(iovec))
         return PTR_ERR(iovec);
     size_t io_size = iovec_size(iovec, iovec_count);
-    ssize_t room = read_room(fd_no, iovec, iovec_count, io_size);
+    ssize_t room = read_room(fd_no, iovec, iovec_count, io_size, false);
     if (room < 0) {
         free(iovec);
         return (dword_t) room;
@@ -674,7 +701,7 @@ static dword_t sys_preadv_common(fd_t fd_no, guest_addr_t iovec_addr, dword_t io
         res = _EBADF;
         goto out;
     }
-    if ((res = read_room(fd_no, iovec, iovec_count, io_size)) < 0)
+    if ((res = read_room(fd_no, iovec, iovec_count, io_size, true)) < 0)
         goto out;
     io_size = (size_t) res;
     if ((res = fanotify_ask(fd, FAN_ACCESS_PERM_)) < 0)
@@ -942,7 +969,7 @@ dword_t sys_pread_guest(fd_t f, guest_addr_t buf_addr, dword_t size, off_t_ off)
     struct fd *fd = f_get_io(f);
     if (fd == NULL || fd_only_for(fd, O_WRONLY_))
         return _EBADF;
-    ssize_t room = read_room(f, &(struct guest_iovec_) {buf_addr, size}, 1, size);
+    ssize_t room = read_room(f, &(struct guest_iovec_) {buf_addr, size}, 1, size, true);
     if (room < 0)
         return (dword_t) room;
     size = (dword_t) room;

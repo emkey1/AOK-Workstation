@@ -803,8 +803,19 @@ int user_read_struct(guest_addr_t addr, void *buf, size_t known, size_t min, qwo
 static bool page_reached(struct mem *mem, page_t page, bool write) {
     unsigned want = write ? P_WRITE : P_READ;
     struct pt_entry *entry = mem_pt(mem, page);
-    if (entry != NULL)
-        return entry->flags & want;
+    if (entry != NULL) {
+        if (!(entry->flags & want))
+            return false;
+        // A page of a file may have none of the file behind it, and a copy to it then
+        // fails for all its flags say. Only touching it tells. (Not by a forced read,
+        // which secret memory refuses: any access the flags give will do for MEM_READ.)
+        if (entry->flags & P_ANONYMOUS)
+            return true;
+        char byte;
+        bool may_fault = false;
+        const char *ptr = mem_ptr_may_fault(mem, (guest_addr_t) page << PAGE_BITS, MEM_READ, &may_fault);
+        return ptr != NULL && (!may_fault || host_copy_from_guest(&byte, ptr, 1));
+    }
     struct mem_lazy_map *lazy = mem_lazy_find(mem, page);
     if (lazy != NULL)
         return lazy->flags & want;

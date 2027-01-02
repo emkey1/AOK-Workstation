@@ -258,6 +258,101 @@ static void test_nowhere(enum kind kind) {
     }
 }
 
+// A pipe likewise, by read and readv.
+static long get_nowhere(char *to, int vector) {
+    struct iovec iov[2] = {{mem, 0}, {to, 300}};
+    errno = 0;
+    return vector ? readv(in, iov, 2) : read(in, to, 300);
+}
+
+static void test_pipe_nowhere(void) {
+    for (int vector = 0; vector < 2; vector++) {
+        open_kind(PIPE);
+        fcntl(in, F_SETFL, O_NONBLOCK);
+        long got = get_nowhere(nowhere, vector);
+        check(got == -1 && errno == EAGAIN, "nothing there and nowhere to put it", PIPE, vector, got, 0);
+        fcntl(in, F_SETFL, 0);
+        pid_t pid = fork();
+        if (pid == 0) {
+            usleep(100000);
+            write(out, big, 300);
+            _exit(0);
+        }
+        got = get_nowhere(nowhere, vector);
+        int err = errno;
+        long rest = left(PIPE);
+        errno = err;
+        check(got == -1 && err == EFAULT && rest == 300, "waited for and nowhere to put it", PIPE, vector, got, rest);
+        waitpid(pid, NULL, 0);
+        errno = 0;
+        got = pread(in, nowhere, 300, 0);
+        check(got == -1 && errno == ESPIPE, "pread and nowhere to put it", PIPE, vector, got, 0);
+        close(out);
+        fcntl(in, F_SETFL, 0);
+        got = get_nowhere(nowhere, vector);
+        check(got == 0, "at the end and nowhere to put it", PIPE, vector, got, 0);
+        close(in);
+    }
+}
+
+// A packet is handed over or stays: half of it is not read and the rest thrown away.
+static void test_packet(void) {
+    int ends[2];
+    for (int vector = 0; vector < 2; vector++) {
+        for (int room = 0; room <= 100; room += 100) {
+            if (pipe2(ends, O_DIRECT) != 0)
+                return;
+            in = ends[0];
+            out = ends[1];
+            write(out, big, 300);
+            write(out, big, 50);
+            long got = get_nowhere(mem + 2 * PAGE - room, vector);
+            int err = errno;
+            long first = read(in, drop, sizeof(drop)), second = read(in, drop, sizeof(drop));
+            errno = err;
+            check(got == -1 && err == EFAULT && first == 300 && second == 50, "packet", PIPE, room, got, first);
+            // One that fits does, whatever else of the buffer is not there.
+            write(out, big, 50);
+            got = get_nowhere(mem + 2 * PAGE - 100, vector);
+            check(got == 50, "packet that fits", PIPE, room, got, 0);
+            close_kind();
+        }
+    }
+}
+
+// A page mapped from past the end of a file may be written by its flags, and not in fact.
+static void test_past_eof(enum kind kind) {
+    enum { MAPPED = 256 * 1024, THERE = 64 * 1024 };    // more than a host's page each
+    char name[] = "/tmp/copy_short.XXXXXX";
+    int fd = mkstemp(name);
+    unlink(name);
+    ftruncate(fd, THERE);
+    char *file = mmap(NULL, MAPPED, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (file == MAP_FAILED) {
+        check(0, "mapping a file", kind, 0, -1, 0);
+        return;
+    }
+    for (int room = 0; room <= 100; room += 100) {
+        for (int vector = 0; vector < 2; vector++) {
+            if (open_kind(kind) != 0)
+                break;
+            write(out, big, 300);
+            if (kind == FILE_)
+                lseek(in, 0, SEEK_SET);
+            long got = get_nowhere(file + THERE - room, vector);
+            int err = errno;
+            long rest = left(kind);
+            errno = err;
+            check(room == 0 ? got == -1 && err == EFAULT : (got == -1 && err == EFAULT) || (got > 0 && got <= room),
+                  "read past the end of a file", kind, room, got, rest);
+            check((got < 0 ? 0 : got) + rest == 300, "read past the end of a file loses nothing", kind, room, got, rest);
+            close_kind();
+        }
+    }
+    munmap(file, MAPPED);
+}
+
 static void test_port_0(void) {
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -282,6 +377,7 @@ int main(int argc, char **argv) {
         test_reads(TCP);
         test_recv(TCP);
         test_nowhere(TCP);
+        test_past_eof(TCP);
         test_port_0();
     }
     for (enum kind kind = 0; kind < KINDS; kind++) {
@@ -292,6 +388,11 @@ int main(int argc, char **argv) {
     }
     test_recv(STREAM);
     test_nowhere(STREAM);
+    test_pipe_nowhere();
+    test_packet();
+    test_past_eof(FILE_);
+    test_past_eof(PIPE);
+    test_past_eof(STREAM);
     test_read_only();
     return finish_suite("copy_short");
 }

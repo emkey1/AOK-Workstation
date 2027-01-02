@@ -1213,13 +1213,6 @@ the page as protected as it was", through `mem_host_copy`, which now makes the
 same guarded copy.) `tests/manual/syscall_page_past_eof.c` takes every route,
 each beside a control inside the file. What is left:
 
-**A `read(2)` that faults has already consumed its data.** AOK reads into a
-kernel buffer and then copies it out, so when the copy faults the bytes are
-already gone -- from a pipe, or past a file's offset. Linux copies first and
-consumes only what it copied: after `read(pipe, bad, 16)` fails EFAULT, the next
-read on Linux returns the 16 bytes, and on AOK it returns EAGAIN (measured on
-camd and alpine-arm64-test). Any bad buffer does it, not only a page past EOF.
-
 **On device, a store into the host page that holds EOF.** kernel/exec.c's
 split_tail comment records APFS failing the copy-on-write page-in of a host page
 that straddles EOF, on iOS. A syscall's copy into such a page is guarded like

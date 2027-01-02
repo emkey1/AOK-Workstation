@@ -17,3 +17,7 @@
 - **The `pivot_root` command works in a shell script.** It moves every process that was at
   the old root, as Linux does, so the script is at the new root afterwards and can unmount
   the old one. Before, only the command itself moved.
+- **A failed `read` no longer loses what was in a pipe or socket.** Reading into memory that
+  is not there left the data to be read again, except when the memory was a file's mapping
+  past the file's end, or only part of a packet fitted. And a pipe with nothing in it is now
+  waited for, or says that it is empty or at its end, before the memory is looked at.
