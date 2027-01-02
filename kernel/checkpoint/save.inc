@@ -596,6 +596,7 @@ struct ckpt_emit_ctx {
     bool probed_readable;
     // The group being gathered: CKPT_PAGE_GROUP pages.
     char *group;
+    struct mem_look look;
 };
 
 static int ckpt_emit_reservation(void *vctx, page_t start, pages_t pages, unsigned flags) {
@@ -639,11 +640,19 @@ static int ckpt_emit_map(void *vctx, page_t start, pages_t pages, unsigned flags
     uint64_t present = 0;
     for (pages_t i = 0; i < pages && c->w->err == 0; i++) {
         guest_addr_t addr = ((guest_addr_t) (start + i)) << PAGE_BITS;
-        // MEM_READ, so a page the pager has evicted is faulted back in rather
-        // than written out as a hole. That is the whole point of taking the
-        // checkpoint through the ordinary read path: swap is not a second
-        // place the image has to look.
-        const char *p = mem_ptr(c->mem, addr, MEM_READ);
+        // Looked at and not read as the guest would: a save comes as the app
+        // leaves the screen, and brought back every page that was out, and gave
+        // one of zeros to all that was mapped and never used. A page whose
+        // protection was taken away is saved as well. The guest may give it back,
+        // and finds there what it left.
+        const char *p;
+        int err = mem_page_look(c->mem, start + i, &c->look, &p);
+        if (err < 0) {
+            ckpt_refuse("pid %d: the swapped-out page at %#llx could not be read (%d)",
+                        current->pid, (unsigned long long) addr, err);
+            c->w->err = err;
+            break;
+        }
         // And a page of a FILE mapping may have no file behind it at all,
         // which only the kernel can say without faulting. Anonymous memory
         // always has host memory behind it, so it is not asked about -- which
@@ -668,12 +677,8 @@ static int ckpt_emit_map(void *vctx, page_t start, pages_t pages, unsigned flags
                 past_eof++;
             }
         }
-        // A PROT_NONE guard page is mapped and unreadable, and that is
-        // normal rather than an error -- a stack guard, or the gap
-        // pthreads leaves. It comes back as zeroes; the flags travel
-        // separately and put the protection back.
-        //
-        // So is a file page with no file behind it. The guest cannot read
+        // A file page with no file behind it is mapped and unreadable, and
+        // that is normal rather than an error. The guest cannot read
         // it either (it would take SIGBUS), and a restored mapping is
         // anonymous memory, so it comes back as zeroes -- which is what
         // Linux writes for such a page in a core dump.

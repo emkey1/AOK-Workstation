@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-957 C programs in `tests/manual/`, of which **888 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+958 C programs in `tests/manual/`, of which **888 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -95,6 +95,7 @@ does not say what it is for.
 | `checkpoint_landlock.c` | — | checkpoint_landlock.c -- a Landlock sandbox across a checkpoint. Driven by checkpoint_landlock.sh: it needs ISH_GUEST_CHECKPOINT=1, and its second... |
 | `checkpoint_lazy_reservation.c` | yes | checkpoint_lazy_reservation.c -- reserved address space across a checkpoint. |
 | `checkpoint_links.c` | — | The links and the packet-filter rules of the machine's own network come back from a checkpoint: a bridge with a veth in it, the veth's other end,... |
+| `checkpoint_memory.c` | — | checkpoint_memory.c -- a save reads memory without using any. Driven by checkpoint_memory.sh: it needs ISH_GUEST_CHECKPOINT=1 and compressed... |
 | `checkpoint_mounts.c` | — | Mounts and chroots after a checkpoint and a restore; run by checkpoint_mounts.sh. Every check is made twice, before the save (so what is expected... |
 | `checkpoint_namespaces.c` | — | Containers after a checkpoint and a restore: processes in namespaces of their own, with everything that is in one. Run by... |
 | `checkpoint_overlap.c` | — | checkpoint_overlap.c -- helper for checkpoint_overlap.sh: memory an image has to carry intact, while threads and processes die as fast as they... |

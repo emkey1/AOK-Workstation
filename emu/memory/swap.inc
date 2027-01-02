@@ -1029,6 +1029,66 @@ int swap_fault_page(struct mem *mem, page_t page) {
     return err;
 }
 
+// Does the host hold nothing for private anonymous memory at `p`? swap_frame_is_empty,
+// asked for a stretch at a time, as a save asks it of all there is.
+static bool mem_look_is_empty(struct mem_look *look, const struct data *data, const char *p) {
+#if defined(__APPLE__)
+    uintptr_t at = (uintptr_t) p & ~(uintptr_t) (real_page_size - 1);
+    if (at < look->held_from || at >= look->held_to) {
+        uintptr_t end = (uintptr_t) data->data + data->size;
+        if (end - at > sizeof(look->held) * real_page_size)
+            end = at + sizeof(look->held) * real_page_size;
+        look->held_from = look->held_to = 0;
+        if (mincore((void *) at, end - at, look->held) != 0)
+            return false;       // cannot say
+        look->held_from = at;
+        look->held_to = end;
+    }
+    return !(look->held[(at - look->held_from) / real_page_size] & (MINCORE_INCORE | MINCORE_PAGED_OUT));
+#else
+    (void) look; (void) data; (void) p;
+    return false;
+#endif
+}
+
+int mem_page_look(struct mem *mem, page_t page, struct mem_look *look, const char **out) {
+    *out = NULL;
+    struct pt_entry *pt = mem_pt(mem, page);
+    if (pt == NULL || pt->data->data == NULL)
+        return 0;
+    struct data *data = pt->data;
+    const char *host = (const char *) data->data + pt->offset;
+    size_t frame = swap_frame_size(), f = pt->offset / frame;
+    if (data->frame_slot != NULL) {
+        // The frame is asked, not the entry (swap_fault_page_locked).
+        pthread_mutex_t *fl = swap_frame_lock_for(data, f);
+        pthread_mutex_lock(fl);
+        uint32_t slot = atomic_load_explicit(&data->frame_slot[f], memory_order_acquire);
+        int err = 0;
+        if (slot != SWAP_SLOT_NONE && (look->data != data || look->index != f)) {
+            look->data = NULL;
+            err = swap_slot_read(slot, look->frame, frame);
+            if (err == 0) {
+                look->data = data;
+                look->index = f;
+            }
+        }
+        pthread_mutex_unlock(fl);
+        if (err < 0)
+            return err;
+        if (slot != SWAP_SLOT_NONE) {
+            *out = look->frame + pt->offset % frame;
+            return 0;
+        }
+    }
+    if ((pt->flags & (P_ANONYMOUS | P_SHARED)) == P_ANONYMOUS && data->fd == NULL &&
+            data->cache_entry == NULL && data->shared_key == 0 && data->name == NULL &&
+            mem_look_is_empty(look, data, host))
+        return 0;
+    *out = host;
+    return 0;
+}
+
 void swap_prototype_stats(unsigned long *evicted_frames, unsigned long *faulted_frames,
                           unsigned long *bytes_out, unsigned long *bytes_in) {
     if (evicted_frames) *evicted_frames = swap_stat_evicted;

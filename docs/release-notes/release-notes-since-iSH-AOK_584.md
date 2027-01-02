@@ -21,3 +21,8 @@
   is not there left the data to be read again, except when the memory was a file's mapping
   past the file's end, or only part of a packet fitted. And a pipe with nothing in it is now
   waited for, or says that it is empty or at its end, before the memory is looked at.
+- **Saving a session no longer makes the app larger.** As the app left the screen, the save
+  brought back every page that compressed memory or swap had put away, and gave real memory
+  to everything programs had mapped and never used. It reads what is there and leaves it so.
+- **A restored session keeps memory a program had made unreadable for the moment.** Programs
+  that take a page's protection away and give it back later found zeros there after a restore.

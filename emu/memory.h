@@ -1208,6 +1208,20 @@ void mem_write_unlock_pokes_external(struct mem *mem);
 // core directly (static, in memory.c); mem_ptr uses this one because it holds
 // the read lock from here to mem_ptr_nofault.
 int swap_fault_page(struct mem *mem, page_t page);
+// What a page holds, for a caller that only copies it (a session's save), at no cost
+// in memory: one that is out is read into `frame` and stays out, and one the host holds
+// nothing for is not touched. The protection is not asked about, and nothing counts as
+// used. Returns 0 with *out, NULL for zeroes; or a negative errno.
+// Call with the mem lock held, either side, and nobody running in `mem`: what was read
+// last is given again for the other pages of its frame.
+struct mem_look {
+    char *frame;                // mem_frame_size() bytes, the caller's
+    const struct data *data;    // whose frame `frame` holds, and which
+    size_t index;
+    uintptr_t held_from, held_to;       // the host memory `held` is about
+    char held[64];              // a host page each, as mincore(2) has it
+};
+int mem_page_look(struct mem *mem, page_t page, struct mem_look *look, const char **out);
 // Counters for the /proc/ish report.
 unsigned long swap_prototype_ledger_refused(void);
 // True when the last few sweeps released bytes without moving phys_footprint.

@@ -567,8 +567,9 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
         if (mem != NULL) {
             struct ckpt_emit_ctx emit = {
                 .w = w, .mem = mem, .group = malloc(CKPT_PAGE_GROUP * PAGE_SIZE),
+                .look.frame = malloc(mem_frame_size()),
             };
-            if (emit.group == NULL)
+            if (emit.group == NULL || emit.look.frame == NULL)
                 w->err = _ENOMEM;
             ckpt_for_each_map(w, mem, ckpt_emit_map, &emit);
             ckpt_for_each_reservation(mem, ckpt_emit_reservation, &emit);
@@ -580,6 +581,7 @@ static int ckpt_save_task(struct ckpt_writer *w, struct task *task,
                 };
                 wr(w, &m, sizeof(m));
             }
+            free(emit.look.frame);
             free(emit.group);
             read_unlock(&mem->lock);
             mem = NULL;
@@ -1042,8 +1044,8 @@ static int ckpt_save_locked(const char *host_path, unsigned flags) {
     //
     // Four phases, each with a different cause if it is the slow one: the
     // FREEZE waits for every task to reach a syscall boundary; the WRITE
-    // walks each task's memory, and faults evicted pages back in through
-    // mem_ptr(MEM_READ), so a heavily swapped guest pays the pager here; the
+    // walks each task's memory, and reads evicted pages where they are
+    // (mem_page_look), so a heavily swapped guest pays for that here; the
     // FSYNC is the storage; the rename is nothing.
     struct timespec t_start = timespec_now(CLOCK_MONOTONIC);
     struct timespec t_frozen = t_start, t_written = t_start, t_synced = t_start;
