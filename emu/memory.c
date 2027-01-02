@@ -221,6 +221,27 @@ static struct pt_entry *mem_pt_leaf_get(struct mem *mem, page_t page) {
     return atomic_load_explicit(&chunk->leaves[PGDIR_MID_INDEX(page)], memory_order_acquire);
 }
 
+// A leaf lives as long as its address space, so they come side by side, sixteen at a
+// time, out of memory that costs nothing until it is used. By itself each took 20 KB of
+// the heap for its 16.1. Under the lock every structural writer has; all clear.
+#define PT_SLAB_LEAVES 16
+struct pt_leaf_slab {
+    struct pt_leaf leaves[PT_SLAB_LEAVES];
+    struct pt_leaf_slab *next;
+};
+static struct pt_leaf *pt_leaf_alloc(struct mem *mem) {
+    if (mem->leaves_left == 0) {
+        struct pt_leaf_slab *slab = mmap(NULL, sizeof(*slab), PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (slab == MAP_FAILED)
+            return NULL;
+        slab->next = mem->leaf_slabs;
+        mem->leaf_slabs = slab;
+        mem->leaves_left = PT_SLAB_LEAVES;
+    }
+    return &mem->leaf_slabs->leaves[PT_SLAB_LEAVES - mem->leaves_left--];
+}
+
 static struct pt_entry *mem_pt_leaf_new(struct mem *mem, page_t page) {
     struct pt_directory_chunk *chunk = mem_pgdir_chunk_new(mem, page);
     if (chunk == NULL)
@@ -232,8 +253,7 @@ static struct pt_entry *mem_pt_leaf_new(struct mem *mem, page_t page) {
         return entries;
 
     // A whole struct pt_leaf, bitmap included (all clear: nothing mapped yet).
-    // mem_destroy frees it through the entries pointer, which is its address.
-    struct pt_leaf *leaf = calloc(1, sizeof(*leaf));
+    struct pt_leaf *leaf = pt_leaf_alloc(mem);
     if (leaf == NULL)
         return NULL;
     atomic_fetch_add_explicit(&mem->pt_bytes, sizeof(*leaf), memory_order_relaxed);
@@ -430,7 +450,7 @@ bool mem_host_page_mirroring_available(void) {
 static void *mem_host_page_addr(struct pt_entry *entry) {
     if (entry == NULL || entry->data == NULL || entry->data->data == NULL)
         return NULL;
-    void *data = (char *) entry->data->data + entry->offset;
+    void *data = (char *) entry->data->data + pt_offset(entry);
     return (void *) ((uintptr_t) data & ~(real_page_size - 1));
 }
 
@@ -438,7 +458,7 @@ static size_t mem_host_page_index(struct pt_entry *entry) {
     if (entry == NULL || entry->data == NULL || entry->data->data == NULL)
         return 0;
     uintptr_t base = (uintptr_t) entry->data->data;
-    uintptr_t addr = (uintptr_t) entry->data->data + entry->offset;
+    uintptr_t addr = (uintptr_t) entry->data->data + pt_offset(entry);
     return (addr - base) / real_page_size;
 }
 
@@ -754,6 +774,9 @@ void mem_init(struct mem *mem) {
     mem->pgdir_root_bitmap = calloc(MEM_PGDIR_ROOT_SIZE / 64, sizeof(*mem->pgdir_root_bitmap));
     if (mem->pgdir_root_bitmap == NULL)
         die("calloc pgdir_root_bitmap failed");
+    // (Cleared for the reason mem->lazy is, below: these are the parent's.)
+    mem->leaf_slabs = NULL;
+    mem->leaves_left = 0;
     mem->page_limit = MEM_DEFAULT_PAGE_LIMIT;
     mem->mmap_floor = MEM_DEFAULT_MMAP_FLOOR;
     mem->mmap_ceiling = MEM_DEFAULT_MMAP_CEILING;
@@ -883,13 +906,13 @@ void mem_destroy(struct mem *mem) {
             atomic_load_explicit(&mem->pgdir_root[root], memory_order_acquire);
         if (chunk == NULL)
             continue;
-        for (size_t mid = 0; mid < MEM_PGDIR_MID_SIZE; mid++) {
-            struct pt_entry *entries =
-                atomic_load_explicit(&chunk->leaves[mid], memory_order_acquire);
-            free(entries);
-        }
         free(chunk);
     }
+    for (struct pt_leaf_slab *slab = mem->leaf_slabs, *next; slab != NULL; slab = next) {
+        next = slab->next;
+        munmap(slab, sizeof(*slab));
+    }
+    mem->leaf_slabs = NULL;
     free(mem->pgdir_root);
     mem->pgdir_root = NULL;
     free(mem->pgdir_root_bitmap);
@@ -965,7 +988,7 @@ bool mem_host_addr_to_guest(struct mem *mem, void *host_addr, guest_addr_t *gues
         struct pt_entry *entry = mem_pt(mem, page);
         if (entry == NULL || entry->data == NULL || entry->data->data == NULL)
             continue;
-        uintptr_t base = (uintptr_t) entry->data->data + entry->offset;
+        uintptr_t base = (uintptr_t) entry->data->data + pt_offset(entry);
         if (target >= base && target < base + PAGE_SIZE) {
             *guest_out = ((guest_addr_t) page << PAGE_BITS) + (target - base);
             return true;
@@ -1077,6 +1100,9 @@ int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t of
         }
     }
 
+    if (PGOFFSET(offset) != 0 || (offset >> PAGE_BITS) + pages > UINT32_MAX)
+        die("pt_map: %llu pages at %#zx of their data", (unsigned long long) pages, offset);
+
     // Allocate every page-table leaf the range needs BEFORE publishing a single
     // entry. This is what makes the loop below infallible, and it is the last
     // thing in this function that can fail.
@@ -1159,22 +1185,20 @@ int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t of
         if (pt == NULL)
             die("pt_map: leaf vanished at page %llx after the pre-pass allocated it",
                 (unsigned long long) page);
-        // Swap state is reset EXPLICITLY, which docs/simulated_swap_plan.md
+        // The state is reset EXPLICITLY, which docs/simulated_swap_plan.md
         // section 3.3 requires and which the gate prototype did not do. A leaf
-        // is calloc'd once and never freed (nothing below mem_destroy frees
+        // is made once and never freed (nothing below mem_destroy frees
         // one), so a pt_entry is a slot that gets REUSED: unmap a page that had
         // been evicted, map something new at the same guest address, and the
         // fresh page would inherit PT_SWAPPED and read as absent to every
         // engine at once. mem_pt_del clears it too; both, because this one is
         // the invariant the entry is published with and that one is the
         // invariant an unmapped entry rests at.
-        atomic_store_explicit(&pt->swap_state, PT_RESIDENT, memory_order_relaxed);
         // A fresh page starts hot: it was just mapped because something wants
         // it, and a leaf is reused, so an inherited age would let the very next
         // sweep evict a page the guest has not touched once.
         // Hot for the clock, but not in the resident set: mapped is not used.
-        pt->accessed = PT_ACCESSED;
-        pt->age = 0;
+        __atomic_store_n(&pt->state, PT_ACCESSED, __ATOMIC_RELAXED);
         // NOT pt->locked: the entry is empty here, and an empty entry's lock is
         // always 0 (mem_pt_del takes it off with the page; a new leaf is
         // calloc'd), which is the unlocked a new mapping starts with. Storing
@@ -1185,7 +1209,7 @@ int pt_map(struct mem *mem, page_t start, pages_t pages, void *memory, size_t of
         // too high for good. A caller that makes a mapping locked (MCL_FUTURE,
         // a copy of a locked page) says so afterwards, via mem_pt_set_lock.
         pt->data = data;
-        pt->offset = ((page - start) << PAGE_BITS) + offset;
+        pt_set_offset(pt, ((page - start) << PAGE_BITS) + offset);
         pt->flags = flags;
     }
     // Every entry in the range was empty: the loop unmapped any that was not.
@@ -1419,7 +1443,7 @@ static int pt_unmap_always_unlocked(struct mem *mem, page_t start, pages_t pages
         // Read the offset before mem_pt_del: it is the frame this entry was
         // counted against, and mem_pt_del is entitled to clear anything it
         // likes out of the entry.
-        size_t owner_offset = pt->offset;
+        size_t owner_offset = pt_offset(pt);
         mem_pt_del(mem, page);
         // A discontinuity ends the run, and ending it settles it -- the run
         // owns those refcount references until then.
@@ -1552,9 +1576,9 @@ static int pt_alias(struct mem *mem, page_t old_start, page_t new_start, pages_t
         // never evicted -- that is a coincidence of the caller in kernel/mmap.c,
         // not a property of this function, which "will alias anything it is
         // handed".) Coalesced -- see struct data_owner_run.
-        data_owner_run_add(&run, mem, src->data, src->offset, +1);
+        data_owner_run_add(&run, mem, src->data, pt_offset(src), +1);
         dst->data = src->data;
-        dst->offset = src->offset;
+        dst->page = src->page;
         dst->flags = src->flags & ~P_WATCH_MARKS;
         // The alias must carry the swap state, or one of the two entries would
         // claim a PROT_NONE frame is resident and a read through it would take
@@ -1562,11 +1586,9 @@ static int pt_alias(struct mem *mem, page_t old_start, page_t new_start, pages_t
         // signal. The SLOT is not carried, because the slot is not the entry's
         // to carry -- it belongs to the frame both entries now describe (struct
         // data::frame_slot).
-        atomic_store_explicit(&dst->swap_state,
-                atomic_load_explicit(&src->swap_state, memory_order_acquire),
-                memory_order_release);
+        pt_set_swapped(dst, pt_swapped(src));
         // A new mapping of the pages, which on Linux has none of them present
-        // until it is used: not in the resident set yet (dst's accessed byte
+        // until it is used: not in the resident set yet (dst's state
         // is whatever mem_pt_del left, which is 0).
         mem_entries_published(mem, dst->flags, 1);
         mem_pt_occupy(mem, new_start + mapped);
@@ -1634,9 +1656,9 @@ int pt_move(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) 
         // Ownership site 4 of 6. The matching release comes from the pt_unmap
         // of the source below, or from the pt_unmap_always on the failure path.
         // Coalesced -- see struct data_owner_run.
-        data_owner_run_add(&run, mem, src->data, src->offset, +1);
+        data_owner_run_add(&run, mem, src->data, pt_offset(src), +1);
         dst->data = src->data;
-        dst->offset = src->offset;
+        dst->page = src->page;
         dst->flags = src->flags & ~P_WATCH_MARKS;
         // Carried for the same reason as in pt_dup: a moved entry describes the
         // same host frame -- pt_move copies `data` and `offset` verbatim, so
@@ -1651,17 +1673,15 @@ int pt_move(struct mem *mem, page_t old_start, page_t new_start, pages_t pages) 
         // reverted those writes. Now the frame's first fault clears
         // frame_slot, and this entry's later fault finds it already resident
         // and does nothing but publish.
-        atomic_store_explicit(&dst->swap_state,
-                atomic_load_explicit(&src->swap_state, memory_order_acquire),
-                memory_order_release);
+        pt_set_swapped(dst, pt_swapped(src));
         // The page moves and stays what it was: counted in once here, and out
         // once when pt_unmap below clears the source. Its lock too -- a moved
         // VMA keeps VM_LOCKED (MEASURED: VmLck unchanged across mremap to a
         // new address, and the destination "lo").
         mem_entries_published(mem, dst->flags, 1);
         mem_pt_occupy(mem, new_start + mapped);
-        if (src->accessed & PT_TOUCHED) {
-            __atomic_fetch_or(&dst->accessed, PT_TOUCHED, __ATOMIC_RELAXED);
+        if (mem_page_is_touched(src)) {
+            __atomic_fetch_or(&dst->state, PT_TOUCHED, __ATOMIC_RELAXED);
             atomic_fetch_add_explicit(&mem->rss_pages, 1, memory_order_relaxed);
             if (mem_pt_is_anon(dst))
                 atomic_fetch_add_explicit(&mem->anon_pages, 1, memory_order_relaxed);
@@ -1942,13 +1962,11 @@ int pt_share(struct mem *src, page_t src_start, struct mem *dst, page_t dst_star
         from->data->refcount++;
         // Ownership site 6 of 6, and like the fork's it can add a second address
         // space.
-        data_owner_run_add(&run, dst, from->data, from->offset, +1);
+        data_owner_run_add(&run, dst, from->data, pt_offset(from), +1);
         to->data = from->data;
-        to->offset = from->offset;
+        to->page = from->page;
         to->flags = flags;
-        atomic_store_explicit(&to->swap_state,
-                atomic_load_explicit(&from->swap_state, memory_order_acquire),
-                memory_order_release);
+        pt_set_swapped(to, pt_swapped(from));
         mem_entries_published(dst, flags, 1);
         mem_pt_occupy(dst, dst_start + i);
     }
@@ -2023,7 +2041,7 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
         //
         // Coalesced -- see struct data_owner_run, which also says why
         // deferring an ACQUIRE is safe here specifically.
-        data_owner_run_add(&run, dst, entry->data, entry->offset, +1);
+        data_owner_run_add(&run, dst, entry->data, pt_offset(entry), +1);
         struct pt_entry *dst_entry = mem_pt_new(dst, page);
         if (dst_entry == NULL) {
             entry->data->refcount--;
@@ -2036,7 +2054,7 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
             break;
         }
         dst_entry->data = entry->data;
-        dst_entry->offset = entry->offset;
+        dst_entry->page = entry->page;
         dst_entry->flags = entry->flags & ~P_WATCH_MARKS;
         // Not its lock, which stays the 0 of an empty entry: a child of fork
         // holds no locks (see locked_pages in mem_init).
@@ -2045,8 +2063,8 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
         // as a Linux fork copies the present entries.
         mem_entries_published(dst, dst_entry->flags, 1);
         mem_pt_occupy(dst, page);
-        if (entry->accessed & PT_TOUCHED) {
-            __atomic_fetch_or(&dst_entry->accessed, PT_TOUCHED, __ATOMIC_RELAXED);
+        if (mem_page_is_touched(entry)) {
+            __atomic_fetch_or(&dst_entry->state, PT_TOUCHED, __ATOMIC_RELAXED);
             atomic_fetch_add_explicit(&dst->rss_pages, 1, memory_order_relaxed);
             if (mem_pt_is_anon(dst_entry))
                 atomic_fetch_add_explicit(&dst->anon_pages, 1, memory_order_relaxed);
@@ -2060,9 +2078,7 @@ int pt_copy_on_write(struct mem *src, struct mem *dst, page_t start, page_t page
         // of its own to fault it back FROM: the slot is the frame's, the frame
         // lock serialises the two faults, and whichever loses the race finds
         // frame_slot already SWAP_SLOT_NONE and simply publishes its entry.
-        atomic_store_explicit(&dst_entry->swap_state,
-                atomic_load_explicit(&entry->swap_state, memory_order_acquire),
-                memory_order_release);
+        pt_set_swapped(dst_entry, pt_swapped(entry));
     }
     data_owner_run_flush(&run, dst, +1);
     // The child's peaks start at what it was given, not at the parent's.
@@ -2173,7 +2189,7 @@ static inline void mem_note_written(struct pt_entry *entry, int type) {
     if (entry == NULL || (type != MEM_WRITE && type != MEM_WRITE_PTRACE) ||
             !(__atomic_load_n(&entry->flags, __ATOMIC_RELAXED) & P_UNWRITTEN))
         return;
-    __atomic_fetch_and(&entry->flags, ~(unsigned) P_UNWRITTEN, __ATOMIC_RELAXED);
+    __atomic_fetch_and(&entry->flags, (uint16_t) ~P_UNWRITTEN, __ATOMIC_RELAXED);
     task_count_minflt();
 }
 
@@ -2207,7 +2223,7 @@ static void *mem_ptr_nofault(struct mem *mem, guest_addr_t addr, int type, bool 
     // mprotect(PROT_NONE) on the host, so a read that got past this would take
     // a host fault in kernel C code, where the JIT's crash recovery is not
     // armed and nothing turns it into a guest signal.
-    if (atomic_load_explicit(&entry->swap_state, memory_order_acquire) != PT_RESIDENT)
+    if (pt_swapped(entry))
         return NULL;
     // The aging clock's only signal. Tested before it is set, so a hot page
     // costs one load and no store: an unconditional store here would dirty a
@@ -2215,8 +2231,8 @@ static void *mem_ptr_nofault(struct mem *mem, guest_addr_t addr, int type, bool 
     // between cores to say something already true. The sweep is what clears it.
     // An OR, not a store: the byte also holds PT_TOUCHED, which a store would
     // erase.
-    if (!(entry->accessed & PT_ACCESSED))
-        __atomic_fetch_or(&entry->accessed, PT_ACCESSED, __ATOMIC_RELAXED);
+    if (!(__atomic_load_n(&entry->state, __ATOMIC_RELAXED) & PT_ACCESSED))
+        __atomic_fetch_or(&entry->state, PT_ACCESSED, __ATOMIC_RELAXED);
     // PROT_NONE (no access bits set) must fault on EVERY access, including
     // reads, even when the page still has live host backing -- e.g. an RW page
     // later mprotect'd to PROT_NONE keeps its data pointer but must no longer be
@@ -2255,7 +2271,7 @@ static void *mem_ptr_nofault(struct mem *mem, guest_addr_t addr, int type, bool 
     mem_pt_touch(mem, entry);
     if (may_fault != NULL)
         *may_fault = mem_entry_may_fault(entry);
-    return entry->data->data + entry->offset + PGOFFSET(addr);
+    return entry->data->data + pt_offset(entry) + PGOFFSET(addr);
 }
 
 void *mem_ptr_may_fault(struct mem *mem, guest_addr_t addr, int type, bool *may_fault) {
@@ -2267,7 +2283,7 @@ void *mem_ptr_may_fault(struct mem *mem, guest_addr_t addr, int type, bool *may_
     {
         struct pt_entry *swapped = mem_pt(mem, PAGE(addr));
         if (swapped != NULL &&
-            atomic_load_explicit(&swapped->swap_state, memory_order_acquire) != PT_RESIDENT)
+            pt_swapped(swapped))
             swap_fault_page(mem, PAGE(addr));   // NULL on failure is handled below
     }
     void *old_ptr = mem_ptr_nofault(mem, addr, type, NULL); // just for an assert
@@ -2385,7 +2401,7 @@ void *mem_ptr_may_fault(struct mem *mem, guest_addr_t addr, int type, bool *may_
             //
             // A copy-on-write page that only this address space still has is
             // the evictor's to take (swap_frame_eligible).
-            if (atomic_load_explicit(&entry->swap_state, memory_order_acquire) != PT_RESIDENT &&
+            if (pt_swapped(entry) &&
                     swap_fault_page_locked(mem, page) < 0) {
                 write_to_read_lock(&mem->lock);
                 return NULL;
@@ -2488,7 +2504,7 @@ void *mem_ptr_fault(struct mem *mem, guest_addr_t addr, int type) {
     // re-fetching mem_pt after every resume point. That is pager-core work; the
     // prototype takes the stall and stays correct.
     if (entry != NULL &&
-            atomic_load_explicit(&entry->swap_state, memory_order_acquire) != PT_RESIDENT) {
+            pt_swapped(entry)) {
         if (swap_fault_page_locked(mem, page) < 0) {
             // The slot could not be read: the bytes of a page the guest mapped
             // correctly are gone. Noted so handle_page_fault_interrupt delivers
@@ -2590,7 +2606,7 @@ static void *mem_mmu_translate(struct mmu *mmu, guest_addr_t addr, int type) {
                         (unsigned long long) PAGE(addr),
                         entry->flags,
                         entry->data != NULL ? entry->data->data : NULL,
-                        entry->offset,
+                        pt_offset(entry),
                         type,
                         (void *) mem,
                         current != NULL ? (void *) current->mem : NULL);
@@ -2667,14 +2683,14 @@ void mem_coredump(struct mem *mem, const char *file) {
             perror("lseek");
             break;
         }
-        // entry->offset is this page's byte offset INTO the mapping's host
+        // pt_offset(entry) is this page's byte offset INTO the mapping's host
         // memory, set per page by pt_map. Writing data->data without it dumped
         // the mapping's FIRST page for every page of the mapping: a 1 MiB
         // mapping wrote page 0 into 256 different file offsets. mem_ptr and the
         // COW break (both in this file) get this right; this one did not, and
         // it has no caller, so nothing was going to notice until somebody
         // revived it.
-        if (write(fd, (char *) entry->data->data + entry->offset, PAGE_SIZE) < 0) {
+        if (write(fd, (char *) entry->data->data + pt_offset(entry), PAGE_SIZE) < 0) {
             perror("write");
             break;
         }

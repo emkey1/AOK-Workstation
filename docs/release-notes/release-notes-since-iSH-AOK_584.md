@@ -21,6 +21,9 @@
   counts as swap in use, as on Linux, so the `Swp` bar could be a third full and red with
   nothing written to the device. It is now blue for what is held compressed and red for what
   is on storage, and says both. The swap guide explains the figures.
+- **The page tables take two fifths less memory.** AOK-Workstation keeps a record of each
+  4 KB a program has mapped, used or not. LibreWolf's came to 73 MB and are now 42. It also
+  makes starting a subshell a little quicker.
 
 ## Fixed
 
@@ -45,3 +48,6 @@
 - **Compressed memory and swap take more.** What a program once shared with one it started,
   its own copies of its libraries' data, and partly used 16 KB blocks used to stay in memory
   whatever happened. In LibreWolf that was 74 MB on top of 460.
+- **Idle memory is compressed sooner as the app leaves the screen.** When what had just been
+  in use was wanted back at once, compression stopped for ten seconds, and iOS may not give
+  the app that long. Off the screen it is now two.

@@ -44,7 +44,7 @@ static qword_t signal_trap_error(struct cpu_state *cpu) {
             struct pt_entry *pt = mem_pt(current->mem, PAGE(cpu->segfault_addr));
             // Populated = touched since it was mapped (PT_TOUCHED, the RSS
             // bit): an mprotect'd lazy range has entries before any access.
-            if (pt != NULL && (pt->flags & P_RWX) != 0 && (pt->accessed & PT_TOUCHED))
+            if (pt != NULL && (pt->flags & P_RWX) != 0 && mem_page_is_touched(pt))
                 err |= 0x1;
             mem_read_unlock_quiesce_aware(current->mem);
             return err;

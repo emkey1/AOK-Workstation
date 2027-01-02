@@ -1331,8 +1331,8 @@ static bool maps_region_continues(struct mem *mem, page_t start, page_t page,
         return true;
     if (data->fd != NULL)
         return pt->data->fd == data->fd &&
-                data_file_offset(pt->data, pt->offset) ==
-                data_file_offset(data, start_pt->offset) + ((size_t) pages << PAGE_BITS);
+                data_file_offset(pt->data, pt_offset(pt)) ==
+                data_file_offset(data, pt_offset(start_pt)) + ((size_t) pages << PAGE_BITS);
     return data->name != NULL;
 }
 
@@ -1343,7 +1343,7 @@ static unsigned long maps_region_offset(const struct pt_entry *start_pt) {
     const struct data *data = start_pt->data;
     if (data->fd == NULL)
         return (unsigned long) data->file_offset;
-    return (unsigned long) data_file_offset(data, start_pt->offset);
+    return (unsigned long) data_file_offset(data, pt_offset(start_pt));
 }
 
 // " (deleted)" after a mapped file's name that no longer reaches it
@@ -1882,7 +1882,7 @@ static void proc_smaps_walk(struct proc_entry *entry, struct task *task, struct 
             // it, unlike the pages that fail a test above, which are not.
             //
             // Through mem_page_is_swapped, which asks the FRAME rather than
-            // reading pt_entry::swap_state directly. That byte is a
+            // reading PT_SWAPPED in the entry directly. That bit is a
             // conservative hint (see its comment in emu/memory.h): after a
             // fork, the address space that did not fault a frame back keeps
             // entries reading SWAPPED over memory that is resident. Reading it

@@ -208,6 +208,7 @@ void swap_prototype_failures(unsigned long *adv, unsigned long *prot, int *adv_e
 // before the sweep and not since would go), and more delays reclaim past the
 // point where a guard is already refusing allocations.
 #define SWAP_AGE_CANDIDATE 2
+_Static_assert(SWAP_AGE_CANDIDATE <= PT_AGE / PT_AGE_ONE, "an age has no room for it");
 // An age no pass counts up to: the pool has refused this frame because it does
 // not compress. It stays until the frame is touched, so that a sweep for the
 // pool does not compress the same memory again every few seconds for nothing. A
@@ -364,7 +365,7 @@ static bool swap_frame_is_empty(const char *host) {
 static struct pt_entry *swap_frame_member(struct mem *mem, page_t base, size_t i,
                                           const struct data *data, size_t offset) {
     struct pt_entry *pt = mem_pt(mem, base + i);
-    return pt != NULL && pt->data == data && pt->offset == offset + i * PAGE_SIZE ? pt : NULL;
+    return pt != NULL && pt->data == data && pt_offset(pt) == offset + i * PAGE_SIZE ? pt : NULL;
 }
 
 static void swap_frame_set_age(struct mem *mem, page_t base, const struct data *data,
@@ -372,7 +373,7 @@ static void swap_frame_set_age(struct mem *mem, page_t base, const struct data *
     for (size_t i = 0; i < swap_pages_per_frame(); i++) {
         struct pt_entry *pt = swap_frame_member(mem, base, i, data, offset);
         if (pt != NULL)
-            pt->age = age;
+            pt_set_age(pt, age);
     }
 }
 
@@ -386,8 +387,8 @@ static bool swap_frame_eligible(struct mem *mem, page_t page, unsigned min_age,
     if (first == NULL || first->data->data == NULL)
         return false;
     struct data *data = first->data;
-    size_t first_offset = first->offset & ~(frame - 1);
-    size_t at = (first->offset - first_offset) / PAGE_SIZE;
+    size_t first_offset = pt_offset(first) & ~(frame - 1);
+    size_t at = (pt_offset(first) - first_offset) / PAGE_SIZE;
     // A mapping of a file, a segment, a device's memory: not this process's alone. Its
     // own copies of a private mapping's pages are, and keep the file and the name only
     // to say what they are copies of.
@@ -439,7 +440,7 @@ static bool swap_frame_eligible(struct mem *mem, page_t page, unsigned min_age,
     if (data->frame_slot == NULL || data->frame_wait == NULL)
         return false;
     // Is the frame OUT already? Asked of the frame, not of the entries'
-    // swap_state bytes, which are a conservative hint: after a forked
+    // PT_SWAPPED bits, which are a conservative hint: after a forked
     // sibling faults a frame back, this address space's entries can
     // stay PT_SWAPPED over memory that is resident and holding the
     // right bytes, and a hint test here would make that frame
@@ -463,7 +464,7 @@ static bool swap_frame_eligible(struct mem *mem, page_t page, unsigned min_age,
     bool touched = false;
     for (size_t i = 0; i < per; i++) {
         struct pt_entry *e = swap_frame_member(mem, base, i, data, first_offset);
-        if (e != NULL && (e->accessed & PT_ACCESSED))
+        if (e != NULL && (__atomic_load_n(&e->state, __ATOMIC_RELAXED) & PT_ACCESSED))
             touched = true;
     }
     for (size_t i = 0; i < per; i++) {
@@ -472,10 +473,9 @@ static bool swap_frame_eligible(struct mem *mem, page_t page, unsigned min_age,
             continue;
         if (touched) {
             // The clock's bit only: PT_TOUCHED is the resident set's.
-            __atomic_fetch_and(&e->accessed, (uint8_t) ~PT_ACCESSED, __ATOMIC_RELAXED);
-            e->age = 0;
-        } else if (e->age < SWAP_AGE_CANDIDATE) {
-            e->age++;
+            __atomic_fetch_and(&e->state, (uint8_t) ~(PT_ACCESSED | PT_AGE), __ATOMIC_RELAXED);
+        } else if (pt_age(e) < SWAP_AGE_CANDIDATE) {
+            pt_set_age(e, pt_age(e) + 1);
         }
     }
     // Second chance: only a frame that has survived SWAP_AGE_CANDIDATE passes
@@ -491,7 +491,7 @@ static bool swap_frame_eligible(struct mem *mem, page_t page, unsigned min_age,
     // and direct reclaim lowers it when an allocation is about to fail with
     // cold memory sitting there: Linux's direct reclaim raises its scan
     // priority in the same situation and for the same reason.
-    unsigned age = first->age;
+    unsigned age = pt_age(first);
     // The frame's own wait. It is timed from when a pass last saw the frame in
     // use, so a frame that has none is never written to here.
     _Atomic uint32_t *wait = &data->frame_wait[first_offset / swap_frame_size()];
@@ -600,7 +600,7 @@ static int swap_evict_frame(struct mem *mem, page_t base, struct data *data, siz
         struct pt_entry *pt = swap_frame_member(mem, base, i, data, offset);
         if (pt == NULL)
             continue;
-        atomic_store_explicit(&pt->swap_state, PT_SWAPPED, memory_order_release);
+        pt_set_swapped(pt, true);
         // Out on storage is out of the resident set, as a swapped-out page is
         // out of Linux's RSS. It comes back into it when next used.
         mem_pt_untouch(mem, pt);
@@ -919,11 +919,10 @@ long swap_evict_cold(struct mem *mem, uint64_t want_bytes, bool hurry, bool *mor
 static int swap_fault_page_locked(struct mem *mem, page_t page) {
     int err = 0;
     struct pt_entry *pt = mem_pt(mem, page);
-    if (pt != NULL &&
-        atomic_load_explicit(&pt->swap_state, memory_order_acquire) == PT_SWAPPED) {
+    if (pt != NULL && pt_swapped(pt)) {
         struct data *data = pt->data;
         size_t frame = swap_frame_size();
-        size_t offset = pt->offset & ~(frame - 1);
+        size_t offset = pt_offset(pt) & ~(frame - 1);
         char *host = (char *) data->data + offset;
         size_t f = offset / frame;
 
@@ -998,7 +997,7 @@ static int swap_fault_page_locked(struct mem *mem, page_t page) {
             // and the next read of it took a host fault on a PROT_NONE page.
             // Deterministic, single-threaded, and it killed the verifier with
             // SIGBUS after three faults.
-            size_t page_in_frame = (pt->offset & (frame - 1)) / PAGE_SIZE;
+            size_t page_in_frame = (pt_offset(pt) & (frame - 1)) / PAGE_SIZE;
             page_t base = page - (page_t) page_in_frame;
             for (size_t i = 0; i < swap_pages_per_frame(); i++) {
                 struct pt_entry *e = mem_pt(mem, base + i);
@@ -1006,14 +1005,14 @@ static int swap_fault_page_locked(struct mem *mem, page_t page) {
                 // frame must have. Testing only "same frame" would publish a
                 // neighbour an mremap moved in from elsewhere, calling bytes
                 // resident that this pread never wrote.
-                if (e != NULL && e->data == data && e->offset == offset + i * PAGE_SIZE) {
+                if (e != NULL && e->data == data && pt_offset(e) == offset + i * PAGE_SIZE) {
                     // Back, and hot: something wanted it enough to fault. A
                     // frame that returned with age intact would be a candidate
                     // again on the very next pass, which is the thrash loop the
                     // clock exists to prevent.
-                    __atomic_fetch_or(&e->accessed, PT_ACCESSED, __ATOMIC_RELAXED);
-                    e->age = 0;
-                    atomic_store_explicit(&e->swap_state, PT_RESIDENT, memory_order_release);
+                    __atomic_fetch_or(&e->state, PT_ACCESSED, __ATOMIC_RELAXED);
+                    pt_set_age(e, 0);
+                    pt_set_swapped(e, false);
                 }
             }
 #if ENGINE_JIT
@@ -1084,8 +1083,8 @@ int mem_page_look(struct mem *mem, page_t page, struct mem_look *look, const cha
     if (pt == NULL || pt->data->data == NULL)
         return 0;
     struct data *data = pt->data;
-    const char *host = (const char *) data->data + pt->offset;
-    size_t frame = swap_frame_size(), f = pt->offset / frame;
+    const char *host = (const char *) data->data + pt_offset(pt);
+    size_t frame = swap_frame_size(), f = pt_offset(pt) / frame;
     if (data->frame_slot != NULL) {
         // The frame is asked, not the entry (swap_fault_page_locked).
         pthread_mutex_t *fl = swap_frame_lock_for(data, f);
@@ -1104,7 +1103,7 @@ int mem_page_look(struct mem *mem, page_t page, struct mem_look *look, const cha
         if (err < 0)
             return err;
         if (slot != SWAP_SLOT_NONE) {
-            *out = look->frame + pt->offset % frame;
+            *out = look->frame + pt_offset(pt) % frame;
             return 0;
         }
     }
@@ -1145,8 +1144,7 @@ long swap_fault_mem_all(struct mem *mem) {
     mem_write_lock_pokes_external(mem);
     for (page_t page = 0; page < mem->page_limit; ) {
         struct pt_entry *pt = mem_pt(mem, page);
-        if (pt != NULL && pt->data != NULL &&
-                atomic_load_explicit(&pt->swap_state, memory_order_acquire) != PT_RESIDENT) {
+        if (pt != NULL && pt->data != NULL && pt_swapped(pt)) {
             if (swap_fault_page_locked(mem, page) < 0)
                 still_out++;
         }

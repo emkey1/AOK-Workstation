@@ -224,7 +224,7 @@ static struct ckpt_page_src ckpt_page_src_of(struct ckpt_writer *w, const struct
         if (w->last_backing >= 0) {
             src.kind = CKPT_MAP_BACKED;
             src.backing = (uint32_t) w->last_backing;
-            src.offset = data->host_file_known ? data->host_offset + e->offset : e->offset;
+            src.offset = data->host_file_known ? data->host_offset + pt_offset(e) : pt_offset(e);
             // Memory standing in for a file has to reach as far as its mappings,
             // which may run past the file's end.
             struct ckpt_backing *b = &w->backings[src.backing];

@@ -590,10 +590,10 @@ Measured, both directions, on `alpine-arm64-test` and `alpine-amd64-test`
 
 **The correction.** `struct data` gains `_Atomic uint32_t *frame_slot`, one
 entry per host frame, `SWAP_SLOT_NONE` meaning "the bytes are in host memory".
-That is the only place a slot is ever recorded. `pt_entry` keeps a
-`swap_state` byte and nothing else, and that byte is now explicitly a
-**conservative hint**: PT_SWAPPED over a resident frame is harmless and costs
-one trip to the slow path, while PT_RESIDENT over a released frame is a host
+That is the only place a slot is ever recorded. `pt_entry` keeps one
+bit, PT_SWAPPED, and nothing else, and that bit is now explicitly a
+**conservative hint**: set over a resident frame it is harmless and costs
+one trip to the slow path, while clear over a released frame is a host
 fault in emulator C code and is what eviction's preconditions (exact ownership,
 plus `frame_refs[f]` equalling the entries actually found) exist to prevent.
 

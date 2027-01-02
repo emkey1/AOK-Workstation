@@ -164,6 +164,10 @@ struct mem {
     // Below it, each chunk and leaf carries occupancy bitmaps of its own (the
     // "occupancy bitmaps" comment in emu/memory.c).
     _Atomic uint64_t *pgdir_root_bitmap;
+    // Where its leaves are (emu/memory.c pt_leaf_alloc), and how many of the first
+    // slab are still to be had.
+    struct pt_leaf_slab *leaf_slabs;
+    unsigned leaves_left;
     page_t page_limit;
     page_t mmap_floor;
     page_t mmap_ceiling;
@@ -750,19 +754,11 @@ struct data {
     guest_addr_t dest;
 #endif
 };
-// The file offset of the page at data offset `offset` (a pt_entry's `offset`)
+// The file offset of the page at data offset `offset` (a pt_entry's pt_offset)
 // of a file mapping: what /proc/<pid>/maps prints for a region starting there.
 static inline size_t data_file_offset(const struct data *data, size_t offset) {
     return data->file_offset - data->map_offset + offset;
 }
-// Swap state of one guest page.
-//
-// PT_RESIDENT is 0 so a calloc'd leaf and every existing pt_map path yield a
-// resident entry with no extra work, which is what keeps swap-off byte
-// identical to today.
-#define PT_RESIDENT 0
-#define PT_SWAPPED  1
-
 // "This frame's bytes are in host memory", in struct data::frame_slot. ZERO,
 // so that pt_map's calloc of that array already says it about every frame and
 // no initialisation loop is needed on a path that runs whether or not swap is
@@ -772,12 +768,18 @@ static inline size_t data_file_offset(const struct data *data, size_t offset) {
 
 struct pt_entry {
     struct data *data;
-    size_t offset;
-    unsigned flags;
-    // Read on the fault path by mem_ptr_nofault, written under the
-    // address-space write lock by the evictor and by swap-in. Atomic because
-    // the read happens under the READ lock, concurrently with a writer that
-    // has quiesced the other threads but not this one's inspection.
+    uint32_t page;      // of `data`, where this one's bytes are: pt_offset
+    uint16_t flags;     // P_*
+    // PT_SWAPPED, PT_ACCESSED, PT_TOUCHED and an age, below. Changed by atomic ORs
+    // and ANDs, as any one of them may be while another thread sees to another; and
+    // stored whole only while the entry is nobody's.
+    //
+    // ---- PT_SWAPPED ----
+    //
+    // Read on the fault path by mem_ptr_nofault, written under the address-space
+    // write lock by the evictor and by swap-in, under the READ lock there, beside
+    // readers. Clear in a calloc'd leaf and after pt_map, so a page is resident
+    // without anybody saying so.
     //
     // A CONSERVATIVE HINT, not the truth: the truth about whether a frame is
     // in host memory is struct data::frame_slot, which the frame owns. PT_
@@ -793,41 +795,34 @@ struct pt_entry {
     //
     // THE RULE THAT FOLLOWS, and it is not optional: anything that needs to
     // know whether bytes are in host memory must ask the FRAME. Only the fault
-    // path may read this byte alone, because being wrong there costs a slow
+    // path may read this bit alone, because being wrong there costs a slow
     // path and nothing else. Two callers learned this the hard way and both
     // now ask the frame -- mem_resident_page_count, which reported 8 MiB of
     // resident memory as absent after a fork, and swap_frame_eligible, where a
     // stale hint made a frame permanently unevictable.
-    _Atomic uint8_t swap_state;
     // ---- the aging clock (docs/simulated_swap_plan.md section 3.7) --------
     //
-    // Both live in padding: pt_entry is 24 bytes, and swap_state left three of
-    // them spare, so aging costs no memory at all.
-    //
-    // `accessed` is stamped by mem_ptr_nofault, which every engine reaches --
+    // PT_ACCESSED is stamped by mem_ptr_nofault, which every engine reaches --
     // the JIT and interpreters through tlb_handle_miss -> mmu_translate, the
     // syscall side through mem_ptr, the fault handler through mem_ptr_fault.
-    // It is a plain byte, written only when it reads 0, so the common case is a
-    // load and no store: writing on every access would dirty a page-table cache
+    // It is written only when it reads 0, so the common case is a load and no
+    // store: writing on every access would dirty a page-table cache
     // line on every TLB fill and bounce it between cores for nothing.
     //
-    // `age` is the second-chance counter, advanced by the eviction sweep. A
+    // The age is the second-chance counter, advanced by the eviction sweep. A
     // frame whose entries were accessed since the last pass has its age reset
     // and is skipped; only a frame that has survived two passes untouched is a
-    // candidate. Neither is atomic: both are read and written under the
-    // address-space barrier by the sweep, and a lost stamp from a racing reader
-    // costs one extra pass of a frame's life, which is what "clock" means.
+    // candidate. The sweep has the address-space barrier; a stamp it misses from a
+    // racing reader costs one extra pass of a frame's life, which is what "clock"
+    // means.
     //
-    // Two bits since the clock got a neighbour: PT_ACCESSED is the clock's, and
-    // PT_TOUCHED says this address space has used the page since it was mapped
-    // -- the page is in its resident set, and mem->rss_pages counts it. The
-    // clock clears its bit every pass; PT_TOUCHED goes only when the page does
-    // (unmapped, or evicted to swap). Both bits are set with an atomic OR on
-    // the rare path, so neither writer can erase the other's.
-    uint8_t accessed;
-    uint8_t age;
-    // mlock(2). Also in the padding: these three still fit in what swap_state
-    // left spare, so locking costs no memory either.
+    // PT_TOUCHED is not the clock's. It says this address space has used the page
+    // since it was mapped -- the page is in its resident set, and mem->rss_pages
+    // counts it. The clock clears its bit every pass; PT_TOUCHED goes only when the
+    // page does
+    // (unmapped, or evicted to swap).
+    uint8_t state;
+    // mlock(2).
     //
     // A separate byte rather than a bit in `flags`, and that is not arbitrary:
     // mem_cow_group_member compares flags for EQUALITY, so a P_LOCKED bit would
@@ -855,8 +850,9 @@ struct pt_entry {
     uint8_t locked;
 };
 // One for every page a program has mapped, touched or not, and a fork copies
-// them. The JIT once kept two lists of blocks in each, which more than doubled it.
-_Static_assert(sizeof(struct pt_entry) == 24, "a page table entry has grown");
+// them. The JIT once kept two lists of blocks in each; and it was 24 bytes while the
+// offset was one of bytes and each of the marks had a byte.
+_Static_assert(sizeof(struct pt_entry) == 16, "a page table entry has grown");
 // page flags
 // A page with none of P_READ, P_WRITE, P_EXEC (PROT_NONE) cannot be read or
 // written; P_EXEC decides whether it may be executed (emu/tlb.h tlb_fetch).
@@ -899,13 +895,43 @@ static inline enum mem_page_class mem_page_class(unsigned flags) {
     return (flags & P_SHARED) ? MEM_PAGE_SHMEM : MEM_PAGE_ANON;
 }
 
-// pt_entry::accessed bits; see the comment there.
-#define PT_ACCESSED 0x1
-#define PT_TOUCHED 0x2
+// pt_entry::state; see the comment there.
+#define PT_SWAPPED 0x1
+#define PT_ACCESSED 0x2
+#define PT_TOUCHED 0x4
+#define PT_AGE_ONE 0x10
+#define PT_AGE 0x30
 // Is this entry's page in its address space's resident set? For walkers that
 // report residency per region (smaps), so they add up to mem_rss_pages_now.
 static inline bool mem_page_is_touched(const struct pt_entry *entry) {
-    return (__atomic_load_n(&entry->accessed, __ATOMIC_RELAXED) & PT_TOUCHED) != 0;
+    return (__atomic_load_n(&entry->state, __ATOMIC_RELAXED) & PT_TOUCHED) != 0;
+}
+// The hint, not the truth: mem_page_is_swapped asks the frame.
+static inline bool pt_swapped(const struct pt_entry *entry) {
+    return (__atomic_load_n(&entry->state, __ATOMIC_ACQUIRE) & PT_SWAPPED) != 0;
+}
+static inline void pt_set_swapped(struct pt_entry *entry, bool swapped) {
+    if (swapped)
+        __atomic_fetch_or(&entry->state, PT_SWAPPED, __ATOMIC_RELEASE);
+    else
+        __atomic_fetch_and(&entry->state, (uint8_t) ~PT_SWAPPED, __ATOMIC_RELEASE);
+}
+static inline unsigned pt_age(const struct pt_entry *entry) {
+    return (__atomic_load_n(&entry->state, __ATOMIC_RELAXED) & PT_AGE) / PT_AGE_ONE;
+}
+static inline void pt_set_age(struct pt_entry *entry, unsigned age) {
+    __atomic_fetch_and(&entry->state, (uint8_t) ~PT_AGE, __ATOMIC_RELAXED);
+    if (age != 0)
+        __atomic_fetch_or(&entry->state, (uint8_t) (age * PT_AGE_ONE), __ATOMIC_RELAXED);
+}
+// Where in its data an entry's page is, in bytes: always whole pages, and no data has
+// the 16 TB a page number reaches, as a host address space has no room for it (pt_map
+// looks at both).
+static inline size_t pt_offset(const struct pt_entry *entry) {
+    return (size_t) entry->page << PAGE_BITS;
+}
+static inline void pt_set_offset(struct pt_entry *entry, size_t offset) {
+    entry->page = (uint32_t) (offset >> PAGE_BITS);
 }
 
 // pt_entry::locked values, and what every function below that takes a `lock`

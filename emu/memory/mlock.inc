@@ -264,12 +264,12 @@ bool mem_page_is_swapped(const struct pt_entry *entry) {
         return false;
     // The hint first, because it is the cheap test and a resident entry is the
     // common case; then the frame, which owns the truth. See the walk above and
-    // struct pt_entry::swap_state for why the hint alone is not enough.
-    if (atomic_load_explicit(&entry->swap_state, memory_order_relaxed) == PT_RESIDENT)
+    // struct pt_entry::state for why the hint alone is not enough.
+    if (!pt_swapped(entry))
         return false;
     if (entry->data->frame_slot == NULL)
         return false;
-    size_t f = entry->offset / mem_frame_size();
+    size_t f = pt_offset(entry) / mem_frame_size();
     return atomic_load_explicit(&entry->data->frame_slot[f],
             memory_order_relaxed) != SWAP_SLOT_NONE;
 }

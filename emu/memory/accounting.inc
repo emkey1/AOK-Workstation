@@ -74,9 +74,9 @@ static inline bool mem_pt_is_anon(const struct pt_entry *entry) {
 
 // The first access to a mapped page since it was mapped: into the resident set.
 static inline void mem_pt_touch(struct mem *mem, struct pt_entry *entry) {
-    if (entry->accessed & PT_TOUCHED)
+    if (mem_page_is_touched(entry))
         return;
-    if (__atomic_fetch_or(&entry->accessed, PT_TOUCHED, __ATOMIC_RELAXED) & PT_TOUCHED)
+    if (__atomic_fetch_or(&entry->state, PT_TOUCHED, __ATOMIC_RELAXED) & PT_TOUCHED)
         return;     // another thread got here first and counted it
     size_t rss = atomic_fetch_add_explicit(&mem->rss_pages, 1, memory_order_relaxed) + 1;
     mem_hwm_raise(&mem->rss_hwm, rss);
@@ -89,8 +89,8 @@ static inline void mem_pt_touch(struct mem *mem, struct pt_entry *entry) {
 
 // ...and out of it: unmapped, or its bytes sent to swap.
 static inline void mem_pt_untouch(struct mem *mem, struct pt_entry *entry) {
-    if ((entry->accessed & PT_TOUCHED) &&
-            (__atomic_fetch_and(&entry->accessed, (uint8_t) ~PT_TOUCHED, __ATOMIC_RELAXED) &
+    if (mem_page_is_touched(entry) &&
+            (__atomic_fetch_and(&entry->state, (uint8_t) ~PT_TOUCHED, __ATOMIC_RELAXED) &
              PT_TOUCHED)) {
         atomic_fetch_sub_explicit(&mem->rss_pages, 1, memory_order_relaxed);
         if (mem_pt_is_anon(entry))
@@ -223,9 +223,7 @@ static void mem_pt_del(struct mem *mem, page_t page) {
     // that future page read as evicted to every engine at once. pt_map
     // re-establishes the same invariant on the way in; this is the resting
     // state on the way out.
-    atomic_store_explicit(&entry->swap_state, PT_RESIDENT, memory_order_relaxed);
-    entry->accessed = 0;
-    entry->age = 0;
+    __atomic_store_n(&entry->state, 0, __ATOMIC_RELAXED);
     entry->data = NULL;
     mem_pt_vacate(mem, page);
 }
@@ -309,10 +307,9 @@ static size_t mem_page_count_walk(struct mem *mem, bool resident_only) {
                 if (data == NULL)
                     continue;   // a lockless walk can meet a page mid-unmap
                 if (resident_only &&
-                        atomic_load_explicit(&entries[i].swap_state,
-                                memory_order_relaxed) != PT_RESIDENT) {
+                        pt_swapped(&entries[i])) {
                     // The entry only claims "not here", and that claim is a
-                    // conservative HINT (struct pt_entry::swap_state). Ask the
+                    // conservative HINT (struct pt_entry::state). Ask the
                     // frame, which owns the slot: a sibling entry's fault --
                     // or a FORKED SIBLING ADDRESS SPACE's -- brings the frame
                     // back and publishes only its own entries, leaving these
@@ -329,7 +326,7 @@ static size_t mem_page_count_walk(struct mem *mem, bool resident_only) {
                     // so its bytes are in host memory by definition.
                     if (data->frame_slot != NULL &&
                             atomic_load_explicit(
-                                &data->frame_slot[entries[i].offset / frame],
+                                &data->frame_slot[pt_offset(&entries[i]) / frame],
                                 memory_order_relaxed) != SWAP_SLOT_NONE)
                         continue;   // really out
                     // NOT written back into the entry. This walk holds no mem
@@ -359,7 +356,7 @@ static size_t mem_page_count_walk(struct mem *mem, bool resident_only) {
 // the pager has taken has no host bytes to read, and touching it through the
 // guest would fault it back in and change the state being examined. Same
 // conservative-hint caveat as mem_resident_page_count -- the entry's
-// swap_state can say SWAPPED over a frame a forked sibling brought back -- so
+// the entry can say PT_SWAPPED over a frame a forked sibling brought back -- so
 // this UNDER-reports rather than handing out a pointer that is not there.
 //
 // The caller must hold the mm alive (mm_retain); this takes no lock of its own,
@@ -396,8 +393,7 @@ void mem_walk_resident_pages(struct mem *mem, mem_page_visitor_t cb, void *ctx) 
                 struct data *data = entries[i].data;
                 if (data == NULL)
                     continue;
-                if (atomic_load_explicit(&entries[i].swap_state,
-                            memory_order_relaxed) != PT_RESIDENT)
+                if (pt_swapped(&entries[i]))
                     continue;
                 if (data->data == NULL)
                     continue;
@@ -428,7 +424,7 @@ void mem_walk_resident_pages(struct mem *mem, mem_page_visitor_t cb, void *ctx) 
                 if (data->host_page_prot != NULL &&
                         !(data->host_page_prot[mem_host_page_index(&entries[i])] & P_READ))
                     continue;
-                cb((const char *) data->data + entries[i].offset, ctx);
+                cb((const char *) data->data + pt_offset(&entries[i]), ctx);
             }
         }
     }
@@ -447,7 +443,7 @@ void mem_walk_charged_pages(struct mem *mem, mem_page_visitor_t cb, void *ctx) {
         if (data == NULL || data->data == NULL || !mem_page_is_touched(entry))
             continue;
         if ((entry->flags & P_ANONYMOUS) || data->copied)
-            cb((const char *) data->data + entry->offset, ctx);
+            cb((const char *) data->data + pt_offset(entry), ctx);
     }
 }
 
@@ -492,15 +488,15 @@ bool mem_shared_page_id(const struct pt_entry *entry, struct mem_shared_id *id) 
     if (data->host_file_known) {
         *id = (struct mem_shared_id) {
             MEM_SHARED_FILE, {data->host_dev, data->host_ino},
-            (data->host_offset + entry->offset) >> PAGE_BITS,
+            (data->host_offset + pt_offset(entry)) >> PAGE_BITS,
         };
     } else if (data->shared_key != 0) {
         *id = (struct mem_shared_id) {
-            MEM_SHARED_SYSV, {data->shared_key, 0}, entry->offset >> PAGE_BITS,
+            MEM_SHARED_SYSV, {data->shared_key, 0}, pt_offset(entry) >> PAGE_BITS,
         };
     } else {
         *id = (struct mem_shared_id) {
-            MEM_SHARED_ANON, {(uintptr_t) data, 0}, entry->offset >> PAGE_BITS,
+            MEM_SHARED_ANON, {(uintptr_t) data, 0}, pt_offset(entry) >> PAGE_BITS,
         };
     }
     return true;
@@ -589,7 +585,7 @@ void mem_vm_pages(struct mem *mem, size_t *total, size_t *data) {
 //
 // WHAT THIS IS. With the per-frame slot record in place, a page whose frame
 // holds a slot is definitively not in host memory, which is the first real
-// residency signal this tree has ever had. The per-entry swap_state byte is
+// residency signal this tree has ever had. The per-entry PT_SWAPPED bit is
 // NOT that signal -- it is a conservative hint, and this walk uses it only to
 // decide which entries are worth asking the frame about. Every "resident" figure AOK reports today --
 // /proc/<pid>/status VmRSS and VmHWM, statm field 2, stat field 24, smaps and

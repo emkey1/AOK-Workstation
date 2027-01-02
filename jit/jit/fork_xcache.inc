@@ -105,7 +105,7 @@ static bool jit_same_code(struct mem *mem, struct mem *pmem, const struct jit_bl
         struct pt_entry *entry = mem_pt(mem, page);
         struct pt_entry *pentry = mem_pt(pmem, page);
         if (entry == NULL || pentry == NULL || entry->data != pentry->data ||
-                entry->offset != pentry->offset || entry->flags != pentry->flags ||
+                pt_offset(entry) != pt_offset(pentry) || entry->flags != pentry->flags ||
                 (entry->flags & P_SHARED))
             return false;
     }

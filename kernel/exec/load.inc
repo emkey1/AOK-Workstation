@@ -306,7 +306,7 @@ static int map_sigpage(struct task *task, enum guest_abi abi) {
     struct pt_entry *entry = mem_pt(task->mem, page);
     if (entry == NULL || entry->data == NULL || entry->data->data == NULL)
         return _ENOMEM;
-    uint8_t *code = (uint8_t *) entry->data->data + entry->offset;
+    uint8_t *code = (uint8_t *) entry->data->data + pt_offset(entry);
     static const uint32_t arm64_code[] = {0xd2801168u, 0xd4000001u};  // movz x8, #139; svc #0
     static const uint32_t riscv64_code[] = {0x08b00893u, 0x00000073u}; // li a7, 139; ecall
     // Linux's ppc64 __kernel_start_sigtramp_rt64: signal delivery starts
@@ -348,7 +348,7 @@ static int map_vdso_copy(struct task *task, const void *image, size_t size,
     struct pt_entry *entry = mem_pt(task->mem, page);
     if (entry == NULL || entry->data == NULL || entry->data->data == NULL)
         return _ENOMEM;
-    memcpy((char *) entry->data->data + entry->offset, image, size);
+    memcpy((char *) entry->data->data + pt_offset(entry), image, size);
     entry->data->name = "[vdso]";
     return 0;
 }

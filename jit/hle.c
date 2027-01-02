@@ -624,9 +624,9 @@ static bool hle_module_and_bias(guest_addr_t ip, enum guest_abi abi,
     // Bias from the live mapping: this page's guest address minus the vaddr
     // its file offset corresponds to.
     uint64_t page_guest = (uint64_t) PAGE(ip) << PAGE_BITS;
-    // pt->offset is the byte offset of this page within data's allocation,
+    // pt_offset(pt) is the byte offset of this page within data's allocation,
     // which starts map_offset bytes before the mapping's first page.
-    uint64_t page_file_off = (uint64_t) data_file_offset(data, pt->offset);
+    uint64_t page_file_off = (uint64_t) data_file_offset(data, pt_offset(pt));
     uint64_t page_vaddr = ~0ull;
     for (unsigned i = 0; i < m->nloads; i++) {
         const struct hle_load *l = &m->loads[i];

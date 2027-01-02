@@ -177,7 +177,7 @@ static bool mem_cow_group_member(struct mem *mem, page_t p, unsigned flags) {
     // ordering is exercised by the fork test, though this particular
     // straddling neighbour was not isolated, so this is a guard placed by
     // inspection rather than one a failure demanded.
-    return atomic_load_explicit(&e->swap_state, memory_order_acquire) == PT_RESIDENT;
+    return !pt_swapped(e);
 }
 
 // memcpy, except that a host fault on either side is an answer rather than
@@ -213,7 +213,7 @@ static int mem_copy_beside_neighbour(struct mem *mem, page_t page) {
         return 1; // copy_slots is a byte
     size_t slot_offset = (size_t) (page - base) << PAGE_BITS;
     uint8_t slot = (uint8_t) (1u << (page - base));
-    size_t file_offset = data_file_offset(entry->data, entry->offset);
+    size_t file_offset = data_file_offset(entry->data, pt_offset(entry));
     page_t neighbour;
     struct data *home = NULL;
     for (neighbour = base; neighbour < base + group; neighbour++) {
@@ -229,11 +229,11 @@ static int mem_copy_beside_neighbour(struct mem *mem, page_t page) {
     if (home == NULL)
         return 1;
     // What is written here goes round the page table, and the neighbour may be out.
-    if (atomic_load_explicit(&mem_pt(mem, neighbour)->swap_state, memory_order_acquire) != PT_RESIDENT &&
+    if (pt_swapped(mem_pt(mem, neighbour)) &&
             swap_fault_page_locked(mem, neighbour) < 0)
         return _EIO;
     if (!mem_host_copy((char *) home->data + slot_offset,
-                (char *) entry->data->data + entry->offset, PAGE_SIZE))
+                (char *) entry->data->data + pt_offset(entry), PAGE_SIZE))
         return _EIO;
     unsigned flags = entry->flags & ~P_COW;
     bool resident = mem_page_is_touched(entry);
@@ -247,7 +247,7 @@ static int mem_copy_beside_neighbour(struct mem *mem, page_t page) {
     if (err < 0) // its leaf was there a moment ago, and leaves are immortal
         die("copy of page %llx beside its neighbour: %d", (unsigned long long) page, err);
     entry = mem_pt(mem, page);
-    entry->offset = slot_offset;
+    pt_set_offset(entry, slot_offset);
     entry->flags = flags;
     if (resident)
         mem_pt_touch(mem, entry);
@@ -379,12 +379,12 @@ static int mem_break_cow_group(struct mem *mem, page_t page, bool forced) {
     struct pt_entry *first_pt = mem_pt(mem, first);
     struct fd *fd = first_pt->data->fd;
     const char *name = first_pt->data->name;
-    size_t file_offset = fd != NULL ? data_file_offset(first_pt->data, first_pt->offset) : 0;
+    size_t file_offset = fd != NULL ? data_file_offset(first_pt->data, pt_offset(first_pt)) : 0;
     for (page_t p = first; p <= last; p++) {
         struct pt_entry *src = mem_pt(mem, p);
         char *to = (char *) copy + copy_offset + ((size_t) (p - first) << PAGE_BITS);
         char *from = src->data->data == NULL ? NULL :
-                (char *) src->data->data + src->offset;
+                (char *) src->data->data + pt_offset(src);
         // A file page past the end of its file cannot be read: Linux answers
         // SIGBUS to the store that wanted the copy (mem_ptr_fault notes it),
         // EFAULT to a system call, EIO to a debugger. An anonymous group is
@@ -403,7 +403,7 @@ static int mem_break_cow_group(struct mem *mem, page_t page, bool forced) {
             onfault |= (uint64_t) 1 << (p - first);
         if (src->data->name != name)
             name = NULL;
-        if (fd != NULL && (src->data->fd != fd || data_file_offset(src->data, src->offset) !=
+        if (fd != NULL && (src->data->fd != fd || data_file_offset(src->data, pt_offset(src)) !=
                     file_offset + ((size_t) (p - first) << PAGE_BITS)))
             fd = NULL;
     }

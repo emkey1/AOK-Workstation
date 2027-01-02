@@ -347,7 +347,7 @@ static void amd64_as_scan_template_probe(struct cpu_state *cpu) {
         struct pt_entry *pt = mem_pt(current->mem, page);
         if (pt == NULL || pt->data == NULL || pt->data->data == NULL)
             continue;
-        uint8_t *base = (uint8_t *) pt->data->data + pt->offset;
+        uint8_t *base = (uint8_t *) pt->data->data + pt_offset(pt);
         for (size_t off = 0; off + sizeof(pattern) <= PAGE_SIZE; off++) {
             if (memcmp(base + off, pattern, sizeof(pattern)) != 0)
                 continue;
@@ -379,7 +379,7 @@ static inline bool amd64_trace_copy_guest_locked(guest_addr_t guest_addr, void *
         size_t chunk = PAGE_SIZE - page_off;
         if (chunk > size - copied)
             chunk = size - copied;
-        memcpy(dst + copied, (uint8_t *) pt->data->data + pt->offset + page_off, chunk);
+        memcpy(dst + copied, (uint8_t *) pt->data->data + pt_offset(pt) + page_off, chunk);
         copied += chunk;
     }
 
@@ -709,7 +709,7 @@ static inline bool amd64_trace_copy_task_guest_locked(const struct task *task,
         size_t chunk = PAGE_SIZE - page_off;
         if (chunk > size - copied)
             chunk = size - copied;
-        memcpy(dst + copied, (uint8_t *) pt->data->data + pt->offset + page_off, chunk);
+        memcpy(dst + copied, (uint8_t *) pt->data->data + pt_offset(pt) + page_off, chunk);
         copied += chunk;
     }
 
@@ -885,7 +885,7 @@ static inline void amd64_trace_cc1_slot_probe(struct cpu_state *cpu, qword_t rip
         printk("amd64 cc1 slot probe: page=%#llx flags=%#x off=%#zx name=%s\n",
                (unsigned long long) PAGE(addr),
                pt->flags,
-               pt->offset,
+               pt_offset(pt),
                name != NULL ? name : "-");
     }
 

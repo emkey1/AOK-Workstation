@@ -261,10 +261,10 @@ static bool jit_text_key_at(struct mem *mem, page_t page, page_t low, page_t hig
     if (atomic_load_explicit(&data->text_refused, memory_order_relaxed) ||
             jit_text_is_written(data->host_dev, data->host_ino) || !jit_text_stat(data, &times))
         return false;
-    size_t offset = entry->offset;
+    size_t offset = pt_offset(entry);
     unsigned prot = entry->flags & P_RWX;
 #define SAME(at, off) (jit_text_page(entry = mem_pt(mem, (at))) && entry->data == data && \
-        entry->offset == (off) && (entry->flags & P_RWX) == prot)
+        pt_offset(entry) == (off) && (entry->flags & P_RWX) == prot)
     page_t start = page, end = page + 1;
     while (start > low && offset >= (size_t) (page - start + 1) * PAGE_SIZE &&
             SAME(start - 1, offset - (size_t) (page - start + 1) * PAGE_SIZE))

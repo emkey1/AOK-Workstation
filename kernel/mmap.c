@@ -1098,7 +1098,7 @@ static qword_t mremap_tail_file_offset(struct mem *mem, page_t start, pages_t pa
     struct pt_entry *pt = mem_pt(mem, start);
     if (data == NULL || pt == NULL || pt->data != data)
         return 0;
-    return (qword_t) data_file_offset(data, pt->offset) + ((qword_t) pages << PAGE_BITS);
+    return (qword_t) data_file_offset(data, pt_offset(pt)) + ((qword_t) pages << PAGE_BITS);
 }
 
 // Map the freshly-grown tail of a file-backed mapping during an mremap grow. The extra
@@ -1860,13 +1860,13 @@ static page_t madvise_reread_file(struct mem *mem, page_t page, page_t end) {
     struct pt_entry *pt = mem_pt(mem, page);
     struct fd *fd = pt->data->fd;
     const unsigned flags = pt->flags & ~P_COW;
-    const size_t offset = data_file_offset(pt->data, pt->offset);
+    const size_t offset = data_file_offset(pt->data, pt_offset(pt));
     page_t run = page;
     do {
         page++;
     } while (page < end && (pt = mem_pt(mem, page)) != NULL && pt->data->fd == fd &&
              (pt->flags & ~P_COW) == flags && !pt->locked &&
-             data_file_offset(pt->data, pt->offset) == offset + ((size_t) (page - run) << PAGE_BITS));
+             data_file_offset(pt->data, pt_offset(pt)) == offset + ((size_t) (page - run) << PAGE_BITS));
     fd_retain(fd);
     mremap_map_file_extra(mem, run, page - run, fd, offset, flags, 0);
     fd_close(fd);
@@ -2067,8 +2067,8 @@ dword_t sys_madvise_guest(guest_addr_t addr, qword_t len, dword_t advice) {
             // hole; the blocks are not deallocated, which is the half nothing
             // can see.
             if (pt->data != NULL && pt->data->data != NULL &&
-                    pt->offset + PAGE_SIZE <= pt->data->size)
-                memset((char *) pt->data->data + pt->offset, 0, PAGE_SIZE);
+                    pt_offset(pt) + PAGE_SIZE <= pt->data->size)
+                memset((char *) pt->data->data + pt_offset(pt), 0, PAGE_SIZE);
             page++;
             continue;
         }
@@ -2355,7 +2355,7 @@ static int mincore_piece(struct mem *mem, page_t first, pages_t n, byte_t *vec) 
         vec[i] = entry->locked == PT_LOCKED && (entry->flags & P_RWX) != 0;
         if (vec[i] == 0 && entry->data != NULL && entry->data->data != NULL) {
             char host_vec = 0;
-            void *host = (char *) entry->data->data + entry->offset;
+            void *host = (char *) entry->data->data + pt_offset(entry);
             // Linux has the vector unsigned, and Darwin not.
             if (mincore(host, PAGE_SIZE, (void *) &host_vec) == 0)
                 vec[i] = host_vec & 1;
@@ -2685,12 +2685,12 @@ static void msync_writeback(struct mem *mem, page_t start, page_t end, int_t fla
         }
         // Extend over the pages that continue this same host region.
         struct data *data = e->data;
-        size_t first_offset = e->offset;
+        size_t first_offset = pt_offset(e);
         page_t run_end = page + 1;
         while (run_end < end) {
             struct pt_entry *next = mem_pt(mem, run_end);
             if (next == NULL || next->data != data ||
-                    next->offset != first_offset + (size_t) (run_end - page) * PAGE_SIZE)
+                    pt_offset(next) != first_offset + (size_t) (run_end - page) * PAGE_SIZE)
                 break;
             run_end++;
         }

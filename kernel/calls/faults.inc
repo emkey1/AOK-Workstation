@@ -505,7 +505,7 @@ static void dump_fault_pt_state(guest_addr_t addr) {
                !!(pt->flags & P_ANONYMOUS),
                !!(pt->flags & P_COW),
                !!(pt->flags & P_SHARED),
-               pt->offset,
+               pt_offset(pt),
                name != NULL ? name : "-");
     }
     read_unlock(&current->mem->lock);
@@ -995,7 +995,7 @@ static void dump_addr_backing(const char *label, guest_addr_t addr) {
         mapped = true;
         anonymous = data->fd == NULL && data->name == NULL;
         flags = pt->flags;
-        data_off = pt->offset;
+        data_off = pt_offset(pt);
         file_off = data->file_offset;
         if (data->name != NULL) {
             // The characters outlive the struct (data->name is only ever set
@@ -1017,7 +1017,7 @@ static void dump_addr_backing(const char *label, guest_addr_t addr) {
         fd_close(path_fd);
     }
     // file_offset is the region's offset at its first page; add the address's
-    // distance into this page's mapping via pt->offset (offset within data).
+    // distance into this page's mapping via pt_offset(pt) (offset within data).
     printk("%s %#llx: %s%s flags=%#x data_off=%zu file_off=%zu\n",
            label, (unsigned long long) addr,
            path[0] ? path : "[anon]",
