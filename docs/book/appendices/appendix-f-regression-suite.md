@@ -397,6 +397,7 @@ does not say what it is for.
 | `native_stty.c` | yes | native_stty.c -- SmallCLUE's stty against GNU coreutils 9's answers. |
 | `native_tar_quoting.c` | yes | native_tar_quoting.c -- SmallCLUE's tar names against GNU tar 1.35's. |
 | `native_thread_killed.c` | yes | A native program killed on a thread of its own ends, and only it. |
+| `native_top_width.c` | yes | native_top_width.c -- SmallCLUE's top keeps every line inside the window. |
 | `native_two_at_once.c` | yes | A program that is built in is a function in the app's own process, run on a thread for each terminal that has it open. What it keeps in globals... |
 | `native_tz_roots.c` | yes | native_tz_roots.c -- native programs read their own time zone, whatever another native program read a moment before. |
 | `native_wait_state.c` | yes | A native program that waits is asleep to /proc/<pid>/stat, and so to ps, top and the load average, whatever it waits for. |

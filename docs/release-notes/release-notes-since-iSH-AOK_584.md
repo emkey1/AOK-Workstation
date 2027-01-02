@@ -24,6 +24,9 @@
 
 ## Fixed
 
+- **The built-in `top` cuts long command lines at the edge of the screen.** They wrapped over
+  several rows, and a few of them pushed the busiest processes off the top. A cut line ends
+  in `+`, and `top -b` still shows commands whole.
 - **Unmounting while something looks a file up no longer ends the app.** `umount -l`, moving
   a mount, or `pivot_root`, at the same moment as another process opened or looked at a file
   there, could take the whole app down. Rare, and in 583 and earlier builds.
