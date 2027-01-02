@@ -38,6 +38,9 @@
 #include "fs/tty.h"
 #include "util/sync.h"
 #include "emu/memory.h"
+#if ENGINE_JIT
+#include "jit/jit.h"
+#endif
 
 // No symlink is followed on the host below a mount's root: see
 // realfs_parent_at.
@@ -1615,6 +1618,10 @@ int host_fd_mmap(int host_fd, struct mem *mem, page_t start, pages_t pages, off_
         pt->data->host_dev = (uint64_t) real_stat.st_dev;
         pt->data->host_ino = (uint64_t) real_stat.st_ino;
         pt->data->host_offset = (uint64_t) real_offset;
+#if ENGINE_JIT
+        if ((flags & MMAP_SHARED) && (fcntl(host_fd, F_GETFL) & O_ACCMODE) == O_RDWR)
+            jit_text_file_written(pt->data->host_dev, pt->data->host_ino);
+#endif
     }
     return err;
 }

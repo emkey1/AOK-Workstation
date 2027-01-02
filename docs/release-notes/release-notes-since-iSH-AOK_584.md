@@ -8,6 +8,12 @@
   not use again. They are now kept to a sixteenth of the device's memory, and what is in use
   stays, so a page opens about as fast as before. `/proc/ish/jit_idle` shows and sets the
   limit. Each translation also takes about a quarter less memory, in every program.
+- **Programs that run the same code share its translation.** Each used to have its own, as
+  if every program had its own copy of every library. A program and those it starts now use
+  one. LibreWolf going through five pages had up to 970 MB of translations and now has 540,
+  and the whole app needs about 400 MB less at its highest. Starting a program from a shell
+  script is a little quicker too. A program that changes its code, or whose file changes, is
+  on its own from then on.
 - **Each thread takes 143 KB less of the app's memory.** A thread kept its own copy of every
   variable of the built-in shells and tools, used or not. It now has only the parts it
   changes. A browser has some 250 threads, so for it that is about 35 MB.

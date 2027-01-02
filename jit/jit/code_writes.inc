@@ -485,8 +485,10 @@ static void jit_insert_checked(struct jit *jit, struct jit_block *block, uint64_
 // tests/manual/arm64/smc_stale_block.c for the distilled A/B).
 void arm64_ic_ivau(struct tlb *tlb, uint64_t addr) {
     struct jit *jit = tlb->mmu->jit;
-    if (jit != NULL)
+    if (jit != NULL) {
         jit_invalidate_page(jit, PAGE(addr));
+        jit_texts_flushed(jit, PAGE(addr), PAGE(addr) + 1);
+    }
 }
 
 // icbi from the ppc64 guest (guest-ppc64/memory.S), for the same reason. It
@@ -498,12 +500,15 @@ void ppc64_icbi(struct tlb *tlb, uint64_t addr) {
 
 // riscv64 FENCE.I (guest-riscv64/core.S's fence_i gadget): same bug class
 // as arm64_ic_ivau above, but FENCE.I carries no VA — conservatively drop
-// every translated block. Rare instruction (runtime code generators only),
+// every translated block of the program's own, and look at the files it shares those of
+// (jit/jit/text.inc). Rare instruction (runtime code generators only),
 // so the full flush is acceptable.
 void riscv64_fence_i(struct tlb *tlb) {
     struct jit *jit = tlb->mmu->jit;
-    if (jit != NULL)
+    if (jit != NULL) {
         jit_invalidate_all(jit);
+        jit_texts_flushed(jit, 0, BAD_PAGE);
+    }
 }
 
 // By the blocks there are, not by the pages there could be: a 64-bit address

@@ -10,6 +10,8 @@
 #include "emu/interrupt.h"
 #include "emu/fpenv.h"
 #include "kernel/task.h"
+#include "fs/fd.h"
+#include "fs/overlay.h"
 #include "kernel/personality.h"
 #include "util/list.h"
 #include "util/sync.h"
@@ -36,12 +38,34 @@
 
 extern int current_pid(struct task *task);
 
+// Translations that programs share, below (jit/jit/text.inc).
+static struct jit *jit_new_text(struct jit_text *text);
+static bool jit_texts_leave(struct jit *jit, page_t start, page_t end);
+static void jit_texts_settle(struct jit *jit);
+static void jit_text_note_retired(struct jit_text *text);
+
 #include "jit/jit/debug.inc"
 
 #include "jit/jit/faults.inc"
 
-struct jit *jit_new(struct mmu *mmu) {
-    struct jit *jit = calloc(1, sizeof(struct jit));
+#define JIT_HASH_HEAD 2
+static inline size_t *jit_hash_size_of(struct jit_block **hash) {
+    return (size_t *) &hash[-2];
+}
+
+// Nobody looks through them any more: the caller holds the jetsam lock for writing, or
+// every user of a shared table has (jit_texts_free_retired).
+static void jit_free_old_hashes(struct jit *jit) {
+    struct jit_block **hash;
+    while ((hash = jit->hash_old) != NULL) {
+        __atomic_store_n(&jit->hash_old, (struct jit_block **) hash[-1], __ATOMIC_RELAXED);
+        free(hash - JIT_HASH_HEAD);
+    }
+}
+
+#define JIT_TEXT_HASH_SIZE 64
+static struct jit *jit_new_sized(struct mmu *mmu, size_t size, size_t hash_size) {
+    struct jit *jit = calloc(1, size);
     if (!jit) {
         // Handle allocation failure
         printk("ERROR: Failed to allocate memory for JIT\n");
@@ -52,11 +76,26 @@ struct jit *jit_new(struct mmu *mmu) {
     lock_init(&jit->lock, "jit_new\0");
     lock(&jit->lock, 0);
     jit->mmu = mmu;
-    jit_resize_hash(jit, JIT_INITIAL_HASH_SIZE);
-    jit->page_hash = calloc(JIT_INITIAL_PAGE_HASH_SIZE, sizeof(*jit->page_hash));
-    jit->page_hash_size = JIT_INITIAL_PAGE_HASH_SIZE;
+    jit_resize_hash(jit, hash_size);
     wrlock_init(&jit->jetsam_lock);
     unlock(&jit->lock);
+    return jit;
+}
+
+// Without what an address space's has, and with room for few blocks: there are many.
+static struct jit *jit_new_text(struct jit_text *text) {
+    struct jit *jit = jit_new_sized(NULL, offsetof(struct jit, page_blocks), JIT_TEXT_HASH_SIZE);
+    if (jit != NULL)
+        jit->text = text;
+    return jit;
+}
+
+struct jit *jit_new(struct mmu *mmu) {
+    struct jit *jit = jit_new_sized(mmu, sizeof(struct jit), JIT_INITIAL_HASH_SIZE);
+    if (jit != NULL) {
+        jit->page_hash = calloc(JIT_INITIAL_PAGE_HASH_SIZE, sizeof(*jit->page_hash));
+        jit->page_hash_size = JIT_INITIAL_PAGE_HASH_SIZE;
+    }
     return jit;
 }
 
@@ -151,9 +190,12 @@ void jit_free(struct jit *jit) {
     for (size_t i = 0; i < jit->hash_size; i++)
         while (jit->hash[i] != NULL)
             jit_block_free(jit, jit->hash[i]);
+    jit_texts_leave(jit, 0, BAD_PAGE);
     jit_free_jetsam(jit);
     free(jit->page_hash);
-    free(jit->hash);
+    jit_free_old_hashes(jit);
+    if (jit->hash != NULL)
+        free(jit->hash - JIT_HASH_HEAD);
     free(jit->code_writes);
     jit_shared_free(jit);
     unlock(&jit->lock);
@@ -237,6 +279,8 @@ static void jit_invalidated(struct jit *jit) {
 }
 
 static inline void jit_count_pages(struct jit *jit, struct jit_block *block, unsigned by) {
+    if (block->in_text)
+        return;
     atomic_fetch_add_explicit(&jit->page_blocks[PAGE(block->addr) % JIT_PAGE_COUNTS], by, memory_order_relaxed);
     if (PAGE(block->addr) != PAGE(jit_block_end(block)))
         atomic_fetch_add_explicit(&jit->page_blocks[PAGE(jit_block_end(block)) % JIT_PAGE_COUNTS], by, memory_order_relaxed);
@@ -296,9 +340,13 @@ static inline pthread_mutex_t *jit_lookup_stripe(struct jit *jit, guest_addr_t a
 static void jit_resize_hash(struct jit *jit, size_t new_size) {
     TRACE_(verbose, "%d resizing hash to %lu, using %lu bytes for gadgets\n", current_pid(current), new_size, jit->mem_used);
     _Static_assert(JIT_INITIAL_HASH_SIZE % JIT_LOOKUP_STRIPES == 0, "a bucket's stripe must survive a resize");
-    struct jit_block **new_hash = calloc(new_size, sizeof(*new_hash));
-    if (new_hash == NULL && jit->hash != NULL)
+    // Ahead of the buckets, JIT_HASH_HEAD words: how many there are, and when it is out of
+    // use, the next such one.
+    struct jit_block **new_hash = calloc(new_size + JIT_HASH_HEAD, sizeof(*new_hash));
+    if (new_hash == NULL)
         return; // keep the one there is
+    new_hash += JIT_HASH_HEAD;
+    *jit_hash_size_of(new_hash) = new_size;
     for (int i = 0; i < JIT_LOOKUP_STRIPES; i++)
         pthread_mutex_lock(&jit->lookup_lock[i]);
     for (size_t i = 0; i < jit->hash_size; i++) {
@@ -309,8 +357,16 @@ static void jit_resize_hash(struct jit *jit, size_t new_size) {
             *bucket = block;
         }
     }
-    free(jit->hash);
-    jit->hash = new_hash;
+    // Somebody may be looking through the old one without a lock (jit_lookup_shared).
+    struct jit_block **old = jit->hash;
+    __atomic_store_n(&jit->hash, new_hash, __ATOMIC_RELEASE);
+    if (old != NULL) {
+        old[-1] = (void *) jit->hash_old;
+        __atomic_store_n(&jit->hash_old, old, __ATOMIC_RELAXED);
+        // Not before the new one is there: who counts from here looks in that.
+        if (jit->text != NULL)
+            jit_text_note_retired(jit->text);
+    }
     jit->hash_size = new_size;
     for (int i = JIT_LOOKUP_STRIPES - 1; i >= 0; i--)
         pthread_mutex_unlock(&jit->lookup_lock[i]);
@@ -379,39 +435,60 @@ static void jit_insert(struct jit *jit, struct jit_block *block) {
     // One page bucket per two blocks: a process's code pages then occupy
     // a small fraction of the buckets (a code page holds many blocks), and
     // a write to a data page usually finds its bucket empty.
-    if (jit->num_blocks >= jit->page_hash_size * 2)
+    if (jit->num_blocks >= jit->page_hash_size * 2 && jit->text == NULL)
         jit_resize_page_hash(jit, jit->page_hash_size * 2);
 
     pthread_mutex_lock(jit_lookup_stripe(jit, block->addr));
     struct jit_block **bucket = &jit->hash[jit_hash_bucket(block->addr, jit->hash_size)];
     block->next = *bucket;
-    *bucket = block;
+    __atomic_store_n(bucket, block, __ATOMIC_RELEASE);
     pthread_mutex_unlock(jit_lookup_stripe(jit, block->addr));
-    jit_link_add(blocks_list(jit, PAGE(block->addr)), &block->page, 0);
+    if (!block->in_text)
+        jit_link_add(blocks_list(jit, PAGE(block->addr)), &block->page, 0);
+}
+
+// The table a block that `jit`'s threads run is in.
+static inline struct jit *jit_block_owner(struct jit *jit, const struct jit_block *block) {
+    return block->in_text ? (struct jit *) block->page.next : jit;
+}
+
+static inline struct jit_block *jit_block_found(struct jit_block *block) {
+    if (unlikely(__atomic_load_n(&block->age, __ATOMIC_RELAXED) != 0)) {
+        __atomic_store_n(&block->age, 0, __ATOMIC_RELAXED);
+        unsigned char uses = __atomic_load_n(&block->uses, __ATOMIC_RELAXED);
+        if (uses < JIT_USES_MOST)
+            __atomic_store_n(&block->uses, uses + 1, __ATOMIC_RELAXED);
+    }
+    return block;
 }
 
 static struct jit_block *jit_lookup(struct jit *jit, guest_addr_t addr) {
     struct jit_block *block = jit->hash[jit_hash_bucket(addr, jit->hash_size)];
-    for (; block != NULL; block = block->next) {
-        if (block->addr == addr) {
-            if (unlikely(__atomic_load_n(&block->age, __ATOMIC_RELAXED) != 0)) {
-                __atomic_store_n(&block->age, 0, __ATOMIC_RELAXED);
-                unsigned char uses = __atomic_load_n(&block->uses, __ATOMIC_RELAXED);
-                if (uses < JIT_USES_MOST)
-                    __atomic_store_n(&block->uses, uses + 1, __ATOMIC_RELAXED);
-            }
-            return block;
-        }
-    }
+    for (; block != NULL; block = block->next)
+        if (block->addr == addr)
+            return jit_block_found(block);
     return NULL;
 }
 
 // The same for a thread that holds only the jetsam read lock, which is what
-// keeps the block it finds from being freed: see jit.lookup_lock.
+// keeps the block it finds from being freed: see jit.lookup_lock. Most find it,
+// and those take no lock: programs that share a table stood in line there, three
+// times as long as the rest of it took with four of them. Nothing they can come to
+// is freed while they look, neither a block nor a table that was outgrown, so the
+// worst a change beside them does is to lead them elsewhere, and then the chain's
+// own lock has the answer.
 static struct jit_block *jit_lookup_shared(struct jit *jit, guest_addr_t addr) {
+    struct jit_block **hash = __atomic_load_n(&jit->hash, __ATOMIC_ACQUIRE);
+    struct jit_block *block = __atomic_load_n(
+            &hash[jit_hash_bucket(addr, *jit_hash_size_of(hash))], __ATOMIC_ACQUIRE);
+    for (int i = 0; i < 16 && block != NULL; i++) {
+        if (block->addr == addr && !__atomic_load_n(&block->is_jetsam, __ATOMIC_RELAXED))
+            return jit_block_found(block);
+        block = __atomic_load_n(&block->next, __ATOMIC_ACQUIRE);
+    }
     pthread_mutex_t *stripe = jit_lookup_stripe(jit, addr);
     pthread_mutex_lock(stripe);
-    struct jit_block *block = jit_lookup(jit, addr);
+    block = jit_lookup(jit, addr);
     pthread_mutex_unlock(stripe);
     return block;
 }
@@ -658,7 +735,9 @@ static void jit_block_disconnect(struct jit *jit, struct jit_block *block) {
         block->next = NULL;
         pthread_mutex_unlock(jit_lookup_stripe(jit, block->addr));
     }
-    jit_link_remove(&block->page);
+    // (A shared one's has its table, for whoever found the block before this.)
+    if (!block->in_text)
+        jit_link_remove(&block->page);
     for (int i = 0; i <= 1; i++)
         jit_link_remove(&block->jump_links[i]);
     jit_block_unlink_predecessors(jit, block);
@@ -673,6 +752,8 @@ static void jit_block_retire(struct jit *jit, struct jit_block *block) {
     jit->jetsam = block;
     // Read without the lock by jit_cleanup_jetsam_if_needed.
     __atomic_store_n(&jit->jetsam_bytes, jit->jetsam_bytes + jit_block_size(block), __ATOMIC_RELAXED);
+    if (jit->text != NULL)
+        jit_text_note_retired(jit->text);
 }
 
 // Bumped on every path that frees a block. Read by jit_entry_scratch_get()
@@ -689,6 +770,15 @@ static void jit_block_free(struct jit *jit, struct jit_block *block) {
     jit_block_disconnect(jit, block);
     jit_note_block_freed();
     free(block);
+}
+
+// Take out of its table a block no thread of the address space is in, or, where others
+// may be, leave it to jit_texts_free_retired.
+static void jit_block_let_go(struct jit *jit, struct jit_block *block) {
+    if (jit->text != NULL)
+        jit_block_retire(jit, block);
+    else
+        jit_block_free(jit, block);
 }
 
 static void jit_free_jetsam(struct jit *jit) {
@@ -712,6 +802,9 @@ static void jit_free_jetsam(struct jit *jit) {
         free(block);
     }
     __atomic_store_n(&jit->jetsam_bytes, 0, __ATOMIC_RELAXED);
+    jit_free_old_hashes(jit);
+    if (jit->text == NULL)
+        jit_texts_settle(jit);
 }
 
 void jit_idle_age(struct jit *jit) {
@@ -780,7 +873,7 @@ size_t jit_age_blocks(struct jit *jit, unsigned keep, unsigned oldest,
                     next = block->next;
                     if (jit_block_stale(block) > keep || block->age > oldest) {
                         freed += jit_block_size(block);
-                        jit_block_free(jit, block);
+                        jit_block_let_go(jit, block);
                         continue;
                     }
                     if (block->age == 0)
@@ -791,7 +884,8 @@ size_t jit_age_blocks(struct jit *jit, unsigned keep, unsigned oldest,
                 }
             }
         }
-        jit_free_jetsam(jit);
+        if (jit->text == NULL)
+            jit_free_jetsam(jit);
         // And what a thread keeps between two entries (jit_entry_scratch_get): it
         // would go on running a block from there and not look it up.
         jit_note_block_freed();
@@ -802,6 +896,8 @@ size_t jit_age_blocks(struct jit *jit, unsigned keep, unsigned oldest,
                 fit /= 2;
             if (fit >= JIT_INITIAL_HASH_SIZE)
                 jit_resize_hash(jit, fit);
+            if (jit->text == NULL)
+                jit_free_old_hashes(jit);
             if (jit->page_hash_size > fit && fit >= JIT_INITIAL_PAGE_HASH_SIZE)
                 jit_resize_page_hash(jit, fit);
             size = 0; // done
@@ -820,16 +916,19 @@ size_t jit_drop_blocks(struct jit *jit) {
         struct jit_block *block;
         while ((block = jit->hash[i]) != NULL) {
             freed += jit_block_size(block);
-            jit_block_free(jit, block);
+            jit_block_let_go(jit, block);
         }
     }
-    jit_free_jetsam(jit);
+    if (jit->text == NULL)
+        jit_free_jetsam(jit);
     // No page has blocks now, so none from shared memory either.
     jit_shared_free(jit);
     // The tables grew with the blocks.
     if (jit->hash_size > JIT_INITIAL_HASH_SIZE) {
         freed += (jit->hash_size - JIT_INITIAL_HASH_SIZE) * sizeof(*jit->hash);
         jit_resize_hash(jit, JIT_INITIAL_HASH_SIZE);
+        if (jit->text == NULL)
+            jit_free_old_hashes(jit);
     }
     if (jit->page_hash_size > JIT_INITIAL_PAGE_HASH_SIZE) {
         freed += (jit->page_hash_size - JIT_INITIAL_PAGE_HASH_SIZE) * sizeof(*jit->page_hash);
@@ -838,6 +937,8 @@ size_t jit_drop_blocks(struct jit *jit) {
     jit_idle_unlock(jit);
     return freed;
 }
+
+#include "jit/jit/text.inc"
 
 // ---- Per-entry scratch: frame + block-lookup cache ------------------------
 //
@@ -1302,6 +1403,28 @@ enum {
     JIT_LOOP_INTERP = 1 << 1,
 };
 
+JIT_LOOP_INLINE void jit_loop_retire(struct jit *owner, struct jit_block *block, enum jit_loop_guest g) {
+    jit_loop_lock(owner, g);
+    if (!block->is_jetsam)
+        jit_block_retire(owner, block);
+    jit_loop_unlock(owner, g);
+}
+
+// Blocks were freed or went out of date since this was last asked: forget every one.
+JIT_LOOP_INLINE void jit_loop_purge(struct jit *jit, struct jit_block **cache,
+        struct jit_frame *frame, unsigned *seen) {
+    if (atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed) == *seen)
+        return;
+    frame->last_block = NULL;
+    memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
+    // Also clear the assembly-level return cache: it holds raw pointers
+    // into jit_block code arrays. If jetsam freed those blocks, a ret
+    // gadget reading a stale entry reads scribbled memory and stores
+    // it into frame->last_block, causing a crash on the next iteration.
+    memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
+    *seen = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
+}
+
 // Called with jetsam_lock held for read and the crash unwind armed. Returns
 // the interrupt with the frame synced out to *cpu, and says in *out how it
 // left.
@@ -1415,7 +1538,11 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
             // Another thread may have it: look in the shared table under the
             // bucket's own lock first (jit.lookup_lock), and take the jit's
             // lock only to translate.
-            block = jit_lookup_shared(jit, ip);
+            struct jit_text_use *text = jit_text_use_at(jit, ip);
+            if (text != NULL) // (and if not there, its own are looked through below)
+                block = jit_lookup_shared(text->text->jit, ip);
+            else
+                block = jit_lookup_shared(jit, ip);
             if (block != NULL) {
                 cache[cache_index] = block;
             } else {
@@ -1441,6 +1568,14 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                     jit_frame_sync_out(cpu, frame, g);
                     *out = 0;
                     return INT_TIMER;
+                }
+
+                if (jit_text_join(jit, ip)) {
+                    // Other programs run this code too, and may have translated it.
+                    jetsam_read_lock_polled(jit);
+                    jit_crash_lock = &jit->jetsam_lock;
+                    jit_loop_purge(jit, cache, frame, &last_block_cleanup_seq);
+                    continue;
                 }
 
                 bool fallback_to_interp = false;
@@ -1507,7 +1642,10 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                 // while we were outside the locks; if so, use theirs and discard ours.
                 jit_loop_lock(jit, g);
                 struct jit_block *existing = jit_lookup(jit, ip);
-                if (existing != NULL) {
+                struct jit *text = existing == NULL ? jit_text_for(jit, block) : NULL;
+                if (text != NULL) {
+                    block = jit_text_insert(text, block);
+                } else if (existing != NULL) {
                     jit_block_free(NULL, block);
                     block = existing;
                 } else if (unlikely(block->fp_traps != atomic_load_explicit(&jit->fp_traps, memory_order_relaxed))) {
@@ -1536,16 +1674,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
         // stays valid: jit_lookup never returns jetsam blocks, a freshly
         // compiled block is not jetsam, and jetsam_lock is held from here
         // through jit_enter().
-        if (atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed) != last_block_cleanup_seq) {
-            frame->last_block = NULL;
-            memset(cache, 0, JIT_CACHE_SIZE * sizeof(*cache));
-            // Also clear the assembly-level return cache: it holds raw pointers
-            // into jit_block code arrays. If jetsam freed those blocks, a ret
-            // gadget reading a stale entry reads scribbled memory and stores
-            // it into frame->last_block, causing a crash on the next iteration.
-            memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-            last_block_cleanup_seq = atomic_load_explicit(&jit->cleanup_seq, memory_order_relaxed);
-        }
+        jit_loop_purge(jit, cache, frame, &last_block_cleanup_seq);
         // A block with a null code[0] would crash the thread via gret's `br x0`
         // (PC=0x0) and, because the dying thread holds jetsam_lock read, leave
         // write-lock waiters permanently stuck. The amd64 engine checks before
@@ -1559,12 +1688,8 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                    (unsigned long long) block->addr,
                    (unsigned long long) jit_block_end(block),
                    block->used);
-            jit_loop_lock(jit, g);
-            if (!block->is_jetsam) {
-                jit_block_retire(jit, block);
-            }
+            jit_loop_retire(jit_block_owner(jit, block), block, g);
             cache[cache_index] = NULL;
-            jit_loop_unlock(jit, g);
             frame->last_block = NULL;
             memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
             jit_frame_sync_out(cpu, frame, g);
@@ -1576,10 +1701,12 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
         // most entries from here follow a jump whose target the thread's cache
         // did not hold, or a spent chain budget, and have nothing to patch
         // (tests/manual/threads_indirect_calls.c).
+        struct jit *owner = jit_block_owner(jit, block);
         if (last_block != NULL && jit_loop_chaining_enabled(g) &&
+                jit_block_owner(jit, last_block) == owner &&
                 (jit_loop_chain_matches(jit_block_jump_ip(last_block, 0), block->addr, g) ||
                  jit_loop_chain_matches(jit_block_jump_ip(last_block, 1), block->addr, g))) {
-            jit_loop_lock(jit, g);
+            jit_loop_lock(owner, g);
             // can't mint new pointers to a block that has been marked jetsam
             // and is thus assumed to have no pointers left
             if (!last_block->is_jetsam && !block->is_jetsam) {
@@ -1617,7 +1744,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                     }
                 }
             }
-            jit_loop_unlock(jit, g);
+            jit_loop_unlock(owner, g);
         }
 
         frame->last_block = block;
@@ -1639,13 +1766,9 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
         if (g != JIT_LOOP_AMD64 && __atomic_load_n(&block->code[0], __ATOMIC_RELAXED) == 0) {
             printk("WARNING: JIT block %08llx pid %d has null code[0]; invalidating\n",
                    (unsigned long long) block->addr, current ? current->pid : -1);
-            jit_loop_lock(jit, g);
-            if (!block->is_jetsam) {
-                jit_block_retire(jit, block);
-            }
+            jit_loop_retire(owner, block, g);
             cache[cache_index] = NULL;
             frame->last_block = NULL;
-            jit_loop_unlock(jit, g);
             continue;
         }
 
@@ -1780,14 +1903,10 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
             }
             if (last_retry_count < 1) {
                 last_retry_count++;
-                jit_loop_lock(jit, g);
-                if (!block->is_jetsam) {
-                    jit_block_retire(jit, block);
-                }
+                jit_loop_retire(owner, block, g);
                 cache[cache_index] = NULL;
                 frame->last_block = NULL;
                 memset(frame->ret_cache, 0, sizeof(frame->ret_cache));
-                jit_loop_unlock(jit, g);
                 tlb_flush(tlb);
                 interrupt = INT_NONE;
                 continue;
@@ -2466,11 +2585,16 @@ static void jit_fp_traps_on(struct jit *jit) {
 #if defined(__aarch64__)
     if (jit == NULL || atomic_load_explicit(&jit->fp_traps, memory_order_acquire))
         return;
+    // (Everyone out: nothing in a text's blocks tells a thread that they will not do.)
+    bool locked = jit_invalidate_lock(jit);
     lock(&jit->lock, 0);
     jit_invalidate_all_locked(jit);
+    jit_texts_leave(jit, 0, BAD_PAGE);
     // Last: a thread that finds it set runs no block from before.
     atomic_store_explicit(&jit->fp_traps, true, memory_order_release);
     unlock(&jit->lock);
+    if (locked)
+        jit_invalidate_unlock(jit);
 #else
     (void) jit;
 #endif

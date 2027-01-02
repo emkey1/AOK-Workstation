@@ -33,6 +33,9 @@ struct user_namespace *overlay_mounter(struct mount *mount);
 int overlay_prepare_as(const char *named, struct user_namespace *mounter);
 // The FIFO behind an open one, NULL for anything else (as tmpfs_fd_fifo).
 struct fifo_file *overlay_fd_fifo(struct fd *fd);
+// The layer's file behind an open one, retained; NULL for anything else. It is another
+// after a copy-up, and may be an overlay's in turn.
+struct fd *overlay_fd_layers(struct fd *fd);
 
 extern const struct xattr_ops overlay_xattr_ops;
 

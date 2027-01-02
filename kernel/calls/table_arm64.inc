@@ -137,10 +137,13 @@ static dword_t sys_riscv_flush_icache_guest(guest_addr_t start, guest_addr_t end
     if (jit == NULL)
         return 0;
     page_t limit = current->mem->page_limit;
-    if (start < end && PAGE(end - 1) < limit)
+    if (start < end && PAGE(end - 1) < limit) {
         jit_invalidate_range(jit, PAGE(start), PAGE(end - 1) + 1);
-    else
+        jit_texts_flushed(jit, PAGE(start), PAGE(end - 1) + 1);
+    } else {
         jit_invalidate_all(jit);
+        jit_texts_flushed(jit, 0, BAD_PAGE);
+    }
     return 0;
 }
 

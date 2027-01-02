@@ -1456,6 +1456,7 @@ int pt_unmap_always(struct mem *mem, page_t start, pages_t pages) {
     // before disconnecting blocks below -- see jit_invalidate_lock's
     // comment for the SIGBUS-during-munmap this closes.
     bool jit_locked = jit_invalidate_lock(mem->mmu.jit);
+    jit_texts_changed(mem->mmu.jit, start, start + pages);
 #endif
     int ret = pt_unmap_always_unlocked(mem, start, pages);
 #if ENGINE_JIT
@@ -1909,6 +1910,8 @@ int pt_set_flags(struct mem *mem, page_t start, pages_t pages, int flags) {
         page_t inval_end = exec_changed ? start + pages : start;
         bool jit_locked = jit_invalidate_lock(mem->mmu.jit);
         jit_invalidate_range(mem->mmu.jit, inval_start, inval_end);
+        if (exec_changed)
+            jit_texts_changed(mem->mmu.jit, start, start + pages);
         if (jit_locked)
             jit_invalidate_unlock(mem->mmu.jit);
     }

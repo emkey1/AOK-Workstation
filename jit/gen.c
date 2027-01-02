@@ -1446,6 +1446,8 @@ bool gen_start(guest_addr_t addr, struct gen_state *state) {
     }
     state->block = block;
     block->addr = addr;
+    block->in_text = false;
+    block->sse_fp = false; // until gen_mmx_enter finds one
     return true;
 }
 

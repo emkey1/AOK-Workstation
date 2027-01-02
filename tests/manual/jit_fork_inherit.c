@@ -189,8 +189,13 @@ int main(int argc, char **argv) {
         if (proc_write("/proc/ish/jit_timing", "1") != 0) {
             test_logf("not root: inheritance count not checked\n");
         } else {
+            // Code of its own, which the parent has run as it is: what both
+            // run of a file they have one translation of (jit_shared_text.c).
+            unsigned char *d = code + 3 * page;
+            emit(d, 7);
+            CHECK(call(d) == 7 && call(d) == 7, "the parent runs what its children will");
             for (int i = 0; i < 5; i++)
-                in_child(a, NULL);
+                CHECK(in_child(d, NULL) == 7, "a child runs the parent's code");
             long inherited = proc_read("inherited");
             proc_write("/proc/ish/jit_timing", "0");
             CHECK(inherited > 0, "children copied their parent's blocks (%ld)", inherited);

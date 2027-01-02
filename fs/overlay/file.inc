@@ -294,6 +294,11 @@ struct fifo_file *overlay_fd_fifo(struct fd *fd) {
         fd->ovl->fifo->file : NULL;
 }
 
+struct fd *overlay_fd_layers(struct fd *fd) {
+    return fd->mount != NULL && fd->mount->fs == &overlayfs && fd->ovl != NULL && fd->ovl->real != NULL ?
+        ovl_file_real(fd->ovl) : NULL;
+}
+
 static int overlay_getpath(struct fd *fd, char *buf) {
     struct ovl_fs *fs = ovl_of(fd->mount);
     if (fd->ovl == NULL)

@@ -32,6 +32,7 @@ struct jit {
     // Buckets of blocks by address, each a chain through jit_block.next.
     struct jit_block **hash;
     size_t hash_size;
+    struct jit_block **hash_old;    // outgrown; freed with the jetsam
 
     // list of jit_blocks that should be freed soon (at the next RCU grace
     // period, if we had such a thing)
@@ -48,8 +49,8 @@ struct jit {
     // the kernel's writes to guest memory: nearly all are to pages no block is
     // in, and those need not take `lock` to find that out. Changed under it.
 #define JIT_PAGE_COUNTS (1 << 12)
-    atomic_uint page_blocks[JIT_PAGE_COUNTS];
-    
+    // (page_blocks, the last member)
+
     struct {
         pthread_mutex_t lock;
         int count; // If positive, don't delete yet, wait_to_delete
@@ -59,7 +60,7 @@ struct jit {
     lock_t lock;
     // The block hash's buckets, in JIT_LOOKUP_STRIPES groups, each with a lock
     // of its own, so that a thread whose own cache missed can look a block up
-    // without the lock above. Every thread of a process shares one jit, and a
+    // without the lock above (nor, if it is there, this one: jit_lookup_shared). Every thread of a process shares one jit, and a
     // miss used to take that one mutex just to read: under sysbench with eight
     // clients, 77% of MariaDB's lock waiting was there. Whoever changes a
     // bucket's chain holds `lock` AND the bucket's stripe; a resize holds them
@@ -125,6 +126,17 @@ struct jit {
     // visited this.
     unsigned idle_ticks;
     unsigned long idle_pass;
+
+    // Shared text (jit/jit/text.inc). For a table of blocks that address spaces share,
+    // what it is the table of: it has no mmu, no page lists, and no page_blocks. For an
+    // address space's own, those it uses, and those it has left, which wait for its
+    // threads to be out of them. Changed under `lock`.
+    struct jit_text *text;
+    struct jit_texts *_Atomic texts;
+    struct jit_texts *texts_old;
+    struct jit_text_use *texts_left;
+
+    atomic_uint page_blocks[JIT_PAGE_COUNTS];
 };
 
 // this is roughly the average number of instructions in a basic block according to anonymous sources
@@ -197,6 +209,11 @@ struct jit_block {
     // or a child took a copy of it or gave it.
     bool copied : 1;
     bool lent : 1;
+    // In a table that address spaces share (jit/jit/text.inc): `page`, which those
+    // have no use for, then holds the table.
+    bool in_text : 1;
+    // Has an SSE operation that rounds: see jit.x86_sse_fp.
+    bool sse_fp : 1;
 
     // Blocks that jump to this block: their jump_links[the lowest bit].
     uintptr_t jumps_from;
@@ -268,6 +285,26 @@ void jit_invalidate_all(struct jit *jit);
 // translated code in the time this is prepared to wait. The caller keeps the
 // address space from going away, and is not in translated code itself.
 size_t jit_drop_blocks(struct jit *jit);
+// Translations that address spaces share (jit/jit/text.inc). The pages [start, end) are
+// about to be something else in this one, or not to be run.
+void jit_texts_changed(struct jit *jit, page_t start, page_t end);
+// The program says that the code there may have changed.
+void jit_texts_flushed(struct jit *jit, page_t start, page_t end);
+// A file some program can write through a mapping.
+void jit_text_file_written(uint64_t dev, uint64_t ino);
+// For jit_idle.c: a pass over those, like jit_age_blocks or jit_drop_blocks; then each
+// address space's threads out of them once; then what the pass took out is freed.
+size_t jit_texts_pass(bool over, size_t least, unsigned keep, unsigned oldest,
+        unsigned long long by_age[], unsigned ticks);
+void jit_texts_catch_up(struct jit *jit);
+void jit_texts_free_retired(void);
+struct jit_texts_stats {
+    bool on;                    // (ISH_JIT_SHARE=0 is off)
+    unsigned texts;             // stretches of code
+    unsigned long uses;         // address spaces that use one, over all of them
+    unsigned long long bytes;
+};
+void jit_texts_get(struct jit_texts_stats *stats);
 // Count one more tick without running, or start from 0 if it has run.
 void jit_idle_age(struct jit *jit);
 // Count one more pass against every block no thread has looked up since the last, and

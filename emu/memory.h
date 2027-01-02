@@ -686,6 +686,9 @@ struct data {
     // this is what says they are the same memory: see mem_shared_page_id.
     bool host_file_known;
     uint64_t host_dev, host_ino, host_offset;
+    // Its descriptor does not lead to that file, so what is run of it has no name others
+    // would find it by (jit/jit/text.inc). Set once and for good.
+    _Atomic bool text_refused;
     uint8_t *host_page_prot; // cached mirrored host protections, one per host page
     // Set only for never-writable file-backed mappings (fs/mmap_cache.h) --
     // lets /proc/<pid>/smaps see cross-process sharing this refcount can't.

@@ -496,8 +496,10 @@ static int gen_mmx_enter(struct gen_state *state, struct tlb *tlb, guest_addr_t 
     if (kind == X86_FP_X87) {
         state->x87_apart = false;
     } else if (kind != X86_FP_NONE && state->amd64) {
-        if (kind == X86_FP_SSE)
+        if (kind == X86_FP_SSE) {
+            state->block->sse_fp = true;
             atomic_store_explicit(&tlb->mmu->jit->x86_sse_fp, true, memory_order_relaxed);
+        }
     } else if (kind != X86_FP_NONE && !state->x87_apart && (i386_jit_fuse_mask() & JIT_FUSE_X87DBL)) {
         extern void gadget_x87_apart(void);
         gen(state, (unsigned long) gadget_x87_apart);

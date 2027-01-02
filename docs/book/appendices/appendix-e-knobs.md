@@ -89,6 +89,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_I386_NOCHAIN` | `jit/jit/debug.inc` |
 | `ISH_JIT_INHERIT` | `jit/jit/fork_xcache.inc` |
 | `ISH_JIT_PROFILE` | `jit/jitprof.c` |
+| `ISH_JIT_SHARE` | `jit/jit/text.inc` |
 | `ISH_JIT_TIMING` | `jit/jit/debug.inc`, `main.c` |
 | `ISH_JIT_XCACHE` | `jit/jit/fork_xcache.inc` |
 | `ISH_KQ_TEST_FAIL` | `kernel/native_kqueue.c` |

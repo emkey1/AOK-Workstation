@@ -25,6 +25,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,6 +92,52 @@ static int by_value(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
+// Code of this program's own: what programs run of a file they have one translation of
+// together (jit_shared_text.c), which is not any one's to give back.
+#define OWN 2000     // that it runs all the time
+#define OWN_ONCE 2000
+#define FN_BYTES 16
+
+// uint32_t f(uint32_t x) { return x + 3; }
+static const unsigned char fn_code[] = {
+#if defined(__x86_64__)
+    0x8d, 0x47, 0x03, 0xc3,
+#elif defined(__i386__)
+    0x8b, 0x44, 0x24, 0x04, 0x83, 0xc0, 0x03, 0xc3,
+#elif defined(__aarch64__)
+    0x00, 0x0c, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6,
+#elif defined(__riscv)
+    0x1b, 0x05, 0x35, 0x00, 0x67, 0x80, 0x00, 0x00,
+#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    0x03, 0x00, 0x63, 0x38, 0x20, 0x00, 0x80, 0x4e,
+#else
+    0,
+#endif
+};
+
+static uint32_t run_from(unsigned char *code, unsigned from, unsigned count, uint32_t x) {
+    for (unsigned i = from; i < from + count; i++) {
+        step_fn fn;
+        void *at = code + (size_t) i * FN_BYTES;
+        memcpy(&fn, &at, sizeof(fn));
+        x = fn(x);
+    }
+    return x;
+}
+
+static unsigned char *own;
+
+static bool make_own(void) {
+    const size_t size = (OWN + OWN_ONCE) * FN_BYTES;
+    own = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (own == MAP_FAILED)
+        return false;
+    for (size_t at = 0; at < size; at += FN_BYTES)
+        memcpy(own + at, fn_code, sizeof(fn_code));
+    __builtin___clear_cache((char *) own, (char *) own + size);
+    return mprotect(own, size, PROT_READ | PROT_EXEC) == 0;
+}
+
 static uint32_t work(uint32_t seed) {
     uint32_t v[64], x = seed;
     for (int i = 0; i < 64; i++)
@@ -103,6 +150,8 @@ static uint32_t work(uint32_t seed) {
     snprintf(text, sizeof(text), "%u %x %.3f", v[7], v[41], v[20] / 7.0);
     for (const char *p = text; *p != '\0'; p++)
         x = x * 33 + (unsigned char) *p;
+    if (sizeof(fn_code) >= 4)
+        x = run_from(own, 0, OWN, x);
     return deep(x, 40) | 1;
 }
 
@@ -193,6 +242,9 @@ static void running(const char *how) {
     unsigned long before = atomic_load(&rounds);
     int bad_children = 0, refused = 0;
     for (int i = 0; i < DROPS; i++) {
+        // So that there is something to take, whether or not a worker had a turn.
+        if (sizeof(fn_code) >= 4)
+            run_from(own, 0, 1, 0);
         refused += put(how) != 0;
         if (i % 20 == 0) {
             pid_t pid = fork();
@@ -246,6 +298,8 @@ static void over_limit(void) {
             close(go[1]);
             fcntl(go[0], F_SETFL, O_NONBLOCK);
             unsigned bad = 0, n = (unsigned) started;
+            if (sizeof(fn_code) >= 4)
+                bad += run_from(own, OWN, OWN_ONCE, 0) != 3 * OWN_ONCE;
             while (read(go[0], &c, 1) < 0) {
                 n = (n + 1) % SEEDS;
                 bad += work(n) != expected[n];
@@ -278,35 +332,6 @@ static void over_limit(void) {
 #define COLD 120000
 #define WARM 10000
 #define TURN 4000
-#define FN_BYTES 16
-
-// uint32_t f(uint32_t x) { return x + 3; }
-static const unsigned char fn_code[] = {
-#if defined(__x86_64__)
-    0x8d, 0x47, 0x03, 0xc3,
-#elif defined(__i386__)
-    0x8b, 0x44, 0x24, 0x04, 0x83, 0xc0, 0x03, 0xc3,
-#elif defined(__aarch64__)
-    0x00, 0x0c, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6,
-#elif defined(__riscv)
-    0x1b, 0x05, 0x35, 0x00, 0x67, 0x80, 0x00, 0x00,
-#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    0x03, 0x00, 0x63, 0x38, 0x20, 0x00, 0x80, 0x4e,
-#else
-    0,
-#endif
-};
-
-static uint32_t run_from(unsigned char *code, unsigned from, unsigned count, uint32_t x) {
-    for (unsigned i = from; i < from + count; i++) {
-        step_fn fn;
-        void *at = code + (size_t) i * FN_BYTES;
-        memcpy(&fn, &at, sizeof(fn));
-        x = fn(x);
-    }
-    return x;
-}
-
 static void ever_more(void) {
     if (sizeof(fn_code) < 4)
         return;
@@ -362,6 +387,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     alarm(test_watchdog_secs(180));
+    test_check(make_own(), "making code: %s", strerror(errno));
     for (uint32_t i = 0; i < SEEDS; i++)
         expected[i] = work(i);
 

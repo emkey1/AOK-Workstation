@@ -132,6 +132,13 @@ static void jit_idle_pass_locked(const struct jit_idle_want *want) {
         memset(by_age, 0, sizeof(by_age));
         age_at[ages++ % JIT_AGES] = now_secs();
     }
+    // First what they share, which each of them is then asked to be out of.
+    if (want->over || want->ticks != UINT_MAX) {
+        size_t freed = jit_texts_pass(want->over, want->least, want->keep, want->oldest, by_age,
+                want->ticks);
+        atomic_fetch_add_explicit(&idle_bytes, freed, memory_order_relaxed);
+        total += freed;
+    }
     for (unsigned i = 0; i < snapshot.count; i++) {
         // The pin, the trylock and why there is no mm_retain: kswapd's, see
         // swap_kswapd_main.
@@ -161,10 +168,12 @@ static void jit_idle_pass_locked(const struct jit_idle_want *want) {
                     total += freed;
                 }
             }
+            jit_texts_catch_up(jit);
         }
         mem_ref_cnt_mod(&mm->mem, -1);
     }
     task_snapshot_release(&snapshot);
+    jit_texts_free_retired();
     // The point was the size of the app, and what is freed is still in it.
     if (total > HEAP_TRIM_BYTES)
         host_heap_trim();

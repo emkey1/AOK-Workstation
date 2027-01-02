@@ -74,6 +74,9 @@ void jit_fork(struct jit *parent, struct jit *child) {
         atomic_fetch_add_explicit(&lineage->refs, 1, memory_order_relaxed);
     atomic_store_explicit(&child->fp_traps, atomic_load_explicit(&parent->fp_traps, memory_order_relaxed),
             memory_order_relaxed);
+    // The child runs the parent's blocks, without having translated them.
+    atomic_store_explicit(&child->x86_sse_fp, atomic_load_explicit(&parent->x86_sse_fp, memory_order_relaxed),
+            memory_order_relaxed);
     unlock(&parent->lock);
     child->origin = lineage;
 }
