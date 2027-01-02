@@ -165,6 +165,6 @@ int main(int argc, char **argv) {
         kill(kids[i], SIGKILL);
         waitpid(kids[i], NULL, 0);
     }
-    printf("native_top_width: %s\n", failures == 0 ? "ALL PASS" : "FAIL");
+    printf("native_top_width: %s\n", failures == 0 ? "PASS" : "FAIL");
     return failures != 0;
 }
