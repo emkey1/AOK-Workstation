@@ -8,6 +8,9 @@
   not use again. They are now kept to a sixteenth of the device's memory, and what is in use
   stays, so a page opens about as fast as before. `/proc/ish/jit_idle` shows and sets the
   limit. Each translation also takes about a quarter less memory, in every program.
+- **Each thread takes 143 KB less of the app's memory.** A thread kept its own copy of every
+  variable of the built-in shells and tools, used or not. It now has only the parts it
+  changes. A browser has some 250 threads, so for it that is about 35 MB.
 
 ## Fixed
 

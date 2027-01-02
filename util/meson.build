@@ -6,4 +6,5 @@ util_src = files(
     'rw_locks.c',
     'sync.c',
     'fifo.c',
+    'thread-locals.c',
 )

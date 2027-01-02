@@ -165,6 +165,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_TEST_SECOND_MOUNT` | `tests/manual/mount_cross_dev.c` |
 | `ISH_TEST_TIMER_FIRE_DELAY_MS` | `util/timer.c` |
 | `ISH_TEST_WATCHDOG_SCALE` | `tests/manual/test_common.h` |
+| `ISH_THREAD_LOCALS` | `util/thread-locals.c` |
 | `ISH_TRACE_AMD64_AS` | `emu/amd64_interp/probes.inc` |
 | `ISH_TRACE_AMD64_AS_ALU` | `emu/amd64_interp/probes.inc` |
 | `ISH_TRACE_AMD64_AS_SOURCE` | `kernel/fs.c` |

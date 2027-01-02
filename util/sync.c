@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
+#include "util/thread-locals.h"
 #include "kernel/task.h"
 #include "kernel/checkpoint.h"
 #include <stdio.h>
@@ -591,6 +592,7 @@ __attribute__((constructor)) static void thread_locals_ready_key_init(void) {
     // Darwin (it holds pthread_self), so an uncreated key would read non-NULL
     // and defeat the whole check.
     pthread_key_create(&thread_locals_ready_key, NULL);
+    thread_locals_by_page();
 }
 static bool thread_locals_ready(void) {
     return pthread_getspecific(thread_locals_ready_key) != NULL;

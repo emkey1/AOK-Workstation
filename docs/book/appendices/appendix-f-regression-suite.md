@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-959 C programs in `tests/manual/`, of which **889 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+960 C programs in `tests/manual/`, of which **890 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -699,6 +699,7 @@ does not say what it is for.
 | `tee_pipe.c` | yes | tee(2): a pipe's bytes in a second pipe, and still in the first. |
 | `text_busy.c` | yes | A program that is running is not written to, and one being written is not run. |
 | `thread.c` | — | One detached thread created and left to print: the smallest pthread_create. |
+| `thread_memory.c` | yes | What a thread costs the app, past its own stack: a guest thread is a host thread, and the host's keeps buffers and variables of AOK's beside it. |
 | `thread_stack_memory.c` | yes | A thread's stack takes the app's address space where it is used, not for all of its 8 MB, and is the same memory otherwise. |
 | `threads_indirect_calls.c` | yes | Threads that call through pointers must not wait for each other. The translator keeps a small table of targets for each thread; a program with... |
 | `time64_nsec_padding.c` | yes | A 32-bit guest's 64-bit timespec has a padding word the kernel must ignore. |
