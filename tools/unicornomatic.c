@@ -459,7 +459,7 @@ uc_engine *start_unicorn(struct cpu_state *cpu, struct mem *mem) {
         // really only the write bit is meaningful (FIXME)
         if (pt->flags & P_WRITE) prot |= UC_PROT_WRITE;
         addr_t addr = page << PAGE_BITS;
-        void *data = pt->data->data + pt->offset;
+        void *data = pt->data->data + pt_offset(pt);
         uc_trycall(uc_mem_map(uc, addr, PAGE_SIZE, prot), "uc_mem_map");
         uc_trycall(uc_mem_write(uc, addr, data, PAGE_SIZE), "uc_mem_write");
     }

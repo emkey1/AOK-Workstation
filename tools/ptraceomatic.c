@@ -217,7 +217,7 @@ static int compare_cpus(struct cpu_state *cpu, struct tlb *tlb, int pid, int und
         trycall(read(fd, real_page, PAGE_SIZE), "compare read mem");
         close(fd);
         struct pt_entry entry = *mem_pt(current->mem, PAGE(dirty_page));
-        void *fake_page = entry.data->data + entry.offset;
+        void *fake_page = entry.data->data + pt_offset(&entry);
 
         if (memcmp(real_page, fake_page, PAGE_SIZE) != 0) {
             reportf("page %x doesn't match\n", dirty_page);
