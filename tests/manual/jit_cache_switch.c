@@ -7,7 +7,9 @@
 //   - it is off unless something turns it on, and the layout is random;
 //   - on: /proc/sys/kernel/randomize_va_space reads 0 and the layout stops
 //     moving between runs, and (arm64 guests, the only ones it caches for)
-//     running the same program again is served from the cache;
+//     running the same program again is served from the cache. Another copy of
+//     it, that is: of a file that is running, a program shares the translation
+//     there is (jit_shared_text.c) and has nothing to ask the cache for;
 //   - off: randomize_va_space is what it was, the layout moves again, and
 //     the cache is empty;
 //   - while it is on randomize_va_space cannot be set to anything else -- a
@@ -114,9 +116,39 @@ static int same_layouts(const char *self, int runs) {
     return same;
 }
 
+#if defined(__aarch64__)
+// 128 blocks of code of this program's own.
+static volatile int zero;
+#define B2 if (zero) zero = 2; if (zero) zero = 3;
+#define B16 B2 B2 B2 B2 B2 B2 B2 B2
+static void __attribute__((noinline)) blocks(void) {
+    B16 B16 B16 B16 B16 B16 B16 B16
+}
+
+// Run a file with what is in this one, which was not there before.
+static int run_copy(const char *self) {
+    char path[128], buf[65536];
+    const char *dir = getenv("TMPDIR") != NULL ? getenv("TMPDIR") : "/var/tmp";
+    snprintf(path, sizeof(path), "%s/jit_cache_switch.%d", dir, (int) getpid());
+    int in = open(self, O_RDONLY), out = open(path, O_WRONLY | O_CREAT | O_EXCL, 0755);
+    ssize_t n = -1;
+    while (in >= 0 && out >= 0 && (n = read(in, buf, sizeof(buf))) > 0)
+        if (write(out, buf, n) != n)
+            n = -1;
+    close(in);
+    uint64_t at[2];
+    int err = out < 0 || close(out) != 0 || n != 0 ? -1 : layout(path, at);
+    unlink(path);
+    return err;
+}
+#endif
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "layout") == 0) {
         int local;
+#if defined(__aarch64__)
+        blocks();
+#endif
         void *map = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         printf("%llx %llx\n", (unsigned long long) (uintptr_t) &local & ~0xfffull, (unsigned long long) (uintptr_t) map);
         return 0;
@@ -150,10 +182,12 @@ int main(int argc, char **argv) {
     CHECK(aslr() == 0, "with the cache on randomize_va_space reads %d", aslr());
     CHECK(same_layouts(self, 6) == 5, "with the cache on the layout still moves");
 #if defined(__aarch64__)
+    CHECK(run_copy(self) == 0, "running a copy of this program: %s", strerror(errno));
     long hits = cache_field("hits ");
-    CHECK(same_layouts(self, 4) == 3, "layouts, second batch");
+    for (int i = 0; i < 4; i++)
+        CHECK(run_copy(self) == 0, "running another copy of it: %s", strerror(errno));
     long hits_after = cache_field("hits ");
-    CHECK(hits_after > hits + 100, "four more runs of the same program: cache hits %ld -> %ld", hits, hits_after);
+    CHECK(hits_after > hits + 400, "four more copies of the same program: cache hits %ld -> %ld", hits, hits_after);
     CHECK(cache_field("bytes ") > 0, "the cache is on and holds nothing");
 #endif
 
