@@ -228,6 +228,10 @@ static int mem_copy_beside_neighbour(struct mem *mem, page_t page) {
     }
     if (home == NULL)
         return 1;
+    // What is written here goes round the page table, and the neighbour may be out.
+    if (atomic_load_explicit(&mem_pt(mem, neighbour)->swap_state, memory_order_acquire) != PT_RESIDENT &&
+            swap_fault_page_locked(mem, neighbour) < 0)
+        return _EIO;
     if (!mem_host_copy((char *) home->data + slot_offset,
                 (char *) entry->data->data + entry->offset, PAGE_SIZE))
         return _EIO;

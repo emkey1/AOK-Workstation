@@ -2380,12 +2380,8 @@ void *mem_ptr_may_fault(struct mem *mem, guest_addr_t addr, int type, bool *may_
             // HOST fault inside emulator C code, where the JIT's crash recovery
             // is not armed and nothing turns it into a guest signal.
             //
-            // Today's eviction filter refuses P_COW frames, so nothing can
-            // actually take this window -- which is precisely why it is worth
-            // closing now. Section 2.4 of the plan argues the pager should
-            // eventually evict COW copies of private file pages, and the day
-            // that filter widens this becomes a live host crash that looks like
-            // an emulator bug.
+            // A copy-on-write page that only this address space still has is
+            // the evictor's to take (swap_frame_eligible).
             if (atomic_load_explicit(&entry->swap_state, memory_order_acquire) != PT_RESIDENT &&
                     swap_fault_page_locked(mem, page) < 0) {
                 write_to_read_lock(&mem->lock);

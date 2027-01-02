@@ -9,16 +9,13 @@
 // process a shell starts is a forked child. It was the one gap worth closing
 // before shipping the compressed tier.
 //
-// IT CANNOT HAPPEN, and the reason is one line in emu/memory.c's
-// swap_frame_eligible:
-//
-//     if (!(pt->flags & P_ANONYMOUS) || (pt->flags & P_SHARED) || (pt->flags & P_COW))
-//         return false;
-//
-// A COW frame is refused for eviction outright, so a forked page never reaches
-// the pager, let alone the compressor. The first version of this test proved it
-// by failing honestly: after a fork it reported "nothing was stored compressed
-// in 4 sweeps", because nothing was eligible.
+// IT CANNOT HAPPEN, and the reason is in emu/memory/swap.inc's
+// swap_frame_eligible: a frame that a second address space reaches is refused
+// for eviction outright, so a page a fork still shares never reaches the pager,
+// let alone the compressor. The first version of this test proved it by failing
+// honestly: after a fork it reported "nothing was stored compressed in 4
+// sweeps", because nothing was eligible. (Until 2027-01-02 every copy-on-write
+// page was refused, shared still or not: swap_cow_pages.c.)
 //
 // So this asserts the SAFETY PROPERTY in two halves:
 //

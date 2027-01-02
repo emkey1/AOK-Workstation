@@ -26,3 +26,6 @@
   to everything programs had mapped and never used. It reads what is there and leaves it so.
 - **A restored session keeps memory a program had made unreadable for the moment.** Programs
   that take a page's protection away and give it back later found zeros there after a restore.
+- **Compressed memory and swap take more.** What a program once shared with one it started,
+  its own copies of its libraries' data, and partly used 16 KB blocks used to stay in memory
+  whatever happened. In LibreWolf that was 74 MB on top of 460.

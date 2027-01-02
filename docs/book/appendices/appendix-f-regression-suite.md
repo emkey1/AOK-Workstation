@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-958 C programs in `tests/manual/`, of which **888 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+959 C programs in `tests/manual/`, of which **889 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -673,6 +673,7 @@ does not say what it is for.
 | `string_calls_restarted.c` | yes | libc's string calls that meet a page they cannot write yet, and go on after it. |
 | `subreaper_not_inherited.c` | yes | PR_SET_CHILD_SUBREAPER is per-process and does not survive fork. |
 | `swap_code_page.c` | yes | Code that is swapped out must run once it is back. |
+| `swap_cow_pages.c` | yes | Memory that only this process has is put away whatever it was once shared with. |
 | `swap_learns.c` | yes | Memory that is used again soon after it was compressed is left alone for longer the next time. |
 | `swap_roundtrip.c` | yes | A page that goes out to swap must come back byte-for-byte. |
 | `swap_thrash_guard.c` | yes | The thrash guard stops background reclaim for ten seconds when what it put away comes straight back, and only then. |

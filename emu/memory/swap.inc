@@ -318,10 +318,9 @@ static size_t swap_pages_per_frame(void) {
 //    exactly (struct data::owners). That is strictly broader as well as
 //    strictly safer: a partially-unmapped mapping used to be refused for no
 //    reason.
-//  - FRAME OCCUPANCY. The four entries found must be ALL the entries pointing
+//  - FRAME OCCUPANCY. The entries found must be ALL the entries pointing
 //    into this host frame, and frame_refs is what makes that a measurement.
-//    Without it the four-consecutive-pages test is safe only by coincidence of
-//    who calls pt_dup today.
+//    There may be fewer than four (swap_frame_member).
 //
 // Exclusive struct data implies an exclusive host frame only because nothing
 // hands pt_map memory that another struct data maps too (Section 2.5 makes it
@@ -332,12 +331,11 @@ static size_t swap_pages_per_frame(void) {
 // The remaining struct-data exclusions are section 3.4's, gating on fields
 // rather than on the guest-visible flag: a mapping with an fd, a
 // never-writable-file cache entry, a shared key or a name is not AOK's
-// anonymous memory to release. (Section 2.4 argues P_ANONYMOUS should
-// eventually go too, because it needlessly excludes COW copies of private file
-// pages, which ARE real anonymous host memory -- both COW breaks inherit
-// `entry->flags & ~P_COW`. Widening the set is a pager-core decision with its
-// own measurements; it is not a change to make while the gate is the only
-// regression test.)
+// anonymous memory to release. A private file page's copy is, whatever it says
+// it is a copy of (struct data::copied), and goes out since 2027-01-02, as does
+// what a fork left copy-on-write and nobody else has any more
+// (tests/manual/swap_cow_pages.c). Of a browser's 530 MB that went out, 10 were a
+// fork's, 16 copies of file pages, and 48 frames that are not all in use.
 // Does the host hold anything for this frame? A guest maps far more than it
 // uses, stacks and heaps above all, and what it has not touched takes no memory.
 // Compressing that reads it, which gives it a page of zeros, and then releases
@@ -361,20 +359,59 @@ static bool swap_frame_is_empty(const char *host) {
 #endif
 }
 
-static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
+// The entry for page `i` of the frame at `offset` of `data` whose first page belongs at
+// `base`, or NULL where there is none: nothing is mapped, or something else is.
+static struct pt_entry *swap_frame_member(struct mem *mem, page_t base, size_t i,
+                                          const struct data *data, size_t offset) {
+    struct pt_entry *pt = mem_pt(mem, base + i);
+    return pt != NULL && pt->data == data && pt->offset == offset + i * PAGE_SIZE ? pt : NULL;
+}
+
+static void swap_frame_set_age(struct mem *mem, page_t base, const struct data *data,
+                               size_t offset, uint8_t age) {
+    for (size_t i = 0; i < swap_pages_per_frame(); i++) {
+        struct pt_entry *pt = swap_frame_member(mem, base, i, data, offset);
+        if (pt != NULL)
+            pt->age = age;
+    }
+}
+
+// May the frame whose first entry is `page`'s go out? *base_out is where its first page
+// belongs, which is `page` unless there is no entry for that.
+static bool swap_frame_eligible(struct mem *mem, page_t page, unsigned min_age,
                                 bool pool_only, bool hurry, uint32_t now,
-                                struct data **data_out, size_t *offset_out) {
-    size_t per = swap_pages_per_frame();
-    struct data *data = NULL;
-    size_t first_offset = 0;
+                                struct data **data_out, size_t *offset_out, page_t *base_out) {
+    size_t per = swap_pages_per_frame(), frame = swap_frame_size();
+    struct pt_entry *first = mem_pt(mem, page);
+    if (first == NULL || first->data->data == NULL)
+        return false;
+    struct data *data = first->data;
+    size_t first_offset = first->offset & ~(frame - 1);
+    size_t at = (first->offset - first_offset) / PAGE_SIZE;
+    // A mapping of a file, a segment, a device's memory: not this process's alone. Its
+    // own copies of a private mapping's pages are, and keep the file and the name only
+    // to say what they are copies of.
+    if (data->cache_entry != NULL || data->shared_key != 0 || data->host_file_known ||
+            data->secret != NULL || (!data->copied && (data->fd != NULL || data->name != NULL)))
+        return false;
+    // The frame must sit on a host-page boundary inside the mapping, or
+    // releasing it would take bytes that belong to a neighbour. (A mapping that
+    // ends part way into its last host page has the rest of it.)
+    if ((((uintptr_t) data->data + first_offset) & (frame - 1)) != 0 || page < at)
+        return false;
+    page_t base = page - (page_t) at;
+    // Every entry pointing into this frame must be found here, where the offsets of
+    // the frame put them. There need not be one for each page of it: a private file
+    // page is copied into its own quarter of a host page, and its neighbours' stay
+    // empty until they are written; and part of any mapping may be gone.
+    unsigned found = 0;
     for (size_t i = 0; i < per; i++) {
-        struct pt_entry *pt = mem_pt(mem, base + i);
-        if (pt == NULL || pt->data == NULL || pt->data->data == NULL)
-            return false;
-        if (pt->data->fd != NULL || pt->data->cache_entry != NULL ||
-                pt->data->shared_key != 0 || pt->data->name != NULL)
-            return false;
-        if (!(pt->flags & P_ANONYMOUS) || (pt->flags & P_SHARED) || (pt->flags & P_COW))
+        struct pt_entry *pt = swap_frame_member(mem, base, i, data, first_offset);
+        if (pt == NULL)
+            continue;
+        if (base + i < page)
+            return false;       // judged when the sweep came to that one
+        if ((!(pt->flags & P_ANONYMOUS) && !data->copied) || (pt->flags & P_SHARED))
             return false;
         // mlock(2). Refused per ENTRY rather than per frame, because one locked
         // guest page has to keep its whole 16 KiB host frame resident -- the
@@ -383,52 +420,40 @@ static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
         // granularity as the cost of the unit; here it is the caller's gain.
         if (pt->locked)
             return false;
-        if (i == 0) {
-            data = pt->data;
-            first_offset = pt->offset;
-            // The frame must sit on a host-page boundary inside the mapping, or
-            // releasing it would take bytes that belong to a neighbour.
-            if ((((uintptr_t) data->data + first_offset) & (swap_frame_size() - 1)) != 0)
-                return false;
-            if (first_offset + swap_frame_size() > data->size)
-                return false;
-            if (!data_is_exclusive_to(data, mem))
-                return false;   // reachable from a second address space
-            // Every entry pointing into this frame must be one of the `per`
-            // this loop is about to find. -1 is "not known", which has to read
-            // as "do not touch it".
-            if (data_frame_ref_count(data, first_offset) != (int) per)
-                return false;
-            // No frame_slot means the frame has nowhere to record where its
-            // bytes went, so it can never be brought back. Allocation failure
-            // in pt_map drops the pair together, so this and frame_refs are
-            // never separately absent -- the test is here because the swap-in
-            // path dereferences it and must not have to wonder.
-            if (data->frame_slot == NULL || data->frame_wait == NULL)
-                return false;
-            // Is the frame OUT already? Asked of the frame, not of the entries'
-            // swap_state bytes, which are a conservative hint: after a forked
-            // sibling faults a frame back, this address space's entries can
-            // stay PT_SWAPPED over memory that is resident and holding the
-            // right bytes, and a hint test here would make that frame
-            // unevictable for the life of the process -- measured as two full
-            // sweeps releasing nothing at all. The frame's slot is the truth.
-            if (atomic_load_explicit(&data->frame_slot[first_offset / swap_frame_size()],
-                        memory_order_acquire) != SWAP_SLOT_NONE)
-                return false;
-        } else {
-            if (pt->data != data || pt->offset != first_offset + i * PAGE_SIZE)
-                return false;
-        }
+        found++;
     }
+    // Reachable from a second address space. Asked of the owners and not of P_COW,
+    // which a fork leaves on every page of the parent until it is written, long after
+    // the child has gone. One that is out and then written is brought back before it
+    // is copied, as one that was out at the fork always was.
+    if (!data_is_exclusive_to(data, mem))
+        return false;
+    // -1 is "not known", which has to read as "do not touch it".
+    if (data_frame_ref_count(data, first_offset) != (int) found)
+        return false;
+    // No frame_slot means the frame has nowhere to record where its
+    // bytes went, so it can never be brought back. Allocation failure
+    // in pt_map drops the pair together, so this and frame_refs are
+    // never separately absent -- the test is here because the swap-in
+    // path dereferences it and must not have to wonder.
+    if (data->frame_slot == NULL || data->frame_wait == NULL)
+        return false;
+    // Is the frame OUT already? Asked of the frame, not of the entries'
+    // swap_state bytes, which are a conservative hint: after a forked
+    // sibling faults a frame back, this address space's entries can
+    // stay PT_SWAPPED over memory that is resident and holding the
+    // right bytes, and a hint test here would make that frame
+    // unevictable for the life of the process -- measured as two full
+    // sweeps releasing nothing at all. The frame's slot is the truth.
+    if (atomic_load_explicit(&data->frame_slot[first_offset / frame],
+                memory_order_acquire) != SWAP_SLOT_NONE)
+        return false;
     // The clock, LAST -- only once this really is a frame.
     //
-    // It has to be here rather than at the top of the loop, and that placement
-    // cost a working direct reclaim to learn. The sweep tries a window at every
-    // page, so windows overlap: aging from window P and then from window P+1
-    // means P+1 sees P+4's not-yet-cleared `accessed` byte, calls the frame
-    // touched, and resets the ages P had just advanced. Every window undid its
-    // predecessor and no frame ever reached candidate age. Measured: direct
+    // And once for each frame in a pass, which cost a working direct reclaim to
+    // learn. The sweep tries every page, and aged a window of four from each, so
+    // windows overlapped and every one undid its predecessor: no frame ever
+    // reached candidate age. Measured: direct
     // reclaim freed 0 bytes and a guest that had been holding 1168 MiB against
     // a 512 MB budget fell back to the 288 MiB the guard alone allows.
     //
@@ -437,12 +462,12 @@ static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
     // as the price of a 16 KiB unit.
     bool touched = false;
     for (size_t i = 0; i < per; i++) {
-        struct pt_entry *e = mem_pt(mem, base + i);
+        struct pt_entry *e = swap_frame_member(mem, base, i, data, first_offset);
         if (e != NULL && (e->accessed & PT_ACCESSED))
             touched = true;
     }
     for (size_t i = 0; i < per; i++) {
-        struct pt_entry *e = mem_pt(mem, base + i);
+        struct pt_entry *e = swap_frame_member(mem, base, i, data, first_offset);
         if (e == NULL)
             continue;
         if (touched) {
@@ -466,7 +491,7 @@ static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
     // and direct reclaim lowers it when an allocation is about to fail with
     // cold memory sitting there: Linux's direct reclaim raises its scan
     // priority in the same situation and for the same reason.
-    unsigned age = mem_pt(mem, base)->age;
+    unsigned age = first->age;
     // The frame's own wait. It is timed from when a pass last saw the frame in
     // use, so a frame that has none is never written to here.
     _Atomic uint32_t *wait = &data->frame_wait[first_offset / swap_frame_size()];
@@ -481,13 +506,13 @@ static bool swap_frame_eligible(struct mem *mem, page_t base, unsigned min_age,
             swap_wait_since(word, now) < SWAP_WAIT_STEP * level)
         return false;
     if (swap_frame_is_empty((const char *) data->data + first_offset)) {
-        for (size_t i = 0; i < per; i++)
-            mem_pt(mem, base + i)->age = SWAP_AGE_EMPTY;
+        swap_frame_set_age(mem, base, data, first_offset, SWAP_AGE_EMPTY);
         return false;
     }
 
     *data_out = data;
     *offset_out = first_offset;
+    *base_out = base;
     return true;
 }
 
@@ -547,8 +572,7 @@ static int swap_evict_frame(struct mem *mem, page_t base, struct data *data, siz
         // pager that quietly stops being able to evict.
         swap_slot_free(slot);
         if (err == _E2BIG)
-            for (size_t i = 0; i < swap_pages_per_frame(); i++)
-                mem_pt(mem, base + i)->age = SWAP_AGE_POOR;
+            swap_frame_set_age(mem, base, data, offset, SWAP_AGE_POOR);
         return err;
     }
 
@@ -573,7 +597,9 @@ static int swap_evict_frame(struct mem *mem, page_t base, struct data *data, siz
     atomic_store_explicit(&data->frame_slot[offset / frame], slot,
             memory_order_release);
     for (size_t i = 0; i < swap_pages_per_frame(); i++) {
-        struct pt_entry *pt = mem_pt(mem, base + i);
+        struct pt_entry *pt = swap_frame_member(mem, base, i, data, offset);
+        if (pt == NULL)
+            continue;
         atomic_store_explicit(&pt->swap_state, PT_SWAPPED, memory_order_release);
         // Out on storage is out of the resident set, as a swapped-out page is
         // out of Linux's RSS. It comes back into it when next used.
@@ -766,18 +792,19 @@ static long swap_evict_common(struct mem *mem, uint64_t want_bytes, unsigned min
         }
         struct data *data;
         size_t offset;
+        page_t base;
         int err = -1;
-        if (swap_frame_eligible(mem, page, min_age, pool_only, hurry, now, &data, &offset))
-            err = swap_evict_frame(mem, page, data, offset, pool_only, hurry, now);
+        if (swap_frame_eligible(mem, page, min_age, pool_only, hurry, now, &data, &offset, &base))
+            err = swap_evict_frame(mem, base, data, offset, pool_only, hurry, now);
         if (err == 0) {
             released += (long) swap_frame_size();
-            page += per;
+            page = base + per;
             if (want_bytes != 0 && (uint64_t) released >= want_bytes)
                 break;
         } else if (err == _ENOSPC) {
             break;          // and no room for the next one either
         } else if (err == _E2BIG) {
-            page += per;
+            page = base + per;
             poor += swap_frame_size();
             if (want_bytes != 0 && poor >= want_bytes * SWAP_POOR_LIMIT) {
                 if (more != NULL)
