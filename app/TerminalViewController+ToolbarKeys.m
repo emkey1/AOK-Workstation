@@ -242,7 +242,8 @@ static const void *ISHToolbarCustomKeySendsKey = &ISHToolbarCustomKeySendsKey;
     if (self.toolbarLeftSpacer == nil || self.toolbarRightSpacer == nil)
         return;
     for (UIView *key in self.toolbarPlacedKeys) {
-        [self.bar removeArrangedSubview:key];
+        if ([key.superview isKindOfClass:UIStackView.class])
+            [(UIStackView *) key.superview removeArrangedSubview:key];
         [key removeFromSuperview];
     }
     NSDictionary<NSString *, NSArray *> *layout = ISHToolbarKeysCurrentLayout();
@@ -251,7 +252,9 @@ static const void *ISHToolbarCustomKeySendsKey = &ISHToolbarCustomKeySendsKey;
     NSMutableArray<BarButton *> *custom = [NSMutableArray array];
     for (NSString *group in @[ISHToolbarKeyGroupLeft, ISHToolbarKeyGroupCenter]) {
         BOOL left = [group isEqualToString:ISHToolbarKeyGroupLeft];
-        NSUInteger index = left ? 0
+        // On the small keyboard the centre keys are a line of their own.
+        UIStackView *line = !left && self.keyRowInTwoLines ? self.centerKeyLine : self.bar;
+        NSUInteger index = left || line != self.bar ? 0
             : [self.bar.arrangedSubviews indexOfObject:self.toolbarLeftSpacer] + 1;
         for (NSDictionary *item in layout[group]) {
             UIView *key;
@@ -265,7 +268,7 @@ static const void *ISHToolbarCustomKeySendsKey = &ISHToolbarCustomKeySendsKey;
             if (key == nil)
                 continue;
             key.hidden = NO;
-            [self.bar insertArrangedSubview:key atIndex:index++];
+            [line insertArrangedSubview:key atIndex:index++];
             NSLayoutConstraint *width = [key.widthAnchor constraintEqualToAnchor:self.infoButton.widthAnchor];
             width.priority = UILayoutPriorityRequired - 1;
             width.active = YES;
@@ -278,6 +281,37 @@ static const void *ISHToolbarCustomKeySendsKey = &ISHToolbarCustomKeySendsKey;
     self.toolbarCustomKeys = custom;
     [self _updateCenterKeyVisibility];
     [self.barView setNeedsLayout];   // the key width follows the count (-resizeBar)
+}
+
+// The bar as it is on iPadOS's small floating keyboard (-_updateSelfHostedKeyRow):
+// the centre keys on a line of their own above the rest, as all of them on one line
+// would be 15 points wide.
+- (void)_setKeyRowInTwoLines:(BOOL)twoLines {
+    if (self.keyRowInTwoLines == twoLines || self.toolbarLeftSpacer == nil)
+        return;
+    self.keyRowInTwoLines = twoLines;
+    if (self.centerKeyLine == nil) {
+        UIStackView *line = [[UIStackView alloc] init];
+        line.translatesAutoresizingMaskIntoConstraints = NO;
+        line.spacing = kSmallKeyRowSpacing;
+        [self.barView addSubview:line];
+        [NSLayoutConstraint activateConstraints:@[
+            [line.centerXAnchor constraintEqualToAnchor:self.barView.centerXAnchor],
+            [line.topAnchor constraintEqualToAnchor:self.barView.topAnchor constant:kSmallKeyRowPadding],
+            [line.heightAnchor constraintEqualToConstant:kSmallKeyRowKeyHeight],
+        ]];
+        self.centerKeyLine = line;
+        self.ordinaryBarHeight = self.barHeight.constant;
+        self.ordinaryBarSpacing = self.bar.spacing;
+        self.ordinaryBarBottom = self.barBottom; // the outlet is weak
+    }
+    self.centerKeyLine.hidden = !twoLines;
+    self.barHeight.constant = twoLines ? kSmallKeyRowKeyHeight : self.ordinaryBarHeight;
+    // A row UIKit has just let go of can keep the safe area it had at the bottom of the
+    // screen, which would squash this line; the panel's height is fixed, so let it hang.
+    self.ordinaryBarBottom.active = !twoLines;
+    self.bar.spacing = twoLines ? kSmallKeyRowSpacing : self.ordinaryBarSpacing;
+    [self _applyToolbarKeys];
 }
 
 // A key the list marks as not shown on a narrow bar -- an iPhone held upright,
@@ -314,7 +348,9 @@ static const void *ISHToolbarCustomKeySendsKey = &ISHToolbarCustomKeySendsKey;
     CGSize bar = self.barView.bounds.size;
     // set sizing parameters on bar
     // numbers stolen from iVim and modified somewhat
-    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+    if (self.keyRowInTwoLines) {
+        [self setBarHorizontalPadding:8 verticalPadding:kSmallKeyRowPadding buttonWidth:36];
+    } else if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
         // phone
         [self setBarHorizontalPadding:6 verticalPadding:6 buttonWidth:32];
     } else if (bar.width >= 450) {
@@ -348,6 +384,9 @@ static const void *ISHToolbarCustomKeySendsKey = &ISHToolbarCustomKeySendsKey;
     if (buttons == 0 || available <= 0)
         return wanted;
     CGFloat fit = floor((available - self.bar.spacing * (visible - 1)) / buttons);
+    NSUInteger center = self.keyRowInTwoLines ? self.centerKeyLine.arrangedSubviews.count : 0;
+    if (center > 0)
+        fit = MIN(fit, floor((available - self.centerKeyLine.spacing * (center - 1)) / center));
     return MAX(MIN(wanted, fit), 1);
 }
 
@@ -358,8 +397,9 @@ static const void *ISHToolbarCustomKeySendsKey = &ISHToolbarCustomKeySendsKey;
         self.barLeading.constant = horizontal;
     if (self.barTrailing.constant != horizontal)
         self.barTrailing.constant = horizontal;
-    if (self.barTop.constant != vertical)
-        self.barTop.constant = vertical;
+    CGFloat top = self.keyRowInTwoLines ? 2 * vertical + kSmallKeyRowKeyHeight : vertical;
+    if (self.barTop.constant != top)
+        self.barTop.constant = top;
     if (self.barBottom.constant != vertical)
         self.barBottom.constant = vertical;
     buttonWidth = [self _barButtonWidthFitting:buttonWidth horizontalPadding:horizontal];

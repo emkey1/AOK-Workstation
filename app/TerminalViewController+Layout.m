@@ -68,8 +68,25 @@
 // accessory again on its own moves. An input view set whose accessory is nil
 // never gets there: changeToInputViewSet: only takes the old accessory out of its
 // superview (disassembled from the iOS 27.0 simulator runtime, 2026-12-05).
+//
+// Nor while iPadOS's small floating keyboard is up: UIKit leaves an accessory view
+// at the bottom of the screen then, as wide as the screen. The row goes onto that
+// keyboard instead (SmallKeyboardKeyRow.h).
 - (UIInputView *)_wantedAccessoryBar {
-    return [self _hardwareKeyboardAttached] ? nil : self.barView;
+    return [self _hardwareKeyboardAttached] || self.smallKeyboardKeyRow.keyboardIsSmall ? nil : self.barView;
+}
+
+// The keyboard became the small floating one, or an ordinary one again.
+- (void)_smallKeyboardChanged {
+    if (!self.termView.isFirstResponder)
+        return;
+    [self _updateAccessoryBar];
+    if (!self.smallKeyboardKeyRow.keyboardIsSmall || [self _hardwareKeyboardAttached])
+        return;
+    // Nothing is at the bottom now, and no notification says so once the row has left.
+    self.bottomConstraint.constant = self.embeddedInWorkspaceWindow ? 0
+        : self.view.safeAreaInsets.bottom + [self _idleBottomPadding];
+    [self.view layoutIfNeeded];
 }
 
 // Handing the row back to UIKit is the dangerous direction: it must not happen
@@ -111,7 +128,8 @@
     UIInputView *wanted = [self _wantedAccessoryBar];
     // Only a row being handed to UIKit waits, and only while the keyboard is up.
     BOOL mustWait = wanted != nil && self.termView.isFirstResponder &&
-        (self.keyboardInMotion || !self.softwareKeyboardCoversBottom);
+        (self.keyboardInMotion ||
+         !(self.softwareKeyboardCoversBottom || self.smallKeyboardKeyRow.keyboardIsDocked));
     if (mustWait) {
         // -keyboardDidSomething: tries again when a move ends. A move whose end is
         // never announced, or a software keyboard that never comes, must not keep
@@ -143,9 +161,15 @@
 - (void)_setTerminalAccessoryView:(UIInputView *)view {
     if (self.termView.inputAccessoryView == view)
         return;
-    // UIKit adds the row to its own host; take it out of this view first.
-    if (view != nil)
+    // UIKit adds the row to its own host; take it out of ours first.
+    if (view != nil) {
         [self _removeSelfHostedKeyRow];
+        if ([self.smallKeyboardKeyRow isShowingRow:view]) {
+            [self.smallKeyboardKeyRow removeRow];
+            view.translatesAutoresizingMaskIntoConstraints = self.barViewTranslatesAutoresizingMask;
+        }
+        [self _setKeyRowInTwoLines:NO];
+    }
     self.termView.inputAccessoryView = view;
     [self _updateFloatingSettingsButtonVisibility];
     if (self.termView.isFirstResponder) {
@@ -166,6 +190,23 @@
     if (!self.isViewLoaded)
         return;
     UIInputView *bar = self.barView;
+    UIWindow *window = self.termView.isFirstResponder ? self.view.window : nil;
+    [self.smallKeyboardKeyRow watchInWindow:window];
+    BOOL onSmallKeyboard = [self _selfHostedKeyRowWanted] && window != nil &&
+        self.smallKeyboardKeyRow.keyboardIsSmall && ![self _hardwareKeyboardAttached];
+    [self _setKeyRowInTwoLines:onSmallKeyboard];
+    if (onSmallKeyboard) {
+        [self _removeSelfHostedKeyRow];
+        [self.smallKeyboardKeyRow showRow:bar height:kSmallKeyRowHeight
+                          backgroundColor:UserPreferences.shared.keyboardAppearance == UIKeyboardAppearanceLight
+                                              ? [UIColor colorWithRed:209/255. green:212/255. blue:217/255. alpha:1]
+                                              : [UIColor colorWithWhite:0.11 alpha:1]];
+        return;
+    }
+    if ([self.smallKeyboardKeyRow isShowingRow:bar]) {
+        [self.smallKeyboardKeyRow removeRow];
+        bar.translatesAutoresizingMaskIntoConstraints = self.barViewTranslatesAutoresizingMask;
+    }
     if (![self _selfHostedKeyRowWanted]) {
         if (self.selfHostedKeyRowConstraints != nil) {
             [self _removeSelfHostedKeyRow];

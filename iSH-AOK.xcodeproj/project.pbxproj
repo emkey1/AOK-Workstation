@@ -230,6 +230,7 @@
 		BB28C79F26896B1F00BDC834 /* PassthroughView.m in Sources */ = {isa = PBXBuildFile; fileRef = BB149E7F256DC97C00F57815 /* PassthroughView.m */; };
 		BB28C7A026896B1F00BDC834 /* UserPreferences.m in Sources */ = {isa = PBXBuildFile; fileRef = 8632A7BE219A59FB00F02325 /* UserPreferences.m */; };
 		BB28C7A126896B1F00BDC834 /* RootsTableViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB10E5D2248DCFEA009C7A74 /* RootsTableViewController.m */; };
+		A0C5E1D02F4A000100000001 /* SmallKeyboardKeyRow.m in Sources */ = {isa = PBXBuildFile; fileRef = A0C5E1D02F4A000100000003 /* SmallKeyboardKeyRow.m */; };
 		BB28C7A326896B1F00BDC834 /* BarButton.m in Sources */ = {isa = PBXBuildFile; fileRef = BB60F55121573FCA003A4E52 /* BarButton.m */; };
 		BB28C7A426896B1F00BDC834 /* AppGroup.m in Sources */ = {isa = PBXBuildFile; fileRef = BB9C7B84240A240E00F5D4F0 /* AppGroup.m */; };
 		BB28C7A526896B1F00BDC834 /* UIApplication+OpenURL.m in Sources */ = {isa = PBXBuildFile; fileRef = BBFB557B215878C600DFE6DE /* UIApplication+OpenURL.m */; };
@@ -843,6 +844,8 @@
 		BB565EA32734F1FB00C93EAE /* CurrentRoot.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CurrentRoot.m; sourceTree = "<group>"; };
 		BB565EA52734F22D00C93EAE /* CurrentRoot.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CurrentRoot.h; sourceTree = "<group>"; };
 		BB60F55021573FCA003A4E52 /* BarButton.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BarButton.h; sourceTree = "<group>"; };
+		A0C5E1D02F4A000100000002 /* SmallKeyboardKeyRow.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SmallKeyboardKeyRow.h; sourceTree = "<group>"; };
+		A0C5E1D02F4A000100000003 /* SmallKeyboardKeyRow.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SmallKeyboardKeyRow.m; sourceTree = "<group>"; };
 		BB60F55121573FCA003A4E52 /* BarButton.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = BarButton.m; sourceTree = "<group>"; };
 		BB6DB260216435330047A611 /* libiconv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libiconv.tbd; path = usr/lib/libiconv.tbd; sourceTree = SDKROOT; };
 		BB78AB291FAD22440013E782 /* TerminalView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TerminalView.h; sourceTree = "<group>"; };
@@ -1803,6 +1806,8 @@
 		BBFB557D21587B2B00DFE6DE /* Bar */ = {
 			isa = PBXGroup;
 			children = (
+				A0C5E1D02F4A000100000002 /* SmallKeyboardKeyRow.h */,
+				A0C5E1D02F4A000100000003 /* SmallKeyboardKeyRow.m */,
 				BB60F55021573FCA003A4E52 /* BarButton.h */,
 				BB60F55121573FCA003A4E52 /* BarButton.m */,
 				BBFB557E21587B6800DFE6DE /* ArrowBarButton.h */,
@@ -2566,6 +2571,7 @@
 				BB28C79F26896B1F00BDC834 /* PassthroughView.m in Sources */,
 				BB28C7A026896B1F00BDC834 /* UserPreferences.m in Sources */,
 				BB28C7A126896B1F00BDC834 /* RootsTableViewController.m in Sources */,
+				A0C5E1D02F4A000100000001 /* SmallKeyboardKeyRow.m in Sources */,
 				BB28C7A326896B1F00BDC834 /* BarButton.m in Sources */,
 				BB28C7A426896B1F00BDC834 /* AppGroup.m in Sources */,
 				BBECF3BC26913F1600DEC937 /* AppDelegate.m in Sources */,

@@ -9,6 +9,7 @@
 #import "TerminalViewController.h"
 #import "ArrowBarButton.h"
 #import "BarButton.h"
+#import "SmallKeyboardKeyRow.h"
 #import "ShellFileBrowser.h"
 #import "Snippets.h"
 #import "TerminalView.h"
@@ -108,6 +109,13 @@
 // exactly while it is installed here.
 @property (nonatomic) NSArray<NSLayoutConstraint *> *selfHostedKeyRowConstraints;
 @property (nonatomic) BOOL barViewTranslatesAutoresizingMask;
+// The key row on iPadOS's small floating keyboard, in two lines.
+@property (strong, nonatomic) ISHSmallKeyboardKeyRow *smallKeyboardKeyRow;
+@property (nonatomic) BOOL keyRowInTwoLines;
+@property (strong, nonatomic) UIStackView *centerKeyLine;
+@property (nonatomic) CGFloat ordinaryBarHeight;
+@property (nonatomic) CGFloat ordinaryBarSpacing;
+@property (strong, nonatomic) NSLayoutConstraint *ordinaryBarBottom;
 @property (nonatomic) BOOL keepClearOfKeyRowScheduled;
 @property (nonatomic) BOOL hasExternalKeyboard;
 // For the bottom padding (-_idleBottomPadding): whether an on-screen keyboard
@@ -124,6 +132,11 @@
 @end
 
 // Defined in TerminalViewController.m, used by its categories.
+static const CGFloat kSmallKeyRowKeyHeight = 34;
+static const CGFloat kSmallKeyRowPadding = 6;
+static const CGFloat kSmallKeyRowSpacing = 4;
+static const CGFloat kSmallKeyRowHeight = 2 * kSmallKeyRowKeyHeight + 3 * kSmallKeyRowPadding;
+
 @interface TerminalViewController ()
 - (Terminal *)currentConsoleTerminal;
 - (BOOL)isConsoleTerminal:(Terminal *)terminal;
@@ -172,6 +185,7 @@
 - (BarButton *)_makeCustomToolbarKey:(NSDictionary *)item;
 - (IBAction)pressCustomKey:(UIButton *)sender;
 - (void)_applyToolbarKeys;
+- (void)_setKeyRowInTwoLines:(BOOL)twoLines;
 - (void)_updateCenterKeyVisibility;
 - (void)_installTerminalSwitcherGestureOnView:(UIView *)view;
 - (void)resizeBar;
@@ -203,6 +217,7 @@
 - (BOOL)_keyRowHiddenByPreference;
 - (BOOL)_hardwareKeyboardAttached;
 - (UIInputView *)_wantedAccessoryBar;
+- (void)_smallKeyboardChanged;
 - (void)_updateAccessoryBar;
 - (void)_scheduleAccessoryBarChange;
 - (void)_applyPendingAccessoryBarChange;

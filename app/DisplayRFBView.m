@@ -1,5 +1,6 @@
 #import "DisplayRFBView.h"
 #import "BarButton.h"
+#import "SmallKeyboardKeyRow.h"
 #import "UserPreferences.h"
 #import <GameController/GameController.h>
 #include <stdatomic.h>
@@ -214,6 +215,9 @@ static const struct virtgpu_present_ops display_direct_ops = {
     // -hardwareKeyboardDidChange: can tell a real change from a no-op one.
     // See that method for why this matters.
     BOOL _accessoryBarHidden;
+    // The same row, on iPadOS's small floating keyboard.
+    ISHSmallKeyboardKeyRow *_Nullable _smallKeyboardKeyRow;
+    NSLayoutConstraint *_Nullable _accessoryBarBottomConstraint;
 }
 
 - (instancetype)initWithFrame:(CGRect)frameRect {
@@ -1389,7 +1393,10 @@ static uint32_t DisplayRFBKeysymForKey(UIKey *key, BOOL *option) {
 
 - (BOOL)resignFirstResponder {
     [self releaseHeldKeys];
-    return [super resignFirstResponder];
+    BOOL resigned = [super resignFirstResponder];
+    if (resigned)
+        [self placeAccessoryBarOnSmallKeyboard];
+    return resigned;
 }
 
 // The Mac ("Designed for iPad") does not bring a hardware key here through
@@ -1578,6 +1585,8 @@ static const uint32_t kKeysymUp = 0xFF52;
 static const uint32_t kKeysymDown = 0xFF54;
 static const uint32_t kKeysymRight = 0xFF53;
 
+static const CGFloat kAccessoryBarHeight = 56; // the 44-point keys and 6 each side
+
 - (UIView *_Nullable)inputAccessoryView {
     // Externally hosted (standalone Display mode): the owner places
     // -accessoryKeyStack itself and manages its visibility -- handing a real
@@ -1588,7 +1597,56 @@ static const uint32_t kKeysymRight = 0xFF53;
         if (GCKeyboard.coalescedKeyboard != nil && UserPreferences.shared.hideExtraKeysWithExternalKeyboard)
             return nil;
     }
+    if ([self accessoryBarGoesOnSmallKeyboard])
+        return nil;
     return [self accessoryBar];
+}
+
+// iPadOS's small floating keyboard is up, or was when a keyboard last was: UIKit
+// would leave the row at the bottom of the screen, so it goes onto that keyboard.
+- (BOOL)accessoryBarGoesOnSmallKeyboard {
+    return _smallKeyboardKeyRow.keyboardIsSmall && !self.accessoryBarExternallyHosted &&
+        !DisplayHardwareKeyboardAttached();
+}
+
+- (void)placeAccessoryBarOnSmallKeyboard {
+    [_smallKeyboardKeyRow watchInWindow:self.isFirstResponder ? self.window : nil];
+    BOOL onSmallKeyboard = self.isFirstResponder && [self accessoryBarGoesOnSmallKeyboard];
+    // As in -[TerminalViewController _setKeyRowInTwoLines:]: it can keep the safe area
+    // of the bottom of the screen, and the panel's height is fixed.
+    if (!onSmallKeyboard)
+        [_smallKeyboardKeyRow removeRow];
+    _accessoryBarBottomConstraint.active = !onSmallKeyboard;
+    if (onSmallKeyboard) {
+        [_smallKeyboardKeyRow showRow:[self accessoryBar] height:kAccessoryBarHeight
+                      backgroundColor:UIColor.clearColor]; // the row has a band of its own
+        _accessoryBarBottomConstraint.active = NO; // had the row only just been made
+    }
+}
+
+- (void)smallKeyboardChanged {
+    if (!self.isFirstResponder)
+        return;
+    // Out of the panel before UIKit is given it, and into it only once UIKit has let go.
+    if (![self accessoryBarGoesOnSmallKeyboard]) {
+        [_smallKeyboardKeyRow removeRow];
+        _accessoryBarBottomConstraint.active = YES;
+    }
+    [self reloadInputViews];
+    [self placeAccessoryBarOnSmallKeyboard];
+}
+
+- (BOOL)becomeFirstResponder {
+    if (_smallKeyboardKeyRow == nil) {
+        __weak typeof(self) weakSelf = self;
+        _smallKeyboardKeyRow = [[ISHSmallKeyboardKeyRow alloc] initWithResponder:self change:^{
+            [weakSelf smallKeyboardChanged];
+        }];
+    }
+    BOOL became = [super becomeFirstResponder];
+    if (became)
+        [self placeAccessoryBarOnSmallKeyboard];
+    return became;
 }
 
 - (void)hardwareKeyboardDidChange:(NSNotification *)notification {
@@ -1618,6 +1676,7 @@ static const uint32_t kKeysymRight = 0xFF53;
         self->_accessoryBarHidden = hidden;
         if (self.isFirstResponder)
             [self reloadInputViews];
+        [self placeAccessoryBarOnSmallKeyboard];
     });
 }
 
@@ -1630,7 +1689,7 @@ static const uint32_t kKeysymRight = 0xFF53;
     if (_accessoryBar != nil)
         return _accessoryBar;
 
-    UIInputView *bar = [[UIInputView alloc] initWithFrame:CGRectMake(0, 0, 0, 56)
+    UIInputView *bar = [[UIInputView alloc] initWithFrame:CGRectMake(0, 0, 0, kAccessoryBarHeight)
                                            inputViewStyle:UIInputViewStyleKeyboard];
     bar.allowsSelfSizing = YES;
     bar.translatesAutoresizingMaskIntoConstraints = YES;
@@ -1657,11 +1716,12 @@ static const uint32_t kKeysymRight = 0xFF53;
     // self-sizing behavior is specific to a REAL inputAccessoryView being
     // hosted by UIKit's keyboard window -- see -accessoryKeyStack for the
     // externally-hosted equivalent, which does NOT reuse this container.
+    _accessoryBarBottomConstraint = [stack.bottomAnchor constraintEqualToAnchor:bar.safeAreaLayoutGuide.bottomAnchor constant:-6];
     NSArray<NSLayoutConstraint *> *stackConstraints = @[
         [stack.leadingAnchor constraintEqualToAnchor:bar.safeAreaLayoutGuide.leadingAnchor constant:8],
         [stack.trailingAnchor constraintEqualToAnchor:bar.safeAreaLayoutGuide.trailingAnchor constant:-8],
         [stack.topAnchor constraintEqualToAnchor:bar.safeAreaLayoutGuide.topAnchor constant:6],
-        [stack.bottomAnchor constraintEqualToAnchor:bar.safeAreaLayoutGuide.bottomAnchor constant:-6],
+        _accessoryBarBottomConstraint,
         [stack.heightAnchor constraintEqualToConstant:44],
     ];
     [NSLayoutConstraint activateConstraints:stackConstraints];

@@ -430,8 +430,12 @@ static const NSInteger kMaximumTerminalFontSize = 72;
     // A key row this controller hosts itself shows only while the terminal has
     // the keyboard (-_updateSelfHostedKeyRow).
     self.barViewTranslatesAutoresizingMask = self.barView.translatesAutoresizingMaskIntoConstraints;
+    self.smallKeyboardKeyRow = [[ISHSmallKeyboardKeyRow alloc] initWithResponder:self.termView change:^{
+        [weakTerminalSelf _smallKeyboardChanged];
+    }];
     self.termView.firstResponderDidChange = ^{
-        [weakTerminalSelf _updateSelfHostedKeyRow];
+        // The keyboard may have become small, or stopped being, in another terminal.
+        [weakTerminalSelf _updateAccessoryBar];
     };
 
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {

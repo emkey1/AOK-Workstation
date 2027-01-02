@@ -36,6 +36,16 @@ to keep a key everywhere.
 When the keys that are showing do not fit at full width, every key and button
 narrows together rather than some disappearing.
 
+## The small floating keyboard
+
+An iPad's keyboard shrinks to a small one you can move about: pinch it with two
+fingers, and spread them on it to get the full one back. The toolbar goes with
+it: a panel as wide as the small keyboard sits on top of it, or under it at the
+top of the screen, and follows when you drag the keyboard by its handle. Center
+keys are on the upper line, left keys and the app's buttons on the lower one.
+
+With a hardware keyboard attached, the bar stays as wide as the screen.
+
 ## Custom keys
 
 **Add Key… → Custom Key…** asks for two things: what the key **shows** (a
