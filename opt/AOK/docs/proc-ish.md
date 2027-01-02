@@ -373,7 +373,7 @@ cat /proc/ish/mem_compress  # what compressing a given process would buy
 | line | what it tells you |
 |---|---|
 | `enabled` / `state` | whether there is an area at all, and why not if there isn't |
-| `slots_total` / `slots_free` | capacity in 16 KiB slots, and how much is still free |
+| `slots_total` / `slots_free` | capacity in 16 KiB slots, and how much is still free. Memory held compressed has a slot too, so a used slot does not mean something is on storage |
 | `bytes_written` / `write_window` | what paging has cost so far, against the 24-hour budget |
 | `budget_refusals` | evictions declined because that budget is spent |
 | `kswapd` | the background sweeper: passes made, bytes reclaimed |
@@ -393,7 +393,7 @@ test does not:
 |---|---|
 | `on` / `cap` | whether there is a pool, and how big you asked for |
 | `objects` | frames held compressed right now |
-| `pool` / `stored` / `original` | what it occupies, the compressed bytes in it, and what those frames used to occupy — `original` over `stored` is the ratio you are getting |
+| `pool` / `stored` / `original` | what it occupies, the compressed bytes in it, and what those frames used to occupy — `original` over `stored` is the ratio you are getting. `original` is also the part of "swap used" that is [not on storage](swap.md#why-swap-looks-full-when-nothing-is-on-storage) |
 | `stores` / `loads` | frames kept in RAM, and faults served back out of it |
 | `declined` | frames that would not compress to half their size, or arrived with the pool full. They stay in memory, or go to flash if memory is short |
 | `flash NOT written` | the wear saving, and it comes off the 24-hour write budget |

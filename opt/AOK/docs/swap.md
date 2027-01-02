@@ -151,6 +151,40 @@ launch that also sets `ISH_GUEST_SWAP_MB`:
 ISH_GUEST_SWAP_MB=512 ISH_GUEST_ZSWAP_MB=128 ./ish -f build/alpine /bin/sh
 ```
 
+## Why swap looks full when nothing is on storage
+
+With both on, "swap used" in `free`, `/proc/swaps` and `/proc/meminfo` counts
+everything that was put away, **at its original size, wherever it went**. Each
+piece of memory is given a place in the swap area as it goes, even if it stays
+in the compressed pool and nothing is ever written to that place. Linux counts
+it the same way with zswap.
+
+So the swap figure and the compressed figure are mostly the *same* memory,
+before and after compression, and must not be added up. This is from an iPad:
+
+| | |
+|---|---|
+| swap used (`/proc/swaps`) | 319 MB |
+| held compressed (`original` in `/proc/ish/zswap`) | 319 MB |
+| what it takes up in memory (`pool`, same file) | 62 MB |
+| written to storage (`bytes_written` in `/proc/ish/swap`) | 0 |
+
+All of it is compressed and none is on storage. A large swap figure beside a
+small compressed one is good news: the memory compresses well.
+
+[`ktop`](ktop.md#the-memory-bars) shows the two apart (from build 584): in its
+`Swp` bar, blue is compressed and red is on storage. For a script, what is on
+storage now is swap used less `original`:
+
+```sh
+used=$(awk 'NR > 1 { n += $4 } END { print n + 0 }' /proc/swaps)
+packed=$(awk '$1 == "original" { print $2 }' /proc/ish/zswap)
+echo "$((used - ${packed:-0})) KB on storage"
+```
+
+Memory goes to storage only when it is short *and* a piece does not compress to
+half its size or the pool is full.
+
 ## From the guest
 
 In the app, root can change the same settings from a shell. They apply the next
@@ -174,7 +208,7 @@ lists. `rm` on an entry puts it back to its default.
 The guest sees swap the way it sees anything else:
 
 ```sh
-free                      # SwapTotal / SwapFree, as on any Linux
+free                      # SwapTotal / SwapFree: compressed memory counts as used
 cat /proc/meminfo         # the same numbers, plus the rest
 cat /proc/swaps           # the area as a device, like swapon --show
 vmstat 1                  # si/so columns: pages in and out per second

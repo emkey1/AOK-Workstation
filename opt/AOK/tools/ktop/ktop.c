@@ -683,10 +683,9 @@ struct zswapinfo {
 
 // A TUI has no natural way to be fed controlled input, which is why the meters
 // went untested until a device reported one showing the wrong thing. KTOP_PROC
-// points the AOK-specific reads at a directory of fixture files instead, so the
-// four display states can be rendered on demand. Unset in every normal run, and
-// it only redirects AOK's own files -- /proc/meminfo and the process table are
-// untouched.
+// points the reads behind the memory meters at a directory of fixture files
+// instead (meminfo, swap, zswap), so each display state can be rendered on
+// demand. Unset in every normal run; the process table is untouched.
 static FILE *ktop_open_proc(const char *leaf) {
     const char *root = getenv("KTOP_PROC");
     if (root == NULL)
@@ -734,7 +733,7 @@ static void read_zswapinfo(struct zswapinfo *z) {
 
 static void read_meminfo(struct meminfo *mi) {
     memset(mi, 0, sizeof(*mi));
-    FILE *f = fopen("/proc/meminfo", "r");
+    FILE *f = ktop_open_proc("/proc/meminfo");
     if (f == NULL)
         return;
     char line[256];
@@ -1299,7 +1298,7 @@ static void draw_header(int cols, int ncpu,
     unsigned long cachebuf = mi->buffers_kb + mi->cached_kb;
     unsigned long apps_kb = used_kb > cachebuf ? used_kb - cachebuf : 0;
     double ft = mi->total_kb > 0 ? (double) mi->total_kb : 1;
-    char mem_used[16], mem_total[16], text[40];
+    char mem_used[16], mem_total[16], text[80];
     format_kb_unit(apps_kb, mem_used, sizeof(mem_used));
     format_kb_unit(mi->total_kb, mem_total, sizeof(mem_total));
     snprintf(text, sizeof(text), "%s/%s", mem_used, mem_total);
@@ -1318,15 +1317,33 @@ static void draw_header(int cols, int ncpu,
     // still reports a SwapTotal, so the old `swap_total_kb > 0` test drew a
     // swap meter for an area with no file -- see read_zswapinfo.
     if (mi->swap_total_kb > 0 && z.swap_has_file) {
-        unsigned long sw_used = mi->swap_total_kb - mi->swap_free_kb;
-        char su[16], st[16];
+        // With compressed memory on, a frame put away has a slot in the area
+        // whether its bytes are in the pool or in the file, and "used" counts
+        // both. Almost all of it is usually in the pool, so one red bar said
+        // the storage was busy when nothing had been written to it at all.
+        // Blue is what the pool holds (the Cmp line says what that costs in
+        // memory), red is what is really on storage.
+        unsigned long sw_used = mi->swap_total_kb > mi->swap_free_kb ?
+                                mi->swap_total_kb - mi->swap_free_kb : 0;
+        unsigned long sw_pool = z.original_kb < sw_used ? z.original_kb : sw_used;
+        unsigned long sw_file = sw_used - sw_pool;
+        char su[16], st[16], sp[16], sf[16];
         format_kb_unit(sw_used, su, sizeof(su));
         format_kb_unit(mi->swap_total_kb, st, sizeof(st));
-        snprintf(text, sizeof(text), "%s/%s", su, st);
-        const double fracs[1] = {(double) sw_used / (double) mi->swap_total_kb};
-        const char *colors[1] = {C_BAR_RED};
+        format_kb_unit(sw_pool, sp, sizeof(sp));
+        format_kb_unit(sw_file, sf, sizeof(sf));
+        if (!z.enabled || sw_used == 0)
+            snprintf(text, sizeof(text), "%s/%s", su, st);
+        else if (mem_inner >= 72)
+            snprintf(text, sizeof(text), "%s/%s  %s compressed, %s on storage",
+                     su, st, sp, sf);
+        else
+            snprintf(text, sizeof(text), "%s/%s  %s on storage", su, st, sf);
+        double swt = (double) mi->swap_total_kb;
+        const double fracs[2] = {sw_pool / swt, sw_file / swt};
+        const char *colors[2] = {C_BAR_BLUE, C_BAR_RED};
         fputs("\033[K", stdout);
-        draw_meter("Swp", mem_inner, fracs, colors, 1, text);
+        draw_meter("Swp", mem_inner, fracs, colors, 2, text);
         putchar('\n');
         rows++;
     }

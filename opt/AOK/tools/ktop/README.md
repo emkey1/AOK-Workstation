@@ -19,6 +19,10 @@ process list, sort hotkeys, and kill. Batch mode (`-b`) prints a plain
 top-style table for scripting. No ncurses, no procps -- just libc, ANSI
 escapes and `/proc`.
 
+In the swap bar, blue is memory held compressed and red is memory written to
+storage. The `Cmp` bar below it is what the blue part takes up compressed: the
+same memory, not more of it.
+
 ## Already built in: /AOK/native/ktop
 
 ktop is also compiled into AOK-Workstation from this same `ktop.c`, and runs as host

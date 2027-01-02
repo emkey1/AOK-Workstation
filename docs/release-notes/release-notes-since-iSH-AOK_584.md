@@ -17,6 +17,10 @@
 - **Each thread takes 143 KB less of the app's memory.** A thread kept its own copy of every
   variable of the built-in shells and tools, used or not. It now has only the parts it
   changes. A browser has some 250 threads, so for it that is about 35 MB.
+- **`ktop` shows how much swap is really on storage.** Memory AOK-Workstation compresses
+  counts as swap in use, as on Linux, so the `Swp` bar could be a third full and red with
+  nothing written to the device. It is now blue for what is held compressed and red for what
+  is on storage, and says both. The swap guide explains the figures.
 
 ## Fixed
 

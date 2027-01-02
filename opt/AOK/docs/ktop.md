@@ -88,7 +88,8 @@ ktop -bn1        # one batch snapshot, plain text, good for logs/scripts
 ## What it shows
 
 Interactive mode: colored per-CPU meter bars (two per row), a memory
-meter, a swap meter (only if swap exists), load average, uptime, and a
+meter, a swap and a compressed memory meter (each only if it is on; see
+[below](#the-memory-bars)), load average, uptime, and a
 scrollable process table with columns PID, USER, PR, NI, VIRT, RES, S
 (state), **ARCH**, %CPU, %MEM, TIME+, and COMMAND.
 
@@ -101,6 +102,28 @@ way `top` does, so a shortened name is never mistaken for the real one, and the
 cut always falls on a UTF-8 character boundary rather than mid-character. In
 batch mode this applies only when stdout is a terminal: redirect or pipe
 `ktop -bn1` and the full command is recorded uncut.
+
+### The memory bars
+
+```
+Mem[||||||||||||||||||||                                        1.37G/3.00G]
+Swp[||||||||||||||     331.3M/1.00G  331.3M compressed, 0K on storage]
+Cmp[||||||                           72.5M/512.0M  83% saved, 6.1x]
+```
+
+- **Mem** is the memory in use. Green is programs, blue buffers, yellow cache.
+- **Swp** is the memory that was put away, at its original size, out of the
+  size of the swap area. Blue is held compressed in memory, red is written to
+  storage (from build 584; before that the whole bar was red). A narrow window
+  shows only what is on storage. With compressed memory but no swap there is no
+  `Swp` bar.
+- **Cmp** is what the blue part of `Swp` takes up once compressed, out of the
+  size you gave compressed memory. "83% saved, 6.1x" is how well it compressed.
+
+`Swp` and `Cmp` are two views of the same memory, so do not add them up. In the
+example, 331.3 MB was put away, takes 72.5 MB, and none of it is on storage.
+[swap.md](swap.md#why-swap-looks-full-when-nothing-is-on-storage) says why it is
+counted this way.
 
 ### Where the ARCH column actually comes from
 
