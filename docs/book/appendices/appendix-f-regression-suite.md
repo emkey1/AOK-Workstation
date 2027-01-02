@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-962 C programs in `tests/manual/`, of which **892 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+963 C programs in `tests/manual/`, of which **893 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
