@@ -723,12 +723,12 @@ size_t nlibc_strftime(char *out, size_t size, const char *format, const struct t
             c++;
         if (*c == 's') {
             struct tm fields = *tm;
-            to += sprintf(to, "%lld", (long long) nlibc_mktime(&fields));
+            to += snprintf(to, room - (size_t) (to - own), "%lld", (long long) nlibc_mktime(&fields));
         } else if (*c == 'z') {
             // Nothing when whether it is summer time is not known, as in libc.
             long off = tm->tm_gmtoff, by = (off < 0 ? -off : off) / 60;
             if (tm->tm_isdst >= 0)
-                to += sprintf(to, "%c%02d%02d", off < 0 ? '-' : '+', (int) (by / 60 % 100), (int) (by % 60));
+                to += snprintf(to, room - (size_t) (to - own), "%c%02d%02d", off < 0 ? '-' : '+', (int) (by / 60 % 100), (int) (by % 60));
         } else {
             size_t n = (size_t) (c - p) + (*c != '\0');
             memcpy(to, p, n);
