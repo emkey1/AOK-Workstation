@@ -139,9 +139,10 @@ static void one(const char *where, int v6, int type) {
     CHECK(attach(s, none, 1) == 0 && ask(s, v6, 3) == 16 && readable(s, 100) == 0, "one that lets nothing in");
     CHECK(setsockopt(s, SOL_SOCKET, SO_DETACH_FILTER, &on, sizeof(on)) == 0, "taken off");
     CHECK(ask(s, v6, 4) == 16 && readable(s, 1000) == 1, "they come again");
+    // With no filter a raw socket gets the machine's, of any length.
     do {
         n = readable(s, 1000) == 1 ? (int) recv(s, buf, sizeof(buf), 0) : -1;
-    } while (n == all && (buf[head + 4] << 8 | buf[head + 5]) != own_id);
+    } while (n >= 0 && (n != all || (buf[head + 4] << 8 | buf[head + 5]) != own_id));
     CHECK(n == all && buf[head + 7] == 4, "(and not the one before)");
     CHECK(setsockopt(s, SOL_SOCKET, SO_DETACH_FILTER, &on, sizeof(on)) < 0 && errno == ENOENT, "none to take off (%s)", strerror(errno));
     struct sock_filter bad[] = {BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0)};
