@@ -1220,6 +1220,10 @@ static enum swap_dest swap_kswapd_dest(bool pressured, bool background) {
 // set is not re-probed constantly and short enough that a workload which has
 // moved on gets reclaimed again promptly.
 #define SWAP_THRASH_COOLDOWN_PASSES 20
+// Off the screen two seconds: there may be few more, nothing goes to flash, and what
+// was in use a moment ago is what comes back first. On an M4 iPad a pass that put
+// 2.7 MB away as the app left had 120 MB of idle memory wait ten seconds.
+#define SWAP_THRASH_COOLDOWN_BACKGROUND 4
 static unsigned swap_thrash_cooldown;   // kswapd thread only
 
 // How much has to have gone out before the ratio says anything, and how many
@@ -1308,7 +1312,7 @@ static void swap_ledger_check(void) {
     }
 }
 
-static void swap_thrash_check(uint64_t in_delta, uint64_t out_delta) {
+static void swap_thrash_check(uint64_t in_delta, uint64_t out_delta, bool background) {
     if (swap_thrash_cooldown > 0) {
         if (--swap_thrash_cooldown == 0)
             atomic_store_explicit(&swap_thrashing, false, memory_order_relaxed);
@@ -1332,7 +1336,7 @@ static void swap_thrash_check(uint64_t in_delta, uint64_t out_delta) {
     if (in_delta * 2 <= out_delta)
         return;
     atomic_store_explicit(&swap_thrashing, true, memory_order_relaxed);
-    swap_thrash_cooldown = SWAP_THRASH_COOLDOWN_PASSES;
+    swap_thrash_cooldown = background ? SWAP_THRASH_COOLDOWN_BACKGROUND : SWAP_THRASH_COOLDOWN_PASSES;
     atomic_store_explicit(&swap_stat_thrash_out, out_delta * PAGE_SIZE, memory_order_relaxed);
     // Said once. It is no fault, and can happen all day.
     if (atomic_fetch_add_explicit(&swap_stat_thrash_backoffs, 1, memory_order_relaxed) == 0)
@@ -1386,7 +1390,7 @@ static void *swap_kswapd_main(void *UNUSED_ARG) {
         was_background = background;
 
         // Judge the last pass before deciding whether to do another.
-        swap_thrash_check(in_now - last_in, out_now - last_out);
+        swap_thrash_check(in_now - last_in, out_now - last_out, background);
         last_in = in_now;
         last_out = out_now;
         // Ticked every pass, before the enable check, so the cooldown expires
