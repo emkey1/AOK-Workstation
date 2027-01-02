@@ -6,6 +6,10 @@
 
 // Called every five seconds, by the thread that samples the load average.
 void jit_idle_tick(void);
+// What that thread does in between: wait this long, and see to the limit when what
+// is translated grows. jit_idle_wake says that it has; any thread, with any lock.
+void jit_idle_wait(unsigned long long ns);
+void jit_idle_wake(void);
 
 struct jit_idle_stats {
     unsigned after;              // seconds; 0: never

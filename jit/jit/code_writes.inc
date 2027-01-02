@@ -512,11 +512,8 @@ void riscv64_fence_i(struct tlb *tlb) {
 static void jit_invalidate_all_locked(struct jit *jit) {
     bool invalidated = false;
     for (size_t i = 0; i < jit->hash_size; i++) {
-        struct jit_block *block, *tmp;
-        if (list_null(&jit->hash[i]))
-            continue;
-        list_for_each_entry_safe(&jit->hash[i], block, tmp, chain) {
-            jit_block_retire(jit, block);
+        while (jit->hash[i] != NULL) {
+            jit_block_retire(jit, jit->hash[i]);
             invalidated = true;
         }
     }

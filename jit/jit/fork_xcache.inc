@@ -110,6 +110,7 @@ static bool jit_same_code(struct mem *mem, struct mem *pmem, const struct jit_bl
 }
 
 // The block as gen_end leaves it: unchained, on no list.
+// Caller holds the lock of the jit `from` is in, if any.
 static struct jit_block *jit_block_clone(const struct jit_block *from) {
     size_t size = jit_block_size(from);
     struct jit_block *block = malloc(size);
@@ -117,17 +118,21 @@ static struct jit_block *jit_block_clone(const struct jit_block *from) {
         return NULL;
     memcpy(block, from, size);
     for (int i = 0; i <= 1; i++) {
-        if (from->jump_slot[i] != 0)
-            block->code[from->jump_slot[i]] = from->old_jump_ip[i];
-        list_init(&block->jumps_from[i]);
-        list_init(&block->jumps_from_links[i]);
-        list_init(&block->page[i]);
+        unsigned long *slot = jit_block_jump_ip(block, i);
+        if (slot != NULL && (*slot & JIT_JUMP_TAG) == 0)
+            *slot = jit_jump_word(container_of((void *) *slot, struct jit_block, code));
+        block->jump_links[i] = (struct jit_link) {0};
     }
-    list_init(&block->chain);
+    block->jumps_from = 0;
+    block->next = NULL;
+    block->page = (struct jit_link) {0};
     block->is_jetsam = false;
     block->age = 0;
-    if (block->patch_ip != 0)
-        block->code[block->patch_ip] = (unsigned long) block;
+    block->uses = 0;
+    block->copied = false;
+    block->lent = false;
+    if (block->patch_back != 0)
+        block->code[block->used - block->patch_back] = (unsigned long) block;
     return block;
 }
 
@@ -146,8 +151,10 @@ static struct jit_block *jit_inherit(struct jit *jit, guest_addr_t ip) {
                 struct jit_block *block = jit_lookup(pjit, ip);
                 if (block != NULL && !block->is_jetsam && !block->fetch_failed &&
                         block->fp_traps == atomic_load_explicit(&jit->fp_traps, memory_order_relaxed) &&
-                        jit_same_code(mem, pmem, block))
-                    copy = jit_block_clone(block);
+                        jit_same_code(mem, pmem, block) && (copy = jit_block_clone(block)) != NULL) {
+                    copy->copied = true;
+                    block->lent = true;
+                }
                 unlock(&pjit->lock);
             }
             read_unlock(&pmem->lock);
@@ -167,7 +174,7 @@ static struct jit_block *jit_inherit(struct jit *jit, guest_addr_t ip) {
 // code, which drops it again. x86 has no such barrier and relies on
 // jit_code_write_prepare/jit_insert_checked around each compile, which a block
 // arriving from another address space did not go through.
-static void jit_donate(struct jit *jit, const struct jit_block *block) {
+static void jit_donate(struct jit *jit, struct jit_block *block) {
     struct jit_lineage *origin = jit->origin;
     if (origin == NULL || block->fetch_failed || !jit_inherit_enabled())
         return;
@@ -178,12 +185,13 @@ static void jit_donate(struct jit *jit, const struct jit_block *block) {
         struct mem *pmem = container_of(pjit->mmu, struct mem, mmu);
         if (trylockr(&pmem->lock) == 0) {
             if (jit_same_code(mem, pmem, block) && trylock(&pjit->lock) == 0) {
-                if (jit_lookup(pjit, block->addr) == NULL &&
-                        block->fp_traps == atomic_load_explicit(&pjit->fp_traps, memory_order_relaxed)) {
-                    struct jit_block *copy = jit_block_clone(block);
-                    if (copy != NULL)
-                        jit_insert(pjit, copy);
-                }
+                struct jit_block *theirs = jit_lookup(pjit, block->addr);
+                if (theirs == NULL &&
+                        block->fp_traps == atomic_load_explicit(&pjit->fp_traps, memory_order_relaxed) &&
+                        (theirs = jit_block_clone(block)) != NULL)
+                    jit_insert(pjit, theirs);
+                if (theirs != NULL)
+                    block->copied = theirs->lent = true;
                 unlock(&pjit->lock);
             }
             read_unlock(&pmem->lock);

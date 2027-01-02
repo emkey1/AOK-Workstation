@@ -29,21 +29,21 @@ struct jit {
     // blocks check for it. Changed under `lock`. See jit_fp_traps_on.
     atomic_bool fp_traps;
 
-    struct list *hash;
+    // Buckets of blocks by address, each a chain through jit_block.next.
+    struct jit_block **hash;
     size_t hash_size;
 
     // list of jit_blocks that should be freed soon (at the next RCU grace
     // period, if we had such a thing)
-    struct list jetsam;
+    struct jit_block *jetsam;
     // What they come to. Changed under `lock`.
     size_t jetsam_bytes;
 
     // A way to look up blocks in a page: page_hash_size buckets (a power of
     // two, grown with num_blocks -- see jit_insert), each listing the blocks
-    // that start (blocks[0]) or end (blocks[1]) in a page congruent to it.
-    struct {
-        struct list blocks[2];
-    } *page_hash;
+    // that start in a page congruent to it. One that ends in the next page is
+    // found from there by looking in this one too.
+    uintptr_t *page_hash;
     // How many blocks start or end in the pages congruent to each index, for
     // the kernel's writes to guest memory: nearly all are to pages no block is
     // in, and those need not take `lock` to find that out. Changed under it.
@@ -131,38 +131,57 @@ struct jit {
 // times 4, roughly the average number of gadgets/parameters in an instruction, according to anonymous sources
 #define JIT_BLOCK_INITIAL_CAPACITY 16
 
+// Lists that take two words in an entry and one in the head, where struct list takes
+// two in both. A word is the address of the next entry's struct jit_link, or 0, and its
+// lowest bit is the list's own to use.
+struct jit_link {
+    uintptr_t next;
+    uintptr_t *at; // the word that leads here; NULL if it is on no list
+};
+
+static inline struct jit_link *jit_link_of(uintptr_t word) {
+    return (struct jit_link *) (word & ~(uintptr_t) 1);
+}
+
+static inline void jit_link_add(uintptr_t *head, struct jit_link *link, unsigned bit) {
+    link->next = *head;
+    link->at = head;
+    if (link->next != 0)
+        jit_link_of(link->next)->at = &link->next;
+    *head = (uintptr_t) link | bit;
+}
+
+static inline void jit_link_remove(struct jit_link *link) {
+    if (link->at == NULL)
+        return;
+    *link->at = link->next;
+    if (link->next != 0)
+        jit_link_of(link->next)->at = link->at;
+    link->next = 0;
+    link->at = NULL;
+}
+
+// There are millions of these, most with fewer than twenty words of code, and all
+// of a device's are kept to a limit (kernel/jit_idle.c): what comes before code[]
+// was once more than half of them.
 struct jit_block {
-    // There are hundreds of thousands of these, most with fewer than thirty words
-    // of code, so the size of what comes before code[] counts.
     guest_addr_t addr;
-    // The last byte it was translated from, less addr: jit_block_end.
-    unsigned span;
     // Words in code[], and there is no room for more.
     unsigned used;
-
-    // the code[] slots of the ip values in the last gadget, or 0:
-    // jit_block_jump_ip
-    unsigned jump_slot[2];
-    // original values of *jit_block_jump_ip()
-    unsigned long old_jump_ip[2];
-    // blocks that jump to this block
-    struct list jumps_from[2];
-
-    union {
-        // hashtable bucket links
-        struct list chain;
-        // links for free list, on which it is once it has left the hashtable
-        struct list jetsam;
-    };
-    // list of blocks in a page
-    struct list page[2];
-    // links for jumps_from
-    struct list jumps_from_links[2];
+    // The last byte it was translated from, less addr: jit_block_end.
+    unsigned short span;
+    // The code[] slot holding this block's own address (i386 call gadgets), and
+    // those of the ip values in the last gadget (jit_block_jump_ip): how far from
+    // the end of code[], or 0. A copy of the block must point the first at itself.
+    unsigned short patch_back;
+    unsigned short jump_back[2];
     bool is_jetsam;
     // How many passes of jit_age_blocks it has been through since a thread last
     // looked it up. 0 if anything jumps to it directly: a pass undoes those jumps,
     // so that whoever runs it again has to look it up. Written by many at once.
     unsigned char age;
+    // And how often it was looked up again after such a pass, up to JIT_USES_MOST.
+    unsigned char uses;
     // Not a function of the code bytes alone, so not for the exec cache
     // (jit.c): an hle_call gadget, chosen by which library the mapping is, or
     // a block carrying ISH_JIT_PROFILE's counters.
@@ -174,9 +193,19 @@ struct jit_block {
     bool fetch_failed : 1;
     // Translated with jit.fp_traps set. No block is kept that differs from it.
     bool fp_traps : 1;
-    // The code[] slot holding this block's own address (i386 call gadgets),
-    // or 0; a copy of the block must point it at itself.
-    unsigned patch_ip;
+    // Fork inheritance (jit_inherit, jit_donate): the parent had this one as well,
+    // or a child took a copy of it or gave it.
+    bool copied : 1;
+    bool lent : 1;
+
+    // Blocks that jump to this block: their jump_links[the lowest bit].
+    uintptr_t jumps_from;
+    struct jit_link jump_links[2];
+    // The next in its bucket of the hash table, or, once it has left that, on the
+    // list of those to be freed.
+    struct jit_block *next;
+    // The others that start in its page, and in those congruent to it.
+    struct jit_link page;
 
     unsigned long code[];
 };
@@ -186,7 +215,14 @@ static inline guest_addr_t jit_block_end(const struct jit_block *block) {
 }
 
 static inline unsigned long *jit_block_jump_ip(struct jit_block *block, int i) {
-    return block->jump_slot[i] != 0 ? &block->code[block->jump_slot[i]] : NULL;
+    return block->jump_back[i] != 0 ? &block->code[block->used - block->jump_back[i]] : NULL;
+}
+
+// What is there while the block does not jump straight to another: where the guest
+// goes, and the tag that tells that from the address of another block's code.
+#define JIT_JUMP_TAG (1ul << 63)
+static inline unsigned long jit_jump_word(const struct jit_block *target) {
+    return (unsigned long) target->addr | JIT_JUMP_TAG;
 }
 
 static inline size_t jit_block_size(const struct jit_block *block) {
@@ -234,14 +270,23 @@ void jit_invalidate_all(struct jit *jit);
 size_t jit_drop_blocks(struct jit *jit);
 // Count one more tick without running, or start from 0 if it has run.
 void jit_idle_age(struct jit *jit);
-// Free the blocks no thread has looked up in the last `keep` passes of this, and
-// count one more for the others. Returns the bytes freed. As for jit_drop_blocks,
-// but in parts, and a running program loses nothing it is using.
-size_t jit_age_blocks(struct jit *jit, unsigned keep);
+// Count one more pass against every block no thread has looked up since the last, and
+// free those that have gone without for more than `oldest` of them or are staler than
+// `keep`: the passes, weighed by what the block would cost to do without (jit_block_stale).
+// The bytes of the others are added to by_age[how stale]. Returns the bytes freed. As
+// for jit_drop_blocks, but in parts, and a running program loses nothing it is using.
+#define JIT_AGES 256
+#define JIT_USES_MOST 3
+size_t jit_age_blocks(struct jit *jit, unsigned keep, unsigned oldest,
+        unsigned long long by_age[JIT_AGES]);
 // What its blocks come to, near enough: read without the lock.
 size_t jit_bytes(const struct jit *jit);
 // What the blocks of all programs come to.
 void jit_blocks_get(unsigned long *blocks, unsigned long long *bytes);
+// What they have come to since the start, with those that were freed.
+unsigned long long jit_blocks_made(void);
+// Call jit_idle_wake (kernel/jit_idle.c) once, when they come to more than this.
+void jit_blocks_wake_above(unsigned long long bytes);
 
 // A guest store has just made `page` writable in `tlb`. Called by
 // tlb_handle_miss, after the entry is installed, while jit->track_code_writes

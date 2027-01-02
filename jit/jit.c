@@ -2,6 +2,7 @@
 #include "debug.h"
 #include "jit/jit.h"
 #include "kernel/guestprof.h"
+#include "kernel/jit_idle.h"
 #include "jit/gen.h"
 #include "jit/frame.h"
 #include "emu/cpu.h"
@@ -12,6 +13,7 @@
 #include "kernel/personality.h"
 #include "util/list.h"
 #include "util/sync.h"
+#include <limits.h>
 #include <stdatomic.h>
 #include <pthread.h>
 #include <signal.h>
@@ -53,7 +55,6 @@ struct jit *jit_new(struct mmu *mmu) {
     jit_resize_hash(jit, JIT_INITIAL_HASH_SIZE);
     jit->page_hash = calloc(JIT_INITIAL_PAGE_HASH_SIZE, sizeof(*jit->page_hash));
     jit->page_hash_size = JIT_INITIAL_PAGE_HASH_SIZE;
-    list_init(&jit->jetsam);
     wrlock_init(&jit->jetsam_lock);
     unlock(&jit->lock);
     return jit;
@@ -147,14 +148,9 @@ void jit_free(struct jit *jit) {
     if (!jit) return;
     jit_lineage_detach(jit);
     lock(&jit->lock, 0);
-    for (size_t i = 0; i < jit->hash_size; i++) {
-        struct jit_block *block, *tmp;
-        if (list_null(&jit->hash[i]))
-            continue;
-        list_for_each_entry_safe(&jit->hash[i], block, tmp, chain) {
-            jit_block_free(jit, block);
-        }
-    }
+    for (size_t i = 0; i < jit->hash_size; i++)
+        while (jit->hash[i] != NULL)
+            jit_block_free(jit, jit->hash[i]);
     jit_free_jetsam(jit);
     free(jit->page_hash);
     free(jit->hash);
@@ -166,9 +162,9 @@ void jit_free(struct jit *jit) {
     free(jit);
 }
 
-static inline struct list *blocks_list(struct jit *jit, page_t page, int i) {
+static inline uintptr_t *blocks_list(struct jit *jit, page_t page) {
     // Page numbers are dense small integers, so plain modulo distributes fine here.
-    return &jit->page_hash[page & (jit->page_hash_size - 1)].blocks[i];
+    return &jit->page_hash[page & (jit->page_hash_size - 1)];
 }
 
 // Block addresses are clustered (aligned entry points, dense code pages), and
@@ -183,13 +179,12 @@ static inline size_t jit_hash_bucket(guest_addr_t addr, size_t size) {
 // any block was dropped, which obliges the caller to bump cleanup_seq.
 static bool jit_invalidate_page_locked(struct jit *jit, page_t page) {
     bool invalidated = false;
-    struct jit_block *block, *tmp;
-    for (int i = 0; i <= 1; i++) {
-        struct list *blocks = blocks_list(jit, page, i);
-        if (list_null(blocks))
-            continue;
+    // Most pages have none (jit_invalidate_range).
+    bool any = atomic_load_explicit(&jit->page_blocks[page % JIT_PAGE_COUNTS], memory_order_relaxed) != 0;
+    // Those that start in it, and those that start in the one before and end in it.
+    for (page_t from = page > 0 ? page - 1 : page; any && from <= page; from++) {
         // A single page bucket can hold at most every block on this jit, so
-        // more iterations than num_blocks means the page[i] linkage has a
+        // more iterations than num_blocks means the page linkage has a
         // cycle -- observed as an unkillable 100%-CPU hang here (a store
         // fault's SMC invalidation walking a corrupted list) after heavy
         // guest JIT churn (node/V8 under npm). Cap the walk at that exact
@@ -197,23 +192,24 @@ static bool jit_invalidate_page_locked(struct jit *jit, page_t page) {
         // The remaining blocks stay compiled (a bounded SMC-staleness risk,
         // vs. an infinite hang) and the surrounding fault path proceeds.
         size_t guard = jit->num_blocks + 1;
-        list_for_each_entry_safe(blocks, block, tmp, page[i]) {
+        for (uintptr_t word = *blocks_list(jit, from), next; word != 0; word = next) {
+            struct jit_block *block = container_of(jit_link_of(word), struct jit_block, page);
+            next = block->page.next;
             if (guard-- == 0) {
                 printk("BUG: jit_invalidate_range cyclic page list "
-                       "jit=%p page=%u i=%d num_blocks=%zu; breaking\n",
-                       (void *) jit, page, i, jit->num_blocks);
+                       "jit=%p page=%u num_blocks=%zu; breaking\n",
+                       (void *) jit, page, jit->num_blocks);
                 break;
             }
             // The bucket is shared by every page congruent to this one
             // mod page_hash_size, so it holds other pages' blocks too.
-            // Only this page's are stale: jit_insert links a block under
-            // exactly PAGE(addr) and PAGE(end_addr). Dropping the others
+            // Only this page's are stale. Dropping the others
             // made a write to any data page throw away every block whose
             // code page shares its bucket -- and a write spanning 1024
             // pages, the whole process's translations, with every thread
             // then stalling in the jetsam cleanup. Keeping them is what
             // makes the table's size matter: see jit_resize_page_hash.
-            if (PAGE(i == 0 ? block->addr : jit_block_end(block)) != page)
+            if (PAGE(block->addr) != page && PAGE(jit_block_end(block)) != page)
                 continue;
             jit_block_retire(jit, block);
             invalidated = true;
@@ -300,18 +296,17 @@ static inline pthread_mutex_t *jit_lookup_stripe(struct jit *jit, guest_addr_t a
 static void jit_resize_hash(struct jit *jit, size_t new_size) {
     TRACE_(verbose, "%d resizing hash to %lu, using %lu bytes for gadgets\n", current_pid(current), new_size, jit->mem_used);
     _Static_assert(JIT_INITIAL_HASH_SIZE % JIT_LOOKUP_STRIPES == 0, "a bucket's stripe must survive a resize");
-    struct list *new_hash = calloc(new_size, sizeof(struct list));
+    struct jit_block **new_hash = calloc(new_size, sizeof(*new_hash));
     if (new_hash == NULL && jit->hash != NULL)
         return; // keep the one there is
     for (int i = 0; i < JIT_LOOKUP_STRIPES; i++)
         pthread_mutex_lock(&jit->lookup_lock[i]);
     for (size_t i = 0; i < jit->hash_size; i++) {
-        if (list_null(&jit->hash[i]))
-            continue;
-        struct jit_block *block, *tmp;
-        list_for_each_entry_safe(&jit->hash[i], block, tmp, chain) {
-            list_remove(&block->chain);
-            list_init_add(&new_hash[jit_hash_bucket(block->addr, new_size)], &block->chain);
+        for (struct jit_block *block = jit->hash[i], *next; block != NULL; block = next) {
+            next = block->next;
+            struct jit_block **bucket = &new_hash[jit_hash_bucket(block->addr, new_size)];
+            block->next = *bucket;
+            *bucket = block;
         }
     }
     free(jit->hash);
@@ -331,26 +326,18 @@ static void jit_resize_hash(struct jit *jit, size_t new_size) {
 // buckets empty, so a data page's walk is usually a single empty-list check.
 // Caller holds jit->lock, which every blocks_list() user does.
 static void jit_resize_page_hash(struct jit *jit, size_t new_size) {
-    __typeof__(jit->page_hash) new_hash = calloc(new_size, sizeof(*new_hash));
+    uintptr_t *new_hash = calloc(new_size, sizeof(*new_hash));
     if (new_hash == NULL)
         return; // keep the smaller table: slower, never wrong
-    __typeof__(jit->page_hash) old_hash = jit->page_hash;
+    uintptr_t *old_hash = jit->page_hash;
     jit->page_hash = new_hash;
     jit->page_hash_size = new_size;
     // Every block linked into a page list is also in the address hash, so
-    // walking the address hash finds them all; relink each exactly as
-    // jit_insert did.
+    // walking the address hash finds them all; relink each as jit_insert did.
     for (size_t i = 0; i < jit->hash_size; i++) {
-        if (list_null(&jit->hash[i]))
-            continue;
-        struct jit_block *block;
-        list_for_each_entry(&jit->hash[i], block, chain) {
-            list_remove(&block->page[0]);
-            list_init_add(blocks_list(jit, PAGE(block->addr), 0), &block->page[0]);
-            if (PAGE(block->addr) != PAGE(jit_block_end(block))) {
-                list_remove(&block->page[1]);
-                list_init_add(blocks_list(jit, PAGE(jit_block_end(block)), 1), &block->page[1]);
-            }
+        for (struct jit_block *block = jit->hash[i]; block != NULL; block = block->next) {
+            jit_link_remove(&block->page);
+            jit_link_add(blocks_list(jit, PAGE(block->addr)), &block->page, 0);
         }
     }
     free(old_hash);
@@ -358,17 +345,33 @@ static void jit_resize_page_hash(struct jit *jit, size_t new_size) {
 
 static atomic_ulong jit_blocks_live;
 static atomic_ullong jit_blocks_live_bytes;
+static atomic_ullong jit_blocks_made_bytes;
+static atomic_ullong jit_blocks_wake_bytes = ULLONG_MAX;
 
 void jit_blocks_get(unsigned long *blocks, unsigned long long *bytes) {
     *blocks = atomic_load_explicit(&jit_blocks_live, memory_order_relaxed);
     *bytes = atomic_load_explicit(&jit_blocks_live_bytes, memory_order_relaxed);
 }
 
+unsigned long long jit_blocks_made(void) {
+    return atomic_load_explicit(&jit_blocks_made_bytes, memory_order_relaxed);
+}
+
+void jit_blocks_wake_above(unsigned long long bytes) {
+    atomic_store_explicit(&jit_blocks_wake_bytes, bytes, memory_order_relaxed);
+}
+
 static void jit_insert(struct jit *jit, struct jit_block *block) {
     jit->mem_used += block->used;
     jit->num_blocks++;
     atomic_fetch_add_explicit(&jit_blocks_live, 1, memory_order_relaxed);
-    atomic_fetch_add_explicit(&jit_blocks_live_bytes, jit_block_size(block), memory_order_relaxed);
+    size_t size = jit_block_size(block);
+    atomic_fetch_add_explicit(&jit_blocks_made_bytes, size, memory_order_relaxed);
+    unsigned long long live = size +
+        atomic_fetch_add_explicit(&jit_blocks_live_bytes, size, memory_order_relaxed);
+    if (unlikely(live > atomic_load_explicit(&jit_blocks_wake_bytes, memory_order_relaxed)) &&
+            atomic_exchange_explicit(&jit_blocks_wake_bytes, ULLONG_MAX, memory_order_relaxed) != ULLONG_MAX)
+        jit_idle_wake();
     jit_count_pages(jit, block, 1);
     // target an average hash chain length of 1-2
     if (jit->num_blocks >= jit->hash_size * 2)
@@ -380,22 +383,23 @@ static void jit_insert(struct jit *jit, struct jit_block *block) {
         jit_resize_page_hash(jit, jit->page_hash_size * 2);
 
     pthread_mutex_lock(jit_lookup_stripe(jit, block->addr));
-    list_init_add(&jit->hash[jit_hash_bucket(block->addr, jit->hash_size)], &block->chain);
+    struct jit_block **bucket = &jit->hash[jit_hash_bucket(block->addr, jit->hash_size)];
+    block->next = *bucket;
+    *bucket = block;
     pthread_mutex_unlock(jit_lookup_stripe(jit, block->addr));
-    list_init_add(blocks_list(jit, PAGE(block->addr), 0), &block->page[0]);
-    if (PAGE(block->addr) != PAGE(jit_block_end(block)))
-        list_init_add(blocks_list(jit, PAGE(jit_block_end(block)), 1), &block->page[1]);
+    jit_link_add(blocks_list(jit, PAGE(block->addr)), &block->page, 0);
 }
 
 static struct jit_block *jit_lookup(struct jit *jit, guest_addr_t addr) {
-    struct list *bucket = &jit->hash[jit_hash_bucket(addr, jit->hash_size)];
-    if (list_null(bucket))
-        return NULL;
-    struct jit_block *block;
-    list_for_each_entry(bucket, block, chain) {
+    struct jit_block *block = jit->hash[jit_hash_bucket(addr, jit->hash_size)];
+    for (; block != NULL; block = block->next) {
         if (block->addr == addr) {
-            if (unlikely(__atomic_load_n(&block->age, __ATOMIC_RELAXED) != 0))
+            if (unlikely(__atomic_load_n(&block->age, __ATOMIC_RELAXED) != 0)) {
                 __atomic_store_n(&block->age, 0, __ATOMIC_RELAXED);
+                unsigned char uses = __atomic_load_n(&block->uses, __ATOMIC_RELAXED);
+                if (uses < JIT_USES_MOST)
+                    __atomic_store_n(&block->uses, uses + 1, __ATOMIC_RELAXED);
+            }
             return block;
         }
     }
@@ -616,25 +620,22 @@ static inline guest_addr_t *jit_gadget64_pc(struct cpu_state *cpu, bool ppc64) {
 // invalidation races corrupt the list, and a bounded stop with a loud log
 // beats a wild write through a garbage prev_block->jump_ip.
 static void jit_block_unlink_predecessors(struct jit *jit, struct jit_block *block) {
-    for (int i = 0; i <= 1; i++) {
-        struct jit_block *prev_block, *tmp;
-        size_t guard = (jit != NULL ? jit->num_blocks : 0) + 1;
-        list_for_each_entry_safe(&block->jumps_from[i], prev_block, tmp, jumps_from_links[i]) {
-            if (guard-- == 0) {
-                printk("BUG: jit_block_unlink_predecessors cyclic jumps_from "
-                       "jit=%p block=%p i=%d; breaking\n",
-                       (void *) jit, (void *) block, i);
-                break;
-            }
-            if (prev_block->jump_slot[i] != 0) {
-                // Atomic release to match the chaining patch's own
-                // __atomic_store_n: a sibling gadget may be concurrently
-                // loading this word to follow the chain.
-                __atomic_store_n(jit_block_jump_ip(prev_block, i),
-                        prev_block->old_jump_ip[i], __ATOMIC_RELEASE);
-            }
-            list_remove(&prev_block->jumps_from_links[i]);
+    size_t guard = (jit != NULL ? jit->num_blocks : 0) * 2 + 2;
+    while (block->jumps_from != 0) {
+        int i = block->jumps_from & 1;
+        struct jit_block *prev_block = container_of(jit_link_of(block->jumps_from),
+                struct jit_block, jump_links[i]);
+        if (guard-- == 0) {
+            printk("BUG: jit_block_unlink_predecessors cyclic jumps_from "
+                   "jit=%p block=%p i=%d; breaking\n",
+                   (void *) jit, (void *) block, i);
+            break;
         }
+        // Atomic release to match the chaining patch's own
+        // __atomic_store_n: a sibling gadget may be concurrently
+        // loading this word to follow the chain.
+        __atomic_store_n(jit_block_jump_ip(prev_block, i), jit_jump_word(block), __ATOMIC_RELEASE);
+        jit_link_remove(&prev_block->jump_links[i]);
     }
 }
 
@@ -649,15 +650,17 @@ static void jit_block_disconnect(struct jit *jit, struct jit_block *block) {
         jit_count_pages(jit, block, -1);
         // In a hash only if it has a jit; see jit.lookup_lock.
         pthread_mutex_lock(jit_lookup_stripe(jit, block->addr));
-        list_remove(&block->chain);
+        struct jit_block **at = &jit->hash[jit_hash_bucket(block->addr, jit->hash_size)];
+        while (*at != NULL && *at != block)
+            at = &(*at)->next;
+        if (*at != NULL)
+            *at = block->next;
+        block->next = NULL;
         pthread_mutex_unlock(jit_lookup_stripe(jit, block->addr));
-    } else {
-        list_remove(&block->chain);
     }
-    for (int i = 0; i <= 1; i++) {
-        list_remove(&block->page[i]);
-        list_remove_safe(&block->jumps_from_links[i]);
-    }
+    jit_link_remove(&block->page);
+    for (int i = 0; i <= 1; i++)
+        jit_link_remove(&block->jump_links[i]);
     jit_block_unlink_predecessors(jit, block);
 }
 
@@ -666,7 +669,8 @@ static void jit_block_disconnect(struct jit *jit, struct jit_block *block) {
 static void jit_block_retire(struct jit *jit, struct jit_block *block) {
     jit_block_disconnect(jit, block);
     block->is_jetsam = true;
-    list_add(&jit->jetsam, &block->jetsam);
+    block->next = jit->jetsam;
+    jit->jetsam = block;
     // Read without the lock by jit_cleanup_jetsam_if_needed.
     __atomic_store_n(&jit->jetsam_bytes, jit->jetsam_bytes + jit_block_size(block), __ATOMIC_RELAXED);
 }
@@ -688,9 +692,9 @@ static void jit_block_free(struct jit *jit, struct jit_block *block) {
 }
 
 static void jit_free_jetsam(struct jit *jit) {
-    struct jit_block *block, *tmp;
-    list_for_each_entry_safe(&jit->jetsam, block, tmp, jetsam) {
-        list_remove(&block->jetsam);
+    struct jit_block *block;
+    while ((block = jit->jetsam) != NULL) {
+        jit->jetsam = block->next;
         // Last-chance scrub before the memory is recycled: the block was
         // disconnected when it was jetsam'd, but if any backlink survived
         // (or was corrupted back into existence by the execution-vs-
@@ -703,7 +707,7 @@ static void jit_free_jetsam(struct jit *jit) {
         // both loops see empty lists and this is a few loads.
         jit_block_unlink_predecessors(jit, block);
         for (int i = 0; i <= 1; i++)
-            list_remove_safe(&block->jumps_from_links[i]);
+            jit_link_remove(&block->jump_links[i]);
         jit_note_block_freed();
         free(block);
     }
@@ -748,28 +752,42 @@ static void jit_idle_unlock(struct jit *jit) {
 // a millisecond or two.
 #define JIT_AGE_BUCKETS 4096
 
-size_t jit_age_blocks(struct jit *jit, unsigned keep) {
+// How stale a block is that has gone without running for block->age passes. One that was
+// run again after such a pass, as most never are, is likely to be run once more. A copy
+// of one the program's parent has costs little to get back, and the parent's, where
+// every child of it finds them, much: of a browser's blocks more than half are copies.
+// Replayed over what LibreWolf ran in a minute and a half, with room for a quarter of
+// it, blocks were translated again 2.2 million times with this, and 5.5 by age alone.
+static unsigned jit_block_stale(const struct jit_block *block) {
+    unsigned stale = (unsigned) block->age << (block->copied ? 3 : 0) >>
+        (block->uses + (block->lent ? 2 : 0));
+    return stale < JIT_AGES ? stale : JIT_AGES - 1;
+}
+
+size_t jit_age_blocks(struct jit *jit, unsigned keep, unsigned oldest,
+        unsigned long long by_age[JIT_AGES]) {
     size_t freed = 0, size = 0;
     for (size_t at = 0; at == 0 || at < size; at += JIT_AGE_BUCKETS) {
         if (__atomic_load_n(&jit->num_blocks, __ATOMIC_RELAXED) == 0 || !jit_idle_lock(jit))
             break;
-        // The buckets have moved if it has grown, and the rest is for the next time.
         if (at == 0)
             size = jit->hash_size;
-        if (size != jit->hash_size) {
-            jit_idle_unlock(jit);
-            break;
-        }
         for (size_t i = at; i < at + JIT_AGE_BUCKETS && i < size; i++) {
-            struct jit_block *block, *tmp;
-            if (list_null(&jit->hash[i]))
-                continue;
-            list_for_each_entry_safe(&jit->hash[i], block, tmp, chain) {
-                if (block->age > keep) {
-                    freed += jit_block_size(block);
-                    jit_block_free(jit, block);
-                } else if (block->age++ == 0) {
-                    jit_block_unlink_predecessors(jit, block);
+            // It doubles as it grows, and a bucket's blocks are then in this one and
+            // in those a multiple of the old size further on.
+            for (size_t j = i; j < jit->hash_size; j += size) {
+                for (struct jit_block *block = jit->hash[j], *next; block != NULL; block = next) {
+                    next = block->next;
+                    if (jit_block_stale(block) > keep || block->age > oldest) {
+                        freed += jit_block_size(block);
+                        jit_block_free(jit, block);
+                        continue;
+                    }
+                    if (block->age == 0)
+                        jit_block_unlink_predecessors(jit, block);
+                    if (block->age < JIT_AGES - 1)
+                        block->age++;
+                    by_age[jit_block_stale(block)] += jit_block_size(block);
                 }
             }
         }
@@ -778,8 +796,8 @@ size_t jit_age_blocks(struct jit *jit, unsigned keep) {
         // would go on running a block from there and not look it up.
         jit_note_block_freed();
         // The tables grew with the blocks.
-        if (at + JIT_AGE_BUCKETS >= size && jit->num_blocks < size / 4) {
-            size_t fit = size / 2;
+        if (at + JIT_AGE_BUCKETS >= size && jit->num_blocks < jit->hash_size / 4) {
+            size_t fit = jit->hash_size / 2;
             while (fit > JIT_INITIAL_HASH_SIZE && jit->num_blocks < fit / 2)
                 fit /= 2;
             if (fit >= JIT_INITIAL_HASH_SIZE)
@@ -799,10 +817,8 @@ size_t jit_drop_blocks(struct jit *jit) {
         return 0;
     size_t freed = 0;
     for (size_t i = 0; i < jit->hash_size; i++) {
-        struct jit_block *block, *tmp;
-        if (list_null(&jit->hash[i]))
-            continue;
-        list_for_each_entry_safe(&jit->hash[i], block, tmp, chain) {
+        struct jit_block *block;
+        while ((block = jit->hash[i]) != NULL) {
             freed += jit_block_size(block);
             jit_block_free(jit, block);
         }
@@ -1597,7 +1613,7 @@ JIT_LOOP_INLINE int jit_loop(struct cpu_state *cpu, struct tlb *tlb, struct jit 
                         // this, a goroutine can see the new code pointer but
                         // still read 0 from code[0], causing br x0 → PC=0x0.
                         __atomic_store_n(jit_block_jump_ip(last_block, i), (unsigned long) block->code, __ATOMIC_RELEASE);
-                        list_add(&block->jumps_from[i], &last_block->jumps_from_links[i]);
+                        jit_link_add(&block->jumps_from, &last_block->jump_links[i], (unsigned) i);
                     }
                 }
             }

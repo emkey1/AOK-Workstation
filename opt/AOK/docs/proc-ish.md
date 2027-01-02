@@ -320,9 +320,11 @@ cat /proc/ish/jit_timing           # blocks, ns and bytes translated, per guest 
 
 - **`jit_idle` has a limit too.** All translations together are kept to about a
   sixteenth of the device's memory (192 MB at least, 1 GB at most; the `limit`
-  line, in bytes). Above half of it, a pass every five seconds frees what
-  programs have not run lately, and keeps what they are using. `age` makes one
-  such pass now.
+  line, in bytes). When more is needed, what has gone longest without running
+  is freed, and what programs are using stays. `bytes` is what there is now, and
+  `translated` all there has been, with what was freed: if that runs far ahead
+  while you do the same things, a higher limit would help. `age` frees what was not
+  run since the last `age`.
 - **`hle` is on by default.** High-level emulation spots well-known libc
   functions (`memcpy`, `strlen`, `memcmp` and friends) in arm64 and riscv64
   programs by their exact code, and runs each call as one host function rather

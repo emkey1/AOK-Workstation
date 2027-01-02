@@ -555,7 +555,7 @@ static void jit_cleanup_jetsam_if_needed(struct jit *jit) {
     // Every guest thread comes by here once per system call, and there is
     // almost never anything to free. What this thread retired itself it sees;
     // what a sibling is retiring right now can wait for the next time.
-    if (__atomic_load_n(&jit->jetsam.next, __ATOMIC_RELAXED) == &jit->jetsam)
+    if (__atomic_load_n(&jit->jetsam, __ATOMIC_RELAXED) == NULL)
         return;
 
     // While others are in translated code this can wait: nothing finds a
@@ -580,7 +580,7 @@ static void jit_cleanup_jetsam_if_needed(struct jit *jit) {
         return;
     lock(&jit->lock, 0);
     // A sibling may have been here first.
-    if (!list_empty(&jit->jetsam)) {
+    if (jit->jetsam != NULL) {
         jit_free_jetsam(jit);
         // Threads compare against cleanup_seq to detect stale last_block
         // pointers after a cleanup pass.

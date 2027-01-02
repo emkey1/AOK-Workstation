@@ -1574,7 +1574,7 @@ static int proc_ish_update_jit_cache(struct proc_entry *UNUSED(e), struct proc_d
 // (kernel/jit_idle.c). Reads as the seconds after which a program that has run
 // nothing gives its translation back (0: never), what all programs have now, and
 // what has been given back; then the most all programs may have, and how often one
-// gave its back for that. Write a number of seconds, "limit" and a number of MB (0:
+// gave its back for that, and the bytes translated since the start. Write a number of seconds, "limit" and a number of MB (0:
 // no limit), "drop" for every program's at once, or "age" for what no program has run
 // since the last "age".
 static int proc_ish_show_jit_idle(struct proc_entry *UNUSED(e), struct proc_data *buf) {
@@ -1584,8 +1584,9 @@ static int proc_ish_show_jit_idle(struct proc_entry *UNUSED(e), struct proc_data
     jit_idle_get(&idle);
     jit_blocks_get(&blocks, &bytes);
     proc_printf(buf, "%u\nblocks %lu\nbytes %llu\nprograms_dropped %lu\nbytes_dropped %llu\n"
-            "limit %llu\nover_limit %lu\n",
-            idle.after, blocks, bytes, idle.programs, idle.bytes, idle.limit, idle.over);
+            "limit %llu\nover_limit %lu\ntranslated %llu\n",
+            idle.after, blocks, bytes, idle.programs, idle.bytes, idle.limit, idle.over,
+            jit_blocks_made());
     return 0;
 }
 static int proc_ish_update_jit_idle(struct proc_entry *UNUSED(e), struct proc_data *d) {

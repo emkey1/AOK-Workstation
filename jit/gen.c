@@ -1,5 +1,6 @@
 #include <pthread.h>
 #include <assert.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -2710,6 +2711,13 @@ static int gen_step64(struct gen_state *state, struct tlb *tlb) {
 }
 #endif
 
+// How far from the end of the block slot `at` is. Those that are asked for are in its
+// last gadget.
+static unsigned short gen_back(const struct gen_state *state, unsigned at) {
+    assert(at == 0 || state->size - at <= USHRT_MAX);
+    return at == 0 ? 0 : (unsigned short) (state->size - at);
+}
+
 void gen_end(struct gen_state *state) {
     if (state->amd64) {
         gen_amd64_flush_reg_cache(state);
@@ -2734,14 +2742,11 @@ void gen_end(struct gen_state *state) {
         }
     }
     for (int i = 0; i <= 1; i++) {
-        block->jump_slot[i] = state->jump_ip[i];
-        if (state->jump_ip[i] != 0)
-            block->old_jump_ip[i] = block->code[state->jump_ip[i]];
-
-        list_init(&block->jumps_from[i]);
-        list_init(&block->jumps_from_links[i]);
+        block->jump_back[i] = gen_back(state, state->jump_ip[i]);
+        block->jump_links[i] = (struct jit_link) {0};
     }
-    block->patch_ip = state->block_patch_ip;
+    block->jumps_from = 0;
+    block->patch_back = gen_back(state, state->block_patch_ip);
     if (state->block_patch_ip != 0) {
         block->code[state->block_patch_ip] = (unsigned long) block;
     }
@@ -2749,13 +2754,15 @@ void gen_end(struct gen_state *state) {
     // block once claimed a single byte, and a write to its page missed the rest.
     guest_addr_t ip = state->amd64 ? state->amd64_ip : state->arm64 ? state->arm64_ip :
         state->riscv64 ? state->riscv64_ip : state->ppc64 ? state->ppc64_ip : state->ip;
-    block->span = block->addr != ip ? (unsigned) (ip - 1 - block->addr) : 0;
-    list_init(&block->chain);
+    assert(ip - block->addr <= USHRT_MAX);
+    block->span = block->addr != ip ? (unsigned short) (ip - 1 - block->addr) : 0;
+    block->next = NULL;
+    block->page = (struct jit_link) {0};
     block->is_jetsam = false;
     block->age = 0;
-    for (int i = 0; i <= 1; i++) {
-        list_init(&block->page[i]);
-    }
+    block->uses = 0;
+    block->copied = false;
+    block->lent = false;
 }
 
 void gen_exit(struct gen_state *state) {

@@ -454,13 +454,28 @@ A browser is never idle, and that rule did nothing for it. Each of its processes
 translates the same library for itself, and nearly all of what it translates
 runs once, as it starts: LibreWolf with one page open had 4.3 million blocks,
 1.6 GB of the app's 2.6. So all programs together have a limit as well, a
-sixteenth of the device's memory. Above half of it `jit_age_blocks` goes through
+sixteenth of the device's memory. Above half of it, each time an eighth more has
+been translated, `jit_age_blocks` goes through
 the blocks of the programs with the most, as a kernel's page reclaim goes through
 pages: it counts a pass against each block and undoes the jumps that lead straight
 into it, so that whoever runs it next has to look it up, and the lookup clears the
-count. What still has one at a later pass was not needed, and is freed. A program
-keeps what it uses, and pages load as fast as without a limit. The
-sweep is `kernel/jit_idle.c`, `jit_drop_blocks` does it under the jetsam write
+count. When the next eighth would not fit, the blocks with the highest counts are
+freed, and no more of them than it takes.
+
+The count alone is a poor judge. Freeing by it held the limit, and LibreWolf then
+translated more again than under the rule before it, which had let the total reach
+nearly twice the limit. A recording of what LibreWolf ran, replayed against one
+rule after another, said what else matters. More than half of a browser's blocks are copies of ones its
+parent process has (section 6.9's `jit_inherit`), which cost a tenth of a translation to get
+back, so a copy's count weighs eight times as much, and the parent's own, which every child
+finds there, a quarter. And most blocks run in one burst and never again, so one
+that has come back after a pass is likely to come back once more, and its count weighs half
+each time it does.
+
+What a block costs besides its code matters as much: there are millions, most
+with fewer than twenty words of code, and the header before them was 160 bytes. It is
+88 now, mostly for taking two pointers out of each list (`struct jit_link`).
+The sweep is `kernel/jit_idle.c`, `jit_drop_blocks` does it under the jetsam write
 lock, and `/proc/ish/jit_idle` shows and sets it.
 
 **Compilation.** On a miss there too, translate. Decoding runs forward from the
@@ -479,10 +494,10 @@ rule that came out of it: never hold a JIT lock across an allocation.
 ## 6.10 Chaining, and the budget that makes loops safe
 
 A block ending in a direct branch need not return to C at all. Each block
-records `jump_ip[2]` — pointers to the ip slots in its own final gadget — and
+records where the ip slots in its own final gadget are (`jit_block_jump_ip`), and
 when the target block is known those slots are patched to point straight at it.
-`jumps_from[2]` records the reverse edges, so that freeing a block can unlink
-its predecessors.
+`jumps_from` lists the reverse edges, so that freeing a block can unlink
+its predecessors. What the slot held before is not kept: it was the target's address.
 
 Forward chaining is easy. Backward chaining — a loop — is where it gets
 interesting, because a chained loop *never returns to C*. The cycle counter

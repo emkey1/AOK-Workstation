@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-956 C programs in `tests/manual/`, of which **887 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+957 C programs in `tests/manual/`, of which **888 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -296,6 +296,7 @@ does not say what it is for.
 | `ipv6_rfc2292.c` | yes | ipv6_rfc2292.c -- an IPv6 datagram's hop count and packet information, asked for the older way. |
 | `itimer_prof_rate.c` | yes | ITIMER_PROF and ITIMER_VIRTUAL fire once per interval of the process's CPU time -- at the rate asked for, not a fraction of it. |
 | `jit_bench.c` | yes | jit_bench.c -- the two compute workloads jit_fuse_ab.sh drives, in the two shapes the JIT's control-flow machinery is actually sensitive to. |
+| `jit_block_across_pages.c` | yes | A piece of code that starts in one page and ends in the next is run anew after a write to either, and after the second page is replaced. |
 | `jit_cache_switch.c` | yes | /proc/ish/jit_cache, the switch behind the app's "Cache Translated Code" setting: translated code kept beyond the process that made it... |
 | `jit_fork_inherit.c` | yes | A forked child runs the code its memory holds, whatever the parent's JIT has. |
 | `jit_idle_drop.c` | yes | A program that runs nothing gives its translated code back, and one whose code is taken while it runs does not notice. |

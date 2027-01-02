@@ -14,7 +14,9 @@
 //      what they have not run lately is, which leaves them most of it.
 //   3. Programs that are busy, and together have more than the limit, give theirs
 //      back too, and get the right answers; without a limit they keep them.
-//   4. The file refuses what it does not know.
+//   4. A program that runs ever more code stays near the limit as it does so, not
+//      only when somebody next looks, and what it runs all the time is not what goes.
+//   5. The file refuses what it does not know.
 //
 // Needs root (it writes under /proc); skips on a kernel without the file.
 #define _GNU_SOURCE
@@ -27,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -41,7 +44,7 @@
 #define BUSY 8
 
 static long long field(const char *name) {
-    char buf[512];
+    char buf[1024];
     int fd = open(IDLE, O_RDONLY);
     if (fd < 0)
         return -1;
@@ -271,6 +274,86 @@ static void over_limit(void) {
     }
 }
 
+// ---- 4. ever more code
+#define COLD 120000
+#define WARM 10000
+#define TURN 4000
+#define FN_BYTES 16
+
+// uint32_t f(uint32_t x) { return x + 3; }
+static const unsigned char fn_code[] = {
+#if defined(__x86_64__)
+    0x8d, 0x47, 0x03, 0xc3,
+#elif defined(__i386__)
+    0x8b, 0x44, 0x24, 0x04, 0x83, 0xc0, 0x03, 0xc3,
+#elif defined(__aarch64__)
+    0x00, 0x0c, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6,
+#elif defined(__riscv)
+    0x1b, 0x05, 0x35, 0x00, 0x67, 0x80, 0x00, 0x00,
+#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    0x03, 0x00, 0x63, 0x38, 0x20, 0x00, 0x80, 0x4e,
+#else
+    0,
+#endif
+};
+
+static uint32_t run_from(unsigned char *code, unsigned from, unsigned count, uint32_t x) {
+    for (unsigned i = from; i < from + count; i++) {
+        step_fn fn;
+        void *at = code + (size_t) i * FN_BYTES;
+        memcpy(&fn, &at, sizeof(fn));
+        x = fn(x);
+    }
+    return x;
+}
+
+static void ever_more(void) {
+    if (sizeof(fn_code) < 4)
+        return;
+    const size_t size = (size_t) (WARM + COLD) * FN_BYTES;
+    unsigned char *code = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (code == MAP_FAILED) {
+        test_check(0, "mapping %zu bytes: %s", size, strerror(errno));
+        return;
+    }
+    for (size_t at = 0; at < size; at += FN_BYTES)
+        memcpy(code + at, fn_code, sizeof(fn_code));
+    __builtin___clear_cache((char *) code, (char *) code + size);
+    test_check(mprotect(code, size, PROT_READ | PROT_EXEC) == 0, "making it code: %s", strerror(errno));
+    // Long enough that time alone takes nothing, and then room for a third of it.
+    test_check(put("600") == 0 && put("limit 0") == 0, "no limit, and 600 s");
+    long long before = field("translated ");
+    uint32_t x = run_from(code, 0, WARM, 0);
+    long long warm = field("translated ") - before, cold = warm * (COLD / WARM);
+    test_check(warm > WARM * 32, "%d functions came to %lld bytes", WARM, warm);
+    char value[32];
+    long long limit = (cold / 3 >> 20) + 1;
+    snprintf(value, sizeof(value), "limit %lld", limit);
+    limit <<= 20;
+    test_check(put(value) == 0, "%s", value);
+    before = field("translated ");
+    long long most = 0;
+    for (unsigned i = 0; i < COLD; i += TURN) {
+        for (unsigned j = i; j < i + TURN; j += TURN / 20) {
+            x = run_from(code, WARM + j, TURN / 20, x);
+            usleep(1000);
+            long long now = field("bytes ");
+            if (now > most)
+                most = now;
+        }
+        x = run_from(code, 0, WARM, x);
+    }
+    long long made = field("translated ") - before;
+    test_logf("%d functions once, %lld KB, and %d each time, %lld KB, with %lld KB: most %lld KB, "
+            "%lld KB translated\n", COLD, cold >> 10, WARM, warm >> 10, limit >> 10, most >> 10, made >> 10);
+    test_check(x == 3u * (WARM + COLD + WARM * (COLD / TURN)), "the functions add up to %u", x);
+    test_check(made > cold / 2, "only %lld bytes were translated", made);
+    test_check(most > 0 && most < limit + limit / 2, "%lld bytes of a limit of %lld", most, limit);
+    // Once more each, and a third to spare, is far from each time there was no room.
+    test_check(made < cold + cold / 3 + warm, "%lld bytes translated for %lld and %lld", made, cold, warm);
+    munmap(code, size);
+}
+
 int main(int argc, char **argv) {
     test_init(argc, argv);
     long long was = field(NULL);
@@ -289,6 +372,8 @@ int main(int argc, char **argv) {
     if (limit >= 0) {
         char value[32];
         over_limit();
+        ever_more();
+        test_check(put("5") == 0, "back to 5 s");
         snprintf(value, sizeof(value), "limit %lld", limit >> 20);
         test_check(put(value) == 0 && field("limit ") >> 20 == limit >> 20,
                 "the limit, put back to %lld, reads %lld", limit, field("limit "));

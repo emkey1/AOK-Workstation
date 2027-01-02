@@ -6,7 +6,8 @@
   code a program had run until that program had been idle for a minute, and a browser never
   is. LibreWolf with one page open needed 2.6 GB, more than half of it translations it would
   not use again. They are now kept to a sixteenth of the device's memory, and what is in use
-  stays, so pages load as fast as before. `/proc/ish/jit_idle` shows and sets the limit.
+  stays, so a page opens about as fast as before. `/proc/ish/jit_idle` shows and sets the
+  limit. Each translation also takes about a quarter less memory, in every program.
 
 ## Fixed
 

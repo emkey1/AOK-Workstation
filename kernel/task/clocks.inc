@@ -428,11 +428,7 @@ static void *guest_loadavg_thread(void *unused) {
             wait = GUEST_LOAD_PERIOD_NS;
         // A millisecond past the boundary, so the sample is due when it looks.
         wait += 1000000;
-        struct timespec nap = {
-            .tv_sec = (time_t) (wait / NSEC_PER_SEC_U64),
-            .tv_nsec = (long) (wait % NSEC_PER_SEC_U64),
-        };
-        nanosleep(&nap, NULL);
+        jit_idle_wait(wait);
     }
     return NULL;
 }
