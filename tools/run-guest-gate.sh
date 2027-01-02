@@ -105,7 +105,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-[ -x "$ISH" ] || { echo "no build/ish -- run: ninja -C build ish" >&2; exit 1; }
+# The device leg runs the app that is on the device.
+[ "$ONLY" = device ] || [ -x "$ISH" ] || { echo "no build/ish -- run: ninja -C build ish" >&2; exit 1; }
 mkdir -p "$LOGDIR" || exit 1
 # Stale logs from a previous run are worse than none: a summary that greps the
 # directory will happily report yesterday's failures as today's.
@@ -182,7 +183,9 @@ config_env() {
         # guard's budget must leave the mark within its test's reach from there too.
         # Swap is named each time: left out, the device's own Settings decide.
         devicezram)     echo "ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=2600 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
-        devicezswap)    echo "ISH_GUEST_SWAP_MB=256 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=2600 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
+        # 512 and not 256: on an M4 iPad Devuan's own idle memory has 100 MB of it, and
+        # with zswap_early's the area was full.
+        devicezswap)    echo "ISH_GUEST_SWAP_MB=512 ISH_GUEST_ZSWAP_MB=128 ISH_GUEST_MEM_BUDGET_MB=2600 ISH_GUEST_MEM_HEADROOM_MB=100" ;;
         devicememguard) echo "ISH_GUEST_SWAP_MB=0 ISH_GUEST_ZSWAP_MB=0 ISH_GUEST_MEM_BUDGET_MB=1600 ISH_GUEST_MEM_HEADROOM_MB=256" ;;
     esac
 }
