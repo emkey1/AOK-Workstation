@@ -1570,6 +1570,24 @@ static int proc_ish_update_jit_cache(struct proc_entry *UNUSED(e), struct proc_d
     return 0;
 }
 
+// /proc/ish/library_addresses: 1 when a library has one address in every program until
+// AOK-Workstation ends, so that they share its translation (kernel/exec/library.inc); 0
+// when each program lays its libraries out anew, as Linux does. For programs started
+// afterwards, and a write makes the addresses new ones.
+static int proc_ish_show_library_addresses(struct proc_entry *UNUSED(e), struct proc_data *buf) {
+    proc_printf(buf, "%d\n", library_addresses_get());
+    return 0;
+}
+static int proc_ish_update_library_addresses(struct proc_entry *UNUSED(e), struct proc_data *d) {
+    size_t n = d->size;
+    while (n > 0 && (d->data[n - 1] == '\n' || d->data[n - 1] == ' '))
+        n--;
+    if (n != 1 || (d->data[0] != '0' && d->data[0] != '1'))
+        return _EINVAL;
+    library_addresses_set(d->data[0] - '0');
+    return 0;
+}
+
 // /proc/ish/jit_idle: the translated code of programs that are not running
 // (kernel/jit_idle.c). Reads as the seconds after which a program that has run
 // nothing gives its translation back (0: never), what all programs have now, and
@@ -2684,6 +2702,7 @@ struct proc_children proc_ish_children = PROC_CHILDREN({
     {"jit_inherit", S_IFREG | 0644, .show = proc_ish_show_jit_inherit, .update = proc_ish_update_jit_inherit},
     {"fault_reports", S_IFREG | 0644, .show = proc_ish_show_fault_reports, .update = proc_ish_update_fault_reports},
     {"jit_cache", S_IFREG | 0644, .show = proc_ish_show_jit_cache, .update = proc_ish_update_jit_cache},
+    {"library_addresses", S_IFREG | 0644, .show = proc_ish_show_library_addresses, .update = proc_ish_update_library_addresses},
     {"task_structs", .show = proc_ish_show_task_structs},
     {"jit_idle", S_IFREG | 0644, .show = proc_ish_show_jit_idle, .update = proc_ish_update_jit_idle},
     {"jit_timing", S_IFREG | 0644, .show = proc_ish_show_jit_timing, .update = proc_ish_update_jit_timing},

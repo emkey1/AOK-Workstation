@@ -40,6 +40,7 @@ static NSString *const kPreferenceDisableDimmingKey = @"Disable Dimming";
 static NSString *const kPreferenceEnableMulticoreKey = @"Enable Multicore";
 static NSString *const kPreferenceEnableHLEKey = @"Enable HLE Accel";
 static NSString *const kPreferenceEnableJITCacheKey = @"Enable JIT Cache";
+static NSString *const kPreferenceShareLibraryAddressesKey = @"Share Library Addresses";
 static NSString *const kPreferenceEnableCryptoAccelKey = @"Enable Crypto Accel";
 static NSString *const kPreferenceEnablePixAccelKey = @"Enable Pixman Accel";
 static NSString *const kPreferenceEnableExtraLockingKey = @"Enable Additional Locking";
@@ -257,6 +258,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceEnableMulticoreKey: @(YES),
             kPreferenceEnableHLEKey: @(YES),
             kPreferenceEnableJITCacheKey: @(NO),
+            kPreferenceShareLibraryAddressesKey: @(YES),
             kPreferenceEnableCryptoAccelKey: @(NO),
             kPreferenceEnablePixAccelKey: @(NO),
             kPreferenceEnableExtraLockingKey: @(YES),
@@ -380,6 +382,7 @@ void amd64_jit_preference_set(bool enabled) {
             @"enable_multicore": kPreferenceEnableMulticoreKey,
             @"enable_hle": kPreferenceEnableHLEKey,
             @"enable_jit_cache": kPreferenceEnableJITCacheKey,
+            @"share_library_addresses": kPreferenceShareLibraryAddressesKey,
             @"enable_crypto_accel": kPreferenceEnableCryptoAccelKey,
             @"enable_pix_accel": kPreferenceEnablePixAccelKey,
             @"enable_extralocking": kPreferenceEnableExtraLockingKey,
@@ -448,6 +451,7 @@ void amd64_jit_preference_set(bool enabled) {
             kPreferenceEnableMulticoreKey: property(shouldEnableMulticore),
             kPreferenceEnableHLEKey: property(shouldEnableHLE),
             kPreferenceEnableJITCacheKey: property(shouldEnableJITCache),
+            kPreferenceShareLibraryAddressesKey: property(shouldShareLibraryAddresses),
             kPreferenceForeignExecModeKey: property(foreignExecMode),
             kPreferenceEnableCryptoAccelKey: property(shouldEnableCryptoAccel),
             kPreferenceEnablePixAccelKey: property(shouldEnablePixAccel),
@@ -1301,6 +1305,19 @@ static NSInteger ISHClampSshdPort(NSInteger value) {
 }
 
 - (BOOL)validateShouldEnableJITCache:(id *)value error:(NSError **)error {
+    return [*value isKindOfClass:NSNumber.class];
+}
+
+// MARK: ShouldShareLibraryAddresses
+- (BOOL)shouldShareLibraryAddresses {
+    return [_defaults boolForKey:kPreferenceShareLibraryAddressesKey];
+}
+
+- (void)setShouldShareLibraryAddresses:(BOOL)share {
+    [_defaults setBool:share forKey:kPreferenceShareLibraryAddressesKey];
+}
+
+- (BOOL)validateShouldShareLibraryAddresses:(id *)value error:(NSError **)error {
     return [*value isKindOfClass:NSNumber.class];
 }
 

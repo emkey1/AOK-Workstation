@@ -4,7 +4,7 @@
 
 # Appendix F. The regression suite, annotated
 
-961 C programs in `tests/manual/`, of which **891 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
+962 C programs in `tests/manual/`, of which **892 are listed in `fs/aok-tests.manifest`** and therefore reach the device at `/AOK/tests`.
 
 A row with a directory prefix is a per-architecture or accelerator test, kept
 in a subdirectory of `tests/manual/` and registered under that same prefix.
@@ -312,6 +312,7 @@ does not say what it is for.
 | `kmsg_stream.c` | yes | The kernel log, as the two files every syslog daemon opens. |
 | `landlock_calls.c` | yes | landlock_calls.c -- Landlock: a program giving up rights to files, TCP ports, abstract sockets and signals for itself and what it starts. Every... |
 | `libc_strings.c` | yes | libc_strings.c -- memcpy, strlen and the rest of libc's string functions give what they should, at every alignment, up to the last byte of a page... |
+| `library_addresses.c` | yes | /proc/ish/library_addresses, the switch behind the app's "Same Address for Each Library" setting: a library is at one address in every program, so... |
 | `linux_5_14_calls.c` | yes | The small things Linux gained between 5.11 and 5.14 and AOK then lacked: madvise's MADV_POPULATE_READ and _WRITE, PTRACE_GET_RSEQ_CONFIGURATION,... |
 | `lock_inversions.c` | yes | Calls that took two of the kernel's locks in opposite orders, run at once. |
 | `looper.c` | — | An empty loop of 100 million iterations: the JIT's cost per instruction on a tight loop. |

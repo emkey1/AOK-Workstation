@@ -215,6 +215,7 @@ stored name stayed put. A few notable ones:
 | `enable_hle`, `enable_crypto_accel`, `enable_pix_accel` | the accelerators — HLE on by default, the other two opt-in |
 | `enable_multicore`, `enable_extralocking` | emulator behaviour |
 | `shared_ssh_host_key` | Same Key in Every Filesystem — see [networking.md](networking.md#one-host-key-for-every-root); from build 579 |
+| `share_library_addresses` | Same Address for Each Library — see [the JIT](#the-jit-from-the-guest) below; from build 584 |
 | `enable_jit_cache` | Cache Translated Code — see [the JIT](#the-jit-from-the-guest) below |
 | `terminal_bottom_padding` | Appearance → Bottom Padding, in points — see [themes.md](themes.md) |
 | `launch_command`, `boot_command` | what a session starts |
@@ -248,7 +249,7 @@ Most of `/proc/ish` is read-only. The exceptions:
 | `snapshot` | `0644` | `echo <name>` clones the booted root to a sibling root; only with `ISH_GUEST_SNAPSHOT` set |
 | `swap`, `mem_compress` | `0644` | the pager and the compression estimate below |
 | `amd_jit`, `amd64_jit`, `<arch>_jit_fuse` | `0644` | JIT engine and instruction-fusion switches, per guest architecture |
-| `hle`, `jit_inherit`, `jit_timing`, `arm64_mops`, `jit_cache`, `jit_idle` | `0644` | the JIT switches and the translation-time counter below |
+| `hle`, `jit_inherit`, `jit_timing`, `arm64_mops`, `jit_cache`, `library_addresses`, `jit_idle` | `0644` | the JIT switches and the translation-time counter below |
 | `i386_no_cache_comm`, `i386_single_step_comm` | `0644` | i386 debugging aids, named for the process they apply to |
 
 The `*_jit_fuse` entries report which fusions are on and let you turn one off
@@ -301,7 +302,7 @@ echo stitch=0 > /proc/ish/arm64_jit_fuse      # blocks translated from now on ar
 
 ## The JIT, from the guest
 
-Five more files let you see and switch what the JIT does, live, without a
+Six more files let you see and switch what the JIT does, live, without a
 relaunch. Each takes `0` or `1`, and root may write it:
 
 ```sh
@@ -310,6 +311,7 @@ echo 0 > /proc/ish/hle             # off, for blocks translated from now on
 cat /proc/ish/jit_inherit          # 1: a forked child reuses its parent's translations
 cat /proc/ish/arm64_mops           # 1: arm64 programs are told about FEAT_MOPS
 cat /proc/ish/jit_cache            # 0: translations are not kept across programs (the default)
+cat /proc/ish/library_addresses    # 1: a library has one address in every program (the default, build 584)
 cat /proc/ish/jit_idle             # 60: a program that has not run for 60 s gives its translations back (build 580)
 echo drop > /proc/ish/jit_idle     # all of them now, to see what the app is without them
 echo limit 256 > /proc/ish/jit_idle  # programs that are busy give back what they no longer run, above 256 MB (0: never)
@@ -341,7 +343,7 @@ cat /proc/ish/jit_timing           # blocks, ns and bytes translated, per guest 
 - **`jit_cache` is Settings → Translated Code → Cache Translated Code
   (arm64).** With it on, code translated for one program is kept after it
   exits, so the next program that loads the same library or binary starts
-  faster — about a fifth off scripts and builds that run many short programs,
+  faster — about a tenth off scripts and builds that run many short programs,
   little for one long-running one. arm64 roots only, up to 48 MB. **It turns
   the guest's ASLR off**, because a cached translation is found by the address
   its code was at: `/proc/sys/kernel/randomize_va_space` reads 0 and refuses
@@ -350,6 +352,16 @@ cat /proc/ish/jit_timing           # blocks, ns and bytes translated, per guest 
   network service above all — easier to exploit; iOS's protection of the app
   itself is unaffected. Off by default. Reading the file also gives the cache's
   `hits`, `misses`, `stored`, `refused` and `bytes`.
+- **`library_addresses` is Settings → Translated Code → Same Address for Each
+  Library.** Programs share the translation of code they have at the same
+  address, so each library gets one address, the first time it is loaded, and
+  has it in every program until AOK-Workstation ends. A script of many short
+  programs ran two to three times as fast for it. The price is that a program
+  knows where another's libraries are, which makes some memory-corruption bugs
+  easier to exploit; the stack, the heap and the program itself still move, and
+  set-user-ID programs are left out. `echo 0` has every program started
+  afterwards lay its libraries out anew, as on Linux; `echo 1` turns it back on,
+  with new addresses.
 - **`jit_timing` answers "is it translating or running?"** It counts time spent
   turning guest code into gadget blocks, across every process, with an
   `inherited` line for the blocks a fork copied instead. Counting costs two

@@ -939,6 +939,7 @@ struct fdtable {
     // open and close at once get a tenth more done.
     _Alignas(128) lock_t lock;
     unsigned lowest;    // no slot below this one is free
+    fd_t newest;        // the last one f_install gave, which may be closed
     // Threads look descriptors up in `files` with no lock (f_get), so what is
     // taken out of it, or the array itself when it grows, is let go of only
     // after read_marks_wait(&readers); so is `cloexec`, which F_GETFD looks at.

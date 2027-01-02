@@ -749,6 +749,16 @@ static UINavigationController *CreateAboutNavigationController(BOOL recoveryMode
             jit_xcache_set_enabled(UserPreferences.shared.shouldEnableJITCache);
         });
     }];
+    [UserPreferences.shared observe:@[@"shouldShareLibraryAddresses"] options:NSKeyValueObservingOptionInitial
+                              owner:self usingBlock:^(typeof(self) self) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            extern int library_addresses_get(void);
+            extern void library_addresses_set(int value);
+            // A write makes the addresses new ones, so not for nothing.
+            if (library_addresses_get() != UserPreferences.shared.shouldShareLibraryAddresses)
+                library_addresses_set(UserPreferences.shared.shouldShareLibraryAddresses);
+        });
+    }];
     [UserPreferences.shared observe:@[@"shouldEnableCryptoAccel"] options:NSKeyValueObservingOptionInitial
                               owner:self usingBlock:^(typeof(self) self) {
         dispatch_async(dispatch_get_main_queue(), ^{

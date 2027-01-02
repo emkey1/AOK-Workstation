@@ -6,7 +6,8 @@
 // comparing what each run reports:
 //
 //   - by default the stack, an anonymous mmap, libc, the program itself (when
-//     it is PIE) and the heap's start all move between runs;
+//     it is PIE) and the heap's start all move between runs -- but libc not where
+//     /proc/ish/library_addresses reads 1 (library_addresses.c);
 //   - under personality(ADDR_NO_RANDOMIZE) -- setarch -R, gdb's default --
 //     they do not move at all, and the flag survives the exec;
 //   - /proc/sys/kernel/randomize_va_space reads 2; as root, 0 stops all of
@@ -159,8 +160,8 @@ static int read_va_space(void) {
 
 // The translated-code cache is on (see the header); /proc/ish/jit_cache's
 // first line is 1 or 0, and absent outside AOK.
-static int jit_cache_on(void) {
-    FILE *f = fopen("/proc/ish/jit_cache", "r");
+static int ish_switch_on(const char *path) {
+    FILE *f = fopen(path, "r");
     int v = 0;
     if (f != NULL) {
         if (fscanf(f, "%d", &v) != 1)
@@ -188,7 +189,7 @@ int main(int argc, char **argv) {
         self_path = abs_self;
 
     int va = read_va_space();
-    int cached = jit_cache_on();
+    int cached = ish_switch_on("/proc/ish/jit_cache");
     if (cached)
         check("randomize_va_space is 0 (translated-code cache on)", va == 0, va, 0);
     else
@@ -196,7 +197,8 @@ int main(int argc, char **argv) {
     int pers = personality(0xffffffff);
     check("ADDR_NO_RANDOMIZE clear by default", (pers & ADDR_NO_RANDOMIZE) == 0, pers, 0);
 
-    static const int all_move[5] = {1, 1, 1, 1, 1};
+    int libc_moves = !ish_switch_on("/proc/ish/library_addresses");
+    const int all_move[5] = {1, 1, libc_moves, 1, 1};
     static const int none_move[5] = {0, 0, 0, 0, 0};
     if (cached) {
         expect("default, translated-code cache on", none_move);
@@ -213,7 +215,7 @@ int main(int argc, char **argv) {
     if (geteuid() == 0 && va == 2) {
         if (write_va_space(0) == 0) {
             expect("randomize_va_space=0", none_move);
-            static const int all_but_brk[5] = {1, 1, 1, 1, 0};
+            const int all_but_brk[5] = {1, 1, libc_moves, 1, 0};
             write_va_space(1);
             expect("randomize_va_space=1", all_but_brk);
             write_va_space(2);

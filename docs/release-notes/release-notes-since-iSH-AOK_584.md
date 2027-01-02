@@ -14,6 +14,15 @@
   and the whole app needs about 400 MB less at its highest. Starting a program from a shell
   script is a little quicker too. A program that changes its code, or whose file changes, is
   on its own from then on.
+- **Shell scripts that start many programs run two to three times as fast.** Programs
+  started separately now share the translation of their libraries too, because a library has
+  one address in every program until AOK-Workstation restarts, as on macOS and Windows. A
+  script of short commands took 1.06 seconds in Devuan (arm64) and now takes 0.41; the same
+  in Devuan (amd64) took 2.26 and now takes 0.64. A browser is many programs, and LibreWolf
+  needs about 300 MB less at its highest. It does mean a program can tell where
+  another's libraries are, which makes some memory-corruption bugs easier to exploit.
+  Everything else still moves each time, set-user-ID programs such as `sudo` are left out,
+  and Settings > Translated Code > Same Address for Each Library turns it off.
 - **Each thread takes 143 KB less of the app's memory.** A thread kept its own copy of every
   variable of the built-in shells and tools, used or not. It now has only the parts it
   changes. A browser has some 250 threads, so for it that is about 35 MB.

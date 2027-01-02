@@ -26,6 +26,7 @@
 #include "kernel/random.h"
 #include "kernel/errno.h"
 #include "fs/fd.h"
+#include "fs/overlay.h"
 #include "fs/devices.h"
 #include "fs/tty.h"
 #include "fs/path.h"
@@ -102,7 +103,7 @@ static int exec_args_check(const char *filename, struct exec_args argv, struct e
 static int read_header(struct fd *fd, struct elf_info *header);
 static int read_prg_headers(struct fd *fd, struct elf_info header, struct elf_prg_info **ph_out);
 static int load_entry(enum guest_abi abi, struct elf_prg_info ph, guest_addr_t bias, struct fd *fd);
-static guest_addr_t find_hole_for_elf(struct elf_info *header, struct elf_prg_info *ph, pages_t headroom);
+static guest_addr_t find_hole_for_elf(struct elf_info *header, struct elf_prg_info *ph, struct fd *library, pages_t headroom);
 static int elf_load_addr_candidate(enum guest_abi abi, struct elf_prg_info ph, guest_addr_t bias,
         guest_addr_t *addr_out);
 static void amd64_trace_exec_attempt(const char *file, const char *argv);
@@ -110,6 +111,7 @@ static void amd64_trace_exec_loader_failure(const char *stage, const char *file,
         struct elf_prg_info *ph, guest_addr_t bias, struct fd *fd, int err, const char *interp_name);
 
 #include "kernel/exec/load.inc"
+#include "kernel/exec/library.inc"
 
 #include "kernel/exec/elf_exec.inc"
 

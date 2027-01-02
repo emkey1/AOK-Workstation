@@ -247,14 +247,19 @@ struct exec_aslr {
     unsigned stack_offset; // bytes below that, 16-byte aligned, < PAGE_SIZE
 };
 
+// How many bits of pages the mmap base moves by.
+static unsigned exec_mmap_rnd_bits(enum guest_abi abi) {
+    return !guest_abi_is_64bit(abi) ? 8 :
+            abi == GUEST_ABI_RISCV64 || abi == GUEST_ABI_ARM64 ? 18 : 28;
+}
+
 static void exec_aslr_plan(struct exec_aslr *a, enum guest_abi abi, dword_t personality) {
     *a = (struct exec_aslr) {};
     int va_space = aslr_randomize_va_space();
     if (va_space < 1 || (personality & ADDR_NO_RANDOMIZE_))
         return;
     bool is_64bit = guest_abi_is_64bit(abi);
-    unsigned mmap_bits = !is_64bit ? 8 :
-            abi == GUEST_ABI_RISCV64 || abi == GUEST_ABI_ARM64 ? 18 : 28;
+    unsigned mmap_bits = exec_mmap_rnd_bits(abi);
     a->mmap_shift = aslr_pages(mmap_bits);
     a->pie_shift = aslr_pages(mmap_bits);
     a->stack_shift = aslr_pages(guest_abi_vm_layout(abi).stack_rnd_bits);
@@ -586,7 +591,7 @@ static int load_entry(enum guest_abi abi, struct elf_prg_info ph, guest_addr_t b
 // at (nearly) zero bytes. Same failure mode as the amd64 32-MiB-brk bug
 // fixed by pinning that ABI's PIE low; arm64 keeps dynamic placement
 // (see the V8 CodeRange note at the call site) and reserves instead.
-static guest_addr_t find_hole_for_elf(struct elf_info *header, struct elf_prg_info *ph, pages_t headroom) {
+static guest_addr_t find_hole_for_elf(struct elf_info *header, struct elf_prg_info *ph, struct fd *library, pages_t headroom) {
     bool found = false;
     page_t first_page = 0;
     page_t last_page = 0;
@@ -619,7 +624,10 @@ static guest_addr_t find_hole_for_elf(struct elf_info *header, struct elf_prg_in
             return 0;
         size = last_page - first_page;
     }
-    page_t hole = pt_find_hole(current->mem, size + headroom);
+    // The loader has one address in every program, as a library does.
+    page_t hole = library == NULL ? BAD_PAGE : library_place(current->mm, library, header->abi, size);
+    if (hole == BAD_PAGE)
+        hole = pt_find_hole(current->mem, size + headroom);
     if (hole == BAD_PAGE)
         return 0;
     guest_addr_t base = ((guest_addr_t) hole - first_page) << PAGE_BITS;

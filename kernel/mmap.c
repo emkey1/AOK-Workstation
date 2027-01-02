@@ -502,6 +502,23 @@ struct mmap_lock {
 #define MMAP_32BIT_START 0x40000000ull
 #define MMAP_32BIT_END 0x80000000ull
 
+// Where a loader's first mapping of a library goes, if this looks like one: the start of
+// a file, private and not writable. Or nothing at all, which is how glibc asks for room to
+// align a library in; that one is in the descriptor opened last.
+static page_t mmap_library_place(pages_t pages, dword_t prot, dword_t flags, fd_t fd_no, qword_t offset) {
+    if (!current->mm->library_addresses || (prot & P_WRITE) || (flags & (MMAP_SHARED | MMAP_GROWSDOWN)))
+        return BAD_PAGE;
+    if (flags & MMAP_ANONYMOUS) {
+        if (prot & P_RWX)
+            return BAD_PAGE;
+        fd_no = __atomic_load_n(&current->files->newest, __ATOMIC_RELAXED);
+    } else if (offset != 0) {
+        return BAD_PAGE;
+    }
+    struct fd *fd = f_get_io(fd_no);
+    return fd == NULL ? BAD_PAGE : library_place(current->mm, fd, current->abi, pages);
+}
+
 static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_t flags, fd_t fd_no, qword_t offset,
         const struct vm_limits *lim, const struct mmap_lock *lock) {
     int err;
@@ -553,7 +570,9 @@ static guest_addr_t do_mmap(guest_addr_t addr, qword_t len, dword_t prot, dword_
     }
     if (addr == 0) {
         page = low32 ? pt_find_hole_in(current->mem, pages, PAGE(MMAP_32BIT_START), PAGE(MMAP_32BIT_END))
-                     : pt_find_hole(current->mem, pages);
+                     : mmap_library_place(pages, prot, flags, fd_no, offset);
+        if (page == BAD_PAGE && !low32)
+            page = pt_find_hole(current->mem, pages);
         if (page == BAD_PAGE)
             return _ENOMEM;
     }

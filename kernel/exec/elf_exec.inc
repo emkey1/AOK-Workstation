@@ -708,6 +708,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
     unlock(&save->group->lock);
     struct exec_aslr aslr;
     exec_aslr_plan(&aslr, header.abi, personality);
+    new_mm->library_addresses = library_addresses_wanted(personality, save->exec_secure);
 
     // free the process's memory.
     // from this point on, if any error occurs the process will have to be
@@ -771,7 +772,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
                 brk_headroom_pages = 0x40000000 >> PAGE_BITS;
                 // ...plus room for the heap's random start, so the full
                 // headroom is still there after it.
-                bias = find_hole_for_elf(&header, ph, brk_headroom_pages + aslr.brk_room);
+                bias = find_hole_for_elf(&header, ph, NULL, brk_headroom_pages + aslr.brk_room);
             }
         }
 
@@ -807,7 +808,7 @@ static intptr_t elf_exec(struct fd *fd, const char *file, struct exec_args argv,
     guest_addr_t interp_base = 0;
 
     if (interp_name) {
-        interp_base = find_hole_for_elf(&interp_header, interp_ph, 0);
+        interp_base = find_hole_for_elf(&interp_header, interp_ph, interp_fd, 0);
         for (int i = interp_header.phent_count - 1; i >= 0; i--) {
             if (interp_ph[i].type != PT_LOAD)
                 continue;

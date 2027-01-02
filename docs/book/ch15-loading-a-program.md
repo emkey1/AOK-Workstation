@@ -145,6 +145,19 @@ cache running and hitting nothing. Turning it off puts back what was there,
 unless something else has changed it since. iOS's own protection of the app
 is not involved either way.
 
+The libraries, since 584, move less than that. Programs that run the same code at
+the same address share its translation (Chapter 6), and a library somewhere else
+in each program was translated again in each. So a library, and the loader, gets
+an address the first time it is loaded and keeps it in every program until the
+app ends, as on macOS and Windows; `kernel/exec/library.inc` has the table. The
+stack, the heap, the program and every other mapping still move. A set-id program
+is left out, because whoever starts it must not know where its libraries are. The
+kernel is not told that a mapping is a library's, so it goes by what a loader asks
+for: the start of an ELF file, for exactly as many pages as its segments span, or
+glibc's nameless reservation of that much and the alignment besides, just after
+opening the file. "Same Address for Each Library" in Settings, and
+`/proc/ish/library_addresses`, turn it off.
+
 **Anything the guest has registered.** `binfmt_misc` is the third answer, and
 unlike the other two it is written by the guest at run time: a rule matches a
 file by a magic string at some offset or by its filename extension, and names an

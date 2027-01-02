@@ -95,6 +95,7 @@ by the app; several have app-side equivalents under `/proc/ish/defaults`
 | `ISH_KQ_TEST_FAIL` | `kernel/native_kqueue.c` |
 | `ISH_LATE_MNT` | `main.c` |
 | `ISH_LAZY_TRACE` | `emu/memory/lazy.inc` |
+| `ISH_LIBRARY_ADDRESSES` | `kernel/exec/library.inc` |
 | `ISH_LOCKORDER` | `util/lockstats.c` |
 | `ISH_LOCKSTATS` | `main.c`, `util/lockstats.c` |
 | `ISH_MEM_CLASS_CHECK` | `fs/proc/root.c` |

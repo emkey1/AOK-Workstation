@@ -55,6 +55,8 @@ struct mm {
     // PR_SET_MDWE's bits (MDWE_*): nothing may be mapped writable and
     // executable, nor made executable later. systemd's MemoryDenyWriteExecute=.
     _Atomic unsigned mdwe;
+    // Its libraries go where other programs have them (kernel/exec/library.inc). Set by exec.
+    bool library_addresses;
 };
 
 #define MDWE_REFUSE_EXEC_GAIN 1
@@ -64,6 +66,14 @@ static inline unsigned mdwe_inherited(const struct mm *mm) {
     unsigned bits = mm != NULL ? atomic_load(&mm->mdwe) : 0;
     return bits & MDWE_NO_INHERIT ? 0 : bits;
 }
+
+// Where a library goes that a loader asks for `pages` to put in, BAD_PAGE for anywhere:
+// one address for each in every program (kernel/exec/library.inc). With the mem's lock.
+struct fd;
+page_t library_place(struct mm *mm, struct fd *fd, enum guest_abi abi, pages_t pages);
+// 1, or 0 to have every program lay its libraries out anew. A write forgets every address.
+int library_addresses_get(void);
+void library_addresses_set(int value);
 
 // Create a new address space
 struct mm *mm_new(enum guest_abi abi);

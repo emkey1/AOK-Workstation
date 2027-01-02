@@ -184,6 +184,7 @@ struct fdtable *fdtable_new(int size) {
     fdt->files = NULL;
     fdt->cloexec = NULL;
     fdt->lowest = 0;
+    fdt->newest = -1;
     lock_init(&fdt->lock, "fdtable_new\0");
     memset(&fdt->readers, 0, sizeof(fdt->readers));
     int err = fdtable_resize(fdt, size);
@@ -536,8 +537,11 @@ fd_t f_install(struct fd *fd, int flags) {
         fd_setflags(fd, O_NONBLOCK_);
     lock_brief(&current->files->lock, 0);
     fd_t f = f_install_start(fd, 0);
-    if (f >= 0 && (flags & O_CLOEXEC_))
-        bit_set(f, current->files->cloexec);
+    if (f >= 0) {
+        __atomic_store_n(&current->files->newest, f, __ATOMIC_RELAXED);
+        if (flags & O_CLOEXEC_)
+            bit_set(f, current->files->cloexec);
+    }
     unlock(&current->files->lock);
     if (f < 0)
         fd_close(fd);

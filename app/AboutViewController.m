@@ -560,6 +560,18 @@ static NSString *ISHForeignExecTitle(NSString *mode) {
     return cell;
 }
 
+- (UITableViewCell *)_libraryAddressesCell {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.textLabel.text = NSLocalizedString(@"Same Address for Each Library", @"Settings switch label");
+    cell.textLabel.adjustsFontSizeToFitWidth = YES;
+    UISwitch *enabledSwitch = [UISwitch new];
+    enabledSwitch.on = UserPreferences.shared.shouldShareLibraryAddresses;
+    [enabledSwitch addTarget:self action:@selector(libraryAddressesChanged:) forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = enabledSwitch;
+    return cell;
+}
+
 - (UITableViewCell *)_shortcutsRunCommandsCell {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -1000,9 +1012,12 @@ static NSString *ISHContainerExportCountString(long count) {
                @"Use Their Libraries Here: it sees this filesystem's files and your home, borrowing only its libraries; programs that need data files of their own may not work. "
                @"Off: it fails, as on Linux.", @"Other Filesystems section footer; option names must match their translations");
     if (section == [self _jitCacheSectionIndex])
-        return NSLocalizedString(@"Keeps the code AOK-Workstation has translated after the program that needed it exits, so the next program that loads the same code starts faster. It helps scripts and builds that start many short programs (about a fifth faster in tests) and does little for one long-running program.\n\n"
+        return [NSString stringWithFormat:@"%@\n\n%@",
+            NSLocalizedString(@"Same Address for Each Library puts each library at one address in every program until AOK-Workstation restarts, so programs share its translated code and use less memory. Scripts that start many short programs run much faster, two to three times in tests.\n\n"
+               @"A program can then tell where another program's libraries are, which makes some memory-corruption bugs easier to turn into an attack. Everything else still moves each time, and set-user-ID programs such as sudo are left out. With it off, every program lays its libraries out anew, as on Linux. Applies to programs started after the change.", @"Translated Code section footer: what Same Address for Each Library does; the name must match that label's translation"),
+            NSLocalizedString(@"Cache Translated Code keeps the code AOK-Workstation has translated after the program that needed it exits, so the next program that loads the same code starts faster. It helps scripts and builds that start many short programs (about a tenth faster in tests) and does little for one long-running program.\n\n"
                @"A cached translation is found by the address its code was loaded at, so while this is on, address space layout randomization (ASLR) is off in the Linux system: every program and library loads at the same addresses each time. ASLR does not prevent bugs; it makes a memory-corruption bug harder to turn into an attack, because the attacker cannot know where anything is. With it off, such a bug in a program you run here -- a network service above all -- is easier to exploit. iOS's own protection of the app is not affected.\n\n"
-               @"Applies to programs started after the change, on arm64 filesystems. Uses up to 96 MB of memory.", @"Translated Code section footer: what the translation cache does and that it turns ASLR off");
+               @"Applies to programs started after the change, on arm64 filesystems. Uses up to 48 MB of memory.", @"Translated Code section footer: what the translation cache does and that it turns ASLR off")];
     if (section == [self _desktopSectionIndex])
         return [AppDelegate bootedRootIsNative]
             ? NSLocalizedString(@"Installs the desktop the Wayland display shows and chooses which one it starts. Native mode has none of its own: the desktop lives in a second filesystem named Devuan, installed the first time you add one.", @"Wayland Desktop section footer in Settings, in native mode")
@@ -1055,7 +1070,7 @@ static NSString *ISHContainerExportCountString(long count) {
     if (section == [self _foreignExecSectionIndex])
         return 1;
     if (section == [self _jitCacheSectionIndex])
-        return 1;
+        return 2;
     if (section == [self _sshdSectionIndex])
         return [self _sshdRowCount];
     return [super tableView:tableView numberOfRowsInSection:section];
@@ -1089,7 +1104,7 @@ static NSString *ISHContainerExportCountString(long count) {
     if (indexPath.section == [self _foreignExecSectionIndex])
         return [self _foreignExecCell];
     if (indexPath.section == [self _jitCacheSectionIndex])
-        return [self _jitCacheCell];
+        return indexPath.row == 0 ? [self _libraryAddressesCell] : [self _jitCacheCell];
     if (indexPath.section == [self _desktopSectionIndex])
         return [self _desktopSetupCell];
     if (indexPath.section == [self _sshdSectionIndex] && indexPath.row == [self _sshdRowCount] - 1)
@@ -1209,6 +1224,10 @@ static NSString *ISHContainerExportCountString(long count) {
 
 - (void)jitCacheChanged:(UISwitch *)sender {
     UserPreferences.shared.shouldEnableJITCache = sender.on;
+}
+
+- (void)libraryAddressesChanged:(UISwitch *)sender {
+    UserPreferences.shared.shouldShareLibraryAddresses = sender.on;
 }
 
 - (void)shortcutsRunCommandsChanged:(UISwitch *)sender {

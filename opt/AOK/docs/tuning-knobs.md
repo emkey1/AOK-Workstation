@@ -69,6 +69,11 @@ it to `0` and holds it there — a write of any other value is `EPERM` — for a
 long as the switch is on, and puts the old value back when it goes off. See
 [proc-ish.md](proc-ish.md#the-jit-from-the-guest) for why.
 
+Libraries move less than the rest: each has one address in every program until
+AOK-Workstation ends, so that programs share its translated code. `ISH_LIBRARY_ADDRESSES=0`
+has every program lay them out anew, as does `echo 0 > /proc/ish/library_addresses`
+later, and **Settings → Translated Code → Same Address for Each Library** in the app.
+
 ## `ISH_VDSO`
 
 64-bit guests (`amd64`, `arm64`, `riscv64`, `ppc64le`) read the clock through a vDSO
